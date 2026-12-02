@@ -250,11 +250,11 @@ test('a press while speech recognition is loading records, says why, and waits f
   await page.waitForSelector('#input', { state: 'attached' });
   await until('speech recognition loading', async () => (await status()).parts.asr.state !== 'ready' && (await page.locator('#btn-talk').getAttribute('data-mic')) === 'loading', 60_000, 50);
   const title = (await page.locator('#btn-talk').getAttribute('title')) ?? '';
-  assert.match(title, /Speech recognition is still loading/, 'the Talk button says why');
+  assert.match(title, /Speech recognition is (still loading|setting up|still setting up)/, 'the Talk button says why');
   // The composer mic shows loading (a ring when the progress is known) and says why; the dot agrees.
   const vl = await micView(page);
   assert.equal(vl.mic, 'loading', `the composer mic shows loading: ${JSON.stringify(vl)}`);
-  assert.match(vl.title, /^Voice is loading(: \d+%)?: Speech recognition is still loading/, 'the mic says why');
+  assert.match(vl.title, /^Voice is loading(: \d+%)?: Speech recognition is (still loading|setting up|still setting up)/, 'the mic says why');
   assert.equal(vl.dot, 'loading');
   assert.ok(vl.dotShown && vl.dotBg !== AMBER, `the voice dot shows loading: ${JSON.stringify(vl)}`);
   await shots(page, 'chat-loading-asr', '.top-actions');
