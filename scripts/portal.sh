@@ -8,14 +8,17 @@
 #                                              (the repository: "repo" in release-identity.json)
 #   scripts/portal.sh host [PORTAL_DIR]        Kriya Host's launchers and binaries: npm run stage:portal, then
 #                                              scripts/portal-copy.sh (the portal's release/kriya-host/)
+#   scripts/portal.sh arch [PORTAL_DIR]        the architecture map of this checkout (scripts/arch-map.mjs, its VERSION)
+#                                              → the portal's site/docs/architecture/index.html (/docs/architecture/);
+#                                              a change there is committed in the portal like its other docs
 # PORTAL_DIR: default $KRIYA_PORTAL_DIR, else ../kriya-portal next to this checkout.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 cmd=${1:-}; [ $# -gt 0 ] && shift
 case $cmd in
   fetch) tag=${1:?usage: scripts/portal.sh fetch vX.Y.Z [PORTAL_DIR]}; shift ;;
-  stage|host) ;;
-  *) echo "usage: scripts/portal.sh stage|fetch TAG|host [PORTAL_DIR]" >&2; exit 2 ;;
+  stage|host|arch) ;;
+  *) echo "usage: scripts/portal.sh stage|fetch TAG|host|arch [PORTAL_DIR]" >&2; exit 2 ;;
 esac
 portal=${1:-${KRIYA_PORTAL_DIR:-$here/../kriya-portal}}
 [ -f "$portal/build.sh" ] || { echo "portal: $portal is not the Kriya portal (no build.sh)" >&2; exit 1; }
@@ -29,4 +32,10 @@ case $cmd in
   host)
     node "$here/scripts/portal-stage.mjs"
     KRIYA_PORTAL_DIR="$portal" sh "$here/scripts/portal-copy.sh" ;;
+  arch)
+    # The page only: it is self-contained (its diagrams inline); the .svg files stay in dist/architecture/.
+    node "$here/scripts/arch-map.mjs" --out "$here/dist/architecture"
+    mkdir -p "$portal/site/docs/architecture"
+    cp "$here/dist/architecture/index.html" "$portal/site/docs/architecture/index.html"
+    echo "portal: $portal/site/docs/architecture/index.html ← the architecture map of Kriya One $(cat "$here/VERSION")" ;;
 esac

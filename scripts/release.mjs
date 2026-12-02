@@ -9,7 +9,8 @@
 //       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere),
 //       builds the image for this machine's arch from a clean detached worktree of HEAD (scripts/build-arch.sh),
 //       builds the control app (deploy/one/panel/build.sh → dist/panel/) and Kriya Host's portal files
-//       (scripts/portal-stage.mjs → dist/portal/), and assembles the GitHub Release's assets in dist/release/:
+//       (scripts/portal-stage.mjs → dist/portal/), the architecture map of this version (scripts/arch-map.mjs →
+//       dist/architecture/: the portal's /docs/architecture/, scripts/portal.sh arch), and assembles the GitHub Release's assets in dist/release/:
 //       install.sh, install.ps1, reach.sh, kriya-one-panel-*, CHANGELOG.md and SHA256SUMS. --git-tag adds the
 //       annotated tag v<version> here (not pushed). --dry-run prints every step and changes nothing.
 import { spawnSync } from 'node:child_process';
@@ -115,6 +116,9 @@ if (!section.test(read('CHANGELOG.md'))) die(`CHANGELOG.md has no section for ${
 const ident = spawnSync('node', [file('scripts/release-identity.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
 if (ident.status !== 0) die(`release-identity.json isn't applied everywhere:\n${ident.stderr}`);
 const id = JSON.parse(read('release-identity.json'));
+// The architecture map has words for every server file and tool (the portal's /docs/architecture/ is made from it).
+const arch = spawnSync('node', [file('scripts/arch-map.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
+if (arch.status !== 0) die(`the architecture map is out of date (scripts/arch-map/content.mjs):\n${arch.stderr}`);
 const dirty = git('status', '--porcelain').stdout.trim();
 if (dirty && !o['allow-dirty'] && !dry) die(`uncommitted changes (commit them, or --allow-dirty):\n${dirty}`);
 const head = git('rev-parse', '--short', 'HEAD').stdout.trim();
@@ -134,6 +138,7 @@ if (!o['no-image']) {
 // ---------------------------------------------------------------- the control app, Kriya Host's portal files, the release assets
 run('sh', [file('deploy/one/panel/build.sh'), file('dist/panel')], { env: { ...process.env, KRIYA_PANEL_VERSION: version } });
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
+run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
 const assets = ['install.sh', 'install.ps1', 'reach.sh'];
 console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md, SHA256SUMS`);
 if (!dry) {
@@ -153,4 +158,5 @@ if (!dry) {
 if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
 console.log(`next (docs/RELEASING.md): the other arch (scripts/amd64-builder/remote-build.sh ${head}), scripts/layer-scan.sh on both,
   scripts/image-sources.sh IMAGE dist/sources-${version} --fetch, the throwaway checks; then, with approval only:
-  push ${id.image}/kriya-one:${version} (+ :latest)${(id.mirrors ?? []).map((m) => ` and the mirror ${m}/kriya-one`).join('')}, the tag v${version}, the GitHub Release (dist/release/*), scripts/portal.sh stage|host + the portal's deploy.`);
+  push ${id.image}/kriya-one:${version} (+ :latest)${(id.mirrors ?? []).map((m) => ` and the mirror ${m}/kriya-one`).join('')}, the tag v${version}, the GitHub Release (dist/release/*), scripts/portal.sh stage|host|arch (arch: the architecture map
+  of ${version} into the portal's site/docs/architecture/, committed there) + the portal's deploy.`);

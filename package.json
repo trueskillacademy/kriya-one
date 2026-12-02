@@ -15,6 +15,7 @@
     "test:browser": "node scripts/test.mjs browser",
     "test:tools": "node scripts/test.mjs tools",
     "test:changed": "node scripts/test.mjs --changed",
+    "arch-map": "node scripts/arch-map.mjs",
     "test:failed": "node scripts/test.mjs --failed",
     "coverage": "node scripts/coverage.mjs run",
     "ci:local": "node scripts/ci-local.mjs",
