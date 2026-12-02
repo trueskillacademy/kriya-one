@@ -191,6 +191,11 @@ test('first run on a Local model: models, Test, Test and use, Finish; no Claude 
   assert.deepEqual(v.running, { id: 'local', model: 'big-coder', effort: 'high', service: svc.id });
   assert.equal(v.restart, false);
   assert.equal((await api('/api/one/status')).body.engine, 'local');
+  // 0.4.9 R2: voice was set Off in setup: the browser's speech-to-text stays 'auto' (the recommendation), not a model
+  // written for it at the next start as if an older install had chosen one.
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ROOT, 'a', '.one', 'one.json'), 'utf8')).voice.browser.asr, 'auto');
+  assert.equal((await api('/api/one/state')).body.voice.browser.asr, 'auto');
+  assert.equal((await api('/api/one/state')).body.voice.mode, 'off');
   const { localEnv } = await import('../server/localproto.ts');
   const env = localEnv({ url: LLM, model: 'big-coder', token: 'sk-local-1' }, '/x');
   assert.deepEqual([env.ANTHROPIC_BASE_URL, env.ANTHROPIC_AUTH_TOKEN, env.ANTHROPIC_MODEL, env.ANTHROPIC_SMALL_FAST_MODEL], [LLM, 'sk-local-1', 'big-coder', 'big-coder']);

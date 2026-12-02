@@ -114,7 +114,8 @@ export function settleAutoStop(voice: OneState['voice'] | undefined, setupDone: 
  */
 export function settleAsr(voice: OneState['voice'], setupDone: boolean): OneState['voice'] {
   if (!setupDone || typeof voice.browser?.asr === 'string') return voice;
-  return { ...voice, browser: { ...(voice.browser ?? {}), asr: BASE_ASR } as BrowserVoice };
+  // Voice off (0.4.9 R2: chosen in setup, which wrote no model) never used the browser's models: it keeps 'auto'.
+  return { ...voice, browser: { ...(voice.browser ?? {}), asr: voice.mode === 'off' ? DEFAULT_ASR : BASE_ASR } as BrowserVoice };
 }
 
 let st: OneState | null = null;
@@ -819,7 +820,9 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     console.log(`kriya-one: voice mode ${was} → ${s.voice.mode} (${by})`);
     void oneServices.checkAll().catch(() => {}); // the speech services' cards: checked now, or "not used"
   };
-  if (b.mode === 'off') s.voice = { mode: 'off', asr: null, tts: null, ...(s.voice.browser ? { browser: s.voice.browser } : {}) };
+  // Off keeps the browser's choices, with its speech-to-text written as it is now ('auto' unless one was chosen), so a
+  // later start never takes the missing choice for an older install's and writes a model in (settleAsr; 0.4.9 R2).
+  if (b.mode === 'off') s.voice = { mode: 'off', asr: null, tts: null, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
   else if (b.mode === 'browser') {
     s.voice = { mode: 'browser', asr: s.voice.asr, tts: s.voice.tts, browser: checkBrowser(b.browser, s.voice.browser) };
     save();
@@ -836,7 +839,8 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     const tts = voiceOf('tts');
     if (!asr && !tts) throw new OneError('give the speech-to-text and text-to-speech addresses, or choose Off');
     // one.json keeps the defaults too: an image from before the registry still finds them (a rollback).
-    s.voice = { mode: 'servers', asr, tts, ...(s.voice.browser ? { browser: s.voice.browser } : {}) };
+    // The browser's speech-to-text written as it is now (the fallback's; 'auto' unless chosen), as for Off (R2).
+    s.voice = { mode: 'servers', asr, tts, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
   } else throw new OneError('mode is browser, servers or off');
   save();
   applyVoice();

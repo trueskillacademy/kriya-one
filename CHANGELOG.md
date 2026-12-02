@@ -21,6 +21,9 @@
   "done", its folder copied back (with what it wrote after finish) and the master told, once. A message sent
   meanwhile is typed into its turn, and a message to a finished worker resumes it (R12, R13). Claude Code on a
   joined machine also may not read a second Kriya Host's folder (its key), like ~/.kriya-host.
+- Voice: setup with voice Off (or Voice servers) keeps the browser's speech-to-text on "auto" (the model recommended
+  for each browser), as chosen: it no longer saves Moonshine base at the next start as if an older install had picked
+  it. An install already set up with voice Off and no choice written also settles on "auto" (R2).
 
 ## 0.4.8 (2026-12-02)
 
