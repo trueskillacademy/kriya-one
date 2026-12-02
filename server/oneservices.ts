@@ -506,10 +506,12 @@ export type Probe = {
  * second of silence, else (protocol auto, or openai) POST /v1/audio/transcriptions with the model GET /v1/models
  * lists; embedding: POST /v1/embeddings → its size; image: GET /v1/models or /health. No kind: the first of
  * /v1/voices (tts), /v1/transcribe or /v1/audio/transcriptions (asr), /v1/models (embedding when an id says "embed",
- * else llm) that answers.
+ * else llm) that answers. Health is the service's own path (`healthPathIn`, e.g. a video server's /ready) when it is a
+ * valid one, else /health.
  */
-export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, modelIn?: unknown, protocolIn?: unknown, languageIn?: unknown): Promise<Probe> {
+export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, modelIn?: unknown, protocolIn?: unknown, languageIn?: unknown, healthPathIn?: unknown): Promise<Probe> {
   const { typed, url } = normalizeUrl(rawUrl);
+  const hp = typeof healthPathIn === 'string' && healthPathIn.trim().startsWith('/') && PATH_RE.test(healthPathIn.trim()) ? healthPathIn.trim() : '/health';
   const given = kindIn !== undefined && kindIn !== null && kindIn !== '' ? checkKind(kindIn) : null;
   const wanted = checkModel(modelIn ?? '');
   const proto = checkProtocol(protocolIn);
@@ -518,7 +520,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
   const out: Probe = { ok: false, url: typed, kind: given, guessed: !given, reachable: false, ms: 0, notes: [] };
   let fail = '';
   const done = () => ((out.ms = Math.round(performance.now() - t0)), out);
-  let health = await call(url, typed, '/health', { headers: headersFor(token) });
+  let health = await call(url, typed, hp, { headers: headersFor(token) });
   // An OpenAI-style base (https://host/v1) answers nothing at /health: its /v1/models says it is there.
   if (health.error && /\/v1$/.test(url)) health = await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
   if (health.error) {
@@ -557,7 +559,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     }
     if (!kind) {
       out.kind = 'other';
-      out.notes.push(ok2(health) ? 'it answers /health but none of the speech, model or embedding APIs Kriya knows: added as “other”' : 'it answers, but none of the APIs Kriya knows');
+      out.notes.push(ok2(health) ? `it answers ${hp} but none of the speech, model or embedding APIs Kriya knows: added as “other”` : 'it answers, but none of the APIs Kriya knows');
       if (out.needsToken) out.error = NEEDS_TOKEN;
       out.ok = ok2(health) && !out.needsToken;
       return done();
@@ -661,7 +663,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     out.ok = (ok2(modelsA) || ok2(health)) && !out.needsToken;
   } else {
     out.ok = ok2(health) && !out.needsToken;
-    if (!ok2(health)) out.notes.push((fail = failed('GET /health', health)));
+    if (!ok2(health)) out.notes.push((fail = failed(`GET ${hp}`, health)));
   }
   if (out.needsToken) {
     out.ok = false;
@@ -685,7 +687,7 @@ export const foundOf = (p: Probe): Found => ({
 /** Test a saved service (its own token): the probe, kept on it. */
 export async function test(id: string): Promise<Probe> {
   const e = must(id);
-  const p = await probe(e.typed, e.kind, e.token, e.kind === 'tts' ? '' : e.model, e.kind === 'asr' ? e.protocol : undefined, e.kind === 'asr' ? e.language : undefined);
+  const p = await probe(e.typed, e.kind, e.token, e.kind === 'tts' ? '' : e.model, e.kind === 'asr' ? e.protocol : undefined, e.kind === 'asr' ? e.language : undefined, e.health_path);
   // The entry's own address (as the server calls it) wins over the typed one.
   const cur = get(id);
   if (cur) {
@@ -861,7 +863,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/services/probe' && method === 'POST') {
       const b = await ctx.readJson(req);
       noteTyped(b.url);
-      return ctx.json(res, 200, await probe(b.url, b.kind, checkToken(b.token), b.model, b.protocol, b.language)), true;
+      return ctx.json(res, 200, await probe(b.url, b.kind, checkToken(b.token), b.model, b.protocol, b.language, b.health_path)), true;
     }
     if (p === '/api/one/services' && method === 'POST') {
       const b = await ctx.readJson(req);
@@ -869,7 +871,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const old = b.id ? must(String(b.id)) : null;
       // A new address: what is there first (its kind when none is given, its API, models, voices).
       const moved = !old || (b.url && normalizeUrl(b.url).url !== old.url);
-      const pr = moved && b.probe !== false ? await probe(b.url ?? old!.typed, b.kind || old?.kind || undefined, b.token === undefined ? old?.token : checkToken(b.token), b.model, b.protocol ?? old?.protocol, b.language ?? old?.language) : null;
+      const pr = moved && b.probe !== false ? await probe(b.url ?? old!.typed, b.kind || old?.kind || undefined, b.token === undefined ? old?.token : checkToken(b.token), b.model, b.protocol ?? old?.protocol, b.language ?? old?.language, b.health_path || old?.health_path) : null;
       const kind = b.kind || old?.kind || (pr?.kind ?? undefined);
       const e = upsert({ ...b, kind }, 'user', pr ? foundOf(pr) : {});
       return ctx.json(res, 200, answer({ service: entryView(e), probe: pr })), true;

@@ -330,3 +330,92 @@ test('N5: voice "In this browser": the speech services are not checked, say why,
   const t2 = await svc.test('asr');
   assert.match(t2.error!, /^Granite Speech is added: Kriya One's firewall lets .* through after a restart\. Restart Kriya One$/);
 });
+
+// R7: a service that answers its own health path (a video server: 200 on /ready, 404 on /health) is up when it has one.
+const routeCall = async (p: string, method: string, body: unknown) => {
+  let out: { status: number; body: any } | null = null;
+  const ctx = { json: (_res: unknown, status: number, b: unknown) => void (out = { status, body: b }), readJson: async () => body };
+  assert.equal(await svc.route({} as http.IncomingMessage, {} as http.ServerResponse, p, method, ctx as any), true);
+  return out!;
+};
+const readyServer = (name: string) => fake(name, (req) => (req.url === '/ready' ? { json: { ok: true } } : null));
+
+test('R7 (d): no health path: the probe asks /health as before (404 there: reachable, not up); a bad path falls back to it', async () => {
+  const ready = await readyServer('ready-d');
+  try {
+    boot();
+    const p = await svc.probe(ready.url, 'other');
+    assert.equal(p.reachable, true);
+    assert.equal(p.ok, false);
+    assert.match(p.error!, /GET \/health/);
+    assert.ok(hits['ready-d']!.some((h) => h.startsWith('GET /health ')));
+    assert.ok(!hits['ready-d']!.some((h) => h.startsWith('GET /ready ')), 'no other path without one');
+    const bad = await svc.probe(ready.url, 'other', undefined, undefined, undefined, undefined, 'ready');
+    assert.equal(bad.ok, false, 'a path without a leading / is ignored: /health');
+    // An llm on an OpenAI-style base still falls back to /v1/models.
+    const o = await svc.probe(ollama.url + '/v1', 'llm');
+    assert.equal(o.reachable, true);
+  } finally {
+    ready.server.close();
+  }
+});
+
+test('R7 (c): probing and adding with health_path /ready: reachable and up, the path stored', async () => {
+  const ready = await readyServer('ready-c');
+  try {
+    boot();
+    const p = await svc.probe(ready.url, 'other', undefined, undefined, undefined, undefined, '/ready');
+    assert.equal(p.reachable, true);
+    assert.equal(p.ok, true, JSON.stringify(p));
+    const pr = await routeCall('/api/one/services/probe', 'POST', { url: ready.url, kind: 'other', health_path: '/ready' });
+    assert.equal(pr.body.ok, true, JSON.stringify(pr.body));
+    // No kind given: it answers /ready but no API Kriya knows → "other", up.
+    const g = await routeCall('/api/one/services/probe', 'POST', { url: ready.url, health_path: '/ready' });
+    assert.equal(g.body.kind, 'other');
+    assert.equal(g.body.ok, true, JSON.stringify(g.body));
+    // The panel's add (what `kriya services add --health-path /ready` sends).
+    const add = await routeCall('/api/one/services', 'POST', { url: ready.url, kind: 'other', label: 'Video', health_path: '/ready' });
+    assert.equal(add.body.probe.ok, true, JSON.stringify(add.body.probe));
+    assert.equal(svc.get('other')!.health_path, '/ready');
+    assert.equal(svc.get('other')!.lastCheck?.ok, true);
+  } finally {
+    ready.server.close();
+  }
+});
+
+test('R7 (a): Test of a saved entry with health_path /ready: up', async () => {
+  const ready = await readyServer('ready-a');
+  try {
+    boot();
+    svc.upsert({ url: ready.url, kind: 'other', label: 'Video', health_path: '/ready' }, 'user', { lastCheck: { ok: false, ms: 1, at: new Date().toISOString(), error: 'HTTP 404' } });
+    const t = await svc.test('other');
+    assert.equal(t.ok, true, JSON.stringify(t));
+    assert.equal(svc.get('other')!.lastCheck?.ok, true);
+    const tr = await routeCall('/api/one/services/other/test', 'POST', {});
+    assert.equal(tr.body.probe.ok, true);
+    // The health check agrees (it already used the path).
+    await svc.checkAll();
+    assert.equal(svc.get('other')!.lastCheck?.ok, true);
+  } finally {
+    ready.server.close();
+  }
+});
+
+test('R7 (b): an edit of a saved entry probes with its health path, or the one the edit gives', async () => {
+  const ready = await readyServer('ready-b');
+  const ready2 = await readyServer('ready-b2');
+  try {
+    boot();
+    svc.upsert({ url: ready.url, kind: 'other', label: 'Video', health_path: '/ready' }, 'user');
+    const ed = await routeCall('/api/one/services', 'POST', { id: 'other', url: ready2.url });
+    assert.equal(ed.body.probe.ok, true, JSON.stringify(ed.body.probe));
+    assert.equal(svc.get('other')!.health_path, '/ready');
+    assert.ok(hits['ready-b2']!.some((h) => h.startsWith('GET /ready ')));
+    const ed2 = await routeCall('/api/one/services', 'POST', { id: 'other', url: ready.url, health_path: '/health' });
+    assert.equal(ed2.body.probe.ok, false, 'the edit’s own path: /health answers 404');
+    assert.equal(svc.get('other')!.health_path, '/health');
+  } finally {
+    ready.server.close();
+    ready2.server.close();
+  }
+});

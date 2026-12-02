@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
+  not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
+
 ## 0.4.8 (2026-12-02)
 
 **The first public release of Kriya One, under the Apache License 2.0** (LICENSE, NOTICE, TRADEMARKS.md,
