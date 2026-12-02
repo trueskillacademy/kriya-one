@@ -238,3 +238,9 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 .card > * { min-width: 0; }
 /* The nav's search results: smaller than the home page's. */
 .s-nav ul.hits .tile-text b { font-size: 14px; }
+
+/* Settings → Vocabulary → Import a list (R11). */
+.vocab-import { margin-top: 12px; }
+.vocab-import textarea { display: block; width: 100%; min-height: 8rem; max-height: 24rem; resize: vertical; font-size: 13px; margin: 6px 0; }
+.vocab-import .row { justify-content: space-between; }
+.vocab-import .err { color: var(--ts-danger, var(--ts-red)); }

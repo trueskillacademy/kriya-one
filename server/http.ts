@@ -661,7 +661,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const b = await readJson(req);
     if (b.decision !== 'approve' && b.decision !== 'changes') throw new HttpError(400, 'decision is approve or changes');
     const via = b.voice === true ? (b.via === 'chat' ? 'chat' : 'voice') : undefined;
-    return json(res, 200, canvas.decide(m[1], b.decision, b.comment ?? null, b.voice === true, via));
+    return json(res, 200, canvas.decide(m[1], b.decision, b.comment ?? null, b.voice === true, via, b.unticked));
   }
 
   // Review mode, from a panel (the agent has the review_mode verb): every panel of this agent follows.

@@ -561,11 +561,16 @@ export const VERBS: Record<string, Verb> = {
     },
   },
   vocab_suggest: {
-    description: 'Propose a word for speech recognition (a name or jargon the transcripts keep getting wrong), with what it was misheard as. The user approves it first; nothing is added without that. End your turn after asking.',
-    input: { term: z.string().min(1).max(60).describe('The word as it should be written, e.g. "Kriya"'), sounds_like: z.array(z.string().max(60)).max(12).optional().describe('What it was transcribed as, e.g. ["Kria", "Discria"]'), reason: z.string().max(300).optional() },
+    description: 'Propose words for speech recognition (names or jargon the transcripts keep getting wrong), with what each was misheard as: one word (term, sounds_like) or a whole list (words: [{term, sounds_like}], up to 200). A list is ONE approval card showing every word (the user approves all, rejects, or unticks some); nothing is added before that. Soon after you read untrusted content each word is approved on its own, at most 5 at a time. End your turn after asking. A long list the user has: they can also paste it in Settings → Vocabulary → Import a list.',
+    input: {
+      term: z.string().min(1).max(60).optional().describe('One word as it should be written, e.g. "Kriya"'),
+      sounds_like: z.array(z.string().max(60)).max(12).optional().describe('What it was transcribed as, e.g. ["Kria", "Discria"]'),
+      words: z.array(z.object({ term: z.string().min(1).max(60), sounds_like: z.array(z.string().max(60)).max(12).optional() })).max(200).optional().describe('A whole list in one approval, e.g. [{term: "Kriya", sounds_like: ["Kria"]}, {term: "Acme Bakes"}]'),
+      reason: z.string().max(300).optional(),
+    },
     roles: masterOnly,
     enabled: workEnabled,
-    run: (a) => vocab.suggest(a),
+    run: (a, c) => vocab.suggest(a, c.session),
   },
   // ---- the in-app help (help.ts, web/help/): the user asks how to do something in Kriya.
   help_lookup: {

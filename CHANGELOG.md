@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Vocabulary without dozens of approval cards: `vocab_suggest` takes a whole list (`words: [{term, sounds_like}]`)
+  and asks ONE approval that shows every word with a tick box (approve all, reject, or untick some; the assistant is
+  told which were left out). Soon after the assistant read untrusted content each word still asks on its own (at
+  most 5), and a word that touches "approve" and the other words approvals are decided with is flagged on the card.
+  Settings → Vocabulary → **Import a list**: paste or pick a file (a Markdown table "Word | Sounds like", or lines
+  "word: a, b"), previewed, then merged in (R11).
 - The assistant's `service_add` takes a `health_path` too (e.g. /ready): its probe asks that path and the service it
   adds keeps it, as Settings and `--health-path` already do (R7c).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),

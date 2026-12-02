@@ -376,6 +376,19 @@ body.compact-bar .clock { display: none; }
 .card .warnings { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .card .warn { padding: 6px 8px; border-radius: var(--ts-radius-xs); background: var(--ts-warning-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-warning) 40%, transparent); font-size: 12.5px; line-height: 1.4; }
 .approval-bar .warn-flag { color: var(--ts-warning); font-weight: 600; cursor: help; }
+/* A list approved in one go (vocab_suggest's words, R11): a tick box each; the user unticks the ones to leave out. */
+.card .ticklist { margin: 0 0 10px; padding: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-xs); background: var(--ts-surface); }
+.card .ticklist legend { display: flex; gap: 10px; align-items: center; width: 100%; padding: 6px 8px; border-bottom: 1px solid var(--ts-border); float: left; }
+.card .ticklist legend + ul { clear: both; }
+.card .ticklist summary { padding: 6px 8px; cursor: pointer; }
+.card .ticklist ul { list-style: none; margin: 0; padding: 4px 0; max-height: 14rem; overflow-y: auto; overscroll-behavior: contain; }
+.card .ticklist li { padding: 0 8px; }
+.card .ticklist label { display: flex; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; min-height: 28px; }
+.card .ticklist legend label { font-weight: 600; padding: 0; }
+.card .ticklist legend span { margin-left: auto; }
+.card .ticklist input[type="checkbox"] { flex: none; min-width: 0; accent-color: var(--ts-accent, currentColor); }
+.card .ticklist li.left { color: var(--ts-text-muted); }
+@media (pointer: coarse) { .card .ticklist label { min-height: 44px; } }
 .blocked-img { color: var(--ts-text-muted); font-style: italic; }
 
 .status-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: var(--ts-radius-xs); font: 500 11.5px/1.6 var(--mono); background: var(--ts-surface-sunken); color: var(--ts-text-muted); border: 1px solid var(--ts-border); white-space: nowrap; }

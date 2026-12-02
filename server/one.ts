@@ -778,6 +778,20 @@ async function saveVocab(terms: unknown) {
   }
 }
 
+/** Settings → Vocabulary → Import a list: onework.importVocabList (the CLI's too), or only its parse for a preview. */
+async function importVocab(b: { text?: unknown; preview?: unknown }) {
+  const [w, v, work] = await Promise.all([import('./onework.ts'), import('./vocab.ts'), import('./localwork.ts')]);
+  try {
+    if (b?.preview === true) return { preview: true, terms: w.parseVocabList(b.text) };
+    const out = w.importVocabList(b?.text);
+    await v.refreshVocab(true);
+    return out;
+  } catch (e) {
+    if (e instanceof work.WorkError) throw new OneError(e.message, e.status);
+    throw e;
+  }
+}
+
 /** The default asr / tts service of the registry as a voice server (what "use my servers" uses). */
 function voiceOf(kind: 'asr' | 'tts'): Voice | null {
   const e = oneServices.defaultOf(kind);
@@ -1440,6 +1454,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Settings → Vocabulary: the user's own words for speech recognition (onework.ts); the voice reads GET /api/vocab.
     if (p === '/api/one/vocab' && method === 'GET') return ctx.json(res, 200, (await import('./onework.ts')).readVocab()), true;
     if (p === '/api/one/vocab' && (method === 'PUT' || method === 'POST')) return ctx.json(res, 200, await saveVocab((await ctx.readJson(req)).terms)), true;
+    // Import a list (R11): {text} merged in; {text, preview: true} only parsed (what the dialog shows before Import).
+    if (p === '/api/one/vocab/import' && method === 'POST') return ctx.json(res, 200, await importVocab(await ctx.readJson(req))), true;
     if (p === '/api/one/phones' && method === 'GET') return ctx.json(res, 200, onePhones.list()), true;
     if (p === '/api/one/phones' && method === 'POST') return ctx.json(res, 200, onePhones.pair((await ctx.readJson(req)).name)), true;
     if (p === '/api/one/phones/address' && method === 'POST') return onePhones.setAddress((await ctx.readJson(req)).address), ctx.json(res, 200, onePhones.list()), true;

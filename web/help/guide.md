@@ -102,7 +102,9 @@ Settings → **Voice & speech** → **Voice**:
 - **Off**: type only.
 
 **Vocabulary** holds names and words speech recognition should get right (and what they are misheard as). The
-assistant may suggest one; it is added only when you approve. The microphone needs HTTPS or this computer itself
+assistant may suggest some: a whole list is one approval card, where you untick any you don't want (right after it read
+outside content, such as a web page, each word asks on its own). **Import a list** in Settings → Vocabulary takes a
+pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs HTTPS or this computer itself
 (see [Other devices (HTTPS)](#other-devices-https)).
 
 ### The Settings menu (sliders)

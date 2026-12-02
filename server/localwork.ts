@@ -101,7 +101,8 @@ function oneWorkSection(cards = true): string {
 
 You and the user share a task board (Inbox, To do, Doing, Review, Done), empty so far: \`task_create\`, \`task_list\`,
 \`task_board_show\` (the canvas); use it for work that takes more than one sitting. **Vocabulary**: when a name keeps
-being misheard, propose it with \`vocab_suggest({term, sounds_like})\` (added only if the user approves).
+being misheard, propose it with \`vocab_suggest({term, sounds_like})\`; several at once as one list,
+\`vocab_suggest({words: [{term, sounds_like}, …]})\`: one approval (added only if the user approves).
 
 `;
   return `## Your task board and vocabulary
@@ -116,7 +117,8 @@ the user should see or pick up, on a card; automation workers can add cards too 
 start on board events (a card moved, assigned, overdue). Links are files in /shared.
 
 **Vocabulary.** Speech recognition uses the user's own words (Kriya One settings → Vocabulary). When a name keeps
-being misheard, propose it with \`vocab_suggest({term, sounds_like})\`; it is added only if the user approves.
+being misheard, propose it with \`vocab_suggest({term, sounds_like})\`, or several in one list with
+\`vocab_suggest({words: [{term, sounds_like}, …]})\` (one approval for all); added only if the user approves.
 
 `;
 }
