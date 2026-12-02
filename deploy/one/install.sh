@@ -1421,10 +1421,17 @@ cli_status_json() {
   fi
   _get() { printf '%s' "$_st" | sed -nE "s/.*\"$1\":(true|false|\"[^\"]*\").*/\1/p" | tr -d '"'; }
   _b() { case "$1" in true|false) echo "$1" ;; *) echo null ;; esac; }
-  printf '{"name":%s,"display":%s,"docker":true,"engineCmd":%s,"installed":%s,"saved":%s,"state":%s,"health":%s,"since":%s,"version":%s,"image":%s,"port":%s,"url":%s,"otherUrl":%s,"engine":%s,"pending":%s,"setupDone":%s,"kept":%s,"data":%s,"memory":%s,"cpus":%s,"bind":%s,"cli":%s,"cliRev":%s}\n' \
+  # The control app (KRIYA_ONE_PANEL=1, its page on 127.0.0.1 behind its token) shows the setup code while setup isn't
+  # finished, for another device (0.4.9 R6); nothing else gets it here (kriya-one open prints it in a terminal).
+  _sc=""
+  if [ "${KRIYA_ONE_PANEL:-}" = 1 ] && [ "$(_get pending)" = true ]; then
+    _code=$($ENGINE logs "$CNAME" 2>&1 | sed -n 's/.*first-run setup code: \([A-Z0-9]\{4\}-[A-Z0-9]\{4\}\).*/\1/p' | tail -1)
+    [ -z "$_code" ] || _sc=",\"setupCode\":\"$_code\""
+  fi
+  printf '{"name":%s,"display":%s,"docker":true,"engineCmd":%s,"installed":%s,"saved":%s,"state":%s,"health":%s,"since":%s,"version":%s,"image":%s,"port":%s,"url":%s,"otherUrl":%s,"engine":%s,"pending":%s,"setupDone":%s,"kept":%s,"data":%s,"memory":%s,"cpus":%s,"bind":%s,"cli":%s,"cliRev":%s%s}\n' \
     "$(jstr "$NAME")" "$(jstr "${DISPLAY_NAME:-}")" "$(jstr "$ENGINE")" "$_inst" "$([ -f "$ENVFILE" ] && echo true || echo false)" "$(jstr "$_state")" "$(jstr "$_health")" "$(jstr "$_since")" \
     "$(jstr "$_v")" "$(jstr "$_img")" "${PORT:-null}" "$(jstr "${PORT:+http://localhost:$PORT/}")" "$(jstr "$(remote_url)")" "$(jstr "$(_get engine)")" "$(_b "$(_get pending)")" "$(_b "$(_get setupDone)")" \
-    "$(jstr "$_kept")" "$(jstr "$KDIR/$NAME")" "$(jstr "${MEMORY:-}")" "$(jstr "${CPUS:-all}")" "$(jstr "${BIND:-127.0.0.1}")" "$(jstr "$0")" "$CLI_REV"
+    "$(jstr "$_kept")" "$(jstr "$KDIR/$NAME")" "$(jstr "${MEMORY:-}")" "$(jstr "${CPUS:-all}")" "$(jstr "${BIND:-127.0.0.1}")" "$(jstr "$0")" "$CLI_REV" "$_sc"
 }
 
 # kriya-one menu: everything as a numbered menu in the terminal (the control app's fallback).

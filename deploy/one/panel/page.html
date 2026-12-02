@@ -67,6 +67,17 @@ input { font: 14px/1.2 var(--sans); padding: 9px 10px; border-radius: 8px; borde
 .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
 a { color: var(--primary); }
 @media (prefers-color-scheme: dark) { a { color: #8FA6F0; } }
+/* The setup code (0.4.9 R6): while setup isn't finished, for another device. The Copy button's bubble is its live region. */
+.setup { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.setup .code { font: 600 26px/1 var(--mono); letter-spacing: .12em; padding: 12px 16px; border-radius: var(--r); background: var(--sunken); border: 1px solid var(--border); user-select: all; }
+.copy { position: relative; display: inline-flex; }
+.copy-button { min-inline-size: 24px; min-block-size: 24px; }
+.copy-button[data-copied] { border-color: var(--success); color: var(--success); }
+.copy-button[data-failed] { border-color: var(--danger); color: var(--danger); }
+.copy .tip { position: absolute; inset-block-end: calc(100% + 6px); inset-inline-start: 50%; translate: -50% 0; white-space: nowrap; padding: 4px 8px; border-radius: 6px;
+  font: 600 12px/1.2 var(--sans); background: var(--text); color: var(--surface); opacity: 0; transition: opacity .15s; pointer-events: none; }
+.copy .tip:not(:empty) { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .copy .tip { transition: none; } }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -85,6 +96,18 @@ a { color: var(--primary); }
       <div><p class="state" id="state">Checking…</p><div class="muted" id="statehint"></div></div>
     </div>
     <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section class="card" id="setupcard" aria-labelledby="setup-h" hidden>
+    <h2 id="setup-h">Setup code</h2>
+    <div class="setup">
+      <code class="code" id="setupcode"></code>
+      <span class="copy">
+        <button type="button" class="copy-button" id="copycode" command="--copy" commandfor="setupcode" aria-describedby="setup-why">Copy</button>
+        <span class="tip" role="status"></span>
+      </span>
+    </div>
+    <p class="hint" id="setup-why">Setup isn’t finished yet. The code is only needed from another device: on this computer, Open Kriya One finishes it without one.</p>
   </section>
 
   <section class="card">
@@ -166,6 +189,10 @@ function render() {
   const dot = $('dot'); dot.className = 'dot ' + (healthy ? 'ok' : running ? 'warn' : installed ? 'bad' : '');
   $('state').textContent = !S ? 'Checking…' : !docker ? 'Docker isn’t running' : !installed ? 'Not installed' : healthy ? 'Running' : running ? 'Starting…' : s.state === 'exited' || s.state === 'created' ? 'Stopped' : s.state;
   $('statehint').textContent = healthy ? (s.pending ? 'Setup isn’t finished yet: Open Kriya One to finish it.' : 'Kriya One answers on this computer.') : running ? 'It is starting: this takes up to a minute.' : installed ? 'Start it to use Kriya One.' : '';
+  // The setup code: only while setup isn't finished (the control app passes it on only then), hidden once it is.
+  const code = healthy && s.pending === true && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(s.setupCode || '') ? s.setupCode : '';
+  $('setupcard').hidden = !code;
+  if ($('setupcode').textContent !== code) $('setupcode').textContent = code;
   const f = $('facts'); f.replaceChildren();
   if (installed) {
     f.append(fact('Version', s.version), fact('Address', s.url, true), fact('Engine', ENGINES[s.engine] || s.engine || (running ? '' : 'shown when running')));
@@ -194,6 +221,32 @@ function render() {
   $('rollback').title = s.kept ? `Back to ${s.kept}` : 'Nothing to roll back to yet';
   $('foot').textContent = `kriya-one command: ${s.cli || '?'} · control app ${s.panel || ''} · this page is on 127.0.0.1 only and closes a few minutes after you close it.`;
 }
+// Copy (the setup code): Invoker Commands (command="--copy"), else a click; the bubble says Copied or Copy failed.
+const copyTimers = new WeakMap();
+let lastCopyMsg = '';
+function copyReport(button, ok) {
+  const tip = button.nextElementSibling;
+  clearTimeout(copyTimers.get(button));
+  button.removeAttribute('data-copied'); button.removeAttribute('data-failed');
+  let msg = ok ? 'Copied' : 'Copy failed: select the code and copy it';
+  if (msg === lastCopyMsg) msg += '\u00A0'; // VoiceOver skips a message the same as the last one
+  lastCopyMsg = msg;
+  tip.textContent = '';
+  button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+  requestAnimationFrame(() => (tip.textContent = msg));
+  copyTimers.set(button, setTimeout(() => { button.removeAttribute('data-copied'); button.removeAttribute('data-failed'); tip.textContent = ''; }, 2000));
+}
+async function copyText(button, target) {
+  const text = target.innerText.trim();
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); copyReport(button, true); } catch { copyReport(button, false); }
+}
+if ('CommandEvent' in window) document.addEventListener('command', (e) => { if (e.command === '--copy') copyText(e.source, e.target); }, true);
+else document.addEventListener('click', (e) => {
+  if (e.defaultPrevented) return;
+  const b = e.target.closest('button[command="--copy"]'); const t = b && document.getElementById(b.getAttribute('commandfor'));
+  if (t) copyText(b, t);
+});
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 async function poll() {

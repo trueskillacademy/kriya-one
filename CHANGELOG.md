@@ -24,6 +24,10 @@
 - Voice: setup with voice Off (or Voice servers) keeps the browser's speech-to-text on "auto" (the model recommended
   for each browser), as chosen: it no longer saves Moonshine base at the next start as if an older install had picked
   it. An install already set up with voice Off and no choice written also settles on "auto" (R2).
+- "Kriya One Server" (the control app) shows the setup code while setup isn't finished: the code, a Copy button and
+  "only needed from another device", so nobody needs the terminal or the logs to find it; it is gone once setup is
+  done. `kriya-one status --json` adds `setupCode` only for the control app (KRIYA_ONE_PANEL=1) and only while setup
+  is pending (install.sh and install.ps1); the app passes it to its page (127.0.0.1, behind its token) only then (R6).
 
 ## 0.4.8 (2026-12-02)
 

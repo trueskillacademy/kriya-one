@@ -130,3 +130,36 @@ func TestArgs(t *testing.T) {
 		t.Error("colours are dropped")
 	}
 }
+
+// 0.4.9 R6: the setup code reaches the page only while setup isn't finished (pending), whatever the command says.
+func TestSetupCodeOnlyWhilePending(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake kriya-one is a shell script")
+	}
+	for _, c := range []struct {
+		status string
+		want   any
+	}{
+		{`{"name":"therapist","installed":true,"state":"running","pending":true,"setupDone":false,"setupCode":"ABCD-EF23"}`, "ABCD-EF23"},
+		{`{"name":"therapist","installed":true,"state":"running","pending":false,"setupDone":true,"setupCode":"ABCD-EF23"}`, nil},
+		{`{"name":"therapist","installed":true,"state":"running","setupCode":"ABCD-EF23"}`, nil},
+		{`{"name":"therapist","installed":true,"state":"running","pending":true,"setupCode":"<b>x</b>"}`, nil},
+	} {
+		cli := filepath.Join(t.TempDir(), "kriya-one")
+		if err := os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$KRIYA_ONE_PANEL\" = 1 ] || exit 9\necho '"+c.status+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := &Panel{Name: "therapist", CLI: cli, Token: "tok", run: cliCommand(cli), jobs: map[int]*Job{}}
+		var s map[string]any
+		w := do(p, "GET", "127.0.0.1:5000", "/tok/api/status", "", nil)
+		if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || s["name"] != "therapist" {
+			t.Fatalf("status: %s", w.Body.String())
+		}
+		if s["setupCode"] != c.want {
+			t.Errorf("%s: setupCode %v, want %v", c.status, s["setupCode"], c.want)
+		}
+	}
+	if w := do(newPanel(t), "GET", "127.0.0.1:5000", "/tok/", "", nil); !strings.Contains(w.Body.String(), "only needed from another device") {
+		t.Error("the page says the code is only needed from another device")
+	}
+}

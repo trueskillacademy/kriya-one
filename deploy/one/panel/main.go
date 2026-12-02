@@ -58,6 +58,7 @@ var actions = map[string][]string{
 var (
 	namePat  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 	imagePat = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
+	codePat  = regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}$`)
 )
 
 // Panel is one instance's control app.
@@ -257,6 +258,10 @@ func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		probe["panel"] = version
+		// The setup code (0.4.9 R6): shown on this page only while setup isn't finished, and only as a code.
+		if c, _ := probe["setupCode"].(string); probe["pending"] != true || !codePat.MatchString(c) {
+			delete(probe, "setupCode")
+		}
 		p.mu.Lock()
 		if p.busy != nil && !p.busy.Done {
 			probe["busy"] = map[string]any{"id": p.busy.ID, "action": p.busy.Action}

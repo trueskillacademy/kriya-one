@@ -139,6 +139,8 @@ function ConvertTo-KriyaOneStatusJson([hashtable]$s) {
     else { $v = [string]$v }
     $o[$k] = $v
   }
+  # The control app's setup code (0.4.9 R6): only while setup is pending, a key of its own at the end.
+  if ($s['pending'] -eq $true -and "$($s['setupCode'])" -match '^[A-Z0-9]{4}-[A-Z0-9]{4}$') { $o['setupCode'] = [string]$s['setupCode'] }
   ConvertTo-Json -InputObject $o -Compress
 }
 # The same when Docker isn't running: what starts it (the control app shows it), and exit 0.
@@ -1325,6 +1327,12 @@ function Install-KriyaOne {
           $s.health = 'healthy'
           foreach ($k in 'engine', 'pending', 'setupDone') { if ($st.PSObject.Properties[$k]) { $s[$k] = $st.$k } }
           $s.engine = [string]$s.engine
+          # The control app (KRIYA_ONE_PANEL=1, its page on 127.0.0.1 behind its token) shows the setup code while
+          # setup isn't finished, for another device (0.4.9 R6); nothing else gets it here.
+          if ($env:KRIYA_ONE_PANEL -eq '1' -and $s.pending -eq $true) {
+            $logs = (Eng @('logs', $CName) 2>&1 | Out-String)
+            $s.setupCode = ([regex]::Matches($logs, 'first-run setup code: ([A-Z0-9]{4}-[A-Z0-9]{4})') | Select-Object -Last 1 | ForEach-Object { $_.Groups[1].Value })
+          }
         } else { $s.health = 'starting' }
       }
       $s.kept = [string](Names "$([regex]::Escape("kriya-one-$Name-old-"))[0-9-]+" | Where-Object { $_ } | Sort-Object | Select-Object -Last 1)

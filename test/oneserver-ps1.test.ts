@@ -157,13 +157,17 @@ Get-KriyaOneCheatSheet 'assistant' '' ' --name assistant' 'C:\\A\\Kriya\\bin'
 '---'
 ConvertTo-KriyaOneStatusJson @{ name = 'therapist'; display = 'Therapist'; docker = $true; engineCmd = 'docker'; installed = $true; saved = $true; state = 'running'; health = 'healthy'; port = '8810'; url = 'http://localhost:8810/'; pending = $false; setupDone = $true; engine = 'agy'; cliRev = 2; data = 'C:\\K\\therapist' }
 ConvertTo-KriyaOneStatusJson @{ name = 'x'; port = ''; pending = 'nope'; cliRev = 2 }
+'---'
+ConvertTo-KriyaOneStatusJson @{ name = 'x'; pending = $true; setupCode = 'ABCD-EF23'; cliRev = 2 }
+ConvertTo-KriyaOneStatusJson @{ name = 'x'; pending = $false; setupCode = 'ABCD-EF23'; cliRev = 2 }
+'---'
 ConvertTo-KriyaOneDockerDownJson 'therapist' 'Therapist' "Docker isn't running. Start Docker Desktop, wait for it to say it is running, then try again." $true 'C:\\A\\kriya-one.ps1' 2
 "re=$(Get-KriyaOneReinstall $true $true) $(Get-KriyaOneReinstall $true $false) $(Get-KriyaOneReinstall $false $true) $(Get-KriyaOneReinstall $false $false)"
 "newer=$(@(@('0.4.8', '0.4.8-rc.5'), @('0.4.8-rc.5', '0.4.8'), @('0.4.8-rc.5', '0.4.8-rc.4'), @('0.4.8-rc.10', '0.4.8-rc.9'), @('0.4.8-rc.4', '0.4.8-rc.4'), @('v0.10.0', '0.9.9'), @('0.4.7', '0.4.8-rc.1'), @('0.4.8-rc.1', '0.4.7')) | ForEach-Object { Test-KriyaOneNewer $_[0] $_[1] })"
 "img=$(Get-KriyaOneReinstallImage '' 'ghcr.io/trueskillacademy/kriya-one:0.4.7') $(Get-KriyaOneReinstallImage '' 'ghcr.io/trueskillacademy/kriya-one:v0.4.7-rc.1') $(Get-KriyaOneReinstallImage '' 'ghcr.io/trueskillacademy/kriya-one:edge') $(Get-KriyaOneReinstallImage 'mine:1.2' 'ghcr.io/trueskillacademy/kriya-one:0.4.7') $(Get-KriyaOneReinstallImage '' 'localhost:5000/k:0.4.7') $(Get-KriyaOneReinstallImage '' 'localhost:5000/k')"
 `);
   assert.equal(r.status, 0, r.stderr);
-  const [coach, asst, rest] = r.stdout.split('---\n');
+  const [coach, asst, rest, codes, tail] = r.stdout.split('---\n');
   const c = coach!.trimEnd().split('\n');
   assert.equal(c[0], 'Your Kriya One "Coach": the kriya-one command');
   assert.equal(c.length, 15, 'a header, 13 commands, where it lives');
@@ -174,7 +178,13 @@ ConvertTo-KriyaOneDockerDownJson 'therapist' 'Therapist' "Docker isn't running. 
   const a = asst!.trimEnd().split('\n');
   assert.equal(a[0], 'Your Kriya One: the kriya-one command (add --name assistant to each)');
   assert.match(a[14]!, /"Kriya One Server" on your Desktop and in the Start menu \(or: kriya-one panel --name assistant\)\.$/);
-  const [j1, j2, j3] = rest!.split('\n');
+  const [j1, j2] = rest!.split('\n');
+  const [j3] = tail!.split('\n');
+  // 0.4.9 R6: the setup code (the control app's, while setup is pending) is a key of its own at the end, only then.
+  const [c1, c2] = codes!.trimEnd().split('\n').map((l) => JSON.parse(l));
+  assert.equal(c1.setupCode, 'ABCD-EF23');
+  assert.equal(Object.keys(c1).at(-1), 'setupCode');
+  assert.equal(c2.setupCode, undefined);
   const o1 = JSON.parse(j1!);
   assert.deepEqual(Object.keys(o1), ['name', 'display', 'docker', 'engineCmd', 'installed', 'saved', 'state', 'health', 'since', 'version', 'image', 'port', 'url', 'otherUrl', 'engine', 'pending', 'setupDone', 'kept', 'data', 'memory', 'cpus', 'bind', 'cli', 'cliRev'], 'install.sh\'s keys, in its order');
   assert.equal(o1.port, 8810);
@@ -324,6 +334,12 @@ test('pwsh: status --json (running, stopped, Docker down) and every command the 
   assert.equal(j.cli, path.join(b.bin, 'kriya-one.ps1'));
   // Without --name (the only one) too: the control app asks that way when it wasn't given one.
   assert.equal(JSON.parse(b.panel(['status', '--json']).stdout).name, 'therapist');
+  assert.equal(j.setupCode, undefined, 'set up: no setup code');
+  // 0.4.9 R6: while setup is pending, the control app (KRIYA_ONE_PANEL=1) gets the setup code from the log; nothing else.
+  b.status({ mode: 'one', pending: true });
+  assert.equal(JSON.parse(b.panel(['status', '--json', '--name', 'therapist']).stdout).setupCode, 'ABCD-EF23');
+  assert.equal(JSON.parse(b.run(['status', '--json', '--name', 'therapist'], { cli: true }).stdout).setupCode, undefined);
+  b.status(SET_UP);
 
   // The control app's actions, each as it runs them (KRIYA_ONE_YES=1, no stdin), with output on stdout/stderr.
   const ok = (args: string[], re: RegExp, env: Record<string, string> = {}) => {
