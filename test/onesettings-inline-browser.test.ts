@@ -327,7 +327,8 @@ test('Voice: "In this browser" in tabs, the model tiles side by side, one Save f
   // Not a Mac, and no WebGPU here (headless Chromium: the self-test fails): Moonshine base is the one recommended.
   assert.equal(await card.locator('[data-pane=asr] [data-model=moonshine-base] .pill.rec').count(), 1);
   assert.equal(await card.locator('[data-pane=asr] .pill.rec').count(), 1);
-  assert.ok((await card.boundingBox())!.height < 1350, 'no taller than a screen and a half');
+  // 0.4.10 (G1): + the "This computer: … graphics — …" line above the choices (~30 px; 1,352 px here with it).
+  assert.ok((await card.boundingBox())!.height < 1390, 'no taller than a screen and a half');
   // 0.4.8: "Automatic" (the model recommended for each browser) on its own row above them, chosen on a new install.
   assert.equal(await card.locator('[data-pane=asr] input[name=bv-asr][value=auto]').isChecked(), true);
   assert.match((await card.locator('[data-pane=asr] [data-model=auto]').textContent()) ?? '', /The best for each browser: here Moonshine base/);

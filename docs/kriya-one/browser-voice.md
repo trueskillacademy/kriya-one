@@ -30,9 +30,28 @@ VAD (2 MB, WASM).
 (`recommendAsr()` in `web/browservoicelib.js`, `recommendHere()` / `asrModel()` in `web/browservoice.js`), so a phone
 and a desktop on the same install each get what suits them:
 
-- **English** (0.4.9 V5): **Parakeet 110M** (NVIDIA Parakeet TDT-CTC 110M, the int4 ONNX build by mewse, CC BY 4.0)
-  where the WebGPU self-test (`gpuBench()`) passes (≥ `GPU_SELFTEST_GFLOPS`, 100); **Moonshine base** where it fails
-  or found a software GPU, or where Parakeet 110M ran slowly or broke here. On 500 real Indian-English clips it had
+- **The GPU tier** (0.4.10, G1): `gpuTier()` in `web/browservoicelib.js` rates this browser's GPU **none / weak / mid
+  / strong** from more than one number: the adapter (`web/gpucheck.js` `adapterProfile()`: vendor and architecture,
+  the fallback adapter, `shader-f16`, `maxBufferSize`, `maxStorageBufferBindingSize`), the quick self-test
+  (`gpuBench()`), a ~3.5 s **sustained check** (`sustainedCheck()`: the same matmul kept busy two batches deep, with
+  the page's frame times measured before and during, and the first and last thirds compared for throttling), the RAM
+  (what the user says under Advanced, else `navigator.deviceMemory`), and real takes (Parakeet 110M slow or broken
+  here). Sustained throughput < 250 GFLOP/s is weak, < 800 mid, else strong (measured: the desk's Intel UHD, i3-1215U,
+  98; NVIDIA GB10 2,250–2,380; SwiftShader 1). Then each signal can only lower it: older integrated Intel graphics
+  (`gen-*`, `gen-12lp`: HD, UHD, Iris Xe) are weak unless they sustain 250+ with 16 GB+ said; other integrated
+  graphics are at most mid; frame p95 33 ms over the page's own, or 20 % of frames over 50 ms, while loaded is weak
+  (17 ms / 5 %: at most mid); the last third under 60 % of the first is at most mid; under 8 GB of RAM is weak; strong
+  needs 16 GB+ known (except on a discrete GPU) and 1 GiB buffers. Without the sustained check the quick self-test
+  rates it provisionally (strong only for a discrete or unified GPU ≥ 1,000); without either, weak (mid on a Mac).
+  Settings → Voice and the setup's Voice step run the sustained check once per GPU and browser version (`gpuKey()`;
+  `kriya-one.gpu-check`), say the result plainly ("This computer: integrated Intel graphics — light models only"),
+  why under Advanced, with **Check again**; a heavy model's card says when it is too heavy here (still selectable).
+  The capability API for heavy opt-in models: `gpuTierHere()` in `web/browservoice.js` (`{tier, name, line, reasons,
+  offers, f16, …}`; `offers` is `['rumble-2-flash']` on a strong GPU) and `fitsHere(tier, {minTier, f16})`.
+- **English** (0.4.9 V5; 0.4.10 the tier): **Parakeet 110M** (NVIDIA Parakeet TDT-CTC 110M, the int4 ONNX build by
+  mewse, CC BY 4.0) on a **mid or strong** GPU; **Moonshine base** on a weak one (the self-test under
+  `GPU_SELFTEST_GFLOPS`, 100, included), a software GPU, or where Parakeet 110M ran slowly or broke here. On a strong
+  GPU heavy models are offered too, never picked. On 500 real Indian-English clips it had
   14.4 % WER against Moonshine base's 17.5 % (worse on Indian names). It says numbers as words: `spokenNumbers()`
   puts digits where it is safe ("twenty five" → "25", PIN codes, years, "25th", "25%"; single numbers under ten stay
   words). A user who chose a model keeps it. On a **Mac with Apple silicon** (`appleSilicon()`: `navigator.userAgentData.platform`
@@ -49,8 +68,8 @@ and a desktop on the same install each get what suits them:
   the first take loads speech-to-text. It previews every 3 s instead of 1.5 s while listening, and after
   `ASR_IDLE_MS` (2 min) without a take its ONNX sessions are released (`releaseAsr()`, the worker's `unload`); the next
   take loads it again from the browser's cache.
-- **Not English** (the "Language you speak" setting): Whisper large-v3-turbo where the GPU carries it (the WebGPU
-  self-test, `gpuBench()`, ≥ 1,000 GFLOP/s, or an fp16 GPU ≥ 400 with 16 GB+ RAM), else Whisper base.
+- **Not English** (the "Language you speak" setting): Whisper large-v3-turbo where the GPU carries it (a strong tier,
+  or a mid one with fp16, a self-test ≥ 400 and 16 GB+ RAM), else Whisper base.
 - A model that needs WebGPU on a browser without it gives way to Moonshine base (`asrFor`), unless **WASM** is chosen
   under Advanced (then it runs there, ~0.4 s per second of audio).
 

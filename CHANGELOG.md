@@ -51,6 +51,18 @@
   change in place (with "show the live view" while it waits), and the panel adds no card, toast, updates pill or second
   Dictate button. A system notification comes only while the panel is out of sight, a reminder replacing it.
 
+### Voice
+
+- Better GPU detection (G1): Settings → Voice and the setup's Voice step rate this browser's GPU none / weak / mid /
+  strong from the adapter (vendor, architecture, fallback adapter, shader-f16, buffer limits), the RAM, a few seconds
+  of sustained GPU load that times the page's frames meanwhile, and real takes, and say it plainly: "This computer:
+  integrated Intel graphics — light models only". Weak → Moonshine base, mid → Parakeet 110M, strong → Parakeet 110M
+  with heavy models offered (opt-in). Older integrated Intel graphics (the i3-1215U's UHD measured 96–98 GFLOP/s,
+  rated capable by 0.4.9's one-number self-test in the founder's Chrome) no longer get Parakeet 110M by default; a heavy
+  model's card says when it is too heavy here; a model you chose stays chosen. The check runs again when the GPU or
+  the browser's version changes, or on Check again (Advanced). For heavy opt-in models: `gpuTierHere()` /
+  `fitsHere()`.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one

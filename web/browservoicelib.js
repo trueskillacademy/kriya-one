@@ -12,7 +12,7 @@ export const ASR_MODELS = {
   'moonshine-base': {
     label: 'Moonshine base',
     tier: 'light',
-    note: 'fast on any computer and light on the GPU (English); the standard where the GPU self-test doesn’t pass',
+    note: 'fast on any computer and light on the GPU (English); the standard on light graphics',
     repo: 'onnx-community/moonshine-base-ONNX',
     licence: 'MIT',
     kind: 'moonshine',
@@ -161,10 +161,138 @@ export const ASR_SLOW = 0.5;
 export const GPU_CAPABLE_GFLOPS = 1000;
 export const GPU_MODEST_GFLOPS = 400;
 /**
- * The WebGPU self-test passes at this (0.4.9 V5: Parakeet 110M is recommended outside a Mac): a real GPU, even a weak
- * integrated one (an estimated 300–600 GFLOP/s), is far above it; a software adapter (SwiftShader: 2) is not.
+ * The WebGPU self-test passes at this: under it the GPU is weak, whatever else it says (a software adapter, SwiftShader:
+ * 1–2). 0.4.9 V5 recommended Parakeet 110M on this number alone; but the desk's Intel UHD (i3-1215U) measures 96–98
+ * (headless Chrome), right at the line, was rated capable in the founder's Chrome, and could not carry the models it
+ * was then offered: since 0.4.10 gpuTier decides.
  */
 export const GPU_SELFTEST_GFLOPS = 100;
+
+// ---------------------------------------------------------------- the GPU tier (0.4.10, G1)
+
+/**
+ * How capable this browser's GPU is, from more than one GFLOP/s number: none | weak | mid | strong (lowest first).
+ * none: no WebGPU, or a software / fallback adapter. weak: light models only (Moonshine). mid: the standard models
+ * (Parakeet 110M). strong: those, and heavy opt-in models (Rumble-2-Flash) are offered too.
+ */
+export const GPU_TIERS = ['none', 'weak', 'mid', 'strong'];
+/**
+ * Sustained GFLOP/s (web/gpucheck.js sustainedCheck, the self-test's matmul for ~3 s): under mid it's weak, from
+ * strong on it may be strong. Measured: the desk's Intel UHD (i3-1215U) 98, NVIDIA GB10 2,246, SwiftShader 1.
+ */
+export const GPU_SUSTAINED = { mid: 250, strong: 800 };
+/**
+ * Page jank while the GPU is under load: frame p95 more than addedP95 ms over the page's own p95 before the load (at
+ * least a 60 Hz frame), or longShare more of the frames longer than 50 ms. Over weak's: other pages would stutter
+ * (weak); over mid's: at most mid.
+ */
+export const GPU_JANK = { weak: { addedP95: 33, longShare: 0.2 }, mid: { addedP95: 17, longShare: 0.05 } };
+/** The heavy opt-in models offered on a strong GPU (0.4.10: Rumble-2-Flash, from the voice-rumble work). */
+export const GPU_STRONG_OFFERS = ['rumble-2-flash'];
+const TIER_TEXT = { none: 'light models, on the CPU', weak: 'light models only', mid: 'light and standard models', strong: 'every model, heavy ones too (your choice)' };
+const tierRank = (t) => GPU_TIERS.indexOf(t);
+const GiB = 2 ** 30;
+
+/**
+ * What kind of GPU the adapter is, from what every Chromium says (vendor, architecture; description and type only with
+ * developer features, used when there): {kind: 'none' | 'software' | 'integrated' | 'unified' | 'discrete' | 'mobile'
+ * | 'unknown', name (for "This computer: …"), cap (the highest tier it can reach), lowPower (an older integrated Intel)}.
+ */
+export function gpuClass(gpu) {
+  if (!gpu) return { kind: 'none', name: 'no WebGPU in this browser', cap: 'none' };
+  const v = String(gpu.vendor ?? '').toLowerCase();
+  const arch = String(gpu.architecture ?? '').toLowerCase();
+  const desc = String(gpu.description ?? '');
+  const type = String(gpu.type ?? '').toLowerCase();
+  if (gpu.isFallbackAdapter || /\bcpu\b/.test(type) || /swiftshader|llvmpipe|lavapipe|software/i.test(`${v} ${arch} ${desc}`)) return { kind: 'software', name: 'no GPU for WebGPU here (software rendering)', cap: 'none' };
+  if (/apple/.test(v)) return { kind: 'unified', name: 'Apple silicon graphics', cap: 'strong' };
+  if (/nvidia/.test(v)) return { kind: /integrated/.test(type) || /gb10|tegra|orin|jetson|thor/i.test(desc) ? 'unified' : 'discrete', name: 'NVIDIA graphics', cap: 'strong' };
+  if (/intel/.test(v)) {
+    if (/12hp|hpg|alchemist|battlemage|\barc\b/.test(`${arch} ${desc.toLowerCase()}`) || /discrete/.test(type)) return { kind: 'discrete', name: 'Intel Arc graphics', cap: 'strong' };
+    // gen-7 … gen-12lp: HD, UHD and Iris Xe (up to 13th-generation Core); xe-lpg (Meteor Lake) and later are newer.
+    const lowPower = !arch || /^gen-?\d+(lp)?$|^xe-?lp$/.test(arch);
+    return { kind: 'integrated', name: 'integrated Intel graphics', cap: lowPower ? 'weak' : 'mid', lowPower };
+  }
+  if (/\bamd\b|\bati\b/.test(v)) {
+    const igpu = /integrated/.test(type) || /radeon\(tm\) graphics|vega \d+ graphics|\b[6-8]\d0m\b/i.test(desc) || (!desc && /rdna-3/.test(arch));
+    return igpu ? { kind: 'integrated', name: 'integrated AMD Radeon graphics', cap: 'mid' } : { kind: 'discrete', name: 'AMD Radeon graphics', cap: 'strong' };
+  }
+  if (/qualcomm/.test(v)) return { kind: 'mobile', name: 'Qualcomm Adreno graphics', cap: 'mid' };
+  if (/\barm\b|mali|imgtec|imagination|powervr|samsung|mediatek|broadcom/.test(v)) return { kind: 'mobile', name: 'phone-class graphics', cap: 'weak' };
+  return { kind: 'unknown', name: `${gpu.vendor ? `${gpu.vendor} ` : ''}graphics`, cap: 'mid' };
+}
+
+/**
+ * The GPU tier (0.4.10, G1). gpu: web/gpucheck.js adapterProfile ({vendor, architecture, description?, type?,
+ * isFallbackAdapter, f16, maxBufferSize, maxStorageBufferBindingSize}) or null; gflops: the quick self-test (gpuBench)
+ * or null; sustained: sustainedCheck's result or null; ramGb: what the user told Settings; deviceMemory: the browser's
+ * (Chromium says up to 8 on most computers, more on some); measured / failed: real takes here (as recommendAsr).
+ * Returns {tier, kind, name, line ("This computer: … — …"), checked ('none' | 'quick' | 'sustained'), reasons (why not
+ * higher), offers (heavy opt-in models, on a strong GPU), f16}.
+ *
+ * The rules: a tier from what was measured (sustained GFLOP/s; else the quick self-test, provisional: only a discrete or
+ * unified GPU reaches strong on it); then each signal can only lower it: the kind of GPU (an older integrated Intel is
+ * weak, other integrated graphics at most mid), the page stuttering or the GPU throttling under load, little RAM,
+ * small buffers, and the standard model (Parakeet 110M) slow or broken here. Nothing measured yet: weak (mid on a Mac,
+ * as 0.4.9 did).
+ */
+export function gpuTier({ gpu = null, gflops = null, sustained = null, ramGb = null, deviceMemory = null, measured = {}, failed = {} } = {}) {
+  const c = gpuClass(gpu);
+  const reasons = [];
+  const out = (tier) => ({ tier, kind: c.kind, name: c.name, line: `This computer: ${c.name} — ${TIER_TEXT[tier]}`, checked: sustained ? 'sustained' : typeof gflops === 'number' ? 'quick' : 'none', reasons, offers: tier === 'strong' ? [...GPU_STRONG_OFFERS] : [], f16: !!gpu?.f16 });
+  if (c.cap === 'none') return (reasons.push(gpu ? 'the browser offers only a software GPU' : 'this browser has no WebGPU'), out('none'));
+  let tier;
+  const s = typeof sustained?.gflops === 'number' ? sustained.gflops : null;
+  if (s !== null) {
+    tier = s < GPU_SUSTAINED.mid ? 'weak' : s < GPU_SUSTAINED.strong ? 'mid' : 'strong';
+    if (tier !== 'strong') reasons.push(`the GPU sustains ${Math.round(s)} GFLOP/s`);
+  } else if (typeof gflops === 'number') {
+    const solid = c.kind === 'discrete' || c.kind === 'unified';
+    tier = gflops < GPU_SELFTEST_GFLOPS ? 'weak' : solid && gflops >= GPU_CAPABLE_GFLOPS ? 'strong' : gflops >= GPU_SUSTAINED.mid ? 'mid' : 'weak';
+    if (gflops < GPU_SELFTEST_GFLOPS) reasons.push('the GPU self-test didn’t pass');
+    else if (tier !== 'strong') reasons.push(`the quick GPU self-test says ${Math.round(gflops)} GFLOP/s`);
+  } else {
+    tier = /apple/i.test(String(gpu.vendor)) ? 'mid' : 'weak';
+    reasons.push('the GPU hasn’t been checked yet');
+  }
+  // A signal that lowers the tier, or holds it where it is, says why.
+  const cap = (t, why) => {
+    if (tierRank(tier) >= tierRank(t) && t !== 'strong') (tier = t), reasons.includes(why) || reasons.push(why);
+  };
+  const ram = ramGb ?? null;
+  // Older integrated Intel graphics (the desk's UHD): weak, unless it measured well under load and has 16 GB+ (said).
+  if (c.lowPower) cap(s !== null && s >= GPU_SUSTAINED.mid && ram !== null && ram >= 16 ? 'mid' : 'weak', 'older integrated Intel graphics share the computer’s memory and slow other pages under load');
+  else cap(c.cap, c.kind === 'integrated' ? 'integrated graphics share the computer’s memory' : c.kind === 'mobile' ? 'phone-class graphics' : 'a GPU Kriya doesn’t know');
+  if (sustained?.load?.frames) {
+    const added = (sustained.load.p95 ?? 0) - Math.max(sustained.base?.p95 ?? 0, 16.7);
+    const longs = (sustained.load.longShare ?? 0) - (sustained.base?.longShare ?? 0);
+    if (added > GPU_JANK.weak.addedP95 || longs > GPU_JANK.weak.longShare) cap('weak', 'the page stuttered while the GPU was busy');
+    else if (added > GPU_JANK.mid.addedP95 || longs > GPU_JANK.mid.longShare) cap('mid', 'the page slowed a little while the GPU was busy');
+  }
+  if (sustained?.first && sustained?.last && sustained.last < sustained.first * 0.6) cap('mid', 'the GPU slowed down under sustained load (throttling)');
+  if (ram !== null && ram < 8) cap('weak', `${ram} GB of RAM`);
+  // Heavy models add 2–3 GB: strong needs 16 GB+ (said, or the browser says so), except on a discrete GPU (its own memory).
+  const has16 = ram !== null ? ram >= 16 : (deviceMemory ?? 0) >= 16;
+  if (!has16 && c.kind !== 'discrete') cap('mid', ram !== null ? `${ram} GB of RAM: heavy models want 16 GB or more` : 'the RAM isn’t known: tell Settings this computer’s memory (16 GB or more opens the heavy models)');
+  const maxBuf = gpu.maxBufferSize ?? 0;
+  const maxBind = gpu.maxStorageBufferBindingSize ?? 0;
+  if (maxBuf && maxBuf < 2 ** 28) cap('weak', 'the GPU takes only small buffers');
+  if ((maxBuf && maxBuf < GiB) || (maxBind && maxBind < GiB)) cap('mid', 'the GPU’s buffers are too small for a heavy model');
+  if ((measured?.['parakeet-110m'] ?? 0) > ASR_SLOW) cap('weak', 'Parakeet 110M ran slowly here');
+  if (failed?.['parakeet-110m']) cap('weak', 'Parakeet 110M failed in this browser');
+  return out(tier);
+}
+
+/**
+ * Can a model run here? t: gpuTier's result; need: {minTier ('mid' by default), f16 (it needs shader-f16)} → {ok, why}
+ * (why: '' when ok, else a line for the user). The capability check for heavy opt-in models (Rumble-2-Flash: minTier
+ * 'strong').
+ */
+export function fitsHere(t, { minTier = 'mid', f16 = false } = {}) {
+  if (!t || tierRank(t.tier) < tierRank(minTier)) return { ok: false, why: `too heavy for ${t?.name ?? 'this computer’s graphics'} (${TIER_TEXT[t?.tier ?? 'none']})` };
+  if (f16 && !t.f16) return { ok: false, why: `${t.name} has no shader-f16 in this browser` };
+  return { ok: true, why: '' };
+}
 
 /**
  * A Mac with Apple silicon: the platform says macOS (navigator.userAgentData.platform 'macOS', or navigator.platform
@@ -181,26 +309,33 @@ export function appleSilicon({ platform = '', gpu = null } = {}) {
  * mac: appleSilicon(). English: Moonshine base, or Fluid Speech Mini on a Mac with Apple silicon (unless it ran
  * slower than ASR_SLOW here); Parakeet Ultra never (opt-in only: heavy on the GPU). Returns {id, why}.
  */
-export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb = null, deviceMemory = null, measured = {}, mac = false, failed = {} } = {}) {
+export function recommendAsr({ gpu = null, gflops = null, sustained = null, tier = null, language = 'en', ramGb = null, deviceMemory = null, measured = {}, mac = false, failed = {} } = {}) {
   const realGpu = !!gpu && pickDevice('auto', gpu) === 'webgpu';
   const ram = ramGb ?? deviceMemory ?? null;
+  // 0.4.10 (G1): the GPU tier decides (gpuTier: the kind of GPU, the self-tests, page jank under load, RAM, limits);
+  // returned too, for "This computer: …" and for heavy opt-in models.
+  const t = tier ?? gpuTier({ gpu, gflops, sustained, ramGb, deviceMemory, measured, failed });
+  const res = (id, why) => ({ id, why, tier: t });
   // failed: {modelId: when} of models that broke here even after a restart (asrBroke): never recommended again here.
   const slow = (id) => (measured?.[id] ?? 0) > ASR_SLOW || !!failed?.[id];
   const english = !language || language === 'en';
-  if (!realGpu) return english ? { id: 'moonshine-base', why: 'no WebGPU here: Moonshine runs well on the CPU' } : { id: 'whisper-base', why: 'no WebGPU here: Whisper base hears your language on the CPU' };
+  if (!realGpu) return english ? res('moonshine-base', 'no WebGPU here: Moonshine runs well on the CPU') : res('whisper-base', 'no WebGPU here: Whisper base hears your language on the CPU');
   // Not English: Whisper (the vocabulary prompt, many languages); large-v3-turbo where the GPU can carry it.
   if (!english) {
-    const capable = (gflops ?? 0) >= GPU_CAPABLE_GFLOPS && (gpu.maxBufferSize ?? 0) >= 2 ** 30 && (ram === null || ram >= 8) && !slow('parakeet-ultra');
-    const modest = gflops === null || gflops >= GPU_MODEST_GFLOPS;
-    return capable || (gpu.f16 && modest && (ram === null || ram >= 16)) ? { id: 'whisper-large-v3-turbo', why: 'your language is not English: Whisper large-v3-turbo on the GPU' } : { id: 'whisper-base', why: 'your language is not English: Whisper base' };
+    const capable = t.tier === 'strong' && (gpu.maxBufferSize ?? 0) >= 2 ** 30 && (ram === null || ram >= 8) && !slow('parakeet-ultra');
+    const modest = t.tier === 'mid' && (gflops === null || gflops >= GPU_MODEST_GFLOPS);
+    return capable || (gpu.f16 && modest && (ram === null || ram >= 16)) ? res('whisper-large-v3-turbo', 'your language is not English: Whisper large-v3-turbo on the GPU') : res('whisper-base', 'your language is not English: Whisper base');
   }
-  if (mac && !slow('fluid-speech-mini')) return { id: 'fluid-speech-mini', why: 'a Mac with Apple silicon: accurate, and its GPU carries it' };
-  if (mac) return { id: 'moonshine-base', why: failed?.['fluid-speech-mini'] ? 'Fluid Speech Mini failed in this browser: Moonshine runs reliably' : 'Fluid Speech Mini ran slowly here: Moonshine is quicker' };
-  // Not a Mac (0.4.9 V5): Parakeet 110M where the GPU passed the self-test; Moonshine base where it didn't, or where
-  // Parakeet 110M ran slowly or broke here.
-  if (gflops === null || !(gflops >= GPU_SELFTEST_GFLOPS)) return { id: 'moonshine-base', why: 'the GPU self-test didn’t pass here: Moonshine is quick on any computer' };
-  if (slow('parakeet-110m')) return { id: 'moonshine-base', why: failed?.['parakeet-110m'] ? 'Parakeet 110M failed in this browser: Moonshine runs reliably' : 'Parakeet 110M ran slowly here: Moonshine is quicker' };
-  return { id: 'parakeet-110m', why: 'accurate English (Indian English too) and light on the GPU, so other pages stay smooth' };
+  if (mac && t.tier === 'weak' && t.checked === 'sustained') return res('moonshine-base', `${t.name}: light models only, so other pages stay smooth`);
+  if (mac && !slow('fluid-speech-mini')) return res('fluid-speech-mini', 'a Mac with Apple silicon: accurate, and its GPU carries it');
+  if (mac) return res('moonshine-base', failed?.['fluid-speech-mini'] ? 'Fluid Speech Mini failed in this browser: Moonshine runs reliably' : 'Fluid Speech Mini ran slowly here: Moonshine is quicker');
+  // Not a Mac: Parakeet 110M on a mid or strong GPU (heavier models stay opt-in); Moonshine base on a weak one, or
+  // where Parakeet 110M ran slowly or broke here.
+  if (slow('parakeet-110m')) return res('moonshine-base', failed?.['parakeet-110m'] ? 'Parakeet 110M failed in this browser: Moonshine runs reliably' : 'Parakeet 110M ran slowly here: Moonshine is quicker');
+  if (gflops !== null && gflops < GPU_SELFTEST_GFLOPS && !sustained) return res('moonshine-base', 'the GPU self-test didn’t pass here: Moonshine is quick on any computer');
+  if (t.tier === 'weak' && t.checked === 'none') return res('moonshine-base', 'the GPU self-test hasn’t run here yet: Moonshine is quick on any computer');
+  if (t.tier === 'weak') return res('moonshine-base', `${t.name}: light models only, so other pages stay smooth`);
+  return res('parakeet-110m', 'accurate English (Indian English too) and light on the GPU, so other pages stay smooth');
 }
 
 /** Accuracy order for "a better model is available" (higher is better, English). */

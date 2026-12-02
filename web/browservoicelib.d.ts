@@ -32,14 +32,25 @@ export const BASE_ASR: string;
 export const GPU_CAPABLE_GFLOPS: number;
 export const GPU_MODEST_GFLOPS: number;
 export const GPU_SELFTEST_GFLOPS: number;
-type Gpu = { f16?: boolean; maxBufferSize?: number; architecture?: string; vendor?: string; description?: string };
+type Gpu = { f16?: boolean; maxBufferSize?: number; maxStorageBufferBindingSize?: number; architecture?: string; vendor?: string; description?: string; type?: string; isFallbackAdapter?: boolean };
+export type GpuTierName = 'none' | 'weak' | 'mid' | 'strong';
+export interface Sustained { gflops: number | null; first?: number | null; last?: number | null; batches?: number; batchMs?: number | null; ms?: number; base?: FrameStats; load?: FrameStats }
+export interface FrameStats { frames: number; p95: number | null; longShare: number | null; max: number | null }
+export interface GpuTier { tier: GpuTierName; kind: string; name: string; line: string; checked: 'none' | 'quick' | 'sustained'; reasons: string[]; offers: string[]; f16: boolean }
+export const GPU_TIERS: GpuTierName[];
+export const GPU_SUSTAINED: { mid: number; strong: number };
+export const GPU_JANK: { weak: { addedP95: number; longShare: number }; mid: { addedP95: number; longShare: number } };
+export const GPU_STRONG_OFFERS: string[];
+export function gpuClass(gpu: Gpu | null): { kind: string; name: string; cap: GpuTierName; lowPower?: boolean };
+export function gpuTier(o?: { gpu?: Gpu | null; gflops?: number | null; sustained?: Sustained | null; ramGb?: number | null; deviceMemory?: number | null; measured?: Record<string, number>; failed?: Record<string, unknown> }): GpuTier;
+export function fitsHere(t: GpuTier | null, need?: { minTier?: GpuTierName; f16?: boolean }): { ok: boolean; why: string };
 export const ASR_CHOICES: [string, string][];
 export const ASR_IDLE_MS: number;
 export const ASR_SLOW: number;
 export function appleSilicon(o?: { platform?: string | null; gpu?: Gpu | null }): boolean;
 export function slowAsr(id: string, measured?: Record<string, number>, stalled?: Record<string, number>): { id: string; text: string } | null;
 export function asrFor(id: string, device: string, rec?: string | null, cpuChosen?: boolean): string;
-export function recommendAsr(o?: { gpu?: Gpu | null; gflops?: number | null; language?: string; ramGb?: number | null; deviceMemory?: number | null; measured?: Record<string, number>; mac?: boolean; failed?: Record<string, unknown> }): { id: string; why: string };
+export function recommendAsr(o?: { gpu?: Gpu | null; gflops?: number | null; sustained?: Sustained | null; tier?: GpuTier | null; language?: string; ramGb?: number | null; deviceMemory?: number | null; measured?: Record<string, number>; mac?: boolean; failed?: Record<string, unknown> }): { id: string; why: string; tier: GpuTier };
 export function serialQueue(): <T>(fn: () => T | Promise<T>) => Promise<T>;
 export function asrTrap(e: unknown): boolean;
 export function asrWatchdogMs(audioS: number): number;
