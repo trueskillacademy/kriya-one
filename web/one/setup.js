@@ -84,7 +84,8 @@ function voiceWarmCard(next) {
   unWarm?.();
   unWarm = onVoiceStatus((st) => {
     const p = Math.round((st.progress ?? 0) * 100);
-    $bar.firstChild.style.width = `${p}%`;
+    // Not rounded to a whole percent: with "1/96 MB" in the line the bar is at 0.5 %, not an empty 0 %.
+    $bar.firstChild.style.width = `${Math.min(100, Math.max(0, (st.progress ?? 0) * 100)).toFixed(3)}%`; // (never 1e-7: no exponent in CSS)
     $bar.setAttribute('aria-valuenow', String(p));
     $line.textContent = st.detail || 'Starting…';
     $parts.textContent = st.phase === 'loading' ? st.text.replace(/^Voice loading… /, '') : st.phase === 'ready' ? `Speech recognition on ${String(st.parts.asr.device ?? '').toUpperCase()}, voice on ${String(st.parts.tts.device ?? '').toUpperCase()} · ${(st.ms / 1000).toFixed(1)} s${st.cold ? '' : ' (from this browser’s cache)'}` : '';

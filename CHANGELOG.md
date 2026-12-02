@@ -19,6 +19,10 @@
   downloaded the control app (6 MB) from the real portal (now a local stand-in, and no portal), which pushed runs past
   their 60 s limit; the --adopt case used the fixed port 28810; and the two-instances case, which needs the
   installer's own default ports (8810 and the pairs after it), now holds a machine-wide lock (harness machineLock).
+- Setup's "Getting your voice ready" bar is no longer empty while the line already says "Downloading voice model…
+  1/96 MB": its width is the exact share, not rounded to a whole percent (test/voicewarm-browser.test.ts's "the bar
+  moves: 0%" under load). That test also waits for the message box's mic after a reload (it is mounted after the Talk
+  button) instead of reading it at once.
 
 ## 0.4.9 (2026-12-02)
 
