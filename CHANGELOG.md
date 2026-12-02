@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Holding the presenter's Talk button is push to talk again (R5).** A Norwii BLE Presenter Dongle (3243:03f2) sends no
+  button while its Talk button is held: it turns its gyro pointer on and streams mouse reports, mostly all zero, until
+  the release, and the kernel drops those, so the hold never reached Kriya. Kriya Host now also reads the presenter's
+  hidraw node on Linux (read only): three all-zero reports in a row are Talk down, the stream going quiet is Talk up.
+  The hidraw node needs a udev rule once (Kriya Host's log prints it); without it a short press is still Talk.
+
 ## 0.4.8 (2026-12-02)
 
 **The first public release of Kriya One, under the Apache License 2.0** (LICENSE, NOTICE, TRADEMARKS.md,

@@ -28,3 +28,8 @@ const (
 func platformPointerOpen() (clickerPointerOut, error) {
 	return nil, errors.New("no virtual mouse on this OS")
 }
+
+// platformHoldOpen: no hold reader here (Linux reads the hidraw node, clicker_hold.go).
+func platformHoldOpen(clickerDev) (clickerHoldReader, string, error) {
+	return nil, "", errClickerHoldNone
+}
