@@ -265,7 +265,7 @@ export function enginesCard() {
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 
   let form = { sig: '', el: null };
-  const formSig = () => JSON.stringify([data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models])]);
+  const formSig = () => JSON.stringify([data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models])]);
   const defaultsForm = () => {
     const picks = {};
     const rows = data.kinds.map((k) => {
@@ -289,6 +289,13 @@ export function enginesCard() {
     const $nudge = h('input', { type: 'number', min: '1', max: '200', step: '1', name: 'nudge-after', value: String(on0 ? data.settings.nudgeAfter : data.nudgeDefault), style: 'max-width:8em', 'aria-label': 'Tool calls before the reminder', disabled: !on0 });
     // The reminder on or off (off saves 0); the number is how many tool calls before it.
     const $remind = toggle({ label: 'Remind the assistant to delegate', checked: on0, name: 'nudge-on', onChange: (on) => void ($nudge.disabled = !on) });
+    // 0.4.9 R16: the auto-compaction thresholds (0 off, 30–95); unset follows the install-time default (the env vars).
+    const acDef = data.autoCompactDefault ?? { master: 70, worker: 80 };
+    const pctBox = (name, label, value) => h('input', { type: 'number', min: '0', max: '95', step: '1', inputmode: 'numeric', name, value: String(value), style: 'max-width:6em', 'aria-label': label });
+    const $acMaster = pctBox('autocompact-master', 'The assistant: compact at this % of its context', data.settings.autoCompactPct ?? acDef.master);
+    const $acWorker = pctBox('autocompact-worker', 'Each worker: compact at this % of its context', data.settings.autoCompactWorkerPct ?? acDef.worker);
+    // Left at the install default and never saved: keep following it (null), so a new default applies.
+    const acValue = ($in, saved, def) => ($in.value.trim() === '' || (saved === undefined && Number($in.value) === def) ? null : Number($in.value));
     const $save = button({ label: 'Save', variant: 'primary', type: 'submit' });
     return h(
       'form',
@@ -298,7 +305,7 @@ export function enginesCard() {
           ev.preventDefault();
           busy($save, async () => {
             try {
-              const r = await api('/api/one/engines/settings', { workerDefaults: Object.fromEntries(data.kinds.map((k) => [k, picks[k]()])), nudgeAfter: $remind.checked ? Number($nudge.value) : 0 });
+              const r = await api('/api/one/engines/settings', { workerDefaults: Object.fromEntries(data.kinds.map((k) => [k, picks[k]()])), nudgeAfter: $remind.checked ? Number($nudge.value) : 0, autoCompactPct: acValue($acMaster, data.settings.autoCompactPct, acDef.master), autoCompactWorkerPct: acValue($acWorker, data.settings.autoCompactWorkerPct, acDef.worker) });
               data.settings = r.settings;
               // The form shows what was saved: it stays as it is.
               form.sig = formSig();
@@ -317,6 +324,12 @@ export function enginesCard() {
       h('p', { class: 'muted small' }, 'The assistant hands coding, building, research and long jobs to workers and answers you at once. If one of its turns passes this many tool calls without a worker, it gets a short reminder to delegate (Claude Code and Local model; workers never get it).'),
       $remind,
       h('label', { class: 'row', style: 'align-items:center;gap:8px' }, h('span', { class: 'small' }, 'After'), $nudge, h('span', { class: 'small' }, `tool calls in one turn without a worker (default ${data.nudgeDefault})`)),
+      h('div', { 'data-autocompact': '', style: 'display:grid;gap:10px' },
+        h('h3', {}, 'Compact by itself'),
+        h('p', { class: 'muted small' }, `When a conversation fills this much of its context, the assistant (or a worker) saves what matters, writes a summary and goes on from it, between turns. Lower keeps it quick and cheap; higher keeps more of the conversation word for word. 0 turns it off; 30 to 95. This install’s default: ${acDef.master}% for the assistant, ${acDef.worker}% for workers.`),
+        h('label', { class: 'row', style: 'align-items:center;gap:8px' }, h('span', { class: 'small' }, 'The assistant at'), $acMaster, h('span', { class: 'small' }, '% of its context')),
+        h('label', { class: 'row', style: 'align-items:center;gap:8px' }, h('span', { class: 'small' }, 'Each worker at'), $acWorker, h('span', { class: 'small' }, '% of its context')),
+      ),
       h('div', { class: 'row' }, $save),
     );
   };

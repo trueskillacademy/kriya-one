@@ -114,7 +114,8 @@ export function settleAutoStop(voice: OneState['voice'] | undefined, setupDone: 
  */
 export function settleAsr(voice: OneState['voice'], setupDone: boolean): OneState['voice'] {
   if (!setupDone || typeof voice.browser?.asr === 'string') return voice;
-  return { ...voice, browser: { ...(voice.browser ?? {}), asr: BASE_ASR } as BrowserVoice };
+  // Voice off (0.4.9 R2: chosen in setup, which wrote no model) never used the browser's models: it keeps 'auto'.
+  return { ...voice, browser: { ...(voice.browser ?? {}), asr: voice.mode === 'off' ? DEFAULT_ASR : BASE_ASR } as BrowserVoice };
 }
 
 let st: OneState | null = null;
@@ -343,7 +344,7 @@ export async function ensureEngineClis() {
 }
 engineInstall.onChange((id, s) => {
   if (!isOne() || s.state !== 'installed') return;
-  void engineRegistry.refresh(`${s.label} installed`);
+  void engineRegistry.refresh(`${s.label} installed`, { fresh: true });
   if (masterWithoutCli && engineInstall.cliFor(runningEngine().id) === id && state().setupDone) {
     masterWithoutCli = false;
     for (const fn of signedInHooks) fn();
@@ -819,7 +820,9 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     console.log(`kriya-one: voice mode ${was} → ${s.voice.mode} (${by})`);
     void oneServices.checkAll().catch(() => {}); // the speech services' cards: checked now, or "not used"
   };
-  if (b.mode === 'off') s.voice = { mode: 'off', asr: null, tts: null, ...(s.voice.browser ? { browser: s.voice.browser } : {}) };
+  // Off keeps the browser's choices, with its speech-to-text written as it is now ('auto' unless one was chosen), so a
+  // later start never takes the missing choice for an older install's and writes a model in (settleAsr; 0.4.9 R2).
+  if (b.mode === 'off') s.voice = { mode: 'off', asr: null, tts: null, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
   else if (b.mode === 'browser') {
     s.voice = { mode: 'browser', asr: s.voice.asr, tts: s.voice.tts, browser: checkBrowser(b.browser, s.voice.browser) };
     save();
@@ -836,7 +839,8 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     const tts = voiceOf('tts');
     if (!asr && !tts) throw new OneError('give the speech-to-text and text-to-speech addresses, or choose Off');
     // one.json keeps the defaults too: an image from before the registry still finds them (a rollback).
-    s.voice = { mode: 'servers', asr, tts, ...(s.voice.browser ? { browser: s.voice.browser } : {}) };
+    // The browser's speech-to-text written as it is now (the fallback's; 'auto' unless chosen), as for Off (R2).
+    s.voice = { mode: 'servers', asr, tts, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
   } else throw new OneError('mode is browser, servers or off');
   save();
   applyVoice();
@@ -1385,13 +1389,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       // The engine the master runs on was just signed in: the master starts again on the new login.
       if (was !== true && out.signedIn && id === runningEngine().id) for (const fn of signedInHooks) fn();
       // The engine registry (Settings → Engines, the master's CLAUDE.md) follows a sign-in or sign-out at once.
-      if ((was === true) !== out.signedIn) void engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`);
+      if ((was === true) !== out.signedIn) void engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`, { fresh: true });
       return ctx.json(res, 200, out), true;
     }
     if (p === '/api/one/engines' && method === 'GET') {
       const fresh = url.searchParams.get('refresh') === '1' || !engineRegistry.list().length;
-      const list = fresh ? await engineRegistry.refresh(url.searchParams.get('refresh') === '1' ? 'asked in Settings' : 'first look') : engineRegistry.list();
-      return ctx.json(res, 200, { engines: list, machines: engineRegistry.machineEngines(), settings: engineRegistry.settings(), kinds: engineRegistry.TASK_KINDS, nudgeDefault: engineRegistry.NUDGE_DEFAULT, running: runningEngine().id }), true;
+      const asked = url.searchParams.get('refresh') === '1';
+      const list = fresh ? await engineRegistry.refresh(asked ? 'asked in Settings' : 'first look', { fresh: asked }) : engineRegistry.list();
+      return ctx.json(res, 200, { engines: list, machines: engineRegistry.machineEngines(), settings: engineRegistry.settings(), kinds: engineRegistry.TASK_KINDS, nudgeDefault: engineRegistry.NUDGE_DEFAULT, autoCompactDefault: (await import('./autocompact.ts')).envThresholds(), running: runningEngine().id }), true;
     }
     if (p === '/api/one/engines/settings' && method === 'POST') return ctx.json(res, 200, { settings: engineRegistry.setSettings(await ctx.readJson(req)) }), true;
     if (p === '/api/one/desktop' && method === 'GET') return ctx.json(res, 200, oneDesktop.view()), true;

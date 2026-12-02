@@ -250,6 +250,26 @@ test('kriya-one status --json: running, stopped, and Docker not running', { skip
   assert.equal(j.saved, true);
 });
 
+test('kriya-one status --json: the setup code for the control app only (KRIYA_ONE_PANEL=1), only while setup is pending (0.4.9 R6)', { skip: !linux && 'Linux only' }, async () => {
+  const b = box();
+  const port = await installerPort();
+  // No status file: the fake server answers "setup pending"; its log has "first-run setup code: ABCD-EF23".
+  assert.equal(b.run(['--yes', '--no-open', '--name', 'therapist', '--port', String(port), '--image', IMAGE], { env: { FAKE_DOCKER_VERSION: '0.4.9' } }).code, 0);
+  const panel = { KRIYA_ONE_PANEL: '1', KRIYA_ONE_YES: '1' };
+  let j = JSON.parse(b.run(['status', '--json'], { cli: true, env: panel }).stdout);
+  assert.equal(j.pending, true);
+  assert.equal(j.setupCode, 'ABCD-EF23', 'the control app gets the code');
+  j = JSON.parse(b.run(['status', '--json'], { cli: true }).stdout);
+  assert.equal(j.setupCode, undefined, 'not for anything else');
+  b.status(SET_UP);
+  j = JSON.parse(b.run(['status', '--json'], { cli: true, env: panel }).stdout);
+  assert.equal(j.pending, false);
+  assert.equal(j.setupCode, undefined, 'not once setup is done');
+  assert.equal(b.run(['stop'], { cli: true }).code, 0);
+  j = JSON.parse(b.run(['status', '--json'], { cli: true, env: panel }).stdout);
+  assert.equal(j.setupCode, undefined, 'not while stopped');
+});
+
 test('macOS (as generated, not run on a Mac): "Kriya One Server" is its own .app (name, bundle id), its launcher parses', () => {
   const lib = path.join(ROOT, 'install-lib.sh');
   const src = fs.readFileSync(SH, 'utf8').split('\n');

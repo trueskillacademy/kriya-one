@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
+import * as autoCompact from './autocompact.ts';
 import { config, paths } from './config.ts';
 import * as engines from './enginelogin.ts';
 import * as engineInstall from './engineinstall.ts';
@@ -13,7 +14,8 @@ import { rateLimits, type RateLimits } from './usage.ts';
 // quota left where the engine says; the machines' engines (Kriya Host reports them, host/engines.go); and what workers
 // use by default per kind of task. Settings → Assistant → Engines shows it (web/one/cards/engines.js), and the master's
 // CLAUDE.md gets it as "## Engines and delegation" (enginesSection), with the rules for handing work to an engine.
-// Checked at start, after a sign-in or sign-out, and every 15 minutes; the state view never waits for a check.
+// Checked at start, every 15 minutes, and at once (agy asked again: refresh's `fresh`) after an install or upgrade of
+// an engine's CLI, a sign-in or sign-out, or when asked; the state view never waits for a check.
 // Its settings live in $UPA_HOME/.one/engines.json: workerDefaults (per task kind), engineDefaults (0.4.7: the model and
 // effort a worker on an engine gets when the master names none) and nudgeAfter (the soft guard that keeps the main agent
 // free: delegateguard.ts).
@@ -42,7 +44,8 @@ export type EngineRecord = {
   /** Kriya One: its CLI here (in the image, or installed on first use: engineinstall.ts). */
   cli?: engineInstall.CliStatus;
 };
-type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number };
+/** autoCompactPct / autoCompactWorkerPct (0.4.9 R16): absent, the env var's (autocompact.ts); 0 off, else 30–95. */
+type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number; autoCompactPct?: number; autoCompactWorkerPct?: number };
 type Deps = {
   read: <T>(name: string) => T | null;
   write: (name: string, data: unknown) => void;
@@ -99,12 +102,24 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
     if (model || effort) ed[id] = { model, effort };
   }
   const n = Number(raw?.nudgeAfter);
-  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT };
+  const m = compactPct(raw?.autoCompactPct);
+  const w = compactPct(raw?.autoCompactWorkerPct);
+  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT, ...(m !== null ? { autoCompactPct: m } : {}), ...(w !== null ? { autoCompactWorkerPct: w } : {}) };
 }
+
+/** An auto-compaction threshold: 0 (off) or a whole 30–95; anything else is null. */
+function compactPct(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && (n === 0 || (n >= 30 && n <= 95)) ? n : null;
+}
+/** The saved thresholds into autocompact.ts (it reads them on each check). */
+const applyCompact = () => autoCompact.setSavedThresholds({ master: conf.autoCompactPct, worker: conf.autoCompactWorkerPct });
 
 export function init(d: Deps) {
   deps = d;
   conf = cleanConf(d.read<Partial<Conf>>(FILE));
+  applyCompact();
 }
 const save = () => deps?.write(FILE, conf);
 
@@ -117,8 +132,8 @@ export const nudgeAfter = () => (deps ? conf.nudgeAfter : 0);
  * effort} | null}, nudgeAfter? } (a partial change). A Local model's workers keep the model of Models & services: only
  * its effort is kept.
  */
-export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown }) {
-  const next: Conf = { workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults }, nudgeAfter: conf.nudgeAfter };
+export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown; autoCompactPct?: unknown; autoCompactWorkerPct?: unknown }) {
+  const next: Conf = { ...conf, workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults } };
   if (b.workerDefaults !== undefined) {
     if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model } | null }');
     for (const [k, v] of Object.entries(b.workerDefaults as Record<string, unknown>)) {
@@ -151,7 +166,19 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
     if (!Number.isInteger(n) || n < 0 || n > 200) throw new RegistryError('nudgeAfter is a whole number of tool calls, 0 (off) to 200');
     next.nudgeAfter = n;
   }
+  // 0.4.9 R16: the auto-compaction thresholds; null or "" goes back to the env var's (the install-time default).
+  for (const k of ['autoCompactPct', 'autoCompactWorkerPct'] as const) {
+    if (b[k] === undefined) continue;
+    if (b[k] === null || b[k] === '') {
+      delete next[k];
+      continue;
+    }
+    const n = compactPct(b[k]);
+    if (n === null) throw new RegistryError(`${k === 'autoCompactPct' ? 'The assistant' : 'A worker'} compacts at 0 (off) or 30 to 95 (% of its context), a whole number`);
+    next[k] = n;
+  }
   conf = next;
+  applyCompact();
   save();
   emit();
   return conf;
@@ -285,7 +312,7 @@ function claudeRateLimits(): RateLimits | null {
   return null;
 }
 
-async function check(id: EngineId): Promise<EngineRecord> {
+async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
   const a = engines.available(id);
   const cliId = config.mode === 'one' && engineInstall.enabled() ? engineInstall.cliFor(id) : null;
   const base = { id, label: engines.LABEL[id], available: a.ok, ...(a.why ? { why: a.why } : {}), goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString(), ...(cliId ? { cli: await engineInstall.check(cliId) } : {}) };
@@ -305,8 +332,8 @@ async function check(id: EngineId): Promise<EngineRecord> {
     return { ...base, version: v ?? (engines.VERSION.codex || null), signedIn, account: acct ? codexAccount(acct.out) : null, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
   }
   if (id === 'agy') {
-    const m = await engines.agyModels(false);
-    const u = m.signedIn ? await engines.agyUsage(false) : null;
+    const m = await engines.agyModels(fresh);
+    const u = m.signedIn ? await engines.agyUsage(fresh) : null;
     const q = agyQuota(u?.usage ?? null);
     return { ...base, version: engines.VERSION.agy || null, signedIn: m.signedIn, account: m.signedIn ? 'Google account' : null, models: deps?.models('agy') ?? [], efforts: AGY_EFFORTS, quota: q, quotaWhy: q ? null : (u?.why ?? (m.signedIn === false ? 'sign in to see it' : 'not known yet')) };
   }
@@ -314,9 +341,14 @@ async function check(id: EngineId): Promise<EngineRecord> {
   return { ...base, version: null, signedIn: models.length ? true : false, account: models.length ? 'your own model server (no account)' : null, models, efforts: EFFORTS, quota: null, quotaWhy: 'your own model: no quota' };
 }
 
-/** Check every engine again now (one check at a time; a second caller gets the same answer). */
-export function refresh(reason = 'asked'): Promise<EngineRecord[]> {
-  checking ??= Promise.all(engines.ENGINES.map((id) => check(id).catch((e) => ({ ...records.find((r) => r.id === id), id, label: engines.LABEL[id], available: true, version: null, signedIn: null, account: null, models: [], efforts: [], quota: null, quotaWhy: `the check failed: ${(e as Error).message}`, goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString() }) as EngineRecord)))
+/**
+ * Check every engine again now (one check at a time; a second caller gets the same answer). `fresh` (0.4.9 R1: after an
+ * install or upgrade, a sign-in or sign-out, or a check asked for) asks agy again rather than reuse its last minute's
+ * answer, and never shares a check already running (it may have asked before the install ended): it runs after it.
+ */
+export function refresh(reason = 'asked', o: { fresh?: boolean } = {}): Promise<EngineRecord[]> {
+  if (o.fresh && checking) return checking.catch(() => records).then(() => refresh(reason, o));
+  checking ??= Promise.all(engines.ENGINES.map((id) => check(id, !!o.fresh).catch((e) => ({ ...records.find((r) => r.id === id), id, label: engines.LABEL[id], available: true, version: null, signedIn: null, account: null, models: [], efforts: [], quota: null, quotaWhy: `the check failed: ${(e as Error).message}`, goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString() }) as EngineRecord)))
     .then((r) => {
       records = r;
       if (reason !== 'timer') console.log(`kriya-one: engines checked (${reason}): ${r.map((x) => `${x.id} ${x.signedIn === true ? 'signed in' : x.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ')}`);
@@ -448,6 +480,24 @@ registerOneSetting({
   approval: 'ask',
   get: () => (deps ? conf.engineDefaults : undefined),
   set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model or effort is given' }),
+});
+registerOneSetting({
+  key: 'assistant.autoCompactPct',
+  category: 'assistant',
+  title: 'Compact the assistant’s conversation by itself at this % of its context (0: off)',
+  shape: '0 (off) or a whole number 30 to 95; null: the install-time default (UPA_AUTOCOMPACT_PCT, else 70)',
+  approval: 'ask',
+  get: () => (deps ? autoCompact.thresholds().master : undefined),
+  set: (v) => (setSettings({ autoCompactPct: v }), { note: 'from the next check between turns' }),
+});
+registerOneSetting({
+  key: 'assistant.autoCompactWorkerPct',
+  category: 'assistant',
+  title: 'Compact a worker’s conversation by itself at this % of its context (0: off)',
+  shape: '0 (off) or a whole number 30 to 95; null: the install-time default (UPA_AUTOCOMPACT_WORKER_PCT, else 80)',
+  approval: 'ask',
+  get: () => (deps ? autoCompact.thresholds().worker : undefined),
+  set: (v) => (setSettings({ autoCompactWorkerPct: v }), { note: 'from each worker’s next turn' }),
 });
 registerOneSetting({
   key: 'engines.nudgeAfter',

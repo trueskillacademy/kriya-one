@@ -12,6 +12,8 @@ import { store } from './store.ts';
 // between two of their turns they write a summary, start a fresh session and continue from brief + summary.
 //
 // The thresholds: UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT. Defaults 70 (master) and 80 (workers); 0 turns it off.
+// Kriya One (0.4.9 R16): Settings → Assistant (assistant.autoCompactPct / assistant.autoCompactWorkerPct, kept in
+// engines.json by engineregistry.ts) wins over them; the env vars stay the install-time default.
 
 export const DEFAULTS = { master: 70, worker: 80 };
 export const GAP_MS = 10 * 60_000;
@@ -26,14 +28,21 @@ export function pctSetting(v: unknown): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : null;
 }
 
-const envThresholds = (): Thresholds => ({
+/** The install-time default (the env vars, else DEFAULTS). */
+export const envThresholds = (): Thresholds => ({
   master: pctSetting(process.env.UPA_AUTOCOMPACT_PCT) ?? DEFAULTS.master,
   worker: pctSetting(process.env.UPA_AUTOCOMPACT_WORKER_PCT) ?? DEFAULTS.worker,
 });
 
 let cache: { t: Thresholds } = { t: envThresholds() };
 
-export const thresholds = (): Thresholds => cache.t;
+/** The thresholds saved as settings (Kriya One): each one set wins over the env var's. */
+let saved: Partial<Thresholds> = {};
+export const thresholds = (): Thresholds => ({ master: saved.master ?? cache.t.master, worker: saved.worker ?? cache.t.worker });
+/** Kriya One's settings (engineregistry.ts): the saved thresholds, an absent one following the env var. */
+export function setSavedThresholds(t: Partial<Thresholds>) {
+  saved = { ...(t.master !== undefined ? { master: t.master } : {}), ...(t.worker !== undefined ? { worker: t.worker } : {}) };
+}
 
 /** The thresholds come from the environment; nothing to fetch. */
 export function refreshThresholds(_force = false): Promise<void> {

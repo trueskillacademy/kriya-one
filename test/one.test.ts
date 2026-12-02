@@ -908,6 +908,8 @@ test('speech-to-text in the browser: a new install gets "auto", one set up befor
   assert.equal(settleAsr(auto, true), auto);
   // The rest of what was saved stays.
   assert.deepEqual(settleAsr({ ...unset, browser: { autoStop: true } as any }, true).browser, { autoStop: true, asr: 'moonshine-base' });
+  // 0.4.9 R2: voice off (in setup, or later) never used the browser's models: 'auto', not Moonshine base.
+  assert.deepEqual(settleAsr({ mode: 'off', asr: null, tts: null, browser: { autoStop: false } as any }, true).browser, { autoStop: false, asr: 'auto' });
 });
 
 test('voice servers on this machine: localhost means the host inside the container, and the firewall lets them through', async () => {
