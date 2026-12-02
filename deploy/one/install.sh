@@ -99,7 +99,7 @@ DEFAULT_IMAGE=ghcr.io/trueskillacademy/kriya-one:latest
 # DEFAULT_IMAGE's repository, same tag, on its next update or reinstall (moved_image). Custom images are left alone.
 MOVED_FROM_IMAGES="ghcr.io/abhishekashokvkumar/kriya-one" # the mirror (release-identity.json "mirrors")
 # The kriya-one command's revision: kriya-one update takes the portal's copy when its revision is this one or newer.
-CLI_REV=2
+CLI_REV=3
 CFGDIR="${XDG_CONFIG_HOME:-$HOME/.config}/kriya-one"
 # The public downloads (the Kriya portal): install.sh, install.ps1, reach.sh and SHA256SUMS.
 DOWNLOAD_BASE=${KRIYA_ONE_DOWNLOAD:-https://kriya-ai.web.app}
@@ -1047,6 +1047,9 @@ cheat_sheet() {
     "kriya-one config" "its settings: port, memory, shared folders" \
     "kriya-one services" "speech and model servers it uses" \
     "kriya-one voice" "where speech runs: browser, servers or off" \
+    "kriya-one vocab" "words to recognise: list, import FILE" \
+    "kriya-one brand" "the assistant's name, business and logo" \
+    "kriya-one join-code" "a code to join a machine with Kriya Host" \
     "kriya-one rollback" "go back to the version before the last update" \
     "kriya-one uninstall" "remove it (your data stays)" \
     "kriya-one menu" "all of this as a menu" \
@@ -1075,8 +1078,12 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
   config               show the saved options
   config --memory 8g --cpus 4 --disk 60 --share PATH[:NAME][:ro] (repeat) | --no-share | --port P | --bind ADDR
          --add-share PATH[:NAME][:ro] | --remove-share NAME (repeat; the other shared folders stay) | --shares (list)
+         --display-name TEXT | --accent COLOUR (the badge: kriya-one brand --display-name/--accent does the same)
                        change them and recreate the container (the data stays; the old one is kept for rollback).
                        macOS with Colima: resizes the Colima VM when it's too small, after asking.
+  config --host-ports none|all|LIST
+                       which of this machine's ports the assistant may reach (LIST: 22,11434,8000-8010), as Settings →
+                       Devices → Network; no recreate: it offers the restart the firewall needs (--yes: restart)
   rollback             swap back to the container from before the last update or config (again: swap forward)
   uninstall [--purge]  remove the container, the kept ones and its shortcut; --purge also deletes the data (after asking)
   version              this command's and the running Kriya One's version
@@ -1102,6 +1109,18 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
                        --fallback: when a voice server is down, use the browser's voice (on by default).
                        When the firewall must open a port for the services in use, it offers the restart that does it
                        (--yes: restart without asking), as Settings → Restart.
+  vocab list [--json]  the words to recognise (Settings → Vocabulary), as lines vocab import reads (--json: as JSON)
+  vocab import FILE|- [--replace]
+                       add the words of FILE (or stdin): lines WORD or WORD: SOUNDS LIKE, SOUNDS LIKE (# comments), or
+                       the JSON of vocab list --json (another Kriya One's). A word there already gets the new variants;
+                       --replace: the file becomes the whole list. Yours, so no approval card.
+  brand [--assistant-name NAME] [--org BUSINESS] [--logo FILE|-] [--no-logo] [--display-name TEXT] [--accent COLOUR]
+                       the name and brand as Settings → Name and brand shows them (no option: show them). --logo: an SVG,
+                       PNG, JPEG or WebP (an SVG is cleaned, as there). --display-name/--accent: the badge of this
+                       Kriya One (e.g. #2f9e44), set on the container: it is recreated, as kriya-one config does
+  join-code [--label TEXT] [--url ADDRESS]
+                       a join code for Kriya Host (Settings → Machines), with the command to run on the machine to join.
+                       --url: the address that machine reaches this one at (default: its public/HTTPS address)
 --name NAME (or KRIYA_ONE_INSTANCE=NAME): which one. Default: the one `kriya-one use` chose, else the only one there
 is, else assistant. --data DIR: its data folder, when the saved one isn't found. --yes: no questions.
 EOF
@@ -1502,9 +1521,9 @@ cli() {
   NAME="" PORT="" IMAGE="" MEMORY="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND=""
   DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT=""
   if [ "$_sub" = use ]; then cli_use "$@"; return; fi
-  if [ "$_sub" = services ] || [ "$_sub" = voice ]; then cli_services "$_sub" "$@"; return; fi
+  case "$_sub" in services|voice|vocab|brand|join-code) cli_services "$_sub" "$@"; return ;; esac
   KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" OPEN=1 ACTION=cli ENGINE_SETUP=0 ENGINE_KIND="" TTY=0
-  _follow=0 _tail=200 _check=0 _purge=0 _cfg="" _nosh=0 _shares="" _cm="" _cc="" _cd="" _adds="" _rms="" _list=0 _json=0 _short=0
+  _follow=0 _tail=200 _check=0 _purge=0 _cfg="" _nosh=0 _shares="" _cm="" _cc="" _cd="" _adds="" _rms="" _list=0 _json=0 _short=0 _hp="" _hpset=0
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
@@ -1516,7 +1535,13 @@ cli() {
         _cfg="$_cfg $1"
         shift 2 ;;
       --shares) [ "$_sub" = config ] || die "--shares is for kriya-one config"; _list=1; shift ;;
-      --name|--data|--tail|--memory|--cpus|--disk|--share|--port|--bind|--network|--image)
+      --host-ports)
+        # Settings → Devices → Network: in the server's own settings (no recreate), by the container's command line.
+        [ "$_sub" = config ] || die "--host-ports is an option of kriya-one config"
+        [ $# -ge 2 ] || die "--host-ports needs a value: none, all or a list like 22,11434,8000-8010"
+        _hp=$2 _hpset=1
+        shift 2 ;;
+      --name|--data|--tail|--memory|--cpus|--disk|--share|--port|--bind|--network|--image|--accent|--display-name)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --name) NAME=$2 ;;
@@ -1614,6 +1639,15 @@ cli() {
     update) cli_update ;;
     config)
       if [ "$_list" = 1 ] && [ -z "$_cfg" ]; then cli_shares; return 0; fi
+      # --host-ports: alone, the restart its firewall needs is offered; with other options, their recreate applies it.
+      if [ "$_hpset" = 1 ]; then
+        set -- --name "$NAME" --host-ports "$_hp"
+        [ -z "$KDIR" ] || set -- "$@" --data "$KDIR"
+        [ "$YES" != 1 ] || set -- "$@" --yes
+        if [ -z "$_cfg" ]; then cli_services network "$@"; return; fi
+        _recreate=1; cli_services network "$@" || exit $?; _recreate=0
+        YES=1
+      fi
       if [ -z "$_cfg" ]; then cli_show_config; return 0; fi
       # --add-share / --remove-share: the saved list, changed (the installer's checks for each new one).
       if [ -n "$_adds$_rms" ]; then
@@ -1644,6 +1678,8 @@ cli() {
         eval "_v=\${_opt_$_k-}"
         eval "[ -z \"\${_opt_$_k+x}\" ]" || set -- "$@" "--$_k" "$_v"
       done
+      [ -z "${_opt_accent+x}" ] || set -- "$@" --accent "$_opt_accent"
+      [ -z "${_opt_display_name+x}" ] || set -- "$@" --display-name "$_opt_display_name"
       [ "$_nosh" = 0 ] || set -- "$@" --no-share
       if [ -n "$_shares" ]; then
         _old_ifs=$IFS; IFS='
@@ -1679,15 +1715,19 @@ cli() {
   esac
 }
 
-# kriya-one services … / kriya-one voice …: Settings → Models & services and Settings → Voice from the command line.
+# kriya-one services … / voice … / vocab … / brand … / join-code … (and config --host-ports: network): Settings →
+# Models & services, Voice, Vocabulary, Brand, Machines → join code and Devices → Network from the command line.
 # The container's server does the work (server/onecli-run.ts asks it over a socket only its uid can open: the same
 # calls as Settings, so the registry, the firewall file and the restart it needs are the same). This side takes --name,
-# --data and --yes, asks before a remove, and offers the restart that opens the firewall for a new service.
+# --data and --yes, asks before a remove, sends a file of this machine in on stdin (vocab import FILE, brand --logo
+# FILE), recreates the container for the badge (brand --accent/--display-name, as config), and offers the restart that
+# opens the firewall for a new service or host port (_recreate=1: a recreate follows, which applies it).
 cli_services() {
   _what=$1; shift
-  KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" TTY=0 _stdin="" _n=$#
+  KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" TTY=0 _stdin="" _in="" _imp=0 _bacc="" _bdisp="" _bdset=0 _n=$#
   while [ "$_n" -gt 0 ]; do
     _a=$1; shift; _n=$((_n - 1))
+    case "$_a" in --*=*) [ "$_a" = "${_a#--name=}" ] && [ "$_a" = "${_a#--data=}" ] && { set -- "${_a#*=}" "$@"; _a=${_a%%=*}; _n=$((_n + 1)); } ;; esac
     case "$_a" in
       --name|--data)
         [ "$_n" -gt 0 ] || die "$_a needs a value"
@@ -1698,7 +1738,26 @@ cli_services() {
       --yes|-y) YES=1 ;;
       -h|--help) cli_usage; return 0 ;;
       --token-stdin) _stdin=-i; set -- "$@" "$_a" ;;
-      *) set -- "$@" "$_a" ;;
+      --logo)
+        [ "$_n" -gt 0 ] || die "--logo needs a file (or - for stdin)"
+        _v=$1; shift; _n=$((_n - 1)); _stdin=-i
+        if [ "$_v" != - ]; then { [ -f "$_v" ] && [ -r "$_v" ]; } || die "--logo $_v: no such file here"; _in=$_v; fi
+        set -- "$@" --logo - ;;
+      --accent|--display-name)
+        if [ "$_what" != brand ]; then set -- "$@" "$_a"; continue; fi
+        [ "$_n" -gt 0 ] || die "$_a needs a value"
+        if [ "$_a" = --accent ]; then _bacc=$1; else _bdisp=$1; _bdset=1; fi
+        shift; _n=$((_n - 1)) ;;
+      *)
+        # vocab import FILE: the file of this machine goes in on stdin, as "-".
+        if [ "$_what" = vocab ] && [ "$_imp" = 1 ] && { [ "$_a" = - ] || [ "${_a#-}" = "$_a" ]; }; then
+          _imp=2 _stdin=-i
+          if [ "$_a" != - ]; then { [ -f "$_a" ] && [ -r "$_a" ]; } || die "vocab import $_a: no such file here"; _in=$_a; fi
+          set -- "$@" -
+        else
+          [ "$_what" != vocab ] || [ "$_a" != import ] || [ "$_imp" != 0 ] || _imp=1
+          set -- "$@" "$_a"
+        fi ;;
     esac
   done
   if [ "$YES" != 1 ] && (: </dev/tty) 2>/dev/null; then TTY=1; fi
@@ -1706,9 +1765,17 @@ cli_services() {
   cli_name
   _nm=$(name_flag)
   need_installed
+  _badge=0; { [ -z "$_bacc" ] && [ "$_bdset" = 0 ]; } || _badge=1
+  # brand with only the badge: nothing for the server, only the recreate.
+  if [ "$_badge" = 1 ] && [ $# -eq 0 ]; then cli_badge; return; fi
   [ "$($ENGINE container inspect --format '{{.State.Running}}' "$CNAME" 2>/dev/null)" = true ] || die "Kriya One \"$NAME\" isn't running: kriya-one start$_nm"
   # Kriya One before 0.4.7 has no command line for this: say so rather than node's "Cannot find module".
   $ENGINE exec "$CNAME" test -f /opt/upa/server/onecli-run.ts 2>/dev/null || die "Kriya One \"$NAME\" ($(label org.opencontainers.image.version || true)) is older than 0.4.7, which has kriya-one $_what: kriya-one update$_nm first, or use Settings"
+  case "$_what" in
+    services|voice) ;;
+    *) $ENGINE exec "$CNAME" grep -q join-code /opt/upa/server/onecli-run.ts 2>/dev/null ||
+      die "Kriya One \"$NAME\" ($(label org.opencontainers.image.version || true)) is older than 0.4.9, which has kriya-one $(if [ "$_what" = network ]; then echo 'config --host-ports'; else echo "$_what"; fi): kriya-one update$_nm first, or use Settings" ;;
+  esac
   _run="$ENGINE exec $_stdin -u upa $CNAME node /opt/upa/server/onecli-run.ts $_what"
   if [ "$_what" = services ] && [ "${1:-}" = remove ]; then
     [ $# -ge 2 ] || die "kriya-one services remove ID (kriya-one services list shows the ids)"
@@ -1719,8 +1786,11 @@ cli_services() {
     fi
   fi
   _rc=0
-  $_run "$@" || _rc=$?
+  if [ -n "$_in" ]; then $_run "$@" <"$_in" || _rc=$?; else $_run "$@" || _rc=$?; fi
+  if [ "$_rc" = 0 ] && [ "$_badge" = 1 ]; then cli_badge; return; fi
   [ "$_rc" = 3 ] || return "$_rc"
+  # A recreate follows (config with other options too): it applies the firewall.
+  [ "${_recreate:-0}" != 1 ] || return 0
   # 3: done, and the firewall lets the new service through only after a restart (Settings → Restart).
   if [ "$YES" = 1 ] || { [ "$TTY" = 1 ] && yesno "Restart Kriya One \"$NAME\" now so its firewall lets them through? (y/n)" y; }; then
     say "Restarting $CNAME…"
@@ -1730,6 +1800,16 @@ cli_services() {
   else
     note "Not restarted: kriya-one restart$_nm lets them through."
   fi
+}
+
+# brand --accent / --display-name: the badge the installer sets on the container (KRIYA_ONE_ACCENT /
+# KRIYA_ONE_DISPLAY_NAME), so it is recreated with them, as kriya-one config does (the data stays).
+cli_badge() {
+  set -- config --name "$NAME"
+  [ -z "$KDIR" ] || set -- "$@" --data "$KDIR"
+  [ -z "$_bacc" ] || set -- "$@" --accent "$_bacc"
+  [ "$_bdset" != 1 ] || set -- "$@" --display-name "$_bdisp"
+  cli "$@"
 }
 
 # kriya-one use NAME: the default instance for the commands without --name (~/.config/kriya-one/default).
@@ -2178,7 +2258,7 @@ main() {
 # kriya-one <subcommand> (or, installed as kriya-one, no arguments or --help): the command; anything else installs.
 entry() {
   case "${1:-}" in
-    start|stop|restart|status|logs|open|update|config|rollback|uninstall|version|list|use|services|voice|menu|panel|help) cli "$@" ;;
+    start|stop|restart|status|logs|open|update|config|rollback|uninstall|version|list|use|services|voice|vocab|brand|join-code|menu|panel|help) cli "$@" ;;
     adopt) shift; main --adopt "$@" ;;
     install) shift; main "$@" ;;
     ""|-h|--help) if [ "$(basename "$0")" = kriya-one ]; then cli_usage; else main "$@"; fi ;;

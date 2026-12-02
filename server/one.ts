@@ -1250,9 +1250,47 @@ async function cliRoute(req: http.IncomingMessage, res: http.ServerResponse, p: 
       return ctx.json(res, 200, cliState()), true;
     }
     if (p === '/api/one/voice/fallback' && method === 'POST') return setVoiceFallback((await ctx.readJson(req)).on, by), ctx.json(res, 200, cliState()), true;
+    // 0.4.9 R8: the rest of what setup and a migration need, with no clicking.
+    // Settings → Vocabulary. The owner on the machine imports: saved as Settings saves it (no approval card, which is
+    // for what an assistant proposes). replace: the whole list; else merged (a word already there gets the variants).
+    if (p === '/cli/vocab' && method === 'GET') return ctx.json(res, 200, (await import('./onework.ts')).readVocab()), true;
+    if (p === '/cli/vocab' && method === 'POST') {
+      const b = await ctx.readJson(req, 1024 * 1024);
+      if (!Array.isArray(b.terms)) throw new OneError('terms must be a list');
+      const before = (await import('./onework.ts')).readVocab().terms;
+      const had = new Set(before.map((t) => t.term.toLowerCase()));
+      const s = await saveVocab(b.replace ? b.terms : [...before, ...b.terms]);
+      const mine = new Set((b.terms as { term?: unknown }[]).map((t) => String(t?.term ?? '').trim().toLowerCase()).filter(Boolean));
+      const added = [...mine].filter((t) => !had.has(t)).length;
+      return ctx.json(res, 200, { ...s, imported: mine.size, added: b.replace ? mine.size : added, updated: b.replace ? 0 : mine.size - added, replaced: !!b.replace }), true;
+    }
+    // Settings → Devices → Network (kriya-one config --host-ports): its own route and answer (restart: true when the
+    // running firewall doesn't give it yet).
+    if (p === '/api/one/network' && (method === 'GET' || method === 'POST')) return oneNetwork.route(req, res, p, method, ctx);
+    // Settings → Brand: the name and business name (one left out stays), the logo (base64 in JSON: the socket's
+    // requests are JSON), and the badge the installer set (KRIYA_ONE_DISPLAY_NAME / KRIYA_ONE_ACCENT: read-only here).
+    const brandView = () => ({ name: state().name, org: readBrand().org ?? null, logo: readBrand().kriyaOne?.logo ?? null, displayName: process.env.KRIYA_ONE_DISPLAY_NAME || null, accent: process.env.KRIYA_ONE_ACCENT || null });
+    if (p === '/cli/brand' && method === 'GET') return ctx.json(res, 200, brandView()), true;
+    if (p === '/cli/brand' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      if (b.name === undefined && !state().name) throw new OneError('it has no name yet: give --assistant-name NAME too');
+      setBrand({ name: b.name === undefined ? state().name : b.name, org: b.org === undefined ? readBrand().org : b.org });
+      return ctx.json(res, 200, brandView()), true;
+    }
+    if (p === '/cli/logo' && method === 'POST') {
+      const b = await ctx.readJson(req, Math.ceil((LOGO_MAX * 4) / 3) + 4096);
+      setLogo(String(b.type ?? ''), Buffer.from(String(b.data ?? ''), 'base64'));
+      return ctx.json(res, 200, brandView()), true;
+    }
+    if (p === '/cli/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, brandView()), true;
+    // Settings → Machines → Get a join code (for Kriya Host). The address other machines use: --url, else the public one.
+    if (p === '/cli/join-code' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      return ctx.json(res, 201, await oneHosts.joinCode({ headers: {} } as http.IncomingMessage, { label: b.label, base: b.base || https.publicUrl() })), true;
+    }
     return false;
   } catch (e) {
-    if (e instanceof OneError || e instanceof oneServices.ServiceError) return ctx.json(res, e.status, { error: e.message }), true;
+    if (e instanceof OneError || e instanceof oneServices.ServiceError || e instanceof oneHosts.OneHostsError) return ctx.json(res, e.status, { error: e.message }), true;
     throw e;
   }
 }

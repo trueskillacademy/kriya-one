@@ -6,6 +6,8 @@
 //   FAKE_DOCKER_MEM  MemTotal in bytes (default 16 GiB)   FAKE_DOCKER_OS  OperatingSystem (default Ubuntu 24.04 LTS)
 //   FAKE_DOCKER_DOWN=1  `info` fails (Docker isn't running)
 //   FAKE_DOCKER_RUN_FAIL=1  `run` fails (exit 125)   FAKE_DOCKER_CLI_OUT / FAKE_DOCKER_CLI_RC  `exec … onecli-run.ts` (FAKE_DOCKER_NO_CLI=1: an image without it)
+//   FAKE_DOCKER_OLD_CLI=1  an image from before 0.4.9 (its onecli-run.ts has no vocab/brand/join-code)
+//   FAKE_DOCKER_CLI_STDIN  a file where `exec -i … onecli-run.ts` keeps what it got on stdin (a file the kriya-one command sends in)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -153,7 +155,9 @@ switch (cmd) {
   // service's description), FAKE_DOCKER_CLI_RC its exit code (3: done, restart needed).
   case 'exec':
     if (args.includes('test') && args.at(-1)?.endsWith('/onecli-run.ts')) process.exit(process.env.FAKE_DOCKER_NO_CLI === '1' ? 1 : 0);
+    if (args.includes('grep') && args.at(-1)?.endsWith('/onecli-run.ts')) process.exit(process.env.FAKE_DOCKER_OLD_CLI === '1' ? 1 : 0);
     if (args.some((a) => a.endsWith('/onecli-run.ts'))) {
+      if (args[1] === '-i' && process.env.FAKE_DOCKER_CLI_STDIN) fs.writeFileSync(process.env.FAKE_DOCKER_CLI_STDIN, fs.readFileSync(0));
       out(args.includes('show') ? 'speech-to-text (speech-to-text, http://127.0.0.1:1)' : process.env.FAKE_DOCKER_CLI_OUT ?? 'ok');
       process.exit(args.includes('show') ? 0 : Number(process.env.FAKE_DOCKER_CLI_RC ?? 0));
     }
