@@ -424,17 +424,18 @@ type clickerManager struct {
 	emit func(any)
 	logf func(string, ...any)
 
-	mu     sync.Mutex
-	open   map[string]*clickerOpen
-	errs   map[string]string // path → why it couldn't be opened (once per path)
-	last   string            // the last hello sent (JSON)
-	seq    int64
-	boot   string
-	hinted bool
-	gate   airTalkGate
-	holdAt time.Time // when the last hold to talk went down (clicker_hold.go, for the log)
-	out    clickerPointerOut // the virtual mouse, while a passed-through node is open
-	outErr string            // why there is none (the air click stays a click)
+	mu      sync.Mutex
+	helloMu sync.Mutex // held from a hello's status to its emit (hello), never inside mu
+	open    map[string]*clickerOpen
+	errs    map[string]string // path → why it couldn't be opened (once per path)
+	last    string            // the last hello sent (JSON)
+	seq     int64
+	boot    string
+	hinted  bool
+	gate    airTalkGate
+	holdAt  time.Time         // when the last hold to talk went down (clicker_hold.go, for the log)
+	out     clickerPointerOut // the virtual mouse, while a passed-through node is open
+	outErr  string            // why there is none (the air click stays a click)
 }
 
 func newClickerManager(src clickerSource, cfg func() *ClickerConfig, emit func(any), logf func(string, ...any)) *clickerManager {
@@ -602,6 +603,7 @@ func (m *clickerManager) scan() {
 		m.openHold(o)
 	}
 	sort.Slice(toOpen, func(i, j int) bool { return toOpen[i].Path < toOpen[j].Path })
+	var opened []*clickerOpen
 	for _, d := range toOpen {
 		_, grab, pass := clickerPlanFor(cfg, d)
 		r, err := m.src.Open(d, grab)
@@ -639,17 +641,24 @@ func (m *clickerManager) scan() {
 		}
 		m.logf("%s %04x:%04x %q %s", d.Path, d.VID, d.PID, d.Name, how)
 		if pass {
-			go m.readPass(o, cfg)
 			m.openHold(o)
-		} else {
-			go m.read(o, cfg)
 		}
+		opened = append(opened, o)
 	}
 	// A pointer node that couldn't be opened after all: no idle virtual mouse left behind.
 	m.mu.Lock()
 	m.closeOutLocked()
 	m.mu.Unlock()
+	// The hello that names the new nodes goes first, then their readers start: Kriya never gets a node's keys before
+	// the hello that says it is open, and a node that ends at once says so in a later hello (gone), never an earlier one.
 	m.hello(cfg)
+	for _, o := range opened {
+		if o.pass {
+			go m.readPass(o, cfg)
+		} else {
+			go m.read(o, cfg)
+		}
+	}
 }
 
 // emitEv: an event with its id, time and seize, to Kriya.
@@ -823,6 +832,10 @@ func (m *clickerManager) status(cfg *ClickerConfig) map[string]any {
 }
 
 func (m *clickerManager) hello(cfg *ClickerConfig) {
+	// One hello at a time, from its state to its emit: a reader's gone() and a scan otherwise both take a status, and
+	// the older one (still naming the node that went) could be sent last and stay what Kriya shows.
+	m.helloMu.Lock()
+	defer m.helloMu.Unlock()
 	st := m.status(cfg)
 	b, _ := json.Marshal(st)
 	m.mu.Lock()

@@ -12,6 +12,9 @@
   master's through a chmod as the session user); folders the copy-back makes are group-writable; and the report says
   per file what wasn't copied and why ("web/new.js (EACCES: web/ is not writable, owned by uid 1000 mode 0755; Kriya
   writes as uid 990; a new file)"), with the count of unchanged files.
+- kriya-host clicker: the hello that names a newly opened presenter is sent before its keys (the readers start after
+  it), and hellos are sent one at a time, so a presenter unplugged right after opening can't leave an older hello
+  (still listing it) as the last one Kriya shows. This was TestClickerManagerStreams's flake (10 of 30 under -race).
 
 ## 0.4.9 (2026-12-02)
 
