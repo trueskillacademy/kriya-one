@@ -16,6 +16,9 @@
     "ort-wasm-simd-threaded.asyncify.wasm": "49871f5a4409519797e127440868a6d1923339d9185907f301a5b2a1d90af082",
     "ort-wasm/ort.wasm.min.mjs": "c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234",
     "ort-wasm/ort-wasm-simd-threaded.mjs": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
-    "ort-wasm/ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
+    "ort-wasm/ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+    "ort-jspi/ort.jspi.min.mjs": "722bdee68871a7787afbd667ea2d65a1261f635455b601bc8a1a4e65f22ea46d",
+    "ort-jspi/ort-wasm-simd-threaded.jspi.mjs": "eeb051cdbdb9f6edd8992cb4f81ad3c94ad01e4d8f767ffb415143e8afc41fc5",
+    "ort-jspi/ort-wasm-simd-threaded.jspi.wasm": "b89a3efceeb6df2ba29a66fef59f48fd7b7c22a62af54c3cfe05e63863a07fd5"
   }
 }

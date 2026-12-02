@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Voice: Rumble-2-Flash in the browser (V6)
+
+- ONNX Runtime Web 1.31.1's JSPI build is vendored in `web/vendor/voice/ort-jspi/` (MIT, from the same npm package
+  as `ort-wasm/`; sha256 in `VERSIONS.json`), for Rumble-2-Flash only: its 8-bit decoder needs the native WebGPU EP.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one

@@ -438,6 +438,20 @@ test('the vendored libraries are the ones VERSIONS.json lists (no CDN for code)'
   }
 });
 
+test('ONNX Runtime Web 1.31.1 JSPI build (0.4.10 V6): vendored beside the others, listed with its sha256 and its licence', () => {
+  const dir = path.join(import.meta.dirname, '..', 'web', 'vendor', 'voice');
+  const v = JSON.parse(fs.readFileSync(path.join(dir, 'VERSIONS.json'), 'utf8'));
+  for (const f of ['ort-jspi/ort.jspi.min.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.wasm']) {
+    assert.ok(v.sha256[f], `${f} in VERSIONS.json`);
+    assert.ok(fs.existsSync(path.join(dir, f)), f);
+  }
+  assert.equal(v.packages['ort-plain'], '1.31.1');
+  // The build script copies it from the same package as ort-wasm/ (onnxruntime-web 1.31.1, MIT).
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'scripts', 'build-voice-vendor.mjs'), 'utf8'), /ort-jspi/);
+  assert.match(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), /ort-jspi\//);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'THIRD_PARTY_LICENSES.md'), 'utf8'), /web\/vendor\/voice\/ort-jspi\/` \| ONNX Runtime Web \| MIT/);
+});
+
 test('Parakeet 110M (0.4.9 V5): the catalogue entry, its files from a public repo at a pinned revision, mirrored for "auto"', () => {
   const m = ASR_MODELS['parakeet-110m'];
   assert.ok(m);

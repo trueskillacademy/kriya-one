@@ -82,6 +82,10 @@ if (!only) {
   for (const f of ['ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) fs.copyFileSync(path.join(ortDir, f), path.join(OUT, f));
   fs.mkdirSync(path.join(OUT, 'ort-wasm'), { recursive: true });
   for (const f of ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) fs.copyFileSync(path.join(tmp, 'node_modules', 'ort-plain', 'dist', f), path.join(OUT, 'ort-wasm', f));
+  // 0.4.10 V6: the same package's JSPI build (its native C++ WebGPU EP: 8-bit MatMulNBits, which the JSEP/asyncify
+  // build rejects), for Rumble-2-Flash only (web/voiceworker.js makeRumble imports it when that model loads).
+  fs.mkdirSync(path.join(OUT, 'ort-jspi'), { recursive: true });
+  for (const f of ['ort.jspi.min.mjs', 'ort-wasm-simd-threaded.jspi.mjs', 'ort-wasm-simd-threaded.jspi.wasm']) fs.copyFileSync(path.join(tmp, 'node_modules', 'ort-plain', 'dist', f), path.join(OUT, 'ort-jspi', f));
 }
 const lic = (p) => {
   const dir = path.join(tmp, 'node_modules', p);
@@ -97,7 +101,7 @@ const pv = (p) => (prevPkgs && p !== 'kokoro-js' ? prevPkgs[p] : ver(p));
 const prevLic = only ? fs.readFileSync(path.join(OUT, 'LICENSES.txt'), 'utf8').split(/\n\n(?=====\s)/).filter((x) => x.startsWith('==== ')) : [];
 const licText = (p) => prevLic.find((x) => x.startsWith(`==== ${p} ${pv(p)}\n`) && p !== 'kokoro-js') ?? `==== ${p} ${pv(p)}\n\n${lic(p)}`;
 fs.writeFileSync(path.join(OUT, 'LICENSES.txt'), pkgs.map(licText).join('\n\n'));
-const built = ['voicelibs.js', 'kokorolibs.js', 'LICENSES.txt', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm', 'ort-wasm/ort.wasm.min.mjs', 'ort-wasm/ort-wasm-simd-threaded.mjs', 'ort-wasm/ort-wasm-simd-threaded.wasm'];
+const built = ['voicelibs.js', 'kokorolibs.js', 'LICENSES.txt', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm', 'ort-wasm/ort.wasm.min.mjs', 'ort-wasm/ort-wasm-simd-threaded.mjs', 'ort-wasm/ort-wasm-simd-threaded.wasm', 'ort-jspi/ort.jspi.min.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.wasm'];
 const files = Object.fromEntries(built.map((f) => [f, crypto.createHash('sha256').update(fs.readFileSync(path.join(OUT, f))).digest('hex')]));
 fs.writeFileSync(path.join(OUT, 'VERSIONS.json'), JSON.stringify({ packages: Object.fromEntries(pkgs.map((p) => [p, pv(p)])), runtime: { phonemizer: PHONEMIZER }, sha256: files }, null, 2) + '\n');
 fs.rmSync(tmp, { recursive: true, force: true });
