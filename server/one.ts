@@ -537,7 +537,8 @@ function setPassword(pw: unknown) {
 
 export class OneError extends Error {
   status: number;
-  /** For the page: 'panel-token' is a change without a valid panel token (web/one/core.js reloads for a new one). */
+  /** For the page: 'panel-token' is a change with a token the server doesn't know (web/one/core.js reloads for a new
+   * one); 'panel-none' one from a page that never had a token (read-only there: panelauth.SETTINGS_REFUSED). */
   code?: string;
   constructor(message: string, status = 400, code?: string) {
     super(message);
@@ -1347,7 +1348,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Every change comes from the setup page itself (its panel token), never from a canvas page with the cookie.
     // A token the server doesn't know any more (it restarted, or the page is older than a day): code 'panel-token',
     // and the page loads itself again for a new one (web/one/core.js api).
-    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token');
+    // A page that never had one (the assistant's web browser, R9): 'panel-none', said plainly; the page doesn't reload.
+    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw panelAuth.hasPanelHeader(req) ? new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token') : new OneError(panelAuth.SETTINGS_REFUSED, 403, 'panel-none');
     if (p === '/api/one/setup/password' && method === 'POST') {
       if (s.password) throw new OneError('the password is set already: change it in the settings', 409);
       const b = await ctx.readJson(req);

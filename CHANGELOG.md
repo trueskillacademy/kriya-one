@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Kriya One's settings opened in the assistant's web browser (http://host.docker.internal:…) stay read-only, now
+  said plainly: a "Read-only here" note at the top, and a Save answers "Settings can only be changed by you, in your
+  own browser" (code `panel-none`) instead of "only the Kriya One settings page itself can change this", without
+  reloading for a token it can never get. The page there never had a panel token because Chromium sends no
+  Sec-Fetch headers to a plain-http origin that isn't localhost; issuing one would let that browser decide approvals
+  too, so it is not (R9).
 - Vocabulary without dozens of approval cards: `vocab_suggest` takes a whole list (`words: [{term, sounds_like}]`)
   and asks ONE approval that shows every word with a tick box (approve all, reject, or untick some; the assistant is
   told which were left out). Soon after the assistant read untrusted content each word still asks on its own (at

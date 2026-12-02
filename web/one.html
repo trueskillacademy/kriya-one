@@ -32,7 +32,8 @@
   .top button { height: 32px; padding: 0 12px; }
   .top button.icon-btn { width: 32px; padding: 0; display: inline-grid; place-items: center; }
   .top button.icon-btn .icon { width: 18px; height: 18px; }
-  .note.renewed { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 14px auto 0; }
+  .note.renewed, .note.readonly { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 14px auto 0; }
+  .note.readonly { color: var(--ts-text); border-left-color: var(--ts-warning); background: var(--ts-warning-bg); padding: 8px 12px; border-radius: var(--ts-radius-xs, 4px); }
   /* The whole window's width (about 95%, gutters 14–56 px); text keeps a readable line inside it. */
   main { width: calc(100vw - 2 * clamp(14px, 2.5vw, 56px)); margin: 0 auto; padding: 22px 0 96px; display: grid; gap: 16px; align-items: start; }
   main p, main .note, main .muted.small { max-width: 92ch; }
