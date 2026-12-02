@@ -9,6 +9,10 @@
   navigation with no frame in 3 s reconnects, and a click or key the tab doesn't answer in 2.5 s reconnects and is sent
   again, instead of each event timing out after 20 s behind the last (Input.dispatchMouseEvent). A press released
   outside the live view now reaches the page; queued pointer moves collapse to the last one.
+- One place for a hand-off instead of six: the live view's banner is the only one (what to do, Take control, Dictate
+  secret, Done, hand back; a reminder updates its title), the chat has one quiet line that reminders and the hand-back
+  change in place (with "show the live view" while it waits), and the panel adds no card, toast, updates pill or second
+  Dictate button. A system notification comes only while the panel is out of sight, a reminder replacing it.
 
 ## 0.4.9 (2026-12-02)
 

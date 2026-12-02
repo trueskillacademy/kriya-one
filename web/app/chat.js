@@ -7,6 +7,7 @@ import { speak, stopLine } from '/ui/voice.js';
 import { failedNodes } from '/ui/voicefailed.js';
 import { api } from '/ui/app/api.js';
 import { tapDecide } from '/ui/app/approvals.js';
+import { openHandoff } from '/ui/browserhandoff.js';
 import { focusItem } from '/ui/app/canvas.js';
 import { $messages, fileLink, fileUrl, gist, h, isImage, md, time, toast } from '/ui/app/dom.js';
 import { renderTvLine, reveal } from '/ui/app/layout.js';
@@ -44,6 +45,7 @@ function renderMessage(m) {
   if (meta.kind === 'approval') return approvalCard(m, meta.approval);
   if (meta.kind === 'audio' && meta.audio) return audioCard(m, meta.audio);
   if (meta.kind === 'handoff-out' || meta.kind === 'handoff-in') return handoffCard(m, meta.kind, meta.handoff ?? {});
+  if (meta.kind === 'browser-handoff') return browserHandoffLine(m, meta);
   if (meta.kind === 'compact') {
     return h('div', { class: 'msg compact', 'data-id': m.id },
       h('details', {}, h('summary', {}, `🗜 ${m.text} · ${meta.removed ?? 0} earlier messages folded into a summary · ${time(m.ts)}`),
@@ -79,6 +81,16 @@ function patchActivity(el, m) {
       li.className = s.ok === false ? 'fail' : '';
     },
   });
+}
+
+// A browser hand-off (server/browserhandoff.ts): one quiet line for its whole life, updated in place by reminders and
+// the end (0.4.10 W3). While it waits, a link shows the live view on this device (its banner is where to act).
+function browserHandoffLine(m, meta) {
+  const waiting = (meta.status ?? 'waiting') === 'waiting' && /^bh[a-z0-9]{6}$/.test(meta.handoff ?? '');
+  return h('div', { class: `msg event browser-handoff${waiting ? ' waiting' : ''}`, 'data-id': m.id },
+    icon(waiting ? 'monitor' : 'check'),
+    h('span', { class: 'ev-text' }, m.text,
+      waiting ? [' · ', h('a', { href: `?handoff=${meta.handoff}`, onclick: (e) => (e.preventDefault(), openHandoff(meta.handoff)) }, 'show the live view')] : null));
 }
 
 // A handoff between agents: out = this agent handed the user over, in = another agent handed them to this one.

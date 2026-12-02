@@ -1,26 +1,6 @@
-/* Browser hand-off banner (web/browserhandoff.js): the assistant waits for the user in its browser. Light and dark
-   through the brand tokens; text only in --ts-text / --ts-text-muted. */
-.bh-banner {
-  position: fixed; bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); left: 50%; transform: translateX(-50%); z-index: 75;
-  width: min(720px, calc(100vw - 16px)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: var(--ts-radius-md); border: 1px solid var(--ts-amber);
-  background: var(--ts-warning-bg); color: var(--ts-text); box-shadow: var(--ts-shadow-3, 0 8px 24px rgba(0,0,0,.18));
-  font-family: var(--sans, inherit);
-}
-.bh-hand { font-size: 22px; flex: none; }
-.bh-text { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
-.bh-text b { color: var(--ts-text); }
-.bh-text span { color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bh-btn {
-  flex: none; min-height: 36px; padding: 6px 14px; border-radius: var(--ts-radius-full); cursor: pointer; font-weight: 600; font-size: 14px;
-  border: 1px solid var(--ts-border-strong); background: var(--ts-surface); color: var(--ts-text);
-}
-.bh-btn.primary { background: var(--ts-amber); border-color: var(--ts-amber); color: #0B1433; }
-.bh-btn.ghost { background: transparent; }
-.bh-btn:focus-visible, .bh-x:focus-visible { outline: 2px solid var(--ts-focus, var(--ts-amber)); outline-offset: 2px; }
-.bh-x { flex: none; width: 32px; height: 32px; border: 0; background: transparent; color: var(--ts-text-muted); cursor: pointer; border-radius: var(--ts-radius-full); font-size: 15px; }
-@media (max-width: 560px) {
-  .bh-banner { bottom: calc(env(safe-area-inset-bottom, 0px) + 80px); gap: 8px; }
-  .bh-text { flex-basis: calc(100% - 80px); }
-  .bh-btn { flex: 1 1 40%; }
-}
+/* Browser hand-off (web/browserhandoff.js, web/app/chat.js): since 0.4.10 the only banner is the live view's; the panel
+   keeps one quiet chat line. While it waits, the line's rules turn amber so it can be found in the log. Light and dark
+   through the brand tokens. */
+.msg.event.browser-handoff.waiting { color: var(--ts-text); }
+.msg.event.browser-handoff.waiting::before, .msg.event.browser-handoff.waiting::after { background: var(--ts-amber); }
+.msg.event.browser-handoff.waiting .icon { color: var(--ts-amber); }

@@ -18,11 +18,12 @@ import * as workers from './workers.ts';
 //
 //   - the phone (the Kriya app's voice session): a background update of kind "handoff" with `handoff` {id, session,
 //     reason, link}, which the app shows as a notification that opens the link (updates.ts, voicesession.ts);
-//   - every open panel (and so the UPA Desk shell and the launchpad PWA): a `browser-handoff` event; the panel shows a
-//     banner, a system notification where allowed, and asks its launchpad to notify too (web/browserhandoff.js);
+//   - every open panel (and so the UPA Desk shell and the launchpad PWA): a `browser-handoff` event, and the live view's
+//     canvas item state {handoff}: the live view's banner is the one place to act; the panel shows a system
+//     notification only while it is out of sight (web/browserhandoff.js; 0.4.10 W3);
 //   - the launchpad (when there is one): POST /agent-api/browser-handoff, an event for the people who may open this
 //     agent (launchpad/server/browserhandoff.ts), so its PWA notifies even with this agent's panel not mounted;
-//   - the chat: an event line.
+//   - the chat: ONE event line for the hand-off's whole life, updated in place by reminders and by its end.
 //
 // The link (`?handoff=<id>`, on the panel or through the launchpad) opens the session's live view on that device in
 // take-control mode. "Done, hand back" (the live view, the banner, POST /api/browser-handoffs/<id>/done) puts
@@ -46,6 +47,7 @@ export interface BrowserHandoff {
   timeoutMs: number;
   reminders: number;
   update: string | null; // the pending update (phone notification) for it
+  chat?: string | null; // its one chat line
   endedAt?: string;
   endedBy?: string;
   note?: string;
@@ -147,15 +149,26 @@ function schedule(h: BrowserHandoff) {
   timers.set(h.id, t);
 }
 
+/**
+ * Its one chat line: posted at the start, then changed in place (a reminder, a new reason, the end) so the chat never
+ * stacks hand-off lines (0.4.10 W3). An older hand-off without one gets a new line.
+ */
+function chatLine(h: BrowserHandoff, text: string) {
+  const meta = { kind: 'browser-handoff', handoff: h.id, session: h.session, link: linkFor(h), status: h.status, reminders: h.reminders };
+  if (h.chat && store.chatMessages(4000).some((m) => m.id === h.chat)) return store.updateChat(h.chat, { text, meta });
+  h.chat = store.postChat('event', text, meta).id;
+}
+const waitingText = (h: BrowserHandoff) => `The browser needs you: ${h.reason}${h.reminders ? ` · reminded ${h.reminders}×` : ''}`;
+
 function tick(id: string) {
   const h = all().find((x) => x.id === id);
   if (!h || h.status !== 'waiting') return;
   if (Date.now() >= Date.parse(h.at) + h.timeoutMs) return void finish(h, 'timeout', 'timer');
   h.reminders++;
   notifyPhone(h);
+  chatLine(h, waitingText(h));
   save();
   publish(h);
-  store.postChat('event', `Reminder: the browser still needs you (${h.reason})`, { kind: 'browser-handoff', handoff: h.id, reminder: h.reminders });
   schedule(h);
 }
 
@@ -205,11 +218,16 @@ async function finish(h: BrowserHandoff, status: Exclude<Status, 'waiting'>, by:
   const where = await pageNow(h);
   const said = note?.trim() ? ` They said: “${note.trim().slice(0, 500)}”.` : '';
   if (status === 'done') {
-    store.postChat('event', `Browser handed back (${h.session})`, { kind: 'browser-handoff', handoff: h.id, status });
+    chatLine(h, `Browser handed back (${h.session}): ${h.reason}`);
+    save();
     tell(h, `browser handoff done · ${h.session}`, `The user handed the browser back after: ${h.reason}.${said}${where} Carry on with the task.`);
   } else if (status === 'timeout') {
-    store.postChat('event', `Browser hand-off timed out (${h.session})`, { kind: 'browser-handoff', handoff: h.id, status });
+    chatLine(h, `Browser hand-off timed out (${h.session}): ${h.reason}`);
+    save();
     tell(h, `browser handoff timed out · ${h.session}`, `The user didn't hand the browser back within ${Math.round(h.timeoutMs / 60_000)} min (${h.reason}).${where} Ask them again later, or tell them what is blocked.`);
+  } else {
+    chatLine(h, `Browser hand-off withdrawn (${h.session}): ${h.reason}`);
+    save();
   }
 }
 
@@ -224,6 +242,7 @@ export function start(a: { session: string; reason: string; item_id?: string; ta
     open.reason = a.reason;
     if (a.item_id) open.item = a.item_id;
     notifyPhone(open);
+    chatLine(open, waitingText(open));
     save();
     publish(open);
     return { ok: true, id: open.id, text: `already waiting for the user (hand-off ${open.id}); notified them again. End your turn: "[browser handoff done · ${open.session}]" arrives in your inbox when they hand back.` };
@@ -244,9 +263,9 @@ export function start(a: { session: string; reason: string; item_id?: string; ta
   };
   all().push(h);
   notifyPhone(h);
+  chatLine(h, waitingText(h));
   save();
   publish(h);
-  store.postChat('event', `The browser needs you: ${h.reason}`, { kind: 'browser-handoff', handoff: h.id, session: h.session, link: linkFor(h) });
   schedule(h);
   return { ok: true, id: h.id, text: `handed over to the user (hand-off ${h.id}): they were notified on their phone and open panels, with a link to the live view of session "${h.session}". End your turn now; "[browser handoff done · ${h.session}]" arrives in your inbox when they hand back (reminder every ${h.remindMs / 60_000} min, gives up after ${h.timeoutMs / 60_000} min).` };
 }

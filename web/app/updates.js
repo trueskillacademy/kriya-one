@@ -46,7 +46,9 @@ export function loadUpdates(announce) {
   return (updatesLoading = (async () => {
     try {
       const before = new Set(S.updates.map((u) => u.id));
-      S.updates = (await api('/api/voice/updates').catch(() => ({ updates: S.updates }))).updates;
+      // A browser hand-off's update is the phone's notification: here the live view's banner and the chat line show it
+      // (web/browserhandoff.js, 0.4.10 W3), so no toast, pill or reading aloud for it. It ends by itself on hand-back.
+      S.updates = (await api('/api/voice/updates').catch(() => ({ updates: S.updates }))).updates.filter((u) => u.kind !== 'handoff');
       invalidate('updates');
       const fresh = S.updates.filter((u) => !before.has(u.id) && !u.stale);
       if (announce && fresh.length) {

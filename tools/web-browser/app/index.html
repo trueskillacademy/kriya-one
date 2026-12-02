@@ -27,12 +27,14 @@
   <button id="ctl" class="ctl" type="button" title="Forward your clicks, scrolling and typing to the browser">Take control</button>
 </header>
 
-<div id="handoff" class="handoff" role="alert" hidden>
+<!-- The one place a hand-off shows on this device (0.4.10 W3): what to do, Take control, Dictate secret, Done. -->
+<section id="handoff" class="handoff" aria-label="The assistant needs you" hidden>
   <span class="hand" aria-hidden="true">✋</span>
-  <div class="htext"><b>The assistant needs you</b><span id="hreason"></span></div>
-  <button id="htake" class="hbtn ghost" type="button">Take control</button>
+  <div class="htext" role="status"><b id="htitle">The assistant needs you</b><span id="hreason"></span></div>
+  <button id="htake" class="hbtn ghost" type="button" aria-pressed="false">Take control</button>
+  <button id="hdict" class="hbtn ghost" type="button" title="Say a password or code letter by letter: typed into the page, never seen by the assistant"><span aria-hidden="true">🎙 </span>Dictate secret</button>
   <button id="hdone" class="hbtn" type="button">Done, hand back</button>
-</div>
+</section>
 
 <div id="inj" class="inj" role="alert" hidden><span id="injtext"></span></div>
 

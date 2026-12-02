@@ -3,12 +3,14 @@
 //
 // - A big "Dictate secret" button floats over the live view while its page has a password or code field focused
 //   (GET /api/dictate/status, every few seconds while a browser live view is on screen and this panel is visible).
-//   The hand-off banner, a clicker button (action "dictate-secret") and saying "secure dictation" open it too.
+//   The hand-off banner, a clicker button (action "dictate-secret") and saying "secure dictation" open it too. While
+//   that live view's hand-off waits, its banner's "Dictate secret" is the one button for it (0.4.10 W3): no float.
 // - The takes are recorded here (own recorder: never the voice route, no live previews) and posted as WAV to
 //   /api/dictate/<id>/take with the panel token. Nothing is kept in this page but the masked preview; the value is
 //   fetched only while "Hold to reveal" is held, shown in one element and cleared when it is let go.
 // - Clicker while it is open: talk = speak / stop, answer = enter, ▲ (prev) = again, cancel = cancel.
 
+import { handoffWaiting } from '/ui/browserhandoff.js';
 import { panelFetch } from '/ui/panelauth.js';
 import { encodeWav } from '/ui/voice.js';
 
@@ -38,9 +40,12 @@ function liveSession() {
   return it && it.kind === 'tool' && it.tool === 'web-browser' ? String(it.state?.session || 'main') : null;
 }
 
+/** Is a hand-off waiting in the live view on screen (its banner has "Dictate secret")? */
+const handoffBanner = () => { const s = liveSession(); return !!s && handoffWaiting(s); };
+
 function renderFab() {
   const s = S.status;
-  const show = !S.d && s?.focus && (s.focus.kind === 'password' || s.focus.kind === 'code') && !s.never;
+  const show = !S.d && !handoffBanner() && s?.focus && (s.focus.kind === 'password' || s.focus.kind === 'code') && !s.never;
   if (!show) {
     S.fab?.remove();
     S.fab = null;
@@ -316,6 +321,7 @@ export function dictateAction(action) {
 export const isDictatePhrase = (text) => /^\s*secure\s+dictation[\s.!]*$/i.test(String(text ?? ''));
 
 export function initDictate(ctx) {
+  addEventListener('kriya:browser-handoff', () => renderFab());
   S.ctx = ctx;
   clearInterval(S.poll);
   S.poll = setInterval(() => void pollOnce(), 2500);

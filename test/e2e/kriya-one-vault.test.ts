@@ -394,10 +394,12 @@ test('an HTTP login (401) is answered from the site\'s entry by itself; a protec
 test('browser_handoff: the panel shows it; "Done, hand back" ends it', { skip, timeout: 3 * MIN }, async () => {
   const r = await tool!.call('browser_handoff', { reason: 'Solve the picture puzzle (e2e)' });
   assert.match(r, /hand|user/i);
-  await panel.waitForSelector('#bh-banner', { timeout: 30_000 });
-  assert.match((await panel.textContent('#bh-banner')) ?? '', /Solve the picture puzzle/);
+  // 0.4.10 W3: the one banner is the live view's (no card in the panel).
+  const view = (await (await panel.waitForSelector('iframe[src*="/tools/web-browser/app/"]', { timeout: 30_000 })).contentFrame())!;
+  await view.waitForSelector('#handoff:not([hidden])', { timeout: 30_000 });
+  assert.match((await view.textContent('#handoff')) ?? '', /Solve the picture puzzle/);
   if (SHOTS) await panel.screenshot({ path: path.join(SHOTS, 'vault-6-handoff-panel.png') });
-  await panel.click('#bh-banner [name=bh-done]');
+  await view.click('#hdone');
   await until('the handoff done', async () => (await api('/api/browser-handoffs')).handoffs?.every((h: any) => h.status !== 'waiting'), 30_000);
 });
 

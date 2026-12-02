@@ -8,11 +8,14 @@ import { after, before, test } from 'node:test';
 import type { Browser, Frame, Page } from 'playwright-core';
 import { agentPorts, freePort, killPidFile, panelLive, tmpDir, toasts, watchPanel } from './harness.ts';
 
-// The live view after a hand-off (0.4.10 W1): a real agent server with the web-browser tool, its MCP server driven as
-// the master would, its own headless Chromium, and the panel in Playwright.
+// The live view after a hand-off (0.4.10 W1, W3): a real agent server with the web-browser tool, its MCP server driven
+// as the master would, its own headless Chromium, and the panel in Playwright.
 //   W1: hand-off on session main → the user takes control and acts → hands back → the agent moves on to ANOTHER site
 //       (cross-site: a new renderer) → the live view shows the new page, control was released, and a click from the
 //       live view reaches the new page (it froze on the old page, and Input.dispatchMouseEvent timed out).
+//   W3: while the panel is visible, one hand-off shows ONE banner (the live view's: what to do, Take control, Dictate
+//       secret, Done / hand back), ONE chat line (updated in place by reminders and the hand-back), no toast, no
+//       floating card, no updates pill and no system notification. Screenshots (light, dark) to $SCREENSHOT_DIR.
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const CHROME = [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'].find((p) => p && fs.existsSync(p));
@@ -25,7 +28,9 @@ const SHOTS = process.env.SCREENSHOT_DIR ?? '';
 
 // Site A (127.0.0.1): the sign-in that needs a human. Site B (localhost: another site, so another renderer): solid
 // green until its button is clicked.
-const siteA = http.createServer((_req, res) => {
+const siteA = http.createServer((req, res) => {
+  if (req.url === '/login') return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Log in · Example</title>
+<style>body{margin:0;font:18px system-ui;background:#fff;color:#111;padding:40px}</style><label>Password <input id="pw" type="password"></label>`);
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<!doctype html><title>Sign in · Example</title>
 <style>body{margin:0;font:18px system-ui;background:#fff;color:#111} #robot{position:absolute;left:40px;top:40px;width:260px;height:70px;font-size:18px}</style>
 <button id="robot" onclick="this.textContent='☑ I am not a robot'">☐ I am not a robot</button>`);
@@ -175,5 +180,75 @@ test('W1: hand-off → hand back → the agent goes to another site → the live
   assert.ok(Date.now() - t0 < 10_000, `the click went through promptly (${Date.now() - t0} ms)`);
   await until(async () => blue(await pixel(f, 0.1, 0.9)), 'the live view follows the click (blue)', 10_000);
   await f.locator('#ctl').click(); // control back for the next test
+  await desk.context().close();
+});
+
+for (const dark of [false, true]) {
+  test(`W3: one banner in the live view + one chat line, no toasts or notifications while the panel is visible (${dark ? 'dark' : 'light'})`, { skip, timeout: 90_000 }, async () => {
+    const desk = await panel(dark);
+    assert.match(await tool('browser_open', { url: urlA.replace('/signin', '/login') }), /Log in · Example/);
+    assert.match(await tool('browser_act', { instruction: 'click the Password box' }), /click/i);
+    const before = chat().length;
+    const said = await tool('browser_handoff', { reason: 'sign in, then hand back', remind_min: 0.03 }); // ~2 s
+    const id = said.match(/hand-off (bh[a-z0-9]{6})/)![1]!;
+    const f = await liveView(desk);
+
+    // ONE banner: the live view's, with what to do and the three actions (each once).
+    const bar = f.locator('#handoff');
+    await bar.waitFor();
+    assert.match(await bar.innerText(), /sign in, then hand back/);
+    for (const name of ['Take control', 'Dictate secret', 'Done, hand back']) assert.equal(await f.getByRole('button', { name }).count(), 1, `one "${name}" in the live view`);
+    assert.equal(await f.locator('#ctl').isVisible(), false, 'the header has no second Take control during a hand-off');
+    // Nothing for it in the panel around the live view: no floating card, no updates pill, no toast.
+    assert.equal(await desk.locator('#bh-banner').count(), 0, 'no floating hand-off card');
+    for (const name of ['Done, hand back', 'Open live view', 'Take control', 'Dictate']) assert.equal(await desk.getByRole('button', { name }).count(), 0, `no "${name}" outside the live view`);
+
+    // "Dictate secret" in the banner opens the panel's secure dictation for this session.
+    await f.getByRole('button', { name: 'Dictate secret' }).click();
+    await desk.locator('#dx-title').waitFor({ timeout: 10_000 }).catch(async (e) => { throw new Error(`no dictation dialog; toasts: ${JSON.stringify(await toasts(desk))}; frames: ${JSON.stringify(await desk.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => f.getAttribute('src'))))}`, { cause: e }); });
+    await desk.locator('[name=dx-cancel]').click();
+    await desk.locator('#dx-title').waitFor({ state: 'detached', timeout: 5000 });
+
+    // A reminder updates the banner (and the one chat line); it stacks nothing.
+    await until(async () => /Reminder|Still waiting/i.test(await bar.innerText()), 'the reminder shows in the banner', 10_000);
+    await new Promise((r) => setTimeout(r, 3500)); // the panel's dictation check runs every few seconds
+    assert.equal(await desk.getByRole('button', { name: /Dictate/ }).count(), 0, 'no second Dictate button over the live view');
+    await shot(desk, `handoff-${dark ? 'dark' : 'light'}.png`);
+    assert.deepEqual(await toasts(desk), [], 'no toast');
+    assert.deepEqual(await desk.evaluate(() => (window as any).__notes), [], 'no system notification while the panel is visible');
+    assert.equal(await desk.locator('#updates-pill').isVisible(), false, 'no updates pill for it');
+    const lines = () => chat().slice(before).filter((m: any) => m.meta?.kind === 'browser-handoff');
+    assert.equal(new Set(lines().map((m: any) => m.id)).size, 1, 'one chat line (updated in place)');
+    const shown = desk.locator(`.msg.event.browser-handoff[data-id="${lines()[0].id}"]`);
+    assert.equal(await shown.count(), 1, 'one chat line in the panel');
+    assert.equal(await desk.locator('.msg.event.browser-handoff.waiting').count(), 1, 'the only waiting line');
+    assert.match(await shown.innerText(), /sign in, then hand back/);
+
+    // Hand back from the banner: the same chat line says so; the banner goes.
+    await f.locator('#hdone').click();
+    await bar.waitFor({ state: 'hidden' });
+    await until(async () => /handed back/i.test(await shown.innerText()), 'the chat line says it was handed back');
+    assert.equal(await shown.count(), 1);
+    assert.equal(await desk.locator('.msg.event.browser-handoff.waiting').count(), 0);
+    assert.equal(new Set(lines().map((m: any) => m.id)).size, 1, 'still one chat line');
+    assert.equal((await json(`/api/browser-handoffs/${id}`)).status, 'done');
+    assert.deepEqual(await toasts(desk), [], 'no toast on hand-back either');
+    await desk.context().close();
+  });
+}
+
+test('W3: with the panel hidden, a hand-off shows one system notification (and one per reminder, replacing it)', { skip, timeout: 60_000 }, async () => {
+  await tool('browser_handoff', { cancel: true }); // none left waiting from before
+  const desk = await panel();
+  await desk.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const said = await tool('browser_handoff', { reason: 'approve the sign-in on your phone', session: 'main' });
+  await until(async () => (await desk.evaluate(() => (window as any).__notes.length)) === 1, 'a notification while hidden');
+  assert.deepEqual(await desk.evaluate(() => (window as any).__notes), [{ title: 'The browser needs you', body: 'approve the sign-in on your phone (session main)' }]);
+  assert.match(await tool('browser_handoff', { cancel: true }), /cancelled/);
+  assert.match(said, /hand-off/);
   await desk.context().close();
 });

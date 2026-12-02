@@ -211,9 +211,10 @@ function setCtl(on, tell = true) {
   if (!on) letGo();
   V.ctl = on;
   $('ctl').classList.toggle('on', on);
-  // During a hand-off "Done, hand back" ends it; this button only stops forwarding the clicks.
-  $('ctl').textContent = on ? ($('handoff').hidden ? 'Hand back' : 'Stop control') : 'Take control';
-  if (!$('handoff').hidden) $('htake').hidden = on;
+  $('ctl').textContent = on ? 'Hand back' : 'Take control';
+  // During a hand-off the bar's own button takes and gives back control (the header's is hidden then: one of each).
+  $('htake').textContent = on ? 'Stop control' : 'Take control';
+  $('htake').setAttribute('aria-pressed', String(on));
   stage.classList.toggle('ctl', on);
   $('ctlnote').hidden = !on;
   if (on) stage.focus();
@@ -305,18 +306,26 @@ $('reload').onclick = () => send({ t: 'reload' });
 $('urlform').onsubmit = (e) => { e.preventDefault(); const v = $('url').value.trim(); if (v) send({ t: 'nav', url: v }); $('url').blur(); };
 
 // ---------------------------------------------------------------- hand-off (browser_handoff, docs/BROWSER-HANDOFF.md)
-// The item's state carries {handoff: {id, reason, status}} while the assistant waits for the user. The panel opened from
-// the notification's link asks this view to take control ({upa: 'browser-handoff-take'}); "Done, hand back" tells the
-// agent server (same origin as the panel: its login cookie), which puts the inbox item for the assistant.
+// The item's state carries {handoff: {id, reason, status, reminders}} while the assistant waits for the user. This bar
+// is the one place it shows while the panel is in view (0.4.10 W3): what to do, Take control (it toggles), Dictate
+// secret (the panel's secure dictation, asked with {upa: 'browser-handoff-dictate'}) and Done, hand back. A reminder
+// updates the bar's title. The panel opened from the notification's link asks this view to take control
+// ({upa: 'browser-handoff-take'}); "Done, hand back" tells the agent server (same origin as the panel: its login
+// cookie), which puts the inbox item for the assistant.
 const H = { id: null, taking: false };
+const embedded = window.parent !== window;
 function showHandoff(h) {
   const waiting = h?.status === 'waiting';
   const was = H.id;
   H.id = waiting ? h.id : null;
   $('handoff').hidden = !waiting;
+  $('ctl').hidden = waiting;
   if (waiting) {
-    $('hreason').textContent = h.reason || '';
-    $('htake').hidden = V.ctl;
+    const n = Number(h.reminders) || 0;
+    const title = n ? `Reminder: the assistant is still waiting for you${n > 1 ? ` (${n}×)` : ''}` : 'The assistant needs you';
+    if ($('htitle').textContent !== title) $('htitle').textContent = title;
+    if ($('hreason').textContent !== (h.reason || '')) $('hreason').textContent = h.reason || '';
+    $('hdict').hidden = !embedded;
   } else if (was) {
     // Ended (here, on another device, timed out or withdrawn): control goes back, and the backend lets go of any
     // button and starts the view's connection afresh (0.4.10 W1: the view froze on the old page after a hand-off).
@@ -339,12 +348,12 @@ async function handBack() {
   }
 }
 $('hdone').onclick = handBack;
-$('htake').onclick = () => { setCtl(true); $('htake').hidden = true; };
+$('htake').onclick = () => setCtl(!V.ctl);
+$('hdict').onclick = () => window.parent.postMessage({ upa: 'browser-handoff-dictate', id: H.id, session: V.session }, '*');
 addEventListener('message', (e) => {
   const m = e.data;
   if (m?.upa !== 'browser-handoff-take') return;
   if (!V.ctl) setCtl(true);
-  $('htake').hidden = true;
   e.source?.postMessage({ upa: 'browser-handoff-taken', id: m.id }, '*');
 });
 

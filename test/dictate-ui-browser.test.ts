@@ -173,16 +173,17 @@ test('the live view\'s "Dictate password" button → speak → masked preview �
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes(SECRET));
 });
 
-test('dark: the hand-off banner offers it; the dialog in dark', { skip, timeout: 120_000 }, async () => {
+test('dark: the hand-off banner (the live view\'s) offers it; the dialog in dark', { skip, timeout: 120_000 }, async () => {
   const page = await device(true);
   await page.goto(BASE);
   await page.waitForSelector('#composer, #input, textarea', { timeout: 15_000 });
   await tool('browser_act', { instruction: 'click the User name box' });
   await tool('browser_handoff', { reason: 'type the one-time code from your phone' });
-  const banner = page.locator('#bh-banner');
+  const view = (await (await page.waitForSelector('iframe[src*="/tools/web-browser/app/"]', { timeout: 15_000 })).contentFrame())!;
+  const banner = view.locator('#handoff');
   await banner.waitFor({ timeout: 10_000 });
   await shot(page, 'dictate-handoff-banner-dark.png');
-  await banner.locator('[name=bh-dictate]').click();
+  await banner.locator('#hdict').click();
   const card = page.locator('.dx-card');
   await card.waitFor();
   await speak(page, 'alpha bravo seven');

@@ -8,12 +8,13 @@ they are, and carries on when they hand it back.
 agent:   browser_handoff({reason, session?})                       web-browser tool (tools/web-browser/lib/handoff.mjs)
            │ opens the session's live view on the canvas, then the browser_handoff verb (server/browserhandoff.ts)
            ├─▶ phone (Kriya app):  background update, kind "handoff", with handoff {id, session, reason, link, agent}
-           ├─▶ every open panel:   `browser-handoff` event → banner + system notification (web/browserhandoff.js)
+           ├─▶ the live view:      its canvas state {handoff} → THE banner: what to do, Take control, Dictate secret, Done
+           ├─▶ every open panel:   `browser-handoff` event → a system notification only while out of sight
            ├─▶ launchpad (PWA):    POST /agent-api/browser-handoff → event → toast + notification (launchpad/web/browserhandoff.js)
-           └─▶ chat:               "The browser needs you: <reason>"
+           └─▶ chat:               ONE line, "The browser needs you: <reason>", changed in place to the end
 user:    taps the notification → the link opens that session's live view on that device, in take-control mode
          does what is needed in the page (clicks and typing go to the agent's Chromium)
-         "Done, hand back" (live view bar or panel banner) → POST /api/browser-handoffs/<id>/done
+         "Done, hand back" (the live view's banner) → POST /api/browser-handoffs/<id>/done
 agent:   inbox: [browser handoff done · <session> · hh:mm] The user handed the browser back after: <reason>. …
 ```
 
@@ -37,9 +38,10 @@ restart.
 | Where | How | Opens |
 |---|---|---|
 | Phone, Kriya app | A background update (docs/voice-session.md) with `kind: "handoff"` and `handoff` (below). Sent to every voice session, kept until acked; replaced on a reminder, cleared (`update_cleared`) when it ends | the link, see *Android app* |
-| Agent panel (browser, installed PWA, UPA Desk shell) | `browser-handoff` event: a banner at the bottom with *Open live view* / *Done, hand back*; a system notification (the Desk shell's `notify`, else the browser's `Notification` once the user allowed it with *Notify me*; not inside the launchpad, which notifies itself) | `?handoff=<id>` on the panel |
+| The session's live view (canvas) | The one banner (0.4.10): what to do, *Take control* (it toggles to *Stop control*; the header's own button hides meanwhile), *Dictate secret* (the panel's secure dictation for that session), *Done, hand back*. A reminder changes its title ("Reminder: the assistant is still waiting for you") | |
+| Agent panel (browser, installed PWA, UPA Desk shell) | Nothing on screen while it is in view: no card, no toast, no updates pill (the phone's update of kind `handoff` is left out of the panel's updates), and the dictation float stays away while the banner is there. Only while the panel is out of sight: a system notification (the Desk shell's `notify`, else the browser's `Notification` where already allowed; not inside the launchpad, which notifies itself), one per hand-off, a reminder replacing it (same tag) | `?handoff=<id>` on the panel |
 | Launchpad (PWA) | `browser-handoff` event to whoever may open the agent: a toast with *Open* and a system notification through the service worker (a click focuses the app, or opens the link) | `/?handoff=<id>#<agent>`: selects the agent and posts `upa:browser-handoff` to its panel |
-| Chat | an event line, and one when it is handed back or times out | |
+| Chat | ONE quiet event line for the hand-off's whole life, with *show the live view* while it waits; reminders, a second ask and the end (handed back, timed out, withdrawn) change it in place (`chat.update`) | `openHandoff` |
 
 Opening the link on a device: the panel shows the canvas (on a phone, the Canvas tab), focuses the session's live view
 item and asks it (`postMessage {upa: "browser-handoff-take", id}`) to take control. The live view shows a bar with the
