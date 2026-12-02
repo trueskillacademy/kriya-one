@@ -28,6 +28,11 @@
   "only needed from another device", so nobody needs the terminal or the logs to find it; it is gone once setup is
   done. `kriya-one status --json` adds `setupCode` only for the control app (KRIYA_ONE_PANEL=1) and only while setup
   is pending (install.sh and install.ps1); the app passes it to its page (127.0.0.1, behind its token) only then (R6).
+- Auto-compaction thresholds are settings: Settings → Assistant → Engines → "Workers use by default" → "Compact by
+  itself" (the assistant at 70%, each worker at 80% of its context by default; 0 off, 30 to 95), and the assistant's
+  settings_list / settings_change as `assistant.autoCompactPct` and `assistant.autoCompactWorkerPct` (the change
+  asks first). A saved value wins over UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT, which stay the install-time
+  default; cleared, the env var's applies again (R16).
 
 ## 0.4.8 (2026-12-02)
 

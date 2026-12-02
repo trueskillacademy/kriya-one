@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
+import * as autoCompact from './autocompact.ts';
 import { config, paths } from './config.ts';
 import * as engines from './enginelogin.ts';
 import * as engineInstall from './engineinstall.ts';
@@ -43,7 +44,8 @@ export type EngineRecord = {
   /** Kriya One: its CLI here (in the image, or installed on first use: engineinstall.ts). */
   cli?: engineInstall.CliStatus;
 };
-type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number };
+/** autoCompactPct / autoCompactWorkerPct (0.4.9 R16): absent, the env var's (autocompact.ts); 0 off, else 30–95. */
+type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number; autoCompactPct?: number; autoCompactWorkerPct?: number };
 type Deps = {
   read: <T>(name: string) => T | null;
   write: (name: string, data: unknown) => void;
@@ -100,12 +102,24 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
     if (model || effort) ed[id] = { model, effort };
   }
   const n = Number(raw?.nudgeAfter);
-  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT };
+  const m = compactPct(raw?.autoCompactPct);
+  const w = compactPct(raw?.autoCompactWorkerPct);
+  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT, ...(m !== null ? { autoCompactPct: m } : {}), ...(w !== null ? { autoCompactWorkerPct: w } : {}) };
 }
+
+/** An auto-compaction threshold: 0 (off) or a whole 30–95; anything else is null. */
+function compactPct(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isInteger(n) && (n === 0 || (n >= 30 && n <= 95)) ? n : null;
+}
+/** The saved thresholds into autocompact.ts (it reads them on each check). */
+const applyCompact = () => autoCompact.setSavedThresholds({ master: conf.autoCompactPct, worker: conf.autoCompactWorkerPct });
 
 export function init(d: Deps) {
   deps = d;
   conf = cleanConf(d.read<Partial<Conf>>(FILE));
+  applyCompact();
 }
 const save = () => deps?.write(FILE, conf);
 
@@ -118,8 +132,8 @@ export const nudgeAfter = () => (deps ? conf.nudgeAfter : 0);
  * effort} | null}, nudgeAfter? } (a partial change). A Local model's workers keep the model of Models & services: only
  * its effort is kept.
  */
-export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown }) {
-  const next: Conf = { workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults }, nudgeAfter: conf.nudgeAfter };
+export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown; autoCompactPct?: unknown; autoCompactWorkerPct?: unknown }) {
+  const next: Conf = { ...conf, workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults } };
   if (b.workerDefaults !== undefined) {
     if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model } | null }');
     for (const [k, v] of Object.entries(b.workerDefaults as Record<string, unknown>)) {
@@ -152,7 +166,19 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
     if (!Number.isInteger(n) || n < 0 || n > 200) throw new RegistryError('nudgeAfter is a whole number of tool calls, 0 (off) to 200');
     next.nudgeAfter = n;
   }
+  // 0.4.9 R16: the auto-compaction thresholds; null or "" goes back to the env var's (the install-time default).
+  for (const k of ['autoCompactPct', 'autoCompactWorkerPct'] as const) {
+    if (b[k] === undefined) continue;
+    if (b[k] === null || b[k] === '') {
+      delete next[k];
+      continue;
+    }
+    const n = compactPct(b[k]);
+    if (n === null) throw new RegistryError(`${k === 'autoCompactPct' ? 'The assistant' : 'A worker'} compacts at 0 (off) or 30 to 95 (% of its context), a whole number`);
+    next[k] = n;
+  }
   conf = next;
+  applyCompact();
   save();
   emit();
   return conf;
@@ -454,6 +480,24 @@ registerOneSetting({
   approval: 'ask',
   get: () => (deps ? conf.engineDefaults : undefined),
   set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model or effort is given' }),
+});
+registerOneSetting({
+  key: 'assistant.autoCompactPct',
+  category: 'assistant',
+  title: 'Compact the assistant’s conversation by itself at this % of its context (0: off)',
+  shape: '0 (off) or a whole number 30 to 95; null: the install-time default (UPA_AUTOCOMPACT_PCT, else 70)',
+  approval: 'ask',
+  get: () => (deps ? autoCompact.thresholds().master : undefined),
+  set: (v) => (setSettings({ autoCompactPct: v }), { note: 'from the next check between turns' }),
+});
+registerOneSetting({
+  key: 'assistant.autoCompactWorkerPct',
+  category: 'assistant',
+  title: 'Compact a worker’s conversation by itself at this % of its context (0: off)',
+  shape: '0 (off) or a whole number 30 to 95; null: the install-time default (UPA_AUTOCOMPACT_WORKER_PCT, else 80)',
+  approval: 'ask',
+  get: () => (deps ? autoCompact.thresholds().worker : undefined),
+  set: (v) => (setSettings({ autoCompactWorkerPct: v }), { note: 'from each worker’s next turn' }),
 });
 registerOneSetting({
   key: 'engines.nudgeAfter',

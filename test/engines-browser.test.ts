@@ -61,7 +61,7 @@ async function post(p: string, body: unknown) {
 before(async () => {
   if (skip) return;
   const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: CLAUDE_DIR, UPA_TMUX_SOCKET: SOCKET, KRIYA_ONE_HEALTH_MS: '0', UPA_CODEX_AUTH_DIR: path.join(ROOT, 'codex-auth'), UPA_AGY_HOME: path.join(ROOT, 'agy-home'), UPA_AGY_BIN: '/nonexistent/agy' };
-  for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_MODEL_URL', 'KRIYA_ONE_MODEL', 'KRIYA_ONE_CONTAINER']) delete env[k];
+  for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_MODEL_URL', 'KRIYA_ONE_MODEL', 'KRIYA_ONE_CONTAINER', 'UPA_AUTOCOMPACT_PCT', 'UPA_AUTOCOMPACT_WORKER_PCT']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stderr!.on('data', (d) => (out += d));
   await new Promise<void>((resolve, reject) => {
@@ -220,6 +220,37 @@ test('Default marked on another engine: it opens, Use this engine or Keep; anoth
   await p.locator('#engines [role=tab][data-tab=defaults]').click();
   await p.waitForSelector('#engines select[name=default-coding-engine]');
   await p.locator('#engines [role=tab][data-tab=list]').click();
+  assert.deepEqual(errors, []);
+});
+
+test('0.4.9 R16: "Compact by itself" in the defaults tab: the install default shown, a change saved, a bad value refused; light and dark', { skip, timeout: 90_000 }, async () => {
+  for (const dark of [false, true]) {
+    const p = await signedIn({ dark });
+    await p.goto(`${BASE}/setup#settings/assistant`);
+    await p.locator('#engines [role=tab][data-tab=defaults]').click();
+    const box = p.locator('#engines [data-autocompact]');
+    await box.waitFor();
+    assert.match((await box.textContent())!, /Compact by itself/);
+    const master = box.locator('input[name=autocompact-master]');
+    const worker = box.locator('input[name=autocompact-worker]');
+    if (!dark) {
+      assert.equal(await master.inputValue(), '70', 'the install-time default (no env var: 70)');
+      assert.equal(await worker.inputValue(), '80');
+      await master.fill('55');
+      await worker.fill('0');
+      await p.locator('#engines [data-autocompact]').locator('xpath=ancestor::form').getByRole('button', { name: 'Save' }).click();
+      await p.getByText('Saved. The assistant uses them from its next turn.').first().waitFor();
+      const r = await (await fetch(`${BASE}/api/one/engines`, { headers: { cookie } })).json();
+      assert.equal(r.settings.autoCompactPct, 55);
+      assert.equal(r.settings.autoCompactWorkerPct, 0);
+      assert.deepEqual(r.autoCompactDefault, { master: 70, worker: 80 });
+      await master.fill('20');
+      await p.locator('#engines [data-autocompact]').locator('xpath=ancestor::form').getByRole('button', { name: 'Save' }).click();
+      await p.getByText(/The assistant compacts at 0 \(off\) or 30 to 95/).first().waitFor();
+      await master.fill('55');
+    } else assert.equal(await master.inputValue(), '55', 'saved: shown again');
+    if (SHOTS) await box.screenshot({ path: path.join(SHOTS, `r16-autocompact-${dark ? 'dark' : 'light'}.png`) });
+  }
   assert.deepEqual(errors, []);
 });
 
