@@ -1273,15 +1273,28 @@ async function cliRoute(req: http.IncomingMessage, res: http.ServerResponse, p: 
     // Settings → Vocabulary. The owner on the machine imports: saved as Settings saves it (no approval card, which is
     // for what an assistant proposes). replace: the whole list; else merged (a word already there gets the variants).
     if (p === '/cli/vocab' && method === 'GET') return ctx.json(res, 200, (await import('./onework.ts')).readVocab()), true;
+    // kriya-one vocab import: the file's text, read by the same parser and merge as Settings → Vocabulary → Import a
+    // list (onework.importVocabList: lines, JSON, Markdown tables); --replace makes it the whole list. {terms} (the
+    // list as JSON) is taken too.
     if (p === '/cli/vocab' && method === 'POST') {
       const b = await ctx.readJson(req, 1024 * 1024);
-      if (!Array.isArray(b.terms)) throw new OneError('terms must be a list');
-      const before = (await import('./onework.ts')).readVocab().terms;
-      const had = new Set(before.map((t) => t.term.toLowerCase()));
-      const s = await saveVocab(b.replace ? b.terms : [...before, ...b.terms]);
-      const mine = new Set((b.terms as { term?: unknown }[]).map((t) => String(t?.term ?? '').trim().toLowerCase()).filter(Boolean));
-      const added = [...mine].filter((t) => !had.has(t)).length;
-      return ctx.json(res, 200, { ...s, imported: mine.size, added: b.replace ? mine.size : added, updated: b.replace ? 0 : mine.size - added, replaced: !!b.replace }), true;
+      const text = typeof b.text === 'string' ? b.text : Array.isArray(b.terms) ? JSON.stringify({ terms: b.terms }) : null;
+      if (text === null) throw new OneError('text (the file) or terms (a list) is needed');
+      if (b.replace) {
+        const w = await import('./onework.ts');
+        let terms;
+        try {
+          terms = w.parseVocabList(text);
+        } catch (e) {
+          if (e instanceof (await import('./localwork.ts')).WorkError) throw new OneError(e.message, e.status);
+          throw e;
+        }
+        if (!terms.length) throw new OneError('no words in it: lines "word: a, b", a table "Word | Sounds like", or JSON');
+        const s = await saveVocab(terms);
+        return ctx.json(res, 200, { ...s, imported: terms.length, added: terms.length, updated: 0, replaced: true }), true;
+      }
+      const out = (await importVocab({ text })) as { added: number; updated: number; total: number; terms: unknown[] };
+      return ctx.json(res, 200, { terms: out.terms, imported: out.total, added: out.added, updated: out.updated, replaced: false }), true;
     }
     // Settings → Devices → Network (kriya-one config --host-ports): its own route and answer (restart: true when the
     // running firewall doesn't give it yet).

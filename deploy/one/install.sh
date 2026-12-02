@@ -1111,8 +1111,9 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
                        (--yes: restart without asking), as Settings → Restart.
   vocab list [--json]  the words to recognise (Settings → Vocabulary), as lines vocab import reads (--json: as JSON)
   vocab import FILE|- [--replace]
-                       add the words of FILE (or stdin): lines WORD or WORD: SOUNDS LIKE, SOUNDS LIKE (# comments), or
-                       the JSON of vocab list --json (another Kriya One's). A word there already gets the new variants;
+                       add the words of FILE (or stdin): lines WORD or WORD: SOUNDS LIKE, SOUNDS LIKE (# comments), a
+                       Markdown table Word | Sounds like, or the JSON of vocab list --json (another Kriya One's), as
+                       Settings → Vocabulary → Import a list reads them. A word there already gets the new variants;
                        --replace: the file becomes the whole list. Yours, so no approval card.
   brand [--assistant-name NAME] [--org BUSINESS] [--logo FILE|-] [--no-logo] [--display-name TEXT] [--accent COLOUR]
                        the name and brand as Settings → Name and brand shows them (no option: show them). --logo: an SVG,

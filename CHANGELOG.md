@@ -15,7 +15,8 @@
   which program and address hold it, e.g. "port 8814 is taken on 127.0.0.1 by nginx (pid 42, listening on
   0.0.0.0:8814)" (R3b).
 - The kriya-one command sets up the rest without clicking: `kriya-one vocab list|import FILE|- [--replace]` (Settings →
-  Vocabulary; what `list` prints imports again elsewhere; the owner on the machine, so no approval card),
+  Vocabulary; it reads a file as Settings → Vocabulary → Import a list does, Markdown tables too; what `list` prints
+  imports again elsewhere; the owner on the machine, so no approval card),
   `kriya-one config --host-ports none|all|LIST` (Settings → Devices → Network; offers the restart it needs),
   `kriya-one brand [--assistant-name] [--org] [--logo FILE] [--no-logo] [--display-name] [--accent]` (Settings → Name
   and brand, and the badge) and `kriya-one join-code [--label] [--url]` (a join code for Kriya Host, with the commands

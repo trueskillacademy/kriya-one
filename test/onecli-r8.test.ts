@@ -115,11 +115,29 @@ test('R8: vocab import (lines or JSON, from a file or stdin) and list: what Sett
   // Refusals: Settings' own checks, nothing changed.
   const bad = await kriya(['vocab', 'import', '-'], 'a <b>: x\n');
   assert.equal(bad.code, 1, bad.out);
-  assert.match(bad.out, /kriya-one: a word is 1 to 60 characters, without < > \{ \}/);
+  assert.match(bad.out, /kriya-one: line 1: a word is 1 to 60 characters, without < > \{ \}/);
   const none = await kriya(['vocab', 'import', '-'], '# nothing\n\n');
   assert.equal(none.code, 1, none.out);
   assert.match(none.out, /no words in it/);
   assert.equal((await api('/api/one/vocab')).body.terms.length, 1);
+
+  // The same parser and merge as Settings → Vocabulary → Import a list (onework.importVocabList): a Markdown table
+  // (header and rule skipped), a variant only added to a word there already, nothing approved by hand.
+  const md = path.join(ROOT, 'words.md');
+  fs.writeFileSync(md, '| Word | Sounds like |\n|---|---|\n| Kriya | kriyah |\n| Norwii | nor wee, nor why |\n');
+  const t = await kriya(['vocab', 'import', md]);
+  assert.equal(t.code, 0, t.out);
+  assert.match(t.out, /Imported 2 words \(1 new, 1 updated\): the vocabulary has 2 words\./);
+  assert.deepEqual((await api('/api/one/vocab')).body.terms, [
+    { term: 'Kriya', sounds: ['kria', 'creeya', 'kriyah'] },
+    { term: 'Norwii', sounds: ['nor wee', 'nor why'] },
+  ]);
+  // A table with --replace: the whole list.
+  const tr = await kriya(['vocab', 'import', '-', '--replace'], '| Word | Sounds like |\n| --- | --- |\n| Spark | spork |\n');
+  assert.equal(tr.code, 0, tr.out);
+  assert.match(tr.out, /Replaced the vocabulary: 1 word\./);
+  assert.deepEqual((await api('/api/one/vocab')).body.terms, [{ term: 'Spark', sounds: ['spork'] }]);
+  assert.deepEqual((await api('/api/approvals')).body.approvals, [], 'still no approval card');
 });
 
 test('R8: network --host-ports (kriya-one config --host-ports): Settings → Devices → Network', { timeout: 60_000 }, async () => {
@@ -209,12 +227,7 @@ test('R8: join-code prints a code and the commands for Kriya Host; Settings → 
 });
 
 test('R8: the words and usage errors (a stub server)', async () => {
-  const { run, Usage, parseVocab } = await import('../server/onecli-run.ts');
-  // The import formats.
-  assert.deepEqual(parseVocab('Kriya: kria, creeya\n# x\n\nGranite\n'), [{ term: 'Kriya', sounds: ['kria', 'creeya'] }, { term: 'Granite', sounds: [] }]);
-  assert.deepEqual(parseVocab('[{"term":"A","sounds":["b"]}]'), [{ term: 'A', sounds: ['b'] }]);
-  assert.deepEqual(parseVocab('{"terms":[{"term":"A","sounds_like":"b, c"}]}'), [{ term: 'A', sounds: ['b', 'c'] }]);
-  assert.deepEqual(parseVocab('\uFEFFA\r\nB: c\r\n'), [{ term: 'A', sounds: [] }, { term: 'B', sounds: ['c'] }]);
+  const { run, Usage } = await import('../server/onecli-run.ts');
   const calls: [string, string, unknown][] = [];
   const call = async (m: string, p: string, b?: unknown) => (calls.push([m, p, b]), { status: 200, body: { terms: [], hostPorts: 'none', restart: true, name: 'x', org: null, logo: null, added: 0, updated: 0, count: 0 } });
   await assert.rejects(run(['vocab', 'import'], call), Usage);

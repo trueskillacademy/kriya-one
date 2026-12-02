@@ -154,7 +154,7 @@ kriya-one voice [--mode browser|servers|off] [--asr ID] [--tts ID] [--fallback o
 kriya-one config --host-ports none|all|22,11434,8000-8010   # Settings → Devices → Network (no recreate; offers the restart)
 kriya-one config --display-name TEXT --accent '#2f9e44'      # the badge (recreate)
 kriya-one vocab list [--json]                               # Settings → Vocabulary, as lines `vocab import` reads
-kriya-one vocab import FILE|- [--replace]                   # lines WORD or WORD: SOUNDS LIKE, …; or vocab list --json
+kriya-one vocab import FILE|- [--replace]                   # lines WORD or WORD: SOUNDS LIKE, …; a table Word | Sounds like; or vocab list --json
 kriya-one brand [--assistant-name N] [--org B] [--logo FILE|-] [--no-logo] [--display-name T] [--accent C]
 kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kriya Host, with the commands to run
 ```

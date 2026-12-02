@@ -224,14 +224,15 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
     if (sub === 'import') {
       const { on, pos } = parse(rest, [], ['--replace', '--json']);
       if (pos.length !== 1) throw new Usage('kriya-one vocab import FILE|- [--replace] (lines: WORD or WORD: SOUNDS LIKE, …; or JSON: vocab list --json)');
-      let terms: Term[];
+      // The server reads the file (onework.importVocabList, as Settings → Vocabulary → Import a list): lines, JSON or a
+      // Markdown table "Word | Sounds like".
+      let text: string;
       try {
-        terms = parseVocab(pos[0] === '-' ? stdin() : fs.readFileSync(pos[0]!, 'utf8'));
+        text = pos[0] === '-' ? stdin() : fs.readFileSync(pos[0]!, 'utf8');
       } catch (e) {
         return { code: 1, text: `kriya-one: ${(e as Error).message}` };
       }
-      if (!terms.length) return { code: 1, text: 'kriya-one: no words in it (lines: WORD or WORD: SOUNDS LIKE, …; or JSON)' };
-      const r = await call('POST', '/cli/vocab', { terms, replace: on.has('replace') });
+      const r = await call('POST', '/cli/vocab', { text, replace: on.has('replace') });
       if (r.status !== 200) return fail(r);
       const b = r.body;
       const count = (b.terms ?? []).length;
@@ -296,35 +297,6 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
 
 export type Term = { term: string; sounds: string[] };
 const words = (n: number) => `${n} word${n === 1 ? '' : 's'}`;
-const variants = (v: unknown): string[] => (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x ?? '').trim()).filter(Boolean);
-
-/**
- * A vocabulary file: JSON (a list of {term, sounds} — sounds_like too —, or {terms: […]} as `vocab list --json` and
- * .one/vocab.json have it), else lines `WORD` or `WORD: SOUNDS LIKE, SOUNDS LIKE` (# comments, blank lines skipped):
- * what `vocab list` prints. The server checks the words as Settings does.
- */
-export function parseVocab(text: string): Term[] {
-  const s = text.replace(/^﻿/, '').trim();
-  if (s.startsWith('[') || s.startsWith('{')) {
-    let j: any;
-    try {
-      j = JSON.parse(s);
-    } catch (e) {
-      throw new Error(`it starts like JSON but isn't: ${(e as Error).message}`);
-    }
-    const list = Array.isArray(j) ? j : j?.terms;
-    if (!Array.isArray(list)) throw new Error('JSON: a list of {"term": …, "sounds": […]}, or {"terms": [ … ]}');
-    return list.map((t: any) => ({ term: String(t?.term ?? '').trim(), sounds: variants(t?.sounds ?? t?.sounds_like) }));
-  }
-  const out: Term[] = [];
-  for (const raw of s.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const at = line.indexOf(':');
-    out.push(at < 0 ? { term: line, sounds: [] } : { term: line.slice(0, at).trim(), sounds: variants(line.slice(at + 1)) });
-  }
-  return out;
-}
 
 export function vocabText(terms: Term[]): string {
   if (!terms.length) return 'No words yet: kriya-one vocab import FILE (lines: WORD or WORD: SOUNDS LIKE, …)';
