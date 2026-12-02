@@ -2,6 +2,7 @@
 // them, playing and dismissing them, auto-play (in focus, or always), and telling the server whether this tab is in view.
 import { chime } from '/ui/cue.js';
 import { isDesk } from '/ui/desk.js';
+import { onScreen, onShownChange } from '/ui/onscreen.js';
 import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
 import { pointApi } from '/ui/review.js';
@@ -221,10 +222,15 @@ function focusChanged() {
 }
 
 // Tell the server when this tab comes into view, goes out of it or gets the focus: a result the user waits for whose
-// tab is gone (reloaded, closed) is read in the tab they used last, one that is in view (inbox.ts successor).
+// tab is gone (reloaded, closed) is read in the tab they used last, one that is in view (inbox.ts successor), and a
+// Kriya Host clicker's press goes to the tab the user is at (inbox.ts foremostPanel). In view means on screen: a panel
+// the launchpad keeps mounted but hidden (a display:none iframe) still says visibilityState 'visible', and drops the
+// presses sent to it (web/clicker.js fromBridge), so as 'visible' it took them from the tab on screen once its stream
+// (re)connected later, as after a server restart (R15, 0.4.9).
 let reported = '';
 export function reportActive(force = false) {
-  const st = { visible: document.visibilityState === 'visible', focused: document.visibilityState === 'visible' && document.hasFocus() };
+  const visible = onScreen();
+  const st = { visible, focused: visible && document.hasFocus() };
   const key = JSON.stringify(st);
   if (key === reported && !force) return;
   reported = key;
@@ -249,5 +255,6 @@ export function wireUpdates() {
   // Back online: what came in meanwhile first (the live stream may still be reconnecting).
   window.addEventListener('online', () => loadUpdates(false).finally(focusChanged));
   document.addEventListener('visibilitychange', focusChanged);
+  onShownChange(() => reportActive()); // the launchpad showed or hid this panel
   setInterval(focusChanged, 1000);
 }
