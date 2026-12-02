@@ -145,7 +145,7 @@ machines.setJoined(() => hostlink.all().map(joinedMachine));
 const pumping = new Set<string>();
 // Item 93: turns that ended on an API error (server/apiretry.ts), and finish reports held until their turn ends.
 const apiErrors = new ApiErrors();
-const heldReports = new Map<string, () => void>();
+const heldReports = new Set<string>();
 
 // ---------------------------------------------------------------- state
 
@@ -465,7 +465,11 @@ export function settingsFor(w: HostWorker) {
   const home = j ? (info?.home ?? j.home) : (m?.home ?? HOME);
   // On a joined machine the kriya-host binary is the hook (no bash or jq needed there).
   // Windows: forward slashes in double quotes, which both cmd.exe and Git Bash read as one path.
-  const hook = j ? `${info?.os === 'windows' ? `"${(info.exe || 'kriya-host.exe').replace(/\\/g, '/')}"` : shQuote(info?.exe || 'kriya-host')} hook` : m ? path.posix.join(stateDir(w), 'host-worker-hook') : paths.hostWorkerHook;
+  // R14: as that Kriya Host (KRIYA_HOST_HOME), also a second one: else the hook checks HW_STATE against
+  // ~/.kriya-host/jobs, writes no stop.json, and the turn never ends here. Windows: kriya-host sets it (newer ones).
+  const base = j ? joinedHostBase(j) : null;
+  const asHost = base && info?.os !== 'windows' ? `KRIYA_HOST_HOME=${shQuote(base)} ` : '';
+  const hook = j ? `${info?.os === 'windows' ? `"${(info.exe || 'kriya-host.exe').replace(/\\/g, '/')}"` : `${asHost}${shQuote(info?.exe || 'kriya-host')}`} hook` : m ? path.posix.join(stateDir(w), 'host-worker-hook') : paths.hostWorkerHook;
   const deny = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
   if (!w.allow.includes('sudo')) deny.push('Bash(sudo:*)', 'Bash(su:*)', 'Bash(pkexec:*)', 'Bash(doas:*)');
   if (!w.allow.includes('restart-controlpanel')) {
@@ -477,7 +481,7 @@ export function settingsFor(w: HostWorker) {
   // Claude Code matches Windows paths in their POSIX form: C:\\Users\\a → /c/Users/a.
   const posix = (p: string) => (info?.os === 'windows' ? p.replace(/^([A-Za-z]):[\\/]?/, (_, d: string) => `/${d.toLowerCase()}/`).replace(/\\/g, '/') : p);
   const off = j
-    ? [`${abs(path.posix.join(posix(home), '.kriya-host'))}/**`, abs(path.posix.join(posix(home), '.claude', '.credentials.json'))]
+    ? [...new Set([path.posix.join(posix(home), '.kriya-host'), ...(base ? [posix(base)] : [])])].map((d) => `${abs(d)}/**`).concat(abs(path.posix.join(posix(home), '.claude', '.credentials.json')))
     : [`${abs(paths.root)}/**`, abs(path.join(home, '.claude', '.credentials.json')), ...(m ? [`${abs(remoteRoot(m))}/**`] : [])];
   for (const p of off) deny.push(`Read(${p})`, `Edit(${p})`, `Write(${p})`);
   return {
@@ -589,6 +593,15 @@ function writeLocalEnv(w: HostWorker, file: string) {
   const env = localEnv({ ...llm, model: w.model || llm.model || '' }, localHome(w));
   fs.writeFileSync(file, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o600 });
 }
+
+/**
+ * R14: the Kriya Host folder on a joined machine (the parent of its state root): ~/.kriya-host, or another one when a
+ * second Kriya Host runs there (KRIYA_HOST_HOME, as `kriya-host join` makes one for a second Kriya). null: unknown.
+ */
+const joinedHostBase = (j: Machine) => {
+  const root = hostlink.find(j.id)?.info?.stateRoot;
+  return root ? jpath(j).dirname(root) : null;
+};
 
 const sessionEnv = (w: HostWorker, dir: string) => ({ HW_STATE: dir, HW_ID: w.id, HW_LABEL: label(w), CLAUDECODE: '', COLORTERM: 'truecolor', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' });
 
@@ -904,6 +917,8 @@ async function pump(id: string, resume = false) {
       if (w.status !== 'working') setStatus(w, 'working');
       const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : await runTurn(w, prompt);
       if (find(id)?.status === 'stopped') break;
+      // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
+      if (w.finishedThisTurn && !w.pending.length) break;
       // A local model has no plan, so no plan limit.
       const hit = w.finishedThisTurn || w.harness === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
       if (hit) {
@@ -965,9 +980,11 @@ async function pump(id: string, resume = false) {
   } catch (e) {
     console.error(`host worker ${id}:`, e);
   } finally {
-    // A finish report held for the end of the turn goes out now (nothing came in meanwhile).
-    heldReports.get(id)?.();
+    // A finish held for the end of the turn (R12): done now, the folder copied back and the master told. Also after a
+    // launchpad restart mid-turn (the turn resumed, finishedThisTurn kept). Not when stopped or stalled meanwhile.
     heldReports.delete(id);
+    const w = find(id);
+    if (w?.finishedThisTurn && w.result && !TERMINAL.includes(w.status) && !isTask(w)) finishNow(w);
     pumping.delete(id);
     publish();
   }
@@ -1711,16 +1728,22 @@ export function callTool(w: HostWorker, name: string, args: any) {
       w.finishedThisTurn = true;
       w.awaitingAnswer = false;
     });
-    setStatus(w, status as HostWorkerStatus);
-    const out = outputs.length ? `\nOutputs:\n${outputs.map((o: string) => `- ${o}`).join('\n')}` : '';
-    const text = `Summary: ${w.noSandbox ? `(${NO_SANDBOX_NOTE}) ` : ''}${result.summary}\nVerification: ${result.verification || '(none given)'}${out}`;
-    // In a turn (item 93 b): reported when the turn ends, unless a message comes first (then the worker handles it).
-    // A task job has no turn: at once.
-    if (pumping.has(w.id) && !isTask(w)) heldReports.set(w.id, () => reportFinish(w, status, text));
-    else reportFinish(w, status, text);
+    // In a turn (item 93 b, R12): still working until the turn ends; then (pump) done, the folder copied back, the
+    // master told, unless a message comes first (then the worker handles it). A task job has no turn: at once.
+    if (pumping.has(w.id) && !isTask(w)) heldReports.add(w.id);
+    else finishNow(w);
     return { ok: true, note: 'Reported to the master. End your turn now.' };
   }
   throw new Error(`unknown tool ${name}`);
+}
+
+/** A finish takes effect: its status, then the report (the folder copied back first). */
+function finishNow(w: HostWorker) {
+  const result = w.result!;
+  setStatus(w, result.status as HostWorkerStatus);
+  const out = result.outputs.length ? `\nOutputs:\n${result.outputs.map((o: string) => `- ${o}`).join('\n')}` : '';
+  const text = `Summary: ${w.noSandbox ? `(${NO_SANDBOX_NOTE}) ` : ''}${result.summary}\nVerification: ${result.verification || '(none given)'}${out}`;
+  reportFinish(w, result.status, text);
 }
 
 /** The finish report to the agent, with the folder copied back first where it isn't shared. */

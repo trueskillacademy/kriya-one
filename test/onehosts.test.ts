@@ -21,6 +21,9 @@ const ROOT = tmpDir('kriya-onehosts-');
 const HOME = path.join(ROOT, 'agent');
 const SHARED = path.join(ROOT, 'shared');
 const MACHINE_HOME = path.join(ROOT, 'machine-home');
+// R14: a second Kriya Host beside the machine's own (KRIYA_HOST_HOME, as `kriya-host join` makes one when the machine
+// is joined to another Kriya already): its state is not under ~/.kriya-host.
+const MACHINE_BASE = path.join(MACHINE_HOME, '.kriya-host-second');
 const DIST = path.join(ROOT, 'dist');
 const PORT = await freePort(2);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -44,7 +47,7 @@ const BIN = binary();
 const needBin = BIN ? {} : { skip: 'no kriya-host binary (host/build.sh needs Go or Docker)' };
 
 const passOn = (...ks: string[]) => Object.fromEntries(ks.filter((k) => process.env[k]).map((k) => [k, process.env[k]!]));
-const machineEnv = () => ({ PATH: process.env.PATH!, HOME: MACHINE_HOME, USER: process.env.USER ?? 'u', LANG: 'C.UTF-8', KRIYA_HOST_TMUX_SOCKET: HOST_SOCKET, ...passOn('XDG_RUNTIME_DIR', 'TMPDIR') });
+const machineEnv = () => ({ PATH: process.env.PATH!, HOME: MACHINE_HOME, USER: process.env.USER ?? 'u', LANG: 'C.UTF-8', KRIYA_HOST_TMUX_SOCKET: HOST_SOCKET, KRIYA_HOST_HOME: MACHINE_BASE, ...passOn('XDG_RUNTIME_DIR', 'TMPDIR') });
 const kriyaHost = (args: string[]) => spawnSync(BIN!, args, { env: machineEnv(), encoding: 'utf8', timeout: 30_000 });
 
 let server: ChildProcess | null = null;
@@ -240,10 +243,44 @@ describe('Kriya One: machines with Kriya Host', () => {
     const list = await verb('list_host_workers');
     assert.ok(list.body.some((w: any) => w.id === id && w.status === 'done'));
     // The fake claude got the brief for a joined machine of Kriya One, with Kriya One's address to report to.
-    const env = JSON.parse(fs.readFileSync(path.join(MACHINE_HOME, '.kriya-host', 'jobs', id, 'fake-env.json'), 'utf8'));
+    const env = JSON.parse(fs.readFileSync(path.join(MACHINE_BASE, 'jobs', id, 'fake-env.json'), 'utf8'));
     const mcp = JSON.parse(fs.readFileSync(env.argv[env.argv.indexOf('--mcp-config') + 1], 'utf8'));
     assert.equal(mcp.mcpServers.upa.url, `${BASE}/hw/mcp`);
     await verb('stop_host_worker', { host_worker_id: id });
+  });
+
+  test('R12–R14: finish, then the turn goes on: working until it ends, a message typed in, one report, the late file copied back; a message resumes it', needBin, async () => {
+    const r = await verb('spawn_host_worker', { name: 'late', task: 'scenario:finishlate', model: 'haiku', effort: 'low' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const id = r.body.host_worker_id;
+    const reports = () => inbox().filter((i) => /host worker "late" .* finished:/.test(i.from));
+    // R12: it called finish, but its turn goes on: still working, nothing reported yet.
+    const g = await until('finish called', async () => {
+      const v = (await verb('get_host_worker', { host_worker_id: id })).body;
+      return v.result ? v : null;
+    });
+    assert.equal(g.status, 'working', 'working until the turn ends, not done at finish');
+    assert.equal(reports().length, 0, 'no report before the turn ends');
+    // R13: a message meanwhile is typed into the running turn (not queued for a turn that never comes).
+    const m = await verb('message_host_worker', { host_worker_id: id, text: 'mid' });
+    assert.equal(m.status, 200, JSON.stringify(m.body));
+    assert.equal(m.body.delivery, 'typed-in', JSON.stringify(m.body));
+    fs.writeFileSync(path.join(MACHINE_BASE, 'jobs', id, 'go'), '');
+    // R14: the turn's end is seen (the Stop hook of a second Kriya Host), so the report arrives: exactly one, the last.
+    const done = await inboxHas(/host worker "late" .* finished: done/);
+    assert.match(done.text, /answer was: mid/);
+    assert.match(done.text, /copied back/);
+    // R12: copied back at the turn's end: with the file written after finish.
+    assert.equal(fs.readFileSync(path.join(SHARED, 'host-jobs', 'late', 'late.txt'), 'utf8'), 'written after finish\n');
+    assert.equal((await verb('get_host_worker', { host_worker_id: id })).body.status, 'done');
+    await sleep(3000);
+    assert.equal(reports().length, 1, JSON.stringify(reports()));
+    // R13: a message to the finished worker resumes it, and it reports again.
+    const again = await verb('message_host_worker', { host_worker_id: id, text: 'again' });
+    assert.equal(again.body.delivery, 'resumed', JSON.stringify(again.body));
+    await until('a second report', () => reports().length === 2 || null);
+    assert.match(reports()[1]!.text, /answer was: again/);
+    assert.equal((await verb('get_host_worker', { host_worker_id: id })).body.status, 'done');
   });
 
   test('stop: a running host worker ends; the panel’s Workers view lists host workers', needBin, async () => {

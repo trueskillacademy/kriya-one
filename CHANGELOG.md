@@ -6,6 +6,17 @@
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
   Host), e.g. "Workers running: 0 in this agent, 1 on build-box, 1 on desk", not "1 on the host" (R7b).
+- Host workers on joined machines: a machine with a second Kriya Host (`KRIYA_HOST_HOME`, as `kriya-host join` sets
+  up when the machine is joined to another Kriya already) now reports the end of each Claude Code turn: its Stop hook
+  runs as that Kriya Host, so the finished report reaches the master's inbox, the folder is copied back and messages
+  are delivered. Before, the turn never ended for Kriya: no "[host worker … finished]", an empty copy-back in
+  /shared/host-jobs, and messages queued for a turn that never came (R14, R13). Kriya One sets it in the hook's
+  command, so machines with the current kriya-host are fixed with no update; a new kriya-host also sets it itself
+  (covers Windows).
+- A host worker that calls finish and keeps working stays "working" until its turn really ends; only then is it
+  "done", its folder copied back (with what it wrote after finish) and the master told, once. A message sent
+  meanwhile is typed into its turn, and a message to a finished worker resumes it (R12, R13). Claude Code on a
+  joined machine also may not read a second Kriya Host's folder (its key), like ~/.kriya-host.
 
 ## 0.4.8 (2026-12-02)
 

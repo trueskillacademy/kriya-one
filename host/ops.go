@@ -484,7 +484,7 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	}
 	dir := filepath.Join(stateRoot(), job)
 	if usesJobd() {
-		env := append(jobEnv(), "HW_STATE="+dir)
+		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())
 		for k, v := range envArg(a) {
 			env = append(env, k+"="+v)
 		}
@@ -500,7 +500,10 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		quoted[i] = shq(s)
 	}
 	cmd := strings.Join(quoted, " ") + "; echo; echo '[claude exited; Kriya restarts it before the next turn]'; exec bash -l"
-	targs := []string{"new-session", "-d", "-s", "upa-hw-" + job, "-x", "200", "-y", "50", "-c", folder, "-e", "HW_STATE=" + dir}
+	targs := []string{"new-session", "-d", "-s", "upa-hw-" + job, "-x", "200", "-y", "50", "-c", folder, "-e", "HW_STATE=" + dir,
+		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one (KRIYA_HOST_HOME): else
+		// it checks HW_STATE against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya.
+		"-e", "KRIYA_HOST_HOME=" + baseDir()}
 	for k, v := range envArg(a) {
 		targs = append(targs, "-e", k+"="+v)
 	}

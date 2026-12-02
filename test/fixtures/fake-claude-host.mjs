@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for the host's `claude` in the host worker tests: draws an input box like the TUI, takes a bracketed
 // paste + Enter as a prompt, plays the scenario named in the brief ("scenario:finish|write|ask|silent|frozen|slow|long|deaf|
-// apierror|apidead|finishwait"),
+// apierror|apidead|finishwait|finishlate"),
 // calling the upa MCP tools from --mcp-config and the Stop hook from --settings, as Claude Code would. Like Claude Code,
 // it shows a spinner while it works, and what is typed meanwhile is queued: a turn may take it in (takeQueued, "the next
 // step"), else it becomes the next prompt when the turn ends.
@@ -122,6 +122,14 @@ async function turn(prompt) {
       while (!fs.existsSync(path.join(state, 'go'))) await sleep(200);
       fs.rmSync(path.join(state, 'go'));
       text = 'wrapping up';
+    }
+    // R12: finish, then the turn goes on (until `go`) and writes a file after finish: it must be copied back too.
+    if (scenario === 'finishlate') {
+      await call('finish', { status: 'done', summary: 'finished early', verification: 'checked', outputs: [path.join(process.cwd(), 'late.txt')] });
+      while (!fs.existsSync(path.join(state, 'go'))) await sleep(200);
+      fs.rmSync(path.join(state, 'go'));
+      fs.writeFileSync('late.txt', 'written after finish\n');
+      text = 'wrapped up after finish';
     }
     if (scenario === 'long') {
       // One long turn that takes in a message typed while it works.
