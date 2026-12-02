@@ -23,6 +23,9 @@
   1/96 MB": its width is the exact share, not rounded to a whole percent (test/voicewarm-browser.test.ts's "the bar
   moves: 0%" under load). That test also waits for the message box's mic after a reload (it is mounted after the Talk
   button) instead of reading it at once.
+- Tests: test/speechqueue-browser.test.ts checks "both wait" and "tab two holds its line" only while the line before
+  still plays (read in the same step in the page, or with tab one's end time), not after fixed sleeps that a slow
+  machine could outlast.
 
 ## 0.4.9 (2026-12-02)
 
