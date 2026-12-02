@@ -42,7 +42,7 @@ const bindable = (port: number) =>
     s.listen({ port, host: '0.0.0.0', exclusive: true }, () => s.close(() => resolve(true)));
   });
 
-function lock(port: number): boolean {
+function lock(port: number | string): boolean {
   const f = path.join(LOCKS, String(port));
   for (let i = 0; i < 2; i++) {
     try {
@@ -67,7 +67,7 @@ function lock(port: number): boolean {
   return false;
 }
 
-function unlock(port: number) {
+function unlock(port: number | string) {
   const f = path.join(LOCKS, String(port));
   fs.rmSync(f, { force: true });
   held.delete(f);
@@ -112,6 +112,22 @@ export async function installerPort(): Promise<number> {
     unlock(p + 1);
   }
   throw new Error('no free installer port (port, port + 1 and port + 100)');
+}
+
+/**
+ * One holder at a time, machine-wide, for a test that uses something fixed outside the reserved ports (the installer's
+ * own default port 8810 and the pairs after it): waits until no other process holds `name`, then holds it until the
+ * returned release() (or this process's exit). A holder that died lets go (as the port locks).
+ */
+export async function machineLock(name: string, waitMs = 300_000): Promise<() => void> {
+  fs.mkdirSync(LOCKS, { recursive: true });
+  const key = `lock-${name.replace(/[^\w.-]/g, '_')}`;
+  const end = Date.now() + waitMs;
+  while (!lock(key)) {
+    if (Date.now() > end) throw new Error(`waited ${Math.round(waitMs / 1000)} s for the machine lock ${name}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return () => unlock(key);
 }
 
 /** `n` reserved ports as LP_AGENT_PORTS wants them: "first-last". */

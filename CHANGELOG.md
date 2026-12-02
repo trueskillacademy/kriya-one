@@ -15,6 +15,10 @@
 - kriya-host clicker: the hello that names a newly opened presenter is sent before its keys (the readers start after
   it), and hellos are sent one at a time, so a presenter unplugged right after opening can't leave an older hello
   (still listing it) as the last one Kriya shows. This was TestClickerManagerStreams's flake (10 of 30 under -race).
+- Tests: test/oneinstall.test.ts no longer fails when run side by side or on a busy network. Every installer run
+  downloaded the control app (6 MB) from the real portal (now a local stand-in, and no portal), which pushed runs past
+  their 60 s limit; the --adopt case used the fixed port 28810; and the two-instances case, which needs the
+  installer's own default ports (8810 and the pairs after it), now holds a machine-wide lock (harness machineLock).
 
 ## 0.4.9 (2026-12-02)
 
