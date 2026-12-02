@@ -131,6 +131,7 @@ export const ASR_MODELS = {
     // hosting waits for the founder's approval). Until then a server serves it from its local model folder
     // (server/voicemodels.ts LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web); pin its revision when it is up.
     repo: 'trueskillacademy/rumble-2-flash-web',
+    hosted: false, // TODO(V6 hosting): true once on Hugging Face (until then the worker asks only this server)
     licence: 'Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted and quantised for the browser by Kriya)',
     kind: 'rumble',
     languages: ['en'],

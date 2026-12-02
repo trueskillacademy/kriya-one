@@ -4,7 +4,7 @@
 // a progress bar, and a Test that speaks a line here and hears it back here.
 
 import * as bv from './browservoice.js';
-import { ASR_CHOICES, ASR_MODELS, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
+import { ASR_CHOICES, ASR_MODELS, asrOffered, betterAsr, calibrateMicDb, dtypeKey, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
 import { meter, micMinDb, setMicMinDb } from './miclevel.js';
 import { tabs } from './kit/kit.js';
 import { patch } from './kit/live.js';
@@ -90,10 +90,14 @@ export function browserPanel({ S, h, flat = false }) {
     const recId = kind === 'asr' ? asrRec().id : null;
     const isRec = (id, tier) => (kind === 'asr' ? id === recId : tier === rec);
     // Speech-to-text: the English choices lightest first (ASR_CHOICES), the Whispers under "More models".
-    const byTier = kind === 'asr' ? ASR_CHOICES.map(([id, label]) => [null, label, [id, table[id]]]) : TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]);
+    // An opt-in model (Rumble-2-Flash) has a card only where it can run (asrOffered: WebGPU, JSPI, a capable GPU), or
+    // where it is the one chosen (another browser chose it: the card says what hears here instead).
+    const offered = (id) => asrOffered(id, { gpu: hw.gpu, gflops: hw.gflops }) || cur[key] === id;
+    const byTier = kind === 'asr' ? ASR_CHOICES.filter(([id]) => offered(id)).map(([id, label]) => [null, label, [id, table[id]]]) : TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]);
     const extra = kind === 'asr' ? Object.entries(table).filter(([id]) => !ASR_CHOICES.some(([c]) => c === id)) : Object.entries(table).filter(([, m]) => !m.tier);
     const card = ([id, m], tierLabel, tier) => {
-      const gpuOnly = m.needsGpu && deviceFor() !== 'webgpu';
+      const notHere = kind === 'asr' && m.optIn && !asrOffered(id, { gpu: hw.gpu, gflops: hw.gflops });
+      const gpuOnly = (m.needsGpu && deviceFor() !== 'webgpu') || notHere;
       const instead = gpuOnly && kind === 'asr' && m.fallback ? ASR_MODELS[m.fallback]?.label : null;
       return h(
         'label',
@@ -107,7 +111,8 @@ export function browserPanel({ S, h, flat = false }) {
           h('span', { class: 'muted small' }, m.note),
           h('span', { class: 'small' }, `${gb(sizeOf(m))} download · ${memOf(m)}`),
           h('span', { class: 'small muted' }, m.languages === 'many' ? 'Many languages (Hindi, Kannada, Tamil… less accurate than English)' : m.languageNote ?? 'English only'),
-          gpuOnly ? h('span', { class: 'small warn-text' }, instead ? `Needs WebGPU: without it, ${instead} hears instead` : 'Needs WebGPU to be usable: very slow on WASM') : null,
+          gpuOnly ? h('span', { class: 'small warn-text' }, notHere ? `Needs WebGPU and a strong GPU in Chrome or Edge: in this browser, ${instead} hears instead` : instead ? `Needs WebGPU: without it, ${instead} hears instead` : 'Needs WebGPU to be usable: very slow on WASM') : null,
+          kind === 'asr' && m.optIn ? h('span', { class: 'small muted' }, 'Only when you choose it: never picked automatically') : null,
           m.licence ? h('span', { class: 'small muted' }, `Licence: ${m.licence}`) : null,
           mirrored(id) ? h('span', { class: 'small muted' }, `✓ ${mirrored(id)}`) : null,
         ),
@@ -141,7 +146,7 @@ export function browserPanel({ S, h, flat = false }) {
     // A heavy model that ran slowly here, or stalled (its real takes): one line, with the switch to Moonshine base.
     const asrHere = (cur.asr ?? 'auto') === 'auto' ? asrRec().id : cur.asr;
     const slow = slowAsr(asrHere, bv.measuredSpeeds(), bv.stalledAsr());
-    const $slow = slow && !better ? h('p', { class: 'msg', 'data-key': 'asr-slow', role: 'status' }, `${slow.text}. `, h('button', { type: 'button', class: 'small-btn', name: 'asr-use-base', onclick: () => ((cur.asr = BASE_ASR), draw()) }, 'Use Moonshine base')) : null;
+    const $slow = slow && !better ? h('p', { class: 'msg', 'data-key': 'asr-slow', role: 'status' }, `${slow.text}. `, h('button', { type: 'button', class: 'small-btn', name: 'asr-use-base', onclick: () => ((cur.asr = slow.id), draw()) }, `Use ${ASR_MODELS[slow.id]?.label ?? slow.id}`)) : null;
     const ttsM = TTS_MODELS[cur.tts] ?? Object.values(TTS_MODELS)[0];
     const $ram = h(
       'select',

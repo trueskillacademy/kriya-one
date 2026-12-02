@@ -1,5 +1,5 @@
 // The in-browser voice engine's models, in a module Web Worker so the page stays smooth (web/browservoice.js starts
-// it). Speech-to-text (Moonshine or Whisper), text-to-speech (pluggable: one adapter per kind) and the Silero VAD, on
+// it). Speech-to-text (Moonshine, Whisper, Parakeet TDT, or Rumble-2-Flash on ONNX Runtime Web's JSPI build), text-to-speech (pluggable: one adapter per kind) and the Silero VAD, on
 // WebGPU where there is a real GPU, else WASM. The libraries are Kriya's own copy (web/vendor/voice/, no CDN); the
 // weights come from Hugging Face (or the mirror the server names) once, then from the browser's Cache API.
 //
@@ -14,7 +14,8 @@
 
 import { AutoModel, AutoProcessor, env, MoonshineForConditionalGeneration, ort, Tensor, WhisperForConditionalGeneration } from './vendor/voice/voicelibs.js';
 import { parakeetFeatures, parseVocabTxt, piecesText, slaneyMel, subsampled, tdtGreedy, tokenizerPieces, transpose } from './asrnets.js';
-import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, VAD_MODEL } from './browservoicelib.js';
+import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, jspiHere, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, VAD_MODEL } from './browservoicelib.js';
+import { bpeDecoder, rumbleHear } from './rumbleasr.js';
 
 const vendor = (f) => new URL(`./vendor/voice/${f}`, import.meta.url).href;
 env.allowLocalModels = false;
@@ -39,7 +40,7 @@ let mirror = ''; // e.g. http://localhost:8810/voice-models/
 let revisions = {}; // repo → commit
 const nativeFetch = self.fetch.bind(self);
 const CACHE = 'kriya-voice-models';
-async function modelFetch(input, init) {
+async function modelFetch(input, init, { mirrorOnly = false } = {}) {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
   if (!url?.startsWith(HF) || (init?.method && init.method !== 'GET')) return nativeFetch(input, init);
   const pinned = pinUrl(url, revisions);
@@ -61,6 +62,8 @@ async function modelFetch(input, init) {
       r = null; // the mirror is down: Hugging Face it is
     }
   }
+  // A model that isn't on Hugging Face (yet): only this server has it (its local model folder).
+  if (!r && mirrorOnly) return new Response(null, { status: 404, statusText: 'not on this server' });
   r ??= await nativeFetch(pinned);
   if (!r.ok || !r.body) return r;
   const file = pinned.split('/resolve/')[1]?.split('/').slice(1).join('/') ?? pinned;
@@ -119,7 +122,8 @@ function load(what, model) {
       try {
         return await make(what, model, device);
       } catch (e) {
-        if (device !== 'webgpu') throw e;
+        // (Rumble-2-Flash needs WebGPU strictly: its own error, not WASM's "needs WebGPU", is what went wrong.)
+        if (device !== 'webgpu' || (what === 'asr' && ASR_MODELS[model]?.needsGpu === 'strict')) throw e;
         console.warn(`voice: ${key} on WebGPU failed (${e?.message ?? e}); trying WASM`);
         return await make(what, model, 'wasm');
       }
@@ -143,6 +147,7 @@ async function makeAsr(id, device) {
   const m = ASR_MODELS[id];
   if (!m) throw new Error(`unknown speech-to-text model ${id}`);
   if (m.kind === 'tdt') return makeTdt(m, device);
+  if (m.kind === 'rumble') return makeRumble(m, device);
   const dt = m.dtype[dtypeKey(m, device, gpu?.f16 !== false)];
   // Transformers.js 4 names the encoder's session "model" (its file is encoder_model*.onnx).
   const dtype = { ...dt, model: dt.encoder_model };
@@ -292,6 +297,54 @@ async function makeTdt(m, device) {
       }
       return piecesText(ids, (i) => pieces[i]);
     },
+  };
+}
+
+// ---- Rumble-2-Flash (0.4.10 V6): web/rumbleasr.js on ONNX Runtime Web's JSPI build (its native WebGPU EP runs the
+// 8-bit decoder, which the asyncify build Transformers.js runs rejects). Imported only here, when this model loads: every
+// other model stays on the asyncify build (voicelibs.js) or ort-wasm/.
+
+let jspiOrt = null;
+async function makeRumble(m, device) {
+  if (device !== 'webgpu') throw new Error(`${m.label} needs WebGPU`);
+  if (!jspiHere()) throw new Error(`${m.label} needs WebAssembly JSPI (Chrome or Edge 137 or newer)`);
+  jspiOrt ??= import('./vendor/voice/ort-jspi/ort.jspi.min.mjs').then((o) => {
+    o.env.wasm.wasmPaths = vendor('ort-jspi/');
+    o.env.wasm.numThreads = 1; // the GPU does the work; no SharedArrayBuffer needed
+    o.env.logLevel = 'error'; // not its "some nodes were not assigned to the preferred execution providers" warnings
+    return o;
+  });
+  jspiOrt.catch(() => (jspiOrt = null));
+  const jort = await jspiOrt;
+  // Not on Hugging Face yet (m.hosted === false): only from this server's local model folder (server/voicemodels.ts).
+  const get = async (f) => {
+    const r = await modelFetch(hfFile(m, f), undefined, { mirrorOnly: m.hosted === false });
+    if (!r.ok) throw new Error(`${m.label}: ${f} is not available (HTTP ${r.status}${m.hosted === false ? '; its files are not on this server' : ''})`);
+    return r;
+  };
+  const bytes = async (f) => new Uint8Array(await (await get(f)).arrayBuffer());
+  const [pc, mf, tok, es, e8, encB, decB] = await Promise.all([
+    get('prompt_config.json').then((r) => r.json()),
+    get('mel_filters.json').then((r) => r.json()),
+    get('tokenizer.json').then((r) => r.json()),
+    bytes('embed_scales.f32.bin'),
+    bytes('embed_tokens.int8.bin'),
+    bytes('encoder.onnx'),
+    bytes('decoder.onnx'),
+  ]);
+  const so = { executionProviders: ['webgpu'], graphOptimizationLevel: 'all', logSeverityLevel: 3 };
+  const present = [];
+  for (let i = 0; i < (pc.layers ?? 14); i++) present.push(`present_key_${i}`, `present_value_${i}`);
+  const enc = await serial(() => jort.InferenceSession.create(encB, so));
+  // The K/V cache stays on the GPU between steps (each step's present_* is the next one's past_*).
+  const dec = await serial(() => jort.InferenceSession.create(decB, { ...so, preferredOutputLocation: Object.fromEntries(present.map((n) => [n, 'gpu-buffer'])) }));
+  const M = { ort: jort, enc, dec, pc, melFilters: new Float32Array(mf.data), E8: new Int8Array(e8.buffer, e8.byteOffset, e8.byteLength), ES: new Float32Array(es.buffer, es.byteOffset, es.byteLength / 4), decode: bpeDecoder(tok) };
+  return {
+    maxS: m.maxS,
+    device: 'webgpu',
+    release: () => serial(() => Promise.all([enc, dec].map((x) => Promise.resolve(x.release?.()).catch(() => {})))),
+    // hearAll runs this inside the queue (serial): its ONNX Runtime calls are the only ones until it returns.
+    hear: async (audio) => (await rumbleHear(M, audio)).text,
   };
 }
 

@@ -165,3 +165,19 @@ test('the local source is served even with the mirror turned off (it downloads n
     delete process.env.UPA_VOICE_MIRROR;
   }
 });
+
+test('the voice worker: Rumble on the JSPI build (imported only when it loads), its sessions and runs in the one queue', () => {
+  const worker = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'voiceworker.js'), 'utf8');
+  const imports = [...worker.matchAll(/import\(['"`]([^'"`]*ort-jspi[^'"`]*)['"`]\)/g)];
+  assert.equal(imports.length, 1, 'one dynamic import of the JSPI build');
+  assert.ok(!/^import[^\n]*ort-jspi/m.test(worker), 'not a static import: the other models never load it');
+  const fn = worker.slice(worker.indexOf('async function makeRumble'), worker.indexOf('const asr = (args)'));
+  assert.ok(fn.length > 100, 'makeRumble');
+  assert.equal((fn.match(/InferenceSession\.create/g) ?? []).length, 2);
+  assert.equal((fn.match(/serial\(\(\) => jort\.InferenceSession\.create/g) ?? []).length, 2, 'both sessions made in the queue');
+  assert.match(fn, /release: \(\) => serial\(/, 'released in the queue');
+  // Its runs: inside hearAll's serial(() => e.hear(…)) (rumbleHear's own run is the identity, or it would wait on itself).
+  assert.match(worker, /texts\.push\(\(await serial\(\(\) => e\.hear\(piece/);
+  assert.match(fn, /preferredOutputLocation/, 'the K/V cache stays on the GPU');
+  assert.match(fn, /mirrorOnly: m\.hosted === false/, 'not on Hugging Face yet: only this server');
+});
