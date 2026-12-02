@@ -414,7 +414,8 @@ type clickerOpen struct {
 	dev     clickerDev
 	r       clickerReader
 	grabbed bool
-	pass    bool // a pointer node passed through (its BTN_LEFT is Talk, the rest goes to clickerManager.out)
+	pass    bool              // a pointer node passed through (its BTN_LEFT is Talk, the rest goes to clickerManager.out)
+	hold    clickerHoldReader // a passed-through node's HID reports, for a hold that sends no button (clicker_hold.go)
 }
 
 type clickerManager struct {
@@ -487,7 +488,7 @@ func (m *clickerManager) closeAll() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for p, o := range m.open {
-		_ = o.r.Close()
+		o.close()
 		delete(m.open, p)
 	}
 	m.closeOutLocked()
@@ -576,7 +577,7 @@ func (m *clickerManager) scan() {
 			ok = pass == o.pass
 		}
 		if !ok {
-			_ = o.r.Close()
+			o.close()
 			delete(m.open, p)
 			if m.gate.forget(p) {
 				m.talkUpLocked(o)
@@ -587,12 +588,18 @@ func (m *clickerManager) scan() {
 		m.closeOutLocked()
 	}
 	var toOpen []clickerDev
+	var holdRetry []*clickerOpen
 	for p, d := range want {
-		if _, ok := m.open[p]; !ok {
+		if o, ok := m.open[p]; !ok {
 			toOpen = append(toOpen, d)
+		} else if o.pass && o.hold == nil {
+			holdRetry = append(holdRetry, o) // its hidraw wasn't readable: a udev rule added since works without a restart
 		}
 	}
 	m.mu.Unlock()
+	for _, o := range holdRetry {
+		m.openHold(o)
+	}
 	sort.Slice(toOpen, func(i, j int) bool { return toOpen[i].Path < toOpen[j].Path })
 	for _, d := range toOpen {
 		_, grab, pass := clickerPlanFor(cfg, d)
@@ -632,6 +639,7 @@ func (m *clickerManager) scan() {
 		m.logf("%s %04x:%04x %q %s", d.Path, d.VID, d.PID, d.Name, how)
 		if pass {
 			go m.readPass(o, cfg)
+			m.openHold(o)
 		} else {
 			go m.read(o, cfg)
 		}
@@ -689,8 +697,8 @@ func (m *clickerManager) gone(o *clickerOpen, err error) {
 		}
 		m.closeOutLocked()
 	}
+	o.close() // o.hold is set under m.mu (openHold)
 	m.mu.Unlock()
-	_ = o.r.Close()
 	m.hello(m.cfg())
 }
 

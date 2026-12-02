@@ -258,3 +258,49 @@ func clickerAfterLearnNote(d ClickerDevice) string {
 	}
 	return ""
 }
+
+// ---------------------------------------------------------------- hold to talk: the pointer's hidraw (R5)
+
+// clickerHidrawDevRoot: where the hidraw nodes are (tests point it elsewhere).
+var clickerHidrawDevRoot = "/dev"
+
+// clickerHidrawFor: the hidraw node of the HID interface an evdev node belongs to (/sys/class/input/eventN/device is
+// the input device, its parent the HID device, which lists its hidraw node).
+func clickerHidrawFor(d clickerDev) string {
+	m, _ := filepath.Glob(filepath.Join(clickerSysRoot, filepath.Base(d.Path), "device", "device", "hidraw", "hidraw*"))
+	if len(m) == 0 {
+		return ""
+	}
+	sort.Strings(m)
+	return filepath.Join(clickerHidrawDevRoot, filepath.Base(m[0]))
+}
+
+type hidrawReader struct {
+	f   *os.File
+	buf []byte
+}
+
+// Next: one report (a hidraw read returns one, with its report id first when the device numbers its reports).
+func (h *hidrawReader) Next() ([]byte, error) {
+	n, err := h.f.Read(h.buf)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), h.buf[:n]...), nil
+}
+
+func (h *hidrawReader) Close() error { return h.f.Close() }
+
+// platformHoldOpen: the pointer node's hidraw, read only (nothing is grabbed or written: the desktop keeps it).
+func platformHoldOpen(d clickerDev) (clickerHoldReader, string, error) {
+	p := clickerHidrawFor(d)
+	if p == "" {
+		return nil, "", errClickerHoldNone
+	}
+	// In Go's poller (a hidraw node can be polled), so Close wakes a blocked Read.
+	f, err := os.OpenFile(p, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, p, err
+	}
+	return &hidrawReader{f: f, buf: make([]byte, 4096)}, p, nil
+}

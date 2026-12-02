@@ -698,3 +698,8 @@ type winNoPointer struct{}
 
 func (winNoPointer) Write([]rawEvent) error { return nil }
 func (winNoPointer) Close() error           { return nil }
+
+// platformHoldOpen: no hold reader here (Linux reads the hidraw node, clicker_hold.go).
+func platformHoldOpen(clickerDev) (clickerHoldReader, string, error) {
+	return nil, "", errClickerHoldNone
+}

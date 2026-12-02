@@ -758,3 +758,8 @@ func macDisplays() []cgRect {
 	}
 	return out
 }
+
+// platformHoldOpen: no hold reader here (Linux reads the hidraw node, clicker_hold.go).
+func platformHoldOpen(clickerDev) (clickerHoldReader, string, error) {
+	return nil, "", errClickerHoldNone
+}

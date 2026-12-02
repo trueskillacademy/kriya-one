@@ -74,6 +74,15 @@
   settings_list / settings_change as `assistant.autoCompactPct` and `assistant.autoCompactWorkerPct` (the change
   asks first). A saved value wins over UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT, which stay the install-time
   default; cleared, the env var's applies again (R16).
+- **Holding the presenter's Talk button is push to talk again (R5).** A Norwii BLE Presenter Dongle (3243:03f2) sends no
+  button while its Talk button is held: it turns its gyro pointer on and streams mouse reports, mostly all zero, until
+  the release, and the kernel drops those, so the hold never reached Kriya. Kriya Host now also reads the presenter's
+  hidraw node on Linux (read only): three all-zero reports in a row are Talk down, the stream going quiet is Talk up.
+  The hidraw node needs a udev rule once (Kriya Host's log prints it); without it a short press is still Talk.
+- **A Kriya Host clicker's presses reach the panel on screen after a restart (R15).** A press goes to the one panel tab
+  the user is at; a panel the launchpad keeps mounted but hidden said it was in view, so when its stream reconnected
+  after the desk's tab (as after the 0.4.9-dev.1 update) it took every press and dropped it. A panel now counts as in
+  view only when it is on screen, and says so again whenever the launchpad shows or hides it.
 
 ## 0.4.8 (2026-12-02)
 
