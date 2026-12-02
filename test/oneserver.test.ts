@@ -154,7 +154,7 @@ test('the cheat sheet after install, not after config; help --short without Dock
   assert.match(sheet, /^Your Kriya One "Coach": the kriya-one command(\x1b\[0m)?$/m);
   for (const c of ['open', 'status', 'stop / start', 'restart', 'update', 'logs', 'config', 'services', 'voice', 'rollback', 'uninstall', 'menu', 'help']) assert.match(sheet, new RegExp(`^  kriya-one ${c.replace('/', '\\/')} +\\S`, 'm'), c);
   assert.match(sheet, new RegExp(`The command is in ${path.join(b.home, '.local/bin').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\. The control app: "Kriya One Server \\(Coach\\)" on your Desktop`));
-  assert.ok(sheet.split('\n').filter(Boolean).length <= 16, 'about 15 lines');
+  assert.ok(sheet.split('\n').filter(Boolean).length <= 18, 'about 15 lines (18 with R8: vocab, brand, join-code)');
   const cf = b.run(['config', '--memory', '3g', '--yes'], { cli: true });
   assert.equal(cf.code, 0, cf.out);
   assert.doesNotMatch(cf.out, /Your Kriya One/);
