@@ -25,7 +25,12 @@ type holdReport struct {
 
 func loadHoldFixture(t *testing.T) []holdReport {
 	t.Helper()
-	f, err := os.Open("testdata/norwii-hold-hidraw.txt")
+	return loadHoldFile(t, "testdata/norwii-hold-hidraw.txt")
+}
+
+func loadHoldFile(t *testing.T, name string) []holdReport {
+	t.Helper()
+	f, err := os.Open(name)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ before(async () => {
     w.__calls = [];
     w.__review = false;
     const rec = (name: string) => (...a: unknown[]) => void w.__calls.push(a.length ? `${name}(${a.join(',')})` : name);
-    C.initClicker({ talkToAssistant: rec('talk'), talkToItem: rec('answer'), step: rec('step'), repeat: rec('repeat'), cancel: rec('cancel'), toast: () => {}, reviewing: () => w.__review, scroll: rec('scroll') });
+    C.initClicker({ talkToAssistant: rec('talk'), talkToItem: rec('answer'), step: rec('step'), repeat: rec('repeat'), cancel: rec('cancel'), toast: () => {}, reviewing: () => w.__review, scroll: rec('scroll'), reviewMode: () => ((w.__review = !w.__review), w.__calls.push(`reviewmode(${w.__review ? 'on' : 'off'})`)) });
     C.clickerFromHost({ type: 'hello', devices: [{ name: 'Norwii N9S Keyboard', vid: '3243', pid: '0122', kind: 'keys', grabbed: true }], configured: true, seize: true, enabled: true }, { machine: 'desk', label: 'Desk', mine: true });
     let seq = 0;
     // One button, as Kriya Host sends it: a list of 'down' | 'repeat' | 'up' | <ms to wait>, in the page (real timers).
@@ -131,5 +131,30 @@ describe('hold ▼ / ▲ through the Kriya Host clicker (web/clicker.js clickerF
     await page.evaluate(() => (window as any).__bridge({ type: 'action', action: 'cancel', code: 'KEY_B', phase: 'up', id: 'b-3' }));
     await new Promise((r) => setTimeout(r, 400));
     assert.deepEqual(await page.evaluate(() => (window as any).__calls), ['step(1)', 'cancel']);
+  });
+
+  // R5d (0.4.9): the Norwii BLE Presenter Dongle (3243:03f2) sends one b when ▼ is held and GUI+Enter, Alt+GUI+P,
+  // Shift+F5 when ▲ is held; Kriya Host (host/clicker_norwii.go) turns them into what the founder asked for: hold ▼ =
+  // Review mode on/off ({type:'action', action:'reviewmode'}, once per hold), hold ▲ = a plain F5 (repeat).
+  test('the Norwii dongle through Kriya Host: hold ▼ turns review mode on, then off; hold ▲ repeats', async () => {
+    const host = (ev: Record<string, unknown>) => page.evaluate((e) => (window as any).__host(e), ev);
+    await page.evaluate(async () => {
+      const C = await import('/ui/clicker.js' as any);
+      let n = 0;
+      (window as any).__host = (e: Record<string, unknown>) => C.clickerFromHost({ ...e, id: `hR5D-${++n}`, at: Date.now(), seize: true }, { machine: 'desk', label: 'Desk', mine: true });
+      (window as any).__calls = [];
+      (window as any).__review = false;
+    });
+    await host({ type: 'action', action: 'reviewmode', code: 'KEY_B', down: true });
+    await new Promise((r) => setTimeout(r, 400));
+    await host({ type: 'action', action: 'reviewmode', code: 'KEY_B', down: true });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(await page.evaluate(() => (window as any).__calls), ['reviewmode(on)', 'reviewmode(off)']);
+    await page.evaluate(() => ((window as any).__calls = []));
+    await host({ type: 'key', key: 'F5', code: 'KEY_F5', down: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await host({ type: 'key', key: 'F5', code: 'KEY_F5', down: false });
+    await new Promise((r) => setTimeout(r, 700));
+    assert.deepEqual(await page.evaluate(() => (window as any).__calls), ['repeat']);
   });
 });

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Kriya Host clicker, Norwii BLE Presenter Dongle (3243:03f2): holding ▼ turns Review mode on or off (the panel's
+  review button, one toggle per hold), and holding ▲ repeats the last reply as one plain F5. The GUI+Enter and
+  Alt+GUI+P that the dongle sends on a held ▲ no longer reach Kriya. The journal logs each hold to talk (down, and up
+  with how long it was held) and each ▲ / ▼ hold. A replay of an 18 s and a 9 s Talk hold is now a regression test
+  (R5d, R5c).
 - Engines: an install or upgrade of an engine's CLI (e.g. Antigravity's agy after an update), a sign-in or sign-out,
   and Settings → Engines → Check again (or the assistant's refresh) ask agy again at once, so Antigravity no longer
   shows "not signed in" for up to 15 minutes after an upgrade installs agy; a check already running is followed by a

@@ -432,6 +432,7 @@ type clickerManager struct {
 	boot   string
 	hinted bool
 	gate   airTalkGate
+	holdAt time.Time // when the last hold to talk went down (clicker_hold.go, for the log)
 	out    clickerPointerOut // the virtual mouse, while a passed-through node is open
 	outErr string            // why there is none (the air click stays a click)
 }
@@ -736,6 +737,10 @@ func (m *clickerManager) readPass(o *clickerOpen, cfg *ClickerConfig) {
 func (m *clickerManager) read(o *clickerOpen, cfg *ClickerConfig) {
 	tr := newClickerTranslator()
 	air := clickerAirTalk(cfg)
+	var norwii *norwiiMacroFilter // the Norwii's held ▲ / ▼ (clicker_norwii.go)
+	if o.dev.VID == norwiiVID && o.grabbed {
+		norwii = &norwiiMacroFilter{}
+	}
 	for {
 		k, err := o.r.Next()
 		if err != nil {
@@ -748,7 +753,21 @@ func (m *clickerManager) read(o *clickerOpen, cfg *ClickerConfig) {
 			m.talk(o, k.Value)
 			continue
 		}
-		for _, ev := range tr.feed(k) {
+		evs := tr.feed(k)
+		if norwii != nil {
+			now := time.Now()
+			var out []ClickerEvent
+			for _, ev := range evs {
+				out = append(out, norwii.feed(ev, now)...)
+			}
+			evs = out
+			if norwii.held != "" {
+				what := map[string]string{"▲": "▲ held: repeat (its desktop shortcuts dropped)", "▼": "▼ held: review mode on/off"}[norwii.held]
+				norwii.held = ""
+				m.logf("%s: %s", o.dev.Path, what)
+			}
+		}
+		for _, ev := range evs {
 			if ev.Type == "button" && !o.grabbed {
 				continue // the OS acts on the mouse buttons of a node it keeps: never twice
 			}

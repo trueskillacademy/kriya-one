@@ -167,11 +167,25 @@ func (m *clickerManager) holdTalk(path string, down bool) {
 	if down {
 		v = 1
 	}
+	now := time.Now()
 	m.mu.Lock()
-	send, isDown := m.gate.press(path, v, time.Now())
+	send, isDown := m.gate.press(path, v, now)
+	since := now.Sub(m.holdAt)
+	if down {
+		m.holdAt = now
+	}
 	m.mu.Unlock()
 	if send {
 		m.emitEv(airTalkEvent(isDown), true)
+	}
+	// What the panel got, in the journal (R5d: a hold that seemed to end early can be checked here).
+	switch {
+	case down && send:
+		m.logf("%s: Talk held: push to talk down", path)
+	case down:
+		m.logf("%s: Talk held, but a press is already down: dropped", path)
+	case send:
+		m.logf("%s: Talk let go after %.1f s: push to talk up", path, since.Seconds())
 	}
 }
 
