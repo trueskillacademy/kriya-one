@@ -76,10 +76,10 @@ function box() {
   };
   for (const k of ['XDG_CONFIG_HOME', 'KRIYA_ONE_IMAGE', 'KRIYA_DIR', 'KRIYA_ONE_YES', 'KRIYA_ONE_BIN']) delete env[k];
   const bin = path.join(env.LOCALAPPDATA!, 'Kriya', 'bin');
-  const run = (args: string[], o: { cli?: boolean; env?: Record<string, string> } = {}) => {
+  const run = (args: string[], o: { cli?: boolean; env?: Record<string, string>; input?: string } = {}) => {
     fs.writeFileSync(CALLS, '');
     fs.writeFileSync(env.FAKE_DOCKER_LOG!, '');
-    const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', o.cli ? path.join(bin, 'kriya-one.ps1') : PS1, ...args], { env: { ...env, ...o.env }, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', o.cli ? path.join(bin, 'kriya-one.ps1') : PS1, ...args], { env: { ...env, ...o.env }, encoding: 'utf8', timeout: 120_000, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], input: o.input });
     return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr, calls: fs.readFileSync(CALLS, 'utf8').split('\n').filter(Boolean) };
   };
   // As the control app runs it: no -NonInteractive, KRIYA_ONE_YES=1 and KRIYA_ONE_PANEL=1, stdin closed, output piped.
@@ -170,14 +170,16 @@ ConvertTo-KriyaOneDockerDownJson 'therapist' 'Therapist' "Docker isn't running. 
   const [coach, asst, rest, codes, tail] = r.stdout.split('---\n');
   const c = coach!.trimEnd().split('\n');
   assert.equal(c[0], 'Your Kriya One "Coach": the kriya-one command');
-  assert.equal(c.length, 15, 'a header, 13 commands, where it lives');
+  assert.equal(c.length, 18, 'a header, 16 commands, where it lives');
   assert.equal(c[1], `  ${'kriya-one open'.padEnd(24)} open it in your browser`);
   assert.equal(c[3], `  ${'kriya-one stop / start'.padEnd(24)} stop it, or start it again`);
-  assert.equal(c[13], `  ${'kriya-one help'.padEnd(24)} every command, in detail`);
-  assert.equal(c[14], 'The command is in C:\\A\\Kriya\\bin. The control app: "Kriya One Server (Coach)" on your Desktop and in the Start menu (or: kriya-one panel).');
+  // 0.4.10: vocab, brand and join-code after voice, as install.sh's cheat sheet.
+  assert.deepEqual(c.slice(10, 13).map((l) => l.trim().split(/ {2,}/)), [['kriya-one vocab', 'words to recognise: list, import FILE'], ['kriya-one brand', "the assistant's name, business and logo"], ['kriya-one join-code', 'a code to join a machine with Kriya Host']]);
+  assert.equal(c[16], `  ${'kriya-one help'.padEnd(24)} every command, in detail`);
+  assert.equal(c[17], 'The command is in C:\\A\\Kriya\\bin. The control app: "Kriya One Server (Coach)" on your Desktop and in the Start menu (or: kriya-one panel).');
   const a = asst!.trimEnd().split('\n');
   assert.equal(a[0], 'Your Kriya One: the kriya-one command (add --name assistant to each)');
-  assert.match(a[14]!, /"Kriya One Server" on your Desktop and in the Start menu \(or: kriya-one panel --name assistant\)\.$/);
+  assert.match(a[17]!, /"Kriya One Server" on your Desktop and in the Start menu \(or: kriya-one panel --name assistant\)\.$/);
   const [j1, j2] = rest!.split('\n');
   const [j3] = tail!.split('\n');
   // 0.4.9 R6: the setup code (the control app's, while setup is pending) is a key of its own at the end, only then.
@@ -260,7 +262,7 @@ test('pwsh: the cheat sheet after install, not after config; help --short withou
   const from = inst.out.indexOf('Your Kriya One');
   const sheet = inst.out.slice(from, inst.out.indexOf('\n', inst.out.indexOf('The command is in', from)));
   assert.match(sheet, /^Your Kriya One "Coach": the kriya-one command(\x1b\[0m)?$/m);
-  for (const c of ['open', 'status', 'stop / start', 'restart', 'update', 'logs', 'config', 'services', 'voice', 'rollback', 'uninstall', 'menu', 'help']) assert.match(sheet, new RegExp(`^  kriya-one ${c.replace('/', '\\/')} +\\S`, 'm'), c);
+  for (const c of ['open', 'status', 'stop / start', 'restart', 'update', 'logs', 'config', 'services', 'voice', 'vocab', 'brand', 'join-code', 'rollback', 'uninstall', 'menu', 'help']) assert.match(sheet, new RegExp(`^  kriya-one ${c.replace('/', '\\/')} +\\S`, 'm'), c);
   assert.ok(sheet.includes(`The command is in ${b.bin}. The control app: "Kriya One Server (Coach)" on your Desktop and in the Start menu`), sheet);
   assert.equal(fs.readFileSync(path.join(b.bin, 'kriya-one-panel.exe'), 'utf8'), fs.readFileSync(PANEL, 'utf8'), 'the control app next to the kriya-one command');
   const cf = b.run(['config', '--memory', '3g', '--yes'], { cli: true });
@@ -387,4 +389,112 @@ test('pwsh: status --json (running, stopped, Docker down) and every command the 
   assert.equal(j.installed, false);
   assert.equal(j.state, 'missing');
   assert.equal(j.saved, true);
+});
+
+// 0.4.10: install.sh's 0.4.9 R8 verbs on Windows (test/oneinstall-r8.test.ts is the same for install.sh): vocab list /
+// import FILE|- [--replace], brand (a --logo FILE's bytes on stdin; --accent/--display-name recreate for the badge),
+// join-code and config --host-ports (the restart its firewall needs, or the recreate when other options change too).
+test('pwsh: vocab, brand, join-code and config --host-ports from the host, as install.sh (R8)', { skip }, async () => {
+  const b = box();
+  const CLI = '/opt/upa/server/onecli-run.ts';
+  const STDIN = path.join(b.home, 'stdin');
+  const env = { FAKE_DOCKER_CLI_STDIN: STDIN };
+  const inst = b.run(['-Yes', '-NoOpen', '-Name', 'r8', '-Port', String(await installerPort()), '-Image', IMAGE]);
+  assert.equal(inst.code, 0, inst.out);
+  type R = ReturnType<typeof b.run> & { calls2: string[][] };
+  const cli = (args: string[], o: { env?: Record<string, string>; input?: string } = {}): R => {
+    fs.rmSync(STDIN, { force: true });
+    const r = b.run(args, { cli: true, env: { ...env, ...o.env }, input: o.input });
+    return { ...r, calls2: b.docker() };
+  };
+  const execs = (r: R) => r.calls2.filter((c) => c[0] === 'exec' && c.includes('node'));
+  const envOf = (a: string[]) => Object.fromEntries(a.flatMap((x, i) => (a[i - 1] === '-e' ? [[x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]] : [])));
+
+  const ls = cli(['vocab', 'list'], { env: { FAKE_DOCKER_CLI_OUT: 'Kriya: kria' } });
+  assert.equal(ls.code, 0, ls.out);
+  assert.deepEqual(execs(ls), [['exec', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'vocab', 'list']]);
+  assert.match(ls.out, /Kriya: kria/);
+  const words = path.join(b.home, 'words.txt');
+  fs.writeFileSync(words, 'Kubernetes: cuber netties\nGranite\n');
+  const imp = cli(['vocab', 'import', '--replace', words]);
+  assert.equal(imp.code, 0, imp.out);
+  assert.deepEqual(execs(imp), [['exec', '-i', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'vocab', 'import', '--replace', '-']]);
+  assert.equal(fs.readFileSync(STDIN, 'utf8'), 'Kubernetes: cuber netties\nGranite\n');
+  const pipe = cli(['vocab', 'import', '-'], { input: 'Magpie: mag pie\n' });
+  assert.equal(pipe.code, 0, pipe.out);
+  assert.deepEqual(execs(pipe), [['exec', '-i', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'vocab', 'import', '-']]);
+  assert.equal(fs.readFileSync(STDIN, 'utf8'), 'Magpie: mag pie\n');
+  const missing = cli(['vocab', 'import', path.join(b.home, 'nope.txt')]);
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.out, /nope\.txt: no such file here/);
+  assert.deepEqual(execs(missing), []);
+
+  // brand: the logo's bytes as they are (binary), not re-encoded.
+  const logo = path.join(b.home, 'logo.png');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([0, 255, 128, 13, 10, 26, 0xfe, 0xff]), Buffer.alloc(32, 7)]);
+  fs.writeFileSync(logo, png);
+  const br = cli(['brand', '--assistant-name', 'Aria', '--org', 'Example Studio', '--logo', logo]);
+  assert.equal(br.code, 0, br.out);
+  assert.deepEqual(execs(br), [['exec', '-i', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'brand', '--assistant-name', 'Aria', '--org', 'Example Studio', '--logo', '-']]);
+  assert.deepEqual(fs.readFileSync(STDIN), png);
+  const nologo = cli(['brand', '--logo', path.join(b.home, 'nope.png')]);
+  assert.notEqual(nologo.code, 0);
+  assert.match(nologo.out, /--logo .*nope\.png: no such file here/);
+  const show = cli(['brand']);
+  assert.deepEqual(execs(show), [['exec', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'brand']]);
+  const badge = cli(['brand', '--accent', '2F9E44', '--display-name', 'Studio One', '--yes']);
+  assert.equal(badge.code, 0, badge.out);
+  assert.deepEqual(execs(badge), [], 'nothing for the server: only the badge');
+  const rec = badge.calls2.filter((c) => c[0] === 'run').at(-1)!;
+  assert.ok(rec, badge.out);
+  assert.equal(envOf(rec).KRIYA_ONE_ACCENT, '#2f9e44');
+  assert.equal(envOf(rec).KRIYA_ONE_DISPLAY_NAME, 'Studio One');
+  assert.match(fs.readFileSync(path.join(b.home, 'Kriya', 'r8', 'kriya-one.env'), 'utf8'), /KRIYA_ONE_ACCENT=#2f9e44/);
+  // The name and the badge together: the server first, then the recreate.
+  const both0 = cli(['brand', '--org', 'Studio', '--accent', '#1971c2', '--yes']);
+  assert.equal(both0.code, 0, both0.out);
+  assert.deepEqual(execs(both0).map((c) => c.slice(6)), [['brand', '--org', 'Studio']]);
+  assert.equal(envOf(both0.calls2.filter((c) => c[0] === 'run').at(-1)!).KRIYA_ONE_ACCENT, '#1971c2');
+  const badAccent = cli(['brand', '--accent', 'teal', '--yes']);
+  assert.notEqual(badAccent.code, 0);
+  assert.match(badAccent.out, /--accent: a colour like #2f9e44/);
+  // config --display-name / --accent: the same recreate.
+  const cfgBadge = cli(['config', '--display-name', 'Front Desk']);
+  assert.equal(cfgBadge.code, 0, cfgBadge.out);
+  assert.equal(envOf(cfgBadge.calls2.filter((c) => c[0] === 'run').at(-1)!).KRIYA_ONE_DISPLAY_NAME, 'Front Desk');
+
+  const j = cli(['join-code', '--label', 'build box'], { env: { FAKE_DOCKER_CLI_OUT: 'Join code: ABCD-EFGH-JKMN' } });
+  assert.equal(j.code, 0, j.out);
+  assert.deepEqual(execs(j), [['exec', '-u', 'upa', 'kriya-one-r8', 'node', CLI, 'join-code', '--label', 'build box']]);
+  assert.match(j.out, /Join code: ABCD-EFGH-JKMN/);
+
+  const hp = cli(['config', '--host-ports', '22,11434', '--yes'], { env: { FAKE_DOCKER_CLI_RC: '3' } });
+  assert.equal(hp.code, 0, hp.out);
+  assert.deepEqual(execs(hp).map((c) => c.slice(6)), [['network', '--host-ports', '22,11434']]);
+  assert.ok(!hp.calls2.some((c) => c[0] === 'run'), 'not recreated');
+  assert.ok(hp.calls2.some((c) => c[0] === 'restart' && c[1] === 'kriya-one-r8'), 'restarted');
+  const both = cli(['config', '--host-ports=all', '--memory', '2g'], { env: { FAKE_DOCKER_CLI_RC: '3' } });
+  assert.equal(both.code, 0, both.out);
+  assert.deepEqual(execs(both).map((c) => c.slice(6)), [['network', '--host-ports', 'all']]);
+  assert.ok(!both.calls2.some((c) => c[0] === 'restart'), 'the recreate restarts it');
+  assert.ok(both.calls2.some((c) => c[0] === 'run' && c.includes('--memory')), 'recreated');
+  const bad = cli(['config', '--host-ports', 'x'], { env: { FAKE_DOCKER_CLI_RC: '1', FAKE_DOCKER_CLI_OUT: 'kriya-one: "x" is not a port' } });
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /"x" is not a port/);
+  const notCfg = cli(['status', '--host-ports', 'all']);
+  assert.notEqual(notCfg.code, 0);
+  assert.match(notCfg.out, /--host-ports is an option of kriya-one config/);
+
+  const old = cli(['vocab', 'list'], { env: { FAKE_DOCKER_OLD_CLI: '1' } });
+  assert.notEqual(old.code, 0);
+  assert.match(old.out, /is older than 0\.4\.9, which has kriya-one vocab: kriya-one update first, or use Settings/);
+  assert.deepEqual(execs(old), []);
+  const oldHp = cli(['config', '--host-ports', 'all'], { env: { FAKE_DOCKER_OLD_CLI: '1' } });
+  assert.match(oldHp.out, /older than 0\.4\.9, which has kriya-one config --host-ports/);
+
+  const help = cli(['help']);
+  assert.match(help.out, /config --host-ports none\|all\|LIST[\s\S]*vocab list[\s\S]*vocab import FILE\|-[\s\S]*brand \[--assistant-name NAME\][\s\S]*join-code \[--label TEXT\]/);
+  const short = cli(['help', '--short']);
+  assert.match(short.out, /kriya-one vocab[\s\S]*kriya-one brand[\s\S]*kriya-one join-code/);
+  assert.match(cli(['version']).out, /kriya-one command: revision 3 /);
 });

@@ -19,13 +19,13 @@
 # No Docker/Podman: it offers WSL2 + Ubuntu + Docker Engine (asks for administrator rights once, may need a restart).
 # It also installs itself as the kriya-one command (%LOCALAPPDATA%\Kriya\bin\kriya-one.cmd and kriya-one.ps1, that
 # folder added to your user PATH): kriya-one status [--json] | start | stop | restart | logs [-f] | open | update [--check] |
-# config [--memory 8g --cpus 4 --disk 60 --add-share PATH[:NAME][:ro] --remove-share NAME --shares] | services | voice |
-# rollback | uninstall [--purge] | version | list | use NAME | menu | panel (kriya-one help). It is this same script,
+# config [--memory 8g --cpus 4 --disk 60 --add-share PATH[:NAME][:ro] --remove-share NAME --shares --host-ports LIST] |
+# services | voice | vocab | brand | join-code | rollback | uninstall [--purge] | version | list | use NAME | menu | panel (kriya-one help). It is this same script,
 # kept up to date by kriya-one update; kriya-one-panel.exe next to it is the "Kriya One Server" control app.
 # Everything is in functions, called on the last line: a cut download runs nothing.
 
-$CliRev = 2 # the kriya-one command's revision: kriya-one update takes the portal's copy when it is this one or newer
-$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'update', 'config', 'rollback', 'uninstall', 'version', 'list', 'use', 'help', 'services', 'voice', 'menu', 'panel'
+$CliRev = 3 # the kriya-one command's revision: kriya-one update takes the portal's copy when it is this one or newer
+$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'update', 'config', 'rollback', 'uninstall', 'version', 'list', 'use', 'help', 'services', 'voice', 'vocab', 'brand', 'join-code', 'menu', 'panel'
 
 # ---------------------------------------------------------------- the shortcut's parts (0.4.7 N15; Install-KriyaOne
 # ShortcutMake puts them together). Plain functions of their inputs, so a test can check what they make.
@@ -119,6 +119,9 @@ function Get-KriyaOneCheatSheet([string]$name, [string]$display, [string]$nameFl
     'kriya-one config', 'its settings: port, memory, shared folders',
     'kriya-one services', 'speech and model servers it uses',
     'kriya-one voice', 'where speech runs: browser, servers or off',
+    'kriya-one vocab', 'words to recognise: list, import FILE',
+    'kriya-one brand', "the assistant's name, business and logo",
+    'kriya-one join-code', 'a code to join a machine with Kriya Host',
     'kriya-one rollback', 'go back to the version before the last update',
     'kriya-one uninstall', 'remove it (your data stays)',
     'kriya-one menu', 'all of this as a menu',
@@ -208,8 +211,12 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
   config               show the saved options
   config --memory 8g --cpus 4 --disk 60 --share PATH[:NAME][:ro] (repeat) | --no-share | --port P | --bind ADDR
          --add-share PATH[:NAME][:ro] | --remove-share NAME (repeat; the others stay) | --shares (list)
+         --display-name TEXT | --accent COLOUR (the badge: kriya-one brand --display-name/--accent does the same)
                        change them and recreate the container (the data stays; the old one is kept for rollback).
                        A memory limit above WSL's VM: raises memory= in %USERPROFILE%\.wslconfig, after asking.
+  config --host-ports none|all|LIST
+                       which of this machine's ports the assistant may reach (LIST: 22,11434,8000-8010), as Settings ->
+                       Devices -> Network; no recreate: it offers the restart the firewall needs (--yes: restart)
   services [list]      the services (speech, local models, embeddings, ...) as Settings -> Models & services shows them:
                        status, default, address; voice; the firewall ports they need. --json: as JSON
   services add ADDRESS [--kind asr|tts|llm|embedding|image|vision|video|other] [--label TEXT] [--model M] [--voice V]
@@ -221,6 +228,19 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
   voice [--mode browser|servers|off] [--asr ID] [--tts ID] [--fallback on|off]
                        where speech runs (no option: show it). When the firewall must open a port for the services in
                        use, it offers the restart that does it (--yes: restart without asking), as Settings -> Restart.
+  vocab list [--json]  the words to recognise (Settings -> Vocabulary), as lines vocab import reads (--json: as JSON)
+  vocab import FILE|- [--replace]
+                       add the words of FILE (or stdin): lines WORD or WORD: SOUNDS LIKE, SOUNDS LIKE (# comments), a
+                       Markdown table Word | Sounds like, or the JSON of vocab list --json (another Kriya One's), as
+                       Settings -> Vocabulary -> Import a list reads them. A word there already gets the new variants;
+                       --replace: the file becomes the whole list. Yours, so no approval card.
+  brand [--assistant-name NAME] [--org BUSINESS] [--logo FILE|-] [--no-logo] [--display-name TEXT] [--accent COLOUR]
+                       the name and brand as Settings -> Name and brand shows them (no option: show them). --logo: an SVG,
+                       PNG, JPEG or WebP (an SVG is cleaned, as there). --display-name/--accent: the badge of this
+                       Kriya One (e.g. #2f9e44), set on the container: it is recreated, as kriya-one config does
+  join-code [--label TEXT] [--url ADDRESS]
+                       a join code for Kriya Host (Settings -> Machines), with the command to run on the machine to join.
+                       --url: the address that machine reaches this one at (default: its public/HTTPS address)
   rollback             swap back to the container from before the last update or config (again: swap forward)
   uninstall [--purge]  remove the container, the kept ones, its network, its shortcuts and its tailscale serve entries;
                        --purge also deletes the data (after asking)
@@ -241,7 +261,10 @@ function Install-KriyaOne {
     [switch]$Desktop, [switch]$NoDesktop, [switch]$NoOpen, [switch]$NoShortcut, [switch]$Yes, [switch]$Upgrade, [switch]$Rollback, [switch]$Uninstall, [switch]$NoEngineSetup, [switch]$Help,
     # The kriya-one command (KriyaOne-Cli below parses its arguments into these).
     [string]$Cli, [switch]$Check, [switch]$Follow, [string]$Tail, [switch]$Purge, [string[]]$AddShare, [string[]]$RemoveShare, [switch]$ListShares, [switch]$NoShare,
-    [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest
+    [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest,
+    # vocab import FILE / brand --logo FILE: the file (or '-': this command's stdin) that goes in on the exec's stdin;
+    # brand --accent/--display-name: the badge, so the container is recreated; config --host-ports.
+    [string]$InFile, [switch]$Badge, [string]$HostPorts
   )
   $ErrorActionPreference = 'Stop'
   Set-StrictMode -Version 2
@@ -327,12 +350,15 @@ function Install-KriyaOne {
   $CheckDisk = { param($v) if ($v -match '^\d{1,6}$' -and [int]$v -ge 1) { [int]$v } else { Die '-Disk: whole GB, e.g. 50' } }
   $CheckNetwork = { param($v) if ($v -in 'bridge', 'host') { $v } else { Die '-Network: bridge or host' } }
   $CheckBind = { param($v) if ($v -match '^(\d{1,3}\.){3}\d{1,3}$') { $v } else { Die '-Bind: an IPv4 address (127.0.0.1, or 0.0.0.0 for every interface)' } }
-  $CheckDisplay = { param($v) if ($v -cmatch "^[A-Za-z0-9][A-Za-z0-9 .'&_-]{0,29}$") { $v } else { Die "-DisplayName: letters, digits, spaces and . ' & _ -, up to 30 characters" } }
+  # The option's name in a message: -Accent for the installer, --accent for the kriya-one command.
+  $DispOpt = if ($Cli) { '--display-name' } else { '-DisplayName' }
+  $AccOpt = if ($Cli) { '--accent' } else { '-Accent' }
+  $CheckDisplay = { param($v) if ($v -cmatch "^[A-Za-z0-9][A-Za-z0-9 .'&_-]{0,29}$") { $v } else { Die "${DispOpt}: letters, digits, spaces and . ' & _ -, up to 30 characters" } }
   $CheckAccent = {
     param($v)
     if ($v -eq 'none') { return 'none' }
     $c = $v.ToLower(); if (-not $c.StartsWith('#')) { $c = "#$c" }
-    if ($c -cmatch '^#[0-9a-f]{6}$') { $c } else { Die '-Accent: a colour like #2f9e44 (or none)' }
+    if ($c -cmatch '^#[0-9a-f]{6}$') { $c } else { Die "${AccOpt}: a colour like #2f9e44 (or none)" }
   }
   $CheckPublicUrl = { param($v) $u = $v.TrimEnd('/'); if ($u -match '^https?://[A-Za-z0-9._-]+(:\d{1,5})?$') { $u } else { Die '-PublicUrl: like https://kriya.example.com or https://box.tailnet.ts.net:18850 (no path)' } }
   # The default display name: the name, capitalised ("therapist" -> "Therapist"); none for "assistant".
@@ -1380,16 +1406,53 @@ function Install-KriyaOne {
     Note "(the control app isn't installed here: the menu instead)"
     Menu
   }
-  # kriya-one services ... / kriya-one voice ...: Settings -> Models & services and Settings -> Voice from the command
-  # line. The container's server does the work (server/onecli-run.ts, as install.sh's cli_services): this side takes
-  # --name, --data and --yes, asks before a remove, and offers the restart that opens the firewall for a new service.
-  function Services([string]$what) {
+  # Windows' own argument quoting (CommandLineToArgvW): for a ProcessStartInfo without ArgumentList (PowerShell 5.1).
+  function QuoteArg([string]$s) {
+    if ($s -and $s -notmatch '[\s"]') { return $s }
+    '"' + ($s -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+  }
+  # An engine call with a file's bytes on its stdin ($from; '-': this command's own stdin): vocab import FILE and
+  # brand --logo FILE send a file of this machine into the container. The bytes go as they are (a logo is binary),
+  # not through PowerShell's pipeline, which re-encodes text; stdout and stderr stay this command's.
+  function EngFeed([string[]]$a, [string]$from) {
+    $all = @($script:EnginePrefix | Where-Object { $_ }) + @($a)
+    $exe = @(Get-Command $script:Engine -CommandType Application -ErrorAction Stop)[0].Source
+    $si = [Diagnostics.ProcessStartInfo]::new($exe)
+    $si.UseShellExecute = $false
+    $si.RedirectStandardInput = $true
+    if ($si | Get-Member -Name ArgumentList) { foreach ($x in $all) { $si.ArgumentList.Add([string]$x) } }
+    else { $si.Arguments = ($all | ForEach-Object { QuoteArg $_ }) -join ' ' }
+    $pr = [Diagnostics.Process]::Start($si)
+    $in = if ($from -eq '-') { [Console]::OpenStandardInput() } else { [IO.File]::OpenRead($from) }
+    try { $in.CopyTo($pr.StandardInput.BaseStream) } catch [IO.IOException] {} finally {
+      if ($from -ne '-') { $in.Dispose() }
+      try { $pr.StandardInput.Close() } catch [IO.IOException] {}
+    }
+    $pr.WaitForExit()
+    $global:LASTEXITCODE = $pr.ExitCode
+  }
+  # brand --accent / --display-name (and config --accent/--display-name): the badge the installer sets on the container
+  # (KRIYA_ONE_ACCENT / KRIYA_ONE_DISPLAY_NAME), so it is recreated with them, as kriya-one config does (the data stays).
+  function CanRecreate {
+    if (-not (LoadEnv $EnvFile)) { Die "no saved options in ${EnvFile}: install it first" }
+    NeedInstalled
+  }
+  # kriya-one services ... / voice ... / vocab ... / brand ... / join-code ... (and config --host-ports: network):
+  # Settings -> Models & services, Voice, Vocabulary, Brand, Machines -> join code and Devices -> Network from the
+  # command line. The container's server does the work (server/onecli-run.ts, as install.sh's cli_services): this side
+  # takes --name, --data and --yes, asks before a remove, sends a file of this machine in on stdin (vocab import FILE,
+  # brand --logo FILE), and offers the restart that opens the firewall for a new service or host port ($recreate: a
+  # recreate follows, which applies it). Returns $true when it did its part (the badge's recreate is the caller's).
+  function Services([string]$what, [string[]]$ra, [switch]$recreate) {
     NeedInstalled
     if ((EngineOut @('container', 'inspect', '--format', '{{.State.Running}}', $CName)) -ne 'true') { Die "Kriya One `"$Name`" isn't running: kriya-one start$NameOpt" }
     # Kriya One before 0.4.7 has no command line for this: say so rather than node's "Cannot find module".
     if (-not (Quiet @('exec', $CName, 'test', '-f', '/opt/upa/server/onecli-run.ts'))) { Die "Kriya One `"$Name`" ($(Label 'org.opencontainers.image.version')) is older than 0.4.7, which has kriya-one ${what}: kriya-one update$NameOpt first, or use Settings" }
-    $ra = @($Rest | Where-Object { $null -ne $_ })
-    $run = @('exec') + $(if ($ra -contains '--token-stdin') { @('-i') } else { @() }) + @('-u', 'upa', $CName, 'node', '/opt/upa/server/onecli-run.ts', $what)
+    if ($what -notin 'services', 'voice' -and -not (Quiet @('exec', $CName, 'grep', '-q', 'join-code', '/opt/upa/server/onecli-run.ts'))) {
+      Die "Kriya One `"$Name`" ($(Label 'org.opencontainers.image.version')) is older than 0.4.9, which has kriya-one $(if ($what -eq 'network') { 'config --host-ports' } else { $what }): kriya-one update$NameOpt first, or use Settings"
+    }
+    $ra = @($ra | Where-Object { $null -ne $_ })
+    $run = @('exec') + $(if ($ra -contains '--token-stdin' -or $InFile) { @('-i') } else { @() }) + @('-u', 'upa', $CName, 'node', '/opt/upa/server/onecli-run.ts', $what)
     if ($what -eq 'services' -and $ra.Count -ge 1 -and $ra[0] -eq 'remove') {
       if ($ra.Count -lt 2) { Die 'kriya-one services remove ID (kriya-one services list shows the ids)' }
       if (-not $YesAll) {
@@ -1399,9 +1462,11 @@ function Install-KriyaOne {
         if (-not (Confirm "Remove the service $($ra[1]): ${desc}? Kriya One stops using it (y/n)" 'n')) { Note "kept: $($ra[1])"; return }
       }
     }
-    Eng ($run + $ra)
+    if ($InFile) { EngFeed ($run + $ra) $InFile } else { Eng ($run + $ra) }
     $rc = $global:LASTEXITCODE
     if ($rc -ne 3) { if ($rc -ne 0) { if ($PSCommandPath) { exit $rc } else { Die "kriya-one $what failed (exit $rc)" } }; return }
+    # A recreate follows (config with other options too): it applies the firewall.
+    if ($recreate) { return }
     # 3: done, and the firewall lets the new service through only after a restart (Settings -> Restart).
     if ($YesAll -or ($CanAsk -and (Confirm "Restart Kriya One `"$Name`" now so its firewall lets them through? (y/n)" 'y'))) {
       Say "Restarting $CName..."
@@ -1414,14 +1479,22 @@ function Install-KriyaOne {
   if ($Action -eq 'cli') {
     $saved = LoadEnv $EnvFile
     $sport = if ($saved -and $saved.KRIYA_ONE_PORT) { [int]$saved.KRIYA_ONE_PORT } else { 8810 }
-    $changes = [bool]($Memory -or $CpusSet -or $Disk -or $SharesSet -or $AddShare -or $RemoveShare -or $Port -or $Bind -or $Network -or $Image)
+    $changes = [bool]($Memory -or $CpusSet -or $Disk -or $SharesSet -or $AddShare -or $RemoveShare -or $Port -or $Bind -or $Network -or $Image -or $Badge)
     switch ($Cli) {
       'version' { Note "kriya-one command: revision $CliRev ($PSCommandPath)"; if (Exists $CName) { Note "Kriya One `"$Name`": $(Label 'org.opencontainers.image.version') ($(EngineOut @('container', 'inspect', '--format', '{{.Config.Image}}', $CName)), revision $(Label 'org.opencontainers.image.revision'))" } else { Note "Kriya One `"$Name`": not installed here" }; return }
       'status' { if ($Json) { StatusJson } else { Status }; return }
       'menu' { Menu; return }
       'panel' { Panel; return }
-      'services' { Services 'services'; return }
-      'voice' { Services 'voice'; return }
+      { $_ -in 'services', 'voice', 'vocab', 'join-code' } { Services $Cli $Rest; return }
+      'brand' {
+        # The badge alone: nothing for the server, only the recreate; with other options, the server first.
+        if ($Badge) { CanRecreate }
+        if (-not $Badge -or @($Rest | Where-Object { $null -ne $_ }).Count) { Services 'brand' $Rest }
+        if (-not $Badge) { return }
+        $env:KRIYA_ONE_NOPULL = '1'
+        $Action = 'upgrade'
+        Say "Recreating $CName with the new options (the data stays in $(DataShow))..."
+      }
       'start' { NeedInstalled; $null = Run @('start', $CName); Say "Kriya One `"$Name`" is running: $((WaitReady $sport).Url)/"; return }
       'stop' { NeedInstalled; $null = Run @('stop', $CName); Say "Kriya One `"$Name`" is stopped (kriya-one start$NameOpt starts it)"; return }
       'restart' { NeedInstalled; Say "Restarting $CName..."; $null = Run @('restart', $CName); Say "Kriya One `"$Name`" is running again: $((WaitReady $sport).Url)/"; return }
@@ -1438,6 +1511,12 @@ function Install-KriyaOne {
         return
       }
       'config' {
+        # --host-ports (Settings -> Devices -> Network, in the server's own settings): alone, the restart its firewall
+        # needs is offered; with other options, their recreate applies it.
+        if ($PSBoundParameters.ContainsKey('HostPorts')) {
+          if (-not $changes) { Services 'network' @('--host-ports', $HostPorts); return }
+          Services 'network' @('--host-ports', $HostPorts) -recreate
+        }
         if ($ListShares -and -not $changes) { ShowShares; return }
         if (-not $changes) {
           if (-not $saved) { Die "no saved options in $EnvFile" }
@@ -1829,21 +1908,37 @@ function KriyaOne-Cli([string[]]$a) {
     Install-KriyaOne @p
     return
   }
-  if ($sub -in 'services', 'voice') {
-    # Everything but --name, --data and --yes goes to the container's onecli-run.ts as it is.
-    $r = @()
+  if ($sub -in 'services', 'voice', 'vocab', 'brand', 'join-code') {
+    # Everything but --name, --data and --yes goes to the container's onecli-run.ts as it is, but: a file of this
+    # machine (vocab import FILE, brand --logo FILE) goes in on stdin, as "-"; brand --accent/--display-name are the
+    # badge on the container (a recreate, as config).
+    $r = @(); $imp = 0
+    # A file given here: its full path (the engine runs elsewhere), or a message.
+    $file = { param($f, $what) if ($f -eq '-') { return '-' }; if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "kriya-one: $what ${f}: no such file here" }; (Resolve-Path -LiteralPath $f).ProviderPath }
     for ($i = 1; $i -lt $a.Count; $i++) {
       $t = $a[$i]
       if ($t -match '^--(name|data)=(.*)$') { $p[$(if ($Matches[1] -eq 'name') { 'Name' } else { 'Data' })] = $Matches[2] }
       elseif ($t -in '--name', '--data') { if ($i + 1 -ge $a.Count) { throw "kriya-one: $t needs a value" }; $p[$(if ($t -eq '--name') { 'Name' } else { 'Data' })] = $a[++$i] }
       elseif ($t -in '--yes', '-y') { $p.Yes = $true }
-      else { $r += $t }
+      elseif ($t -in '-h', '--help') { Write-Host (Get-KriyaOneUsage); return }
+      elseif ($t -match '^--logo(=(.*))?$') {
+        $v = if ($Matches[1]) { $Matches[2] } elseif ($i + 1 -lt $a.Count) { $a[++$i] } else { throw 'kriya-one: --logo needs a file (or - for stdin)' }
+        $p.InFile = & $file $v '--logo'; $r += @('--logo', '-')
+      }
+      elseif ($sub -eq 'brand' -and $t -match '^--(accent|display-name)(=(.*))?$') {
+        $o = $Matches[1]
+        $v = if ($Matches[2]) { $Matches[3] } elseif ($i + 1 -lt $a.Count) { $a[++$i] } else { throw "kriya-one: --$o needs a value" }
+        if ($o -eq 'accent') { $p.Accent = $v } else { $p.DisplayName = $v }
+        $p.Badge = $true
+      }
+      elseif ($sub -eq 'vocab' -and $imp -eq 1 -and ($t -eq '-' -or -not $t.StartsWith('-'))) { $imp = 2; $p.InFile = & $file $t 'vocab import'; $r += '-' }
+      else { if ($sub -eq 'vocab' -and $t -eq 'import' -and $imp -eq 0) { $imp = 1 }; $r += $t }
     }
     $p.Rest = [string[]]$r
     Install-KriyaOne @p
     return
   }
-  $map = @{ name = 'Name'; data = 'Data'; memory = 'Memory'; cpus = 'Cpus'; disk = 'Disk'; port = 'Port'; bind = 'Bind'; network = 'Network'; image = 'Image'; tail = 'Tail' }
+  $map = @{ name = 'Name'; data = 'Data'; memory = 'Memory'; cpus = 'Cpus'; disk = 'Disk'; port = 'Port'; bind = 'Bind'; network = 'Network'; image = 'Image'; tail = 'Tail'; hostports = 'HostPorts'; accent = 'Accent'; displayname = 'DisplayName' }
   $lists = @{ share = 'Share'; addshare = 'AddShare'; removeshare = 'RemoveShare' }
   $flags = @{ yes = 'Yes'; y = 'Yes'; check = 'Check'; f = 'Follow'; follow = 'Follow'; purge = 'Purge'; shares = 'ListShares'; noshare = 'NoShare'; noopen = 'NoOpen'; json = 'Json'; short = 'Short' }
   for ($i = 1; $i -lt $a.Count; $i++) {
@@ -1852,6 +1947,12 @@ function KriyaOne-Cli([string[]]$a) {
     $k = ($t -replace '^--?', '' -replace '-', '').ToLower()
     if ($k -eq 'json' -and $sub -ne 'status') { throw 'kriya-one: --json is for kriya-one status' }
     if ($k -eq 'short' -and $sub -ne 'help') { throw 'kriya-one: --short is for kriya-one help' }
+    if ($k -eq 'hostports') {
+      # Settings -> Devices -> Network: in the server's own settings (no recreate), by the container's command line.
+      if ($sub -ne 'config') { throw 'kriya-one: --host-ports is an option of kriya-one config' }
+      if ($null -eq $v -and $i + 1 -ge $a.Count) { throw 'kriya-one: --host-ports needs a value: none, all or a list like 22,11434,8000-8010' }
+    }
+    if ($k -in 'accent', 'displayname') { $p.Badge = $true }
     if ($flags.ContainsKey($k)) { $p[$flags[$k]] = $true; continue }
     if (-not ($map.ContainsKey($k) -or $lists.ContainsKey($k))) { throw "kriya-one: unknown option for kriya-one ${sub}: $t (kriya-one help)" }
     if ($null -eq $v) { if ($i + 1 -ge $a.Count) { throw "kriya-one: $t needs a value" }; $v = $a[++$i] }
