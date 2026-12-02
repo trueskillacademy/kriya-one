@@ -118,6 +118,33 @@ export const ASR_MODELS = {
     mb: { webgpu: 299, wasm: 299 },
     ramMb: { webgpu: 900, wasm: 1250 },
   },
+  // 0.4.10 V6: Reson8 Rumble-2-Flash (Apache-2.0; a Qwen3-ASR-0.6B fine-tune), build A of the V6 job: 4-bit encoder,
+  // 8-bit GQA decoder, int8 embedding table looked up in JS. 10.85 % WER on the 500 real Indian-English clips
+  // (Parakeet 110M 14.6 %, Moonshine base 17.5 %), names and numbers far better; 0.52 s per 10 s on a GB10, 0.84 s on
+  // an M4 MacBook Air, ~2–2.8 GB more memory. WebGPU only, on ONNX Runtime Web's JSPI build (web/rumbleasr.js +
+  // web/voiceworker.js makeRumble); WASM takes 5–16 s per 10 s, so never there. Opt-in only: never 'auto', offered
+  // only where asrOffered says (WebGPU, JSPI, a GPU gpuCapable passes).
+  'rumble-2-flash': {
+    label: 'Rumble-2-Flash',
+    note: 'best for Indian English (names and numbers too), ~600 MB, needs a strong GPU',
+    // TODO(V6 hosting): the Kriya model repo trueskillacademy/rumble-2-flash-web is not published yet (Hugging Face
+    // hosting waits for the founder's approval). Until then a server serves it from its local model folder
+    // (server/voicemodels.ts LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web); pin its revision when it is up.
+    repo: 'trueskillacademy/rumble-2-flash-web',
+    licence: 'Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted and quantised for the browser by Kriya)',
+    kind: 'rumble',
+    languages: ['en'],
+    languageNote: 'English (best with Indian English)',
+    maxS: 30,
+    needsGpu: 'strict',
+    heavy: true,
+    optIn: true,
+    fallback: 'parakeet-110m',
+    dtype: { webgpu: 'q4 encoder, q8 decoder', wasm: 'q4 encoder, q8 decoder' },
+    files: { all: ['prompt_config.json', 'mel_filters.json', 'tokenizer.json', 'embed_scales.f32.bin', 'embed_tokens.int8.bin', 'encoder.onnx', 'decoder.onnx', 'LICENSE', 'README.md'] },
+    mb: { webgpu: 608, wasm: 608 },
+    ramMb: { webgpu: 2100, wasm: 2100 },
+  },
 };
 /** The model an install uses when nobody chose one: 'auto' = the one recommended for each browser (recommendAsr). */
 export const DEFAULT_ASR = 'auto';
@@ -128,12 +155,37 @@ export const BASE_ASR = 'moonshine-base';
  * that needs WebGPU gives way to its fallback where there is none (device: the engine's), unless the user asked for
  * the CPU in Settings → Advanced (cpuChosen: then it runs on WASM, slower, as chosen).
  */
-export function asrFor(id, device, rec = null, cpuChosen = false) {
+export function asrFor(id, device, rec = null, cpuChosen = false, { capable = true, measured = {} } = {}) {
   let m = id === 'auto' || !ASR_MODELS[id] ? (rec && ASR_MODELS[rec] ? rec : BASE_ASR) : id;
+  // An opt-in model (Rumble-2-Flash, 0.4.10 V6) gives way to its fallback on a GPU that isn't capable (capable:
+  // gpuCapable here), or where it ran slower than ASR_SLOW; one that needs WebGPU strictly, without it, even with the
+  // CPU chosen (it would take seconds per second there).
+  const out = (x) => ASR_MODELS[x].fallback && ((ASR_MODELS[x].needsGpu === 'strict' && device !== 'webgpu') || (ASR_MODELS[x].optIn && (!capable || (measured?.[x] ?? 0) > ASR_SLOW)));
+  for (let i = 0; i < 4 && out(m); i++) m = ASR_MODELS[m].fallback;
   if (cpuChosen && id !== 'auto') return m;
   for (let i = 0; i < 4 && ASR_MODELS[m].needsGpu && ASR_MODELS[m].fallback && device !== 'webgpu'; i++) m = ASR_MODELS[m].fallback;
   return m;
 }
+
+/**
+ * A GPU strong enough for an opt-in model (Rumble-2-Flash): a real WebGPU adapter, the WebGPU self-test (gflops,
+ * browservoice.js gpuBench) at GPU_CAPABLE_GFLOPS or more, and 1 GiB buffers. The hook for a better GPU check
+ * (0410-setup-gpu): it changes this function, and every gate below follows.
+ */
+export function gpuCapable({ gpu = null, gflops = null } = {}) {
+  return !!gpu && pickDevice('auto', gpu) === 'webgpu' && (gflops ?? 0) >= GPU_CAPABLE_GFLOPS && (gpu.maxBufferSize ?? 0) >= 2 ** 30;
+}
+/** WebAssembly JSPI (Chrome/Edge 137+): ONNX Runtime Web's JSPI build needs it. w: the WebAssembly namespace. */
+export const jspiHere = (w = globalThis.WebAssembly) => typeof w?.Suspending === 'function' && typeof w?.promising === 'function';
+/** Is the model offered (a card in Settings → Voice) in this browser? Opt-in ones only with WebGPU, JSPI and a capable GPU. */
+export function asrOffered(id, { gpu = null, gflops = null, jspi = jspiHere() } = {}) {
+  return !ASR_MODELS[id]?.optIn || (!!jspi && gpuCapable({ gpu, gflops }));
+}
+/**
+ * After a failed load or take: does this model give way to its fallback (and count as broken here)? An opt-in model
+ * on any failure (its files missing on this server, no JSPI, a lost GPU…); the others on a trap or when stuck.
+ */
+export const asrFallsBack = (model, e) => !!e?.stuck || asrTrap(e) || !!ASR_MODELS[model]?.optIn;
 
 /**
  * The English speech-to-text choices, lightest first (0.4.8): Settings and the setup's Voice step show them in this
@@ -147,6 +199,7 @@ export const ASR_CHOICES = [
   ['parakeet-110m', 'Accurate, light'],
   ['fluid-speech-mini', 'Strong GPU'],
   ['parakeet-ultra', 'Most accurate'],
+  ['rumble-2-flash', 'Best for Indian English'],
 ];
 /** A heavy model with no take for this long lets go of its GPU session (the next take loads it again). */
 export const ASR_IDLE_MS = 2 * 60_000;
@@ -204,13 +257,13 @@ export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb
 }
 
 /** Accuracy order for "a better model is available" (higher is better, English). */
-const ASR_RANK = { 'moonshine-tiny': 0, 'moonshine-base': 1, 'whisper-base': 1, 'parakeet-110m': 2, 'whisper-large-v3-turbo': 2, 'fluid-speech-mini': 3, 'parakeet-ultra': 4 };
+const ASR_RANK = { 'moonshine-tiny': 0, 'moonshine-base': 1, 'whisper-base': 1, 'parakeet-110m': 2, 'whisper-large-v3-turbo': 2, 'fluid-speech-mini': 3, 'parakeet-ultra': 4, 'rumble-2-flash': 4 };
 /**
  * The hint for a user who chose a model (not 'auto'): the recommended one when it is better here, else null. Only
  * what recommendAsr picks is ever suggested (so never Parakeet Ultra, and Fluid Speech Mini only on a Mac).
  */
 export function betterAsr(chosen, rec) {
-  if (!chosen || chosen === 'auto' || !rec || chosen === rec.id || rec.id === 'parakeet-ultra') return null;
+  if (!chosen || chosen === 'auto' || !rec || chosen === rec.id || rec.id === 'parakeet-ultra' || ASR_MODELS[rec.id]?.optIn) return null;
   // Not English: Whisper is recommended; a user on another multilingual model keeps it.
   if (rec.id.startsWith('whisper')) return ASR_MODELS[chosen]?.languages === 'many' && (ASR_RANK[chosen] ?? 0) >= (ASR_RANK[rec.id] ?? 0) ? null : rec;
   return (ASR_RANK[rec.id] ?? 0) > (ASR_RANK[chosen] ?? 0) ? rec : null;
@@ -226,7 +279,9 @@ export function slowAsr(id, measured = {}, stalled = {}) {
   const x = measured?.[id] ?? 0;
   if (!stalled?.[id] && !(x > ASR_SLOW)) return null;
   const how = stalled?.[id] ? 'stalled here' : `takes ${x.toFixed(1)} s per second of speech here`;
-  return { id: BASE_ASR, text: `${m.label} ${how}: switch to Moonshine base for quick, light speech-to-text` };
+  // An opt-in model (Rumble-2-Flash) names its own fallback (Parakeet 110M); the others Moonshine base.
+  const to = m.optIn && m.fallback ? m.fallback : BASE_ASR;
+  return { id: to, text: `${m.label} ${how}: switch to ${ASR_MODELS[to].label} for ${to === BASE_ASR ? 'quick, light' : 'lighter'} speech-to-text` };
 }
 
 /**

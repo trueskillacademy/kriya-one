@@ -10,6 +10,14 @@
   greedy decode with the K/V cache on the GPU, each ONNX Runtime call through the worker's one-at-a-time queue) and a
   byte-level BPE detokeniser for the model's `tokenizer.json` (the same text as Hugging Face tokenizers on 1,827/1,827
   decoded clips).
+- Speech-to-text catalogue: **Rumble-2-Flash** (Reson8, Apache-2.0; best for Indian English: 10.85 % WER on 500 real
+  Indian-English clips against Parakeet 110M's 14.6 %; ~600 MB; needs a strong GPU). Opt-in only: never "auto", never
+  suggested as "better"; offered only where WebGPU, WebAssembly JSPI and a GPU that passes `gpuCapable` (the WebGPU
+  self-test at 1,000 GFLOP/s, 1 GiB buffers) are; without WebGPU (even with the CPU chosen), on a GPU that isn't
+  capable, or once it ran slower than half real time, Parakeet 110M hears instead (then Moonshine base).
+- The voice model mirror serves models from a folder of the server's own (`LOCAL_SOURCES`, `$KRIYA_MODEL_DIR`, default
+  `<data>/models`): Rumble-2-Flash from `rumble-2-flash-web/` until its Kriya repo (`trueskillacademy/rumble-2-flash-web`,
+  a TODO) is on Hugging Face; a file the folder lacks is a 404, never a download; served with the mirror off too.
 
 ## 0.4.9 (2026-12-02)
 

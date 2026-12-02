@@ -57,14 +57,15 @@ test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base
   const tiers = (t: Record<string, { tier?: string }>) => Object.entries(t).filter(([, m]) => m.tier).map(([id, m]) => `${m.tier}:${id}`).sort();
   assert.deepEqual(tiers(ASR_MODELS), ['high:parakeet-ultra', 'light:moonshine-base', 'standard:fluid-speech-mini']);
   // English speech-to-text, lightest first (Settings and setup show them so); both Whispers under "More models".
-  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra']);
+  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra', 'rumble-2-flash']);
   for (const [id] of ASR_CHOICES) assert.ok(ASR_MODELS[id], id);
   for (const id of ['whisper-base', 'whisper-large-v3-turbo']) assert.ok(ASR_MODELS[id] && !ASR_MODELS[id].tier, id);
   assert.deepEqual(tiers(TTS_MODELS), ['high:zonos3-mini', 'light:kitten-nano', 'standard:supertonic-3']);
 });
 
 test('every model is mirrored at a pinned revision (and nothing else is)', () => {
-  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', /^[0-9a-f]{40}$/, m.repo);
+  // (Rumble-2-Flash, 0.4.10 V6: served from a folder on this server until it is on Hugging Face: "main" until then.)
+  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', m.repo === 'trueskillacademy/rumble-2-flash-web' ? /^main$/ : /^[0-9a-f]{40}$/, m.repo);
   const rev = REVISIONS['onnx-community/moonshine-base-ONNX'];
   assert.deepEqual(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model.onnx`), { repo: 'onnx-community/moonshine-base-ONNX', rev, file: 'onnx/encoder_model.onnx' });
   assert.equal(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/${rev}/config.json`)?.file, 'config.json');
@@ -248,7 +249,7 @@ test('slowAsr: a heavy model slower than half real time here, or stalled, gets t
   assert.match(slowAsr('fluid-speech-mini', {}, { 'fluid-speech-mini': 1 })!.text, /stalled here/);
   assert.equal(slowAsr('moonshine-base', { 'moonshine-base': 2 }), null); // not a heavy one: nothing lighter to go to
   assert.equal(slowAsr('whisper-large-v3-turbo', { 'whisper-large-v3-turbo': 2 }), null);
-  assert.deepEqual(Object.entries(ASR_MODELS).filter(([, m]) => m.heavy).map(([id]) => id).sort(), ['fluid-speech-mini', 'parakeet-ultra']);
+  assert.deepEqual(Object.entries(ASR_MODELS).filter(([, m]) => m.heavy).map(([id]) => id).sort(), ['fluid-speech-mini', 'parakeet-ultra', 'rumble-2-flash']);
   assert.ok(ASR_IDLE_MS >= 60_000 && ASR_IDLE_MS <= 5 * 60_000);
 });
 
