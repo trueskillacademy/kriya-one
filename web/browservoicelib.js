@@ -154,10 +154,11 @@ export function appleSilicon({ platform = '', gpu = null } = {}) {
  * mac: appleSilicon(). English: Moonshine base, or Fluid Speech Mini on a Mac with Apple silicon (unless it ran
  * slower than ASR_SLOW here); Parakeet Ultra never (opt-in only: heavy on the GPU). Returns {id, why}.
  */
-export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb = null, deviceMemory = null, measured = {}, mac = false } = {}) {
+export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb = null, deviceMemory = null, measured = {}, mac = false, failed = {} } = {}) {
   const realGpu = !!gpu && pickDevice('auto', gpu) === 'webgpu';
   const ram = ramGb ?? deviceMemory ?? null;
-  const slow = (id) => (measured?.[id] ?? 0) > ASR_SLOW;
+  // failed: {modelId: when} of models that broke here even after a restart (asrBroke): never recommended again here.
+  const slow = (id) => (measured?.[id] ?? 0) > ASR_SLOW || !!failed?.[id];
   const english = !language || language === 'en';
   if (!realGpu) return english ? { id: 'moonshine-base', why: 'no WebGPU here: Moonshine runs well on the CPU' } : { id: 'whisper-base', why: 'no WebGPU here: Whisper base hears your language on the CPU' };
   // Not English: Whisper (the vocabulary prompt, many languages); large-v3-turbo where the GPU can carry it.
@@ -167,7 +168,7 @@ export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb
     return capable || (gpu.f16 && modest && (ram === null || ram >= 16)) ? { id: 'whisper-large-v3-turbo', why: 'your language is not English: Whisper large-v3-turbo on the GPU' } : { id: 'whisper-base', why: 'your language is not English: Whisper base' };
   }
   if (mac && !slow('fluid-speech-mini')) return { id: 'fluid-speech-mini', why: 'a Mac with Apple silicon: accurate, and its GPU carries it' };
-  if (mac) return { id: 'moonshine-base', why: 'Fluid Speech Mini ran slowly here: Moonshine is quicker' };
+  if (mac) return { id: 'moonshine-base', why: failed?.['fluid-speech-mini'] ? 'Fluid Speech Mini failed in this browser: Moonshine runs reliably' : 'Fluid Speech Mini ran slowly here: Moonshine is quicker' };
   return { id: 'moonshine-base', why: 'quick on any computer and light on the GPU, so other pages stay smooth' };
 }
 
@@ -196,6 +197,36 @@ export function slowAsr(id, measured = {}, stalled = {}) {
   const how = stalled?.[id] ? 'stalled here' : `takes ${x.toFixed(1)} s per second of speech here`;
   return { id: BASE_ASR, text: `${m.label} ${how}: switch to Moonshine base for quick, light speech-to-text` };
 }
+
+/**
+ * One at a time (0.4.9): ONNX Runtime Web has one WASM instance per worker, and its asyncify build (the one WebGPU
+ * runs on) unwinds the stack at every GPU wait; a second run (or session) entering it then corrupts it: the worker
+ * hangs for good or traps ("memory access out of bounds"), as on a Mac with Fluid Speech Mini when a live preview
+ * was still running as the take's final pass started. Transformers.js queues its own runs (Moonshine, Whisper, the
+ * VAD); web/voiceworker.js queues everything else that touches ONNX Runtime with this. serial(fn) → fn's result,
+ * after every fn queued before it has finished (failed or not).
+ */
+export function serialQueue() {
+  let tail = Promise.resolve();
+  return (fn) => {
+    const r = tail.then(() => fn());
+    tail = r.catch(() => {});
+    return r;
+  };
+}
+
+/**
+ * A WebAssembly trap or ONNX Runtime failure after which this worker's ONNX Runtime can't be trusted: start the worker
+ * again (web/browservoice.js) rather than run on in a corrupted heap.
+ */
+export const asrTrap = (e) => /memory access out of bounds|unreachable|RuntimeError|Aborted\(|OrtRun|OrtCreate|out of memory|table index is out of bounds|null function/i.test(String(e?.message ?? e));
+
+/**
+ * How long a load or a take's transcription may go without an answer before the worker counts as stuck (ms): generous,
+ * since a heavy model may be setting up (its first run on a GPU compiles the shaders: about two minutes on a Mac seen
+ * in 0.4.8) and a slow CPU hears at about half real time. Downloads don't count: each progress message restarts it.
+ */
+export const asrWatchdogMs = (audioS) => Math.round(240_000 + Math.max(0, audioS) * 3000);
 
 /**
  * Text-to-speech engines (pluggable: web/voiceworker.js has one adapter per kind, and ZONOS3 runs its own engine from

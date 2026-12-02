@@ -261,7 +261,7 @@ test('a press while speech recognition is loading records, says why, and waits f
   await page.keyboard.press('F8');
   await until('recording', async () => page.evaluate(async () => (await import('/ui/voice.js' as any)).voice.state === 'rec'));
   const hint = (await page.locator('#voice-overlay .vo-hint').textContent()) ?? '';
-  assert.match(hint, /speech recognition still loading/, `the take says it waits: ${hint}`);
+  assert.match(hint, /speech recognition is (still loading \(\d+%\)|setting up|still setting up)/, `the take says it waits: ${hint}`);
   await shots(page, 'chat-press-while-loading');
   await sleep(1200);
   await page.keyboard.press('F8'); // send

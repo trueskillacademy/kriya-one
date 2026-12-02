@@ -6,6 +6,9 @@ import { test } from 'node:test';
 import {
   appleSilicon,
   ASR_CHOICES,
+  asrTrap,
+  asrWatchdogMs,
+  serialQueue,
   ASR_IDLE_MS,
   ASR_MODELS,
   ASR_SLOW,
@@ -131,6 +134,64 @@ test('speech-to-text "Recommended for this computer" (0.4.8): Moonshine base, Fl
   assert.equal(rec({ gpu: m3, gflops: 2000, language: 'hi', mac: true }), 'whisper-large-v3-turbo');
   assert.equal(rec({ gpu: igpu, gflops: 500, language: 'kn', ramGb: 8 }), 'whisper-base');
   assert.equal(rec({ gpu: null, language: 'ta' }), 'whisper-base');
+});
+
+test('one ONNX Runtime call at a time (0.4.9, the Mac "memory access out of bounds"): serialQueue runs fns in order, never two at once, and goes on after a failure', async () => {
+  const serial = serialQueue();
+  let running = 0;
+  let most = 0;
+  const order: string[] = [];
+  const job = (name: string, ms: number, fail = false) =>
+    serial(async () => {
+      running++;
+      most = Math.max(most, running);
+      order.push(`${name}+`);
+      await new Promise((r) => setTimeout(r, ms));
+      order.push(`${name}-`);
+      running--;
+      if (fail) throw new Error(`${name} failed`);
+      return name;
+    });
+  // A preview still running when the final pass and another preview arrive (web/voice.js), one of them failing.
+  const results = await Promise.allSettled([job('preview', 30), job('final', 5, true), job('next', 1), serial(() => 'sync')]);
+  assert.equal(most, 1, 'never two at once');
+  assert.deepEqual(order, ['preview+', 'preview-', 'final+', 'final-', 'next+', 'next-']);
+  assert.deepEqual(results.map((r) => (r.status === 'fulfilled' ? r.value : (r.reason as Error).message)), ['preview', 'final failed', 'next', 'sync']);
+});
+
+test('the voice worker queues everything that enters ONNX Runtime: every session made, every run, every release', () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'voiceworker.js'), 'utf8');
+  assert.match(src, /const serial = serialQueue\(\);/);
+  // Every direct InferenceSession.create on the shared ort (Kitten's own ONNX Runtime, kort, is a separate instance).
+  const creates = [...src.matchAll(/(\w+)\.InferenceSession\.create\(/g)].filter((m) => m[1] === 'ort');
+  assert.ok(creates.length >= 2);
+  for (const m of creates) assert.match(src.slice(Math.max(0, m.index! - 20), m.index), /serial\(\(\) => $/, `queued: ${src.slice(m.index!, m.index! + 60)}`);
+  assert.match(src, /await serial\(\(\) => e\.hear\(piece/, 'each piece of a take is heard in the queue');
+  assert.match(src, /await serial\(\(\) => e\.say\(/, 'each reply line is spoken in the queue');
+  assert.match(src, /await serial\(\(\) => e\.warm\?\.\(\)\)/, 'the speech model warms up in the queue');
+  assert.match(src, /serial\(\(\) => v\.p\(frame\)\)/, 'the VAD runs in the queue');
+  assert.doesNotMatch(src.replace(/serial\(\(\) => (e\.hear|e\.say|e\.warm|v\.p)/g, ''), /await (e\.hear|e\.say|e\.warm|v\.p)\(/, 'no run outside the queue');
+});
+
+test('asrTrap: the errors after which the worker starts again (a WebAssembly trap, ONNX Runtime failing), not ordinary ones', () => {
+  for (const m of ['memory access out of bounds', 'RuntimeError: unreachable', 'Aborted(). Build with -sASSERTIONS for more info.', 'failed to call OrtRun(). ERROR_CODE: 1', 'table index is out of bounds']) assert.equal(asrTrap(new Error(m)), true, m);
+  for (const m of ['unknown speech-to-text model x', 'Fluid Speech Mini needs WebGPU', 'the voice engine restarted', 'HTTP 404']) assert.equal(asrTrap(new Error(m)), false, m);
+  assert.equal(asrTrap('memory access out of bounds'), true);
+});
+
+test('asrWatchdogMs: a stuck take is noticed, but never before a slow first set-up (minutes) or a long take on a slow CPU', () => {
+  assert.ok(asrWatchdogMs(0) >= 180_000, 'set-up on a Mac took about two minutes in 0.4.8');
+  assert.ok(asrWatchdogMs(0) <= 300_000, 'but not forever');
+  assert.ok(asrWatchdogMs(120) > asrWatchdogMs(0) + 120 * 2000, 'half real time on a slow CPU fits');
+});
+
+test('recommendAsr: a model that broke in this browser (failed) is not recommended there again', () => {
+  const mac = { gpu: { vendor: 'apple', architecture: 'metal-3', f16: true, maxBufferSize: 2 ** 32 }, mac: true };
+  assert.equal(recommendAsr(mac).id, 'fluid-speech-mini');
+  const r = recommendAsr({ ...mac, failed: { 'fluid-speech-mini': { at: 1, error: 'memory access out of bounds' } } });
+  assert.equal(r.id, 'moonshine-base');
+  assert.match(r.why, /failed in this browser/);
+  assert.equal(recommendAsr({ ...mac, failed: { 'parakeet-ultra': { at: 1 } } }).id, 'fluid-speech-mini', 'another model failing changes nothing');
 });
 
 test('appleSilicon: macOS and an Apple WebGPU adapter', () => {

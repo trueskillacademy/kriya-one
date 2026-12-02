@@ -183,7 +183,7 @@ test('U7: the mic sits in the message box, left of Send; setMicState drives it; 
   const deadline = Date.now() + 30_000;
   while ((await mic.getAttribute('data-state')) !== 'loading' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   assert.equal(await mic.getAttribute('data-state'), 'loading', 'the mic shows the voice loading');
-  assert.match((await mic.getAttribute('title')) ?? '', /^Voice is loading(: \d+%)?: Speech recognition is still loading/);
+  assert.match((await mic.getAttribute('title')) ?? '', /^Voice is loading(: \d+%)?: Speech recognition is (still loading|setting up|still setting up)/);
   const st = await page.evaluate(async () => {
     const vs = await import('/ui/voicestatus.js' as any);
     const { voice } = await import('/ui/voice.js' as any);

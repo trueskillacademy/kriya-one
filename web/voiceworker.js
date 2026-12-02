@@ -14,7 +14,7 @@
 
 import { AutoModel, AutoProcessor, env, MoonshineForConditionalGeneration, ort, Tensor, WhisperForConditionalGeneration } from './vendor/voice/voicelibs.js';
 import { parakeetFeatures, parseVocabTxt, piecesText, slaneyMel, subsampled, tdtGreedy, tokenizerPieces, transpose } from './asrnets.js';
-import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, speakable, TTS_MODELS, VAD_MODEL } from './browservoicelib.js';
+import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, VAD_MODEL } from './browservoicelib.js';
 
 const vendor = (f) => new URL(`./vendor/voice/${f}`, import.meta.url).href;
 env.allowLocalModels = false;
@@ -25,6 +25,9 @@ env.backends.onnx.wasm.wasmPaths = { mjs: vendor('ort-wasm-simd-threaded.asyncif
 env.backends.onnx.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 
 let gpu = null; // {vendor, architecture, f16, maxBufferSize} or null
+// Everything that enters ONNX Runtime here (a session made or released, a run) goes one at a time (browservoicelib
+// serialQueue: two at once corrupt its WASM heap on WebGPU). Downloads stay outside it.
+const serial = serialQueue();
 let choice = 'auto';
 const loaded = new Map(); // key → Promise<{device, run…}>
 
@@ -149,7 +152,7 @@ async function makeAsr(id, device) {
     const net = await MoonshineForConditionalGeneration.from_pretrained(m.repo, opts);
     return {
       maxS: m.maxS,
-      release: () => net.dispose?.(),
+      release: () => serial(() => net.dispose?.()),
       async hear(audio) {
         const inputs = await processor(audio);
         const out = await net.generate({ ...inputs, max_new_tokens: moonshineMaxTokens(audio.length) });
@@ -163,7 +166,7 @@ async function makeAsr(id, device) {
   const idOf = (t) => (vocab instanceof Map ? vocab.get(t) : vocab[t]);
   return {
     maxS: m.maxS,
-    release: () => net.dispose?.(),
+    release: () => serial(() => net.dispose?.()),
     async hear(audio, { prompt = '', language = 'en' } = {}) {
       const { input_features } = await processor(audio);
       // The decoder prompt (Whisper's "previous text"): <|startofprev|> prompt <|startoftranscript|><|lang|><|transcribe|><|notimestamps|>.
@@ -185,7 +188,7 @@ async function session(m, file, eps, data = null) {
   const opts = { executionProviders: eps, graphOptimizationLevel: 'all' };
   const [graph, weights] = await Promise.all([onnxBytes(hfFile(m, file)), data ? onnxBytes(hfFile(m, data.file)) : null]);
   if (weights) opts.externalData = [{ path: data.path, data: weights }];
-  return ort.InferenceSession.create(graph, opts);
+  return serial(() => ort.InferenceSession.create(graph, opts));
 }
 const eps = (device) => (device === 'webgpu' ? ['webgpu'] : ['wasm']);
 
@@ -203,7 +206,7 @@ async function makeTdt(m, device) {
   const P = 640;
   return {
     maxS: m.maxS,
-    release: () => Promise.all([enc, front, ...Object.values(small)].map((x) => Promise.resolve(x?.release?.()).catch(() => {}))),
+    release: () => serial(() => Promise.all([enc, front, ...Object.values(small)].map((x) => Promise.resolve(x?.release?.()).catch(() => {})))),
     async hear(audio) {
       if (audio.length < 320) return '';
       const f = parakeetFeatures(audio, { filters, mode: t.layout === 'nemo' ? 'nemo' : 'hf' });
@@ -298,7 +301,7 @@ async function hearAll(e, { audio, prompt, language }) {
   for (let i = 1; i < cuts.length; i++) {
     const piece = audio.subarray(cuts[i - 1], cuts[i]);
     if (piece.length < 1600) continue; // under 0.1 s
-    texts.push((await e.hear(piece, { prompt, language })).trim());
+    texts.push((await serial(() => e.hear(piece, { prompt, language }))).trim());
   }
   return { text: texts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(), ms: Math.round(performance.now() - t0), audioS: audio.length / 16000, device: e.device, pieces: cuts.length - 1 };
 }
@@ -334,7 +337,10 @@ const TTS_ADAPTERS = {
     const json = async (f) => (await modelFetch(hfFile(m, f))).json();
     const cfgs = await json('onnx/tts.json');
     const sessions = [];
-    for (const f of ['duration_predictor', 'text_encoder', 'vector_estimator', 'vocoder']) sessions.push(await ort.InferenceSession.create(await onnxBytes(`${base}/${f}.onnx`), ortOptions(device)));
+    for (const f of ['duration_predictor', 'text_encoder', 'vector_estimator', 'vocoder']) {
+      const bytes = await onnxBytes(`${base}/${f}.onnx`);
+      sessions.push(await serial(() => ort.InferenceSession.create(bytes, ortOptions(device))));
+    }
     const indexer = await json('onnx/unicode_indexer.json');
     const tts = new H.TextToSpeech(cfgs, new H.UnicodeProcessor(indexer), ...sessions);
     const styles = new Map();
@@ -405,14 +411,14 @@ async function makeTts(id, device) {
   const m = TTS_MODELS[id];
   if (!m || !TTS_ADAPTERS[m.kind]) throw new Error(`unknown text-to-speech model ${id}`);
   const e = await TTS_ADAPTERS[m.kind](m, device);
-  await e.warm?.();
+  await serial(() => e.warm?.());
   return { ...e, ...(e.device ? { device: e.device } : {}) };
 }
 
 const tts = ({ text, model, voice, speed, language }) =>
   withModel('tts', model, async (e) => {
     const t0 = performance.now();
-    const { audio, rate } = await e.say(text, { voice, speed, language });
+    const { audio, rate } = await serial(() => e.say(text, { voice, speed, language }));
     return { audio, rate, ms: Math.round(performance.now() - t0), device: e.device };
   });
 
@@ -420,7 +426,8 @@ const tts = ({ text, model, voice, speed, language }) =>
 
 let vadState = null;
 async function makeVad() {
-  const net = await AutoModel.from_pretrained(VAD_MODEL.repo, { config: { model_type: 'custom' }, dtype: 'fp32', device: 'wasm', progress_callback: progress('vad') });
+  // In the queue: a 2 MB download, and its session mustn't be made while a heavy model runs.
+  const net = await serial(() => AutoModel.from_pretrained(VAD_MODEL.repo, { config: { model_type: 'custom' }, dtype: 'fp32', device: 'wasm', progress_callback: progress('vad') }));
   const sr = new Tensor('int64', [16000n], []);
   return {
     async p(frame) {
@@ -450,7 +457,10 @@ const OPS = {
   },
   asr,
   tts,
-  vad: async ({ frame }) => ({ p: await (await load('vad', 'silero')).p(frame) }),
+  vad: async ({ frame }) => {
+    const v = await load('vad', 'silero');
+    return { p: await serial(() => v.p(frame)) };
+  },
   vadReset: async () => ((vadState = null), {}),
 };
 

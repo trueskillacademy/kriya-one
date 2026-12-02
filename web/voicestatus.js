@@ -50,6 +50,22 @@ const pct = (x) => `${Math.max(0, Math.min(99, Math.floor(x * 100)))}%`;
 const mb = (n) => `${Math.round(n / 1e6)}`;
 const partProgress = (p) => (p.state === 'ready' ? 1 : p.state === 'setup' ? 0.95 : p.state === 'downloading' && p.total ? (0.9 * p.loaded) / p.total : 0);
 
+/**
+ * What speech recognition is doing while it loads: downloading (with its %), or setting up: the model's sessions made
+ * and one run on a second of silence, which on a GPU compiles its shaders (the first time on a Mac: a minute or two;
+ * the browser keeps them, so later loads are quicker). Once set-up runs past a minute, it says that it is still going.
+ */
+export function asrLoadingText(p = status.parts.asr, now = performance.now()) {
+  if (p.state === 'setup') {
+    const s = p.setupAt ? Math.round((now - p.setupAt) / 1000) : 0;
+    const gpu = (p.device ?? voiceDevice) === 'webgpu';
+    if (s >= 60) return `Speech recognition is still setting up${gpu ? ' for this GPU' : ''} (${Math.floor(s / 60)} min ${s % 60} s; the first time can take a few minutes)`;
+    return `Speech recognition is setting up${gpu ? ' for this GPU (the first time takes up to a minute or two)' : ''}`;
+  }
+  return `Speech recognition is still loading (${pct(p.progress ?? partProgress(p))})`;
+}
+let voiceDevice = null; // the engine's device, for asrLoadingText
+
 function compute() {
   const s = status;
   const { asr, vad, tts } = s.parts;
@@ -80,7 +96,7 @@ function compute() {
     s.short = `Voice ${pct(s.progress)}`;
     const downloading = [asr, vad, tts].find((p) => p.state === 'downloading');
     s.detail = downloading && s.total ? `Downloading voice model… ${mb(s.loaded)}/${mb(Math.max(s.total, s.loaded))} MB` : 'Setting up…';
-    s.why = asr.state === 'ready' && vad.state === 'ready' ? '' : `Speech recognition is still loading (${pct(asr.progress)}): talk now, it’s written down as soon as it’s ready`;
+    s.why = asr.state === 'ready' && vad.state === 'ready' ? '' : `${asrLoadingText()}: talk now, it’s written down as soon as it’s ready`;
   } else {
     s.text = s.short = s.detail = s.why = '';
   }
@@ -116,7 +132,9 @@ bv.onLoad((d) => {
     status.cold = true;
     p.loaded = mine.reduce((a, x) => a + x.loaded, 0);
     p.total = Math.max(p.expected, mine.reduce((a, x) => a + x.total, 0));
+    const was = p.state;
     p.state = p.loaded >= p.total ? 'setup' : 'downloading';
+    if (p.state === 'setup' && was !== 'setup') p.setupAt = performance.now();
   }
   recount();
   emit();
@@ -177,6 +195,7 @@ export function warmVoice({ force = false, lazyAsr = false } = {}) {
       const eng = await bv.engine();
       lap('engine', t);
       const f16 = eng.gpu?.f16 !== false;
+      voiceDevice = eng.device;
       asrId = await bv.asrModel(cfg.asr ?? DEFAULT_ASR);
       const ttsId = await bv.ttsModel(cfg.tts ?? DEFAULT_TTS);
       status.parts.asr.expected = expectedBytes('asr', asrId, eng.device, f16);
@@ -220,7 +239,7 @@ let asrId = null; // the model that runs here, for this run
 /** One part (asr | vad | tts) loaded: its state, time and device in the status. */
 async function partStep(what, fn, superseded) {
   const p = status.parts[what];
-  if (p.state === 'waiting') p.state = 'setup';
+  if (p.state === 'waiting') (p.state = 'setup'), (p.setupAt = performance.now());
   emit();
   const t = performance.now();
   const r = await fn();
@@ -236,7 +255,16 @@ async function partStep(what, fn, superseded) {
 /** Speech-to-text loaded and warmed up once (a second of silence: the GPU's shaders compile before a real take). */
 function loadAsr(step) {
   asrRun ??= step('asr', async () => {
-    const r = await bv.load('asr', asrId);
+    let r;
+    try {
+      r = await bv.load('asr', asrId);
+    } catch (e) {
+      // It got stuck setting up, or trapped (browservoice.js: the worker started again): its fallback, now.
+      const next = await bv.asrModel(asrId);
+      if (next === asrId) throw e;
+      asrId = next;
+      r = await bv.load('asr', asrId);
+    }
     const w = performance.now();
     await bv.hear(new Float32Array(16000), { vocabulary: false, model: asrId, warm: true }).catch(() => {});
     status.timings.warmAsr = Math.round(performance.now() - w);
@@ -266,6 +294,12 @@ async function wakeAsr() {
 
 // A heavy model let go of its GPU session after a while without a take: "waiting" again, loaded by the next take.
 bv.onAsr((e) => {
+  // A model that broke here: its fallback is the one this page runs from now on.
+  if (e.failed && e.failed.id === asrId) {
+    asrId = e.failed.to;
+    status.parts.asr.expected = expectedBytes('asr', asrId, 'wasm', true);
+    return;
+  }
   if (!e.released || e.released !== asrId || status.parts.asr.state !== 'ready') return;
   asrRun = null;
   Object.assign(status.parts.asr, { state: 'waiting', loaded: 0, total: 0, ms: null });

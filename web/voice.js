@@ -11,7 +11,7 @@ import { playListening } from './cue.js';
 import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
-import { asrReady, heavyAsrNow, onVoiceStatus, voiceStatusNow, warmVoice } from './voicestatus.js';
+import { asrLoadingText, asrReady, heavyAsrNow, onVoiceStatus, voiceStatusNow, warmVoice } from './voicestatus.js';
 
 // progress: 0…1 while the final recording uploads, else null. warn: '2 minutes left' near the end of a long take.
 export const voice = { state: 'idle', target: null, live: '', status: '', hint: '', startedAt: 0, level: [], progress: null, warn: '' };
@@ -362,7 +362,21 @@ export async function startListening(target, hint) {
     void warmVoice();
     loading = voiceStatusNow();
   }
-  set({ state: 'rec', target, live: '', status: 'Listening…', hint: loading ? `${hint ? `${hint} · ` : ''}speech recognition still loading (${Math.floor(loading.parts.asr.progress * 100)}%): it’s written down once ready` : hint, startedAt: performance.now(), level: [], warn: '' });
+  // What speech recognition is doing, kept up to date while this take records (not the moment it started: a model
+  // setting up on the GPU said "95%" for minutes in 0.4.8), until it is ready.
+  const loadingHint = () => `${hint ? `${hint} · ` : ''}${asrLoadingText().replace(/^Speech/, 'speech')}: it’s written down once ready`;
+  set({ state: 'rec', target, live: '', status: 'Listening…', hint: loading ? loadingHint() : hint, startedAt: performance.now(), level: [], warn: '' });
+  if (loading) {
+    recHint?.();
+    const mine = starts + 1;
+    recHint = onVoiceStatus(() => {
+      if (voice.state !== 'rec' || mine !== starts) return void (recHint?.(), (recHint = null));
+      set({ hint: asrReady() ? hint : loadingHint() });
+      if (asrReady()) (recHint?.(), (recHint = null));
+    });
+    // The set-up's clock ("1 min 20 s") moves on between status changes.
+    const tick = setInterval(() => (recHint && voice.state === 'rec' && mine === starts && !asrReady() ? set({ hint: loadingHint() }) : clearInterval(tick)), 5000);
+  }
   // The listening beep, first. A mic that is still open (warm) records under it; a cold one opens once it has played,
   // because opening the mic can switch the output device (a headset to its call profile) and cut the beep off.
   const beep = playListening().catch(() => 0);
@@ -521,7 +535,7 @@ export async function stopListening(accept, why) {
         if (browser.browserOn() && !asrReady()) {
           waitAsr = onVoiceStatus((st) => {
             if (gone() || asrReady()) return void (waitAsr?.(), (waitAsr = null), !gone() && set({ status: 'Transcribing…', progress: null }));
-            set({ status: st.phase === 'error' ? st.text : `Waiting for speech recognition… ${Math.floor(st.parts.asr.progress * 100)}%`, progress: st.parts.asr.progress });
+            set({ status: st.phase === 'error' ? st.text : `Waiting for speech recognition… ${asrLoadingText(st.parts.asr).replace(/^Speech recognition is /, '')}`, progress: st.parts.asr.progress });
           });
         }
       },
@@ -537,7 +551,10 @@ export async function stopListening(accept, why) {
     // A heavy speech-to-text model that is slow here (or stalled): one line, once per page, to switch.
     const slow = browser.here('asr') && !slowSaid ? await browser.slowHint().catch(() => null) : null;
     if (slow) slowSaid = true;
-    flash(done || `Sent to ${target.label}`, slow ? `${slow.text} (Settings → Voice)` : '', slow ? 8000 : 1800);
+    // The chosen model broke here and its fallback heard this take (browservoice.js): said once, with the sent line.
+    const note = asrNote;
+    asrNote = '';
+    flash(done || `Sent to ${target.label}`, note ? `${note} (Settings → Voice)` : slow ? `${slow.text} (Settings → Voice)` : '', note || slow ? 9000 : 1800);
   } catch (e) {
     waitAsr?.();
     waitAsr = null;
@@ -550,6 +567,9 @@ export async function stopListening(accept, why) {
 }
 
 let slowSaid = false;
+let recHint = null; // the take's loading hint's status listener
+let asrNote = ''; // "Fluid Speech Mini failed in this browser…: Moonshine base hears your speech instead"
+browser.onAsr((e) => e.failed && (asrNote = e.failed.text));
 
 export const voiceActive = () => voice.state !== 'idle';
 

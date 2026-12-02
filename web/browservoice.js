@@ -3,7 +3,7 @@
 // speech servers. web/voice.js calls it behind the same interface it uses for the servers: a recording (a Blob) in,
 // its text out; a reply's part i in, audio out. The server says which mode is on (/api/voice/status → engine).
 
-import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, dbfs, gpuAdapter, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
+import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
 
 let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
 let keywords = [];
@@ -161,7 +161,15 @@ export async function load(what, model) {
   }
   if (what === 'asr') {
     const id = await asrModel(model ?? use()?.asr);
-    const r = { ...(await call('load', { what, model: id })), model: id };
+    let r;
+    try {
+      r = { ...(await watched(call('load', { what, model: id }), 0)), model: id };
+    } catch (e) {
+      // Stuck setting up, or ONNX Runtime trapped: a fresh worker, and this page uses the fallback model from now on.
+      if (!e.stuck && !asrTrap(e)) throw e;
+      await restartEngine();
+      throw broke(id, e);
+    }
     idleAfter(id);
     return r;
   }
@@ -254,14 +262,90 @@ export async function hear(audio, { model = use()?.asr ?? DEFAULT_ASR, vocabular
   const audioS = audio.length / 16000;
   const stall = warm ? null : setTimeout(() => noteStall(model), Math.max(STALL_MIN_MS, audioS * 2000));
   try {
-    const r = await callModel('asr', { ...args, audio: audio.slice() }, []);
-    if (!warm) noteSpeed(model, r.ms, r.audioS);
-    return { ...r, model };
+    try {
+      const r = await guarded(args, audio, audioS);
+      if (!warm) noteSpeed(model, r.ms, r.audioS);
+      return { ...r, model };
+    } catch (e) {
+      if (!e.stuck && !asrTrap(e)) throw e;
+      // It broke even in a fresh worker (or stuck): this take is heard by the model's fallback, and says so.
+      const why = broke(model, e);
+      const to = await asrModel(model);
+      if (to === model) throw why;
+      const r = await guarded({ ...args, model: to, prompt: '', language: ASR_MODELS[to].kind === 'whisper' ? language : 'en' }, audio, audioS);
+      return { ...r, model: to, fellBack: { from: model, to, text: why.message } };
+    }
   } finally {
     clearTimeout(stall);
     idle.busy--;
     idleAfter(model);
   }
+}
+
+// ---------------------------------------------------------------- when ONNX Runtime traps or a run never answers (0.4.9)
+
+/** Start the worker again, on the same device: its ONNX Runtime is corrupted or stuck (its models load again on use). */
+async function restartEngine() {
+  ready = null;
+  await engine({ device: use()?.device ?? 'auto' });
+  if (loadedAsr) asrEvent({ released: loadedAsr });
+}
+let loadedAsr = null;
+
+/**
+ * p, or a rejection {stuck: true} when it gives no answer for asrWatchdogMs(audioS) (each download progress message
+ * starts the clock again: a slow download isn't stuck).
+ */
+function watched(p, audioS) {
+  const ms = asrWatchdogMs(audioS);
+  let t = null;
+  let off = () => {};
+  const stuck = new Promise((_, reject) => {
+    const arm = () => {
+      clearTimeout(t);
+      t = setTimeout(() => reject(Object.assign(new Error(`speech recognition gave no answer in ${Math.round(ms / 1000)} s`), { stuck: true })), ms);
+    };
+    arm();
+    off = onLoad(arm);
+  });
+  return Promise.race([p, stuck]).finally(() => (clearTimeout(t), off()));
+}
+
+/**
+ * One transcription in the worker. ONNX Runtime trapped ("memory access out of bounds"): once more in a fresh worker.
+ * Stuck (no answer): a fresh worker, and the caller falls back (another wait as long would leave the take hanging).
+ */
+async function guarded(args, audio, audioS) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await watched(callModel('asr', { ...args, audio: audio.slice() }, []), audioS);
+      loadedAsr = args.model;
+      return r;
+    } catch (e) {
+      if (!e.stuck && !asrTrap(e)) throw e;
+      console.warn(`voice: ${args.model} ${e.stuck ? 'is stuck' : `trapped (${e.message})`}: starting the voice engine again`);
+      await restartEngine();
+      if (e.stuck || attempt >= 1) throw e;
+    }
+  }
+}
+
+// Models that broke on this page (trapped twice, or stuck): their fallback runs instead until the page reloads; and
+// 'auto' doesn't recommend them here again (recommendAsr's failed).
+const brokenHere = new Set();
+const LS_FAILED = 'kriya-one.asr-failed';
+/** {model: {at, error}} of models that broke in this browser. */
+export const failedAsr = () => lsGet(LS_FAILED) ?? {};
+/** Note that model broke here (e: why); returns the error to show: "<model> failed here (…): <fallback> instead". */
+function broke(model, e) {
+  brokenHere.add(model);
+  const all = failedAsr();
+  all[model] = { at: Date.now(), error: String(e?.message ?? e).slice(0, 200) };
+  lsSet(LS_FAILED, all);
+  const to = ASR_MODELS[model]?.fallback ?? BASE_ASR;
+  const text = `${ASR_MODELS[model]?.label ?? model} ${e?.stuck ? 'got stuck' : 'failed'} in this browser (${String(e?.message ?? e).slice(0, 80)}): ${ASR_MODELS[to]?.label ?? to} hears your speech instead`;
+  asrEvent({ failed: { id: model, to, text } });
+  return Object.assign(new Error(text), { stuck: !!e?.stuck, trap: asrTrap(e), cause: e });
 }
 
 // ---------------------------------------------------------------- a heavy model's GPU session: loaded on the first
@@ -405,13 +489,15 @@ const savedRamGb = () => Number(lsGet('kriya-one.ram-gb')) || null;
 export async function recommendHere({ language = use()?.language ?? 'en' } = {}) {
   const p = await probe();
   const gflops = p.device === 'webgpu' ? await gpuBench().catch(() => null) : null;
-  return { ...recommendAsr({ gpu: p.gpu, gflops, language, ramGb: savedRamGb(), deviceMemory: p.deviceMemory, measured: measuredSpeeds(), mac: p.mac }), gflops };
+  return { ...recommendAsr({ gpu: p.gpu, gflops, language, ramGb: savedRamGb(), deviceMemory: p.deviceMemory, measured: measuredSpeeds(), mac: p.mac, failed: failedAsr() }), gflops };
 }
 
 /** The speech-to-text model that runs here for a choice ('auto': the recommended one; GPU-only ones fall back). */
 export async function asrModel(id = use()?.asr ?? DEFAULT_ASR) {
   const eng = await engine();
-  return asrFor(id, eng.device, id === 'auto' || !ASR_MODELS[id] ? (await recommendHere()).id : null, use()?.device === 'wasm');
+  let m = asrFor(id, eng.device, id === 'auto' || !ASR_MODELS[id] ? (await recommendHere()).id : null, use()?.device === 'wasm');
+  for (let i = 0; i < 4 && brokenHere.has(m); i++) m = ASR_MODELS[m]?.fallback ?? BASE_ASR;
+  return m;
 }
 
 /** The vocabulary's correction pass (server/vocabfix.ts), on the server, like every transcript there. */
