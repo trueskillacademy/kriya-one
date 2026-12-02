@@ -343,7 +343,7 @@ export async function ensureEngineClis() {
 }
 engineInstall.onChange((id, s) => {
   if (!isOne() || s.state !== 'installed') return;
-  void engineRegistry.refresh(`${s.label} installed`);
+  void engineRegistry.refresh(`${s.label} installed`, { fresh: true });
   if (masterWithoutCli && engineInstall.cliFor(runningEngine().id) === id && state().setupDone) {
     masterWithoutCli = false;
     for (const fn of signedInHooks) fn();
@@ -1385,12 +1385,13 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       // The engine the master runs on was just signed in: the master starts again on the new login.
       if (was !== true && out.signedIn && id === runningEngine().id) for (const fn of signedInHooks) fn();
       // The engine registry (Settings → Engines, the master's CLAUDE.md) follows a sign-in or sign-out at once.
-      if ((was === true) !== out.signedIn) void engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`);
+      if ((was === true) !== out.signedIn) void engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`, { fresh: true });
       return ctx.json(res, 200, out), true;
     }
     if (p === '/api/one/engines' && method === 'GET') {
       const fresh = url.searchParams.get('refresh') === '1' || !engineRegistry.list().length;
-      const list = fresh ? await engineRegistry.refresh(url.searchParams.get('refresh') === '1' ? 'asked in Settings' : 'first look') : engineRegistry.list();
+      const asked = url.searchParams.get('refresh') === '1';
+      const list = fresh ? await engineRegistry.refresh(asked ? 'asked in Settings' : 'first look', { fresh: asked }) : engineRegistry.list();
       return ctx.json(res, 200, { engines: list, machines: engineRegistry.machineEngines(), settings: engineRegistry.settings(), kinds: engineRegistry.TASK_KINDS, nudgeDefault: engineRegistry.NUDGE_DEFAULT, running: runningEngine().id }), true;
     }
     if (p === '/api/one/engines/settings' && method === 'POST') return ctx.json(res, 200, { settings: engineRegistry.setSettings(await ctx.readJson(req)) }), true;

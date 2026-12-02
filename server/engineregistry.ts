@@ -13,7 +13,8 @@ import { rateLimits, type RateLimits } from './usage.ts';
 // quota left where the engine says; the machines' engines (Kriya Host reports them, host/engines.go); and what workers
 // use by default per kind of task. Settings → Assistant → Engines shows it (web/one/cards/engines.js), and the master's
 // CLAUDE.md gets it as "## Engines and delegation" (enginesSection), with the rules for handing work to an engine.
-// Checked at start, after a sign-in or sign-out, and every 15 minutes; the state view never waits for a check.
+// Checked at start, every 15 minutes, and at once (agy asked again: refresh's `fresh`) after an install or upgrade of
+// an engine's CLI, a sign-in or sign-out, or when asked; the state view never waits for a check.
 // Its settings live in $UPA_HOME/.one/engines.json: workerDefaults (per task kind), engineDefaults (0.4.7: the model and
 // effort a worker on an engine gets when the master names none) and nudgeAfter (the soft guard that keeps the main agent
 // free: delegateguard.ts).
@@ -285,7 +286,7 @@ function claudeRateLimits(): RateLimits | null {
   return null;
 }
 
-async function check(id: EngineId): Promise<EngineRecord> {
+async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
   const a = engines.available(id);
   const cliId = config.mode === 'one' && engineInstall.enabled() ? engineInstall.cliFor(id) : null;
   const base = { id, label: engines.LABEL[id], available: a.ok, ...(a.why ? { why: a.why } : {}), goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString(), ...(cliId ? { cli: await engineInstall.check(cliId) } : {}) };
@@ -305,8 +306,8 @@ async function check(id: EngineId): Promise<EngineRecord> {
     return { ...base, version: v ?? (engines.VERSION.codex || null), signedIn, account: acct ? codexAccount(acct.out) : null, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
   }
   if (id === 'agy') {
-    const m = await engines.agyModels(false);
-    const u = m.signedIn ? await engines.agyUsage(false) : null;
+    const m = await engines.agyModels(fresh);
+    const u = m.signedIn ? await engines.agyUsage(fresh) : null;
     const q = agyQuota(u?.usage ?? null);
     return { ...base, version: engines.VERSION.agy || null, signedIn: m.signedIn, account: m.signedIn ? 'Google account' : null, models: deps?.models('agy') ?? [], efforts: AGY_EFFORTS, quota: q, quotaWhy: q ? null : (u?.why ?? (m.signedIn === false ? 'sign in to see it' : 'not known yet')) };
   }
@@ -314,9 +315,14 @@ async function check(id: EngineId): Promise<EngineRecord> {
   return { ...base, version: null, signedIn: models.length ? true : false, account: models.length ? 'your own model server (no account)' : null, models, efforts: EFFORTS, quota: null, quotaWhy: 'your own model: no quota' };
 }
 
-/** Check every engine again now (one check at a time; a second caller gets the same answer). */
-export function refresh(reason = 'asked'): Promise<EngineRecord[]> {
-  checking ??= Promise.all(engines.ENGINES.map((id) => check(id).catch((e) => ({ ...records.find((r) => r.id === id), id, label: engines.LABEL[id], available: true, version: null, signedIn: null, account: null, models: [], efforts: [], quota: null, quotaWhy: `the check failed: ${(e as Error).message}`, goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString() }) as EngineRecord)))
+/**
+ * Check every engine again now (one check at a time; a second caller gets the same answer). `fresh` (0.4.9 R1: after an
+ * install or upgrade, a sign-in or sign-out, or a check asked for) asks agy again rather than reuse its last minute's
+ * answer, and never shares a check already running (it may have asked before the install ended): it runs after it.
+ */
+export function refresh(reason = 'asked', o: { fresh?: boolean } = {}): Promise<EngineRecord[]> {
+  if (o.fresh && checking) return checking.catch(() => records).then(() => refresh(reason, o));
+  checking ??= Promise.all(engines.ENGINES.map((id) => check(id, !!o.fresh).catch((e) => ({ ...records.find((r) => r.id === id), id, label: engines.LABEL[id], available: true, version: null, signedIn: null, account: null, models: [], efforts: [], quota: null, quotaWhy: `the check failed: ${(e as Error).message}`, goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString() }) as EngineRecord)))
     .then((r) => {
       records = r;
       if (reason !== 'timer') console.log(`kriya-one: engines checked (${reason}): ${r.map((x) => `${x.id} ${x.signedIn === true ? 'signed in' : x.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ')}`);

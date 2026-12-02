@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Engines: an install or upgrade of an engine's CLI (e.g. Antigravity's agy after an update), a sign-in or sign-out,
+  and Settings → Engines → Check again (or the assistant's refresh) ask agy again at once, so Antigravity no longer
+  shows "not signed in" for up to 15 minutes after an upgrade installs agy; a check already running is followed by a
+  new one, not reused (R1).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya

@@ -264,7 +264,7 @@ export const VERBS: Record<string, Verb> = {
     input: { refresh: z.boolean().optional() },
     roles: masterOnly,
     enabled: oneMode,
-    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant') : engineRegistry.list(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
+    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant', { fresh: true }) : engineRegistry.list(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
   },
   turn_nudge: {
     description: "From the master's PostToolUse hook: a \"stay free\" reminder when one is due (delegateguard.ts).",
