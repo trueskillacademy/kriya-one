@@ -29,6 +29,13 @@ if (!token && window.top === window && navigator.serviceWorker?.controller) {
   }
 }
 
+/**
+ * May this page change settings? Not without a token (R9): the assistant's web browser (plain http under a name that
+ * isn't localhost gets no Sec-Fetch headers, so no token), a framed page. The page says so (web/one.js); the server
+ * refuses with code 'panel-none' and says why.
+ */
+export const canChange = () => !!token;
+
 export async function api(path, body, method = body === undefined ? 'GET' : 'POST', raw = null) {
   const headers = { 'x-upa-panel': token };
   if (raw) headers['content-type'] = raw.type || 'application/octet-stream';

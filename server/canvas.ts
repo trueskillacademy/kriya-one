@@ -254,7 +254,10 @@ export function versionDir(id: string, n: number) {
 
 // ---- approvals ----
 
-export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[] }) {
+/** The most items one list approval shows (vocab_suggest's words). */
+export const MAX_LIST = 200;
+
+export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[]; list?: Approval['list'] }) {
   const item = a.item_id ? getItem(a.item_id) : null;
   const approval: Approval = {
     id: newId('a'),
@@ -270,6 +273,7 @@ export function requestApproval(a: { title: string; details?: string; item_id?: 
     ...(a.desk ? { desk: a.desk } : {}),
     ...(a.outward ? { outward: a.outward } : {}),
     ...(a.warnings?.length ? { warnings: a.warnings } : {}),
+    ...(a.list?.length ? { list: a.list.slice(0, MAX_LIST) } : {}),
   };
   // A new request for the same item supersedes the old one.
   const replaced = item ? store.state.approvals.filter((old) => old.itemId === item.id && old.status === 'pending').map((old) => old.id) : [];
@@ -312,14 +316,29 @@ export function getApproval(id: string): Approval {
   return a;
 }
 
-export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via']) {
+/** The unticked items of a list approval, checked: whole numbers on the list, not every one of them. */
+function checkUnticked(a: Approval, raw: unknown): number[] {
+  if (raw === undefined || raw === null || (Array.isArray(raw) && !raw.length)) return [];
+  if (!a.list?.length) throw new CanvasError(`approval ${a.id} has no list to untick`);
+  if (!Array.isArray(raw)) throw new CanvasError('unticked is a list of item numbers');
+  const out = [...new Set(raw)].map((n) => {
+    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) >= a.list!.length) throw new CanvasError(`no item ${String(n)} on approval ${a.id}`);
+    return n as number;
+  });
+  if (out.length >= a.list.length) throw new CanvasError('every item is unticked: reject it instead');
+  return out.sort((x, y) => x - y);
+}
+
+export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via'], unticked?: unknown) {
   const a = getApproval(id);
   if (a.status !== 'pending') throw new CanvasError(`approval ${id} is already ${a.status}`);
+  const left = decision === 'approve' ? checkUnticked(a, unticked) : [];
   store.update(() => {
     a.status = decision === 'approve' ? 'approved' : 'changes';
     a.comment = comment?.trim() || null;
     a.decidedAt = now();
     if (via) a.via = via;
+    if (left.length) a.unticked = left;
   });
   if (a.chatId) store.updateChat(a.chatId, { meta: { kind: 'approval', approval: a } });
   bus.publish({ type: 'approval', approval: a });
@@ -327,7 +346,7 @@ export function decide(id: string, decision: 'approve' | 'changes', comment: str
   const item = a.itemId ? store.state.canvas.items.find((i) => i.id === a.itemId) : null;
   const what = item ? ` for canvas item ${item.id} "${item.title}" v${a.version}` : '';
   // The agent decided it itself (decideByVoiceInChat): it knows; nothing to tell it.
-  if (via !== 'voice-chat') enqueue(spoken ? 'approval (spoken)' : 'approval', `Approval ${a.id} "${a.title}"${what}: ${decision === 'approve' ? 'APPROVED' : 'CHANGES REQUESTED'}${a.comment ? `\nComment: ${a.comment}` : ''}`);
+  if (via !== 'voice-chat') enqueue(spoken ? 'approval (spoken)' : 'approval', `Approval ${a.id} "${a.title}"${what}: ${decision === 'approve' ? `APPROVED${a.list?.length ? ` ${a.list.length - left.length} of ${a.list.length}${left.length ? ` (left out: ${left.map((i) => a.list![i]!.label).join(', ')})` : ''}` : ''}` : 'CHANGES REQUESTED'}${a.comment ? `\nComment: ${a.comment}` : ''}`);
   return a;
 }
 

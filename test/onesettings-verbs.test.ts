@@ -227,3 +227,30 @@ test('the master’s CLAUDE.md (Kriya One): how to add a service by voice, the s
     llm.close();
   }
 });
+
+test('R7c: service_add with health_path /ready: the probe asks it (up), and the entry keeps it', async () => {
+  const hits: string[] = [];
+  const ready = http.createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`);
+    req.resume();
+    if (req.url === '/ready') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    res.writeHead(404).end('{}');
+  });
+  await new Promise<void>((r) => ready.listen(0, '127.0.0.1', () => r()));
+  try {
+    const url = `127.0.0.1:${(ready.address() as { port: number }).port}`;
+    assert.ok('health_path' in (VERBS as any).service_add.input, 'the tool schema has health_path');
+    const r = await verb('service_add', { url, kind: 'video', label: 'Video', health_path: '/ready' });
+    assert.equal(r.status, 'pending', JSON.stringify(r));
+    assert.equal(r.probe.ok, true, JSON.stringify(r.probe));
+    assert.ok(hits.some((h) => h.startsWith('GET /ready')), hits.join(', '));
+    canvas.decide(r.approval_id, 'approve', null);
+    await settle();
+    const e = svc.list().find((s) => s.typed.endsWith(url))!;
+    assert.ok(e, 'added on approval');
+    assert.equal(e.health_path, '/ready');
+    svc.remove(e.id);
+  } finally {
+    ready.close();
+  }
+});

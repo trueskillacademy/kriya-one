@@ -197,7 +197,7 @@ function addNow(input: svc.Input, found: ReturnType<typeof svc.foundOf>): Result
   }
 }
 
-export async function serviceAdd(a: { url: string; kind?: string; label?: string; model?: string; voice?: string; protocol?: string; language?: string; make_default?: boolean; approval_id?: string }) {
+export async function serviceAdd(a: { url: string; kind?: string; label?: string; model?: string; voice?: string; protocol?: string; language?: string; health_path?: string; make_default?: boolean; approval_id?: string }) {
   oneOnly();
   let addr: { typed: string; url: string };
   try {
@@ -208,7 +208,7 @@ export async function serviceAdd(a: { url: string; kind?: string; label?: string
   if (a.approval_id) return followUp(a.approval_id, (x) => x.kind === 'add' && svc.normalizeUrl(x.typed).url === addr.url);
   let p: svc.Probe;
   try {
-    p = await svc.probe(addr.typed, a.kind || undefined, undefined, a.model, a.protocol, a.language);
+    p = await svc.probe(addr.typed, a.kind || undefined, undefined, a.model, a.protocol, a.language, a.health_path);
   } catch (e) {
     throw new SettingsError((e as Error).message);
   }
@@ -219,7 +219,7 @@ export async function serviceAdd(a: { url: string; kind?: string; label?: string
   if (p.needsToken) return { ok: false, added: false, probe: summary(p), note: `It wants a token. You never take tokens: tell the user to add it in Settings → Models & services, with its token.` };
   const kind = p.kind ?? 'other';
   if (a.voice && kind === 'tts' && p.voices?.length && !p.voices.includes(a.voice)) throw new SettingsError(`it has no voice “${a.voice}”: it has ${p.voices.slice(0, 20).join(', ')}`);
-  const input: svc.Input = { url: addr.typed, kind, ...(a.label ? { label: a.label } : {}), ...(a.model ? { model: a.model } : {}), ...(a.voice ? { voice: a.voice } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.language ? { language: a.language } : {}), ...(a.make_default ? { default: true } : {}) };
+  const input: svc.Input = { url: addr.typed, kind, ...(a.label ? { label: a.label } : {}), ...(a.model ? { model: a.model } : {}), ...(a.voice ? { voice: a.voice } : {}), ...(a.protocol ? { protocol: a.protocol } : {}), ...(a.language ? { language: a.language } : {}), ...(a.health_path ? { health_path: a.health_path } : {}), ...(a.make_default ? { default: true } : {}) };
   const found = svc.foundOf(p);
   const extra = { probe: summary(p) };
   // The user typed this very address in Settings lately: no second ask.

@@ -83,6 +83,10 @@ export interface Approval {
   outward?: { action: string; target?: string; recipients?: string[] };
   // Warning lines on the card (guard.ts): asked soon after an untrusted read, a new recipient.
   warnings?: string[];
+  // A list approved in one go (vocab_suggest's words): the card shows each with a tick box; the user may untick some.
+  list?: { label: string; detail?: string }[];
+  // The indexes of the list the user unticked when approving (left out).
+  unticked?: number[];
 }
 
 export interface HostWorkerSpec {

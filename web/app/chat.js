@@ -97,18 +97,53 @@ function handoffCard(m, kind, ho) {
 function approvalCard(m, a) {
   const item = a.itemId ? S.canvas.items.find((i) => i.id === a.itemId) : null;
   const comment = h('input', { placeholder: 'Comment (optional)' });
-  const decide = (d, e) => tapDecide(e, a.id, { decision: d, comment: comment.value }).catch((err) => alert(err.message));
+  const ticks = a.list?.length && a.status === 'pending' ? tickList(a) : null;
+  const decide = (d, e) => tapDecide(e, a.id, { decision: d, comment: comment.value, ...(d === 'approve' && ticks?.unticked().length ? { unticked: ticks.unticked() } : {}) }).catch((err) => alert(err.message));
+  const approve = h('button', { class: 'primary', onclick: (e) => decide('approve', e) }, 'Approve');
+  ticks?.onChange((n, of) => {
+    approve.textContent = n === of ? `Approve all ${of}` : `Approve ${n} of ${of}`;
+    approve.disabled = n === 0;
+  });
   return h('div', { class: `msg card approval ${a.status}`, 'data-id': m.id },
     h('div', { class: 'kind' }, icon('shield-check'), a.status === 'pending' ? 'Approval needed' : 'Approval', h('time', {}, time(m.ts))),
     h('div', { class: 'title' }, a.title),
     a.details ? h('div', { class: 'details' }, a.details) : null,
     // The guard's warning lines (server/guard.ts): asked soon after reading untrusted content, a new recipient.
     a.warnings?.length ? h('div', { class: 'warnings' }, a.warnings.map((w) => h('div', { class: 'warn' }, w))) : null,
+    ticks ?? (a.list?.length ? decidedList(a) : null),
     item ? h('div', { class: 'small', style: 'margin-bottom:8px' }, h('a', { href: '#', onclick: (e) => (e.preventDefault(), focusItem(item.id), reveal('canvas')) }, `Open "${item.title}" v${a.version}`)) : null,
     a.status === 'pending'
-      ? h('div', { class: 'row' }, comment, h('button', { onclick: (e) => decide('changes', e) }, 'Request changes'), h('button', { class: 'primary', onclick: (e) => decide('approve', e) }, 'Approve'))
-      : h('div', {}, h('span', { class: `status-chip ${a.status}` }, a.status === 'changes' ? 'changes requested' : a.status), a.comment ? h('span', { class: 'muted' }, ` “${a.comment}”`) : '', a.via ? h('span', { class: 'muted' }, a.via === 'voice-chat' ? ' · by voice in chat' : ' · by voice') : ''),
+      ? h('div', { class: 'row' }, comment, h('button', { onclick: (e) => decide('changes', e) }, a.list?.length ? 'Reject' : 'Request changes'), approve)
+      : h('div', {}, h('span', { class: `status-chip ${a.status}` }, a.status === 'changes' ? (a.list?.length ? 'rejected' : 'changes requested') : a.status), a.unticked?.length ? h('span', { class: 'muted' }, ` ${a.list.length - a.unticked.length} of ${a.list.length}`) : '', a.comment ? h('span', { class: 'muted' }, ` “${a.comment}”`) : '', a.via ? h('span', { class: 'muted' }, a.via === 'voice-chat' ? ' · by voice in chat' : ' · by voice') : ''),
   );
+}
+
+// A list approved in one go (vocab_suggest's words, R11): every item with a tick box, all ticked; the user unticks
+// the ones to leave out (sent as `unticked`, their indexes). "All" ticks or unticks every one.
+function tickList(a) {
+  let listener = () => {};
+  const boxes = a.list.map((it, i) => h('input', { type: 'checkbox', checked: true, value: String(i), onchange: () => changed() }));
+  const all = h('input', { type: 'checkbox', checked: true, onchange: () => (boxes.forEach((b) => (b.checked = all.checked)), changed()) });
+  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  const changed = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    all.checked = n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+    count.textContent = `${n} of ${boxes.length} ticked`;
+    listener(n, boxes.length);
+  };
+  const el = h('fieldset', { class: 'ticklist' },
+    h('legend', { class: 'small' }, h('label', {}, all, ' All'), count),
+    h('ul', {}, a.list.map((it, i) => h('li', {}, h('label', {}, boxes[i], h('b', {}, it.label), it.detail ? h('span', { class: 'muted small' }, ` · ${it.detail}`) : null)))),
+  );
+  el.unticked = () => boxes.flatMap((b, i) => (b.checked ? [] : [i]));
+  el.onChange = (fn) => ((listener = fn), changed());
+  return el;
+}
+function decidedList(a) {
+  const left = new Set(a.status === 'approved' ? (a.unticked ?? []) : a.list.map((_, i) => i));
+  return h('details', { class: 'ticklist decided' }, h('summary', { class: 'small muted' }, `${a.list.length} items`),
+    h('ul', {}, a.list.map((it, i) => h('li', { class: left.has(i) ? 'left' : '' }, left.has(i) ? h('s', {}, it.label) : h('b', {}, it.label), it.detail ? h('span', { class: 'muted small' }, ` · ${it.detail}`) : null))));
 }
 
 // An audio file being made (server/audiorender.ts, web/audiorender.js): its progress, then a player and a download

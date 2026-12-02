@@ -538,7 +538,8 @@ function setPassword(pw: unknown) {
 
 export class OneError extends Error {
   status: number;
-  /** For the page: 'panel-token' is a change without a valid panel token (web/one/core.js reloads for a new one). */
+  /** For the page: 'panel-token' is a change with a token the server doesn't know (web/one/core.js reloads for a new
+   * one); 'panel-none' one from a page that never had a token (read-only there: panelauth.SETTINGS_REFUSED). */
   code?: string;
   constructor(message: string, status = 400, code?: string) {
     super(message);
@@ -771,6 +772,20 @@ async function saveVocab(terms: unknown) {
   const [w, v, work] = await Promise.all([import('./onework.ts'), import('./vocab.ts'), import('./localwork.ts')]);
   try {
     const out = w.setVocab(Array.isArray(terms) ? terms.filter((t) => String((t as { term?: unknown })?.term ?? '').trim()) : terms);
+    await v.refreshVocab(true);
+    return out;
+  } catch (e) {
+    if (e instanceof work.WorkError) throw new OneError(e.message, e.status);
+    throw e;
+  }
+}
+
+/** Settings → Vocabulary → Import a list: onework.importVocabList (the CLI's too), or only its parse for a preview. */
+async function importVocab(b: { text?: unknown; preview?: unknown }) {
+  const [w, v, work] = await Promise.all([import('./onework.ts'), import('./vocab.ts'), import('./localwork.ts')]);
+  try {
+    if (b?.preview === true) return { preview: true, terms: w.parseVocabList(b.text) };
+    const out = w.importVocabList(b?.text);
     await v.refreshVocab(true);
     return out;
   } catch (e) {
@@ -1375,7 +1390,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Every change comes from the setup page itself (its panel token), never from a canvas page with the cookie.
     // A token the server doesn't know any more (it restarted, or the page is older than a day): code 'panel-token',
     // and the page loads itself again for a new one (web/one/core.js api).
-    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token');
+    // A page that never had one (the assistant's web browser, R9): 'panel-none', said plainly; the page doesn't reload.
+    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw panelAuth.hasPanelHeader(req) ? new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token') : new OneError(panelAuth.SETTINGS_REFUSED, 403, 'panel-none');
     if (p === '/api/one/setup/password' && method === 'POST') {
       if (s.password) throw new OneError('the password is set already: change it in the settings', 409);
       const b = await ctx.readJson(req);
@@ -1483,6 +1499,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Settings → Vocabulary: the user's own words for speech recognition (onework.ts); the voice reads GET /api/vocab.
     if (p === '/api/one/vocab' && method === 'GET') return ctx.json(res, 200, (await import('./onework.ts')).readVocab()), true;
     if (p === '/api/one/vocab' && (method === 'PUT' || method === 'POST')) return ctx.json(res, 200, await saveVocab((await ctx.readJson(req)).terms)), true;
+    // Import a list (R11): {text} merged in; {text, preview: true} only parsed (what the dialog shows before Import).
+    if (p === '/api/one/vocab/import' && method === 'POST') return ctx.json(res, 200, await importVocab(await ctx.readJson(req))), true;
     if (p === '/api/one/phones' && method === 'GET') return ctx.json(res, 200, onePhones.list()), true;
     if (p === '/api/one/phones' && method === 'POST') return ctx.json(res, 200, onePhones.pair((await ctx.readJson(req)).name)), true;
     if (p === '/api/one/phones/address' && method === 'POST') return onePhones.setAddress((await ctx.readJson(req)).address), ctx.json(res, 200, onePhones.list()), true;

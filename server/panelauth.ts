@@ -93,6 +93,18 @@ export function scriptGate(req: http.IncomingMessage, p: string): boolean {
   }
 }
 
+/**
+ * A settings change from a page that never had a token (R9): the settings page opened by the assistant's web browser
+ * (a Chromium in the container at http://host.docker.internal:…: Chromium sends Sec-Fetch-* only to https, localhost
+ * and 127.0.0.1, so mayIssue never issues one there), a page framed by another, or plain http from another device.
+ * Refused on purpose (a token there would let that browser decide approvals too); said plainly, with the way the
+ * assistant changes a setting (settings_change, which asks the owner).
+ */
+export const SETTINGS_REFUSED = 'Settings can only be changed by you, in your own browser. This page has no settings key: it was opened by the assistant\'s web browser, inside another page, or over plain http from another device (use HTTPS there: Settings → Devices → Other devices (HTTPS)). The assistant changes a setting with settings_change, which asks for your approval.';
+
+/** Did this request carry a panel token at all (valid or not)? */
+export const hasPanelHeader = (req: http.IncomingMessage) => String(req.headers['x-upa-panel'] ?? '') !== '';
+
 export const REFUSED = 'approval decisions are taken only from the panel itself (tap Approve on the card, or decide by voice): a page on the canvas cannot decide one';
 
 /** Tests. */

@@ -561,11 +561,16 @@ export const VERBS: Record<string, Verb> = {
     },
   },
   vocab_suggest: {
-    description: 'Propose a word for speech recognition (a name or jargon the transcripts keep getting wrong), with what it was misheard as. The user approves it first; nothing is added without that. End your turn after asking.',
-    input: { term: z.string().min(1).max(60).describe('The word as it should be written, e.g. "Kriya"'), sounds_like: z.array(z.string().max(60)).max(12).optional().describe('What it was transcribed as, e.g. ["Kria", "Discria"]'), reason: z.string().max(300).optional() },
+    description: 'Propose words for speech recognition (names or jargon the transcripts keep getting wrong), with what each was misheard as: one word (term, sounds_like) or a whole list (words: [{term, sounds_like}], up to 200). A list is ONE approval card showing every word (the user approves all, rejects, or unticks some); nothing is added before that. Soon after you read untrusted content each word is approved on its own, at most 5 at a time. End your turn after asking. A long list the user has: they can also paste it in Settings → Vocabulary → Import a list.',
+    input: {
+      term: z.string().min(1).max(60).optional().describe('One word as it should be written, e.g. "Kriya"'),
+      sounds_like: z.array(z.string().max(60)).max(12).optional().describe('What it was transcribed as, e.g. ["Kria", "Discria"]'),
+      words: z.array(z.object({ term: z.string().min(1).max(60), sounds_like: z.array(z.string().max(60)).max(12).optional() })).max(200).optional().describe('A whole list in one approval, e.g. [{term: "Kriya", sounds_like: ["Kria"]}, {term: "Acme Bakes"}]'),
+      reason: z.string().max(300).optional(),
+    },
     roles: masterOnly,
     enabled: workEnabled,
-    run: (a) => vocab.suggest(a),
+    run: (a, c) => vocab.suggest(a, c.session),
   },
   // ---- the in-app help (help.ts, web/help/): the user asks how to do something in Kriya.
   help_lookup: {
@@ -605,7 +610,7 @@ export const VERBS: Record<string, Verb> = {
   },
   service_add: {
     description: 'Add a service Kriya uses (speech-to-text asr, text-to-speech tts, a local model llm, embedding, image, vision, video, other) when the user names its address, e.g. "the TTS runs at 10.0.0.20:8178". It is probed first (what it is, its API, models, voices); adding asks the user\'s approval (Kriya will send data there) unless they typed that address in Settings. Report what the probe found; for a TTS, offer a voice with service_set. You never take tokens: one that needs a token is added by the user in Settings → Models & services.',
-    input: { url: z.string().min(1).max(300).describe('http(s)://host:port, or host:port'), kind: z.enum(['asr', 'tts', 'llm', 'embedding', 'image', 'vision', 'video', 'other']).optional().describe('When the user said it; else it is guessed from what answers'), label: z.string().max(60).optional(), model: z.string().max(128).optional(), voice: z.string().max(80).optional(), protocol: z.enum(['kriya', 'openai']).optional().describe('asr only: kriya (POST /v1/transcribe) or openai (an OpenAI-compatible POST /v1/audio/transcriptions: faster-whisper-server, speaches, vLLM, Groq); left out, it is found'), language: z.string().max(12).optional().describe('asr only: a language hint (en, hi, en-IN)'), make_default: z.boolean().optional().describe('The default of its kind (the first of a kind is anyway)'), approval_id: z.string().max(64).optional().describe('Only on the second call') },
+    input: { url: z.string().min(1).max(300).describe('http(s)://host:port, or host:port'), kind: z.enum(['asr', 'tts', 'llm', 'embedding', 'image', 'vision', 'video', 'other']).optional().describe('When the user said it; else it is guessed from what answers'), label: z.string().max(60).optional(), model: z.string().max(128).optional(), voice: z.string().max(80).optional(), protocol: z.enum(['kriya', 'openai']).optional().describe('asr only: kriya (POST /v1/transcribe) or openai (an OpenAI-compatible POST /v1/audio/transcriptions: faster-whisper-server, speaches, vLLM, Groq); left out, it is found'), language: z.string().max(12).optional().describe('asr only: a language hint (en, hi, en-IN)'), health_path: z.string().max(200).regex(/^\//).optional().describe('The path that answers when it is up, when not /health (e.g. /ready): the probe and later checks ask it'), make_default: z.boolean().optional().describe('The default of its kind (the first of a kind is anyway)'), approval_id: z.string().max(64).optional().describe('Only on the second call') },
     roles: masterOnly,
     enabled: oneMode,
     run: (a) => oneSettingsVerbs.serviceAdd(a),

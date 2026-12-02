@@ -7,7 +7,7 @@
 // This file is the entry only: it paints (the first run or the settings), loads the state and listens to the hash.
 // The modules are in web/one/ (web/one/README.md says which owns what, and which may import which).
 
-import { takeRenewNote } from './one/core.js';
+import { canChange, takeRenewNote } from './one/core.js';
 import { load, onRender, render, S, setStep, step } from './one/state.js';
 import { $app, h } from './one/ui.js';
 import { renderSetup } from './one/setup.js';
@@ -21,6 +21,13 @@ import { header, renderSettings } from './one/shell.js';
     document.getElementById('app')?.before($n);
     setTimeout(() => $n.remove(), 30_000);
   }
+}
+
+// A page without a panel token can't change anything (R9: the assistant's web browser, a framed page, plain http from
+// another device): it says so at once rather than at the first Save.
+if (!canChange()) {
+  (document.querySelector('.s-layout') ?? document.getElementById('app'))?.before(h('p', { class: 'note readonly', role: 'note', 'data-readonly': '' },
+    h('b', {}, 'Read-only here. '), 'Settings can only be changed by you, in your own browser: this page was opened without the settings key (by the assistant’s web browser, inside another page, or over plain http from another device; use HTTPS there).'));
 }
 
 // ---------------------------------------------------------------- the page

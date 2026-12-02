@@ -21,6 +21,20 @@
   and brand, and the badge) and `kriya-one join-code [--label] [--url]` (a join code for Kriya Host, with the commands
   to run). Same way in as `services`/`voice` (the server's socket in the container); help, cheat sheet and
   INSTALL-ONE.md list them; the command's revision is 3 (R8).
+- Kriya One's settings opened in the assistant's web browser (http://host.docker.internal:…) stay read-only, now
+  said plainly: a "Read-only here" note at the top, and a Save answers "Settings can only be changed by you, in your
+  own browser" (code `panel-none`) instead of "only the Kriya One settings page itself can change this", without
+  reloading for a token it can never get. The page there never had a panel token because Chromium sends no
+  Sec-Fetch headers to a plain-http origin that isn't localhost; issuing one would let that browser decide approvals
+  too, so it is not (R9).
+- Vocabulary without dozens of approval cards: `vocab_suggest` takes a whole list (`words: [{term, sounds_like}]`)
+  and asks ONE approval that shows every word with a tick box (approve all, reject, or untick some; the assistant is
+  told which were left out). Soon after the assistant read untrusted content each word still asks on its own (at
+  most 5), and a word that touches "approve" and the other words approvals are decided with is flagged on the card.
+  Settings → Vocabulary → **Import a list**: paste or pick a file (a Markdown table "Word | Sounds like", or lines
+  "word: a, b"), previewed, then merged in (R11).
+- The assistant's `service_add` takes a `health_path` too (e.g. /ready): its probe asks that path and the service it
+  adds keeps it, as Settings and `--health-path` already do (R7c).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya

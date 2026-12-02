@@ -480,6 +480,73 @@ const saveVocab = (terms: Term[]) => {
 /** Settings → Vocabulary: the whole list, replaced. */
 export const setVocab = (raw: unknown) => saveVocab(validateTerms(raw));
 
+/**
+ * A pasted or uploaded list, parsed (R11): a Markdown table "| Word | Sounds like |" (its header and --- row skipped),
+ * or one word per line "word: a, b" (or just "word"; "- " bullets and # comments allowed), or JSON ({terms} or a
+ * list of {term, sounds}, as `kriya-one vocab list --json` prints it). Each word checked like
+ * Settings' (an error names its line); the same word twice is joined. Nothing is saved.
+ */
+export function parseVocabList(text: unknown): Term[] {
+  const body = String(text ?? '').replace(/^\uFEFF/, '');
+  // JSON too (what `kriya-one vocab list --json` and .one/vocab.json hold): a list of {term, sounds | sounds_like}, or {terms}.
+  if (/^\s*[[{]/.test(body)) {
+    let j: unknown;
+    try {
+      j = JSON.parse(body);
+    } catch (e) {
+      throw err(`not valid JSON: ${(e as Error).message}`);
+    }
+    const l = Array.isArray(j) ? j : (j as { terms?: unknown })?.terms;
+    if (!Array.isArray(l)) throw err('JSON: a list of {term, sounds}, or {terms: […]}');
+    return validateTerms(l.map((t) => ({ term: (t as any)?.term, sounds: (t as any)?.sounds ?? (t as any)?.sounds_like ?? [] })));
+  }
+  const raw: { term: string; sounds: string[] }[] = [];
+  const lines = body.split(/\r?\n/);
+  let header = true;
+  lines.forEach((l, i) => {
+    let line = l.trim();
+    if (!line || line.startsWith('#') || /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line)) return;
+    line = line.replace(/^([-*+]|\d+[.)])\s+/, '');
+    let term: string;
+    let sounds: string;
+    if (line.includes('|')) {
+      const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      [term = '', sounds = ''] = cells;
+      if (header && /^(word|term|words|terms)$/i.test(term)) return void (header = false);
+    } else {
+      const at = line.indexOf(':');
+      [term, sounds] = at < 0 ? [line, ''] : [line.slice(0, at), line.slice(at + 1)];
+    }
+    header = false;
+    try {
+      const t = one(term, 'a word');
+      raw.push({ term: t, sounds: sounds.split(/[,;]/).map((x) => oneLine(x)).filter(Boolean).map((x) => one(x, `a "sounds like" of ${t}`)) });
+    } catch (e) {
+      throw err(`line ${i + 1}: ${(e as Error).message}`);
+    }
+  });
+  return validateTerms(raw);
+}
+
+/**
+ * Settings → Vocabulary → Import a list, and the `kriya-one vocab import` CLI: the list parsed and merged into the
+ * vocabulary (a word already there gets the new "sounds like" added). Saved only when the whole list is good.
+ */
+export function importVocabList(text: unknown): { added: number; updated: number; total: number; terms: Term[] } {
+  const parsed = parseVocabList(text);
+  if (!parsed.length) throw err('no words in it: paste a table "Word | Sounds like", or lines "word: a, b"');
+  const had = new Map(readVocab().terms.map((t) => [t.term.toLowerCase(), t]));
+  let added = 0;
+  let updated = 0;
+  for (const t of parsed) {
+    const old = had.get(t.term.toLowerCase());
+    if (!old) added++;
+    else if (t.sounds.some((s) => !old.sounds.some((o) => o.toLowerCase() === s.toLowerCase()))) updated++;
+  }
+  const next = saveVocab(validateTerms([...readVocab().terms, ...parsed]));
+  return { added, updated, total: parsed.length, terms: next.terms };
+}
+
 /** An approved vocab_suggest: added to the list (variants merged into an existing term). */
 export function addTerm(b: any) {
   const s = readVocab();
