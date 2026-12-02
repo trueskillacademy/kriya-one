@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+### Windows installer and the architecture map
+
 - Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab list|import FILE|- [--replace]`,
   `kriya-one brand [--assistant-name] [--org] [--logo FILE|-] [--no-logo] [--display-name] [--accent]`,
   `kriya-one join-code [--label] [--url]`, `kriya-one config --host-ports none|all|LIST` and
