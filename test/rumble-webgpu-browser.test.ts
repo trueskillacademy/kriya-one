@@ -91,20 +91,21 @@ function wer(ref: string, hyp: string) {
   return d[a.length]![b.length]! / Math.max(1, a.length);
 }
 
-test('Rumble-2-Flash is offered here and runs as chosen: WebGPU, JSPI, the GPU self-test capable', { skip, timeout: 120_000 }, async (t) => {
+test('Rumble-2-Flash is offered here and runs as chosen: WebGPU, JSPI, the GPU check\'s tier strong', { skip, timeout: 120_000 }, async (t) => {
   if (!gpu) return t.skip('no WebGPU adapter in this Chromium');
   await configure(page, RUMBLE);
   const r = await page.evaluate(async () => {
     const bv = await import('/ui/browservoice.js' as any);
     const lib = await import('/ui/browservoicelib.js' as any);
-    const p = await bv.probe();
     const gflops = await bv.gpuBench();
-    return { device: (await bv.engine()).device, gflops, jspi: lib.jspiHere(), offered: lib.asrOffered('rumble-2-flash', { gpu: p.gpu, gflops }), runs: await bv.asrModel('rumble-2-flash'), auto: await bv.asrModel('auto') };
+    const t = await bv.gpuTierHere();
+    return { device: (await bv.engine()).device, gflops, jspi: lib.jspiHere(), tier: t.tier, offered: lib.asrOffered('rumble-2-flash', { tier: t }), runs: await bv.asrModel('rumble-2-flash'), auto: await bv.asrModel('auto') };
   });
   results.env = { gpu, ...r };
   assert.equal(r.device, 'webgpu');
   assert.equal(r.jspi, true);
   assert.ok(r.gflops >= 1000, `self-test ${r.gflops} GFLOP/s`);
+  assert.equal(r.tier, 'strong', 'the GPU check (0.4.10 G1) rates this GPU strong');
   assert.equal(r.offered, true);
   assert.equal(r.runs, RUMBLE);
   assert.notEqual(r.auto, RUMBLE, 'never "auto"');

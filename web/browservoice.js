@@ -539,8 +539,9 @@ export async function recommendHere({ language = use()?.language ?? 'en' } = {})
 /** The speech-to-text model that runs here for a choice ('auto': the recommended one; GPU-only ones fall back). */
 export async function asrModel(id = use()?.asr ?? DEFAULT_ASR) {
   const eng = await engine();
-  // An opt-in model (Rumble-2-Flash) runs only where the GPU check passes and it hasn't been too slow here.
-  const gate = ASR_MODELS[id]?.optIn ? { capable: jspiHere() && gpuCapable({ gpu: (await probe()).gpu, gflops: eng.device === 'webgpu' ? await gpuBench().catch(() => null) : null }), measured: measuredSpeeds() } : {};
+  // An opt-in model (Rumble-2-Flash) runs only where JSPI is, the GPU check's tier is enough for it (gpuTierHere:
+  // cached, never the 3.5 s load here) and it hasn't been too slow here.
+  const gate = ASR_MODELS[id]?.optIn ? { capable: jspiHere() && gpuCapable(await gpuTierHere(), id), measured: measuredSpeeds() } : {};
   let m = asrFor(id, eng.device, id === 'auto' || !ASR_MODELS[id] ? (await recommendHere()).id : null, use()?.device === 'wasm', gate);
   for (let i = 0; i < 4 && brokenHere.has(m); i++) m = ASR_MODELS[m]?.fallback ?? BASE_ASR;
   return m;

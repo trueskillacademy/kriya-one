@@ -93,13 +93,13 @@ export function browserPanel({ S, h, flat = false }) {
     const recId = kind === 'asr' ? asrRec().id : null;
     const isRec = (id, tier) => (kind === 'asr' ? id === recId : tier === rec);
     // Speech-to-text: the English choices lightest first (ASR_CHOICES), the Whispers under "More models".
-    // An opt-in model (Rumble-2-Flash) has a card only where it can run (asrOffered: WebGPU, JSPI, a capable GPU), or
+    // An opt-in model (Rumble-2-Flash) has a card only where it can run (asrOffered: JSPI, the GPU tier at its minTier), or
     // where it is the one chosen (another browser chose it: the card says what hears here instead).
-    const offered = (id) => asrOffered(id, { gpu: hw.gpu, gflops: hw.gflops }) || cur[key] === id;
+    const offered = (id) => asrOffered(id, { tier: tierNow() }) || cur[key] === id;
     const byTier = kind === 'asr' ? ASR_CHOICES.filter(([id]) => offered(id)).map(([id, label]) => [null, label, [id, table[id]]]) : TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]);
     const extra = kind === 'asr' ? Object.entries(table).filter(([id]) => !ASR_CHOICES.some(([c]) => c === id)) : Object.entries(table).filter(([, m]) => !m.tier);
     const card = ([id, m], tierLabel, tier) => {
-      const notHere = kind === 'asr' && m.optIn && !asrOffered(id, { gpu: hw.gpu, gflops: hw.gflops });
+      const notHere = kind === 'asr' && m.optIn && !asrOffered(id, { tier: tierNow() });
       const gpuOnly = (m.needsGpu && deviceFor() !== 'webgpu') || notHere;
       const instead = gpuOnly && kind === 'asr' && m.fallback ? ASR_MODELS[m.fallback]?.label : null;
       return h(

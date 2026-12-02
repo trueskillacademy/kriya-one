@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { ASR_CHOICES, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, asrOffered, betterAsr, gpuCapable, GPU_CAPABLE_GFLOPS, jspiHere, modelFiles, recommendAsr, slowAsr } from '../web/browservoicelib.js';
+import { ASR_CHOICES, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, asrOffered, betterAsr, fitsHere, gpuCapable, GPU_STRONG_OFFERS, gpuTier, jspiHere, modelFiles, recommendAsr, slowAsr } from '../web/browservoicelib.js';
 import { AUTO_ASR, choiceFiles, LOCAL_SOURCES, localModelDir, mirrorView, parseModelPath, REVISIONS, route, setRoot } from '../server/voicemodels.ts';
 import { tmpDir } from './harness.ts';
 
@@ -13,7 +13,6 @@ import { tmpDir } from './harness.ts';
 const RUMBLE = 'rumble-2-flash';
 const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
 const igpu = { vendor: 'intel', architecture: 'gen-9', f16: true, maxBufferSize: 2 ** 31 };
-const sw = { vendor: 'google', architecture: 'swiftshader', f16: false, maxBufferSize: 2 ** 30 };
 const m4 = { vendor: 'apple', architecture: 'metal-3', f16: true, maxBufferSize: 2 ** 32 };
 
 test('the catalogue entry: build A (4-bit encoder, 8-bit decoder), ~600 MB, WebGPU only, opt-in, Apache-2.0 with the modification noted', () => {
@@ -53,21 +52,59 @@ test('never "auto": not recommended anywhere, not mirrored for "auto", never sug
   assert.ok(choiceFiles({ asr: RUMBLE, tts: 'kitten-nano', device: 'auto' }).some((f) => f.repo === ASR_MODELS[RUMBLE]!.repo && f.file === 'decoder.onnx'));
 });
 
-test('offered only with WebGPU, JSPI and a GPU the self-test calls capable', () => {
-  // gpuCapable: the hook the GPU check (0410-setup-gpu) refines; today the self-test's GFLOP/s and the buffer size.
-  assert.equal(gpuCapable({ gpu: gb10, gflops: 2300 }), true);
-  assert.equal(gpuCapable({ gpu: m4, gflops: GPU_CAPABLE_GFLOPS }), true);
-  assert.equal(gpuCapable({ gpu: igpu, gflops: GPU_CAPABLE_GFLOPS - 1 }), false);
-  assert.equal(gpuCapable({ gpu: gb10, gflops: null }), false, 'the self-test not run (yet) or failed');
-  assert.equal(gpuCapable({ gpu: sw, gflops: 5000 }), false, 'software WebGPU');
-  assert.equal(gpuCapable({ gpu: { ...gb10, maxBufferSize: 2 ** 28 }, gflops: 2300 }), false, 'a 256 MB buffer limit: the 8-bit decoder doesn’t fit');
-  assert.equal(gpuCapable({ gpu: null, gflops: 2300 }), false);
-  assert.equal(asrOffered(RUMBLE, { gpu: gb10, gflops: 2300, jspi: true }), true);
-  assert.equal(asrOffered(RUMBLE, { gpu: gb10, gflops: 2300, jspi: false }), false, 'no JSPI (Safari, Firefox): its ONNX Runtime build can’t run');
-  assert.equal(asrOffered(RUMBLE, { gpu: igpu, gflops: 500, jspi: true }), false);
-  assert.equal(asrOffered(RUMBLE, { gpu: null, gflops: null, jspi: true }), false);
+// The recorded adapter profiles of the GPU check (0.4.10 G1): the desk's Intel UHD, NVIDIA GB10, SwiftShader; Apple M4
+// and Radeon 780M estimated.
+type Profile = { deviceMemory: number; gpu: Record<string, unknown>; gflops: number; sustained: any };
+const P: Record<string, Profile> = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'gpu-profiles.json'), 'utf8'));
+const tierOf = (k: string, o: Record<string, unknown> = {}) => gpuTier({ gpu: P[k]!.gpu, gflops: P[k]!.gflops, sustained: P[k]!.sustained, deviceMemory: P[k]!.deviceMemory, ...o });
+const T = (tier: 'none' | 'weak' | 'mid' | 'strong') => ({ tier, kind: 'discrete', name: 'a GPU', line: '', checked: 'sustained' as const, reasons: [], offers: tier === 'strong' ? [...GPU_STRONG_OFFERS] : [], f16: false });
+
+test('the GPU check names Rumble-2-Flash: GPU_STRONG_OFFERS ids are the opt-in models that need a strong GPU', () => {
+  assert.deepEqual(GPU_STRONG_OFFERS, [RUMBLE]);
+  for (const id of GPU_STRONG_OFFERS) assert.ok(ASR_MODELS[id]?.optIn && ASR_MODELS[id]?.minTier === 'strong', id);
+  for (const [id, m] of Object.entries(ASR_MODELS)) if (m.optIn) assert.ok(GPU_STRONG_OFFERS.includes(id), `${id} is opt-in but the GPU check doesn't offer it`);
+});
+
+test('offered only with JSPI and the GPU check\'s tier strong (gpuTier + fitsHere): strong → offered, mid / weak / none → not', () => {
+  // The combined gate (0.4.10 integration): setup-gpu's tier, at the catalogue's minTier, plus JSPI.
+  for (const tier of ['none', 'weak', 'mid'] as const) {
+    assert.equal(gpuCapable(T(tier)), false, tier);
+    assert.equal(asrOffered(RUMBLE, { tier: T(tier), jspi: true }), false, tier);
+  }
+  assert.equal(gpuCapable(T('strong')), true);
+  assert.equal(asrOffered(RUMBLE, { tier: T('strong'), jspi: true }), true);
+  assert.equal(asrOffered(RUMBLE, { tier: T('strong'), jspi: false }), false, 'no JSPI (Safari, Firefox): its ONNX Runtime build can’t run');
+  assert.equal(asrOffered(RUMBLE, { tier: null, jspi: true }), false, 'the GPU not checked yet');
+  assert.equal(gpuCapable(T('strong')), fitsHere(T('strong'), { minTier: 'strong' }).ok);
+  // Real profiles. NVIDIA GB10 (sustains ~2,300 GFLOP/s; NVIDIA counts as discrete, so its RAM needn't be said):
+  // strong → offered.
+  const gbT = tierOf('nvidia-gb10', { deviceMemory: 8 });
+  assert.equal(gbT.tier, 'strong');
+  assert.ok(gbT.offers.includes(RUMBLE));
+  assert.equal(asrOffered(RUMBLE, { tier: gbT, jspi: true }), true);
+  // Apple M4 (unified memory): strong with 16 GB said → offered; the browser saying only 8 GB: mid → not offered.
+  assert.equal(asrOffered(RUMBLE, { tier: tierOf('apple-m4', { ramGb: 16 }), jspi: true }), true);
+  const m4Mid = tierOf('apple-m4', { deviceMemory: 8 });
+  assert.equal(m4Mid.tier, 'mid');
+  assert.equal(asrOffered(RUMBLE, { tier: m4Mid, jspi: true }), false, 'strong needs 16 GB or more known');
+  // Radeon 780M (integrated AMD): mid at best → not offered.
+  assert.equal(tierOf('amd-780m', { ramGb: 32 }).tier, 'mid');
+  assert.equal(asrOffered(RUMBLE, { tier: tierOf('amd-780m', { ramGb: 32 }), jspi: true }), false);
+  // The desk's Intel UHD, even with 16 GB said: weak → not offered.
+  const desk = tierOf('intel-uhd-i3-1215u', { ramGb: 16 });
+  assert.equal(desk.tier, 'weak');
+  assert.equal(asrOffered(RUMBLE, { tier: desk, jspi: true }), false);
+  // SwiftShader: none.
+  assert.equal(asrOffered(RUMBLE, { tier: tierOf('swiftshader', { ramGb: 128 }), jspi: true }), false);
+  // A 256 MB buffer limit (the 8-bit decoder doesn't fit): not strong.
+  const small = gpuTier({ gpu: { ...P['nvidia-gb10']!.gpu, maxBufferSize: 2 ** 28 }, gflops: P['nvidia-gb10']!.gflops, sustained: P['nvidia-gb10']!.sustained, ramGb: 128 });
+  assert.notEqual(small.tier, 'strong');
+  assert.equal(asrOffered(RUMBLE, { tier: small, jspi: true }), false);
+  // Parakeet 110M slow or failed here: the tier drops to weak, and Rumble-2-Flash goes with it.
+  assert.equal(asrOffered(RUMBLE, { tier: tierOf('nvidia-gb10', { ramGb: 128, measured: { 'parakeet-110m': ASR_SLOW + 0.1 } }), jspi: true }), false);
+  assert.equal(asrOffered(RUMBLE, { tier: tierOf('nvidia-gb10', { ramGb: 128, failed: { 'parakeet-110m': 'trap' } }), jspi: true }), false);
   // Every other model is offered as before.
-  for (const id of Object.keys(ASR_MODELS)) if (id !== RUMBLE) assert.equal(asrOffered(id, { gpu: null, gflops: null, jspi: false }), true, id);
+  for (const id of Object.keys(ASR_MODELS)) if (id !== RUMBLE) assert.equal(asrOffered(id, { tier: null, jspi: false }), true, id);
   assert.equal(jspiHere({ Suspending: function () {}, promising: () => {} }), true);
   assert.equal(jspiHere({}), false);
   assert.equal(jspiHere(null), false);

@@ -123,7 +123,7 @@ export const ASR_MODELS = {
   // (Parakeet 110M 14.6 %, Moonshine base 17.5 %), names and numbers far better; 0.52 s per 10 s on a GB10, 0.84 s on
   // an M4 MacBook Air, ~2–2.8 GB more memory. WebGPU only, on ONNX Runtime Web's JSPI build (web/rumbleasr.js +
   // web/voiceworker.js makeRumble); WASM takes 5–16 s per 10 s, so never there. Opt-in only: never 'auto', offered
-  // only where asrOffered says (WebGPU, JSPI, a GPU gpuCapable passes).
+  // only where asrOffered says (WebGPU, JSPI, and the GPU check's tier at minTier: gpuCapable).
   'rumble-2-flash': {
     label: 'Rumble-2-Flash',
     note: 'best for Indian English (names and numbers too), ~600 MB, needs a strong GPU',
@@ -140,6 +140,7 @@ export const ASR_MODELS = {
     needsGpu: 'strict',
     heavy: true,
     optIn: true,
+    minTier: 'strong', // gpuTier's tier it needs (fitsHere); GPU_STRONG_OFFERS names it
     fallback: 'parakeet-110m',
     dtype: { webgpu: 'q4 encoder, q8 decoder', wasm: 'q4 encoder, q8 decoder' },
     files: { all: ['prompt_config.json', 'mel_filters.json', 'tokenizer.json', 'embed_scales.f32.bin', 'embed_tokens.int8.bin', 'encoder.onnx', 'decoder.onnx', 'LICENSE', 'README.md'] },
@@ -159,8 +160,8 @@ export const BASE_ASR = 'moonshine-base';
 export function asrFor(id, device, rec = null, cpuChosen = false, { capable = true, measured = {} } = {}) {
   let m = id === 'auto' || !ASR_MODELS[id] ? (rec && ASR_MODELS[rec] ? rec : BASE_ASR) : id;
   // An opt-in model (Rumble-2-Flash, 0.4.10 V6) gives way to its fallback on a GPU that isn't capable (capable:
-  // gpuCapable here), or where it ran slower than ASR_SLOW; one that needs WebGPU strictly, without it, even with the
-  // CPU chosen (it would take seconds per second there).
+  // jspiHere() && gpuCapable(the GPU check's tier here)), or where it ran slower than ASR_SLOW; one that needs WebGPU
+  // strictly, without it, even with the CPU chosen (it would take seconds per second there).
   const out = (x) => ASR_MODELS[x].fallback && ((ASR_MODELS[x].needsGpu === 'strict' && device !== 'webgpu') || (ASR_MODELS[x].optIn && (!capable || (measured?.[x] ?? 0) > ASR_SLOW)));
   for (let i = 0; i < 4 && out(m); i++) m = ASR_MODELS[m].fallback;
   if (cpuChosen && id !== 'auto') return m;
@@ -169,18 +170,22 @@ export function asrFor(id, device, rec = null, cpuChosen = false, { capable = tr
 }
 
 /**
- * A GPU strong enough for an opt-in model (Rumble-2-Flash): a real WebGPU adapter, the WebGPU self-test (gflops,
- * browservoice.js gpuBench) at GPU_CAPABLE_GFLOPS or more, and 1 GiB buffers. The hook for a better GPU check
- * (0410-setup-gpu): it changes this function, and every gate below follows.
+ * A GPU strong enough for an opt-in model (Rumble-2-Flash): the GPU check's tier (gpuTier, 0.4.10 G1; page side
+ * browservoice.js gpuTierHere) at the model's minTier (fitsHere; 'strong' for Rumble-2-Flash, which GPU_STRONG_OFFERS
+ * names). tier 'none' covers no WebGPU and software adapters; small buffers, a slow or failed Parakeet 110M, too
+ * little RAM (said in Settings), page jank and throttling all lower the tier.
  */
-export function gpuCapable({ gpu = null, gflops = null } = {}) {
-  return !!gpu && pickDevice('auto', gpu) === 'webgpu' && (gflops ?? 0) >= GPU_CAPABLE_GFLOPS && (gpu.maxBufferSize ?? 0) >= 2 ** 30;
+export function gpuCapable(t, id = 'rumble-2-flash') {
+  return !!t && t.tier !== 'none' && fitsHere(t, { minTier: ASR_MODELS[id]?.minTier ?? 'strong' }).ok;
 }
 /** WebAssembly JSPI (Chrome/Edge 137+): ONNX Runtime Web's JSPI build needs it. w: the WebAssembly namespace. */
 export const jspiHere = (w = globalThis.WebAssembly) => typeof w?.Suspending === 'function' && typeof w?.promising === 'function';
-/** Is the model offered (a card in Settings → Voice) in this browser? Opt-in ones only with WebGPU, JSPI and a capable GPU. */
-export function asrOffered(id, { gpu = null, gflops = null, jspi = jspiHere() } = {}) {
-  return !ASR_MODELS[id]?.optIn || (!!jspi && gpuCapable({ gpu, gflops }));
+/**
+ * Is the model offered (a card in Settings → Voice) in this browser? Opt-in ones only with JSPI and a GPU whose tier
+ * (tier: gpuTier's result) passes gpuCapable.
+ */
+export function asrOffered(id, { tier = null, jspi = jspiHere() } = {}) {
+  return !ASR_MODELS[id]?.optIn || (!!jspi && gpuCapable(tier, id));
 }
 /**
  * After a failed load or take: does this model give way to its fallback (and count as broken here)? An opt-in model

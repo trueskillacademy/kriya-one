@@ -119,8 +119,10 @@ MacBook Air (Chrome), with ~2–2.8 GB more memory.
   BPE detokeniser for its `tokenizer.json`) in `web/voiceworker.js` `makeRumble`, on ONNX Runtime Web 1.31.1's **JSPI
   build** (`web/vendor/voice/ort-jspi/`, imported only when this model loads): the asyncify build every other model
   uses rejects 8-bit `MatMulNBits`. Its sessions and runs go through the worker's one-call-at-a-time queue.
-- **Offered** (a card in Settings → Voice) only where WebGPU, WebAssembly JSPI (Chrome/Edge 137+) and a GPU that
-  passes `gpuCapable` (browservoicelib: the WebGPU self-test at 1,000 GFLOP/s or more, 1 GiB buffers) are. **Opt-in:**
+- **Offered** (a card in Settings → Voice) only where WebAssembly JSPI (Chrome/Edge 137+) is and the GPU check rates
+  this GPU **strong** (`gpuCapable`: `fitsHere(tier, { minTier: 'strong' })` on `gpuTier`'s result, page side
+  `gpuTierHere()`; no WebGPU or a software adapter is tier none, and small buffers, too little RAM, jank, throttling or
+  a slow Parakeet 110M all lower the tier). `GPU_STRONG_OFFERS` names it. **Opt-in:**
   never Automatic, never suggested as "better".
 - **Falls back** to Parakeet 110M (then Moonshine base): without WebGPU (even with the CPU chosen: WASM takes 5–16 s
   per 10 s), on a GPU that isn't capable, once it ran slower than half real time here, and on any failure (its files
