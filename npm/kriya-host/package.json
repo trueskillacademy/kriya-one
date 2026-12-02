@@ -1,6 +1,6 @@
 {
   "name": "kriya-host",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Kriya Host: join this computer to Kriya with one command (npx -y https://kriya-ai.web.app/kriya-host.tgz join URL CODE); downloads the checked kriya-host binary from the Kriya portal",
   "keywords": [
     "kriya",

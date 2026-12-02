@@ -2,23 +2,23 @@
 
 ## Unreleased
 
-- Kriya Host clicker, Norwii BLE Presenter Dongle (3243:03f2): holding ▼ turns Review mode on or off (the panel's
-  review button, one toggle per hold), and holding ▲ repeats the last reply as one plain F5. The GUI+Enter and
-  Alt+GUI+P that the dongle sends on a held ▲ no longer reach Kriya. The journal logs each hold to talk (down, and up
-  with how long it was held) and each ▲ / ▼ hold. A replay of an 18 s and a 9 s Talk hold is now a regression test
-  (R5d, R5c).
-- Engines: an install or upgrade of an engine's CLI (e.g. Antigravity's agy after an update), a sign-in or sign-out,
-  and Settings → Engines → Check again (or the assistant's refresh) ask agy again at once, so Antigravity no longer
-  shows "not signed in" for up to 15 minutes after an upgrade installs agy; a check already running is followed by a
-  new one, not reused (R1).
-- Image builds: `.dockerignore` leaves out every local build and test artefact at any depth (`.ci-local/`,
-  `coverage/`, `dist/`, `node_modules/`, logs, `.env*`, keys and signing files, …), not only at the top, so an image
-  built from a normal worktree is clean; a test checks each `.gitignore` line has its counterpart, with Docker (R3).
+## 0.4.9 (2026-12-02)
+
+A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one
+command sets up vocabulary, name and brand, host ports and Kriya Host join codes without clicking; one approval for a
+whole vocabulary list, and Settings → Vocabulary → Import a list; a lighter, more accurate speech-to-text (Parakeet
+110M) on PCs with a capable GPU, and voice errors in plain words; the installer no longer refuses a port another
+address of the machine uses; the control app shows the setup code; Antigravity's sign-in is seen at once after an
+update; services with their own health path; host workers on a second Kriya Host report back; auto-compaction as a
+setting.
+
+### Set up and run it from the command line, and the control app
+
 - Installer and `kriya-one config`: the port check looks only at the address the instance binds (`--bind`, default
   127.0.0.1), so a forwarder on the same port on another address of the machine (a docker bridge, the LAN) no longer
   makes it refuse "port taken"; a listener on that address or on every address still does, and the refusal now says
   which program and address hold it, e.g. "port 8814 is taken on 127.0.0.1 by nginx (pid 42, listening on
-  0.0.0.0:8814)" (R3b).
+  0.0.0.0:8814)".
 - The kriya-one command sets up the rest without clicking: `kriya-one vocab list|import FILE|- [--replace]` (Settings →
   Vocabulary; it reads a file as Settings → Vocabulary → Import a list does, Markdown tables too; what `list` prints
   imports again elsewhere; the owner on the machine, so no approval card),
@@ -26,69 +26,92 @@
   `kriya-one brand [--assistant-name] [--org] [--logo FILE] [--no-logo] [--display-name] [--accent]` (Settings → Name
   and brand, and the badge) and `kriya-one join-code [--label] [--url]` (a join code for Kriya Host, with the commands
   to run). Same way in as `services`/`voice` (the server's socket in the container); help, cheat sheet and
-  INSTALL-ONE.md list them; the command's revision is 3 (R8).
-- Kriya One's settings opened in the assistant's web browser (http://host.docker.internal:…) stay read-only, now
-  said plainly: a "Read-only here" note at the top, and a Save answers "Settings can only be changed by you, in your
-  own browser" (code `panel-none`) instead of "only the Kriya One settings page itself can change this", without
-  reloading for a token it can never get. The page there never had a panel token because Chromium sends no
-  Sec-Fetch headers to a plain-http origin that isn't localhost; issuing one would let that browser decide approvals
-  too, so it is not (R9).
+  INSTALL-ONE.md list them; the command's revision is 3.
+- "Kriya One Server" (the control app) shows the setup code while setup isn't finished: the code, a Copy button and
+  "only needed from another device", so nobody needs the terminal or the logs to find it; it is gone once setup is
+  done. `kriya-one status --json` adds `setupCode` only for the control app (KRIYA_ONE_PANEL=1) and only while setup
+  is pending (install.sh and install.ps1); the app passes it to its page (127.0.0.1, behind its token) only then.
+- Image builds: `.dockerignore` leaves out every local build and test artefact at any depth (`.ci-local/`,
+  `coverage/`, `dist/`, `node_modules/`, logs, `.env*`, keys and signing files, …), not only at the top, so an image
+  built from a normal worktree is clean; a test checks each `.gitignore` line has its counterpart, with Docker.
+
+### Vocabulary, settings and the assistant
+
 - Vocabulary without dozens of approval cards: `vocab_suggest` takes a whole list (`words: [{term, sounds_like}]`)
   and asks ONE approval that shows every word with a tick box (approve all, reject, or untick some; the assistant is
   told which were left out). Soon after the assistant read untrusted content each word still asks on its own (at
   most 5), and a word that touches "approve" and the other words approvals are decided with is flagged on the card.
   Settings → Vocabulary → **Import a list**: paste or pick a file (a Markdown table "Word | Sounds like", or lines
-  "word: a, b"), previewed, then merged in (R11).
+  "word: a, b"), previewed, then merged in.
+- Kriya One's settings opened in the assistant's web browser (http://host.docker.internal:…) stay read-only, now
+  said plainly: a "Read-only here" note at the top, and a Save answers "Settings can only be changed by you, in your
+  own browser" (code `panel-none`) instead of "only the Kriya One settings page itself can change this", without
+  reloading for a token it can never get. The page there never had a panel token because Chromium sends no
+  Sec-Fetch headers to a plain-http origin that isn't localhost; issuing one would let that browser decide approvals
+  too, so it is not.
+- Auto-compaction thresholds are settings: Settings → Assistant → Engines → "Workers use by default" → "Compact by
+  itself" (the assistant at 70%, each worker at 80% of its context by default; 0 off, 30 to 95), and the assistant's
+  settings_list / settings_change as `assistant.autoCompactPct` and `assistant.autoCompactWorkerPct` (the change
+  asks first). A saved value wins over UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT, which stay the install-time
+  default; cleared, the env var's applies again.
 - The assistant's `service_add` takes a `health_path` too (e.g. /ready): its probe asks that path and the service it
-  adds keeps it, as Settings and `--health-path` already do (R7c).
+  adds keeps it, as Settings and `--health-path` already do.
+
+### Voice
+
 - Voice in the browser: **Parakeet 110M** (NVIDIA Parakeet TDT-CTC 110M, CC BY 4.0, the public int4 ONNX build by
   mewse, ~101 MB) is the speech-to-text "Automatic" picks on a PC whose GPU passes the WebGPU self-test: 14.4 % word
   errors on 500 real Indian-English clips against Moonshine base's 17.5 %, ~0.7 s per 10 s of speech on WebGPU, ~1.6 s
   on WASM. Where the self-test fails (or the model ran slowly or broke here) Moonshine base stays; a Mac keeps Fluid
   Speech Mini; a model you chose stays chosen. It says numbers as words, so they are written as digits where it is
-  safe ("twenty five" → "25", PIN codes, years, "the 25th", "25%"; a single number under ten stays a word) (V5).
+  safe ("twenty five" → "25", PIN codes, years, "the 25th", "25%"; a single number under ten stays a word).
 - Voice: a voice message that wasn't sent, or a reply that wasn't spoken, says what happened in plain words, never the
   engine's ("Not sent: memory access out of bounds"). This browser's engine: "Speech recognition stopped working in
   this browser. Your recording is saved: Resend, or switch the speech model in Settings → Voice & speech" (Resend,
   and a link to that section); a voice server: "The speech server (Granite on build-box:8150) isn't answering" (the
   service and its machine, from /api/voice/status `servers`). The technical words are behind a small "details", in
-  the chat and in the voice overlay; takes kept by 0.4.8 with an engine error show plainly too (R10b).
-- Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
-  not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
-- Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
-  Host), e.g. "Workers running: 0 in this agent, 1 on build-box, 1 on desk", not "1 on the host" (R7b).
-- Host workers on joined machines: a machine with a second Kriya Host (`KRIYA_HOST_HOME`, as `kriya-host join` sets
-  up when the machine is joined to another Kriya already) now reports the end of each Claude Code turn: its Stop hook
-  runs as that Kriya Host, so the finished report reaches the master's inbox, the folder is copied back and messages
-  are delivered. Before, the turn never ended for Kriya: no "[host worker … finished]", an empty copy-back in
-  /shared/host-jobs, and messages queued for a turn that never came (R14, R13). Kriya One sets it in the hook's
-  command, so machines with the current kriya-host are fixed with no update; a new kriya-host also sets it itself
-  (covers Windows).
-- A host worker that calls finish and keeps working stays "working" until its turn really ends; only then is it
-  "done", its folder copied back (with what it wrote after finish) and the master told, once. A message sent
-  meanwhile is typed into its turn, and a message to a finished worker resumes it (R12, R13). Claude Code on a
-  joined machine also may not read a second Kriya Host's folder (its key), like ~/.kriya-host.
+  the chat and in the voice overlay; takes kept by 0.4.8 with an engine error show plainly too.
 - Voice: setup with voice Off (or Voice servers) keeps the browser's speech-to-text on "auto" (the model recommended
   for each browser), as chosen: it no longer saves Moonshine base at the next start as if an older install had picked
-  it. An install already set up with voice Off and no choice written also settles on "auto" (R2).
-- "Kriya One Server" (the control app) shows the setup code while setup isn't finished: the code, a Copy button and
-  "only needed from another device", so nobody needs the terminal or the logs to find it; it is gone once setup is
-  done. `kriya-one status --json` adds `setupCode` only for the control app (KRIYA_ONE_PANEL=1) and only while setup
-  is pending (install.sh and install.ps1); the app passes it to its page (127.0.0.1, behind its token) only then (R6).
-- Auto-compaction thresholds are settings: Settings → Assistant → Engines → "Workers use by default" → "Compact by
-  itself" (the assistant at 70%, each worker at 80% of its context by default; 0 off, 30 to 95), and the assistant's
-  settings_list / settings_change as `assistant.autoCompactPct` and `assistant.autoCompactWorkerPct` (the change
-  asks first). A saved value wins over UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT, which stay the install-time
-  default; cleared, the env var's applies again (R16).
-- **Holding the presenter's Talk button is push to talk again (R5).** A Norwii BLE Presenter Dongle (3243:03f2) sends no
+  it. An install already set up with voice Off and no choice written also settles on "auto".
+
+### Engines and services
+
+- Engines: an install or upgrade of an engine's CLI (e.g. Antigravity's agy after an update), a sign-in or sign-out,
+  and Settings → Engines → Check again (or the assistant's refresh) ask agy again at once, so Antigravity no longer
+  shows "not signed in" for up to 15 minutes after an upgrade installs agy; a check already running is followed by a
+  new one, not reused.
+- Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
+  not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down".
+
+### Kriya Host: the presenter clicker and host workers
+
+- **Holding the presenter's Talk button is push to talk again.** A Norwii BLE Presenter Dongle (3243:03f2) sends no
   button while its Talk button is held: it turns its gyro pointer on and streams mouse reports, mostly all zero, until
   the release, and the kernel drops those, so the hold never reached Kriya. Kriya Host now also reads the presenter's
   hidraw node on Linux (read only): three all-zero reports in a row are Talk down, the stream going quiet is Talk up.
   The hidraw node needs a udev rule once (Kriya Host's log prints it); without it a short press is still Talk.
-- **A Kriya Host clicker's presses reach the panel on screen after a restart (R15).** A press goes to the one panel tab
+- Kriya Host clicker, Norwii BLE Presenter Dongle (3243:03f2): holding ▼ turns Review mode on or off (the panel's
+  review button, one toggle per hold), and holding ▲ repeats the last reply as one plain F5. The GUI+Enter and
+  Alt+GUI+P that the dongle sends on a held ▲ no longer reach Kriya. The journal logs each hold to talk (down, and up
+  with how long it was held) and each ▲ / ▼ hold. A replay of an 18 s and a 9 s Talk hold is now a regression test.
+- **A Kriya Host clicker's presses reach the panel on screen after a restart.** A press goes to the one panel tab
   the user is at; a panel the launchpad keeps mounted but hidden said it was in view, so when its stream reconnected
-  after the desk's tab (as after the 0.4.9-dev.1 update) it took every press and dropped it. A panel now counts as in
+  after the desk's tab (as after an update) it took every press and dropped it. A panel now counts as in
   view only when it is on screen, and says so again whenever the launchpad shows or hides it.
+- Host workers on joined machines: a machine with a second Kriya Host (`KRIYA_HOST_HOME`, as `kriya-host join` sets
+  up when the machine is joined to another Kriya already) now reports the end of each Claude Code turn: its Stop hook
+  runs as that Kriya Host, so the finished report reaches the master's inbox, the folder is copied back and messages
+  are delivered. Before, the turn never ended for Kriya: no "[host worker … finished]", an empty copy-back in
+  /shared/host-jobs, and messages queued for a turn that never came. Kriya One sets it in the hook's
+  command, so machines with the current kriya-host are fixed with no update; a new kriya-host also sets it itself
+  (covers Windows).
+- A host worker that calls finish and keeps working stays "working" until its turn really ends; only then is it
+  "done", its folder copied back (with what it wrote after finish) and the master told, once. A message sent
+  meanwhile is typed into its turn, and a message to a finished worker resumes it. Claude Code on a
+  joined machine also may not read a second Kriya Host's folder (its key), like ~/.kriya-host.
+- Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
+  Host), e.g. "Workers running: 0 in this agent, 1 on build-box, 1 on desk", not "1 on the host".
 
 ## 0.4.8 (2026-12-02)
 
