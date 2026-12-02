@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The assistant's `service_add` takes a `health_path` too (e.g. /ready): its probe asks that path and the service it
+  adds keeps it, as Settings and `--health-path` already do (R7c).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
