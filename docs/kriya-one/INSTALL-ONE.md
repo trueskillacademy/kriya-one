@@ -175,7 +175,7 @@ kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kr
   shows. When the services in use need a port the container's firewall doesn't open yet, they offer the restart that
   opens it (`--yes`: restart without asking), as Settings → Restart. A token goes in on stdin only
   (`echo "$TOKEN" | kriya-one services add … --token-stdin`). Exit codes: 0 done, 1 refused or failed (a failed
-  `test` too), 2 a usage mistake. Windows' `kriya-one.ps1` doesn't have them yet.
+  `test` too), 2 a usage mistake. Windows' `kriya-one.ps1` has them too.
 - `vocab`, `brand`, `join-code` and `config --host-ports` (0.4.9) do the rest of a setup or a migration the same way,
   so it needs no clicking: `kriya-one vocab list > words.txt` on one Kriya One and `kriya-one vocab import words.txt`
   on another (the owner on the machine: no approval card, as Settings → Vocabulary); `brand --logo FILE` and
@@ -183,8 +183,8 @@ kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kr
   change the badge the installer set, so they recreate the container. `join-code` prints a code for Kriya Host and the
   commands to run on the machine to join (`--url`: the address it reaches this one at; default the public/HTTPS one).
   `config --host-ports` is Settings → Devices → Network: no recreate, the restart its firewall needs is offered (with
-  other `config` options, their recreate applies it). An image before 0.4.9 says it is older. Not in `kriya-one.ps1`
-  yet.
+  other `config` options, their recreate applies it). An image before 0.4.9 says it is older. Windows' `kriya-one.ps1`
+  has them too (0.4.10), with the same options and messages; its file goes in byte for byte (a logo is binary).
 - `status --json` (0.4.8) is one line of JSON for programs (the control app): name, display, docker, installed,
   saved, state, health, version, image, port, url, engine, pending, setupDone, kept, data, … With Docker not running it
   still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}`.

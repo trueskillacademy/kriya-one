@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab list|import FILE|- [--replace]`,
+  `kriya-one brand [--assistant-name] [--org] [--logo FILE|-] [--no-logo] [--display-name] [--accent]`,
+  `kriya-one join-code [--label] [--url]`, `kriya-one config --host-ports none|all|LIST` and
+  `config --display-name/--accent`, with the same behaviour and messages (a file goes in on stdin byte for byte; the
+  badge recreates the container; `--host-ports` offers the restart, or rides on a recreate). Its revision is 3, as
+  install.sh's; help and the cheat sheet list them.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one
