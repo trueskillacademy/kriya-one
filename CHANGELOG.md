@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Image builds: `.dockerignore` leaves out every local build and test artefact at any depth (`.ci-local/`,
+  `coverage/`, `dist/`, `node_modules/`, logs, `.env*`, keys and signing files, …), not only at the top, so an image
+  built from a normal worktree is clean; a test checks each `.gitignore` line has its counterpart, with Docker (R3).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
