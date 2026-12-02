@@ -97,6 +97,8 @@ button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; 
 .handoff .htext span { color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; }
 .hbtn { flex: none; border: 1px solid var(--ts-amber); background: var(--ts-amber); color: var(--ts-ink); border-radius: var(--ts-radius-full); padding: 7px 16px; font-weight: 600; font-size: 14px; cursor: pointer; min-height: 36px; }
 .hbtn.ghost { background: transparent; color: var(--ts-text); }
+.hbtn.ghost[aria-pressed="true"] { background: var(--ts-surface); }
+.hbtn:focus-visible { outline: 2px solid var(--ts-focus, var(--ts-amber)); outline-offset: 2px; }
 .hbtn:disabled { opacity: .6; cursor: default; }
 @media (max-width: 520px) { .ctlnote { white-space: normal; min-width: 0; } .handoff { flex-wrap: wrap; } .handoff .htext { flex-basis: calc(100% - 40px); } .hbtn { flex: 1; } .urlbar { min-width: 60px; } }
 /* browser_audio: the assistant turned the sound on; one tap here starts it (app/taptohear.js) */

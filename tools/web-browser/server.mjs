@@ -46,7 +46,7 @@ function stream(name) {
   if (!streams.has(name)) {
     let control = false;
     try { control = JSON.parse(fs.readFileSync(statePath('control', name), 'utf8')).on === true; } catch {}
-    streams.set(name, { name, viewers: new Set(), views: new Map(), cdp: null, page: null, dims: { w: 1280, h: 800 }, frame: null, url: '', title: '', up: null, last: null, control, watching: false, error: null, ground: null });
+    streams.set(name, { name, viewers: new Set(), views: new Map(), cdp: null, page: null, dims: { w: 1280, h: 800 }, frame: null, url: '', title: '', up: null, last: null, control, watching: false, error: null, ground: null, frameAt: 0, expectAt: 0, stale: 0, held: new Map(), mouse: { x: 0, y: 0 }, fixing: null });
     readEvent(name);
   }
   return streams.get(name);
@@ -65,7 +65,12 @@ async function attach(S, pg) {
   const c = await CDP.connect(pg.webSocketDebuggerUrl);
   S.cdp = c;
   S.page = pg;
+  S.held.clear(); // a new DevTools session presses nothing
   c.on('Page.screencastFrame', (p) => {
+    if (c.wedged) return; // a fault (tests): the frame is never acked, so no more come
+    if (S.cdp !== c) return;
+    S.frameAt = Date.now();
+    S.stale = 0;
     c.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
     S.dims = { w: p.metadata.deviceWidth, h: p.metadata.deviceHeight };
     S.frame = { d: p.data, w: S.dims.w, h: S.dims.h };
@@ -74,16 +79,46 @@ async function attach(S, pg) {
     for (const r of S.viewers) sse(r, 'frame', S.frame, max);
   });
   c.on('Page.frameNavigated', (p) => {
-    if (p.frame.parentId) return;
+    if (p.frame.parentId || S.cdp !== c) return;
     S.url = p.frame.url;
     broadcast(S, 'page', { url: S.url, title: S.title });
+    // 0.4.10 W1: a new document (often another renderer, for another site) gets a fresh screencast, and the watch
+    // loop checks that its frames come (else it reconnects): the view never stays on the old page.
+    recast(S, c);
   });
   c.on('close', () => { if (S.cdp === c) S.cdp = null; });
   await c.send('Page.enable');
+  S.expectAt = Date.now();
   await c.send('Page.startScreencast', castParams(S.name));
   S.url = pg.url;
   S.title = pg.title;
   broadcast(S, 'page', { url: S.url, title: S.title });
+}
+
+/** Restart the screencast on this connection (a navigation): the first frame of the new page is expected soon. */
+function recast(S, c) {
+  S.expectAt = Date.now();
+  c.send('Page.stopScreencast', {}, 3000).then(() => c.send('Page.startScreencast', castParams(S.name), 3000)).catch(() => {});
+}
+
+// How long a navigation (or a new screencast) may go without a frame before the view's connection is taken for
+// stale and made again; doubled after each try that brought nothing (a page that really doesn't paint), up to 30 s.
+const STALE_MS = Number(process.env.WEB_BROWSER_STALE_MS) || 3000;
+const stale = (S, t = Date.now()) => !!S.cdp && S.expectAt > S.frameAt && t - S.expectAt > Math.min(30_000, STALE_MS * 2 ** S.stale);
+
+/** A fresh DevTools session for the view (new screencast, new input): once at a time per session. */
+function reconnect(S, why) {
+  if (S.fixing) return S.fixing;
+  S.fixing = (async () => {
+    try {
+      const pg = await sessionPage(S.name);
+      console.log(`web-browser view ${S.name}: reconnecting (${why})`);
+      await attach(S, pg);
+    } finally {
+      S.fixing = null;
+    }
+  })();
+  return S.fixing;
 }
 
 // Follow the session's tab (it moves when a click opens a new tab), restart the browser if it died, report its state.
@@ -103,7 +138,10 @@ async function watch(S) {
         const pg = await sessionPage(S.name);
         if (S.error) broadcast(S, 'state', { closed: false, error: (S.error = null) });
         if (!S.cdp || S.cdp.closed || pg.id !== S.page?.id) await attach(S, pg);
-        else if (pg.title !== S.title || pg.url !== S.url) {
+        else if (stale(S)) {
+          S.stale++;
+          await reconnect(S, 'no frames since the page changed');
+        } else if (pg.title !== S.title || pg.url !== S.url) {
           S.title = pg.title;
           S.url = pg.url;
           broadcast(S, 'page', { url: S.url, title: S.title });
@@ -119,7 +157,9 @@ async function watch(S) {
     await new Promise((r) => setTimeout(r, 1000));
   }
   S.watching = false;
-  S.cdp?.close(); // nobody watching: stop the screencast
+  await releaseInput(S); // nobody watching: nobody holds a button or has control
+  if (S.control) setControl(S, false);
+  S.cdp?.close(); // and stop the screencast
   S.cdp = null;
   S.page = null;
 }
@@ -206,21 +246,60 @@ async function clickerScroll(S, b, watching = false) {
 }
 const userScrolls = queue(); // watch-mode scrolls, one after another per session
 
+// A fault for the tests (WEB_BROWSER_FAULTS=1): the connection keeps its socket but Input.* is never answered (it
+// times out) and frames stop.
+function wedgeCdp(c) {
+  c.wedged = true;
+  const send = c.send.bind(c);
+  c.send = (method, params, timeout = 20000, sid) => (/^Input\./.test(method) ? new Promise((_, reject) => setTimeout(() => reject(new Error(`${method} timed out`)), timeout)) : send(method, params, timeout, sid));
+}
+
 // ---------------------------------------------------------------- input from the viewer (to its session's tab only)
-async function input(S, m) {
+// 0.4.10 W1: an input event the tab doesn't answer within INPUT_MS means the view's DevTools session went stale (it
+// still points at the old renderer): it is made again (reconnect) and the event sent once more, instead of every
+// event waiting 20 s behind the one before. Buttons the view pressed are tracked, so a hand-back (or a press released
+// outside the view) never leaves one held in the page.
+const INPUT_MS = Number(process.env.WEB_BROWSER_INPUT_MS) || 2500;
+async function inputCmd(S, method, params) {
+  for (let i = 0; ; i++) {
+    const c = S.cdp;
+    if (!c || c.closed) throw new Error('not connected');
+    try {
+      return await c.send(method, params, INPUT_MS);
+    } catch (e) {
+      if (i || !/timed out/.test(e.message) || S.cdp !== c) throw e;
+      await reconnect(S, `${method} timed out`);
+    }
+  }
+}
+
+/** Let go of every button the view still holds in the page (hand-back, control off, the last viewer gone). */
+async function releaseInput(S) {
   const c = S.cdp;
-  if (!c || c.closed) throw new Error('not connected');
+  for (const [button, at] of [...S.held]) {
+    S.held.delete(button);
+    if (c && !c.closed) await c.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button, clickCount: 1 }, INPUT_MS).catch(() => {});
+  }
+}
+
+async function input(S, m) {
+  if (!S.cdp || S.cdp.closed) throw new Error('not connected');
   const { w, h } = S.dims;
   const mods = Number(m.mods) || 0;
   if (m.t === 'mouse') {
     const p = { type: m.type ?? 'mouseMoved', x: Number(m.x) * w, y: Number(m.y) * h, button: m.button ?? 'none', clickCount: Number(m.clicks) || 0, modifiers: mods };
     if (p.type === 'mouseWheel') Object.assign(p, { deltaX: Number(m.dx) || 0, deltaY: Number(m.dy) || 0 });
-    return c.send('Input.dispatchMouseEvent', p);
+    if (p.type === 'mousePressed') S.held.set(p.button, { x: p.x, y: p.y });
+    if (p.type === 'mouseReleased') S.held.delete(p.button);
+    // A move that times out isn't sent again (the next one says where the pointer is); a press or release is.
+    if (p.type === 'mouseMoved') return S.cdp.send('Input.dispatchMouseEvent', p, INPUT_MS).catch((e) => (/timed out/.test(e.message) ? reconnect(S, 'Input.dispatchMouseEvent timed out') : Promise.reject(e)));
+    return inputCmd(S, 'Input.dispatchMouseEvent', p);
   }
-  if (m.t === 'text' && typeof m.text === 'string') return c.send('Input.insertText', { text: m.text.slice(0, 4000) });
+  const c = S.cdp;
+  if (m.t === 'text' && typeof m.text === 'string') return inputCmd(S, 'Input.insertText', { text: m.text.slice(0, 4000) });
   if (m.t === 'key') {
     const ev = keyEvents(String(m.key ?? ''), mods);
-    if (ev) for (const e of ev) await c.send('Input.dispatchKeyEvent', e);
+    if (ev) for (const e of ev) await inputCmd(S, 'Input.dispatchKeyEvent', e);
     return;
   }
   if (m.t === 'nav' && m.url) return c.send('Page.navigate', { url: normUrl(m.url) });
@@ -279,8 +358,11 @@ async function handle(req, res) {
     }
     if (p === '/api/input' && req.method === 'POST') {
       const b = await readBody(req);
-      for (const m of Array.isArray(b.events) ? b.events : [b]) await input(S, m).catch(() => {});
-      return json(res, 200, { ok: true });
+      // Moves queued behind a slow event: only the last of a run of them matters.
+      const events = (Array.isArray(b.events) ? b.events : [b]).filter((m, i, a) => !(m?.t === 'mouse' && m.type === 'mouseMoved' && a[i + 1]?.t === 'mouse' && a[i + 1].type === 'mouseMoved'));
+      let failed = 0;
+      for (const m of events) await input(S, m).catch(() => void failed++);
+      return json(res, 200, { ok: !failed, failed });
     }
     if (p === '/api/scroll' && req.method === 'POST') {
       // The clicker's scroll in the live view (item 102): a wheel at the user's pointer (else the topmost scroll
@@ -301,8 +383,26 @@ async function handle(req, res) {
         }));
       } catch (e) { return json(res, 502, { error: e.message }); }
     }
+    if (p === '/api/_fault' && req.method === 'POST' && process.env.WEB_BROWSER_FAULTS === '1') {
+      // Tests only: the view's connection to the tab stops answering (no frames acked, input never answered), as a
+      // stale DevTools session does (0.4.10 W1).
+      const b = await readBody(req);
+      if (b.kind !== 'wedge' || !S.cdp) return json(res, 400, { error: 'kind: wedge, with a connected view' });
+      wedgeCdp(S.cdp);
+      return json(res, 200, { ok: true });
+    }
     if (p === '/api/control' && req.method === 'POST') {
-      setControl(S, (await readBody(req)).on);
+      const on = (await readBody(req)).on;
+      if (!on) await releaseInput(S);
+      setControl(S, on);
+      return json(res, 200, { control: S.control });
+    }
+    if (p === '/api/handback' && req.method === 'POST') {
+      // 0.4.10 W1: the hand-off ended (on this device or another): let go of every button and of control, and start the
+      // view's connection (screencast and input) afresh for whatever the assistant does next.
+      await releaseInput(S);
+      setControl(S, false);
+      if (S.viewers.size) await reconnect(S, 'handed back').catch(() => {});
       return json(res, 200, { control: S.control });
     }
     if (p === '/api/restart' && req.method === 'POST') {
@@ -319,7 +419,7 @@ async function handle(req, res) {
       }
       return json(res, 200, await groundingState(name));
     }
-    if (p === '/api/status') return json(res, 200, { session: name, browser: await running(), private: !!getSession(name)?.private, audio: { on: audioFor(name), request: readSound(STATE, name), views: [...S.views.values()], listeners: audio.listeners(name), encoding: audio.encoding(name), skipped: audio.skipped(name), screencast: { quality: castParams(name).quality, everyNthFrame: castParams(name).everyNthFrame } }, url: S.url, title: S.title, viewers: S.viewers.size, grounding: await groundingState(name), control: S.control, downloads: dlState(name) });
+    if (p === '/api/status') return json(res, 200, { session: name, browser: await running(), private: !!getSession(name)?.private, audio: { on: audioFor(name), request: readSound(STATE, name), views: [...S.views.values()], listeners: audio.listeners(name), encoding: audio.encoding(name), skipped: audio.skipped(name), screencast: { quality: castParams(name).quality, everyNthFrame: castParams(name).everyNthFrame } }, url: S.url, title: S.title, viewers: S.viewers.size, held: [...S.held.keys()], frame_age_ms: S.frameAt ? Date.now() - S.frameAt : null, grounding: await groundingState(name), control: S.control, downloads: dlState(name) });
     return json(res, 404, { error: 'not found' });
   }
   const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));

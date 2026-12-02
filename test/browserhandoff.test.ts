@@ -97,6 +97,21 @@ test('reminders re-notify; the timeout gives up and tells the inbox', async () =
   assert.equal(updates.pendingUpdates().filter((x) => x.kind === 'handoff').length, 0);
 });
 
+test('0.4.10 W3: one chat line for the whole hand-off: reminders, a second ask and the end change it in place', async () => {
+  const before = store.chatMessages(4000).length;
+  const r = bh.start({ session: 'w3', reason: 'sign in, then hand back', remind_min: 0.005 }, master); // 0.3 s
+  await sleep(450);
+  bh.start({ session: 'w3', reason: 'sign in, then hand back (again)' }, master);
+  await bh.done(r.id, 'Panel user');
+  const lines = store.chatMessages(4000).slice(before).filter((m) => m.meta?.kind === 'browser-handoff');
+  assert.equal(lines.length, 1, 'one line');
+  assert.equal(lines[0]!.text, 'Browser handed back (w3): sign in, then hand back (again)');
+  assert.equal(lines[0]!.meta!.status, 'done');
+  assert.equal(lines[0]!.meta!.handoff, r.id);
+  assert.ok((lines[0]!.meta!.reminders as number) >= 1, 'the reminder changed the line, it added none');
+  inbox.drain();
+});
+
 test('cancel withdraws it without an inbox item; a restart resumes the timers', async () => {
   bh.start({ session: 'main', reason: 'x' }, master);
   assert.match((await bh.cancel('main')).text, /cancelled/);

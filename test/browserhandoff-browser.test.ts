@@ -10,8 +10,8 @@ import { agentPorts, freePort, killPidFile, tmpDir } from './harness.ts';
 
 // The browser hand-off end to end (docs/BROWSER-HANDOFF.md): a real agent server with the web-browser tool, its MCP
 // server driven as the master would, its own headless Chromium, and two devices in Playwright (a desktop panel and a
-// phone). browser_handoff → the desktop panel shows the banner and a system notification, the phone's update carries
-// the link → the link on the phone opens the session's live view in take-control mode → the user ticks the check in
+// phone). browser_handoff → the desktop panel's live view shows the one banner (no system notification while the
+// panel is in view: 0.4.10 W3), the phone's update carries the link → the link on the phone opens the session's live view in take-control mode → the user ticks the check in
 // the page through the live view → "Done, hand back" → "[browser handoff done · main]" in the master's inbox, the
 // banner and the phone's notification gone, and the page shows what the user did. Screenshots (light, dark, phone) to
 // $SCREENSHOT_DIR when set.
@@ -114,13 +114,16 @@ test('notify → open the live view on the phone in take-control mode → the us
   assert.match(said, /^handed over to the user \(hand-off (bh[a-z0-9]{6})\)/);
   const id = said.match(/hand-off (bh[a-z0-9]{6})/)![1]!;
 
-  // 1. Notified: the desktop panel's banner and system notification, the phone's update with the link, the chat.
-  const banner = desk.locator('#bh-banner');
+  // 1. Notified: the desktop panel's live view shows the banner (the panel is in view: no system notification), the
+  // phone's update has the link, the chat has its line.
+  const deskView = (await (await desk.waitForSelector('iframe[src*="/tools/web-browser/app/"]', { timeout: 15_000 })).contentFrame())!;
+  const banner = deskView.locator('#handoff');
   await banner.waitFor({ timeout: 10_000 });
-  assert.match(await banner.innerText(), /The browser needs you/);
-  assert.match(await banner.innerText(), /tick “I am not a robot” on the sign-in page · session main/);
+  assert.match(await banner.innerText(), /The assistant needs you/);
+  assert.match(await banner.innerText(), /tick “I am not a robot” on the sign-in page/);
+  assert.equal(await desk.locator('#bh-banner').count(), 0, 'no second banner in the panel');
   const notes = await desk.evaluate(() => (window as any).__notes);
-  assert.deepEqual(notes, [{ title: 'The browser needs you', body: `${REASON} (session main)` }]);
+  assert.deepEqual(notes, [], 'no system notification while the panel is in view');
   const upd = (await json('/api/voice/updates')).updates.find((u: any) => u.kind === 'handoff');
   assert.deepEqual(upd.handoff, { id, session: 'main', reason: REASON, link: `/?handoff=${id}`, agent: null });
   assert.equal(upd.text, `I need you in the browser: ${REASON}`);
@@ -132,7 +135,8 @@ test('notify → open the live view on the phone in take-control mode → the us
   await until(() => phone.evaluate(() => document.body.dataset.mtab === 'canvas'), 'the phone shows the canvas');
   const frameEl = await phone.waitForSelector('iframe[src*="/tools/web-browser/app/"]', { timeout: 15_000 });
   const frame = (await frameEl.contentFrame())!;
-  await frame.waitForSelector('#ctl.on', { timeout: 15_000 });
+  await frame.waitForSelector('#stage.ctl', { timeout: 15_000 });
+  assert.equal(await frame.locator('#htake').innerText(), 'Stop control', 'the bar\'s button gives control back');
   assert.equal(await frame.locator('#handoff').isVisible(), true, 'the hand-off bar in the live view');
   assert.match(await frame.locator('#hreason').innerText(), /I am not a robot/);
   assert.equal(phone.url(), `${BASE}/`, 'the link is consumed (a reload does not take control again)');
@@ -149,11 +153,11 @@ test('notify → open the live view on the phone in take-control mode → the us
   // 4. Done, hand back.
   await frame.locator('#hdone').click();
   await frame.waitForSelector('#handoff', { state: 'hidden' });
-  assert.equal(await frame.locator('#ctl.on').count(), 0, 'control is handed back too');
+  assert.equal(await frame.locator('#stage.ctl').count(), 0, 'control is handed back too');
   const item = await until(() => (state().inbox ?? []).find((i: any) => i.from === 'browser handoff done · main'), 'the inbox item');
   assert.match(item.text, /^The user handed the browser back after: tick “I am not a robot” on the sign-in page\. The page is now 127\.0\.0\.1\. Carry on with the task\.$/);
   assert.equal((await json(`/api/browser-handoffs/${id}`)).status, 'done');
-  await banner.waitFor({ state: 'detached', timeout: 10_000 });
+  await banner.waitFor({ state: 'hidden', timeout: 10_000 });
   assert.equal((await json('/api/voice/updates')).updates.filter((u: any) => u.kind === 'handoff').length, 0, 'the phone notification is cleared');
   assert.ok(fs.readFileSync(path.join(HOME, 'state', 'chat.jsonl'), 'utf8').includes('Browser handed back (main)'));
 });
@@ -166,18 +170,18 @@ test('dark theme, phone banner, and a reminder re-notifies; the agent can withdr
   await dark.waitForSelector('#composer, #input, textarea', { timeout: 15_000 });
   const said = await tool('browser_handoff', { reason: 'approve the sign-in on your phone', remind_min: 0.02 }); // 1.2 s
   const id = said.match(/hand-off (bh[a-z0-9]{6})/)![1]!;
-  await dark.locator('#bh-banner').waitFor();
-  await phoneDark.locator('#bh-banner').waitFor();
-  await shot(dark, 'handoff-banner-desktop-dark.png');
-  await shot(phoneDark, 'handoff-banner-phone-dark.png');
-  // The live view's bar in dark.
+  // The live view's bar in dark; the phone (chat tab) has the one chat line, with a link to the live view.
   const frame = (await (await dark.waitForSelector('iframe[src*="/tools/web-browser/app/"]')).contentFrame())!;
   await frame.locator('#handoff').waitFor();
+  await phoneDark.locator('.msg.event.browser-handoff.waiting').waitFor();
   await shot(dark, 'handoff-liveview-desktop-dark.png');
-  await until(async () => (await dark.evaluate(() => (window as any).__notes.length)) >= 2, 'a reminder notification');
-  assert.equal(await dark.evaluate(() => (window as any).__notes[1].title), 'Still waiting for you in the browser');
+  await shot(phoneDark, 'handoff-chatline-phone-dark.png');
+  // A reminder updates the bar (no notification while the panel is in view).
+  await until(async () => /Reminder/.test(await frame.locator('#htitle').innerText()), 'the reminder in the bar');
+  assert.deepEqual(await dark.evaluate(() => (window as any).__notes), []);
   assert.match(await tool('browser_handoff', { cancel: true }), /cancelled/);
-  await dark.locator('#bh-banner').waitFor({ state: 'detached' });
+  await frame.locator('#handoff').waitFor({ state: 'hidden' });
+  await until(async () => /withdrawn/.test(await phoneDark.locator('.msg.event.browser-handoff').last().innerText()), 'the chat line says it was withdrawn');
   assert.equal((await json(`/api/browser-handoffs/${id}`)).status, 'cancelled');
   assert.equal((state().inbox ?? []).filter((i: any) => i.from.startsWith('browser handoff') && i.text.includes('approve the sign-in')).length, 0, 'no inbox item for a withdrawn one');
 });

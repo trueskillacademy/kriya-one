@@ -1,51 +1,19 @@
 // Browser hand-offs in the panel (docs/BROWSER-HANDOFF.md). The assistant's browser needs the user (a CAPTCHA, a
-// code): server/browserhandoff.ts sends `browser-handoff` events. While one waits, a banner at the top says what for,
-// with "Open live view" and "Done, hand back"; a new one (or a reminder) also shows a system notification where this
-// panel can (the UPA Desk shell's notify, else the browser's Notification when allowed and not embedded: inside the
-// launchpad, the launchpad notifies). The notification's link (?handoff=<id>, or the launchpad's upa:browser-handoff
-// message) opens the session's live view on this device and puts it in take-control mode.
+// code): server/browserhandoff.ts sends `browser-handoff` events. 0.4.10 W3: ONE settled place for it. The session's
+// live view on the canvas carries the only banner (what to do, Take control, Dictate secret, Done / hand back; a
+// reminder updates it), and the chat has one quiet line (web/app/chat.js, with a link to the live view). The panel
+// itself adds nothing on screen: no card, no toast, no updates pill (web/app/updates.js leaves kind "handoff" to the
+// phone). A system notification (the UPA Desk shell's notify, else the browser's Notification where allowed and not
+// embedded: inside the launchpad, the launchpad notifies) only while this panel is NOT visible, one per hand-off,
+// replaced by its reminders (the same tag). Its link (?handoff=<id>, or the launchpad's upa:browser-handoff message)
+// opens the session's live view on this device and puts it in take-control mode.
 
-const S = { list: new Map(), dismissed: new Set(), ctx: null, el: null };
+const S = { list: new Map(), ctx: null };
 const embedded = window.parent !== window;
 
-function esc(t) {
-  return String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-}
-
-function render() {
-  const waiting = [...S.list.values()].filter((h) => h.status === 'waiting' && !S.dismissed.has(h.id)).sort((a, b) => b.at.localeCompare(a.at));
-  if (!waiting.length) {
-    S.el?.remove();
-    S.el = null;
-    return;
-  }
-  const h = waiting[0];
-  if (!S.el) {
-    S.el = document.createElement('div');
-    S.el.id = 'bh-banner';
-    S.el.className = 'bh-banner';
-    S.el.setAttribute('role', 'alert');
-    document.body.append(S.el);
-  }
-  const ask = !embedded && 'Notification' in window && Notification.permission === 'default';
-  S.el.dataset.handoff = h.id;
-  S.el.innerHTML = `<span class="bh-hand" aria-hidden="true">✋</span>
-    <div class="bh-text"><b>The browser needs you${waiting.length > 1 ? ` (${waiting.length})` : ''}</b><span>${esc(h.reason)} · session ${esc(h.session)}</span></div>
-    <button type="button" class="bh-btn" name="bh-open">Open live view</button>
-    <button type="button" class="bh-btn" name="bh-dictate" title="Say a password or code letter by letter: typed into the page, never seen by the assistant">🎙 Dictate secret</button>
-    <button type="button" class="bh-btn primary" name="bh-done">Done, hand back</button>
-    ${ask ? '<button type="button" class="bh-btn ghost" name="bh-notify" title="Show a notification on this device when the browser needs you">Notify me</button>' : ''}
-    <button type="button" class="bh-x" name="bh-dismiss" aria-label="Hide (it keeps waiting)" title="Hide (it keeps waiting)">✕</button>`;
-  S.el.querySelector('[name=bh-open]').onclick = () => openHandoff(h.id);
-  S.el.querySelector('[name=bh-done]').onclick = () => handBack(h.id);
-  S.el.querySelector('[name=bh-dictate]').onclick = () => S.ctx.dictate?.(h.session);
-  S.el.querySelector('[name=bh-dismiss]').onclick = () => (S.dismissed.add(h.id), render());
-  const n = S.el.querySelector('[name=bh-notify]');
-  if (n) n.onclick = () => Notification.requestPermission().then(render, render);
-}
-
-/** A system notification for a new hand-off or a reminder. */
+/** A system notification for a new hand-off or a reminder: only when the panel is out of sight. */
 function notify(h) {
+  if (document.visibilityState === 'visible') return;
   const title = h.reminders ? 'Still waiting for you in the browser' : 'The browser needs you';
   const body = `${h.reason} (session ${h.session})`;
   try {
@@ -55,6 +23,9 @@ function notify(h) {
     n.onclick = () => (window.focus(), n.close(), openHandoff(h.id));
   } catch {}
 }
+
+/** The web-browser live view frames of this panel (any hand-off's item). */
+const liveViews = () => [...document.querySelectorAll('iframe')].filter((f) => (f.getAttribute('src') ?? '').includes('/tools/web-browser/app/'));
 
 /** Put the live view of the hand-off's item in take-control mode: ask its frame until it answers (it may be loading). */
 function takeControl(h) {
@@ -66,7 +37,7 @@ function takeControl(h) {
   addEventListener('message', ack);
   const ask = () => {
     if (done || Date.now() > until) return removeEventListener('message', ack);
-    for (const f of document.querySelectorAll('iframe')) {
+    for (const f of liveViews()) {
       if ((f.getAttribute('src') ?? '').includes(`item=${h.item}`)) f.contentWindow?.postMessage({ upa: 'browser-handoff-take', id: h.id }, '*');
     }
     setTimeout(ask, 400);
@@ -74,6 +45,7 @@ function takeControl(h) {
   ask();
 }
 
+/** Show the hand-off's live view on this device (the canvas, its item focused) in take-control mode. */
 export async function openHandoff(id) {
   const { api, focusItem, toast, reveal } = S.ctx;
   let h;
@@ -83,45 +55,33 @@ export async function openHandoff(id) {
     return toast(`Hand-off: ${e.message}`);
   }
   S.list.set(h.id, h);
-  render();
   if (h.status !== 'waiting') return toast(h.status === 'done' ? 'Already handed back' : `That hand-off ${h.status === 'timeout' ? 'timed out' : 'was withdrawn'}`);
   if (!h.item) return toast('The live view was closed: ask the assistant to show the browser');
-  // The live view has its own hand-off bar: no second one over it on this device.
-  S.dismissed.add(h.id);
-  render();
   reveal('canvas');
   focusItem(h.item);
   takeControl(h);
 }
 
-async function handBack(id) {
-  try {
-    await S.ctx.api(`/api/browser-handoffs/${id}/done`, {});
-    S.ctx.toast('Handed back to the assistant');
-  } catch (e) {
-    S.ctx.toast(`Could not hand back: ${e.message}`);
-  }
-}
+/** Is a hand-off waiting in this browser session (its live view's banner is then where to act)? */
+export const handoffWaiting = (session) => [...S.list.values()].some((h) => h.status === 'waiting' && h.session === session);
+const changed = () => dispatchEvent(new Event('kriya:browser-handoff'));
 
-/** The `browser-handoff` event (app.js). */
+/** The `browser-handoff` event (app.js): a new one or a reminder notifies, when the panel is out of sight. */
 export function onBrowserHandoff(e) {
   const h = e.handoff;
   if (!h?.id) return;
   const prev = S.list.get(h.id);
   S.list.set(h.id, h);
-  if (h.status === 'waiting' && (!prev || h.reminders > prev.reminders)) {
-    S.dismissed.delete(h.id);
-    notify(h);
-  }
-  render();
+  if (h.status === 'waiting' && (!prev || h.reminders > prev.reminders)) notify(h);
+  if (prev?.status !== h.status) changed();
 }
 
-/** Boot: the hand-offs waiting now, then a link that names one (?handoff=), and the launchpad's message. */
+/** Boot: the hand-offs waiting now, a link that names one (?handoff=), and the messages of the launchpad and the live view. */
 export function initBrowserHandoffs(ctx) {
   S.ctx = ctx;
   ctx.api('/api/browser-handoffs?status=waiting').then((r) => {
     for (const h of r.handoffs ?? []) S.list.set(h.id, h);
-    render();
+    changed();
   }, () => {});
   const q = new URLSearchParams(location.search);
   const id = q.get('handoff');
@@ -135,7 +95,9 @@ export function initBrowserHandoffs(ctx) {
     when();
   }
   addEventListener('message', (e) => {
-    if (e.source !== window.parent || e.data?.type !== 'upa:browser-handoff' || !/^bh[a-z0-9]{6}$/.test(e.data.id ?? '')) return;
-    openHandoff(e.data.id);
+    const d = e.data;
+    if (e.source === window.parent && d?.type === 'upa:browser-handoff' && /^bh[a-z0-9]{6}$/.test(d.id ?? '')) return void openHandoff(d.id);
+    // The live view's "Dictate secret": the panel's secure dictation for that browser session (web/dictate.js).
+    if (d?.upa === 'browser-handoff-dictate' && typeof d.session === 'string' && /^[a-z0-9][a-z0-9_-]{0,39}$/.test(d.session) && liveViews().some((f) => f.contentWindow === e.source)) S.ctx.dictate?.(d.session);
   });
 }

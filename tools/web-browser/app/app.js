@@ -185,23 +185,36 @@ function showMark(m) {
 }
 
 // ---------------------------------------------------------------- take control
+// One batch in flight at a time; a move replaces the move queued before it (only where the pointer is now matters), and
+// a batch that gets no answer in 10 s is given up (the backend reconnects a stale tab: 0.4.10 W1), so input never
+// stays stuck behind it.
 let queue = [], flushing = false;
+const isMove = (e) => e?.t === 'mouse' && e.type === 'mouseMoved';
 async function send(ev) {
-  queue.push(ev);
+  if (isMove(ev) && isMove(queue.at(-1))) queue[queue.length - 1] = ev;
+  else queue.push(ev);
   if (flushing) return;
   flushing = true;
   while (queue.length) {
     const events = queue; queue = [];
-    await fetch(api('input'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events }) }).catch(() => {});
+    await fetch(api('input'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events }), signal: AbortSignal.timeout(10_000) }).catch(() => {});
   }
   flushing = false;
 }
+// The buttons pressed in the page from here and not yet released: let go when control ends, or the press is cancelled.
+const held = new Map();
+function letGo() {
+  for (const [button, p] of held) send({ t: 'mouse', type: 'mouseReleased', ...p, button, clicks: 1, mods: 0 });
+  held.clear();
+}
 function setCtl(on, tell = true) {
+  if (!on) letGo();
   V.ctl = on;
   $('ctl').classList.toggle('on', on);
-  // During a hand-off "Done, hand back" ends it; this button only stops forwarding the clicks.
-  $('ctl').textContent = on ? ($('handoff').hidden ? 'Hand back' : 'Stop control') : 'Take control';
-  if (!$('handoff').hidden) $('htake').hidden = on;
+  $('ctl').textContent = on ? 'Hand back' : 'Take control';
+  // During a hand-off the bar's own button takes and gives back control (the header's is hidden then: one of each).
+  $('htake').textContent = on ? 'Stop control' : 'Take control';
+  $('htake').setAttribute('aria-pressed', String(on));
   stage.classList.toggle('ctl', on);
   $('ctlnote').hidden = !on;
   if (on) stage.focus();
@@ -213,12 +226,20 @@ const mods = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 
 const pos = (e) => { const r = img.getBoundingClientRect(); return { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
 const BTN = ['left', 'middle', 'right'];
 // Only with control (item 104: watching, the clicker's scroll is the one input that passes; watchscroll.js).
+// The pointer is captured while pressed, so a release outside the image (a drag onto the bar) still reaches the page.
 img.addEventListener('pointerdown', (e) => {
   if (!passes('mouse', V)) return;
   e.preventDefault(); stage.focus();
+  try { img.setPointerCapture(e.pointerId); } catch {}
+  held.set(BTN[e.button] || 'left', pos(e));
   send({ t: 'mouse', type: 'mousePressed', ...pos(e), button: BTN[e.button] || 'left', clicks: e.detail || 1, mods: mods(e) });
 });
-img.addEventListener('pointerup', (e) => { if (passes('mouse', V)) send({ t: 'mouse', type: 'mouseReleased', ...pos(e), button: BTN[e.button] || 'left', clicks: e.detail || 1, mods: mods(e) }); });
+img.addEventListener('pointerup', (e) => {
+  const button = BTN[e.button] || 'left';
+  if (!held.delete(button) && !passes('mouse', V)) return;
+  send({ t: 'mouse', type: 'mouseReleased', ...pos(e), button, clicks: e.detail || 1, mods: mods(e) });
+});
+img.addEventListener('pointercancel', letGo);
 img.addEventListener('pointermove', (e) => {
   if (!passes('mouse', V) || performance.now() - V.lastMove < 50) return;
   V.lastMove = performance.now();
@@ -285,19 +306,32 @@ $('reload').onclick = () => send({ t: 'reload' });
 $('urlform').onsubmit = (e) => { e.preventDefault(); const v = $('url').value.trim(); if (v) send({ t: 'nav', url: v }); $('url').blur(); };
 
 // ---------------------------------------------------------------- hand-off (browser_handoff, docs/BROWSER-HANDOFF.md)
-// The item's state carries {handoff: {id, reason, status}} while the assistant waits for the user. The panel opened from
-// the notification's link asks this view to take control ({upa: 'browser-handoff-take'}); "Done, hand back" tells the
-// agent server (same origin as the panel: its login cookie), which puts the inbox item for the assistant.
+// The item's state carries {handoff: {id, reason, status, reminders}} while the assistant waits for the user. This bar
+// is the one place it shows while the panel is in view (0.4.10 W3): what to do, Take control (it toggles), Dictate
+// secret (the panel's secure dictation, asked with {upa: 'browser-handoff-dictate'}) and Done, hand back. A reminder
+// updates the bar's title. The panel opened from the notification's link asks this view to take control
+// ({upa: 'browser-handoff-take'}); "Done, hand back" tells the agent server (same origin as the panel: its login
+// cookie), which puts the inbox item for the assistant.
 const H = { id: null, taking: false };
+const embedded = window.parent !== window;
 function showHandoff(h) {
   const waiting = h?.status === 'waiting';
   const was = H.id;
   H.id = waiting ? h.id : null;
   $('handoff').hidden = !waiting;
+  $('ctl').hidden = waiting;
   if (waiting) {
-    $('hreason').textContent = h.reason || '';
-    $('htake').hidden = V.ctl;
-  } else if (was && V.ctl) setCtl(false);
+    const n = Number(h.reminders) || 0;
+    const title = n ? `Reminder: the assistant is still waiting for you${n > 1 ? ` (${n}×)` : ''}` : 'The assistant needs you';
+    if ($('htitle').textContent !== title) $('htitle').textContent = title;
+    if ($('hreason').textContent !== (h.reason || '')) $('hreason').textContent = h.reason || '';
+    $('hdict').hidden = !embedded;
+  } else if (was) {
+    // Ended (here, on another device, timed out or withdrawn): control goes back, and the backend lets go of any
+    // button and starts the view's connection afresh (0.4.10 W1: the view froze on the old page after a hand-off).
+    if (V.ctl) setCtl(false);
+    fetch(api('handback'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+  }
 }
 async function handBack() {
   if (!H.id) return;
@@ -305,7 +339,6 @@ async function handBack() {
   try {
     const r = await fetch(`/api/browser-handoffs/${H.id}/done`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
-    if (V.ctl) setCtl(false);
     showHandoff(null);
     $('action').textContent = 'Handed back to the assistant';
   } catch (e) {
@@ -315,12 +348,12 @@ async function handBack() {
   }
 }
 $('hdone').onclick = handBack;
-$('htake').onclick = () => { setCtl(true); $('htake').hidden = true; };
+$('htake').onclick = () => setCtl(!V.ctl);
+$('hdict').onclick = () => window.parent.postMessage({ upa: 'browser-handoff-dictate', id: H.id, session: V.session }, '*');
 addEventListener('message', (e) => {
   const m = e.data;
   if (m?.upa !== 'browser-handoff-take') return;
   if (!V.ctl) setCtl(true);
-  $('htake').hidden = true;
   e.source?.postMessage({ upa: 'browser-handoff-taken', id: m.id }, '*');
 });
 
