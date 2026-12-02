@@ -11,10 +11,12 @@ import { playListening } from './cue.js';
 import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
+import { tagVoice, voiceProblem } from './voiceerror.js';
 import { asrLoadingText, asrReady, heavyAsrNow, onVoiceStatus, voiceStatusNow, warmVoice } from './voicestatus.js';
 
 // progress: 0…1 while the final recording uploads, else null. warn: '2 minutes left' near the end of a long take.
-export const voice = { state: 'idle', target: null, live: '', status: '', hint: '', startedAt: 0, level: [], progress: null, warn: '' };
+// detail: a failure's technical words, behind "details" in the overlay (0.4.9 R10b: status and hint are plain words).
+export const voice = { state: 'idle', target: null, live: '', status: '', hint: '', detail: '', startedAt: 0, level: [], progress: null, warn: '' };
 const listeners = new Set();
 export const onVoice = (f) => (listeners.add(f), () => listeners.delete(f));
 function set(p) {
@@ -68,8 +70,12 @@ export const micAvailable = () => window.isSecureContext && !!navigator.mediaDev
 
 let httpsUrl = null;
 let statusAsked = null;
+let servers = null; // {asr: {label, machine}, tts: …}: the voice servers, named when one fails (0.4.9 R10b)
+/** The voice servers and their machines, as the last /api/voice/status said (web/voicefailed.js names them too). */
+export const voiceServers = () => servers;
 function applyStatus(j) {
   browser.configure(j);
+  servers = j?.servers && typeof j.servers === 'object' ? j.servers : null;
   httpsUrl = j.httpsUrl ?? '';
   if (Number(j.maxTakeS) > 0) maxTakeS = Number(j.maxTakeS);
 }
@@ -98,12 +104,17 @@ async function httpsHint() {
   return httpsUrl ? `Open ${httpsUrl}` : 'Open the assistant over HTTPS (the control panel\'s HTTPS link) or on localhost.';
 }
 
-function flash(status, hint = '', ms = 2500) {
-  set({ state: 'idle', status, hint, progress: null });
+function flash(status, hint = '', ms = 2500, detail = '') {
+  set({ state: 'idle', status, hint, detail, progress: null });
   // The take is over (sent, cancelled or failed): what the agent said meanwhile plays now.
   if (held.length) void releaseHeld();
   clearTimeout(rec.hideT);
-  rec.hideT = setTimeout(() => voice.state === 'idle' && set({ target: null, live: '', status: '', hint: '' }), ms);
+  rec.hideT = setTimeout(() => voice.state === 'idle' && set({ target: null, live: '', status: '', hint: '', detail: '' }), ms);
+}
+/** The overlay's "details" is open (web/app/voice-ui.js): the line stays until it is closed, then goes after a moment. */
+export function holdFlash(open) {
+  clearTimeout(rec.hideT);
+  if (!open && voice.state === 'idle') rec.hideT = setTimeout(() => voice.state === 'idle' && set({ target: null, live: '', status: '', hint: '', detail: '' }), 2500);
 }
 
 export function encodeWav(chunks, rate, out = 16000) {
@@ -161,7 +172,10 @@ export async function transcribe(audio, { onProgress, onSent, detached } = {}) {
     onProgress?.(audio.size, audio.size);
     onSent?.();
     fallbackNotice(); // after onSent: its hint would replace the notice
-    return browser.transcribeBlob(audio);
+    // This browser's engine failed (a trap, stuck, no model): tagged, so the take says so in plain words (R10b).
+    return browser.transcribeBlob(audio).catch((e) => {
+      throw tagVoice(e, { where: 'browser', half: 'asr' });
+    });
   };
   if (browser.here('asr')) return here();
   return toServer(audio, { onProgress, onSent, detached }).catch((e) => {
@@ -185,7 +199,7 @@ function toServer(audio, { onProgress, onSent, detached }) {
       rec.xhrs.delete(x);
       const j = x.response ?? {};
       if (x.status >= 200 && x.status < 300) resolve(String(j.text ?? '').trim());
-      else reject(Object.assign(new Error(x.status ? (j.error ?? `HTTP ${x.status}`) : 'Upload stopped (network)'), { down: x.status === 503 || x.status === 504 }));
+      else reject(Object.assign(new Error(x.status ? (j.error ?? `HTTP ${x.status}`) : 'Upload stopped (network)'), { down: x.status === 503 || x.status === 504, where: 'server', half: 'asr', status: x.status }));
     };
     x.send(audio);
   });
@@ -535,7 +549,7 @@ export async function stopListening(accept, why) {
         if (browser.browserOn() && !asrReady()) {
           waitAsr = onVoiceStatus((st) => {
             if (gone() || asrReady()) return void (waitAsr?.(), (waitAsr = null), !gone() && set({ status: 'Transcribing…', progress: null }));
-            set({ status: st.phase === 'error' ? st.text : `Waiting for speech recognition… ${asrLoadingText(st.parts.asr).replace(/^Speech recognition is /, '')}`, progress: st.parts.asr.progress });
+            set({ status: st.phase === 'error' ? 'Speech recognition didn’t load in this browser' : `Waiting for speech recognition… ${asrLoadingText(st.parts.asr).replace(/^Speech recognition is /, '')}`, progress: st.parts.asr.progress });
           });
         }
       },
@@ -560,16 +574,18 @@ export async function stopListening(accept, why) {
     waitAsr = null;
     if (gone()) return;
     // Kept, with the transcript if there was one: Resend next to it in the chat (web/voicefailed.js).
-    if (id) await keepUpdate(id, { status: 'failed', error: e.message, tries: 1, text }).catch(() => {});
-    take('failed', { id, error: e.message, target, text });
-    flash(text ? 'Not sent' : 'Transcription failed', `${e.message} · kept: Resend is in the chat`, 6000);
+    // In plain words (0.4.9 R10b): what happened and what to do; the engine's words only behind "details".
+    const p = voiceProblem(e, { servers, kept: !!id });
+    if (id) await keepUpdate(id, { status: 'failed', error: p.text, detail: p.detail, problem: p.kind, tries: 1, text }).catch(() => {});
+    take('failed', { id, error: p.text, target, text });
+    flash(text ? 'Not sent' : 'Not sent: not transcribed', `${p.short} · your recording is saved: Resend is in the chat`, 8000);
   }
 }
 
 let slowSaid = false;
 let recHint = null; // the take's loading hint's status listener
 let asrNote = ''; // "Fluid Speech Mini failed in this browser…: Moonshine base hears your speech instead"
-browser.onAsr((e) => e.failed && (asrNote = e.failed.text));
+browser.onAsr((e) => e.failed && (asrNote = e.failed.text)); // plain words (browservoice.js broke)
 
 export const voiceActive = () => voice.state !== 'idle';
 
@@ -877,7 +893,7 @@ async function speakNow(text, voiceId) {
       if (local) {
         fallbackNotice();
         const { blob, parts } = await browser.ttsPart(text, i, voiceId).catch((e) => {
-          throw new Error(`Speech in this browser failed: ${e.message}`, { cause: 'tts' });
+          throw Object.assign(new Error(e.message, { cause: 'tts' }), { where: 'browser', half: 'tts' });
         });
         const url = URL.createObjectURL(blob);
         urls.add(url);
@@ -896,7 +912,7 @@ async function speakNow(text, voiceId) {
         return get(0);
       }
       // The server's error is short and meant to be shown ("Speech server is busy", "Speech server is off").
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`, { cause: 'tts' });
+      if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`, { cause: 'tts' }), { where: 'server', half: 'tts', status: r.status });
       const parts = Number(r.headers.get('x-tts-parts')) || 1;
       const url = URL.createObjectURL(await r.blob());
       urls.add(url);
@@ -934,7 +950,11 @@ async function speakNow(text, voiceId) {
       return speakNow(text, voiceId);
     }
     // Not spoken: say why, unless the user is talking (that has its own status line) or this reply was replaced.
-    if (e?.cause === 'tts' && id === speakId && voice.state === 'idle') flash(e.message, '', 4000);
+    // In plain words (0.4.9 R10b), the server's or engine's own behind "details".
+    if (e?.cause === 'tts' && id === speakId && voice.state === 'idle') {
+      const p = voiceProblem(e, { half: 'tts', servers, kept: false });
+      flash(p.text, '', p.detail ? 9000 : 5000, p.detail);
+    }
   }
   if (id !== speakId) return false;
   audio = null;

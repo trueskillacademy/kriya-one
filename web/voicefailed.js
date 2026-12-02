@@ -9,8 +9,9 @@
 // the chat and openFailedRecordings() from the voice menu.
 
 import { icon } from '/ui/icons.js';
-import { confirm } from '/ui/kit/kit.js';
-import { onTake, transcribe } from '/ui/voice.js';
+import { confirm, disclosure } from '/ui/kit/kit.js';
+import { onTake, transcribe, voiceServers } from '/ui/voice.js';
+import { engineWords, VOICE_SETTINGS_HREF, VOICE_SETTINGS_LABEL, voiceProblem } from '/ui/voiceerror.js';
 import { KEEP_DAYS, keepDrop, keepSweep, keptAudio, keptFileName, keptTake, keptTakes, keepUpdate, onKept } from '/ui/voicekeep.js';
 
 function h(tag, attrs = {}, ...children) {
@@ -144,8 +145,10 @@ export async function resend(id, auto = false) {
   } catch (e) {
     sending.delete(id);
     const tries = (r.tries || 1) + 1;
-    await keepUpdate(id, { status: 'failed', error: e.message, tries, ...(text ? { text } : {}) }).catch(() => {});
-    deps.toast(`${auto ? 'Tried again, not sent' : 'Not sent'}: ${e.message}. Save the recording, or resend it later from Failed recordings.`, 6000);
+    // In plain words (0.4.9 R10b); the engine's or server's own behind "details".
+    const p = voiceProblem(e, { servers: voiceServers() });
+    await keepUpdate(id, { status: 'failed', error: p.text, detail: p.detail, problem: p.kind, tries, ...(text ? { text } : {}) }).catch(() => {});
+    deps.toast(`${auto ? 'Tried again, not sent' : 'Not sent'}: ${p.short}. Save the recording, or resend it later from Failed recordings.`, 6000);
     await refresh();
   }
 }
@@ -182,12 +185,35 @@ function actions(r) {
   );
 }
 
+/**
+ * Why a take wasn't sent, in plain words (0.4.9 R10b): {text, detail, settings}. A take kept by an older version has
+ * the engine's words as its error ("memory access out of bounds"): said plainly here too.
+ */
+function why(r) {
+  if (!r.error) return null;
+  if (!r.detail && engineWords(r.error)) {
+    const p = voiceProblem(new Error(r.error));
+    return { text: p.text, detail: p.detail, settings: p.settings };
+  }
+  return { text: r.error, detail: r.detail || '', settings: r.problem === 'browser' };
+}
+
+/** The reason line: its "Settings → Voice & speech" a link there, and the technical words behind a small "details". */
+function reason(w) {
+  const at = w.settings ? w.text.indexOf(VOICE_SETTINGS_LABEL) : -1;
+  const words = at < 0 ? [w.text] : [w.text.slice(0, at), h('a', { class: 'vf-settings', href: VOICE_SETTINGS_HREF }, VOICE_SETTINGS_LABEL), w.text.slice(at + VOICE_SETTINGS_LABEL.length)];
+  return [
+    h('div', { class: 'vf-err' }, ...words),
+    w.detail ? disclosure({ summary: 'details', attrs: { class: 'k-disclosure--plain vf-details' } }, h('code', { class: 'vf-detail-text' }, w.detail)) : null,
+  ];
+}
+
 function bubble(r) {
   const what = r.text ? 'transcribed, not sent' : 'not sent';
   return h('div', { class: 'msg user src-spoken vf-failed', 'data-take': r.id },
     h('div', { class: 'from' }, icon('mic-off'), h('span', { class: 'who' }, `spoken · ${what}`), r.kind !== 'assistant' && r.label ? h('span', { class: 'what' }, r.label) : null, h('time', {}, hhmm(r.createdAt))),
     h('div', { class: 'body' }, r.text || `Voice message · ${clock(r.secs || 0)} · ${kb(r.size || 0)}`),
-    r.error && !sending.has(r.id) ? h('div', { class: 'vf-err' }, r.error) : null,
+    r.error && !sending.has(r.id) ? reason(why(r)) : null,
     actions(r),
   );
 }
@@ -198,7 +224,7 @@ export function failedNodes() {
   const ids = new Set(items.map((r) => r.id));
   for (const id of nodes.keys()) if (!ids.has(id)) nodes.delete(id);
   for (const r of items) {
-    const key = JSON.stringify([r.status, r.error, r.tries, r.text, r.size, sending.get(r.id) ?? '']);
+    const key = JSON.stringify([r.status, r.error, r.detail, r.tries, r.text, r.size, sending.get(r.id) ?? '']);
     const had = nodes.get(r.id);
     if (had?.key === key) out.push(had.el);
     else {
@@ -222,7 +248,7 @@ function paintList() {
             h('b', {}, when(r.createdAt)),
             h('span', { class: 'muted' }, `${clock(r.secs || 0)} · ${kb(r.size || 0)} · to ${r.label || 'Assistant'}`),
             r.text ? h('span', { class: 'vf-text' }, `“${r.text}”`) : null,
-            sending.has(r.id) ? h('span', { class: 'vf-busy', role: 'status' }, sending.get(r.id)) : r.error ? h('span', { class: 'vf-err' }, r.error) : null),
+            sending.has(r.id) ? h('span', { class: 'vf-busy', role: 'status' }, sending.get(r.id)) : r.error ? h('span', { class: 'vf-err' }, why(r).text) : null),
           h('div', { class: 'vf-acts' },
             h('button', { type: 'button', class: 'vf-resend', disabled: sending.has(r.id), onclick: () => void resend(r.id) }, icon('rotate-ccw'), 'Resend'),
             h('button', { type: 'button', class: 'vf-save', onclick: () => void saveRecording(r.id) }, icon('download'), 'Save'),

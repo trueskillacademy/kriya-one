@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Voice: a voice message that wasn't sent, or a reply that wasn't spoken, says what happened in plain words, never the
+  engine's ("Not sent: memory access out of bounds"). This browser's engine: "Speech recognition stopped working in
+  this browser. Your recording is saved: Resend, or switch the speech model in Settings → Voice & speech" (Resend,
+  and a link to that section); a voice server: "The speech server (Granite on build-box:8150) isn't answering" (the
+  service and its machine, from /api/voice/status `servers`). The technical words are behind a small "details", in
+  the chat and in the voice overlay; takes kept by 0.4.8 with an engine error show plainly too (R10b).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya

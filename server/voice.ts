@@ -12,7 +12,7 @@ import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import { fixTranscript, refreshVocab, vocabTerms } from './vocab.ts';
 import { mirrorOn, REVISIONS } from './voicemodels.ts';
-import { serverName } from './voicewarn.ts';
+import { serverName, serverWhere } from './voicewarn.ts';
 
 // Speech: the browser records audio and posts it here; we forward it to the speech-to-text service (the `asr` service
 // in the launchpad's Settings → Services, a Granite Speech compatible API) and send back the text. Replies are spoken
@@ -89,7 +89,9 @@ export async function voiceStatus() {
   const fallback = fb
     ? { browser: fb, keywords: keywords(), revisions: REVISIONS, mirror: mirrorOn(), names: { asr: asrService ? serverName(asrService) : null, tts: ttsService ? serverName(ttsService) : null }, down: { asr: !!asrService && !asr, tts: !!ttsService && !tts } }
     : null;
-  return { engine: 'servers', asr, tts, configured: { asr: !!asrService, tts: !!ttsService }, voices, voice: config.ttsVoice || defaultVoice, httpsUrl: config.httpsUrl || null, maxTakeS: config.voiceMaxTakeS, ...(fallback ? { fallback } : {}) };
+  // servers: each voice server's name and machine (0.4.9 R10b), so a failure names them in plain words.
+  const servers = { asr: serverWhere(asrService), tts: serverWhere(ttsService) };
+  return { engine: 'servers', asr, tts, configured: { asr: !!asrService, tts: !!ttsService }, servers, voices, voice: config.ttsVoice || defaultVoice, httpsUrl: config.httpsUrl || null, maxTakeS: config.voiceMaxTakeS, ...(fallback ? { fallback } : {}) };
 }
 
 
