@@ -348,9 +348,37 @@ free_gb() {
   while [ ! -d "$_d" ]; do _d=$(dirname "$_d"); done
   df -Pk "$_d" 2>/dev/null | awk 'NR == 2 {print int($4 / 1048576)}'
 }
+# The TCP listeners on port $1: "ADDRESS:PORT PROGRAM PID" lines (PROGRAM and PID are - when not shown: ss shows
+# another user's programs only to root). ss (Linux), else lsof (macOS).
+port_listeners() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltnp 2>/dev/null | awk -v p="$1" '$1 == "State" { next } {
+      a = $4; n = a; sub(/.*:/, "", n); if (n != p) next
+      prog = "-"; pid = "-"
+      if (match($0, /users:\(\("[^"]*",pid=[0-9]+/)) { u = substr($0, RSTART + 9, RLENGTH - 9); prog = u; sub(/".*/, "", prog); pid = u; sub(/.*pid=/, "", pid) }
+      print a, prog, pid }'
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9, $1, $2 }'
+  fi
+}
+# Does a listener on address $1 (without its port) keep the instance from binding $2 (an IPv4 address, --bind)?
+# One on every address does; with --bind 0.0.0.0 any IPv4 one does; else only one on that very address. So the
+# instance's own forwarders (on a docker bridge, on the LAN: the same port on other addresses) don't count.
+bind_clash() {
+  case "$1" in '*'|0.0.0.0|'[::]'|'::'|'[::ffff:0.0.0.0]') return 0 ;; esac
+  if [ "$2" = 0.0.0.0 ]; then case "$1" in \[*) return 1 ;; *) return 0 ;; esac; fi
+  [ "$1" = "$2" ] || [ "$1" = "[::ffff:$2]" ]
+}
+# The listener that takes port $1 on the address this instance binds (BIND, default 127.0.0.1): "ADDRESS:PORT
+# PROGRAM PID", else nothing.
+port_holder() {
+  port_listeners "$1" | while read -r _la _lprog _lpid; do
+    _lh=${_la%:*}; _lh=${_lh%%\%*}
+    if bind_clash "$_lh" "${BIND:-127.0.0.1}"; then echo "$_la $_lprog $_lpid"; break; fi
+  done
+}
 port_taken() {
-  (command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -Eq "[:.]$1 ") ||
-    (command -v lsof >/dev/null 2>&1 && lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1) ||
+  [ -n "$(port_holder "$1")" ] ||
     # A container (another Kriya One, stopped or not) that publishes it: it takes the port back when it starts.
     port_owner "$1" | grep -q .
 }
@@ -387,8 +415,18 @@ free_pair() {
   done
   [ -n "$_first" ] && echo "$_first"
 }
-# Why a port is taken, for the message: "kriya-professional" or "another program".
-port_why() { _o=$(port_owner "$1"); if [ -n "$_o" ]; then echo "the container $_o"; else echo "another program"; fi; }
+# Why a port is taken, for the message: "nginx (pid 42, listening on 0.0.0.0:8810)", "the container
+# kriya-one-professional" or "another program".
+port_why() {
+  _ph=$(port_holder "$1")
+  if [ -n "$_ph" ]; then
+    # shellcheck disable=SC2086 # "ADDRESS PROGRAM PID": three words
+    set -- $_ph
+    if [ "$2" != - ]; then echo "$2 (pid $3, listening on $1)"; else echo "another program (listening on $1)"; fi
+    return 0
+  fi
+  _o=$(port_owner "$1"); if [ -n "$_o" ]; then echo "the container $_o"; else echo "another program"; fi
+}
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 
 # ---------------------------------------------------------------- the saved answers (~/Kriya/<name>/kriya-one.env)
@@ -495,7 +533,7 @@ get_image() {
 create_container() {
   CPORT=$((PORT + 100))
   for _p in "$PORT" "$CPORT"; do
-    if port_taken "$_p"; then die "port $_p is taken by $(port_why "$_p"): choose another with --port (the canvas uses port + 100), e.g. --port $(free_pair 8810 || echo 8850)"; fi
+    if port_taken "$_p"; then die "port $_p is taken on ${BIND:-127.0.0.1} by $(port_why "$_p"): choose another with --port (the canvas uses port + 100), e.g. --port $(free_pair 8810 || echo 8850)"; fi
   done
   mkdir -p "$KDIR/$NAME/data" "$KDIR/$NAME/home" "$SHARED_DIR"
   HOSTIPS=$(host_ips | tr -s ' \t' ',' | sed 's/^,*//; s/,*$//')
