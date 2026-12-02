@@ -223,4 +223,16 @@ func TestClickerAirHoldNoAccess(t *testing.T) {
 	if _, ok := m.open[norwiiMouse.Path]; !ok {
 		t.Fatal("the pointer node should stay open without its hidraw")
 	}
+	// The udev rule added meanwhile: the next scan reads it, without a restart.
+	h := &fakeHold{ch: make(chan []byte, 1), done: make(chan struct{})}
+	clickerHoldOpen = func(d clickerDev) (clickerHoldReader, string, error) { return h, "/dev/hidraw1", nil }
+	mu.Unlock()
+	m.scan()
+	mu.Lock()
+	m.mu.Lock()
+	got := m.open[norwiiMouse.Path].hold
+	m.mu.Unlock()
+	if got != h {
+		t.Fatal("the hidraw node not read after access was given")
+	}
 }

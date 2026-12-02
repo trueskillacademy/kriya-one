@@ -588,12 +588,18 @@ func (m *clickerManager) scan() {
 		m.closeOutLocked()
 	}
 	var toOpen []clickerDev
+	var holdRetry []*clickerOpen
 	for p, d := range want {
-		if _, ok := m.open[p]; !ok {
+		if o, ok := m.open[p]; !ok {
 			toOpen = append(toOpen, d)
+		} else if o.pass && o.hold == nil {
+			holdRetry = append(holdRetry, o) // its hidraw wasn't readable: a udev rule added since works without a restart
 		}
 	}
 	m.mu.Unlock()
+	for _, o := range holdRetry {
+		m.openHold(o)
+	}
 	sort.Slice(toOpen, func(i, j int) bool { return toOpen[i].Path < toOpen[j].Path })
 	for _, d := range toOpen {
 		_, grab, pass := clickerPlanFor(cfg, d)
