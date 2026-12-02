@@ -28,7 +28,23 @@ export const REVISIONS: Record<string, string> = {
   'Supertone/supertonic-3': '3cadd1ee6394adea1bd021217a0e650ede09a323',
   'KittenML/kitten-tts-2-nano': '0843ae614780b04e4260c91b601e374c4b81250d',
   'Zyphra/ZONOS3-Mini': '2921b8821772b0bd10a04456863d21abf9d2f283',
+  // 0.4.10 V6: Rumble-2-Flash (Reson8, Apache-2.0), converted for the browser by Kriya. TODO(V6 hosting): not on
+  // Hugging Face yet (hosting waits for the founder's approval): "main" until it is, then its commit SHA, and
+  // LOCAL_SOURCES' hosted: true.
+  'trueskillacademy/rumble-2-flash-web': 'main',
 };
+
+/**
+ * Models a server serves from a folder of its own (a dev build, or before they are on Hugging Face): repo → {dir: its
+ * folder under localModelDir(), hosted: whether Hugging Face has it too}. A file the folder has is served from there;
+ * one it lacks is downloaded from Hugging Face only when hosted (else 404: the browser falls back to another model).
+ */
+export const LOCAL_SOURCES: Record<string, { dir: string; hosted: boolean }> = {
+  'trueskillacademy/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: false },
+};
+/** The local model folder: $KRIYA_MODEL_DIR, else <data>/models ($UPA_HOME, /agent in the container). */
+export const localModelDir = () => process.env.KRIYA_MODEL_DIR || path.join(process.env.UPA_HOME || '/agent', 'models');
+const localSource = (repo: string, file: string) => (LOCAL_SOURCES[repo] ? path.join(localModelDir(), LOCAL_SOURCES[repo].dir, file) : '');
 
 const HF = (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.co').replace(/\/+$/, '');
 let root = '';
@@ -87,6 +103,9 @@ function listing(repo: string, rev: string): Promise<Map<string, Entry>> {
 const inflight = new Map<string, Promise<string>>();
 /** The file on disk, downloaded (and checked) first if it isn't there yet. */
 export function ensureFile(repo: string, rev: string, file: string): Promise<string> {
+  const own = localSource(repo, file);
+  if (own && fs.existsSync(own) && fs.statSync(own).isFile()) return Promise.resolve(own);
+  if (own && !LOCAL_SOURCES[repo]!.hosted) return Promise.reject(new MirrorError(404, `${file} is not in this server’s model folder (${LOCAL_SOURCES[repo]!.dir})`));
   const dest = local(repo, rev, file);
   if (fs.existsSync(dest)) return Promise.resolve(dest);
   const key = dest;
@@ -133,12 +152,15 @@ const TYPES: Record<string, string> = { '.json': 'application/json', '.txt': 'te
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string): Promise<boolean> {
   if (!p.startsWith('/voice-models/')) return false;
   const m = parseModelPath(p);
-  // 404 and 502 tell the browser to load it from Hugging Face instead (web/voiceworker.js).
-  if (!m || !mirrorOn()) return res.writeHead(404, { 'content-type': 'text/plain' }).end('not mirrored here'), true;
+  // 404 and 502 tell the browser to load it from Hugging Face instead (web/voiceworker.js). A local source (it
+  // downloads nothing) is served with the mirror off too.
+  if (!m || (!mirrorOn() && !LOCAL_SOURCES[m.repo])) return res.writeHead(404, { 'content-type': 'text/plain' }).end('not mirrored here'), true;
   try {
     const f = await ensureFile(m.repo, m.rev, m.file);
     const st = fs.statSync(f);
-    const head = { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'content-length': String(st.size), 'cache-control': 'public, max-age=31536000, immutable', 'x-voice-mirror': 'hit' };
+    const own = f === localSource(m.repo, m.file);
+    // A local folder's files may change (a newer build copied in): revalidated, not cached for a year.
+    const head = { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'content-length': String(st.size), 'cache-control': own ? 'no-cache' : 'public, max-age=31536000, immutable', 'x-voice-mirror': own ? 'local' : 'hit' };
     if (req.method === 'HEAD') return res.writeHead(200, head).end(), true;
     res.writeHead(200, head);
     await pipeline(fs.createReadStream(f), res).catch(() => {});
@@ -210,7 +232,7 @@ export function prefetch(c: Choice): void {
 /** For Settings → Voice: per model, how much of it this server already has. */
 export function mirrorView(c: Choice | null) {
   if (!mirrorOn()) return { on: false };
-  const have = (repo: string, files: string[]) => files.filter((f) => fs.existsSync(local(repo, REVISIONS[repo] ?? '-', f))).length;
+  const have = (repo: string, files: string[]) => files.filter((f) => fs.existsSync(localSource(repo, f) || '-') || fs.existsSync(local(repo, REVISIONS[repo] ?? '-', f))).length;
   const models: Record<string, { have: number; files: number }> = {};
   for (const [id, m] of [...Object.entries(ASR_MODELS), ...Object.entries(TTS_MODELS)]) {
     const files = [...new Set([...modelFiles(m, 'webgpu'), ...modelFiles(m, 'wasm')])];

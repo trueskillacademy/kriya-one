@@ -63,6 +63,30 @@
   the browser's version changes, or on Check again (Advanced). For heavy opt-in models: `gpuTierHere()` /
   `fitsHere()`.
 
+### Voice: Rumble-2-Flash in the browser (V6)
+
+- ONNX Runtime Web 1.31.1's JSPI build is vendored in `web/vendor/voice/ort-jspi/` (MIT, from the same npm package
+  as `ort-wasm/`; sha256 in `VERSIONS.json`), for Rumble-2-Flash only: its 8-bit decoder needs the native WebGPU EP.
+- `web/rumbleasr.js`: Rumble-2-Flash's pipeline in the browser (log-mel, 8 s encoder windows, int8 embedding lookup,
+  greedy decode with the K/V cache on the GPU, each ONNX Runtime call through the worker's one-at-a-time queue) and a
+  byte-level BPE detokeniser for the model's `tokenizer.json` (the same text as Hugging Face tokenizers on 1,827/1,827
+  decoded clips).
+- Speech-to-text catalogue: **Rumble-2-Flash** (Reson8, Apache-2.0; best for Indian English: 10.85 % WER on 500 real
+  Indian-English clips against Parakeet 110M's 14.6 %; ~600 MB; needs a strong GPU). Opt-in only: never "auto", never
+  suggested as "better"; offered only where WebGPU, WebAssembly JSPI and a GPU that passes `gpuCapable` (the WebGPU
+  self-test at 1,000 GFLOP/s, 1 GiB buffers) are; without WebGPU (even with the CPU chosen), on a GPU that isn't
+  capable, or once it ran slower than half real time, Parakeet 110M hears instead (then Moonshine base).
+- The voice model mirror serves models from a folder of the server's own (`LOCAL_SOURCES`, `$KRIYA_MODEL_DIR`, default
+  `<data>/models`): Rumble-2-Flash from `rumble-2-flash-web/` until its Kriya repo (`trueskillacademy/rumble-2-flash-web`,
+  a TODO) is on Hugging Face; a file the folder lacks is a 404, never a download; served with the mirror off too.
+- The voice worker runs Rumble-2-Flash (`makeRumble`: the JSPI build imported only when it loads, its sessions and
+  runs in the one-call-at-a-time queue, the K/V cache on the GPU; from this server only while it isn't on Hugging
+  Face). Any failure of it (files missing, no JSPI, a lost GPU) hears the take with Parakeet 110M and says so in plain
+  words; the slowness hint names Parakeet 110M. Settings → Voice: its card only where it can run (or where it is the
+  one chosen, with what hears instead), marked "never picked automatically".
+- docs/kriya-one/browser-voice.md: Rumble-2-Flash (how it runs, who is offered it, its fallback, the local model
+  folder); `test/rumble-settings-browser.test.ts`: its card with a capable GPU (light and dark), none without WebGPU.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one

@@ -4,7 +4,7 @@
 // its text out; a reply's part i in, audio out. The server says which mode is on (/api/voice/status → engine).
 
 import { adapterProfile, sustainedCheck } from './gpucheck.js';
-import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, gpuTier, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, spokenNumbers, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
+import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, DEFAULT_ASR, DEFAULT_TTS, gpuAdapter, gpuCapable, gpuTier, jspiHere, pickDevice, recommendAsr, resample, slowAsr, speakable, speechChunks, spokenNumbers, suggestHighAccuracy, TTS_MODELS, ttsFor, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
 
 let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
 let keywords = [];
@@ -166,8 +166,9 @@ export async function load(what, model) {
     try {
       r = { ...(await watched(call('load', { what, model: id }), 0)), model: id };
     } catch (e) {
-      // Stuck setting up, or ONNX Runtime trapped: a fresh worker, and this page uses the fallback model from now on.
-      if (!e.stuck && !asrTrap(e)) throw e;
+      // Stuck setting up, or ONNX Runtime trapped (an opt-in model: any failure): a fresh worker, and this page uses the
+      // fallback model from now on.
+      if (!asrFallsBack(id, e)) throw e;
       await restartEngine();
       throw broke(id, e);
     }
@@ -268,8 +269,9 @@ export async function hear(audio, { model = use()?.asr ?? DEFAULT_ASR, vocabular
       if (!warm) noteSpeed(model, r.ms, r.audioS);
       return { ...r, text: digits(model, r.text), model };
     } catch (e) {
-      if (!e.stuck && !asrTrap(e)) throw e;
-      // It broke even in a fresh worker (or stuck): this take is heard by the model's fallback, and says so.
+      if (!asrFallsBack(model, e)) throw e;
+      // It broke even in a fresh worker (or stuck; an opt-in model: whatever went wrong): this take is heard by the
+      // model's fallback, and says so.
       const why = broke(model, e);
       const to = await asrModel(model);
       if (to === model) throw why;
@@ -537,7 +539,9 @@ export async function recommendHere({ language = use()?.language ?? 'en' } = {})
 /** The speech-to-text model that runs here for a choice ('auto': the recommended one; GPU-only ones fall back). */
 export async function asrModel(id = use()?.asr ?? DEFAULT_ASR) {
   const eng = await engine();
-  let m = asrFor(id, eng.device, id === 'auto' || !ASR_MODELS[id] ? (await recommendHere()).id : null, use()?.device === 'wasm');
+  // An opt-in model (Rumble-2-Flash) runs only where the GPU check passes and it hasn't been too slow here.
+  const gate = ASR_MODELS[id]?.optIn ? { capable: jspiHere() && gpuCapable({ gpu: (await probe()).gpu, gflops: eng.device === 'webgpu' ? await gpuBench().catch(() => null) : null }), measured: measuredSpeeds() } : {};
+  let m = asrFor(id, eng.device, id === 'auto' || !ASR_MODELS[id] ? (await recommendHere()).id : null, use()?.device === 'wasm', gate);
   for (let i = 0; i < 4 && brokenHere.has(m); i++) m = ASR_MODELS[m]?.fallback ?? BASE_ASR;
   return m;
 }

@@ -57,14 +57,15 @@ test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base
   const tiers = (t: Record<string, { tier?: string }>) => Object.entries(t).filter(([, m]) => m.tier).map(([id, m]) => `${m.tier}:${id}`).sort();
   assert.deepEqual(tiers(ASR_MODELS), ['high:parakeet-ultra', 'light:moonshine-base', 'standard:fluid-speech-mini']);
   // English speech-to-text, lightest first (Settings and setup show them so); both Whispers under "More models".
-  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra']);
+  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra', 'rumble-2-flash']);
   for (const [id] of ASR_CHOICES) assert.ok(ASR_MODELS[id], id);
   for (const id of ['whisper-base', 'whisper-large-v3-turbo']) assert.ok(ASR_MODELS[id] && !ASR_MODELS[id].tier, id);
   assert.deepEqual(tiers(TTS_MODELS), ['high:zonos3-mini', 'light:kitten-nano', 'standard:supertonic-3']);
 });
 
 test('every model is mirrored at a pinned revision (and nothing else is)', () => {
-  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', /^[0-9a-f]{40}$/, m.repo);
+  // (Rumble-2-Flash, 0.4.10 V6: served from a folder on this server until it is on Hugging Face: "main" until then.)
+  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', m.repo === 'trueskillacademy/rumble-2-flash-web' ? /^main$/ : /^[0-9a-f]{40}$/, m.repo);
   const rev = REVISIONS['onnx-community/moonshine-base-ONNX'];
   assert.deepEqual(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model.onnx`), { repo: 'onnx-community/moonshine-base-ONNX', rev, file: 'onnx/encoder_model.onnx' });
   assert.equal(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/${rev}/config.json`)?.file, 'config.json');
@@ -252,7 +253,7 @@ test('slowAsr: a heavy model slower than half real time here, or stalled, gets t
   assert.match(slowAsr('fluid-speech-mini', {}, { 'fluid-speech-mini': 1 })!.text, /stalled here/);
   assert.equal(slowAsr('moonshine-base', { 'moonshine-base': 2 }), null); // not a heavy one: nothing lighter to go to
   assert.equal(slowAsr('whisper-large-v3-turbo', { 'whisper-large-v3-turbo': 2 }), null);
-  assert.deepEqual(Object.entries(ASR_MODELS).filter(([, m]) => m.heavy).map(([id]) => id).sort(), ['fluid-speech-mini', 'parakeet-ultra']);
+  assert.deepEqual(Object.entries(ASR_MODELS).filter(([, m]) => m.heavy).map(([id]) => id).sort(), ['fluid-speech-mini', 'parakeet-ultra', 'rumble-2-flash']);
   assert.ok(ASR_IDLE_MS >= 60_000 && ASR_IDLE_MS <= 5 * 60_000);
 });
 
@@ -440,6 +441,20 @@ test('the vendored libraries are the ones VERSIONS.json lists (no CDN for code)'
     const src = fs.readFileSync(path.join(dir, '..', '..', f), 'utf8');
     assert.ok(!/cdn\.jsdelivr|unpkg\.com|cdnjs/.test(src), f);
   }
+});
+
+test('ONNX Runtime Web 1.31.1 JSPI build (0.4.10 V6): vendored beside the others, listed with its sha256 and its licence', () => {
+  const dir = path.join(import.meta.dirname, '..', 'web', 'vendor', 'voice');
+  const v = JSON.parse(fs.readFileSync(path.join(dir, 'VERSIONS.json'), 'utf8'));
+  for (const f of ['ort-jspi/ort.jspi.min.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.wasm']) {
+    assert.ok(v.sha256[f], `${f} in VERSIONS.json`);
+    assert.ok(fs.existsSync(path.join(dir, f)), f);
+  }
+  assert.equal(v.packages['ort-plain'], '1.31.1');
+  // The build script copies it from the same package as ort-wasm/ (onnxruntime-web 1.31.1, MIT).
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'scripts', 'build-voice-vendor.mjs'), 'utf8'), /ort-jspi/);
+  assert.match(fs.readFileSync(path.join(dir, 'README.md'), 'utf8'), /ort-jspi\//);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'THIRD_PARTY_LICENSES.md'), 'utf8'), /web\/vendor\/voice\/ort-jspi\/` \| ONNX Runtime Web \| MIT/);
 });
 
 test('Parakeet 110M (0.4.9 V5): the catalogue entry, its files from a public repo at a pinned revision, mirrored for "auto"', () => {

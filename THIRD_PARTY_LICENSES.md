@@ -119,7 +119,7 @@ Summary: MIT × 83, ISC × 7, BSD-3-Clause × 2, BSD-2-Clause × 1, Apache-2.0 �
 | `web/qrcode.mjs` | QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase | MIT (notice in the file; text below) |
 | `web/icons.js`, `web/help/help.js`, `brands/kriya/kit.js` (inlined icon paths) | Lucide icons (lucide.dev), Copyright (c) Lucide Contributors; parts from Feather, Copyright (c) Cole Bemis | ISC (Lucide), MIT (Feather); texts below |
 | `web/vendor/voice/voicelibs.js` | Transformers.js 4.3.2 with the ONNX Runtime Web it bundles | Apache-2.0 / MIT |
-| `web/vendor/voice/ort-wasm-simd-threaded.asyncify.*`, `web/vendor/voice/ort-wasm/` | ONNX Runtime Web | MIT |
+| `web/vendor/voice/ort-wasm-simd-threaded.asyncify.*`, `web/vendor/voice/ort-wasm/`, `web/vendor/voice/ort-jspi/` | ONNX Runtime Web | MIT |
 | `web/vendor/voice/kokorolibs.js` | kokoro-js 1.2.1, with a stub in place of its `phonemizer` package: **eSpeak NG is not included** | Apache-2.0. Loaded only when the Kokoro voice is chosen. |
 | `web/vendor/voice/supertonic-helper.js` | Supertone's web helper for Supertonic | MIT |
 | `web/vendor/voice/kitten-g2p-en.tsv` | English word → IPA table merged from misaki (`us_gold`, `us_silver`) and CMUdict | Apache-2.0 (misaki), BSD-2-Clause (CMUdict) |
