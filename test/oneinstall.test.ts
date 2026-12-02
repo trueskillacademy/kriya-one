@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { installerPort, tmpDir } from './harness.ts';
+import { installerPort, machineLock, tmpDir } from './harness.ts';
 
 // The one-line installer (deploy/one/install.sh, POSIX sh; deploy/one/install.ps1, PowerShell) against a fake
 // `docker` first on PATH (test/fixtures/fake-docker.mjs: logs its argv, keeps containers, listens like Kriya One on
@@ -24,6 +24,13 @@ fs.chmodSync(path.join(BIN, 'docker'), 0o755);
 const TS = path.join(BIN, 'fake-tailscale');
 fs.copyFileSync(path.join(REPO, 'test/fixtures/fake-tailscale.mjs'), TS);
 fs.chmodSync(TS, 0o755);
+// Never the internet: every installer run copies "the control app" (kriya-one-panel) next to the kriya-one command,
+// and without these it downloaded it (6 MB) from the real portal each time (curl -m 120): with this file run side by
+// side, or the network busy (the voice tests download their models), a run passed spawnSync's 60 s and failed as
+// `null !== 0`. A local stand-in for the binary, and a portal address where nothing listens (refused at once).
+const PANEL = path.join(BIN, 'fake-kriya-one-panel');
+fs.writeFileSync(PANEL, '#!/bin/sh\necho fake kriya-one-panel\n', { mode: 0o755 });
+const NO_PORTAL = 'http://127.0.0.1:1';
 const PIDS = path.join(ROOT, 'pids');
 after(() => {
   for (const p of (fs.existsSync(PIDS) ? fs.readFileSync(PIDS, 'utf8') : '').split('\n').filter(Boolean)) {
@@ -56,6 +63,8 @@ function install(args: string[], o: { env?: Record<string, string>; home?: strin
     KRIYA_TAILSCALE: TS,
     FAKE_TS_STATE: path.join(home, 'ts.json'),
     FAKE_TS_LOG: path.join(home, 'ts.log'),
+    KRIYA_ONE_PANEL: PANEL,
+    KRIYA_ONE_DOWNLOAD: NO_PORTAL,
     ...o.env,
   };
   const r = o.shell === 'pwsh'
@@ -313,7 +322,11 @@ for (const shell of ['sh', 'pwsh'] as const) {
   const A = (sh: string[]) => (shell === 'sh' ? sh : sh.map((a) => (a.startsWith('--') ? `-${a.slice(2).replace(/(^|-)(\w)/g, (_, _d, c: string) => c.toUpperCase())}` : a)));
   const I = (args: string[], o: Parameters<typeof install>[1] = {}) => install(A(args), { ...o, shell });
   const C = (args: string[], o: Parameters<typeof install>[1] = {}) => install(args, { ...o, shell });
-  test(`${shell}: two instances: the second picks the next free ports, its own data, /shared and network; list, use`, { skip }, async () => {
+  test(`${shell}: two instances: the second picks the next free ports, its own data, /shared and network; list, use`, { skip }, async (t) => {
+    // The second instance takes the installer's own default (8810, or the first free pair after it): ports nobody
+    // reserves, so two runs of this file side by side both picked the same free pair and the slower one found it
+    // taken by the other's fake container. One run at a time on this machine, then.
+    t.after(await machineLock('installer-default-port'));
     // A port pair that is free here (8810 may be someone's on this machine): the first takes the base, the second the next.
     const base = await installerPort();
     const first = I([...BASE, '--name', 'mt-a', '--port', String(base)]);
@@ -430,26 +443,29 @@ for (const shell of ['sh', 'pwsh'] as const) {
   });
 }
 
-test('sh: --adopt reads a hand-made container into kriya-one.env (no memory limit stays none) and recreates nothing', () => {
+test('sh: --adopt reads a hand-made container into kriya-one.env (no memory limit stays none) and recreates nothing', async () => {
+  // Its own ports, not a fixed one: the fake container listens on its port, so a second run of this file side by side
+  // (or anything else there) made the recreate below refuse "port … is taken by another program".
+  const port = await installerPort();
   const home = path.join(ROOT, `home${++n}`);
   const k = path.join(home, 'Kriya');
   for (const d of ['hand/data', 'hand/home', 'shared']) fs.mkdirSync(path.join(k, d), { recursive: true });
   const env = { PATH: `${BIN}:${process.env.PATH}`, HOME: home, FAKE_DOCKER_LOG: path.join(home, 'docker.log'), FAKE_DOCKER_STATE: path.join(home, 'docker.json'), FAKE_DOCKER_PIDS: PIDS };
-  const made = spawnSync('docker', ['run', '-d', '--name', 'kriya-one-hand', '-p', '127.0.0.1:28810:7800', '-p', '127.0.0.1:28910:7900', '-e', 'KRIYA_ONE_URL=http://localhost:28810', '-e', 'KRIYA_ONE_DISK_GB=60', '-v', `${k}/hand/data:/agent`, '-v', `${k}/hand/home:/home/agent`, '-v', `${k}/shared:/shared`, '-v', `${home}:/shared/docs:ro`, 'ghcr.io/trueskillacademy/kriya-one:0.4.1'], { env, encoding: 'utf8' });
+  const made = spawnSync('docker', ['run', '-d', '--name', 'kriya-one-hand', '-p', `127.0.0.1:${port}:7800`, '-p', `127.0.0.1:${port + 100}:7900`, '-e', `KRIYA_ONE_URL=http://localhost:${port}`, '-e', 'KRIYA_ONE_DISK_GB=60', '-v', `${k}/hand/data:/agent`, '-v', `${k}/hand/home:/home/agent`, '-v', `${k}/shared:/shared`, '-v', `${home}:/shared/docs:ro`, 'ghcr.io/trueskillacademy/kriya-one:0.4.1'], { env, encoding: 'utf8' });
   assert.equal(made.status, 0, made.stderr);
   const r = install(['--adopt', '--name', 'hand'], { home });
   assert.equal(r.code, 0, r.out);
   assert.equal(runArgs(r).length, 0, 'nothing recreated');
   assert.ok(!r.calls.some((c) => ['stop', 'rm', 'rename'].includes(c[0]!)));
   const saved = fs.readFileSync(path.join(k, 'hand', 'kriya-one.env'), 'utf8');
-  for (const line of ['KRIYA_ONE_PORT=28810', 'KRIYA_ONE_MEMORY=none', 'KRIYA_ONE_CPUS=', 'KRIYA_ONE_DISK_GB=60', 'KRIYA_ONE_BIND=127.0.0.1', `KRIYA_ONE_SHARED_DIR=${k}/shared`, 'KRIYA_ONE_DOCKER_NET=bridge', 'KRIYA_ONE_IMAGE=ghcr.io/trueskillacademy/kriya-one:0.4.1', `KRIYA_ONE_SHARES=${home}:docs:ro`]) assert.match(saved, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'), saved);
+  for (const line of [`KRIYA_ONE_PORT=${port}`, 'KRIYA_ONE_MEMORY=none', 'KRIYA_ONE_CPUS=', 'KRIYA_ONE_DISK_GB=60', 'KRIYA_ONE_BIND=127.0.0.1', `KRIYA_ONE_SHARED_DIR=${k}/shared`, 'KRIYA_ONE_DOCKER_NET=bridge', 'KRIYA_ONE_IMAGE=ghcr.io/trueskillacademy/kriya-one:0.4.1', `KRIYA_ONE_SHARES=${home}:docs:ro`]) assert.match(saved, new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'), saved);
   assert.equal(install(['--adopt', '--name', 'hand'], { home }).code, 1, 'once');
   // A later config recreates it with those: no --memory, the same mounts and ports.
   const cfg = install(['config', '--name', 'hand', '--disk', '70'], { home });
   assert.equal(cfg.code, 0, cfg.out);
   const a = lastRun(cfg);
   assert.ok(!a.includes('--memory'), a.join(' '));
-  assert.ok(hasPair(a, '-p', '127.0.0.1:28810:7800') && !a.includes('--network'));
+  assert.ok(hasPair(a, '-p', `127.0.0.1:${port}:7800`) && !a.includes('--network'));
   assert.ok(vols(a).includes(`${k}/shared:/shared`) && vols(a).includes(`${home}:/shared/docs:ro`), vols(a).join(' '));
 });
 

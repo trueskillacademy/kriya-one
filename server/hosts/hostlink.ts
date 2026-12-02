@@ -4,7 +4,9 @@ import type http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { Duplex } from 'node:stream';
+import { spawnSync } from 'node:child_process';
 import { CLAUDE_CODE_VERSION, versionNote } from '../claudecode.ts';
+import { asSessionUser, scrubbedEnv } from '../safeenv.ts';
 import { acceptUpgrade, refuseUpgrade, type WsSocket } from '../ws.ts';
 import { emit } from './bus.ts';
 import { config, paths } from './config.ts';
@@ -587,9 +589,33 @@ function ticket(machine: string, dir: 'in' | 'out', folder: string) {
   return t;
 }
 
+/**
+ * R17: the job folder's folders writable for the copy-back. The master (in Kriya One the session user `agent`, while
+ * this server is `upa`, the same group) makes the folder and sub-folders before the start, often 0755: the copy-back
+ * couldn't put a single file there. Ours are opened up here; the master's by a chmod g+rwx run as the session user
+ * (safeenv.asSessionUser: sudo -u agent, as for the sessions). At the start, and again before the copy-back (folders
+ * made meanwhile). Returns the folders still not writable (relative), for the report.
+ */
+export function openUpFolder(folder: string): string[] {
+  const user = process.env.UPA_SESSION_USER || '';
+  const asOwner = user
+    ? (dirs: string[]) => {
+        const c = asSessionUser('chmod', ['g+rwx', '--', ...dirs], scrubbedEnv());
+        spawnSync(c.file, c.args, { env: c.env, stdio: 'ignore', timeout: 60_000 });
+        return true;
+      }
+    : undefined;
+  try {
+    return tar.openUp(folder, asOwner).left;
+  } catch {
+    return [];
+  }
+}
+
 /** Copy the launchpad's `folder` to `remote` on the machine (before a job starts). */
 export async function syncIn(machine: string, job: string, folder: string, remote: string) {
   fs.mkdirSync(folder, { recursive: true });
+  openUpFolder(folder);
   const t = ticket(machine, 'in', folder);
   try {
     return await call(machine, 'syncin', { job, folder: remote, path: `/host/files/${t}`, maxBytes: syncMax() }, 30 * 60_000);
@@ -598,8 +624,12 @@ export async function syncIn(machine: string, job: string, folder: string, remot
   }
 }
 
-/** Copy `remote` on the machine back into the launchpad's `folder` (after a job finishes): no deletions. */
+/**
+ * Copy `remote` on the machine back into the launchpad's `folder` (after a job finishes): no deletions. Unchanged files
+ * are not written (`unchanged`); `skipped` names each file not written and why (tar.unpack).
+ */
 export async function syncOut(machine: string, job: string, folder: string, remote: string) {
+  if (fs.existsSync(folder)) openUpFolder(folder);
   const t = ticket(machine, 'out', folder);
   try {
     return await call(machine, 'syncout', { job, folder: remote, path: `/host/files/${t}`, maxBytes: syncMax() }, 30 * 60_000);

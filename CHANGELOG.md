@@ -14,6 +14,31 @@
   checks it and writes `dist/architecture/`; `scripts/portal.sh arch` puts the page into the portal checkout
   (docs/RELEASING.md step 10), so each release refreshes it.
 
+### Host workers and tests
+
+- Host workers on a joined machine: the copy-back into the shared folder no longer fails for files the master had
+  prepared (R17). The master (another uid) made the folder and its sub-folders 0755, and the copy-back wrote a temp
+  file next to every file, so e.g. 10 unchanged files in web/ failed with EACCES. Unchanged files (same size and
+  mtime, or the same bytes) are now not written at all; a changed file in such a folder is written in place when the
+  file allows it; the job folder's folders are made group-writable when the job starts and before the copy-back (the
+  master's through a chmod as the session user); folders the copy-back makes are group-writable; and the report says
+  per file what wasn't copied and why ("web/new.js (EACCES: web/ is not writable, owned by uid 1000 mode 0755; Kriya
+  writes as uid 990; a new file)"), with the count of unchanged files.
+- kriya-host clicker: the hello that names a newly opened presenter is sent before its keys (the readers start after
+  it), and hellos are sent one at a time, so a presenter unplugged right after opening can't leave an older hello
+  (still listing it) as the last one Kriya shows. This was TestClickerManagerStreams's flake (10 of 30 under -race).
+- Tests: test/oneinstall.test.ts no longer fails when run side by side or on a busy network. Every installer run
+  downloaded the control app (6 MB) from the real portal (now a local stand-in, and no portal), which pushed runs past
+  their 60 s limit; the --adopt case used the fixed port 28810; and the two-instances case, which needs the
+  installer's own default ports (8810 and the pairs after it), now holds a machine-wide lock (harness machineLock).
+- Setup's "Getting your voice ready" bar is no longer empty while the line already says "Downloading voice model…
+  1/96 MB": its width is the exact share, not rounded to a whole percent (test/voicewarm-browser.test.ts's "the bar
+  moves: 0%" under load). That test also waits for the message box's mic after a reload (it is mounted after the Talk
+  button) instead of reading it at once.
+- Tests: test/speechqueue-browser.test.ts checks "both wait" and "tab two holds its line" only while the line before
+  still plays (read in the same step in the page, or with tab one's end time), not after fixed sleeps that a slow
+  machine could outlast.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one

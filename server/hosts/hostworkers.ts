@@ -1754,7 +1754,7 @@ function reportFinish(w: HostWorker, status: string, text: string) {
     // Copy the folder back into the shared folder first, so the outputs are there when the master reads the news.
     void hostlink
       .syncOut(j.id, w.id, w.folder, w.remoteFolder!)
-      .then((r: any) => `copied back to ${containerFolder(w)} (${r?.files ?? 0} files${r?.skipped?.length ? `; skipped ${r.skipped.length}: ${r.skipped.slice(0, 5).join(', ')}` : ''})`)
+      .then((r: any) => `copied back to ${containerFolder(w)} (${r?.files ?? 0} files${r?.unchanged ? `, ${r.unchanged} unchanged` : ''}${r?.skipped?.length ? `; NOT copied: ${r.skipped.length}: ${r.skipped.slice(0, 5).join('; ')}${r.skipped.length > 5 ? '; …' : ''}` : ''})`)
       .catch((e: Error) => `NOT copied back (${e.message}); it is on ${j.label} only`)
       .then((synced: string) => relay(w, status, `${text}\nFolder (on ${j.label}): ${w.remoteFolder}, ${synced}`));
   } else if (!m) relay(w, status, `${text}\nFolder (on the host): ${w.folder}`);

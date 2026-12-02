@@ -205,10 +205,10 @@ func TestClickerManagerStreams(t *testing.T) {
 	var mu sync.Mutex
 	var got []any
 	emit := func(v any) { mu.Lock(); got = append(got, v); mu.Unlock() }
-	var logs []string
+	var logs []string // logged from the readers' goroutines too (gone): under mu
 	// The air mouse's click as an ordinary click: its node stays the OS's (clicker_air_test.go has the Talk side).
 	cfg := &ClickerConfig{Enabled: true, Devices: []ClickerDevice{{VID: 0x3243, PID: 0x0122}}, AirClick: "mouse"}
-	m := newClickerManager(src, func() *ClickerConfig { return cfg }, emit, func(f string, a ...any) { logs = append(logs, f) })
+	m := newClickerManager(src, func() *ClickerConfig { return cfg }, emit, func(f string, a ...any) { mu.Lock(); logs = append(logs, f); mu.Unlock() })
 	m.scan()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -219,7 +219,10 @@ func TestClickerManagerStreams(t *testing.T) {
 				n++
 			}
 		}
-		_, hello := got[len(got)-1].(map[string]any)
+		hello := false
+		if len(got) > 0 {
+			_, hello = got[len(got)-1].(map[string]any)
+		}
 		mu.Unlock()
 		if (n == 2 && hello) || time.Now().After(deadline) {
 			break

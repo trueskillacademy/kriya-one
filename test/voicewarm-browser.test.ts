@@ -233,7 +233,10 @@ test('a press while speech recognition is loading records, says why, and waits f
   timings.reopenAsrOnly = { asrMs: t1.parts.asr.ms, vadMs: t1.parts.vad.ms, steps: t1.timings };
   // Talk is ready (speech recognition is), the chip still loading the voice.
   assert.equal(await page.locator('#btn-talk').getAttribute('data-mic'), 'ready');
-  // The composer mic too; the bar's dot still says the voice is loading (blue, not the amber of a problem).
+  // The composer mic too; the bar's dot still says the voice is loading (blue, not the amber of a problem). The page
+  // was just reloaded: the message box's mic is mounted after the Talk button (web/app/boot.js), and on a busy machine
+  // a moment later, so it is waited for (it has no state at all until then), not read at once.
+  await until('the composer mic mounted', async () => (await micView(page)).mic !== null, 30_000, 50);
   const va = await micView(page);
   assert.equal(va.mic, 'ready', `the composer mic is ready once speech recognition is: ${JSON.stringify(va)}`);
   assert.ok(va.dotShown && /\bloading\b/.test(va.dotClass) && va.dotBg !== AMBER, `the voice dot shows loading: ${JSON.stringify(va)}`);
@@ -251,7 +254,9 @@ test('a press while speech recognition is loading records, says why, and waits f
   await until('speech recognition loading', async () => (await status()).parts.asr.state !== 'ready' && (await page.locator('#btn-talk').getAttribute('data-mic')) === 'loading', 60_000, 50);
   const title = (await page.locator('#btn-talk').getAttribute('title')) ?? '';
   assert.match(title, /Speech recognition is (still loading|setting up|still setting up)/, 'the Talk button says why');
-  // The composer mic shows loading (a ring when the progress is known) and says why; the dot agrees.
+  // The composer mic shows loading (a ring when the progress is known) and says why; the dot agrees. (Mounted after
+  // the Talk button on a reload: waited for, as above; it fails here if it never shows loading.)
+  await until('the composer mic showing loading', async () => (await micView(page)).mic === 'loading', 30_000, 50).catch(async (e) => Promise.reject(new Error(`${e.message}: ${JSON.stringify(await micView(page))}`)));
   const vl = await micView(page);
   assert.equal(vl.mic, 'loading', `the composer mic shows loading: ${JSON.stringify(vl)}`);
   assert.match(vl.title, /^Voice is loading(: \d+%)?: Speech recognition is (still loading|setting up|still setting up)/, 'the mic says why');

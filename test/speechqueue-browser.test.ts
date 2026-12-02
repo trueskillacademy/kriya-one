@@ -122,8 +122,10 @@ describe('spoken lines take turns', { skip, concurrency: false }, () => {
     // isSpeaking() let a loaded machine reach the next step before or after the line had really started.
     await until('A playing', () => page.evaluate(() => (window as any).__max >= 1));
     // The hands-free reply and an "Approval needed" while the update plays.
-    await vs(page, "(window.__b = v.speak('The reply.'), window.__c = v.speak('Approval needed: Publish.'), 0)");
-    assert.equal(await vs(page, 'v.queuedCount()'), 2, 'both wait');
+    // Queued and counted in one step in the page, with A's state at that moment: "both wait" holds only while A plays
+    // (1.5 s), and on a busy machine a second round trip could come after A ended and B began (queuedCount 1).
+    const [queued, aPlaying] = await vs(page, "(window.__b = v.speak('The reply.'), window.__c = v.speak('Approval needed: Publish.'), [v.queuedCount(), window.__spans.length === 0])");
+    if (aPlaying) assert.equal(queued, 2, 'both wait');
     await quiet(page);
     assert.deepEqual(await page.evaluate(() => Promise.all([(window as any).__a, (window as any).__b, (window as any).__c])), [true, true, true], 'all three played to the end');
     const s = await spans(page);
@@ -152,10 +154,16 @@ describe('spoken lines take turns', { skip, concurrency: false }, () => {
     await sleep(300);
     await vs(page2, "(window.__b = v.speak('Tab two waits.'), 0)");
     await sleep(300);
-    assert.equal(await vs(page2, 'v.isSpeaking()'), false, 'tab two holds its line');
+    const twoSpeaking = await vs(page2, 'v.isSpeaking()');
+    const checkedAt = Date.now();
     assert.equal(await page2.evaluate(() => (window as any).__b instanceof Promise), true);
     await quiet(page);
     await quiet(page2);
+    // "Tab two holds its line" means something only while tab one still plays: the check was made then unless the
+    // machine was so slow that tab one's 1.5 s had already ended (its span says when), and then tab two may speak;
+    // the order is still checked below (noOverlap).
+    const oneEnded = (await spans(page))[0]?.[2] ?? 0;
+    if (oneEnded > checkedAt) assert.equal(twoSpeaking, false, 'tab two holds its line while tab one plays');
     assert.equal(await page2.evaluate(() => (window as any).__b), true, 'then played');
     noOverlap([...(await spans(page)), ...(await spans(page2))]);
     await page2.close();
