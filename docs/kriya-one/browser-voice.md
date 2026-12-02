@@ -85,10 +85,37 @@ Accuracy, headless Chromium on the build machine (GB10, WebGPU), 17 clips: 6 Lib
 | **Fluid Speech Mini** | 2.9 | 1.6 | 7.9 | 3.9 | 0.49 |
 | **Parakeet Ultra** | 2.4 | 0.0 | 7.9 | 3.3 | 0.30 |
 
-Not shipped: **Rumble-2-Flash** (`kaptionai/rumble-2-flash-web`, Qwen3-ASR, 45 languages incl. Hindi). Its decoder
-runs only on WebGPU with `shader-f16` (its GroupQueryAttention with q/k norm has no CPU kernel), and no browser here
-exposes shader-f16 (the GB10 under Chromium/Vulkan doesn't), so it couldn't be verified in a browser; its pipeline
-was checked with ONNX Runtime CUDA instead.
+(0.4.8: the community build `kaptionai/rumble-2-flash-web` needs `shader-f16`, which the GB10 under Chromium/Vulkan
+doesn't offer; it is not used. Kriya's own build, below, needs no f16.)
+
+### Rumble-2-Flash (0.4.10 V6: opt-in, WebGPU only)
+
+Reson8's **Rumble-2-Flash** (Apache-2.0, a Qwen3-ASR-0.6B fine-tune), converted to ONNX and quantised by Kriya (the
+V6 job's build A: 4-bit encoder, 8-bit GQA decoder with an argmax output, int8 embedding table; 608 MB with the
+tokenizer). On 500 real Indian-English clips: 10.85 % WER against Parakeet 110M's 14.6 % and Moonshine base's 17.5 %;
+names 37 % wrong (Parakeet 110M 56 %), numbers 3.8 % (15 %). 0.52 s per 10 s of audio on a GB10, 0.84 s on an M4
+MacBook Air (Chrome), with ~2–2.8 GB more memory.
+
+- **Runs:** `web/rumbleasr.js` (log-mel, 8 s encoder windows, greedy decode with the K/V cache on the GPU, a byte-level
+  BPE detokeniser for its `tokenizer.json`) in `web/voiceworker.js` `makeRumble`, on ONNX Runtime Web 1.31.1's **JSPI
+  build** (`web/vendor/voice/ort-jspi/`, imported only when this model loads): the asyncify build every other model
+  uses rejects 8-bit `MatMulNBits`. Its sessions and runs go through the worker's one-call-at-a-time queue.
+- **Offered** (a card in Settings → Voice) only where WebGPU, WebAssembly JSPI (Chrome/Edge 137+) and a GPU that
+  passes `gpuCapable` (browservoicelib: the WebGPU self-test at 1,000 GFLOP/s or more, 1 GiB buffers) are. **Opt-in:**
+  never Automatic, never suggested as "better".
+- **Falls back** to Parakeet 110M (then Moonshine base): without WebGPU (even with the CPU chosen: WASM takes 5–16 s
+  per 10 s), on a GPU that isn't capable, once it ran slower than half real time here, and on any failure (its files
+  missing, no JSPI, a lost GPU), said in plain words with the engine's words as detail.
+- **Its files:** not on Hugging Face yet. The Kriya repo id `trueskillacademy/rumble-2-flash-web` is a placeholder
+  (TODO, revision `main`) until hosting is approved. Until then a server serves it from its **local model folder**:
+  `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, by default `<data>/models/rumble-2-flash-web/` (`/agent/models/…` in the
+  container), through the same `/voice-models/` route (`LOCAL_SOURCES` in `server/voicemodels.ts`; a file it lacks is
+  a 404, never a download; served with the mirror off too). The folder holds `encoder.onnx`, `decoder.onnx`,
+  `embed_tokens.int8.bin`, `embed_scales.f32.bin`, `prompt_config.json`, `mel_filters.json`, `tokenizer.json`,
+  `LICENSE` (Apache-2.0) and `README.md` (what was changed: converted and quantised).
+- **Tested:** `test/rumbleasr.test.ts` (pure parts), `test/rumblecatalogue.test.ts` (gating, fallback, the local
+  source), `test/rumble-webgpu-browser.test.ts` (headless Chromium on a GPU: `KRIYA_RUMBLE_DIR`, `KRIYA_RUMBLE_CLIPS`,
+  `WEBGPU_CHROMIUM`), `test/rumble-settings-browser.test.ts` (the card).
 
 ## How it runs
 

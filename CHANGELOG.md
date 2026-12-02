@@ -23,6 +23,8 @@
   Face). Any failure of it (files missing, no JSPI, a lost GPU) hears the take with Parakeet 110M and says so in plain
   words; the slowness hint names Parakeet 110M. Settings → Voice: its card only where it can run (or where it is the
   one chosen, with what hears instead), marked "never picked automatically".
+- docs/kriya-one/browser-voice.md: Rumble-2-Flash (how it runs, who is offered it, its fallback, the local model
+  folder); `test/rumble-settings-browser.test.ts`: its card with a capable GPU (light and dark), none without WebGPU.
 
 ## 0.4.9 (2026-12-02)
 
