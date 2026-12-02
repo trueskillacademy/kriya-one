@@ -45,6 +45,14 @@ Opening the link on a device: the panel shows the canvas (on a phone, the Canvas
 item and asks it (`postMessage {upa: "browser-handoff-take", id}`) to take control. The live view shows a bar with the
 reason and *Done, hand back*; its own button reads *Stop control* while a hand-off waits.
 
+When a hand-off ends (handed back on any device, timed out or withdrawn) each open live view tells its backend
+(`POST api/handback?session=` of the web-browser app): it lets go of any mouse button still pressed in the page and of
+take-control, and starts the view's DevTools connection afresh (new screencast, new input). The backend also restarts
+the screencast on every new document, makes the connection again when a navigation brings no frame within 3 s
+(`WEB_BROWSER_STALE_MS`), and when an input event isn't answered within 2.5 s (`WEB_BROWSER_INPUT_MS`) it reconnects
+and sends the event once more; with no viewer left, control is released. (0.4.10: the live view used to stay on the old
+page after a hand-off while the session moved on, with every click timing out.)
+
 ## Routes
 
 | Route | Auth | |
