@@ -3,7 +3,8 @@
 // speech servers. web/voice.js calls it behind the same interface it uses for the servers: a recording (a Blob) in,
 // its text out; a reply's part i in, audio out. The server says which mode is on (/api/voice/status → engine).
 
-import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, spokenNumbers, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
+import { adapterProfile, sustainedCheck } from './gpucheck.js';
+import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, gpuTier, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, spokenNumbers, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
 
 let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
 let keywords = [];
@@ -429,13 +430,19 @@ export async function heavyAsr(id = use()?.asr ?? DEFAULT_ASR) {
 }
 
 /**
+ * Which GPU in which browser (0.4.10): the adapter and the browser's major version, so the checks run again when either
+ * changes (a new GPU, a driver that moves Chromium to another adapter, a browser update).
+ */
+export const gpuKey = (a) => `${a.info?.vendor}|${a.info?.architecture}|${a.info?.description}|${a.info?.isFallbackAdapter ? 'fallback' : ''}|${String(globalThis.navigator?.userAgent ?? '').match(/(?:Chrome|Firefox|Version)\/(\d+)/)?.[1] ?? ''}`;
+
+/**
  * The WebGPU self-test: GFLOP/s of a tiled f32 matrix multiply (1024²) on this browser's adapter, about 0.2 s, kept
- * per adapter in localStorage (force: again). null without WebGPU.
+ * per adapter and browser version in localStorage (force: again). null without WebGPU.
  */
 export async function gpuBench({ force = false, n = 1024 } = {}) {
   const a = await gpuAdapter(globalThis.navigator?.gpu).catch(() => null);
   if (!a) return null;
-  const key = `${a.info?.vendor}|${a.info?.architecture}|${a.info?.description}|${n}`;
+  const key = `${gpuKey(a)}|${n}`;
   const was = lsGet(LS_GPU);
   if (!force && was?.key === key && typeof was.gflops === 'number') return was.gflops;
   const dev = await a.requestDevice();
@@ -490,11 +497,41 @@ var<workgroup> tb: array<f32, 256>;
 /** The RAM the user told Settings (Settings → Voice → Advanced), or null. */
 const savedRamGb = () => Number(lsGet('kriya-one.ram-gb')) || null;
 
-/** "Recommended for this computer" for speech-to-text: {id, why} (browservoicelib recommendAsr). */
+const LS_CHECK = 'kriya-one.gpu-check';
+/** The sustained check's last result here ({key, sustained, at}) when it was for this GPU and browser, else null. */
+async function savedCheck() {
+  const a = await gpuAdapter(globalThis.navigator?.gpu).catch(() => null);
+  const was = lsGet(LS_CHECK);
+  return a && was?.key === gpuKey(a) ? was : null;
+}
+let checking = null;
+
+/**
+ * This browser's GPU tier (0.4.10, G1; browservoicelib gpuTier: none | weak | mid | strong, with line, reasons and
+ * offers): the capability API for heavy opt-in models (Rumble-2-Flash: fitsHere(await gpuTierHere(), {minTier:
+ * 'strong'})). By default from what is known (the adapter, the quick self-test, a sustained check run before for this
+ * GPU and browser); sustained: true runs the sustained check (~3.5 s of GPU load, page jank measured) when none is
+ * saved for this GPU and browser (Settings → Voice and the setup's Voice step do, nothing else); force: true runs both
+ * checks again. Re-checks by itself when the GPU or the browser's version changes (gpuKey).
+ */
+export async function gpuTierHere({ sustained = false, force = false, ms } = {}) {
+  const p = await probe();
+  const gflops = p.device === 'webgpu' ? await gpuBench({ force }).catch(() => null) : null;
+  let s = p.device === 'webgpu' && !force ? (await savedCheck())?.sustained ?? null : null;
+  const visible = globalThis.document?.visibilityState !== 'hidden';
+  if (p.device === 'webgpu' && !s && (sustained || force) && visible) {
+    s = await (checking ??= sustainedCheck(globalThis.navigator?.gpu, ms ? { ms } : {}).catch(() => null).finally(() => (checking = null)));
+    const a = await gpuAdapter(globalThis.navigator?.gpu).catch(() => null);
+    if (s && a) lsSet(LS_CHECK, { key: gpuKey(a), sustained: s, at: Date.now() });
+  }
+  return { ...gpuTier({ gpu: p.gpu, gflops, sustained: s, ramGb: savedRamGb(), deviceMemory: p.deviceMemory, measured: measuredSpeeds(), failed: failedAsr() }), gflops, sustained: s };
+}
+
+/** "Recommended for this computer" for speech-to-text: {id, why, tier, gflops} (browservoicelib recommendAsr). */
 export async function recommendHere({ language = use()?.language ?? 'en' } = {}) {
   const p = await probe();
-  const gflops = p.device === 'webgpu' ? await gpuBench().catch(() => null) : null;
-  return { ...recommendAsr({ gpu: p.gpu, gflops, language, ramGb: savedRamGb(), deviceMemory: p.deviceMemory, measured: measuredSpeeds(), mac: p.mac, failed: failedAsr() }), gflops };
+  const t = await gpuTierHere();
+  return { ...recommendAsr({ gpu: p.gpu, gflops: t.gflops, sustained: t.sustained, tier: t, language, ramGb: savedRamGb(), deviceMemory: p.deviceMemory, measured: measuredSpeeds(), mac: p.mac, failed: failedAsr() }), gflops: t.gflops };
 }
 
 /** The speech-to-text model that runs here for a choice ('auto': the recommended one; GPU-only ones fall back). */
@@ -641,7 +678,8 @@ async function probeNow() {
   let gpu = null;
   try {
     const a = await gpuAdapter(navigator.gpu);
-    if (a) gpu = { vendor: a.info?.vendor ?? '', architecture: a.info?.architecture ?? '', description: a.info?.description ?? '', f16: a.features.has('shader-f16'), maxBufferSize: a.limits.maxBufferSize };
+    // 0.4.10: everything the GPU tier reads (web/gpucheck.js adapterProfile: fallback adapter, limits, features).
+    if (a) gpu = adapterProfile(a);
   } catch {
     gpu = null;
   }

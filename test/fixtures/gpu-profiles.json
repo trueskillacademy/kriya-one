@@ -1,0 +1,45 @@
+{
+  "_about": "WebGPU adapter profiles for test/gputier.test.ts (Kriya One 0.4.10, G1): web/gpucheck.js adapterProfile + a burst self-test (gflops, like browservoice.js gpuBench) + sustainedCheck (3 s). 'recorded': measured in headless Chromium on that machine (2 Dec 2026); 'estimated': written from public specs, not measured here. Headless frames don't contend with the GPU, so the recorded 'load' frame stats show no jank; the jank cases in the tests are made by hand.",
+  "intel-uhd-i3-1215u": {
+    "source": "recorded: the desk (Skull Canyon-class, i3-1215U, Intel UHD ADL GT2, ~10 GB RAM), google-chrome 156 headless, Vulkan (Mesa 26.0.8); description and type blanked as Chrome reports them without developer features",
+    "deviceMemory": 8,
+    "gpu": { "vendor": "intel", "architecture": "gen-12lp", "description": "", "type": "", "isFallbackAdapter": false, "f16": true, "subgroups": true, "maxBufferSize": 4294967292, "maxStorageBufferBindingSize": 4294967292, "maxComputeWorkgroupStorageSize": 49152, "maxComputeInvocationsPerWorkgroup": 1024 },
+    "gflops": 96,
+    "sustained": { "gflops": 98, "first": 97, "last": 98, "batches": 138, "batchMs": 22, "ms": 3035, "base": { "frames": 29, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 181, "p95": 16.8, "longShare": 0, "max": 16.8 } }
+  },
+  "intel-uhd-i3-1215u-dev": {
+    "source": "recorded: the same, with --enable-webgpu-developer-features (description and type)",
+    "deviceMemory": 8,
+    "gpu": { "vendor": "intel", "architecture": "gen-12lp", "description": "Intel(R) Graphics (ADL GT2)", "type": "integrated GPU", "isFallbackAdapter": false, "f16": true, "subgroups": true, "maxBufferSize": 4294967292, "maxStorageBufferBindingSize": 4294967292, "maxComputeWorkgroupStorageSize": 49152, "maxComputeInvocationsPerWorkgroup": 1024 },
+    "gflops": 96,
+    "sustained": { "gflops": 98, "first": 97, "last": 98, "batches": 138, "batchMs": 22, "ms": 3035, "base": { "frames": 29, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 181, "p95": 16.8, "longShare": 0, "max": 16.8 } }
+  },
+  "nvidia-gb10": {
+    "source": "recorded: spark-master (NVIDIA GB10, 128 GB unified), Playwright Chromium 159 headless, Vulkan, without developer features (with them: description 'NVIDIA GB10', type 'integrated GPU')",
+    "deviceMemory": 32,
+    "gpu": { "vendor": "nvidia", "architecture": "", "description": "", "type": "", "isFallbackAdapter": false, "f16": false, "subgroups": true, "maxBufferSize": 4294967292, "maxStorageBufferBindingSize": 2147483644, "maxComputeWorkgroupStorageSize": 49152, "maxComputeInvocationsPerWorkgroup": 1024 },
+    "gflops": 2355,
+    "sustained": { "gflops": 2246, "first": 2162, "last": 2331, "batches": 524, "batchMs": 5.7, "ms": 3006, "base": { "frames": 29, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 179, "p95": 16.7, "longShare": 0, "max": 16.8 } }
+  },
+  "swiftshader": {
+    "source": "recorded: the desk's google-chrome 156 headless without GPU flags (the fallback adapter), developer features on",
+    "deviceMemory": 8,
+    "gpu": { "vendor": "google", "architecture": "swiftshader", "description": "SwiftShader Device (Subzero)", "type": "CPU", "isFallbackAdapter": true, "f16": false, "subgroups": true, "maxBufferSize": 1073741824, "maxStorageBufferBindingSize": 1073741824, "maxComputeWorkgroupStorageSize": 32768, "maxComputeInvocationsPerWorkgroup": 256 },
+    "gflops": 1,
+    "sustained": { "gflops": 1, "first": 1, "last": 1, "batches": 2, "batchMs": 3324.3, "ms": 6649, "base": { "frames": 29, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 398, "p95": 16.8, "longShare": 0, "max": 16.8 } }
+  },
+  "apple-m4": {
+    "source": "estimated: a MacBook Air M4 (10-core GPU, 16 GB) in Chrome; adapter strings as Chrome reports Apple GPUs (vendor 'apple', architecture 'metal-3'), throughput estimated from the GPU's ~4.3 TFLOP/s fp32 at the ~30 % this naive kernel reaches",
+    "deviceMemory": 16,
+    "gpu": { "vendor": "apple", "architecture": "metal-3", "description": "", "type": "", "isFallbackAdapter": false, "f16": true, "subgroups": true, "maxBufferSize": 4294967296, "maxStorageBufferBindingSize": 4294967292, "maxComputeWorkgroupStorageSize": 32768, "maxComputeInvocationsPerWorkgroup": 1024 },
+    "gflops": 1400,
+    "sustained": { "gflops": 1300, "first": 1350, "last": 1280, "batches": 300, "batchMs": 10, "ms": 3000, "base": { "frames": 30, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 180, "p95": 16.9, "longShare": 0, "max": 17.2 } }
+  },
+  "amd-780m": {
+    "source": "estimated: a Ryzen 7 7840U laptop (Radeon 780M, integrated, 32 GB) in Chrome on Windows",
+    "deviceMemory": 8,
+    "gpu": { "vendor": "amd", "architecture": "rdna-3", "description": "", "type": "", "isFallbackAdapter": false, "f16": true, "subgroups": true, "maxBufferSize": 2147483648, "maxStorageBufferBindingSize": 2147483644, "maxComputeWorkgroupStorageSize": 32768, "maxComputeInvocationsPerWorkgroup": 1024 },
+    "gflops": 900,
+    "sustained": { "gflops": 700, "first": 820, "last": 640, "batches": 250, "batchMs": 12, "ms": 3000, "base": { "frames": 30, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 170, "p95": 20, "longShare": 0.01, "max": 40 } }
+  }
+}

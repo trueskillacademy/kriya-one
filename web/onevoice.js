@@ -4,7 +4,7 @@
 // a progress bar, and a Test that speaks a line here and hears it back here.
 
 import * as bv from './browservoice.js';
-import { ASR_CHOICES, ASR_MODELS, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
+import { ASR_CHOICES, ASR_MODELS, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, fitsHere, gpuTier, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
 import { meter, micMinDb, setMicMinDb } from './miclevel.js';
 import { tabs } from './kit/kit.js';
 import { patch } from './kit/live.js';
@@ -67,11 +67,14 @@ export function browserPanel({ S, h, flat = false }) {
   const $bar = h('div', { class: 'qbar', hidden: true }, h('i', { style: 'width:0%' }));
   const $prog = h('p', { class: 'small muted' });
   const $res = h('div', { class: 'small' });
-  let hw = { gpu: null, deviceMemory: navigator.deviceMemory ?? null, device: 'wasm', gflops: null, mac: false };
-  // Speech-to-text's "Recommended for this computer" (0.4.8; 0.4.9 V5): Parakeet 110M on a PC whose GPU passes the
-  // self-test, else Moonshine base; Fluid Speech Mini on a Mac with Apple
-  // silicon, Whisper for another language (the GPU, its self-test and the RAM pick which).
-  const asrRec = () => recommendAsr({ gpu: hw.gpu, gflops: hw.gflops, language: cur.language ?? 'en', ramGb: ram, deviceMemory: hw.deviceMemory, measured: bv.measuredSpeeds(), mac: hw.mac });
+  let hw = { gpu: null, deviceMemory: navigator.deviceMemory ?? null, device: 'wasm', gflops: null, sustained: null, mac: false, probed: false, checking: false };
+  // The GPU tier (0.4.10, G1: browservoicelib gpuTier): from the adapter, the quick self-test, the sustained check
+  // (once per GPU and browser, run from here) and the RAM the user says, so it follows the RAM picker at once.
+  const tierNow = () => gpuTier({ gpu: hw.gpu, gflops: hw.gflops, sustained: hw.sustained, ramGb: ram, deviceMemory: hw.deviceMemory, measured: bv.measuredSpeeds(), failed: bv.failedAsr() });
+  // Speech-to-text's "Recommended for this computer" (0.4.8; 0.4.9 V5; 0.4.10 the tier): Parakeet 110M on a PC whose
+  // GPU is mid or strong, else Moonshine base; Fluid Speech Mini on a Mac with Apple silicon, Whisper for another
+  // language (the tier and the RAM pick which).
+  const asrRec = () => recommendAsr({ gpu: hw.gpu, gflops: hw.gflops, sustained: hw.sustained, tier: tierNow(), language: cur.language ?? 'en', ramGb: ram, deviceMemory: hw.deviceMemory, measured: bv.measuredSpeeds(), mac: hw.mac, failed: bv.failedAsr() });
 
   const deviceFor = () => (cur.device === 'auto' ? hw.device : cur.device);
   const sizeOf = (m) => m.mb[dtypeKey(m, deviceFor(), hw.gpu?.f16 !== false)] ?? m.mb.wasm ?? m.mb.webgpu;
@@ -108,6 +111,8 @@ export function browserPanel({ S, h, flat = false }) {
           h('span', { class: 'small' }, `${gb(sizeOf(m))} download · ${memOf(m)}`),
           h('span', { class: 'small muted' }, m.languages === 'many' ? 'Many languages (Hindi, Kannada, Tamil… less accurate than English)' : m.languageNote ?? 'English only'),
           gpuOnly ? h('span', { class: 'small warn-text' }, instead ? `Needs WebGPU: without it, ${instead} hears instead` : 'Needs WebGPU to be usable: very slow on WASM') : null,
+          // 0.4.10: a heavy model on graphics that can't carry it (still the user's choice): say so on its card.
+          !gpuOnly && m.heavy && hw.probed && !fitsHere(tierNow(), { minTier: 'strong' }).ok ? h('span', { class: 'small warn-text', 'data-key': `${kind}-${id}-heavy` }, `Heavy for ${tierNow().name}: other pages may stutter while it runs`) : null,
           m.licence ? h('span', { class: 'small muted' }, `Licence: ${m.licence}`) : null,
           mirrored(id) ? h('span', { class: 'small muted' }, `✓ ${mirrored(id)}`) : null,
         ),
@@ -161,10 +166,22 @@ export function browserPanel({ S, h, flat = false }) {
     );
     const $lang = h('select', { 'aria-label': 'Language', onchange: (e) => ((cur.language = e.target.value), draw()) }, Object.entries(WHISPER_LANGUAGES).map(([v, l]) => h('option', { value: v, selected: cur.language === v || undefined }, l)));
     const check = (k, label, sub) => h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
+    // "This computer: integrated Intel graphics — light models only" (0.4.10, G1), on the Speech-to-text tab (and first
+    // in the setup's Voice step); why not higher, and Check again, under Advanced.
+    const t = tierNow();
+    const $tier = h(
+      'p',
+      { class: 'small bv-gpu', 'data-key': 'bv-gpu-tier', 'data-tier': hw.probed ? t.tier : '', role: 'status' },
+      hw.probed ? [h('b', {}, 'This computer: '), t.line.replace(/^This computer: /, '')] : 'Looking at this computer’s graphics…',
+      hw.checking ? h('span', { class: 'muted' }, ' · checking the graphics under load (a few seconds)…') : null,
+    );
+    const $why = hw.probed && t.reasons.length && t.tier !== 'strong'
+      ? h('p', { class: 'small muted', 'data-key': 'bv-gpu-why' }, `Why: ${t.reasons.join('; ')}. `, hw.gpu && hw.device === 'webgpu' ? h('button', { type: 'button', class: 'small-btn', name: 'gpu-check-again', disabled: hw.checking || undefined, onclick: () => checkGpu(true) }, 'Check again') : null)
+      : hw.probed && hw.gpu && hw.device === 'webgpu' ? h('p', { class: 'small muted', 'data-key': 'bv-gpu-why' }, h('button', { type: 'button', class: 'small-btn', name: 'gpu-check-again', disabled: hw.checking || undefined, onclick: () => checkGpu(true) }, 'Check again')) : null;
     const note = h('p', { class: 'small muted' }, 'The models download once, from Kriya One’s own copy when it has one (else from Hugging Face), and stay in this browser. Nothing you say leaves this computer.');
     const part = {
-      top: [h('p', { class: 'small', 'data-key': 'bv-computer' }, h('b', {}, 'This computer')), $hw, h('label', { 'data-key': 'bv-ram' }, 'Its memory (RAM)', $ram)],
-      asr: [$better, $slow, cards('asr', ASR_MODELS, 'asr'), asrM.kind === 'whisper' || (cur.asr ?? 'auto') === 'auto' ? h('label', { 'data-key': 'bv-lang' }, 'Language you speak', $lang) : null],
+      top: [h('p', { class: 'small', 'data-key': 'bv-computer' }, h('b', {}, 'This computer')), $hw, $why, h('label', { 'data-key': 'bv-ram' }, 'Its memory (RAM)', $ram)],
+      asr: [$tier, $better, $slow, cards('asr', ASR_MODELS, 'asr'), asrM.kind === 'whisper' || (cur.asr ?? 'auto') === 'auto' ? h('label', { 'data-key': 'bv-lang' }, 'Language you speak', $lang) : null],
       tts: [cards('tts', TTS_MODELS, 'tts'), voices.length > 1 ? h('label', { 'data-key': 'bv-voice' }, 'Voice', $voice) : null],
       device: [h('label', { 'data-key': 'bv-device' }, 'Where the models run', $device)],
       listen: [
@@ -190,19 +207,37 @@ export function browserPanel({ S, h, flat = false }) {
     } catch {}
   }
 
-  probeOnce().then(async (p) => {
-    hw = { ...p, gflops: null };
-    const g = p.gpu;
-    const say = () =>
-      ($hw.textContent = `${g ? (p.device === 'webgpu' ? `WebGPU on ${g.vendor || 'a GPU'} ${g.architecture}${g.f16 ? ' (fp16)' : ''}${hw.gflops ? ` · GPU self-test ${hw.gflops.toLocaleString('en')} GFLOP/s` : ''}` : `WebGPU is software-only (${g.architecture}): WASM`) : 'No WebGPU in this browser: WASM (slower)'} · the browser says ${p.deviceMemory ? `${p.deviceMemory >= 8 ? '8 GB or more' : `${p.deviceMemory} GB`}` : 'nothing about its'} memory`);
+  // The GPU check: the quick self-test (a fraction of a second, once per GPU and browser), then the sustained check
+  // (~3.5 s of load with the page's frames timed, also once per GPU and browser; force: Check again).
+  async function checkGpu(force = false) {
+    if (hw.device !== 'webgpu' || hw.checking) return;
+    hw.checking = true;
+    draw();
+    try {
+      if (!force) {
+        const quick = await bv.gpuTierHere();
+        hw.gflops = quick.gflops;
+        hw.sustained = quick.sustained;
+        say();
+        draw();
+      }
+      const full = await bv.gpuTierHere({ sustained: true, force });
+      hw.gflops = full.gflops;
+      hw.sustained = full.sustained;
+    } catch {}
+    hw.checking = false;
     say();
     draw();
-    // The WebGPU self-test (a fraction of a second, once per GPU): how fast it is decides Whisper large or base.
-    if (p.device === 'webgpu') {
-      hw.gflops = await bv.gpuBench().catch(() => null);
-      say();
-      draw();
-    }
+  }
+  let say = () => {};
+  probeOnce().then(async (p) => {
+    hw = { ...hw, ...p, gflops: null, sustained: null, probed: true };
+    const g = p.gpu;
+    say = () =>
+      ($hw.textContent = `${g ? (p.device === 'webgpu' ? `WebGPU on ${g.vendor || 'a GPU'} ${g.architecture}${g.f16 ? ' (fp16)' : ''}${hw.gflops ? ` · GPU self-test ${hw.gflops.toLocaleString('en')} GFLOP/s` : ''}${hw.sustained?.gflops ? ` · ${hw.sustained.gflops.toLocaleString('en')} sustained` : ''}` : `WebGPU is software-only (${g.architecture}): WASM`) : 'No WebGPU in this browser: WASM (slower)'} · the browser says ${p.deviceMemory ? `${p.deviceMemory >= 8 ? `${p.deviceMemory} GB or more` : `${p.deviceMemory} GB`}` : 'nothing about its'} memory`);
+    say();
+    draw();
+    await checkGpu();
   });
   draw();
 

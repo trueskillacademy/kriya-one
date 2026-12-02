@@ -110,7 +110,7 @@ test('Parakeet Ultra and Fluid Speech Mini (0.4.8): their files, what "auto" mir
   assert.equal(asrFor('gone-model', 'webgpu'), 'moonshine-base');
 });
 
-test('speech-to-text "Recommended for this computer" (0.4.9 V5): Parakeet 110M on a PC whose GPU passes the self-test, else Moonshine base; Fluid Speech Mini on a Mac; never Parakeet Ultra', () => {
+test('speech-to-text "Recommended for this computer" (0.4.9 V5; 0.4.10 G1 the GPU tier): Parakeet 110M on a PC whose GPU is mid or strong, else Moonshine base; Fluid Speech Mini on a Mac; never Parakeet Ultra', () => {
   const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
   const igpu = { vendor: 'intel', architecture: 'gen-9', f16: true, maxBufferSize: 2 ** 31 };
   const sw = { vendor: 'google', architecture: 'swiftshader', f16: false, maxBufferSize: 2 ** 30 };
@@ -122,9 +122,13 @@ test('speech-to-text "Recommended for this computer" (0.4.9 V5): Parakeet 110M o
   // opt-in); Moonshine base when the self-test failed (null) or found a software GPU.
   assert.equal(rec({ gpu: gb10, gflops: 2300 }), 'parakeet-110m');
   assert.equal(rec({ gpu: gb10, gflops: 2300, ramGb: 64 }), 'parakeet-110m');
-  assert.equal(rec({ gpu: igpu, gflops: GPU_MODEST_GFLOPS }), 'parakeet-110m');
-  assert.equal(rec({ gpu: igpu, gflops: GPU_SELFTEST_GFLOPS }), 'parakeet-110m');
-  assert.equal(rec({ gpu: igpu, gflops: GPU_SELFTEST_GFLOPS - 1 }), 'moonshine-base');
+  // 0.4.10 (G1): an older integrated Intel GPU is weak whatever its quick self-test says (the desk's UHD passed it
+  // and could not carry what it was offered); a newer integrated one (xe-lpg) or a discrete one passes at 250 GFLOP/s.
+  assert.equal(rec({ gpu: igpu, gflops: GPU_MODEST_GFLOPS }), 'moonshine-base');
+  assert.equal(rec({ gpu: igpu, gflops: GPU_SELFTEST_GFLOPS }), 'moonshine-base');
+  assert.equal(rec({ gpu: { ...igpu, architecture: 'xe-lpg' }, gflops: GPU_MODEST_GFLOPS }), 'parakeet-110m');
+  assert.equal(rec({ gpu: { vendor: 'amd', architecture: 'rdna-2', f16: true, maxBufferSize: 2 ** 31 }, gflops: GPU_MODEST_GFLOPS }), 'parakeet-110m');
+  assert.equal(rec({ gpu: { ...igpu, architecture: 'xe-lpg' }, gflops: GPU_SELFTEST_GFLOPS - 1 }), 'moonshine-base');
   assert.equal(rec({ gpu: igpu, gflops: null }), 'moonshine-base', 'the self-test failed: Moonshine base');
   assert.match(recommendAsr({ gpu: gb10, gflops: 2300 }).why, /accurate/);
   assert.match(recommendAsr({ gpu: igpu, gflops: null }).why, /self-test/);

@@ -600,3 +600,68 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['filesearch']);
   assert.deepEqual(errors, []);
 });
+
+// 0.4.10 (G1): Settings → Voice says plainly what this computer's graphics can carry (web/onevoice.js, browservoicelib
+// gpuTier). The browser's WebGPU is replaced by a recorded adapter (test/fixtures/gpu-profiles.json: the desk's Intel
+// UHD, NVIDIA GB10) whose device can't be made here; the self-tests' results for it are put where a real run leaves them.
+const GPU_PROFILES = JSON.parse(fs.readFileSync(path.join(REPO, 'test', 'fixtures', 'gpu-profiles.json'), 'utf8'));
+async function withGpu(p: Page, name: string, seed = true) {
+  const prof = GPU_PROFILES[name];
+  await p.context().addInitScript(({ g, mem }) => {
+    Object.defineProperty(Navigator.prototype, 'deviceMemory', { configurable: true, get: () => mem });
+    const adapter = { info: { vendor: g.vendor, architecture: g.architecture, description: g.description, isFallbackAdapter: g.isFallbackAdapter }, features: new Set(g.f16 ? ['shader-f16'] : []), limits: { maxBufferSize: g.maxBufferSize, maxStorageBufferBindingSize: g.maxStorageBufferBindingSize }, requestDevice: () => Promise.reject(new Error('no GPU device in this test')) };
+    Object.defineProperty(Navigator.prototype, 'gpu', { configurable: true, get: () => ({ requestAdapter: async () => adapter }) });
+  }, { g: prof.gpu, mem: prof.deviceMemory });
+  await p.goto(`${BASE}/setup#settings/voice`);
+  // "In this browser" (another test here may have saved the voice servers): picked, not saved.
+  await p.check('input[name=voice-mode][value=browser]');
+  await p.waitForSelector('[data-key=bv-gpu-tier][data-tier]:not([data-tier=""])');
+  if (!seed) return;
+  await p.evaluate(async ({ gflops, sustained }) => {
+    const bv = await import('/ui/browservoice.js' as any);
+    const key = bv.gpuKey(await (navigator as any).gpu.requestAdapter());
+    localStorage.setItem('kriya-one.gpu-bench', JSON.stringify({ key: `${key}|1024`, gflops, at: Date.now() }));
+    localStorage.setItem('kriya-one.gpu-check', JSON.stringify({ key, sustained, at: Date.now() }));
+  }, { gflops: prof.gflops, sustained: prof.sustained });
+  await p.reload();
+  await p.check('input[name=voice-mode][value=browser]');
+  await p.waitForFunction(() => document.querySelector('[data-key=bv-gpu-tier]')?.getAttribute('data-tier') && !/checking/.test(document.querySelector('[data-key=bv-gpu-tier]')!.textContent ?? ''));
+}
+const tierLine = (p: Page) => p.locator('[data-key=bv-gpu-tier]').textContent();
+
+test('Settings → Voice (0.4.10): "This computer: integrated Intel graphics — light models only" on the desk, strong on a GB10; light and dark', { skip, timeout: 120_000 }, async () => {
+  for (const dark of [false, true]) {
+    const tag = dark ? 'dark' : 'light';
+    const p = await signedIn({ dark });
+    // The desk, nothing measured yet (its device can't be made here): weak already, from the kind of GPU.
+    await withGpu(p, 'intel-uhd-i3-1215u', false);
+    assert.equal(await tierLine(p), 'This computer: integrated Intel graphics — light models only');
+    // With the self-tests' results (96 GFLOP/s quick, 98 sustained): the same, and why under Advanced.
+    await withGpu(p, 'intel-uhd-i3-1215u');
+    assert.equal(await tierLine(p), 'This computer: integrated Intel graphics — light models only');
+    assert.equal(await p.getAttribute('[data-key=bv-gpu-tier]', 'data-tier'), 'weak');
+    assert.match((await p.textContent('[data-key=asr-auto]'))!, /here Moonshine base/);
+    // A heavy model says it's heavy here (still the user's choice).
+    assert.match((await p.textContent('[data-key=asr-parakeet-ultra-heavy]'))!, /^Heavy for integrated Intel graphics: other pages may stutter/);
+    if (SHOTS) await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `voice-gpu-tier-desk-${tag}.png`) });
+    await p.click('[data-setting=voice] [role=tab][data-tab=adv]');
+    assert.match((await p.textContent('[data-key=bv-gpu-why]'))!, /^Why: the GPU sustains 98 GFLOP\/s; older integrated Intel graphics/);
+    // Telling Settings 16 GB doesn't lift it at 98 GFLOP/s.
+    await p.selectOption('select[aria-label="This computer’s RAM"]', '16');
+    assert.equal(await tierLine(p), 'This computer: integrated Intel graphics — light models only');
+    if (SHOTS) await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `voice-gpu-why-desk-${tag}.png`) });
+    await p.selectOption('select[aria-label="This computer’s RAM"]', '');
+    await p.context().close();
+
+    // NVIDIA GB10: strong; Parakeet 110M stays the automatic choice; no heavy warning.
+    const q = await signedIn({ dark });
+    await withGpu(q, 'nvidia-gb10');
+    assert.equal(await tierLine(q), 'This computer: NVIDIA graphics — every model, heavy ones too (your choice)');
+    assert.equal(await q.getAttribute('[data-key=bv-gpu-tier]', 'data-tier'), 'strong');
+    assert.match((await q.textContent('[data-key=asr-auto]'))!, /here Parakeet 110M/);
+    assert.equal(await q.locator('[data-key=asr-parakeet-ultra-heavy]').count(), 0);
+    if (SHOTS) await q.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `voice-gpu-tier-gb10-${tag}.png`) });
+    await q.context().close();
+  }
+  assert.deepEqual(errors, []);
+});
