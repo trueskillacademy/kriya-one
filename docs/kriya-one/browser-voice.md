@@ -127,7 +127,7 @@ MacBook Air (Chrome), with ~2–2.8 GB more memory.
 - **Falls back** to Parakeet 110M (then Moonshine base): without WebGPU (even with the CPU chosen: WASM takes 5–16 s
   per 10 s), on a GPU that isn't capable, once it ran slower than half real time here, and on any failure (its files
   missing, no JSPI, a lost GPU), said in plain words with the engine's words as detail.
-- **Its files:** not on Hugging Face yet. The Kriya repo id `trueskillacademy/rumble-2-flash-web` is a placeholder
+- **Its files:** not on Hugging Face yet. Its repo id `kriya-local/rumble-2-flash-web` is a placeholder
   (TODO, revision `main`) until hosting is approved. Until then a server serves it from its **local model folder**:
   `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, by default `<data>/models/rumble-2-flash-web/` (`/agent/models/…` in the
   container), through the same `/voice-models/` route (`LOCAL_SOURCES` in `server/voicemodels.ts`; a file it lacks is

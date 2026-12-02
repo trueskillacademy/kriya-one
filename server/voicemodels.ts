@@ -31,7 +31,7 @@ export const REVISIONS: Record<string, string> = {
   // 0.4.10 V6: Rumble-2-Flash (Reson8, Apache-2.0), converted for the browser by Kriya. TODO(V6 hosting): not on
   // Hugging Face yet (hosting waits for the founder's approval): "main" until it is, then its commit SHA, and
   // LOCAL_SOURCES' hosted: true.
-  'trueskillacademy/rumble-2-flash-web': 'main',
+  'kriya-local/rumble-2-flash-web': 'main',
 };
 
 /**
@@ -40,7 +40,7 @@ export const REVISIONS: Record<string, string> = {
  * one it lacks is downloaded from Hugging Face only when hosted (else 404: the browser falls back to another model).
  */
 export const LOCAL_SOURCES: Record<string, { dir: string; hosted: boolean }> = {
-  'trueskillacademy/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: false },
+  'kriya-local/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: false },
 };
 /** The local model folder: $KRIYA_MODEL_DIR, else <data>/models ($UPA_HOME, /agent in the container). */
 export const localModelDir = () => process.env.KRIYA_MODEL_DIR || path.join(process.env.UPA_HOME || '/agent', 'models');

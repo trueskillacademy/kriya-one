@@ -127,10 +127,11 @@ export const ASR_MODELS = {
   'rumble-2-flash': {
     label: 'Rumble-2-Flash',
     note: 'best for Indian English (names and numbers too), ~600 MB, needs a strong GPU',
-    // TODO(V6 hosting): the Kriya model repo trueskillacademy/rumble-2-flash-web is not published yet (Hugging Face
-    // hosting waits for the founder's approval). Until then a server serves it from its local model folder
-    // (server/voicemodels.ts LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web); pin its revision when it is up.
-    repo: 'trueskillacademy/rumble-2-flash-web',
+    // TODO(V6 hosting): kriya-local/rumble-2-flash-web is a placeholder id (no Hugging Face repo): the Kriya model
+    // repo is not published yet (hosting waits for the founder's approval). Until then a server serves it from its
+    // local model folder (server/voicemodels.ts LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web); put the real id
+    // here and pin its revision when it is up (test/brand.test.ts keeps organisation names out of web/).
+    repo: 'kriya-local/rumble-2-flash-web',
     hosted: false, // TODO(V6 hosting): true once on Hugging Face (until then the worker asks only this server)
     licence: 'Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted and quantised for the browser by Kriya)',
     kind: 'rumble',

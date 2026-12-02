@@ -33,7 +33,7 @@ test('the catalogue entry: build A (4-bit encoder, 8-bit decoder), ~600 MB, WebG
   assert.ok(m.mb.webgpu >= 600 && m.mb.webgpu <= 620);
   assert.ok(ASR_CHOICES.some(([id]) => id === RUMBLE), 'a card in Settings → Voice');
   // The Kriya model repo it will be published as: a placeholder until the founder approves hosting.
-  assert.equal(m.repo, 'trueskillacademy/rumble-2-flash-web');
+  assert.equal(m.repo, 'kriya-local/rumble-2-flash-web');
   assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'browservoicelib.js'), 'utf8'), /TODO\(V6 hosting\)[^\n]*rumble-2-flash-web/);
   assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'docs', 'MODEL-LICENSES.md'), 'utf8'), /rumble-2-flash-web.*Apache-2\.0/);
 });
@@ -174,19 +174,19 @@ test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2
   process.env.KRIYA_MODEL_DIR = MODELS;
   // Not on Hugging Face yet: no revision to pin, "main" until it is.
   assert.equal(REVISIONS[ASR_MODELS[RUMBLE]!.repo], 'main');
-  assert.equal(parseModelPath('/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/encoder.onnx')?.file, 'encoder.onnx');
-  const r = await fetch(`${base}/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/encoder.onnx`);
+  assert.equal(parseModelPath('/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx')?.file, 'encoder.onnx');
+  const r = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('x-voice-mirror'), 'local');
   assert.equal((await r.arrayBuffer()).byteLength, 1000);
-  assert.equal((await fetch(`${base}/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/prompt_config.json`)).headers.get('content-type'), 'application/json');
+  assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/prompt_config.json`)).headers.get('content-type'), 'application/json');
   // A file the folder doesn't have: 404 (the browser then falls back to Parakeet 110M), never a download.
-  const miss = await fetch(`${base}/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/decoder.onnx`);
+  const miss = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/decoder.onnx`);
   assert.equal(miss.status, 404);
   assert.match(await miss.text(), /not in this server’s model folder/);
   assert.ok(!fs.existsSync(path.join(MIRROR, 'trueskillacademy')), 'nothing written to the mirror');
   // Nothing outside the folder.
-  for (const p of ['../secret.txt', '..%2Fsecret.txt', '../../models/rumble-2-flash-web/encoder.onnx']) assert.equal((await fetch(`${base}/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/${p}`)).status, 404, p);
+  for (const p of ['../secret.txt', '..%2Fsecret.txt', '../../models/rumble-2-flash-web/encoder.onnx']) assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/${p}`)).status, 404, p);
   // Settings → Voice sees what the folder has.
   const v = mirrorView(null) as { models: Record<string, { have: number; files: number }> };
   assert.equal(v.models[RUMBLE]!.have, 2);
@@ -196,7 +196,7 @@ test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2
 test('the local source is served even with the mirror turned off (it downloads nothing)', async () => {
   process.env.UPA_VOICE_MIRROR = '0';
   try {
-    assert.equal((await fetch(`${base}/voice-models/trueskillacademy/rumble-2-flash-web/resolve/main/encoder.onnx`)).status, 200);
+    assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx`)).status, 200);
     assert.equal((await fetch(`${base}/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/config.json`)).status, 404);
   } finally {
     delete process.env.UPA_VOICE_MIRROR;

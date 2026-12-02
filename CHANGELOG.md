@@ -79,8 +79,8 @@
   (`gpuCapable` = `fitsHere(gpuTier…, {minTier: 'strong'})`, the id that `GPU_STRONG_OFFERS` names); without WebGPU (even with the CPU chosen), on a GPU that isn't
   capable, or once it ran slower than half real time, Parakeet 110M hears instead (then Moonshine base).
 - The voice model mirror serves models from a folder of the server's own (`LOCAL_SOURCES`, `$KRIYA_MODEL_DIR`, default
-  `<data>/models`): Rumble-2-Flash from `rumble-2-flash-web/` until its Kriya repo (`trueskillacademy/rumble-2-flash-web`,
-  a TODO) is on Hugging Face; a file the folder lacks is a 404, never a download; served with the mirror off too.
+  `<data>/models`): Rumble-2-Flash from `rumble-2-flash-web/` until its Kriya repo is on Hugging Face
+  (`kriya-local/rumble-2-flash-web` is a placeholder id, a TODO); a file the folder lacks is a 404, never a download; served with the mirror off too.
 - The voice worker runs Rumble-2-Flash (`makeRumble`: the JSPI build imported only when it loads, its sessions and
   runs in the one-call-at-a-time queue, the K/V cache on the GPU; from this server only while it isn't on Hugging
   Face). Any failure of it (files missing, no JSPI, a lost GPU) hears the take with Parakeet 110M and says so in plain
