@@ -130,12 +130,98 @@ function mkdirsNoLinks(dest: string, rel: string) {
     try {
       st = fs.lstatSync(cur);
     } catch {}
-    if (!st) fs.mkdirSync(cur, { mode: 0o755 });
+    // Group-writable (as the umask allows): in the shared folder the master, another uid of the same group, works in
+    // what was copied back (R17).
+    if (!st) fs.mkdirSync(cur, { mode: 0o775 });
     else if (!st.isDirectory()) throw new Error(`${rel}: ${path.relative(dest, cur)} is not a folder`);
   }
 }
 
-export type UnpackResult = { files: number; dirs: number; bytes: number; skipped: string[] };
+/**
+ * `unchanged`: files already there with the same bytes, not written (R17). `skipped`: one line per entry not written,
+ * "<rel> (<why>)", a file that couldn't be written included (its folder not writable by this uid, …).
+ */
+export type UnpackResult = { files: number; dirs: number; bytes: number; unchanged: number; skipped: string[] };
+
+/** A folder this process can't create files in, said plainly: who owns it and its mode (R17). */
+function notWritable(dest: string, dir: string, e: NodeJS.ErrnoException) {
+  const rel = path.relative(dest, dir).split(path.sep).join('/');
+  let who = '';
+  try {
+    const st = fs.statSync(dir);
+    who = `, owned by uid ${st.uid} mode ${(st.mode & 0o7777).toString(8).padStart(4, '0')}; Kriya writes as uid ${process.getuid?.() ?? '?'}`;
+  } catch {}
+  return `${e.code ?? 'error'}: ${rel ? `${rel}/` : 'the folder'} is not writable${who}`;
+}
+
+const NO_WRITE = new Set(['EACCES', 'EPERM', 'EROFS']);
+/** The most of a changed file kept in memory to write it in place when its folder can't take a temp file (R17). */
+const IN_PLACE_MAX = 64 * 2 ** 20;
+
+/**
+ * R17: make the folders of a job folder writable for the copy-back, when the job is prepared and before the copy-back.
+ * A folder this uid owns gets u+rwx,g+rwx; the others (the master's: another uid, the same group in the agent's
+ * container) go to `asOwner` (a chmod g+rwx as the session user), which says whether it worked. `fixed`/`left`: the
+ * folders (relative) opened up / still not writable. Symlinks are not followed. (`uid`: this process's; tests pass another.)
+ */
+export function openUp(dir: string, asOwner?: (dirs: string[]) => boolean, uid = process.getuid?.()): { fixed: string[]; left: string[] } {
+  const fixed: string[] = [];
+  const theirs: string[] = [];
+  const rel = (d: string) => path.relative(dir, d).split(path.sep).join('/');
+  const visit = (d: string) => {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(d);
+    } catch {
+      return;
+    }
+    if (!st.isDirectory()) return;
+    let ok = true;
+    try {
+      fs.accessSync(d, fs.constants.W_OK | fs.constants.X_OK);
+    } catch {
+      ok = false;
+    }
+    if (!ok && st.uid === uid) {
+      try {
+        fs.chmodSync(d, (st.mode & 0o7777) | 0o770);
+        ok = true;
+        if (d !== dir) fixed.push(rel(d));
+      } catch {}
+    }
+    if (!ok) theirs.push(d);
+    let names: fs.Dirent[] = [];
+    try {
+      names = fs.readdirSync(d, { withFileTypes: true });
+    } catch {}
+    for (const n of names) if (n.isDirectory()) visit(path.join(d, n.name));
+  };
+  visit(dir);
+  if (theirs.length && asOwner?.(theirs)) {
+    for (const d of theirs.splice(0)) {
+      try {
+        fs.accessSync(d, fs.constants.W_OK | fs.constants.X_OK);
+        if (d !== dir) fixed.push(rel(d));
+      } catch {
+        theirs.push(d);
+      }
+    }
+  }
+  return { fixed, left: theirs.map((d) => rel(d) || '.') };
+}
+
+/** The bytes of `f` at `pos` equal `b` (an unreadable file: not equal). */
+function sameAt(fd: number | null, pos: number, b: Buffer) {
+  if (fd === null) return false;
+  const have = Buffer.alloc(b.length);
+  let n = 0;
+  while (n < b.length) {
+    const r = fs.readSync(fd, have, n, b.length - n, pos + n);
+    if (r <= 0) return false;
+    n += r;
+  }
+  return have.equals(b);
+}
 
 /**
  * Unpack a tar stream into `dest` (made if missing). Files replace what is there (never through a symlink: a symlink in
@@ -143,7 +229,7 @@ export type UnpackResult = { files: number; dirs: number; bytes: number; skipped
  */
 export async function unpack(src: AsyncIterable<Buffer | Uint8Array | string>, dest: string, limits: Limits): Promise<UnpackResult> {
   fs.mkdirSync(dest, { recursive: true });
-  const out: UnpackResult = { files: 0, dirs: 0, bytes: 0, skipped: [] };
+  const out: UnpackResult = { files: 0, dirs: 0, bytes: 0, unchanged: 0, skipped: [] };
   const maxFiles = limits.maxFiles ?? 100_000;
   let buf = Buffer.alloc(0);
   const it = src[Symbol.asyncIterator]();
@@ -245,18 +331,73 @@ export async function unpack(src: AsyncIterable<Buffer | Uint8Array | string>, d
     const target = path.join(dest, rel);
     let fd: number | null = null;
     let tmp = '';
+    let st: fs.Stats | null = null;
     try {
       if (parent !== '.') mkdirsNoLinks(dest, parent);
-      let st: fs.Stats | null = null;
       try {
         st = fs.lstatSync(target);
       } catch {}
       if (st && !st.isFile()) throw new Error(st.isSymbolicLink() ? 'a symlink is in the way' : 'a folder is in the way');
-      tmp = path.join(path.dirname(target), `.${path.basename(target)}.kriya-${process.pid}-${Date.now()}.tmp`);
-      fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, (mode & 0o777) | 0o600);
     } catch (e) {
       out.skipped.push(`${rel} (${(e as Error).message})`);
       await body(size, null);
+      continue;
+    }
+    // R17: a file the master already has (same size and mtime, to the second the archive keeps) is not written again,
+    // so a folder the master made (another uid: no temp file can go there) doesn't fail for files that didn't change.
+    if (st && st.size === size && Math.floor(st.mtimeMs / 1000) === mtime) {
+      out.unchanged++;
+      await body(size, null);
+      continue;
+    }
+    try {
+      tmp = path.join(path.dirname(target), `.${path.basename(target)}.kriya-${process.pid}-${Date.now()}.tmp`);
+      fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, (mode & 0o777) | 0o600);
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (!NO_WRITE.has(err.code ?? '')) {
+        out.skipped.push(`${rel} (${err.message})`);
+        await body(size, null);
+        continue;
+      }
+      // No temp file in this folder. The same bytes (another mtime): unchanged. Else written in place when the file
+      // itself is writable (kept in memory up to IN_PLACE_MAX); else said, per file, with the folder's owner and mode.
+      let rfd: number | null = null;
+      try {
+        if (st && st.size === size) rfd = fs.openSync(target, 'r');
+      } catch {}
+      let same = rfd !== null;
+      let pos = 0;
+      const keep: Buffer[] | null = size <= IN_PLACE_MAX ? [] : null;
+      try {
+        await body(size, (b) => {
+          if (same) same = sameAt(rfd, pos, b);
+          pos += b.length;
+          keep?.push(b);
+        });
+      } finally {
+        if (rfd !== null) fs.closeSync(rfd);
+      }
+      if (same) {
+        out.unchanged++;
+        continue;
+      }
+      let why = notWritable(dest, path.dirname(target), err);
+      if (st && keep) {
+        try {
+          fs.writeFileSync(target, Buffer.concat(keep));
+          try {
+            fs.utimesSync(target, mtime, mtime);
+          } catch {}
+          out.files++;
+          out.bytes += size;
+          continue;
+        } catch (e2) {
+          why += `; the file itself: ${(e2 as NodeJS.ErrnoException).code ?? (e2 as Error).message}`;
+        }
+      } else if (!st) why += '; a new file';
+      else why += `; larger than ${IN_PLACE_MAX / 2 ** 20} MB to write in place`;
+      out.skipped.push(`${rel} (${why})`);
       continue;
     }
     const f = fd;

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Host workers and tests
+
+- Host workers on a joined machine: the copy-back into the shared folder no longer fails for files the master had
+  prepared (R17). The master (another uid) made the folder and its sub-folders 0755, and the copy-back wrote a temp
+  file next to every file, so e.g. 10 unchanged files in web/ failed with EACCES. Unchanged files (same size and
+  mtime, or the same bytes) are now not written at all; a changed file in such a folder is written in place when the
+  file allows it; the job folder's folders are made group-writable when the job starts and before the copy-back (the
+  master's through a chmod as the session user); folders the copy-back makes are group-writable; and the report says
+  per file what wasn't copied and why ("web/new.js (EACCES: web/ is not writable, owned by uid 1000 mode 0755; Kriya
+  writes as uid 990; a new file)"), with the count of unchanged files.
+
 ## 0.4.9 (2026-12-02)
 
 A presenter's buttons do more (hold Talk to speak, hold ▼ for Review mode, hold ▲ to repeat); the kriya-one
