@@ -6,6 +6,10 @@
 
 - ONNX Runtime Web 1.31.1's JSPI build is vendored in `web/vendor/voice/ort-jspi/` (MIT, from the same npm package
   as `ort-wasm/`; sha256 in `VERSIONS.json`), for Rumble-2-Flash only: its 8-bit decoder needs the native WebGPU EP.
+- `web/rumbleasr.js`: Rumble-2-Flash's pipeline in the browser (log-mel, 8 s encoder windows, int8 embedding lookup,
+  greedy decode with the K/V cache on the GPU, each ONNX Runtime call through the worker's one-at-a-time queue) and a
+  byte-level BPE detokeniser for the model's `tokenizer.json` (the same text as Hugging Face tokenizers on 1,827/1,827
+  decoded clips).
 
 ## 0.4.9 (2026-12-02)
 
