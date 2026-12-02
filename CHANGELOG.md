@@ -6,6 +6,21 @@
   and Settings → Engines → Check again (or the assistant's refresh) ask agy again at once, so Antigravity no longer
   shows "not signed in" for up to 15 minutes after an upgrade installs agy; a check already running is followed by a
   new one, not reused (R1).
+- Image builds: `.dockerignore` leaves out every local build and test artefact at any depth (`.ci-local/`,
+  `coverage/`, `dist/`, `node_modules/`, logs, `.env*`, keys and signing files, …), not only at the top, so an image
+  built from a normal worktree is clean; a test checks each `.gitignore` line has its counterpart, with Docker (R3).
+- Installer and `kriya-one config`: the port check looks only at the address the instance binds (`--bind`, default
+  127.0.0.1), so a forwarder on the same port on another address of the machine (a docker bridge, the LAN) no longer
+  makes it refuse "port taken"; a listener on that address or on every address still does, and the refusal now says
+  which program and address hold it, e.g. "port 8814 is taken on 127.0.0.1 by nginx (pid 42, listening on
+  0.0.0.0:8814)" (R3b).
+- The kriya-one command sets up the rest without clicking: `kriya-one vocab list|import FILE|- [--replace]` (Settings →
+  Vocabulary; what `list` prints imports again elsewhere; the owner on the machine, so no approval card),
+  `kriya-one config --host-ports none|all|LIST` (Settings → Devices → Network; offers the restart it needs),
+  `kriya-one brand [--assistant-name] [--org] [--logo FILE] [--no-logo] [--display-name] [--accent]` (Settings → Name
+  and brand, and the badge) and `kriya-one join-code [--label] [--url]` (a join code for Kriya Host, with the commands
+  to run). Same way in as `services`/`voice` (the server's socket in the container); help, cheat sheet and
+  INSTALL-ONE.md list them; the command's revision is 3 (R8).
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
 - Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya

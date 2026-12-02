@@ -4,6 +4,9 @@ import { request, sockPath } from './onecli.ts';
 // The kriya-one command inside the container (0.4.7, U10): deploy/one/install.sh runs
 //   docker exec [-i] -u upa <container> node /opt/upa/server/onecli-run.ts services list|add|test|default|remove|show …
 //   docker exec -u upa <container> node /opt/upa/server/onecli-run.ts voice [--mode browser|servers|off] [--fallback on|off]
+// and (0.4.9, R8) vocab list|import FILE|- [--replace], network [--host-ports LIST] (kriya-one config --host-ports),
+// brand [--assistant-name N] [--org O] [--logo FILE|-] [--no-logo], join-code [--label L] [--url BASE]: a file on the host
+// comes in on stdin (-), as install.sh redirects it.
 // and this asks the running server (server/onecli.ts's socket; one.ts cliRoute), which makes the same calls as
 // Settings → Models & services and Settings → Voice. It prints for people (or --json). Exit codes: 0 done, 1 refused or
 // failed, 2 usage, 3 done and Kriya One must restart for its firewall to let a service through (the host side offers
@@ -115,7 +118,7 @@ const fail = (r: { status: number; body: any }): Out => ({ code: 1, text: `kriya
 const done = (text: string, st: State, json: boolean, body: unknown): Out => ({ code: st.restart ? RESTART : 0, text: json ? JSON.stringify(body, null, 2) : [text, firewallText(st)].filter(Boolean).join('\n') });
 
 /** Run one command against the server (`call`: the socket, or a stub in the tests). */
-export async function run(argv: string[], call: Call, stdin: () => string = () => fs.readFileSync(0, 'utf8')): Promise<Out> {
+export async function run(argv: string[], call: Call, stdin: () => string = () => fs.readFileSync(0, 'utf8'), bytes: () => Buffer = () => fs.readFileSync(0)): Promise<Out> {
   const [what, sub, ...rest] = argv;
   if (what === 'services') {
     const id = (pos: string[]) => {
@@ -209,7 +212,150 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
     if (on.has('json')) return { code: st.restart ? RESTART : 0, text: JSON.stringify(st, null, 2) };
     return { code: st.restart ? RESTART : 0, text: [...said, voiceText(st), firewallText(st)].join('\n') };
   }
-  throw new Usage('onecli-run.ts services … | voice …');
+  // 0.4.9 R8: vocabulary, host ports, brand and a join code, so setup and a migration need no clicking.
+  if (what === 'vocab') {
+    if (sub === 'list' || sub === undefined) {
+      const { on, pos } = parse(rest, [], ['--json']);
+      if (pos.length) throw new Usage('kriya-one vocab list [--json]');
+      const r = await call('GET', '/cli/vocab');
+      if (r.status !== 200) return fail(r);
+      return { code: 0, text: on.has('json') ? JSON.stringify(r.body, null, 2) : vocabText(r.body.terms ?? []) };
+    }
+    if (sub === 'import') {
+      const { on, pos } = parse(rest, [], ['--replace', '--json']);
+      if (pos.length !== 1) throw new Usage('kriya-one vocab import FILE|- [--replace] (lines: WORD or WORD: SOUNDS LIKE, …; or JSON: vocab list --json)');
+      let terms: Term[];
+      try {
+        terms = parseVocab(pos[0] === '-' ? stdin() : fs.readFileSync(pos[0]!, 'utf8'));
+      } catch (e) {
+        return { code: 1, text: `kriya-one: ${(e as Error).message}` };
+      }
+      if (!terms.length) return { code: 1, text: 'kriya-one: no words in it (lines: WORD or WORD: SOUNDS LIKE, …; or JSON)' };
+      const r = await call('POST', '/cli/vocab', { terms, replace: on.has('replace') });
+      if (r.status !== 200) return fail(r);
+      const b = r.body;
+      const count = (b.terms ?? []).length;
+      if (on.has('json')) return { code: 0, text: JSON.stringify(b, null, 2) };
+      if (b.replaced) return { code: 0, text: `Replaced the vocabulary: ${words(count)}.` };
+      const how = [b.added ? `${b.added} new` : '', b.updated ? `${b.updated} updated` : ''].filter(Boolean).join(', ');
+      return { code: 0, text: `Imported ${words(b.imported)}${how ? ` (${how})` : ''}: the vocabulary has ${words(count)}.` };
+    }
+    throw new Usage(`kriya-one vocab list|import (not ${sub})`);
+  }
+  if (what === 'network') {
+    const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--host-ports'], ['--json']);
+    if (pos.length) throw new Usage(`kriya-one config --host-ports none|all|LIST (e.g. 22,11434,8000-8010) (not ${pos[0]})`);
+    const r = opts['host-ports'] !== undefined ? await call('POST', '/api/one/network', { hostPorts: opts['host-ports'] }) : await call('GET', '/api/one/network');
+    if (r.status !== 200) return fail(r);
+    const code = r.body.restart ? RESTART : 0;
+    if (on.has('json')) return { code, text: JSON.stringify(r.body, null, 2) };
+    const lines = [`This machine's ports the assistant may reach: ${r.body.hostPorts}${r.body.mode === 'host' ? ' (host network: all of them, as any program)' : ''}`];
+    if (r.body.restart) lines.push('Kriya One must restart to apply it.');
+    return { code, text: lines.join('\n') };
+  }
+  if (what === 'brand') {
+    const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--assistant-name', '--org', '--logo'], ['--no-logo', '--json']);
+    if (pos.length) throw new Usage(`kriya-one brand [--assistant-name NAME] [--org BUSINESS] [--logo FILE|-] [--no-logo] (not ${pos[0]})`);
+    if (opts.logo !== undefined && on.has('no-logo')) throw new Usage('--logo or --no-logo, not both');
+    let r: { status: number; body: any } | null = null;
+    // --assistant-name: --name is the kriya-one command's own (which Kriya One).
+    const name = opts['assistant-name'];
+    if (name !== undefined || opts.org !== undefined) {
+      r = await call('POST', '/cli/brand', { ...(name !== undefined ? { name } : {}), ...(opts.org !== undefined ? { org: opts.org } : {}) });
+      if (r.status !== 200) return fail(r);
+    }
+    if (opts.logo !== undefined) {
+      let data: Buffer;
+      try {
+        data = opts.logo === '-' ? bytes() : fs.readFileSync(opts.logo);
+      } catch (e) {
+        return { code: 1, text: `kriya-one: ${(e as Error).message}` };
+      }
+      r = await call('POST', '/cli/logo', { type: imageType(data), data: data.toString('base64') });
+      if (r.status !== 200) return fail(r);
+    }
+    if (on.has('no-logo')) {
+      r = await call('DELETE', '/cli/logo');
+      if (r.status !== 200) return fail(r);
+    }
+    if (!r) {
+      r = await call('GET', '/cli/brand');
+      if (r.status !== 200) return fail(r);
+    }
+    return { code: 0, text: on.has('json') ? JSON.stringify(r.body, null, 2) : brandText(r.body) };
+  }
+  if (what === 'join-code') {
+    const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--label', '--url'], ['--json']);
+    if (pos.length) throw new Usage(`kriya-one join-code [--label TEXT] [--url ADDRESS] (not ${pos[0]})`);
+    const r = await call('POST', '/cli/join-code', { ...(opts.label !== undefined ? { label: opts.label } : {}), ...(opts.url !== undefined ? { base: opts.url } : {}) });
+    if (r.status !== 201 && r.status !== 200) return fail(r);
+    return { code: 0, text: on.has('json') ? JSON.stringify(r.body, null, 2) : joinText(r.body) };
+  }
+  throw new Usage('onecli-run.ts services … | voice … | vocab … | network … | brand … | join-code …');
+}
+
+export type Term = { term: string; sounds: string[] };
+const words = (n: number) => `${n} word${n === 1 ? '' : 's'}`;
+const variants = (v: unknown): string[] => (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x ?? '').trim()).filter(Boolean);
+
+/**
+ * A vocabulary file: JSON (a list of {term, sounds} — sounds_like too —, or {terms: […]} as `vocab list --json` and
+ * .one/vocab.json have it), else lines `WORD` or `WORD: SOUNDS LIKE, SOUNDS LIKE` (# comments, blank lines skipped):
+ * what `vocab list` prints. The server checks the words as Settings does.
+ */
+export function parseVocab(text: string): Term[] {
+  const s = text.replace(/^﻿/, '').trim();
+  if (s.startsWith('[') || s.startsWith('{')) {
+    let j: any;
+    try {
+      j = JSON.parse(s);
+    } catch (e) {
+      throw new Error(`it starts like JSON but isn't: ${(e as Error).message}`);
+    }
+    const list = Array.isArray(j) ? j : j?.terms;
+    if (!Array.isArray(list)) throw new Error('JSON: a list of {"term": …, "sounds": […]}, or {"terms": [ … ]}');
+    return list.map((t: any) => ({ term: String(t?.term ?? '').trim(), sounds: variants(t?.sounds ?? t?.sounds_like) }));
+  }
+  const out: Term[] = [];
+  for (const raw of s.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const at = line.indexOf(':');
+    out.push(at < 0 ? { term: line, sounds: [] } : { term: line.slice(0, at).trim(), sounds: variants(line.slice(at + 1)) });
+  }
+  return out;
+}
+
+export function vocabText(terms: Term[]): string {
+  if (!terms.length) return 'No words yet: kriya-one vocab import FILE (lines: WORD or WORD: SOUNDS LIKE, …)';
+  return terms.map((t) => (t.sounds.length ? `${t.term}: ${t.sounds.join(', ')}` : t.term)).join('\n');
+}
+
+/** The logo's type by its first bytes (the server checks it again, and cleans an SVG). */
+export function imageType(b: Buffer): string {
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  if (/^\s*(?:<\?xml|<!--|<svg|<!DOCTYPE svg)/i.test(b.subarray(0, 256).toString('utf8').replace(/^﻿/, ''))) return 'image/svg+xml';
+  return 'application/octet-stream';
+}
+
+export function brandText(b: { name: string | null; org: string | null; logo: string | null; displayName: string | null; accent: string | null }): string {
+  const badge = [b.displayName, b.accent].filter(Boolean).join(', ');
+  return [`Name: ${b.name || 'none yet (--assistant-name NAME)'}`, `Business name: ${b.org || 'none'}`, `Logo: ${b.logo || 'none'}`, `Badge on this machine: ${badge || 'none'} (kriya-one config --display-name / --accent)`].join('\n');
+}
+
+export function joinText(b: { code: string; expiresAt: string; label?: string; sh: string; ps: string; npx: string; join: string; instance?: { note: string } }): string {
+  const until = b.expiresAt.replace('T', ' ').replace(/:\d\d(\.\d+)?Z$/, ' UTC');
+  return [
+    `Join code: ${b.code} (${b.label ? `for "${b.label}", ` : ''}once, until ${until})`,
+    'On the machine to join, one of:',
+    `  Linux or macOS:       ${b.sh}`,
+    `  Windows (PowerShell): ${b.ps}`,
+    `  With Node.js:         ${b.npx}`,
+    `  Kriya Host there:     ${b.join}`,
+    ...(b.instance ? [b.instance.note] : []),
+  ].join('\n');
 }
 
 // As a program (not when the tests import it).

@@ -151,6 +151,12 @@ kriya-one services [list] [--json]    # the services as Settings → Models & se
 kriya-one services add ADDRESS [--kind K] [--label T] [--model M] [--voice V] [--protocol kriya|openai|auto] [--language L] [--default] [--token-stdin] [--no-test]
 kriya-one services test|default|remove ID   # remove asks first (--yes: don't)
 kriya-one voice [--mode browser|servers|off] [--asr ID] [--tts ID] [--fallback on|off]
+kriya-one config --host-ports none|all|22,11434,8000-8010   # Settings → Devices → Network (no recreate; offers the restart)
+kriya-one config --display-name TEXT --accent '#2f9e44'      # the badge (recreate)
+kriya-one vocab list [--json]                               # Settings → Vocabulary, as lines `vocab import` reads
+kriya-one vocab import FILE|- [--replace]                   # lines WORD or WORD: SOUNDS LIKE, …; or vocab list --json
+kriya-one brand [--assistant-name N] [--org B] [--logo FILE|-] [--no-logo] [--display-name T] [--accent C]
+kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kriya Host, with the commands to run
 ```
 
 - `--name NAME` picks the instance (default: the one `kriya-one use` chose, else the only one installed, else
@@ -170,6 +176,15 @@ kriya-one voice [--mode browser|servers|off] [--asr ID] [--tts ID] [--fallback o
   opens it (`--yes`: restart without asking), as Settings → Restart. A token goes in on stdin only
   (`echo "$TOKEN" | kriya-one services add … --token-stdin`). Exit codes: 0 done, 1 refused or failed (a failed
   `test` too), 2 a usage mistake. Windows' `kriya-one.ps1` doesn't have them yet.
+- `vocab`, `brand`, `join-code` and `config --host-ports` (0.4.9) do the rest of a setup or a migration the same way,
+  so it needs no clicking: `kriya-one vocab list > words.txt` on one Kriya One and `kriya-one vocab import words.txt`
+  on another (the owner on the machine: no approval card, as Settings → Vocabulary); `brand --logo FILE` and
+  `vocab import FILE` send the file in on stdin. `brand --display-name/--accent` and `config --display-name/--accent`
+  change the badge the installer set, so they recreate the container. `join-code` prints a code for Kriya Host and the
+  commands to run on the machine to join (`--url`: the address it reaches this one at; default the public/HTTPS one).
+  `config --host-ports` is Settings → Devices → Network: no recreate, the restart its firewall needs is offered (with
+  other `config` options, their recreate applies it). An image before 0.4.9 says it is older. Not in `kriya-one.ps1`
+  yet.
 - `status --json` (0.4.8) is one line of JSON for programs (the control app): name, display, docker, installed,
   saved, state, health, version, image, port, url, engine, pending, setupDone, kept, data, … With Docker not running it
   still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}`.

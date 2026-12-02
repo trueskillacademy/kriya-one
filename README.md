@@ -161,6 +161,9 @@ kriya-one logs           what it has been doing (logs -f: live)
 kriya-one config         its settings: port, memory, shared folders
 kriya-one services       speech and model servers it uses
 kriya-one voice          where speech runs: browser, servers or off
+kriya-one vocab          words to recognise: list, import FILE
+kriya-one brand          the assistant's name, business and logo
+kriya-one join-code      a code to join a machine with Kriya Host
 kriya-one rollback       go back to the version before the last update
 kriya-one uninstall      remove it (your data stays)
 kriya-one menu           all of this as a menu
