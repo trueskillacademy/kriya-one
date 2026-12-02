@@ -195,15 +195,17 @@ const eps = (device) => (device === 'webgpu' ? ['webgpu'] : ['wasm']);
 async function makeTdt(m, device) {
   if (device !== 'webgpu' && m.needsGpu === 'strict') throw new Error(`${m.label} needs WebGPU`);
   const t = m.tdt;
-  const filters = slaneyMel(16000, 512, 128);
+  // Parakeet 110M (0.4.9 V5): 80 mels, 512 wide, one prediction layer, the encoder in one file; the 0.6B ones the defaults.
+  const filters = slaneyMel(16000, 512, t.mels ?? 128);
   const pieces = t.vocabTxt ? parseVocabTxt(await (await modelFetch(hfFile(m, t.vocabTxt))).text()) : tokenizerPieces(await (await modelFetch(hfFile(m, t.tokenizer))).json());
-  const enc = await session(m, t.encoder, eps(device), { file: t.encoderData, path: t.encoderData.split('/').pop() });
+  const enc = await session(m, t.encoder, eps(device), t.encoderData ? { file: t.encoderData, path: t.encoderData.split('/').pop() } : null);
   // The per-token networks are small and called ~20 times a second of audio: on the CPU (WASM), as the reference does.
   const small = {};
   for (const [k, f] of Object.entries(t.small)) small[k] = await session(m, f, ['wasm']);
   const front = t.frontend ? await session(m, t.frontend, eps(device)) : null;
-  const H = 1024;
+  const H = t.hidden ?? 1024;
   const P = 640;
+  const L = t.predLayers ?? 2;
   return {
     maxS: m.maxS,
     release: () => serial(() => Promise.all([enc, front, ...Object.values(small)].map((x) => Promise.resolve(x?.release?.()).catch(() => {})))),
@@ -211,13 +213,13 @@ async function makeTdt(m, device) {
       if (audio.length < 320) return '';
       const f = parakeetFeatures(audio, { filters, mode: t.layout === 'nemo' ? 'nemo' : 'hf' });
       let frames;
-      let frame; // t → Float32Array(1024)
+      let frame; // t → Float32Array(H)
       if (t.layout === 'nemo') {
-        // [1, 128, T] → outputs [1, 1024, T'] (channel-major)
+        // [1, mels, T] → outputs [1, H, T'] (channel-major)
         const r = await enc.run({ audio_signal: new ort.Tensor('float32', transpose(f.feats, f.frames, f.mels), [1, f.mels, f.frames]), length: new ort.Tensor('int64', BigInt64Array.from([BigInt(f.valid)]), [1]) });
         const out = r.outputs;
         const T = out.dims[2];
-        frames = Math.min(T, Number(r.encoded_lengths.data[0]));
+        frames = r.encoded_lengths ? Math.min(T, Number(r.encoded_lengths.data[0])) : T;
         const d = await out.getData();
         frame = (i) => {
           const v = new Float32Array(H);
@@ -250,7 +252,7 @@ async function makeTdt(m, device) {
         frames = Math.min(valid, r.encoder_out.dims[1]);
         frame = (i) => d.subarray(i * H, (i + 1) * H);
       }
-      const zeros = () => new ort.Tensor('float32', new Float32Array(2 * P), [2, 1, P]);
+      const zeros = () => new ort.Tensor('float32', new Float32Array(L * P), [L, 1, P]);
       let ids;
       if (t.layout === 'nemo') {
         // decoder_joint: the prediction net and the joint in one; its state moves on only with a token.

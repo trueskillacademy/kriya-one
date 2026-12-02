@@ -87,10 +87,11 @@ Settings → **Voice & speech** → **Voice**:
 
 - **In this browser** (the default): speech recognition and the voice run on your own device. The models download
   once; **Download now** gets them ahead of time. Speech-to-text is **Automatic** on a new install: each browser gets
-  the model that suits it: **Moonshine base**, or **Fluid Speech Mini** on a Mac with Apple silicon (Whisper when the
-  language you speak isn't English). The four English models, lightest first: **Moonshine tiny**, **Moonshine base**
-  (recommended), **Fluid Speech Mini** (about 300 MB: try it if your computer has a strong GPU) and **Parakeet
-  Ultra** (about 500 MB, the most accurate; heavy: it may slow other pages). The two heavier ones are never picked
+  the model that suits it: **Parakeet 110M** on a PC whose GPU passes a quick self-test, **Moonshine base** where it
+  doesn't, or **Fluid Speech Mini** on a Mac with Apple silicon (Whisper when the language you speak isn't English).
+  The five English models, lightest first: **Moonshine tiny**, **Moonshine base**, **Parakeet 110M** (about 100 MB,
+  more accurate, Indian English too; it writes numbers as digits), **Fluid Speech Mini** (about 300 MB: try it if your
+  computer has a strong GPU) and **Parakeet Ultra** (about 500 MB, the most accurate; heavy: it may slow other pages). The two heavier ones are never picked
   for you outside a Mac: choose them yourself. They load on your first take, not with the page, and let go of the GPU
   after about two minutes without one. If a heavy model takes more than half a second per second of speech here (or
   stalls), the card and the voice overlay say so, with a switch to Moonshine base. If you chose a model before, it stays, and the

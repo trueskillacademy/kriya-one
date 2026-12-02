@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Voice in the browser: **Parakeet 110M** (NVIDIA Parakeet TDT-CTC 110M, CC BY 4.0, the public int4 ONNX build by
+  mewse, ~101 MB) is the speech-to-text "Automatic" picks on a PC whose GPU passes the WebGPU self-test: 14.4 % word
+  errors on 500 real Indian-English clips against Moonshine base's 17.5 %, ~0.7 s per 10 s of speech on WebGPU, ~1.6 s
+  on WASM. Where the self-test fails (or the model ran slowly or broke here) Moonshine base stays; a Mac keeps Fluid
+  Speech Mini; a model you chose stays chosen. It says numbers as words, so they are written as digits where it is
+  safe ("twenty five" → "25", PIN codes, years, "the 25th", "25%"; a single number under ten stays a word) (V5).
 - Voice: a voice message that wasn't sent, or a reply that wasn't spoken, says what happened in plain words, never the
   engine's ("Not sent: memory access out of bounds"). This browser's engine: "Speech recognition stopped working in
   this browser. Your recording is saved: Resend, or switch the speech model in Settings → Voice & speech" (Resend,

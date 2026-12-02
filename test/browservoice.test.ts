@@ -29,6 +29,8 @@ import {
   modelFiles,
   moonshineMaxTokens,
   numberWords,
+  spokenNumbers,
+  GPU_SELFTEST_GFLOPS,
   pickDevice,
   pinUrl,
   promptEcho,
@@ -55,7 +57,7 @@ test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base
   const tiers = (t: Record<string, { tier?: string }>) => Object.entries(t).filter(([, m]) => m.tier).map(([id, m]) => `${m.tier}:${id}`).sort();
   assert.deepEqual(tiers(ASR_MODELS), ['high:parakeet-ultra', 'light:moonshine-base', 'standard:fluid-speech-mini']);
   // English speech-to-text, lightest first (Settings and setup show them so); both Whispers under "More models".
-  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'fluid-speech-mini', 'parakeet-ultra']);
+  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra']);
   for (const [id] of ASR_CHOICES) assert.ok(ASR_MODELS[id], id);
   for (const id of ['whisper-base', 'whisper-large-v3-turbo']) assert.ok(ASR_MODELS[id] && !ASR_MODELS[id].tier, id);
   assert.deepEqual(tiers(TTS_MODELS), ['high:zonos3-mini', 'light:kitten-nano', 'standard:supertonic-3']);
@@ -108,7 +110,7 @@ test('Parakeet Ultra and Fluid Speech Mini (0.4.8): their files, what "auto" mir
   assert.equal(asrFor('gone-model', 'webgpu'), 'moonshine-base');
 });
 
-test('speech-to-text "Recommended for this computer" (0.4.8): Moonshine base, Fluid Speech Mini on a Mac, never Parakeet Ultra', () => {
+test('speech-to-text "Recommended for this computer" (0.4.9 V5): Parakeet 110M on a PC whose GPU passes the self-test, else Moonshine base; Fluid Speech Mini on a Mac; never Parakeet Ultra', () => {
   const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
   const igpu = { vendor: 'intel', architecture: 'gen-9', f16: true, maxBufferSize: 2 ** 31 };
   const sw = { vendor: 'google', architecture: 'swiftshader', f16: false, maxBufferSize: 2 ** 30 };
@@ -116,12 +118,19 @@ test('speech-to-text "Recommended for this computer" (0.4.8): Moonshine base, Fl
   const rec = (o: Parameters<typeof recommendAsr>[0]) => recommendAsr(o).id;
   assert.equal(rec({ gpu: null }), 'moonshine-base');
   assert.equal(rec({ gpu: sw, gflops: 2 }), 'moonshine-base'); // software WebGPU: no GPU
-  // Not a Mac: Moonshine base, whatever the GPU (Fluid Speech Mini and Parakeet Ultra are opt-in only).
-  assert.equal(rec({ gpu: gb10, gflops: 2300 }), 'moonshine-base');
-  assert.equal(rec({ gpu: gb10, gflops: 2300, ramGb: 64 }), 'moonshine-base');
-  assert.equal(rec({ gpu: igpu, gflops: GPU_MODEST_GFLOPS }), 'moonshine-base');
-  assert.equal(rec({ gpu: igpu, gflops: null }), 'moonshine-base');
-  assert.match(recommendAsr({ gpu: gb10, gflops: 2300 }).why, /light on the GPU/);
+  // Not a Mac (0.4.9 V5): Parakeet 110M when the GPU passes the self-test (Fluid Speech Mini and Parakeet Ultra stay
+  // opt-in); Moonshine base when the self-test failed (null) or found a software GPU.
+  assert.equal(rec({ gpu: gb10, gflops: 2300 }), 'parakeet-110m');
+  assert.equal(rec({ gpu: gb10, gflops: 2300, ramGb: 64 }), 'parakeet-110m');
+  assert.equal(rec({ gpu: igpu, gflops: GPU_MODEST_GFLOPS }), 'parakeet-110m');
+  assert.equal(rec({ gpu: igpu, gflops: GPU_SELFTEST_GFLOPS }), 'parakeet-110m');
+  assert.equal(rec({ gpu: igpu, gflops: GPU_SELFTEST_GFLOPS - 1 }), 'moonshine-base');
+  assert.equal(rec({ gpu: igpu, gflops: null }), 'moonshine-base', 'the self-test failed: Moonshine base');
+  assert.match(recommendAsr({ gpu: gb10, gflops: 2300 }).why, /accurate/);
+  assert.match(recommendAsr({ gpu: igpu, gflops: null }).why, /self-test/);
+  // Slow here, or broke here: Moonshine base.
+  assert.equal(rec({ gpu: gb10, gflops: 2300, measured: { 'parakeet-110m': ASR_SLOW + 0.1 } }), 'moonshine-base');
+  assert.equal(rec({ gpu: gb10, gflops: 2300, failed: { 'parakeet-110m': { at: 1 } } }), 'moonshine-base');
   // A Mac with Apple silicon: Fluid Speech Mini, unless it ran slower than half real time here; never Parakeet Ultra.
   assert.equal(rec({ gpu: m3, gflops: 2000, mac: true }), 'fluid-speech-mini');
   assert.equal(rec({ gpu: m3, gflops: null, mac: true }), 'fluid-speech-mini');
@@ -208,10 +217,13 @@ test('appleSilicon: macOS and an Apple WebGPU adapter', () => {
 test('betterAsr: only for a model chosen by hand, only what is recommended (never Parakeet Ultra; Fluid Speech Mini on a Mac)', () => {
   const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
   const m3 = { vendor: 'apple', architecture: 'metal-3', f16: true, maxBufferSize: 2 ** 32 };
-  // Not a Mac: Moonshine base is recommended; the heavier models are never suggested.
+  // Not a Mac: Parakeet 110M is recommended (0.4.9 V5); the heavier models are never suggested. A user who chose
+  // Moonshine keeps it: only a hint says Parakeet 110M is better here.
   const pc = recommendAsr({ gpu: gb10, gflops: 2300 });
-  assert.equal(betterAsr('moonshine-tiny', pc)?.id, 'moonshine-base');
-  assert.equal(betterAsr('moonshine-base', pc), null);
+  assert.equal(betterAsr('moonshine-tiny', pc)?.id, 'parakeet-110m');
+  assert.equal(betterAsr('moonshine-base', pc)?.id, 'parakeet-110m');
+  assert.equal(betterAsr('parakeet-110m', pc), null);
+  assert.equal(betterAsr('moonshine-base', recommendAsr({ gpu: gb10, gflops: null })), null);
   assert.equal(betterAsr('fluid-speech-mini', pc), null);
   assert.equal(betterAsr('parakeet-ultra', pc), null); // never "better" to go down
   assert.equal(betterAsr('auto', pc), null);
@@ -424,4 +436,62 @@ test('the vendored libraries are the ones VERSIONS.json lists (no CDN for code)'
     const src = fs.readFileSync(path.join(dir, '..', '..', f), 'utf8');
     assert.ok(!/cdn\.jsdelivr|unpkg\.com|cdnjs/.test(src), f);
   }
+});
+
+test('Parakeet 110M (0.4.9 V5): the catalogue entry, its files from a public repo at a pinned revision, mirrored for "auto"', () => {
+  const m = ASR_MODELS['parakeet-110m'];
+  assert.ok(m);
+  assert.equal(m.repo, 'mewse/parakeet-tdt_ctc-110m-onnx-int4');
+  assert.match(m.licence ?? '', /^CC BY 4\.0 .*NVIDIA Parakeet TDT-CTC 110M/);
+  assert.equal(m.kind, 'tdt');
+  assert.equal(m.fallback, 'moonshine-base', 'a trap or a stuck set-up falls back to Moonshine base');
+  assert.ok(!m.needsGpu, 'it runs on WASM too (about 1 s per 10 s of speech)');
+  assert.ok(!m.heavy, 'light: not let go of after a minute');
+  assert.equal(m.numbers, 'words', 'it says numbers as words: spokenNumbers puts digits');
+  assert.deepEqual(m.tdt, { layout: 'nemo', encoder: 'encoder-model.onnx', small: { decoderJoint: 'decoder_joint-model.onnx' }, vocabTxt: 'vocab.txt', vocab: 1025, blank: 1024, hidden: 512, mels: 80, predLayers: 1 });
+  assert.deepEqual(modelFiles(m, 'webgpu'), ['vocab.txt', 'encoder-model.onnx', 'decoder_joint-model.onnx', 'README.md']);
+  assert.ok(m.mb.webgpu <= 110 && m.mb.wasm <= 110);
+  assert.equal(REVISIONS['mewse/parakeet-tdt_ctc-110m-onnx-int4'], '0c0efa6d1b69d8a6dfcf4b3a4f78f5a2fc2369de');
+  assert.ok(choiceFiles({ asr: 'auto', tts: 'kitten-nano', device: 'auto' }).some((f) => f.repo === m.repo && f.file === 'encoder-model.onnx'), '"auto" mirrors it');
+  // Without WebGPU, chosen by hand: it runs on WASM (no fallback needed).
+  assert.equal(asrFor('parakeet-110m', 'wasm'), 'parakeet-110m');
+  assert.equal(asrFor('auto', 'webgpu', 'parakeet-110m'), 'parakeet-110m');
+  // Existing users who chose a model keep it: only 'auto' follows the recommendation.
+  assert.equal(asrFor('moonshine-base', 'webgpu', 'parakeet-110m'), 'moonshine-base');
+  assert.equal(asrFor('fluid-speech-mini', 'webgpu', 'parakeet-110m'), 'fluid-speech-mini');
+});
+
+test('spokenNumbers (0.4.9 V5): number words to digits where it is safe', () => {
+  const cases: [string, string][] = [
+    ['i need twenty five copies', 'i need 25 copies'],
+    ['Twenty-five people came', '25 people came'],
+    ['about two hundred and fifty rupees', 'about 250 rupees'],
+    ['three thousand four hundred', '3400'],
+    ['one hundred', '100'],
+    ['two thousand twenty five', '2025'],
+    ['in nineteen ninety five', 'in 1995'],
+    ['by twenty twenty six', 'by 2026'],
+    ['my pin code is six three one three two nine', 'my pin code is 631329'],
+    ['call nine eight four five zero one two three four five', 'call 9845012345'],
+    ['on the twenty fifth of may', 'on the 25th of may'],
+    ['the twelfth floor', 'the 12th floor'],
+    ['twenty five percent off', '25% off'],
+    ['five percent', '5%'],
+    ['one point five litres', '1.5 litres'],
+    ['eleven people', '11 people'],
+    ['ten minutes', '10 minutes'],
+    // Left as words: single small numbers, "a hundred", ordinals under ten, two digits said apart, number-ish words.
+    ['one of them said no one came', 'one of them said no one came'],
+    ['i have three kids', 'i have three kids'],
+    ['a hundred times', 'a hundred times'],
+    ['the first and second', 'the first and second'],
+    ['two three', 'two three'],
+    ['hundreds of thousands', 'hundreds of thousands'],
+    ['someone, anyone', 'someone, anyone'],
+    // Punctuation ends a number.
+    ['twenty, five', '20, five'],
+    ['Call me at five thirty.', 'Call me at five thirty.'],
+    ['', ''],
+  ];
+  for (const [said, want] of cases) assert.equal(spokenNumbers(said), want, said);
 });

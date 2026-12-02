@@ -12,7 +12,7 @@ export const ASR_MODELS = {
   'moonshine-base': {
     label: 'Moonshine base',
     tier: 'light',
-    note: 'fast on any computer and light on the GPU (English); the standard outside a Mac',
+    note: 'fast on any computer and light on the GPU (English); the standard where the GPU self-test doesn’t pass',
     repo: 'onnx-community/moonshine-base-ONNX',
     licence: 'MIT',
     kind: 'moonshine',
@@ -58,6 +58,27 @@ export const ASR_MODELS = {
     dtype: { webgpu: { encoder_model: 'q4f16', decoder_model_merged: 'q4f16' }, 'webgpu-nof16': { encoder_model: 'q4', decoder_model_merged: 'q4' }, wasm: { encoder_model: 'q4', decoder_model_merged: 'q4' } },
     mb: { webgpu: 564, 'webgpu-nof16': 759, wasm: 759 },
     ramMb: { webgpu: 2760, 'webgpu-nof16': 2760, wasm: 2760 },
+  },
+  // 0.4.9 V5: NVIDIA Parakeet TDT-CTC 110M, the standard outside a Mac where the GPU passes the self-test. On 500 real
+  // Indian-English clips 14.4 % WER against Moonshine base's 17.5 % (job asr-small-indian, REPORT.md); weaker on Indian
+  // names, and it says numbers as words (numbers: 'words': spokenNumbers puts digits). The int4 build by mewse (public,
+  // CC BY 4.0): 101 MB, ~0.9 s per 10 s of speech on WebGPU, ~1.1 s on WASM. A q4 build with fp32 convolutions is
+  // faster on WebGPU (0.26 s) but not published anywhere; hosting it is a decision of its own (see the job's REPORT).
+  'parakeet-110m': {
+    label: 'Parakeet 110M',
+    note: 'accurate and light, Indian English too; numbers as digits; the standard on a PC with a GPU',
+    repo: 'mewse/parakeet-tdt_ctc-110m-onnx-int4',
+    licence: 'CC BY 4.0 (NVIDIA Parakeet TDT-CTC 110M; ONNX int4 build by mewse)',
+    kind: 'tdt',
+    languages: ['en'],
+    maxS: 30,
+    fallback: 'moonshine-base',
+    numbers: 'words',
+    dtype: { webgpu: 'int4', wasm: 'int4' },
+    tdt: { layout: 'nemo', encoder: 'encoder-model.onnx', small: { decoderJoint: 'decoder_joint-model.onnx' }, vocabTxt: 'vocab.txt', vocab: 1025, blank: 1024, hidden: 512, mels: 80, predLayers: 1 },
+    files: { all: ['vocab.txt', 'encoder-model.onnx', 'decoder_joint-model.onnx', 'README.md'] },
+    mb: { webgpu: 101, wasm: 101 },
+    ramMb: { webgpu: 700, wasm: 450 },
   },
   // 0.4.8: Parakeet TDT models on ONNX Runtime Web (web/asrnets.js + web/voiceworker.js makeTdt), and Qwen3-ASR.
   'parakeet-ultra': {
@@ -123,6 +144,7 @@ export function asrFor(id, device, rec = null, cpuChosen = false) {
 export const ASR_CHOICES = [
   ['moonshine-tiny', 'Lightest'],
   ['moonshine-base', 'Light'],
+  ['parakeet-110m', 'Accurate, light'],
   ['fluid-speech-mini', 'Strong GPU'],
   ['parakeet-ultra', 'Most accurate'],
 ];
@@ -138,6 +160,11 @@ export const ASR_SLOW = 0.5;
  */
 export const GPU_CAPABLE_GFLOPS = 1000;
 export const GPU_MODEST_GFLOPS = 400;
+/**
+ * The WebGPU self-test passes at this (0.4.9 V5: Parakeet 110M is recommended outside a Mac): a real GPU, even a weak
+ * integrated one (an estimated 300–600 GFLOP/s), is far above it; a software adapter (SwiftShader: 2) is not.
+ */
+export const GPU_SELFTEST_GFLOPS = 100;
 
 /**
  * A Mac with Apple silicon: the platform says macOS (navigator.userAgentData.platform 'macOS', or navigator.platform
@@ -169,11 +196,15 @@ export function recommendAsr({ gpu = null, gflops = null, language = 'en', ramGb
   }
   if (mac && !slow('fluid-speech-mini')) return { id: 'fluid-speech-mini', why: 'a Mac with Apple silicon: accurate, and its GPU carries it' };
   if (mac) return { id: 'moonshine-base', why: failed?.['fluid-speech-mini'] ? 'Fluid Speech Mini failed in this browser: Moonshine runs reliably' : 'Fluid Speech Mini ran slowly here: Moonshine is quicker' };
-  return { id: 'moonshine-base', why: 'quick on any computer and light on the GPU, so other pages stay smooth' };
+  // Not a Mac (0.4.9 V5): Parakeet 110M where the GPU passed the self-test; Moonshine base where it didn't, or where
+  // Parakeet 110M ran slowly or broke here.
+  if (gflops === null || !(gflops >= GPU_SELFTEST_GFLOPS)) return { id: 'moonshine-base', why: 'the GPU self-test didn’t pass here: Moonshine is quick on any computer' };
+  if (slow('parakeet-110m')) return { id: 'moonshine-base', why: failed?.['parakeet-110m'] ? 'Parakeet 110M failed in this browser: Moonshine runs reliably' : 'Parakeet 110M ran slowly here: Moonshine is quicker' };
+  return { id: 'parakeet-110m', why: 'accurate English (Indian English too) and light on the GPU, so other pages stay smooth' };
 }
 
 /** Accuracy order for "a better model is available" (higher is better, English). */
-const ASR_RANK = { 'moonshine-tiny': 0, 'moonshine-base': 1, 'whisper-base': 1, 'whisper-large-v3-turbo': 2, 'fluid-speech-mini': 3, 'parakeet-ultra': 4 };
+const ASR_RANK = { 'moonshine-tiny': 0, 'moonshine-base': 1, 'whisper-base': 1, 'parakeet-110m': 2, 'whisper-large-v3-turbo': 2, 'fluid-speech-mini': 3, 'parakeet-ultra': 4 };
 /**
  * The hint for a user who chose a model (not 'auto'): the recommended one when it is better here, else null. Only
  * what recommendAsr picks is ever suggested (so never Parakeet Ultra, and Fluid Speech Mini only on a Mac).
@@ -719,4 +750,145 @@ export function wavBytes(samples, rate) {
     dv.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
   }
   return new Uint8Array(buf);
+}
+
+// ---------------------------------------------------------------- numbers said as words → digits (0.4.9 V5)
+
+const DIGIT = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+const TEEN = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS_W = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const SCALE = { thousand: 1e3, million: 1e6, billion: 1e9 };
+const ORDINAL = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50, sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90, hundredth: 100, thousandth: 1000 };
+const isNumWord = (w) => w in DIGIT || w in TEEN || w in TENS_W || w === 'hundred' || w in SCALE || w in ORDINAL;
+const ordSuffix = (n) => (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+
+/** 1–99 at ws[i] ("twenty five", "twelve", "seven", "twenty fifth"): {v, j, ord} or null. */
+function tensAt(ws, i) {
+  const w = ws[i];
+  if (w in TENS_W) {
+    const n = ws[i + 1];
+    if (n in DIGIT && DIGIT[n] > 0) return { v: TENS_W[w] + DIGIT[n], j: i + 2 };
+    if (n in ORDINAL && ORDINAL[n] < 10) return { v: TENS_W[w] + ORDINAL[n], j: i + 2, ord: true };
+    return { v: TENS_W[w], j: i + 1 };
+  }
+  if (w in TEEN) return { v: TEEN[w], j: i + 1 };
+  if (w in DIGIT) return { v: DIGIT[w], j: i + 1 };
+  if (w in ORDINAL && ORDINAL[w] < 100) return { v: ORDINAL[w], j: i + 1, ord: true };
+  return null;
+}
+/** Under 1000 at ws[i] ("two hundred and fifty", "one hundred", "forty two"). */
+function groupAt(ws, i) {
+  if (ws[i] in DIGIT && DIGIT[ws[i]] > 0 && (ws[i + 1] === 'hundred' || ws[i + 1] === 'hundredth')) {
+    if (ws[i + 1] === 'hundredth') return { v: DIGIT[ws[i]] * 100, j: i + 2, ord: true };
+    let j = i + 2;
+    const and = ws[j] === 'and' && tensAt(ws, j + 1) ? 1 : 0;
+    const t = tensAt(ws, j + and);
+    if (t && t.v > 0) return { v: DIGIT[ws[i]] * 100 + t.v, j: t.j, ord: t.ord };
+    return { v: DIGIT[ws[i]] * 100, j };
+  }
+  return tensAt(ws, i);
+}
+/** A whole number at ws[i]: groups with thousand / million / billion, a decimal ("one point five"). */
+function cardinalAt(ws, i) {
+  let g = groupAt(ws, i);
+  if (!g) return null;
+  let total = 0;
+  let j = g.j;
+  let ord = g.ord;
+  while (!ord && ws[j] in SCALE) {
+    total += g.v * SCALE[ws[j]];
+    j++;
+    const next = ws[j] === 'and' ? groupAt(ws, j + 1) : groupAt(ws, j);
+    if (!next) return { v: total, j, ord: false, words: j - i };
+    g = next;
+    j = next.j;
+    ord = next.ord;
+  }
+  total += g.v;
+  if (!ord && ws[j] === 'point' && ws[j + 1] in DIGIT) {
+    let k = j + 1;
+    let frac = '';
+    while (ws[k] in DIGIT) frac += DIGIT[ws[k++]];
+    return { v: `${total}.${frac}`, j: k, ord: false, words: k - i };
+  }
+  return { v: total, j, ord, words: j - i };
+}
+
+/**
+ * Numbers a model said as words, as digits, where it is safe (Parakeet 110M writes "twenty five", "six three one
+ * three two nine"): "twenty five" → "25", "two hundred and fifty" → "250", "nineteen ninety five" → "1995", "the
+ * twenty fifth" → "the 25th", "twenty five percent" → "25%", "one point five" → "1.5", three or more digits said one by
+ * one (a PIN, a phone number) → "631329". Left as words: a single number under ten ("one of them", "three kids"), "a
+ * hundred", ordinals under ten ("first"), two digits said apart, and numbers next to numbers it can't join ("five
+ * thirty"). Punctuation ends a number. Case and everything else stay as they are.
+ */
+export function spokenNumbers(text) {
+  const src = String(text ?? '');
+  // Words, and the text between them; a run of number words is only joined across spaces and hyphens.
+  const toks = [...src.matchAll(/[A-Za-z]+|[^A-Za-z]+/g)].map((m) => m[0]);
+  const out = [];
+  let k = 0;
+  while (k < toks.length) {
+    const t = toks[k];
+    if (!/^[A-Za-z]/.test(t) || !isNumWord(t.toLowerCase())) {
+      out.push(t);
+      k++;
+      continue;
+    }
+    // The run: number words (and "and", "point", "percent" inside it) joined by spaces or hyphens.
+    const run = [k];
+    let e = k;
+    while (e + 2 < toks.length && /^[ \-]+$/.test(toks[e + 1]) && /^[A-Za-z]/.test(toks[e + 2])) {
+      const w = toks[e + 2].toLowerCase();
+      if (!(isNumWord(w) || w === 'and' || w === 'point' || w === 'percent')) break;
+      run.push(e + 2);
+      e += 2;
+    }
+    const ws = run.map((x) => toks[x].toLowerCase());
+    // "and" / "point" / "percent" at its end aren't part of it.
+    while (ws.length && ['and', 'point'].includes(ws.at(-1))) (ws.pop(), run.pop());
+    // The pieces: {text: digits, or null to keep the words; i, n: the words it covers}.
+    const said = [];
+    let i = 0;
+    while (i < ws.length) {
+      // Three or more single digits said one by one: a code or a phone number.
+      let d = i;
+      while (ws[d] in DIGIT) d++;
+      if (d - i >= 3) {
+        said.push({ text: ws.slice(i, d).map((w) => DIGIT[w]).join(''), i, n: d - i });
+        i = d;
+        continue;
+      }
+      // A year said in two halves: "nineteen ninety five", "twenty twenty six".
+      const a = tensAt(ws, i);
+      const b = a && !a.ord && a.v >= 11 && a.v <= 20 && ws[a.j] !== 'hundred' && !(ws[a.j] in SCALE) ? tensAt(ws, a.j) : null;
+      if (b && !b.ord && b.v >= 10 && !isNumWord(ws[b.j] ?? '')) {
+        said.push({ text: `${a.v}${b.v}`, i, n: b.j - i });
+        i = b.j;
+        continue;
+      }
+      const c = cardinalAt(ws, i);
+      if (!c) {
+        said.push({ text: null, i, n: 1 }); // "and", "percent", "point" on their own
+        i++;
+        continue;
+      }
+      const pct = ws[c.j] === 'percent';
+      const v = Number(c.v);
+      // Safe: ten or more, more than one word ("one hundred", "one point five"), or a percentage.
+      const safe = pct || c.words > 1 || v >= 10;
+      said.push({ text: safe ? `${c.v}${c.ord ? ordSuffix(v) : ''}${pct ? '%' : ''}` : null, i, n: c.j - i + (pct ? 1 : 0), num: true });
+      i = c.j + (pct ? 1 : 0);
+    }
+    // Numbers next to numbers it couldn't join ("five thirty", "two three"): all left as said.
+    const mixed = said.filter((x) => x.num).length > 1;
+    said.forEach((x, n) => {
+      const from = run[x.i];
+      const to = run[x.i + x.n - 1];
+      if (n) out.push(toks.slice(run[said[n - 1].i + said[n - 1].n - 1] + 1, from).join(''));
+      out.push(x.text !== null && !mixed ? x.text : toks.slice(from, to + 1).join(''));
+    });
+    k = run.at(-1) + 1;
+  }
+  return out.join('');
 }

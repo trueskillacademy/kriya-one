@@ -21,6 +21,8 @@ export interface VoiceModel {
   languageNote?: string;
   fallback?: string;
   tdt?: Record<string, unknown>;
+  /** 'words': it says numbers as words (spokenNumbers puts digits). */
+  numbers?: 'words';
 }
 export const ASR_MODELS: Record<string, VoiceModel>;
 export const TTS_MODELS: Record<string, VoiceModel & { voices: Record<string, string> }>;
@@ -29,6 +31,7 @@ export const DEFAULT_ASR: string;
 export const BASE_ASR: string;
 export const GPU_CAPABLE_GFLOPS: number;
 export const GPU_MODEST_GFLOPS: number;
+export const GPU_SELFTEST_GFLOPS: number;
 type Gpu = { f16?: boolean; maxBufferSize?: number; architecture?: string; vendor?: string; description?: string };
 export const ASR_CHOICES: [string, string][];
 export const ASR_IDLE_MS: number;
@@ -79,3 +82,4 @@ export const MIC_DB_FLOOR: number;
 export function dbfs(samples: ArrayLike<number>): number;
 export function parseMicDb(v: unknown): number | null;
 export function calibrateMicDb(levels: number[], marginDb?: number): number | null;
+export function spokenNumbers(text: string): string;

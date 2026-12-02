@@ -179,7 +179,9 @@ body.s-on main[data-view]:not([data-view="home"]) > .card[data-wide="full"] { gr
 .bv.bv-tabs { border-left: 0; padding: 0; }
 .bv-pane { display: grid; gap: 10px; padding-top: 4px; }
 .bv-tabs .vcards { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-/* Speech-to-text's "Automatic" (0.4.8): its own row above the four choices. */
+/* Speech-to-text's five English choices (0.4.9 V5: Parakeet 110M joined) on one row where the card is wide enough. */
+.bv-tabs [data-pane=asr] .vcards { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+/* Speech-to-text's "Automatic" (0.4.8): its own row above the choices. */
 .vgroup > .vauto { margin-bottom: 8px; }
 .bv-pane > label:not(.choice) { max-width: 420px; }
 /* Engine: the four engines two by two when the card is wide. */

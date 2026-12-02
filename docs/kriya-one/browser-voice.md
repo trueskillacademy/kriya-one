@@ -10,14 +10,14 @@ Kriya speech protocol URLs, as before) and **Off**.
 
 ## The models
 
-Speech has three tiers; speech-to-text has four English choices, lightest first (`ASR_CHOICES`): Moonshine tiny,
-**Moonshine base** (the standard), Fluid Speech Mini and Parakeet Ultra, with **Automatic** above them, the default for
+Speech has three tiers; speech-to-text has five English choices, lightest first (`ASR_CHOICES`): Moonshine tiny,
+**Moonshine base**, **Parakeet 110M** (the standard on a PC since 0.4.9), Fluid Speech Mini and Parakeet Ultra, with **Automatic** above them, the default for
 a new install since 0.4.8. The user picks, with a "Recommended for this computer" badge; Supertonic 3 is the speech
 default.
 
 | | Light | Standard | High |
 |---|---|---|---|
-| Speech-to-text | Moonshine tiny, **Moonshine base** (English; no GPU needed) | Fluid Speech Mini (English, WebGPU, ~300 MB) | Parakeet Ultra (English, WebGPU, ~500 MB) |
+| Speech-to-text | Moonshine tiny, **Moonshine base** (English; no GPU needed), **Parakeet 110M** (English, ~100 MB, WebGPU or WASM) | Fluid Speech Mini (English, WebGPU, ~300 MB) | Parakeet Ultra (English, WebGPU, ~500 MB) |
 | Speech | Kitten TTS 2 nano (English, WASM) | **Supertonic 3** (WebGPU; 31 languages) | ZONOS3-Mini (WebGPU, Zyphra's own engine) |
 
 Also offered under "More models": Whisper base and Whisper large-v3-turbo (the vocabulary as a prompt, many languages)
@@ -30,7 +30,12 @@ VAD (2 MB, WASM).
 (`recommendAsr()` in `web/browservoicelib.js`, `recommendHere()` / `asrModel()` in `web/browservoice.js`), so a phone
 and a desktop on the same install each get what suits them:
 
-- **English**: Moonshine base. On a **Mac with Apple silicon** (`appleSilicon()`: `navigator.userAgentData.platform`
+- **English** (0.4.9 V5): **Parakeet 110M** (NVIDIA Parakeet TDT-CTC 110M, the int4 ONNX build by mewse, CC BY 4.0)
+  where the WebGPU self-test (`gpuBench()`) passes (≥ `GPU_SELFTEST_GFLOPS`, 100); **Moonshine base** where it fails
+  or found a software GPU, or where Parakeet 110M ran slowly or broke here. On 500 real Indian-English clips it had
+  14.4 % WER against Moonshine base's 17.5 % (worse on Indian names). It says numbers as words: `spokenNumbers()`
+  puts digits where it is safe ("twenty five" → "25", PIN codes, years, "25th", "25%"; single numbers under ten stay
+  words). A user who chose a model keeps it. On a **Mac with Apple silicon** (`appleSilicon()`: `navigator.userAgentData.platform`
   or `navigator.platform` says macOS, and the WebGPU adapter's vendor is `apple`): Fluid Speech Mini. **Parakeet
   Ultra is never picked** (opt-in only, on every platform): on a non-Mac test box its ~500 MB on WebGPU was very slow
   and made the canvas pages jittery. Fluid Speech Mini is opt-in outside a Mac.
