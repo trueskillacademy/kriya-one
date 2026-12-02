@@ -250,6 +250,12 @@ describe('Kriya One: machines with Kriya Host', () => {
     const r = await verb('spawn_host_worker', { name: 'slowpoke', task: 'scenario:slow', model: 'haiku', effort: 'low' });
     const id = r.body.host_worker_id;
     await until('it works', async () => (await verb('get_host_worker', { host_worker_id: id })).body.progress?.length > 0);
+    // R7b: while it works, the panel's list has it as running, with the machine's name (the header chip counts it).
+    const running = (await api('/api/state')).body.hostWorkers.workers.find((w: any) => w.id === id);
+    assert.ok(running, 'the running host worker is in the panel state');
+    assert.ok(['starting', 'working', 'idle'].includes(running.status), running.status);
+    assert.equal(running.machine, 'testbox');
+    assert.equal(running.machineLabel, 'Test box');
     const s = await verb('stop_host_worker', { host_worker_id: id });
     assert.equal(s.body.status, 'stopped');
     const st = await api('/api/state');

@@ -4,6 +4,8 @@
 
 - Services: Check, Test and an edit or add of a service probe its own health path (`health_path`, `--health-path`),
   not always /health, so a service that answers only e.g. /ready (a video server) no longer shows "down" (R7).
+- Panel: the workers chip's tooltip names the machine each running host worker is on (a machine joined with Kriya
+  Host), e.g. "Workers running: 0 in this agent, 1 on build-box, 1 on desk", not "1 on the host" (R7b).
 
 ## 0.4.8 (2026-12-02)
 

@@ -38,9 +38,13 @@ const isActive = (w) => ['starting', 'working', 'idle'].includes(w.status);
 // Running workers, host workers included (they also count in activeHostWorkers).
 export const activeHostWorkers = () => S.hostWorkers.workers.filter(isActive).length;
 export const activeWorkers = () => S.workers.filter(isActive).length + activeHostWorkers();
+// Where a host worker runs, for the chip's tooltip: its joined machine's name (Kriya Host), else "the host" ('master').
+const placeOf = (w) => (w.machine && w.machine !== 'master' ? w.machineLabel || w.machine : 'the host');
 export const workersTitle = () => {
-  const here = S.workers.filter(isActive).length, host = activeHostWorkers();
-  return `Workers running: ${here} in this agent${host ? `, ${host} on the host` : ''}`;
+  const here = S.workers.filter(isActive).length;
+  const per = new Map();
+  for (const w of S.hostWorkers.workers.filter(isActive)) per.set(placeOf(w), (per.get(placeOf(w)) ?? 0) + 1);
+  return `Workers running: ${here} in this agent${[...per].map(([at, n]) => `, ${n} on ${at}`).join('')}`;
 };
 
 /** The canvas item on screen (none while a view is open). */
