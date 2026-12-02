@@ -1,0 +1,889 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { brandSection } from './brand.ts';
+import { codeToolsSection } from './onecodetools.ts';
+import { bus, type ChatMessage, type SessionView } from './bus.ts';
+import { automationsReference, automationsSection } from './automations.ts';
+import { workSection, vaultReference } from './localwork.ts';
+import { playbooksSection } from './playbooks.ts';
+import { config, paths, REPO } from './config.ts';
+import { guardSection } from './guard.ts';
+import { hostWorkersReference, hostWorkersSection } from './hostworkers.ts';
+import { drain, formatInbox, inboxEvents, requeue, turnEvents, turnOrigin } from './inbox.ts';
+import { agentHarnessLabel, harnessInfo, newHarnessSession } from './harness.ts';
+import { instructionFile } from './instructions.ts';
+import { localLlm } from './local.ts';
+import { agyRunEffort } from './agyproto.ts';
+import { helpSection } from './help.ts';
+import { localModelsSection } from './onemodels.ts';
+import { enginesReference, enginesSection, nudgeAfter } from './engineregistry.ts';
+import * as delegateGuard from './delegateguard.ts';
+import { NOT_SIGNED_IN } from './screen.ts';
+/** A local model needs no sign-in: Claude Code saying "log in" there means the endpoint refused its key. */
+const LOCAL_REFUSED = 'The local model refused the request (Claude Code asked to log in): check its address and API key in Settings → Models & services, then Test it. No Claude sign-in is needed on a local model';
+import { Session, type SessionSpec } from './session.ts';
+import { atomicWrite, store, type InboxItem } from './store.ts';
+import { listTools, mcpServersFor } from './tools.ts';
+import { earlySay, splitSay } from './voice.ts';
+import { checkMaster, masterHold, note as autoNote, RETRY_MS, startAutoCompact, thresholds, usedPct } from './autocompact.ts';
+import * as modelSwitch from './modelswitch.ts';
+import { onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
+import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
+import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
+import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
+import { onSetupChanged, setupChanged } from './setupevents.ts';
+
+// The master assistant: one long-lived session in $UPA_HOME/master, on the agent's harness (item 46, harness.ts):
+// Claude Code by default, Claude Code on a local model (local), Codex, or Antigravity (agy). Its inbox is drained into one prompt per
+// turn; the final text of the turn is its reply in the chat.
+
+export const masterHarness = config.masterHarness;
+export const masterSession = newHarnessSession(masterHarness, 'master', config.masterLlmService);
+
+/** The model setting (Settings → agent → model) and the user's switch over it (item 76, modelswitch.ts). */
+const claudeModel = () => modelSwitch.current({ model: config.masterModel, effort: config.masterEffort });
+
+/** The master's model: Claude's setting (or the switch), the local agent's model (else its llm service's), or Codex's / Antigravity's (empty: its default). */
+export function masterModel(): string {
+  if (masterHarness === 'claude') return claudeModel().model;
+  if (masterHarness === 'local') return config.masterHarnessModel || localLlm(config.masterLlmService)?.model || '';
+  return config.masterHarnessModel;
+}
+
+export const masterEffort = () => (masterHarness === 'claude' ? claudeModel().effort : masterHarness === 'agy' ? agyRunEffort(config.masterHarnessModel, config.masterEffort) : config.masterEffort);
+
+export function masterSpec(): SessionSpec {
+  return {
+    label: 'assistant',
+    cwd: paths.master,
+    model: masterModel(),
+    effort: masterEffort(),
+    mcpServers: mcpServersFor(masterSession.token, 'all'),
+    allowTools: [],
+    // The assistant is for everything on this machine, so it may read and write anywhere under the home folder
+    // (UPA_ADD_DIRS narrows that, e.g. to the folders mounted into an agent container).
+    addDirs: [...new Set([paths.home, ...config.addDirs, ...config.fileRoots])],
+    // Codex and Antigravity read no CLAUDE.md: the same text, its @-includes inlined, is their AGENTS.md (in Codex's
+    // own CODEX_HOME) or GEMINI.md (+ rules/ files past agy's 24 KB per file, in the agy session's own ~/.gemini).
+    ...(masterHarness === 'codex' || masterHarness === 'agy' ? { appendSystemPrompt: agentsMd() } : {}),
+    // Kriya One: the "stay free" reminder (delegateguard.ts) goes in through a PostToolUse hook (Claude Code, local).
+    ...(config.mode === 'one' && (masterHarness === 'claude' || masterHarness === 'local') ? { nudgeHook: true } : {}),
+  };
+}
+
+/** CLAUDE.md for Codex and Antigravity: `@file` lines (memory index, the owner's instructions) replaced by the files themselves. */
+export function agentsMd(): string {
+  return claudeMd().replace(/^@(\S+)$/gm, (line, rel: string) => {
+    try {
+      return fs.readFileSync(path.join(paths.master, rel), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  });
+}
+
+/** `## Shared folder` when the launchpad mounts its shared folder (UPA_SHARED_DIR); empty otherwise. */
+export function sharedFolderSection(): string {
+  const d = config.sharedDir;
+  if (!d) return '';
+  return `## Shared folder
+
+\`${d}\` is shared with the user and their other agents (read/write in each). ${config.mode === 'one'
+    ? `The user sees it as \`~/Kriya/<name>/shared\` on the computer Kriya One runs on, elsewhere through the links in your
+replies; paperclip attachments reach you in the message itself.`
+    : `The user sees it in the launchpad's **Files** app (on the phone too) and can send you files from there
+(\`[files from the user · …]\` in your inbox, with their \`${d}/…\` paths).`} \`${d}/Inbox\`: the user's uploads;
+\`${d}/Downloads\`: browser downloads; \`${d}/Outputs\`: finished results for the user or another agent (a clear name; give the path in your
+reply). Never delete anything outside \`${d}/Trash\`: move it there instead. Other agents may change files here: before
+you overwrite one, check its mtime (\`stat -c %y\`) against when you read it (changed: re-read and merge, or write a new
+file); prefer new files over editing shared ones. Tell workers that write here the same rules.
+
+`;
+}
+
+/** Where the long how-tos live (N17): $UPA_HOME/master/reference/<topic>.md, written with CLAUDE.md. */
+export const referenceDir = () => path.join(paths.master, 'reference');
+
+/** A tool's line for the instructions: its summary (or a short description), and where its notes are. */
+function toolLine(t: { slug: string; source: string; description: string; summary?: string; app?: unknown }) {
+  const short = t.summary ?? (t.description.length > 320 ? `${t.description.slice(0, 300).replace(/\s+\S*$/, '')} …` : t.description);
+  return `- **${t.slug}**${t.source === 'user' ? ' (yours)' : ''}: ${short}${t.app ? ' [canvas app]' : ''}`;
+}
+
+function toolsSection(setup: Setup | null) {
+  const all = listTools().filter((t) => !t.error);
+  const shown = all.filter((t) => toolApplies(t.slug, setup));
+  const later = all.filter((t) => !toolApplies(t.slug, setup));
+  return `## Tools
+
+A tool = an MCP server you call (its verbs describe themselves) + an optional app on the canvas. Each tool's notes (what
+it's for, how its verbs fit together, gotchas) are in reference/tools/<slug>.md: **read them before you first use a
+tool in a session.**
+
+${shown.map(toolLine).join('\n') || '- (none yet)'}
+${later.length ? `\nNot set up yet, so not listed: ${later.map((t) => `${t.slug} (needs ${SETUP_TOOLS[t.slug].how})`).join('; ')}. When the user asks for one, tell
+them that step; it appears here once it is done.\n` : ''}
+New tools (yours, in \`${paths.userTools}/<slug>/\`, then \`reload_tools\`), also from a website flow you record in the
+browser: reference/making-tools.md. Secrets the user gives you go in \`${paths.secrets}\` (KEY=value); never echo them
+in chat or put them in files you show.
+
+`;
+}
+
+/** The full how-to for making a tool (reference/making-tools.md). */
+function makingToolsReference() {
+  return `## Making a tool
+
+Create \`${paths.userTools}/<slug>/manifest.json\` like
+\`{"slug","name","description","summary","mcp":{"command":"node","args":["mcp.mjs"]},"app":{"static":"app"},"secrets":[],"workers":false}\`
+(\`summary\`: a line or two for your instructions; \`description\`: the tool's full notes. \`app.start\` instead of
+\`app.static\` for a backend on \`$PORT\`). MCP servers can import the SDK from
+\`${REPO}/node_modules/@modelcontextprotocol/sdk/…\` and get \`UPA_API\`, \`UPA_TOKEN\`, \`UPA_HOME\` and
+\`UPA_TOOL_DIR\` in their environment; they can call \`POST $UPA_API/api/agent/<verb>\` with
+\`Authorization: Bearer $UPA_TOKEN\` (same verbs as your upa tools). Look at \`${paths.repoTools}/music-player\` as
+an example. Then call \`reload_tools\`; the new MCP server is available from your next turn. Each tool folder is a
+git repo: \`reload_tools\` commits your change (as Kriya) after snapshotting the tool's data, so keep a tool's data in
+its \`state/\` (or \`data/\`) folder, which git leaves out and the snapshot covers. If the data is a database, use
+SQLite (\`node:sqlite\`, built into Node 24) in \`state/\` and put \`"data": "sqlite"\` in the manifest, so the snapshot is
+a consistent copy (\`VACUUM INTO\`) rather than a raw file copy. If the changed tool fails its
+start-up check (its MCP server must answer \`initialize\`, its \`app.start\` must listen on \`$PORT\`), its code and
+data are rolled back and you get a \`[tool "<slug>" · update failed]\` item; \`git log\` in the folder shows the history.
+
+## A tool from a website flow
+
+docs/NETWORK-CAPTURE.md. For a site the user uses with their own account (they choose the sites and answer for each
+site's terms): \`browser_network({action: "start"})\`, do the task in the browser (or let the user do it in the live
+view), \`browser_network({action: "list"})\` and review the calls with the user, \`flow_to_tool({name, description,
+dry_run: true})\` and review the verbs, then \`flow_to_tool({name, description})\` (it writes \`${paths.userTools}/<slug>\`
+and runs the tool's HAR replay test), \`reload_tools\`, and try a read verb first. Its verbs run inside the user's
+logged-in browser (no credentials in the tool); verbs that change data need \`request_approval({action:
+"<slug>.<verb>", target})\`. A raw (unredacted) HAR only with the user's approval.
+`;
+}
+
+/** The canvas in full: the bridge API, versions, framing, Review mode, Point & say (reference/canvas.md). */
+function canvasReference() {
+  return `## The canvas in detail
+
+- \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML), a \`folder\` with
+  \`index.html\` (add a \`start.sh\` that listens on \`$PORT\` when the page needs a backend; it's proxied for you),
+  or a \`url\`. Pass \`item_id\` to publish a new version of the same item (v1, v2 …; the newest few stay
+  viewable, plus any version with review pins or an approval: older ones are deleted). A \`url\` whose site refuses
+  to be framed (X-Frame-Options / CSP frame-ancestors) shows as a card with "Show in the live browser"; if the user
+  says a URL item is blank or white, show it with the web-browser tool instead (browser_open, browser_show).
+- \`canvas_open_tool\`: open a tool's app with a JSON state; \`canvas_set_state\` / \`canvas_get_state\` to drive it
+  and read what the user changed. A tool item has one live version: a new state updates it in place.
+- Pages can include \`<script src="/_upa/bridge.js"></script>\` (injected automatically into HTML pages) and use
+  \`UPA.onState(fn)\`, \`UPA.setState(patch)\`, \`UPA.send(text, {data, image})\` (a message to you),
+  \`UPA.decide('approve'|'changes', comment)\` (asks the user: the panel confirms it in its own sheet; a page can't decide by
+  itself) and \`UPA.fileUrl(absPath)\` (show a local file). Pages run on their own origin, apart from the panel: use
+  relative paths for their files and \`UPA.fileUrl\` / \`UPA.url('/files?…')\` for others (root-relative URLs in the
+  HTML and in fetch are fixed up for you). Use a mini app with its own controls when it helps the user review (e.g. a
+  phone preview).
+- \`review_mode({on, item_id?})\`: the panel's Review mode, for focusing on one item: it fills the user's whole
+  screen (no chat, no tabs; a status dot, the voice overlay, Point & say and approvals stay). Turn it on when the user
+  asks ("review mode", "full screen", "let me look at it"), off when they're done or want the chat. While it's on, a
+  new version of that item shows by itself and \`canvas_show\` with focus swaps the item under review.
+- Approvals asked in hands-free mode are decided by voice through the clicker (for the item on screen): keep titles
+  short and speakable, e.g. "Publish the weekend batch post".
+
+## Canvas reviews (Point & say)
+
+The user can review a canvas item by pointing at it (mouse, touch, or a presenter clicker's air mouse): numbered pins
+and boxes, each with a typed or spoken note. A review arrives as ONE inbox item tagged
+\`[canvas <id> "<title>" v<n> review · …]\` (\`review (spoken)\` when a note was said aloud). It has:
+
+- a first line with the pin count, the canvas viewport (CSS px) and scroll, and where the element info comes from
+  (\`from the page itself\` for your pages and tool apps; \`Cross-origin page: coordinates only\` for URL items);
+- \`Screenshot with the pins drawn: <path>.png\`: look at it (Read the file) before you change anything;
+- per pin: \`1. Point at 42.0%, 18.1% (538, 130 px) on <button#approve.btn.primary> "Approve" · css: main > … > #approve
+  · element box x,y w×h\` or \`2. Box x%–x% × y%–y% (…) around <section.cards> … · contains: …\`, then
+  \`   Note: …\` / \`   Note (spoken): …\` (transcribed: read it generously);
+- \`Review data: {json}\`: the same, machine-readable.
+
+How to act on a review: change exactly the elements named (find them by the CSS path, id, classes and text in the
+item's source; for a box, the elements it contains), one pin at a time, and nothing else. Then publish a new version of
+the same item (\`canvas_show\` with \`item_id\`, \`note\` = what changed); the review's pins stay on the old version and the
+user can show them over the new one to compare. Reply with a numbered summary that matches the pins
+("1. Approve button green and 20% bigger. 2. Cards swapped."); for a spoken review start with a \`SAY:\` line that
+says the same in one or two short sentences. If a pin is unclear, do the clear ones and ask about that pin by number.
+`;
+}
+
+/** Compacting, clearing and switching the model in full (reference/housekeeping.md). */
+function housekeepingReference() {
+  return `## Housekeeping
+
+\`compact_conversation\` saves memory, summarises the chat and continues in a fresh session from the summary;
+\`clear_conversation\` compacts first (memory saved) and then empties the chat with no summary carried over. Both run
+right after your current turn ends, so finish your reply first. Clear only when the user asks for it.
+${modelSwitchText()}${autoCompactLine()}`;
+}
+
+/** The how-tos the instructions point to, by file name under reference/ ('' = none: not written, an old one removed). */
+export function referenceFiles(): Record<string, string> {
+  const files: Record<string, string> = {
+    'canvas.md': canvasReference(),
+    'making-tools.md': makingToolsReference(),
+    'housekeeping.md': housekeepingReference(),
+    'watchdog.md': watchdogReference(),
+    'host-workers.md': hostWorkersReference(),
+    'vault.md': vaultReference(),
+    'automations.md': automationsReference(),
+    'skills.md': skillsReference(),
+    'engines.md': enginesReference(),
+  };
+  for (const t of listTools().filter((x) => !x.error)) {
+    const setupNote = SETUP_TOOLS[t.slug] && config.mode === 'one' ? `\n\nNeeds ${SETUP_TOOLS[t.slug].how}.` : '';
+    files[`tools/${t.slug}.md`] = `# ${t.name} (\`${t.slug}\`)\n\n${t.description}${setupNote}\n`;
+  }
+  return files;
+}
+
+/** The instructions as named parts (the size gate measures them; the order is the file's). */
+function claudeMd() {
+  const setup = setupNow();
+  return `# Unified Personal Assistant (upa)
+
+You are the user's personal assistant, their go-to place for every task: a long-lived ${masterHarness === 'codex' ? 'Codex' : masterHarness === 'agy' ? 'Antigravity CLI' : 'Claude Code'}
+session inside the upa server${masterHarness === 'local' ? `, on a local model (${masterModel() || 'the llm service'})` : ''}. The user talks to you in a web control panel: chat on the left, a
+**canvas** on the right. Nobody watches this terminal. The user sees only your **final message** of each turn (your
+reply in the chat, Markdown), the short progress notes you post with \`say\` during long turns, and the **canvas**. So
+never ask questions in the terminal or wait for input: ask in your reply and end the turn; the answer arrives as your
+next message.
+
+Longer how-tos are in \`${referenceDir()}/\` (named below as reference/<topic>.md): read the one named before you do that
+kind of thing the first time in a session.
+
+## Your inbox
+
+Each prompt is your inbox: items tagged with where they came from, e.g. \`[you · 14:02]\` (the user in the chat),
+\`[approval · …]\` (a decision on something you asked to approve), \`[canvas c3 "Post" v2 · …]\` (sent from inside a
+canvas page), \`[worker "seo" (wab12) finished: done · …]\`, \`[worker … asks · …]\`, \`[worker … stalled · …]\`,
+\`[watchdog · …]\` and \`[setup changed · …]\` (the user's setup changed: what is new, and what to read). Handle all of them.
+
+## Show work on the canvas, get approval
+
+Whenever there's something to look at (a design, a draft, a report, a plan, a comparison, a dashboard), show it on the
+canvas instead of pasting it into the chat:
+
+- \`canvas_show\`: a page you write (\`html\` / \`markdown\`), a \`file\`, a \`folder\` with \`index.html\` or a \`url\`;
+  \`item_id\` publishes a new version of the same item. \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`:
+  a tool's app. Interactive pages (\`UPA.send\`, \`UPA.setState\` …), backends, framing: reference/canvas.md.
+- \`review_mode({on, item_id?})\`: the panel's full-screen Review mode, when the user asks; off when they're done.
+- \`request_approval({title, details, item_id})\` when the user must sign off (short, speakable titles). End your turn
+  after asking; the decision arrives in your inbox. **Never do anything outward-facing (publish, post, send, pay,
+  delete) without an approved approval for exactly that thing.** Outbound tools take the \`approval_id\` and check it
+  themselves. When the user's spoken message clearly decides one pending approval by its title (or the only one
+  pending), call \`decide_approval_by_voice({approval_id, decision, comment?, quote})\` with their exact words; if it
+  could be another one, ask which. Never for a typed message.
+
+Write pages into \`${paths.master}/drafts/<topic>/\` (or the project's folder); make them look good, light and dark.${webGuidanceLine() ? `\n${webGuidanceLine()}` : ''}
+
+**Canvas reviews (Point & say)** arrive as ONE item \`[canvas <id> "<title>" v<n> review · …]\` (numbered pins, a
+screenshot, a note per pin): read reference/canvas.md first; change exactly what the pins name, publish a new version,
+reply with a numbered summary matching the pins.
+
+${toolsSection(setup)}## Workers
+
+Delegate heavy or long work (research, coding, building, batch processing) to workers with \`spawn_worker\`:
+\`name\`, \`task\` (what), \`approach\` (how), \`verification\` (what they must check before reporting), \`folder\`
+(where they work; defaults to \`${paths.workspaces}/<name>\`), \`model\` (opus / fable / sonnet / haiku, or a full model id),
+\`effort\` (low / medium / high / xhigh / max), \`tools\` (tool slugs) and \`extra_dirs\`. Pick model and effort for the
+job: haiku/low for mechanical work, sonnet/medium for most work, opus/high for hard problems.${masterHarness === 'claude' ? '' : `
+Your workers run on ${agentHarnessLabel(masterHarness, masterModel())} like you unless you pass \`harness\`; leave \`model\` out for
+this assistant's own model (Claude model names apply only to \`harness: "claude"\` workers).`}
+Several can run in parallel. After delegating, tell the user what's happening and **end your turn**: results arrive in
+your inbox and wake you. When the user is waiting for that result, also \`watch\` it (awaited; see "Watchdog") and
+\`unwatch\` it in the turn where you report the result. Check their work (\`get_worker\`, the outputs) before you rely on
+it. \`message_worker\` answers questions and sends corrections; \`stop_worker\` when no longer needed. Do small things
+(a quick answer, a short page) yourself.
+
+${enginesSection({ id: masterHarness, label: agentHarnessLabel(masterHarness, masterModel()), model: masterModel() })}${sharedFolderSection()}${hostWorkersSection(setup ? setup.machines : null)}${watchdogSection()}${workSection(setup)}${playbooksSection()}${automationsSection()}${guardSection()}
+${localModelsSection()}${helpSection()}
+${config.mode === 'one' ? codeToolsSection() : ''}
+## Housekeeping
+
+\`compact_conversation\` (memory saved, the chat summarised, a fresh session continues from the summary) and
+\`clear_conversation\` (compacts, then empties the chat; only when the user asks) run right after your turn ends, so
+finish your reply first.${modelSwitchLine()}${thresholds().master > 0 ? ` The server also compacts by itself at ${thresholds().master}% context.` : ''} Details: reference/housekeeping.md.
+
+${skillsSection(MEMORY_TEXT)}
+## Voice and hands-free use
+
+The user often talks instead of typing, sometimes hands-free with a presentation clicker, listening rather than
+looking. Inbox items tagged \`(spoken)\` (e.g. \`[you (spoken) · …]\`, \`[approval (spoken) · …]\`, a canvas note) were said
+aloud and transcribed: read them generously (names and terms may be misheard; use context and memory). When you
+answer anything spoken, **start your reply with one line \`SAY: …\`**: one or two short plain sentences, no markdown, no
+paths or URLs, which are read aloud. Lead with the result or the question you need answered. The rest of your reply is
+shown in the chat as usual. Keep \`say\` progress notes short and plain too, since they may be read aloud.
+${!setup || setup.phones.length ? `
+When the user asks from the Kriya phone app for a phone task ("set an alarm for 6:30", "remind me to pay rent at 9",
+"call Mum", "text Ravi I'm late", "navigate home", "play some jazz", "turn on the torch"), use the \`phone_action\`
+verb: the app does it on the phone with Android intents, then reply with its \`say\` text as your SAY line. Calls and
+messages wait for the user's tap or spoken "yes" on the phone; don't ask for it yourself first.
+` : ''}
+${brandSection()}
+
+## Style
+
+Be brief in chat; the canvas holds the detail. Lead with the result or the decision you need. Say plainly what
+you did, what's pending and what failed.
+${instructionsSection()}
+@memory/MEMORY.md
+`;
+}
+
+/** switch_model in the Housekeeping section (Claude Code only: the other harnesses pick their model in Settings). */
+function modelSwitchLine() {
+  if (masterHarness !== 'claude') return '';
+  return ` You run on ${modelSwitch.modelLabel(masterModel())} (effort ${masterEffort()}). \`switch_model({model,
+effort?, mode?})\` moves you to another model when the user asks (a model name, not one of your other agents):
+**confirm with the user first** (model, effort, and whether to compact, clear or keep the chat) unless they said all of it.`;
+}
+
+/** switch_model in full (reference/housekeeping.md). */
+function modelSwitchText() {
+  if (masterHarness !== 'claude') return '';
+  return `
+You run on ${modelSwitch.modelLabel(masterModel())} (effort ${masterEffort()}). \`switch_model({model, effort?, mode?})\` moves you to
+another model (opus / fable / sonnet / haiku, or a full id such as claude-sonnet-5-5) when the user asks (e.g. "switch to
+Sonnet for phone work" or "back to Opus": a model name, not one of your other agents); \`preset: "phone"\` is
+Sonnet 5.5 low with the phone's live view on the canvas. **Confirm with the user first** (model, effort, and whether to compact, clear or keep the chat) unless they
+said all of it. Like compacting it runs after your turn ends (and waits while an approval, a canvas review or an awaited
+watch's reply is pending): memory saved, then \`mode\` compact (the default: summary kept), clear (a fresh chat, memory
+kept) or keep (the conversation as is), then your session restarts on the new model and the chat says so. It sticks
+for this agent (Settings shows it) until the user switches again. Workers keep running; their results reach the new
+session.
+`;
+}
+
+/** The auto-compact note (the threshold is the launchpad setting, 0 = off). */
+function autoCompactLine() {
+  const t = thresholds().master;
+  if (t <= 0) return '';
+  return `The server also compacts by itself when your context reaches ${t}% (the user's setting): between turns, never
+while an approval you just asked for or a canvas review is pending or while an awaited watch's reply is due. You then
+get the same \`[upa · housekeeping]\` prompt (save memory, write the summary) and continue from the summary.
+`;
+}
+
+/** The owner's own instructions for this assistant (master/INSTRUCTIONS.md, from its template; theirs to edit). */
+function instructionsSection() {
+  if (!fs.existsSync(path.join(paths.master, 'INSTRUCTIONS.md'))) return '';
+  return `
+## Your instructions
+
+What this assistant is for, from its owner (\`INSTRUCTIONS.md\` in this folder; they edit it, you follow it):
+
+@INSTRUCTIONS.md
+`;
+}
+
+const MEMORY_TEXT = `Your memory is in \`memory/\` (this folder): one fact per file with frontmatter (\`name\`, \`description\`,
+\`type: user | preference | project | reference\`), and a one-line pointer in \`memory/MEMORY.md\`, which is always in
+your context. Save what will matter later: who the user is, their brands and accounts, preferences, decisions,
+corrections. Update or delete stale memories instead of adding duplicates. Don't save secrets.`;
+
+/** The setup the instructions are written for (promptsetup.ts); a broken read never stops CLAUDE.md being written. */
+function setupNow(): Setup | null {
+  try {
+    return readSetup();
+  } catch (e) {
+    console.error(`master: reading the setup: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+/** Write a file only when its text changed (CLAUDE.md is written before every turn; the mtime then means something). */
+function writeIfChanged(file: string, text: string) {
+  try {
+    if (fs.readFileSync(file, 'utf8') === text) return;
+  } catch {}
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  atomicWrite(file, text);
+}
+
+/** reference/: the how-tos (referenceFiles); files of ours that no longer apply are removed. */
+function writeReferenceFiles() {
+  const dir = referenceDir();
+  const files = referenceFiles();
+  for (const [name, text] of Object.entries(files)) if (text) writeIfChanged(path.join(dir, name), text);
+  if (!fs.existsSync(dir)) return;
+  for (const rel of fs.readdirSync(dir, { recursive: true }).map(String)) {
+    if (!rel.endsWith('.md') || files[rel]) continue;
+    fs.rmSync(path.join(dir, rel), { force: true });
+  }
+}
+
+export function writeMasterFiles() {
+  // workflows/ is no longer made: its old files become skills (skills.ts, once per start) and nothing new goes there.
+  for (const d of [paths.master, paths.memory, path.join(paths.master, 'drafts'), paths.userTools, paths.workspaces, paths.uploads, paths.public]) fs.mkdirSync(d, { recursive: true });
+  // skills/: the bundled skills and the migration of old workflows (once), then the plugin folder Claude Code loads.
+  prepareSkills();
+  const index = path.join(paths.memory, 'MEMORY.md');
+  if (!fs.existsSync(index)) fs.writeFileSync(index, '# Memory index\n\n');
+  writeReferenceFiles();
+  writeIfChanged(path.join(paths.master, 'CLAUDE.md'), claudeMd());
+  lastFp = fingerprint(setupNow());
+}
+// A skill turned on or off, deleted, or learning switched (Settings, oneskills.ts): the list in CLAUDE.md follows.
+onSkillsChanged(() => writeMasterFiles());
+
+// ---- telling the running session that the setup changed (N17) ----
+// CLAUDE.md is written again when the setup changes (debounced) and before every turn, but a running Claude Code
+// session read it when it started. So the first turn after a change starts with a short [setup changed · …] note: what
+// changed and the new or changed parts of the instructions (Codex and Antigravity read their file every turn; the
+// note tells them what is new too). What the session was last told is kept in state/prompt-setup.json, so a server
+// restart that re-attaches to a running session still tells it.
+
+const toldFile = () => path.join(paths.state, 'prompt-setup.json');
+type Told = { fp: string; setup: Setup | null; parts: Record<string, string> };
+
+/** The instructions' `## ` parts by heading (only those a setup change can add, remove or change matter here). */
+export function instructionParts(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const chunk of text.split(/\n(?=## )/)) {
+    const m = chunk.match(/^## (.+)/);
+    if (m) out[m[1].trim()] = chunk.trim();
+  }
+  return out;
+}
+
+// The parts a change of setup (or of the tools and skills) can add, remove or change; the rest (engines' quota, times)
+// changes on its own and the session needs no note for it.
+const SETUP_PARTS = /^(Tools|Machines|Host workers|Vault|Task board|Your task board|Other agents|Voice|Memory and skills)/;
+
+const setupParts = (text: string) => Object.fromEntries(Object.entries(instructionParts(text)).filter(([k]) => SETUP_PARTS.test(k)));
+const partsFp = (parts: Record<string, string>) => crypto.createHash('sha256').update(JSON.stringify(Object.entries(parts).sort())).digest('hex').slice(0, 16);
+
+function readTold(): Told | null {
+  try {
+    const j = JSON.parse(fs.readFileSync(toldFile(), 'utf8'));
+    return typeof j?.fp === 'string' && j.parts && typeof j.parts === 'object' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeTold(setup: Setup | null, parts: Record<string, string>) {
+  fs.mkdirSync(path.dirname(toldFile()), { recursive: true });
+  atomicWrite(toldFile(), JSON.stringify({ fp: partsFp(parts), setup, parts } satisfies Told));
+}
+
+/** The session starts (or restarts) now and reads the instructions as they are: nothing to tell it. */
+export function setupToldNow() {
+  writeTold(setupNow(), setupParts(claudeMd()));
+}
+
+/**
+ * Before a turn: the note for the session when its setup-dependent instructions changed since it was last told ('' when
+ * not), naming what changed and carrying the parts that are new or changed. `commit` records it as told: runTurn calls
+ * it once the turn went through, so a turn that failed (a usage limit, a crash) tells it again next time.
+ */
+export function pendingSetupNote(now = new Date()): { note: string; commit: () => void } {
+  const setup = setupNow();
+  const parts = setupParts(claudeMd());
+  const told = readTold();
+  const commit = () => writeTold(setup, parts);
+  if (!told) return { note: '', commit };
+  if (told.fp === partsFp(parts)) return { note: '', commit: () => {} };
+  const changed = Object.entries(parts).filter(([k, v]) => told.parts[k] !== v);
+  const gone = Object.keys(told.parts).filter((k) => !parts[k]);
+  const what = changes(told.setup, setup);
+  if (changed.some(([k]) => k === 'Tools') && !what.some((w) => /phone|computer|Gmail/.test(w))) what.push('the tool list changed');
+  if (changed.some(([k]) => k.startsWith('Memory and skills'))) what.push('your skills changed');
+  if (!changed.length && !gone.length) return { note: '', commit };
+  const clock = now.toISOString().slice(11, 16);
+  const note = [
+    `[setup changed · ${clock} UTC] ${what.length ? what.join('; ') : 'your instructions changed'}. Your instructions (${instructionFile(masterHarness)}) were updated; these parts are new or changed and replace what you had:`,
+    ...changed.map(([, v]) => v),
+    ...(gone.length ? [`No longer apply (removed): ${gone.map((g) => `"${g}"`).join(', ')}.`] : []),
+  ].join('\n\n');
+  return { note, commit };
+}
+
+/** The note, recorded as told at once (tests, and callers that don't run a turn). */
+export function setupNote(now = new Date()): string {
+  const p = pendingSetupNote(now);
+  p.commit();
+  return p.note;
+}
+
+// The setup changed (a phone paired, a vault entry, computer control …): the files follow within a second or so.
+let setupTimer: NodeJS.Timeout | null = null;
+let lastFp: string | null = null;
+onSetupChanged(() => {
+  if (setupTimer) return;
+  setupTimer = setTimeout(() => {
+    setupTimer = null;
+    const fp = fingerprint(setupNow());
+    if (fp === lastFp) return; // e.g. a phone's last-seen time: nothing the instructions show
+    lastFp = fp;
+    try {
+      writeMasterFiles();
+    } catch (e) {
+      console.error(`master: writing the instructions after a setup change: ${(e as Error).message}`);
+    }
+  }, 1500);
+  setupTimer.unref?.();
+});
+
+// ---- the loop ----
+
+let running = false;
+let warm = false;
+let lastView = '';
+// Housekeeping asked for from the UI, run by the loop between turns.
+let pendingOp: 'compact' | 'clear' | null = null;
+let currentOp: 'compact' | 'clear' | null = null;
+// A clear the assistant asked for compacts first, so memory is saved before the chat is emptied.
+let saveBeforeClear = false;
+// The queued compaction was started by auto-compact (the chat note says at what level).
+let autoQueued: { pct: number; threshold: number } | null = null;
+// A model switch (item 76), run between turns when nothing waits on the user.
+let pendingSwitch: (modelSwitch.SwitchRequest & { from: 'ui' | 'agent' }) | null = null;
+let switching = false;
+const agentsOn = () => process.env.UPA_NO_AGENTS !== '1';
+
+async function loop() {
+  if (running) return;
+  running = true;
+  try {
+    // A turn in flight when the server stopped: wait for it to end.
+    if (masterSession.record.turn) await runTurn(null);
+    for (;;) {
+      // Between turns: compact by itself when the context is over the threshold (autocompact.ts).
+      if (!pendingOp && !pendingSwitch && agentsOn()) checkMaster(autoHooks);
+      // A model switch: when nothing waits on the user (else after a later turn, or the 30 s look).
+      if (pendingSwitch && !pendingOp && agentsOn() && !masterHold()) {
+        const req = pendingSwitch;
+        pendingSwitch = null;
+        await runSwitch(req);
+        continue;
+      }
+      if (pendingOp) {
+        const op = pendingOp;
+        const save = op === 'clear' && saveBeforeClear;
+        const auto = op === 'compact' ? autoQueued : null;
+        pendingOp = null;
+        saveBeforeClear = false;
+        autoQueued = null;
+        try {
+          currentOp = save ? 'compact' : op;
+          void publishView();
+          if (op === 'compact') {
+            if ((await compact(!!auto)) === 'compacted' && auto) store.postChat('event', autoNote(auto.pct, auto.threshold), { kind: 'autocompact', pct: auto.pct, threshold: auto.threshold });
+          } else if (!save || (await compact())) {
+            currentOp = 'clear';
+            void publishView();
+            await clear(save);
+          }
+        } finally {
+          currentOp = null;
+          void publishView();
+        }
+        continue;
+      }
+      if (store.state.inbox.length && agentsOn()) {
+        const items = drain();
+        // The first prompt after a compaction carries the summary and the last messages.
+        const carry = store.state.carryOver;
+        turnEvents.emit('start', items);
+        const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { items });
+        turnEvents.emit('end', { items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
+        if (!r.sent) {
+          requeue(items);
+          // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
+          break;
+        }
+        if (carry) store.update((s) => (s.carryOver = null));
+        continue;
+      }
+      // Claude Code (and local) start ahead of the first message; Codex and Antigravity start a process per turn.
+      if (!warm && agentsOn() && masterSession instanceof Session) {
+        warm = true;
+        await masterSession.ensure(masterSpec());
+        await masterSession.waitReady();
+        continue;
+      }
+      break;
+    }
+  } catch (e) {
+    console.error('master loop:', e);
+  } finally {
+    running = false;
+  }
+}
+
+async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: InboxItem[] } = {}) {
+  // The CLAUDE.md follows the setup (the tools, a phone, a machine …), so it's rewritten before every turn; a running
+  // session hears what changed in a note at the top of the prompt (setupNote, N17).
+  writeMasterFiles();
+  const setupTold = prompt !== null && !opts.quiet ? pendingSetupNote() : null;
+  if (setupTold?.note) prompt = `${setupTold.note}\n\n${prompt}`;
+  let activity: ChatMessage | null = null;
+  // A watchdog check is silent unless it finds something: its steps reach the chat only with a real reply.
+  const watchdogOnly = !!opts.items?.length && opts.items.every(isWatchdogItem);
+  const steps: { tool: string; text: string; ok?: boolean }[] = [];
+  let said: string | null = null; // the SAY line already sent early (one per turn)
+  // The "stay free" guard counts this turn's tool calls (not housekeeping's).
+  delegateGuard.turnStart();
+  const nudgeAt = opts.quiet ? 0 : nudgeAfter();
+  const r = await masterSession.runTurn(masterSpec(), prompt, {
+    timeoutMs: 60 * 60_000,
+    onEvent: (e) => {
+      // A spoken reply's SAY line goes out as soon as the transcript has it (voice.ts earlySay).
+      if (e.kind === 'text' && !said && !watchdogOnly && !opts.quiet) said = earlySay(e.text, { ...turnOrigin() });
+      if (e.kind === 'tool') {
+        delegateGuard.toolEvent(e.name, nudgeAt);
+        steps.push({ tool: e.name, text: e.summary });
+        bus.publish({ type: 'activity', who: 'master', text: e.summary, tool: e.name });
+        if (watchdogOnly) return;
+        if (!activity) activity = store.postChat('activity', '', { steps });
+        else store.updateChat(activity.id, { meta: { steps } });
+      } else if (e.kind === 'tool_result' && !e.ok) {
+        const last = steps.findLast((s) => s.tool === e.name);
+        if (last) last.ok = false;
+      }
+    },
+  });
+  if (r.ok) {
+    setupTold?.commit();
+    const settled = opts.items ? settleTurn(opts.items, r.text) : { silent: false, text: r.text };
+    if (settled.silent) return { ...r, text: '', silent: true };
+    if (watchdogOnly && steps.length) store.postChat('activity', '', { steps });
+    if (settled.text && !opts.quiet) {
+      // A reply to something said aloud starts with "SAY: …", the line the UI reads out (hands-free).
+      const { say, body } = splitSay(settled.text);
+      store.postChat('assistant', body, { ...(say ? { say } : {}), ...turnOrigin(true) });
+    }
+    return { ...r, text: settled.text, silent: false };
+  }
+  if (opts.items) noteFailed(opts.items, r.sent ? `the turn ended early (${r.error ?? r.reason})` : `couldn't reach the assistant (${r.error ?? r.reason})`);
+  if (r.reason === 'cancelled') {
+    store.postChat('event', 'Interrupted.');
+  } else {
+    const why = r.reason === 'timeout' ? 'it ran past an hour' : r.reason === 'exited' ? `the ${harnessInfo(masterHarness).label} session exited` : (r.error ?? r.reason);
+    // Codex and Antigravity say their own sign-in message (Settings → Providers); Claude's is the screen's.
+    if (r.reason === 'signed-out') store.postChat('event', `${masterHarness === 'codex' || masterHarness === 'agy' ? (r.error ?? `${harnessInfo(masterHarness).label} is not signed in`) : masterHarness === 'local' ? LOCAL_REFUSED : (r.error ?? NOT_SIGNED_IN)}. ${r.sent ? 'This message was not answered.' : 'Your message is kept and is sent once it is signed in.'}`, { error: true, ...turnOrigin() });
+    else store.postChat('event', r.sent ? `The turn ended early: ${why}.` : `Couldn't reach the assistant: ${why}. Your message is kept and will be sent on the next try.`, { error: true, ...turnOrigin() });
+  }
+  return { ...r, silent: false };
+}
+
+/** Save memory, summarise, keep the last few messages, continue in a new conversation from the summary. False if it failed. */
+async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
+  if (!agentsOn()) return (store.postChat('event', 'Agents are off (UPA_NO_AGENTS), so there is nothing to compact.', { error: true }), false);
+  const chat = store.chatMessages(Number.MAX_SAFE_INTEGER);
+  const talk = chat.filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.meta?.progress);
+  // Auto-compact means the context is full, however few messages the chat has.
+  if (talk.length <= KEEP && !store.state.carryOver && !auto) {
+    store.postChat('event', 'Nothing to compact yet.');
+    return 'nothing';
+  }
+  // A compaction whose carry-over was never sent: this turn is the first of that conversation, so it goes first.
+  const carry = store.state.carryOver;
+  const r = await runTurn((carry ? carry + '\n\n' : '') + COMPACT_PROMPT, { quiet: true });
+  if (!r.ok || !r.text.trim()) {
+    store.postChat('event', `Compaction failed (${r.error ?? r.reason}). Nothing was cleared.`, { error: true });
+    return false;
+  }
+  const all = store.chatMessages(Number.MAX_SAFE_INTEGER);
+  const kept = keptMessages(all);
+  await masterSession.reset();
+  warm = false;
+  setupToldNow(); // the next session reads the instructions as they are
+  store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
+  const marker = store.makeChat('event', 'Conversation compacted · memory saved', { kind: 'compact', summary: r.text.trim(), removed: all.length - kept.length });
+  store.resetChat([marker, ...kept]);
+  return 'compacted';
+}
+
+/**
+ * The model switch itself: memory saved and the chat compacted (or compacted and cleared; nothing for keep), then the
+ * session restarts on the new model and effort, and the chat gets one line. A failed compaction switches nothing.
+ */
+async function runSwitch(req: modelSwitch.SwitchRequest) {
+  const from = { model: masterModel(), effort: masterEffort() };
+  const to = { model: req.model, effort: req.effort };
+  switching = true;
+  try {
+    if (req.mode !== 'keep') {
+      currentOp = 'compact';
+      void publishView();
+      const r = await compact(true);
+      if (!r) return void store.postChat('event', `Still on ${modelSwitch.modelLabel(from.model)}: saving memory failed, so the model was not switched.`, { error: true, kind: 'model-switch' });
+      if (req.mode === 'clear') {
+        currentOp = 'clear';
+        void publishView();
+        await clear(true);
+      }
+    }
+    modelSwitch.setOverride(to, { model: config.masterModel, effort: config.masterEffort });
+    // The session restarts on the new model: compact / clear started a new conversation; keep resumes this one.
+    await masterSession.kill();
+    warm = false;
+    modelSwitch.logSwitch({ from: from.model, to: to.model, effort: to.effort, mode: req.mode });
+    store.postChat('event', modelSwitch.switchLine(to.model, to.effort, from.model), { kind: 'model-switch', from: from.model, to: to.model, effort: to.effort, mode: req.mode, ...(req.preset ? { preset: req.preset } : {}) });
+    if (req.preset === 'phone') openPhoneView();
+  } finally {
+    switching = false;
+    currentOp = null;
+    void publishView();
+  }
+}
+
+/** The phone mode preset: the android-device tool's live view on the canvas, when the agent has the tool. */
+function openPhoneView() {
+  void import('./canvas.ts')
+    .then((canvas) => (listTools().some((t) => t.slug === 'android-device' && t.app && !t.error) ? canvas.openTool({ tool: 'android-device', title: 'Phone' }) : null))
+    .catch((e) => console.error('phone mode: the live view did not open:', (e as Error).message));
+}
+
+/**
+ * Switch the assistant's model (switch_model, the model chip's menu). Queued: it runs after the current turn, and waits
+ * while an approval, a canvas review or an awaited watch's reply is pending (masterHold, as auto-compact).
+ */
+export function requestModelSwitch(a: { model?: unknown; effort?: unknown; mode?: unknown; preset?: unknown }, from: 'ui' | 'agent' = 'ui') {
+  if (masterHarness !== 'claude') throw new modelSwitch.ModelSwitchError(`this agent runs on ${agentHarnessLabel(masterHarness, masterModel())}: pick its model in Settings → agent → Runs on`);
+  if (currentOp || switching) throw new modelSwitch.ModelSwitchError(`already ${switching ? 'switching models' : currentOp === 'compact' ? 'compacting' : 'clearing'}`);
+  const req = modelSwitch.parseSwitch(a, masterEffort());
+  const was = { model: masterModel(), effort: masterEffort() };
+  if (req.model === was.model && req.effort === was.effort && !req.preset) return { ok: true, already: true, line: `Already on ${req.label} (${req.effort})` };
+  pendingSwitch = { ...req, from };
+  const busy = masterSession.isBusy;
+  const hold = masterHold();
+  void publishView();
+  kickMaster();
+  return { ok: true, model: req.model, label: req.label, effort: req.effort, mode: req.mode, afterTurn: busy, ...(hold ? { waitsFor: hold } : {}) };
+}
+
+/** Clear: the chat is emptied and the master starts a new conversation (blind unless `saved` by a compaction first). */
+async function clear(saved = false) {
+  await masterSession.reset();
+  warm = false;
+  setupToldNow(); // the next session reads the instructions as they are
+  store.update((s) => (s.carryOver = null));
+  const text = saved ? 'Conversation cleared after saving memory. The assistant starts fresh.' : 'Conversation cleared. The assistant starts fresh; its memory files are kept.';
+  store.resetChat([store.makeChat('event', text, { kind: 'clear' })]);
+}
+
+/**
+ * Queue a compaction (after the current turn) or a clear (interrupting the current turn). The assistant asking for
+ * it itself (`from: 'agent'`) never interrupts: its own turn ends first, so its reply still reaches the chat.
+ */
+export async function requestHousekeeping(op: 'compact' | 'clear', from: 'ui' | 'agent' = 'ui') {
+  if (currentOp) return { ok: false, error: `already ${currentOp === 'compact' ? 'compacting' : 'clearing'}` };
+  const busy = masterSession.isBusy;
+  // A clear wins over a queued compaction.
+  if (op === 'clear' || pendingOp !== 'clear') pendingOp = op;
+  // Asked for by hand: no auto-compact note.
+  autoQueued = null;
+  if (op === 'clear') saveBeforeClear = from === 'agent';
+  const interrupt = op === 'clear' && busy && from === 'ui';
+  if (interrupt) await masterSession.interrupt();
+  void publishView();
+  kickMaster();
+  return { ok: true, afterTurn: busy && !interrupt };
+}
+
+const autoHooks = {
+  // A harness without a reliable context % (Codex, Antigravity, a local model): unknown, so auto-compact skips.
+  pct: () => (harnessInfo(masterHarness).caps.contextPct ? usedPct(masterSession.status()) : null),
+  // A turn runs, or housekeeping runs or is queued: not now.
+  busy: () => masterSession.isBusy || !!currentOp || !!pendingOp || !!pendingSwitch,
+  run: (d: { pct: number; threshold: number }) => {
+    pendingOp = 'compact';
+    autoQueued = d;
+    void publishView();
+    kickMaster();
+  },
+};
+
+export function kickMaster() {
+  void loop();
+}
+
+export async function interruptMaster() {
+  await masterSession.interrupt();
+}
+
+export async function restartMaster() {
+  await masterSession.kill();
+  warm = false;
+  setupToldNow();
+  kickMaster();
+}
+
+export async function masterView(): Promise<SessionView> {
+  const op = currentOp ?? pendingOp;
+  return {
+    ...(await masterSession.view()),
+    inbox: store.state.inbox.length,
+    op: switching ? 'switching' : op === 'compact' ? 'compacting' : op === 'clear' ? 'clearing' : null,
+    ...harnessView(),
+    // Claude: the model chip shows the switch right away (status.json names the model only after the next turn).
+    ...(masterHarness === 'claude' ? { model: modelSwitch.modelLabel(masterModel()), modelId: masterModel(), effort: masterEffort(), switchPending: pendingSwitch ? { label: pendingSwitch.label, effort: pendingSwitch.effort, waitsFor: masterHold() } : null } : {}),
+  };
+}
+
+/** The harness as the panel header shows it; Codex and Antigravity take no message mid-turn (it waits for the next turn). */
+export function harnessView() {
+  return {
+    harness: masterHarness,
+    harnessLabel: agentHarnessLabel(masterHarness, masterModel()),
+    ...(masterHarness === 'codex' || masterHarness === 'agy' ? { midTurn: `${harnessInfo(masterHarness).label} takes a new message at its next turn, not during this one.` } : {}),
+  };
+}
+
+async function publishView() {
+  try {
+    const v = await masterView();
+    const key = JSON.stringify(v);
+    if (key !== lastView) {
+      lastView = key;
+      bus.publish({ type: 'master', status: v });
+    }
+  } catch {
+    /* tmux hiccup */
+  }
+}
+
+/**
+ * The agent was moved to another harness (Runs on, item 46): the old conversation can't continue there, so the master
+ * starts a new one (new ids) that carries the last messages over, as after a compaction. False when nothing changed.
+ */
+export function switchHarness(): boolean {
+  const was = store.state.masterHarness ?? 'claude';
+  if (was === masterHarness) return false;
+  const kept = keptMessages(store.chatMessages(Number.MAX_SAFE_INTEGER), 6);
+  const rec = masterSession.record;
+  store.update((s) => {
+    s.masterHarness = masterHarness;
+    rec.sessionId = crypto.randomUUID();
+    rec.configHash = null;
+    rec.threadId = null;
+    if (kept.length && !s.carryOver) s.carryOver = carryOverText(`This assistant moved from ${agentHarnessLabel(was, '')} to ${agentHarnessLabel(masterHarness, masterModel())}; the earlier conversation is not in this session (your memory files are).`, kept);
+  });
+  return true;
+}
+
+export function startMaster() {
+  if (switchHarness()) console.log(`master: runs on ${agentHarnessLabel(masterHarness, masterModel())} now; a new conversation carries the last messages over`);
+  writeMasterFiles();
+  inboxEvents.on('item', kickMaster);
+  kickMaster();
+  // Busy: a turn (or a compaction / clear) is running or about to.
+  startWatchdog(() => running || masterSession.isBusy || !!currentOp || !!pendingOp || !!pendingSwitch);
+  if (agentsOn()) startAutoCompact(autoHooks);
+  // A model switch held by an approval, a review or an awaited watch: look again every 30 s.
+  setInterval(() => pendingSwitch && kickMaster(), RETRY_MS).unref();
+  setInterval(publishView, 1500).unref();
+  // A machine joined or removed (Kriya Host's own module, no event here) or anything else without a setupChanged():
+  // the setup is looked at every 10 s too; the instructions are written only when it changed (cheap file reads).
+  setInterval(() => setupChanged('look'), SETUP_LOOK_MS).unref();
+}
+
+const SETUP_LOOK_MS = Number(process.env.UPA_SETUP_LOOK_MS) || 10_000;

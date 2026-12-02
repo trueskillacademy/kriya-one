@@ -1,0 +1,163 @@
+/* Kriya theme web kit: shared chrome for tool apps and dashboards.
+   Load after tokens.css. Everything here uses var(--ts-*) tokens only.
+
+   Provides:
+     <ts-appbar>        navy app bar: business logo, product name, your tools, theme toggle
+     <ts-footer>        the product's fixed Powered-by line
+     .ts-on-light / .ts-on-dark   show an element only in that theme (logo swaps)
+     .ts-btn (+ -primary | -secondary | -ghost | -danger | -highlight, -sm)
+     .ts-skip-link, .ts-icon, .ts-visually-hidden
+*/
+
+/* ---------- theme-scoped visibility ---------- */
+.ts-on-dark { display: none !important; }
+:root[data-theme="dark"] .ts-on-light { display: none !important; }
+:root[data-theme="dark"] .ts-on-dark { display: revert !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ts-on-light { display: none !important; }
+  :root:not([data-theme="light"]) .ts-on-dark { display: revert !important; }
+}
+
+.ts-visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+.ts-icon { width: 16px; height: 16px; flex: none; stroke: currentColor; stroke-width: 1.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+
+.ts-skip-link {
+  position: absolute; left: 16px; top: -48px; z-index: 1000;
+  background: var(--ts-surface-raised); color: var(--ts-link);
+  padding: 8px 12px; border-radius: var(--ts-radius-sm); box-shadow: var(--ts-shadow-3);
+  font: 500 var(--ts-text-body-sm)/1.4 var(--ts-font-sans);
+}
+.ts-skip-link:focus { top: 12px; }
+
+/* ---------- app bar (navy 800 in both themes, brand §8.5) ---------- */
+ts-appbar {
+  display: block;
+  min-height: 64px; /* reserved before the element upgrades, so nothing jumps */
+  background: var(--ts-navy-800);
+  color: var(--ts-white);
+  border-bottom: 1px solid var(--ts-navy-900);
+  font-family: var(--ts-font-sans);
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+ts-appbar:not([data-ready]) > * { visibility: hidden; }
+ts-appbar[data-static] { position: relative; }
+
+.ts-appbar-inner {
+  max-width: var(--ts-appbar-max, 1440px);
+  margin: 0 auto;
+  padding: 0 var(--ts-appbar-pad, 32px);
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ts-appbar-brand {
+  display: flex; align-items: center; gap: 16px;
+  color: inherit; text-decoration: none; min-width: 0;
+  border-radius: var(--ts-radius-sm);
+}
+.ts-appbar-mark { display: block; height: 36px; width: auto; max-width: 160px; object-fit: contain; flex: none; }
+.ts-appbar-divider { width: 1px; height: 32px; background: rgba(255, 255, 255, 0.24); flex: none; }
+.ts-appbar-product { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.ts-appbar-name { font-weight: 600; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-appbar-sub { font-size: var(--ts-text-caption); color: var(--ts-navy-200); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ts-appbar-tools { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.ts-appbar-tools > .ts-appbar-slot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* Controls placed inside the app bar */
+.ts-appbar-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 10px;
+  border-radius: var(--ts-radius-full);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--ts-white);
+  font: 500 var(--ts-text-caption)/1 var(--ts-font-sans);
+  white-space: nowrap;
+}
+.ts-appbar-pill .ts-dot, .ts-appbar-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ts-navy-300); flex: none; }
+.ts-appbar-pill.is-ok .ts-dot, .ts-appbar-pill.ok .dot { background: #1EA36B; }        /* success, dark value: bar is always navy */
+.ts-appbar-pill.is-down, .ts-appbar-pill.down { background: rgba(218, 108, 115, 0.18); border-color: rgba(218, 108, 115, 0.6); }
+.ts-appbar-pill.is-down .ts-dot, .ts-appbar-pill.down .dot { background: #DA6C73; }
+.ts-appbar-pill { max-width: min(460px, 46vw); }
+.ts-appbar-pill > :last-child { overflow: hidden; text-overflow: ellipsis; }
+.ts-appbar-pill .dot.ok { background: #1EA36B; box-shadow: none; }
+.ts-appbar-pill .dot.bad { background: #DA6C73; }
+.ts-appbar-pill .sep { color: rgba(255, 255, 255, 0.35); }
+.ts-appbar-text { font-size: var(--ts-text-caption); color: var(--ts-navy-200); white-space: nowrap; }
+.ts-appbar-link, .ts-theme-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 10px;
+  border-radius: var(--ts-radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: transparent;
+  color: var(--ts-white);
+  font: 500 var(--ts-text-caption)/1 var(--ts-font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--ts-dur-micro) var(--ts-ease-in);
+}
+.ts-appbar-link:hover, .ts-theme-toggle:hover { background: rgba(255, 255, 255, 0.10); }
+ts-appbar :focus-visible { outline: 2px solid var(--ts-amber); outline-offset: 2px; }
+
+@media (max-width: 1024px) {
+  ts-appbar .ts-hide-md { display: none !important; }
+}
+@media (max-width: 720px) {
+  ts-appbar { min-height: 56px; }
+  .ts-appbar-inner { padding: 0 16px; height: 56px; gap: 8px; }
+  .ts-appbar-mark { height: 30px; }
+  .ts-appbar-divider, .ts-appbar-product, .ts-theme-label, ts-appbar .ts-hide-sm { display: none !important; }
+}
+
+/* ---------- footer ---------- */
+ts-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  max-width: var(--ts-footer-max, 1440px);
+  margin: 40px auto 0;
+  padding: 16px var(--ts-footer-pad, 32px) 32px;
+  border-top: 1px solid var(--ts-border);
+  font: var(--ts-text-caption)/1.4 var(--ts-font-sans);
+  color: var(--ts-text-muted);
+}
+.ts-footer-brand { display: flex; align-items: center; gap: 10px; }
+.ts-footer-brand b { color: var(--ts-text); font-weight: 600; }
+.ts-footer-mark { height: 16px; width: auto; }
+.ts-footer-extra { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 720px) { ts-footer { padding: 16px 16px 24px; } }
+
+/* ---------- buttons (brand §8.1) ---------- */
+.ts-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--ts-radius-sm);
+  font: 500 var(--ts-text-body-sm)/1 var(--ts-font-sans);
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background var(--ts-dur-micro) var(--ts-ease-in), border-color var(--ts-dur-micro) var(--ts-ease-in), color var(--ts-dur-micro) var(--ts-ease-in);
+}
+.ts-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ts-btn-sm { height: 32px; padding: 0 10px; font-size: var(--ts-text-caption); }
+.ts-btn-primary { background: var(--ts-primary); color: var(--ts-text-on-brand); }
+.ts-btn-primary:hover:not(:disabled) { background: var(--ts-primary-hover); }
+.ts-btn-primary:active:not(:disabled) { background: var(--ts-primary-pressed); }
+.ts-btn-secondary { background: var(--ts-surface); border-color: var(--ts-border-strong); color: var(--ts-link); }
+.ts-btn-secondary:hover:not(:disabled) { background: var(--ts-primary-tint); }
+.ts-btn-ghost { background: transparent; color: var(--ts-link); }
+.ts-btn-ghost:hover:not(:disabled) { background: var(--ts-primary-tint); }
+.ts-btn-danger { background: var(--ts-surface); border-color: var(--ts-border-strong); color: var(--ts-danger); }
+.ts-btn-danger:hover:not(:disabled) { background: var(--ts-danger-bg); border-color: var(--ts-danger); }
+.ts-btn-highlight { background: var(--ts-accent); color: var(--ts-on-accent); }
+.ts-btn-highlight:hover:not(:disabled) { background: var(--ts-accent-hover); }

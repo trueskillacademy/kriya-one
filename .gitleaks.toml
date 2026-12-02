@@ -1,0 +1,8 @@
+# gitleaks configuration: the default rules, minus third-party minified bundles (their identifiers look like keys).
+# Test values that look like secrets are marked on their line with "gitleaks:allow".
+[extend]
+useDefault = true
+
+[allowlist]
+description = "third-party minified libraries"
+paths = ['''(^|/)web/vendor/''', '''(^|/)web/pdfview/''']

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF</title>
+<!-- The PDF viewer of the canvas (web/app.js) and the launchpad's Files app (launchpad/web/files.js):
+     index.html?src=<same-origin URL of the PDF>&name=<file name>[&download=0 where the page around it has one]. Every page at the frame's width, its text selectable,
+     a Download button. pdf.js (pdfjs-dist, Apache-2.0) is bundled next to this file: no CDN, and it works where the
+     browser has no PDF viewer of its own (Kriya Desktop). Brand tokens from /api/brand (a panel) or /brand/tokens.css
+     (the launchpad); light and dark follow the colour scheme. -->
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; }
+  body { background: var(--ts-surface-sunken, #EEF1F8); color: var(--ts-text, #0B1433); font: 14px/1.4 var(--ts-font-sans, system-ui, sans-serif); }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--ts-surface, #fff); border-bottom: 1px solid var(--ts-border, #D5DBEA); }
+  #name { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #msg { color: var(--ts-text-muted, #5B6478); white-space: nowrap; font-size: 13px; }
+  #msg.bad { color: var(--ts-danger, #C8323B); white-space: normal; }
+  .grow { flex: 1; }
+  [hidden] { display: none !important; }
+  a.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--ts-border-strong, #B9C2D6); background: var(--ts-surface, #fff); color: var(--ts-text, #0B1433); font-weight: 550; text-decoration: none; white-space: nowrap; }
+  a.btn:hover { border-color: var(--ts-primary, #112672); }
+  a.btn svg { width: 16px; height: 16px; }
+  #pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px; }
+  .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+  .page canvas { display: block; width: 100%; height: 100%; }
+  /* pdf.js's text layer: transparent text over the drawing, so it can be selected and copied. */
+  .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 1; }
+  .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+  .textLayer ::selection { background: rgba(0, 90, 255, .3); }
+  .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: -1; cursor: default; user-select: none; }
+</style>
+</head>
+<body>
+<header>
+  <span id="name">PDF</span><span id="msg">Loading…</span><span class="grow"></span>
+  <a class="btn" id="download" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download</a>
+</header>
+<main id="pages" aria-label="Pages"></main>
+<script type="module">
+const LIB = new URL('pdfjs-4.10.38/', import.meta.url);
+const q = new URLSearchParams(location.search);
+const $msg = document.getElementById('msg');
+const $pages = document.getElementById('pages');
+const say = (t, bad = false) => (($msg.textContent = t), $msg.classList.toggle('bad', bad));
+
+// Brand tokens: the panel's (/api/brand), else the launchpad's.
+fetch('/api/brand').then((r) => (r.ok ? r.json() : Promise.reject())).then((b) => [b.tokens, b.accentCss]).catch(() => ['/brand/tokens.css'])
+  .then((hrefs) => { for (const href of hrefs.filter(Boolean)) document.head.prepend(Object.assign(document.createElement('link'), { rel: 'stylesheet', href })); });
+
+// Only a PDF of this site: the viewer is no way to open other sites' files.
+let src = null;
+try {
+  const u = new URL(q.get('src') ?? '', location.href);
+  if (u.origin === location.origin) src = u;
+} catch {}
+const name = q.get('name') || decodeURIComponent(src?.pathname.split('/').pop() || 'document.pdf');
+document.title = name;
+document.getElementById('name').textContent = name;
+const $dl = document.getElementById('download');
+if (src && q.get('download') !== '0') {
+  $dl.href = src.href;
+  $dl.download = name;
+} else $dl.hidden = true;
+
+const pdfjs = await import(new URL('pdf.min.mjs', LIB).href);
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', LIB).href;
+
+const dpr = () => window.devicePixelRatio || 1;
+const width = () => Math.min($pages.clientWidth - 28, 1100);
+let pdf = null;
+const slots = [];
+
+// Each page gets a box of the right size at once; it is drawn when it comes near the screen (a long PDF stays light).
+async function draw(slot) {
+  if (slot.drawn === slot.w) return;
+  slot.drawn = slot.w;
+  const page = await pdf.getPage(slot.n);
+  const vp = page.getViewport({ scale: slot.w / page.getViewport({ scale: 1 }).width });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width * dpr());
+  canvas.height = Math.floor(vp.height * dpr());
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp, transform: dpr() !== 1 ? [dpr(), 0, 0, dpr(), 0, 0] : null }).promise;
+  const text = document.createElement('div');
+  text.className = 'textLayer';
+  text.style.setProperty('--scale-factor', vp.scale);
+  slot.el.replaceChildren(canvas, text);
+  await new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport: vp }).render().catch(() => {});
+  slot.el.dataset.drawn = 'true';
+}
+
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) draw(slots[Number(e.target.dataset.n) - 1]).catch((err) => say(`Page ${e.target.dataset.n}: ${err.message}`, true));
+}, { rootMargin: '600px 0px' });
+
+function layout() {
+  const w = width();
+  for (const s of slots) {
+    s.w = w;
+    s.el.style.width = `${w}px`;
+    s.el.style.height = `${Math.round(w * s.ratio)}px`;
+    if (s.drawn && s.drawn !== w) {
+      s.drawn = 0;
+      seen.unobserve(s.el);
+      seen.observe(s.el);
+    }
+  }
+}
+
+if (!src) say('No PDF to show', true);
+else {
+  try {
+    pdf = await pdfjs.getDocument({ url: src.href, cMapUrl: new URL('cmaps/', LIB).href, cMapPacked: true, standardFontDataUrl: new URL('standard_fonts/', LIB).href, isEvalSupported: false }).promise;
+    say(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}`);
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const vp = (await pdf.getPage(n)).getViewport({ scale: 1 });
+      const el = Object.assign(document.createElement('div'), { className: 'page' });
+      el.dataset.n = n;
+      el.setAttribute('aria-label', `Page ${n}`);
+      slots.push({ n, el, ratio: vp.height / vp.width, w: 0, drawn: 0 });
+      $pages.append(el);
+    }
+    layout();
+    for (const s of slots) seen.observe(s.el);
+    let t = 0;
+    addEventListener('resize', () => (clearTimeout(t), (t = setTimeout(layout, 150))));
+    document.body.dataset.ready = 'true';
+  } catch (e) {
+    say(`Could not show this PDF: ${e.message}`, true);
+    document.body.dataset.ready = 'error';
+  }
+}
+</script>
+</body>
+</html>

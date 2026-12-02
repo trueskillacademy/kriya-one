@@ -1,0 +1,43 @@
+{
+  "name": "kriya-one",
+  "version": "0.4.8",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Kriya One: a free, open-source, local unified assistant (chat + canvas, workers, host workers, voice in the browser) on the AI tools you already use",
+  "bin": {
+    "upa": "bin/upa"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "test": "node scripts/test.mjs all",
+    "test:unit": "node scripts/test.mjs unit",
+    "test:browser": "node scripts/test.mjs browser",
+    "test:tools": "node scripts/test.mjs tools",
+    "test:changed": "node scripts/test.mjs --changed",
+    "test:failed": "node scripts/test.mjs --failed",
+    "coverage": "node scripts/coverage.mjs run",
+    "ci:local": "node scripts/ci-local.mjs",
+    "test:image": "node --test test/image/session-uid.image.ts test/image/browser-engine.image.ts test/image/tools-start.image.ts",
+    "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/release-identity.mjs --check",
+    "check": "npm run lint",
+    "test:e2e": "node --test test/e2e/kriya-one.test.ts",
+    "release": "node scripts/release.mjs",
+    "stage:portal": "node scripts/portal-stage.mjs",
+    "build:image": "bash scripts/build-arch.sh",
+    "layer-scan": "bash scripts/layer-scan.sh"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "marked": "^18.1.1",
+    "playwright-core": "^1.64.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

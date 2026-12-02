@@ -1,0 +1,3 @@
+# shellcheck, for every script here (scripts/lint-sh.mjs, CI).
+# SC2015: `check && check || die "..."` is how these scripts guard: die is meant to run when either check fails.
+disable=SC2015

@@ -1,0 +1,23 @@
+{
+  "name": "kriya-clicker",
+  "version": "0.4.8",
+  "description": "Kriya Clicker: join this computer to Kriya as a clicker only (npx -y https://kriya-ai.web.app/kriya-clicker.tgz join URL CODE); runs Kriya Host in clicker-only mode",
+  "keywords": [
+    "kriya",
+    "kriya-host",
+    "clicker"
+  ],
+  "type": "module",
+  "bin": {
+    "kriya-clicker": "bin/kriya-clicker.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md"
+  ],
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18"
+  }
+}

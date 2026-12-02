@@ -1,0 +1,101 @@
+// How the one Chromium is launched (pure functions, so they are unit-tested: test/engine-test.mjs):
+// - an honest identity: the user agent, navigator.platform and the client hints (Sec-CH-UA*, "Google Chrome") all
+//   name the machine's real architecture (Linux aarch64 on ARM, x86_64 on amd64). Chrome's frozen UA says x86_64 on
+//   every Linux; with the hints saying "arm" that mismatch is what bot checks see.
+// - the GPU: Chromium renders through ANGLE on Vulkan on the NVIDIA GPU when the container has one (gpu.ts in the
+//   launchpad hands it in; KRIYA_GPU=1), else SwiftShader as before. Vulkan, because it is the one backend that reaches
+//   the NVIDIA driver both headless and on the virtual display (GL there would be Xvfb's software Mesa). If the GPU
+//   process does not come up, browser.mjs relaunches in software (rendererOk).
+// - the display: headless (default) or a normal Chromium on a virtual display (Xvfb, lib/display.mjs), per agent
+//   (Settings) or per site (the sites listed in Launchpad settings → browser & gpu). Neither passes
+//   --enable-automation, and navigator.webdriver stays false (AutomationControlled off).
+import fs from 'node:fs';
+
+/** 'arm64' or 'x64' (others are reported as they are). */
+export const hostArch = (arch = process.arch) => arch;
+
+const PLATFORM = { arm64: ['X11; Linux aarch64', 'Linux aarch64', 'arm'], x64: ['X11; Linux x86_64', 'Linux x86_64', 'x86'] };
+
+/** Chromium's GREASE brand for a major version (components/embedder_support/user_agent_utils.cc), so the brand
+ *  list is the one a real Chrome of that version sends. */
+export function greasedBrands(major, full, brand = 'Google Chrome') {
+  const chars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+  const versions = ['8', '99', '24'];
+  const seed = Number(major) || 0;
+  const grease = { brand: `Not${chars[seed % chars.length]}A${chars[(seed + 1) % chars.length]}Brand`, version: versions[seed % versions.length] };
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const order = orders[seed % orders.length];
+  const list = (v, g) => {
+    const out = [];
+    out[order[0]] = g;
+    out[order[1]] = { brand: 'Chromium', version: v };
+    out[order[2]] = { brand, version: v };
+    return out;
+  };
+  return { brands: list(String(major), grease), fullVersionList: list(full, { brand: grease.brand, version: `${grease.version}.0.0.0` }) };
+}
+
+/** The identity for a Chrome version on this architecture: the --user-agent string and the CDP
+ *  Emulation.setUserAgentOverride parameters (navigator.platform, userAgentData, the Sec-CH-UA headers). */
+export function identity({ version = '140.0.0.0', arch = hostArch() } = {}) {
+  const full = /^\d+\.\d+\.\d+\.\d+$/.test(version) ? version : `${String(version).split('.')[0] || '140'}.0.0.0`;
+  const major = full.split('.')[0];
+  const [token, platform, cpu] = PLATFORM[arch] ?? PLATFORM.x64;
+  const userAgent = `Mozilla/5.0 (${token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+  const { brands, fullVersionList } = greasedBrands(major, full);
+  return {
+    userAgent,
+    platform,
+    acceptLanguage: 'en-US,en',
+    userAgentMetadata: { brands, fullVersionList, fullVersion: full, platform: 'Linux', platformVersion: '', architecture: cpu, model: '', mobile: false, bitness: '64', wow64: false },
+  };
+}
+
+/** Does this container have a GPU Chromium can use? KRIYA_GPU (the launchpad: 1 when it handed one in),
+ *  WEB_BROWSER_GPU=on|off overrides; and the device and the EGL loader (libegl1, the agent image) must be there. */
+export function gpuWanted(env = process.env, exists = fs.existsSync) {
+  const force = env.WEB_BROWSER_GPU;
+  if (force === 'off') return { gpu: false, reason: 'WEB_BROWSER_GPU=off' };
+  const handed = env.KRIYA_GPU === '1';
+  if (force !== 'on' && !handed) return { gpu: false, reason: env.KRIYA_GPU === undefined ? 'no GPU given to this agent' : 'the GPU is off for this agent' };
+  if (!['/dev/nvidia0', '/dev/nvidiactl'].some((f) => exists(f)) && !exists('/dev/dri/renderD128')) return { gpu: false, reason: 'no GPU device in the container' };
+  if (!['/usr/lib/aarch64-linux-gnu/libEGL.so.1', '/usr/lib/x86_64-linux-gnu/libEGL.so.1', '/lib/aarch64-linux-gnu/libEGL.so.1', '/lib/x86_64-linux-gnu/libEGL.so.1'].some((f) => exists(f))) return { gpu: false, reason: 'no libEGL.so.1 (the image needs libegl1)' };
+  return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : 'the agent has the GPU' };
+}
+
+/** A renderer string that means software, not the GPU. */
+export const softwareRenderer = (r) => !r || /SwiftShader|llvmpipe|softpipe|Software/i.test(r);
+
+/** Does a site (hostname) need the virtual display? Patterns: example.test (and its subdomains), *.example.test
+ *  (subdomains only). */
+export function siteNeedsDisplay(url, sites = []) {
+  let host;
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  return sites.some((s) => {
+    const p = String(s).toLowerCase();
+    if (p.startsWith('*.')) return host.endsWith(p.slice(1));
+    return host === p || host.endsWith(`.${p}`);
+  });
+}
+
+/** The display a launch wants: the setting (agent or install), or WEB_BROWSER_DISPLAY; 'virtual' only if Xvfb is there. */
+export function displayWanted(settings = {}, env = process.env, haveXvfb = true) {
+  const want = env.WEB_BROWSER_DISPLAY === 'virtual' || env.WEB_BROWSER_DISPLAY === 'headless' ? env.WEB_BROWSER_DISPLAY : settings.display === 'virtual' ? 'virtual' : 'headless';
+  return want === 'virtual' && !haveXvfb ? 'headless' : want;
+}
+
+/** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader). */
+export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null }) {
+  const args = [
+    ...(display === 'headless' ? ['--headless=new'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
+    '--no-sandbox', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`,
+    `--window-size=${viewport.width},${viewport.height}`, '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check',
+    '--disable-blink-features=AutomationControlled', `--user-agent=${userAgent}`, '--lang=en-US', '--disable-dev-shm-usage', '--hide-scrollbars',
+    '--password-store=basic',
+  ];
+  if (gpu) {
+    args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+    if (gpuMemMb) args.push(`--force-gpu-mem-available-mb=${gpuMemMb}`);
+  }
+  return args;
+}

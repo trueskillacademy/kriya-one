@@ -1,0 +1,106 @@
+// The panel's actions handed to what drives them: the ⋯ menu (web/launchpad.js), the clicker, the gamepad, the
+// phone's and the browser's scroll keys, Point & say, approvals by voice, failed recordings, voice focus.
+import { initAudioRender } from '/ui/audiorender.js';
+import { initBrowserScroll } from '/ui/browserscroll.js';
+import { getBindings, initClicker } from '/ui/clicker.js';
+import { createMusicVolume } from '/ui/clickervolume.js';
+import { chime, cueSettings, stopThinking } from '/ui/cue.js';
+import { dictateAction, dictating, openDictation } from '/ui/dictate.js';
+import { initGamepad } from '/ui/gamepad.js';
+import { installMenuItem } from '/ui/appinstall.js';
+import { initLaunchpad } from '/ui/launchpad.js';
+import { onScreen } from '/ui/onscreen.js';
+import { initPhoneKeys } from '/ui/phonekeys.js';
+import { initReview, pointApi } from '/ui/review.js';
+import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
+import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
+import { initVoiceFailed } from '/ui/voicefailed.js';
+import { initVoiceFocus } from '/ui/voicefocus.js';
+import { api, ORIGIN } from '/ui/app/api.js';
+import { pendingApprovals } from '/ui/app/approvals.js';
+import { frame, step, viewItems } from '/ui/app/canvas.js';
+import { landed, sent } from '/ui/app/cues.js';
+import { toast, toastAction } from '/ui/app/dom.js';
+import { focusSink } from '/ui/app/idle.js';
+import { invalidate } from '/ui/app/render.js';
+import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
+import { settings } from '/ui/app/settings-menu.js';
+import { focusedItem, reviewOn, S } from '/ui/app/state.js';
+import { talkToAssistant, talkToItem } from '/ui/app/talk.js';
+import { activityBeat } from '/ui/app/timers.js';
+import { playUpdates } from '/ui/app/updates.js';
+
+/** Kriya One keeps these out of its bar (web/onechrome.css): they are in the ⋯ menu, each the bar button's own click. */
+function oneAppControls() {
+  const press = (id) => () => document.getElementById(id)?.click();
+  const mode = window.TSKit?.mode() ?? 'system';
+  return [
+    { id: 'speak', icon: S.speakOn ? 'volume-2' : 'volume-x', label: 'Spoken replies', sub: 'replies to what you say are read aloud', on: S.speakOn, run: press('btn-speak') },
+    { id: 'beeps', icon: cueSettings.on ? 'bell' : 'bell-off', label: 'Beeps', sub: 'a beep when a take starts and when the assistant starts on it', on: cueSettings.on, run: press('btn-cue') },
+    { id: 'theme', icon: { system: 'monitor', light: 'sun', dark: 'moon' }[mode] ?? 'monitor', label: `Theme: ${{ system: 'System', light: 'Light', dark: 'Dark' }[mode] ?? 'System'}`, sub: 'click to switch: system, light, dark', keep: true, run: press('btn-theme') },
+    { id: 'restart', icon: 'rotate-ccw', label: 'Restart the assistant', sub: 'the conversation is kept', run: press('btn-restart') },
+    // Install as app (web/appinstall.js): the first-run dialog again, any time; not in the installed app itself.
+    installMenuItem(),
+  ].filter(Boolean);
+}
+
+const approveOnScreen = () => clickerApprove();
+const changesOnScreen = () => clickerChanges();
+
+function cancelAll() {
+  stopThinking();
+  if (isSpeaking()) return stopSpeaking();
+  if (S.master?.status === 'working') {
+    api('/api/master/interrupt', {});
+    return toast('Interrupted the assistant');
+  }
+}
+
+// Every clicker action (USB keys, or presses from the clicker bridge, which are no DOM events here) is activity too.
+const pokedClicker = (o) => Object.fromEntries(Object.entries(o).map(([k, f]) => [k, typeof f === 'function' && k !== 'reviewing' && k !== 'dictating' && k !== 'toast' ? (...a) => (activityBeat.poke(), f(...a)) : f]));
+
+/** Boot (app.js): in this order (the menu's keys come before the clicker's, the clicker's before the phone's). */
+export function wireControls() {
+  // The launchpad embeds this panel and, after a handoff to this agent, sends {type:'upa:activate', speak}: with
+  // speak, this tab reads the replies aloud, as if the user had pressed Talk here.
+  window.addEventListener('message', (e) => {
+    if (window.parent === window || e.source !== window.parent || e.data?.type !== 'upa:activate') return;
+    if (e.data.speak === true) S.voiceTurn = true;
+  });
+  // The ⋯ button at the end of the canvas tab row: the views and, embedded, the launchpad's own controls (all agents,
+  // switch, restart, stop, settings, logs).
+  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: 'R', run: () => setReviewMode(!reviewOn(), true) }], () => (S.mode === 'one' ? oneAppControls() : []));
+  // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
+  // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.
+  initAudioRender({ tab: ORIGIN });
+  initVoiceFocus({
+    api,
+    speak: (t) => speak(t),
+    stopSpeaking,
+    chime: () => chime(),
+    speakOn: () => S.speakOn,
+    busy: () => voice.state !== 'idle',
+    toast: (text, a) => toastAction(text, a),
+  });
+  // The clicker's approve / changes and spoken decisions in the chat (web/voiceapprove.js): the approval on screen, else
+  // the newest pending one, items' or not (host workers' too), its title said back first.
+  initVoiceApprovals({ api, sent, pending: pendingApprovals, focusedItemId: () => focusedItem()?.id ?? null, speak, speakOn: () => S.speakOn, toast, startListening, voiceTurn: () => (S.voiceTurn = true) });
+  // Item 65: takes that weren't sent stay on the device, with Resend in the chat and a Failed recordings list.
+  initVoiceFailed({ api, toast, rerender: () => invalidate('chat') });
+  initClicker(pokedClicker({ talkToAssistant, talkToItem, step, repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), cancel: cancelAll, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, scroll: reviewScroll, approve: approveOnScreen, changes: changesOnScreen, playUpdates: () => (S.updates.length ? playUpdates() : toast('No updates waiting')), volume: createMusicVolume({ items: () => S.canvas.items, focus: () => S.canvas.focus, api }), dictate: () => openDictation(), dictating, dictateAction }));
+  // The gamepad (web/gamepad.js, item 98): the same functions as the clicker's, plus the chat's and the canvas's scrolling.
+  initGamepad({ talkToAssistant, talkToItem, step, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, approve: approveOnScreen, changes: changesOnScreen, frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), dictating, dictateAction, settings: (tab) => settings(tab), poke: () => activityBeat.poke() });
+  // The phone's live view in review mode / full screen: ↑ ↓ PgUp PgDn scroll the phone (web/phonekeys.js, item 85).
+  initPhoneKeys({ frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), reviewing: () => reviewOn(), view: () => S.view, bindings: getBindings, shown: () => onScreen() });
+  initBrowserScroll({ frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), reviewing: () => reviewOn(), end: (d) => scrollEnd(d), toast });
+  initReview({
+    api,
+    toast,
+    // A review reaches the assistant like a note: the cue plays when it starts on it, and a spoken one is answered aloud.
+    onSent: (spoken) => {
+      landed(spoken);
+      if (spoken) S.voiceTurn = true;
+    },
+    focusPanel: () => focusSink.focus({ preventScroll: true }),
+  });
+}

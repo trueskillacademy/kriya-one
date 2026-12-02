@@ -1,0 +1,162 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { bus } from './bus.ts';
+import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { serviceEnv, withoutSecrets } from './safeenv.ts';
+import { allOfKinds, forKinds } from './services.ts';
+
+// The toolbox. A tool is a folder with manifest.json: an optional MCP server (processing) and an optional app
+// (the canvas view). First-party tools ship in the repo's tools/; the master writes its own into UPA_HOME/tools/.
+
+export interface Manifest {
+  slug: string;
+  name: string;
+  version?: string;
+  description: string;
+  /** A line or two for the master's instructions (N17); the description is the tool's notes, reference/tools/<slug>.md. */
+  summary?: string;
+  mcp?: { command: string; args?: string[] };
+  app?: { static?: string; start?: string };
+  secrets?: string[];
+  /** Service kinds the tool uses (asr, tts, video, vision, other): it gets those endpoints and tokens, no others. */
+  services?: string[];
+  workers?: boolean;
+  /** Read-only: an untrusted worker (guard.ts) may keep it. */
+  untrustedSafe?: boolean;
+  /** Its canvas app's Content-Security-Policy additions (http.ts canvasCsp): origins for img-src / connect-src / media-src. */
+  csp?: { img?: string[]; connect?: string[]; media?: string[] };
+  /** Jobs the watchdog keeps an eye on (server/watchdog.ts toolJobs). */
+  watch?: { jobsFile: string; running?: string[]; waiting?: string[]; maxMinutes?: number };
+  /**
+   * How its data is kept and backed up before a code change (server/toolguard.ts TIERS): files (default) or sqlite.
+   */
+  data?: 'files' | 'sqlite';
+}
+
+export interface Tool extends Manifest {
+  dir: string;
+  source: 'builtin' | 'user';
+  error?: string;
+}
+
+let tools: Tool[] = [];
+
+function readTool(dir: string, source: Tool['source']): Tool | null {
+  const file = path.join(dir, 'manifest.json');
+  if (!fs.existsSync(file)) return null;
+  const slug = path.basename(dir);
+  try {
+    const m = JSON.parse(fs.readFileSync(file, 'utf8')) as Manifest;
+    if (m.slug && m.slug !== slug) throw new Error(`manifest slug "${m.slug}" must match the folder name "${slug}"`);
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('the folder name must be lowercase letters, digits and dashes');
+    return { ...m, slug, name: m.name ?? slug, description: m.description ?? '', dir, source };
+  } catch (e) {
+    return { slug, name: slug, description: '', dir, source, error: (e as Error).message };
+  }
+}
+
+/**
+ * Re-scan both tool folders. A user tool with the same slug as a built-in one replaces it. UPA_TOOLS picks which
+ * built-in tools load; user tools always do.
+ */
+export function loadTools(): Tool[] {
+  const found = new Map<string, Tool>();
+  for (const [root, source] of [[paths.repoTools, 'builtin'], [paths.userTools, 'user']] as const) {
+    if (!fs.existsSync(root)) continue;
+    for (const d of fs.readdirSync(root).sort()) {
+      if (source === 'builtin' && config.tools !== 'all' && !config.tools.includes(d)) continue;
+      const t = readTool(path.join(root, d), source);
+      if (t) found.set(t.slug, t);
+    }
+  }
+  tools = [...found.values()];
+  bus.publish({ type: 'tools' });
+  return tools;
+}
+
+export const listTools = () => tools;
+export const getTool = (slug: string) => tools.find((t) => t.slug === slug && !t.error);
+
+/**
+ * Secrets for tools: state/secrets.env merged with the launchpad's UPA_SECRETS_FILE (the file wins), minus the
+ * platform secrets and Claude credentials, which no tool gets.
+ */
+export function readSecrets(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const raw = fs.existsSync(paths.secrets) ? fs.readFileSync(paths.secrets, 'utf8') : '';
+  for (const line of raw.split('\n')) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) continue;
+    out[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+  return withoutSecrets({ ...out, ...readSecretsFile() });
+}
+
+/** UPA_TOOL_ENV: server settings every tool needs (service URLs, Chromium, TZ …), passed on explicitly. */
+export const toolEnv = () => withoutSecrets(Object.fromEntries(config.toolEnv.filter((n) => process.env[n] !== undefined).map((n) => [n, process.env[n]!])));
+
+/** The endpoints of the services a tool declares in its manifest (UPA_SERVICE_<KIND>_URL/_TOKEN, and _LIST when a kind has several: safeenv.ts). */
+export const toolServices = (t: Manifest) => {
+  const kinds = Array.isArray(t.services) ? t.services.map(String) : [];
+  return serviceEnv(forKinds(kinds), allOfKinds(kinds));
+};
+
+/** The secrets a tool declares in its manifest, those that are set. */
+export const toolSecrets = (t: Manifest, secrets = readSecrets()) => Object.fromEntries((t.secrets ?? []).filter((n) => secrets[n] !== undefined).map((n) => [n, secrets[n]]));
+
+/** How a tool's stdio MCP server starts: command, args (relative ones resolved in its folder) and its environment. */
+export function stdioEntry(t: Tool, token: string, secrets = readSecrets()): { command: string; args: string[]; env: Record<string, string> } | null {
+  if (t.error || !t.mcp) return null;
+  return {
+    command: t.mcp.command,
+    args: (t.mcp.args ?? []).map((a) => (fs.existsSync(path.join(t.dir, a)) ? path.join(t.dir, a) : a)),
+    env: {
+      ...toolEnv(),
+      ...toolSecrets(t, secrets),
+      ...toolServices(t),
+      UPA_API: apiUrl(),
+      UPA_TOKEN: token,
+      UPA_HOME: paths.home,
+      UPA_TOOL_DIR: t.dir,
+      UPA_PUBLIC_BASE_URL: secrets.UPA_PUBLIC_BASE_URL ?? process.env.UPA_PUBLIC_BASE_URL ?? '',
+      // Kriya One: the tools say where its settings are (e.g. the web-browser tool: Kriya One settings → Vault).
+      ...(config.mode === 'one' ? { KRIYA_MODE: 'one' } : {}),
+    },
+  };
+}
+
+/**
+ * MCP server entries for a session: each selected tool's stdio server, with the session's token so the tool can
+ * drive the canvas, and the secrets it declares. `which` = 'all' for the master, a list of slugs for a worker.
+ */
+export function mcpServersFor(token: string, which: 'all' | string[]): Record<string, Record<string, unknown>> {
+  const secrets = readSecrets();
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const t of tools) {
+    if (which !== 'all' && !which.includes(t.slug)) continue;
+    const e = stdioEntry(t, token, secrets);
+    if (!e) continue;
+    out[t.slug] = { type: 'stdio', ...e };
+  }
+  return out;
+}
+
+/** Tools workers get by default (manifest "workers": true). */
+export const workerDefaultTools = () => tools.filter((t) => !t.error && t.workers && t.mcp).map((t) => t.slug);
+
+export function toolSummary(t: Tool) {
+  const secrets = readSecrets();
+  return {
+    slug: t.slug,
+    name: t.name,
+    version: t.version ?? null,
+    description: t.description,
+    source: t.source,
+    dir: t.dir,
+    hasMcp: !!t.mcp,
+    hasApp: !!t.app,
+    workers: !!t.workers,
+    secrets: (t.secrets ?? []).map((n) => ({ name: n, set: !!secrets[n] })),
+    error: t.error ?? null,
+  };
+}

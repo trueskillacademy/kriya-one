@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Web Browser</title>
+<script src="/_upa/bridge.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Roboto+Slab:wght@600;700&display=swap">
+<link rel="icon" href="kriya-favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand-tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <img class="mark" src="kriya-mark-white.svg" alt="">
+  <div class="brand"><div class="name">Web Browser</div><div class="sub">session <b id="sess">…</b> · live</div></div>
+  <span id="priv" class="pill priv" title="A private session: its own cookies and storage, discarded when it is closed" hidden>private</span>
+  <nav class="nav">
+    <button id="back" type="button" title="Back">‹</button>
+    <button id="fwd" type="button" title="Forward">›</button>
+    <button id="reload" type="button" title="Reload">⟳</button>
+  </nav>
+  <form id="urlform" class="urlbar"><span id="lock" class="lock">●</span><input id="url" spellcheck="false" autocomplete="off" placeholder="Search or type a URL"></form>
+  <label class="gsel" id="groundwrap" title="How actions find elements"><span class="glabel">grounding</span><select id="ground" aria-label="Grounding model"><option>…</option></select></label>
+  <span id="audio" class="audio" hidden><button id="spk" type="button" class="spk" aria-pressed="false" title="Play the page's sound here">🔇</button><input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume" title="Volume"><span id="audiomsg" class="audiomsg" role="status" hidden>No audio</span></span>
+  <button id="ctl" class="ctl" type="button" title="Forward your clicks, scrolling and typing to the browser">Take control</button>
+</header>
+
+<div id="handoff" class="handoff" role="alert" hidden>
+  <span class="hand" aria-hidden="true">✋</span>
+  <div class="htext"><b>The assistant needs you</b><span id="hreason"></span></div>
+  <button id="htake" class="hbtn ghost" type="button">Take control</button>
+  <button id="hdone" class="hbtn" type="button">Done, hand back</button>
+</div>
+
+<div id="inj" class="inj" role="alert" hidden><span id="injtext"></span></div>
+
+<main id="stage" class="stage" tabindex="0">
+  <div id="screen" class="screen">
+    <img id="img" alt="Live view of the browser" draggable="false">
+    <div id="marks" class="marks"></div>
+  </div>
+  <div id="over" class="over">Connecting to the browser…</div>
+</main>
+
+<footer class="status">
+  <span id="live" class="live" title="Live stream">LIVE</span>
+  <span id="action" class="action">Waiting for the first action…</span>
+  <span id="dl" class="dlchip" hidden></span>
+  <span id="ctlnote" class="ctlnote" hidden>You have control: click and type in the page · Esc twice to hand back</span>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

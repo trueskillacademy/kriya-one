@@ -1,0 +1,38 @@
+import { execFile } from 'node:child_process';
+
+// The Claude Code version Kriya is built and tested against (item 82). The ONE place it is set: the agent image's
+// CLAUDE_CODE_VERSION build arg defaults to it (docker/agent.Dockerfile, checked by test/claudecode.test.ts),
+// scripts/build-arch.sh and the amd64 builder pass it, server/engineinstall.ts installs it on first use, and Kriya
+// One compares the joined machines' own Claude Code with it (Kriya Host machines run their owner's `claude`; Kriya never
+// installs it there).
+export const CLAUDE_CODE_VERSION = '2.1.322';
+
+/** "2.1.322 (Claude Code)" → "2.1.322"; null when there is no version in it. */
+export function parseVersion(out: unknown): string | null {
+  return /\b(\d+\.\d+\.\d+)\b/.exec(String(out ?? ''))?.[1] ?? null;
+}
+
+/** -1, 0 or 1, like a sort comparator; versions are a.b.c. */
+export function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1;
+  return 0;
+}
+
+/** What a machine's Claude Code is next to the pinned one: '' (same or newer, or unknown) or a short note. */
+export function versionNote(found: string | null | undefined, fix = 'update it there (claude update)'): string {
+  if (!found) return '';
+  return compareVersions(found, CLAUDE_CODE_VERSION) < 0 ? `older than ${CLAUDE_CODE_VERSION}, the version Kriya is tested with: ${fix}` : '';
+}
+
+let cached: { bin: string; at: number; version: string | null } | null = null;
+/** The installed Claude Code's version (`<bin> --version`), looked up once an hour; null when it doesn't answer. */
+export async function installedVersion(bin = 'claude', now = Date.now()): Promise<string | null> {
+  if (cached && cached.bin === bin && now - cached.at < 3600_000) return cached.version;
+  const version = await new Promise<string | null>((resolve) =>
+    execFile(bin, ['--version'], { timeout: 10_000, env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', DISABLE_AUTOUPDATER: '1' } }, (err, stdout) => resolve(err ? null : parseVersion(stdout))),
+  );
+  cached = { bin, at: now, version };
+  return version;
+}

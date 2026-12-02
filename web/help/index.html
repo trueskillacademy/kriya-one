@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="{{themeColorLight}}">
+<meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="{{themeColorDark}}">
+<link rel="icon" href="{{favicon}}">
+{{fontsLink}}
+{{pwa}}
+<link rel="stylesheet" href="{{tokensHref}}">
+<link rel="stylesheet" href="{{kitHref}}">
+<link rel="stylesheet" href="{{accentHref}}">
+<!-- Kriya One's Help as a page of its own (/help, server/help.ts); the chat page opens the same help in a panel. -->
+<script src="/ui/kit/theme.js"></script>
+<link rel="stylesheet" href="/ui/help/help.css">
+</head>
+<body class="help-page">
+<div id="help" class="help-root"><p class="help-muted">Loading the help…</p></div>
+<script type="module" src="/ui/help/page.js"></script>
+</body>
+</html>

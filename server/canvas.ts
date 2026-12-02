@@ -1,0 +1,450 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { marked } from 'marked';
+import { bus } from './bus.ts';
+import { paths } from './config.ts';
+import { enqueue, turnOrigin } from './inbox.ts';
+import { newId, now, store, type Approval, type CanvasItem, type CanvasVersion, type HostWorkerSpec } from './store.ts';
+import { afterNewVersion } from './canvasprune.ts';
+import { supersededIds } from './approvalsupersede.ts';
+import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
+import { getTool } from './tools.ts';
+import { checkFrame } from './framecheck.ts';
+
+// The right pane: items (pages the master wrote, tool apps, URLs), each with versions, a shared JSON state and
+// at most one pending approval.
+
+export class CanvasError extends Error {}
+
+export function itemUrl(item: CanvasItem, n = item.current): string {
+  if (item.kind === 'tool') return `/tools/${item.tool}/app/?item=${item.id}`;
+  const v = item.versions.find((x) => x.n === n) ?? item.versions.at(-1)!;
+  if (item.kind === 'url') return v.url!;
+  return `/canvas/${item.id}/v${v.n}/${v.backend ? '' : encodeURI(v.entry ?? 'index.html')}`;
+}
+
+export function itemView(item: CanvasItem) {
+  const approval = item.approvalId ? store.state.approvals.find((a) => a.id === item.approvalId) ?? null : null;
+  return {
+    id: item.id,
+    title: item.title,
+    kind: item.kind,
+    tool: item.tool ?? null,
+    current: item.current,
+    versions: item.versions.map((v) => ({ n: v.n, createdAt: v.createdAt, note: v.note ?? null, url: itemUrl(item, v.n), frameBlocked: v.frameBlocked ?? null, review: reviewView(v.reviews?.at(-1)) })),
+    url: itemUrl(item),
+    approval,
+    updatedAt: item.updatedAt,
+  };
+}
+
+/** The last review of a version, for the panel's "show last review pins" (no element dumps). */
+function reviewView(r: Review | undefined) {
+  if (!r) return null;
+  return { id: r.id, ts: r.ts, version: r.version, viewport: r.viewport, image: r.image, pins: r.pins.map((p) => ({ n: p.n, note: p.note, x: p.x, y: p.y, nx: p.nx, ny: p.ny, box: p.box ?? null, el: p.el?.path ?? null, elRect: p.el?.rect ?? null })) };
+}
+
+/** Review mode as the panels get it: on or off, and a counter that goes up with every change. */
+export function reviewModeView() {
+  const r = store.state.canvas.review;
+  return { on: !!r?.on, seq: r?.seq ?? 0, by: r?.by ?? null, at: r?.at ?? null };
+}
+
+export function canvasView() {
+  return { items: store.state.canvas.items.filter((i) => !i.closed).map(itemView), focus: store.state.canvas.focus, review: reviewModeView() };
+}
+
+export function publishCanvas() {
+  const v = canvasView();
+  bus.publish({ type: 'canvas', items: v.items, focus: v.focus, review: v.review });
+}
+
+export function getItem(id: string): CanvasItem {
+  const item = store.state.canvas.items.find((i) => i.id === id);
+  if (!item) throw new CanvasError(`no canvas item ${id}`);
+  return item;
+}
+
+const MD_TEMPLATE = (title: string, body: string) => `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
+<style>
+:root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--mute:#6b6b70;--line:#e3e3e8;--code:#f4f4f6}
+@media (prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--mute:#9a9aa3;--line:#2c2c33;--code:#202027}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 24px 64px}
+h1,h2,h3{line-height:1.25}h1{font-size:1.8em}a{color:#3b6cff}
+code{background:var(--code);padding:.1em .35em;border-radius:4px;font-size:.92em}
+pre{background:var(--code);padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);padding:6px 10px;text-align:left}
+blockquote{margin:0;padding-left:14px;border-left:3px solid var(--line);color:var(--mute)}img{max-width:100%}
+</style></head><body><main>${body}</main></body></html>`;
+
+export function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+export interface ShowArgs {
+  title: string;
+  item_id?: string;
+  html?: string;
+  markdown?: string;
+  file?: string;
+  folder?: string;
+  url?: string;
+  note?: string;
+  focus?: boolean;
+}
+
+/** Show a page on the canvas: a new item, or a new version of `item_id`. */
+export function showPage(a: ShowArgs) {
+  const sources = [a.html, a.markdown, a.file, a.folder, a.url].filter((x) => x !== undefined && x !== '');
+  if (sources.length !== 1) throw new CanvasError('give exactly one of html, markdown, file, folder or url');
+  const existing = a.item_id ? getItem(a.item_id) : null;
+  if (existing && existing.kind === 'tool') throw new CanvasError(`${existing.id} is a tool item; use canvas_set_state`);
+  const id = existing?.id ?? newId('c');
+  const n = (existing?.versions.at(-1)?.n ?? 0) + 1;
+  const dir = path.join(paths.canvas, id, `v${n}`);
+  const v: CanvasVersion = { n, createdAt: now(), note: a.note };
+
+  if (a.url) {
+    v.url = a.url;
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+    v.dir = dir;
+    if (a.html !== undefined) {
+      fs.writeFileSync(path.join(dir, 'index.html'), a.html);
+      v.entry = 'index.html';
+    } else if (a.markdown !== undefined) {
+      fs.writeFileSync(path.join(dir, 'index.md'), a.markdown);
+      fs.writeFileSync(path.join(dir, 'index.html'), MD_TEMPLATE(a.title, marked.parse(a.markdown, { async: false }) as string));
+      v.entry = 'index.html';
+    } else if (a.file) {
+      const src = path.resolve(a.file);
+      if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CanvasError(`no such file: ${src}`);
+      fs.copyFileSync(src, path.join(dir, path.basename(src)));
+      v.entry = path.basename(src);
+    } else if (a.folder) {
+      const src = path.resolve(a.folder);
+      if (!fs.existsSync(path.join(src, 'index.html')) && !fs.existsSync(path.join(src, 'start.sh')))
+        throw new CanvasError(`${src} needs an index.html (or a start.sh that serves on $PORT)`);
+      fs.cpSync(src, dir, { recursive: true, filter: (p) => !/(^|\/)(node_modules|\.git)(\/|$)/.test(path.relative(src, p)) });
+      v.backend = fs.existsSync(path.join(dir, 'start.sh'));
+      v.entry = 'index.html';
+    }
+  }
+
+  const ts = now();
+  const item = store.update((s) => {
+    if (existing) {
+      existing.versions.push(v);
+      existing.current = n;
+      existing.title = a.title || existing.title;
+      existing.updatedAt = ts;
+      existing.closed = false;
+      if (a.focus !== false) s.canvas.focus = existing.id;
+      return existing;
+    }
+    const item: CanvasItem = { id, title: a.title, kind: a.url ? 'url' : 'page', versions: [v], current: n, state: {}, approvalId: null, createdAt: ts, updatedAt: ts, closed: false };
+    s.canvas.items.push(item);
+    if (a.focus !== false) s.canvas.focus = id;
+    return item;
+  });
+  afterNewVersion(item); // the oldest versions beyond "Canvas versions to keep" go (canvasprune.ts)
+  publishCanvas();
+  if (v.url) void noteFrameBlock(item, v);
+  // In review mode a focused item is what the user now reviews full screen.
+  const reviewing = store.state.canvas.review?.on && store.state.canvas.focus === item.id;
+  return { item_id: item.id, version: n, url: itemUrl(item), ...(reviewing ? { review_mode: true } : {}) };
+}
+
+/** A URL the site won't let be framed: kept on the version, so the panels show the fallback card (framecheck.ts). */
+export async function noteFrameBlock(item: CanvasItem, v: CanvasVersion, check = checkFrame) {
+  const reason = await check(v.url!);
+  if (!reason) return null;
+  store.update(() => (v.frameBlocked = reason));
+  publishCanvas();
+  return reason;
+}
+
+/** Open a tool's app on the canvas with an initial state (or update an existing tool item). */
+export function openTool(a: { tool: string; title?: string; item_id?: string; state?: Record<string, unknown>; focus?: boolean }) {
+  const tool = getTool(a.tool);
+  if (!tool) throw new CanvasError(`no tool "${a.tool}" (see list_tools)`);
+  if (!tool.app) throw new CanvasError(`tool "${a.tool}" has no app`);
+  const ts = now();
+  const existing = a.item_id ? getItem(a.item_id) : null;
+  const item = store.update((s) => {
+    if (existing) {
+      if (existing.kind !== 'tool') throw new CanvasError(`${existing.id} is not a tool item`);
+      // A tool item has one live version: a new state updates it in place (the tool keeps its own history, if any).
+      if (a.state) existing.state = a.state;
+      if (a.title) existing.title = a.title;
+      existing.updatedAt = ts;
+      existing.closed = false;
+      if (a.focus !== false) s.canvas.focus = existing.id;
+      return existing;
+    }
+    const item: CanvasItem = { id: newId('c'), title: a.title ?? tool.name, kind: 'tool', tool: tool.slug, versions: [{ n: 1, createdAt: ts }], current: 1, state: a.state ?? {}, approvalId: null, createdAt: ts, updatedAt: ts, closed: false };
+    s.canvas.items.push(item);
+    if (a.focus !== false) s.canvas.focus = item.id;
+    return item;
+  });
+  publishCanvas();
+  bus.publish({ type: 'canvas.state', itemId: item.id, state: item.state, from: 'agent' });
+  return { item_id: item.id, version: item.current, url: itemUrl(item) };
+}
+
+export function setState(id: string, patch: Record<string, unknown>, from: 'agent' | 'ui', replace = false) {
+  const item = getItem(id);
+  store.update(() => {
+    item.state = replace ? patch : { ...item.state, ...patch };
+    item.updatedAt = now();
+  });
+  bus.publish({ type: 'canvas.state', itemId: id, state: item.state, from });
+  return item.state;
+}
+
+export function closeItem(id: string) {
+  const item = getItem(id);
+  store.update((s) => {
+    item.closed = true;
+    if (s.canvas.focus === id) s.canvas.focus = s.canvas.items.filter((i) => !i.closed).at(-1)?.id ?? null;
+  });
+  publishCanvas();
+}
+
+export function focusItem(id: string | null) {
+  if (id) getItem(id);
+  store.update((s) => (s.canvas.focus = id));
+  publishCanvas();
+}
+
+/**
+ * Review mode in every panel of this agent: the focused item fills the screen. With itemId, that item is focused first
+ * (the panels then review it). Turning it on needs something open on the canvas.
+ */
+export function setReviewMode(on: boolean, itemId: string | null | undefined, by: 'agent' | 'user') {
+  const item = itemId ? getItem(itemId) : null;
+  if (item?.closed) throw new CanvasError(`${item.id} is closed; show it again with canvas_show first`);
+  const open = store.state.canvas.items.filter((i) => !i.closed);
+  if (on && !open.length) throw new CanvasError('nothing on the canvas to review');
+  store.update((s) => {
+    if (item) s.canvas.focus = item.id;
+    else if (on && !open.some((i) => i.id === s.canvas.focus)) s.canvas.focus = open.at(-1)!.id;
+    s.canvas.review = { on, seq: (s.canvas.review?.seq ?? 0) + 1, by, at: now() };
+  });
+  publishCanvas();
+  const focused = open.find((i) => i.id === store.state.canvas.focus) ?? null;
+  return { review_mode: on, item_id: focused?.id ?? null, title: focused?.title ?? null, version: focused?.current ?? null };
+}
+
+export function setVersion(id: string, n: number) {
+  const item = getItem(id);
+  if (!item.versions.some((v) => v.n === n)) throw new CanvasError(`${id} has no version ${n}`);
+  store.update(() => (item.current = n));
+  publishCanvas();
+}
+
+/** The folder to serve /canvas/<id>/v<n>/ from (pages only). */
+export function versionDir(id: string, n: number) {
+  const item = store.state.canvas.items.find((i) => i.id === id);
+  const v = item?.versions.find((x) => x.n === n);
+  return v?.dir ? { dir: v.dir, backend: !!v.backend } : null;
+}
+
+// ---- approvals ----
+
+export function requestApproval(a: { title: string; details?: string; item_id?: string; hostWorker?: HostWorkerSpec; desk?: string; outward?: Approval['outward']; warnings?: string[] }) {
+  const item = a.item_id ? getItem(a.item_id) : null;
+  const approval: Approval = {
+    id: newId('a'),
+    title: a.title,
+    details: a.details ?? '',
+    itemId: item?.id ?? null,
+    version: item?.current ?? null,
+    status: 'pending',
+    comment: null,
+    createdAt: now(),
+    decidedAt: null,
+    ...(a.hostWorker ? { hostWorker: a.hostWorker } : {}),
+    ...(a.desk ? { desk: a.desk } : {}),
+    ...(a.outward ? { outward: a.outward } : {}),
+    ...(a.warnings?.length ? { warnings: a.warnings } : {}),
+  };
+  // A new request for the same item supersedes the old one.
+  const replaced = item ? store.state.approvals.filter((old) => old.itemId === item.id && old.status === 'pending').map((old) => old.id) : [];
+  store.update((s) => {
+    s.approvals.push(approval);
+    if (item) {
+      item.approvalId = approval.id;
+      s.canvas.focus = item.id;
+    }
+  });
+  // So does one for the same outward action without an item (item 96, approvalsupersede.ts).
+  cancelApprovals([...replaced, ...supersededIds(store.state.approvals)]);
+  const msg = store.postChat('event', a.title, { kind: 'approval', approval, ...turnOrigin() });
+  store.update(() => (approval.chatId = msg.id));
+  bus.publish({ type: 'approval', approval });
+  publishCanvas();
+  return { approval_id: approval.id, status: approval.status, ...(approval.warnings ? { warnings: approval.warnings } : {}) };
+}
+
+/** Cancel these pending approvals: the state, their chat cards, and an approval event each (the panel drops them). */
+function cancelApprovals(ids: string[]): string[] {
+  const gone = store.state.approvals.filter((x) => ids.includes(x.id) && x.status === 'pending');
+  if (!gone.length) return [];
+  store.update(() => gone.forEach((x) => ((x.status = 'cancelled'), (x.decidedAt = now()))));
+  for (const x of gone) {
+    if (x.chatId) store.updateChat(x.chatId, { meta: { kind: 'approval', approval: x } });
+    bus.publish({ type: 'approval', approval: x });
+  }
+  return gone.map((x) => x.id);
+}
+
+/** At boot: cancel the item-less requests a later one superseded before item 96 did that by itself. */
+export function cancelStaleApprovals(): string[] {
+  return cancelApprovals(supersededIds(store.state.approvals));
+}
+
+export function getApproval(id: string): Approval {
+  const a = store.state.approvals.find((x) => x.id === id);
+  if (!a) throw new CanvasError(`no approval ${id}`);
+  return a;
+}
+
+export function decide(id: string, decision: 'approve' | 'changes', comment: string | null, spoken = false, via?: Approval['via']) {
+  const a = getApproval(id);
+  if (a.status !== 'pending') throw new CanvasError(`approval ${id} is already ${a.status}`);
+  store.update(() => {
+    a.status = decision === 'approve' ? 'approved' : 'changes';
+    a.comment = comment?.trim() || null;
+    a.decidedAt = now();
+    if (via) a.via = via;
+  });
+  if (a.chatId) store.updateChat(a.chatId, { meta: { kind: 'approval', approval: a } });
+  bus.publish({ type: 'approval', approval: a });
+  publishCanvas();
+  const item = a.itemId ? store.state.canvas.items.find((i) => i.id === a.itemId) : null;
+  const what = item ? ` for canvas item ${item.id} "${item.title}" v${a.version}` : '';
+  // The agent decided it itself (decideByVoiceInChat): it knows; nothing to tell it.
+  if (via !== 'voice-chat') enqueue(spoken ? 'approval (spoken)' : 'approval', `Approval ${a.id} "${a.title}"${what}: ${decision === 'approve' ? 'APPROVED' : 'CHANGES REQUESTED'}${a.comment ? `\nComment: ${a.comment}` : ''}`);
+  return a;
+}
+
+// ---- approvals decided by voice in the chat ----
+// The user says "approve the kriya desktop installation" to the assistant (the panel's mic, the phone): the agent
+// marks that approval decided for them. Only from the user's newest chat message, when it was spoken and recent, with
+// their own words quoted, and naming the approval's title unless it is the only one pending.
+
+const SPOKEN_FRESH_MS = 15 * 60_000;
+const STOP = new Set(['a', 'an', 'the', 'to', 'of', 'for', 'on', 'in', 'it', 'this', 'that', 'please', 'and', 'my', 'me', 'run', 'approve', 'approved', 'yes', 'go', 'ahead', 'ok', 'okay', 'request', 'changes', 'change']);
+const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+/** How much of `said` names `title`: the share of its meaningful words found in the title ("install" ~ "installation"). */
+export function titleScore(said: string, title: string): number {
+  const ref = words(said).filter((w) => !STOP.has(w));
+  if (!ref.length) return 0;
+  const t = words(title);
+  const hit = (w: string) => t.some((x) => x === w || (w.length >= 4 && x.length >= 4 && x.slice(0, 5) === w.slice(0, 5)));
+  return ref.filter(hit).length / ref.length;
+}
+
+export function decideByVoiceInChat(a: { approval_id: string; decision: 'approve' | 'changes'; comment?: string; quote: string }, at = Date.now()) {
+  const ap = getApproval(a.approval_id);
+  if (ap.status !== 'pending') throw new CanvasError(`approval ${ap.id} is already ${ap.status}`);
+  const last = store.chatMessages(50).filter((m) => m.role === 'user').at(-1);
+  if (!last || last.meta?.voice !== true || at - Date.parse(last.ts) > SPOKEN_FRESH_MS)
+    throw new CanvasError("the user's newest chat message isn't a recent spoken one: they decide this on the approval card");
+  const norm = (s: string) => words(s).join(' ');
+  const quote = norm(a.quote ?? '');
+  if (!quote || !` ${norm(last.text)} `.includes(` ${quote} `)) throw new CanvasError(`the user didn't say "${a.quote}" in their newest message: quote their words exactly`);
+  const pending = store.state.approvals.filter((x) => x.status === 'pending');
+  if (pending.length > 1 && titleScore(quote, ap.title) < 0.6)
+    throw new CanvasError(`several approvals are pending and "${a.quote}" doesn't name the title "${ap.title}": ask the user which one`);
+  const d = decide(ap.id, a.decision, a.comment ?? null, true, 'voice-chat');
+  const what = a.decision === 'approve' ? 'Approved by voice in chat' : 'Changes requested by voice in chat';
+  store.postChat('event', `${what}: ${ap.title} (“${last.text.trim()}”)`, { kind: 'approval-voice', approvalId: ap.id });
+  return { approval_id: d.id, status: d.status, comment: d.comment };
+}
+
+/** A message from inside a canvas page (UPA.send). Images arrive as data URLs and are saved to uploads/. */
+export function sendFromCanvas(id: string, text: string, data?: unknown, image?: string, spoken = false) {
+  const item = getItem(id);
+  let extra = '';
+  if (data !== undefined) extra += `\nData: ${JSON.stringify(data).slice(0, 4000)}`;
+  if (image) {
+    const m = image.match(/^data:image\/(png|jpeg|webp);base64,(.+)$/);
+    if (m) {
+      fs.mkdirSync(paths.uploads, { recursive: true });
+      const file = path.join(paths.uploads, `${newId('canvas-')}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`);
+      fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+      extra += `\nImage: ${file}`;
+    }
+  }
+  store.postChat('user', text, { kind: 'canvas', itemId: id, title: item.title, ...(spoken ? { voice: true } : {}) });
+  enqueue(`canvas ${item.id} "${item.title}" v${item.current}${spoken ? ' (spoken)' : ''}`, text + extra);
+}
+
+// ---- Point & say reviews ----
+
+export interface ReviewRequest {
+  version?: number;
+  pins?: unknown;
+  viewport?: unknown;
+  // The page's own DOM (same-origin items, from the canvas bridge) and the path it was taken at.
+  snapshot?: { html?: string; path?: string } | null;
+  elements?: boolean;
+}
+
+/** Where the server can load the item from, and whether a snapshot path may stand in for it. */
+function reviewUrl(item: CanvasItem, n: number, snapPath: string | undefined, origin: string) {
+  const own = itemUrl(item, n);
+  if (item.kind === 'url') return { url: new URL(own, origin).href, sameOrigin: own.startsWith('/') };
+  // A page can move within its own folder (page2.html); never outside the item.
+  const prefix = item.kind === 'tool' ? `/tools/${item.tool}/app/` : `/canvas/${item.id}/v${n}/`;
+  // The page's path under its canvas token (/_c/<token>/…, canvasorigin.ts) is the same page.
+  const sp = typeof snapPath === 'string' ? snapPath.replace(/^\/_c\/[\w-]{32}(?=\/)/, '') : undefined;
+  const p = sp && sp.startsWith(prefix) && !sp.includes('..') ? sp : own;
+  return { url: new URL(p, origin).href, sameOrigin: true };
+}
+
+/**
+ * A review from the panel: render the screenshot, keep the review on the version, post one chat message (with the
+ * image) and one inbox item for the master.
+ */
+export async function submitReview(id: string, b: ReviewRequest, server: { origin: string; cookie: { name: string; value: string } | null }) {
+  const item = getItem(id);
+  const n = Number.isInteger(b.version) && item.versions.some((v) => v.n === b.version) ? (b.version as number) : item.current;
+  const version = item.versions.find((v) => v.n === n)!;
+  const viewport = cleanViewport(b.viewport);
+  const pins = cleanPins(b.pins, viewport);
+  if (!pins.length) throw new CanvasError('a review needs at least one pin');
+  const snapshot = typeof b.snapshot?.html === 'string' && b.snapshot.html.length > 20 ? b.snapshot.html : null;
+  const { url, sameOrigin } = reviewUrl(item, n, b.snapshot?.path, server.origin);
+  const mode: ReviewMode = snapshot ? 'snapshot' : 'url';
+  const review: Review = { id: newId('r'), ts: now(), version: n, pins, viewport, mode, elements: b.elements === true, image: null, imageError: null };
+  try {
+    const png = await renderReview({ url, snapshot, viewport, pins, cookie: sameOrigin ? server.cookie : null });
+    fs.mkdirSync(paths.uploads, { recursive: true });
+    review.image = path.join(paths.uploads, `review-${item.id}-v${n}-${review.id}.png`);
+    fs.writeFileSync(review.image, png);
+  } catch (e) {
+    review.mode = 'none';
+    review.imageError = `the screenshot failed: ${String((e as Error).message ?? e).split('\n')[0].slice(0, 200)}`;
+  }
+  store.update(() => {
+    version.reviews = [...(version.reviews ?? []), review].slice(-5);
+  });
+  const msg = formatReview(item, review);
+  const spoken = pins.some((p) => p.spoken);
+  const chat = store.postChat('user', msg.chat, {
+    kind: 'canvas',
+    review: true,
+    itemId: item.id,
+    title: `${item.title} v${n} · review`,
+    ...(review.image ? { attachments: [{ path: review.image, name: path.basename(review.image) }] } : {}),
+    ...(spoken ? { voice: true } : {}),
+  });
+  enqueue(msg.from, msg.text);
+  publishCanvas();
+  return { ok: true, review: reviewView(review), image: review.image, imageError: review.imageError, chatId: chat.id };
+}

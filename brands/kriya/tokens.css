@@ -1,0 +1,221 @@
+/* Kriya theme tokens: the Kriya design system v1.2 (dark theme: near-black neutrals, navy stays the accent)
+   Import before any other stylesheet. Theme: set data-theme="light|dark" on <html>,
+   or leave unset to follow the OS. */
+
+:root {
+  /* Core */
+  --ts-navy: #112672;
+  --ts-white: #FFFFFF;
+  --ts-amber: #F5A524;
+  --ts-paper: #F6F8FC;
+  --ts-ink: #0B1433;
+
+  /* Navy scale (700 = brand) */
+  --ts-navy-50: #F2F4FC;
+  --ts-navy-100: #E1E6F9;
+  --ts-navy-200: #BFCAF2;
+  --ts-navy-300: #889DE7;
+  --ts-navy-400: #4868DA;
+  --ts-navy-500: #1C3EBA;
+  --ts-navy-600: #152F8E;
+  --ts-navy-700: #112672;
+  --ts-navy-800: #0D1C54;
+  --ts-navy-900: #09153E;
+  --ts-navy-950: #060D28;
+
+  /* Amber scale */
+  --ts-amber-100: #FEF3DC;
+  --ts-amber-300: #FAC96E;
+  --ts-amber-500: #F5A524;
+  --ts-amber-600: #E8930C;
+
+  /* Typography */
+  --ts-font-display: "Roboto Slab", "Rockwell", "Georgia", serif;
+  --ts-font-sans: "IBM Plex Sans", "Noto Sans Kannada", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ts-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --ts-text-display: clamp(2.5rem, 1.5rem + 3vw, 3.5rem);
+  --ts-text-h1: 2.5rem;
+  --ts-text-h2: 2rem;
+  --ts-text-h3: 1.5rem;
+  --ts-text-h4: 1.25rem;
+  --ts-text-h5: 1rem;
+  --ts-text-body-lg: 1.125rem;
+  --ts-text-body: 1rem;
+  --ts-text-body-sm: 0.875rem;
+  --ts-text-caption: 0.75rem;
+  --ts-text-code: 0.875rem;
+
+  /* Radius */
+  --ts-radius-xs: 4px;
+  --ts-radius-sm: 6px;
+  --ts-radius-md: 10px;
+  --ts-radius-lg: 16px;
+  --ts-radius-full: 9999px;
+
+  /* Elevation (navy-tinted) */
+  --ts-shadow-1: 0 1px 2px rgba(17, 38, 114, .08);
+  --ts-shadow-2: 0 2px 8px rgba(17, 38, 114, .10), 0 1px 2px rgba(17, 38, 114, .06);
+  --ts-shadow-3: 0 12px 32px rgba(17, 38, 114, .16), 0 2px 6px rgba(17, 38, 114, .08);
+
+  /* Motion */
+  --ts-dur-micro: 120ms;
+  --ts-dur-standard: 200ms;
+  --ts-dur-panel: 320ms;
+  --ts-ease-in: cubic-bezier(0.2, 0, 0, 1);
+  --ts-ease-out: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Brand gradient (hero/banners only) */
+  --ts-gradient-depth: linear-gradient(160deg, #112672 0%, #0D1C54 60%, #060D28 100%);
+}
+
+/* ---------- Light theme (default) ---------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ts-bg: #F6F8FC;
+  --ts-surface: #FFFFFF;
+  --ts-surface-raised: #FFFFFF;
+  --ts-surface-sunken: #EEF1F8;
+  --ts-border: #D5DBEA;
+  --ts-border-strong: #A9B3CE;
+  --ts-text: #0B1433;
+  --ts-text-muted: #5B6478;
+  --ts-text-subtle: #7C859A;
+  --ts-text-on-brand: #FFFFFF;
+
+  --ts-primary: #112672;
+  --ts-primary-hover: #152F8E;
+  --ts-primary-pressed: #0D1C54;
+  --ts-primary-tint: #F2F4FC;
+  --ts-link: #1C3EBA;
+  --ts-focus: #4868DA;
+
+  --ts-accent: #F5A524;
+  --ts-accent-hover: #E8930C;
+  --ts-accent-text: #8A5300;
+  --ts-on-accent: #0B1433;
+
+  --ts-success: #16784F;
+  --ts-success-bg: #E6F3EC;
+  --ts-warning: #8A5300;
+  --ts-warning-bg: #FEF3DC;
+  --ts-danger: #C8323B;
+  --ts-danger-bg: #FBEAEB;
+  --ts-info: #2563C9;
+  --ts-info-bg: #E8EFFA;
+
+  --ts-domain-cs: #3553C9;
+  --ts-domain-electronics: #A8531A;
+  --ts-domain-robotics: #0B7A7A;
+  --ts-domain-math: #7A3E9D;
+  --ts-domain-data: #A1356B;
+  --ts-domain-systems: #4A5A1E;
+}
+
+/* ---------- Dark theme ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ts-bg: #08090C;
+    --ts-surface: #111318;
+    --ts-surface-raised: #191C23;
+    --ts-surface-sunken: #040506;
+    --ts-border: #2A2E38;
+    --ts-border-strong: #5B6272;
+    --ts-text: #EDEFF4;
+    --ts-text-muted: #A3A9B6;
+    --ts-text-subtle: #7B8191;
+    --ts-text-on-brand: #FFFFFF;
+
+    --ts-primary: #4868DA;
+    --ts-primary-hover: #5A7AE4;
+    --ts-primary-pressed: #1C3EBA;
+    --ts-primary-tint: #151B30;
+    --ts-link: #889DE7;
+    --ts-focus: #F5A524;
+
+    --ts-accent: #F5A524;
+    --ts-accent-hover: #FAC96E;
+    --ts-accent-text: #F5A524;
+    --ts-on-accent: #0B1433;
+
+    --ts-success: #1EA36B;
+    --ts-success-bg: #0C2118;
+    --ts-warning: #CC7B00;
+    --ts-warning-bg: #261C09;
+    --ts-danger: #DA6C73;
+    --ts-danger-bg: #2A1316;
+    --ts-info: #5A8DE1;
+    --ts-info-bg: #0E1A33;
+
+    --ts-domain-cs: #758ADB;
+    --ts-domain-electronics: #DD6D22;
+    --ts-domain-robotics: #0E9F9F;
+    --ts-domain-math: #AE7BCB;
+    --ts-domain-data: #CF6D9E;
+    --ts-domain-systems: #7C9732;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ts-bg: #08090C;
+  --ts-surface: #111318;
+  --ts-surface-raised: #191C23;
+  --ts-surface-sunken: #040506;
+  --ts-border: #2A2E38;
+  --ts-border-strong: #5B6272;
+  --ts-text: #EDEFF4;
+  --ts-text-muted: #A3A9B6;
+  --ts-text-subtle: #7B8191;
+  --ts-text-on-brand: #FFFFFF;
+
+  --ts-primary: #4868DA;
+  --ts-primary-hover: #5A7AE4;
+  --ts-primary-pressed: #1C3EBA;
+  --ts-primary-tint: #151B30;
+  --ts-link: #889DE7;
+  --ts-focus: #F5A524;
+
+  --ts-accent: #F5A524;
+  --ts-accent-hover: #FAC96E;
+  --ts-accent-text: #F5A524;
+  --ts-on-accent: #0B1433;
+
+  --ts-success: #1EA36B;
+  --ts-success-bg: #0C2118;
+  --ts-warning: #CC7B00;
+  --ts-warning-bg: #261C09;
+  --ts-danger: #DA6C73;
+  --ts-danger-bg: #2A1316;
+  --ts-info: #5A8DE1;
+  --ts-info-bg: #0E1A33;
+
+  --ts-domain-cs: #758ADB;
+  --ts-domain-electronics: #DD6D22;
+  --ts-domain-robotics: #0E9F9F;
+  --ts-domain-math: #AE7BCB;
+  --ts-domain-data: #CF6D9E;
+  --ts-domain-systems: #7C9732;
+}
+
+/* ---------- Base ---------- */
+html { background: var(--ts-bg); color: var(--ts-text); font-family: var(--ts-font-sans); font-size: 100%; }
+body { font-size: var(--ts-text-body); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, .ts-display { font-family: var(--ts-font-display); color: var(--ts-text); }
+h1 { font-size: var(--ts-text-h1); line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: var(--ts-text-h2); line-height: 1.25; font-weight: 700; }
+h3 { font-size: var(--ts-text-h3); line-height: 1.33; font-weight: 500; }
+h4 { font-family: var(--ts-font-sans); font-size: var(--ts-text-h4); line-height: 1.4; font-weight: 600; }
+h5 { font-family: var(--ts-font-sans); font-size: var(--ts-text-h5); line-height: 1.5; font-weight: 600; }
+.ts-display { font-size: var(--ts-text-display); line-height: 1.07; font-weight: 800; letter-spacing: -0.02em; }
+code, pre, kbd, samp { font-family: var(--ts-font-mono); font-size: var(--ts-text-code); }
+a { color: var(--ts-link); text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.ts-prose { max-width: 68ch; font-size: var(--ts-text-body-lg); line-height: 1.67; }
+.ts-num { font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "professional",
+  "name": "Professional",
+  "description": "Work assistant for the business: drafts, research, social posts, reports.",
+  "tools": ["web-browser", "file-downloader"],
+  "suggestions": [
+    "Draft a reply to this email",
+    "Research our three closest competitors, with sources",
+    "Plan this week's social posts",
+    "Turn these notes into a one-page report"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "music-player",
+  "name": "Music Player",
+  "version": "1.0.0",
+  "description": "Play local audio files (m4a, mp3, wav, ogg) on the canvas in a player with a visualizer, and control it remotely: play, pause, seek, volume, next/previous track, loop, and read what's playing.",
+  "summary": "Play local audio files on the canvas in a player and control it: play, pause, seek, volume, next/previous, loop, what's playing.",
+  "mcp": { "command": "node", "args": ["mcp.mjs"] },
+  "app": { "static": "app" },
+  "secrets": [],
+  "workers": false
+}

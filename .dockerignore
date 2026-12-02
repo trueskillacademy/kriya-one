@@ -1,0 +1,21 @@
+.git
+node_modules
+test
+*.log
+**/state
+*.bak-*
+**/*.bak-*
+.env
+.env.*
+secrets*.json
+**/__pycache__
+.claude
+dist
+coverage
+.ci-local
+# host/host is a local `go build` output, host-dist a local host/build.sh output: the Kriya One image builds its own
+# kriya-host binaries (docker/one.Dockerfile). Tests and fixtures aren't needed at run time.
+host/host
+host-dist
+**/*_test.go
+tools/*/test

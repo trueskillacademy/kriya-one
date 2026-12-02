@@ -1,0 +1,184 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { SessionView } from './bus.ts';
+import { configToml, followTurn, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
+import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { userSecrets } from './safeenv.ts';
+import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { atomicWrite, store, type SessionRecord } from './store.ts';
+import { hasSession, killSession, newSession } from './tmux.ts';
+import type { TranscriptEvent } from './transcript.ts';
+
+// A worker on OpenAI's Codex CLI (harness.ts, docs/HARNESSES.md). No TUI: each turn is one `codex exec --json` (then
+// `exec resume <thread>`) in tmux, as the session user, reading the prompt file and writing its JSONL events to
+// turn.jsonl, which this follows; turn.exit marks the end. Its CODEX_HOME is in the state folder: config.toml (model,
+// the upa MCP server with the token from $UPA_TOKEN, the worker's tools) and AGENTS.md (the worker rules).
+
+function readJson<T>(file: string): T | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Is this agent signed in to Codex? null when the server can't tell (the folder is the session user's). */
+export function codexSignedIn(dir = config.codexAuthDir): boolean | null {
+  try {
+    return fs.statSync(path.join(dir, 'auth.json')).size > 0;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? false : null;
+  }
+}
+
+export class CodexSession {
+  readonly harness = 'codex' as const;
+  readonly name: string;
+  readonly tmuxName: string;
+  readonly dir: string;
+  private busy = false;
+  private cancelled = false;
+
+  constructor(name: string) {
+    this.name = name;
+    this.tmuxName = `upa-${name}`;
+    this.dir = paths.session(name);
+    fs.mkdirSync(this.dir, { recursive: true });
+  }
+
+  get home() {
+    return path.join(this.dir, 'codex');
+  }
+
+  get record(): SessionRecord {
+    let r = store.state.sessions[this.name];
+    if (!r) r = store.update((s) => (s.sessions[this.name] = { sessionId: crypto.randomUUID(), token: crypto.randomBytes(24).toString('hex'), configHash: null, turn: null, threadId: null }));
+    return r;
+  }
+
+  get token() {
+    return this.record.token;
+  }
+
+  get isBusy() {
+    return this.busy;
+  }
+
+  status(): StatusFile | null {
+    return readJson<StatusFile>(path.join(this.dir, 'status.json'));
+  }
+
+  async view(): Promise<SessionView> {
+    const st = this.status();
+    const live = this.busy || (await hasSession(this.tmuxName));
+    return { name: this.name, status: live ? 'working' : 'idle', activity: null, waitingFor: null, model: st?.model?.display_name ?? null, contextPct: null, costUsd: null, rateLimits: null };
+  }
+
+  /** The last turn's events as lines (there is no TUI to capture). */
+  async screen(lines = 400) {
+    const f = path.join(this.dir, 'turn.jsonl');
+    const text = fs.existsSync(f) ? renderEvents(fs.readFileSync(f, 'utf8').split('\n').filter(Boolean)) : '';
+    const err = fs.existsSync(path.join(this.dir, 'turn.err')) ? fs.readFileSync(path.join(this.dir, 'turn.err'), 'utf8').trim() : '';
+    return [text, err && `[stderr]\n${err.split('\n').slice(-20).join('\n')}`].filter(Boolean).join('\n').split('\n').slice(-lines).join('\n');
+  }
+
+  private writeConfig(spec: SessionSpec) {
+    fs.mkdirSync(this.home, { recursive: true });
+    const toml = configToml({ model: spec.model || undefined, effort: spec.effort, sandbox: 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: spec.mcpServers });
+    // 0640 like Claude's mcp.json: a tool's http headers may carry this session's token.
+    atomicWrite(path.join(this.home, 'config.toml'), toml, 0o640);
+    atomicWrite(path.join(this.home, 'AGENTS.md'), spec.appendSystemPrompt ?? '');
+  }
+
+  async runTurn(spec: SessionSpec, prompt: string | null, opts: { onEvent?: (e: TranscriptEvent) => void; timeoutMs?: number } = {}): Promise<TurnResult> {
+    if (this.busy) return { ok: false, sent: false, text: '', reason: 'error', error: 'session busy' };
+    this.busy = true;
+    this.cancelled = false;
+    const rec = this.record;
+    const file = (n: string) => path.join(this.dir, n);
+    let sent = false;
+    try {
+      let sentAt: number;
+      if (prompt === null && rec.turn) {
+        sentAt = rec.turn.sentAt;
+        sent = true;
+      } else {
+        if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
+        this.writeConfig(spec);
+        if (await hasSession(this.tmuxName)) await killSession(this.tmuxName);
+        for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
+        atomicWrite(file('prompt.txt'), prompt, 0o640);
+        fs.mkdirSync(spec.cwd, { recursive: true });
+        const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/') });
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
+        store.flush();
+        sent = true;
+        await newSession(this.tmuxName, spec.cwd, {
+          // The same environment as a Claude worker (safeenv.ts), plus Codex's home.
+          ...userSecrets(readSecretsFile()),
+          UPA_STATE: this.dir,
+          UPA_SESSION: this.name,
+          UPA_LABEL: spec.label,
+          UPA_API: apiUrl(),
+          UPA_TOKEN: this.token,
+          UPA_HOME: paths.home,
+          CODEX_HOME: this.home,
+        }, cmd, file('env'));
+      }
+
+      const f = await followTurn({
+        dir: this.dir,
+        alive: () => hasSession(this.tmuxName),
+        cancelled: () => this.cancelled,
+        deadline: sentAt + (opts.timeoutMs ?? 60 * 60_000),
+        kill: () => killSession(this.tmuxName),
+        onEvent: (e) => opts.onEvent?.(e as TranscriptEvent),
+      });
+      const p = f.parser;
+      if (p.threadId && p.threadId !== rec.threadId) store.update(() => (rec.threadId = p.threadId));
+      this.writeStatus(spec, p);
+      const o = turnOutcome(f);
+      // A usage limit is a turn that ended (the worker waits for the reset); its text carries what limits.ts reads.
+      const reason: TurnResult['reason'] = o.ok ? 'done' : o.kind === 'signed-out' || o.kind === 'cancelled' || o.kind === 'exited' || o.kind === 'timeout' ? o.kind : 'error';
+      return { ok: o.ok, sent: sent && o.reached, text: o.text, reason, ...(o.error ? { error: o.error } : {}) };
+    } catch (e) {
+      return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };
+    } finally {
+      fs.rmSync(file('prompt.txt'), { force: true });
+      store.update(() => (rec.turn = null));
+      this.busy = false;
+    }
+  }
+
+  private writeStatus(spec: SessionSpec, p: CodexParser) {
+    const prev = this.status();
+    const usage = p.usage ? { input_tokens: (prev?.usage?.input_tokens ?? 0) + p.usage.input_tokens, output_tokens: (prev?.usage?.output_tokens ?? 0) + p.usage.output_tokens } : prev?.usage;
+    const model = spec.model || 'Codex default';
+    // No context window, cost or plan limits: Codex doesn't report them (unknown, not zero).
+    atomicWrite(path.join(this.dir, 'status.json'), JSON.stringify({ harness: 'codex', session_id: this.record.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}) }));
+  }
+
+  async interrupt() {
+    this.cancelled = true;
+    await killSession(this.tmuxName);
+  }
+
+  /** Compaction: the next turn starts a new thread. */
+  async reset() {
+    await this.kill();
+    const rec = this.record;
+    store.update(() => {
+      rec.threadId = null;
+      rec.configHash = null;
+      rec.turn = null;
+    });
+    fs.rmSync(path.join(this.dir, 'status.json'), { force: true });
+  }
+
+  async kill() {
+    this.cancelled = true;
+    await killSession(this.tmuxName);
+  }
+}

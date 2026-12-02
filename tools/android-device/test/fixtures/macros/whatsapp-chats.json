@@ -1,0 +1,23 @@
+[
+{"text": "", "desc": "", "hint": "", "id": "", "cls": "android.widget.FrameLayout", "pkg": "com.whatsapp", "depth": 0, "b": [0, 0, 1080, 2400]},
+{"text": "WhatsApp", "desc": "", "hint": "", "id": "com.whatsapp:id/toolbar_title", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 2, "b": [40, 110, 500, 190]},
+{"text": "", "desc": "Camera", "hint": "", "id": "com.whatsapp:id/menuitem_camera", "cls": "android.widget.ImageButton", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [820, 110, 920, 190]},
+{"text": "", "desc": "More options", "hint": "", "id": "", "cls": "android.widget.ImageView", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [960, 110, 1060, 190]},
+{"text": "Ask Meta AI or Search", "desc": "Search", "hint": "", "id": "com.whatsapp:id/my_search_bar", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [40, 220, 1040, 320]},
+{"text": "", "desc": "", "hint": "", "id": "com.whatsapp:id/contact_row_container", "cls": "android.widget.RelativeLayout", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [0, 360, 1080, 520], "_row": "Asha K Office"},
+{"text": "Asha K Office", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_contact_name", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 380, 800, 440], "_of": "Asha K Office"},
+{"text": "Invoice for October", "desc": "", "hint": "", "id": "com.whatsapp:id/single_msg_tv", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 450, 900, 500], "_of": "Asha K Office"},
+{"text": "10:42", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_date", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [880, 380, 1060, 430], "_of": "Asha K Office"},
+{"text": "", "desc": "", "hint": "", "id": "com.whatsapp:id/contact_row_container", "cls": "android.widget.RelativeLayout", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [0, 530, 1080, 690], "_row": "Ravi Menon"},
+{"text": "Ravi Menon", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_contact_name", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 550, 800, 610], "_of": "Ravi Menon"},
+{"text": "See you at 6", "desc": "", "hint": "", "id": "com.whatsapp:id/single_msg_tv", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 620, 900, 670], "_of": "Ravi Menon"},
+{"text": "09:15", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_date", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [880, 550, 1060, 600], "_of": "Ravi Menon"},
+{"text": "", "desc": "", "hint": "", "id": "com.whatsapp:id/contact_row_container", "cls": "android.widget.RelativeLayout", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [0, 700, 1080, 860], "_row": "Asha Kumar"},
+{"text": "Asha Kumar", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_contact_name", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 720, 800, 780], "_of": "Asha Kumar"},
+{"text": "Thanks!", "desc": "", "hint": "", "id": "com.whatsapp:id/single_msg_tv", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 790, 900, 840], "_of": "Asha Kumar"},
+{"text": "Yesterday", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_date", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [880, 720, 1060, 770], "_of": "Asha Kumar"},
+{"text": "", "desc": "", "hint": "", "id": "com.whatsapp:id/contact_row_container", "cls": "android.widget.RelativeLayout", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [0, 870, 1080, 1030], "_row": "Family Group"},
+{"text": "Family Group", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_contact_name", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 890, 800, 950], "_of": "Family Group"},
+{"text": "Photo", "desc": "", "hint": "", "id": "com.whatsapp:id/single_msg_tv", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [200, 960, 900, 1010], "_of": "Family Group"},
+{"text": "Yesterday", "desc": "", "hint": "", "id": "com.whatsapp:id/conversations_row_date", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 3, "b": [880, 890, 1060, 940], "_of": "Family Group"}
+]

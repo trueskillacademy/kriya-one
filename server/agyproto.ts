@@ -1,0 +1,418 @@
+import { retryAt as codexRetryAt, type CodexEvent, type Followed } from './codexproto.ts';
+
+// Google's Antigravity CLI (`agy`) on the harness layer (docs/HARNESSES.md): the files a session's own HOME gets, the
+// shell line of one turn (`agy --output-format stream-json --input-format stream-json --print=`, NDJSON in and out),
+// and the reading of its events. The agent's workers and master (agy.ts) and the launchpad's host workers
+// (launchpad/server/agyhost.ts) both use it, so like codexproto.ts it imports no Kriya module but codexproto.
+//
+// agy has no config-dir variable: everything is under $HOME/.gemini (checked against 1.5.16). So each session runs
+// agy with HOME = <state folder>/agy, which holds its own .gemini/config/mcp_config.json (the upa server and the
+// worker's tools) and .gemini/GEMINI.md (the worker rules: a global rule file, never in the project folder). Every
+// other entry of the real home is a symlink to it, and so is every entry of the real ~/.gemini but config and the
+// rule files: the sign-in (keyring or agy's own file storage), the conversations `--conversation <id>` resumes,
+// settings.json, and what the agent's own shell commands need (~/.ssh, ~/.gitconfig, ~/.npm-global …).
+
+/** The build Kriya installs on first use (and WITH_AGY=1 in the image); the protocol was checked against it. */
+export const AGY_VERSION = '1.5.16';
+export const AGY_BUILD = '1.5.16-5250855658717184';
+const BASE = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}`;
+/** The official installer's own download (its manifest, pinned): one tar.gz with one binary, `antigravity`. */
+export const AGY_DOWNLOADS = {
+  x86_64: { url: `${BASE}/linux-x64/cli_linux_x64.tar.gz`, sha512: '3dee9f26e298156db673f6ce2a0f5dfed5b30006e04ceb9809c68070e7b717587b33a3da0f8bc2eda45af81a50bc8b14c82b28ae5832bcfe3e7fd49397117b31' },
+  aarch64: { url: `${BASE}/linux-arm/cli_linux_arm64.tar.gz`, sha512: '23c193151499a4986fd5fa0d8132665cc8ffbad6cc0b3ff4fd53a2cb68abb76b149a992b836d53063443cd89add335f14d8134fb02abdcecbf6e1eaef6c53d33' },
+};
+
+// Kriya One (KRIYA_MODE=one) signs in on its own settings page (server/one.ts); env, not config: the launchpad imports this file.
+export const NOT_SIGNED_IN = process.env.KRIYA_MODE === 'one' ? 'Antigravity is not signed in: sign in (⋯ → Kriya One settings → Engine → Sign in to Antigravity)' : 'Antigravity is not signed in for this agent: sign in to Antigravity in Settings → Providers';
+export const HOST_NOT_SIGNED_IN = 'Antigravity is not signed in on this host: sign in to Antigravity in Settings → Providers (Host workers)';
+/** turn.exit code the turn script writes when agy is missing and can't be installed (agy's own are 0/1/2). */
+export const EXIT_NO_AGY = 87;
+/** agy's --effort values are Kriya's. */
+export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/**
+ * The effort an agy model carries itself: its ids end in it (gemini-4-hydrogen-low, gpt-oss-120b-medium) and its
+ * display names say it in parentheses ("Gemini 4 Hydrogen (Low)"). agy refuses such a model with --effort ("--model
+ * gemini-4-hydrogen-low conflicts with --effort=medium"), so the turn passes no --effort for one. null: the model
+ * (an orchestrator id, the default) takes Kriya's effort.
+ */
+export function agyModelEffort(model: string | null | undefined): string | null {
+  const m = String(model ?? '').trim();
+  const id = /-(low|medium|high|xhigh|max)$/i.exec(m);
+  if (id) return id[1]!.toLowerCase();
+  const label = /\((low|medium|high|xhigh|x-high|max)\)$/i.exec(m);
+  return label ? label[1]!.toLowerCase().replace('-', '') : null;
+}
+/** The --effort a turn passes agy: none when the model carries its own, else Kriya's when agy knows it. */
+export const agyEffortArg = (model: string | null | undefined, effort: string | null | undefined): string | null =>
+  agyModelEffort(model) ? null : effort && AGY_EFFORTS.includes(effort) ? effort : null;
+/** The effort a turn runs at: the model's own, else Kriya's. */
+export const agyRunEffort = (model: string | null | undefined, effort: string | null | undefined): string => agyModelEffort(model) ?? (effort || 'medium');
+
+/** A model name as `agy models` / `--model` takes it (labels have spaces and parentheses). */
+export const AGY_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._:/()+-]{0,79}$/;
+
+/** One model of `agy models`: the id `--model` takes and its display name. */
+export type AgyModel = { id: string; label: string };
+
+/**
+ * `agy models` (signed in): "Fetching available models..." then one `id<TAB>Display name` line per model (1.5.16+);
+ * older builds print the display name only (then id = label: --model takes either). Junk and repeats are dropped.
+ */
+export function parseAgyModels(out: string): AgyModel[] {
+  const seen = new Set<string>();
+  const list: AgyModel[] = [];
+  for (const raw of String(out ?? '').split('\n')) {
+    const l = raw.replace(/\r$/, '');
+    if (!l.trim() || /^\s*(Fetching available models|Error:|Warning:)/i.test(l)) continue;
+    const [a, b] = l.includes('\t') ? l.split('\t').map((s) => s.trim()) : [l.trim(), ''];
+    const id = a ?? '';
+    const label = b && AGY_MODEL_RE.test(b) ? b : id;
+    if (!AGY_MODEL_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    list.push({ id, label });
+    if (list.length >= 100) break;
+  }
+  return list;
+}
+
+/** One quota bucket: how much is left (0..1) and when it is full again (null: full now, or agy didn't say). */
+export type AgyBucket = { id: string; name: string; window: string; remaining: number | null; resetsAt: string | null; note?: string };
+/** A group of models sharing their buckets (agy 1.5.16: "Gemini Models", "Claude and GPT models"). */
+export type AgyUsageGroup = { name: string; models: string[]; buckets: AgyBucket[] };
+export type AgyUsage = { groups: AgyUsageGroup[]; note: string };
+
+const clean = (v: unknown, max = 300) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+const fraction = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null);
+/** agy says 1970-01-01T00:00:00Z for a bucket that is full (no reset pending). */
+const resetAt = (v: unknown): string | null => {
+  const t = Date.parse(String(v ?? ''));
+  return Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : null;
+};
+
+/**
+ * `agy -p /usage --output-format json` (the TUI's /usage, aka /quota, "View model quota usage"): agy answers the slash
+ * command itself (no model turn, no tokens) with {status:"SUCCESS", response:"<group>\t<bucket>\t93%\t<reset>\n…",
+ * command:{name:"usage", data:{description, groups:[{name, description:"Models within this group: …", buckets:[{id,
+ * name, window, remaining_fraction, reset_time, description?}]}]}}}. Reads command.data, else the tab lines of
+ * response; null when it holds no quota (not signed in, an error, another build's shape).
+ */
+export function parseAgyUsage(out: string): AgyUsage | null {
+  let j: any = null;
+  for (const l of String(out ?? '').split('\n').reverse()) {
+    if (!l.trim().startsWith('{')) continue;
+    try {
+      j = JSON.parse(l);
+      break;
+    } catch {}
+  }
+  if (!j || typeof j !== 'object' || (j.status && j.status !== 'SUCCESS')) return null;
+  const data = j.command?.data;
+  if (data && Array.isArray(data.groups)) {
+    const groups: AgyUsageGroup[] = data.groups.slice(0, 20).map((g: any) => ({
+      name: clean(g?.name, 80) || 'Models',
+      models: clean(g?.description, 400).replace(/^Models within this group:\s*/i, '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30),
+      buckets: (Array.isArray(g?.buckets) ? g.buckets : []).slice(0, 10).map((b: any) => ({
+        id: clean(b?.id, 60),
+        name: clean(b?.name, 80) || 'Limit remaining',
+        window: clean(b?.window, 20),
+        remaining: fraction(b?.remaining_fraction),
+        resetsAt: resetAt(b?.reset_time),
+        ...(b?.description ? { note: clean(b.description) } : {}),
+      })),
+    }));
+    if (groups.some((g) => g.buckets.length)) return { groups, note: clean(data.description, 600) };
+  }
+  // The plain answer: "<group>\t<bucket>\t<percent>%\t<reset>" lines.
+  const byName = new Map<string, AgyUsageGroup>();
+  for (const l of String(j.response ?? '').split('\n')) {
+    const [g, b, pct, reset] = l.split('\t').map((s) => s.trim());
+    const m = /^(\d+(?:\.\d+)?)%$/.exec(pct ?? '');
+    if (!g || !b || !m) continue;
+    const grp = byName.get(g) ?? { name: clean(g, 80), models: [], buckets: [] };
+    byName.set(g, grp);
+    grp.buckets.push({ id: '', name: clean(b, 80), window: /five hour|5.?h/i.test(b) ? '5h' : /week/i.test(b) ? 'weekly' : '', remaining: fraction(Number(m[1]) / 100), resetsAt: resetAt(reset) });
+  }
+  return byName.size ? { groups: [...byName.values()], note: '' } : null;
+}
+
+const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const shq = sh;
+
+/** What the panels show: "Antigravity · <model>" ("default model" when agy picks). */
+export const agyLabel = (model: string) => `Antigravity · ${model || 'default model'}`;
+
+export interface AgyMcp {
+  upaUrl: string;
+  /** The session's upa bearer token: in the file (0640/0600, like Claude Code's mcp.json), never on a command line. */
+  token: string;
+  // Other MCP servers (tools.ts mcpServersFor): stdio {command, args, env} or http {url, headers}.
+  tools?: Record<string, Record<string, unknown>>;
+}
+
+/** ~/.gemini/config/mcp_config.json of the session's HOME: agy's own format (`url` + `headers`, or `command`/`args`/`env`). */
+export function mcpConfig(c: AgyMcp): string {
+  const servers: Record<string, Record<string, unknown>> = { upa: { url: c.upaUrl, headers: { Authorization: `Bearer ${c.token}` } } };
+  for (const [name, s] of Object.entries(c.tools ?? {})) {
+    if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
+    if (s.type === 'http' || s.url) servers[name] = { url: String(s.url), ...(s.headers && typeof s.headers === 'object' ? { headers: s.headers } : {}) };
+    else servers[name] = { command: String(s.command), ...(Array.isArray(s.args) ? { args: s.args.map(String) } : {}), ...(s.env && typeof s.env === 'object' ? { env: s.env } : {}), ...(typeof s.cwd === 'string' ? { cwd: s.cwd } : {}) };
+  }
+  return JSON.stringify({ mcpServers: servers }, null, 2) + '\n';
+}
+
+/** agy cuts a rule file at 24 000 bytes (after includes): longer instructions go on in rules/ files of their own. */
+export const RULE_FILE_MAX = 23_000;
+
+/**
+ * The session's rule files, relative to its ~/.gemini: GEMINI.md, then (past RULE_FILE_MAX, split at line ends)
+ * config/rules/kriya-2.md … with the `trigger: always_on` front matter agy requires there.
+ */
+export function ruleFiles(text: string, max = RULE_FILE_MAX): { file: string; content: string }[] {
+  const parts: string[] = [];
+  let cur = '';
+  for (const line of text.split(/(?<=\n)/)) {
+    if (cur && Buffer.byteLength(cur + line) > max) {
+      parts.push(cur);
+      cur = '';
+    }
+    cur += line;
+  }
+  parts.push(cur);
+  return parts.map((content, i) => (i === 0 ? { file: 'GEMINI.md', content } : { file: `config/rules/kriya-${i + 1}.md`, content: `---\ntrigger: always_on\n---\n${content}` }));
+}
+
+/** The prompt as agy's stream-json input: one user message; closing stdin ends the run after its turn. */
+export const promptLine = (prompt: string) => JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n';
+
+/**
+ * Shell lines that install the pinned agy into `binDir` (as the official installer does: its tar.gz, the sha512 of
+ * its manifest, the one binary). They leave `$?` non-zero on failure and say why on stderr. `binDir` is a path, or
+ * with `word` a shell word as it is (`"$HOME/.local/bin"`).
+ */
+export function installLines(binDir: string, word = false): string {
+  const a = AGY_DOWNLOADS;
+  const sh = word ? (s: string) => s : shq;
+  return [
+    `case "$(uname -m)" in x86_64|amd64) agy_u=${sh(a.x86_64.url)}; agy_s=${a.x86_64.sha512};; aarch64|arm64) agy_u=${sh(a.aarch64.url)}; agy_s=${a.aarch64.sha512};; *) agy_u=;; esac`,
+    `if [ -z "$agy_u" ]; then echo "Antigravity CLI: no build for $(uname -m)" >&2; false; else agy_t=$(mktemp -d) && curl -fsSL -o "$agy_t/agy.tgz" "$agy_u" && echo "$agy_s  $agy_t/agy.tgz" | sha512sum -c --quiet - && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${sh(binDir)} && mv -f "$agy_t/antigravity" ${sh(binDir)}/agy && chmod 755 ${sh(binDir)}/agy; agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]; fi`,
+  ].join('\n');
+}
+
+export interface AgyTurn {
+  /** The agy binary: a bare name is looked up on PATH (and installed into <realHome>/.local/bin when `install`). */
+  bin: string;
+  dir: string; // the state folder: prompt.jsonl, turn.jsonl, turn.err, turn.exit; agy/ is the session's HOME
+  cwd: string;
+  realHome: string; // whose ~/.gemini holds the sign-in and the conversations
+  conversationId: string | null;
+  model?: string;
+  effort?: string;
+  install: boolean;
+  /** Host workers: agy's terminal sandbox, with these folders added to the workspace. */
+  sandbox?: boolean;
+  addDirs?: string[];
+}
+
+/** The session's HOME in its state folder. */
+export const sessionHome = (dir: string) => `${dir.replace(/\/+$/, '')}/agy`;
+
+/**
+ * The shell line of one turn, run in tmux in the worker's folder: link the real home into the session's HOME (all
+ * but its own .gemini/config and rule files), install agy on first use, run one stream-json turn (resuming the
+ * conversation after the first), and write the exit code last: turn.exit present = the turn is over.
+ */
+export function turnScript(o: AgyTurn): string {
+  const d = sh(o.dir);
+  const done = (code: string) => `echo ${code} > ${d}/turn.exit.tmp && mv -f ${d}/turn.exit.tmp ${d}/turn.exit`;
+  const H = sh(sessionHome(o.dir));
+  const R = sh(o.realHome);
+  const link = (from: string, to: string, skip: string) =>
+    `for f in ${from}/.[!.]* ${from}/..?* ${from}/*; do { [ -e "$f" ] || [ -L "$f" ]; } || continue; n="\${f##*/}"; case "$n" in ${skip}) continue;; esac; { [ -e ${to}/"$n" ] || [ -L ${to}/"$n" ]; } || ln -s "$f" ${to}/"$n"; done`;
+  const args = [
+    '--output-format stream-json --input-format stream-json --dangerously-skip-permissions',
+    o.model ? `--model ${sh(o.model)}` : '',
+    agyEffortArg(o.model, o.effort) ? `--effort ${agyEffortArg(o.model, o.effort)}` : '',
+    o.sandbox ? '--sandbox' : '',
+    ...(o.addDirs ?? []).map((x) => `--add-dir ${sh(x)}`),
+    o.conversationId ? `--conversation ${sh(o.conversationId)}` : '',
+    '--print=',
+  ].filter(Boolean);
+  const bin = sh(o.bin);
+  return [
+    `cd ${sh(o.cwd)} || { echo "can't open the folder" > ${d}/turn.err; ${done('2')}; exit; }`,
+    `mkdir -p ${H}/.gemini/config ${R}/.gemini/antigravity-cli`,
+    link(R, H, '.gemini'),
+    link(`${R}/.gemini`, `${H}/.gemini`, 'config|GEMINI.md|AGENTS.md'),
+    o.bin.includes('/')
+      ? `agy_b=${bin}; [ -x "$agy_b" ] || { echo "Antigravity CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }`
+      : `agy_b=$(command -v ${bin} 2>/dev/null) || agy_b=${R}/.local/bin/${bin}`,
+    o.install && !o.bin.includes('/') ? `[ -x "$agy_b" ] || { echo "[installing the Antigravity CLI ${AGY_VERSION}]" > ${d}/install.log; { ${installLines(`${o.realHome}/.local/bin`)}; } >> ${d}/install.log 2>&1 || { tail -5 ${d}/install.log > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }; }` : '',
+    `[ -x "$agy_b" ] || { echo "Antigravity CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }`,
+    `AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=${H} "$agy_b" ${args.join(' ')} < ${d}/prompt.jsonl > ${d}/turn.jsonl 2> ${d}/turn.err`,
+    done('$?'),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const short = (s: unknown, n: number) => {
+  const t = (typeof s === 'string' ? s : JSON.stringify(s ?? '')).replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+const argsOf = (p: unknown): Record<string, unknown> => {
+  if (p && typeof p === 'object') return p as Record<string, unknown>;
+  if (typeof p === 'string') {
+    try {
+      const v = JSON.parse(p);
+      return v && typeof v === 'object' ? v : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+};
+
+/** A tool step as one line. agy's own tool names vary by version; an upa MCP tool ends in its name. */
+function toolSummary(name: string, params: unknown): string {
+  const a = argsOf(params);
+  if (/(^|[_./:])progress$/.test(name)) return `Progress: ${short(a.text, 80)}`;
+  if (/(^|[_./:])finish$/.test(name)) return `Finish: ${short(a.status, 20)}`;
+  if (/(^|[_./:])ask_master$/.test(name)) return `Ask: ${short(a.question, 80)}`;
+  const cmd = a.command ?? a.CommandLine ?? a.commandLine;
+  if (typeof cmd === 'string') return `$ ${short(cmd, 100)}`;
+  const file = a.path ?? a.file_path ?? a.AbsolutePath ?? a.TargetFile ?? a.absolute_path;
+  if (typeof file === 'string') return `${name} ${short(file, 100)}`;
+  return name;
+}
+
+type Usage = { input_tokens: number; output_tokens: number };
+
+/** Follows one turn's `--output-format stream-json` events (init, step_update, result). */
+export class AgyParser {
+  threadId: string | null = null;
+  lastText = '';
+  error: string | null = null;
+  usage: Usage | null = null;
+  status: string | null = null;
+  finishedReason: string | null = null;
+  completed = false;
+  failed = false;
+  private deltas = new Map<number, string>();
+  private toolsSeen = new Set<string>();
+
+  feed(line: string): CodexEvent[] {
+    let e: any;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return [];
+    }
+    const out: CodexEvent[] = [];
+    const body = e?.event ? e[e.event] : null;
+    if (typeof e?.conversation_id === 'string' && e.conversation_id) this.threadId = e.conversation_id;
+    if (typeof body?.conversation_id === 'string' && body.conversation_id && !this.threadId) this.threadId = body.conversation_id;
+    switch (e?.event) {
+      case 'step_update': {
+        const s = body ?? {};
+        const idx = Number(s.step_index ?? 0);
+        if (s.step_type === 'agent_response') {
+          if (typeof s.text_delta === 'string') this.deltas.set(idx, (this.deltas.get(idx) ?? '') + s.text_delta);
+          if (s.state === 'DONE') {
+            const t = this.deltas.get(idx) ?? '';
+            if (t.trim()) {
+              this.lastText = t;
+              out.push({ kind: 'text', text: t });
+            }
+          }
+        } else if (s.step_type === 'tool') {
+          const info = s.tool_info ?? {};
+          const name = String(s.tool_name ?? info.name ?? 'tool');
+          const id = `step_${idx}`;
+          const summary = toolSummary(name, info.parameters);
+          if (!this.toolsSeen.has(id)) {
+            this.toolsSeen.add(id);
+            out.push({ kind: 'tool', id, name, summary });
+          }
+          if (s.state === 'DONE') out.push({ kind: 'tool_result', id, name, ok: !info.error, summary });
+        }
+        break;
+      }
+      case 'result': {
+        const r = body ?? {};
+        this.completed = true;
+        this.status = String(r.status ?? '');
+        this.finishedReason = r.finished_reason ? String(r.finished_reason) : null;
+        if (typeof r.conversation_id === 'string' && r.conversation_id) this.threadId = r.conversation_id;
+        if (typeof r.response === 'string' && r.response.trim()) this.lastText = r.response;
+        if (r.usage) this.usage = { input_tokens: Number(r.usage.input_tokens) || 0, output_tokens: (Number(r.usage.output_tokens) || 0) + (Number(r.usage.thinking_tokens) || 0) };
+        if (this.status !== 'SUCCESS') {
+          this.failed = true;
+          this.error = String(r.error || `the turn ended ${this.status || 'without a status'}`);
+        }
+        break;
+      }
+    }
+    return out;
+  }
+}
+
+const AUTH = /\b(authentication (failed|required|expired)|not logged in(to Antigravity)?|not signed in|sign ?in again|log ?in again|\/logout|401|unauthenticated|invalid_grant|token (has )?expired)\b/i;
+const LIMIT = /(exhausted your (quota|capacity)|RESOURCE_EXHAUSTED|\b429\b|\bquota\b|rate.?limit|out of credits|too many requests)/i;
+
+/** "try again in 2 hours" / "resets in 3h 20m" → epoch s; null when it names no wait. */
+export function retryAt(text: string, now = Date.now()): number | null {
+  const m = text.match(/resets? in\s+(?:(\d+)\s*d(?:ays?)?)?[\s,]*(?:(\d+)\s*h(?:ours?|rs?)?)?[\s,]*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?/i);
+  if (m && (m[1] || m[2] || m[3])) return Math.floor(now / 1000) + (Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 3600 + Number(m[3] ?? 0) * 60;
+  return codexRetryAt(text, now);
+}
+
+/**
+ * What a turn that did not succeed means: a sign-in problem (the sign-in hint), a usage limit (worded so
+ * server/limits.ts limitHit() reads it, with the reset as `|epoch` when agy names one), or another error.
+ */
+export function classifyFailure(message: string, stderr: string, notSignedIn = NOT_SIGNED_IN, now = Date.now()): { kind: 'signed-out' | 'limit' | 'error'; error: string } {
+  const all = `${message}\n${stderr}`.trim();
+  const said = short(message || stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ') || 'Antigravity exited without an answer', 400);
+  if (AUTH.test(all)) return { kind: 'signed-out', error: `${notSignedIn} (Antigravity said: ${short(stderr.trim().split('\n').find((l) => AUTH.test(l)) ?? said, 300)})` };
+  if (LIMIT.test(all)) {
+    const at = retryAt(all, now);
+    return { kind: 'limit', error: `Antigravity usage limit reached${at ? `|${at}` : ''}: ${said}` };
+  }
+  return { kind: 'error', error: `Antigravity: ${said}` };
+}
+
+/** One line per event, for the Terminal view and get_worker(screen). */
+export function renderEvents(lines: string[]): string {
+  const out: string[] = [];
+  const p = new AgyParser();
+  let thread: string | null = null;
+  for (const l of lines) {
+    for (const e of p.feed(l)) {
+      if (e.kind === 'text') out.push(`● ${e.text}`);
+      else if (e.kind === 'tool') out.push(`  ⎿ ${e.summary}`);
+    }
+    if (p.threadId && p.threadId !== thread) out.push(`[antigravity conversation ${(thread = p.threadId)}]`);
+  }
+  if (p.completed) {
+    if (p.failed) out.push(`✗ ${p.error}`);
+    out.push(`[turn ${p.status === 'SUCCESS' ? 'done' : `ended: ${p.status}`}${p.usage ? `: ${p.usage.input_tokens} in / ${p.usage.output_tokens} out tokens` : ''}]`);
+  }
+  return out.join('\n');
+}
+
+/**
+ * What a followed turn means: ok with agy's response; a usage limit is a turn that ended, its text worded for
+ * limits.ts; a sign-in problem says to sign in (`notSignedIn`); anything else is agy's error and its stderr.
+ */
+export function turnOutcome(f: Followed<AgyParser>, notSignedIn = NOT_SIGNED_IN): { ok: boolean; reached: boolean; text: string; kind: 'done' | 'limit' | 'signed-out' | 'error' | Followed['reason']; error?: string } {
+  const p = f.parser;
+  if (f.reason !== 'done') return { ok: false, reached: true, text: p.lastText, kind: f.reason, error: f.reason === 'exited' ? 'agy exited' : f.reason };
+  if (f.code === EXIT_NO_AGY) return { ok: false, reached: false, text: '', kind: 'error', error: `Antigravity CLI is not available: ${f.stderr.trim().slice(-500)}` };
+  if (f.code === 0 && p.completed && !p.failed) return { ok: true, reached: true, text: p.lastText.trim(), kind: 'done' };
+  const c = classifyFailure(p.error ?? '', f.stderr, notSignedIn);
+  // Not signed in: agy stops before the model sees the prompt.
+  if (c.kind === 'signed-out') return { ok: false, reached: !!p.threadId, text: '', kind: 'signed-out', error: c.error };
+  if (c.kind === 'limit') return { ok: true, reached: true, text: c.error, kind: 'limit', error: c.error };
+  return { ok: false, reached: true, text: p.lastText, kind: c.kind, error: c.error };
+}

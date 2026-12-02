@@ -1,0 +1,774 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { aboutView } from './about.ts';
+import { ensureApp, proxy } from './apps.ts';
+import { brandRoute, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
+import * as appInstall from './appinstall.ts';
+import * as help from './help.ts';
+import * as one from './one.ts';
+import * as oneHosts from './onehosts.ts';
+import * as onePhones from './onephones.ts';
+import * as panelAuth from './panelauth.ts';
+import { loginLocation, loginNotice } from './relogin.ts';
+import * as dictate from './dictate.ts';
+import { bus } from './bus.ts';
+import * as canvas from './canvas.ts';
+import * as canvasOrigin from './canvasorigin.ts';
+import { canvasCsp } from './csp.ts';
+import { config, paths, REPO } from './config.ts';
+import { localWork } from './localwork.ts';
+import { refreshVocab, vocabTerms } from './vocab.ts';
+import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
+import { deviceForToken } from './devices.ts';
+import { allowedFile, saveUpload, withFiles } from './files.ts';
+import * as fileLinks from './filelinks.ts';
+import * as audioRender from './audiorender.ts';
+import * as automations from './automations.ts';
+import * as board from './board.ts';
+import * as browserHandoff from './browserhandoff.ts';
+import * as unheard from './unheard.ts';
+import * as activityLog from './activitylog.ts';
+import * as hostWorkers from './hostworkers.ts';
+import * as mailbox from './mailbox.ts';
+import { DEFAULT_WINDOW_MS, enqueue, noteActivity, origin, panelActive, panelConnected } from './inbox.ts';
+import { harnessView, interruptMaster, masterModel, masterSession, masterView, requestHousekeeping, requestModelSwitch, restartMaster } from './master.ts';
+import { FAMILIES, ModelSwitchError } from './modelswitch.ts';
+import { handleMcp } from './mcp.ts';
+import { claimTake } from './takes.ts';
+import { store } from './store.ts';
+import { claimUpdates, clearUpdates, otherClaim, pendingUpdates, releaseClient, releaseUpdates } from './updates.ts';
+import { getTool, listTools, toolSecrets, toolServices, toolSummary } from './tools.ts';
+import { callerForToken, callVerb, VerbError } from './verbs.ts';
+import { audioExt, fixText, transcribe, tts, uploadLimit, voiceStatus, VoiceError } from './voice.ts';
+import * as voiceModels from './voicemodels.ts';
+import * as voiceRuntime from './voiceruntime.ts';
+import { voiceUpgrade } from './voicesession.ts';
+import * as phoneLink from './phonelink.ts';
+import { refuseUpgrade } from './ws.ts';
+import * as watchdog from './watchdog.ts';
+import * as workers from './workers.ts';
+import { skillNames, validName as validSkillName } from './skills.ts';
+
+// One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  // The speech models' runtime (web/vendor/voice): streaming compile needs it, else the console says so and it is slower.
+  '.wasm': 'application/wasm',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.zip': 'application/zip',
+  '.apk': 'application/vnd.android.package-archive',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+};
+
+const DEVICE_UPLOAD_LIMIT = 25 * 1024 * 1024;
+
+const BRIDGE_TAG = '<script src="/_upa/bridge.js"></script>';
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function json(res: http.ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: http.IncomingMessage, limit = 2 * 1024 * 1024): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new HttpError(413, 'request too large');
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: http.IncomingMessage, limit?: number): Promise<any> {
+  const raw = (await readBody(req, limit)).toString('utf8');
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'invalid JSON');
+  }
+}
+
+/** Resolve `rel` inside `root`, refusing anything that escapes it. */
+function inside(root: string, rel: string): string | null {
+  const p = path.resolve(root, '.' + path.posix.normalize('/' + rel));
+  return p === root || p.startsWith(root + path.sep) ? p : null;
+}
+
+function injectBridge(html: string) {
+  if (html.includes('/_upa/bridge.js')) return html;
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${BRIDGE_TAG}`);
+  return BRIDGE_TAG + html;
+}
+
+function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, opts: { bridge?: boolean; download?: boolean; cache?: string; token?: string; sandbox?: boolean } = {}) {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(file);
+  } catch {
+    throw new HttpError(404, 'not found');
+  }
+  if (st.isDirectory()) {
+    const index = path.join(file, 'index.html');
+    if (!fs.existsSync(index)) throw new HttpError(404, 'not found');
+    return sendFile(req, res, index, opts);
+  }
+  const type = TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+  const headers: Record<string, string> = { 'content-type': type, 'cache-control': opts.cache ?? 'no-cache' };
+  if (opts.download) headers['content-disposition'] = `attachment; filename="${path.basename(file).replace(/"/g, '')}"`;
+  // A document anyone could have written (/files, /public) opens in an opaque origin too (canvasorigin.ts).
+  if (opts.sandbox && /^(text\/html|image\/svg|application\/xml|text\/xml)/.test(type)) headers['content-security-policy'] = canvasOrigin.SANDBOX_CSP;
+  if (opts.bridge && type.startsWith('text/html')) {
+    const html = injectBridge(fs.readFileSync(file, 'utf8'));
+    const body = opts.token ? canvasOrigin.rewriteHtml(html, opts.token) : html;
+    res.writeHead(200, headers);
+    res.end(body);
+    return;
+  }
+  // Ranges, so video and audio can seek.
+  const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  if (range && st.size > 0) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${st.size}`, 'accept-ranges': 'bytes', 'content-length': String(end - start + 1) });
+    fs.createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...headers, 'content-length': String(st.size), 'accept-ranges': 'bytes' });
+  if (req.method === 'HEAD') return void res.end();
+  fs.createReadStream(file).pipe(res);
+}
+
+// ---- auth ----
+
+const authCookie = () => crypto.createHmac('sha256', config.password).update('upa-auth').digest('hex');
+const cookieReFor = (name: string) => new RegExp(`(?:^|;\\s*)${name.replace(/[^\w-]/g, '\\$&')}=([A-Za-z0-9._-]+)`);
+const cookieRe = cookieReFor(config.cookieName);
+// Kriya One before 0.4.8 named its cookie kriya_one_auth on every port: still accepted while its value is this server's.
+const legacyRe = config.legacyCookieName ? cookieReFor(config.legacyCookieName) : null;
+const isAuthValue = (c: string | undefined) => {
+  const want = authCookie();
+  return !!c && c.length === want.length && crypto.timingSafeEqual(Buffer.from(c), Buffer.from(want));
+};
+
+// Who is looking: one user, signed in with the panel's password ('password'). The other roles are kept in the type for
+// the modules that check them (dictation, file links, browser hand-offs, the mailbox).
+export type Viewer = { role: 'owner' | 'admin' | 'shared' | 'password'; uid?: string; name?: string };
+
+export function viewer(req: http.IncomingMessage, now = Date.now()): Viewer | null {
+  if (!config.password) return { role: 'password' };
+  const c = req.headers.cookie?.match(cookieRe)?.[1];
+  if (!c) return legacyRe && isAuthValue(req.headers.cookie?.match(legacyRe)?.[1]) ? { role: 'password' } : null;
+  const want = authCookie();
+  if (c.length === want.length && crypto.timingSafeEqual(Buffer.from(c), Buffer.from(want))) return { role: 'password' };
+  void now;
+  return null;
+}
+
+const authed = (req: http.IncomingMessage) => !!viewer(req);
+
+/** How this server's own headless browser (Point & say screenshots) loads its pages: signed in, over loopback. */
+function selfLoad() {
+  const host = ['0.0.0.0', '::', '', '127.0.0.1', 'localhost'].includes(config.host) ? '127.0.0.1' : config.host.includes(':') ? `[${config.host}]` : config.host;
+  return { origin: `http://${host}:${config.port}`, cookie: config.password ? { name: config.cookieName, value: authCookie() } : null };
+}
+
+function setAuthCookie(res: http.ServerResponse, secure = '') {
+  res.writeHead(303, { location: '/', 'set-cookie': `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}` });
+  res.end();
+}
+
+/** What server/one.ts needs from here (it can't import this module: http.ts imports it). */
+const oneCtx: one.Ctx = {
+  json,
+  readJson,
+  readBody,
+  authed: (req) => canvasOrigin.cookieAllowed(req) && authed(req),
+  cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`,
+  page: (req, res) => {
+    const page = panelAuth.panelPage(req, renderOne());
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers });
+    res.end(page.html);
+  },
+  ui: (req, res, p) => {
+    const f = p === '/vendor/marked.js' ? path.join(REPO, 'node_modules', 'marked', 'lib', 'marked.esm.js') : inside(paths.web, p.slice(4));
+    if (!f) throw new HttpError(404, 'not found');
+    sendFile(req, res, f);
+  },
+};
+
+// ---- file access ----
+
+// ---- state for the UI ----
+
+async function uiState() {
+  // The host workers come from the launchpad: wait for them briefly, the poll sends them later otherwise.
+  await Promise.race([hostWorkers.refreshHostPanel(), new Promise((r) => setTimeout(r, 1500))]);
+  return {
+    chat: store.chatMessages(),
+    master: await masterView(),
+    canvas: canvas.canvasView(),
+    approvals: store.state.approvals.filter((a) => a.status === 'pending'),
+    workers: workers.workersView(),
+    hostWorkers: hostWorkers.hostPanelView(),
+    tools: listTools().map(toolSummary),
+    updates: pendingUpdates(),
+    watchdog: watchdog.watchdogView(),
+    mode: config.mode,
+    config: { canvas: { offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null, id: canvasOrigin.BOOT }, home: paths.home, replyWindow: DEFAULT_WINDOW_MS / 1000, masterModel: masterModel(), modelChoices: Object.entries(FAMILIES).map(([alias, f]) => ({ alias, ...f })), ...harnessView(), httpsUrl: config.httpsUrl || null, tmux: `tmux -L ${config.tmuxSocket} attach -t ${masterSession.tmuxName}` },
+  };
+}
+
+function memoryFiles() {
+  const out: { path: string; size: number; mtime: string }[] = [];
+  const add = (abs: string, rel: string) => {
+    const st = fs.lstatSync(abs);
+    if (st.isFile()) out.push({ path: rel, size: st.size, mtime: st.mtime.toISOString() });
+  };
+  for (const dir of ['memory', 'workflows']) {
+    const abs = path.join(paths.master, dir);
+    if (!fs.existsSync(abs)) continue;
+    for (const f of fs.readdirSync(abs).sort()) if (f.endsWith('.md') && !(dir === 'workflows' && f === 'README.md')) add(path.join(abs, f), `${dir}/${f}`);
+  }
+  // Skills (skills.ts): SKILL.md first, then the other .md files in the folder.
+  for (const n of skillNames()) {
+    const abs = path.join(paths.skills, n);
+    const files = fs.readdirSync(abs).filter((f) => f.endsWith('.md')).sort((a, b) => Number(b === 'SKILL.md') - Number(a === 'SKILL.md') || a.localeCompare(b));
+    for (const f of files) add(path.join(abs, f), `skills/${n}/${f}`);
+  }
+  out.push({ path: 'CLAUDE.md', size: fs.statSync(path.join(paths.master, 'CLAUDE.md')).size, mtime: '' });
+  return out;
+}
+
+function memoryPath(rel: string, write: boolean) {
+  if (!write && rel === 'CLAUDE.md') return path.join(paths.master, 'CLAUDE.md');
+  if (/^memory\/[\w.-]+\.md$/.test(rel)) return path.join(paths.master, rel);
+  // An old install's workflows (not migrated yet): read only, they become skills on the next start.
+  if (/^workflows\/[\w.-]+\.md$/.test(rel)) {
+    if (write) throw new HttpError(400, 'workflows are skills now: skills/<name>/SKILL.md');
+    return path.join(paths.master, rel);
+  }
+  const m = rel.match(/^skills\/([^/]+)\/([\w-][\w.-]*\.md)$/);
+  if (m && validSkillName(m[1])) {
+    const dir = path.join(paths.skills, m[1]!);
+    const f = path.join(dir, m[2]!);
+    // Never through a link a session planted (the server would read or write where it points).
+    for (const x of [dir, f]) if (fs.existsSync(x) && fs.lstatSync(x).isSymbolicLink()) throw new HttpError(400, 'not a skill file');
+    return f;
+  }
+  throw new HttpError(400, 'memory paths look like memory/<name>.md or skills/<name>/SKILL.md (or another .md in the skill folder)');
+}
+
+// ---- routes ----
+
+/** The canvas origin's routes (canvasorigin.ts): the panel mints a token; a page pings it and keeps its storage. */
+async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, url: URL, who: Viewer, scope: canvasOrigin.Scope | null) {
+  if (p === '/api/canvas-origin/token' && method === 'POST') {
+    // From the panel itself (its token): a page can't mint one for another item.
+    if (!panelAuth.fromPanel(req)) throw new HttpError(403, 'canvas tokens are minted by the panel itself');
+    const b = await readJson(req);
+    const u = String(b.url ?? '');
+    const s = canvasOrigin.scopeOf(u);
+    if (!s || !u.startsWith('/')) throw new HttpError(400, 'url is a canvas page or tool app of this panel');
+    const token = canvasOrigin.mint(s, who, Date.now(), b.token);
+    return (json(res, 200, { token, base: `${canvasOrigin.PREFIX}${token}`, idle_s: canvasOrigin.IDLE_MS / 1000 }), true);
+  }
+  if (!scope || !p.startsWith('/_upa/')) return false;
+  if (p === '/_upa/ping') return (json(res, 200, { ok: true }), true);
+  // A page opened on its own follows its item: its state, and a nudge to reload the item on any canvas change.
+  if (p === '/_upa/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.write('retry: 2000\n\n');
+    const send = (e: any) => {
+      if (e?.type === 'canvas.state' && e.itemId === scope.item) res.write(`data: ${JSON.stringify({ type: e.type, itemId: e.itemId, state: e.state })}\n\n`);
+      else if (e?.type === 'canvas' || e?.type === 'approval') res.write(`data: ${JSON.stringify({ type: e.type })}\n\n`);
+    };
+    bus.on('event', send);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    req.on('close', () => (bus.off('event', send), clearInterval(ping)));
+    return true;
+  }
+  if (p === '/_upa/storage' && method === 'GET') return (json(res, 200, canvasOrigin.readStorage(path.join(paths.state, 'canvas-storage'), scope, who.uid)), true);
+  if (p === '/_upa/storage' && method === 'PUT') {
+    if (!canvasOrigin.writeStorage(path.join(paths.state, 'canvas-storage'), scope, who.uid, await readJson(req, 600 * 1024))) throw new HttpError(413, 'localStorage is 512 KB at most');
+    return (json(res, 200, { ok: true }), true);
+  }
+  return false;
+}
+
+async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 'panel' | 'canvas' = 'panel') {
+  let url = new URL(req.url ?? '/', 'http://local');
+  // A canvas page's own requests (canvasorigin.ts): /_c/<token>/<path>, as the viewer who opened it, in its scope only.
+  const entered = await canvasOrigin.enter<Viewer>(req, res, url, side);
+  if (entered === 'done') return;
+  if (entered && 'error' in entered) throw new HttpError(entered.error, entered.message);
+  if (entered) url = new URL(entered.rest, 'http://local');
+  const p = url.pathname;
+  const method = req.method ?? 'GET';
+  // The canvas origin's port serves only what a page loads under its token, the bridge and the brand; and says whose
+  // it is, so the panel checks it reaches this server before it frames pages there.
+  if (side === 'canvas' && !entered) {
+    if (p === '/_upa/hello') return (res.setHeader('access-control-allow-origin', '*'), json(res, 200, { canvas: canvasOrigin.BOOT }));
+    const dl = fileLinks.canvasRedirect(req, p, config.canvasPort - config.port);
+    if (dl) return void res.writeHead(307, { location: dl, 'cache-control': 'no-store' }).end();
+    if (!canvasOrigin.PUBLIC.test(p)) throw new HttpError(404, 'not found');
+  }
+  // Only the panel's own code runs in the panel page (panelauth.ts): not a canvas page's file injected into it.
+  if (!entered && !panelAuth.scriptGate(req, p)) throw new HttpError(403, 'not a script for the panel');
+
+  // Agents and tool servers: bearer token, no cookie.
+  if (p === '/mcp' || p.startsWith('/api/agent/')) {
+    const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+    const caller = callerForToken(token);
+    if (!caller) return json(res, 401, { error: 'unknown session token' });
+    if (p === '/mcp') {
+      if (method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
+      return handleMcp(req, res, await readJson(req), caller);
+    }
+    const verb = p.slice('/api/agent/'.length);
+    const args = method === 'GET' ? Object.fromEntries(url.searchParams) : await readJson(req);
+    return json(res, 200, await callVerb(verb, args, caller, 'rest'));
+  }
+
+  // Kriya One: machines joined with Kriya Host (their key, a join code or a one-time ticket) and their host workers'
+  // reports (each worker's own token), on the panel's port only, no cookie (server/onehosts.ts).
+  if (side === 'panel' && !entered && (await oneHosts.publicRoute(req, res, url, json, readJson))) return;
+
+  // Liveness for Docker's health check.
+  if (p === '/healthz') {
+    const master = await masterView().then((v) => v.status, () => null);
+    return json(res, 200, { ok: true, agent: config.agentId || null, version: config.version, master });
+  }
+
+  // The android-device live view's phone video and input (phonelink.ts): its ticket, no cookie.
+  if (await phoneLink.route(req, res, url)) return;
+  // A device's attachment for its voice session (docs/voice-session.md): its token, or the panel cookie.
+  if (p === '/api/voice/upload') {
+    if (method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
+    const token = req.headers.authorization?.match(/^Bearer\s+(\S+)/i)?.[1];
+    if (token ? !deviceForToken(token) : !authed(req)) return json(res, 401, { error: token ? 'unknown or revoked device token' : 'a device token is required' });
+    if (Number(req.headers['content-length'] ?? 0) > DEVICE_UPLOAD_LIMIT) throw new HttpError(413, 'file too large (25 MB at most)');
+    const u = saveUpload(String(req.headers['x-filename'] ?? 'file'), await readBody(req, DEVICE_UPLOAD_LIMIT));
+    return json(res, 200, { id: u.id, path: u.path, name: u.name, size: u.size });
+  }
+
+  // Public files (for outside services that must fetch them by URL), no auth.
+  if (p.startsWith('/public/')) {
+    const f = inside(paths.public, decodeURIComponent(p.slice('/public/'.length)));
+    if (!f) throw new HttpError(404, 'not found');
+    return sendFile(req, res, f, { sandbox: true });
+  }
+
+  if (await brandRoute(req, res, url)) return;
+  // The canvas bridge: static, and loaded by pages in their own origin, without the cookie (canvasorigin.ts).
+  if (p === '/_upa/bridge.js') return sendFile(req, res, path.join(paths.web, 'bridge.js'));
+  // Kriya One's sign-in page links these too (server/brand.ts pwaHead): static, no auth (they redirected to /login).
+  if (one.isOne() && (p === '/ui/pwa.js' || p === '/ui/onechrome.css')) return sendFile(req, res, path.join(paths.web, p.slice(4)));
+
+  // Kriya One (KRIYA_MODE=one): its first-run setup and settings, and the gate to /setup until there is a password.
+  // Only the panel's own port, never a canvas page (its token, or an opaque origin): cookies don't tell ports apart.
+  if (side === 'panel' && !entered && (await one.route(req, res, url, oneCtx))) return;
+  if (p === '/login') {
+    if (method === 'POST') {
+      const pw = new URLSearchParams((await readBody(req)).toString()).get('password') ?? '';
+      const ok = one.isOne() ? one.checkPassword(pw) : config.password && pw.length === config.password.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(config.password));
+      if (!ok) return void res.writeHead(303, { location: '/login?failed=1' }).end();
+      return setAuthCookie(res);
+    }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return void res.end(renderLogin(undefined, loginNotice(url)));
+  }
+  // The canvas token's viewer, or the cookie's (never on a request an opaque-origin page made: canvasorigin.ts).
+  const who = entered ? entered.grant.viewer : side === 'panel' && canvasOrigin.cookieAllowed(req) ? viewer(req) : null;
+  if (!who) {
+    if (p.startsWith('/api/')) return json(res, 401, { error: 'sign in' });
+    return void res.writeHead(303, { location: loginLocation(req, config.cookieName) }).end();
+  }
+  // Secure dictation (dictate.ts): the owner's own panel only (its token; never a canvas page), before anything that logs.
+  if (await dictate.route(req, res, url, !entered && (who.role === 'owner' || who.role === 'password') && panelAuth.fromPanel(req), json, readBody)) return;
+  // The task board for the board canvas (board.ts).
+  if (await board.panelRoute(req, res, url)) return;
+  // The vocabulary for the in-browser voice's name correction (vocab.ts: Kriya One's own words). The panel only, never
+  // a canvas page.
+  if (p === '/api/vocab' && method === 'GET' && !entered) {
+    await refreshVocab();
+    return json(res, 200, { terms: vocabTerms(), source: localWork() ? 'one' : 'none' });
+  }
+  // Screen time for the break reminders (activitylog.ts): the panel's heartbeats, the view, the settings; the user's
+  // own actions here count as activity too.
+  if (await activityLog.panelRoute(req, res, p, who.uid)) return;
+  if (activityLog.isUserAction(p, method)) void activityLog.note(who.uid).catch(() => {});
+  // Kriya One's in-app help: the Help button's first-run highlight (per user) and /help as a page (help.ts, web/help/).
+  if (one.isOne() && !entered && (await help.panelRoute(req, res, p, who.uid, json))) return;
+  // Kriya One as an installed app: the chat's one-time "Install as app" dialog (per user) and installed apps reporting in.
+  if (one.isOne() && !entered && (await appInstall.panelRoute(req, res, p, who.uid, one.setupDone(), json, (r) => readJson(r, 16 * 1024)))) return;
+  // Automations: the clicker's "Run automation A/B/C" buttons and the list (automations.ts).
+  if (await automations.panelRoute(req, res, p)) return;
+  // Held replies and this tab's focus (item 78, unheard.ts).
+  if (await unheard.panelRoute(req, res, url, method, json, readJson)) return;
+  // Browser hand-offs: the list, and "Done, hand back" (browserhandoff.ts).
+  if (await browserHandoff.panelRoute(req, res, p, method, url, json, readJson, who.name ?? who.role)) return;
+  // The Gmail tool's app: the owner's mailbox, no sending (mailbox.ts).
+  if (await mailbox.panelRoute(req, res, p, who.role, readJson)) return;
+  // Audio files being made (audiorender.ts): a tab claims a job, uploads its parts, the server encodes the file.
+  if (side === 'panel' && !entered && (await audioRender.panelRoute(req, res, p, method, { json, readJson, readBody, fromPanel: panelAuth.fromPanel(req) }))) return;
+  // Stable download links on the panel's origin, and their list and revocation (filelinks.ts).
+  if (await fileLinks.panelRoute(req, res, p, method, who, !!entered, { json, send: sendFile, readJson })) return;
+
+  // Voice in the browser: the model weights from this server's mirror (voicemodels.ts), the panel's own port only.
+  if (side === 'panel' && !entered && (await voiceModels.route(req, res, p))) return;
+  // …and the run-time code Kriya One doesn't ship (eSpeak NG for Kokoro, GPL-3.0: downloaded on first use, voiceruntime.ts).
+  if (side === 'panel' && !entered && (await voiceRuntime.route(req, res, p))) return;
+
+  // UI
+  if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }));
+  // The kit's gallery (web/kit/README.md): signed in only, like the panel.
+  if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP }).end(renderKit());
+  if (p.startsWith('/ui/')) {
+    const f = inside(paths.web, p.slice(4));
+    if (!f) throw new HttpError(404, 'not found');
+    // The bundled pdf.js (web/pdfview/pdfjs-<version>/) never changes under its versioned path.
+    return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
+  }
+  if (p === '/vendor/marked.js') return sendFile(req, res, path.join(REPO, 'node_modules', 'marked', 'lib', 'marked.esm.js'));
+  // The canvas origin: the panel mints a page's token; the page keeps it alive and keeps its localStorage here.
+  if (await canvasOriginRoute(req, res, p, method, url, who, entered ? entered.grant.scope : null)) return;
+
+  // Canvas pages: /canvas/<id>/v<n>/<file>
+  let m = p.match(/^\/canvas\/([\w-]+)\/v(\d+)(\/.*)?$/);
+  if (m) {
+    if (!m[3]) return void res.writeHead(301, { location: `${entered ? canvasOrigin.PREFIX + entered.token : ''}${p}/` }).end();
+    const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
+    if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
+    res.setHeader('content-security-policy', canvasCsp({}, side === 'panel')); // no remote loads; opaque on the panel's port (csp.ts)
+    const v = canvas.versionDir(m[1], Number(m[2]));
+    if (!v) throw new HttpError(404, 'no such canvas version');
+    if (v.backend) {
+      const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` });
+      return proxy(req, res, port, m[3] + url.search);
+    }
+    const f = inside(v.dir, decodeURIComponent(m[3]));
+    if (!f) throw new HttpError(404, 'not found');
+    return sendFile(req, res, f, { bridge: true, token: entered?.token });
+  }
+
+  // Tool apps: /tools/<slug>/app/<file>
+  m = p.match(/^\/tools\/([\w-]+)\/app(\/.*)?$/);
+  if (m) {
+    const tool = getTool(m[1]);
+    if (!tool?.app) throw new HttpError(404, 'no such tool app');
+    if (!m[2]) return void res.writeHead(301, { location: `${entered ? canvasOrigin.PREFIX + entered.token : ''}${p}/${url.search}` }).end();
+    const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
+    if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
+    res.setHeader('content-security-policy', canvasCsp(tool.csp, side === 'panel')); // no remote images or fetches but its manifest's (csp.ts)
+    if (tool.app.start) {
+      const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` });
+      return proxy(req, res, port, m[2] + url.search);
+    }
+    const f = inside(path.join(tool.dir, tool.app.static ?? 'app'), decodeURIComponent(m[2]));
+    if (!f) throw new HttpError(404, 'not found');
+    return sendFile(req, res, f, { bridge: true, token: entered?.token });
+  }
+
+  if (p === '/files') {
+    const f = allowedFile(url.searchParams.get('path') ?? '');
+    if (!f) throw new HttpError(403, 'that file is outside the folders the UI may read');
+    return sendFile(req, res, f, { download: url.searchParams.has('download'), sandbox: true });
+  }
+
+  // ---- REST for the UI ----
+  if (p === '/api/state') return json(res, 200, { ...(await uiState()), viewer: { role: who.role, name: who.name ?? null } });
+  // Does the server still know this panel's token (web/panelauth.js tokenKnown)? A restart forgets them all.
+  if (p === '/api/panel' && method === 'GET') return json(res, 200, { panel: panelAuth.fromPanel(req) });
+  // The pending approvals alone (a panel back in view refetches them: item 96, web/pendingapprovals.js).
+  if (p === '/api/approvals' && method === 'GET') return json(res, 200, { approvals: store.state.approvals.filter((a) => a.status === 'pending') });
+  if (p === '/api/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.write('retry: 2000\n\n');
+    const send = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+    bus.on('event', send);
+    const unwatch = hostWorkers.watchHostPanel();
+    const tab = (url.searchParams.get('tab') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+    const gone = tab ? panelConnected(tab, who.uid ?? null) : null;
+    // The UPA Desk shell's panel (window.UPADesk): desk actions come down this stream only (desk.ts).
+    const offDesk = tab && url.searchParams.get('desk') === '1' ? deskConnected(tab, send) : null;
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    req.on('close', () => {
+      bus.off('event', send);
+      unwatch();
+      // The tab's last stream: what it was reading aloud is free for another device.
+      if (gone?.()) releaseClient(tab);
+      offDesk?.();
+      clearInterval(ping);
+    });
+    return;
+  }
+  // A panel tab came into view, went out of it or got the focus: where an awaited result goes when its tab is gone.
+  if (p === '/api/panel/active' && method === 'POST') {
+    const b = await readJson(req);
+    const tab = String(req.headers['x-upa-origin'] ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+    if (tab) panelActive(tab, b.visible !== false, b.focused === true);
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/chat' && method === 'POST') {
+    const b = await readJson(req);
+    const text = String(b.text ?? '').trim();
+    const attachments: { path: string; name: string }[] = Array.isArray(b.attachments) ? b.attachments.filter((a: any) => a?.path && allowedFile(a.path)) : [];
+    if (!text && !attachments.length) throw new HttpError(400, 'empty message');
+    // Spoken only from the panel itself: a canvas page can't fake the user's voice (panelauth.ts).
+    const voice = b.voice === true && panelAuth.fromPanel(req);
+    // A spoken take is accepted once, by one agent (takes.ts).
+    const claim = await claimTake(b.take);
+    if (!claim.ok) return json(res, 409, { error: `this take was already delivered${claim.agent ? ` to ${claim.agent}` : ''}`, take: b.take, agent: claim.agent });
+    const meta = { ...(attachments.length ? { attachments } : {}), ...(voice ? { voice: true } : {}) };
+    const msg = store.postChat('user', text, Object.keys(meta).length ? meta : undefined);
+    // Spoken messages are tagged so the master answers with a line to read aloud.
+    enqueue(voice ? 'you (spoken)' : 'you', withFiles(text, attachments));
+    return json(res, 200, { message: msg });
+  }
+  // The desk panel's answer to a desk-action it was sent (desk.ts): {id, ok, result?, error?, file?: {name, base64}}.
+  if (p === '/api/desk/result' && method === 'POST') {
+    const tab = String(req.headers['x-upa-origin'] ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+    try {
+      return json(res, 200, deskResult(await readJson(req, 40 * 1024 * 1024), tab));
+    } catch (e) {
+      if (e instanceof DeskError) return json(res, e.status, { error: e.message });
+      throw e;
+    }
+  }
+  if (p === '/api/upload' && method === 'POST') {
+    const u = saveUpload(String(req.headers['x-filename'] ?? 'file'), await readBody(req, 200 * 1024 * 1024));
+    return json(res, 200, { id: u.id, path: u.path, name: u.name, url: `/files?path=${encodeURIComponent(u.path)}` });
+  }
+  // The watchdog (watchdog.ts): its settings, watches and log for the panel; POST {on, minutes} changes the settings.
+  if (p === '/api/about' && method === 'GET') return json(res, 200, await aboutView());
+  if (p === '/api/watchdog' && method === 'GET') return json(res, 200, watchdog.watchdogView());
+  if (p === '/api/watchdog' && method === 'POST') {
+    try {
+      const b = await readJson(req);
+      // "Check now": a digest right away if there's work in flight (whatever the schedule).
+      if (b.check === true) return json(res, 200, { tick: await watchdog.check(Date.now(), { force: true }), ...watchdog.watchdogView() });
+      return json(res, 200, watchdog.setWatchdogSettings(b));
+    } catch (e) {
+      if (e instanceof watchdog.WatchdogError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  }
+  if (p === '/api/voice/status') return json(res, 200, await voiceStatus());
+  if (p === '/api/voice/fix' && method === 'POST') {
+    const b = await readJson(req, 64 * 1024);
+    return json(res, 200, { text: await fixText(String(b.text ?? '').slice(0, 20_000)) });
+  }
+  if (p === '/api/voice/transcribe' && method === 'POST') {
+    const type = String(req.headers['content-type'] ?? 'audio/wav');
+    if (!audioExt(type)) throw new VoiceError(`Unsupported audio type ${type}: send audio/wav, audio/webm, audio/ogg or audio/mp4`, 415);
+    if (Number(req.headers['content-length'] ?? 0) > uploadLimit(type)) throw new HttpError(413, 'recording too large');
+    const audio = await readBody(req, uploadLimit(type));
+    return json(res, 200, await transcribe(audio, type));
+  }
+  // Background updates (docs/voice-session.md): the panel lists, plays (with /api/voice/tts) and acks them.
+  if (p === '/api/voice/updates' && method === 'GET') return json(res, 200, { updates: pendingUpdates(), reply_window: DEFAULT_WINDOW_MS / 1000 });
+  if (p === '/api/voice/updates/ack' && method === 'POST') {
+    const b = await readJson(req);
+    if (b.played === true) noteActivity();
+    const ids = b.all === true ? 'all' : Array.isArray(b.ids) ? b.ids.map(String) : [];
+    return json(res, 200, { ok: true, cleared: clearUpdates(ids) });
+  }
+  // A focused panel claims updates before it reads them aloud by itself, so only one device plays them; release gives
+  // back the ones a barge-in stopped.
+  if (p === '/api/voice/updates/claim' && method === 'POST') {
+    const b = await readJson(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    const client = String(b.client ?? req.headers['x-upa-origin'] ?? '').slice(0, 64);
+    if (!client) throw new HttpError(400, 'client is required');
+    if (b.release === true) return (releaseUpdates(ids, client), json(res, 200, { ok: true }));
+    if (b.exclusive === true && otherClaim(client)) return json(res, 200, { ids: [], busy: true });
+    return json(res, 200, { ids: claimUpdates(ids, client, Date.now(), undefined, b.exclusive === true) });
+  }
+  if (p === '/api/voice/tts' && method === 'POST') {
+    const b = await readJson(req);
+    const text = String(b.text ?? '').trim();
+    if (!text) throw new HttpError(400, 'text is required');
+    const part = Number.isInteger(b.part) && b.part >= 0 ? (b.part as number) : undefined;
+    // The panel aborts a reply's downloads on stop, Repeat or a new reply: drop the request (queued or at Magpie) too.
+    const gone = new AbortController();
+    res.on('close', () => res.writableFinished || gone.abort());
+    const r = await tts(text.slice(0, 4000), typeof b.voice === 'string' ? b.voice : undefined, { part, format: b.format === 'opus' ? 'opus' : 'mp3', signal: gone.signal });
+    res.writeHead(200, {
+      'content-type': r.type,
+      'cache-control': 'no-store',
+      'content-length': String(r.audio.length),
+      // The panel reads how many parts the reply has from the first one, and fetches the rest while it plays.
+      'x-tts-parts': String(r.parts),
+      'x-tts-part': String(r.part),
+      'server-timing': `tts;dur=${r.ttsMs}${r.encodeMs === null ? '' : `, opus;dur=${r.encodeMs}`}`,
+    });
+    return void res.end(r.audio);
+  }
+  if (p === '/api/master/interrupt' && method === 'POST') return (await interruptMaster(), json(res, 200, { ok: true }));
+  if (p === '/api/master/restart' && method === 'POST') return (await restartMaster(), json(res, 200, { ok: true }));
+  if (p === '/api/master/compact' && method === 'POST') return json(res, 200, await requestHousekeeping('compact'));
+  if (p === '/api/master/clear' && method === 'POST') return json(res, 200, await requestHousekeeping('clear'));
+  // The model chip's menu (item 76): the same switch as the switch_model verb, queued until the turn ends.
+  if (p === '/api/master/model' && method === 'POST') {
+    const b = await readJson(req);
+    try {
+      return json(res, 200, requestModelSwitch(b ?? {}, 'ui'));
+    } catch (e) {
+      if (e instanceof ModelSwitchError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  }
+  if (p === '/api/master/screen') return json(res, 200, { screen: await masterSession.screen() });
+
+  m = p.match(/^\/api\/approvals\/([\w-]+)$/);
+  if (m && method === 'POST') {
+    // Only the panel itself decides (panelauth.ts): not a canvas page or tool app with the user's cookie.
+    if (!panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
+    const b = await readJson(req);
+    if (b.decision !== 'approve' && b.decision !== 'changes') throw new HttpError(400, 'decision is approve or changes');
+    const via = b.voice === true ? (b.via === 'chat' ? 'chat' : 'voice') : undefined;
+    return json(res, 200, canvas.decide(m[1], b.decision, b.comment ?? null, b.voice === true, via));
+  }
+
+  // Review mode, from a panel (the agent has the review_mode verb): every panel of this agent follows.
+  if (p === '/api/review-mode' && method === 'POST') {
+    const b = await readJson(req);
+    if (typeof b.on !== 'boolean') throw new HttpError(400, 'on is true or false');
+    return json(res, 200, canvas.setReviewMode(b.on, typeof b.item_id === 'string' ? b.item_id : null, 'user'));
+  }
+
+  m = p.match(/^\/api\/canvas\/([\w-]+)(?:\/(state|send|close|focus|version|review))?$/);
+  if (m) {
+    const [, id, action] = m;
+    if (!action) {
+      const item = canvas.getItem(id);
+      return json(res, 200, { ...canvas.itemView(item), state: item.state });
+    }
+    if (method !== 'POST') throw new HttpError(405, 'POST');
+    // Point & say: the page's DOM snapshot (canvases inlined as images) can be several MB.
+    if (action === 'review') return json(res, 200, await canvas.submitReview(id, await readJson(req, 24 * 1024 * 1024), selfLoad()));
+    const b = await readJson(req);
+    if (action === 'state') return json(res, 200, { state: canvas.setState(id, b.state ?? {}, 'ui', !!b.replace) });
+    if (action === 'send') return (canvas.sendFromCanvas(id, String(b.text ?? ''), b.data, b.image, b.voice === true && panelAuth.fromPanel(req)), json(res, 200, { ok: true }));
+    if (action === 'close') return (canvas.closeItem(id), json(res, 200, { ok: true }));
+    if (action === 'focus') return (canvas.focusItem(id), json(res, 200, { ok: true }));
+    if (action === 'version') return (canvas.setVersion(id, Number(b.n)), json(res, 200, { ok: true }));
+  }
+
+  m = p.match(/^\/api\/workers\/([\w-]+)\/(screen|message|stop)$/);
+  if (m) {
+    const [, id, action] = m;
+    if (action === 'screen') return json(res, 200, { screen: await workers.workerScreen(id) });
+    if (method !== 'POST') throw new HttpError(405, 'POST');
+    if (action === 'message') return json(res, 200, workers.messageWorker(id, String((await readJson(req)).text ?? ''), 'user'));
+    if (action === 'stop') return json(res, 200, await workers.stopWorker(id));
+  }
+
+  // Host workers (on the host, through the launchpad): this agent's own, like the workers above.
+  if (p === '/api/host-workers' && method === 'GET') return (await hostWorkers.refreshHostPanel(), json(res, 200, hostWorkers.hostPanelView()));
+  m = p.match(/^\/api\/host-workers\/([\w.-]{1,64})(?:\/(message|stop))?$/);
+  if (m) {
+    const [, id, action] = m;
+    if (!hostWorkers.hostWorkersEnabled()) throw new HttpError(404, 'host workers are off for this agent');
+    if (!action && method === 'GET') return json(res, 200, await hostWorkers.getHostWorker(id, url.searchParams.get('screen') === '1'));
+    if (method !== 'POST') throw new HttpError(405, 'POST');
+    if (action === 'message') {
+      const text = String((await readJson(req)).text ?? '').trim();
+      if (!text) throw new HttpError(400, 'text is required');
+      const r = await hostWorkers.messageHostWorker(id, text, 'user');
+      void hostWorkers.refreshHostPanel();
+      return json(res, 200, r);
+    }
+    if (action === 'stop') return json(res, 200, await hostWorkers.stopHostWorkerFromPanel(id));
+  }
+
+  if (p === '/api/memory') return json(res, 200, { files: memoryFiles() });
+  if (p === '/api/memory/file') {
+    const rel = url.searchParams.get('path') ?? '';
+    if (method === 'GET') {
+      const f = memoryPath(rel, false);
+      if (!fs.existsSync(f)) throw new HttpError(404, 'not found');
+      return json(res, 200, { path: rel, text: fs.readFileSync(f, 'utf8') });
+    }
+    const f = memoryPath(rel, true);
+    if (method === 'PUT') {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, String((await readJson(req)).text ?? ''));
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'DELETE') return (fs.rmSync(f, { force: true }), json(res, 200, { ok: true }));
+  }
+
+  if (p === '/api/tools') return json(res, 200, { tools: listTools().map(toolSummary) });
+
+  throw new HttpError(404, 'not found');
+}
+
+/** The canvas origin's listener (config.canvasPort, canvasorigin.ts): pages and tool apps under their tokens only. */
+export const createCanvasServer = () => createServer('canvas');
+
+export function createServer(side: 'panel' | 'canvas' = 'panel') {
+  // A 20 minute take uploaded as WAV (~38 MB) on a slow link takes more than Node's default 5 minutes per request.
+  return http.createServer({ requestTimeout: 30 * 60_000 }, (req, res) => {
+    // Panel tabs name themselves (x-upa-origin) so the replies to what they queue are spoken by them alone.
+    const tab = String(req.headers['x-upa-origin'] ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+    if (tab && req.method === 'POST') touchDesk(tab);
+    (tab && side === 'panel' ? origin.run(`panel:${tab}`, () => route(req, res, side)) : route(req, res, side)).catch((e) => {
+      const status = e instanceof HttpError || e instanceof VerbError || e instanceof VoiceError || e instanceof hostWorkers.HostWorkerError ? e.status : e instanceof canvas.CanvasError || e instanceof workers.WorkerError ? 400 : 500;
+      if (status === 500) console.error(`${req.method} ${req.url}:`, e);
+      if (res.headersSent) return void res.end();
+      json(res, status, { error: (e as Error).message });
+    });
+  });
+}
+
+/** WebSocket upgrades: the voice session (GET /api/voice/session), and in Kriya One the phone link. */
+export function attachUpgrades(server: http.Server) {
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {});
+    try {
+      if (oneHosts.upgrade(req, socket, head)) return; // Kriya One: a joined machine's connection (/host/connect)
+      if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
+      // Kriya One: a phone bridge (or the app in agent mode) links here, as it does to the launchpad (onephones.ts).
+      if (one.isOne() && onePhones.upgrade(req, socket, head)) return;
+      refuseUpgrade(socket, 404, 'no WebSocket here');
+    } catch (e) {
+      console.error(`upgrade ${req.url}:`, e);
+      socket.destroy();
+    }
+  });
+}

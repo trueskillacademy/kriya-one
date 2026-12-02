@@ -1,0 +1,170 @@
+# CI: lint and every test suite that runs without Docker, a GPU or a Claude login (CONTRIBUTING.md).
+# Not run here: npm run test:image and npm run test:e2e (they need Docker and real images).
+# By hand only (Actions → CI → Run workflow): the gate is `npm run ci:local` on the maintainers' build machine before a push, which runs
+# the same steps (docs/CI.md). This workflow is the fallback; it spends GitHub Actions minutes.
+name: CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Lint, the unit tests and the tools' tests (~13 min).
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # GitHub's runner has 2 CPUs: with two Chromium files at once tests timed out (the v0.2.0 and v0.3.0 releases
+    # needed reruns). For this job only: 2 test files at once, at most 1 of them with Chromium (scripts/test.mjs).
+    env:
+      KRIYA_TEST_JOBS: 2
+      KRIYA_TEST_BROWSER_JOBS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: System tools (tmux for the sessions, ffmpeg for Opus replies, shellcheck for lint)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg shellcheck
+      - run: npm ci
+      # The agent server won't start without claude on the PATH (the tests stub the master; no login is needed).
+      # The same version as docker/agent.Dockerfile's CLAUDE_CODE_VERSION.
+      - name: Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' docker/agent.Dockerfile)" && claude --version
+      - name: Chromium for the browser tests
+        run: npx playwright-core install --with-deps chromium
+      - run: npm run lint
+      # The unit and tools suites, with coverage (scripts/coverage.mjs; its exit code is the tests'). The partial
+      # result is merged with the browser shards' in the coverage job below.
+      - run: node scripts/coverage.mjs run unit tools --out coverage --partial coverage/partial-unit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-partial-unit
+          path: coverage/partial-unit.json
+          if-no-files-found: ignore
+
+  # The browser tests in three parallel jobs (scripts/test.mjs --shard): one job ran 40 of 95 files in the 30 minutes
+  # (0.4.4); a third of them is ~12 min plus setup.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      KRIYA_TEST_JOBS: 2
+      KRIYA_TEST_BROWSER_JOBS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: System tools (tmux for the sessions, ffmpeg for Opus replies and the audio files)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg
+      - run: npm ci
+      - name: Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' docker/agent.Dockerfile)" && claude --version
+      - name: Chromium for the browser tests
+        run: npx playwright-core install --with-deps chromium
+      - run: node scripts/coverage.mjs run browser --shard ${{ matrix.shard }}/3 --out coverage --partial coverage/partial-browser-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-partial-browser-${{ matrix.shard }}
+          path: coverage/partial-browser-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+
+  # One merged coverage report (server + browser code) from the jobs above: the numbers in the run's summary, the
+  # HTML report as an artifact, and a warning (never a failure) when a number drops below docs/coverage-baseline.json.
+  coverage:
+    needs: [test, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-partial-*
+          path: partials
+          merge-multiple: true
+      - name: Merge, report, compare with the baseline
+        run: |
+          ls partials/*.json >/dev/null 2>&1 || { echo "::warning title=Coverage::no partial results to merge"; exit 0; }
+          node scripts/coverage.mjs report partials/*.json --out coverage --baseline docs/coverage-baseline.json --github
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage/index.html
+            coverage/coverage-summary.json
+            coverage/files
+          if-no-files-found: ignore
+
+  # Modern Web Guidance (developer.chrome.com/docs/modern-web-guidance): legacy web patterns in web/, as warnings.
+  # Never fails the build (~20 s).
+  modern-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    env:
+      MWG_VERSION: 1.0.3
+      DISABLE_TELEMETRY: 1
+      NO_COLOR: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Legacy web patterns in web/ (warnings only; web/vendor and web/pdfview left out)
+        run: |
+          set -uo pipefail
+          work="$RUNNER_TEMP/mwg" && rm -rf "$work" && mkdir -p "$work"
+          rsync -a --exclude /vendor --exclude /pdfview web/ "$work/web/"
+          out="$work/scan.json"
+          if ! (cd "$work" && npx -y "modern-web-guidance@$MWG_VERSION" legacy-scan web/ --json > "$out" 2> "$work/scan.err"); then
+            echo "::warning title=modern-web-guidance::legacy-scan did not run: $(head -c 300 "$work/scan.err" | tr '\n' ' ')"
+            echo "### Modern Web Guidance: the scan did not run" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node --input-type=module - "$out" <<'EOF' || echo "::warning title=modern-web-guidance::the scan's output could not be read"
+          import fs from 'node:fs';
+          const d = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          const data = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+          const prop = (s) => data(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
+          const rows = [];
+          const files = new Map();
+          for (const g of d.guides ?? [])
+            for (const r of g.rules ?? []) {
+              rows.push(`| \`${r.ruleId}\` | ${r.count} | ${String(r.summary).replace(/\|/g, '\\|').replace(/</g, '&lt;')} |`);
+              for (const f of r.findings ?? []) {
+                files.set(f.file, (files.get(f.file) ?? 0) + 1);
+                console.log(`::warning file=${prop(`web/${f.file}`)},line=${f.line},title=${prop(`modern-web-guidance: ${r.ruleId}`)}::${data(`${f.message} (modern-web-guidance retrieve ${g.guideId})`)}`);
+              }
+            }
+          const top = [...files].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20);
+          const md = [
+            `### Modern Web Guidance: ${d.totalFindings} legacy pattern${d.totalFindings === 1 ? '' : 's'} in web/`,
+            '',
+            `${d.scannedFileCount} files scanned (web/vendor and web/pdfview left out), ${d.activeRuleCount} rules of ${d.activeGuideCount} guides. A warning, not a failure: each finding needs a look (its guide says when to keep it).`,
+            '',
+            ...(rows.length ? ['| rule | findings | what |', '|---|---:|---|', ...rows, '', '| file | findings |', '|---|---:|', ...top.map(([f, n]) => `| \`web/${f}\` | ${n} |`)] : ['Nothing found.']),
+            '',
+          ].join('\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          console.log(`modern-web-guidance: ${d.totalFindings} findings in web/ (${d.scannedFileCount} files)`);
+          EOF
+          exit 0

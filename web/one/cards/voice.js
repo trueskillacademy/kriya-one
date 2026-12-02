@@ -1,0 +1,214 @@
+// Kriya One → setup step 4 and Settings → Voice & speech → Voice: in this browser (web/onevoice.js), on the user's
+// speech servers (voiceServers below: the registry's services of Models & services), or off.
+import { browserPanel } from '../../onevoice.js';
+import { toggle } from '../../kit/kit.js';
+import { api } from '../core.js';
+import { reload, render, S } from '../state.js';
+import { busy, h, live, msg, restartNotice, say } from '../ui.js';
+
+/**
+ * next: the setup's "Save and continue" (null in the settings). warm: the setup's own next step when the voice runs in
+ * this browser (the models' download and warm-up), in place of next.
+ * The card is live: it loads its own data (this computer's GPU, the servers' voices and models) and holds choices not
+ * saved yet (and a running mic meter), so a repaint of the page never makes it again; it only takes the services in.
+ */
+export function voiceCard(next, warm = null) {
+  const v = S.voice;
+  // Not chosen yet: in this browser, the default.
+  let mode = v.mode === 'unset' ? (v.effective === 'servers' ? 'servers' : 'browser') : v.mode;
+  // Use my servers: the speech services of Models & services, with a Voice dropdown.
+  const servers = voiceServers();
+  // In the settings its fields are in tabs; the first run (next) shows them one under the other, as before.
+  const panel = browserPanel({ S, h, flat: !!next });
+  const body = () => (mode === 'browser' ? { mode, browser: panel.value() } : { mode, ...servers.value() });
+  // The browser fallback (0.4.7 U11): saved at once, like the services' switches. On by default.
+  const $fbm = msg();
+  const $fallback = h(
+    'div',
+    { class: 'vfallback', 'data-voice-fallback': '', style: 'margin-top:14px;display:grid;gap:4px' },
+    toggle({
+      label: 'When a voice server is down, use this browser’s voice',
+      checked: v.fallback !== false,
+      name: 'voice-fallback',
+      onChange: async (on) => {
+        try {
+          await api('/api/one/voice/fallback', { on });
+          S.voice.fallback = on;
+          say($fbm, on ? 'On: while a server is down, speech runs in this browser (the models download the first time).' : 'Off: while a server is down, voice says so and waits for it.', 'ok');
+        } catch (err) {
+          say($fbm, err.message, 'err');
+          throw err;
+        }
+      },
+    }),
+    h('p', { class: 'muted small' }, 'The models chosen under “In this browser” hear or speak instead, the voice overlay says so once and the title bar while it lasts, and the servers are used again as soon as they answer.'),
+    $fbm,
+  );
+  const $fields = h('div', {}, servers.el, $fallback);
+  const $result = h('div', { class: 'small' });
+  const $m = msg();
+  const $test = h('button', { type: 'button' }, 'Test');
+  const $download = h('button', { type: 'button' }, 'Download now');
+  const $save = h('button', { class: 'primary', type: 'submit' }, next ? 'Save and continue' : 'Save');
+  const radio = (val, title, text, disabled = false) =>
+    h('label', { class: `choice${disabled ? ' off' : ''}` }, h('input', { type: 'radio', name: 'voice-mode', value: val, checked: mode === val, disabled, onchange: () => ((mode = val), sync()) }), h('span', {}, h('b', {}, title), h('span', { class: 'muted small' }, text)));
+  const sync = () => {
+    $fields.hidden = mode !== 'servers';
+    panel.el.hidden = mode !== 'browser';
+    $download.hidden = mode !== 'browser';
+    $test.hidden = mode === 'off';
+  };
+  $download.addEventListener('click', () =>
+    busy($download, async () => {
+      say($m, 'Downloading the models into this browser…');
+      try {
+        await panel.download();
+        say($m, 'Downloaded. Save to use them.', 'ok');
+      } catch (err) {
+        say($m, `Couldn’t load the models: ${err.message}`, 'err');
+      }
+    }),
+  );
+  $test.addEventListener('click', () =>
+    busy($test, async () => {
+      if (mode === 'browser') {
+        say($m, 'Testing in this browser: it says a line, then hears it back…');
+        try {
+          await panel.test();
+          say($m, 'Both work in this browser.', 'ok');
+        } catch (err) {
+          say($m, `The test failed: ${err.message}`, 'err');
+        }
+        return;
+      }
+      say($m, 'Testing: the TTS says a line, the ASR hears it back…');
+      $result.replaceChildren();
+      try {
+        const r = await api('/api/one/voice/test', body());
+        const line = (what, c) => (c ? h('p', {}, h('span', { class: `pill ${c.ok ? 'ok' : ''}` }, c.ok ? 'OK' : 'Failed'), ` ${what}: `, c.ok ? `${c.ms} ms${c.text !== undefined ? ` · heard “${c.text}”` : ''}${c.note ? ` (${c.note})` : ''}` : c.error) : null);
+        $result.replaceChildren(...[line('Text-to-speech', r.tts), line('Speech-to-text', r.asr)].filter(Boolean));
+        say($m, r.ok ? 'Both answered.' : 'Something didn’t answer: check the address.', r.ok ? 'ok' : 'err');
+      } catch (err) {
+        say($m, err.message, 'err');
+      }
+    }),
+  );
+  sync();
+  const $card = h(
+    'form',
+    {
+      class: 'card',
+      onsubmit: (e) => {
+        e.preventDefault();
+        busy($save, async () => {
+          try {
+            const r = await api('/api/one/voice', body());
+            await reload();
+            if (r.restart) return restartNotice($m);
+            // Setup, voice in this browser: the models download and warm up now (web/one/setup.js voiceWarmCard), so
+            // the chat never opens on cold ones.
+            if (warm && mode === 'browser') return warm();
+            if (next) return next();
+            // A new address saved is a service now: the picker shows it. Then the page (the header, the nav's hint), then the result.
+            servers.saved();
+            render();
+            say($m, 'Saved.', 'ok');
+          } catch (err) {
+            say($m, err.message, 'err');
+          }
+        });
+      },
+    },
+    h('h2', {}, 'Voice'),
+    h('p', { class: 'muted small' }, 'Talk to the assistant and hear it answer. By default the speech models run in your browser, on this computer: no voice servers to set up.'),
+    radio('browser', 'In this browser (default)', 'Speech-to-text and speech run in the browser you use Kriya One in (WebGPU, or WASM without a GPU). The models download once.'),
+    panel.el,
+    radio('servers', 'Voice servers', 'Your speech-to-text and text-to-speech servers (Models & services), on your network or this machine (localhost works): speech-to-text over the Kriya speech protocol (POST /v1/transcribe) or an OpenAI-compatible API (POST /v1/audio/transcriptions); text-to-speech over POST /v1/tts and GET /v1/voices; GET /health.'),
+    $fields,
+    radio('off', 'Off', 'Type only. You can turn voice on later in the settings.'),
+    h('div', { class: 'row' }, $download, $test, $save),
+    $result,
+    $m,
+  );
+  return live($card, () => servers.refresh());
+}
+
+// ---------------------------------------------------------------- the voice card's servers
+// Their styles (.vpick, .uses) come with web/one/cards/services.js.
+
+/**
+ * The speech servers for "Use my servers": for each of ASR and TTS, one of the registry's services (or a new
+ * address), with the TTS's Voice from GET /v1/voices and the ASR's model from GET /v1/models when it lists them.
+ * value(): { asr: {id, model?} | {url, token?}, tts: {id, voice?} | {url, token?, voice?} } for POST /api/one/voice.
+ */
+function voiceServers() {
+  const list = (kind) => (S.services ?? []).filter((s) => s.kind === kind);
+  const pick = (kind, title) => {
+    const cur = S.voice[kind];
+    const options = (on) => [...list(kind).map((s) => h('option', { value: s.id, selected: s.id === on }, `${s.label} · ${s.url}`)), h('option', { value: '', selected: on === '' || !list(kind).length }, 'A new address…')];
+    const listed = () => JSON.stringify(list(kind).map((s) => [s.id, s.label, s.url]));
+    let drawn = listed();
+    const $sel = h('select', { name: `${kind}-service`, 'aria-label': `${title} server` }, options(cur?.id));
+    const $url = h('input', { type: 'url', name: `${kind}-url`, placeholder: kind === 'asr' ? 'http://10.0.0.20:8150' : 'http://10.0.0.20:8160', 'aria-label': `${title} URL` });
+    const $tok = h('input', { type: 'password', name: `${kind}-token`, autocomplete: 'off', placeholder: '(optional)', 'aria-label': `${title} token` });
+    const $new = h('div', { class: 'grid2' }, h('label', {}, `${title} URL`, $url), h('label', {}, 'Token ', $tok));
+    // TTS: the voice; ASR: the model/language. A dropdown when the server lists them, else a box.
+    const what = kind === 'tts' ? 'Voice' : 'Language / model';
+    const saved = kind === 'tts' ? cur?.voice ?? '' : cur?.model ?? '';
+    const $drop = h('select', { name: kind === 'tts' ? 'tts-voice-pick' : 'asr-model-pick', 'aria-label': what });
+    const $box = h('input', { name: kind === 'tts' ? 'tts-voice' : 'asr-model', placeholder: '(the server’s default)', value: saved, 'aria-label': what });
+    const $note = h('span', { class: 'muted small' });
+    const fill = (items, def) => {
+      const keep = $drop.value || saved;
+      $drop.replaceChildren(h('option', { value: '' }, def ? `The server’s default (${def})` : 'The server’s default'), ...items.map((v) => h('option', { value: v.id, selected: v.id === keep }, v.label && v.label !== v.id ? `${v.id} · ${v.label.split(' · ').slice(1).join(' · ')}`.replace(/ · $/, '') : v.id)));
+      $drop.hidden = !items.length;
+      $box.hidden = !!items.length;
+      $note.textContent = items.length ? `${items.length} from the server` : '';
+    };
+    const load = async () => {
+      const id = $sel.value;
+      $new.hidden = !!id;
+      if (!id) return fill([], null);
+      try {
+        const r = kind === 'tts' ? await api(`/api/one/services/${id}/voices`) : await api(`/api/one/services/${id}/models`);
+        if (!r.ok) return fill([], null), ($note.textContent = r.error);
+        fill(kind === 'tts' ? r.voices : r.models.map((m) => ({ id: m, label: m })), kind === 'tts' ? r.default : null);
+      } catch (err) {
+        fill([], null);
+        $note.textContent = err.message;
+      }
+    };
+    $sel.addEventListener('change', load);
+    fill([], null);
+    load();
+    // The services changed (Models & services): the same picker with the new list, the choice kept.
+    const refresh = () => {
+      if (listed() === drawn) return;
+      drawn = listed();
+      const keep = $sel.value;
+      $sel.replaceChildren(...options(keep));
+      if ($sel.value !== keep) load();
+    };
+    // Saved with a new address: it is one of the services now, and the one in use.
+    const savedNow = () => {
+      refresh();
+      const id = S.voice[kind]?.id;
+      if ($sel.value || !$url.value.trim() || !id || !list(kind).some((s) => s.id === id)) return;
+      $sel.value = id;
+      $url.value = $tok.value = '';
+      load();
+    };
+    const el = h('div', { class: 'vpick', 'data-pick': kind }, h('label', {}, `${title} server`, $sel), $new, h('label', {}, what, $drop, $box, $note));
+    const value = () => {
+      const v = !$drop.hidden ? $drop.value : $box.value.trim();
+      const extra = kind === 'tts' ? { voice: v } : { model: v };
+      if ($sel.value) return { id: $sel.value, ...extra };
+      if (!$url.value.trim()) return undefined;
+      return { url: $url.value.trim(), ...($tok.value ? { token: $tok.value } : {}), ...(v ? extra : {}) };
+    };
+    return { el, value, refresh, saved: savedNow };
+  };
+  const asr = pick('asr', 'Speech-to-text (ASR)');
+  const tts = pick('tts', 'Text-to-speech (TTS)');
+  return { el: h('div', { class: 'uses', 'data-voice-servers': '' }, tts.el, asr.el, h('p', { class: 'muted small' }, 'All your services are in Models & services, where you can add more.')), value: () => ({ asr: asr.value(), tts: tts.value() }), refresh: () => (asr.refresh(), tts.refresh()), saved: () => (asr.saved(), tts.saved()) };
+}

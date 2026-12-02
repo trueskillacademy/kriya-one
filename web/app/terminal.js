@@ -1,0 +1,65 @@
+// The Terminal view: a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
+// that the workers' detail uses too (termBox, termPoller).
+import { followScroll } from '/ui/kit/live.js';
+import { api } from '/ui/app/api.js';
+import { registerView, setViewTimer } from '/ui/app/canvas.js';
+import { $body, h } from '/ui/app/dom.js';
+import { S } from '/ui/app/state.js';
+
+/**
+ * A terminal screen in its own scroll box: { el, term, follow, set(text) }. It follows new output only while the
+ * reader is at the bottom; scrolled up it stays put and a "Jump to latest" pill shows (web/kit/live.js). set(text)
+ * appends when the new screen continues the old one, leaves the DOM alone when nothing changed, and replaces the text
+ * only when the screen was redrawn.
+ */
+export function termBox(label = 'Terminal output') {
+  // Focusable, so the keyboard can scroll it; a region, not a live one: its output is not read out as it streams.
+  const term = h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': label }, '…');
+  const el = h('div', { class: 'k-follow term-box' }, term);
+  const follow = followScroll(term, { pill: true });
+  let shown = null;
+  const set = (text) => {
+    if (text === shown) return;
+    follow.update(() => {
+      if (shown && text.startsWith(shown)) term.append(text.slice(shown.length));
+      else term.textContent = text;
+    });
+    shown = text;
+  };
+  return { el, term, follow, set };
+}
+
+/** A poll that mirrors a tmux screen into a termBox (the assistant's here, a worker's in workers.js). */
+export function termPoller(box, fetchScreen, empty = '(no session)') {
+  return async () => {
+    const screen = await fetchScreen();
+    if (screen === null) return;
+    box.set(screen.trimEnd() || empty);
+  };
+}
+
+// The view stays mounted while it is open: a repaint of the canvas (new state, a reconnect) keeps the box, its text
+// and where the reader is.
+let view = null; // { el, box, poll, tmux }
+function renderTerminal() {
+  const tmux = S.config.tmux ?? '';
+  if (!view || view.tmux !== tmux) {
+    view?.box.follow.destroy();
+    const box = termBox('The assistant’s terminal (read-only)');
+    view = {
+      tmux,
+      box,
+      el: h('div', { class: 'view term-wrap' },
+        h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+        box.el),
+      poll: termPoller(box, async () => (await api('/api/master/screen').catch(() => null))?.screen ?? null, '(not running)'),
+    };
+  }
+  if (view.el.parentNode !== $body) {
+    $body.replaceChildren(view.el);
+    view.box.follow.toBottom(); // back in the page: at the newest output again
+  }
+  view.poll();
+  setViewTimer(setInterval(view.poll, 1500));
+}
+registerView('terminal', renderTerminal);

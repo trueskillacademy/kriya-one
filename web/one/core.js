@@ -1,0 +1,90 @@
+// Kriya One's setup and Settings page: its panel token and every call to the server. Every change carries the page's
+// panel token (server/panelauth.ts), so a canvas page with the cookie can't make one. No DOM is built here.
+
+export const nativeFetch = window.fetch.bind(window);
+let token = '';
+{
+  const m = document.querySelector('meta[name="upa-panel"]');
+  if (m) {
+    token = window.top === window ? m.getAttribute('content') || '' : '';
+    m.remove();
+  }
+}
+
+// A top-level page without a token but under a service worker: an older worker served it with its own fetch(), which
+// the server doesn't count as a navigation (Kriya One before navigation preload). The new worker takes over at once
+// (skipWaiting, clients.claim); load the page once more through it. At most once in 20 s.
+if (!token && window.top === window && navigator.serviceWorker?.controller) {
+  let recent = true;
+  try {
+    recent = Date.now() - Number(sessionStorage.getItem('kriya-sw-renew-at') || 0) < 20_000;
+    if (!recent) sessionStorage.setItem('kriya-sw-renew-at', String(Date.now()));
+  } catch {}
+  if (!recent) {
+    const sw = navigator.serviceWorker;
+    const go = () => location.reload();
+    sw.addEventListener('controllerchange', go, { once: true });
+    sw.getRegistration().then((r) => r?.update()).catch(() => {});
+    setTimeout(go, 3000);
+  }
+}
+
+export async function api(path, body, method = body === undefined ? 'GET' : 'POST', raw = null) {
+  const headers = { 'x-upa-panel': token };
+  if (raw) headers['content-type'] = raw.type || 'application/octet-stream';
+  else if (body !== undefined) headers['content-type'] = 'application/json';
+  const r = await nativeFetch(path, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), credentials: 'same-origin' });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) location.href = '/login';
+  // The server no longer knows this page's token (it restarted, or the page is a day old): load the page again for a
+  // new one, once; the change is made again after (the note says so).
+  if (r.status === 403 && j.code === 'panel-token' && renewToken('Your last change was not saved: make it again.')) await new Promise(() => {});
+  if (!r.ok) throw new Error(j.error || `failed (${r.status})`);
+  return j;
+}
+
+// The panel token lives in the server's memory only (server/panelauth.ts): a restart (an upgrade, a new engine, the
+// firewall) forgets it while this page stays open (the installed app's window). The page then loads itself again,
+// a real navigation that gets a new token, and says why. Never twice within 20 s (no reload loop).
+const RENEW_AT = 'kriya-one-renew-at';
+const RENEW_NOTE = 'kriya-one-renew-note';
+function renewToken(note) {
+  if (!token) return false; // a framed page has no token by design: nothing to renew
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RENEW_AT) || 0) < 20_000) return false;
+    sessionStorage.setItem(RENEW_AT, String(Date.now()));
+    sessionStorage.setItem(RENEW_NOTE, note || ' ');
+  } catch {
+    return false;
+  }
+  location.reload();
+  return true;
+}
+/** The note renewToken left for the page it then loaded again ('' when there is none). Read once: it is removed. */
+export function takeRenewNote() {
+  let note = '';
+  try {
+    note = sessionStorage.getItem(RENEW_NOTE) || '';
+    sessionStorage.removeItem(RENEW_NOTE);
+  } catch {}
+  return note;
+}
+// Shown again (the app's window comes back to the front, the tab is picked): is the token still good? If not, load
+// the page now, before a change is made, rather than at Save.
+let lastCheck = 0;
+async function checkToken() {
+  if (!token || document.visibilityState !== 'visible' || Date.now() - lastCheck < 10_000) return;
+  lastCheck = Date.now();
+  try {
+    const r = await nativeFetch('/api/one/panel', { headers: { 'x-upa-panel': token }, credentials: 'same-origin' });
+    if (r.ok && (await r.json()).panel === false) renewToken('');
+  } catch {
+    // the server is away: the next look asks again
+  }
+}
+document.addEventListener('visibilitychange', checkToken);
+addEventListener('focus', checkToken);
+addEventListener('online', checkToken);
+
+/** A fetch with the page's panel token, for the header's chips (web/onechrome.js, web/voicechip.js). */
+export const panelCall = (path, init = {}) => nativeFetch(path, { ...init, headers: { ...(init.headers ?? {}), 'x-upa-panel': token } });

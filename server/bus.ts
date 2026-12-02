@@ -1,0 +1,71 @@
+import { EventEmitter } from 'node:events';
+import type { RateLimits } from './usage.ts';
+
+// Live events for the UI (sent over SSE). Payloads are small; the UI refetches /api/state when it needs more.
+
+export type UpaEvent =
+  | { type: 'chat'; message: ChatMessage }
+  | { type: 'chat.update'; message: ChatMessage }
+  | { type: 'chat.reset'; messages: ChatMessage[] }
+  | { type: 'master'; status: SessionView }
+  | { type: 'activity'; who: string; text: string; tool?: string }
+  | { type: 'canvas'; items: unknown[]; focus: string | null; review: unknown }
+  | { type: 'canvas.state'; itemId: string; state: unknown; from: 'agent' | 'ui' }
+  | { type: 'approval'; approval: unknown }
+  | { type: 'workers'; workers: unknown[] }
+  | { type: 'host-workers'; note: string | null; workers: unknown[]; approvals: unknown[] }
+  | { type: 'tools' }
+  | { type: 'updates'; count: number; cleared?: string[] }
+  | { type: 'unheard'; count: number; agent: string | null } // item 78: held replies (unheard.ts)
+  | { type: 'watchdog'; watchdog: Record<string, unknown> }
+  | { type: 'browser-handoff'; handoff: Record<string, unknown> }
+  // A reply's SAY line as soon as the transcript has it, before the turn ends (voice.ts earlySay): the panel that
+  // will read the reply starts speaking it now; the chat message that follows has the same say and isn't read again.
+  | { type: 'say.early'; say: string; meta: Record<string, unknown> }
+  // An audio file being made (audiorender.ts): a panel tab renders it with the in-browser voice.
+  | { type: 'audio.job'; job: Record<string, unknown> }
+  // A presenter button from a machine's Kriya Host (oneclicker.ts); to: the one panel tab that acts on it (null: all).
+  | { type: 'clicker'; machine: string; label: string; ev: Record<string, unknown>; to: string | null }
+  // Open the user's Help at a section (help.ts, the help_lookup verb's open: true; web/help/help.js).
+  | { type: 'help'; link: string };
+
+export interface ChatMessage {
+  id: string;
+  ts: string;
+  role: 'user' | 'assistant' | 'event' | 'activity';
+  text: string;
+  // Extra structure for cards: approvals, workers, canvas links, attachments.
+  meta?: Record<string, unknown>;
+}
+
+export interface SessionView {
+  name: string;
+  status: 'stopped' | 'starting' | 'idle' | 'working' | 'attention' | 'exited';
+  activity: string | null;
+  waitingFor: string | null;
+  model: string | null;
+  contextPct: number | null;
+  costUsd: number | null;
+  // Claude plan usage limits (Pro/Max logins), sanitized: server/usage.ts.
+  rateLimits: RateLimits | null;
+  inbox?: number;
+  // Housekeeping in progress: compacting or clearing the conversation.
+  op?: 'compacting' | 'clearing' | 'switching' | null;
+  // Claude: the model id and effort it runs on, and a model switch waiting to run (item 76; waitsFor: what holds it).
+  modelId?: string;
+  effort?: string;
+  switchPending?: { label: string; effort: string; waitsFor: string | null } | null;
+  // The master's harness (item 46): which one, "Claude" / "Codex · <model>" / "Local · <model>", and a Codex note.
+  harness?: string;
+  harnessLabel?: string;
+  midTurn?: string;
+}
+
+class Bus extends EventEmitter {
+  publish(e: UpaEvent) {
+    this.emit('event', e);
+  }
+}
+
+export const bus = new Bus();
+bus.setMaxListeners(100);

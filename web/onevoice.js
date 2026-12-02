@@ -1,0 +1,369 @@
+// Kriya One's "In this browser" voice choices, for the /setup Voice step and Settings → Voice (web/one.js): four
+// speech-to-text (lightest first) and three speech cards (what each is, its download, the memory it takes, "Recommended for this
+// computer"), what this computer has (its GPU, and the RAM the user says), the device, turn-taking, Download now with
+// a progress bar, and a Test that speaks a line here and hears it back here.
+
+import * as bv from './browservoice.js';
+import { ASR_CHOICES, ASR_MODELS, BASE_ASR, betterAsr, calibrateMicDb, dtypeKey, MIC_DB_MAX, MIC_DB_MIN, recommend, recommendAsr, slowAsr, TTS_MODELS, WHISPER_LANGUAGES } from './browservoicelib.js';
+import { meter, micMinDb, setMicMinDb } from './miclevel.js';
+import { tabs } from './kit/kit.js';
+import { patch } from './kit/live.js';
+
+const TIERS = [
+  ['light', 'Light'],
+  ['standard', 'Standard'],
+  ['high', 'High'],
+];
+const TEST_LINE = 'Hello from Kriya One. Your meeting with Acme Bakes is at ten thirty.';
+const gb = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`);
+
+/** Point web/browservoice.js at the saved "In this browser" settings (/api/one/state), e.g. to warm them up. */
+export function configureBrowserVoice(S) {
+  bv.configure({ engine: 'browser', browser: { ...(S.voice.browser ?? {}) }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, mirror: S.voice.mirror?.on !== false });
+}
+
+let probed = null;
+const probeOnce = () => (probed ??= bv.probe());
+
+function savedRam() {
+  try {
+    return Number(localStorage.getItem('kriya-one.ram-gb')) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The browser choices as a block of the Voice card. S: /api/one/state; h: web/one/ui.js's element helper. value() → the
+ * {asr, tts, ttsVoice, device, language, autoStop, handsFree} to save.
+ */
+// The tab of "In this browser" that was open last (kept while the page lives, nowhere else).
+let lastTab = 'asr';
+
+/**
+ * "In this browser": the models and how the voice listens. In the settings it is four tabs (Speech-to-text | Speech |
+ * Listening | Advanced; web/kit tabs); `flat: true` (the first run) shows the same fields one under the other. The
+ * fields, their names and value() are the same either way.
+ */
+export function browserPanel({ S, h, flat = false }) {
+  const cur = { ...(S.voice.browser ?? {}) };
+  let ram = savedRam();
+  const $root = h('div', { class: `bv${flat ? '' : ' bv-tabs'}` });
+  const $pan = Object.fromEntries(['asr', 'tts', 'listen', 'adv'].map((id) => [id, h('div', { class: 'bv-pane', 'data-pane': id })]));
+  const $tabs = flat ? null : tabs({ label: 'Voice in this browser', name: 'bv', selected: /\/mic-level$/.test(location.hash) ? 'listen' : lastTab, onChange: (id) => (lastTab = id), tabs: [
+    { id: 'asr', label: 'Speech-to-text', icon: 'mic', panel: $pan.asr },
+    { id: 'tts', label: 'Speech', icon: 'volume-2', panel: $pan.tts },
+    { id: 'listen', label: 'Listening', icon: 'sliders-horizontal', panel: $pan.listen },
+    { id: 'adv', label: 'Advanced', icon: 'settings', panel: $pan.adv },
+  ] });
+  if ($tabs) $root.append($tabs);
+  // A deep link to the mic level (#settings/voice/mic-level) while the card is on the page: its tab, in view.
+  // (It removes itself once this panel has left the page.)
+  if ($tabs) addEventListener('hashchange', function onHash() {
+    if (!$root.isConnected) return removeEventListener('hashchange', onHash);
+    if (/\/mic-level$/.test(location.hash)) ($tabs.select('listen'), micBox.el.scrollIntoView({ block: 'center' }));
+  });
+  const $hw = h('p', { class: 'small muted' }, 'Looking at this computer…');
+  const $bar = h('div', { class: 'qbar', hidden: true }, h('i', { style: 'width:0%' }));
+  const $prog = h('p', { class: 'small muted' });
+  const $res = h('div', { class: 'small' });
+  let hw = { gpu: null, deviceMemory: navigator.deviceMemory ?? null, device: 'wasm', gflops: null, mac: false };
+  // Speech-to-text's "Recommended for this computer" (0.4.8): Moonshine base, Fluid Speech Mini on a Mac with Apple
+  // silicon, Whisper for another language (the GPU, its self-test and the RAM pick which).
+  const asrRec = () => recommendAsr({ gpu: hw.gpu, gflops: hw.gflops, language: cur.language ?? 'en', ramGb: ram, deviceMemory: hw.deviceMemory, measured: bv.measuredSpeeds(), mac: hw.mac });
+
+  const deviceFor = () => (cur.device === 'auto' ? hw.device : cur.device);
+  const sizeOf = (m) => m.mb[dtypeKey(m, deviceFor(), hw.gpu?.f16 !== false)] ?? m.mb.wasm ?? m.mb.webgpu;
+  const memOf = (m) => {
+    const r = m.ramMb ?? {};
+    const v = r[dtypeKey(m, deviceFor(), hw.gpu?.f16 !== false)] ?? r[deviceFor()];
+    return v ? `≈ ${gb(v)} memory while loaded` : `≈ ${gb(sizeOf(m) * 1.6)} memory while loaded`;
+  };
+  const mirrored = (id) => {
+    const x = S.voice.mirror?.models?.[id];
+    return x && x.files && x.have === x.files ? 'on this server' : x?.have ? `on this server in part (${x.have}/${x.files})` : '';
+  };
+
+  const cards = (kind, table, key) => {
+    const rec = recommend({ gpu: hw.gpu, deviceMemory: hw.deviceMemory, ramGb: ram }).tier;
+    const recId = kind === 'asr' ? asrRec().id : null;
+    const isRec = (id, tier) => (kind === 'asr' ? id === recId : tier === rec);
+    // Speech-to-text: the English choices lightest first (ASR_CHOICES), the Whispers under "More models".
+    const byTier = kind === 'asr' ? ASR_CHOICES.map(([id, label]) => [null, label, [id, table[id]]]) : TIERS.map(([tier, tierLabel]) => [tier, tierLabel, Object.entries(table).find(([, m]) => m.tier === tier)]).filter((x) => x[2]);
+    const extra = kind === 'asr' ? Object.entries(table).filter(([id]) => !ASR_CHOICES.some(([c]) => c === id)) : Object.entries(table).filter(([, m]) => !m.tier);
+    const card = ([id, m], tierLabel, tier) => {
+      const gpuOnly = m.needsGpu && deviceFor() !== 'webgpu';
+      const instead = gpuOnly && kind === 'asr' && m.fallback ? ASR_MODELS[m.fallback]?.label : null;
+      return h(
+        'label',
+        { class: `choice vcard${gpuOnly ? ' warn' : ''}`, 'data-model': id, 'data-key': `${kind}-${id}` },
+        h('input', { type: 'radio', name: `bv-${kind}`, value: id, checked: cur[key] === id, onchange: () => ((cur[key] = id), draw()) }),
+        h(
+          'span',
+          {},
+          h('span', { class: 'vtier' }, tierLabel ?? 'Other', isRec(id, tier) ? h('span', { class: 'pill ok rec' }, 'Recommended for this computer') : null),
+          h('b', {}, m.label),
+          h('span', { class: 'muted small' }, m.note),
+          h('span', { class: 'small' }, `${gb(sizeOf(m))} download · ${memOf(m)}`),
+          h('span', { class: 'small muted' }, m.languages === 'many' ? 'Many languages (Hindi, Kannada, Tamil… less accurate than English)' : m.languageNote ?? 'English only'),
+          gpuOnly ? h('span', { class: 'small warn-text' }, instead ? `Needs WebGPU: without it, ${instead} hears instead` : 'Needs WebGPU to be usable: very slow on WASM') : null,
+          m.licence ? h('span', { class: 'small muted' }, `Licence: ${m.licence}`) : null,
+          mirrored(id) ? h('span', { class: 'small muted' }, `✓ ${mirrored(id)}`) : null,
+        ),
+      );
+    };
+    // Speech-to-text's first card: Automatic, the model recommended for each browser (the default for a new install).
+    const auto = kind === 'asr'
+      ? h(
+          'label',
+          { class: 'choice vcard vauto', 'data-model': 'auto', 'data-key': 'asr-auto' },
+          h('input', { type: 'radio', name: 'bv-asr', value: 'auto', checked: (cur.asr ?? 'auto') === 'auto', onchange: () => ((cur.asr = 'auto'), draw()) }),
+          h('span', {}, h('span', { class: 'vtier' }, 'Automatic'), h('b', {}, `The best for each browser: here ${ASR_MODELS[recId]?.label ?? recId}`), h('span', { class: 'muted small' }, `${asrRec().why.replace(/^./, (c) => c.toUpperCase())}. Another computer or phone on your network gets the one that suits it.`)),
+        )
+      : null;
+    return h(
+      'div',
+      { class: 'vgroup' },
+      auto,
+      h('div', { class: 'vcards' }, byTier.map(([tier, tl, e]) => card(e, tl, tier))),
+      extra.length ? h('details', { open: extra.some(([id]) => id === cur[key]) || undefined }, h('summary', { class: 'small' }, 'More models'), h('div', { class: 'vcards' }, extra.map((e) => card(e, null, null)))) : null,
+    );
+  };
+
+  function draw() {
+    const asrM = ASR_MODELS[cur.asr] ?? ASR_MODELS[asrRec().id] ?? ASR_MODELS['moonshine-base'];
+    // A model chosen before 0.4.8 (or by hand) when a better one runs here: say so, with a one-click switch.
+    const better = betterAsr(cur.asr ?? 'auto', asrRec());
+    const $better = better
+      ? h('p', { class: 'msg', 'data-key': 'asr-better', role: 'status' }, `A better speech-to-text model is available for this computer: ${ASR_MODELS[better.id].label} (${better.why}). `, h('button', { type: 'button', class: 'small-btn', name: 'asr-use-better', onclick: () => ((cur.asr = 'auto'), draw()) }, 'Use the recommended model'))
+      : null;
+    // A heavy model that ran slowly here, or stalled (its real takes): one line, with the switch to Moonshine base.
+    const asrHere = (cur.asr ?? 'auto') === 'auto' ? asrRec().id : cur.asr;
+    const slow = slowAsr(asrHere, bv.measuredSpeeds(), bv.stalledAsr());
+    const $slow = slow && !better ? h('p', { class: 'msg', 'data-key': 'asr-slow', role: 'status' }, `${slow.text}. `, h('button', { type: 'button', class: 'small-btn', name: 'asr-use-base', onclick: () => ((cur.asr = BASE_ASR), draw()) }, 'Use Moonshine base')) : null;
+    const ttsM = TTS_MODELS[cur.tts] ?? Object.values(TTS_MODELS)[0];
+    const $ram = h(
+      'select',
+      { 'aria-label': 'This computer’s RAM', onchange: (e) => ((ram = Number(e.target.value) || null), saveRam(ram), draw()) },
+      [['', 'Not sure'], ['4', '4 GB'], ['8', '8 GB'], ['16', '16 GB'], ['32', '32 GB'], ['64', '64 GB or more']].map(([v, l]) => h('option', { value: v, selected: String(ram ?? '') === v || undefined }, l)),
+    );
+    const $device = h(
+      'select',
+      { 'aria-label': 'Where the models run', onchange: (e) => ((cur.device = e.target.value), draw()) },
+      [['auto', `Automatic (${hw.device === 'webgpu' ? 'WebGPU here' : 'WASM here'})`], ['webgpu', 'WebGPU (the GPU)'], ['wasm', 'WASM (the CPU)']].map(([v, l]) => h('option', { value: v, selected: cur.device === v || undefined }, l)),
+    );
+    const voices = Object.entries(ttsM.voices ?? {});
+    const $voice = h(
+      'select',
+      { 'aria-label': 'Voice', onchange: (e) => (cur.ttsVoice = e.target.value) },
+      voices.map(([v, l], i) => h('option', { value: v, selected: cur.ttsVoice ? cur.ttsVoice === v : i === 0 }, l)),
+    );
+    const $lang = h('select', { 'aria-label': 'Language', onchange: (e) => ((cur.language = e.target.value), draw()) }, Object.entries(WHISPER_LANGUAGES).map(([v, l]) => h('option', { value: v, selected: cur.language === v || undefined }, l)));
+    const check = (k, label, sub) => h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
+    const note = h('p', { class: 'small muted' }, 'The models download once, from Kriya One’s own copy when it has one (else from Hugging Face), and stay in this browser. Nothing you say leaves this computer.');
+    const part = {
+      top: [h('p', { class: 'small', 'data-key': 'bv-computer' }, h('b', {}, 'This computer')), $hw, h('label', { 'data-key': 'bv-ram' }, 'Its memory (RAM)', $ram)],
+      asr: [$better, $slow, cards('asr', ASR_MODELS, 'asr'), asrM.kind === 'whisper' || (cur.asr ?? 'auto') === 'auto' ? h('label', { 'data-key': 'bv-lang' }, 'Language you speak', $lang) : null],
+      tts: [cards('tts', TTS_MODELS, 'tts'), voices.length > 1 ? h('label', { 'data-key': 'bv-voice' }, 'Voice', $voice) : null],
+      device: [h('label', { 'data-key': 'bv-device' }, 'Where the models run', $device)],
+      listen: [
+        check('autoStop', 'Stop when I stop talking', 'a pause of about a second sends what you said (the VAD), no second press'),
+        check('handsFree', 'Listen for my voice', 'hands-free: no button at all, talk any time (each browser can turn it off in the voice menu)'),
+        micBox.el,
+      ],
+    };
+    // In place (web/kit/live.js): a model picked, the RAM or the device changed keeps the focus where it is.
+    if (flat) return patch($root, [...part.top, h('h3', {}, 'Speech-to-text'), ...part.asr, h('h3', {}, 'Speech'), ...part.tts, ...part.device, ...part.listen, note]);
+    patch($pan.asr, part.asr);
+    patch($pan.tts, part.tts);
+    patch($pan.listen, part.listen);
+    patch($pan.adv, [...part.top, ...part.device, note]);
+  }
+
+  const micBox = micLevelBox(h);
+
+  function saveRam(v) {
+    try {
+      if (v) localStorage.setItem('kriya-one.ram-gb', String(v));
+      else localStorage.removeItem('kriya-one.ram-gb');
+    } catch {}
+  }
+
+  probeOnce().then(async (p) => {
+    hw = { ...p, gflops: null };
+    const g = p.gpu;
+    const say = () =>
+      ($hw.textContent = `${g ? (p.device === 'webgpu' ? `WebGPU on ${g.vendor || 'a GPU'} ${g.architecture}${g.f16 ? ' (fp16)' : ''}${hw.gflops ? ` · GPU self-test ${hw.gflops.toLocaleString('en')} GFLOP/s` : ''}` : `WebGPU is software-only (${g.architecture}): WASM`) : 'No WebGPU in this browser: WASM (slower)'} · the browser says ${p.deviceMemory ? `${p.deviceMemory >= 8 ? '8 GB or more' : `${p.deviceMemory} GB`}` : 'nothing about its'} memory`);
+    say();
+    draw();
+    // The WebGPU self-test (a fraction of a second, once per GPU): how fast it is decides Whisper large or base.
+    if (p.device === 'webgpu') {
+      hw.gflops = await bv.gpuBench().catch(() => null);
+      say();
+      draw();
+    }
+  });
+  draw();
+
+  // ---- Download now, and Test ----
+  const configure = () => bv.configure({ engine: 'browser', browser: { ...cur }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, mirror: S.voice.mirror?.on !== false });
+  const sizes = {};
+  bv.onLoad((d) => {
+    if (d.total) sizes[d.file] = { loaded: d.loaded ?? 0, total: d.total };
+    if (d.done && sizes[d.file]) sizes[d.file].loaded = sizes[d.file].total;
+    const all = Object.values(sizes);
+    const t = all.reduce((a, x) => a + x.total, 0);
+    const l = all.reduce((a, x) => a + x.loaded, 0);
+    if (!t) return;
+    $bar.hidden = false;
+    $bar.firstChild.style.width = `${Math.round((100 * l) / t)}%`;
+    $prog.textContent = `Downloading ${d.what === 'asr' ? 'speech-to-text' : d.what === 'tts' ? 'speech' : 'the VAD'}: ${gb(l / 1e6)} of ${gb(t / 1e6)}`;
+  });
+  async function download() {
+    configure();
+    await bv.engine({ device: cur.device });
+    const t0 = performance.now();
+    const a = await bv.load('asr', cur.asr);
+    const t = await bv.load('tts', cur.tts);
+    await bv.load('vad');
+    $prog.textContent = `Ready in ${((performance.now() - t0) / 1000).toFixed(1)} s: speech-to-text on ${a.device.toUpperCase()}, speech on ${t.device.toUpperCase()}. Next time they load from this browser’s cache.`;
+    return { a, t };
+  }
+  async function test() {
+    await download();
+    $res.replaceChildren(h('p', { class: 'muted' }, 'Speaking a line, then hearing it back…'));
+    const t0 = performance.now();
+    const { blob } = await bv.ttsPart(TEST_LINE, 0);
+    const ttsMs = performance.now() - t0;
+    const url = URL.createObjectURL(blob);
+    new Audio(url).play().catch(() => {});
+    const audio = await bv.decode16k(blob);
+    const secs = audio.length / 16000;
+    const r = await bv.hear(audio);
+    const fixed = await bv.fix(r.text);
+    $res.replaceChildren(
+      h('p', {}, h('span', { class: 'pill ok' }, 'OK'), ` Speech: ${secs.toFixed(1)} s of audio in ${(ttsMs / 1000).toFixed(2)} s`),
+      h('p', {}, h('span', { class: 'pill ok' }, 'OK'), ` Speech-to-text: ${(r.ms / 1000).toFixed(2)} s for ${secs.toFixed(1)} s (${(r.ms / 1000 / secs).toFixed(2)}× real time) on ${r.device.toUpperCase()} · heard “${fixed}”`),
+    );
+    return { ttsMs, secs, asrMs: r.ms, text: fixed, device: r.device };
+  }
+
+  return { el: h('div', { class: 'bvwrap' }, $root, $bar, $prog, $res), value: () => ({ ...cur }), download, test };
+}
+
+// ---------------------------------------------------------------- the minimum mic level (hands-free's start)
+
+const METER_LO = MIC_DB_MIN; // the same scale as the slider, so the line sits under its thumb
+const METER_HI = MIC_DB_MAX;
+const pctOf = (db) => `${Math.round((100 * (Math.min(METER_HI, Math.max(METER_LO, db)) - METER_LO)) / (METER_HI - METER_LO))}%`;
+const dbText = (db) => `${db < 0 ? '−' : ''}${Math.abs(Math.round(db))} dB`;
+const CALIBRATE_MS = 3000;
+
+/**
+ * "Minimum mic level to start listening": a slider (off, or -69 … -20 dBFS) saved in this browser and applied at once
+ * (web/miclevel.js), a live meter of the mic with the threshold as a line on it, and Calibrate (3 s of room noise →
+ * the threshold a margin above it). The mic opens only when the user asks for the meter or Calibrate.
+ */
+export function micLevelBox(h) {
+  let db = micMinDb();
+  let live = null; // the meter, while it runs
+  let level = null;
+  let sampling = null; // Calibrate's levels
+  const $range = h('input', { type: 'range', name: 'mic-min-db', min: String(MIC_DB_MIN), max: String(MIC_DB_MAX), step: '1', value: String(db ?? MIC_DB_MIN), 'aria-label': 'Minimum mic level to start listening', 'aria-describedby': 'mic-min-help' });
+  const $val = h('output', { class: 'mlval', 'data-mic': 'value' });
+  const $fill = h('i', { class: 'mlfill' });
+  const $line = h('b', { class: 'mlline', title: 'The threshold' });
+  const $bar = h('div', { class: 'mlbar', role: 'meter', 'aria-label': 'Mic level now', 'aria-valuemin': String(METER_LO), 'aria-valuemax': String(METER_HI), 'aria-valuenow': String(METER_LO) }, $fill, $line);
+  const $now = h('span', { class: 'small muted', 'data-mic': 'now' }, 'Mic off');
+  const $show = h('button', { type: 'button', class: 'small-btn', name: 'mic-meter' }, 'Show my mic level');
+  const $cal = h('button', { type: 'button', class: 'small-btn', name: 'mic-calibrate' }, 'Calibrate');
+  const $m = h('p', { class: 'msg', role: 'status' });
+
+  const paint = () => {
+    $val.textContent = db === null ? 'Off: any level' : dbText(db);
+    $line.hidden = db === null;
+    if (db !== null) $line.style.left = pctOf(db);
+    if (level === null) {
+      $fill.style.width = '0%';
+      $now.textContent = live ? 'Listening…' : 'Mic off';
+      $bar.classList.remove('over');
+      return;
+    }
+    $fill.style.width = pctOf(level);
+    $bar.setAttribute('aria-valuenow', String(Math.round(level)));
+    const over = db === null || level >= db;
+    $bar.classList.toggle('over', over);
+    $now.textContent = `Now ${dbText(level)}${db === null ? '' : over ? ' · above: starts listening' : ' · below: ignored'}`;
+  };
+  const set = (v) => {
+    db = setMicMinDb(v);
+    $range.value = String(db ?? MIC_DB_MIN);
+    paint();
+  };
+  $range.addEventListener('input', () => set(Number($range.value) <= MIC_DB_MIN ? null : Number($range.value)));
+
+  const stop = () => {
+    live?.stop();
+    live = null;
+    level = null;
+    $show.textContent = 'Show my mic level';
+    paint();
+  };
+  const start = async () => {
+    if (live) return live;
+    try {
+      live = await meter((x) => {
+        if (!$root.isConnected) return stop();
+        level = x;
+        sampling?.push(x);
+        paint();
+      });
+      $show.textContent = 'Stop the meter';
+      paint();
+      return live;
+    } catch (e) {
+      $m.className = 'msg err';
+      $m.textContent = `The mic didn’t open: ${e.message || e.name}`;
+      return null;
+    }
+  };
+  $show.addEventListener('click', () => (live ? stop() : void start()));
+  $cal.addEventListener('click', async () => {
+    $cal.disabled = true;
+    try {
+      const was = !!live;
+      if (!(await start())) return;
+      $m.className = 'msg';
+      $m.textContent = 'Calibrating: stay quiet for 3 seconds…';
+      sampling = [];
+      await new Promise((r) => setTimeout(r, CALIBRATE_MS));
+      const got = calibrateMicDb(sampling);
+      sampling = null;
+      if (!was) stop();
+      if (got === null) throw new Error('no sound came from the mic');
+      set(got);
+      $m.className = 'msg ok';
+      $m.textContent = `Set to ${dbText(got)}: a margin above this room’s noise. Saved in this browser.`;
+    } catch (e) {
+      sampling = null;
+      $m.className = 'msg err';
+      $m.textContent = `Calibrate failed: ${e.message}`;
+    } finally {
+      $cal.disabled = false;
+    }
+  });
+  addEventListener('pagehide', stop);
+
+  const $root = h(
+    'div',
+    { class: 'miclevel', 'data-setting': 'mic-level' },
+    h('div', { class: 'row' }, h('b', {}, 'Minimum mic level to start listening'), h('span', { class: 'sp' }), $val),
+    h('p', { class: 'muted small', id: 'mic-min-help' }, 'For “Listen for my voice”: a take starts only when the voice detector hears speech and the mic is louder than this for a moment, so background noise doesn’t start one. Watch the meter: set the line above the noise and below your voice. Off by default; kept in this browser and used at once.'),
+    $range,
+    h('div', { class: 'mlrow' }, $bar),
+    h('div', { class: 'row' }, $now, h('span', { class: 'sp' }), $show, $cal),
+    $m,
+  );
+  paint();
+  return { el: $root, stop };
+}

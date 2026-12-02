@@ -1,0 +1,81 @@
+/* The clicker's own pieces: the music volume indicator (web/clickervolume.js) and the Clicker playground
+   (web/clickerplay.js). Colours from the brand tokens (var(--ts-*)), so light and dark follow the theme. */
+
+/* ---------- Music volume indicator ---------- */
+.vol-ind {
+  position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); transform: translateX(-50%); z-index: 80;
+  display: flex; align-items: center; gap: 10px; min-width: min(300px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  padding: 10px 16px; border-radius: var(--ts-radius-full); border: 1px solid var(--ts-border-strong);
+  background: var(--ts-surface-raised); color: var(--ts-text); box-shadow: var(--ts-shadow-3); font-size: 13px;
+  animation: arrive var(--ts-dur-standard) var(--ts-ease-in);
+}
+.vol-ind[hidden] { display: none; }
+.vol-ind .icon { width: 18px; height: 18px; color: var(--ts-link); flex: none; }
+.vol-ind .vi-title { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ts-text-muted); }
+.vol-ind .vi-bar { position: relative; flex: 1; min-width: 60px; height: 6px; border-radius: 3px; background: var(--ts-surface-sunken); overflow: hidden; }
+.vol-ind .vi-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--ts-amber); border-radius: 3px; transition: width var(--ts-dur-micro) var(--ts-ease-in); }
+.vol-ind .vi-pct { font: 600 13px/1 var(--mono); min-width: 4.5ch; text-align: right; }
+
+/* ---------- Clicker playground (a dialog.settings) ---------- */
+dialog.playground { width: min(920px, calc(100vw - 24px)); }
+.playground h4 { font: 600 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ts-text-muted); margin: 18px 0 8px; }
+.playground .pg-mode { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: var(--ts-radius-full); border: 1px solid var(--ts-border); background: var(--ts-surface-sunken); color: var(--ts-text); font: 500 11px/1.6 var(--mono); }
+.pg-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pg-side h4 { margin-top: 14px; }
+
+/* The clicker itself: a dark presenter body with its buttons, each labelled with what it does. */
+.pg-device {
+  display: flex; flex-direction: column; gap: 6px; padding: 14px 12px; border-radius: 30px;
+  background: var(--pad-bg, #0b1030); border: 1px solid var(--pad-edge, #2a3570); color: var(--ts-white, #fff);
+  box-shadow: var(--ts-shadow-3), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.pg-btn { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px; border-radius: 16px; border: 1px solid transparent; transition: background var(--ts-dur-micro) var(--ts-ease-in), border-color var(--ts-dur-micro) var(--ts-ease-in); }
+.pg-cap { display: grid; place-items: center; height: 42px; border-radius: 14px; border: 1px solid var(--pad-edge, #2a3570); background: var(--pad-btn, #151c48); font-size: 18px; font-weight: 600; }
+.pg-cap.vol { height: 30px; font: 600 11px/1 var(--mono); border-radius: 10px; }
+.pg-btn[data-btn="mid"] .pg-cap { height: 52px; border-radius: 50%; width: 52px; justify-self: center; font-size: 22px; color: var(--ts-amber); }
+.pg-btn ul { list-style: none; margin: 0; padding: 0; font-size: 12px; line-height: 1.45; color: var(--pad-title, #c9d3ff); }
+.pg-btn li { overflow-wrap: anywhere; }
+.pg-btn .pg-g { font: 500 10.5px/1.4 var(--mono); color: var(--pad-k, #8d9bd8); }
+.pg-btn small { color: var(--pad-k, #8d9bd8); }
+.pg-btn .pg-none { color: var(--pad-k, #8d9bd8); }
+.pg-btn.hit { background: color-mix(in srgb, var(--ts-amber) 22%, transparent); border-color: var(--ts-amber); }
+.pg-btn.hit .pg-cap { background: var(--ts-amber); color: var(--ts-navy-950, #050818); border-color: var(--ts-amber); }
+
+/* What the last press would do. */
+.pg-now { min-height: 132px; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: var(--ts-radius-md); border: 2px solid var(--ts-border); background: var(--ts-surface-sunken); }
+.pg-wait { display: flex; flex-direction: column; gap: 4px; }
+.pg-wait b { font-size: 1rem; }
+.pg-got { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 1rem; }
+.pg-got kbd, .pg-map kbd, .pg-log kbd { font: 600 12px/1.6 var(--mono); padding: 1px 7px; border-radius: var(--ts-radius-xs); border: 1px solid var(--ts-border-strong); background: var(--ts-surface); box-shadow: 0 1px 0 var(--ts-border-strong); }
+.pg-got kbd { font-size: 15px; }
+.pg-gest { font: 600 13px/1.4 var(--mono); color: var(--ts-link); }
+.pg-l { font-size: 14px; color: var(--ts-text-muted); padding: 2px 8px; border-radius: var(--ts-radius-sm); border-left: 3px solid transparent; }
+.pg-l.on { color: var(--ts-text); border-left-color: var(--ts-amber); background: color-mix(in srgb, var(--ts-amber) 10%, transparent); }
+.pg-l .pg-lk { display: inline-block; min-width: 7.5em; font: 500 12px/1.4 var(--mono); }
+.pg-none { color: var(--ts-text-subtle); }
+
+.pg-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.pg-log li { padding: 3px 8px; border-radius: var(--ts-radius-xs); background: var(--ts-surface-sunken); overflow-wrap: anywhere; }
+.pg-log li:first-child { outline: 1px solid color-mix(in srgb, var(--ts-amber) 60%, transparent); }
+.pg-log time { font: 500 11px/1.4 var(--mono); color: var(--ts-text-subtle); }
+
+.pg-scroll { overflow-x: auto; }
+.pg-map { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pg-map th { text-align: left; font: 600 11px/1.4 var(--mono); text-transform: uppercase; color: var(--ts-text-muted); padding: 6px 8px; border-bottom: 1px solid var(--ts-border); }
+.pg-map th.on { color: var(--ts-text); box-shadow: inset 0 -2px 0 var(--ts-amber); }
+.pg-map td { padding: 5px 8px; border-bottom: 1px solid var(--ts-border); vertical-align: top; }
+.pg-map tbody tr:nth-child(odd) { background: var(--ts-surface-sunken); }
+.pg-map tr.hit td { background: color-mix(in srgb, var(--ts-amber) 22%, transparent); }
+
+.pg-try { display: flex; flex-wrap: wrap; gap: 6px; }
+.pg-try button { font-size: 12.5px; min-height: 34px; }
+.pg-try button .icon { width: 14px; height: 14px; }
+
+@media (max-width: 700px) {
+  .pg-top { grid-template-columns: minmax(0, 1fr); }
+  .pg-side { order: -1; }
+  .pg-btn { grid-template-columns: 62px minmax(0, 1fr); }
+  .pg-map { font-size: 12px; }
+  .pg-map th, .pg-map td { padding: 5px 5px; }
+  .pg-l .pg-lk { min-width: 0; margin-right: 4px; }
+}

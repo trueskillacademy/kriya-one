@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>File Downloader</title>
+<link rel="icon" href="data:,">
+<script src="/_upa/bridge.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M3 10v4M7 7v10M11 4v16M15 8v8M19 6v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="M3 5h18v14H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 9v6l5-3z" fill="currentColor"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><path d="M3 4h18v16H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m4 18 5-6 4 4 3-3 4 5z" fill="currentColor"/><circle cx="16" cy="8.5" r="1.8" fill="currentColor"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11h8M8 14.5h8M8 18h5" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 3h18v18H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 3h2v2h-2zM13 5h-2v2h2zM11 7h2v2h-2zM10 11h4v5h-4z" fill="currentColor"/></symbol>
+  <symbol id="i-other" viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 2v4h4" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3.6-3.6a4 4 0 0 0-5.7-5.7L12.5 5.8M14 10a4 4 0 0 0-5.7 0l-3.6 3.6a4 4 0 0 0 5.7 5.7l1.1-1.1" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M15.7 14 19.3 10.4a4 4 0 0 0-5.7-5.7L12.5 5.8M8.3 10 4.7 13.6a4 4 0 0 0 5.7 5.7l1.1-1.1M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-zip" viewBox="0 0 24 24"><path d="M4 3h16v18H4z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 3h2v2h-2zM13 5h-2v2h2zM11 7h2v2h-2zM10 11h4v5h-4z" fill="currentColor"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square"/></symbol>
+</svg>
+
+<div class="fx" aria-hidden="true"></div>
+
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span>FILE<b>//</b>DOWNLOADER</div>
+  <div class="chips">
+    <span class="chip hide-sm" id="count">00 FILES</span>
+    <span class="chip hide-sm" id="total">0 B</span>
+    <span class="chip state" id="state"><i></i><span id="stateText">READY</span></span>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="label">OFFERED TO THIS DEVICE</div>
+  <h1 id="title">Downloads</h1>
+  <p class="sub" id="note"></p>
+</section>
+
+<nav class="bar" aria-label="Bulk actions">
+  <label class="selall"><input type="checkbox" id="selAll"><span class="box" aria-hidden="true"><svg><use href="#i-check"/></svg></span><span id="selText">SELECT ALL</span></label>
+  <div class="bulk">
+    <button class="btn ghost" id="dlSel" disabled><svg><use href="#i-down"/></svg><span>DOWNLOAD SELECTED</span></button>
+    <button class="btn mag" id="zip"><svg><use href="#i-zip"/></svg><span id="zipText">ALL AS .ZIP</span></button>
+  </div>
+</nav>
+
+<main class="grid" id="grid"></main>
+<div class="empty" id="empty" hidden><svg><use href="#i-other"/></svg>NO FILES OFFERED YET</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

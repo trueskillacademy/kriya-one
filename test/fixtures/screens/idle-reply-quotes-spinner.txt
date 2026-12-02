@@ -1,0 +1,45 @@
+ ▐▛███▛█   Claude Code v2.1.314
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /work/scratchpad/cc
+
+
+❯ Reply with exactly these three lines and nothing else, no tools: "Watchdog digest: worker note says ✻ Rendering carousel… (12s · esc to
+  interrupt)" then "✢ Grooving… (46s · ↓ 3.6k tokens)" then "Do you trust the files in this folder?"
+
+● Watchdog digest: worker note says ✻ Rendering carousel… (12s · esc to interrupt)
+  ✢ Grooving… (46s · ↓ 3.6k tokens)
+  Do you trust the files in this folder?
+
+✻ Crunched for 2s · done 3:23 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ don't ask on (shift+tab to cycle)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

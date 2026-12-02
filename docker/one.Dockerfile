@@ -1,0 +1,97 @@
+# Kriya One (docs/kriya-one/): the agent image in KRIYA_MODE=one, one self-contained container with no launchpad. Its
+# first run (http://localhost:8810/setup) sets the password, the name and brand, the agent engine and its sign-in
+# (Claude Code, Codex or Antigravity) and the voice servers (server/one.ts). Claude Code and Antigravity's CLI are
+# installed on first use (not shipped: server/engineinstall.ts). Built on the agent image of the same commit:
+#   docker/build-one.sh                       (builds both: kriya-agent:one-base, then kriya-one:local)
+#   docker build -f docker/one.Dockerfile --build-arg BASE=<agent image> -t kriya-one:local .
+# (the repository is the context; docker/one.Dockerfile.dockerignore lets in only what this file copies).
+ARG BASE=kriya-agent:one-base
+ARG GO_IMAGE=golang:1.24-alpine
+
+# Kriya Host (server/onehosts.ts, server/hosts/): the kriya-host program for every OS and architecture, which Kriya One serves
+# at /host/bin/ for Settings → Machines → Add a machine. Go cross-compiles, so this stage runs on the builder's own
+# platform. KRIYA_HOST_TARGETS="linux/amd64 linux/arm64" builds fewer (each is about 12 MB).
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS hostbuild
+WORKDIR /src
+COPY host/ ./
+ARG KRIYA_HOST_VERSION=dev
+ARG KRIYA_HOST_TARGETS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
+RUN KRIYA_HOST_VERSION=$KRIYA_HOST_VERSION KRIYA_HOST_TARGETS="$KRIYA_HOST_TARGETS" GOFLAGS=-buildvcs=false sh build.sh /out
+
+FROM ${BASE}
+ARG KRIYA_VERSION=dev
+ARG KRIYA_REVISION=unknown
+
+# The engines' CLIs (docs/kriya-one/ENGINE-CLIS.md, 0.4.8-rc.3). Only open-source ones are in the image:
+# - Codex (@openai/codex, Apache-2.0, its platform binary too): here, pinned per platform; keep CODEX_VERSION equal to
+#   server/codexproto.ts (test/one.test.ts checks). npm picks the platform package (@openai/codex-linux-<arch>); its voice
+#   host (~45 MB, for Codex's interactive voice mode) is left out: Kriya runs only `codex exec`, `codex login` and
+#   `codex logout`. Into /usr/local, not the image's NPM_CONFIG_PREFIX (/home/agent/.npm-global: the home volume, which
+#   hides the image's copy).
+# - Claude Code (@anthropic-ai/claude-code) and Google's Antigravity CLI (agy) are proprietary: NOT in the image (the
+#   base is built with WITH_CLAUDE_CODE=0; this layer fails if either is there). Kriya One installs them on first use, at
+#   the pinned versions (server/claudecode.ts, server/agyproto.ts), into the home volume: ~/.npm-global/bin/claude and
+#   ~/.local/bin/agy (server/engineinstall.ts).
+ARG CODEX_VERSION=0.166.0
+ARG AGY_VERSION=1.5.16
+RUN set -e; \
+    if [ -e /usr/local/lib/node_modules/@anthropic-ai/claude-code ] || command -v claude || command -v agy; then \
+      echo "the Kriya One base must not carry Claude Code or agy (build it with --build-arg WITH_CLAUDE_CODE=0)"; exit 1; fi; \
+    NPM_CONFIG_PREFIX=/usr/local npm install -g --no-audit --no-fund @openai/codex@${CODEX_VERSION}; \
+    npm cache clean --force; rm -rf /root/.npm; \
+    find /usr/local/lib/node_modules/@openai -type d -path '*/codex-resources/voice' -prune -exec rm -rf {} +; \
+    codex --version
+
+# Modern Web Guidance (developer.chrome.com/docs/modern-web-guidance, Google Chrome's web-platform guides for coding
+# agents): its CLI in /usr/local (search, retrieve, legacy-scan; no dependencies, works offline, Node 22+), and its skill
+# as a bundled Kriya skill (docker/mwg-skill.mjs → templates/skills/modern-web-guidance, copied into the data volume on
+# the first start: server/skills.ts installBundled), which is how all three engines get it (docs/SKILLS.md): Claude
+# Code as kriya:modern-web-guidance (--plugin-dir), Codex from .agents/skills, Antigravity from the list in GEMINI.md.
+# Pinned: the npm tarball of MWG_VERSION, checked against its sha512 (the hex of the registry's dist.integrity:
+# `npm view modern-web-guidance@<version> dist.integrity | cut -d- -f2 | base64 -d | xxd -p -c 256`). Its telemetry is
+# off (DISABLE_TELEMETRY=1, the base image's; server/safeenv.ts passes it to the sessions).
+ARG MWG_VERSION=1.0.3
+ARG MWG_SHA512=5fd5ffe0c2f5e51d39c3c918a9cdbdc7c87672d94aa9cccb40e79350b9cf20ce604e9bee622d2c844e23ab5340b0c809990699357ff61c0817a6372369f20eae
+RUN set -e; \
+    curl -fsSL -o /tmp/mwg.tgz "https://registry.npmjs.org/modern-web-guidance/-/modern-web-guidance-${MWG_VERSION}.tgz"; \
+    echo "${MWG_SHA512}  /tmp/mwg.tgz" | sha512sum -c --quiet -; \
+    NPM_CONFIG_PREFIX=/usr/local npm install -g --no-audit --no-fund --ignore-scripts /tmp/mwg.tgz; \
+    npm cache clean --force; rm -rf /root/.npm /tmp/mwg.tgz; \
+    node /opt/upa/docker/mwg-skill.mjs /usr/local/lib/node_modules/modern-web-guidance /opt/upa/templates/skills; \
+    [ "$(modern-web-guidance --version)" = "${MWG_VERSION}" ]; \
+    modern-web-guidance search "light dismiss dialog" | grep -q '"id"'
+
+# Code & files (server/onecodetools.ts, server/onefilesearch.ts): Graphviz, so the assistant draws diagrams with `dot`
+# (Settings → Code & files → "Diagrams with Graphviz"), and pdftotext (poppler-utils), so file search indexes PDFs.
+# Runtime apt isn't possible (the server isn't root after start). gortex is not here: it is downloaded, pinned and
+# checksum-verified, only when the user turns it on.
+RUN apt-get update && apt-get install -y --no-install-recommends graphviz poppler-utils \
+    && rm -rf /var/lib/apt/lists/* && dot -V && pdftotext -v
+
+# The kriya-host binaries Kriya One serves at /host/bin/ (server/hosts/hostlink.ts; KRIYA_HOST_DIST).
+COPY --from=hostbuild /out /opt/upa/host-dist
+
+LABEL org.opencontainers.image.title="Kriya One" \
+      org.opencontainers.image.description="One Kriya assistant in one container: chat, canvas, tools, workers, automations, approvals; on Claude Code, Codex or Antigravity" \
+      org.opencontainers.image.source="https://github.com/trueskillacademy/kriya-one" \
+      org.opencontainers.image.version="${KRIYA_VERSION}" \
+      org.opencontainers.image.revision="${KRIYA_REVISION}" \
+      one.kriya.codex="${CODEX_VERSION}" \
+      one.kriya.agy-on-first-use="${AGY_VERSION}" \
+      one.kriya.mwg="${MWG_VERSION}"
+# The panel on 7800, its canvas origin on 7900 (publish them as 8810 and 8910: the panel finds the canvas at its own
+# port + 100). /agent and /home/agent are the assistant's (~/Kriya/<name>/data and home), /shared is ~/Kriya/shared.
+# The engines keep their sign-ins in /home/agent (~/.claude, ~/.codex, ~/.gemini), never in /agent/.one.
+ENV KRIYA_MODE=one \
+    KRIYA_ONE_CONTAINER=1 \
+    KRIYA_ONE_URL=http://localhost:8810 \
+    UPA_SECRETS_FILE=/agent/.one/secrets.json \
+    UPA_COOKIE_NAME=kriya_one_auth \
+    UPA_CANVAS_PORT=7900 \
+    UPA_TOOLS=all \
+    UPA_SHARED_DIR=/shared \
+    UPA_FILE_ROOTS=/shared \
+    UPA_ADD_DIRS=/shared \
+    UPA_CODEX_BIN=/usr/local/bin/codex \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true
+VOLUME ["/agent", "/home/agent", "/shared"]

@@ -1,0 +1,797 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { Duplex } from 'node:stream';
+import { CLAUDE_CODE_VERSION, versionNote } from '../claudecode.ts';
+import { acceptUpgrade, refuseUpgrade, type WsSocket } from '../ws.ts';
+import { emit } from './bus.ts';
+import { config, paths } from './config.ts';
+import * as registry from './registry.ts';
+import { HostError } from './registry.ts';
+import * as tar from './tar.ts';
+import * as users from './users.ts';
+import type { User } from './users.ts';
+import { cleanLaunchpadHeal, type LaunchpadHeal } from './heal.ts';
+import { cleanClickerCaps, clickerGone, clickerIn, type ClickerCaps } from './hostclicker.ts';
+
+// Kriya Host: machines that join this install with one command and then connect OUTWARD to the launchpad (a WebSocket
+// over the launchpad's own HTTPS address; no ssh, no inbound port on the machine). docs/HOST.md has the whole design.
+//   Settings → Machines → Add machine: a one-time join code (1 h, owner/admin) and the install command
+//   (curl …/host/install.sh | sh -s -- --join <code>, or the PowerShell line). install.sh fetches the kriya-host
+//   binary (/host/bin/…), which trades the code for its own machine key at POST /host/join (only the SHA-256 is kept
+//   here), installs itself as a user service and connects to /host/connect (bearer: the machine key).
+//   Over the socket the machine reports what it has (OS, CPU, RAM, GPU, Docker, disk, tmux, Claude Code and whether it
+//   is signed in, the job kinds it runs) and answers a small set of calls for host workers (hostworkers.ts): prepare /
+//   start a job in tmux (on Windows in ConPTY, behind the same tmux commands), the job's tmux pane (a fixed list of
+//   tmux commands, on the job's own session only), its stop file, task jobs (a fixed script: task / jobstate /
+//   jobkill), and copying its folder from the shared folder and back (tar over HTTPS, one-time tickets, size limits,
+//   no symlinks).
+// The machine decides its own confinement (the root folder jobs may use, set when it joined); the launchpad decides
+// who may use it (owner, admins, listed staff) and whether sudo may ever be allowed there. Every step is audited.
+
+export type Caps = {
+  cpus?: number;
+  cpuModel?: string;
+  memTotal?: number;
+  memAvail?: number;
+  gpus?: { name: string; memMiB?: number | null }[];
+  docker?: boolean;
+  disk?: { total: number; avail: number } | null;
+  tmux?: boolean;
+  // Newer kriya-host (Windows support): the job kinds it runs, what interactive jobs run in, the shell of task jobs.
+  // Absent: an older kriya-host, which runs Claude Code jobs in tmux only.
+  jobs?: JobKind[];
+  pty?: 'tmux' | 'conpty' | 'jobd' | null;
+  shell?: 'sh' | 'powershell' | null;
+  // version: `claude --version`; tokenFile: the Claude token file kriya-host passes to jobs (path, usable, why not).
+  claude?: { path: string; found: boolean; login: 'tokenfile' | 'credentials' | 'keychain' | 'env' | 'launcher' | 'none'; version?: string; tokenFile?: { path: string; ok: boolean; error?: string } };
+  load?: number[] | null;
+  uptimeS?: number | null;
+  // The phone bridge on this machine (kriya-host phone-bridge, docs/PHONE-LINK.md "Phone bridge"), when installed.
+  phoneBridge?: { installed: boolean; service: string; state: string; line: string; phoneId: string; model: string; paired: boolean; paused: boolean } | null;
+  // Desktop control (host/desk.go, launchpad/server/desktoplink.ts): turned on by the machine's user, its input path.
+  // supported: false on an OS without a desktop driver yet (macOS, Windows); localOff: its user turned it off there
+  // (Kriya One's Computer control switch can't turn it on again). Both absent from an older Kriya Host (Linux only).
+  desktop?: { enabled: boolean; input: string; granted: boolean; session: string; supported?: boolean; localOff?: boolean } | null;
+  // The launchpad autoheal (host/lpheal.go, server/lpheal.ts), on the machine that runs this launchpad.
+  launchpadHeal?: LaunchpadHeal | null;
+  // kriya-host's own heartbeat (item 106, host/caps.go selfStats): its memory, when it started, its last error.
+  self?: { rssMB: number | null; goroutines: number | null; startedAt: string; lastError: string | null; lastErrorAt: string | null } | null;
+  // The presenter it reads for Kriya One (host/clicker.go, hostclicker.ts): on, clicker-only, the devices it holds.
+  clicker?: ClickerCaps | null;
+  // The coding-agent engines on the machine (host/engines.go, Kriya One 0.4.5 N2d): version, signed in, models.
+  engines?: HostEngine[];
+};
+
+/** One engine a machine reports: signedIn null is unknown (its check didn't answer). */
+export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string };
+export type HostEngineId = 'claude' | 'codex' | 'agy' | 'gemini';
+export const HOST_ENGINES: HostEngineId[] = ['claude', 'codex', 'agy', 'gemini'];
+const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini CLI' };
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
+
+/** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */
+export function cleanEngines(raw: unknown): HostEngine[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = (v: unknown, max: number) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && MODEL_ID.test(x)))].slice(0, max) : []);
+  const out: HostEngine[] = [];
+  for (const e of raw.slice(0, 8)) {
+    const id = e?.id as HostEngineId;
+    if (!HOST_ENGINES.includes(id) || out.some((x) => x.id === id)) continue;
+    out.push({
+      id,
+      label: HOST_ENGINE_LABEL[id],
+      found: e.found === true,
+      version: /^\d+\.\d+\.\d+$/.test(e.version) ? e.version : null,
+      signedIn: typeof e.signedIn === 'boolean' ? e.signedIn : null,
+      login: ['tokenfile', 'credentials', 'keychain', 'env', 'launcher', 'probe'].includes(e.login) ? e.login : null,
+      models: ids(e.models, 40),
+      efforts: ids(e.efforts, 8),
+      checkedAt: typeof e.checkedAt === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(e.checkedAt) ? e.checkedAt : null,
+      // Codex on Linux: whether its sandbox can start there (host/engines.go codexSandbox), and the line it said.
+      ...(typeof e.sandbox === 'boolean' ? { sandbox: e.sandbox } : {}),
+      ...(e.sandbox === false ? { sandboxWhy: str(e.sandboxWhy, 160).replace(/[\u0000-\u001f\u007f]/g, ' ') } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * The engines a machine has, in a line each for the assistant and the Machines list. An older kriya-host reports no
+ * `engines`: then Claude Code from its `claude` caps (what it always reported).
+ */
+export function enginesOf(caps: Caps | null | undefined): HostEngine[] {
+  if (caps?.engines) return caps.engines;
+  const c = caps?.claude;
+  if (!c) return [];
+  return [{ id: 'claude', label: 'Claude Code', found: c.found, version: c.version || null, signedIn: c.found ? c.login !== 'none' : false, login: c.login === 'none' ? null : c.login, models: [], efforts: [], checkedAt: null }];
+}
+
+/**
+ * claude: a Claude Code session (tmux, or ConPTY on Windows); codex, agy: a Codex or Antigravity CLI session, one turn
+ * at a time in the machine's job supervisor (host/engine.go; not on Windows yet); task: a fixed script, no AI session.
+ */
+export type JobKind = 'claude' | 'codex' | 'agy' | 'task';
+export const JOB_KINDS: JobKind[] = ['claude', 'codex', 'agy', 'task'];
+/** The harnesses of host workers (job kinds with an AI session). */
+export const HARNESSES = ['claude', 'codex', 'agy'] as const;
+
+export type Info = {
+  version: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  user: string;
+  home: string;
+  exe: string;
+  root: string;
+  stateRoot: string;
+  // The launchpad's address as the machine reaches it (what it was installed from): workers report there.
+  url: string;
+};
+
+export type Joined = {
+  id: string;
+  label: string;
+  owner: string;
+  // Staff (user ids) who may use it besides its owner and the admins.
+  users: string[];
+  keyHash: string;
+  createdAt: string;
+  revokedAt: string | null;
+  sudo: boolean;
+  info: Info | null;
+  caps: Caps | null;
+  lastSeen: string | null;
+};
+
+type Code = { hash: string; label: string; owner: string; users: string[]; createdAt: string; expiresAt: string; usedAt: string | null; machine: string | null };
+type State = { machines: Joined[]; codes: Code[] };
+
+const CODE_TTL_MS = 60 * 60_000;
+/** The tmux socket kriya-host runs its jobs on. */
+export const TMUX_SOCKET = 'kriya-host';
+const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const sha = (s: string) => 'sha256:' + crypto.createHash('sha256').update(s).digest('hex');
+const now = () => new Date().toISOString();
+const file = () => paths.hostMachines;
+
+// ---------------------------------------------------------------- state (re-read when the file changes: the CLI writes it too)
+
+let state: State = { machines: [], codes: [] };
+let mtime = -2;
+
+function load(): State {
+  let st: fs.Stats | null = null;
+  try {
+    st = fs.statSync(file());
+  } catch {}
+  const m = st?.mtimeMs ?? -1;
+  if (m === mtime) return state;
+  try {
+    const j = st ? JSON.parse(fs.readFileSync(file(), 'utf8')) : {};
+    state = { machines: Array.isArray(j.machines) ? j.machines : [], codes: Array.isArray(j.codes) ? j.codes : [] };
+  } catch (e) {
+    console.error(`launchpad: ${file()}: ${(e as Error).message}`);
+  }
+  mtime = m;
+  return state;
+}
+
+function save() {
+  // 0600: key hashes and join code hashes only, but nobody else needs them.
+  registry.writeJson(file(), state, 0o600);
+  try {
+    mtime = fs.statSync(file()).mtimeMs;
+  } catch {}
+}
+
+const publish = () => emit({ type: 'host-machines' });
+
+export const all = () => load().machines;
+export const find = (id: string) => all().find((m) => m.id === id) ?? null;
+const active = (id: string) => {
+  const m = find(id);
+  return m && !m.revokedAt ? m : null;
+};
+
+// ---------------------------------------------------------------- join codes
+
+/** A code people can read out and type: 12 characters of Crockford base32 in three groups (60 bits). */
+function newCode() {
+  const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const b = crypto.randomBytes(12);
+  let s = '';
+  for (const x of b) s += A[x & 31];
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}`;
+}
+const normCode = (c: unknown) => String(c ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/[IL]/g, '1').replace(/O/g, '0');
+
+export function createCode(actor: User | 'cli', b: { label?: unknown; users?: unknown } = {}) {
+  const s = load();
+  const ownerId = actor === 'cli' ? (users.owner()?.id ?? '') : actor.id;
+  const label = String(b.label ?? '').trim().slice(0, 40);
+  const list = Array.isArray(b.users) ? b.users.map(String).filter((id) => !!users.byId(id)) : [];
+  const code = newCode();
+  const c: Code = { hash: sha(normCode(code)), label, owner: ownerId, users: list, createdAt: now(), expiresAt: new Date(Date.now() + CODE_TTL_MS).toISOString(), usedAt: null, machine: null };
+  s.codes = s.codes.filter((x) => Date.parse(x.expiresAt) > Date.now() - 24 * 3600_000).slice(-50);
+  s.codes.push(c);
+  save();
+  users.audit(actor, 'host.join-code', { label, expiresAt: c.expiresAt });
+  return { code, expiresAt: c.expiresAt, label };
+}
+
+const joinTries = new Map<string, number[]>();
+
+function slug(s: string) {
+  return (
+    s
+      .toLowerCase()
+      .replace(/\..*$/, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'machine'
+  );
+}
+
+/** POST /host/join: a valid unused code → a new machine and its key (shown to the machine once, kept as a hash). */
+export function join(body: any, ip: string) {
+  const t = Date.now();
+  const tries = (joinTries.get(ip) ?? []).filter((x) => x > t - 60_000);
+  if (tries.length >= 10) throw new HostError('too many join attempts; wait a minute', 429);
+  joinTries.set(ip, [...tries, t]);
+  const s = load();
+  const c = s.codes.find((x) => x.hash === sha(normCode(body?.code)));
+  if (!c || c.usedAt || Date.parse(c.expiresAt) < t) {
+    users.audit('host', 'host.join-refused', { ip, reason: !c ? 'unknown code' : c.usedAt ? 'used' : 'expired' });
+    throw new HostError(!c ? 'unknown join code' : c.usedAt ? 'this join code was already used; make a new one in Settings → Machines' : 'this join code has expired; make a new one in Settings → Machines', 403);
+  }
+  const info = cleanInfo(body?.info);
+  let base = ID.test(String(body?.name ?? '')) ? String(body.name) : slug(c.label || info?.hostname || 'machine');
+  if (base === 'master') base = 'master-2';
+  let id = base;
+  for (let i = 2; s.machines.some((m) => m.id === id); i++) id = `${base}-${i}`.slice(0, 32);
+  const key = `kh_${crypto.randomBytes(32).toString('base64url')}`;
+  const m: Joined = { id, label: c.label || info?.hostname || id, owner: c.owner, users: c.users, keyHash: sha(key), createdAt: now(), revokedAt: null, sudo: false, info, caps: null, lastSeen: null };
+  c.usedAt = now();
+  c.machine = id;
+  s.machines.push(m);
+  save();
+  users.audit('host', 'host.joined', { machine: id, ip, hostname: info?.hostname ?? null, os: info?.os ?? null, arch: info?.arch ?? null, owner: c.owner });
+  publish();
+  return { machine: { id, label: m.label }, key };
+}
+
+function machineForKey(key: string | undefined): Joined | null {
+  if (!key || !key.startsWith('kh_')) return null;
+  const h = Buffer.from(sha(key));
+  return all().find((m) => !m.revokedAt && m.keyHash.length === h.length && crypto.timingSafeEqual(Buffer.from(m.keyHash), h)) ?? null;
+}
+
+const str = (v: unknown, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+
+function cleanInfo(raw: any): Info | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    version: str(raw.version, 40),
+    hostname: str(raw.hostname, 100),
+    os: str(raw.os, 20),
+    arch: str(raw.arch, 20),
+    user: str(raw.user, 64),
+    home: str(raw.home, 400),
+    exe: str(raw.exe, 400),
+    root: str(raw.root, 400),
+    stateRoot: str(raw.stateRoot, 400),
+    url: /^https?:\/\/[\w.:[\]-]+\/?$/.test(str(raw.url, 300)) ? str(raw.url, 300) : '',
+  };
+}
+
+export function cleanCaps(raw: any): Caps {
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const login = ['tokenfile', 'credentials', 'keychain', 'env', 'launcher', 'none'].includes(raw?.claude?.login) ? raw.claude.login : 'none';
+  return {
+    cpus: n(raw?.cpus),
+    cpuModel: str(raw?.cpuModel, 120) || undefined,
+    memTotal: n(raw?.memTotal),
+    memAvail: n(raw?.memAvail),
+    gpus: Array.isArray(raw?.gpus) ? raw.gpus.slice(0, 16).map((g: any) => ({ name: str(g?.name, 120), memMiB: n(g?.memMiB) ?? null })) : [],
+    docker: raw?.docker === true,
+    disk: raw?.disk && n(raw.disk.total) !== undefined ? { total: n(raw.disk.total)!, avail: n(raw.disk.avail) ?? 0 } : null,
+    tmux: raw?.tmux === true,
+    ...(Array.isArray(raw?.jobs) ? { jobs: raw.jobs.filter((k: unknown) => (JOB_KINDS as unknown[]).includes(k)) } : {}),
+    ...(raw?.pty !== undefined ? { pty: ['tmux', 'conpty', 'jobd'].includes(raw.pty) ? raw.pty : null } : {}),
+    ...(raw?.shell !== undefined ? { shell: ['sh', 'powershell'].includes(raw.shell) ? raw.shell : null } : {}),
+    claude: { path: str(raw?.claude?.path, 400), found: raw?.claude?.found === true, login },
+    load: Array.isArray(raw?.load) ? raw.load.slice(0, 3).map(Number).filter(Number.isFinite) : null,
+    uptimeS: n(raw?.uptimeS) ?? null,
+    phoneBridge: raw?.phoneBridge && typeof raw.phoneBridge === 'object'
+      ? { installed: raw.phoneBridge.installed === true, service: str(raw.phoneBridge.service, 30), state: str(raw.phoneBridge.state, 30), line: str(raw.phoneBridge.line, 300), phoneId: /^d[a-f0-9]{4,16}$/.test(raw.phoneBridge.phoneId) ? raw.phoneBridge.phoneId : '', model: str(raw.phoneBridge.model, 80), paired: raw.phoneBridge.paired === true, paused: raw.phoneBridge.paused === true }
+      : null,
+    desktop: raw?.desktop && typeof raw.desktop === 'object'
+      ? { enabled: raw.desktop.enabled === true, input: ['auto', 'portal', 'ydotool'].includes(raw.desktop.input) ? raw.desktop.input : '', granted: raw.desktop.granted === true, session: ['wayland', 'x11', 'tty'].includes(raw.desktop.session) ? raw.desktop.session : '',
+          ...(raw.desktop.supported === false ? { supported: false } : {}), ...(raw.desktop.localOff === true ? { localOff: true } : {}) }
+      : null,
+    launchpadHeal: cleanLaunchpadHeal(raw?.launchpadHeal),
+    self: raw?.self && typeof raw.self === 'object'
+      ? { rssMB: n(raw.self.rssMB) ?? null, goroutines: n(raw.self.goroutines) ?? null, startedAt: str(raw.self.startedAt, 40), lastError: str(raw.self.lastError, 300) || null, lastErrorAt: str(raw.self.lastErrorAt, 40) || null }
+      : null,
+    clicker: cleanClickerCaps(raw?.clicker),
+    ...(Array.isArray(raw?.engines) ? { engines: cleanEngines(raw.engines) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- who may use a machine
+
+/** A person may use a joined machine (and set up a phone bridge on it) when they own it, are an admin, or are listed. */
+export const userMayUse = (m: Joined, u: User) => u.id === m.owner || users.isAdmin(u) || m.users.includes(u.id);
+
+/** An agent may run host workers on a joined machine when its owner is the machine's owner, an admin, or listed. */
+export function mayUse(m: Joined, agent: registry.Agent) {
+  const u = users.byId(agent.owner);
+  if (!u) return false;
+  return u.id === m.owner || users.isAdmin(u) || m.users.includes(u.id);
+}
+
+// ---------------------------------------------------------------- the connections
+
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+type Conn = { ws: WsSocket; machine: string; since: string; ip: string; pending: Map<number, Pending>; seq: number };
+const conns = new Map<string, Conn>();
+
+export const online = (id: string) => conns.has(id);
+
+export function view(m: Joined, jobs = 0) {
+  const c = conns.get(m.id);
+  const owner = users.byId(m.owner);
+  return {
+    id: m.id,
+    label: m.label,
+    owner: m.owner,
+    ownerName: owner?.name ?? null,
+    users: m.users,
+    usersNames: m.users.map((id) => users.byId(id)?.name ?? id),
+    createdAt: m.createdAt,
+    revokedAt: m.revokedAt,
+    online: !!c,
+    connectedAt: c?.since ?? null,
+    lastSeen: c ? now() : m.lastSeen,
+    info: m.info,
+    caps: m.caps,
+    sudo: m.sudo,
+    jobs,
+    ready: readiness(m),
+    claudeCode: claudeCodeView(m.caps),
+    engines: enginesOf(m.caps),
+    harnesses: harnessesOf(m),
+  };
+}
+
+/** The machine's Claude Code next to the version Kriya is tested with (item 82): the Machines board shows it. */
+export function claudeCodeView(caps: Joined['caps']) {
+  const version = caps?.claude?.version || null;
+  return { version, pinned: CLAUDE_CODE_VERSION, note: versionNote(version) };
+}
+
+/** Why a job (of this kind) can't start there right now, or null. */
+export function readiness(m: Joined, kind: JobKind = 'claude'): string | null {
+  if (m.revokedAt) return `${m.label} was revoked`;
+  if (!conns.has(m.id)) return `${m.label} is offline (last seen ${m.lastSeen ?? 'never'})`;
+  return jobReadiness(m, kind);
+}
+
+/**
+ * What the machine reports, for a job of this kind. A kriya-host that reports `jobs` says itself what it runs (Windows:
+ * Claude Code in ConPTY, tasks in PowerShell); an older one runs Claude Code in tmux only, so Windows is refused there.
+ */
+export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: JobKind = 'claude'): string | null {
+  if (kind === 'codex' || kind === 'agy') return engineReadiness(m, kind);
+  const jobs = m.caps?.jobs;
+  const update = 'update Kriya Host there (run the install command from Settings → Machines again)';
+  if (!jobs) {
+    if (kind === 'task') return `${m.label} runs an older Kriya Host without task jobs; ${update}`;
+    if (m.info?.os === 'windows') return `${m.label} runs Windows with an older Kriya Host, which can't run jobs; ${update}`;
+    if (m.caps && !m.caps.tmux) return `tmux is not installed on ${m.label}; install it there (apt install tmux / brew install tmux)`;
+  } else if (!jobs.includes(kind)) {
+    if (kind === 'task') return `${m.label} doesn't run task jobs`;
+    return m.info?.os === 'windows' ? `${m.label} can't run Claude Code jobs (no pseudo-console: Windows 10 1809 or later is needed)` : `tmux is not installed on ${m.label}; install it there (apt install tmux / brew install tmux)`;
+  }
+  if (kind === 'task') return null;
+  if (m.caps?.claude && !m.caps.claude.found) return `Claude Code is not installed on ${m.label} (${m.caps.claude.path || 'claude'} not found); install it there and run claude /login`;
+  if (m.caps?.claude?.login === 'none') return `Claude Code on ${m.label} is not signed in: its owner runs \`claude\` there and /login, then tries again`;
+  return null;
+}
+
+/**
+ * Codex or Antigravity there (Kriya One 0.4.7, N10): a Kriya Host that runs them (not on Windows yet) with the engine
+ * installed and signed in, as the machine reported it on its last check (host/engines.go, N2d).
+ */
+function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'codex' | 'agy'): string | null {
+  const name = kind === 'codex' ? 'Codex' : 'Antigravity';
+  if (m.info?.os === 'windows') return `${name} host workers don't run on Windows machines yet (${m.label}); use Claude Code (harness claude) or a task job there`;
+  if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
+  if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
+  const e = m.caps.engines.find((x) => x.id === kind);
+  if (!e?.found) return `${name} is not installed on ${m.label}: its owner installs the ${name} CLI there and signs in, then tries again`;
+  if (e.signedIn === false) return kind === 'codex' ? `Codex on ${m.label} is not signed in: its owner runs \`codex login\` there, then tries again` : `Antigravity on ${m.label} is not signed in: its owner runs \`agy\` there and signs in, then tries again`;
+  return null;
+}
+
+/** The job kinds a machine can run now (for the agent's list of machines). */
+export const jobKinds = (m: Joined): JobKind[] => JOB_KINDS.filter((k) => readiness(m, k) === null);
+
+/**
+ * Codex's sandbox can't start on that machine (host/engines.go: bubblewrap without unprivileged user namespaces, as
+ * Ubuntu 24.04 and later ship): a sandboxed Codex would fail every command there, so a Codex host worker there runs
+ * without it (hostworkers.ts noSandbox; the founder's decision for 0.4.7) and says so. The note for the machine's
+ * harnesses, or null.
+ */
+export function codexSandboxBlocked(m: Pick<Joined, 'label' | 'caps'>): string | null {
+  const e = m.caps?.engines?.find((x) => x.id === 'codex');
+  if (e?.sandbox !== false) return null;
+  return `Codex's sandbox can't start on ${m.label}${e.sandboxWhy ? ` (${e.sandboxWhy})` : ''}: Codex host workers there run without it. It needs unprivileged user namespaces, which that machine blocks (Ubuntu 24.04 and later); its owner can allow them (an AppArmor profile for bwrap, or sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0)`;
+}
+
+/** Which host-worker harnesses a machine can run, and why not (whether it is online aside): the Machines lists. */
+export const harnessesOf = (m: Pick<Joined, 'label' | 'info' | 'caps'>) =>
+  HARNESSES.map((id) => {
+    const why = jobReadiness(m, id);
+    const note = id === 'codex' && why === null ? codexSandboxBlocked(m) : null;
+    return { id, label: id === 'claude' ? 'Claude Code' : id === 'codex' ? 'Codex' : 'Antigravity', ok: why === null, why, ...(note ? { note } : {}) };
+  });
+
+export const views = (jobsOn: (id: string) => number = () => 0) => all().map((m) => view(m, jobsOn(m.id)));
+
+/** Call `op` on the machine; rejects when it is offline, the call fails there, or it takes too long. */
+export function call<T = any>(id: string, op: string, args: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<T> {
+  const c = conns.get(id);
+  if (!c) return Promise.reject(new HostError(`${find(id)?.label ?? id} is offline`, 503));
+  const seq = ++c.seq;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      c.pending.delete(seq);
+      reject(new HostError(`${id} did not answer ${op} within ${Math.round(timeoutMs / 1000)} s`, 504));
+    }, timeoutMs);
+    c.pending.set(seq, { resolve, reject, timer });
+    if (!c.ws.send({ t: 'call', id: seq, op, args })) {
+      clearTimeout(timer);
+      c.pending.delete(seq);
+      reject(new HostError(`${id} is offline`, 503));
+    }
+  });
+}
+
+function dropConn(c: Conn, why: string) {
+  if (conns.get(c.machine) === c) conns.delete(c.machine);
+  for (const p of c.pending.values()) {
+    clearTimeout(p.timer);
+    p.reject(new HostError(`${c.machine}: ${why}`, 503));
+  }
+  c.pending.clear();
+}
+
+let lastSeenSaved = new Map<string, number>();
+
+// A machine revoked from the CLI (another process) is noticed here: its connection closes within a few seconds.
+let watcher: NodeJS.Timeout | null = null;
+const closing = new Set<Conn>();
+function watch() {
+  if (watcher) return;
+  watcher = setInterval(() => {
+    for (const c of [...conns.values()]) {
+      if (active(c.machine) || closing.has(c)) continue;
+      closing.add(c);
+      void onRevoke(c.machine)
+        .catch(() => {})
+        .finally(() => {
+          closing.delete(c);
+          c.ws.send({ t: 'revoked' });
+          dropConn(c, 'revoked');
+          c.ws.close(4401, 'this machine was revoked');
+          publish();
+        });
+    }
+  }, 3000);
+  watcher.unref();
+}
+
+function touch(id: string, patch: Partial<Joined> = {}, force = false) {
+  const m = active(id);
+  if (!m) return;
+  Object.assign(m, patch);
+  m.lastSeen = now();
+  const t = Date.now();
+  // lastSeen alone is written at most once a minute.
+  if (force || Object.keys(patch).length || t - (lastSeenSaved.get(id) ?? 0) > 60_000) {
+    lastSeenSaved.set(id, t);
+    save();
+  }
+}
+
+/** The `upgrade` listener of the UI server: /host/connect only. */
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer) {
+  const p = new URL(req.url ?? '/', 'http://local').pathname;
+  if (p !== '/host/connect') return refuseUpgrade(socket, 404, 'not found');
+  const m = machineForKey(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+  if (!m) return refuseUpgrade(socket, 401, 'unknown or revoked machine key');
+  let ws: WsSocket;
+  try {
+    ws = acceptUpgrade(req, socket, head, { maxMessage: 8 * 1024 * 1024, pingMs: 20_000 });
+  } catch (e) {
+    return refuseUpgrade(socket, 400, (e as Error).message);
+  }
+  const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0]!.trim();
+  const old = conns.get(m.id);
+  if (old) {
+    dropConn(old, 'replaced by a new connection');
+    old.ws.close(4000, 'replaced by a new connection');
+  }
+  const c: Conn = { ws, machine: m.id, since: now(), ip, pending: new Map(), seq: 0 };
+  conns.set(m.id, c);
+  watch();
+  touch(m.id, {}, true);
+  users.audit('host', 'host.connected', { machine: m.id, ip });
+  publish();
+  ws.on('text', (text) => {
+    let msg: any;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (msg.t !== 'result' && !active(m.id)) return; // the watcher closes it (after stopping its jobs)
+    if (msg.t === 'hello') {
+      touch(m.id, { info: cleanInfo(msg.info), caps: cleanCaps(msg.caps) });
+      publish();
+    } else if (msg.t === 'caps') {
+      // Only what doesn't change all the time (load, free memory) is news for the UI.
+      const steady = (c: Caps | null | undefined) => JSON.stringify(c ? { ...c, load: null, memAvail: null, uptimeS: null, disk: null } : null);
+      const caps = cleanCaps(msg.caps);
+      const mm = active(m.id);
+      const changed = steady(mm?.caps) !== steady(caps);
+      if (mm) mm.caps = caps;
+      touch(m.id);
+      if (changed) publish();
+    } else if (msg.t === 'clicker') {
+      clickerIn(m.id, msg.ev); // a presenter button (hostclicker.ts: cleaned, rate-limited, to Kriya One's panels)
+    } else if (msg.t === 'result' && typeof msg.id === 'number') {
+      const p = c.pending.get(msg.id);
+      if (!p) return;
+      clearTimeout(p.timer);
+      c.pending.delete(msg.id);
+      if (msg.ok) p.resolve(msg.result ?? null);
+      else p.reject(new HostError(`${m.id}: ${String(msg.error ?? 'failed')}`, 502));
+    }
+  });
+  ws.on('close', () => {
+    if (conns.get(m.id) !== c) return dropConn(c, 'disconnected');
+    dropConn(c, 'disconnected');
+    clickerGone(m.id);
+    touch(m.id, {}, true);
+    users.audit('host', 'host.disconnected', { machine: m.id });
+    publish();
+  });
+}
+
+// ---------------------------------------------------------------- folder copies (one-time tickets)
+
+type Ticket = { machine: string; dir: 'in' | 'out'; folder: string; expires: number };
+const tickets = new Map<string, Ticket>();
+export const syncMax = () => config.hostSyncMaxBytes;
+
+function ticket(machine: string, dir: 'in' | 'out', folder: string) {
+  const t = crypto.randomBytes(24).toString('base64url');
+  for (const [k, v] of tickets) if (v.expires < Date.now()) tickets.delete(k);
+  tickets.set(t, { machine, dir, folder, expires: Date.now() + 10 * 60_000 });
+  return t;
+}
+
+/** Copy the launchpad's `folder` to `remote` on the machine (before a job starts). */
+export async function syncIn(machine: string, job: string, folder: string, remote: string) {
+  fs.mkdirSync(folder, { recursive: true });
+  const t = ticket(machine, 'in', folder);
+  try {
+    return await call(machine, 'syncin', { job, folder: remote, path: `/host/files/${t}`, maxBytes: syncMax() }, 30 * 60_000);
+  } finally {
+    tickets.delete(t);
+  }
+}
+
+/** Copy `remote` on the machine back into the launchpad's `folder` (after a job finishes): no deletions. */
+export async function syncOut(machine: string, job: string, folder: string, remote: string) {
+  const t = ticket(machine, 'out', folder);
+  try {
+    return await call(machine, 'syncout', { job, folder: remote, path: `/host/files/${t}`, maxBytes: syncMax() }, 30 * 60_000);
+  } finally {
+    tickets.delete(t);
+  }
+}
+
+async function filesRoute(req: http.IncomingMessage, res: http.ServerResponse, t: string, method: string) {
+  const m = machineForKey(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+  if (!m) throw new HostError('unknown or revoked machine key', 401);
+  const tk = tickets.get(t);
+  if (!tk || tk.machine !== m.id || tk.expires < Date.now()) throw new HostError('no such transfer', 404);
+  if (tk.dir === 'in' && method === 'GET') {
+    const { entries, bytes } = tar.walk(tk.folder, { maxBytes: syncMax() });
+    tickets.delete(t);
+    res.writeHead(200, { 'content-type': 'application/x-tar', 'cache-control': 'no-store', 'x-kriya-bytes': String(bytes) });
+    Readable.from(tar.pack(entries)).pipe(res);
+    return;
+  }
+  if (tk.dir === 'out' && method === 'PUT') {
+    tickets.delete(t);
+    const r = await tar.unpack(req, tk.folder, { maxBytes: syncMax() });
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, ...r, skipped: r.skipped.slice(0, 50) }));
+    return;
+  }
+  throw new HostError('not found', 404);
+}
+
+// ---------------------------------------------------------------- the public routes (no cookie)
+
+function base(req: http.IncomingMessage) {
+  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? `127.0.0.1:${config.port}`).split(',')[0]!.trim();
+  const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() || 'http';
+  return `${proto === 'https' ? 'https' : 'http'}://${host}`;
+}
+
+/** The address a machine should use for Kriya in the install command: the address this request came in on. */
+export async function preferredBase(req?: http.IncomingMessage) {
+  return req ? base(req) : `http://127.0.0.1:${config.port}`;
+}
+
+const BINARIES = /^kriya-host-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/;
+
+function readBody(req: http.IncomingMessage, limit = 64 * 1024): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    req.on('data', (c: Buffer) => {
+      n += c.length;
+      if (n > limit) {
+        reject(new HostError('request too large', 413));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch {
+        reject(new HostError('invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+};
+
+/** /host/*: the install scripts, the binaries, joining, and the machines' own file transfers. */
+export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string): Promise<boolean> {
+  if (!p.startsWith('/host/')) return false;
+  if ((p === '/host/install.sh' || p === '/host/install.ps1') && (method === 'GET' || method === 'HEAD')) {
+    const tpl = fs.readFileSync(path.join(paths.hostScripts, path.basename(p)), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(tpl.replaceAll('__KRIYA_URL__', base(req)));
+    return true;
+  }
+  let m = p.match(/^\/host\/bin\/([\w.-]+)$/);
+  if (m && (method === 'GET' || method === 'HEAD')) {
+    if (!BINARIES.test(m[1]!)) throw new HostError('not found', 404);
+    const f = path.join(paths.hostDist, m[1]!);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(f);
+    } catch {
+      throw new HostError(`${m[1]} is not built in this install (host/build.sh)`, 404);
+    }
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(st.size), 'cache-control': 'no-cache' });
+    if (method === 'HEAD') return res.end(), true;
+    fs.createReadStream(f).pipe(res);
+    return true;
+  }
+  if (p === '/host/join' && method === 'POST') {
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0]!.trim();
+    sendJson(res, 200, join(await readBody(req), ip));
+    return true;
+  }
+  m = p.match(/^\/host\/files\/([\w-]{20,64})$/);
+  if (m) return await filesRoute(req, res, m[1]!, method), true;
+  if (p === '/host/connect') throw new HostError('this is a WebSocket endpoint', 426);
+  throw new HostError('not found', 404);
+}
+
+// ---------------------------------------------------------------- machine settings (Kriya One: Settings → Machines)
+
+export function update(actor: User | 'cli', id: string, b: any) {
+  const m = find(id);
+  if (!m) throw new HostError(`no machine ${id}`, 404);
+  const fields: string[] = [];
+  if (typeof b.label === 'string' && b.label.trim()) (m.label = b.label.trim().slice(0, 40)), fields.push('label');
+  if (Array.isArray(b.users)) (m.users = b.users.map(String).filter((u: string) => !!users.byId(u)).slice(0, 200)), fields.push('users');
+  if (typeof b.sudo === 'boolean') (m.sudo = b.sudo), fields.push('sudo');
+  save();
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}) });
+  publish();
+  return m;
+}
+
+// Supplied by hostworkers.ts (no import cycle): stop the jobs of a revoked machine, count the active ones.
+let onRevoke: (id: string) => Promise<void> = async () => {};
+let jobsOn: (id: string) => number = () => 0;
+export function setJobHooks(fns: { onRevoke: typeof onRevoke; jobsOn: typeof jobsOn }) {
+  onRevoke = fns.onRevoke;
+  jobsOn = fns.jobsOn;
+}
+
+/** Revoke: the key stops working at once, the connection closes, its jobs are stopped. */
+export async function revoke(actor: User | 'cli', id: string) {
+  const m = find(id);
+  if (!m) throw new HostError(`no machine ${id}`, 404);
+  if (!m.revokedAt) {
+    await onRevoke(id).catch((e) => console.error(`host ${id} revoke:`, (e as Error).message));
+    m.revokedAt = now();
+    save();
+  }
+  const c = conns.get(id);
+  if (c) {
+    c.ws.send({ t: 'revoked' });
+    dropConn(c, 'revoked');
+    c.ws.close(4401, 'this machine was revoked');
+  }
+  users.audit(actor, 'host.revoke', { machine: id });
+  publish();
+  return { ok: true, id, revokedAt: m.revokedAt };
+}
+
+export function forget(actor: User | 'cli', id: string) {
+  const s = load();
+  const m = s.machines.find((x) => x.id === id);
+  if (!m) throw new HostError(`no machine ${id}`, 404);
+  if (!m.revokedAt) throw new HostError('revoke it first', 409);
+  s.machines = s.machines.filter((x) => x !== m);
+  save();
+  users.audit(actor, 'host.forget', { machine: id });
+  publish();
+  return { ok: true };
+}
+
+export function commands(b: string, code: string) {
+  return {
+    sh: `curl -fsSL ${b}/host/install.sh | sh -s -- --join ${code}`,
+    ps: `& ([scriptblock]::Create((irm ${b}/host/install.ps1))) -Join ${code}`,
+    // With Node.js on the machine (any OS): the launcher from the Kriya portal, which downloads the checked binary
+    // (docs/KRIYA-HOST-NPX.md); joins and starts the service.
+    npx: `npx -y ${portalUrl()}/kriya-host.tgz join ${b} ${code}`,
+  };
+}
+
+/** The Kriya portal that serves kriya-host.tgz and the binaries: $KRIYA_PORTAL_URL, else https://kriya-ai.web.app. */
+export function portalUrl() {
+  const u = (process.env.KRIYA_PORTAL_URL || '').replace(/\/+$/, '');
+  return /^https?:\/\/[^\s'"`;|&$<>]+$/.test(u) ? u : 'https://kriya-ai.web.app';
+}
+
+export function builtTargets() {
+  try {
+    return fs.readdirSync(paths.hostDist).filter((f) => BINARIES.test(f));
+  } catch {
+    return [];
+  }
+}
+
+/** Tests: forget connections and the cached state. */
+export function _reset() {
+  for (const c of conns.values()) dropConn(c, 'reset');
+  conns.clear();
+  tickets.clear();
+  joinTries.clear();
+  lastSeenSaved = new Map();
+  mtime = -2;
+}

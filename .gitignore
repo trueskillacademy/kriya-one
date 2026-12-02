@@ -1,0 +1,28 @@
+node_modules/
+*.log
+.env
+.env.*
+**/state/
+*.bak-*
+__pycache__/
+secrets*.json
+.claude/
+/dist/
+
+# the kriya-host binaries (host/build.sh)
+/host-dist/
+
+# keys and signing material never go in the repo
+keys/
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pfx
+dist/
+.kriya-maintenance
+
+# npm run coverage (scripts/coverage.mjs)
+/coverage/
+# npm run ci:local (scripts/ci-local.mjs): its report, logs and coverage
+/.ci-local/

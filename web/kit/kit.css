@@ -1,0 +1,409 @@
+/* The panel's shared building blocks (web/kit/kit.js, web/kit/README.md): button, menu, dialog, chip, switch, toast,
+   tabs, segmented, card, field, rows, status, dot, empty state, skeleton, copy button, disclosure, kicker, kbd.
+   Only brand tokens (var(--ts-*)), so light and dark follow the theme (web/kit/theme.js). kit.js links this file
+   by itself; a static page can link it as /ui/kit/kit.css and use the classes without the script. */
+
+/* The icons (web/icons.js: stroked paths), the same as the panel's style.css draws them, for pages without it. */
+:where(.k-btn, .k-menu, .k-toast, .k-tab, .k-seg, .k-card-icon, .k-status, .k-empty-icon, .k-disclosure) svg.icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+.k-btn {
+  font: inherit; font-weight: 600; font-size: 14px; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; height: auto; padding: 6px 14px; margin: 0;
+  border-radius: var(--ts-radius-md, 10px); border: 1px solid var(--ts-border-strong);
+  background: var(--ts-surface); color: var(--ts-text); cursor: pointer; white-space: nowrap;
+  transition: background var(--ts-dur-micro, 120ms), border-color var(--ts-dur-micro, 120ms), transform var(--ts-dur-micro, 120ms);
+}
+.k-btn:hover:not(:disabled) { background: var(--ts-surface-sunken); }
+/* Press feedback; a busy button (aria-busy="true") shows a spinner in place of its icon and takes no clicks. */
+.k-btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
+.k-btn[aria-busy="true"] { pointer-events: none; cursor: progress; }
+.k-btn[aria-busy="true"]::before, .k-spin {
+  content: ""; display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid currentColor; border-inline-end-color: transparent; opacity: .85; animation: k-spin 700ms linear infinite;
+}
+.k-btn[aria-busy="true"] > :is(svg, .k-copy-ico) { display: none; }
+@keyframes k-spin { to { transform: rotate(1turn); } }
+.k-btn:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.k-btn:disabled { opacity: .55; cursor: default; }
+.k-btn .icon, .k-btn svg { width: 16px; height: 16px; flex: none; }
+.k-btn--icon .icon { width: 18px; height: 18px; }
+.k-menu .icon { width: 16px; height: 16px; flex: none; color: var(--ts-text-muted); }
+.k-btn--primary { background: var(--ts-primary); border-color: var(--ts-primary); color: var(--ts-text-on-brand); }
+.k-btn--primary:hover:not(:disabled) { background: var(--ts-primary-hover); }
+.k-btn--danger { background: var(--ts-danger); border-color: var(--ts-danger); color: #fff; }
+.k-btn--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ts-danger) 88%, #000); }
+/* A quiet danger (a row's Remove): red text on the surface; the confirm dialog's button is the solid one. */
+.k-btn--danger-quiet { color: var(--ts-danger); }
+.k-btn--danger-quiet:hover:not(:disabled) { background: var(--ts-danger-bg); border-color: var(--ts-danger); }
+.k-btn--icon { width: 36px; padding: 0; border-color: transparent; background: transparent; color: var(--ts-text-muted); }
+.k-btn--icon:hover:not(:disabled) { color: var(--ts-text); background: color-mix(in srgb, var(--ts-text) 8%, transparent); }
+.k-btn--sm { min-height: 30px; padding: 3px 10px; font-size: 13px; }
+.k-btn--icon.k-btn--sm { width: 30px; padding: 0; }
+@media (pointer: coarse) { .k-btn { min-height: 44px; } .k-btn--icon { width: 44px; } .k-btn--sm { min-height: 38px; } .k-btn--icon.k-btn--sm { width: 38px; } }
+
+/* Chip / badge: a status in a word. data-status: ok | warn | down | info | off | neutral (default). */
+.k-chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+  padding: 1px 9px; border-radius: var(--ts-radius-full, 999px); border: 1px solid var(--ts-border);
+  font: 500 12px/1.6 var(--ts-font-sans); color: var(--ts-text-muted); background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.k-chip[data-dot]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.k-chip[data-status="ok"] { color: var(--ts-success); background: var(--ts-success-bg); border-color: color-mix(in srgb, var(--ts-success) 35%, transparent); }
+.k-chip[data-status="warn"] { color: var(--ts-warning); background: var(--ts-warning-bg); border-color: color-mix(in srgb, var(--ts-warning) 35%, transparent); }
+.k-chip[data-status="down"] { color: var(--ts-danger); background: var(--ts-danger-bg); border-color: color-mix(in srgb, var(--ts-danger) 35%, transparent); }
+.k-chip[data-status="info"] { color: var(--ts-info); background: var(--ts-info-bg); border-color: color-mix(in srgb, var(--ts-info) 35%, transparent); }
+.k-chip[data-status="off"] { color: var(--ts-text-subtle); border-style: dashed; }
+button.k-chip { cursor: pointer; }
+button.k-chip:hover { filter: brightness(.96); }
+button.k-chip:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.k-chip .icon { width: 14px; height: 14px; flex: none; }
+
+/* Switch: a button[role=switch] with a track; the label beside it is clickable. */
+.k-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font: 500 14px/1.3 var(--ts-font-sans); color: var(--ts-text); }
+.k-switch button[role="switch"] {
+  position: relative; flex: none; width: 40px; height: 24px; min-height: 0; padding: 0; margin: 0;
+  border-radius: 999px; border: 1px solid var(--ts-border-strong); background: var(--ts-surface-sunken); cursor: pointer;
+  transition: background var(--ts-dur-standard, 200ms);
+}
+.k-switch button[role="switch"]::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--ts-surface); box-shadow: var(--ts-shadow-1); transition: transform var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease);
+}
+.k-switch button[aria-checked="true"] { background: var(--ts-primary); border-color: var(--ts-primary); }
+.k-switch button[aria-checked="true"]::after { transform: translateX(16px); background: #fff; }
+.k-switch button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.k-switch button:disabled { opacity: .55; cursor: default; }
+@media (pointer: coarse) { .k-switch { min-height: 44px; } }
+
+/* Menu: a popup list (role=menu) at an anchor. */
+.k-menu {
+  position: fixed; z-index: 1000; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  padding: 4px; border-radius: var(--ts-radius-md, 10px); border: 1px solid var(--ts-border); background: var(--ts-surface-raised, var(--ts-surface)); box-shadow: var(--ts-shadow-3);
+  font: 400 14px/1.3 var(--ts-font-sans);
+}
+.k-menu [role^="menuitem"] {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; height: auto; padding: 6px 10px; margin: 0;
+  border: 0; border-radius: var(--ts-radius-sm, 6px); background: none; color: var(--ts-text); font: inherit; text-align: left; cursor: pointer;
+}
+.k-menu [role^="menuitem"]:hover, .k-menu [role^="menuitem"]:focus-visible { background: var(--ts-primary-tint); outline: none; }
+.k-menu [role^="menuitem"]:focus-visible { box-shadow: inset 0 0 0 2px var(--ts-focus); }
+.k-menu [role^="menuitem"][aria-disabled="true"] { opacity: .5; cursor: default; }
+.k-menu [role^="menuitem"].danger { color: var(--ts-danger); }
+.k-menu .k-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-menu .k-menu-check { width: 16px; flex: none; text-align: center; color: var(--ts-primary); }
+.k-menu .k-menu-h { padding: 8px 10px 3px; font: 500 10.5px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ts-text-subtle); }
+.k-menu hr { border: 0; border-top: 1px solid var(--ts-border); margin: 4px 2px; }
+@media (pointer: coarse) { .k-menu [role^="menuitem"] { min-height: 44px; } }
+
+/* Dialog: a modal <dialog>; confirm() is one with Cancel and its action. A phone gets it as a bottom sheet. */
+dialog.k-dialog {
+  width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; margin: auto;
+  border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg, 16px); background: var(--ts-surface); color: var(--ts-text); box-shadow: var(--ts-shadow-3);
+  font: 15px/1.5 var(--ts-font-sans);
+}
+dialog.k-dialog::backdrop { background: rgba(6, 13, 40, .45); }
+dialog.k-dialog[open] { animation: k-in var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease); }
+.k-dialog form { display: grid; gap: 14px; padding: 20px; margin: 0; }
+.k-dialog h2 { margin: 0; font: 700 18px/1.3 var(--ts-font-display); }
+.k-dialog .k-dialog-body { color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.k-dialog .k-dialog-body p { margin: 0 0 6px; }
+.k-dialog .k-dialog-acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.k-dialog[data-tone="danger"] h2 { color: var(--ts-danger); }
+@media (max-width: 520px) {
+  dialog.k-dialog { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: var(--ts-radius-lg, 16px) var(--ts-radius-lg, 16px) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .k-dialog .k-dialog-acts { flex-direction: column-reverse; }
+  .k-dialog .k-dialog-acts .k-btn { width: 100%; min-height: 44px; }
+}
+@keyframes k-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* Toasts: a polite live region at the bottom; one line each, an optional action. */
+.k-toasts { position: fixed; z-index: 1100; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; gap: 8px; width: min(440px, calc(100vw - 24px)); pointer-events: none; }
+.k-toast {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; pointer-events: auto;
+  border-radius: var(--ts-radius-md, 10px); border: 1px solid var(--ts-border); border-left: 4px solid var(--ts-text-subtle);
+  background: var(--ts-surface-raised, var(--ts-surface)); color: var(--ts-text); box-shadow: var(--ts-shadow-3); font: 14px/1.4 var(--ts-font-sans);
+  animation: k-in var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease);
+}
+.k-toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.k-toast[data-status="ok"] { border-left-color: var(--ts-success); }
+.k-toast[data-status="warn"] { border-left-color: var(--ts-warning); }
+.k-toast[data-status="down"] { border-left-color: var(--ts-danger); }
+.k-toast[data-status="info"] { border-left-color: var(--ts-info); }
+@media (prefers-reduced-motion: reduce) { dialog.k-dialog[open], .k-toast { animation: none; } .k-switch button[role="switch"]::after { transition: none; } }
+
+/* ------------------------------------------------------------------------------------------------------------------
+   The second set: tabs, segmented, card, field, rows, status, dot, empty state, skeleton, copy, disclosure.
+   Motion: transform / opacity / colour only, ≤ 200 ms (the two ambient loops, the skeleton's shimmer and the dot's
+   pulse, and the spinner are slower on purpose); all of it off in the one reduced-motion block at the end.
+   ------------------------------------------------------------------------------------------------------------------ */
+
+/* Utilities: the "geeky" accents. */
+.k-mono { font-family: var(--ts-font-mono); font-variant-ligatures: none; }
+.k-kicker { display: inline-block; font: 500 11px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ts-text-muted); }
+.k-kicker[data-prompt]::before { content: attr(data-prompt) " "; color: var(--ts-accent-text); font-weight: 600; }
+.k-kbd {
+  display: inline-block; min-width: 22px; padding: 3px 5px; text-align: center; font: 500 11px/1.1 var(--ts-font-mono); color: var(--ts-text-muted);
+  border: 1px solid var(--ts-border-strong); border-block-end-width: 2px; border-radius: var(--ts-radius-xs, 4px); background: var(--ts-surface);
+}
+/* A faint dot grid behind a page or a panel (over its own background colour). */
+.k-grid-bg { background-image: radial-gradient(color-mix(in srgb, var(--ts-text) 9%, transparent) 1px, transparent 1px); background-size: 16px 16px; }
+/* For screen readers only. */
+.k-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Tabs: a tablist over its panels. A narrow container scrolls the tablist sideways (no wrapping), snapping. */
+.k-tabs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.k-tablist {
+  display: flex; gap: 2px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 var(--ts-border);
+  &::-webkit-scrollbar { display: none; }
+}
+.k-tab {
+  position: relative; flex: none; scroll-snap-align: start; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 40px; height: auto; padding: 8px 12px; margin: 0; border: 0; border-radius: var(--ts-radius-sm, 6px) var(--ts-radius-sm, 6px) 0 0;
+  background: transparent; color: var(--ts-text-muted); font: 500 14px/1.2 var(--ts-font-sans); white-space: nowrap; cursor: pointer;
+  transition: color var(--ts-dur-micro, 120ms), background var(--ts-dur-micro, 120ms);
+  /* The line under the picked tab. */
+  &::after {
+    content: ""; position: absolute; inset-inline: 8px; inset-block-end: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--ts-primary);
+    opacity: 0; transform: scaleX(.4); transition: transform var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease), opacity var(--ts-dur-micro, 120ms);
+  }
+  &:hover:not(:disabled) { color: var(--ts-text); background: color-mix(in srgb, var(--ts-text) 5%, transparent); }
+  &[aria-selected="true"] { color: var(--ts-text); }
+  &[aria-selected="true"]::after { opacity: 1; transform: none; }
+  &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: -2px; }
+  &:disabled { opacity: .5; cursor: default; }
+  & .icon { width: 16px; height: 16px; flex: none; }
+}
+.k-tabs[data-fit] .k-tab { flex: 1 0 auto; }
+/* Narrow (a phone): the labels without their icons, closer together; tabs that still don't fit fade out at the edge
+   they continue past, so it shows there is more to scroll to (where scroll-driven animations exist). */
+.k-tabs { container: k-tabs / inline-size; }
+@container k-tabs (max-width: 460px) {
+  .k-tab { padding-inline: 9px; gap: 0; }
+  .k-tab .icon { display: none; }
+}
+@supports (animation-timeline: scroll()) {
+  .k-tablist { animation: k-tablist-edge linear both; animation-timeline: scroll(self inline); }
+  @keyframes k-tablist-edge {
+    0%, 49% { mask-image: linear-gradient(to right, currentColor calc(100% - 28px), transparent); }
+    51%, 100% { mask-image: linear-gradient(to left, currentColor calc(100% - 28px), transparent); }
+  }
+}
+.k-tab-badge { padding: 2px 6px; border-radius: var(--ts-radius-full, 999px); font: 500 11px/1.1 var(--ts-font-mono); color: var(--ts-text-muted); background: color-mix(in srgb, var(--ts-text) 8%, transparent); }
+.k-tabpanel {
+  min-width: 0;
+  &[hidden] { display: none; }
+  &:not([hidden]) { animation: k-fade var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease); }
+  &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 4px; border-radius: var(--ts-radius-sm, 6px); }
+}
+@keyframes k-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* Segmented: a radiogroup as one control; the picked one is the raised tile. */
+.k-seg {
+  display: inline-flex; gap: 2px; max-width: 100%; padding: 2px; overflow-x: auto; scrollbar-width: none; vertical-align: middle;
+  border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface-sunken);
+  & [role="radio"] {
+    flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 30px; height: auto; padding: 4px 12px; margin: 0; border: 1px solid transparent; border-radius: calc(var(--ts-radius-md, 10px) - 3px);
+    background: transparent; color: var(--ts-text-muted); font: 500 13.5px/1.2 var(--ts-font-sans); white-space: nowrap; cursor: pointer;
+    transition: color var(--ts-dur-micro, 120ms), background var(--ts-dur-micro, 120ms), border-color var(--ts-dur-micro, 120ms), transform var(--ts-dur-micro, 120ms);
+  }
+  & [role="radio"]:hover:not(:disabled) { color: var(--ts-text); background: color-mix(in srgb, var(--ts-text) 6%, transparent); }
+  & [role="radio"]:active:not(:disabled) { transform: scale(.97); }
+  & [role="radio"][aria-checked="true"], & [role="radio"][aria-checked="true"]:hover:not(:disabled) {
+    color: var(--ts-text); background: var(--ts-surface-raised, var(--ts-surface)); border-color: var(--ts-border-strong); box-shadow: var(--ts-shadow-1);
+  }
+  & [role="radio"]:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+  & [role="radio"]:disabled { opacity: .5; cursor: default; }
+  & .icon { width: 15px; height: 15px; flex: none; }
+}
+.k-seg--sm [role="radio"] { min-height: 24px; padding: 2px 9px; font-size: 12.5px; }
+
+/* Card: a titled section. --flush: the body runs edge to edge (rows, a list). */
+.k-card {
+  display: block; min-width: 0; padding: 0; margin: 0; gap: 0;
+  border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg, 16px); background: var(--ts-surface); color: var(--ts-text); font: 14px/1.5 var(--ts-font-sans);
+}
+.k-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; padding: 16px 18px 0; }
+.k-card-icon {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-primary-tint); color: var(--ts-link);
+  & .icon { width: 18px; height: 18px; }
+}
+.k-card-titles { flex: 1 1 140px; display: grid; gap: 2px; min-width: 0; }
+.k-card-title { margin: 0; font: 700 16px/1.3 var(--ts-font-display); letter-spacing: 0; color: var(--ts-text); overflow-wrap: anywhere; }
+.k-card-desc { margin: 0; font-size: 13px; color: var(--ts-text-muted); text-wrap: pretty; }
+.k-card-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; }
+.k-card-body {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 14px 18px 18px;
+  &:empty { padding-block-start: 4px; }
+}
+.k-card--flush {
+  overflow: clip;
+  & > .k-card-head { padding-block-end: 14px; border-block-end: 1px solid var(--ts-border); }
+  & > .k-card-body { padding: 0; gap: 0; }
+}
+
+/* Field: a label over its control, a hint and an error under it. .k-input: the same look on a bare control. */
+.k-field { display: grid; gap: 5px; min-width: 0; font: 14px/1.4 var(--ts-font-sans); color: var(--ts-text); }
+.k-field-label { font-size: 13px; font-weight: 600; }
+.k-field-opt { margin-inline-start: 8px; font: 400 11px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ts-text-muted); }
+.k-field-hint { font-size: 12.5px; color: var(--ts-text-muted); }
+.k-field-error { font-size: 12.5px; font-weight: 500; color: var(--ts-danger); &[hidden] { display: none; } }
+.k-input, .k-field > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; padding: 6px 10px; margin: 0; font: inherit; font-size: 14px; color: var(--ts-text); accent-color: var(--ts-primary);
+  border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface);
+  transition: border-color var(--ts-dur-micro, 120ms), background var(--ts-dur-micro, 120ms);
+  &::placeholder { color: var(--ts-text-subtle); }
+  &:hover:not(:disabled) { border-color: var(--ts-text-muted); }
+  &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; border-color: var(--ts-primary); }
+  &[aria-invalid="true"] { border-color: var(--ts-danger); background: color-mix(in srgb, var(--ts-danger-bg) 45%, var(--ts-surface)); }
+  &:disabled { opacity: .55; }
+}
+.k-field:has(.k-mono) .k-field-hint { font-family: var(--ts-font-mono); font-size: 12px; }
+
+/* Rows: the lines of a settings card: label + hint on the left, the control on the right; .k-rows is the container
+   they measure, so a narrow card (a phone, a side panel) stacks them. */
+.k-rows { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.k-rows > * + * { border-block-start: 1px solid var(--ts-border); }
+.k-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 24px; min-width: 0; padding: 12px 0; font: 14px/1.4 var(--ts-font-sans); color: var(--ts-text); }
+.k-rows > .k-row:first-child { padding-block-start: 0; }
+.k-rows > .k-row:last-child { padding-block-end: 0; }
+.k-card--flush .k-rows > .k-row { padding: 13px 18px; }
+.k-row-text { flex: 1 1 0; display: grid; gap: 2px; min-width: 0; }
+.k-row-label { font-weight: 600; overflow-wrap: anywhere; }
+.k-row-hint { font-size: 13px; color: var(--ts-text-muted); text-wrap: pretty; }
+.k-row-control { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; min-width: 0; max-width: 62%; }
+.k-row-status { order: -1; }
+.k-row-control > :is(.k-input, select) { width: auto; max-width: 100%; }
+@container (max-width: 480px) {
+  .k-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .k-row-text { flex: none; }
+  .k-row-control { justify-content: flex-start; max-width: none; }
+  .k-row-status { order: 0; }
+}
+
+/* Status: an inline message next to the button that started the action. Empty: no space. */
+.k-status {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: 500 13px/1.4 var(--ts-font-sans); color: var(--ts-text-muted);
+  &:empty { display: none; }
+  &[data-status="ok"] { color: var(--ts-success); }
+  &[data-status="warn"] { color: var(--ts-warning); }
+  &[data-status="down"] { color: var(--ts-danger); }
+  &[data-status="info"] { color: var(--ts-info); }
+}
+.k-status-ico { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; animation: k-pop var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease); & .icon { width: 16px; height: 16px; } }
+.k-status-text { min-width: 0; overflow-wrap: anywhere; }
+.k-status .k-spin { width: 12px; height: 12px; }
+/* The tick draws itself in (status ok, the copy button). */
+.k-tick { stroke-width: 2.25; }
+.k-tick path { stroke-dasharray: 1; stroke-dashoffset: 0; animation: k-draw var(--ts-dur-standard, 200ms) ease-out; }
+@keyframes k-draw { from { stroke-dashoffset: 1; } }
+@keyframes k-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+
+/* Dot: a status in a point; data-pulse: a soft ring that breathes out. */
+.k-dot {
+  --k-dot: var(--ts-text-subtle);
+  position: relative; display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--k-dot); vertical-align: middle;
+  &[data-status="ok"] { --k-dot: var(--ts-success); }
+  &[data-status="warn"] { --k-dot: var(--ts-accent); }
+  &[data-status="down"] { --k-dot: var(--ts-danger); }
+  &[data-status="info"] { --k-dot: var(--ts-info); }
+  &[data-pulse]::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--k-dot); animation: k-pulse 1.8s var(--ts-ease-in, ease-out) infinite; }
+}
+@keyframes k-pulse { from { opacity: .55; transform: none; } 70%, to { opacity: 0; transform: scale(3); } }
+
+/* Empty state: nothing here yet. */
+.k-empty { display: grid; justify-items: center; gap: 6px; padding: 28px 18px; text-align: center; font: 14px/1.5 var(--ts-font-sans); color: var(--ts-text-muted); }
+.k-empty-icon {
+  display: grid; place-items: center; width: 44px; height: 44px; margin-block-end: 6px; border-radius: var(--ts-radius-md, 10px);
+  background: color-mix(in srgb, var(--ts-text) 6%, transparent); color: var(--ts-text-muted);
+  & .icon { width: 22px; height: 22px; }
+}
+.k-empty-title { margin: 0; font: 600 15px/1.3 var(--ts-font-sans); color: var(--ts-text); }
+.k-empty-text { margin: 0; max-width: 46ch; font-size: 13.5px; text-wrap: balance; }
+.k-empty-action { margin-block-start: 10px; }
+
+/* Skeleton: placeholder lines with a shimmer (a gradient that slides across: transform only). */
+.k-skel { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.k-skel-line {
+  position: relative; display: block; height: 12px; overflow: hidden; border-radius: var(--ts-radius-sm, 6px); background: color-mix(in srgb, var(--ts-text) 9%, transparent);
+  &::after {
+    content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ts-text) 9%, transparent), transparent); animation: k-shimmer 1.4s linear infinite;
+  }
+  &:last-child:not(:first-child) { width: 62%; }
+}
+.k-skel--block .k-skel-line { border-radius: var(--ts-radius-md, 10px); }
+.k-skel-card .k-skel-line:first-child { height: 16px; }
+@keyframes k-shimmer { to { transform: translateX(100%); } }
+.k-loading { min-width: 0; position: relative; }
+.k-loading[aria-busy="false"] > * { animation: k-fade var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease); }
+
+/* Copy button: the icon turns into a tick while data-copied is set. */
+.k-copy-ico { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.k-copy[data-copied] { color: var(--ts-success); border-color: color-mix(in srgb, var(--ts-success) 45%, var(--ts-border-strong)); }
+.k-copy[data-copy-failed] { color: var(--ts-danger); border-color: color-mix(in srgb, var(--ts-danger) 45%, var(--ts-border-strong)); }
+.k-copy:is(.k-btn--primary, .k-btn--danger):is([data-copied], [data-copy-failed]) { color: var(--ts-text-on-brand); }
+
+/* Disclosure: <details> with a chevron that turns. --plain: no box. */
+.k-disclosure {
+  min-width: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); color: var(--ts-text); font: 14px/1.5 var(--ts-font-sans);
+  & > summary {
+    display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 12px; border-radius: inherit; font-weight: 600; cursor: pointer; list-style: none; user-select: none;
+    transition: background var(--ts-dur-micro, 120ms);
+    &::-webkit-details-marker { display: none; }
+    &:hover { background: color-mix(in srgb, var(--ts-text) 4%, transparent); }
+    &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: -2px; }
+  }
+  &[open] > summary .k-disclosure-chev { transform: rotate(90deg); }
+}
+.k-disclosure-chev { flex: none; width: 16px; height: 16px; color: var(--ts-text-muted); transition: transform var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease); }
+.k-disclosure-summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.k-disclosure-hint { flex: none; max-width: 50%; font: 400 12px/1.4 var(--ts-font-mono); color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-disclosure-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 4px 12px 14px; color: var(--ts-text); }
+.k-disclosure--plain { border: 0; background: none; & > summary { padding-inline: 4px; } & .k-disclosure-body { padding-inline: 4px; } }
+/* Opening and closing glide where the browser can animate to height: auto; elsewhere they are instant. */
+@supports (interpolate-size: allow-keywords) and selector(::details-content) {
+  .k-disclosure { interpolate-size: allow-keywords; }
+  .k-disclosure::details-content {
+    block-size: 0; overflow: clip; opacity: 0;
+    transition: block-size var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease), opacity var(--ts-dur-standard, 200ms) var(--ts-ease-in, ease), content-visibility var(--ts-dur-standard, 200ms) allow-discrete;
+  }
+  .k-disclosure[open]::details-content { block-size: auto; opacity: 1; }
+}
+
+@media (pointer: coarse) {
+  .k-tab { min-height: 44px; padding-inline: 14px; }
+  .k-seg [role="radio"] { min-height: 44px; padding-inline: 14px; }
+  .k-seg--sm [role="radio"] { min-height: 38px; }
+  .k-disclosure > summary { min-height: 44px; }
+  .k-input, .k-field > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) { min-height: 44px; font-size: 16px; }
+}
+
+/* Less motion: every transition and animation of the blocks above is off (the shimmer stands still, the dot keeps
+   a still halo, the tick is just there). */
+@media (prefers-reduced-motion: reduce) {
+  .k-btn, .k-tab, .k-tab::after, .k-seg [role="radio"], .k-input, .k-field > :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea), .k-disclosure > summary, .k-disclosure-chev { transition: none; }
+  .k-btn:active:not(:disabled), .k-seg [role="radio"]:active:not(:disabled) { transform: none; }
+  .k-btn[aria-busy="true"]::before, .k-spin, .k-tabpanel:not([hidden]), .k-status-ico, .k-tick path, .k-dot[data-pulse]::after, .k-skel-line::after, .k-loading[aria-busy="false"] > * { animation: none; }
+  .k-dot[data-pulse] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-dot) 28%, transparent); }
+  .k-disclosure::details-content { transition: none; }
+}
+
+/* ---------- live (web/kit/live.js): the follow-scroll box and its "Jump to latest" pill. No motion of its own. ---------- */
+/* .k-follow wraps a scroll box and the pill followScroll() puts after it: the box fills it, the pill floats over the box's bottom edge. */
+.k-follow { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.k-follow > :not(.k-follow-pill) { flex: 1 1 auto; min-height: 0; }
+.k-follow-pill {
+  position: absolute; inset-block-end: 10px; inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100% - 24px); z-index: 1;
+  display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 12px; cursor: pointer;
+  font: 500 12px/1.4 var(--ts-font-mono); white-space: nowrap; color: var(--ts-text);
+  background: var(--ts-surface); border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-full);
+  box-shadow: var(--ts-shadow-2);
+  &[hidden] { display: none; }
+  &:hover { border-color: var(--ts-primary); }
+  &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+  &[data-new]::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ts-accent, var(--ts-primary)); flex: none; margin-inline-start: 2px; }
+}
+@media (pointer: coarse) { .k-follow-pill { min-height: 44px; padding-inline: 16px; font-size: 13px; } }

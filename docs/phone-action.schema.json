@@ -1,0 +1,476 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kriya/phone-action/v1",
+  "title": "Kriya phone quick action (item 81)",
+  "description": "One assistant-style action on the user's phone: {action, params}. Part A (ws/b19-phone-actions) carries it as the phone bridge op \"action\" (args = {action, params, approved?}); part B (ws/b19-app-actions) can carry the same object to the Kriya Android app. The tool verb device_<action> maps 1:1 (device_alarm -> \"alarm\"). The answer is {ok, line, done, ...fields}: `line` is ONE short sentence of what happened, checked by reading back where possible (e.g. \"alarm set for 06:30 'walk' (checked: next alarm Mon 06:30)\"). `done:false` means nothing outward happened (ambiguous contact, approval needed). Errors keep the PHONE-LINK shape {code, message}; codes used: bad_args, not_found, not_supported, needs_approval, ambiguous, policy_blocked, locked, sensitive_screen, internal.",
+  "type": "object",
+  "required": [
+    "action",
+    "params"
+  ],
+  "properties": {
+    "action": {
+      "enum": [
+        "alarm",
+        "timer",
+        "reminder",
+        "call",
+        "message",
+        "navigate",
+        "play",
+        "toggle",
+        "sms",
+        "whatsapp",
+        "play_music",
+        "flashlight",
+        "dnd",
+        "volume"
+      ]
+    },
+    "params": {
+      "type": "object"
+    },
+    "approved": {
+      "type": "boolean",
+      "description": "Set ONLY by the tool after it checked an APPROVED request_approval (outward_check). call needs action \"android-device.call\" with target = the contact name or number the agent gave; message needs \"android-device.send\" with target = the recipient. Without it, call/message resolve the recipient and answer done:false, needsApproval:true (nothing dialled or sent)."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "alarm"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/alarm"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "timer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/timer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "reminder"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/reminder"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "call"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/call"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "message"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/message"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "navigate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/navigate"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "play"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/play"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "toggle"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/toggle"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "alarm": {
+      "type": "object",
+      "description": "AlarmClock.ACTION_SET_ALARM with EXTRA_SKIP_UI (op set); next alarm read back from `dumpsys alarm`. list = the next alarm clock (Android has no shell list of the Clock app's alarms). dismiss = ACTION_DISMISS_ALARM by time or label.",
+      "properties": {
+        "op": {
+          "enum": [
+            "set",
+            "list",
+            "dismiss"
+          ],
+          "default": "set"
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$",
+          "description": "24-hour HH:MM, the phone's local time (set; dismiss by time)"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "description": "repeat on these days (set)"
+        }
+      }
+    },
+    "timer": {
+      "type": "object",
+      "description": "AlarmClock.ACTION_SET_TIMER with EXTRA_SKIP_UI. One of seconds / duration.",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "duration": {
+          "type": "string",
+          "description": "\"5m\", \"1h30m\", \"90s\", \"10 minutes\""
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    },
+    "reminder": {
+      "type": "object",
+      "required": [
+        "text",
+        "when"
+      ],
+      "description": "A calendar event with a reminder (popup at the event time, by default). Path 1: Calendar provider insert (`content insert` events + reminders, on the primary owned calendar), read back by query. Path 2 (when the provider refuses the shell): ACTION_INSERT intent with the fields prefilled, then a tap on Save. The answer says which path (`path`: \"provider\" | \"intent\").",
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "when": {
+          "type": "string",
+          "description": "the phone's local time: \"2026-11-09 09:00\" / \"2026-11-09T09:00\", \"HH:MM\" (today, or tomorrow if past), \"tomorrow HH:MM\", \"in 20 minutes\" / \"in 2 hours\" / \"in 1 day\""
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40320,
+          "default": 0,
+          "description": "remind this many minutes before"
+        }
+      }
+    },
+    "call": {
+      "type": "object",
+      "description": "Contact name -> number through a contacts content query (content://com.android.contacts/data/phones). Several matches answer done:false with `candidates` [{name, number, type}]. ACTION_CALL only with approved:true.",
+      "properties": {
+        "contact": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^[+0-9 ()-]{3,20}$"
+        }
+      }
+    },
+    "message": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "description": "sms: ACTION_SENDTO smsto:<number> with sms_body, then the send tap. whatsapp: https://wa.me/<digits>?text=… in com.whatsapp, then the send tap. Only with approved:true; read back: the text shows in the conversation and the entry is empty.",
+      "properties": {
+        "contact": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "number": {
+          "type": "string",
+          "pattern": "^[+0-9 ()-]{3,20}$"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "app": {
+          "enum": [
+            "sms",
+            "whatsapp"
+          ],
+          "default": "sms"
+        }
+      }
+    },
+    "navigate": {
+      "type": "object",
+      "required": [
+        "destination"
+      ],
+      "description": "google.navigation:q=…&mode=… (drive, walk, bike, two_wheeler); transit opens Maps directions (https://www.google.com/maps/dir/?api=1…&travelmode=transit). Read back: Maps in front.",
+      "properties": {
+        "destination": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "mode": {
+          "enum": [
+            "drive",
+            "walk",
+            "bike",
+            "two_wheeler",
+            "transit"
+          ],
+          "default": "drive"
+        }
+      }
+    },
+    "play": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "description": "MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH to the app (YouTube Music com.google.android.apps.youtube.music, Spotify com.spotify.music; default: the first installed). Read back: `dumpsys media_session` state PLAYING for that app.",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "app": {
+          "enum": [
+            "youtube_music",
+            "spotify"
+          ]
+        }
+      }
+    },
+    "toggle": {
+      "type": "object",
+      "required": [
+        "what",
+        "value"
+      ],
+      "description": "flashlight: no shell command exists, so the Quick Settings tile is tapped (UI fallback) and its state read back. dnd: `cmd notification set_dnd` (on = priority only), read back settings global zen_mode. volume: `cmd media_session volume` on the media stream (0-100 %, or up/down/mute). brightness: settings system screen_brightness(_mode) (0-100 %, or auto). A value that does not stick answers code policy_blocked: the phone's work policy holds it.",
+      "properties": {
+        "what": {
+          "enum": [
+            "flashlight",
+            "dnd",
+            "volume",
+            "brightness"
+          ]
+        },
+        "value": {
+          "description": "flashlight/dnd: \"on\" | \"off\" (dnd also \"alarms\" | \"none\"); volume: 0-100 | \"up\" | \"down\" | \"mute\" | \"unmute\"; brightness: 0-100 | \"auto\"",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "stream": {
+          "enum": [
+            "music",
+            "ring",
+            "alarm",
+            "notification",
+            "call"
+          ],
+          "default": "music",
+          "description": "volume only"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "action": "alarm",
+      "params": {
+        "time": "06:30",
+        "label": "walk",
+        "days": [
+          "mon",
+          "wed",
+          "fri"
+        ]
+      }
+    },
+    {
+      "action": "timer",
+      "params": {
+        "duration": "10m",
+        "label": "pasta"
+      }
+    },
+    {
+      "action": "reminder",
+      "params": {
+        "text": "Call the bank",
+        "when": "tomorrow 10:00"
+      }
+    },
+    {
+      "action": "call",
+      "params": {
+        "contact": "Asha"
+      },
+      "approved": true
+    },
+    {
+      "action": "message",
+      "params": {
+        "contact": "Asha",
+        "text": "On my way",
+        "app": "whatsapp"
+      },
+      "approved": true
+    },
+    {
+      "action": "navigate",
+      "params": {
+        "destination": "Indiranagar metro",
+        "mode": "two_wheeler"
+      }
+    },
+    {
+      "action": "play",
+      "params": {
+        "query": "lofi beats",
+        "app": "youtube_music"
+      }
+    },
+    {
+      "action": "toggle",
+      "params": {
+        "what": "dnd",
+        "value": "on"
+      }
+    }
+  ],
+  "x-aliases": {
+    "description": "Part B (the Kriya app, server/phoneaction.ts ACTION_PARAMS) names some actions differently; the bridge maps them (host/pb_actions.go normalizeAction) so either vocabulary runs on either carrier where supported. open_app is part B only (the bridge answers not_supported: use device_open).",
+    "sms": {
+      "to": "message",
+      "params": "{contact|number, text} + app: sms"
+    },
+    "whatsapp": {
+      "to": "message",
+      "params": "{contact|number, text} + app: whatsapp"
+    },
+    "play_music": {
+      "to": "play",
+      "params": "query = query + artist + album"
+    },
+    "flashlight": {
+      "to": "toggle",
+      "params": "{on: bool} -> {what: flashlight, value: on|off}"
+    },
+    "dnd": {
+      "to": "toggle",
+      "params": "{on: bool} -> {what: dnd, value: on|off}"
+    },
+    "volume": {
+      "to": "toggle",
+      "params": "{stream?: music|ring|alarm|notification|call, level 0-100 | change up|down|mute|unmute} -> {what: volume, stream, value}"
+    },
+    "reminder": {
+      "to": "reminder",
+      "params": "{title, at YYYY-MM-DDTHH:MM, minutes_before?, notes?} -> {text, when, minutes} (notes dropped)"
+    },
+    "navigate": {
+      "to": "navigate",
+      "params": "mode driving|walking|bicycling -> drive|walk|bike"
+    }
+  }
+}

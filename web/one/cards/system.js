@@ -1,0 +1,108 @@
+// Kriya One settings → System (server/oneversion.ts): the version and "Check for updates", and the folders shared
+// with the assistant. A container can't update itself or mount a folder: both cards give the exact kriya-one command
+// to run on the machine Kriya One runs on (deploy/one/install.sh, installed as kriya-one). And "Coming later": what
+// Kriya One doesn't do yet (the state's deferred list).
+import { api } from '../core.js';
+import { S } from '../state.js';
+import { patch } from '../../kit/live.js';
+import { busy, copyBtn, h, live, msg, say } from '../ui.js';
+
+// One unit with a key (web/kit/live.js): Copy copies the command it stands next to, so a changed command replaces both.
+function cmdRow(text, name) {
+  return h('div', { class: 'row cmdrow', 'data-cmd': name, 'data-key': `cmd-${name}`, 'data-unit': '' }, h('code', { class: 'cmd' }, text), copyBtn(text));
+}
+
+export function systemCard() {
+  const $m = msg();
+  const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
+  let v = null;
+  let shown = ''; // what is drawn now (JSON): the same again draws nothing
+  const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+  function result() {
+    const c = v.last;
+    if (!c) return h('p', { class: 'muted small', 'data-update': 'unchecked', 'data-key': 'update-result' }, 'Not checked yet.');
+    if (c.error) return h('p', { class: 'msg err', 'data-update': 'error', 'data-key': 'update-result' }, `Couldn’t check: ${c.error}`);
+    if (!c.newer) return h('p', { class: 'msg ok', 'data-update': 'current', 'data-key': 'update-result' }, `Up to date: ${v.version} is the newest${c.latest && c.latest !== v.version ? ` (the registry has ${c.latest})` : ''}. Checked ${when(c.at)}.`);
+    return h('div', { 'data-update': 'newer', 'data-key': 'update-result' },
+      h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${c.latest} is available`), ` (this one is ${v.version}). Checked ${when(c.at)}.`),
+      c.changes.length ? h('pre', { class: 'changes small' }, c.changes.join('\n')) : null,
+      c.notes ? h('p', { class: 'small' }, h('a', { href: c.notes, target: '_blank', rel: 'noopener' }, 'Release notes')) : null);
+  }
+  // Made once (the card is drawn in place, web/kit/live.js): the button, and the row it sits in.
+  const $check = h('button', { type: 'button', name: 'check-updates', onclick: () => busy($check, async () => {
+    say($m, 'Checking…');
+    try {
+      v = await api('/api/one/version/check', {});
+      draw();
+      const c = v.last;
+      if (c?.error) say($m, `Couldn’t check: ${c.error}`, 'err');
+      else if (c?.newer) say($m, `Kriya One ${c.latest} is available.`, 'warn');
+      else say($m, 'Up to date.', 'ok');
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Check for updates');
+  const $checkRow = h('div', { class: 'row' }, $check);
+  function draw() {
+    shown = JSON.stringify(v);
+    patch($body, [
+      h('dl', { class: 'kv small' },
+        h('dt', {}, 'Version'), h('dd', { 'data-version': v.version }, h('b', {}, v.version)),
+        h('dt', {}, 'Image'), h('dd', {}, h('code', {}, v.image))),
+      $checkRow,
+      result(),
+      h('p', { class: 'small' }, 'Kriya One runs in a container, which can’t replace itself. To update, run this on the machine it runs on (the old version is kept: ', h('code', {}, 'kriya-one rollback'), ' goes back):'),
+      cmdRow(v.command, 'update'),
+      h('p', { class: 'muted small' }, 'Only check: ', h('code', {}, v.checkCommand), '. No kriya-one command yet? Install once more from ', h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, v.portal.replace(/^https?:\/\//, '')), ': it adds it.'),
+    ]);
+  }
+  // At first, and when the page asks for a repaint: the version again, drawn only if something changed.
+  const refresh = async () => {
+    try {
+      const r = await api('/api/one/version');
+      if (JSON.stringify(r) === shown) return;
+      v = r;
+      draw();
+    } catch (err) {
+      if (!v) patch($body, [h('p', { class: 'msg err' }, err.message)]);
+    }
+  };
+  refresh();
+  return live(h('div', { class: 'card' }, h('h2', {}, 'Version and updates'), $body, $m), refresh);
+}
+
+export function sharesCard() {
+  const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
+  let shown = '';
+  // In place (web/kit/live.js), and only when the folders changed.
+  const draw = (v) => {
+    const rows = v.shares.map((s) => h('li', { 'data-key': s.name, 'data-share': s.name },
+      h('code', {}, s.path), ' ', h('span', { class: `pill ${s.mode}` }, s.mode === 'ro' ? 'read-only' : 'read & write'),
+      s.host ? h('span', { class: 'muted small' }, ` ← ${s.host}`) : null));
+    patch($body, [
+      h('p', { class: 'muted small' }, 'Folders on this machine the assistant sees under /shared (and ~/Kriya/shared at /shared itself).'),
+      rows.length ? h('ul', { class: 'list shares' }, rows) : h('p', { class: 'small', 'data-share': 'none' }, 'No other folders are shared.'),
+      h('p', { class: 'small' }, 'The container can’t mount a folder itself. To share one, run this on the machine Kriya One runs on (it restarts with the folder; your data stays). Add ', h('code', {}, ':ro'), ' for read-only:'),
+      cmdRow(v.addShare, 'add-share'),
+      h('p', { class: 'muted small' }, 'To stop sharing one: ', h('code', {}, v.removeShare), '. On Windows a path like C:\\Users\\me\\Documents works as it is.'),
+    ]);
+  };
+  const refresh = async () => {
+    try {
+      const v = await api('/api/one/version');
+      const now = JSON.stringify([v.shares, v.addShare, v.removeShare]);
+      if (now === shown) return;
+      shown = now;
+      draw(v);
+    } catch (err) {
+      if (!shown) patch($body, [h('p', { class: 'msg err' }, err.message)]);
+    }
+  };
+  refresh();
+  return live(h('div', { class: 'card' }, h('h2', {}, 'Shared folders'), $body), refresh);
+}
+
+export function deferredCard() {
+  return h('div', { class: 'card' }, h('h2', {}, 'Not in Kriya One yet'), h('p', { class: 'muted small' }, 'These need the Kriya launchpad today, and come to Kriya One later:'), h('ul', { class: 'list' }, S.deferred.map((d) => h('li', { class: 'small' }, d))));
+}

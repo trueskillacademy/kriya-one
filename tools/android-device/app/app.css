@@ -1,0 +1,111 @@
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--ts-bg); color: var(--ts-text); font: 14px/1.4 var(--ts-font-sans); overflow: hidden; }
+button, input, select { font: inherit; color: inherit; }
+button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+
+/* App bar: navy in both themes */
+.bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; padding-right: calc(14px + var(--panel-reserve, 0px)); background: var(--ts-navy); color: var(--ts-white); flex: none; }
+.bar .mark { width: 28px; height: 28px; }
+.brand { min-width: 0; }
+.brand .name { font: 700 17px/1.1 var(--ts-font-display); letter-spacing: .2px; white-space: nowrap; }
+.brand .sub { font-size: 11px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow { flex: 1; }
+.gsel { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 0 4px 0 10px; height: 26px; border-radius: var(--ts-radius-full); background: rgba(255,255,255,.12); white-space: nowrap; cursor: pointer; }
+.gsel.la { background: rgba(30,163,107,.28); }
+.gsel.dom { background: rgba(245,165,36,.25); }
+.gsel .glabel { opacity: .7; }
+.gsel select { appearance: none; -webkit-appearance: none; border: 0; outline: 0; background: transparent; color: #fff; font: 600 11px var(--ts-font-sans); max-width: 170px; text-overflow: ellipsis; padding: 0 16px 0 0; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, #fff 50%), linear-gradient(135deg, #fff 50%, transparent 50%); background-position: right 6px center, right 2px center; background-size: 4px 4px; background-repeat: no-repeat; }
+.gsel select option { color: var(--ts-text); background: var(--ts-surface); }
+.audio { display: inline-flex; align-items: center; gap: 6px; }
+.spk { width: 30px; height: 30px; border: 1px solid rgba(255,255,255,.35); border-radius: var(--ts-radius-full); background: transparent; color: #fff; cursor: pointer; font-size: 14px; line-height: 1; }
+.spk[aria-pressed="true"] { background: rgba(255,255,255,.18); border-color: var(--ts-amber); }
+.audio input[type=range] { width: 76px; accent-color: var(--ts-amber); }
+.audio:not(.on) input[type=range] { display: none; }
+.ctl { border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff; border-radius: var(--ts-radius-full); padding: 5px 14px; font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; min-height: 32px; }
+.ctl:hover { background: rgba(255,255,255,.12); }
+.ctl.on { background: var(--ts-amber); border-color: var(--ts-amber); color: var(--ts-navy); }
+
+/* The user's real phone: a label in the bar, a blue frame, dimmed while agent mode is off */
+.kind { display: inline-block; vertical-align: 2px; margin-left: 4px; padding: 1px 7px; border-radius: var(--ts-radius-full); background: var(--ts-amber); color: var(--ts-navy); font: 700 9px/1.6 var(--ts-font-sans); letter-spacing: .08em; }
+body.real .phone { box-shadow: var(--ts-shadow-3), 0 0 0 8px color-mix(in srgb, var(--ts-amber) 55%, var(--ts-text)); }
+body.real .stage.controlling .phone { box-shadow: var(--ts-shadow-3), 0 0 0 8px var(--ts-amber); }
+body.agentoff .phone canvas { filter: grayscale(1) opacity(.35); }
+.inj.sec { background: var(--ts-surface); }
+
+/* The guard's banner: a read of the screen looked like a prompt injection */
+.inj { flex: none; padding: 6px 14px; background: var(--ts-warning-bg); color: var(--ts-text); border-bottom: 1px solid var(--ts-border); font-size: 13px; }
+
+/* Stage: the phone, as big as fits */
+.stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; padding: 12px; outline: none; background: var(--ts-surface-sunken); touch-action: none; }
+.phone { position: relative; line-height: 0; border-radius: 22px; overflow: hidden; background: #000; box-shadow: var(--ts-shadow-3), 0 0 0 8px color-mix(in srgb, var(--ts-text) 88%, transparent); }
+.phone canvas { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; touch-action: none; }
+.stage.controlling .phone { box-shadow: var(--ts-shadow-3), 0 0 0 8px var(--ts-amber); }
+.stage:not(.controlling) .phone canvas { cursor: not-allowed; }
+.over { position: absolute; inset: 0; display: none; place-items: center; padding: 16px; line-height: 1.4; text-align: center; background: color-mix(in srgb, var(--ts-surface-sunken) 88%, transparent); color: var(--ts-text); }
+.over.show { display: grid; }
+.overbox { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 260px; font-size: 15px; }
+.pbtn { border: 0; border-radius: var(--ts-radius-full); background: var(--ts-amber); color: var(--ts-navy); font-weight: 700; padding: 10px 22px; min-height: 44px; cursor: pointer; }
+.pbtn:disabled { opacity: .6; cursor: default; }
+
+/* What the assistant just tapped */
+.marks { position: absolute; inset: 0; pointer-events: none; }
+.mk { position: absolute; transition: opacity .6s var(--ts-ease-out); }
+.mk.box { border: 2px solid var(--ts-amber); border-radius: 6px; background: rgba(245,165,36,.16); }
+.mk.dot { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid var(--ts-amber); background: rgba(245,165,36,.35); animation: ping 1s var(--ts-ease-in) 2; }
+.mk.label { line-height: 1.2; font: 600 11px var(--ts-font-sans); color: var(--ts-navy); background: var(--ts-amber); padding: 2px 6px; border-radius: 4px; white-space: nowrap; transform: translateY(-100%); margin-top: -4px; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
+.mk.fade { opacity: 0; }
+@keyframes ping { 0% { transform: scale(.5); } 60% { transform: scale(1.4); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .mk.dot { animation: none; } }
+
+/* Android's three buttons */
+.keys { flex: none; display: flex; justify-content: center; gap: 28px; padding: 6px; background: var(--ts-surface); border-top: 1px solid var(--ts-border); }
+.keys button { width: 52px; height: 40px; border: 0; border-radius: var(--ts-radius-full); background: transparent; cursor: pointer; display: grid; place-items: center; }
+.keys button:hover { background: var(--ts-surface-sunken); }
+.keys svg { width: 22px; height: 22px; fill: var(--ts-text-muted); }
+.keys button:active svg { fill: var(--ts-text); }
+
+/* Status line */
+.status { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 14px; background: var(--ts-surface); border-top: 1px solid var(--ts-border); font-size: 13px; min-height: 36px; }
+.live { font: 600 10px var(--ts-font-mono); letter-spacing: .08em; padding: 2px 7px; border-radius: var(--ts-radius-full); background: var(--ts-surface-sunken); color: var(--ts-text-muted); }
+.live.on { background: var(--ts-danger-bg); color: var(--ts-danger); }
+.live.on::before { content: "● "; }
+.action { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ts-text-muted); font-family: var(--ts-font-mono); font-size: 12px; }
+.action b { color: var(--ts-text); font-family: var(--ts-font-sans); font-weight: 600; font-size: 13px; }
+.stats { flex: none; color: var(--ts-text-muted); font: 11px var(--ts-font-mono); white-space: nowrap; }
+.audiodebug { position: fixed; left: 8px; bottom: 44px; z-index: 5; max-width: calc(100vw - 16px); padding: 4px 8px; border-radius: 6px; background: var(--ts-surface); color: var(--ts-text-muted); border: 1px solid var(--ts-border); font: 11px/1.3 var(--ts-font-mono); pointer-events: none; }
+
+@media (max-width: 600px) {
+  .brand, .gsel .glabel, .stats { display: none; }
+  /* the user's phone keeps its label: "Your phone · <name>" (shortened) and the badge */
+  body.real .brand { display: block; min-width: 0; flex: 0 1 auto; }
+  body.real .brand .sub { display: none; }
+  body.real .brand .name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
+  body.real .kind { display: none; }
+  .bar { gap: 8px; padding: 8px 10px; padding-right: calc(10px + var(--panel-reserve, 0px)); }
+  /* room for review mode's controls: the title stays (shortened), the grounding picker and volume slider go */
+  body.reserved .gsel, body.reserved .audio input[type=range] { display: none; }
+  body.reserved.real .brand { min-width: 72px; }
+  .gsel select { max-width: 110px; }
+  .audio input[type=range] { width: 56px; }
+  .stage { padding: 8px; }
+  .phone { border-radius: 14px; box-shadow: var(--ts-shadow-2), 0 0 0 4px color-mix(in srgb, var(--ts-text) 88%, transparent); }
+}
+
+/* the phone bridge (Wireless debugging): pairing form, Connect, Disconnect */
+.pair { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; font-size: 14px; }
+.pair label { display: flex; flex-direction: column; gap: 4px; }
+.pair input { font: inherit; font-size: 18px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ts-border, #888); background: var(--ts-surface, #fff); color: var(--ts-text); }
+.pair .dim { opacity: .7; font-size: 12px; }
+.pairhelp { font-size: 13px; line-height: 1.4; }
+.ctl.disc { background: transparent; border: 1px solid currentColor; }
+.real .overbox { max-width: 360px; }
+
+/* Key scrolling (app/keyscroll.js): the panel's ↑ ↓ PgUp PgDn scroll the phone in review mode; the hint says so, in the status line */
+.kshint { flex: none; max-width: 50%; padding: 2px 10px; border-radius: var(--ts-radius-full); background: var(--ts-surface-sunken); color: var(--ts-text); border: 1px solid var(--ts-border); font: 500 12px/1.4 var(--ts-font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kshint.go { animation: kspulse .35s var(--ts-ease-out); }
+@keyframes kspulse { 0% { border-color: var(--ts-amber); } 100% { border-color: var(--ts-border); } }
+@media (prefers-reduced-motion: reduce) { .kshint.go { animation: none; } }
+@media (max-width: 600px) { .kshint { max-width: 62%; font-size: 11px; padding: 2px 8px; } }

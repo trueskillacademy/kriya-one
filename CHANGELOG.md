@@ -1,0 +1,197 @@
+# Changelog
+
+## Unreleased
+
+## 0.4.8 (2026-12-02)
+
+**The first public release of Kriya One, under the Apache License 2.0** (LICENSE, NOTICE, TRADEMARKS.md,
+THIRD_PARTY_LICENSES.md, docs/MODEL-LICENSES.md).
+
+Kriya One on a Mac works from the first run, and an install stuck on 0.4.7 heals by pasting the install command
+again; a "Kriya One Server" control app and a cheat sheet; lighter and better speech-to-text in the browser;
+OpenAI-compatible speech servers; no proprietary CLI in the image and eSpeak NG no longer bundled; images from
+ghcr.io/trueskillacademy/kriya-one, where installs move by themselves; the assistant's instructions less
+than half as long; a web browser that handles pop-ups by itself.
+
+### Kriya One on a Mac: the setup survives, a stuck install heals; no setup code on this machine
+
+- **The setup survives the restart on a Mac.** Finishing setup on another engine than the one Kriya One started on
+  (Antigravity, Codex, a Local model), or saving voice servers that need the firewall opened, restarts the container.
+  Docker's file sharing on a Mac (Docker Desktop, colima) doesn't keep the owner a file was written with, so the
+  restarted server took its own settings folder for a planted one, moved it aside (`.one.untrusted-<n>`) and began the
+  setup again: the browser showed "5. Done" over an empty "Choose a password". Now a folder or file is refused only
+  when it belongs to another account of the container (`agent`, which the sessions run as: a plant); the Mac user's
+  uid, which no process in the container has, is the server's own folder read back through file sharing. Where a
+  chown doesn't stick at all, the owner isn't asked (the entrypoint and the server check). One rule for every reader
+  (`server/ownfile.ts`: the settings, the engine at start, HTTPS, the entrypoint's firewall files).
+  An install that already hit this gets its setup back on the update: the newest folder moved aside comes back while
+  the one in use has no password (and restarts once onto the engine it chose). A settings file that can't be read is
+  kept aside, never written over.
+- **No setup code on the machine Kriya One runs on.** Setup from `localhost` goes straight to "Choose a password";
+  from another device (LAN, Tailscale, a proxy in front) the setup code is still asked, so nobody else on the network
+  can claim an instance before its owner does; so is a request from inside the container (the agent's). Docker Desktop and colima hand every request over from their VM's
+  address, so the installer says the port is on 127.0.0.1 (`KRIYA_ONE_BIND`, install.sh, install.ps1, compose.yaml)
+  and the server trusts that. A port published on every interface still asks for the code. The installer and
+  `kriya-one open` open `/setup` without a code and print the code for another device.
+- **Two Kriya Ones on one machine no longer sign each other out**: the sign-in cookie is named after the port
+  (`kriya_one_auth_8810`). Browsers don't tell ports apart for cookies, so both used `kriya_one_auth`. The old name is
+  still accepted, so an update signs nobody out.
+- The setup page never shows a later step over the password step, and it says so when Kriya One started again without
+  its settings.
+- **colima on a Mac, as a real Mac showed it** (macOS Virtualization.Framework, virtiofs): a file keeps the uid that
+  wrote it, but every folder reads as root's, and `chown` does nothing. the entrypoint finds `chown` doesn't stick
+  (`KRIYA_ONE_OWNERS=lost`) and the server trusts the folder; the server's own probe makes a folder too, so it tells
+  this file system apart even without the entrypoint's answer. `test/onecolima.test.ts` replays the
+  reporter's data folder (`.one.untrusted-1796141165466` with the setup, `.one.untrusted-1796141405713` empty, an
+  empty `.one`): the older one comes back; it fails on 0.4.7's rule. End to end with a FUSE file system that reads
+  exactly like the Mac's probe: 0.4.7 gets stuck, the same install command with 0.4.8 brings the setup back.
+
+### The same install command again updates in place; a cheat sheet; "Kriya One Server", a control app
+
+- **The same install command again updates in place.** Pasting the portal's command again (with or without
+  `--name`) for a Kriya One installed here no longer just starts the old container: it finds the saved options, asks
+  nothing, pulls the newest image (a saved version tag follows `latest`), recreates the container (also a stopped
+  one; the old one is kept for `kriya-one rollback`) and keeps the data: "Found your existing Kriya One "therapist":
+  updated to 0.4.8 and kept your settings." A setup 0.4.7 moved aside comes back on that start, so the browser lands
+  on the sign-in page with the original password and the chosen engine. install.sh and install.ps1.
+- **A cheat sheet at the end of every install and update**: the kriya-one commands (open, status, stop/start,
+  restart, update, logs, config, services, voice, rollback, uninstall, menu, help) in one line each, where the command
+  lives and the control app. `kriya-one help --short` prints it again.
+- **"Kriya One Server": a control app on the desktop**, next to "Kriya One" (one per instance, the name in its title).
+  It opens a small page on 127.0.0.1 (a random token in its address) with the status (running, stopped, Docker not
+  running and what starts it), version, address and engine, and Open, Start, Stop, Restart, Update (with its output),
+  Logs (live), Settings (port, image, services, voice), Roll back and Uninstall (type the name). It works while Kriya
+  One or Docker is stopped: every button runs the `kriya-one` command. `kriya-one-panel` (deploy/one/panel) is a
+  small Go program with no dependencies, built for macOS, Windows and Linux on Intel and ARM, downloaded next to the
+  `kriya-one` command (checked against SHA256SUMS); without it the shortcut opens `kriya-one menu`. The "Kriya One"
+  shortcut tidying itself away once the app is installed leaves it; `kriya-one uninstall` removes both.
+- **New commands**: `kriya-one menu` (a numbered menu in the terminal), `kriya-one panel`, `kriya-one status --json`
+  (also when Docker isn't running), `kriya-one help --short`.
+- **`kriya-one update` orders release candidates** (install.sh and install.ps1): 0.4.8 is newer than 0.4.8-rc.5,
+  rc.10 newer than rc.9 (it took two release candidates of one version for the same and said "this one is newer").
+
+### Better speech-to-text in the browser
+
+- **Four English speech-to-text models in Settings → Voice & speech → In this browser, lightest first**: Moonshine
+  tiny, **Moonshine base** (recommended, and what Automatic uses everywhere but a Mac), **Fluid Speech Mini**
+  (FluidVoice's, the WebGPU build `mosiah/fluid-speech-mini-onnx-webgpu`, 299 MB, CC BY 4.0: "try it if your computer
+  has a strong GPU"; recommended, and what Automatic uses, on a **Mac with Apple silicon**: macOS and an Apple WebGPU
+  adapter) and **Parakeet Ultra** (Moondream's fine-tune of NVIDIA Parakeet TDT 0.6B v3, the web build
+  `ryusei-46/parakeet-ultra-ONNX-WebGPU`, 497 MB, CC BY 4.0, the most accurate; "heavy: may slow other pages").
+  **Parakeet Ultra is opt-in only on every platform**: never picked by Automatic and never suggested by "a better model
+  is available" (which suggests at most Fluid Speech Mini, on a Mac). The two new models run on WebGPU, on ONNX Runtime
+  Web directly (`web/asrnets.js`, `web/voiceworker.js`), pinned and mirrored like the others. Measured in headless
+  Chromium on the build machine's GPU, 17 clips (LibriSpeech, synthesised English and Indian English): English WER
+  3.3 % (Parakeet Ultra) and 3.9 % (Fluid Speech Mini) against Moonshine base's 7.8 %, Indian names and places 7.9 %
+  against 13.2 %. Whisper for other languages is unchanged.
+- **Automatic is the default for a new install**, and an install on Automatic follows the rule above; a model chosen by
+  hand is kept. A model that ran slower than half real time here isn't recommended again; without WebGPU a Parakeet
+  model gives way to Moonshine base (unless WASM is chosen under Advanced).
+- **Heavy speech-to-text models go easier on the page**: Fluid Speech Mini and Parakeet Ultra load on the first take,
+  not when the chat opens; the live preview runs every 3 s instead of 1.5 s while listening; and after 2 minutes
+  without a take they let go of the GPU (the next take loads them again from the browser's cache).
+- **The slowness hint**: a heavy model that takes more than 0.5 s per second of speech here, or stalls, gets one line
+  in Settings → Voice (**Use Moonshine base**) and once per page in the voice overlay after a take.
+- WebGPU on a driver that answers no adapter to a "high-performance" request (the NVIDIA GB10 under Chromium's Vulkan
+  backend) now gets the GPU anyway.
+
+### OpenAI-compatible speech-to-text servers
+
+- **A speech-to-text service speaks Kriya's `POST /v1/transcribe` or OpenAI's `POST /v1/audio/transcriptions`**:
+  faster-whisper-server, speaches, vLLM audio models, Groq/OpenAI-style APIs, and servers like Fluid Speech Pro and
+  Rumble showed "down" before. Settings → Models & services → Add has a Protocol select (Detect automatically /
+  Kriya / OpenAI-compatible) and a Model field; each speech-to-text row has its Protocol select.
+  `kriya-one services add ADDR --protocol openai --model M [--language L]`; the assistant's `service_add` takes them too.
+- **Detected on Add and Test**: `/v1/transcribe` first, then `/v1/audio/transcriptions` with the model `/v1/models`
+  lists. Takes (voice, dictation, Settings → Voice's Test) are mapped by `server/asrclient.ts`: file, model, language,
+  the vocabulary as `prompt`, `response_format=json`; `text` back (json, verbose_json or plain text). Health for one
+  without `/health` is `GET /v1/models`. docs/kriya-one/SERVICES.md.
+
+### Images from ghcr.io/trueskillacademy/kriya-one; installs move by themselves
+
+- **The images are published at `ghcr.io/trueskillacademy/kriya-one`.** `ghcr.io/abhishekashokvkumar/kriya-one`, where
+  they were before, stays as a mirror and keeps getting every release, so an install that never updates keeps working.
+- **An install moves without an uninstall**: the same install command again, or `kriya-one update` (macOS, Linux and
+  Windows), turns a saved image at the old address into the same tag at the new one, pulls it and recreates the
+  container with its data, settings and password (the old container kept for `kriya-one rollback`), and says "Kriya
+  One now comes from ghcr.io/trueskillacademy/kriya-one" (the old address is the mirror). A custom image is left alone.
+
+### Licensing: no proprietary CLI and no eSpeak NG bundled; the image's licences documented
+
+- **Claude Code and Google's Antigravity CLI are no longer in the Kriya One image.** Both are proprietary, so Kriya One
+  installs them the first time they are needed, at the version it is tested with, into the home volume
+  (`~/.npm-global/bin/claude`, `~/.local/bin/agy`): picking the engine in setup or opening it in Settings → Engines
+  shows the install with its progress, Retry when it fails, and a clear message when the machine is offline. At start,
+  the engine the assistant runs on and every engine signed in before are installed first, so an update from 0.4.7 keeps
+  working with its sign-ins. An older CLI than the pin shows "Update to …". Codex (Apache-2.0) stays in the
+  image. docs/kriya-one/ENGINE-CLIS.md has the decision per CLI.
+- **eSpeak NG (GPL-3.0) is no longer bundled with the browser voice.** `web/vendor/voice/kokorolibs.js` loads Kokoro's
+  pronunciation from `/voice-runtime/`, which the server downloads once from the npm registry (pinned, checked) with
+  eSpeak NG's licence and source link beside it. The other voices don't need it.
+- **The image's third-party programs are documented**: docs/LICENSES-IN-IMAGE.md lists every Ubuntu package in the image
+  with its version and source package, and FFmpeg: Ubuntu's unmodified package, built with `--enable-gpl` (GPL), which
+  Kriya One runs as a separate program. NOTICE has the written offer for the source of the GPL and LGPL packages.
+- `kriya-one help` lists `services add --protocol kriya|openai|auto --language L`; Settings → Voice's "Voice servers"
+  names both speech-to-text protocols (`POST /v1/transcribe` and the OpenAI-compatible `POST /v1/audio/transcriptions`).
+
+### The assistant's instructions are less than half as long
+
+- **CLAUDE.md (and AGENTS.md / GEMINI.md) went from about 50k characters to 19k on a fresh Kriya One, 21k with a
+  joined machine, 24k with everything set up** (Claude Code warned over 40k). docs/PROMPT.md.
+- **Only what applies**: the phone tool once a phone is paired, computer control once it is on for a machine, Gmail once
+  set up, the host-worker section once a machine is joined, the vault tools once it has entries, the
+  task board and other agents once there is something there. What is not set up is named in one line with the step
+  that sets it up. The safety rules (approvals, untrusted content, never a password in the chat) are always in.
+- **The detail is on demand**: the long how-tos (the canvas and Point & say, each tool's notes, making tools, host
+  workers, the vault, the watchdog, housekeeping, skills, automations, engines) are files in the assistant's
+  `master/reference/` folder that it reads when it needs them. Tool manifests get a `summary` (their line); the
+  `description` is the tool's notes. Workers are told where their tools' notes are.
+- **Changes reach the running assistant**: pairing a phone, joining a machine, switching computer control, adding a
+  vault entry, a tool or a skill rewrites the files within seconds, and the next prompt starts with a
+  `[setup changed · …]` note with what changed and the new parts.
+- **A size gate**: `node scripts/prompt-size.mjs` prints the size per section for three setups;
+  `test/promptsize.test.ts` fails over 22k / 28k / 34k.
+
+### Web browser: pop-ups handle themselves
+
+- **Cookie banners are declined by themselves**: Reject all / Decline / Only essential (through the banner's settings
+  when that is the only way), Accept only when it is the one choice. OneTrust, Cookiebot, Didomi, Quantcast, TrustArc,
+  Usercentrics, Sourcepoint (in its iframe) and any "We use cookies" bar. The choice is remembered per site, so the
+  next visit is instant.
+- **Overlays in the way are closed**: newsletter and promo modals, app-install banners, open chat widgets, "Start with
+  AI" panels and toasts, by their × / No thanks / Escape, never by their call-to-action; one the assistant opened
+  itself stays.
+- **A covered click** closes the pop-up over its target and tries once more, or says what covers it.
+- **Pop-up windows and new tabs** (Google sign-in, payment and OTP pages) are followed, live view included, and the
+  session comes back to the page that opened them when they close. Every result line says what was closed or
+  followed. Off with the browser setting `popups: false` (`KRIYA_BROWSER_POPUPS=0`). web-browser 1.12.0.
+
+### Kriya Host: one service per folder
+
+- **A kriya-host with its own `KRIYA_HOST_HOME` never takes over the machine's own service**. Without
+  `KRIYA_HOST_UNIT` it used the name `kriya-host`, so `KRIYA_HOST_HOME=… kriya-host join …` rewrote
+  `~/.config/systemd/user/kriya-host.service` and restarted the machine's Kriya Host onto another program. Now only `~/.kriya-host` gets `kriya-host`; another folder gets a name of its own from the
+  folder (`~/.kriya-host-test` → `kriya-host-test`; the same for the launchd label and the Windows logon task), saved
+  in its `config.json`.
+- **A service that belongs to another folder is left alone**: `start`, `join` (before the join code is spent), `stop`
+  and `uninstall` read the installed service first and, when its folder is another one (or it is not Kriya Host's),
+  say which folder owns it and how to go on (`KRIYA_HOST_UNIT=kriya-host-<name>`, or `--replace` to take it over;
+  `install.sh --replace`, `install.ps1 -Replace`). Upgrades are as before: the same folder's service is replaced in
+  place, the multi-instance installs (`KRIYA_HOST_UNIT=kriya-host-professional`, …) keep their names, and a folder
+  whose service already is `kriya-host` keeps it.
+- **`kriya-host status` says whose service it is**: `serviceInfo` (its name, file, the folder it belongs to, the
+  program it runs) and a line under the JSON, with a warning when it is another folder's.
+- **`install.ps1` honours `$env:KRIYA_HOST_HOME`** (the join commands of a second Kriya One set it): kriya-host.exe goes
+  to that folder, and it no longer ends the machine's own `KriyaHost` task before installing (it renames the running
+  program aside; `install-service` restarts the folder's own task). The systemd unit goes to `$XDG_CONFIG_HOME` when
+  that is set.
+
+### Fixes
+
+- **Holding ▼ / ▲ on a presenter that sends the same key while held**: a Norwii whose → / ← (or ▼ / ▲ as
+  PageDown / PageUp) reach Kriya One through the Kriya Host clicker sends its key down, the OS's autorepeat and the
+  release, not a separate key for the hold ("." / "b", F5 / Esc), so a hold was just one more next / prev. A button
+  whose press is next / prev and that has no long press of its own now has one: hold ▼ cancels (the recording, the
+  speech, then the assistant's turn) and hold ▲ repeats the last reply; in review mode they scroll half a page, as ▲ ▼
+  do there. Such a button's single press acts on the release (at once, no double-press wait). A long press learned
+  in Settings → Clicker still wins, and the Clicker playground shows the hold.

@@ -1,0 +1,125 @@
+// Kriya One's setup and Settings page: the small view helpers the cards share (the element helper, the status
+// line, a busy button, the password eye, Copy, the restart notice). A helper only one card uses lives in that card.
+import { icon } from '../icons.js';
+import { api, nativeFetch } from './core.js';
+import { announce, track } from './feedback.js';
+
+export const $app = document.getElementById('app');
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+export const msg = () => h('p', { class: 'msg', role: 'status' });
+/**
+ * An action's result: into the card's message line `el` (it may be gone after a redraw), and, through
+ * web/one/feedback.js, right at the button that started it, as a toast, and to the header's save state.
+ * kind: '' (still going, or a plain note) | 'ok' | 'warn' | 'err'.
+ */
+export const say = (el, text, kind = '') => {
+  if (el) (el.textContent = text || ''), (el.className = `msg ${kind}`);
+  announce(el, text || '', kind);
+};
+/** Run an action from a button: disabled and aria-busy meanwhile; what it says (say) shows at this button. */
+export async function busy(btn, fn) {
+  const done = track(btn);
+  const had = document.activeElement === btn; // a disabled control drops the focus: it gets it back
+  btn.disabled = true;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    if (had && btn.isConnected && (!document.activeElement || document.activeElement === document.body)) btn.focus({ preventScroll: true });
+    done();
+  }
+}
+
+/**
+ * A card that keeps itself fresh (it loads its own data, or polls): the shell does not make it again when another
+ * card asks for a repaint (web/one/shell.js repaintSection), it calls `refresh` instead. Draw such a card with
+ * patch() (web/kit/live.js), so an update changes only what differs.
+ */
+export function live(el, refresh = null) {
+  el.setAttribute('data-live', '');
+  if (refresh) el.addEventListener('one:refresh', () => void refresh());
+  return el;
+}
+/**
+ * Poll: fn() every ms() (a number, or a function for a pace that changes) while `el` is on the page and the tab is
+ * shown; it stops for good once `el` has left the page. The first call is after the first wait.
+ */
+export function every(el, ms, fn) {
+  let seen = false;
+  const wait = () => setTimeout(tick, typeof ms === 'function' ? ms() : ms);
+  const tick = async () => {
+    if (el.isConnected) seen = true;
+    else if (seen) return;
+    if (el.isConnected && !document.hidden) {
+      try {
+        await fn();
+      } catch {
+        // the next round tries again
+      }
+    }
+    wait();
+  };
+  wait();
+}
+
+/** A password field with an eye button that shows or hides what is typed (0.4.4 U1). */
+export function pwEye($input) {
+  const $b = h('button', { type: 'button', class: 'pw-eye', 'aria-label': 'Show password', title: 'Show password', 'aria-pressed': 'false' }, icon('eye'));
+  $b.addEventListener('click', () => {
+    const show = $input.type === 'password';
+    $input.type = show ? 'text' : 'password';
+    $b.replaceChildren(icon(show ? 'eye-off' : 'eye'));
+    $b.setAttribute('aria-pressed', String(show));
+    $b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    $b.title = $b.getAttribute('aria-label');
+  });
+  return h('span', { class: 'pw-wrap' }, $input, $b);
+}
+
+export function copyBtn(text, label = 'Copy') {
+  const b = h('button', { type: 'button', class: 'small-btn' }, label);
+  b.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      b.textContent = 'Copied';
+    } catch {
+      b.textContent = 'Select and copy';
+    }
+    setTimeout(() => (b.textContent = label), 1500);
+  });
+  return b;
+}
+
+/** "Saved. Kriya One restarts…", the restart itself (unless call is false), then the page again (or `to`) once it is back. */
+export function restartNotice($m, text = 'Saved. Kriya One restarts to let the new address through its firewall…', to = null, call = true) {
+  say($m, text, 'ok');
+  if (call) api('/api/one/restart', {}).catch(() => {});
+  const wait = async () => {
+    for (let i = 0; i < 120; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        if ((await nativeFetch('/healthz')).ok && i > 1) return to ? (location.href = to) : location.reload();
+      } catch {
+        // still restarting
+      }
+    }
+    say($m, 'Kriya One did not come back: check docker ps / docker logs kriya-one.', 'err');
+  };
+  wait();
+}
+
+/** Is this the installed app's window (not a browser tab)? */
+export const appWindow = () => ['standalone', 'window-controls-overlay', 'fullscreen', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches);

@@ -1,0 +1,460 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { AGY_EFFORTS, type AgyUsage } from './agyproto.ts';
+import { config, paths } from './config.ts';
+import * as engines from './enginelogin.ts';
+import * as engineInstall from './engineinstall.ts';
+import { oneHostLink } from './onehostlink.ts';
+import { registerOneSetting } from './onesettingsreg.ts';
+import { rateLimits, type RateLimits } from './usage.ts';
+
+// Kriya One's engine registry (0.4.5, N2b/N2/N2c/N2d/N9): what is installed and signed in INSIDE the container (Claude
+// Code, Codex, Antigravity, the local model), with the account (never a secret), the models, the effort options and the
+// quota left where the engine says; the machines' engines (Kriya Host reports them, host/engines.go); and what workers
+// use by default per kind of task. Settings → Assistant → Engines shows it (web/one/cards/engines.js), and the master's
+// CLAUDE.md gets it as "## Engines and delegation" (enginesSection), with the rules for handing work to an engine.
+// Checked at start, after a sign-in or sign-out, and every 15 minutes; the state view never waits for a check.
+// Its settings live in $UPA_HOME/.one/engines.json: workerDefaults (per task kind), engineDefaults (0.4.7: the model and
+// effort a worker on an engine gets when the master names none) and nudgeAfter (the soft guard that keeps the main agent
+// free: delegateguard.ts).
+
+export type EngineId = engines.EngineId;
+export const TASK_KINDS = ['coding', 'research', 'images', 'mechanical'] as const;
+export type TaskKind = (typeof TASK_KINDS)[number];
+export type WorkerDefault = { engine: EngineId; model: string };
+/** What a worker on an engine runs with when the master names no model or effort (Settings → Engines, an engine opened). */
+export type EngineDefault = { model: string; effort: string };
+export type Quota = { line: string; leftPct: number | null; resetsAt: string | null };
+export type EngineRecord = {
+  id: EngineId;
+  label: string;
+  available: boolean;
+  why?: string;
+  version: string | null;
+  signedIn: boolean | null;
+  account: string | null;
+  models: { id: string; label: string }[];
+  efforts: string[];
+  quota: Quota | null;
+  quotaWhy: string | null;
+  goodFor: string;
+  checkedAt: string | null;
+  /** Kriya One: its CLI here (in the image, or installed on first use: engineinstall.ts). */
+  cli?: engineInstall.CliStatus;
+};
+type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number };
+type Deps = {
+  read: <T>(name: string) => T | null;
+  write: (name: string, data: unknown) => void;
+  /** The models the Engine card offers (one.ts engineModels). */
+  models: (id: EngineId) => { id: string; label: string }[];
+};
+
+export class RegistryError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const FILE = 'engines.json';
+const EVERY_MS = 15 * 60_000;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** The soft guard's default: a nudge after this many tool calls in one turn without a worker (0: off). */
+export const NUDGE_DEFAULT = 12;
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._:/()+-]{0,79}$/;
+
+/** What each engine is good for: the master reads it to pick one (the user can name another). */
+export const GOOD_FOR: Record<EngineId, string> = {
+  claude: 'planning, careful multi-step coding and writing, anything subtle; it is the main plan, so save it for what needs it',
+  codex: 'coding: features, refactors, tests, debugging and code review (OpenAI GPT models)',
+  agy: 'Gemini models (long context, research, web-heavy summaries, front-end work) and image generation with Nano Banana',
+  local: 'bounded, mechanical jobs (renames, format conversions, extraction, boilerplate): no quota, weaker at planning',
+};
+const KIND_TEXT: Record<TaskKind, string> = { coding: 'coding (apps, games, scripts)', research: 'research and reports', images: 'images', mechanical: 'mechanical jobs' };
+
+let deps: Deps | null = null;
+let conf: Conf = { workerDefaults: {}, engineDefaults: {}, nudgeAfter: NUDGE_DEFAULT };
+let records: EngineRecord[] = [];
+/** Tests and the prompt-size fixtures (test/promptrender.ts): the engines as if checked. */
+export const _setRecords = (r: EngineRecord[]) => void (records = r);
+let checking: Promise<EngineRecord[]> | null = null;
+let timer: NodeJS.Timeout | null = null;
+const listeners = new Set<() => void>();
+
+// ---------------------------------------------------------------- settings
+
+function cleanConf(raw: Partial<Conf> | null): Conf {
+  const d: Partial<Record<TaskKind, WorkerDefault>> = {};
+  for (const k of TASK_KINDS) {
+    const v = raw?.workerDefaults?.[k];
+    if (v && engines.isEngine(v.engine)) d[k] = { engine: v.engine, model: typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) ? v.model : '' };
+  }
+  const ed: Partial<Record<EngineId, EngineDefault>> = {};
+  for (const [id, v] of Object.entries(raw?.engineDefaults ?? {})) {
+    if (!engines.isEngine(id) || !v || typeof v !== 'object') continue;
+    const model = typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) && id !== 'local' ? v.model : '';
+    const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : '';
+    if (model || effort) ed[id] = { model, effort };
+  }
+  const n = Number(raw?.nudgeAfter);
+  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT };
+}
+
+export function init(d: Deps) {
+  deps = d;
+  conf = cleanConf(d.read<Partial<Conf>>(FILE));
+}
+const save = () => deps?.write(FILE, conf);
+
+export const settings = (): Conf => conf;
+/** The soft guard's threshold (0: off). Outside Kriya One (no init): off. */
+export const nudgeAfter = () => (deps ? conf.nudgeAfter : 0);
+
+/**
+ * POST /api/one/engines/settings: { workerDefaults?: {kind: {engine, model} | null}, engineDefaults?: {engine: {model,
+ * effort} | null}, nudgeAfter? } (a partial change). A Local model's workers keep the model of Models & services: only
+ * its effort is kept.
+ */
+export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown }) {
+  const next: Conf = { workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults }, nudgeAfter: conf.nudgeAfter };
+  if (b.workerDefaults !== undefined) {
+    if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model } | null }');
+    for (const [k, v] of Object.entries(b.workerDefaults as Record<string, unknown>)) {
+      if (!TASK_KINDS.includes(k as TaskKind)) throw new RegistryError(`the task kinds are ${TASK_KINDS.join(', ')}`);
+      if (v === null || (v as any)?.engine === '' || (v as any)?.engine === 'own') {
+        delete next.workerDefaults[k as TaskKind];
+        continue;
+      }
+      const e = (v as any)?.engine;
+      if (!engines.isEngine(e)) throw new RegistryError('the engine is claude, codex, agy or local');
+      const model = String((v as any)?.model ?? '').trim();
+      if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
+      next.workerDefaults[k as TaskKind] = { engine: e, model };
+    }
+  }
+  if (b.engineDefaults !== undefined) {
+    if (!b.engineDefaults || typeof b.engineDefaults !== 'object') throw new RegistryError('engineDefaults is { claude|codex|agy|local: { model, effort } | null }');
+    for (const [id, v] of Object.entries(b.engineDefaults as Record<string, unknown>)) {
+      if (!engines.isEngine(id)) throw new RegistryError('the engine is claude, codex, agy or local');
+      const model = id === 'local' ? '' : String((v as any)?.model ?? '').trim();
+      const effort = String((v as any)?.effort ?? '').trim();
+      if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
+      if (effort && !EFFORTS.includes(effort)) throw new RegistryError(`effort is one of ${EFFORTS.join(', ')}`);
+      if (v === null || (!model && !effort)) delete next.engineDefaults[id];
+      else next.engineDefaults[id] = { model, effort };
+    }
+  }
+  if (b.nudgeAfter !== undefined) {
+    const n = Number(b.nudgeAfter);
+    if (!Number.isInteger(n) || n < 0 || n > 200) throw new RegistryError('nudgeAfter is a whole number of tool calls, 0 (off) to 200');
+    next.nudgeAfter = n;
+  }
+  conf = next;
+  save();
+  emit();
+  return conf;
+}
+
+/** The kind of a task when the master didn't say: images, research, mechanical, else coding. */
+export function guessKind(text: string): TaskKind {
+  const t = text.toLowerCase();
+  if (/\b(image|images|picture|illustration|logo|icon|banner|thumbnail|poster|nano banana|photo|artwork)\b/.test(t)) return 'images';
+  if (/\b(research|report|compare|comparison|survey|find out|look up|investigate|summari[sz]e|market)\b/.test(t)) return 'research';
+  if (/\b(rename|convert|reformat|batch|bulk|extract|csv|transcode|resize|dedupe|mechanical)\b/.test(t)) return 'mechanical';
+  return 'coding';
+}
+
+/**
+ * What a worker runs on when the master names no harness: the user's default for this kind of task, when that engine
+ * is signed in here (a default on a signed-out engine is skipped, with why). null: no default for it.
+ */
+export function workerDefault(kind: TaskKind | undefined, text: string): { engine: EngineId; model: string; kind: TaskKind; skipped?: string } | null {
+  if (!deps) return null;
+  const k = kind && TASK_KINDS.includes(kind) ? kind : guessKind(text);
+  const d = conf.workerDefaults[k];
+  if (!d) return null;
+  const r = records.find((x) => x.id === d.engine);
+  if (r && (r.signedIn === false || !r.available)) return { ...d, kind: k, skipped: `the default for ${k} is ${r.label}, which is not signed in here` };
+  return { ...d, kind: k };
+}
+
+/** The model and effort a worker on this engine gets when the master names none (Kriya One only). */
+export const engineDefault = (id: string): EngineDefault | null => (deps && engines.isEngine(id) ? conf.engineDefaults[id] ?? null : null);
+
+// ---------------------------------------------------------------- the check
+
+const onChange = (fn: () => void) => (listeners.add(fn), () => listeners.delete(fn));
+export { onChange };
+function emit() {
+  for (const fn of listeners) {
+    try {
+      fn();
+    } catch {}
+  }
+}
+
+const verRe = /\b\d+\.\d+\.\d+\b/;
+async function version(bin: string): Promise<string | null> {
+  const r = await engines.runCli(bin, ['--version'], 15_000);
+  return r.code === 0 ? (r.out.match(verRe)?.[0] ?? null) : null;
+}
+
+/** `claude auth status --json`: how it signed in, its subscription and the account's email (never a token). */
+export function claudeAccount(out: string): string | null {
+  try {
+    const j = JSON.parse(out.slice(out.indexOf('{')));
+    if (j?.loggedIn === false) return null;
+    const how = j.subscriptionType ? `Claude ${String(j.subscriptionType).slice(0, 20)}` : j.authMethod === 'claude.ai' ? 'Claude.ai' : j.authMethod ? String(j.authMethod).slice(0, 30) : null;
+    const email = typeof j.email === 'string' && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(j.email) ? j.email : null;
+    const org = typeof j.orgName === 'string' ? j.orgName.slice(0, 60) : null;
+    return [how, email, org].filter(Boolean).join(' · ') || null;
+  } catch {
+    return null;
+  }
+}
+
+/** `codex login status`: "Logged in using ChatGPT" / "Logged in using an API key …" (the key's tail is dropped). */
+export function codexAccount(out: string): string | null {
+  const l = out.split('\n').find((x) => /logged in/i.test(x));
+  if (!l || /not logged in/i.test(l)) return null;
+  if (/chatgpt/i.test(l)) return 'ChatGPT account';
+  if (/api key/i.test(l)) return 'OpenAI API key';
+  return 'signed in';
+}
+
+/** Codex's models cache in its CODEX_HOME: the listed slugs and their effort levels (nothing else of the file). */
+export function codexCache(dir: string): { models: string[]; efforts: string[] } {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, 'models_cache.json'), 'utf8'));
+    const models: string[] = [];
+    const efforts = new Set<string>();
+    for (const m of Array.isArray(j?.models) ? j.models : []) {
+      if (typeof m?.slug !== 'string' || !MODEL_RE.test(m.slug) || (m.visibility && m.visibility !== 'list') || models.length >= 40) continue;
+      models.push(m.slug);
+      for (const l of Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : []) if (EFFORTS.includes(l?.effort)) efforts.add(l.effort);
+    }
+    return { models, efforts: EFFORTS.filter((e) => efforts.has(e)) };
+  } catch {
+    return { models: [], efforts: [] };
+  }
+}
+
+const hhmm = (epochS: number) => new Date(epochS * 1000).toISOString().slice(11, 16) + ' UTC';
+/** Claude's plan windows as one line: "5-hour window 66% left (resets 14:00 UTC) · weekly 88% left". */
+export function claudeQuota(rl: RateLimits | null): Quota | null {
+  if (!rl) return null;
+  const part = (name: string, w: RateLimits['fiveHour']) => (w ? `${name} ${Math.round(100 - w.usedPct)}% left${w.resetsAt ? ` (resets ${hhmm(w.resetsAt)})` : ''}` : null);
+  const left = [rl.fiveHour, rl.sevenDay].filter(Boolean).map((w) => 100 - w!.usedPct);
+  const first = rl.fiveHour ?? rl.sevenDay;
+  return { line: [part('5-hour window', rl.fiveHour), part('weekly', rl.sevenDay)].filter(Boolean).join(' · '), leftPct: left.length ? Math.round(Math.min(...left)) : null, resetsAt: first?.resetsAt ? new Date(first.resetsAt * 1000).toISOString() : null };
+}
+
+/** Antigravity's /usage as one line: each model group with the least left of its buckets. */
+export function agyQuota(u: AgyUsage | null): Quota | null {
+  if (!u?.groups.length) return null;
+  let min: number | null = null;
+  let resets: string | null = null;
+  const parts = u.groups.map((g) => {
+    const left = g.buckets.map((b) => b.remaining).filter((x): x is number => x !== null);
+    if (!left.length) return `${g.name}: unknown`;
+    const m = Math.min(...left);
+    if (min === null || m < min) (min = m), (resets = g.buckets.find((b) => b.remaining === m)?.resetsAt ?? null);
+    return `${g.name} ${Math.round(m * 100)}% left`;
+  });
+  return { line: parts.join(' · '), leftPct: min === null ? null : Math.round(min * 100), resetsAt: resets };
+}
+
+function claudeRateLimits(): RateLimits | null {
+  // The master's last status (the plan is shared by every Claude session), else the newest Claude worker's.
+  try {
+    const dirs = fs.readdirSync(paths.sessions).map((n) => path.join(paths.sessions, n, 'status.json'));
+    const withTime = dirs.flatMap((p) => {
+      try {
+        return [{ p, t: fs.statSync(p).mtimeMs }];
+      } catch {
+        return [];
+      }
+    });
+    for (const { p } of withTime.sort((a, b) => b.t - a.t)) {
+      const rl = rateLimits(JSON.parse(fs.readFileSync(p, 'utf8')));
+      if (rl) return rl;
+    }
+  } catch {}
+  return null;
+}
+
+async function check(id: EngineId): Promise<EngineRecord> {
+  const a = engines.available(id);
+  const cliId = config.mode === 'one' && engineInstall.enabled() ? engineInstall.cliFor(id) : null;
+  const base = { id, label: engines.LABEL[id], available: a.ok, ...(a.why ? { why: a.why } : {}), goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString(), ...(cliId ? { cli: await engineInstall.check(cliId) } : {}) };
+  const models = deps?.models(id) ?? [];
+  if (!a.ok) return { ...base, version: null, signedIn: null, account: null, models, efforts: [], quota: null, quotaWhy: a.why ?? null };
+  if (id === 'claude') {
+    const signedIn = await engines.signedIn('claude');
+    const [v, acct] = await Promise.all([version(config.claudeBin), signedIn ? engines.runCli(config.claudeBin, ['auth', 'status', '--json'], 15_000) : null]);
+    const q = signedIn ? claudeQuota(claudeRateLimits()) : null;
+    return { ...base, version: v, signedIn, account: acct ? claudeAccount(acct.out) : null, models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
+  }
+  if (id === 'codex') {
+    const signedIn = engines.codexSignedIn();
+    const [v, acct] = await Promise.all([version(config.codexBin), signedIn ? engines.runCli(config.codexBin, ['login', 'status'], 15_000) : null]);
+    const cache = codexCache(config.codexAuthDir);
+    const list = [...models, ...cache.models.filter((m) => !models.some((x) => x.id === m)).map((m) => ({ id: m, label: m }))];
+    return { ...base, version: v ?? (engines.VERSION.codex || null), signedIn, account: acct ? codexAccount(acct.out) : null, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
+  }
+  if (id === 'agy') {
+    const m = await engines.agyModels(false);
+    const u = m.signedIn ? await engines.agyUsage(false) : null;
+    const q = agyQuota(u?.usage ?? null);
+    return { ...base, version: engines.VERSION.agy || null, signedIn: m.signedIn, account: m.signedIn ? 'Google account' : null, models: deps?.models('agy') ?? [], efforts: AGY_EFFORTS, quota: q, quotaWhy: q ? null : (u?.why ?? (m.signedIn === false ? 'sign in to see it' : 'not known yet')) };
+  }
+  // local: no sign-in; the llm services it can run on are its "account".
+  return { ...base, version: null, signedIn: models.length ? true : false, account: models.length ? 'your own model server (no account)' : null, models, efforts: EFFORTS, quota: null, quotaWhy: 'your own model: no quota' };
+}
+
+/** Check every engine again now (one check at a time; a second caller gets the same answer). */
+export function refresh(reason = 'asked'): Promise<EngineRecord[]> {
+  checking ??= Promise.all(engines.ENGINES.map((id) => check(id).catch((e) => ({ ...records.find((r) => r.id === id), id, label: engines.LABEL[id], available: true, version: null, signedIn: null, account: null, models: [], efforts: [], quota: null, quotaWhy: `the check failed: ${(e as Error).message}`, goodFor: GOOD_FOR[id], checkedAt: new Date().toISOString() }) as EngineRecord)))
+    .then((r) => {
+      records = r;
+      if (reason !== 'timer') console.log(`kriya-one: engines checked (${reason}): ${r.map((x) => `${x.id} ${x.signedIn === true ? 'signed in' : x.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ')}`);
+      emit();
+      return r;
+    })
+    .finally(() => (checking = null));
+  return checking;
+}
+
+/** The last check (empty before the first one ends). */
+export const list = (): EngineRecord[] => records;
+
+/** At start, then every 15 minutes. */
+export function start() {
+  void refresh('start');
+  timer ??= setInterval(() => void refresh('timer'), EVERY_MS);
+  timer.unref?.();
+}
+
+// ---------------------------------------------------------------- the machines' engines (Kriya Host)
+
+type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[] };
+export type MachineEngines = { id: string; label: string; online: boolean; engines: MachineEngine[] };
+
+/** The joined machines and the engines each reports (an older Kriya Host: Claude Code from its claude caps). */
+export function machineEngines(): MachineEngines[] {
+  const link = oneHostLink();
+  if (!link) return [];
+  return link
+    .machines()
+    .filter((m) => !m.revokedAt)
+    .map((m) => {
+      const caps = (m.caps ?? {}) as { engines?: MachineEngine[]; claude?: { found?: boolean; login?: string; version?: string } };
+      const list = Array.isArray(caps.engines) ? caps.engines : caps.claude ? [{ id: 'claude', label: 'Claude Code', found: caps.claude.found, version: caps.claude.version ?? null, signedIn: caps.claude.found ? caps.claude.login !== 'none' : false }] : [];
+      return { id: m.id, label: m.label, online: link.online(m.id), engines: list.filter((e) => e.found) };
+    });
+}
+
+// ---------------------------------------------------------------- the master's CLAUDE.md
+
+const state = (r: EngineRecord) =>
+  r.cli && !['installed', 'outdated'].includes(r.cli.state) ? `its CLI is ${r.cli.state === 'installing' ? 'being installed' : `not installed (${r.cli.state})`}` : r.id === 'local' ? (r.signedIn ? 'ready (no sign-in)' : 'no local model set up') : r.signedIn === true ? 'signed in' : r.signedIn === false ? 'NOT signed in' : 'not checked yet';
+
+/** `## Engines and delegation` (Kriya One): the engines here and on the machines, the defaults, and the rules (N17: the
+ *  long form of rule 1, a host machine's engines, is reference/engines.md, enginesReference). */
+export function enginesSection(running: { id: EngineId; label: string; model: string }): string {
+  if (config.mode !== 'one') return '';
+  const lines = records.length
+    ? records
+        .map((r) => {
+          const bits = [`**${r.label}** (\`harness: "${r.id}"\`): ${state(r)}${r.id === running.id ? '; you run on it' : ''}.`];
+          if (r.available && r.signedIn && r.models.length) bits.push(`Models: ${r.models.slice(0, 6).map((m) => (m.id ? `\`${m.id}\`` : m.label)).join(', ')}${r.models.length > 6 ? ', …' : ''}.`);
+          if (r.quota) bits.push(`Quota: ${r.quota.line}.`);
+          if (r.signedIn) bits.push(`Good for: ${r.goodFor}.`);
+          return `- ${bits.join(' ')}`;
+        })
+        .join('\n')
+    : '- (not checked yet: the list fills in a few seconds after the start)';
+  const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${engines.LABEL[conf.workerDefaults[k]!.engine]}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}`);
+  const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][]).filter(([id]) => id !== running.id).map(([id, d]) => `${engines.LABEL[id]} → ${[d.model ? `\`${d.model}\`` : null, d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(', ')}`);
+  const machines = machineEngines();
+  const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ') : 'no engine reported yet'}`);
+  const signed = records.filter((r) => r.signedIn === true && r.available).map((r) => r.label);
+  return `## Engines and delegation (Kriya One)
+
+Engines in this container (Settings → Assistant → Engines; last checked ${records[0]?.checkedAt?.slice(11, 16) ?? '—'} UTC):
+
+${lines}
+${machines.length ? `\nOn the machines joined with Kriya Host:\n\n${mLines.join('\n')}\n` : ''}
+${defaults.length ? `Workers use by default (when you pass no \`harness\`; give \`kind\`: coding, research, images or mechanical): ${defaults.join('; ')}.
+Other kinds run on your own engine.` : `Workers run on your own engine unless you pass \`harness\` (the user can set a default per \`kind\` of task: coding,
+research, images, mechanical).`}
+${perEngine.length ? `A worker on these engines gets the user's model and effort for it when you name none: ${perEngine.join('; ')}.\n` : ''}
+1. **"Hand this to <engine> [on <model>]"**: \`spawn_worker\` with that \`harness\` and \`model\`, here. Not signed in here:
+   say so in one line and offer to sign it in (Settings → Assistant → Engines); never silently use another engine. On
+   a joined machine, or Gemini (offer Antigravity, \`agy\`): reference/engines.md.
+2. **Spread the load to save the main plan.** ${signed.length > 1 ? `Use all that are signed in: the one whose "good for" fits and whose quota has room;
+   keep Claude for what needs it; below about 15% quota left, move work off it.` : 'When more engines are signed in, spread work over them (reference/engines.md).'}
+3. **Stay free for the user.** Coding, building, research and long jobs (an app, a game, a script, a report: anything
+   past a few tool calls or a couple of minutes) go to a worker on a signed-in engine. Spawn it first, then reply at once
+   with one or two lines on what is happening (who does it, on what, what comes back); don't build it yourself. Do only
+   quick answers and small edits in your own turn.${nudgeAfter() ? ` If a turn of yours passes ${nudgeAfter()} tool calls without a worker,
+   you get a short reminder: hand the rest to a worker then.` : ''}
+
+`;
+}
+
+/** Rule 1 in full, with a joined machine's engines (reference/engines.md). */
+export function enginesReference(): string {
+  if (config.mode !== 'one') return '';
+  return `## Handing work to an engine
+
+**"Hand this to <engine> [on <model>]"** (Codex, Antigravity/agy/Gemini, Claude, the local model): \`spawn_worker\` with
+\`harness\` set to that engine and \`model\` to that model, **inside this container**. If that engine is not signed in
+here, say so plainly in one line and offer to sign it in (Settings → Assistant → Engines → open the engine → Sign in);
+don't silently use another engine. Only when the user says it is signed in on a host machine (or names a joined machine
+with it signed in) run a host worker there instead: \`spawn_host_worker\` with \`target\`, \`harness\` and \`model\`. Kriya
+Host runs Claude Code, Codex and Antigravity host workers (\`harness\`: claude, codex, agy) with that machine's own
+engine, signed in there; not Codex or Antigravity on Windows machines yet. If the engine is not installed or not signed
+in on that machine (list_machines → \`harnesses\`), say so in one line and offer it inside this container or another
+engine on that machine. Gemini CLI is not a harness Kriya runs: offer Antigravity (\`harness: "agy"\`, Gemini models)
+instead.
+
+**Engines and what they are good for:**
+${(Object.keys(GOOD_FOR) as EngineId[]).map((id) => `- ${engines.LABEL[id]} (\`${id}\`): ${GOOD_FOR[id]}`).join('\n')}
+
+Images → Antigravity's Nano Banana; plain coding → Codex; bounded mechanical jobs → the local model; keep Claude for
+what needs it. Below about 15% quota left on one, move work off it. Codex does not report its quota to Kriya (a turn
+that reaches the limit says so); Claude's shows after a Claude turn (Pro/Max plans).
+`;
+}
+
+// Item 8: the assistant may read these and, after the user approves, change them.
+registerOneSetting({
+  key: 'engines.workerDefaults',
+  category: 'assistant',
+  title: 'Workers use by default (engine and model per kind of task)',
+  shape: '{ coding|research|images|mechanical: { engine: "claude"|"codex"|"agy"|"local", model } | null }',
+  approval: 'ask',
+  get: () => (deps ? conf.workerDefaults : undefined),
+  set: (v) => (setSettings({ workerDefaults: v }), { note: 'spawn_worker uses them when no harness is given' }),
+});
+registerOneSetting({
+  key: 'engines.engineDefaults',
+  category: 'assistant',
+  title: 'The model and effort workers get on each engine when none is named',
+  shape: '{ claude|codex|agy|local: { model, effort: "low"|"medium"|"high"|"xhigh"|"max"|"" } | null } (local: effort only)',
+  approval: 'ask',
+  get: () => (deps ? conf.engineDefaults : undefined),
+  set: (v) => (setSettings({ engineDefaults: v }), { note: 'spawn_worker uses them when no model or effort is given' }),
+});
+registerOneSetting({
+  key: 'engines.nudgeAfter',
+  category: 'assistant',
+  title: 'Remind the assistant to delegate after this many tool calls in one turn (0: off)',
+  shape: 'a whole number, 0 to 200',
+  approval: 'ask',
+  get: () => (deps ? conf.nudgeAfter : undefined),
+  set: (v) => (setSettings({ nudgeAfter: v }), {}),
+});

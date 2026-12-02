@@ -1,0 +1,240 @@
+/* Kriya One's Settings: the layout (web/one/shell.js): a left nav of sections, the cards in a responsive grid, group
+   headers, the save state in the header. Linked after web/one.html's own <style> (the page's base styles), which it refines; the first run (no body.s-on) only
+   gets the parts that are not under body.s-on.
+   Brand tokens only (var(--ts-*)); CSS nesting, :has() and container queries (Baseline widely available). */
+
+:root { --s-top: 49px; --s-nav-w: 264px; --s-gap: clamp(14px, 2vw, 28px); --s-grid: color-mix(in srgb, var(--ts-text) 7%, transparent); }
+
+/* A faint dot grid behind the page, as on the portal (the first run too). */
+.steps li { font-family: var(--ts-font-mono); letter-spacing: .02em; }
+body { background-image: radial-gradient(var(--s-grid) 1px, transparent 1.4px); background-size: 18px 18px; background-attachment: fixed; }
+
+.s-layout { display: block; }
+body.s-on .s-layout {
+  display: grid; grid-template-columns: var(--s-nav-w) minmax(0, 1fr); gap: var(--s-gap); align-items: start;
+  width: calc(100vw - 2 * clamp(12px, 3vw, 56px)); max-width: 1760px; margin: 0 auto;
+  & > main { width: auto; margin: 0; }
+}
+
+/* ---------------------------------------------------------------- the left nav */
+.s-nav {
+  position: sticky; top: calc(var(--s-top) + 14px); align-self: start; margin-top: 22px;
+  max-height: calc(100dvh - var(--s-top) - 28px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg, 16px); background: var(--ts-surface);
+  & .s-nav-h { font: 500 10.5px/1.4 var(--ts-font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ts-text-muted); padding: 2px 8px 0; display: flex; align-items: center; gap: 6px; }
+  & .s-nav-h::before { content: "//"; color: var(--ts-accent-text, var(--ts-accent)); }
+  & ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: sec; }
+  & ol > li:not(:first-child) { counter-increment: sec; }
+  & a {
+    display: grid; grid-template-columns: 22px 20px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+    padding: 7px 8px; border-radius: var(--ts-radius-sm, 6px); color: var(--ts-text); text-decoration: none; font-size: 14px; font-weight: 500; line-height: 1.25;
+    transition: background var(--ts-dur-micro, 120ms), color var(--ts-dur-micro, 120ms);
+    &::before { content: counter(sec, decimal-leading-zero); font: 500 10.5px/1 var(--ts-font-mono); color: var(--ts-text-subtle, var(--ts-text-muted)); }
+    &.s-home::before { content: "~"; text-align: center; }
+    &:hover { background: var(--ts-surface-sunken); }
+    &:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+    &[aria-current="page"] { background: var(--ts-primary-tint); color: var(--ts-primary); font-weight: 600; box-shadow: inset 3px 0 0 var(--ts-primary); }
+    & .icon { width: 17px; height: 17px; color: var(--ts-text-muted); }
+    &[aria-current="page"] .icon { color: inherit; }
+  }
+  & .s-nav-text { display: grid; min-width: 0; }
+  & .s-nav-hint { font: 400 11px/1.35 var(--ts-font-mono); color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & .s-sub { list-style: none; margin: 2px 0 4px 38px; padding: 0 0 0 10px; border-left: 1px dashed var(--ts-border-strong); display: grid; gap: 1px; }
+  & .s-sub a { display: block; padding: 4px 8px; font: 400 12.5px/1.35 var(--ts-font-sans); color: var(--ts-text-muted); }
+  & .s-sub a::before { content: none; }
+  & .s-sub a:hover { color: var(--ts-text); }
+  & .s-sub a[aria-current] { color: var(--ts-primary); font-weight: 600; background: none; }
+  & .s-nav-foot { border-top: 1px solid var(--ts-border); padding: 8px 8px 0; font: 400 11px/1.5 var(--ts-font-mono); color: var(--ts-text-muted); display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+}
+/* The nav's search (on a section's page; the home page has its own, bigger one). */
+.s-nav .search { height: 38px; padding: 0 10px; max-width: none; }
+.s-nav .search input { height: 36px; font-size: 14px; }
+.s-nav .s-results { position: relative; }
+.s-nav ul.hits { gap: 4px; }
+.s-nav ul.hits a { display: flex; padding: 6px 8px; grid-template-columns: none; }
+.s-nav ul.hits a::before { content: none; }
+.s-nav ul.hits .tile-ic.sm { width: 28px; height: 28px; }
+
+/* A narrow window or a phone: the nav is a strip of sections under the header, the search stays on the home page. */
+@media (max-width: 960px) {
+  body.s-on .s-layout { grid-template-columns: minmax(0, 1fr); gap: 0; width: 100%; }
+  body.s-on .s-layout > main { width: calc(100vw - 2 * clamp(12px, 3vw, 56px)); margin: 0 auto; }
+  /* A card a link lands on clears the header and the strip of sections (both sticky here; shell.js measures them). */
+  body.s-on [data-setting] { scroll-margin-top: calc(var(--s-top) + var(--s-strip, 52px) + 12px); }
+  .s-nav {
+    position: sticky; top: var(--s-top); z-index: 1; margin: 0; padding: 6px clamp(12px, 3vw, 56px); border: 0; border-bottom: 1px solid var(--ts-border); border-radius: 0; max-height: none;
+    background: color-mix(in srgb, var(--ts-surface) 92%, transparent); backdrop-filter: blur(8px);
+    & .s-nav-h, & .s-nav-foot, & .s-nav-hint, & .search, & .s-results, & .s-sub { display: none; }
+    & ol { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+    & li { flex: none; scroll-snap-align: start; }
+    & a { grid-template-columns: auto auto; padding: 7px 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-full, 999px); font-size: 13px; min-height: 36px; }
+    & a::before { content: none; }
+    & a.s-home::before { content: none; }
+    & a[aria-current="page"] { box-shadow: none; border-color: var(--ts-primary); }
+  }
+}
+@media (pointer: coarse) { .s-nav a { min-height: 44px; } }
+
+/* ---------------------------------------------------------------- a section's page */
+.s-skip { position: absolute; left: 8px; top: -60px; z-index: 5; padding: 8px 12px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); color: var(--ts-text); border: 1px solid var(--ts-border-strong); }
+.s-skip:focus-visible { top: 8px; outline: 2px solid var(--ts-focus); }
+main:focus, main h1:focus { outline: none; }
+.sechead .s-kicker { font: 500 11px/1.4 var(--ts-font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ts-text-muted); display: flex; gap: 8px; align-items: center; max-width: none; }
+.sechead .s-kicker::before { content: "$"; color: var(--ts-accent-text, var(--ts-accent)); font-weight: 700; }
+main[data-view="home"] > .sechead { gap: 6px; }
+/* With the nav beside it the page needs no back button; where the nav is a strip, the search is on the page. */
+.s-sec-search { display: none; gap: 8px; }
+@media (min-width: 961px) { body.s-on .sechead > .s-back { display: none; } }
+@media (max-width: 960px) { .s-sec-search { display: grid; } body.s-on .sechead > .crumbs { display: none; } }
+
+/* The cards of a category: as many columns as fit (by the page's own width, not the window's); long ones take two. */
+body.s-on main[data-view] { container: page / inline-size; }
+body.s-on main[data-view]:not([data-view="home"]) { grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); grid-auto-flow: row; }
+body.s-on main[data-view]:not([data-view="home"]) > .card[data-wide] { grid-column: auto; }
+@container page (min-width: 1500px) { body.s-on main[data-view]:not([data-view="home"]) > .card[data-wide] { grid-column: span 2; } }
+
+/* Group headers between the cards of a long section. */
+main[data-view] > .s-group {
+  grid-column: 1 / -1; margin: 10px 0 -4px; display: flex; align-items: baseline; gap: 10px;
+  font: 600 12px/1.3 var(--ts-font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ts-text-muted);
+  &::before { content: "##"; color: var(--ts-accent-text, var(--ts-accent)); letter-spacing: 0; }
+  &::after { content: ""; flex: 1; border-top: 1px dashed var(--ts-border-strong); transform: translateY(-4px); }
+}
+
+/* Cards: a quiet lift, a mono mark before the title; the card a deep link lands on flashes (one.css). */
+main[data-view] > .card {
+  container: card / inline-size; box-shadow: var(--ts-shadow-1); align-content: start; min-width: 0;
+  transition: border-color var(--ts-dur-micro, 120ms), box-shadow var(--ts-dur-standard, 200ms);
+  &:hover, &:focus-within { border-color: var(--ts-border-strong); }
+  & > h2:first-child { display: flex; align-items: baseline; gap: 8px; padding-bottom: 8px; margin-bottom: 0; border-bottom: 1px solid var(--ts-border); }
+  & > h2:first-child::before { content: "#"; font: 500 15px/1 var(--ts-font-mono); color: var(--ts-accent-text, var(--ts-accent)); }
+  /* A title with a button beside it (Engines: Check again) wears the same mark and rule. */
+  & > .row:first-child:has(> h2) { padding-bottom: 8px; border-bottom: 1px solid var(--ts-border); }
+  & > .row:first-child > h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+  & > .row:first-child > h2::before { content: "#"; font: 500 15px/1 var(--ts-font-mono); color: var(--ts-accent-text, var(--ts-accent)); }
+}
+/* On a phone a command wraps instead of hiding its end behind a sideways scroll (its Copy button copies it whole). */
+@media (max-width: 520px) {
+  .cmdrow code.cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+/* Inside a narrow card, two-column forms stack (by the card's width, not the window's). */
+@container card (max-width: 440px) {
+  .grid2, .grid-addr, .pairgrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Addresses, commands and ids read as code. */
+main[data-view] .url, main[data-view] code, main[data-view] .mono { font-variant-ligatures: none; }
+
+/* An action's result, right at its button (web/one/feedback.js). */
+.k-status[data-for-action] { margin-inline-start: 2px; max-width: min(46ch, 100%); }
+.row > .k-status[data-for-action], .svc-acts > .k-status[data-for-action] { flex: 0 1 auto; }
+li > .k-status[data-for-action] { flex-basis: 100%; }
+label.choice + .k-status[data-for-action], label.switch + .k-status[data-for-action] { justify-self: start; }
+/* The whole result is at the button: the card's own line would only repeat it (it keeps its place: nothing shifts). */
+.msg[data-inline] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card { position: relative; }
+.card > .msg:empty { display: none; }
+
+/* ---------------------------------------------------------------- the save state, in the header */
+.save-state {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--ts-radius-full, 999px); border: 1px solid var(--ts-border);
+  font: 500 11.5px/1.5 var(--ts-font-mono); color: var(--ts-text-muted); white-space: nowrap; background: var(--ts-surface);
+  &::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ts-success); flex: none; }
+  &[data-state="saving"]::before { background: var(--ts-info); animation: s-pulse 1.2s ease-in-out infinite; }
+  &[data-state="dirty"] { color: var(--ts-warning); border-color: color-mix(in srgb, var(--ts-warning) 40%, transparent); }
+  &[data-state="dirty"]::before { background: var(--ts-warning); }
+  &[data-state="error"] { color: var(--ts-danger); border-color: color-mix(in srgb, var(--ts-danger) 40%, transparent); }
+  &[data-state="error"]::before { background: var(--ts-danger); }
+  &[hidden] { display: none; }
+}
+.save-state .s-short { display: none; }
+@media (max-width: 520px) { .save-state .s-long { display: none; } .save-state .s-short { display: inline; } }
+@keyframes s-pulse { 50% { opacity: .35; transform: scale(.8); } }
+
+/* ---------------------------------------------------------------- home: the tiles */
+a.tile { transition: border-color var(--ts-dur-micro, 120ms), transform var(--ts-dur-micro, 120ms), box-shadow var(--ts-dur-standard, 200ms); box-shadow: var(--ts-shadow-1); }
+a.tile:hover { transform: translateY(-1px); box-shadow: var(--ts-shadow-2); }
+a.tile:active { transform: translateY(0) scale(.995); }
+a.tile .tile-go { transition: transform var(--ts-dur-micro, 120ms); }
+a.tile:hover .tile-go { transform: translateX(3px); color: var(--ts-primary); }
+.tile-hint { font-family: var(--ts-font-mono); font-size: 12px; font-weight: 500; }
+.search:focus-within kbd { display: none; }
+@media (pointer: coarse) { .search kbd { display: none; } }
+.search kbd { font: 500 11px/1 var(--ts-font-mono); padding: 3px 6px; border: 1px solid var(--ts-border); border-radius: 5px; color: var(--ts-text-muted); }
+
+/* Buttons of the page (one.css draws them; the kit's have their own): a press you can feel. */
+main button:not(.k-btn):not(.link):not([role="switch"]):active:not(:disabled) { transform: translateY(1px) scale(.985); }
+main button:not(.k-btn) { transition: background var(--ts-dur-micro, 120ms), border-color var(--ts-dur-micro, 120ms), transform 80ms; }
+main button:not(.k-btn)[aria-busy="true"] { cursor: progress; }
+
+@media (prefers-reduced-motion: reduce) {
+  .s-nav a, a.tile, a.tile .tile-go, main button:not(.k-btn), main[data-view] > .card { transition: none; }
+  a.tile:hover, a.tile:active, main button:active { transform: none !important; }
+  .save-state[data-state="saving"]::before { animation: none; }
+}
+
+/* A card that takes the whole row (web/one/shell.js FULL): Voice, with its model tiles side by side. */
+body.s-on main[data-view]:not([data-view="home"]) > .card[data-wide="full"] { grid-column: 1 / -1; }
+/* Voice → "In this browser": its tabs (web/onevoice.js browserPanel). */
+.bv.bv-tabs { border-left: 0; padding: 0; }
+.bv-pane { display: grid; gap: 10px; padding-top: 4px; }
+.bv-tabs .vcards { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+/* Speech-to-text's "Automatic" (0.4.8): its own row above the four choices. */
+.vgroup > .vauto { margin-bottom: 8px; }
+.bv-pane > label:not(.choice) { max-width: 420px; }
+/* Engine: the four engines two by two when the card is wide. */
+@container card (min-width: 700px) { .engines { grid-template-columns: 1fr 1fr; } }
+/* Engines: its two tabs. */
+.eng-pane { display: grid; gap: 12px; padding-top: 4px; }
+/* Engines (0.4.7): one row per engine; the head is the title (it opens the engine), its chips and the Default radio. */
+ul.eng-list > li.eng-row {
+  min-width: 0;
+  display: grid; gap: 4px; justify-items: stretch; padding: 10px 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px);
+  transition: border-color var(--ts-dur-micro, 120ms), box-shadow var(--ts-dur-standard, 200ms);
+  &[data-default="true"] { border-color: color-mix(in srgb, var(--ts-primary) 45%, var(--ts-border)); }
+  &:has(.eng-pick input:checked) { border-color: var(--ts-primary); box-shadow: 0 0 0 1px var(--ts-primary) inset; }
+}
+ul.eng-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.eng-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.eng-title { margin: 0; font-size: inherit; flex: 1 1 auto; min-width: 0; }
+.eng-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-inline-start: 22px; min-width: 0; }
+li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
+.eng-toggle, button.eng-toggle {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 6px; padding: 2px 4px 2px 0; border: 0; background: none; color: inherit;
+  font: 600 15px/1.3 var(--ts-font-sans, inherit); cursor: pointer; text-align: start; border-radius: 6px;
+  & svg { width: 16px; height: 16px; flex: none; color: var(--ts-text-muted); }
+  &[aria-expanded="true"] svg { rotate: 90deg; }
+  &:dir(rtl) svg { scale: -1 1; }
+  &:hover > span:first-of-type { text-decoration: underline; text-underline-offset: 3px; }
+  @media (prefers-reduced-motion: no-preference) { & svg { transition: rotate var(--ts-dur-micro, 120ms) ease-out; } }
+}
+.eng-who { font-weight: 400; }
+.eng-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+/* The Default radio: a small pill you can see is a choice; checked, it is the primary colour. */
+.eng-pick {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: auto; padding: 3px 10px 3px 8px; border: 1px solid var(--ts-border);
+  border-radius: var(--ts-radius-full, 999px); font: 500 12.5px/1.4 var(--ts-font-sans, inherit); cursor: pointer; white-space: nowrap;
+  transition: border-color var(--ts-dur-micro, 120ms), background-color var(--ts-dur-micro, 120ms), color var(--ts-dur-micro, 120ms);
+  & input { margin: 0; accent-color: var(--ts-primary); }
+  &:hover { border-color: var(--ts-border-strong); }
+  &:has(input:checked) { border-color: var(--ts-primary); background: color-mix(in srgb, var(--ts-primary) 12%, transparent); color: var(--ts-primary-text, var(--ts-primary)); }
+  &:has(input:focus-visible) { outline: 2px solid var(--ts-focus, var(--ts-primary)); outline-offset: 2px; }
+  &.off { opacity: .55; cursor: default; }
+}
+.eng-sum, .eng-quota { overflow-wrap: anywhere; }
+/* An engine opened: its controls, right under its row (they come in softly; reduced motion: at once). */
+.eng-body {
+  display: grid; gap: 10px; margin-top: 6px; padding-top: 10px; border-top: 1px dashed var(--ts-border);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--ts-dur-standard, 200ms) ease-out, translate var(--ts-dur-standard, 200ms) ease-out;
+    @starting-style { opacity: 0; translate: 0 -4px; }
+  }
+}
+.eng-mode { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--ts-bg); border: 1px solid var(--ts-border); }
+.eng-worker { display: grid; gap: 10px; }
+/* A command and its Copy: the command scrolls inside its box, the row never pushes the card wider than a phone. */
+.cmdrow { min-width: 0; max-width: 100%; }
+.cmdrow code.cmd { min-width: 0; }
+.card > * { min-width: 0; }
+/* The nav's search results: smaller than the home page's. */
+.s-nav ul.hits .tile-text b { font-size: 14px; }

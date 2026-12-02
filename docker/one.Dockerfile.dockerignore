@@ -1,0 +1,7 @@
+# Build context of docker/one.Dockerfile (BuildKit reads <Dockerfile>.dockerignore): only what it copies (host/, for
+# the kriya-host build). The rest of Kriya One comes from its base, the agent image.
+*
+!host/
+**/*_test.go
+**/node_modules
+**/*.bak-*

@@ -1,0 +1,17 @@
+{
+  "id": "neutral",
+  "name": "Kriya",
+  "sub": "assistant",
+  "org": null,
+  "logo": { "mark": "mark.svg", "markDark": "mark-dark.svg", "lockup": null, "lockupDark": null },
+  "favicon": "favicon.svg",
+  "icons": { "180": "icon-180.png", "192": "icon-192.png", "512": "icon-512.png" },
+  "themeColor": { "light": "#FFFFFF", "dark": "#18181C" },
+  "fontsCss": null,
+  "tokens": "tokens.css",
+  "kitCss": null,
+  "kitJs": null,
+  "guidelines": "guidelines.md",
+  "voiceKeywords": [],
+  "suggestions": ["Plan my week", "Summarise this PDF", "Make a playlist for focus"]
+}

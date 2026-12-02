@@ -1,0 +1,115 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import { promisify } from 'node:util';
+import { config } from './config.ts';
+import { asSessionUser, inheritable, scrubbedEnv } from './safeenv.ts';
+
+// All agent sessions live on one tmux server with its own socket: `tmux -L upa attach -t upa-master`.
+// Every tmux client runs with a scrubbed environment (safeenv.ts), so a tmux server this module starts has no platform
+// secret in its global environment, and sessions get only that allow-list plus what newSession passes explicitly.
+
+const execFileP = promisify(execFile);
+
+export async function tmux(args: string[], timeoutMs = 10_000): Promise<{ code: number; stdout: string; stderr: string }> {
+  try {
+    const c = asSessionUser('tmux', ['-L', config.tmuxSocket, ...args], scrubbedEnv());
+    const r = await execFileP(c.file, c.args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: c.env });
+    return { code: 0, stdout: r.stdout, stderr: r.stderr };
+  } catch (e: any) {
+    return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '', stderr: e.stderr ?? String(e.message) };
+  }
+}
+
+export async function hasSession(name: string) {
+  return (await tmux(['has-session', '-t', `=${name}`])).code === 0;
+}
+
+export async function capturePane(name: string, lines = 300, ansi = false): Promise<string> {
+  const r = await tmux(['capture-pane', '-p', '-J', ...(ansi ? ['-e'] : []), '-t', `=${name}:`, '-S', `-${lines}`]);
+  return r.code === 0 ? r.stdout : '';
+}
+
+/** Pane pid and the command in the foreground of the session's pane. */
+export async function paneInfo(name: string): Promise<{ pid: number; command: string } | null> {
+  const r = await tmux(['display-message', '-p', '-t', `=${name}:`, '#{pane_pid} #{pane_current_command}']);
+  if (r.code !== 0) return null;
+  const [pid, ...cmd] = r.stdout.trim().split(' ');
+  return { pid: Number(pid), command: cmd.join(' ') };
+}
+
+/** Paste text as one bracketed paste (so newlines don't submit early), then press Enter. */
+export async function pasteAndSubmit(name: string, text: string) {
+  const buf = `upa-${name}`;
+  await tmux(['set-buffer', '-b', buf, '--', text]);
+  await tmux(['paste-buffer', '-p', '-d', '-b', buf, '-t', `=${name}:`]);
+  await new Promise((r) => setTimeout(r, 500));
+  await tmux(['send-keys', '-t', `=${name}:`, 'Enter']);
+}
+
+export async function sendKeys(name: string, ...keys: string[]) {
+  await tmux(['send-keys', '-t', `=${name}:`, ...keys]);
+}
+
+/** Type literal text (no key-name interpretation). */
+export async function sendText(name: string, text: string) {
+  await tmux(['send-keys', '-l', '-t', `=${name}:`, text]);
+}
+
+export async function killSession(name: string) {
+  await tmux(['kill-session', '-t', `=${name}`]);
+}
+
+async function serverRunning() {
+  return (await tmux(['list-sessions'])).code === 0;
+}
+
+/**
+ * Start the tmux server in its own systemd user scope, holding a keep-alive session, so agent
+ * sessions outlive this server and its service cgroup (e.g. a service manager restart). Real sessions are then
+ * created in that server as usual, which keeps their command lines (and tokens) out of the scope's unit name.
+ */
+async function ensureServer() {
+  if (await serverRunning()) return;
+  try {
+    await execFileP('systemd-run', ['--user', '--scope', '--quiet', '--collect', `--unit=upa-tmux-${Date.now()}`, 'tmux', '-L', config.tmuxSocket, 'new-session', '-d', '-s', 'upa-keepalive', 'tail -f /dev/null'], {
+      timeout: 10_000,
+      env: { ...scrubbedEnv(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}` },
+    });
+  } catch {
+    /* no systemd user session: the first new-session starts the server directly */
+  }
+}
+
+/**
+ * A tmux server started before (by an older server, or by hand from a full shell) may still carry other variables in
+ * its global environment, which every new session would inherit: drop everything that isn't on the allow-list.
+ */
+export async function scrubServerEnv() {
+  const r = await tmux(['show-environment', '-g']);
+  if (r.code !== 0) return;
+  for (const line of r.stdout.split('\n')) {
+    const name = line.startsWith('-') ? '' : line.split('=')[0];
+    if (name && !inheritable(name)) await tmux(['set-environment', '-g', '-u', name]);
+  }
+}
+
+const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Start a session running `cmd`. Its `env` (user secrets, its token) goes in `envFile` (0640: the server writes it,
+ * the session user in its group reads it), which the session's shell reads and removes before `cmd`: never on tmux's
+ * command line (`-e K=V`), which `ps` shows to every process in the container.
+ */
+export async function newSession(name: string, cwd: string, env: Record<string, string>, cmd: string, envFile: string) {
+  const tmp = `${envFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o640 });
+  fs.chmodSync(tmp, 0o640);
+  fs.renameSync(tmp, envFile);
+  const f = shQuote(envFile);
+  await ensureServer();
+  await scrubServerEnv();
+  const r = await tmux(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'bash', '-lc', `. ${f}; rm -f ${f}; ${cmd}`]);
+  if (r.code !== 0) throw new Error(`could not start tmux session ${name}: ${r.stderr.trim()}`);
+  // Keep plenty of scrollback for the Terminal view.
+  await tmux(['set-option', '-t', `=${name}`, 'history-limit', '20000']);
+}

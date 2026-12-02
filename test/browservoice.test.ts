@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  appleSilicon,
+  ASR_CHOICES,
+  ASR_IDLE_MS,
+  ASR_MODELS,
+  ASR_SLOW,
+  asrFor,
+  BASE_ASR,
+  betterAsr,
+  GPU_MODEST_GFLOPS,
+  recommendAsr,
+  calibrateMicDb,
+  dbfs,
+  MIC_DB_MAX,
+  MIC_DB_MIN,
+  parseMicDb,
+  cutPieces,
+  DEFAULT_ASR,
+  DEFAULT_TTS,
+  guessPhonemes,
+  modelFiles,
+  moonshineMaxTokens,
+  numberWords,
+  pickDevice,
+  pinUrl,
+  promptEcho,
+  recommend,
+  resample,
+  slowAsr,
+  speakable,
+  splitSentences,
+  ttsFor,
+  TTS_MODELS,
+  VAD_MODEL,
+  VadGate,
+  wavBytes,
+  whisperPromptText,
+} from '../web/browservoicelib.js';
+import { choiceFiles, parseModelPath, REVISIONS } from '../server/voicemodels.ts';
+
+// Kriya One's voice in the browser (web/browservoicelib.js: the pure parts; server/voicemodels.ts: the mirror's rules).
+
+test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base the base), Supertonic speaks; the choices in order', () => {
+  assert.equal(DEFAULT_ASR, 'auto');
+  assert.equal(BASE_ASR, 'moonshine-base');
+  assert.equal(DEFAULT_TTS, 'supertonic-3');
+  const tiers = (t: Record<string, { tier?: string }>) => Object.entries(t).filter(([, m]) => m.tier).map(([id, m]) => `${m.tier}:${id}`).sort();
+  assert.deepEqual(tiers(ASR_MODELS), ['high:parakeet-ultra', 'light:moonshine-base', 'standard:fluid-speech-mini']);
+  // English speech-to-text, lightest first (Settings and setup show them so); both Whispers under "More models".
+  assert.deepEqual(ASR_CHOICES.map(([id]) => id), ['moonshine-tiny', 'moonshine-base', 'fluid-speech-mini', 'parakeet-ultra']);
+  for (const [id] of ASR_CHOICES) assert.ok(ASR_MODELS[id], id);
+  for (const id of ['whisper-base', 'whisper-large-v3-turbo']) assert.ok(ASR_MODELS[id] && !ASR_MODELS[id].tier, id);
+  assert.deepEqual(tiers(TTS_MODELS), ['high:zonos3-mini', 'light:kitten-nano', 'standard:supertonic-3']);
+});
+
+test('every model is mirrored at a pinned revision (and nothing else is)', () => {
+  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', /^[0-9a-f]{40}$/, m.repo);
+  const rev = REVISIONS['onnx-community/moonshine-base-ONNX'];
+  assert.deepEqual(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model.onnx`), { repo: 'onnx-community/moonshine-base-ONNX', rev, file: 'onnx/encoder_model.onnx' });
+  assert.equal(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/${rev}/config.json`)?.file, 'config.json');
+  assert.equal(parseModelPath('/voice-models/onnx-community/moonshine-base-ONNX/resolve/0123456789012345678901234567890123456789/config.json'), null); // another revision
+  assert.equal(parseModelPath('/voice-models/someone/else/resolve/main/model.onnx'), null); // not one of ours
+  assert.equal(parseModelPath('/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/../../x'), null);
+  assert.equal(parseModelPath('/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/.git/config'), null);
+  assert.equal(parseModelPath('/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/a/%2E%2E/x'), null);
+  assert.equal(parseModelPath('/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/a//x'), null);
+  assert.equal(parseModelPath('/voice-models/Zyphra/ZONOS3-Mini/resolve/main/web/voices/Mandarin%20Chinese/Haoran_zh-energetic_M_1.codes.npy')?.file, 'web/voices/Mandarin Chinese/Haoran_zh-energetic_M_1.codes.npy');
+});
+
+test('the files a model needs: by dtype, per device', () => {
+  assert.deepEqual(modelFiles(ASR_MODELS['moonshine-base'], 'webgpu').slice(-2), ['onnx/encoder_model.onnx', 'onnx/decoder_model_merged_q4.onnx']);
+  assert.deepEqual(modelFiles(ASR_MODELS['moonshine-base'], 'wasm').slice(-2), ['onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx']);
+  assert.ok(modelFiles(TTS_MODELS.kokoro, 'wasm').includes('onnx/model_quantized.onnx'));
+  assert.ok(modelFiles(TTS_MODELS.kokoro, 'webgpu').includes('voices/af_heart.bin'));
+  assert.deepEqual(modelFiles(VAD_MODEL, 'wasm'), ['onnx/model.onnx']);
+  const files = choiceFiles({ asr: 'moonshine-tiny', tts: 'kitten-nano', device: 'wasm' });
+  assert.ok(files.some((f) => f.repo === 'KittenML/kitten-tts-2-nano' && f.file === 'kitten_tts_2_nano_en.onnx'));
+  assert.ok(files.some((f) => f.repo === 'onnx-community/silero-vad'));
+  assert.ok(!files.some((f) => f.file.endsWith('_q4.onnx'))); // WASM only: not the WebGPU variant
+});
+
+test('Parakeet Ultra and Fluid Speech Mini (0.4.8): their files, what "auto" mirrors, and their fallback without WebGPU', () => {
+  assert.deepEqual(modelFiles(ASR_MODELS['parakeet-ultra'], 'webgpu'), ['vocab.txt', 'int4/encoder.onnx', 'int4/encoder.onnx.data', 'fp32/decoder_joint.onnx']);
+  assert.ok(modelFiles(ASR_MODELS['fluid-speech-mini'], 'wasm').includes('encoder.onnx.data'));
+  assert.ok(modelFiles(ASR_MODELS['fluid-speech-mini'], 'wasm').includes('NOTICE'), 'CC BY 4.0: the attribution goes along');
+  // "auto": the server's mirror has every model a browser may pick.
+  const files = choiceFiles({ asr: 'auto', tts: 'kitten-nano', device: 'auto' });
+  for (const repo of ['mosiah/fluid-speech-mini-onnx-webgpu', 'onnx-community/moonshine-base-ONNX']) assert.ok(files.some((f) => f.repo === repo), repo);
+  assert.ok(!files.some((f) => f.repo.startsWith('ryusei-46/')), 'Parakeet Ultra is never "auto": not mirrored for it');
+  assert.ok(choiceFiles({ asr: 'parakeet-ultra', tts: 'kitten-nano', device: 'auto' }).some((f) => f.repo.startsWith('ryusei-46/')));
+  assert.ok(!choiceFiles({ asr: 'fluid-speech-mini', tts: 'kitten-nano', device: 'auto' }).some((f) => f.repo.startsWith('ryusei-46/')));
+  // What runs: 'auto' is the recommendation; a WebGPU model on a browser without it gives way to Moonshine base.
+  assert.equal(asrFor('auto', 'webgpu', 'parakeet-ultra'), 'parakeet-ultra');
+  assert.equal(asrFor('auto', 'wasm', null), 'moonshine-base');
+  assert.equal(asrFor('parakeet-ultra', 'wasm'), 'moonshine-base');
+  assert.equal(asrFor('fluid-speech-mini', 'webgpu'), 'fluid-speech-mini');
+  assert.equal(asrFor('fluid-speech-mini', 'wasm', null, true), 'fluid-speech-mini'); // the CPU chosen in Settings: as chosen
+  assert.equal(asrFor('auto', 'wasm', 'moonshine-base', true), 'moonshine-base');
+  assert.equal(asrFor('whisper-base', 'wasm'), 'whisper-base');
+  assert.equal(asrFor('gone-model', 'webgpu'), 'moonshine-base');
+});
+
+test('speech-to-text "Recommended for this computer" (0.4.8): Moonshine base, Fluid Speech Mini on a Mac, never Parakeet Ultra', () => {
+  const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
+  const igpu = { vendor: 'intel', architecture: 'gen-9', f16: true, maxBufferSize: 2 ** 31 };
+  const sw = { vendor: 'google', architecture: 'swiftshader', f16: false, maxBufferSize: 2 ** 30 };
+  const m3 = { vendor: 'apple', architecture: 'metal-3', f16: true, maxBufferSize: 2 ** 32 };
+  const rec = (o: Parameters<typeof recommendAsr>[0]) => recommendAsr(o).id;
+  assert.equal(rec({ gpu: null }), 'moonshine-base');
+  assert.equal(rec({ gpu: sw, gflops: 2 }), 'moonshine-base'); // software WebGPU: no GPU
+  // Not a Mac: Moonshine base, whatever the GPU (Fluid Speech Mini and Parakeet Ultra are opt-in only).
+  assert.equal(rec({ gpu: gb10, gflops: 2300 }), 'moonshine-base');
+  assert.equal(rec({ gpu: gb10, gflops: 2300, ramGb: 64 }), 'moonshine-base');
+  assert.equal(rec({ gpu: igpu, gflops: GPU_MODEST_GFLOPS }), 'moonshine-base');
+  assert.equal(rec({ gpu: igpu, gflops: null }), 'moonshine-base');
+  assert.match(recommendAsr({ gpu: gb10, gflops: 2300 }).why, /light on the GPU/);
+  // A Mac with Apple silicon: Fluid Speech Mini, unless it ran slower than half real time here; never Parakeet Ultra.
+  assert.equal(rec({ gpu: m3, gflops: 2000, mac: true }), 'fluid-speech-mini');
+  assert.equal(rec({ gpu: m3, gflops: null, mac: true }), 'fluid-speech-mini');
+  assert.equal(rec({ gpu: m3, gflops: 2000, mac: true, measured: { 'fluid-speech-mini': ASR_SLOW + 0.1 } }), 'moonshine-base');
+  assert.equal(rec({ gpu: m3, gflops: 2000, mac: true, measured: { 'fluid-speech-mini': 0.05 } }), 'fluid-speech-mini');
+  assert.equal(rec({ gpu: null, mac: true }), 'moonshine-base'); // no WebGPU (an old Safari)
+  for (const o of [{ gpu: gb10, gflops: 2300 }, { gpu: m3, gflops: 5000, mac: true, ramGb: 64 }, { gpu: m3, gflops: 5000, mac: true, measured: { 'parakeet-ultra': 0.01 } }]) assert.notEqual(rec(o), 'parakeet-ultra');
+  // Not English: Whisper (large on a GPU that carries it, else base), on a Mac as anywhere.
+  assert.equal(rec({ gpu: gb10, gflops: 2300, language: 'hi' }), 'whisper-large-v3-turbo');
+  assert.equal(rec({ gpu: m3, gflops: 2000, language: 'hi', mac: true }), 'whisper-large-v3-turbo');
+  assert.equal(rec({ gpu: igpu, gflops: 500, language: 'kn', ramGb: 8 }), 'whisper-base');
+  assert.equal(rec({ gpu: null, language: 'ta' }), 'whisper-base');
+});
+
+test('appleSilicon: macOS and an Apple WebGPU adapter', () => {
+  const apple = { vendor: 'apple', architecture: 'metal-3' };
+  assert.equal(appleSilicon({ platform: 'macOS', gpu: apple }), true); // navigator.userAgentData.platform
+  assert.equal(appleSilicon({ platform: 'MacIntel', gpu: apple }), true); // navigator.platform (Apple silicon says it too)
+  assert.equal(appleSilicon({ platform: 'MacIntel', gpu: { vendor: 'intel' } }), false); // an Intel Mac
+  assert.equal(appleSilicon({ platform: 'macOS', gpu: null }), false);
+  assert.equal(appleSilicon({ platform: 'Windows', gpu: apple }), false);
+  assert.equal(appleSilicon({ platform: 'Linux x86_64', gpu: { vendor: 'nvidia' } }), false);
+  assert.equal(appleSilicon(), false);
+});
+
+test('betterAsr: only for a model chosen by hand, only what is recommended (never Parakeet Ultra; Fluid Speech Mini on a Mac)', () => {
+  const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
+  const m3 = { vendor: 'apple', architecture: 'metal-3', f16: true, maxBufferSize: 2 ** 32 };
+  // Not a Mac: Moonshine base is recommended; the heavier models are never suggested.
+  const pc = recommendAsr({ gpu: gb10, gflops: 2300 });
+  assert.equal(betterAsr('moonshine-tiny', pc)?.id, 'moonshine-base');
+  assert.equal(betterAsr('moonshine-base', pc), null);
+  assert.equal(betterAsr('fluid-speech-mini', pc), null);
+  assert.equal(betterAsr('parakeet-ultra', pc), null); // never "better" to go down
+  assert.equal(betterAsr('auto', pc), null);
+  // A Mac: at most Fluid Speech Mini.
+  const mac = recommendAsr({ gpu: m3, gflops: 2000, mac: true });
+  assert.equal(betterAsr('moonshine-base', mac)?.id, 'fluid-speech-mini');
+  assert.equal(betterAsr('moonshine-tiny', mac)?.id, 'fluid-speech-mini');
+  assert.equal(betterAsr('fluid-speech-mini', mac), null);
+  assert.equal(betterAsr('parakeet-ultra', mac), null);
+  assert.equal(betterAsr('moonshine-base', { id: 'parakeet-ultra', why: '' }), null); // never suggested, whatever says so
+  for (const r of [pc, mac]) for (const c of Object.keys(ASR_MODELS)) assert.notEqual(betterAsr(c, r)?.id, 'parakeet-ultra');
+  // Not English: Whisper, as before.
+  assert.equal(betterAsr('moonshine-base', recommendAsr({ gpu: gb10, gflops: 2300, language: 'hi' }))?.id, 'whisper-large-v3-turbo');
+  assert.equal(betterAsr('whisper-large-v3-turbo', recommendAsr({ gpu: null, language: 'hi' })), null);
+});
+
+test('slowAsr: a heavy model slower than half real time here, or stalled, gets the hint to switch to Moonshine base', () => {
+  assert.equal(slowAsr('parakeet-ultra', {}), null);
+  assert.equal(slowAsr('parakeet-ultra', { 'parakeet-ultra': 0.3 }), null);
+  assert.equal(slowAsr('parakeet-ultra', { 'parakeet-ultra': 0.8 })?.id, 'moonshine-base');
+  assert.match(slowAsr('parakeet-ultra', { 'parakeet-ultra': 0.8 })!.text, /^Parakeet Ultra takes 0\.8 s per second of speech here: switch to Moonshine base/);
+  assert.match(slowAsr('fluid-speech-mini', {}, { 'fluid-speech-mini': 1 })!.text, /stalled here/);
+  assert.equal(slowAsr('moonshine-base', { 'moonshine-base': 2 }), null); // not a heavy one: nothing lighter to go to
+  assert.equal(slowAsr('whisper-large-v3-turbo', { 'whisper-large-v3-turbo': 2 }), null);
+  assert.deepEqual(Object.entries(ASR_MODELS).filter(([, m]) => m.heavy).map(([id]) => id).sort(), ['fluid-speech-mini', 'parakeet-ultra']);
+  assert.ok(ASR_IDLE_MS >= 60_000 && ASR_IDLE_MS <= 5 * 60_000);
+});
+
+test('pinUrl: "main" becomes the pinned revision, other URLs stay', () => {
+  const revs = { 'a/b': 'abc123' };
+  assert.equal(pinUrl('https://huggingface.co/a/b/resolve/main/onnx/x.onnx', revs), 'https://huggingface.co/a/b/resolve/abc123/onnx/x.onnx');
+  assert.equal(pinUrl('https://huggingface.co/c/d/resolve/main/x.json', revs), 'https://huggingface.co/c/d/resolve/main/x.json');
+  assert.equal(pinUrl('https://example.com/a/b/resolve/main/x', revs), 'https://example.com/a/b/resolve/main/x');
+});
+
+test('the device: WebGPU on a real GPU, WASM otherwise (a software adapter too)', () => {
+  assert.equal(pickDevice('auto', { vendor: 'intel', architecture: 'gen-12lp' }), 'webgpu');
+  assert.equal(pickDevice('auto', { vendor: 'google', architecture: 'swiftshader' }), 'wasm');
+  assert.equal(pickDevice('auto', null), 'wasm');
+  assert.equal(pickDevice('wasm', { vendor: 'nvidia', architecture: 'ampere' }), 'wasm');
+  assert.equal(ttsFor('supertonic-3', 'wasm'), 'kitten-nano');
+  assert.equal(ttsFor('zonos3-mini', 'wasm'), 'kitten-nano');
+  assert.equal(ttsFor('supertonic-3', 'webgpu'), 'supertonic-3');
+  assert.equal(ttsFor('kokoro', 'wasm'), 'kokoro');
+  assert.equal(ttsFor('nope', 'webgpu'), DEFAULT_TTS);
+});
+
+test('"Recommended for this computer": the RAM the user picks refines what the browser says', () => {
+  const nvidia = { vendor: 'nvidia', architecture: 'ada', f16: true, maxBufferSize: 2 ** 32 };
+  const intel = { vendor: 'intel', architecture: 'gen-12lp', f16: true, maxBufferSize: 2 ** 32 - 4 };
+  assert.equal(recommend({ gpu: nvidia, deviceMemory: 8, ramGb: null }).tier, 'high');
+  assert.equal(recommend({ gpu: nvidia, deviceMemory: 8, ramGb: 8 }).tier, 'standard');
+  assert.equal(recommend({ gpu: intel, deviceMemory: 8, ramGb: null }).tier, 'standard'); // the desk: an iGPU, 11 GB
+  assert.equal(recommend({ gpu: intel, deviceMemory: 8, ramGb: 16 }).tier, 'standard');
+  assert.equal(recommend({ gpu: intel, deviceMemory: 8, ramGb: 32 }).tier, 'high');
+  assert.equal(recommend({ gpu: null, deviceMemory: 4, ramGb: null }).tier, 'light');
+  assert.equal(recommend({ gpu: null, deviceMemory: 8, ramGb: 64 }).tier, 'standard'); // no GPU: never high
+  assert.equal(recommend({ gpu: { vendor: 'google', architecture: 'swiftshader', f16: false }, deviceMemory: 8, ramGb: 32 }).tier, 'standard');
+});
+
+test('replies are cut into sentences: short ones joined, abbreviations and decimals kept whole', () => {
+  assert.deepEqual(splitSentences('Good morning! Your meeting with Bright Path Academy starts at ten thirty. I have sent Manish the Dropbox link.'), ['Good morning! Your meeting with Bright Path Academy starts at ten thirty.', 'I have sent Manish the Dropbox link.']);
+  assert.deepEqual(splitSentences('Dr. Rao paid 3.5 lakh. It is done.', { minChars: 5 }), ['Dr. Rao paid 3.5 lakh.', 'It is done.']);
+  assert.deepEqual(splitSentences(''), []);
+  const long = splitSentences(`${'word, '.repeat(80)}end.`);
+  assert.ok(long.length > 1 && long.every((s) => s.length <= 260));
+});
+
+test('speakable: numbers, times, money and percentages in words', () => {
+  assert.equal(speakable('Your meeting starts at 10:30.'), 'Your meeting starts at ten thirty.');
+  assert.equal(speakable('At 9:05 pm'), 'At nine oh five p m');
+  assert.equal(speakable('Revenue grew by 12%, to ₹2,500 on the 3rd.'), 'Revenue grew by twelve percent, to two thousand five hundred rupees on the third.');
+  assert.equal(speakable('$5m raised, 4.5 stars'), 'five million dollars raised, four point five stars');
+  assert.equal(speakable('Call 9876543210'), 'Call nine eight seven six five four three two one zero');
+  assert.equal(numberWords(1234), 'one thousand two hundred thirty-four');
+  assert.equal(numberWords(21), 'twenty-one');
+});
+
+test('names Kitten has no entry for: spelt when an acronym, else letter rules', () => {
+  assert.equal(guessPhonemes('Kriya'), 'kɹˈijə');
+  assert.equal(guessPhonemes('TSV', (c) => `<${c}>`), '<t> <s> <v>');
+  assert.match(guessPhonemes('Manish'), /ʃ$/);
+});
+
+test('long takes are cut at pauses, never longer than the model hears', () => {
+  const rate = 16000;
+  const a = new Float32Array(rate * 50).map((_, i) => Math.sin(i / 5) * 0.5);
+  for (let i = rate * 15; i < rate * 15.5; i++) a[i] = 0; // a pause at 15 s
+  const cuts = cutPieces(a, rate, 20);
+  assert.equal(cuts[0], 0);
+  assert.equal(cuts.at(-1), a.length);
+  for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! <= 20 * rate);
+  assert.ok(Math.abs(cuts[1]! - rate * 15.25) < rate * 0.3, `cut at the pause, not ${cuts[1]! / rate}`);
+  assert.deepEqual(cutPieces(new Float32Array(100), rate, 20), [0, 100]);
+  assert.equal(moonshineMaxTokens(16000 * 10), 80);
+});
+
+test('Whisper prompt: the words, deduplicated and bounded; an echo of it is dropped', () => {
+  assert.equal(whisperPromptText(['Kriya', 'Manish', 'kriya', ' Bright Path Academy ']), 'Kriya, Manish, Bright Path Academy.');
+  assert.equal(whisperPromptText([]), '');
+  assert.ok(whisperPromptText(Array.from({ length: 200 }, (_, i) => `Name${i}`)).length <= 362);
+  assert.equal(promptEcho('Kriya, Manish.', 'Kriya, Manish, Bright Path Academy.'), true);
+  assert.equal(promptEcho('Send it to Manish', 'Kriya, Manish.'), false);
+});
+
+test('the VAD gate: a turn starts on speech and ends after the pause', () => {
+  const g = new VadGate({ silenceMs: 320, minSpeechMs: 96, startFrames: 2 });
+  const seq = [0.1, 0.9, 0.9, 0.8, 0.9, 0.6, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
+  const ev = seq.map((p) => g.step(p)).map((e, i) => (e ? `${e}@${i}` : null)).filter(Boolean);
+  assert.deepEqual(ev, ['start@2', 'end@15']);
+  // A blip is not a turn; a short pause inside speech doesn't end it.
+  const h = new VadGate({ silenceMs: 320, startFrames: 3 });
+  assert.deepEqual([0.9, 0.1, 0.9, 0.1].map((p) => h.step(p)), [null, null, null, null]);
+});
+
+// Settings → Voice & speech → "Minimum mic level to start listening": synthetic 16 kHz audio in 512-sample frames (the
+// VAD's), with a VAD that is fooled by the noise (p 0.9 throughout), as low steady background noise can.
+const FRAME = 512;
+function noise(frames: number, amp: number, seed = 1) {
+  let x = seed;
+  const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1;
+  return Array.from({ length: frames }, () => Float32Array.from({ length: FRAME }, () => amp * rnd()));
+}
+function speech(frames: number, amp: number) {
+  // A voiced sound: 180 Hz with harmonics, its loudness moving like syllables.
+  return Array.from({ length: frames }, (_, f) => Float32Array.from({ length: FRAME }, (_, i) => {
+    const t = (f * FRAME + i) / 16000;
+    return amp * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t)) * (Math.sin(2 * Math.PI * 180 * t) + 0.5 * Math.sin(2 * Math.PI * 360 * t) + 0.25 * Math.sin(2 * Math.PI * 540 * t)) / 1.75;
+  }));
+}
+const run = (g: InstanceType<typeof VadGate>, frames: Float32Array[], p = 0.9) => frames.map((f) => g.step(p, dbfs(f))).map((e, i) => (e ? `${e}@${i}` : null)).filter(Boolean);
+
+test('the mic level: dBFS of a frame', () => {
+  assert.equal(dbfs(new Float32Array(FRAME)), -100);
+  const sine = Float32Array.from({ length: 16000 }, (_, i) => Math.sin((2 * Math.PI * 440 * i) / 16000));
+  assert.ok(Math.abs(dbfs(sine) - -3.01) < 0.05, `full-scale sine ${dbfs(sine)}`);
+  const quiet = noise(20, 0.002).map(dbfs);
+  const loud = speech(20, 0.12).map(dbfs);
+  assert.ok(Math.max(...quiet) < -55, `quiet noise ${Math.max(...quiet)}`);
+  assert.ok(Math.min(...loud) > -40 && Math.max(...loud) > -30, `speech ${Math.min(...loud)} … ${Math.max(...loud)}`);
+});
+
+test('the mic level gate: quiet noise below the threshold never starts a take; louder speech does, after the hold', () => {
+  // Off (the default): the behaviour before, the noise the VAD hears as speech starts a take after 3 frames.
+  assert.deepEqual(run(new VadGate(), noise(40, 0.002)), ['start@2']);
+  // −45 dB: 10 s of the same noise starts nothing.
+  const g = new VadGate({ minDb: -45 });
+  assert.equal(g.needFrames, Math.ceil(200 / 32));
+  assert.deepEqual(run(g, noise(312, 0.002)), []);
+  assert.equal(g.speaking, false);
+  // Then the user speaks: a take starts once speech has been above the threshold for the hold (7 frames, 224 ms).
+  assert.deepEqual(run(g, speech(20, 0.12)), ['start@6']);
+  // A loud blip shorter than the hold (a door, a cough: 4 frames, 128 ms) between noise doesn't.
+  const b = new VadGate({ minDb: -45 });
+  assert.deepEqual(run(b, [...noise(10, 0.002), ...speech(4, 0.3), ...noise(10, 0.002, 7)]), []);
+  // Speech that the VAD doesn't call speech doesn't start one either: both have to agree.
+  assert.deepEqual(run(new VadGate({ minDb: -45 }), speech(20, 0.12), 0.1), []);
+  // Only the start is gated: a turn under way ends on the VAD's pause as before, quiet or not.
+  const e = new VadGate({ minDb: -45, silenceMs: 320 });
+  const ev = [...speech(20, 0.12).map((f) => e.step(0.9, dbfs(f))), ...noise(12, 0.002).map((f) => e.step(0.1, dbfs(f)))];
+  assert.deepEqual(ev.map((x, i) => (x ? `${x}@${i}` : null)).filter(Boolean), ['start@6', 'end@29']);
+});
+
+test('the mic level gate changes at once (the slider moved in Settings while hands-free listens)', () => {
+  const g = new VadGate({ minDb: -30 });
+  assert.deepEqual(run(g, speech(20, 0.03)), [], 'speech at about −40 to −50 dB is below −30');
+  g.setMinDb(-60);
+  assert.deepEqual(run(g, speech(20, 0.03)), ['start@6']);
+  g.reset();
+  g.setMinDb(null);
+  assert.equal(g.needFrames, 3);
+  assert.deepEqual(run(g, noise(10, 0.002)), ['start@2']);
+});
+
+test('the mic level setting: what is kept, and Calibrate', () => {
+  assert.equal(parseMicDb(null), null);
+  assert.equal(parseMicDb('off'), null);
+  assert.equal(parseMicDb(String(MIC_DB_MIN)), null, 'the lowest stop is off');
+  assert.equal(parseMicDb('-45'), -45);
+  assert.equal(parseMicDb('-44.6'), -45);
+  assert.equal(parseMicDb('-10'), null);
+  assert.equal(parseMicDb('loud'), null);
+  // 3 s of room noise (≈94 frames) → a margin above its loud end, within the slider.
+  const levels = noise(94, 0.002).map(dbfs);
+  const t = calibrateMicDb(levels)!;
+  assert.ok(t > Math.max(...levels) && t < -40, `threshold ${t}, noise up to ${Math.max(...levels)}`);
+  assert.deepEqual(run(new VadGate({ minDb: t }), noise(94, 0.002, 3)), [], 'the calibrated threshold ignores that noise');
+  assert.deepEqual(run(new VadGate({ minDb: t }), speech(20, 0.12)), ['start@6'], 'and hears speech');
+  assert.equal(calibrateMicDb([]), null);
+  assert.equal(calibrateMicDb([-5, -6, -4]), MIC_DB_MAX, 'a loud room: the top of the slider');
+  assert.equal(calibrateMicDb([-100, -100]), MIC_DB_MIN + 1, 'a silent mic: the lowest threshold that is on');
+});
+
+test('audio helpers: resample and WAV bytes', () => {
+  const x = resample(new Float32Array(48000).fill(0.5), 48000, 16000);
+  assert.equal(x.length, 16000);
+  assert.ok(Math.abs(x[100]! - 0.5) < 1e-6);
+  const w = wavBytes(new Float32Array([0, 1, -1]), 24000);
+  assert.equal(w.length, 44 + 6);
+  assert.equal(Buffer.from(w.subarray(0, 4)).toString(), 'RIFF');
+  assert.equal(new DataView(w.buffer).getUint32(24, true), 24000);
+});
+
+test('the vendored libraries are the ones VERSIONS.json lists (no CDN for code)', () => {
+  const dir = path.join(import.meta.dirname, '..', 'web', 'vendor', 'voice');
+  const v = JSON.parse(fs.readFileSync(path.join(dir, 'VERSIONS.json'), 'utf8'));
+  for (const [f, sha] of Object.entries(v.sha256 as Record<string, string>)) assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex'), sha, f);
+  // The worker and the engine fetch code only from this server.
+  for (const f of ['voiceworker.js', 'browservoice.js', 'onevoice.js']) {
+    const src = fs.readFileSync(path.join(dir, '..', '..', f), 'utf8');
+    assert.ok(!/cdn\.jsdelivr|unpkg\.com|cdnjs/.test(src), f);
+  }
+});

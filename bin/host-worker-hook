@@ -1,0 +1,19 @@
+#!/bin/bash
+# Claude Code hooks for launchpad host workers (like upa's bin/upa-hook). `statusline` keeps the status JSON (cost,
+# context) in $HW_STATE and prints a one-line summary; `stop` records the end of a turn (the launchpad waits for it).
+in=$(cat)
+kind=$1
+if [ -n "$HW_STATE" ]; then
+  case $kind in
+    statusline) f=status.json ;;
+    stop) f=stop.json ;;
+    *) exit 0 ;;
+  esac
+  printf '%s' "$in" > "$HW_STATE/$f.tmp" && mv -f "$HW_STATE/$f.tmp" "$HW_STATE/$f"
+fi
+if [ "$kind" = statusline ]; then
+  printf '%s' "$in" | jq -r --arg n "${HW_LABEL:-host worker}" \
+    '"\($n) · \(.model.display_name // "") · $\((((.cost.total_cost_usd // 0) * 100) | round) / 100) · context \(.context_window.used_percentage // 0)%"' 2>/dev/null \
+    || echo "${HW_LABEL:-host worker}"
+fi
+exit 0

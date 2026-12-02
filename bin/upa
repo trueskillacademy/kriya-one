@@ -1,0 +1,4 @@
+#!/bin/bash
+# Start the Unified Personal Assistant server (http://127.0.0.1:7800 by default).
+here=$(dirname "$(readlink -f "$0")")
+exec node "$here/../server/main.ts" "$@"

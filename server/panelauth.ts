@@ -1,0 +1,101 @@
+// Approvals only from the panel (batch 7 MUST-FIX, docs/PROMPT-INJECTION.md "Approvals only from the panel").
+// Canvas pages and tool apps were served on the panel's own origin, so a script there (the assistant wrote it, maybe
+// from injected content) sent the user's cookie with every request. Since item 56 they run on their own origin
+// (canvasorigin.ts); these checks stay as the second line. The cookie alone must not decide an approval,
+// mark a message as spoken (the agent decides by voice on a spoken one: decide_approval_by_voice), or open a cookie
+// voice session (it answers approvals). Those need the panel token as well:
+// - it is put into the panel page (<meta name="upa-panel">) only when the browser NAVIGATES to it: never for fetch()
+//   (Sec-Fetch-Mode is not navigate), and never for a panel framed by a page of this origin (an iframe of / made by
+//   a canvas page: Sec-Fetch-Dest iframe, Sec-Fetch-Site same-origin, no user activation). A reload in the launchpad
+//   frame carries Sec-Fetch-User ?1 and gets one. Browsers set these headers themselves; page scripts can't.
+// - the panel page is served with COOP noopener-allow-popups, so a window.open('/') from a canvas page gets no handle
+//   on the new panel; web/panelauth.js reads and removes the meta at once, keeps the token in module scope, sends it
+//   with a fetch captured before any canvas frame exists, and drops it when it finds itself inside its own origin.
+// - one token per page load, random, kept in memory for 24 hours (the newest 500).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+
+const TTL_MS = 24 * 3600_000;
+const MAX = 500;
+const tokens = new Map<string, number>(); // token → expiry
+
+const h = (req: http.IncomingMessage, k: string) => String(req.headers[k] ?? '').toLowerCase();
+
+/** May this request for the panel page get a token? Only a real navigation to it that no page of this origin framed. */
+export function mayIssue(req: http.IncomingMessage): boolean {
+  if (h(req, 'sec-fetch-mode') !== 'navigate') return false;
+  const dest = h(req, 'sec-fetch-dest');
+  if (dest === 'document') return true;
+  if (dest !== 'iframe') return false;
+  return h(req, 'sec-fetch-site') !== 'same-origin' || h(req, 'sec-fetch-user') === '?1';
+}
+
+export function issue(now = Date.now()): string {
+  for (const [t, exp] of tokens) if (exp < now) tokens.delete(t);
+  while (tokens.size >= MAX) tokens.delete(tokens.keys().next().value!);
+  const t = crypto.randomBytes(24).toString('base64url');
+  tokens.set(t, now + TTL_MS);
+  return t;
+}
+
+export function valid(t: unknown, now = Date.now()): boolean {
+  if (typeof t !== 'string' || !/^[\w-]{32}$/.test(t)) return false;
+  const exp = tokens.get(t);
+  return !!exp && exp >= now;
+}
+
+/** Did this request come from the panel itself (the x-upa-panel header, or ?panel= for a WebSocket)? */
+export function fromPanel(req: http.IncomingMessage, url?: URL): boolean {
+  return valid(req.headers['x-upa-panel']) || (!!url && valid(url.searchParams.get('panel')));
+}
+
+/** The panel page with its token (when the request may have one), and the headers that keep it to the panel. */
+export function panelPage(req: http.IncomingMessage, html: string): { html: string; headers: Record<string, string> } {
+  const meta = mayIssue(req) ? `<meta name="upa-panel" content="${issue()}">` : '';
+  return {
+    html: meta ? html.replace(/<head>/i, `<head>\n${meta}`) : html,
+    headers: { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'noopener-allow-popups', 'content-security-policy': PANEL_CSP },
+  };
+}
+
+// web/kit/bootguard.js goes INTO the page (renderIndex, renderOne): a guard loaded as a file of its own is lost with
+// the very request failure it is there for (a network change aborts every request in flight, its own included).
+// It is the one inline script the panel allows, by its hash.
+const BOOTGUARD = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'kit', 'bootguard.js'), 'utf8').trim();
+if (/<\/script/i.test(BOOTGUARD)) throw new Error('web/kit/bootguard.js must not contain </script');
+export const BOOTGUARD_SCRIPT = `<script>${BOOTGUARD}</script>`;
+export const BOOTGUARD_HASH = `sha256-${crypto.createHash('sha256').update(BOOTGUARD).digest('base64')}`;
+
+// The panel page runs only this server's scripts: a canvas page can't run code in it to use its token (no inline
+// script but the boot guard above, no handler, eval, blob: or data: script), and scriptGate keeps a canvas page's
+// own files out of it.
+export const PANEL_CSP = `script-src 'self' '${BOOTGUARD_HASH}'; object-src 'none'; base-uri 'self'`;
+
+const SCRIPT_DEST = new Set(['script', 'worker', 'sharedworker', 'serviceworker', 'audioworklet', 'paintworklet']);
+const PANEL_CODE = /^\/(ui|vendor)\//;
+/**
+ * May this request load as a script? Only the panel's own code (/ui/, /vendor/) loads into the panel page. Anything
+ * else of this origin (a canvas page's or tool app's file, /files) loads as a script only for a page that isn't the
+ * panel: its Referer is that page. Missing Referer (no-referrer) or the panel's own: refused. Not a script: allowed.
+ */
+export function scriptGate(req: http.IncomingMessage, p: string): boolean {
+  // /sw.js: Kriya One's service worker, registered from the panel page itself (web/pwa.js); it was refused from "/".
+  if (!SCRIPT_DEST.has(h(req, 'sec-fetch-dest')) || PANEL_CODE.test(p) || p === '/sw.js') return true;
+  const ref = String(req.headers.referer ?? '');
+  if (!ref) return false;
+  try {
+    const r = new URL(ref);
+    return !(r.pathname === '/' || r.pathname === '/index.html');
+  } catch {
+    return false;
+  }
+}
+
+export const REFUSED = 'approval decisions are taken only from the panel itself (tap Approve on the card, or decide by voice): a page on the canvas cannot decide one';
+
+/** Tests. */
+export function _reset() {
+  tokens.clear();
+}

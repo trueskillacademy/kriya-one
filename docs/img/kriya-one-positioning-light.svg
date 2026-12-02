@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 484 556" width="968" height="1112" role="img" aria-labelledby="t d">
+<title id="t">Where Kriya One fits (as of December 2026)</title>
+<desc id="d">A square chart in four quadrants. Vertical axis: runs on your own computer (up) or in a company's cloud (down). Horizontal axis: chats or writes code (left) or does real tasks for you (right). Top left, chat and code tools: chat apps you host, coding-agent dashboards. Top right, personal AI workers: self-hosted personal agents, computer-use agents, and Kriya One, highlighted near the top-right corner. Bottom left, cloud coding: cloud coding agents. Bottom right, cloud agents: cloud agents from AI companies. Placement is our judgement, as of December 2026.</desc>
+<style>.fm-tint{fill:rgba(245,165,36,.035)}.fm-grid{stroke:#E8EBF2;stroke-width:1}.fm-frame{fill:none;stroke:#B9C1D6;stroke-width:1}.fm-mid{stroke:#8E99B5;stroke-width:1}.fm-q{font:600 10.5px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;letter-spacing:.09em;fill:#6A7389}.fm-axis{stroke:#4F5973;stroke-width:1.25}.fm-arrow{fill:#4F5973}.fm-at{font:600 11.5px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#4F5973}.fm-g text{font:500 13px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#0B1433}.fm-open circle{fill:#4F5973}.fm-paid circle{fill:#FFFFFF;stroke:#4F5973;stroke-width:1.5}.fm-ring{fill:rgba(232,147,12,.16);stroke:#E8930C;stroke-width:1}.fm-k{fill:#E8930C}.fm-kname{font:700 15px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#0B1433}.fm-kdesc{font:400 11.5px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#4F5973}.t{font:600 17px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#0B1433}.f{font:400 10.5px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#4F5973}.lg text{font:400 11px "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#4F5973}.lg .o{fill:#4F5973}.lg .p{fill:#FFFFFF;stroke:#4F5973;stroke-width:1.5}.lg .k{fill:#E8930C}.bg{fill:#FFFFFF}.fm-g text{font-size:12px}.fm-q{font-size:9.5px}.fm-at{font-size:10.5px}.fm-kdesc{font-size:10.5px}</style>
+<rect class="bg" width="484" height="556" rx="12"/>
+<text class="t" x="22" y="30">Where Kriya One fits</text>
+<g transform="translate(22,44)">
+<rect class="fm-tint" x="230" y="12" width="200" height="200"/>
+<line class="fm-grid" x1="80.0" y1="12" x2="80.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="62.0" x2="430" y2="62.0"/>
+<line class="fm-grid" x1="130.0" y1="12" x2="130.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="112.0" x2="430" y2="112.0"/>
+<line class="fm-grid" x1="180.0" y1="12" x2="180.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="162.0" x2="430" y2="162.0"/>
+<line class="fm-grid" x1="280.0" y1="12" x2="280.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="262.0" x2="430" y2="262.0"/>
+<line class="fm-grid" x1="330.0" y1="12" x2="330.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="312.0" x2="430" y2="312.0"/>
+<line class="fm-grid" x1="380.0" y1="12" x2="380.0" y2="412"/>
+<line class="fm-grid" x1="30" y1="362.0" x2="430" y2="362.0"/>
+<rect class="fm-frame" x="30" y="12" width="400" height="400"/>
+<line class="fm-mid" x1="230" y1="12" x2="230" y2="412"/>
+<line class="fm-mid" x1="30" y1="212" x2="430" y2="212"/>
+<text class="fm-q" x="42" y="32" text-anchor="start">CHAT &amp; CODE TOOLS</text>
+<text class="fm-q" x="418" y="32" text-anchor="end">PERSONAL AI WORKERS</text>
+<text class="fm-q" x="42" y="400" text-anchor="start">CLOUD CODING</text>
+<text class="fm-q" x="418" y="400" text-anchor="end">CLOUD AGENTS</text>
+<line class="fm-axis" x1="21" y1="17" x2="21" y2="407"/>
+<path class="fm-arrow" d="M17.5 19 L21 12 L24.5 19 Z"/>
+<path class="fm-arrow" d="M17.5 405 L21 412 L24.5 405 Z"/>
+<text class="fm-at" x="15" y="14" text-anchor="end" transform="rotate(-90 15 14)">Runs on your own computer</text>
+<text class="fm-at" x="15" y="410" text-anchor="start" transform="rotate(-90 15 410)">Runs in a company’s cloud</text>
+<line class="fm-axis" x1="30" y1="421" x2="425" y2="421"/>
+<path class="fm-arrow" d="M423 417.5 L430 421 L423 424.5 Z"/>
+<text class="fm-at" x="30" y="439">Chats / writes code</text>
+<text class="fm-at" x="430" y="439" text-anchor="end">Does real tasks for you</text>
+<g class="fm-g fm-open" data-group="chat"><circle cx="76" cy="100" r="4.5"/><text x="86" y="105" text-anchor="start"><tspan x="86" dy="0">Chat apps you host</tspan></text></g>
+<g class="fm-g fm-open" data-group="code"><circle cx="108" cy="160" r="4.5"/><text x="118" y="156" text-anchor="start"><tspan x="118" dy="0">Coding-agent</tspan><tspan x="118" dy="16">dashboards</tspan></text></g>
+<g class="fm-g fm-open" data-group="claws"><circle cx="266" cy="150" r="4.5"/><text x="276" y="146" text-anchor="start"><tspan x="276" dy="0">Self-hosted</tspan><tspan x="276" dy="16">personal agents</tspan></text></g>
+<g class="fm-g fm-open" data-group="cu"><circle cx="322" cy="190" r="4.5"/><text x="332" y="186" text-anchor="start"><tspan x="332" dy="0">Computer-use</tspan><tspan x="332" dy="16">agents</tspan></text></g>
+<g class="fm-g fm-paid" data-group="cloud"><circle cx="372" cy="290" r="4.5"/><text x="362" y="286" text-anchor="end"><tspan x="362" dy="0">Cloud agents from</tspan><tspan x="362" dy="16">AI companies</tspan></text></g>
+<g class="fm-g fm-paid" data-group="ccode"><circle cx="108" cy="300" r="4.5"/><text x="118" y="296" text-anchor="start"><tspan x="118" dy="0">Cloud coding</tspan><tspan x="118" dy="16">agents</tspan></text></g>
+<g class="fm-kriya"><circle class="fm-ring" cx="404" cy="72" r="11"/><circle class="fm-k" cx="404" cy="72" r="6"/><text class="fm-kname" x="418" y="104" text-anchor="end">Kriya One</text><text class="fm-kdesc" x="418" y="120" text-anchor="end">local · open source · acts for you</text></g>
+</g>
+<g class="lg" transform="translate(22,512)"><circle class="o" cx="5" cy="-4" r="4.5"/><text x="15" y="0">mostly open-source groups</text><circle class="p" cx="180" cy="-4" r="4.5"/><text x="190" y="0">paid products</text><circle class="k" cx="290" cy="-4" r="5"/><text x="300" y="0">Kriya One</text></g>
+<text class="f" x="22" y="534">As of December 2026. Placement is our judgement, from public sources.</text>
+<text class="f" x="22" y="549">Groups as in our landscape research. Product names belong to their owners.</text>
+</svg>

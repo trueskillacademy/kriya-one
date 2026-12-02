@@ -1,0 +1,51 @@
+# Kriya One: one assistant in one container, no launchpad (docs/kriya-one/INSTALL-ONE.md).
+#   docker compose -f deploy/one/compose.yaml up -d
+#   docker compose -f deploy/one/compose.yaml logs kriya-one | grep 'setup code'     → open the URL it prints
+# Settings (a .env file next to this one, or the environment):
+#   KRIYA_ONE_IMAGE   default ghcr.io/trueskillacademy/kriya-one:latest (kriya-one:local after docker/build-one.sh)
+#   KRIYA_ONE_NAME    the folder under ~/Kriya and the container's name suffix (default assistant)
+#   KRIYA_ONE_PORT    the panel's port (default 8810); KRIYA_ONE_CANVAS_PORT must be that + 100 (default 8910)
+#   KRIYA_DIR         default ~/Kriya: <name>/data → /agent, <name>/home → /home/agent, shared → /shared
+#   KRIYA_ONE_BIND    default 127.0.0.1 (this machine only); 0.0.0.0 opens it to the network (use HTTPS in front)
+#   KRIYA_HOST_IPS    this machine's own addresses (hostname -I), so the firewall closes them like the host itself
+#   KRIYA_ONE_MEMORY  the memory limit (default 6g; also the swap limit); KRIYA_ONE_DISK_GB the disk soft cap (default 50)
+# The installer's answers (~/Kriya/<name>/kriya-one.env) use these names: docker compose --env-file <that> -f … up -d.
+# Host network (Linux): not in this file (no ports, no NET_ADMIN): use install.sh --network host (docs/kriya-one/NETWORK.md).
+name: kriya-one-${KRIYA_ONE_NAME:-assistant}
+services:
+  kriya-one:
+    image: ${KRIYA_ONE_IMAGE:-ghcr.io/trueskillacademy/kriya-one:latest}
+    container_name: kriya-one-${KRIYA_ONE_NAME:-assistant}
+    hostname: kriya-one
+    # Saving voice servers that need a new firewall hole restarts the container; this brings it back.
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # NET_ADMIN: the entrypoint's firewall (dropped before anything else starts); DAC_READ_SEARCH: the server reads
+    # the sessions' transcripts while they run as another user.
+    cap_add: [NET_ADMIN, DAC_READ_SEARCH]
+    shm_size: 1gb
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      KRIYA_ONE_URL: http://localhost:${KRIYA_ONE_PORT:-8810}
+      KRIYA_ONE_PORT: ${KRIYA_ONE_PORT:-8810}
+      # 127.0.0.1: only this machine reaches the port, so the setup asks no setup code (server/onethismachine.ts).
+      KRIYA_ONE_BIND: ${KRIYA_ONE_BIND:-127.0.0.1}
+      KRIYA_ONE_NETWORK: bridge
+      KRIYA_ONE_DISK_GB: ${KRIYA_ONE_DISK_GB:-50}
+      # With shared folders (below): every /shared/<name>, colon separated.
+      # UPA_FILE_ROOTS: /shared:/shared/docs
+      # UPA_ADD_DIRS: /shared:/shared/docs
+      UPA_HOST_IPS: ${KRIYA_HOST_IPS:-}
+      TZ: ${TZ:-UTC}
+    mem_limit: ${KRIYA_ONE_MEMORY:-6g}
+    memswap_limit: ${KRIYA_ONE_MEMORY:-6g}
+    # cpus: 2
+    ports:
+      - "${KRIYA_ONE_BIND:-127.0.0.1}:${KRIYA_ONE_PORT:-8810}:7800"
+      - "${KRIYA_ONE_BIND:-127.0.0.1}:${KRIYA_ONE_CANVAS_PORT:-8910}:7900"
+    volumes:
+      - ${KRIYA_DIR:-${HOME:?HOME must be set}/Kriya}/${KRIYA_ONE_NAME:-assistant}/data:/agent
+      - ${KRIYA_DIR:-${HOME}/Kriya}/${KRIYA_ONE_NAME:-assistant}/home:/home/agent
+      - ${KRIYA_DIR:-${HOME}/Kriya}/shared:/shared
+      # A host folder the assistant sees at /shared/docs (make ~/Kriya/shared/docs first; :ro read-only):
+      # - ${HOME}/Documents:/shared/docs:ro

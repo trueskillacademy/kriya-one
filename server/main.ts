@@ -1,0 +1,91 @@
+import { execFileSync } from 'node:child_process';
+import { stopAllApps } from './apps.ts';
+import { config, paths } from './config.ts';
+import { startSweep as startAudioJobs } from './audiorender.ts';
+import { startAutomations } from './automations.ts';
+import { startCanvasPrune } from './canvasprune.ts';
+import { cancelStaleApprovals } from './canvas.ts';
+import { attachUpgrades, createCanvasServer, createServer } from './http.ts';
+import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
+import { store } from './store.ts';
+import { startStubMaster } from './stubmaster.ts';
+import { loadTools } from './tools.ts';
+import { guardTools } from './toolguard.ts';
+import { resumeWorkers } from './workers.ts';
+import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
+import * as one from './one.ts';
+import * as oneHosts from './onehosts.ts';
+
+// upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
+
+// Kriya One (KRIYA_MODE=one): its own folder, the cookie key and the env the rest reads, before anything uses them.
+one.init();
+const local = ['127.0.0.1', 'localhost', '::1'].includes(config.host);
+if (!local && !config.password) {
+  console.error(`Refusing to listen on ${config.host} without UPA_PASSWORD.`);
+  process.exit(1);
+}
+// Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
+for (const bin of config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config.claudeBin]) {
+  try {
+    execFileSync('which', [bin], { stdio: 'ignore' });
+  } catch {
+    console.error(`upa needs ${bin} on the PATH.`);
+    process.exit(1);
+  }
+}
+
+store.load();
+// Kriya One: machines joined with Kriya Host, and the host workers on them (the launchpad's modules, in process),
+// after the store: relays waiting since the last run land in the inbox.
+await oneHosts.init().catch((e) => console.error(`kriya-one: Kriya Host machines are off: ${(e as Error).message}`));
+// Item-less approvals a later request superseded before that was automatic (item 96): cancelled, so no panel offers them.
+cancelStaleApprovals();
+startCanvasPrune();
+// Audio files being made (render_audio): a tab that stopped rendering one gives it back; one nobody takes fails.
+startAudioJobs();
+loadTools();
+// The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts).
+void guardTools('boot');
+writeMasterFiles();
+
+const server = createServer();
+attachUpgrades(server);
+// Canvas pages and tool apps on their own origin (canvasorigin.ts). If the port is taken the panel falls back to an
+// opaque origin on its own port (it checks the canvas origin answers as this server first).
+const canvasServer = config.canvasPort ? createCanvasServer() : null;
+canvasServer?.on('error', (e) => console.error(`upa: the canvas origin is off (port ${config.canvasPort}: ${(e as Error).message})`));
+canvasServer?.listen(config.canvasPort, config.host, () => console.log(`upa: canvas origin on port ${config.canvasPort}`));
+server.listen(config.port, config.host, () => {
+  console.log(`upa: http://${config.host}:${config.port}  (data: ${paths.home})`);
+  if (process.env.UPA_NO_AGENTS === '1') {
+    // Tests and demos: a canned master that answers the inbox (UPA_STUB_MASTER=1).
+    if (process.env.UPA_STUB_MASTER === '1') startStubMaster();
+    return;
+  }
+  // Kriya One starts the agents once its first-run setup is finished (at once when it is).
+  one.whenReady(async () => {
+    // Kriya One: the engines' CLIs it doesn't ship (Claude Code, Antigravity) are installed into the volume first when
+    // missing or older than the pin (an upgrade from an image that had them): the master waits for its own.
+    await one.ensureEngineClis().catch((e) => console.error(`kriya-one: engine CLIs: ${(e as Error).message}`));
+    one.startEngines();
+    startMaster();
+    // Before the workers resume: an automation's worker that finishes now reports to its run.
+    startAutomations();
+    resumeWorkers();
+    resumeBrowserHandoffs();
+  });
+  // A new Claude sign-in: the master starts again on it (it may have started signed out).
+  one.onSignedIn(() => one.setupDone() && void restartMaster().catch((e) => console.error(`kriya-one: master restart: ${(e as Error).message}`)));
+});
+
+function shutdown() {
+  // Agent sessions keep running in tmux; the next start re-attaches to them.
+  store.flush();
+  stopAllApps();
+  server.close();
+  canvasServer?.close();
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

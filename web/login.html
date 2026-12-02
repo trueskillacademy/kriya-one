@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="{{themeColorLight}}">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{{themeColorDark}}">
+<link rel="icon" type="image/svg+xml" href="{{favicon}}">
+<link rel="apple-touch-icon" href="/brand/icon/180">
+{{fontsLink}}
+{{pwa}}
+<link rel="stylesheet" href="{{tokensHref}}">
+<link rel="stylesheet" href="{{accentHref}}">
+<meta name="color-scheme" content="light dark">
+<script>try { const t = localStorage.getItem("ts-theme"); if (t === "light" || t === "dark") { document.documentElement.dataset.theme = t; document.querySelector('meta[name="color-scheme"]').content = t; } } catch {}</script>
+<style>
+  /* Rendered by server/brand.ts (renderLogin): the business logo and name, then the fixed Powered-by line. */
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: var(--ts-bg); color: var(--ts-text); font-family: var(--ts-font-sans); }
+  main { display: grid; justify-items: center; gap: 12px; width: min(340px, calc(100vw - 32px)); padding: 24px 0 80px; text-align: center; }
+  .login-mark { height: 64px; width: auto; max-width: 240px; object-fit: contain; }
+  .login-mark.on-tile { background: #FFFFFF; border-radius: 10px; padding: 6px; box-sizing: content-box; }
+  .ts-on-dark { display: none; }
+  :root[data-theme="dark"] .ts-on-light { display: none; } :root[data-theme="dark"] .ts-on-dark { display: inline; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ts-on-light { display: none; } :root:not([data-theme="light"]) .ts-on-dark { display: inline; } }
+  h1 { margin: 6px 0 0; font: 700 24px/1.2 var(--ts-font-display); overflow-wrap: anywhere; }
+  .sub { margin: 0 0 8px; color: var(--ts-text-muted); font-size: 14px; }
+  form { display: grid; gap: 10px; width: 100%; }
+  input, button { font: inherit; height: 44px; border-radius: var(--ts-radius-md); box-sizing: border-box; }
+  input { padding: 0 14px; border: 1px solid var(--ts-border-strong); background: var(--ts-surface); color: var(--ts-text); }
+  input:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+  button { border: 0; background: var(--ts-primary); color: var(--ts-text-on-brand); font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--ts-primary-hover); }
+  /* The eye: show or hide the password (0.4.4 U1). */
+  /* The eye comes after Sign in in the page (Sign in stays the form's first button), drawn inside the field. */
+  form:has(.pw-eye) { position: relative; }
+  form:has(.pw-eye) input[name=password] { width: 100%; padding-right: 46px; }
+  .pw-eye { position: absolute; right: 4px; top: 4px; width: 38px; height: 36px; padding: 0; display: grid; place-items: center; background: none; color: var(--ts-text-muted); }
+  .pw-eye:hover { background: color-mix(in srgb, var(--ts-text) 8%, transparent); color: var(--ts-text); }
+  .pw-eye svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .pw-eye .eye-off, .pw-eye[aria-pressed="true"] .eye-on { display: none; }
+  .pw-eye[aria-pressed="true"] .eye-off { display: block; }
+  .err { color: var(--ts-danger); font-size: 13px; margin: 0; }
+  .hint, .relogin { color: var(--ts-text-muted); font-size: 13px; margin: 0; }
+  .powered { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; justify-content: center; align-items: center; gap: 7px; font-size: 12px; color: var(--ts-text-muted); text-decoration: none; }
+  .powered b { color: var(--ts-text); font-weight: 600; }
+  .powered img { height: 14px; width: auto; }
+</style>
+</head>
+<body>
+<main>
+  {{logoHtml}}
+  <h1>{{org}}</h1>
+  <p class="sub">Sign in to {{name}}</p>
+  <form method="post" action="/login">
+    <input type="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required>
+    <button>Sign in</button>
+    <button type="button" class="pw-eye" aria-label="Show password" title="Show password" aria-pressed="false"><svg class="eye-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg></button>
+  </form>
+  <p class="hint">{{hint}}</p>
+  <p class="err" role="alert">{{error}}</p>
+  <p class="relogin" role="status" hidden></p>
+</main>
+<script>
+  // The password's eye: show or hide what is typed.
+  for (const b of document.querySelectorAll('.pw-eye')) b.addEventListener('click', () => {
+    const i = b.form.elements.password;
+    const show = i.type === 'password';
+    i.type = show ? 'text' : 'password';
+    b.setAttribute('aria-pressed', String(show));
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    b.title = b.getAttribute('aria-label');
+    i.focus();
+  });
+</script>
+<script>
+  // Item 88: inside the launchpad (Kriya Desktop, the installed app) this page means the panel's own sign-in ended
+  // while the window stayed open. Ask the launchpad to sign it in again, as reopening the app does
+  // (launchpad/web/reauth.js); it answers by loading a fresh sign-in link here. Not again and again: after three tries
+  // in two minutes, say so and leave the form.
+  (() => {
+    if (window.parent === window) return;
+    const note = document.querySelector('.relogin');
+    const say = (t) => ((note.textContent = t), (note.hidden = false));
+    let tries = [];
+    try { tries = JSON.parse(sessionStorage.getItem('kriya-relogin') || '[]').filter((t) => Date.now() - t < 120000); } catch {}
+    if (tries.length >= 3) return say('Kriya could not sign you in again here. Reopen the app, or sign in to Kriya again.');
+    tries.push(Date.now());
+    try { sessionStorage.setItem('kriya-relogin', JSON.stringify(tries)); } catch {}
+    say('Signing you in again through Kriya…');
+    window.parent.postMessage({ type: 'upa:lp-reauth' }, '*');
+    setTimeout(() => say('Kriya did not answer. Reopen the app, or use this assistant’s own password above.'), 8000);
+  })();
+</script>
+{{poweredBy}}
+</body>
+</html>

@@ -1,0 +1,25 @@
+# Model licences
+
+No model weights are stored in this repository or built into the Kriya One image. The in-browser voice models are
+downloaded **at run time**, the first time the user picks them, from Hugging Face at pinned revisions
+(`REVISIONS` in `server/voicemodels.ts`), through Kriya One's own mirror (`server/voicemodels.ts`, kept in the
+assistant's data folder). Each model keeps its own licence; the panel shows it next to the model (Settings → Voice).
+Engines' models (Claude, GPT, Gemini, a local model) run under the user's own account or server and are not
+distributed by Kriya One at all.
+
+| Model (Hugging Face repository) | Used for | Licence (as published by its authors) |
+|---|---|---|
+| `onnx-community/moonshine-base-ONNX`, `onnx-community/moonshine-tiny-ONNX` | speech to text | MIT |
+| `onnx-community/whisper-base` | speech to text | Apache-2.0 (Whisper: MIT) |
+| `onnx-community/whisper-large-v3-turbo` | speech to text | MIT (Whisper) |
+| `ryusei-46/parakeet-ultra-ONNX-WebGPU` | speech to text | **CC BY 4.0** (Moondream Parakeet Ultra, from NVIDIA Parakeet TDT 0.6B v3): attribution required |
+| `mosiah/fluid-speech-mini-onnx-webgpu` (or `FluidVoice-Labs/fluid-speech-mini-onnx`) | speech to text | **CC BY 4.0** (Fluid Speech Mini by FluidVoice, built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra): attribution required |
+| `KittenML/kitten-tts-2-nano` | text to speech | Apache-2.0 |
+| `Supertone/supertonic-3` | text to speech | **OpenRAIL-M**, with use restrictions (say that it is AI speech; no impersonation) |
+| `Zyphra/ZONOS3-Mini` | text to speech | Apache-2.0 (weights), MIT (web engine) |
+| `onnx-community/Kokoro-82M-v1.0-ONNX` | text to speech | Apache-2.0 (its pronunciation, eSpeak NG, is GPL-3.0: not bundled; downloaded by the server on first use, `server/voiceruntime.ts`) |
+| `onnx-community/silero-vad` | voice activity detection | MIT |
+
+The list is taken from `web/browservoicelib.js` (each model's `licence` field) and must be kept in step with it. The
+CC BY 4.0 attributions are shown in the panel where the model is chosen. Check each model card on Hugging Face for
+the authoritative terms before relying on this table.

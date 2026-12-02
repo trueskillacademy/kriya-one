@@ -1,0 +1,41 @@
+{
+  "app": "whatsapp",
+  "package": "com.whatsapp",
+  "about": "WhatsApp (com.whatsapp). Ids checked against WhatsApp 2.25 dumps; alternatives cover the older search icon.",
+  "macros": {
+    "open_chat": {
+      "version": 1,
+      "description": "Close and reopen WhatsApp, search for the contact, and open the chat whose title is exactly {contact}.",
+      "params": { "contact": { "required": true, "description": "the chat's name exactly as WhatsApp shows it" } },
+      "steps": [
+        { "id": "close", "close": "{package}" },
+        { "id": "open", "open": "{package}", "timeout_s": 10,
+          "expect": { "visible": { "any": [{ "id": "my_search_bar" }, { "id": "menuitem_search" }, { "desc": "Search" }] } } },
+        { "id": "search", "tap": { "any": [{ "id": "my_search_bar" }, { "id": "menuitem_search" }, { "desc": "Search" }] }, "timeout_s": 4,
+          "expect": { "focused": { "any": [{ "id": "search_input" }, { "id": "search_src_text" }] } } },
+        { "id": "type_name", "type": "{contact}", "into": { "any": [{ "id": "search_input" }, { "id": "search_src_text" }] }, "keep_keyboard": true, "retries": 2,
+          "expect": { "field": { "any": [{ "id": "search_input" }, { "id": "search_src_text" }] }, "equals": "{contact}" } },
+        { "id": "hide_keyboard", "hide_keyboard": true, "timeout_s": 5,
+          "expect": { "visible": { "any": [{ "id": "conversations_row_contact_name", "text": "{contact}" }, { "id": "contactpicker_row_name", "text": "{contact}" }] } } },
+        { "id": "open_row", "tap": { "any": [{ "id": "conversations_row_contact_name", "text": "{contact}" }, { "id": "contactpicker_row_name", "text": "{contact}" }] }, "timeout_s": 6,
+          "expect": { "visible": { "id": "conversation_contact_name", "text": "{contact}" } } }
+      ]
+    },
+    "send_message": {
+      "version": 1,
+      "description": "Open the chat with {contact}, type {text}, and stop at Send (gated: with an APPROVED approval_id it taps Send and checks the sent bubble).",
+      "params": {
+        "contact": { "required": true, "description": "the chat's name exactly as WhatsApp shows it" },
+        "text": { "required": true, "description": "the message" }
+      },
+      "steps": [
+        { "id": "open_chat", "call": "whatsapp.open_chat", "with": { "contact": "{contact}" } },
+        { "id": "type_message", "type": "{text}", "into": { "id": "entry" }, "keep_keyboard": true, "retries": 1,
+          "expect": { "field": { "id": "entry" }, "equals": "{text}" } },
+        { "id": "send", "tap": { "any": [{ "id": "send" }, { "desc": "Send" }] }, "gate": "send", "timeout_s": 6,
+          "ready": [{ "visible": { "id": "conversation_contact_name", "text": "{contact}" } }, { "field": { "id": "entry" }, "equals": "{text}" }],
+          "expect": [{ "field": { "id": "entry" }, "equals": "" }, { "last": { "id": "message_text" }, "equals": "{text}" }] }
+      ]
+    }
+  }
+}

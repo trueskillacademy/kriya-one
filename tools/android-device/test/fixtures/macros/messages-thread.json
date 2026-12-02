@@ -1,0 +1,7 @@
+[
+{"text": "", "desc": "", "hint": "", "id": "", "cls": "android.widget.FrameLayout", "pkg": "com.google.android.apps.messaging", "depth": 0, "b": [0, 0, 1080, 2400]},
+{"text": "", "desc": "Back", "hint": "", "id": "", "cls": "android.widget.ImageButton", "pkg": "com.google.android.apps.messaging", "depth": 2, "click": true, "b": [0, 110, 100, 200]},
+{"text": "{sender}", "desc": "", "hint": "", "id": "com.google.android.apps.messaging:id/conversation_title", "cls": "android.widget.TextView", "pkg": "com.google.android.apps.messaging", "depth": 2, "b": [120, 110, 700, 200]},
+{"text": "", "desc": "", "hint": "", "id": "com.google.android.apps.messaging:id/messages_list", "cls": "androidx.recyclerview.widget.RecyclerView", "pkg": "com.google.android.apps.messaging", "depth": 2, "scroll": true, "b": [0, 220, 1080, 2100]},
+{"text": "", "desc": "", "hint": "Text message", "id": "com.google.android.apps.messaging:id/compose_message_text", "cls": "android.widget.EditText", "pkg": "com.google.android.apps.messaging", "depth": 2, "click": true, "edit": true, "b": [40, 2150, 900, 2290]}
+]

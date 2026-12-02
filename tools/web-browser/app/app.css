@@ -1,0 +1,110 @@
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--ts-bg); color: var(--ts-text); font: 14px/1.4 var(--ts-font-sans); overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+
+/* App bar: navy in both themes */
+.bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; padding-right: calc(14px + var(--panel-reserve, 0px)); background: var(--ts-navy); color: var(--ts-white); flex: none; }
+.bar .mark { width: 28px; height: 28px; }
+.brand { min-width: 0; }
+.brand .name { font: 700 17px/1.1 var(--ts-font-display); letter-spacing: .2px; white-space: nowrap; }
+.brand .sub { font-size: 11px; opacity: .7; white-space: nowrap; }
+.nav { display: flex; gap: 2px; margin-left: 6px; }
+.nav button { width: 30px; height: 30px; border: 0; border-radius: var(--ts-radius-sm); background: transparent; color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+.nav button:hover { background: rgba(255,255,255,.12); }
+.urlbar { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.18); border-radius: var(--ts-radius-full); padding: 0 12px; height: 32px; }
+.urlbar:focus-within { background: #fff; color: var(--ts-ink); border-color: var(--ts-amber); }
+.urlbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 13px var(--ts-font-mono); }
+.urlbar input::placeholder { color: inherit; opacity: .6; }
+.lock { font-size: 9px; color: #1EA36B; }
+.lock.http { color: var(--ts-amber); }
+/* Grounding switch: a pill-shaped dropdown on the navy bar; green = a vision model answers, amber = the DOM only/fallback */
+.gsel { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 0 4px 0 10px; height: 26px; border-radius: var(--ts-radius-full); background: rgba(255,255,255,.12); white-space: nowrap; cursor: pointer; }
+.gsel.la { background: rgba(30,163,107,.28); }
+.gsel.dom { background: rgba(245,165,36,.25); }
+.gsel .glabel { opacity: .7; }
+.gsel select { appearance: none; -webkit-appearance: none; border: 0; outline: 0; background: transparent; color: #fff; font: 600 11px var(--ts-font-sans); max-width: 170px; text-overflow: ellipsis; padding: 0 16px 0 0; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, #fff 50%), linear-gradient(135deg, #fff 50%, transparent 50%); background-position: right 6px center, right 2px center; background-size: 4px 4px; background-repeat: no-repeat; }
+.gsel select option { color: var(--ts-ink); background: #fff; }
+.gsel:focus-within { box-shadow: 0 0 0 2px var(--ts-focus); }
+.ctl { border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff; border-radius: var(--ts-radius-full); padding: 5px 14px; font-weight: 600; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ctl:hover { background: rgba(255,255,255,.12); }
+.ctl.on { background: var(--ts-amber); border-color: var(--ts-amber); color: var(--ts-ink); }
+button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+
+/* Stage: the live page, letterboxed */
+.stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; padding: 12px; outline: none; background: var(--ts-surface-sunken); }
+.screen { position: relative; line-height: 0; border-radius: var(--ts-radius-md); overflow: hidden; box-shadow: var(--ts-shadow-3); background: #fff; }
+.screen img { display: block; user-select: none; -webkit-user-drag: none; }
+.stage.ctl .screen { outline: 3px solid var(--ts-amber); outline-offset: 2px; cursor: default; }
+.stage:not(.ctl) .screen { cursor: not-allowed; }
+.over { position: absolute; inset: 0; display: none; place-items: center; font-size: 15px; color: var(--ts-text-muted); background: color-mix(in srgb, var(--ts-surface-sunken) 85%, transparent); }
+.over.show { display: grid; }
+
+/* What the assistant just clicked / found */
+.marks { position: absolute; inset: 0; pointer-events: none; }
+.mk { position: absolute; transition: opacity .6s var(--ts-ease-out); }
+.mk.box { border: 2px solid var(--ts-amber); border-radius: 4px; background: rgba(245,165,36,.14); box-shadow: 0 0 0 3px rgba(17,38,114,.35); }
+.mk.find { border-color: #4868DA; background: rgba(72,104,218,.14); }
+.mk.dot { width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 3px solid var(--ts-amber); background: rgba(245,165,36,.35); animation: ping 1s var(--ts-ease-in) 2; }
+.mk.label { line-height: 1.2; font: 600 11px var(--ts-font-sans); color: var(--ts-ink); background: var(--ts-amber); padding: 2px 6px; border-radius: 4px; white-space: nowrap; transform: translateY(-100%); margin-top: -4px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.mk.fade { opacity: 0; }
+@keyframes ping { 0% { transform: scale(.5); } 60% { transform: scale(1.4); } 100% { transform: scale(1); } }
+
+/* Status line */
+.status { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 14px; background: var(--ts-surface); border-top: 1px solid var(--ts-border); font-size: 13px; min-height: 36px; }
+.live { font: 600 10px var(--ts-font-mono); letter-spacing: .08em; padding: 2px 7px; border-radius: var(--ts-radius-full); background: var(--ts-surface-sunken); color: var(--ts-text-subtle); }
+.live.on { background: var(--ts-danger-bg); color: var(--ts-danger); }
+.live.on::before { content: "● "; }
+.live.blip::before { animation: blip .5s; }
+@keyframes blip { from { opacity: .2; } }
+.action { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ts-text-muted); font-family: var(--ts-font-mono); font-size: 12px; }
+.action b { color: var(--ts-text); font-family: var(--ts-font-sans); font-weight: 600; font-size: 13px; }
+.dlchip { flex: none; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 2px 10px; border-radius: var(--ts-radius-full); background: rgba(30,163,107,.16); color: var(--ts-text); cursor: default; }
+.dlchip.going { background: rgba(245,165,36,.22); }
+.ctlnote { color: var(--ts-warning); font-weight: 500; white-space: nowrap; }
+.pill.priv { background: rgba(72,104,218,.45); font-weight: 600; letter-spacing: .02em; }
+.audio { display: inline-flex; align-items: center; gap: 6px; }
+.spk { width: 30px; height: 30px; border: 1px solid rgba(255,255,255,.35); border-radius: var(--ts-radius-full); background: transparent; color: #fff; cursor: pointer; font-size: 14px; line-height: 1; }
+.spk[aria-pressed="true"] { background: rgba(255,255,255,.18); border-color: var(--ts-amber); }
+.audio input[type=range] { width: 76px; accent-color: var(--ts-amber); }
+.audio:not(.on) input[type=range] { display: none; }
+.audiomsg { font: 600 12px var(--ts-font-sans, sans-serif); color: var(--ts-amber); white-space: nowrap; cursor: help; }
+/* ?audiodebug=1: the sound's jitter-buffer numbers (app/audio.js) */
+.audiodebug { position: fixed; left: 8px; bottom: 44px; z-index: 5; max-width: calc(100vw - 16px); padding: 4px 8px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface); color: var(--ts-text-muted); border: 1px solid var(--ts-border); font: 11px/1.3 var(--ts-font-mono); pointer-events: none; }
+@media (max-width: 760px) {
+  .brand, .gsel .glabel { display: none; }
+  .audio input[type=range] { width: 56px; }
+  /* Phone: the URL on a row of its own, so the speaker and Take control stay on screen */
+  .bar { flex-wrap: wrap; row-gap: 6px; }
+  body.reserved .gsel { display: none; }
+  .urlbar { order: 10; flex-basis: 100%; }
+  .ctl { margin-left: auto; }
+}
+
+/* The guard's banner: a read of this page looked like a prompt injection (lib/untrusted.mjs). */
+.inj { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px; background: var(--ts-warning-bg); color: var(--ts-text); border-bottom: 1px solid var(--ts-border); font-size: 13px; }
+.inj[hidden] { display: none; }
+.inj #injtext { color: var(--ts-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* A hand-off (browser_handoff): the assistant waits for the user; "Done, hand back" tells it. */
+.handoff { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--ts-warning-bg); color: var(--ts-text); border-bottom: 1px solid var(--ts-border); }
+.handoff[hidden] { display: none; }
+.handoff .hand { font-size: 20px; }
+.handoff .htext { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.handoff .htext b { color: var(--ts-text); }
+.handoff .htext span { color: var(--ts-text-muted); overflow: hidden; text-overflow: ellipsis; }
+.hbtn { flex: none; border: 1px solid var(--ts-amber); background: var(--ts-amber); color: var(--ts-ink); border-radius: var(--ts-radius-full); padding: 7px 16px; font-weight: 600; font-size: 14px; cursor: pointer; min-height: 36px; }
+.hbtn.ghost { background: transparent; color: var(--ts-text); }
+.hbtn:disabled { opacity: .6; cursor: default; }
+@media (max-width: 520px) { .ctlnote { white-space: normal; min-width: 0; } .handoff { flex-wrap: wrap; } .handoff .htext { flex-basis: calc(100% - 40px); } .hbtn { flex: 1; } .urlbar { min-width: 60px; } }
+/* browser_audio: the assistant turned the sound on; one tap here starts it (app/taptohear.js) */
+.tap { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: color-mix(in srgb, var(--ts-surface-sunken) 60%, transparent); backdrop-filter: blur(2px); }
+.tapbtn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-width: min(280px, 100%); min-height: 76px; padding: 16px 32px; border: 0; border-radius: var(--ts-radius-full); background: var(--ts-amber); color: var(--ts-navy); font: 700 22px/1.1 var(--ts-font-sans); box-shadow: var(--ts-shadow-3), 0 0 0 6px color-mix(in srgb, var(--ts-amber) 30%, transparent); cursor: pointer; animation: tappulse 1.6s var(--ts-ease-out) infinite; }
+.tapbtn .tapicon { font-size: 30px; }
+.tapbtn:active { transform: scale(.97); }
+.tapnote { color: var(--ts-text); font-size: 14px; font-weight: 500; text-align: center; background: var(--ts-surface); padding: 4px 12px; border-radius: var(--ts-radius-full); border: 1px solid var(--ts-border); }
+.taplater { border: 0; background: transparent; color: var(--ts-text-muted); font-size: 13px; text-decoration: underline; cursor: pointer; padding: 6px 10px; min-height: 32px; }
+@keyframes tappulse { 50% { box-shadow: var(--ts-shadow-3), 0 0 0 14px color-mix(in srgb, var(--ts-amber) 0%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tapbtn { animation: none; } }

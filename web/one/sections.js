@@ -1,0 +1,121 @@
+// Kriya One's Settings: the registry of categories and their cards (the home page's tiles, the search, the routes
+// #settings/<category>/<card>). The one module that imports every card.
+import { M, S } from './state.js';
+import { brandCard } from './cards/brand.js';
+import { codeToolsCard, fileSearchCard } from './cards/codetools.js';
+import { desktopCard, thisDeviceCard } from './cards/desktop.js';
+import { engineOf } from './cards/engine.js';
+import { enginesCard } from './cards/engines.js';
+import { httpsCard } from './cards/https.js';
+import { machinesCard } from './cards/machines.js';
+import { networkCard } from './cards/network.js';
+import { phoneCard } from './cards/phone.js';
+import { passwordChange, secretsCard } from './cards/security.js';
+import { localModelsCard, servicesCard } from './cards/services.js';
+import { skillsCard } from './cards/skills.js';
+import { deferredCard, sharesCard, systemCard } from './cards/system.js';
+import { otpCard, vaultCard } from './cards/vault.js';
+import { vocabCard } from './cards/vocab.js';
+import { voiceCard } from './cards/voice.js';
+import { automationsCard, boardCard } from './cards/work.js';
+
+// ---------------------------------------------------------------- the settings: categories
+
+// Every settings card is in exactly one category. A card: its key (#settings/<category>/<key>, and data-setting on
+// it), the group it is under on the category's page (a header between the cards; cards of a group are listed together), its title as its h2 says it, more words the search finds it by, and the function that makes it. `also`: what
+// else inside a card the search finds (a sub-setting), and the element (data-setting) it scrolls to.
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const voiceText = () => (S.voice.effective === 'browser' ? 'in this browser' : S.voice.effective === 'servers' && S.voice.mode === 'servers' ? 'your servers' : 'off');
+export const SECTIONS = [
+  {
+    id: 'assistant', icon: 'bot', name: 'Assistant', summary: 'Its name, the business, the logo and the engine it runs on.',
+    hint: () => `${S.name || 'Kriya'} · ${engineOf().label}${engineOf().id === 'local' ? ` (${(S.engine.chosen ?? S.engine.running).model || 'no model yet'})` : engineOf().signedIn ? '' : ' (not signed in)'}`,
+    cards: [
+      { key: 'brand', title: 'Name and brand', words: 'assistant name business organisation org logo look', make: () => brandCard(null) },
+      // 0.4.7: one card (it was Engine and Engines): the engines, the assistant's default among them, what workers use.
+      { key: 'engines', title: 'Engines', words: 'engine engines default main model effort claude code codex openai chatgpt antigravity agy gemini google local model ollama sign in sign out usage quota left restart registry signed in account workers default delegate hand off nano banana machines stay free', make: enginesCard },
+    ],
+  },
+  {
+    id: 'models', icon: 'server', name: 'Models & services', summary: 'Local models for workers or the main agent, and the services Kriya talks to: speech, embeddings, images.',
+    hint: () => {
+      const l = S.services ?? [];
+      const down = l.filter((x) => x.enabled && x.lastCheck && !x.lastCheck.ok).length;
+      return `${plural(l.length, 'service')} · ${plural(l.filter((x) => x.kind === 'llm').length, 'local model')}${down ? ` · ${down} down` : ''}`;
+    },
+    cards: [
+      { key: 'services', title: 'Services', words: 'asr tts speech-to-text text-to-speech embeddings image generation vision address host port health token add test default', make: servicesCard },
+      { key: 'local-models', title: 'Local models', words: 'llm ollama llama.cpp vllm litellm anthropic base url workers main agent local harness fetch models context', make: localModelsCard },
+    ],
+  },
+  {
+    id: 'voice', icon: 'mic', name: 'Voice & speech', summary: 'Talking and hearing replies, and the words speech recognition should get right.',
+    hint: () => `Voice: ${voiceText()} · ${plural(S.vocab.length, 'word')}`,
+    cards: [
+      { key: 'voice', title: 'Voice', words: 'speech microphone mic talk listen speak tts asr speech-to-text text-to-speech whisper moonshine parakeet fluid automatic recommended hands-free vad stop when i stop talking servers', make: () => voiceCard(null),
+        also: [{ key: 'mic-level', title: 'Minimum mic level to start listening', words: 'background noise threshold level meter calibrate hands-free vad trigger sensitivity' }] },
+      { key: 'vocab', title: 'Vocabulary', words: 'words recognise recognition names sounds like misheard spelling', make: vocabCard },
+    ],
+  },
+  {
+    id: 'devices', icon: 'smartphone', name: 'Devices', summary: 'Your phone, this app on a computer, the machines it works on, and HTTPS for other devices.',
+    hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
+    cards: [
+      { key: 'phone', group: 'Your devices', title: 'Phone', words: 'android kriya app pair qr code mobile notifications bridge agent mode', make: phoneCard },
+      { key: 'desktop', group: 'Your devices', title: 'Desktop and clicker', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', make: desktopCard },
+      { key: 'this-device', group: 'Your devices', title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space', make: thisDeviceCard },
+      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before', make: machinesCard },
+      { key: 'https', group: 'Machines and network', title: 'Other devices (HTTPS)', words: 'https tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },
+      { key: 'network', group: 'Machines and network', title: 'Network', words: 'lan local network host machine ports firewall bridge host mode reach probe test ollama localhost disk cap space', make: networkCard,
+        also: [{ key: 'net-probe', title: 'Can Kriya reach…?', words: 'test connection ping port reachable' }, { key: 'disk', title: 'Disk soft cap', words: 'disk space full storage cap limit' }] },
+    ],
+  },
+  {
+    id: 'security', icon: 'shield-check', name: 'Security & logins', summary: 'Your password, secrets for tools, the vault and one-time codes.',
+    hint: () => `Password set · ${plural(S.secrets.length, 'secret')}`,
+    cards: [
+      { key: 'password', title: 'Password', words: 'sign in change password login', make: passwordChange },
+      { key: 'secrets', title: 'Secrets', words: 'token api key gh_token environment env shell', make: secretsCard },
+      { key: 'vault', title: 'Vault', words: 'logins passwords browser fill confidential details recent uses', make: vaultCard },
+      { key: 'codes', title: 'One-time codes', words: 'otp authenticator 2-step two-factor totp email sms verification link', make: otpCard },
+    ],
+  },
+  {
+    id: 'work', icon: 'layout-grid', name: 'Work', summary: 'Automations and webhooks, the task board, and skills.',
+    hint: () => plural(S.automations.length, 'automation'),
+    cards: [
+      { key: 'automations', group: 'Automation', title: 'Automations', words: 'webhooks webhook schedule every weekday run pause funnel public address', make: automationsCard },
+      { key: 'board', group: 'Automation', title: 'Task board', words: 'cards tasks to do kanban inbox doing review done', make: boardCard },
+      { key: 'skills', group: 'Skills', title: 'Skills', words: 'skill skills workflows workflow learn learning remember how recurring job steps scripts SKILL.md autolearn', make: skillsCard },
+    ],
+  },
+  {
+    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, gortex), and searching your files by meaning.',
+    hint: () => [`gortex ${S.codetools?.gortex ? 'on' : 'off'}`, `File search ${S.files?.on ? `on${S.files.files !== null && S.files.files !== undefined ? ` · ${plural(S.files.files, 'file')}` : ''}` : 'off'}`].join(' · '),
+    cards: [
+      { key: 'codetools', title: 'Code tools', words: 'gortex graphviz dot diagram knowledge graph code intelligence mcp symbols callers repo track tokens', make: codeToolsCard },
+      { key: 'filesearch', title: 'File search', words: 'semantic search files index embedding embeddinggemma gemma vector folders shared reindex pdf docx', make: fileSearchCard },
+    ],
+  },
+  {
+    id: 'system', icon: 'settings', name: 'System', summary: 'The version and updates, and the folders shared from this machine.',
+    hint: () => `Kriya One ${S.oneVersion ?? ''} · ${plural(S.shares ?? 0, 'shared folder')}`,
+    cards: [
+      { key: 'version', title: 'Version and updates', words: 'version update updates upgrade check new release changelog kriya-one command rollback about', make: systemCard },
+      { key: 'shares', title: 'Shared folders', words: 'shared folders share mount documents read-only ro rw add folder kriya-one config add-share', make: sharesCard },
+    ],
+  },
+  {
+    id: 'later', icon: 'clock', name: 'Coming later', summary: 'What needs the Kriya launchpad today and isn’t in Kriya One yet.',
+    hint: () => plural(S.deferred.length, 'item'),
+    cards: [{ key: 'deferred', title: 'Not in Kriya One yet', words: 'launchpad later missing not yet sms', make: deferredCard }],
+  },
+];
+// The cards' older anchors (/setup#vault, from hints in the chat and the tests) → their key.
+export const OLD_IDS = { 'desktop-card': 'desktop', engine: 'engines' };
+// Cards merged into another (#settings/<category>/<old key> → the card it is in now): 0.4.7 Engine → Engines.
+export const MOVED = { engine: 'engines' };
+export const cardAt = (key) => {
+  for (const sec of SECTIONS) for (const c of sec.cards) if (c.key === key || c.also?.some((a) => a.key === key)) return { sec, card: c };
+  return null;
+};

@@ -1,0 +1,52 @@
+Kriya One, by True Skill Academy LLP · trueskillacademy.com
+Copyright 2026 True Skill Academy LLP
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+"Kriya" and the Kriya logo are trademarks of True Skill Academy LLP and are not licensed under the Apache License;
+see TRADEMARKS.md.
+
+This repository includes third-party software, each under its own licence:
+
+- PDF.js (web/pdfview/), Copyright Mozilla Foundation, Apache License 2.0; with Adobe's CMaps (BSD-3-Clause), the
+  Foxit fonts of PDFium (BSD-3-Clause) and Liberation Sans (SIL Open Font License 1.1), their licences beside them.
+- QR Code Generator for JavaScript (web/qrcode.mjs), Copyright (c) 2009 Kazuhiko Arase, MIT License.
+- Lucide icons (inlined in web/icons.js, web/help/help.js, brands/kriya/kit.js), Copyright (c) Lucide Contributors,
+  ISC License; portions from Feather, Copyright (c) 2013-2022 Cole Bemis, MIT License.
+- Transformers.js (web/vendor/voice/voicelibs.js), Copyright Hugging Face, Apache License 2.0.
+- ONNX Runtime Web (web/vendor/voice/), Copyright Microsoft Corporation, MIT License.
+- kokoro-js (web/vendor/voice/kokorolibs.js), Apache License 2.0. It does not include eSpeak NG (GPL-3.0-or-later):
+  Kokoro's pronunciation is downloaded by the server on first use (the phonemizer npm package, with eSpeak NG's
+  licence and a link to its source beside it; server/voiceruntime.ts), not distributed with Kriya One.
+- Supertonic web helper (web/vendor/voice/supertonic-helper.js), Copyright Supertone Inc., MIT License.
+- misaki pronunciation data (in web/vendor/voice/kitten-g2p-en.tsv), Apache License 2.0; CMUdict, BSD 2-Clause License.
+- ZONOS3-Mini web engine (web/vendor/zonos3/), Copyright Zyphra, Inc., MIT License.
+- android-uiautomator-server (host/assets/u2-0.4.1-loopback.jar, patched; host/u2/), MIT License.
+- scrcpy server (host/assets/, tools/android-device/vendor/), Copyright Genymobile, Apache License 2.0.
+- purego (Go module used by host/), Apache License 2.0. The Go standard library (in the kriya-host and kriya-one-panel
+  binaries), Copyright The Go Authors, BSD 3-Clause License.
+
+The full licence texts of the bundled web libraries are in web/vendor/voice/LICENSES.txt, web/vendor/zonos3/LICENSE,
+web/pdfview/pdfjs-4.10.38/LICENSE and host/u2/LICENSE. THIRD_PARTY_LICENSES.md lists every npm package Kriya One
+installs and what its container image downloads when it is built. Models downloaded at run time are listed, with their
+licences, in docs/MODEL-LICENSES.md.
+
+Claude Code (Anthropic) and the Antigravity CLI (Google) are proprietary and are not included in this repository or in
+the Kriya One container image: Kriya One downloads them from their publishers on first use, into the user's own data
+volume, under their publishers' terms (docs/kriya-one/ENGINE-CLIS.md). The OpenAI Codex CLI (Apache License 2.0) is
+included in the container image.
+
+Container image. The Kriya One image adds Kriya One to Ubuntu 24.04 and other software, each under its own licence
+(THIRD_PARTY_LICENSES.md; every Ubuntu package with its version and source package: docs/LICENSES-IN-IMAGE.md);
+their licence texts are in the image under /usr/share/doc/*/copyright. Many Ubuntu packages in it are under the
+GNU GPL or LGPL. Among them, FFmpeg: Ubuntu's unmodified ffmpeg package 7:6.1.1-3ubuntu5 (source package ffmpeg
+7:6.1.1-3ubuntu5), built with --enable-gpl and so under the GPL-2.0-or-later, with the GPL libraries it links:
+x264 (libx264-164, source x264 2:0.164.3108+git31e19f9-1), x265 (libx265-199, source x265 3.5-2build1), vid.stab
+(libvidstab1.1, source libvidstab 1.1.0-2build1), Rubber Band (librubberband2, source rubberband
+3.3.0+dfsg-2build1) and ZVBI (libzvbi0t64, source zvbi 0.2.42-2), all GPL-2.0-or-later, and LAME (libmp3lame0,
+source lame 3.100-6build1, LGPL-2.0-or-later). Kriya One runs them as separate programs and does not link to them.
+Their source: the Ubuntu archive (apt-get source <source>=<version>; https://launchpad.net/ubuntu/+source/<source>).
+Written offer: for at least three years after we last distribute a given image, anyone may get the complete
+Corresponding Source of the GPL and LGPL software in it from us, at no more than the cost of physically performing
+the transfer, by asking in the repository's GitHub Issues (github.com/trueskillacademy/kriya-one); the source of
+the released images is published with each release (scripts/image-sources.sh, docs/RELEASING.md).

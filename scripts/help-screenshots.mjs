@@ -1,0 +1,348 @@
+#!/usr/bin/env node
+// The Help's screenshots (web/help/img/*.webp, docs: web/help/README.md), taken from a real Kriya One with demo data:
+//   node scripts/help-screenshots.mjs [--out DIR] [--extra DIR] [--keep]
+// It starts this checkout's server (KRIYA_MODE=one, a fresh home in a temp folder, no agents: the stub master,
+// UPA_STUB_MASTER), seeds made-up demo content (a week plan, a newsletter waiting for approval, memory, skills,
+// workers; no real data, no secrets), signs in and captures each step in headless Chromium at 1440×900, light theme,
+// as WebP (Chromium's own encoder: canvas.toDataURL('image/webp')). --extra DIR also saves the Help panel itself
+// (light, dark, phone, the first-run highlight before and after, the guide's contents) for a report.
+// Chromium: CHROMIUM_PATH, else the newest Playwright Chromium in ~/.cache/ms-playwright.
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const arg = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : null);
+const OUT = path.resolve(arg('--out') ?? path.join(REPO, 'web', 'help', 'img'));
+const EXTRA = arg('--extra') ? path.resolve(arg('--extra')) : null;
+const KEEP = argv.includes('--keep');
+const W = 1440;
+const H = 900;
+const QUALITY = 0.8;
+
+function chromium() {
+  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
+  const base = path.join(os.homedir(), '.cache', 'ms-playwright');
+  const dirs = fs.existsSync(base) ? fs.readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1])) : [];
+  for (const d of dirs) for (const sub of ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome']) if (fs.existsSync(path.join(base, d, sub))) return path.join(base, d, sub);
+  throw new Error('no Chromium: set CHROMIUM_PATH');
+}
+const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-help-shots-'));
+const HOME = path.join(ROOT, 'home');
+const PASSWORD = 'demo password for screenshots';
+const TOKEN = 'help-shots-master-token';
+const PORT = await freePort();
+let CPORT = await freePort();
+while (CPORT === PORT) CPORT = await freePort();
+const BASE = `http://localhost:${PORT}`;
+const SOCKET = `upa-help-shots-${PORT}`;
+
+// ---------------------------------------------------------------- demo data (made up)
+
+const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+function seed() {
+  fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
+  const worker = (id, name, task, status, progress, result, model = 'sonnet', min = 30) => ({ id, name, task, approach: '', verification: '', folder: `/agent/workspaces/${id}`, model, effort: 'medium', tools: [], extraDirs: [], status, progress: progress.map(([m, text]) => ({ ts: ago(m), text })), result, pending: [], briefSent: true, nudges: 0, costUsd: 0.42, createdAt: ago(min), finishedAt: result ? ago(5) : null });
+  fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({
+    sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } },
+    inbox: [], canvas: { items: [], focus: null }, approvals: [], carryOver: null,
+    workers: [
+      worker('w1', 'compare-note-apps', 'Compare three note-taking apps for a small team: price, offline use, sharing. One page with a recommendation.', 'done', [[28, 'Reading the pricing pages'], [16, 'Drafting the comparison table'], [6, 'Checked every price against its source']], { status: 'done', summary: 'Compared three apps; the comparison and a recommendation are on the canvas.', verification: 'Every price checked against the vendor page today.', outputs: [] }, 'sonnet', 34),
+      worker('w2', 'tidy-expenses', 'Tidy the expenses sheet: one row per receipt, categories, a monthly total.', 'working', [[9, 'Read 46 receipts'], [3, 'Grouping them by category']], null, 'sonnet', 12),
+    ],
+  }, null, 2));
+  // Files: an upload with the last request, and the result in Outputs (the shared folder, as in a real install).
+  const SHARED = path.join(ROOT, 'shared');
+  fs.mkdirSync(path.join(SHARED, 'Outputs'), { recursive: true });
+  fs.mkdirSync(path.join(HOME, 'uploads'), { recursive: true });
+  const upload = path.join(HOME, 'uploads', 'u1demo-receipts-november.csv');
+  fs.writeFileSync(upload, 'date,shop,amount\n2026-11-02,Stationery shop,12.40\n2026-11-05,Train ticket,8.00\n');
+  const out = path.join(SHARED, 'Outputs', 'expenses-november.csv');
+  fs.writeFileSync(out, 'category,total\nTravel,96.00\nOffice,41.20\nFood,63.50\nTotal,200.70\n');
+  const msgs = [
+    ['user', 'Plan my week: three client calls, the newsletter on Thursday, and the gym on Monday, Wednesday and Friday.', 52],
+    ['assistant', 'Here is your week on the canvas: **Week plan**. The calls are in the mornings, when you said you focus best, and Thursday afternoon is kept free for the newsletter.', 51],
+    ['user', 'Draft this week\'s newsletter and ask me before it goes out.', 30],
+    ['assistant', 'The draft is on the canvas (**Newsletter**, v2: a shorter intro and a clearer sign-up link). I have asked for your approval before it is sent to the 120 subscribers.', 28],
+    ['user', 'Also make me a small habit tracker I can tick every day.', 16],
+    ['assistant', 'Done: **Habit tracker** is a small app on the canvas. Tick a box and it remembers, even after a reload.', 15],
+    ['user', 'Here are November\'s receipts. Make me an expenses sheet with a total per category.', 6, { attachments: [{ path: upload, name: 'receipts-november.csv' }] }],
+    ['assistant', `Done: [Outputs/expenses-november.csv](/files?path=${encodeURIComponent(out)}) has 46 receipts in 3 categories, total 200.70. It is in your **Outputs** folder.`, 5],
+  ];
+  fs.writeFileSync(path.join(HOME, 'state', 'chat.jsonl'), msgs.map(([role, text, m, meta], i) => JSON.stringify({ id: `mdemo${i}`, ts: ago(m), role, text, ...(meta ? { meta } : {}) })).join('\n') + '\n');
+  const mem = path.join(HOME, 'master', 'memory');
+  fs.mkdirSync(mem, { recursive: true });
+  fs.writeFileSync(path.join(mem, 'preferences.md'), '# Preferences\n\n- Short answers, with bullet points.\n- Mornings are for focused work; calls before 12:00.\n- The newsletter goes out on Thursdays, after my approval.\n- Write dates as 3 Dec 2026.\n');
+  fs.writeFileSync(path.join(mem, 'projects.md'), '# Projects\n\n## Newsletter\nWeekly, about 120 subscribers. Tone: friendly, plain words, one call to action.\n\n## Habit tracker\nA canvas app: exercise, reading, water. Kept in the app itself.\n');
+  const skill = (name, description, body) => {
+    fs.mkdirSync(path.join(HOME, 'skills', name), { recursive: true });
+    fs.writeFileSync(path.join(HOME, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: "${description}"\nmetadata:\n  kriya-source: learned\n  kriya-updated: "${ago(60 * 24)}"\n---\n${body}\n`);
+  };
+  skill('weekly-newsletter', 'How to write and send the weekly newsletter: gather the week\'s news, draft in the house style, ask for approval, then send. Use every Thursday or when asked for the newsletter.', '# Weekly newsletter\n\n1. Collect the week\'s news from the chat and the task board.\n2. Draft: a two-line intro, three items, one call to action.\n3. Show it on the canvas and ask for approval.\n4. Send only after approval.');
+  skill('week-plan', 'How to plan the user\'s week on the canvas: fixed events first, focus work in the mornings, exercise on Mon/Wed/Fri. Use when asked to plan a week.', '# Week plan\n\n1. Fixed events first.\n2. Calls in the mornings.\n3. A printable page on the canvas.');
+}
+
+// ---------------------------------------------------------------- the server
+
+let server = null;
+let log = '';
+async function start() {
+  const fake = path.join(ROOT, 'fake-claude.mjs');
+  fs.writeFileSync(fake, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
+  const claudeDir = path.join(ROOT, 'claude');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"fake":true}');
+  const env = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(CPORT), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: claudeDir, UPA_TMUX_SOCKET: SOCKET, UPA_SHARED_DIR: path.join(ROOT, 'shared'), TZ: 'Asia/Kolkata' };
+  for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_NAME', 'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT']) delete env[k];
+  server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  server.stderr.on('data', (d) => (log += d));
+  await new Promise((ok, no) => {
+    server.stdout.on('data', (d) => ((log += d), String(log).includes('upa: http') && ok()));
+    server.on('exit', (c) => no(new Error(`server exited ${c}: ${log}`)));
+  });
+}
+function stop() {
+  if (server) try { process.kill(-server.pid, 'SIGTERM'); } catch {}
+  spawnSync('tmux', ['-L', SOCKET, 'kill-server']);
+  if (!KEEP) fs.rmSync(ROOT, { recursive: true, force: true });
+}
+process.on('exit', stop);
+process.on('SIGINT', () => process.exit(130));
+
+let cookie = '';
+function panelToken() {
+  // A real navigation (Sec-Fetch-*): fetch() may not send those headers, node:http does.
+  return new Promise((ok, no) =>
+    http.get(`${BASE}/setup`, { headers: { cookie, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' } }, (r) => {
+      let s = '';
+      r.setEncoding('utf8');
+      r.on('data', (c) => (s += c));
+      r.on('end', () => ok(s.match(/<meta name="upa-panel" content="([\w-]+)">/)?.[1] ?? ''));
+    }).on('error', no));
+}
+async function post(p, body) {
+  const r = await fetch(BASE + p, { method: 'POST', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual' });
+  const set = r.headers.get('set-cookie');
+  if (set) cookie = set.split(';')[0];
+  if (r.status >= 300) throw new Error(`${p}: ${r.status} ${await r.text()}`);
+  return r.json().catch(() => ({}));
+}
+const verb = async (name, args) => {
+  const r = await fetch(`${BASE}/api/agent/${name}`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(args) });
+  if (!r.ok) throw new Error(`${name}: ${r.status} ${await r.text()}`);
+  return r.json();
+};
+
+const page = (title, body, css = '') => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:28px 32px;color:#1d2440;background:#fbfaf7}h1{font-size:24px;margin:0 0 4px}p.sub{color:#667;margin:0 0 18px}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid #e3e1da;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f1efe8}td.call{background:#eef3ff}td.gym{background:#eefaf1}td.news{background:#fff5e6}${css}</style></head><body>${body}</body></html>`;
+
+async function seedCanvas() {
+  const day = (d, slots) => `<tr><th>${d}</th>${slots.map(([c, t]) => `<td class="${c}">${t}</td>`).join('')}</tr>`;
+  await verb('canvas_show', { title: 'Week plan', note: 'First plan', html: page('Week plan', `<h1>Week plan</h1><p class="sub">Calls in the mornings, the newsletter on Thursday, the gym on Mon/Wed/Fri.</p><table><tr><th></th><th>Morning</th><th>Afternoon</th><th>Evening</th></tr>${[
+    day('Mon', [['call', 'Client call: website review'], ['', 'Focus work'], ['gym', 'Gym']]),
+    day('Tue', [['call', 'Client call: quarterly plan'], ['', 'Email and admin'], ['', '']]),
+    day('Wed', [['', 'Focus work'], ['', 'Focus work'], ['gym', 'Gym']]),
+    day('Thu', [['call', 'Client call: onboarding'], ['news', 'Write and send the newsletter'], ['', '']]),
+    day('Fri', [['', 'Weekly review'], ['', 'Plan next week'], ['gym', 'Gym']]),
+  ].join('')}</table>`) });
+  const news = await verb('canvas_show', { title: 'Newsletter', note: 'First draft', markdown: '# This week at the studio\n\nHello! A short one this week.\n\n- New evening classes start on Monday.\n- The workshop on 12 December has five places left.\n- Thank you for 120 subscribers!\n\n[Sign up for the workshop](https://example.com)' });
+  await verb('canvas_show', { item_id: news.item_id, title: 'Newsletter', note: 'Shorter intro, clearer sign-up link', markdown: '# This week at the studio\n\nHello! Three things this week.\n\n1. **New evening classes** start on Monday at 18:30.\n2. **The workshop on 12 December** has five places left.\n3. **Thank you** for 120 subscribers!\n\n**[Book your workshop place →](https://example.com)**\n\nSee you soon.' });
+  await verb('canvas_show', { title: 'Habit tracker', note: 'A small app that remembers', html: page('Habit tracker', `<h1>Habit tracker</h1><p class="sub">Tick a box: it is saved in the app.</p><table id="t"></table><script>
+const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],habits=['Exercise','Read 20 min','Water 2 l'];const k='habits';const s=JSON.parse(localStorage.getItem(k)||'{"Exercise-Mon":1,"Read 20 min-Mon":1,"Water 2 l-Mon":1,"Exercise-Tue":0,"Read 20 min-Tue":1,"Water 2 l-Tue":1}');
+const t=document.getElementById('t');t.innerHTML='<tr><th></th>'+days.map(d=>'<th>'+d+'</th>').join('')+'</tr>'+habits.map(h=>'<tr><th>'+h+'</th>'+days.map(d=>'<td><input type=checkbox data-k="'+h+'-'+d+'" '+(s[h+'-'+d]?'checked':'')+'></td>').join('')+'</tr>').join('');
+t.onchange=e=>{s[e.target.dataset.k]=e.target.checked?1:0;localStorage.setItem(k,JSON.stringify(s))};</script>`, 'td{text-align:center}input{width:20px;height:20px}') });
+  await verb('request_approval', { title: 'Send the newsletter to 120 subscribers', details: 'Newsletter v2: a shorter intro and a clearer sign-up link.', item_id: news.item_id });
+  return news.item_id;
+}
+
+// ---------------------------------------------------------------- capture
+
+const { chromium: pw } = await import('playwright-core');
+let browser;
+async function webp(page, png, file) {
+  const url = await page.evaluate(async ({ b64, q }) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    return c.toDataURL('image/webp', q);
+  }, { b64: png.toString('base64'), q: QUALITY });
+  if (!url.startsWith('data:image/webp')) throw new Error('this Chromium cannot encode WebP');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(url.split(',')[1], 'base64'));
+  console.log(`  ${path.relative(process.cwd(), file)}  ${(fs.statSync(file).size / 1024).toFixed(0)} KB`);
+}
+/** A soft ring around what the step is about (drawn in the page for the screenshot only). */
+async function ring(page, selector, pad = 6) {
+  await page.evaluate(({ selector, pad }) => {
+    document.querySelectorAll('.shot-ring').forEach((x) => x.remove());
+    for (const sel of [].concat(selector)) {
+      const e = document.querySelector(sel);
+      if (!e) continue;
+      const r = e.getBoundingClientRect();
+      const d = document.createElement('div');
+      d.className = 'shot-ring';
+      Object.assign(d.style, { position: 'fixed', left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + 2 * pad}px`, height: `${r.height + 2 * pad}px`, border: '3px solid #F5A524', borderRadius: '12px', boxShadow: '0 0 0 4px rgba(245,165,36,.25)', zIndex: 99999, pointerEvents: 'none' });
+      document.body.append(d);
+    }
+  }, { selector, pad });
+}
+const noRing = (page) => page.evaluate(() => document.querySelectorAll('.shot-ring').forEach((x) => x.remove()));
+
+async function main() {
+  seed();
+  await start();
+  const code = log.match(/setup code: ([\w-]+)/)?.[1];
+  await post('/api/one/setup/password', { code, password: PASSWORD });
+  await post('/api/one/setup/finish', {});
+  await seedCanvas();
+
+  browser = await pw.launch({ executablePath: chromium() });
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'light', deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.setItem('ts-theme', 'light');
+    } catch {}
+  });
+  const p = await ctx.newPage();
+  await p.goto(`${BASE}/login`);
+  await p.fill('input[type=password]', PASSWORD);
+  await p.press('input[type=password]', 'Enter');
+  await p.waitForURL((u) => !u.pathname.startsWith('/login'));
+  const chat = async () => {
+    await p.goto(`${BASE}/`);
+    await p.waitForSelector('body:not(.booting) #messages .msg, body:not(.booting) #messages > *', { timeout: 30_000 });
+    await p.waitForSelector('#btn-help');
+    await p.waitForTimeout(900);
+  };
+  const shot = async (id, sel) => {
+    if (sel) await ring(p, sel);
+    await p.waitForTimeout(250);
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(OUT, `${id}.webp`));
+    await noRing(p);
+  };
+  const tab = (title) => p.locator('#item-tabs button', { hasText: title }).first().click().then(() => p.waitForTimeout(900));
+  const menuView = async (label) => {
+    await p.locator('.lp-more, #lp-more, button[aria-label="More"]').first().click();
+    await p.locator('[role=menu] button, .lp-menu button', { hasText: label }).first().click();
+    await p.waitForTimeout(900);
+  };
+
+  console.log('steps →', OUT);
+  await chat();
+  // Extra: the first-run highlight before Help is opened.
+  if (EXTRA) {
+    await webp(p, await p.screenshot({ type: 'png', clip: { x: W - 640, y: 0, width: 640, height: 120 } }), path.join(EXTRA, 'highlight-before.webp'));
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, 'chat-highlight-before.webp'));
+  }
+  await tab('Week plan');
+  await shot('chat', ['#composer']);
+  await shot('talk', ['#btn-talk']);
+  await tab('Habit tracker');
+  await shot('canvas', ['#item-tabs', '#canvas-body']);
+  await tab('Newsletter');
+  await shot('approvals', ['.approval-bar', '#messages .approval, #messages [class*=approval]']);
+  await menuView('Memory');
+  await p.locator('text=preferences.md').first().click().catch(() => {});
+  await p.waitForTimeout(600);
+  await shot('memory', ['#canvas-body']);
+  await menuView('Workers');
+  await p.locator('#canvas-body', { hasText: 'compare-note-apps' }).locator('text=compare-note-apps').first().click().catch(() => {});
+  await p.waitForTimeout(700);
+  await shot('workers', ['#canvas-body']);
+  await chat();
+  await tab('Week plan');
+  await shot('files', ['#composer .attach', '#messages a[href*="expenses-november"]', '#messages a.att']);
+  await p.goto(`${BASE}/setup`);
+  await p.waitForSelector('a.tile');
+  await p.waitForTimeout(600);
+  await shot('settings', ['a.tile[href*="assistant"]', 'a.tile[href*="models"]', 'a.tile[href*="voice"]']);
+  await p.goto(`${BASE}/setup#settings/work/skills`);
+  await p.waitForSelector('[data-setting=skills]');
+  await p.waitForTimeout(900);
+  await shot('skills', ['[data-setting=skills]']);
+  await p.goto(`${BASE}/setup#settings/devices`);
+  await p.waitForSelector('[data-setting=phone]');
+  await p.waitForTimeout(900);
+  await shot('devices', ['[data-setting=phone]', '[data-setting=desktop]']);
+
+  if (EXTRA) {
+    console.log('the Help panel →', EXTRA);
+    await chat();
+    await p.click('#btn-help');
+    await p.waitForSelector('.help-step img');
+    await p.waitForTimeout(1200);
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, 'help-light.webp'));
+    await p.click('.help-tab[data-view=guide]');
+    await p.waitForSelector('.help-toc a');
+    await p.waitForTimeout(600);
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, 'guide-toc-light.webp'));
+    await p.fill('.help-search-in', 'approve');
+    await p.waitForSelector('.help-hits a');
+    await p.waitForTimeout(400);
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, 'help-search.webp'));
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(300);
+    await webp(p, await p.screenshot({ type: 'png', clip: { x: W - 640, y: 0, width: 640, height: 120 } }), path.join(EXTRA, 'highlight-after.webp'));
+    await p.reload();
+    await p.waitForSelector('#btn-help');
+    await p.waitForTimeout(800);
+    await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, 'chat-highlight-after-reload.webp'));
+    // Dark.
+    await p.evaluate(() => localStorage.setItem('ts-theme', 'dark'));
+    const dctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'dark', storageState: await ctx.storageState() });
+    await dctx.addInitScript(() => localStorage.setItem('ts-theme', 'dark'));
+    const d = await dctx.newPage();
+    await d.goto(`${BASE}/`);
+    await d.waitForSelector('#btn-help');
+    await d.waitForTimeout(900);
+    await d.click('#btn-help');
+    await d.waitForSelector('.help-step img');
+    await d.waitForTimeout(1200);
+    await webp(d, await d.screenshot({ type: 'png' }), path.join(EXTRA, 'help-dark.webp'));
+    await d.click('.help-tab[data-view=guide]');
+    await d.waitForSelector('.help-toc a');
+    await d.waitForTimeout(600);
+    await webp(d, await d.screenshot({ type: 'png' }), path.join(EXTRA, 'guide-dark.webp'));
+    // A phone.
+    const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
+    await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));
+    const m = await mctx.newPage();
+    await m.goto(`${BASE}/`);
+    await m.waitForSelector('#btn-help');
+    await m.waitForTimeout(900);
+    await webp(m, await m.screenshot({ type: 'png' }), path.join(EXTRA, 'mobile-chat.webp'));
+    await m.click('#btn-help');
+    await m.waitForSelector('.help-step img');
+    await m.waitForTimeout(1200);
+    await webp(m, await m.screenshot({ type: 'png' }), path.join(EXTRA, 'help-mobile.webp'));
+    await m.click('.help-tab[data-view=guide]');
+    await m.waitForSelector('.help-toc a');
+    await m.waitForTimeout(600);
+    await webp(m, await m.screenshot({ type: 'png' }), path.join(EXTRA, 'guide-mobile.webp'));
+    await m.goto(`${BASE}/help#memory`);
+    await m.waitForSelector('#help-memory');
+    await m.waitForTimeout(800);
+    await webp(m, await m.screenshot({ type: 'png' }), path.join(EXTRA, 'help-page-mobile-memory.webp'));
+  }
+  await browser.close();
+}
+
+main().then(() => process.exit(0), (e) => {
+  console.error(e);
+  console.error(log.split('\n').slice(-30).join('\n'));
+  browser?.close().catch(() => {});
+  process.exit(1);
+});

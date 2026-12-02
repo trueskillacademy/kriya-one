@@ -1,0 +1,5 @@
+# Test files that fail on an arm64 Linux machine for reasons outside the code under test (scripts/ci-local.mjs): a failure of
+# one of these does not fail `npm run ci:local`; any other failed file does. One path per line, as scripts/test.mjs
+# prints it; after `#`, why. Take a line out once the file passes there (ci:local says when a known one passed).
+tools/web-browser/test/engine-browser-test.mjs  # 2. GPU fallback: no software WebGL (SwiftShader) with the arm64 Chromium here
+tools/android-device/test/app.browser.mjs  # build machine only (passes on GitHub's runner): EADDRINUSE in its stream server, then no __stats

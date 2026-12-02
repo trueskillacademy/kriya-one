@@ -1,0 +1,11 @@
+{
+  "slug": "file-downloader",
+  "name": "File Downloader",
+  "version": "1.0.0",
+  "description": "Let the user save local files from this machine to the device the control panel is open on (laptop or phone): a canvas list with type icons, size, date, duration, inline audio/video/image previews, per-file Download (saved as a file with its real name) and Copy link, Download selected, and Download all as .zip (built by the tool). Refuses secrets (upa state/, *.env, *secret*, *token*, keys).",
+  "summary": "Let the user save files from this machine to the device the panel is open on (a canvas list with previews, Download, Download all as .zip). Refuses secrets.",
+  "mcp": { "command": "node", "args": ["mcp.mjs"] },
+  "app": { "static": "app" },
+  "secrets": [],
+  "workers": false
+}

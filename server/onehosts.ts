@@ -1,0 +1,313 @@
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { config, paths } from './config.ts';
+import * as computer from './onecomputer.ts';
+import { setOneHostLink } from './onehostlink.ts';
+import type * as HostLinkMod from './hosts/hostlink.ts';
+import type * as HostWorkersMod from './hosts/hostworkers.ts';
+import type * as RegistryMod from './hosts/registry.ts';
+
+// Kriya One (KRIYA_MODE=one, gap 3): machines joined with Kriya Host straight to this agent, and the host workers and
+// task jobs it runs on them, with no launchpad. The launchpad's own modules do the work, in this process:
+// launchpad/server/hostlink.ts (join codes, /host/join, the machines' outward WebSocket /host/connect, the folder
+// copies /host/files) and launchpad/server/hostworkers.ts (spawn, the turns, task jobs, /hw/mcp, relays). They are
+// loaded only in mode=one (a dynamic import: the launchpad's config reads LP_* env when it loads, set here first), with
+// their state in $UPA_HOME/.one/hosts (the server's uid, 0700: key hashes, join code hashes, the workers' MCP tokens;
+// the sessions run as `agent` and can't read it). There is one user (the owner, who owns every machine) and one agent
+// (this one, with host workers on). The agent side (server/hostworkers.ts) calls agentApi() here instead of the
+// launchpad's HTTP agent API, and the launchpad side reaches the agent in process (approvals, relays to the inbox).
+// No host workers on "master": this is a container; a Kriya Host on the same machine is how to work on the host.
+
+export const AGENT_ID = 'one';
+const USER_ID = 'u_one_owner';
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+type Mods = { hostlink: typeof HostLinkMod; hostWorkers: typeof HostWorkersMod; registry: typeof RegistryMod };
+let mods: Mods | null = null;
+let loading: Promise<Mods | null> | null = null;
+
+export const enabled = () => config.mode === 'one';
+export const hostsDir = () => path.join(paths.home, '.one', 'hosts');
+const lpRoot = () => path.join(hostsDir(), 'agents');
+const lpState = () => path.join(lpRoot(), '_launchpad');
+
+export class OneHostsError extends Error {
+  status: number;
+  approvalRequired: boolean;
+  constructor(message: string, status = 400, approvalRequired = false) {
+    super(message);
+    this.status = status;
+    this.approvalRequired = approvalRequired;
+  }
+}
+
+type Settings = { ask: boolean; autoAllow: boolean };
+const settingsFile = () => path.join(hostsDir(), 'settings.json');
+export function settings(): Settings {
+  try {
+    const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    return { ask: j.ask === true, autoAllow: j.autoAllow === true };
+  } catch {
+    return { ask: false, autoAllow: false };
+  }
+}
+
+function writeJson(file: string, data: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/** The registry record the launchpad's modules read for "this agent": its name, owner and host-worker settings (live). */
+function writeAgent(s = settings()) {
+  const file = path.join(lpRoot(), AGENT_ID, 'agent.json');
+  const name = process.env.UPA_AGENT_NAME || 'Kriya One';
+  writeJson(file, {
+    id: AGENT_ID, name, description: '', brand: 'kriya', port: config.port, image: '', models: {}, tools: 'all', mounts: [], addDirs: [], compatLinks: {}, hostPorts: [], allowLan: true, gpu: false,
+    timezone: process.env.TZ || 'UTC', createdAt: new Date(0).toISOString(), imported: false,
+    owner: USER_ID, sharedWith: [], hostWorkers: true, hostWorkersAsk: s.ask, hostWorkersAutoAllow: s.autoAllow,
+  });
+}
+
+/** The one user (owner) the launchpad's modules know: it owns every joined machine. Only written when missing. */
+function ensureUser() {
+  const file = path.join(lpState(), 'users.json');
+  if (fs.existsSync(file)) return;
+  writeJson(file, { users: [{ id: USER_ID, name: 'Owner', login: 'owner', role: 'owner', passwordHash: '', createdAt: new Date().toISOString(), disabled: false, mustChangePassword: false }] });
+}
+
+/** Load the launchpad's host modules (once), with their env pointed at .one/hosts. Mode=one only. */
+export function load(): Promise<Mods | null> {
+  if (!enabled()) return Promise.resolve(null);
+  loading ??= (async () => {
+    const dir = hostsDir();
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+    const shared = config.sharedDir || '/shared';
+    Object.assign(process.env, {
+      HOSTS_ROOT: lpRoot(),
+      HOSTS_SHARED_DIR: shared,
+      HOSTS_PORT: String(config.port),
+      // No host workers of its own (this is a container) and no ssh cluster: only machines joined with Kriya Host.
+      HOSTS_HOST_WORKERS: '0',
+      HOSTS_CLUSTER_BIND: 'off',
+      HOSTS_MACHINES_POLL_S: '0',
+      HOSTS_HOST_DIST: process.env.KRIYA_HOST_DIST || path.join(REPO, 'host-dist'),
+    });
+    delete process.env.HOSTS_CLUSTER_JSON;
+    ensureUser();
+    writeAgent();
+    const [hostlink, hostWorkers, registry] = await Promise.all([import('./hosts/hostlink.ts'), import('./hosts/hostworkers.ts'), import('./hosts/registry.ts')]);
+    mods = { hostlink, hostWorkers, registry };
+    return mods;
+  })();
+  return loading;
+}
+
+const need = async () => {
+  const m = await load();
+  if (!m) throw new OneHostsError('Kriya Host machines are only in Kriya One here', 404);
+  return m;
+};
+
+const agent = (m: Mods) => {
+  const a = m.registry.load(AGENT_ID);
+  if (!a) throw new OneHostsError('the host-worker registry is missing', 500);
+  return a;
+};
+
+/** main.ts (mode=one): load the modules, link them to the agent in process, resume the host workers. */
+export async function init() {
+  const m = await load();
+  if (!m) return;
+  const agentSide = await import('./hostworkers.ts');
+  m.hostWorkers.setAgentLink({
+    approval: async (_a, id) => agentSide.approvalView(id),
+    relay: async (_a, payload) => {
+      try {
+        agentSide.receiveRelay(payload);
+        return '';
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+  });
+  m.hostWorkers.init();
+  setOneHostLink({
+    machines: () => m.hostlink.all().map((j) => ({ id: j.id, label: j.label, caps: (j.caps ?? null) as Record<string, unknown> | null, info: j.info, revokedAt: j.revokedAt })),
+    online: (id) => m.hostlink.online(id),
+    call: (id, op, args, timeoutMs) => m.hostlink.call(id, op, args, timeoutMs),
+  });
+  // A machine's presenter (Kriya Host --clicker): its buttons go to the panel the user is at (oneclicker.ts).
+  (await import('./oneclicker.ts')).init(await import('./hosts/hostclicker.ts'), (id) => m.hostlink.find(id)?.label ?? id);
+  const n = m.hostlink.all().filter((j) => !j.revokedAt).length;
+  console.log(`kriya-one: Kriya Host machines on (${n} joined; state in ${hostsDir()})`);
+}
+
+/** The name changed (Kriya One settings): the briefs say it. */
+export const nameChanged = () => void (enabled() && mods && writeAgent());
+
+// ---------------------------------------------------------------- the agent API, in process
+
+function apiError(e: unknown): never {
+  const err = e as { status?: number; message?: string; approvalRequired?: boolean };
+  throw new OneHostsError(err.message ?? String(e), typeof err.status === 'number' ? err.status : 500, err.approvalRequired === true);
+}
+
+/** What the agent side asked the launchpad for (`/machines`, `/host-workers…`), answered here: the result, or OneHostsError. */
+export async function agentApi(method: string, p: string, payload?: unknown) {
+  const m = await need();
+  const u = new URL(`http://local/agent-api${p}`);
+  try {
+    const r = await m.hostWorkers.agentApi(agent(m), method, u.pathname, u.searchParams, async () => payload ?? {});
+    if (r === undefined) throw new OneHostsError('not found', 404);
+    return r as Record<string, any>;
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
+}
+
+/** The machines this agent may name, for defaults (no network). */
+export async function joinedIds(): Promise<string[]> {
+  const m = await load();
+  return m ? m.hostlink.all().filter((j) => !j.revokedAt).map((j) => j.id) : [];
+}
+
+// ---------------------------------------------------------------- HTTP: the machines' own routes (no cookie)
+
+type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
+
+/** /host/* (install scripts, binaries, join, file copies) and /hw/mcp, on the panel port, mode=one. True when handled. */
+export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (req: http.IncomingMessage, limit?: number) => Promise<any>): Promise<boolean> {
+  if (!enabled()) return false;
+  const p = url.pathname;
+  if (p !== '/hw/mcp' && !p.startsWith('/host/')) return false;
+  const m = await need();
+  try {
+    if (p === '/hw/mcp') return await m.hostWorkers.handleMcp(req, res, req.method === 'POST' ? await readJson(req, 1024 * 1024) : undefined), true;
+    if (await m.hostlink.publicRoute(req, res, p, req.method ?? 'GET')) return true;
+  } catch (e) {
+    const err = e as { status?: number; message?: string };
+    if (res.headersSent) return res.end(), true;
+    json(res, typeof err.status === 'number' ? err.status : 500, { error: err.message ?? 'failed' });
+    return true;
+  }
+  return false;
+}
+
+/** The WebSocket of a joined machine (/host/connect, bearer: its key). True when it was that path. */
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+  if (!enabled() || !mods || new URL(req.url ?? '/', 'http://local').pathname !== '/host/connect') return false;
+  mods.hostlink.upgrade(req, socket, head);
+  return true;
+}
+
+// ---------------------------------------------------------------- Kriya One settings → Machines (one.ts routes them)
+
+/** The address a machine uses for this Kriya One: what the browser that asked uses (or KRIYA_ONE_URL). */
+export function baseFor(req: http.IncomingMessage, typed?: unknown): string {
+  const t = String(typed ?? '').trim().replace(/\/+$/, '');
+  if (t) {
+    if (!/^https?:\/\/[\w.:[\]-]+$/.test(t)) throw new OneHostsError('the address is like http://10.0.0.20:8810');
+    return t;
+  }
+  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0]!.trim();
+  const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() === 'https' ? 'https' : 'http';
+  return host ? `${proto}://${host}` : (process.env.KRIYA_ONE_URL || `http://localhost:${config.port}`).replace(/\/+$/, '');
+}
+
+export async function machinesView(req: http.IncomingMessage) {
+  const m = await need();
+  const s = m.hostWorkers;
+  const jobsOn = (id: string) => s.list(AGENT_ID).filter((w: any) => w.machine === id && !['done', 'failed', 'blocked', 'stalled', 'stopped'].includes(w.status)).length;
+  const st = readCodes(m);
+  return {
+    // computer: Kriya One's Computer control switch and what the machine says (server/onecomputer.ts, item B4)
+    machines: m.hostlink.views(jobsOn).filter((x) => !x.revokedAt).map((x) => ({ ...x, computer: computer.view(x) })),
+    codes: st,
+    base: baseFor(req),
+    built: m.hostlink.builtTargets(),
+    syncMaxMB: Math.round(m.hostlink.syncMax() / 2 ** 20),
+    settings: settings(),
+    hostWorkers: s.list(AGENT_ID).slice(0, 20),
+  };
+}
+
+function readCodes(_m: Mods) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(lpState(), 'host-machines.json'), 'utf8'));
+    return (Array.isArray(j.codes) ? j.codes : []).filter((c: any) => !c.usedAt && Date.parse(c.expiresAt) > Date.now()).map((c: any) => ({ label: String(c.label ?? ''), expiresAt: c.expiresAt }));
+  } catch {
+    return [];
+  }
+}
+
+export async function joinCode(req: http.IncomingMessage, b: { label?: unknown; base?: unknown }) {
+  const m = await need();
+  const base = baseFor(req, b.base);
+  const owner = { id: USER_ID, login: 'owner' } as any;
+  const r = m.hostlink.createCode(owner, { label: b.label });
+  return { ...r, base, ...instanceCommands(m.hostlink.commands(base, r.code), `kriya-host join --url ${base} --code ${r.code}`) };
+}
+
+/** Several Kriya Ones on one machine (KRIYA_ONE_NAME other than assistant): a machine joins each one with a Kriya
+ *  Host of its own (~/.kriya-host-<name>, the service kriya-host-<name>), so a second join never replaces the first
+ *  one's key or service. The commands set that; later kriya-host commands for this one need the same two variables. */
+export function instanceCommands(c: { sh: string; ps: string; npx: string }, join: string, name = process.env.KRIYA_ONE_NAME ?? '') {
+  if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(name) || name === 'assistant') return { ...c, join };
+  const env = { KRIYA_HOST_HOME: `~/.kriya-host-${name}`, KRIYA_HOST_UNIT: `kriya-host-${name}`, KRIYA_HOST_LAUNCHPAD_HEAL: 'off' };
+  const sh = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(' ');
+  const ps = Object.entries(env).map(([k, v]) => `$env:${k}="${v.replace(/^~\//, '$HOME/')}"; `).join('');
+  return {
+    sh: c.sh.replace(/\| sh -s --/, `| ${sh} sh -s --`),
+    ps: `${ps}${c.ps}`,
+    npx: `${sh} ${c.npx}`,
+    join: `${sh} ${join}`,
+    instance: { name, env, note: `Later kriya-host commands for this Kriya One need the same settings: ${sh} kriya-host status` },
+  };
+}
+
+/** Remove a machine: its key stops working, its jobs stop, it disconnects, and it is forgotten. */
+export async function remove(id: string) {
+  const m = await need();
+  if (!m.hostlink.find(id)) throw new OneHostsError(`no machine ${id}`, 404);
+  const owner = { id: USER_ID, login: 'owner' } as any;
+  try {
+    await m.hostlink.revoke(owner, id);
+    m.hostlink.forget(owner, id);
+    computer.forget(id);
+  } catch (e) {
+    apiError(e);
+  }
+  return { ok: true, id };
+}
+
+export async function rename(id: string, label: unknown) {
+  const m = await need();
+  try {
+    const j = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { label });
+    return { ok: true, id: j.id, label: j.label };
+  } catch (e) {
+    apiError(e);
+  }
+}
+
+export async function setSettings(b: { ask?: unknown; autoAllow?: unknown }) {
+  await need();
+  const cur = settings();
+  const next = { ask: typeof b.ask === 'boolean' ? b.ask : cur.ask, autoAllow: typeof b.autoAllow === 'boolean' ? b.autoAllow : cur.autoAllow };
+  writeJson(settingsFile(), next);
+  writeAgent(next);
+  return next;
+}
+
+/** A user-side stop (the settings page): the master is told, as from the panel. */
+export async function stopFromSettings(id: string) {
+  const agentSide = await import('./hostworkers.ts');
+  return agentSide.stopHostWorkerFromPanel(id);
+}

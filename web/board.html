@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task board</title>
+<!-- The company task board on the canvas (task_board_show; server/board.ts). Reads and changes the launchpad's board
+     through this panel's /api/board, as this agent's owner; in Kriya One (mode "one") the agent's own board
+     (server/onework.ts): one person, so no "as …" and no visibility. Brand tokens from /api/brand; light and dark follow the
+     colour scheme. Text is --ts-text / --ts-text-muted only. -->
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--ts-bg, #F6F8FC); color: var(--ts-text, #0B1433); font: 14px/1.4 var(--ts-font-sans, system-ui, sans-serif); }
+  .muted { color: var(--ts-text-muted, #5B6478); }
+  .bad { color: var(--ts-danger, #C8323B); }
+  .wrap { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 14px; gap: 12px; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { margin: 0; font: 650 17px/1.2 var(--ts-font-sans, system-ui, sans-serif); color: var(--ts-text); }
+  header .grow { flex: 1; }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--ts-surface-sunken, #EEF1F8); border: 1px solid var(--ts-border, #D5DBEA); }
+  .seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; color: var(--ts-text-muted); font: inherit; font-weight: 550; }
+  .seg button.on { background: var(--ts-surface, #fff); color: var(--ts-text); box-shadow: var(--ts-shadow-1, 0 1px 2px rgba(0,0,0,.08)); }
+  button.btn { height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--ts-border-strong, #B9C2D6); background: var(--ts-surface, #fff); color: var(--ts-text); font: inherit; font-weight: 550; cursor: pointer; }
+  button.btn.primary { background: var(--ts-primary, #112672); border-color: transparent; color: var(--ts-text-on-brand, #fff); }
+  .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 10px; overflow-x: auto; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; padding: 10px; border-radius: 12px; border: 1px solid var(--ts-border); background: var(--ts-surface-sunken, #EEF1F8); }
+  .col.over { border-color: var(--ts-primary); }
+  .colhead { display: flex; justify-content: space-between; font-weight: 650; font-size: 13px; color: var(--ts-text); }
+  .count { font-family: var(--ts-font-mono, monospace); font-weight: 400; color: var(--ts-text-muted); }
+  .card { display: grid; gap: 5px; padding: 10px; border-radius: 10px; border: 1px solid var(--ts-border); background: var(--ts-surface, #fff); color: var(--ts-text); cursor: grab; text-align: left; font: inherit; }
+  .card:focus-visible { outline: 2px solid var(--ts-primary); }
+  .card b { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { display: flex; flex-wrap: wrap; gap: 3px 9px; font-size: 12px; }
+  .empty { font-size: 12.5px; }
+  dialog { width: min(560px, 92vw); border: 1px solid var(--ts-border); border-radius: 14px; padding: 0; background: var(--ts-surface, #fff); color: var(--ts-text); }
+  dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog .in { padding: 16px; display: grid; gap: 10px; max-height: 80vh; overflow: auto; }
+  dialog h2 { margin: 0; font-size: 16px; color: var(--ts-text); }
+  label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ts-text-muted); }
+  input, select, textarea { font: inherit; color: var(--ts-text); background: var(--ts-surface, #fff); border: 1px solid var(--ts-border-strong, #B9C2D6); border-radius: 9px; padding: 7px 10px; box-sizing: border-box; width: 100%; }
+  input::placeholder, textarea::placeholder { color: var(--ts-text-muted); }
+  .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .comment { border: 1px solid var(--ts-border); border-radius: 9px; padding: 7px 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .desc { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 640px) { .cols { grid-template-columns: repeat(5, minmax(76vw, 1fr)); scroll-snap-type: x mandatory; } .col { scroll-snap-align: start; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Task board</h1>
+    <div class="seg" id="scope" role="radiogroup" aria-label="Show"></div>
+    <span class="grow"></span>
+    <span class="muted" id="who"></span>
+    <button class="btn primary" id="new" type="button">+ New card</button>
+  </header>
+  <div class="cols" id="cols"><div class="muted">Loading…</div></div>
+</div>
+<dialog id="dlg"><div class="in" id="dlgIn"></div></dialog>
+<script>
+(async () => {
+  // Brand tokens (the panel's theme), then the board.
+  try {
+    const b = await (await fetch('/api/brand')).json();
+    for (const href of [b.tokens, b.accentCss].filter(Boolean)) document.head.prepend(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
+  } catch {}
+  const el = (tag, attrs = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'class') e.className = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
+    return e;
+  };
+  const api = async (path, method = 'GET', body) => {
+    const r = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  };
+  let data = { cards: [], statuses: [], people: [], me: null };
+  let scope = 'all';
+  let dragging = null;
+  const cols = document.getElementById('cols');
+  const dlg = document.getElementById('dlg');
+  const dlgIn = document.getElementById('dlgIn');
+
+  const shown = () => scope === 'mine' ? data.cards.filter((c) => c.assignee === data.me?.id || c.owner === data.me?.id)
+    : scope === 'inbox' ? data.cards.filter((c) => c.assignee === data.me?.id && c.status !== 'done') : data.cards;
+
+  function drawScope() {
+    document.getElementById('scope').replaceChildren(...[['all', 'All'], ['mine', 'Mine'], ['inbox', 'My inbox']].map(([k, l]) =>
+      el('button', { type: 'button', role: 'radio', 'aria-checked': String(scope === k), class: scope === k ? 'on' : '', onclick: () => { scope = k; draw(); } }, l)));
+  }
+
+  function draw() {
+    drawScope();
+    document.getElementById('who').textContent = data.me && data.mode !== 'one' ? `as ${data.me.name}` : '';
+    const cards = shown();
+    cols.replaceChildren(...data.statuses.map((s) => {
+      const list = cards.filter((c) => c.status === s.id);
+      return el('section', { class: 'col', 'data-status': s.id, 'aria-label': s.label,
+        ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
+        ondragleave: (e) => e.currentTarget.classList.remove('over'),
+        ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); if (dragging) move(dragging, s.id); } },
+        el('div', { class: 'colhead' }, s.label, el('span', { class: 'count' }, list.length)),
+        list.length ? list.map((c) => el('button', { class: 'card', type: 'button', draggable: 'true', 'data-card': c.id,
+          ondragstart: () => (dragging = c), ondragend: () => (dragging = null), onclick: () => open(c) },
+          el('b', {}, c.title),
+          el('span', { class: 'meta' }, el('span', { class: c.assigneeName ? '' : 'muted' }, c.assigneeName || 'unassigned'), c.due ? el('span', { class: c.status !== 'done' && c.due < new Date().toISOString().slice(0, 10) ? 'bad' : 'muted' }, `due ${c.due}`) : null, c.visibility !== 'company' && data.mode !== 'one' ? el('span', { class: 'muted' }, c.visibility) : null, c.comments.length ? el('span', { class: 'muted' }, `💬 ${c.comments.length}`) : null)))
+          : el('div', { class: 'empty muted' }, '—'));
+    }));
+  }
+
+  async function load() {
+    try { data = await api('/api/board'); draw(); }
+    catch (e) { cols.replaceChildren(el('div', { class: 'muted' }, e.message)); }
+  }
+
+  async function move(c, status) {
+    if (c.status === status) return;
+    c.status = status; draw();
+    try { await api(`/api/board/${c.id}`, 'PATCH', { status }); } catch (e) { alert(e.message); }
+    load();
+  }
+
+  function open(c) {
+    const isNew = !c;
+    const f = { title: c?.title ?? '', description: c?.description ?? '', status: c?.status ?? 'inbox', assignee: c?.assignee ?? '', due: c?.due ?? '' };
+    const mayEdit = isNew || data.me?.admin || c.owner === data.me?.id;
+    const sel = (name, value, opts, on) => el('select', { name, onchange: (e) => on(e.target.value) }, opts.map(([v, l]) => el('option', { value: v, selected: v === value }, l)));
+    let comment = '';
+    dlgIn.replaceChildren(
+      el('h2', {}, isNew ? 'New card' : c.title),
+      mayEdit ? el('label', {}, 'Title', el('input', { name: 'title', value: f.title, oninput: (e) => (f.title = e.target.value) })) : null,
+      mayEdit ? el('label', {}, 'Description', el('textarea', { name: 'description', rows: 3, oninput: (e) => (f.description = e.target.value) }, f.description))
+        : (c.description ? el('div', { class: 'desc' }, c.description) : null),
+      el('label', {}, 'Status', sel('status', f.status, data.statuses.map((s) => [s.id, s.label]), (v) => (f.status = v))),
+      el('label', {}, 'Assignee', sel('assignee', f.assignee, [['', 'Nobody'], ...data.people.map((p) => [p.id, p.name])], (v) => (f.assignee = v))),
+      mayEdit ? el('label', {}, 'Due', el('input', { type: 'date', name: 'due', value: f.due, onchange: (e) => (f.due = e.target.value) })) : null,
+      c?.links?.length ? el('div', { class: 'muted' }, c.links.join('\n')) : null,
+      ...(isNew ? [] : c.comments.map((k) => el('div', { class: 'comment' }, el('b', {}, k.byName), el('span', { class: 'muted' }, k.agent ? ` through ${k.agent.name}` : ''), '\n', k.text))),
+      isNew ? null : el('label', {}, 'Comment', el('textarea', { name: 'comment', rows: 2, oninput: (e) => (comment = e.target.value) })),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'),
+        el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+          try {
+            const b = { status: f.status, assignee: f.assignee || null, ...(mayEdit ? { title: f.title, description: f.description, due: f.due || null } : {}) };
+            if (isNew) await api('/api/board', 'POST', b); else await api(`/api/board/${c.id}`, 'PATCH', b);
+            if (!isNew && comment.trim()) await api(`/api/board/${c.id}/comments`, 'POST', { text: comment });
+            dlg.close(); load();
+          } catch (e) { alert(e.message); }
+        } }, isNew ? 'Add card' : 'Save')));
+    dlg.showModal();
+  }
+
+  document.getElementById('new').onclick = () => open(null);
+  await load();
+  setInterval(() => !dlg.open && !dragging && load(), 15_000);
+})();
+</script>
+</body>
+</html>

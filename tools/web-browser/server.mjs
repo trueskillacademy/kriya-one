@@ -1,0 +1,332 @@
+// Backend for the canvas app (upa starts it via start.sh on $PORT and proxies /tools/web-browser/app/ to it).
+// One live view per browser session (?session=, default "main"): a CDP Page.startScreencast of the session's tab,
+// sent to the page as Server-Sent Events (upa's proxy streams HTTP but does not carry WebSockets); the user's clicks,
+// wheel and keys come back as POST /api/input?session= and go to that tab only. The MCP servers' action markers
+// arrive through state/event[-<session>].json; downloads through the shared download handler (lib/downloads.mjs).
+// Grounding: the header's dropdown switches the session's vision model (GET/POST /api/grounding, lib/ground.mjs keeps
+// the choice in state/grounding.json, which the MCP servers read on every call: no restart).
+// Audio (Launchpad settings → browser & gpu → "Stream audio to the live view", lib/audio.mjs): GET /api/audio?session=
+// is a binary stream of the session's sink as Opus packets in 40 ms batches (lib/audiostream.mjs, app/audio-wire.js),
+// while at least one live view has its speaker on; the live view decodes them with WebCodecs into a jitter buffer.
+// While someone listens, the session's screencast is eased (every 2nd frame, lower JPEG quality) so it leaves room.
+// browser_audio (lib/sound.mjs): the agent's request turns a session's sound on (state/sound[-<session>].json, sent to
+// the views as state {sound}); each view says whether it plays or waits for a tap (POST /api/sound), kept in
+// state/soundview[-<session>].json for the verb.
+// Standalone: PORT=8231 node server.mjs, then open http://127.0.0.1:8231/?session=main.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { CDP, STATE, TOOL_DIR, ensureBrowser, getSession, keyEvents, running, sessionName, sessionPage, statePath, stopBrowser } from './lib/browser.mjs';
+import { normUrl } from './lib/act.mjs';
+import { movedPhrase, scrollOnce } from './lib/scroll.mjs';
+import { queue, recordUserScroll, scrollGate, stepBusy, waitForStep } from './lib/watchscroll.mjs';
+import { audioStreams } from './lib/audiostream.mjs';
+import { Downloads, logged } from './lib/downloads.mjs';
+import { groundingState, setChoice } from './lib/ground.mjs';
+import { readSettings } from './lib/settings.mjs';
+import { audioOn, deviceName, readSound, writeViews } from './lib/sound.mjs';
+
+const APP = path.join(TOOL_DIR, 'app');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+
+const json = (res, code, v) => {
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(v));
+};
+const readBody = (req) => new Promise((resolve, reject) => {
+  const c = [];
+  req.on('data', (d) => c.push(d));
+  req.on('end', () => { try { resolve(c.length ? JSON.parse(Buffer.concat(c).toString()) : {}); } catch (e) { reject(e); } });
+  req.on('error', reject);
+});
+
+// ---------------------------------------------------------------- one stream per session
+const streams = new Map();
+function stream(name) {
+  if (!streams.has(name)) {
+    let control = false;
+    try { control = JSON.parse(fs.readFileSync(statePath('control', name), 'utf8')).on === true; } catch {}
+    streams.set(name, { name, viewers: new Set(), views: new Map(), cdp: null, page: null, dims: { w: 1280, h: 800 }, frame: null, url: '', title: '', up: null, last: null, control, watching: false, error: null, ground: null });
+    readEvent(name);
+  }
+  return streams.get(name);
+}
+const sse = (res, ev, data, max = 4e6) => { if (res.writableLength < max) res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); };
+const broadcast = (S, ev, data) => { for (const r of S.viewers) sse(r, ev, data); };
+// Sound for the session's views: the install's setting, or the agent's browser_audio request.
+const audioFor = (name) => {
+  const s = readSettings(STATE);
+  return audioOn(STATE, name, s.audio, s.agentAudio);
+};
+const saveViews = (S) => writeViews(STATE, S.name, [...S.views.values()]);
+
+async function attach(S, pg) {
+  S.cdp?.close();
+  const c = await CDP.connect(pg.webSocketDebuggerUrl);
+  S.cdp = c;
+  S.page = pg;
+  c.on('Page.screencastFrame', (p) => {
+    c.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
+    S.dims = { w: p.metadata.deviceWidth, h: p.metadata.deviceHeight };
+    S.frame = { d: p.data, w: S.dims.w, h: S.dims.h };
+    // With sound on, a viewer that is behind skips frames sooner (1 MB queued, not 4) so they don't crowd the audio out.
+    const max = audio.listeners(S.name) ? 1e6 : 4e6;
+    for (const r of S.viewers) sse(r, 'frame', S.frame, max);
+  });
+  c.on('Page.frameNavigated', (p) => {
+    if (p.frame.parentId) return;
+    S.url = p.frame.url;
+    broadcast(S, 'page', { url: S.url, title: S.title });
+  });
+  c.on('close', () => { if (S.cdp === c) S.cdp = null; });
+  await c.send('Page.enable');
+  await c.send('Page.startScreencast', castParams(S.name));
+  S.url = pg.url;
+  S.title = pg.title;
+  broadcast(S, 'page', { url: S.url, title: S.title });
+}
+
+// Follow the session's tab (it moves when a click opens a new tab), restart the browser if it died, report its state.
+async function watch(S) {
+  if (S.watching) return;
+  S.watching = true;
+  while (S.viewers.size) {
+    try {
+      if (!(await running())) await ensureBrowser(); // crashed or never started: bring it back for the viewer
+      if (S.up !== true) broadcast(S, 'state', { browser: (S.up = true) });
+      await downloads.ensure().catch(() => {});
+      if (S.name !== 'main' && !getSession(S.name)) {
+        if (S.error !== 'closed') broadcast(S, 'state', { closed: true, error: (S.error = 'closed') });
+        S.cdp?.close();
+        S.cdp = null;
+      } else {
+        const pg = await sessionPage(S.name);
+        if (S.error) broadcast(S, 'state', { closed: false, error: (S.error = null) });
+        if (!S.cdp || S.cdp.closed || pg.id !== S.page?.id) await attach(S, pg);
+        else if (pg.title !== S.title || pg.url !== S.url) {
+          S.title = pg.title;
+          S.url = pg.url;
+          broadcast(S, 'page', { url: S.url, title: S.title });
+        }
+      }
+      await sendGrounding(S);
+      broadcast(S, 'state', { private: !!getSession(S.name)?.private, audio: audioFor(S.name), sound: readSound(STATE, S.name) });
+    } catch (e) {
+      if (S.up !== false) broadcast(S, 'state', { browser: (S.up = false), error: e.message });
+      S.cdp?.close();
+      S.cdp = null;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  S.watching = false;
+  S.cdp?.close(); // nobody watching: stop the screencast
+  S.cdp = null;
+  S.page = null;
+}
+
+// Action markers and status lines from the MCP servers.
+function readEvent(name) {
+  const S = streams.get(name);
+  if (!S) return;
+  try {
+    const ev = JSON.parse(fs.readFileSync(statePath('event', name), 'utf8'));
+    if (ev.at === S.last?.at) return;
+    S.last = ev;
+    broadcast(S, 'mark', ev);
+  } catch {}
+}
+fs.watch(STATE, (_, f) => {
+  const m = /^event(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
+  if (m) readEvent(m[1] ?? 'main');
+  const snd = /^sound(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
+  const SS = snd && streams.get(snd[1] ?? 'main');
+  if (SS) broadcast(SS, 'state', { audio: audioFor(SS.name), sound: readSound(STATE, SS.name) });
+  if (f === 'downloads.jsonl') for (const S of streams.values()) sendDownloads(S);
+});
+
+// Downloads: the chip shows the count, the last file and what is in progress.
+const downloads = new Downloads();
+function dlState(name) {
+  const done = logged(name);
+  const going = [...downloads.live.values()].filter((d) => d.session === name && d.state === 'inProgress');
+  const last = done.at(-1);
+  return { count: done.length, last: last ? { name: last.name, size: last.size, path: last.path } : null, going: going.map((d) => ({ name: d.name, received: d.received, total: d.total })) };
+}
+const sendDownloads = (S) => S.viewers.size && broadcast(S, 'downloads', dlState(S.name));
+downloads.onChange = (name) => { const S = streams.get(name); if (S) sendDownloads(S); };
+
+// Sent only when it changed: a viewer re-renders its dropdown on every state, which would close it while open.
+async function sendGrounding(S, force = false) {
+  const g = await groundingState(S.name);
+  const k = JSON.stringify(g);
+  if (!force && k === S.ground) return g;
+  S.ground = k;
+  broadcast(S, 'state', { grounding: g });
+  return g;
+}
+
+function setControl(S, on) {
+  S.control = !!on;
+  fs.writeFileSync(statePath('control', S.name), JSON.stringify({ on: S.control, at: Date.now() }));
+  broadcast(S, 'state', { control: S.control });
+}
+
+// ---------------------------------------------------------------- audio: one encoder per session, while someone listens
+// The screencast eases while a session's sound plays: every 2nd frame at quality 60 (75 and every frame otherwise).
+const castParams = (name) => ({ format: 'jpeg', maxWidth: 1280, maxHeight: 800, ...(audio.listeners(name) ? { quality: 60, everyNthFrame: 2 } : { quality: 75, everyNthFrame: 1 }) });
+const audio = audioStreams(STATE, {
+  onListeners: (name, n) => {
+    const S = streams.get(name);
+    if (n > 1 || !S?.cdp || S.cdp.closed) return;
+    const c = S.cdp;
+    c.send('Page.stopScreencast').then(() => c.send('Page.startScreencast', castParams(name))).catch(() => {});
+  },
+});
+
+// ---------------------------------------------------------------- the clicker's scroll (lib/scroll.mjs)
+const unit = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
+async function clickerScroll(S, b, watching = false) {
+  const c = S.cdp;
+  if (!c || c.closed) throw new Error('not connected');
+  const { w, h } = S.dims;
+  const page = {
+    js: async (expr, arg) => {
+      const r = await c.send('Runtime.evaluate', { expression: arg === undefined ? expr : `(${expr})(${JSON.stringify(arg)})`, returnByValue: true });
+      if (r.exceptionDetails) throw new Error('page script failed');
+      return r.result?.value;
+    },
+    wheel: (dy, x, y) => c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy }),
+  };
+  const x = unit(b.x), y = unit(b.y);
+  const frac = typeof b.frac === 'number' && b.frac > 0 && b.frac <= 1 ? b.frac : 0.8;
+  const r = await scrollOnce(page, { dir: Number(b.dir) < 0 ? -1 : 1, frac, ...(x != null && y != null ? { x: Math.round(x * w), y: Math.round(y * h) } : {}) });
+  const line = movedPhrase(r);
+  broadcast(S, 'mark', { kind: 'status', text: `${watching ? 'Scrolled by you' : 'Clicker'}: ${line}` });
+  return { moved: r.moved ?? 0, end: !!r.end, name: r.name ?? null, line, watch: watching };
+}
+const userScrolls = queue(); // watch-mode scrolls, one after another per session
+
+// ---------------------------------------------------------------- input from the viewer (to its session's tab only)
+async function input(S, m) {
+  const c = S.cdp;
+  if (!c || c.closed) throw new Error('not connected');
+  const { w, h } = S.dims;
+  const mods = Number(m.mods) || 0;
+  if (m.t === 'mouse') {
+    const p = { type: m.type ?? 'mouseMoved', x: Number(m.x) * w, y: Number(m.y) * h, button: m.button ?? 'none', clickCount: Number(m.clicks) || 0, modifiers: mods };
+    if (p.type === 'mouseWheel') Object.assign(p, { deltaX: Number(m.dx) || 0, deltaY: Number(m.dy) || 0 });
+    return c.send('Input.dispatchMouseEvent', p);
+  }
+  if (m.t === 'text' && typeof m.text === 'string') return c.send('Input.insertText', { text: m.text.slice(0, 4000) });
+  if (m.t === 'key') {
+    const ev = keyEvents(String(m.key ?? ''), mods);
+    if (ev) for (const e of ev) await c.send('Input.dispatchKeyEvent', e);
+    return;
+  }
+  if (m.t === 'nav' && m.url) return c.send('Page.navigate', { url: normUrl(m.url) });
+  if (m.t === 'back' || m.t === 'forward') return c.send('Runtime.evaluate', { expression: `history.${m.t}()` });
+  if (m.t === 'reload') return c.send('Page.reload', {});
+}
+
+// ---------------------------------------------------------------- HTTP
+function sendFile(res, file) {
+  fs.readFile(file, (err, data) => {
+    if (err) return json(res, 404, { error: 'not found' });
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.end(data);
+  });
+}
+
+async function handle(req, res) {
+  const u = new URL(req.url, 'http://x');
+  const p = u.pathname;
+  if (p === '/_upa/bridge.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    return res.end('/* no upa here: standalone */');
+  }
+  if (p.startsWith('/api/')) {
+    let name;
+    try { name = sessionName(u.searchParams.get('session')); } catch (e) { return json(res, 400, { error: e.message }); }
+    const S = stream(name);
+    if (p === '/api/stream') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive' });
+      res.write(': hi\n\n');
+      S.viewers.add(res);
+      sse(res, 'state', { session: name, browser: S.up, control: S.control, private: !!getSession(name)?.private, audio: audioFor(name), sound: readSound(STATE, name) });
+      groundingState(name).then((g) => sse(res, 'state', { grounding: g }), () => {});
+      if (S.url) sse(res, 'page', { url: S.url, title: S.title });
+      if (S.frame) sse(res, 'frame', S.frame);
+      if (S.last) sse(res, 'mark', { ...S.last, replay: true });
+      sse(res, 'downloads', dlState(name));
+      const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+      const view = /^[A-Za-z0-9]{6,32}$/.test(u.searchParams.get('view') ?? '') ? u.searchParams.get('view') : null;
+      if (view) { S.views.set(view, { id: view, device: deviceName(req.headers['user-agent']), playing: false, waiting: false, req: 0, at: Date.now() }); saveViews(S); }
+      req.on('close', () => { clearInterval(ping); S.viewers.delete(res); if (view && S.views.delete(view)) saveViews(S); });
+      watch(S);
+      return;
+    }
+    if (p === '/api/audio') {
+      if (!audioFor(name)) return json(res, 403, { error: 'audio is off (Launchpad settings → browser & gpu → Stream audio to the live view, or the assistant\'s browser_audio)' });
+      return audio.serve(name, req, res);
+    }
+    if (p === '/api/sound' && req.method === 'POST') { // a view: playing, or waiting for a tap (lib/sound.mjs)
+      const b = await readBody(req);
+      const v = S.views.get(String(b.view));
+      if (!v) return json(res, 404, { error: 'no such view' });
+      Object.assign(v, { playing: b.playing === true, waiting: b.waiting === true, problem: typeof b.problem === 'string' ? b.problem.slice(0, 80) : null, req: Number(b.req) || v.req, at: Date.now() });
+      saveViews(S);
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/input' && req.method === 'POST') {
+      const b = await readBody(req);
+      for (const m of Array.isArray(b.events) ? b.events : [b]) await input(S, m).catch(() => {});
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/scroll' && req.method === 'POST') {
+      // The clicker's scroll in the live view (item 102): a wheel at the user's pointer (else the topmost scroll
+      // container, as browser_act's scroll), so the cart drawer under the pointer scrolls, not the page behind it.
+      // With control, as the view's own wheel (b26). Item 104: also while the user only watches when the panel's setting
+      // says so (`watch`); then it waits for the assistant's step to end (lib/watchscroll.mjs) and the assistant's next
+      // result says the user scrolled.
+      const b = await readBody(req);
+      const gate = scrollGate({ control: S.control, watch: b.watch });
+      if (!gate) return json(res, 409, { error: 'take control of the live view first', reason: 'control' });
+      try {
+        if (gate === 'control') return json(res, 200, await clickerScroll(S, b));
+        return json(res, 200, await userScrolls(S.name, async () => {
+          const w = await waitForStep(() => stepBusy(S.name));
+          if (w.busy) return { moved: 0, reason: 'busy', error: 'the assistant is in the middle of a step' };
+          recordUserScroll(S.name); // before it moves: the assistant's next step already knows
+          return { ...(await clickerScroll(S, b, true)), waited: w.waited };
+        }));
+      } catch (e) { return json(res, 502, { error: e.message }); }
+    }
+    if (p === '/api/control' && req.method === 'POST') {
+      setControl(S, (await readBody(req)).on);
+      return json(res, 200, { control: S.control });
+    }
+    if (p === '/api/restart' && req.method === 'POST') {
+      for (const x of streams.values()) { x.cdp?.close(); x.cdp = null; }
+      await stopBrowser();
+      await ensureBrowser();
+      return json(res, 200, { ok: true });
+    }
+    if (p === '/api/grounding') {
+      if (req.method === 'POST') {
+        try { await setChoice(name, (await readBody(req)).choice); } catch (e) { return json(res, 400, { error: e.message }); }
+        // Every view of this session, and the other sessions' views whose choice followed the new default.
+        for (const x of streams.values()) if (x.viewers.size) await sendGrounding(x).catch(() => {});
+      }
+      return json(res, 200, await groundingState(name));
+    }
+    if (p === '/api/status') return json(res, 200, { session: name, browser: await running(), private: !!getSession(name)?.private, audio: { on: audioFor(name), request: readSound(STATE, name), views: [...S.views.values()], listeners: audio.listeners(name), encoding: audio.encoding(name), skipped: audio.skipped(name), screencast: { quality: castParams(name).quality, everyNthFrame: castParams(name).everyNthFrame } }, url: S.url, title: S.title, viewers: S.viewers.size, grounding: await groundingState(name), control: S.control, downloads: dlState(name) });
+    return json(res, 404, { error: 'not found' });
+  }
+  const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
+  const f = path.resolve(APP, rel);
+  if (!f.startsWith(APP + path.sep)) return json(res, 404, { error: 'not found' });
+  return sendFile(res, f);
+}
+
+http.createServer((req, res) => handle(req, res).catch((e) => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); }))
+  .listen(Number(process.env.PORT) || 8231, '127.0.0.1', () => console.log(`web-browser app on :${process.env.PORT || 8231}`));

@@ -1,0 +1,78 @@
+// Types for web/browservoicelib.js, which the server imports too (server/one.ts, server/voicemodels.ts).
+
+export type Dtype = string | Record<string, string>;
+export interface VoiceModel {
+  label: string;
+  note: string;
+  repo: string;
+  kind: string;
+  tier?: string;
+  dtype: Record<string, Dtype>;
+  mb: Record<string, number>;
+  ramMb?: Record<string, number>;
+  languages?: string[] | 'many';
+  maxS?: number;
+  needsGpu?: boolean;
+  heavy?: boolean;
+  rate?: number;
+  voices?: Record<string, string>;
+  files?: Record<string, string[]>;
+  licence?: string;
+  languageNote?: string;
+  fallback?: string;
+  tdt?: Record<string, unknown>;
+}
+export const ASR_MODELS: Record<string, VoiceModel>;
+export const TTS_MODELS: Record<string, VoiceModel & { voices: Record<string, string> }>;
+export const VAD_MODEL: VoiceModel;
+export const DEFAULT_ASR: string;
+export const BASE_ASR: string;
+export const GPU_CAPABLE_GFLOPS: number;
+export const GPU_MODEST_GFLOPS: number;
+type Gpu = { f16?: boolean; maxBufferSize?: number; architecture?: string; vendor?: string; description?: string };
+export const ASR_CHOICES: [string, string][];
+export const ASR_IDLE_MS: number;
+export const ASR_SLOW: number;
+export function appleSilicon(o?: { platform?: string | null; gpu?: Gpu | null }): boolean;
+export function slowAsr(id: string, measured?: Record<string, number>, stalled?: Record<string, number>): { id: string; text: string } | null;
+export function asrFor(id: string, device: string, rec?: string | null, cpuChosen?: boolean): string;
+export function recommendAsr(o?: { gpu?: Gpu | null; gflops?: number | null; language?: string; ramGb?: number | null; deviceMemory?: number | null; measured?: Record<string, number>; mac?: boolean }): { id: string; why: string };
+export function betterAsr(chosen: string, rec: { id: string; why: string } | null): { id: string; why: string } | null;
+export function gpuAdapter(g: unknown): Promise<unknown>;
+export const DEFAULT_TTS: string;
+export const WHISPER_LANGUAGES: Record<string, string>;
+export function modelFiles(model: VoiceModel, device: string): string[];
+export function pinUrl(url: string, revs: Record<string, string>): string;
+export function pickDevice(choice: string, gpu: { architecture?: string; vendor?: string; description?: string } | null): 'webgpu' | 'wasm';
+export function recommend(o: { gpu: { f16?: boolean; maxBufferSize?: number; architecture?: string; vendor?: string } | null; deviceMemory: number | null; ramGb: number | null }): { tier: 'light' | 'standard' | 'high'; realGpu: boolean; ram: number | null };
+export function splitSentences(text: string, o?: { minChars?: number; maxChars?: number }): string[];
+export function firstClause(s: string, o?: { minChars?: number; maxChars?: number }): string[];
+export function speechChunks(text: string, o?: { minChars?: number; maxChars?: number; first?: { minChars?: number; maxChars?: number } }): string[];
+export function cutPieces(audio: Float32Array, rate?: number, maxS?: number): number[];
+export function whisperPromptText(words: string[], maxChars?: number): string;
+export function promptEcho(text: string, prompt: string): boolean;
+export function moonshineMaxTokens(samples: number, rate?: number): number;
+export function resample(input: Float32Array, from: number, to: number): Float32Array;
+export function wavBytes(samples: Float32Array, rate: number): Uint8Array;
+export function suggestHighAccuracy(o: { gpu: { f16?: boolean; architecture?: string } | null; deviceMemory: number | null; maxBufferSize?: number }): boolean;
+export function ttsFor(id: string, device: string): string;
+export function numberWords(n: number): string;
+export function speakable(text: string): string;
+export function guessPhonemes(word: string, letter?: (c: string) => string): string;
+export function dtypeKey(model: VoiceModel, device: string, f16?: boolean): string;
+export class VadGate {
+  constructor(o?: { on?: number; off?: number; startFrames?: number; silenceMs?: number; minSpeechMs?: number; frameMs?: number; minDb?: number | null; holdMs?: number });
+  speaking: boolean;
+  minDb: number | null;
+  needFrames: number;
+  reset(): void;
+  setMinDb(db: number | null): void;
+  step(p: number, db?: number): 'start' | 'end' | null;
+}
+export const MIC_HOLD_MS: number;
+export const MIC_DB_MIN: number;
+export const MIC_DB_MAX: number;
+export const MIC_DB_FLOOR: number;
+export function dbfs(samples: ArrayLike<number>): number;
+export function parseMicDb(v: unknown): number | null;
+export function calibrateMicDb(levels: number[], marginDb?: number): number | null;

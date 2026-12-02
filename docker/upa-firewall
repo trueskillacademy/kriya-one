@@ -1,0 +1,88 @@
+#!/bin/bash
+# Limits what this agent can reach on the host machine. Run once by the
+# entrypoint as root, before the server starts; nothing started after it keeps NET_ADMIN, so agents can't change it.
+#   UPA_HOST_PORTS  host ports the agent may reach, e.g. "8809" (the default: the launchpad agent API) or "9000-9010";
+#                   "none" blocks the host entirely, "all" adds no rules
+#   UPA_ALLOW_LAN   1 keeps other machines on the local network and the tailnet reachable (the host stays limited)
+#   UPA_HOST_IPS    the host's own addresses, comma separated (the launchpad passes them)
+#   UPA_ALLOW_DESTS host:port pairs elsewhere the agent may reach even with the LAN blocked, comma separated, e.g.
+#                   "198.51.100.50:8150,gpu.lan:8160" (the launchpad derives them from Settings → Services; names are
+#                   resolved once, here)
+set -euo pipefail
+PORTS="${UPA_HOST_PORTS:-8809}"
+[ "$PORTS" = all ] && { echo "[upa] firewall: off (UPA_HOST_PORTS=all)" >&2; exit 0; }
+if ! command -v iptables >/dev/null || ! iptables -S OUTPUT >/dev/null 2>&1; then
+  echo "[upa] firewall: iptables unavailable (missing NET_ADMIN?); host access is NOT restricted" >&2
+  exit 0
+fi
+
+# The host as this container sees it: host.docker.internal, the network's gateway, and its own addresses.
+hosts=$(getent ahostsv4 host.docker.internal | awk '{print $1}' | sort -u || true)
+gwhex=$(awk '$2=="00000000"{print $3; exit}' /proc/net/route)
+[ -n "$gwhex" ] && hosts="$hosts $(printf '%d.%d.%d.%d' "0x${gwhex:6:2}" "0x${gwhex:4:2}" "0x${gwhex:2:2}" "0x${gwhex:0:2}")"
+ips="${UPA_HOST_IPS:-}"
+hosts="$hosts ${ips//,/ }"
+hosts=$(echo "$hosts" | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u || true)
+
+iptables -N UPA_OUT 2>/dev/null || iptables -F UPA_OUT
+iptables -C OUTPUT -j UPA_OUT 2>/dev/null || iptables -I OUTPUT -j UPA_OUT
+iptables -A UPA_OUT -o lo -j RETURN
+iptables -A UPA_OUT -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+allowed=""
+dests="${UPA_ALLOW_DESTS:-}"
+for d in ${dests//,/ }; do
+  [[ "$d" =~ ^([A-Za-z0-9.-]+):([0-9]{1,5})$ ]] || { echo "[upa] firewall: skipped destination '$d' (host:port)" >&2; continue; }
+  dhost="${BASH_REMATCH[1]}" dport="${BASH_REMATCH[2]}"
+  dips=$(getent ahostsv4 "$dhost" | awk '{print $1}' | sort -u || true)
+  [ -n "$dips" ] || { echo "[upa] firewall: $dhost does not resolve; skipped" >&2; continue; }
+  for ip in $dips; do
+    iptables -A UPA_OUT -d "$ip" -p tcp --dport "$dport" -j RETURN
+    allowed="$allowed $ip:$dport"
+  done
+done
+for h in $hosts; do
+  if [ "$PORTS" != none ]; then
+    for p in ${PORTS//,/ }; do
+      [[ "$p" =~ ^[0-9]+(-[0-9]+)?$ ]] || continue
+      iptables -A UPA_OUT -d "$h" -p tcp --dport "${p/-/:}" -j RETURN
+      iptables -A UPA_OUT -d "$h" -p udp --dport "${p/-/:}" -j RETURN
+    done
+  fi
+  iptables -A UPA_OUT -d "$h" -p tcp -j REJECT --reject-with tcp-reset
+  iptables -A UPA_OUT -d "$h" -j REJECT
+done
+# A TCP port on the networks this container is directly on (an address there can change when its container is
+# recreated): the containerised launchpad's agent API and the company database.
+allow_attached_port() {
+  local port="$1" _ dst gw mask m bits o
+  while read -r _ dst gw _ _ _ _ mask _; do
+    [ "$gw" = 00000000 ] && [ "$dst" != 00000000 ] || continue
+    m=$(h2ip "$mask"); bits=0; for o in ${m//./ }; do while [ "$o" -gt 0 ]; do bits=$((bits + (o & 1))); o=$((o >> 1)); done; done
+    iptables -A UPA_OUT -d "$(h2ip "$dst")/$bits" -p tcp --dport "$port" -j RETURN
+  done < <(tail -n +2 /proc/net/route)
+}
+h2ip() { printf '%d.%d.%d.%d' "0x${1:6:2}" "0x${1:4:2}" "0x${1:2:2}" "0x${1:0:2}"; }
+# A containerised launchpad (UPA_LAUNCHPAD_URL http://kriya-launchpad:8809, on the docker network `kriya`).
+lp="${UPA_LAUNCHPAD_URL:-}"; lp="${lp#*://}"; lp="${lp%%/*}"; lphost="${lp%%:*}"; lpport="${lp##*:}"
+if [ -n "$lphost" ] && [ "$lphost" != host.docker.internal ] && [[ "$lpport" =~ ^[0-9]+$ ]]; then
+  allow_attached_port "$lpport"
+fi
+# The company database (UPA_COMPANY_DB kriya-companydb:5432, launchpad/server/companydb.ts): only its port, and only on
+# the networks the agent is on (the service has no published port; a tool still needs its own role's password).
+db="${UPA_COMPANY_DB:-}"; dbport="${db##*:}"
+if [ -n "$db" ] && [[ "$dbport" =~ ^[0-9]+$ ]]; then
+  allow_attached_port "$dbport"
+fi
+if [ "${UPA_ALLOW_LAN:-0}" != 1 ]; then
+  for n in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16; do
+    iptables -A UPA_OUT -d "$n" -p tcp -j REJECT --reject-with tcp-reset
+    iptables -A UPA_OUT -d "$n" -j REJECT
+  done
+  if command -v ip6tables >/dev/null && ip6tables -S OUTPUT >/dev/null 2>&1; then
+    ip6tables -N UPA_OUT 2>/dev/null || ip6tables -F UPA_OUT
+    ip6tables -C OUTPUT -j UPA_OUT 2>/dev/null || ip6tables -I OUTPUT -j UPA_OUT
+    ip6tables -A UPA_OUT -o lo -j RETURN
+    for n in fc00::/7 fe80::/10; do ip6tables -A UPA_OUT -d "$n" -j REJECT; done
+  fi
+fi
+echo "[upa] firewall: host ports ${PORTS}; local network $([ "${UPA_ALLOW_LAN:-0}" = 1 ] && echo allowed || echo blocked) (host: $(printf '%s' "$hosts" | tr -s ' \t\n' ' '))${allowed:+; services:$allowed}" >&2

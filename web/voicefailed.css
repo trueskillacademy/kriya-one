@@ -1,0 +1,34 @@
+/* Voice takes not sent (web/voicefailed.js): a "not sent" message at the end of the chat, and the Failed recordings list. */
+.msg.user.vf-failed {
+  background: var(--ts-surface-raised); color: var(--ts-text);
+  border: 1px solid var(--ts-border); border-left: 3px solid var(--ts-danger); border-radius: var(--ts-radius-sm); box-shadow: none;
+}
+.msg.user.vf-failed .from { color: var(--ts-danger); }
+.msg.user.vf-failed .from time { color: var(--ts-text-muted); }
+.vf-err { margin-top: 4px; font-size: 12px; color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.vf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.vf-row button, .vf-acts button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; font-size: 13px; }
+.vf-row button .icon, .vf-acts button .icon { width: 15px; height: 15px; }
+.vf-resend { background: var(--ts-primary); border-color: var(--ts-primary); color: var(--ts-text-on-brand); }
+.vf-resend:hover:not(:disabled) { filter: brightness(1.08); background: var(--ts-primary); }
+.vf-row .linkish { min-height: 0; padding: 0; border: 0; background: none; color: var(--ts-link); text-decoration: underline; text-underline-offset: 2px; font-size: 12px; }
+.vf-row .linkish:hover:not(:disabled) { background: none; }
+.vf-busy { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/1.4 var(--mono); color: var(--ts-text-muted); }
+.vf-busy .icon { width: 14px; height: 14px; }
+.vf-spin { animation: vf-spin 0.9s linear infinite; }
+@keyframes vf-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .vf-spin { animation: none; } }
+
+dialog.vf-list { width: min(620px, calc(100vw - 24px)); }
+.vf-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.vf-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--ts-border); border-left: 3px solid var(--ts-danger); border-radius: var(--ts-radius-sm); background: var(--ts-surface); }
+.vf-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; color: var(--ts-text); }
+.vf-meta .muted { color: var(--ts-text-muted); font-size: 12px; }
+.vf-text { font-size: 13px; color: var(--ts-text); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.vf-acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.vf-acts .vf-del { padding: 0 8px; }
+.vf-empty { margin: 12px 0; color: var(--ts-text-muted); }
+@media (max-width: 520px) {
+  .vf-acts { width: 100%; }
+  .vf-acts .vf-resend, .vf-acts .vf-save { flex: 1; justify-content: center; }
+}

@@ -1,0 +1,60 @@
+/* Secure dictation (web/dictate.js): big and simple, readable from the sofa (a TV at 6 ft). Light and dark through
+   the brand tokens; text only in --ts-text / --ts-text-muted. */
+.dx-fab {
+  position: fixed; right: 24px; bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); z-index: 76;
+  min-height: 72px; padding: 12px 28px; border-radius: var(--ts-radius-full); cursor: pointer;
+  font-size: 24px; font-weight: 700; display: flex; align-items: center; gap: 12px;
+  border: 2px solid var(--ts-amber); background: var(--ts-surface-raised, var(--ts-surface)); color: var(--ts-text);
+  box-shadow: var(--ts-shadow-3, 0 8px 24px rgba(0,0,0,.18));
+}
+.dx-fab:focus-visible { outline: 3px solid var(--ts-focus, var(--ts-amber)); outline-offset: 3px; }
+
+.dx-back {
+  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--ts-bg) 70%, transparent); padding: 16px;
+}
+.dx-card {
+  width: min(880px, 100%); max-height: calc(100vh - 32px); overflow: auto; box-sizing: border-box;
+  padding: 28px 32px; border-radius: var(--ts-radius-md); border: 1px solid var(--ts-border-strong);
+  background: var(--ts-surface); color: var(--ts-text); box-shadow: var(--ts-shadow-3, 0 8px 24px rgba(0,0,0,.18));
+  font-family: var(--sans, inherit); display: flex; flex-direction: column; gap: 16px;
+}
+.dx-card h2 { margin: 0; font-size: 34px; line-height: 1.2; color: var(--ts-text); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.dx-host { font-size: 22px; font-weight: 500; color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.dx-note {
+  margin: 0; padding: 10px 14px; border-radius: var(--ts-radius-sm); font-size: 20px; color: var(--ts-text);
+  background: var(--ts-warning-bg); border: 1px solid var(--ts-amber);
+}
+.dx-preview {
+  padding: 20px; border-radius: var(--ts-radius-sm); background: var(--ts-surface-sunken); border: 1px solid var(--ts-border);
+  display: flex; flex-direction: column; gap: 8px; min-height: 120px; justify-content: center;
+}
+.dx-dots { font-size: 30px; letter-spacing: 6px; color: var(--ts-text); overflow-wrap: anywhere; line-height: 1.2; }
+.dx-count { font-size: 30px; font-weight: 700; color: var(--ts-text); }
+.dx-reveal {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 40px; letter-spacing: 4px;
+  color: var(--ts-text); overflow-wrap: anywhere;
+}
+.dx-hint { margin: 0; font-size: 18px; color: var(--ts-text-muted); }
+.dx-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.dx-btn {
+  flex: 1 1 200px; min-height: 64px; padding: 10px 20px; border-radius: var(--ts-radius-full); cursor: pointer;
+  font-size: 22px; font-weight: 700; border: 2px solid var(--ts-border-strong); background: var(--ts-surface-raised, var(--ts-surface));
+  color: var(--ts-text); touch-action: none; user-select: none;
+}
+.dx-btn:disabled { opacity: .45; cursor: default; }
+.dx-btn.ghost { background: transparent; }
+.dx-speak.on { border-color: var(--ts-danger); background: var(--ts-danger-bg); }
+.dx-enter:not(:disabled) { background: var(--ts-amber); border-color: var(--ts-amber); color: #0B1433; }
+.dx-btn:focus-visible { outline: 3px solid var(--ts-focus, var(--ts-amber)); outline-offset: 3px; }
+.dx-check { display: flex; align-items: center; gap: 12px; font-size: 20px; color: var(--ts-text); flex-wrap: wrap; }
+.dx-check input { width: 28px; height: 28px; }
+.dx-check select { font-size: 20px; min-height: 44px; color: var(--ts-text); background: var(--ts-surface); border: 1px solid var(--ts-border-strong); border-radius: var(--ts-radius-sm); }
+.dx-saved .dx-btn { font-size: 20px; }
+@media (max-width: 560px) {
+  .dx-card { padding: 18px 16px; }
+  .dx-card h2 { font-size: 26px; }
+  .dx-count { font-size: 22px; }
+  .dx-btn { flex-basis: 100%; min-height: 56px; font-size: 19px; }
+  .dx-fab { right: 16px; font-size: 20px; min-height: 60px; }
+}

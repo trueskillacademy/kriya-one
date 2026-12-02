@@ -1,0 +1,462 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { SessionView } from './bus.ts';
+import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
+import { userSecrets } from './safeenv.ts';
+import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
+import { atomicWrite, store, type SessionRecord } from './store.ts';
+import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, sendKeys } from './tmux.ts';
+import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
+import { rateLimits } from './usage.ts';
+
+// One interactive Claude Code session in tmux (`upa-master`, `upa-w-<id>`). The conversation id is fixed on the
+// first start (--session-id) and resumed after that (--resume), so it survives restarts of Claude and the server.
+
+export interface SessionSpec {
+  label: string;
+  cwd: string;
+  model: string;
+  effort: string;
+  // Extra MCP servers (tools) besides `upa`.
+  mcpServers: Record<string, Record<string, unknown>>;
+  allowTools: string[];
+  addDirs: string[];
+  appendSystemPrompt?: string;
+  // An untrusted worker (guard.ts): the built-in tools it may use instead of the usual set, and more it may not.
+  builtinAllow?: string[];
+  deny?: string[];
+  // The master of Kriya One (delegateguard.ts): a PostToolUse hook on every tool asks whether a "stay free" reminder is due.
+  nudgeHook?: boolean;
+}
+
+export interface StatusFile {
+  session_id?: string;
+  transcript_path?: string;
+  model?: { id?: string; display_name?: string };
+  cost?: { total_cost_usd?: number };
+  context_window?: { used_percentage?: number };
+  rate_limits?: unknown;
+  // Other harnesses (harness.ts): which one, and its token counts.
+  harness?: string;
+  usage?: { input_tokens: number; output_tokens: number };
+}
+
+export interface StopFile {
+  session_id?: string;
+  transcript_path?: string;
+  last_assistant_message?: string;
+}
+
+export interface TurnResult {
+  ok: boolean;
+  // Whether the prompt reached Claude (a failure before that can be retried with the same prompt).
+  sent: boolean;
+  text: string;
+  // api-error: the turn ended on an API error (apiretry.ts); `error` is the error line.
+  reason: 'done' | 'timeout' | 'cancelled' | 'exited' | 'signed-out' | 'api-error' | 'error';
+  error?: string;
+}
+
+/** How long after a start a pane without Claude counts as still starting, not exited. */
+const STARTING_MS = 10_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function shQuote(s: string) {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Whether a file exists, by stat(). Not fs.existsSync: that is access(2), which checks with the real uid and no
+ * capabilities, so the server (user upa, CAP_DAC_READ_SEARCH only) is told "no" for a transcript in a session's
+ * own 0700 Claude Code home (a local session's claude-local/), and the session would restart without --resume.
+ */
+export function fileExists(file: string): boolean {
+  try {
+    fs.statSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readJson<T>(file: string): { data: T; mtimeMs: number } | null {
+  try {
+    return { data: JSON.parse(fs.readFileSync(file, 'utf8')) as T, mtimeMs: fs.statSync(file).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** Where Claude Code keeps the transcript for a session started in `cwd` (under CLAUDE_CONFIG_DIR, default ~/.claude). */
+export function transcriptPath(cwd: string, sessionId: string, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')) {
+  return path.join(configDir, 'projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+}
+
+/** Is a `claude` process in the foreground of the pane (directly or as a child of the bash -lc wrapper)? */
+async function claudeRunning(tmuxName: string): Promise<boolean> {
+  const info = await paneInfo(tmuxName);
+  if (!info) return false;
+  if (/claude|node/.test(info.command)) return true;
+  try {
+    const children = fs.readFileSync(`/proc/${info.pid}/task/${info.pid}/children`, 'utf8');
+    for (const pid of children.trim().split(/\s+/).filter(Boolean)) {
+      const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+      if (/claude|node/.test(comm)) return true;
+    }
+  } catch {
+    /* pane gone */
+  }
+  return false;
+}
+
+const DENY = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
+// Skill: the skills Claude Code loads from Kriya's plugin folder (skills.ts), kriya:<name>.
+const BUILTIN_ALLOW = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'Skill', 'mcp__upa__*'];
+
+/** Kriya's skills as a Claude Code plugin (skills.ts syncPlugin), when the folder is there: --plugin-dir for every session. */
+export function skillsPluginDir(): string | null {
+  return fileExists(path.join(paths.skillsPlugin, '.claude-plugin', 'plugin.json')) ? paths.skillsPlugin : null;
+}
+
+/** The claude command line of a session (its settings and MCP config in `dir`). */
+export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null }): string[] {
+  return [
+    config.claudeBin,
+    '--model', spec.model,
+    '--effort', spec.effort,
+    '--permission-mode', 'dontAsk',
+    '--settings', path.join(o.dir, 'settings.json'),
+    '--mcp-config', path.join(o.dir, 'mcp.json'),
+    '--strict-mcp-config',
+    '--name', spec.label,
+    ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
+    // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
+    ...(o.pluginDir ? ['--plugin-dir', o.pluginDir] : []),
+    ...(spec.appendSystemPrompt ? ['--append-system-prompt', spec.appendSystemPrompt] : []),
+    ...(o.resume ? ['--resume', o.sessionId] : ['--session-id', o.sessionId]),
+  ];
+}
+
+/** Claude Code: harness #1 (harness.ts, docs/HARNESSES.md), and the master's. */
+export class Session {
+  readonly harness: 'claude' | 'local' = 'claude';
+  readonly name: string;
+  readonly tmuxName: string;
+  readonly dir: string;
+  private busy = false;
+  private cancelled = false;
+  // When ensure() last started Claude: until it is up, the pane shows only the shell (read as "exited").
+  private startedAt = 0;
+  private age = new ScreenAge();
+
+  constructor(name: string) {
+    this.name = name;
+    this.tmuxName = `upa-${name}`;
+    this.dir = paths.session(name);
+    fs.mkdirSync(this.dir, { recursive: true });
+  }
+
+  get record(): SessionRecord {
+    let r = store.state.sessions[this.name];
+    if (!r) {
+      r = store.update((s) => (s.sessions[this.name] = { sessionId: crypto.randomUUID(), token: crypto.randomBytes(24).toString('hex'), configHash: null, turn: null }));
+    }
+    return r;
+  }
+
+  get token() {
+    return this.record.token;
+  }
+
+  get isBusy() {
+    return this.busy;
+  }
+
+  status(): StatusFile | null {
+    return readJson<StatusFile>(path.join(this.dir, 'status.json'))?.data ?? null;
+  }
+
+  // Hooks for a variant on another model (local.ts): its env, its Claude Code home, a step before claude starts.
+  protected harnessEnv(_spec: SessionSpec): Record<string, string> {
+    return {};
+  }
+  protected get configDir(): string | undefined {
+    return undefined;
+  }
+  protected startPrefix(): string {
+    return '';
+  }
+
+  private stopFile() {
+    return readJson<StopFile>(path.join(this.dir, 'stop.json'));
+  }
+
+  async read(): Promise<ScreenRead & { exists: boolean }> {
+    if (!(await hasSession(this.tmuxName))) return { exists: false, status: 'exited', waitingFor: null, activity: null };
+    const [text, running] = await Promise.all([capturePane(this.tmuxName, 120), claudeRunning(this.tmuxName)]);
+    // stop.json is removed when a prompt is sent: present means the Stop hook fired since.
+    const stopFired = fs.existsSync(path.join(this.dir, 'stop.json'));
+    return { exists: true, ...unstick(readScreen(text, running), this.age.unchangedFor(text), stopFired, config.staleBusyMs) };
+  }
+
+  async view(): Promise<SessionView> {
+    const r = await this.read();
+    const st = this.status();
+    return {
+      name: this.name,
+      status: !r.exists ? 'stopped' : r.signedOut ? 'attention' : this.busy && r.status === 'idle' ? 'working' : r.status,
+      activity: r.activity,
+      waitingFor: r.waitingFor,
+      model: st?.model?.display_name ?? null,
+      contextPct: st?.context_window?.used_percentage ?? null,
+      costUsd: st?.cost?.total_cost_usd ?? null,
+      rateLimits: rateLimits(st),
+    };
+  }
+
+  /** The terminal as text (for the UI's Terminal view). */
+  screen(lines = 400) {
+    return capturePane(this.tmuxName, lines);
+  }
+
+  private writeConfig(spec: SessionSpec, extra: Record<string, string>) {
+    const mcp = {
+      mcpServers: {
+        upa: { type: 'http', url: `${apiUrl()}/mcp`, headers: { Authorization: `Bearer ${this.token}` } },
+        ...spec.mcpServers,
+      },
+    };
+    const settings = {
+      permissions: {
+        allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
+        deny: [...DENY, ...(spec.deny ?? [])],
+        defaultMode: 'dontAsk',
+        additionalDirectories: spec.addDirs,
+      },
+      statusLine: { type: 'command', command: `${paths.hook} statusline`, padding: 0 },
+      hooks: {
+        Stop: [{ hooks: [{ type: 'command', command: `${paths.hook} stop`, timeout: 5 }] }],
+        // The prompt-injection guard (guard.ts toolEvent): a Read of /shared/Inbox, a write to memory/, skills/ or workflows/.
+        PostToolUse: [
+          { matcher: 'Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${paths.guardHook}`, timeout: 5 }] },
+          ...(spec.nudgeHook ? [{ matcher: '*', hooks: [{ type: 'command', command: `node ${paths.guardHook} nudge`, timeout: 5 }] }] : []),
+        ],
+        PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: `node ${paths.guardHook}`, timeout: 5 }] }],
+      },
+    };
+    const mcpJson = JSON.stringify(mcp, null, 2);
+    const settingsJson = JSON.stringify(settings, null, 2);
+    // 0640: the server (user upa) writes it, the session (user agent, same group) reads it; no one else.
+    atomicWrite(path.join(this.dir, 'mcp.json'), mcpJson, 0o640);
+    atomicWrite(path.join(this.dir, 'settings.json'), settingsJson);
+    return crypto
+      .createHash('sha256')
+      .update(mcpJson)
+      .update(settingsJson)
+      .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir()]))
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  /** Start the session, or restart it (continuing the conversation) when Claude exited or the config changed. */
+  async ensure(spec: SessionSpec): Promise<{ restarted: boolean }> {
+    const extra = this.harnessEnv(spec);
+    const hash = this.writeConfig(spec, extra);
+    const exists = await hasSession(this.tmuxName);
+    const running = exists && (await claudeRunning(this.tmuxName));
+    if (running && this.record.configHash === hash) return { restarted: false };
+    if (exists) await killSession(this.tmuxName);
+
+    const rec = this.record;
+    const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
+    fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
+    fs.mkdirSync(spec.cwd, { recursive: true });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir() });
+    const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
+    await newSession(this.tmuxName, spec.cwd, {
+      // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
+      ...userSecrets(readSecretsFile()),
+      UPA_STATE: this.dir,
+      UPA_SESSION: this.name,
+      UPA_LABEL: spec.label,
+      UPA_API: apiUrl(),
+      UPA_TOKEN: this.token,
+      UPA_HOME: paths.home,
+      // A server started from inside Claude Code must not make the agents think they're nested.
+      CLAUDECODE: '',
+      COLORTERM: 'truecolor',
+      // Inline renderer: output scrolls into tmux history, so the Terminal view can show it.
+      CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
+      ...extra,
+    }, cmd, path.join(this.dir, 'env'));
+    store.update(() => (rec.configHash = hash));
+    this.startedAt = Date.now();
+    return { restarted: true };
+  }
+
+  /** Wait for an idle input box, accepting the folder trust prompt on the way. */
+  async waitReady(timeoutMs = 90_000): Promise<ScreenRead & { exists: boolean }> {
+    const until = Date.now() + timeoutMs;
+    let r = await this.read();
+    while (Date.now() < until && !this.cancelled) {
+      if (r.trustPrompt) {
+        // The master chose this folder. The default option may be "No, exit", so move to the "Yes" line first.
+        const selected = (await capturePane(this.tmuxName, 40)).split('\n').findLast((l) => /^\s*❯\s*\S/.test(l)) ?? '';
+        if (/\byes\b/i.test(selected)) {
+          await sendKeys(this.tmuxName, 'Enter');
+          await sleep(1500);
+        } else {
+          await sendKeys(this.tmuxName, 'Down');
+          await sleep(300);
+        }
+      } else if ((r.status === 'exited' || !r.exists) && Date.now() - this.startedAt < STARTING_MS) {
+        // Just started (e.g. the fresh session after a compaction): Claude isn't in the pane yet.
+        await sleep(300);
+      } else if (r.status === 'idle' || r.status === 'exited' || !r.exists) {
+        return r;
+      } else if (r.status === 'attention') {
+        // Something unexpected is asking (e.g. a resume picker). Escape usually backs out to the input box.
+        await sendKeys(this.tmuxName, 'Escape');
+        await sleep(1000);
+      } else {
+        await sleep(750);
+      }
+      r = await this.read();
+    }
+    return r;
+  }
+
+  /**
+   * One turn: paste the prompt, follow the transcript, finish when the Stop hook fires.
+   * `resume` re-attaches to a turn that was in flight when the server restarted.
+   */
+  async runTurn(
+    spec: SessionSpec,
+    prompt: string | null,
+    opts: { onEvent?: (e: TranscriptEvent) => void; timeoutMs?: number } = {},
+  ): Promise<TurnResult> {
+    if (this.busy) return { ok: false, sent: false, text: '', reason: 'error', error: 'session busy' };
+    this.busy = true;
+    this.cancelled = false;
+    const rec = this.record;
+    let sent = false;
+    try {
+      let sentAt: number;
+      let tail: Tail;
+      if (prompt === null && rec.turn) {
+        sentAt = rec.turn.sentAt;
+        sent = true;
+        tail = new Tail(transcriptPath(spec.cwd, rec.sessionId, this.configDir), rec.turn.transcriptOffset);
+      } else {
+        if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
+        await this.ensure(spec);
+        const screen = await this.waitReady();
+        if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
+        // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
+        if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };
+        const file = transcriptPath(spec.cwd, rec.sessionId, this.configDir);
+        const offset = fileExists(file) ? fs.statSync(file).size : 0;
+        tail = new Tail(file, offset);
+        fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: offset }));
+        store.flush();
+        sent = true;
+        await pasteAndSubmit(this.tmuxName, prompt);
+        await sleep(1500);
+        if (promptStillPending(await capturePane(this.tmuxName, 60))) await sendKeys(this.tmuxName, 'Enter');
+      }
+
+      const parser = new TranscriptParser();
+      const deadline = sentAt + (opts.timeoutMs ?? 60 * 60_000);
+      let lastCheck = 0;
+      let reason: TurnResult['reason'] = 'done';
+      let expired = false;
+      let stop: StopFile | null = null;
+      // Item 93: an API error on an idle screen, no Stop hook: the turn is over once it has stayed there a moment.
+      let apiSince = 0;
+      let apiError = '';
+      while (true) {
+        // A resumed conversation may continue in a new transcript file; the status line knows which.
+        const live = this.status()?.transcript_path;
+        if (live && live !== tail.file && !fileExists(tail.file!)) tail = new Tail(live, 0);
+        for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
+        const s = this.stopFile();
+        if (s && s.mtimeMs >= sentAt - 500) {
+          stop = s.data;
+          break;
+        }
+        if (this.cancelled) {
+          reason = 'cancelled';
+          break;
+        }
+        if (Date.now() - lastCheck > (apiSince ? 1000 : 5000)) {
+          lastCheck = Date.now();
+          const now = await this.read();
+          apiSince = now.apiError ? apiSince || Date.now() : 0;
+          apiError = now.apiError ?? '';
+          if (apiSince && Date.now() - apiSince >= apiErrorGraceMs()) {
+            reason = 'api-error';
+            break;
+          }
+          if (now.status === 'exited') {
+            reason = 'exited';
+            break;
+          }
+          if (now.signedOut || now.loginExpired) {
+            reason = 'signed-out';
+            expired = !!now.loginExpired;
+            break;
+          }
+        }
+        if (Date.now() > deadline) {
+          reason = 'timeout';
+          await sendKeys(this.tmuxName, 'Escape').catch(() => {});
+          break;
+        }
+        await sleep(400);
+      }
+      // Let the transcript and status line catch up.
+      await sleep(600);
+      for (const line of await tail.read()) for (const e of parser.feed(line)) opts.onEvent?.(e);
+      if (stop?.session_id && stop.session_id !== rec.sessionId) store.update(() => (rec.sessionId = stop!.session_id!));
+      const text = (stop?.last_assistant_message ?? parser.lastText ?? '').trim();
+      // A Claude Code that does fire the Stop hook on an API error: the same case.
+      if (reason === 'done' && isApiErrorText(text)) [reason, apiError] = ['api-error', text];
+      if (reason === 'api-error') return { ok: false, sent, text: apiError, reason, error: apiError };
+      return { ok: reason === 'done', sent, text, reason, ...(reason === 'signed-out' ? { error: expired ? `${LOGIN_EXPIRED_TEXT}: ${NOT_SIGNED_IN.replace(/^Not signed in to Claude: /, '')}` : NOT_SIGNED_IN } : {}) };
+    } catch (e) {
+      return { ok: false, sent, text: '', reason: 'error', error: (e as Error).message };
+    } finally {
+      store.update(() => (rec.turn = null));
+      this.busy = false;
+    }
+  }
+
+  /** Stop the turn in progress (Esc in the TUI). */
+  async interrupt() {
+    this.cancelled = true;
+    await sendKeys(this.tmuxName, 'Escape').catch(() => {});
+  }
+
+  /** End the session and start the next one on a new, empty conversation. */
+  async reset() {
+    await this.kill();
+    const rec = this.record;
+    store.update(() => {
+      rec.sessionId = crypto.randomUUID();
+      rec.configHash = null;
+      rec.turn = null;
+    });
+    fs.rmSync(path.join(this.dir, 'status.json'), { force: true });
+    fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
+  }
+
+  async kill() {
+    this.cancelled = true;
+    await killSession(this.tmuxName);
+  }
+}

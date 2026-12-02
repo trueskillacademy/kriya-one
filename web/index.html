@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>{{title}}</title>
+<meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="{{themeColorLight}}">
+<meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="{{themeColorDark}}">
+<link rel="icon" type="image/svg+xml" href="{{favicon}}">
+<link rel="apple-touch-icon" href="/brand/icon/180">
+{{fontsLink}}
+{{pwa}}
+<link rel="stylesheet" href="{{tokensHref}}">
+<link rel="stylesheet" href="{{kitHref}}">
+<link rel="stylesheet" href="{{accentHref}}">
+<!-- Theme handling (System / Light / Dark), applied before first paint. -->
+<script src="/ui/kit/theme.js"></script>
+<!-- Reloads the page when its own scripts fail to load (a network change mid-load): web/kit/bootguard.js, put in
+     here by the server (a file of its own would fail with the rest), allowed by its hash in the panel CSP. -->
+{{bootguard}}
+<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="/ui/clicker.css">
+<link rel="stylesheet" href="/ui/gamepad.css">
+<link rel="stylesheet" href="/ui/browserhandoff.css">
+<link rel="stylesheet" href="/ui/dictate.css">
+<link rel="stylesheet" href="/ui/voicefailed.css">
+<link rel="stylesheet" href="/ui/usagepace.css">
+<link rel="stylesheet" href="/ui/help/help.css">
+</head>
+<!-- booting: nothing shows until the first render of the state (no empty frame, then a filled one). -->
+<body class="booting">
+<a class="ts-skip-link" href="#input">Skip to the message box</a>
+<header class="top">
+  <div class="brand">
+    {{logoHtml}}
+    <span class="brand-product">
+      <span class="brand-name">{{name}}</span>
+      <span class="brand-sub">{{sub}}</span>
+    </span>
+  </div>
+  <!-- Phones: Chat and Canvas each get the whole screen; these tabs switch between them (hidden on wider screens). -->
+  <nav id="mtabs" class="mtabs" role="tablist" aria-label="Show">
+    <button id="mtab-chat" type="button" role="tab" data-mtab="chat" aria-controls="chat-pane">Chat</button>
+    <button id="mtab-canvas" type="button" role="tab" data-mtab="canvas" aria-controls="canvas-pane">Canvas<span class="mdot" hidden title="Something new on the canvas"></span></button>
+  </nav>
+  <div id="master" class="master" role="status" aria-live="polite"></div>
+  <div class="top-actions">
+    <span id="voice-status" class="voice-status" hidden></span>
+    <button id="btn-talk" class="ghost talk" title="Talk to the assistant (F8, or press the clicker)"><span data-icon="mic"></span><span class="lbl">Talk</span></button>
+    <button id="btn-speak" class="ghost icon-btn" title="Spoken replies" aria-label="Spoken replies"></button>
+    <button id="btn-cue" class="ghost icon-btn" title="Beeps" aria-label="Beeps"></button>
+    <button id="btn-voice-opts" class="ghost icon-btn" title="Settings: voice audio, clicker, TV layout" aria-label="Settings" aria-haspopup="menu" aria-expanded="false"></button>
+    <button id="btn-tv-chat" class="ghost" title="Show the chat" aria-pressed="false" hidden><span data-icon="message-circle"></span><span class="lbl">Chat</span></button>
+    <button id="btn-interrupt" class="ghost" title="Stop the current turn"><span data-icon="circle-stop"></span><span class="lbl">Interrupt</span></button>
+    <button id="btn-restart" class="ghost" title="Restart the assistant's Claude session (the conversation is kept)"><span data-icon="rotate-ccw"></span><span class="lbl">Restart</span></button>
+    <button id="btn-theme" class="ghost icon-btn" title="Theme"></button>
+    <span id="clock" class="clock" aria-hidden="true">--:--:--</span>
+    <!-- Usage timers for the break reminders (item 71): instead of the clock in the compact bar, next to it otherwise. -->
+    <button id="timers" class="timers" type="button" hidden></button>
+  </div>
+</header>
+<main class="layout">
+  <section class="chat" id="chat-pane" aria-label="Chat">
+    <div class="chat-bar">
+      <span class="kicker"><span class="slashes" aria-hidden="true">//</span> Inbox</span>
+      <span id="chat-count" class="count"></span>
+      <span id="updates-pill" class="updates-pill" role="status" hidden></span>
+      <span class="sp"></span>
+      <button id="btn-compact" class="ghost small" title="Save what matters to memory, summarise the conversation and keep only the last 3 messages"><span data-icon="minimize-2"></span>Compact</button>
+      <button id="btn-clear" class="ghost small" title="Clear all messages and start a fresh conversation, without saving anything to memory"><span data-icon="eraser"></span>Clear</button>
+    </div>
+    <!-- k-follow: the list follows new messages only at the bottom; scrolled up, a "Jump to latest" pill shows (web/kit/live.js). -->
+    <div class="k-follow messages-wrap"><div id="messages" class="messages"></div></div>
+    <div id="thinking" class="thinking" hidden></div>
+    <form id="composer" class="composer">
+      <div id="attachments" class="attachments"></div>
+      <div id="compose-note" class="compose-note" role="status" aria-live="polite" hidden></div>
+      <div class="composer-row">
+        <label class="attach" title="Attach files"><input id="file" type="file" multiple hidden><span data-icon="paperclip"></span><span class="ts-visually-hidden">Attach files</span></label>
+        <div class="prompt">
+          <span class="caret" aria-hidden="true">›</span>
+          <textarea id="input" rows="1" placeholder="Ask anything…  (Enter to send, Shift+Enter for a new line)" aria-label="Message"></textarea>
+        </div>
+        <button id="send" type="submit" class="primary"><span data-icon="send"></span><span class="lbl">Send</span></button>
+      </div>
+    </form>
+  </section>
+  <div class="splitter" id="splitter" title="Drag to resize"></div>
+  <section class="canvas" id="canvas-pane" aria-label="Canvas">
+    <nav class="tabs">
+      <div id="item-tabs" class="item-tabs"></div>
+      <div id="view-chip" class="view-chip" hidden></div>
+      <button id="btn-review" type="button" class="tab-act" title="Review mode: the item full screen (R)" aria-label="Review mode" aria-pressed="false"><span data-icon="scan-eye"></span></button>
+    </nav>
+    <div id="canvas-body" class="canvas-body"></div>
+  </section>
+</main>
+<!-- Review mode: the agent's status as a small dot, bottom left (hover or tap for a label). -->
+<div id="review-dock" class="review-dock">
+  <button id="status-blob" type="button" class="status-blob" data-s="off" aria-expanded="false" aria-controls="blob-label" aria-label="Status"><span class="core"></span></button>
+  <div id="blob-label" class="blob-label" role="status" aria-live="polite"></div>
+</div>
+<div id="voice-overlay" class="voice-overlay" hidden></div>
+<div id="toast" class="toast" hidden role="status"></div>
+<div id="tv-line" class="tv-line" hidden aria-live="polite"></div>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>

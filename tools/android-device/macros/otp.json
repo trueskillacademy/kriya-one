@@ -1,0 +1,22 @@
+{
+  "app": "otp",
+  "about": "One-time codes between apps.",
+  "macros": {
+    "relay": {
+      "version": 1,
+      "aliases": ["otp_relay"],
+      "description": "Wait (up to {wait_s} s) for a new SMS code from {sender_prefix}, different from the last one seen, then send it to {contact} on WhatsApp with whatsapp.send_message (gated: the approved run sends the same code).",
+      "params": {
+        "sender_prefix": { "required": true, "description": "the start of the SMS sender's name" },
+        "contact": { "required": true, "description": "the WhatsApp chat's name exactly" },
+        "wait_s": { "required": false, "default": "120", "description": "how long to wait for a new code (≤ 600)" }
+      },
+      "returns": ["code"],
+      "steps": [
+        { "id": "wait_code", "wait_new": { "macro": "messages.latest_otp", "with": { "sender_prefix": "{sender_prefix}" }, "value": "code", "key": "otp:{sender_prefix}" },
+          "timeout_s": "{wait_s}", "every_s": 3 },
+        { "id": "send", "call": "whatsapp.send_message", "with": { "contact": "{contact}", "text": "{code}" } }
+      ]
+    }
+  }
+}

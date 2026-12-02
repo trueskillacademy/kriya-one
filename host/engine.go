@@ -1,0 +1,325 @@
+package main
+
+// Engine jobs (Kriya One 0.4.7, N10): a host worker on Codex CLI or on the Antigravity CLI (agy) on this machine, run
+// the way the launchpad runs them on its own host (launchpad/server/codexhost.ts, agyhost.ts): one turn at a time, each
+// one `codex exec --json` (then `exec resume <thread>`) or one `agy … --output-format stream-json --print=`, the prompt
+// on stdin, its JSONL events to turn.jsonl, its stderr to turn.err, and turn.exit written last (present = the turn is
+// over). Kriya writes the files the session reads (Codex: config.toml and AGENTS.md in the job's own CODEX_HOME; agy:
+// mcp_config.json and the rule files in the job's own HOME) and follows the turn with enginestate. The turn runs in
+// the job supervisor (jobd.go, kind "engine"), so it outlives a restart of this service; jobkill stops it.
+//
+// The engine is this machine's own, signed in by its owner. Its sign-in is never read: Codex's auth.json is linked
+// into the job's CODEX_HOME (a login Codex refreshed is moved back after the turn); agy's HOME links every entry of
+// the real home but its own .gemini/config and rule files, as agyproto.ts turnScript does.
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+)
+
+var (
+	reThread     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	reEngModel   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/()+\[\]-]{0,79}$`)
+	reHWToken    = regexp.MustCompile(`^[A-Za-z0-9_-]{20,128}$`)
+	reAgyRule    = regexp.MustCompile(`^agy/\.gemini/config/rules/kriya-\d{1,2}\.md$`)
+	engineEffort = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+)
+
+// engineFiles: the files Kriya may write for an engine job, relative to its state folder.
+var engineFiles = map[string]map[string]bool{
+	"codex": {"codex/config.toml": true, "codex/AGENTS.md": true},
+	"agy":   {"agy/.gemini/config/mcp_config.json": true, "agy/.gemini/GEMINI.md": true},
+}
+
+// engineJobs: whether this machine runs engine jobs (not on Windows yet: agy's own HOME is a tree of symlinks, and
+// Codex's sign-in a linked file, which Windows allows only with Developer Mode or as an administrator).
+func engineJobs() bool { return runtime.GOOS != "windows" }
+
+const engineWindows = "Codex and Antigravity host workers don't run on Windows machines yet; use Claude Code (harness claude) or a task job there"
+
+// codexAuthDir: where this machine's Codex keeps its sign-in.
+func codexAuthDir() string {
+	if d := os.Getenv("CODEX_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(home(), ".codex")
+}
+
+// engineBin: the engine's CLI here (the last check's path, else a fresh look), and why it can't run a turn now.
+func engineBin(c *Config, id string) (string, error) {
+	label := map[string]string{"codex": "Codex", "agy": "Antigravity"}[id]
+	var known *EngineInfo
+	for _, e := range enginesInfo(c) {
+		if e.ID == id {
+			e := e
+			known = &e
+		}
+	}
+	p := ""
+	if known != nil && known.Found {
+		p = known.Path
+	}
+	if p == "" {
+		if id == "codex" {
+			p = findCLI("codex")
+		} else {
+			p = findCLI("agy", "antigravity")
+		}
+	}
+	if p == "" {
+		return "", fmt.Errorf("%s is not installed on this machine: its owner installs the %s CLI there (and signs in), then tries again", label, label)
+	}
+	switch id {
+	case "codex":
+		// The file's presence only, as codexproto.ts turnScript checks it.
+		if !nonEmptyFile(filepath.Join(codexAuthDir(), "auth.json")) {
+			return "", errors.New("Codex is not signed in on this machine: its owner runs `codex login` there, then tries again")
+		}
+	case "agy":
+		if known != nil && known.SignedIn != nil && !*known.SignedIn {
+			return "", errors.New("Antigravity is not signed in on this machine: its owner runs `agy` there and signs in, then tries again")
+		}
+	}
+	return p, nil
+}
+
+// opEngine starts one turn of an engine job: its files, the prompt, then the engine in the supervisor.
+func opEngine(c *Config, a map[string]any) (any, error) {
+	if !engineJobs() {
+		return nil, errors.New(engineWindows)
+	}
+	job, err := jobArg(a)
+	if err != nil {
+		return nil, err
+	}
+	eng := sArg(a, "engine")
+	if engineFiles[eng] == nil {
+		return nil, fmt.Errorf("engine is codex or agy, not %q", eng)
+	}
+	folder, err := inRoot(c, sArg(a, "folder"))
+	if err != nil {
+		return nil, err
+	}
+	prompt := sArg(a, "prompt")
+	if strings.TrimSpace(prompt) == "" || len(prompt) > 1<<20 {
+		return nil, errors.New("the prompt is required (at most 1 MB)")
+	}
+	thread := sArg(a, "threadId")
+	if thread != "" && !reThread.MatchString(thread) {
+		return nil, errors.New("bad thread id")
+	}
+	model, effort := sArg(a, "model"), sArg(a, "effort")
+	if model != "" && !reEngModel.MatchString(model) {
+		return nil, fmt.Errorf("%q isn't a model name", model)
+	}
+	if effort != "" && !engineEffort[effort] {
+		return nil, fmt.Errorf("bad effort %q", effort)
+	}
+	token := sArg(a, "token")
+	if !reHWToken.MatchString(token) {
+		return nil, errors.New("bad worker token")
+	}
+	bin, err := engineBin(c, eng)
+	if err != nil {
+		return nil, err
+	}
+	dir := jobDir(job)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(dir, 0o700)
+	// A turn still running (Kriya restarted it): ended first, as a new tmux session replaces the old one.
+	if jobAlive(job) {
+		_, _ = jobCall(job, jobReq{Op: "kill"})
+		for i := 0; i < 100 && jobAlive(job); i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if eng == "agy" {
+		_ = os.RemoveAll(filepath.Join(dir, "agy", ".gemini", "config", "rules"))
+	}
+	files, _ := a["files"].([]any)
+	for _, f := range files {
+		m, _ := f.(map[string]any)
+		name := sArg(m, "name")
+		if !engineFiles[eng][name] && !(eng == "agy" && reAgyRule.MatchString(name)) {
+			return nil, fmt.Errorf("file %q is not allowed", name)
+		}
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(p, []byte(sArg(m, "content"))); err != nil {
+			return nil, err
+		}
+	}
+	for _, n := range []string{"turn.exit", "turn.jsonl", "turn.err"} {
+		_ = os.Remove(filepath.Join(dir, n))
+	}
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return nil, fmt.Errorf("can't create %s: %v", folder, err)
+	}
+	if _, err := inRoot(c, folder); err != nil {
+		return nil, err
+	}
+	sp := jobSpec{Kind: "engine", Dir: folder, Stdout: filepath.Join(dir, "turn.jsonl"), Stderr: filepath.Join(dir, "turn.err"), ExitFile: filepath.Join(dir, "turn.exit")}
+	env := append(jobEnv(), "HW_STATE="+dir, "HW_ID="+job)
+	switch eng {
+	case "codex":
+		ch := filepath.Join(dir, "codex")
+		if err := os.MkdirAll(ch, 0o700); err != nil {
+			return nil, err
+		}
+		auth := filepath.Join(codexAuthDir(), "auth.json")
+		link := filepath.Join(ch, "auth.json")
+		_ = os.Remove(link)
+		if err := os.Symlink(auth, link); err != nil {
+			return nil, fmt.Errorf("can't link Codex's sign-in into the job: %v", err)
+		}
+		sp.AuthFile, sp.AuthLink = auth, link
+		sp.Stdin = filepath.Join(dir, "prompt.txt")
+		if err := writeFileAtomic(sp.Stdin, []byte(prompt)); err != nil {
+			return nil, err
+		}
+		sp.Argv = []string{bin, "exec", "--json", "--skip-git-repo-check"}
+		if thread != "" {
+			sp.Argv = append(sp.Argv, "resume", thread)
+		}
+		sp.Argv = append(sp.Argv, "-")
+		env = append(env, "CODEX_HOME="+ch, "HW_TOKEN="+token)
+	case "agy":
+		h := filepath.Join(dir, "agy")
+		if err := os.MkdirAll(filepath.Join(h, ".gemini", "config"), 0o700); err != nil {
+			return nil, err
+		}
+		_ = os.Chmod(h, 0o700)
+		real := home()
+		_ = os.MkdirAll(filepath.Join(real, ".gemini", "antigravity-cli"), 0o700)
+		if err := linkEntries(real, h, map[string]bool{".gemini": true}); err != nil {
+			return nil, err
+		}
+		if err := linkEntries(filepath.Join(real, ".gemini"), filepath.Join(h, ".gemini"), map[string]bool{"config": true, "GEMINI.md": true, "AGENTS.md": true}); err != nil {
+			return nil, err
+		}
+		sp.Stdin = filepath.Join(dir, "prompt.jsonl")
+		if err := writeFileAtomic(sp.Stdin, []byte(prompt)); err != nil {
+			return nil, err
+		}
+		sp.Argv = []string{bin, "--output-format", "stream-json", "--input-format", "stream-json", "--dangerously-skip-permissions"}
+		if model != "" {
+			sp.Argv = append(sp.Argv, "--model", model)
+		}
+		if effort != "" {
+			sp.Argv = append(sp.Argv, "--effort", effort)
+		}
+		if a["sandbox"] == true {
+			sp.Argv = append(sp.Argv, "--sandbox")
+		}
+		if thread != "" {
+			sp.Argv = append(sp.Argv, "--conversation", thread)
+		}
+		sp.Argv = append(sp.Argv, "--print=")
+		env = append(withoutEnv(env, "HOME"), "HOME="+h, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	}
+	sp.Env = env
+	if err := spawnJobd(job, sp); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "stateDir": dir, "startedAt": time.Now().UTC().Format(time.RFC3339)}, nil
+}
+
+func withoutEnv(env []string, k string) []string {
+	out := env[:0:0]
+	for _, e := range env {
+		if !strings.HasPrefix(e, k+"=") {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// linkEntries links every entry of from into to (but those in skip, and those already there), like agyproto.ts.
+func linkEntries(from, to string, skip map[string]bool) error {
+	ents, err := os.ReadDir(from)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range ents {
+		n := e.Name()
+		if skip[n] {
+			continue
+		}
+		dst := filepath.Join(to, n)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(from, n), dst); err != nil {
+			return fmt.Errorf("can't link %s into the job's home: %v", n, err)
+		}
+	}
+	return nil
+}
+
+// codexAuthBack: Codex replaced the linked sign-in with a refreshed one: that is the login now (codexproto.ts).
+func codexAuthBack(auth, link string) {
+	st, err := os.Lstat(link)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+		return
+	}
+	if os.Rename(link, auth) == nil {
+		_ = os.Symlink(auth, link)
+	}
+}
+
+// opEngineState: a turn as Kriya follows it: turn.jsonl from `offset` (base64, at most 512 KB a call; `tail` > 0
+// reads its last `tail` bytes instead), whether it still runs, turn.exit, and the end of turn.err.
+func opEngineState(a map[string]any) (any, error) {
+	job, err := jobArg(a)
+	if err != nil {
+		return nil, err
+	}
+	dir := jobDir(job)
+	out := map[string]any{"exists": false, "running": jobAlive(job), "size": 0, "offset": 0, "chunk": "", "exit": nil, "stderr": ""}
+	if _, err := os.Stat(dir); err == nil {
+		out["exists"] = true
+	}
+	off := int64(0)
+	if n, ok := a["offset"].(float64); ok && n > 0 {
+		off = int64(n)
+	}
+	if f, err := os.Open(filepath.Join(dir, "turn.jsonl")); err == nil {
+		defer f.Close()
+		st, _ := f.Stat()
+		size := st.Size()
+		if t, ok := a["tail"].(float64); ok && t > 0 {
+			off = max(0, size-int64(min(t, 1<<20)))
+		}
+		if off > size {
+			off = 0
+		}
+		_, _ = f.Seek(off, io.SeekStart)
+		b, _ := io.ReadAll(io.LimitReader(f, 512<<10))
+		out["size"], out["offset"], out["chunk"] = size, off, base64.StdEncoding.EncodeToString(b)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "turn.exit")); err == nil {
+		out["exit"] = strings.TrimSpace(string(b))
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "turn.err")); err == nil {
+		if len(b) > 8<<10 {
+			b = b[len(b)-8<<10:]
+		}
+		out["stderr"] = string(b)
+	}
+	return out, nil
+}

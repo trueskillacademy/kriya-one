@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Android phone</title>
+<script src="/_upa/bridge.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Roboto+Slab:wght@600;700&display=swap">
+<link rel="icon" href="kriya-favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="brand-tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <img class="mark" src="kriya-mark-white.svg" alt="">
+  <div class="brand"><div class="name"><span id="name">Android phone</span> <span id="kind" class="kind" hidden title="Your own phone, through the Kriya app's agent mode">REAL PHONE</span></div><div class="sub" id="sub">connecting…</div></div>
+  <span class="grow"></span>
+  <label class="gsel" id="groundwrap" title="How the assistant finds things on the screen"><span class="glabel">grounding</span><select id="ground" aria-label="Grounding model"><option>…</option></select></label>
+  <span id="audio" class="audio"><button id="spk" type="button" class="spk" aria-pressed="false" title="Play the phone's sound here">🔇</button><input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume" title="Volume"></span>
+  <button id="disc" class="ctl disc" type="button" hidden title="Drop the Wi-Fi connection to your phone (the assistant can't use it until you connect again)">Disconnect phone</button>
+  <button id="ctl" class="ctl" type="button" title="Your taps, swipes and typing go to the phone">Take control</button>
+</header>
+
+<div id="inj" class="inj" role="alert" hidden><span id="injtext"></span></div>
+<div id="sec" class="inj sec" role="status" hidden>🔒 A protected screen (payment, PIN or password): the assistant leaves it to you.</div>
+
+<main id="stage" class="stage" tabindex="0">
+  <div id="phone" class="phone">
+    <canvas id="screen" width="720" height="1280" aria-label="Live view of the phone"></canvas>
+    <div id="marks" class="marks"></div>
+    <div id="over" class="over show"><div class="overbox"><span id="overtext">Connecting to the phone…</span><button id="power" class="pbtn" type="button" hidden>Start the phone</button>
+      <form id="pair" class="pair" hidden autocomplete="off" novalidate>
+        <div class="pairhelp">On the phone: Settings → System → Developer options → <b>Wireless debugging</b> → <b>Pair device with pairing code</b>.</div>
+        <label>Wi-Fi pairing code <input id="pcode" name="code" inputmode="numeric" maxlength="9" placeholder="123456"></label>
+        <label>IP address &amp; port (under the code) <input id="phost" name="host" placeholder="10.0.0.20:37123"></label>
+        <label>IP address &amp; port on the Wireless debugging screen <span class="dim">(only if asked)</span> <input id="pconn" name="connect" placeholder="10.0.0.20:41234"></label>
+        <button class="pbtn" type="submit">Pair your phone</button>
+      </form>
+      <button id="bconn" class="pbtn" type="button" hidden>Connect</button></div></div>
+  </div>
+</main>
+
+<nav class="keys" aria-label="Android buttons">
+  <button id="kback" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5 7 12l9 7z"/></svg></button>
+  <button id="khome" type="button" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg></button>
+  <button id="krecents" type="button" title="Recent apps" aria-label="Recent apps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+</nav>
+
+<footer class="status">
+  <span id="live" class="live" title="Live stream">LIVE</span>
+  <span id="action" class="action">Waiting for the first action…</span>
+  <span id="stats" class="stats" title="Frames per second · your last input to the next frame"></span>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

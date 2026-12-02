@@ -1,0 +1,174 @@
+/* Kriya One's header extras (web/onechrome.js), on the chat page and the settings page (both: header.top). Linked
+   only in Kriya One (server/brand.ts pwaHead). */
+
+/* A slimmer bar on the chat page (style.css: 56px). */
+html:root { --bar-h: 48px; --chat-w: clamp(420px, 27vw, 720px); } /* the chat: a wider default on a wide window */
+
+/* The engine and quota chips. Colours follow the header's own (currentColor), so both pages' bars suit them. */
+header.top .chips { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+header.top button.one-quota .qword { font-weight: 400; opacity: .8; margin-right: -2px; }
+header.top button.one-quota .qreset { margin-left: -4px; }
+header.top button.one-engine, header.top button.one-quota {
+  display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 300px;
+  height: 28px; min-height: 28px; padding: 0 10px; border-radius: 999px; cursor: pointer;
+  font: 500 12px/1 var(--mono, var(--ts-font-mono, ui-monospace, monospace)); white-space: nowrap; color: inherit;
+  background: color-mix(in srgb, currentColor 7%, transparent); border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+header.top button.one-engine:hover, header.top button.one-quota:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+header.top button.one-engine b, header.top button.one-quota b { font: inherit; font-weight: 500; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
+header.top button.one-engine .icon { width: 14px; height: 14px; flex: none; opacity: .8; }
+/* 0.4.4 U5: the engine's logo and a short name ("Hydrogen · low"); the full "Antigravity · gemini-4-hydrogen-low"
+   slides out over it (#one-engine-full in <body>, at the chip's place: web/onechrome.js) on hover, focus, an open menu
+   or a first tap. */
+header.top button.one-engine { padding-left: 8px; }
+header.top button.one-engine .engine-logo { width: 16px; height: 16px; flex: none; }
+.one-engine-full {
+  position: fixed; z-index: 1001; box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; padding-right: 12px;
+  border-radius: 999px; white-space: nowrap; pointer-events: none; font: 500 12px/1 var(--mono, var(--ts-font-mono, ui-monospace, monospace));
+  background: var(--bar-bg, var(--ts-surface, #fff)); border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .28);
+  visibility: hidden; opacity: 0; clip-path: inset(0 100% 0 0 round 999px);
+  transition: clip-path .22s var(--ts-ease-out, ease-out), opacity .12s, visibility 0s .22s;
+}
+.one-engine-full.show { visibility: visible; opacity: 1; clip-path: inset(0 0 0 0 round 999px); transition: clip-path .22s var(--ts-ease-out, ease-out), opacity .12s; }
+.one-engine-full .engine-logo { width: 16px; height: 16px; flex: none; }
+@media (prefers-reduced-motion: reduce) { .one-engine-full, .one-engine-full.show { transition: none; } }
+
+/* 0.4.4 U5/U7: the chat bar keeps Help, Settings, the chips, the status dot, Interrupt and full screen. Restart,
+   spoken replies, beeps and the theme are in the ⋯ menu (app.js oneAppControls); Talk is the mic in the message box
+   (web/composermic.js). The buttons stay in the page (hidden): their keys and the menu use them. */
+header.top .top-actions :is(#btn-talk, #btn-speak, #btn-cue, #btn-restart, #btn-theme) { display: none !important; }
+/* The voice's small status dot: amber with a problem (its words are the tooltip), red while listening, blue while
+   it transcribes or loads (data-mic: web/composermic.js). */
+header.top .top-actions #voice-status { display: inline-block !important; width: 8px; height: 8px; margin: 0 6px; padding: 0; border-radius: 50%; font-size: 0; overflow: hidden; flex: none; background: var(--ts-amber, #E8A33D); }
+header.top .top-actions #voice-status[hidden]:not([data-mic="listening"], [data-mic="transcribing"], [data-mic="loading"]) { display: none !important; }
+header.top .top-actions #voice-status[data-mic="listening"] { background: var(--ts-danger, #da6c73); animation: beacon 1.2s var(--ts-ease-in, ease-in) infinite; }
+header.top .top-actions #voice-status:is([data-mic="transcribing"], [data-mic="loading"]) { background: var(--bar-accent, #6ea8ff); }
+/* U8: the dot agrees with the mic. Blue while the voice loads (also the speech model, after the mic is ready), green
+   for the moment "Voice ready" shows, amber (above) for a problem or a failed load. */
+header.top .top-actions #voice-status.loading:not(.failed) { background: var(--bar-accent, #6ea8ff); }
+header.top .top-actions #voice-status.ready:not(.failed) { background: var(--ts-success, #3fb950); }
+
+/* 0.4.4 U7: the mic inside the message box, left of Send. The box keeps its width (the text area gives way). */
+.composer .prompt .cmic {
+  position: relative; flex: none; align-self: flex-end; display: grid; place-items: center;
+  width: 32px; height: 32px; min-height: 32px; margin: 3px -6px 3px 0; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--ts-text-muted); cursor: pointer;
+}
+.composer .prompt .cmic:hover { color: var(--ts-link); background: color-mix(in srgb, var(--ts-primary) 10%, transparent); }
+.composer .prompt .cmic .icon { width: 18px; height: 18px; }
+.composer .prompt .cmic .cmic-ring { position: absolute; inset: 1px; border-radius: 50%; pointer-events: none; }
+.composer .prompt .cmic[data-state="listening"] { background: var(--ts-danger, #da6c73); color: #fff; animation: rec 1.2s ease-in-out infinite; }
+.composer .prompt .cmic:is([data-state="transcribing"], [data-state="loading"]:not(.has-progress)) .cmic-ring { border: 2px solid color-mix(in srgb, var(--ts-primary) 25%, transparent); border-top-color: var(--ts-primary); animation: cmic-spin .9s linear infinite; }
+.composer .prompt .cmic[data-state="loading"].has-progress .cmic-ring {
+  background: conic-gradient(var(--ts-primary) calc(var(--p) * 360deg), color-mix(in srgb, var(--ts-primary) 18%, transparent) 0);
+  mask: radial-gradient(circle, transparent 12px, #000 12.5px); -webkit-mask: radial-gradient(circle, transparent 12px, #000 12.5px);
+}
+.composer .prompt .cmic:is([data-state="loading"], [data-state="transcribing"]) .icon { opacity: .55; }
+@keyframes cmic-spin { to { transform: rotate(360deg); } }
+header.top button.one-quota.none { opacity: .6; }
+header.top button.one-quota.busy { opacity: .5; }
+header.top button.one-quota .qmini { position: relative; flex: none; width: 34px; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, currentColor 18%, transparent); }
+header.top button.one-quota .qmini::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--ts-success, #1EA36B); border-radius: 2px; }
+header.top button.one-quota.low { border-color: color-mix(in srgb, var(--ts-amber, #E8A33D) 65%, transparent); }
+header.top button.one-quota.low .qmini::after { background: var(--ts-amber, #E8A33D); }
+header.top button[hidden] { display: none !important; }
+/* The phone bar hides chips it doesn't know (style.css); these two stay. */
+header.top .master .chips > button.chip:not([hidden]) { display: inline-flex !important; }
+/* The chat bar: Claude Code keeps its own model chip (it switches without a restart: web/modelmenu.js); for another
+   engine this chip replaces the harness chip ("on Antigravity · …"). */
+header.top .top-actions #one-engine[data-engine="claude"] { display: none; }
+header.top:has(#one-engine:not([hidden]):not([data-engine="claude"])) .master .chip.harness-alt { display: none; }
+
+/* The engine chip's menu. */
+.one-menu {
+  position: fixed; z-index: 1000; width: min(320px, calc(100vw - 16px)); max-height: min(70vh, 520px); overflow: auto;
+  display: grid; gap: 2px; padding: 6px; border-radius: 12px;
+  background: var(--ts-surface, #fff); color: var(--ts-text, #111); border: 1px solid var(--ts-border-strong, #ccc);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .25); font: 14px/1.35 var(--ts-font-sans, system-ui, sans-serif);
+}
+.one-menu-head { padding: 6px 8px; font-size: 12px; font-weight: 600; color: var(--ts-text-muted, #666); }
+.one-menu-list { display: grid; gap: 2px; }
+.one-menu-list button {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: auto; min-height: 34px; padding: 6px 8px; text-align: left;
+  border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 500; cursor: pointer;
+}
+.one-menu-list button:hover, .one-menu-list button:focus-visible { background: color-mix(in srgb, var(--ts-primary, #2346d0) 12%, transparent); }
+.one-menu-list button[aria-checked="true"] { font-weight: 700; }
+.one-menu-list .icon { width: 16px; height: 16px; flex: none; }
+.one-menu-note { margin: 0; padding: 0 8px; font-size: 12px; color: var(--ts-text-muted, #666); }
+.one-menu-note:empty { display: none; }
+.one-menu-note.err { color: var(--ts-danger, #c0392b); }
+.one-menu-note.ok { color: var(--ts-success, #1EA36B); }
+.one-menu-more { padding: 6px 8px; font-size: 12px; color: var(--ts-text-muted, #666); border-top: 1px solid var(--ts-border, #ddd); margin-top: 4px; }
+
+header.top .qreset { white-space: nowrap; }
+/* Narrow (the chat bar's phone layout): the engine chip is its logo and short name, the quota its %. */
+@media (max-width: 800px) {
+  header.top .master button.one-quota .qreset, header.top .master button.one-quota .qword { display: none; }
+  header.top .master button.one-engine { padding: 0 8px 0 6px; gap: 4px; max-width: 150px; }
+}
+@media (max-width: 520px) {
+  header.top button.one-engine { max-width: 210px; }
+  /* A phone: the engine's logo alone; a tap slides its full name out, a second tap opens the menu. */
+  header.top .master button.one-engine .eng-short { display: none; }
+  header.top .master button.one-engine { padding: 0 5px; }
+  header.top .qreset { display: none; }
+  header.top .master .chips { gap: 4px; }
+  header.top .master button.one-quota { padding: 0 7px; font-size: 11px; }
+  header.top .master button.one-engine { padding: 0 6px; }
+  header.top .master button.one-quota .qmini { display: none; }
+}
+
+/* Installed app with the title bar's space (manifest display_override: window-controls-overlay; Chrome/Edge's "Hide
+   title bar" chevron): the header is the title bar. It keeps clear of the window's own buttons (the title bar area:
+   the OS buttons are right of it on Windows/Linux, left of it on macOS), its empty space drags the window, and what's
+   clickable in it doesn't. --tb-x/--tb-w/--tb-h come from web/onechrome.js on every geometrychange (the same rect as
+   env(titlebar-area-*), which they fall back to). */
+@media (display-mode: window-controls-overlay) {
+  header.top {
+    padding-left: max(12px, calc(var(--tb-x, env(titlebar-area-x, 0px)) + 10px));
+    padding-right: max(12px, calc(100vw - var(--tb-x, env(titlebar-area-x, 0px)) - var(--tb-w, env(titlebar-area-width, 100vw)) + 8px));
+    min-height: max(var(--tb-h, env(titlebar-area-height, 0px)), 40px);
+    -webkit-app-region: drag; app-region: drag;
+  }
+}
+html[data-wco="on"] header.top {
+  padding-left: max(12px, calc(var(--tb-x, env(titlebar-area-x, 0px)) + 10px));
+  padding-right: max(12px, calc(100vw - var(--tb-x, env(titlebar-area-x, 0px)) - var(--tb-w, env(titlebar-area-width, 100vw)) + 8px));
+  min-height: max(var(--tb-h, env(titlebar-area-height, 0px)), 40px);
+  -webkit-app-region: drag; app-region: drag;
+}
+html[data-wco="on"] header.top :is(button, a, input, select, textarea, [role="tab"], [role="button"], .chip, .pill),
+html[data-wco="on"] header.top .master > * {
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
+@media (display-mode: window-controls-overlay) {
+  header.top button, header.top a, header.top input, header.top select, header.top textarea,
+  header.top [role="tab"], header.top [role="button"], header.top .chip, header.top .pill, header.top .master > * {
+    -webkit-app-region: no-drag; app-region: no-drag;
+  }
+}
+
+/* The one-time tip in the installed app while its title bar is shown (web/onechrome.js showTip). */
+.one-wco-tip {
+  position: fixed; z-index: 1000; top: calc(var(--bar-h, 48px) + 8px); right: 12px; max-width: min(420px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 10px;
+  background: var(--ts-surface, #fff); color: var(--ts-text, #111); border: 1px solid var(--ts-border-strong, #ccc);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 13px/1.35 var(--ts-font-sans, system-ui, sans-serif);
+}
+.one-wco-tip-x {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer;
+  font: 18px/1 var(--ts-font-sans, system-ui, sans-serif); opacity: .7;
+}
+.one-wco-tip-x:hover { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }
+
+/* The voice warning chip (web/voicechip.js, 0.4.5 N4b): the kit's "down" chip (web/kit/kit.css), sized for the header. */
+header.top button.one-voicewarn.k-chip {
+  flex: 0 1 auto; min-width: 0; max-width: 260px; height: 28px; min-height: 28px; padding: 0 10px; gap: 6px;
+  font: 500 12px/1 var(--mono, var(--ts-font-mono, ui-monospace, monospace));
+  /* the kit's "down" colours, kept over the header's own .master .chip look */
+  color: var(--ts-danger); background: var(--ts-danger-bg); border-color: color-mix(in srgb, var(--ts-danger) 35%, transparent);
+}
+header.top button.one-voicewarn[hidden] { display: none; }
+header.top button.one-voicewarn b { font: inherit; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

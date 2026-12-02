@@ -1,0 +1,72 @@
+#!/bin/bash
+# Root installs that survive a container recreate. The agent runs it with sudo (the only command it may sudo):
+#   sudo upa-install apt <package>…           install Ubuntu packages; remembered in /agent/.provision/apt.txt and
+#                                             their .debs kept in /agent/.provision/apt-cache
+#   sudo upa-install script <name> < file.sh  save a root setup script as /agent/.provision/root.d/<name>.sh and run it
+#   sudo upa-install remove-script <name>     forget one
+#   sudo upa-install list                     what is provisioned
+# The entrypoint replays all of it on every start (`upa-install replay`). Nothing run from here can change the
+# firewall (the entrypoint drops NET_ADMIN for everything it starts).
+set -euo pipefail
+P="${UPA_HOME:-/agent}/.provision"
+CACHE="$P/apt-cache"
+die() { echo "upa-install: $*" >&2; exit 2; }
+[ "$(id -u)" = 0 ] || die "run it with sudo: sudo upa-install $*"
+install -d -o root -g root -m 755 "$P" "$CACHE" "$CACHE/partial" "$P/root.d"
+touch "$P/apt.txt" && chown root:root "$P/apt.txt" && chmod 644 "$P/apt.txt"
+
+APT_OPTS=(-y --no-install-recommends -o "Dir::Cache::archives=$CACHE" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+missing() { for p in "$@"; do dpkg-query -W -f='${Status}\n' "$p" 2>/dev/null | grep -q '^install ok installed$' || echo "$p"; done; }
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  apt)
+    [ $# -gt 0 ] || die "usage: sudo upa-install apt <package>…"
+    for p in "$@"; do [[ "$p" =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] || die "not a package name: $p"; done
+    apt-get update -qq
+    apt-get install "${APT_OPTS[@]}" "$@"
+    for p in "$@"; do grep -qxF "$p" "$P/apt.txt" || echo "$p" >> "$P/apt.txt"; done
+    chmod 644 "$CACHE"/*.deb 2>/dev/null || true
+    echo "upa-install: installed $*; replayed on every start"
+    ;;
+  script)
+    name="${1:-}"
+    [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,40}$ ]] || die "usage: sudo upa-install script <name> < script.sh  (name: lowercase letters, digits, - and _)"
+    f="$P/root.d/$name.sh"
+    cat > "$f.tmp"
+    [ -s "$f.tmp" ] || { rm -f "$f.tmp"; die "empty script (pass it on stdin)"; }
+    chown root:root "$f.tmp" && chmod 644 "$f.tmp" && mv -f "$f.tmp" "$f"
+    echo "upa-install: saved $f; running it now"
+    bash "$f" </dev/null
+    ;;
+  remove-script)
+    name="${1:-}"
+    [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,40}$ ]] || die "usage: sudo upa-install remove-script <name>"
+    rm -f "$P/root.d/$name.sh"
+    echo "upa-install: removed $name (what it changed stays until the container is recreated)"
+    ;;
+  list)
+    echo "apt packages:"; sed 's/^/  /' "$P/apt.txt"
+    echo "root scripts:"; for s in "$P"/root.d/*.sh; do [ -f "$s" ] && echo "  $(basename "$s" .sh)"; done; true
+    ;;
+  replay)
+    # From the entrypoint: install whatever in apt.txt the image lacks, from the kept .debs (offline) first.
+    mapfile -t want < <(grep -E '^[a-z0-9][a-z0-9+.-]{0,99}$' "$P/apt.txt" || true)
+    mapfile -t need < <(missing "${want[@]}")
+    [ ${#need[@]} -gt 0 ] || exit 0
+    echo "[upa] provisioning: installing ${need[*]}" >&2
+    # Only debs root put there (the agent could have left others before the folder became root's).
+    find "$CACHE" -maxdepth 1 -name '*.deb' ! -uid 0 -delete
+    debs=("$CACHE"/*.deb)
+    if [ -e "${debs[0]}" ]; then apt-get install "${APT_OPTS[@]}" "${debs[@]}" >/dev/null 2>&1 || true; fi
+    mapfile -t need < <(missing "${want[@]}")
+    if [ ${#need[@]} -gt 0 ]; then
+      apt-get update -qq && apt-get install "${APT_OPTS[@]}" "${need[@]}"
+    fi
+    ;;
+  *)
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    [ -z "$cmd" ] || exit 2
+    ;;
+esac

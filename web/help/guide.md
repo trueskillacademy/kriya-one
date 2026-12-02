@@ -1,0 +1,466 @@
+This guide describes every part of Kriya One and how to use it. It is part of the app, so it works without the
+internet. New to Kriya? Start with [Getting started](/help). You can also ask the assistant: “how do I …?” — it
+answers and links the right section here.
+
+## The screen
+
+The chat page has four parts:
+
+- **The top bar**: your assistant's status (Ready, Working …), the engine chip (for example *Claude Code · opus*),
+  how much of the conversation's context is used (**ctx**), and the buttons: **Talk**, **Spoken replies** (speaker),
+  **Beeps** (bell), the **Settings menu** (sliders), **Help** (?), **Interrupt**, **Restart**, **Theme** and
+  **Full screen**.
+- **The chat** on the left: your messages, the assistant's replies, progress notes and approval cards, with the
+  message box at the bottom.
+- **The canvas** on the right: what the assistant makes for you, one tab per item. Drag the bar between chat and
+  canvas to resize them.
+- **The ⋯ menu** at the end of the canvas tabs: the views **Workers**, **Tools**, **Memory** and **Terminal**,
+  **Kriya One settings**, and **Review mode**.
+
+On a phone, **Chat** and **Canvas** each fill the screen; the two tabs at the top switch between them. A dot on
+Canvas means something new is there.
+
+## Chat
+
+### Sending a message
+
+Type in the message box and press **Enter**. **Shift+Enter** starts a new line. While the assistant is working the
+Send button reads **Queue**: your message waits and goes in at its next turn. You don't need special commands: say
+what you want in plain words (“compact the conversation”, “switch to Sonnet”).
+
+### What you see in the chat
+
+- **assistant**: its replies. Spoken replies have a small speaker button to play them again.
+- **note**: progress notes it posts while it works.
+- **N steps**: a folded list of what it did (open it to see the steps).
+- **Approval needed**: a card where you approve or ask for changes (see [Approvals](#approvals)).
+- Worker updates, with a link to the worker in the Workers view.
+- **N updates** (next to the message count): things it said on its own later, for example when a worker finished.
+  Press ▶ to hear them or ✕ to dismiss them on every device.
+
+### Compact and Clear
+
+The two buttons above the chat:
+
+- **Compact**: the assistant saves what matters to memory, writes a summary, and keeps only the last 3 messages. It
+  continues from the summary. On the Claude Code engine it also compacts by itself when the context reaches 70 %,
+  between turns.
+- **Clear**: empties the chat and starts a fresh conversation **without** saving anything. Memory, skills, canvas
+  items and workers stay.
+
+### Interrupt and Restart
+
+- **Interrupt** stops the current turn. (On a clicker: hold ▼.)
+- **Restart** restarts the assistant's session; the conversation is kept. Use it if it seems stuck.
+
+### The status in the top bar
+
+**Ready**, **Working**, **Starting**, **Needs attention** or **Exited**; **ctx NN %** is how full the conversation is.
+With a Claude plan you also see the 5-hour and weekly limits, and a pace chip (how much of the week's limit you
+should have used by now). The **usage timers** count your screen time today and since your last break; click them for
+the break reminders.
+
+## Talk and voice
+
+### Talking
+
+- Press **Talk** (or **F8**, which works from anywhere, even while another box has the focus), speak, and press it
+  again to send. A live transcript shows while you talk.
+- **Esc** while recording cancels that recording.
+- **Hands-free**: Settings menu (sliders) → **Listen for my voice**: talk any time and a pause sends it (voice in
+  this browser only).
+- On a presentation clicker the main button (**Tab**) talks too, but only after the browser has seen one of the
+  clicker's own keys (▲ or ▼). On a normal keyboard Tab keeps moving the focus. See [Clicker](#clicker).
+
+### Hearing replies
+
+- What you say gets a spoken answer. The **Spoken replies** button (speaker) turns this on or off; typing makes
+  the conversation silent again.
+- Press the speaker next to a message's time to hear it again.
+- The **Beeps** button (bell) turns the sound cues on or off: a chime when it starts thinking, quiet ticks while it
+  waits. The Settings menu (sliders) has each cue and their volume.
+- With spoken replies on, approvals are announced: “Approval needed: …”.
+
+### Where speech runs
+
+Settings → **Voice & speech** → **Voice**:
+
+- **In this browser** (the default): speech recognition and the voice run on your own device. The models download
+  once; **Download now** gets them ahead of time. Speech-to-text is **Automatic** on a new install: each browser gets
+  the model that suits it: **Moonshine base**, or **Fluid Speech Mini** on a Mac with Apple silicon (Whisper when the
+  language you speak isn't English). The four English models, lightest first: **Moonshine tiny**, **Moonshine base**
+  (recommended), **Fluid Speech Mini** (about 300 MB: try it if your computer has a strong GPU) and **Parakeet
+  Ultra** (about 500 MB, the most accurate; heavy: it may slow other pages). The two heavier ones are never picked
+  for you outside a Mac: choose them yourself. They load on your first take, not with the page, and let go of the GPU
+  after about two minutes without one. If a heavy model takes more than half a second per second of speech here (or
+  stalls), the card and the voice overlay say so, with a switch to Moonshine base. If you chose a model before, it stays, and the
+  card says when a better one is available for this computer (**Use the recommended model**).
+- **Voice servers**: your own speech-to-text and text-to-speech servers (added in
+  [Models & services](#models-and-services)), with a voice picker and **Test**. While one of them is down, this
+  browser's voice stands in for it (**When a voice server is down, use this browser's voice**, on by default): the
+  voice overlay and the title bar say so, and your servers are used again as soon as they answer.
+- **Off**: type only.
+
+**Vocabulary** holds names and words speech recognition should get right (and what they are misheard as). The
+assistant may suggest one; it is added only when you approve. The microphone needs HTTPS or this computer itself
+(see [Other devices (HTTPS)](#other-devices-https)).
+
+### The Settings menu (sliders)
+
+The sliders button in the top bar opens a menu: **Voice audio** (compressed or WAV, for slow connections),
+**Failed recordings…** (voice messages that weren't sent: resend or save them), **Voice feedback** (the cues),
+**Updates** (read updates aloud, auto-play), **Hands-free**, **Clicker…**, **Clicker playground…**, **TV layout**, and
+**Update / reload app**.
+
+## Canvas
+
+### Tabs and versions
+
+Everything the assistant makes for you opens on the canvas: a page, a document, a report, an image, a PDF, a web
+address or an app. Each item has its own tab:
+
+- A **vN** badge means it has several versions. The item bar above it has a version picker (“v2 · shorter intro”).
+  Only the newest 5 versions are kept, plus any you reviewed or approved.
+- A **dot** on a tab means it waits for your approval.
+- **×** closes a tab.
+- The item bar also has **Point** (see below), **Reload** and **Open** (in a new browser tab).
+
+When you ask for a change, the assistant publishes the next version of the same item; it shows by itself.
+
+### Canvas apps
+
+A canvas item can be a small web app the assistant builds for you: a tracker, a calculator, a form, a dashboard.
+It runs on the canvas, remembers what you do in it (even after a reload), and can have a small server of its own
+when it needs one. An app can send a message to the assistant or ask you to decide something; a decision is always
+confirmed by you in Kriya's own window, never by the page. Kriya's tools have apps too (for example the file
+downloader); the assistant opens them on the canvas when they help.
+
+Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
+
+### Point & say
+
+Press **Point** on the item bar to review an item by pointing: click to drop a numbered pin, or drag to draw a box,
+then type or say what should change for each one. **Send review** sends every pin, its note and a screenshot. The
+assistant replies with a numbered list that matches your pins and publishes a new version. **Last review** shows your
+previous pins again.
+
+### Review mode
+
+Review mode shows one item full screen. Turn it on with the eye button at the end of the tab row, the **R** key, the
+⋯ menu, or ask (“full screen”). Leave it with **Esc**, **R** or the button top right. Switch items with
+**Alt+PageUp** / **Alt+PageDown**. A small dot at the bottom left shows what the assistant is doing; approvals stay on
+screen.
+
+## Approvals
+
+The assistant never sends, publishes, posts, pays or deletes anything without your approval of exactly that
+action. When it needs one:
+
+- an **Approval needed** card appears in the chat,
+- a bar appears under the canvas item it is about, and
+- its tab gets a dot.
+
+To decide:
+
+- Press **Approve** (a comment is optional), or write what should change and press **Request changes**.
+- Or say it: “approve”, “yes, go ahead”, “looks good”, or “request changes: make it shorter”. With several waiting,
+  it asks which one.
+- On a clicker, double-press to answer the item on screen.
+
+Your decision goes straight to the assistant, which carries on. A card may show a ⚠ warning, for example when the
+request comes right after it read an outside web page or email, or goes to a new recipient: read those carefully.
+Each approval can be decided once.
+
+## Memory
+
+The assistant remembers facts about you and your work as small notes (one fact per file), and keeps an index of
+them that it always reads. It saves things by itself as you work, and never saves passwords or secrets.
+
+### Seeing and editing memory
+
+⋯ → **Memory** opens the Memory view on the canvas:
+
+- **Memory**: the index (MEMORY.md) and one file per note. Click one to read it.
+- **Skills**: each skill's SKILL.md (see [Skills](#skills)).
+- **Platform → CLAUDE.md**: the assistant's own instructions (read only).
+
+Edit a file in place and press **Save** (or **Ctrl+S**, **Cmd+S** on a Mac). **Delete** removes a note. **+ New file**
+adds one (`memory/<name>.md`).
+
+### Telling it what to remember
+
+The easiest way: just say it. “Remember that I prefer short answers.” “Forget my old address.” “What do you remember
+about the newsletter?”
+
+## Files and Outputs
+
+### Giving it files
+
+Press the **paperclip** next to the message box, or paste or drag files onto it. They upload as soon as you add
+them (up to 200 MB each), with a progress bar, cancel and retry. A message waits until its files are uploaded.
+
+### Getting results
+
+- Finished work goes to the **Outputs** folder (`/shared/Outputs`), and the reply gives you a link. Click it to open
+  the file (PDFs open in the built-in viewer).
+- On the computer Kriya One runs on, the shared folder is `~/Kriya/<name>/shared` (the default name is
+  *assistant*), so your outputs are in `~/Kriya/<name>/shared/Outputs`.
+- Ask “let me download …” and the assistant opens the **file downloader** on the canvas: previews, **Download**,
+  **Copy link** and **Download all as .zip**. Download links last 7 days and only work for you, signed in.
+
+### Your own folders
+
+Settings → **System** → **Shared folders** lists the folders of your computer the assistant can see under
+`/shared`, each read-only or read & write. To add one, run the command shown there on your computer; Kriya One
+restarts with it.
+
+### File search
+
+Settings → **Code & files** → **File search** finds your files by meaning (“the invoice from March”). It needs your
+own embedding service (add one in Models & services) and you choose which folders are indexed. File text goes only to
+your own service.
+
+## Skills
+
+A **skill** is how the assistant does a recurring job: a short recipe (a folder with a SKILL.md, and sometimes a
+small script) that it follows the next time, so it goes right the first time.
+
+### Seeing your skills
+
+Settings → **Work** → **Skills** lists every skill with where it came from (*learned*, *yours*, *built in*), what
+it does and when it was updated. For each one:
+
+- the **On / Off** switch (off: the assistant leaves it out),
+- **Open**: read or edit it in the Memory view,
+- **Delete**: removes the skill and its folder.
+
+**Let Kriya write new skills as it learns** (on by default): with it off, the assistant uses the skills it has and
+writes new ones only when you ask.
+
+### Adding a skill
+
+- After a job that will come back, say “**remember how to do this**” (or “make a skill for the weekly report”).
+- With learning on, it also writes or improves skills by itself after such jobs.
+- Or write one yourself: ⋯ → Memory → **+ New file** → `skills/<name>/SKILL.md`.
+
+A new skill is on at once. One skill is built in: **write-a-skill** (how to write a good skill).
+
+## Workers
+
+For big or long jobs (research, a batch of edits, a build) the assistant starts **workers**: helpers that work in the
+background while it keeps talking with you. You don't start them yourself; ask (“use a worker to …”) or the
+assistant decides. When one finishes, its result arrives in the chat.
+
+### The Workers view
+
+⋯ → **Workers** (the badge counts the running ones) lists them, newest first. Open one to see:
+
+- its status, the engine and model it runs on, and its cost,
+- its **task**, how it should work and how it must check its work,
+- its **progress** notes and a live view of its session,
+- its **result**: a summary, how it was checked, and links to its **Outputs**,
+- **Message …**: send it a note or an answer, and **Stop**.
+
+Workers on another computer (host workers, see [Devices](#devices)) are listed too, with “on <machine>”, and any
+approvals they need show at the top. While workers run, a watchdog checks on them every few minutes; to change
+it, open the Settings menu (sliders) → **Clicker…**: the dialog has a **Watchdog** section.
+
+Workers normally run on the assistant's engine. Ask for a worker on your local model for simple, mechanical jobs
+(see [Models and services](#models-and-services)).
+
+## Settings
+
+Open the settings from ⋯ → **Kriya One settings** (or the address `/setup`). The page starts with a search box
+(“vault”, “voice”, “phone”: Enter opens the first match) and a tile per category. **Open chat** (top right) goes back.
+You can also ask the assistant to change many settings for you; some changes wait for your approval.
+
+### Assistant
+
+- **Name and brand**: the assistant's name, your business name and a logo.
+- **Engines**: every engine in one list: **Claude Code** (a Claude Pro/Max plan or an Anthropic Console account),
+  **Codex** (ChatGPT Plus/Pro/Business or an OpenAI API key), **Antigravity** (a Google account) and a **Local model**
+  (your own model server; no sign-in), each with its sign-in state and usage. Mark the one the assistant runs on
+  **Default** and press **Use this engine**: Kriya One restarts onto it and the conversation is kept. Open an engine
+  for its model and effort (for the default engine, the assistant's; for the others, what workers get there), its
+  sign-in and sign-out. Sign-in happens with the engine itself; Kriya never sees your password or token. The
+  **Workers use by default** tab picks an engine and model per kind of task.
+
+The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
+**Quota** chip shows the tightest limit left.
+
+### Models and services
+
+- **Services**: the servers Kriya talks to: speech-to-text, text-to-speech, your own language models, embeddings
+  (for file search) and image generation. Add one by its address and Kriya checks what it is. You can also just tell
+  the assistant: “the TTS runs at 10.0.0.20:8178, set it up”. Or, on the computer Kriya One runs on, without the
+  browser: `kriya-one services add 10.0.0.20:8178 --kind tts`, `kriya-one services list`, and
+  `kriya-one voice --mode servers` (`kriya-one help` lists them all).
+- **Local models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
+  Choose what they are used for: workers when you ask, all workers, or the main assistant (the engine).
+
+A local model is private and costs nothing per use, but plans and recovers from mistakes less well: give it bounded,
+routine jobs and keep careful work on a large model.
+
+### Voice and speech
+
+**Voice** (in this browser, your voice servers, or off), the **minimum mic level** for hands-free, and the
+**Vocabulary**. See [Talk and voice](#talk-and-voice).
+
+### Devices
+
+**Phone**, **Desktop and clicker**, **Machines**, **Other devices (HTTPS)**, **This device** (open full screen) and
+**Network** (ports, “Can Kriya reach …?”, a disk soft cap). See [Devices](#devices).
+
+### Security and logins
+
+- **Password**: change your sign-in password.
+- **Secrets**: tokens and keys for tools and the assistant's shell (for example `GH_TOKEN`). Values are never shown
+  again and never reach the chat.
+- **Vault**: logins and other confidential details the assistant's browser types into a web page for you, without
+  the assistant seeing them. The first use in a conversation asks you; every use is logged.
+- **One-time codes**: sign-in codes from email or an authenticator, so the assistant can finish a login.
+
+### Work
+
+**Automations**, the **Task board** and **Skills**. See [Automations and the task
+board](#automations-and-the-task-board) and [Skills](#skills).
+
+### Code and files
+
+**Code tools** (Graphviz diagrams, gortex code intelligence) and **File search**.
+
+### System
+
+- **Version and updates**: the version and **Check for updates**. To update, run the command shown on your
+  computer (`kriya-one rollback` goes back), or press **Update** in **Kriya One Server**.
+
+### Kriya One Server: start, stop and update from your desktop
+
+**Kriya One Server** (next to **Kriya One** on your Desktop and in your apps) opens a small control page in your
+browser, even while Kriya One is stopped: is it running, its version and address, and buttons for **Open Kriya One**,
+**Start**, **Stop**, **Restart**, **Update**, **Logs**, **Settings** (its port and image), **Roll back** and
+**Uninstall** (your data stays). It works on this computer only and closes by itself a few minutes after you close
+the page.
+
+The same from a terminal: `kriya-one open`, `status`, `stop`, `start`, `restart`, `update`, `logs`, `config`,
+`services`, `voice`, `rollback`, `uninstall`, `menu` (all of it as a menu) and `help`. The installer prints this list
+at the end; `kriya-one help --short` shows it again.
+- **Shared folders**: see [Files and Outputs](#files-and-outputs).
+
+## Devices
+
+### Kriya Host: your other computers
+
+Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, Docker,
+services and files) with **host workers**. To join one: **Add a machine**, give it a name, press **Get a join code**
+and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time. Each
+machine shows online or offline, the engines it can run host workers on (Claude Code, Codex, Antigravity), and
+**Remove**. **Ask me before each host worker** makes it ask you first.
+
+**Computer control** (on each machine, Linux for now): switch it on and the assistant can use that computer itself:
+read what is on the screen, click, type and open apps, while you watch. **Stop now** takes control back at once, and
+so does moving the mouse or typing yourself. Typing into a document or a multi-line box adds to it at the cursor; it
+never replaces the text there. Sending, paying, installing or deleting asks you first.
+
+### Phone
+
+Settings → Devices → **Phone**. The Kriya Android app gives you the chat and voice, notifications, approvals, and
+phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press **Pair a phone**, then in the app
+tap **Scan QR code**. No camera? Type the address and paste the device token instead. Optionally, a phone bridge
+through Kriya Host lets the assistant see and tap the phone.
+
+### Desktop and clicker
+
+Settings → Devices → **Desktop and clicker**. On a computer, **install this app** from the browser (Chrome or Edge:
+the install icon in the address bar; the card has an **Install this app** button when the browser offers it): the
+chat in its own window. **⋯ → Install as app** shows how on the device you are using (it is asked once, the first
+time the chat opens after the setup). The installer also leaves a **Kriya One** shortcut on the computer's desktop
+and in its app list; once the app is installed, the shortcut opens the app and its desktop copy removes itself.
+
+For the presenter clicker, **add the machine** under Machines with Kriya Host and `--clicker` on its join command; to
+let the assistant use that computer itself, turn on its **Computer control** there (see
+[Kriya Host](#kriya-host-your-other-computers)). Kriya Desktop, the older desktop app, is retired: its pairing shows
+on this card only while one is still connected.
+
+### Clicker
+
+Any wireless presenter works. The default buttons:
+
+| Clicker | Does |
+|---|---|
+| press (Tab) | talk to the assistant; press again to send |
+| double press | answer the item on screen (“approve …” approves; anything else requests those changes) |
+| ▲ / ▼ | previous / next canvas tab (in Review mode: scroll) |
+| hold ▲ | say the last spoken reply again, or stop speaking |
+| hold ▼ | cancel: the recording, then the speech, then the current turn |
+
+Other presenters: Settings menu (sliders) → **Clicker…** → **Learn a button**, press it, and pick what it does.
+**Clicker playground…** shows what each press would do without doing it. If key presses don't reach the page, Kriya
+Host can read the presenter directly (`kriya-host clicker on`).
+
+### Other devices (HTTPS)
+
+Settings → Devices → **Other devices (HTTPS)**. Other devices (and the microphone on them) need a secure address.
+Choose **This machine only** (the default), **Tailscale**, **My network** (your own certificate; each device trusts
+it once) or **My own domain** (Let's Encrypt through Cloudflare DNS).
+
+## Automations and the task board
+
+### Automations
+
+Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or “when this webhook is called, …”.
+Settings → Work → **Automations** lists them, each with **Run now** and **Pause** / **Resume**; a webhook's secret is
+under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
+
+### Task board
+
+Settings → Work → **Task board**: cards in Inbox, To do, Doing, Review and Done that you and the assistant share. Ask
+it to add, move or comment on cards.
+
+## Tools and Terminal
+
+- ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
+  (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
+- ⋯ → **Terminal** shows the assistant's session as it runs (read only), for the curious.
+
+## Keyboard shortcuts
+
+| Key | Does |
+|---|---|
+| **Enter** / **Shift+Enter** | send / new line |
+| **F8** | talk (from anywhere); press again to send |
+| **Esc** | cancel a recording, stop speaking, leave Review mode, close Help |
+| **R** | Review mode on or off |
+| **Alt+PageUp** / **Alt+PageDown** | previous / next item in Review mode |
+| **Ctrl+S** (**Cmd+S**) | save a file in the Memory view |
+| **F11** | full screen |
+
+## First-run setup
+
+The installer opens the setup page. The steps:
+
+1. **Password**: choose one (8 characters or more). On the computer Kriya One runs on, that's all. Setting it up
+   from another device (a phone, another computer)? Then the page also asks for the setup code: it is in the install
+   output, or run `kriya-one open` on the computer Kriya One runs on.
+2. **Name and brand**: the assistant's name (default *Kriya*), optionally your business name and logo.
+3. **Engine**: choose one and sign in, or skip the sign-in for now (the chat says how to sign in later).
+4. **Voice**: in this browser, your servers, or off; and the vocabulary.
+5. **Done**: **Open the chat**.
+
+Change any of it later in ⋯ → Kriya One settings.
+
+## Troubleshooting
+
+- **It doesn't answer**: check the status in the top bar. *Needs attention* or *Exited*: press **Restart** (the
+  conversation is kept). Not signed in: Settings → Assistant → Engines.
+- **The microphone doesn't work**: the browser needs HTTPS or this computer itself, and microphone permission. Check
+  Settings → Voice & speech → Voice, and **Test**.
+- **A voice message was not sent**: Settings menu (sliders) → **Failed recordings…** to resend it.
+- **“Reload this page”**: after Kriya One restarts, reload (F5) to approve or talk again.
+- **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
+- **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
+  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (on a Mac with
+  Colima: `colima start`; or open Docker Desktop).
+- **Setup started again after an update or a restart** (Kriya One 0.4.7 on a Mac): paste the same install command
+  you used the first time again. It finds your Kriya One, updates it and keeps your settings; then sign in with the
+  password you chose before.

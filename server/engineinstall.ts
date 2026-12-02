@@ -1,0 +1,330 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AGY_VERSION, installLines } from './agyproto.ts';
+import { CLAUDE_CODE_VERSION, compareVersions, parseVersion } from './claudecode.ts';
+import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
+import { config, paths } from './config.ts';
+import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+
+// The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
+// (@anthropic-ai/claude-code) and Google's Antigravity CLI (agy) are proprietary: they are not redistributed in the
+// image. Kriya One installs them, at the versions it is tested with, into the data volume the first time they are
+// needed: when the engine is picked in setup or opened in Settings → Engines (its sign-in box shows the install and
+// its progress, with Retry), and at start for the engine the assistant runs on and any engine signed in before (an
+// install upgraded from 0.4.7/0.4.8-rc.2, whose image had them). The sign-ins are in the home volume already
+// (~/.claude, ~/.gemini) and are not touched.
+//   claude  npm install -g @anthropic-ai/claude-code@<CLAUDE_CODE_VERSION>   → $NPM_CONFIG_PREFIX (~/.npm-global)
+//   agy     Google's official download (the installer's tar.gz, pinned, sha512-checked: agyproto.ts) → ~/.local/bin
+//   codex   Apache-2.0, in the image (/usr/local/bin/codex); installed like claude only when it is missing.
+// Everything runs as the session user (`agent`, whose home is the volume /home/agent). Offline: a clear message, and
+// the install is tried again at the next start or on Retry. A newer Kriya One with a newer pin updates the CLI at its
+// first start (an older one installed here is replaced; a newer one is kept). Nothing is downloaded outside Kriya One.
+
+/**
+ * Installs happen only inside the Kriya One container (KRIYA_ONE_CONTAINER=1, docker/one.Dockerfile), or with
+ * UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server): the engines behave as before
+ * this module (their CLI is whatever is on the PATH), and nothing here is shown.
+ */
+export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (process.env.KRIYA_ONE_CONTAINER === '1' ? '1' : '0')) === '1';
+
+export type CliId = 'claude' | 'codex' | 'agy';
+export const CLIS: CliId[] = ['claude', 'codex', 'agy'];
+export type CliState = 'installed' | 'missing' | 'installing' | 'failed' | 'offline' | 'outdated';
+export type CliStatus = {
+  id: CliId;
+  label: string;
+  state: CliState;
+  /** The version found here (null: none, or it didn't answer). */
+  version: string | null;
+  /** The version Kriya One installs (its pin). */
+  want: string;
+  licence: string;
+  /** Where it is (or will be) installed. */
+  bin: string;
+  /** While installing: what it does now ("Downloading …", npm's last fetch), and since when. */
+  progress: string | null;
+  startedAt: string | null;
+  error: string | null;
+  attempts: number;
+};
+
+type Spec = {
+  label: string;
+  want: string;
+  licence: string;
+  /** The host a download needs (the offline check). */
+  host: string;
+  /** Where an install puts the binary. */
+  target: () => string;
+  /** The shell lines that install it (as the session user). */
+  script: () => string;
+};
+
+const home = () => process.env.HOME || os.homedir();
+const npmPrefix = () => process.env.NPM_CONFIG_PREFIX || path.join(home(), '.npm-global');
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const npm = (pkg: string) => `npm install -g --no-audit --no-fund --loglevel http --prefix ${q(npmPrefix())} ${q(pkg)}`;
+
+export const SPECS: Record<CliId, Spec> = {
+  claude: {
+    label: 'Claude Code',
+    want: CLAUDE_CODE_VERSION,
+    licence: "proprietary (Anthropic's terms): not in the image, installed from npm on first use",
+    host: 'registry.npmjs.org',
+    target: () => path.join(npmPrefix(), 'bin', 'claude'),
+    script: () => `echo "Downloading Claude Code ${CLAUDE_CODE_VERSION} from npm…"\n${npm(`@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`)}`,
+  },
+  codex: {
+    label: 'Codex',
+    want: CODEX_VERSION,
+    licence: 'Apache-2.0: in the image',
+    host: 'registry.npmjs.org',
+    target: () => path.join(npmPrefix(), 'bin', 'codex'),
+    script: () => `echo "Downloading Codex ${CODEX_VERSION} from npm…"\n${npm(CODEX_PACKAGE)}`,
+  },
+  agy: {
+    label: 'Antigravity CLI',
+    want: AGY_VERSION,
+    licence: "proprietary (Google's terms): not in the image, installed from Google's download on first use",
+    host: 'storage.googleapis.com',
+    target: () => path.join(home(), '.local', 'bin', 'agy'),
+    script: () => `echo "Downloading the Antigravity CLI ${AGY_VERSION} from Google…"\n${installLines(path.join(home(), '.local', 'bin'))}\necho "Checked against its sha512 and installed."`,
+  },
+};
+
+const configured = (id: CliId) => (id === 'claude' ? config.claudeBin : id === 'codex' ? config.codexBin : config.agyBin);
+
+/** The session's PATH (the image's: ~/.local/bin and ~/.npm-global/bin first), and the install folders. */
+const searchPath = () => [...new Set([...(process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(':'), path.join(npmPrefix(), 'bin'), path.join(home(), '.local', 'bin')])].filter(Boolean);
+const executable = (f: string) => {
+  try {
+    fs.accessSync(f, fs.constants.X_OK);
+    return fs.statSync(f).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The CLI's binary here: the configured path, or the bare name on the PATH; null when there is none. */
+export function resolveBin(id: CliId): string | null {
+  const b = configured(id);
+  if (b.includes('/')) return executable(b) ? b : null;
+  for (const d of searchPath()) if (executable(path.join(d, b))) return path.join(d, b);
+  return null;
+}
+
+// ---------------------------------------------------------------- state
+
+const st = new Map<CliId, { state: CliState; version: string | null; progress: string | null; startedAt: string | null; error: string | null; attempts: number; checkedAt: number }>();
+const running = new Map<CliId, Promise<CliStatus>>();
+const listeners = new Set<(id: CliId, s: CliStatus) => void>();
+export const onChange = (fn: (id: CliId, s: CliStatus) => void) => (listeners.add(fn), () => listeners.delete(fn));
+const emit = (id: CliId) => {
+  for (const fn of listeners) {
+    try {
+      fn(id, status(id));
+    } catch {}
+  }
+};
+const logFile = (id: CliId) => path.join(paths.home, '.one', 'engine-install', `${id}.log`);
+
+function versionOf(bin: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const c = asSessionUser(bin, ['--version'], { ...scrubbedEnv(), HOME: home(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
+    const p = spawn(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    const t = setTimeout(() => p.kill('SIGKILL'), 20_000);
+    p.on('error', () => (clearTimeout(t), resolve(null)));
+    p.on('close', (code) => (clearTimeout(t), resolve(code === 0 ? parseVersion(out) : null)));
+  });
+}
+
+/** What is installed now (asks the CLI its version at most once a minute, unless `fresh`). */
+export async function check(id: CliId, fresh = false): Promise<CliStatus> {
+  const cur = st.get(id);
+  if (running.has(id) || (!fresh && cur && Date.now() - cur.checkedAt < 60_000)) return status(id);
+  return probe(id);
+}
+/** Look now (install's own checks, while its run is in `running`). */
+async function probe(id: CliId): Promise<CliStatus> {
+  const cur = st.get(id);
+  const bin = resolveBin(id);
+  const version = bin ? await versionOf(bin) : null;
+  const want = SPECS[id].want;
+  const state: CliState = !bin ? (cur && ['failed', 'offline', 'installing'].includes(cur.state) ? cur.state : 'missing') : version && compareVersions(version, want) < 0 ? 'outdated' : 'installed';
+  st.set(id, { ...(cur ?? { progress: null, startedAt: null, error: null, attempts: 0 }), state, version, checkedAt: Date.now(), ...(state === 'installed' ? { error: null, progress: null } : {}) });
+  return status(id);
+}
+
+/** The last known state (no check). */
+export function status(id: CliId): CliStatus {
+  const s = st.get(id);
+  const spec = SPECS[id];
+  return {
+    id,
+    label: spec.label,
+    state: s?.state ?? (resolveBin(id) ? 'installed' : 'missing'),
+    version: s?.version ?? null,
+    want: spec.want,
+    licence: spec.licence,
+    bin: resolveBin(id) ?? (configured(id).includes('/') ? configured(id) : spec.target()),
+    progress: s?.progress ?? null,
+    startedAt: s?.startedAt ?? null,
+    error: s?.error ?? null,
+    attempts: s?.attempts ?? 0,
+  };
+}
+
+/** Is the internet (the download's host) reachable? Any HTTP answer is yes. */
+export async function online(host: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+  try {
+    await fetcher(`https://${host}/`, { method: 'HEAD', signal: AbortSignal.timeout(10_000), redirect: 'manual' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const set = (id: CliId, patch: Partial<NonNullable<ReturnType<typeof st.get>>>) => {
+  st.set(id, { ...(st.get(id) ?? { state: 'missing', version: null, progress: null, startedAt: null, error: null, attempts: 0, checkedAt: 0 }), ...patch });
+  emit(id);
+};
+
+/** Tests: the download check and the pause between tries. */
+export const _test = { fetcher: fetch as typeof fetch, retryMs: 5_000, tries: 2 };
+
+function runScript(id: CliId): Promise<{ code: number; tail: string }> {
+  fs.mkdirSync(path.dirname(logFile(id)), { recursive: true, mode: 0o700 });
+  const log = fs.createWriteStream(logFile(id), { flags: 'a', mode: 0o600 });
+  log.write(`\n[${new Date().toISOString()}] installing ${SPECS[id].label} ${SPECS[id].want}\n`);
+  const env = { ...scrubbedEnv(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  const c = asSessionUser('bash', ['-c', `set -o pipefail\n${SPECS[id].script()}`], env);
+  return new Promise((resolve) => {
+    const p = spawn(c.file, c.args, { env: c.env, cwd: fs.existsSync(home()) ? home() : '/', stdio: ['ignore', 'pipe', 'pipe'] });
+    const lines: string[] = [];
+    const take = (d: Buffer) => {
+      log.write(d);
+      for (const l of String(d).split('\n').map((x) => x.trim()).filter(Boolean)) {
+        lines.push(l);
+        if (lines.length > 40) lines.shift();
+        // npm's fetches ("npm http fetch GET 200 https://registry.npmjs.org/… 812ms"): the package it is on.
+        const f = /npm http fetch GET (\d+) (\S+)/.exec(l);
+        const shown = f ? `Downloading ${decodeURIComponent(f[2]!.replace(/^https:\/\/[^/]+\//, '').replace(/\/-\/.*$/, ''))}` : /^npm (warn|notice)/i.test(l) ? null : l.slice(0, 200);
+        if (shown) set(id, { progress: shown });
+      }
+    };
+    p.stdout.on('data', take);
+    p.stderr.on('data', take);
+    const t = setTimeout(() => p.kill('SIGKILL'), 15 * 60_000);
+    p.on('error', (e) => (clearTimeout(t), log.end(), resolve({ code: 127, tail: e.message })));
+    p.on('close', (code) => (clearTimeout(t), log.end(`[exit ${code}]\n`), resolve({ code: code ?? 1, tail: lines.slice(-5).join('\n') })));
+  });
+}
+
+/**
+ * Install (or update) the CLI at its pinned version, unless that version (or newer) is here. One install per CLI at a
+ * time: a second caller gets the same promise. Offline: state 'offline'. A failed try is tried once more.
+ */
+export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
+  if (!enabled()) return Promise.resolve(status(id));
+  const cur = running.get(id);
+  if (cur) return cur;
+  const p = (async () => {
+    const spec = SPECS[id];
+    const before = await probe(id);
+    if (before.state === 'installed') return before;
+    if (configured(id).includes('/') && !configured(id).startsWith(home())) {
+      set(id, { state: 'failed', error: `${spec.label} is set to ${configured(id)}, which is not there (UPA_${id.toUpperCase()}_BIN): Kriya One installs it only under the home volume` });
+      return status(id);
+    }
+    console.log(`kriya-one: installing ${spec.label} ${spec.want} (${why}) into ${spec.target()}`);
+    set(id, { state: 'installing', progress: `Checking that ${spec.host} can be reached…`, startedAt: new Date().toISOString(), error: null, attempts: 0 });
+    if (!(await online(spec.host, _test.fetcher))) {
+      const error = `This Kriya One can't reach ${spec.host}, so ${spec.label} can't be downloaded. Kriya One doesn't include ${spec.label} (it is ${spec.licence.split(' (')[0].split(':')[0]}): it installs it the first time it's needed. Connect this machine to the internet and press Retry (it is also tried again at the next start).`;
+      console.error(`kriya-one: ${spec.label}: offline (${spec.host} unreachable)`);
+      set(id, { state: 'offline', progress: null, error });
+      return status(id);
+    }
+    let last = '';
+    for (let attempt = 1; attempt <= _test.tries; attempt++) {
+      set(id, { state: 'installing', attempts: attempt, progress: attempt > 1 ? `Trying again (${attempt}/${_test.tries})…` : `Downloading ${spec.label} ${spec.want}…` });
+      const r = await runScript(id);
+      const after = await probe(id);
+      if (r.code === 0 && after.state === 'installed') {
+        console.log(`kriya-one: ${spec.label} ${after.version} installed (${after.bin})`);
+        set(id, { state: 'installed', progress: null, error: null });
+        return status(id);
+      }
+      last = r.code === 0 ? `the install finished but ${spec.label} doesn't answer (${after.state})` : r.tail || `exit ${r.code}`;
+      if (attempt < _test.tries) await new Promise((res) => setTimeout(res, _test.retryMs));
+    }
+    console.error(`kriya-one: ${spec.label}: install failed: ${last.split('\n').pop()}`);
+    set(id, { state: 'failed', progress: null, error: `${spec.label} ${spec.want} didn't install: ${last.slice(-400)}. Press Retry; the full log is in ${logFile(id).replace(paths.home, '~/Kriya/<name>/data')}.` });
+    return status(id);
+  })().finally(() => running.delete(id));
+  running.set(id, p);
+  return p;
+}
+
+/** The CLI an engine runs on: Claude Code for claude and local (Claude Code on a local model). */
+export const cliFor = (engine: string): CliId | null => (engine === 'claude' || engine === 'local' ? 'claude' : engine === 'codex' ? 'codex' : engine === 'agy' ? 'agy' : null);
+
+/** Was this CLI signed in here before (its own store in the home volume: never read, only looked for)? */
+export function signedInBefore(id: CliId): boolean {
+  const has = (p: string) => {
+    try {
+      return fs.statSync(p).size > 0;
+    } catch {
+      return false;
+    }
+  };
+  if (id === 'claude') return has(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude'), '.credentials.json'));
+  if (id === 'codex') return has(path.join(config.codexAuthDir, 'auth.json'));
+  // agy keeps its sign-in and conversations in ~/.gemini/antigravity-cli (its file storage in a container): anything
+  // in it says agy ran here (a turn creates the folder empty).
+  try {
+    return fs.readdirSync(path.join(config.agyHome, '.gemini', 'antigravity-cli')).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * At start (Kriya One, before the master): the CLIs to have here are the running engine's, the engines workers use by
+ * default, and every engine signed in before. Missing or older than the pin → installed now (the master waits for
+ * its own engine's, at most `waitMs`). The rest is left until it is picked.
+ */
+export async function ensureAtStart(o: { engine: string; workerEngines: string[]; waitMs?: number }): Promise<void> {
+  if (!enabled()) return;
+  const want = new Set<CliId>();
+  const own = cliFor(o.engine);
+  if (own) want.add(own);
+  for (const e of o.workerEngines) if (cliFor(e)) want.add(cliFor(e)!);
+  for (const id of CLIS) if (signedInBefore(id)) want.add(id);
+  const jobs = [...want].map(async (id) => {
+    const s = await check(id, true);
+    if (s.state === 'installed') return s;
+    return install(id, s.state === 'outdated' ? `update from ${s.version}` : 'at start');
+  });
+  const mine = own ? jobs[[...want].indexOf(own)] : null;
+  if (!mine) return;
+  let t: NodeJS.Timeout | undefined;
+  await Promise.race([mine, new Promise((r) => (t = setTimeout(r, o.waitMs ?? 10 * 60_000)))]);
+  clearTimeout(t);
+}
+
+let retryTimer: NodeJS.Timeout | null = null;
+/** Offline or failed at start: try again every 10 minutes while the state stays so (the first that works stops it). */
+export function retryLater(ids: CliId[], every = 10 * 60_000): void {
+  if (retryTimer || !enabled()) return;
+  retryTimer = setInterval(() => {
+    const left = ids.filter((id) => ['offline', 'failed', 'missing'].includes(status(id).state));
+    if (!left.length) return void (clearInterval(retryTimer!), (retryTimer = null));
+    for (const id of left) void install(id, 'retry');
+  }, every);
+  retryTimer.unref?.();
+}

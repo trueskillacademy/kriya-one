@@ -1,0 +1,12 @@
+{
+  "id": "personal",
+  "name": "Personal",
+  "description": "A private assistant for one person: plans, notes, reading, reminders.",
+  "tools": ["web-browser", "file-downloader", "music-player"],
+  "suggestions": [
+    "Plan my week",
+    "Summarise this article for me",
+    "Remind me to call the bank on Friday",
+    "Put on something calm to focus"
+  ]
+}

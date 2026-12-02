@@ -1,0 +1,171 @@
+#!/bin/bash
+# upa agent container: prepare the agent folder as root (lock, folders, firewall, compatibility links,
+# replayed provisioning), then run the upa server as `agent`. tini is PID 1; the server's tmux is its child.
+set -euo pipefail
+A="${UPA_HOME:-/agent}"
+P="$A/.provision"
+log() { echo "[upa] $*" >&2; }
+# Nothing started from here on (the server, Claude, sudo upa-install, provisioning scripts) can change the firewall:
+# NET_ADMIN leaves the bounding set.
+nonet() { setpriv --bounding-set=-net_admin --inh-caps=-net_admin "$@"; }
+as_agent() { nonet --reuid=agent --regid=agent --init-groups env HOME=/home/agent "$@"; }
+
+# 0. Does the agent folder keep file owners? Docker's file sharing on a Mac (Docker Desktop, colima) need not: root
+#    chowns a file to upa and reads it back. Where it doesn't stick, the owner can't say who wrote a file, so it isn't
+#    asked (server/ownfile.ts reads KRIYA_ONE_OWNERS too), and a chown that fails is no reason to stop.
+mkdir -p "$A"
+KRIYA_ONE_OWNERS=kept
+op="$A/.owner-probe-$$"
+if rm -f "$op" && : >"$op" 2>/dev/null; then
+  chown upa "$op" 2>/dev/null || true
+  [ "$(stat -c %u "$op" 2>/dev/null)" = "$(id -u upa)" ] || KRIYA_ONE_OWNERS=lost
+  rm -f "$op"
+fi
+export KRIYA_ONE_OWNERS
+[ "$KRIYA_ONE_OWNERS" = kept ] || log "kriya-one: $A doesn't keep file owners (Docker file sharing on a Mac or Windows): its settings are trusted without the owner check"
+own() { chown "$@" 2>/dev/null || [ "$KRIYA_ONE_OWNERS" = lost ] || chown "$@"; }
+
+# 1. One container per agent folder (two upa servers on one state.json would corrupt it). The lock is held by the
+#    server for its lifetime (fd 9 survives the exec).
+mkdir -p "$A/state"
+own agent:agent "$A" "$A/state"
+exec 9>>"$A/state/.agent.lock"
+if ! flock -n 9; then
+  log "another container is already using this agent folder ($A). Stop it first."
+  exit 75
+fi
+
+# 2. Folders. The home folder may have been created by Docker (root) on the first start.
+for d in master canvas tools workspaces uploads public brand; do
+  [ -d "$A/$d" ] || install -d -o agent -g agent "$A/$d"
+done
+[ "$(stat -c %u /home/agent)" = "$(id -u agent)" ] || own agent:agent /home/agent
+for d in .local/bin .npm-global .cache; do
+  [ -d "/home/agent/$d" ] || as_agent mkdir -p "/home/agent/$d"
+done
+# Provisioning is root's: the agent can't plant packages or scripts that run as root on the next start.
+install -d -o root -g root -m 755 "$P" "$P/apt-cache" "$P/apt-cache/partial" "$P/root.d"
+
+# 3. Secrets: nothing is exported. The server reads $UPA_SECRETS_FILE (/run/upa/secrets.json) itself, keeps the
+#    platform secrets (UPA_PASSWORD, UPA_SSO_KEY, UPA_LAUNCHPAD_TOKEN, UPA_INBOUND_TOKEN) to itself and starts the
+#    Claude sessions and tools with a scrubbed environment (server/safeenv.ts), which also drops anything secret set
+#    on the container itself. Claude signs in with /login (its login lives in /home/agent/.claude).
+#    The server runs as `upa`, the sessions as `agent`: /run is upa's (0700), so `agent` can't reach /run/upa at all,
+#    and the server reads the 0600 file (owned by the host user) with CAP_DAC_READ_SEARCH (ambient, its only one).
+chown upa:root /run && chmod 0700 /run
+#    Both users share the group `agent` and umask 002, so each can change what the other wrote under /agent. Folders
+#    from before the split (written by `agent` with umask 022) are opened up once.
+if [ ! -e "$A/state/.group-shared" ]; then
+  # Kriya One's own folder (server/one.ts: the password hash, secrets, service tokens) stays the server's alone.
+  find "$A" -xdev \( -path "$P" -o -path "$A/.one" \) -prune -o \( ! -group agent -exec chgrp -h agent {} + \) 2>/dev/null || true
+  find "$A" -xdev \( -path "$P" -o -path "$A/.one" \) -prune -o \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \) 2>/dev/null || true
+  touch "$A/state/.group-shared"
+fi
+umask 002
+
+# 4. Which host ports this agent may reach.
+#    Kriya One (KRIYA_MODE=one, no launchpad): the host is closed unless UPA_HOST_PORTS says otherwise, the LAN open
+#    unless UPA_ALLOW_LAN=0, plus the voice servers saved in its settings (firewall.json, written by the server: only
+#    trusted when the server's own uid owns it). Saving servers that need more makes the container restart.
+#    Settings → Devices → Network (network.json, the same trust rule): "This machine" none | a port list | all, and the
+#    LAN on/off; the list adds to UPA_HOST_PORTS, "all" opens the host, lan overrides UPA_ALLOW_LAN.
+#    Host network (install.sh --network host sets KRIYA_ONE_NETWORK=host, Linux only): the container shares the host's
+#    network, so upa-firewall would write the host's own iptables: it doesn't run (the installer drops NET_ADMIN too).
+#    The server's file: its uid, or one no account in here has (a Mac's file sharing reads it as the Mac user's
+#    after a restart: server/ownfile.ts), or any where owners aren't kept; never another account's (agent) or a link.
+owned_by_upa() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  [ "${KRIYA_ONE_OWNERS:-kept}" = lost ] && return 0
+  local u; u=$(stat -c %u "$1")
+  [ "$u" = "$(id -u upa)" ] || ! getent passwd "$u" >/dev/null
+}
+host_netns() {
+  # The double check: more than lo and one eth0 (a container's own namespace has just those).
+  local n="" i
+  for i in /sys/class/net/*; do [ "${i##*/}" = lo ] || n="$n${i##*/} "; done
+  [ "$n" != "eth0 " ]
+}
+skipfw=""
+if [ "${KRIYA_MODE:-}" = one ]; then
+  export UPA_ALLOW_LAN="${UPA_ALLOW_LAN:-1}"
+  hp="${UPA_HOST_PORTS:-none}" ad="${UPA_ALLOW_DESTS:-}"
+  fw="$A/.one/firewall.json" nw="$A/.one/network.json"
+  if owned_by_upa "$nw"; then
+    nlan=$(jq -r 'if .lan == false then "0" elif .lan == true then "1" else "" end' "$nw" 2>/dev/null || true)
+    [ -n "$nlan" ] && UPA_ALLOW_LAN="$nlan"
+    nhp=$(jq -r '.hostPorts // "none" | if type == "string" then . else "none" end' "$nw" 2>/dev/null || true)
+    if [ "$nhp" = all ]; then hp=all
+    elif [ "$nhp" != none ] && [ "$hp" != all ] && [[ "$nhp" =~ ^[0-9]{1,5}(-[0-9]{1,5})?(,[0-9]{1,5}(-[0-9]{1,5})?)*$ ]]; then
+      [ "$hp" = none ] && hp="$nhp" || hp="$hp,$nhp"
+    fi
+  fi
+  if owned_by_upa "$fw" && [ "$hp" != all ]; then
+    more=$(jq -r '[.hostPorts // [] | .[] | select(test("^[0-9]{1,5}$"))] | join(",")' "$fw" 2>/dev/null || true)
+    if [ -n "$more" ]; then [ "$hp" = none ] && hp="$more" || hp="$hp,$more"; fi
+    more=$(jq -r '[.dests // [] | .[] | select(test("^[A-Za-z0-9.-]+:[0-9]{1,5}$"))] | join(",")' "$fw" 2>/dev/null || true)
+    if [ -n "$more" ]; then [ -z "$ad" ] && ad="$more" || ad="$ad,$more"; fi
+  fi
+  if [ "${KRIYA_ONE_NETWORK:-bridge}" = host ]; then
+    if host_netns; then skipfw=1 hp=all UPA_ALLOW_LAN=1
+    else log "kriya-one: KRIYA_ONE_NETWORK=host, but this is the container's own network (only lo and eth0): the firewall stays on"; fi
+  fi
+  export UPA_HOST_PORTS="$hp" UPA_ALLOW_DESTS="$ad"
+  if [ -n "$skipfw" ]; then log "kriya-one: firewall skipped (host network): the assistant reaches this machine and the LAN like any program"
+  else log "kriya-one: firewall host ports=$hp, LAN=${UPA_ALLOW_LAN}${ad:+, also $ad}"; fi
+fi
+[ -n "$skipfw" ] || /opt/upa/docker/upa-firewall
+# Kriya One's mailbox for other agents (server/onemail.ts): the shared folder is the host user's (often 0755), so the
+# server (upa, group agent) gets a group-writable, setgid .mail inside it; every Kriya One's server is uid 990 too.
+if [ "${KRIYA_MODE:-}" = one ] && [ -d "${UPA_SHARED_DIR:-/shared}" ]; then
+  m="${UPA_SHARED_DIR:-/shared}/.mail"
+  if [ ! -L "$m" ]; then install -d -o agent -g agent -m 2775 "$m" 2>/dev/null || log "kriya-one: can't make $m (other agents through the folder are off)"; fi
+fi
+
+# 5. Compatibility links ("/old/path=/new/path,…"), e.g. /home/user/UnifiedAssistant=/agent for a migrated agent.
+IFS=',' read -ra links <<< "${UPA_COMPAT_LINKS:-}"
+for l in "${links[@]}"; do
+  old="${l%%=*}" new="${l#*=}"
+  [[ "$l" == *=* && "$old" == /* && "$new" == /* ]] || { log "compat link '$l' skipped (want /old=/new)"; continue; }
+  if [ -L "$old" ] || [ ! -e "$old" ]; then
+    mkdir -p "$(dirname "$old")"
+    ln -sfn "$new" "$old"
+  else
+    log "compat link $old skipped: a real file or folder is there"
+  fi
+done
+
+# 6. Replay what the agent installed with `sudo upa-install` (see that script). Root-owned files only.
+trusted() { [ "$(stat -c '%u %a' "$1")" = "0 755" ] || [ "$(stat -c '%u %a' "$1")" = "0 644" ]; }
+if [ -s "$P/apt.txt" ] && trusted "$P/apt.txt"; then
+  nonet /opt/upa/docker/upa-install replay || log "provisioning: apt replay failed (the agent starts anyway)"
+fi
+for s in "$P"/root.d/*.sh; do
+  [ -f "$s" ] || continue
+  if ! trusted "$s"; then log "provisioning: $s skipped (not root's)"; continue; fi
+  log "provisioning: running $(basename "$s")"
+  nonet bash "$s" </dev/null || log "provisioning: $(basename "$s") failed (exit $?)"
+done
+
+# 7. Skip Claude Code's first-run screens (onboarding, trusting the master's folder).
+as_agent node /opt/upa/docker/seed-claude.mjs "$A/master"
+#    Modern Web Guidance (when the image has it: docker/one.Dockerfile): the browser-support target of web work, for
+#    its CLI, in the agent's ~/.mwgrc. Written once; the user's own file, and a project's own .mwgrc, win.
+if command -v modern-web-guidance >/dev/null && [ ! -e /home/agent/.mwgrc ]; then
+  as_agent sh -c 'printf "{\n  \"baseline\": \"widely\"\n}\n" > /home/agent/.mwgrc' || log "modern-web-guidance: can't write ~/.mwgrc (the default, Baseline Widely available, applies anyway)"
+fi
+
+# 8. The upa server, as `upa` (group agent) with CAP_DAC_READ_SEARCH only: it reads the secrets and the sessions'
+#    0600 transcripts, but writes only where the group may. It starts sessions and app backends as `agent`
+#    (UPA_SESSION_USER, through sudo, which drops the capability).
+#    Without that capability (a container started without cap_add DAC_READ_SEARCH) it can't read them as upa, so it
+#    runs as agent, as before the split, and says so.
+cd "$A"
+if (( 0x$(awk '/^CapBnd/ {print $2}' /proc/self/status) & 0x4 )); then
+  exec setpriv --bounding-set=-net_admin --reuid=upa --regid=agent --init-groups \
+    --inh-caps=-all,+dac_read_search --ambient-caps=-all,+dac_read_search \
+    env HOME=/home/agent USER=agent LOGNAME=agent UPA_SESSION_USER=agent node /opt/upa/server/main.ts
+fi
+log "WARNING: no CAP_DAC_READ_SEARCH (cap_add it): the server runs as agent, so the sessions can read the secrets"
+chown agent:agent /run
+exec setpriv --bounding-set=-net_admin --inh-caps=-net_admin --reuid=agent --regid=agent --init-groups \
+  env HOME=/home/agent USER=agent LOGNAME=agent node /opt/upa/server/main.ts

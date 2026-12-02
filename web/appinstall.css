@@ -1,0 +1,28 @@
+/* The "Install Kriya One as an app" dialog (web/appinstall.js): the picture of where the app appears, the steps.
+   Colours from the theme's tokens, so light and dark both read. */
+.k-dialog:has(.ai-body) { width: min(500px, calc(100vw - 24px)); }
+.ai-body { display: grid; gap: 10px; color: var(--ts-text); }
+.ai-pic-wrap { border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface-sunken, color-mix(in srgb, var(--ts-text) 6%, transparent)); padding: 10px 8px 6px; }
+.ai-pic { display: block; width: 100%; height: auto; max-height: 220px; }
+.ai-lead { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--ts-text); }
+.ai-small-text { margin: 0; font-size: 13px; color: var(--ts-text-muted); }
+.ai-note { margin: 0; padding: 10px 12px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-info-bg, color-mix(in srgb, var(--ts-info, #1971c2) 12%, transparent)); color: var(--ts-text); font-size: 14px; }
+.ai-steps { margin: 0; padding-left: 22px; display: grid; gap: 4px; font-size: 14.5px; color: var(--ts-text); }
+
+/* The drawing: a screen (or a phone), bars, other apps as quiet tiles, ours in colour with a ring. */
+.ai-frame { fill: color-mix(in srgb, var(--ts-text) 78%, var(--ts-surface)); }
+.ai-screen { fill: color-mix(in srgb, var(--ts-primary, #3b5bdb) 14%, var(--ts-surface)); }
+.ai-bar { fill: color-mix(in srgb, var(--ts-surface) 72%, var(--ts-text)); opacity: .9; }
+.ai-panel { fill: var(--ts-surface-raised, var(--ts-surface)); stroke: var(--ts-border); stroke-width: 1; }
+.ai-dock { fill: color-mix(in srgb, var(--ts-surface) 70%, transparent); stroke: var(--ts-border); stroke-width: .8; }
+.ai-field { fill: color-mix(in srgb, var(--ts-text) 10%, var(--ts-surface)); }
+.ai-app { fill: color-mix(in srgb, var(--ts-text) 22%, var(--ts-surface)); }
+.ai-accent { fill: var(--ts-text-muted); }
+.ai-dot { fill: var(--ts-text); }
+.ai-ours-bg { fill: var(--ts-primary, #3b5bdb); }
+.ai-ring { fill: none; stroke: var(--ts-primary, #3b5bdb); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: ai-pulse 1.6s var(--ts-ease-in, ease) infinite alternate; }
+.ai-label { font: 600 8.5px/1 var(--ts-font-sans, system-ui, sans-serif); fill: var(--ts-text); }
+.ai-label-s { font-size: 6.5px; }
+.ai-small { font: 500 6.5px/1 var(--ts-font-sans, system-ui, sans-serif); fill: var(--ts-text-muted); }
+@keyframes ai-pulse { from { opacity: .45; transform: scale(1); } to { opacity: 1; transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .ai-ring { animation: none; } }

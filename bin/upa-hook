@@ -1,0 +1,19 @@
+#!/bin/bash
+# Claude Code hooks for upa sessions. `upa-hook statusline` keeps the status JSON (cost, context, transcript)
+# for the server and prints a one-line summary; `upa-hook stop` records the end of a turn (the server waits for it).
+in=$(cat)
+kind=$1
+if [ -n "$UPA_STATE" ]; then
+  case $kind in
+    statusline) f=status.json ;;
+    stop) f=stop.json ;;
+    *) exit 0 ;;
+  esac
+  printf '%s' "$in" > "$UPA_STATE/$f.tmp" && mv -f "$UPA_STATE/$f.tmp" "$UPA_STATE/$f"
+fi
+if [ "$kind" = statusline ]; then
+  printf '%s' "$in" | jq -r --arg n "${UPA_LABEL:-upa}" \
+    '"\($n) · \(.model.display_name // "") · $\((((.cost.total_cost_usd // 0) * 100) | round) / 100) · context \(.context_window.used_percentage // 0)%"' 2>/dev/null \
+    || echo "${UPA_LABEL:-upa}"
+fi
+exit 0

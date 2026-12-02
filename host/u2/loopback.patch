@@ -1,0 +1,37 @@
+diff --git a/app/src/main/java/com/wetest/uia2/stub/AutomatorHttpServer.java b/app/src/main/java/com/wetest/uia2/stub/AutomatorHttpServer.java
+index ea27701..e3a298f 100644
+--- a/app/src/main/java/com/wetest/uia2/stub/AutomatorHttpServer.java
++++ b/app/src/main/java/com/wetest/uia2/stub/AutomatorHttpServer.java
+@@ -45,7 +45,7 @@ public class AutomatorHttpServer extends NanoHTTPD {
+     public static final int DEFAULT_PORT = 9008;
+ 
+     public AutomatorHttpServer(int port) {
+-        super(port);
++        super("127.0.0.1", port);
+     }
+ 
+     private Map<String, JsonRpcServer> router = new HashMap<String, JsonRpcServer>();
+diff --git a/uicore/src/main/java/uiautomator/InstrumentShellWrapper.java b/uicore/src/main/java/uiautomator/InstrumentShellWrapper.java
+index 5830107..c40c6c4 100644
+--- a/uicore/src/main/java/uiautomator/InstrumentShellWrapper.java
++++ b/uicore/src/main/java/uiautomator/InstrumentShellWrapper.java
+@@ -89,6 +89,9 @@ public class InstrumentShellWrapper extends Instrumentation {
+     // from android.app.Instrument
+     @TargetApi(Build.VERSION_CODES.N)
+     public UiAutomation getUiAutomation(int flags) {
++        // Kriya: never suppress the phone's own accessibility services (a suppressed service makes Android show the
++        // "Tap a feature to start using it" chooser). Every caller gets the same flags, so they share one connection.
++        flags |= UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES;
+         boolean mustCreateNewAutomation = (mUiAutomation == null) || (mirror.android.app.UiAutomation.isDestroyed.call(mUiAutomation));
+ 
+         if (mUiAutomationConnection != null) {
+@@ -121,6 +124,9 @@ public class InstrumentShellWrapper extends Instrumentation {
+ 
+     @Override
+     public UiAutomation getUiAutomation() {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
++            return getUiAutomation(0); // Kriya: same connection and flags as getUiAutomation(int)
++        }
+         if (mUiAutomation != null) {
+             return mUiAutomation;
+         }

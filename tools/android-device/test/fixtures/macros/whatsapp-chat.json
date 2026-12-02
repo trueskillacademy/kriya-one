@@ -1,0 +1,11 @@
+[
+{"text": "", "desc": "", "hint": "", "id": "", "cls": "android.widget.FrameLayout", "pkg": "com.whatsapp", "depth": 0, "b": [0, 0, 1080, 2400]},
+{"text": "", "desc": "Navigate up", "hint": "", "id": "", "cls": "android.widget.ImageButton", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [0, 110, 100, 230]},
+{"text": "{contact}", "desc": "", "hint": "", "id": "com.whatsapp:id/conversation_contact_name", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 2, "b": [200, 110, 700, 180]},
+{"text": "online", "desc": "", "hint": "", "id": "com.whatsapp:id/conversation_contact_status", "cls": "android.widget.TextView", "pkg": "com.whatsapp", "depth": 2, "b": [200, 180, 700, 225]},
+{"text": "", "desc": "Video call", "hint": "", "id": "", "cls": "android.widget.ImageButton", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [760, 110, 860, 230]},
+{"text": "", "desc": "", "hint": "", "id": "com.whatsapp:id/list", "cls": "android.widget.ListView", "pkg": "com.whatsapp", "depth": 2, "scroll": true, "b": [0, 240, 1080, 2150]},
+{"text": "", "desc": "", "hint": "Message", "id": "com.whatsapp:id/entry", "cls": "android.widget.EditText", "pkg": "com.whatsapp", "depth": 2, "click": true, "edit": true, "b": [40, 2180, 880, 2320]},
+{"text": "", "desc": "Voice message", "hint": "", "id": "com.whatsapp:id/voice_note_btn", "cls": "android.widget.ImageButton", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [900, 2180, 1060, 2320], "_when": "empty"},
+{"text": "", "desc": "Send", "hint": "", "id": "com.whatsapp:id/send", "cls": "android.widget.ImageButton", "pkg": "com.whatsapp", "depth": 2, "click": true, "b": [900, 2180, 1060, 2320], "_when": "text"}
+]

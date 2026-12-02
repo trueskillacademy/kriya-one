@@ -1,0 +1,16 @@
+{
+  "id": "kriya",
+  "label": "Kriya",
+  "themeColor": { "light": "#0D1C54", "dark": "#0D1C54" },
+  "fontsCss": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Roboto+Slab:wght@300;500;700;800&display=swap",
+  "tokens": "tokens.css",
+  "kitCss": "kit.css",
+  "kitJs": "kit.js",
+  "guidelines": "guidelines.md",
+  "voiceKeywords": [],
+  "suggestions": [
+    { "label": "Make a one-page flyer…", "prompt": "Design a one-page flyer announcing our latest offer, and show it on the canvas." },
+    { "label": "What do you remember about me?", "prompt": "What do you remember about me? Show it as a page." },
+    { "label": "Research and compare…", "prompt": "Research the best options for … and compare them on the canvas." }
+  ]
+}

@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+// node scripts/licenses-in-image.mjs IMAGE [OTHER_ARCH_IMAGE] [--out OUT]: write docs/LICENSES-IN-IMAGE.md from a built Kriya One
+// image: the third-party programs in it under their own licences (FFmpeg and its GPL libraries first), and every
+// Debian/Ubuntu package with its version, its source package and source version, and the licences its
+// /usr/share/doc/<package>/copyright names (DEP-5 "License:" fields, else the licence names found in the text).
+// OTHER_ARCH_IMAGE (the release's image for the other architecture): its packages that differ from IMAGE's are listed
+// too (read from its dpkg status file, nothing in it is run). Run it on the release images (docs/RELEASING.md, step 5).
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const oi = argv.indexOf('--out');
+const out = oi >= 0 ? argv.splice(oi, 2)[1] : path.join(REPO, 'docs', 'LICENSES-IN-IMAGE.md');
+const [image, other] = argv;
+if (!image) {
+  console.error('usage: node scripts/licenses-in-image.mjs IMAGE [OTHER_ARCH_IMAGE] [--out OUT]');
+  process.exit(2);
+}
+const inImage = (script) => execFileSync('docker', ['run', '--rm', '--entrypoint', 'sh', image, '-c', script], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+
+const pkgs = inImage(`dpkg-query -W -f '\${Package}\\t\${Version}\\t\${source:Package}\\t\${source:Version}\\t\${Architecture}\\n' | sort`)
+  .trim().split('\n').map((l) => { const [name, version, src, srcVersion, arch] = l.split('\t'); return { name, version, src, srcVersion, arch }; });
+// Every copyright file, separated by a marker line (one docker run for all of them).
+const raw = inImage(`for f in /usr/share/doc/*/copyright; do p=\${f#/usr/share/doc/}; echo "@@@@ \${p%/copyright}"; cat "$f"; done`);
+const copyright = new Map();
+for (const part of raw.split(/^@@@@ /m).slice(1)) {
+  const nl = part.indexOf('\n');
+  copyright.set(part.slice(0, nl).trim(), part.slice(nl + 1));
+}
+const NAMES = [
+  [/\bAGPL|Affero General Public/i, 'AGPL'], [/\bLGPL|Lesser General Public|Library General Public/i, 'LGPL'],
+  [/\bGPL\b|GPL-\d|GNU General Public/i, 'GPL'], [/\bMPL\b|MPL-\d|Mozilla Public/i, 'MPL'], [/Apache/i, 'Apache'],
+  [/\bMIT\b|Expat/i, 'MIT'], [/\bBSD/i, 'BSD'], [/\bISC\b/, 'ISC'], [/\bZlib\b/i, 'Zlib'], [/public[- ]domain/i, 'public-domain'],
+  [/\bOFL|Open Font License/i, 'OFL'], [/\bPSF|Python Software Foundation/i, 'PSF'], [/\bEPL|Eclipse Public/i, 'EPL'],
+  [/\bCC-BY|Creative Commons/i, 'CC'], [/\bArtistic/i, 'Artistic'], [/\bcurl\b license/i, 'curl'],
+];
+function licences(text) {
+  if (!text) return '(no copyright file)';
+  const fields = [...text.matchAll(/^License:\s*(.+)$/gm)].map((m) => m[1].trim()).filter((l) => l && l.length < 60);
+  const uniq = [...new Set(fields.flatMap((f) => f.split(/\s+(?:or|and)\s+|\s*\|\s*|,\s*/i)).map((s) => s.replace(/[()]/g, '').trim()).filter(Boolean))];
+  if (uniq.length) return uniq.slice(0, 8).join(', ') + (uniq.length > 8 ? `, … (${uniq.length})` : '');
+  const found = NAMES.filter(([re]) => re.test(text)).map(([, n]) => n);
+  return found.length ? found.join(', ') : 'see the copyright file';
+}
+const docName = (p) => (copyright.has(p.name) ? p.name : copyright.has(p.name.replace(/:.*/, '')) ? p.name.replace(/:.*/, '') : null);
+const rows = pkgs.map((p) => ({ ...p, lic: licences(copyright.get(docName(p) ?? '')) }));
+const copyleft = rows.filter((r) => /GPL|LGPL|AGPL|MPL/.test(r.lic));
+const srcs = new Set(rows.map((r) => `${r.src} ${r.srcVersion}`));
+const esc = (s) => String(s).replace(/\|/g, '\\|');
+const byName = new Map(rows.map((r) => [r.name.replace(/:.*/, ''), r]));
+
+// The other architecture's image: its dpkg status file, copied out of a created (never started) container.
+function statusOf(img) {
+  const c = execFileSync('docker', ['create', '--platform', `linux/${execFileSync('docker', ['image', 'inspect', img, '--format', '{{.Architecture}}'], { encoding: 'utf8' }).trim()}`, img], { encoding: 'utf8' }).trim();
+  try {
+    const st = execFileSync('docker', ['cp', `${c}:/var/lib/dpkg/status`, '-'], { encoding: 'latin1', maxBuffer: 256 * 1024 * 1024 });
+    const m = new Map();
+    for (const para of st.split(/\n\n+/)) {
+      const f = (k) => (para.match(new RegExp(`^${k}: (.+)$`, 'm')) ?? [])[1];
+      const name = f('Package');
+      if (!name || !/ installed$/.test(f('Status') ?? '')) continue;
+      const src = (f('Source') ?? name).split(' ');
+      m.set(name, { name, version: f('Version'), src: src[0], srcVersion: (src[1] ?? '').replace(/[()]/g, '') || f('Version') });
+    }
+    return m;
+  } finally { execFileSync('docker', ['rm', c]); }
+}
+let otherMd = '';
+if (other) {
+  const archOf = (img) => execFileSync('docker', ['image', 'inspect', img, '--format', '{{.Architecture}}'], { encoding: 'utf8' }).trim();
+  const a = archOf(image), b = archOf(other);
+  const norm = (n) => n.replace(/aarch64-linux-gnu|x86-64-linux-gnu/, '<arch>-linux-gnu');
+  const mine = new Map(pkgs.map((p) => [norm(p.name), p]));
+  const theirs = new Map([...statusOf(other).values()].map((p) => [norm(p.name), p]));
+  const diff = [...theirs.values()].filter((p) => mine.get(norm(p.name))?.version !== p.version).sort((x, y) => x.name.localeCompare(y.name));
+  const only = [...mine.values()].filter((p) => !theirs.has(norm(p.name))).map((p) => `\`${p.name}\``);
+  otherMd = `
+## The linux/${b} image
+
+The Kriya One ${execFileSync('docker', ['image', 'inspect', other, '--format', '{{index .Config.Labels "org.opencontainers.image.version"}}'], { encoding: 'utf8' }).trim()} linux/${b} image is built from the same Dockerfiles. It has
+${theirs.size} packages; the ones that are not in the linux/${a} list above at the same version (an architecture's own
+packages, or a newer Ubuntu update when the two were built on different days) are:
+
+| Package | Version | Source package | Source version | Licences |
+|---|---|---|---|---|
+${diff.map((p) => `| \`${p.name}\` | ${p.version} | \`${p.src}\` | ${p.srcVersion} | ${esc(byName.get(p.name)?.lic ?? 'see /usr/share/doc/' + p.name + '/copyright in that image')} |`).join('\n')}
+${only.length ? `\nIn the linux/${a} image only: ${only.join(', ')}.\n` : ''}`;
+}
+
+const meta = inImage(`ffmpeg -hide_banner -version | head -3; echo; uname -m`).trim().split('\n');
+const ffConf = (meta.find((l) => l.startsWith('configuration:')) ?? '').replace('configuration: ', '');
+const label = execFileSync('docker', ['image', 'inspect', image, '--format', '{{index .Config.Labels "org.opencontainers.image.version"}}, linux/{{.Architecture}}'], { encoding: 'utf8' }).trim();
+// FFmpeg and the libraries it links that are under the GPL (Ubuntu enables them with --enable-gpl), and its LGPL parts.
+const FF = ['ffmpeg', 'libavcodec60', 'libavformat60', 'libavfilter9', 'libavdevice60', 'libavutil58', 'libswscale7', 'libswresample4', 'libpostproc57',
+  'libx264-164', 'libx265-199', 'libvidstab1.1', 'librubberband2', 'libzvbi0t64', 'libmp3lame0', 'libopus0', 'libvpx9', 'libdav1d7'];
+const ffRows = FF.map((n) => byName.get(n)).filter(Boolean);
+
+const md = `# Third-party software in the Kriya One container image
+
+Kriya One's own code is under the Apache License 2.0 ([LICENSE](../LICENSE)). **The container image also includes
+third-party programs under their own licences, e.g. FFmpeg (GPL), and the Ubuntu 24.04 packages it is built on.** They
+are separate programs: Kriya One runs them as subprocesses and does not link to them, so they and Kriya One are an
+aggregate on one image ("mere aggregation", GPL-2.0 §2; "aggregate", GPL-3.0 §5) and their licences don't extend to
+Kriya One's code. Each package's licence text is in the image at \`/usr/share/doc/<package>/copyright\`. What else the
+image installs that isn't a Debian package (Node.js, Playwright's Chromium, uv, the Codex CLI, Modern Web Guidance) is
+in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md); the models downloaded at run time are in
+[MODEL-LICENSES.md](MODEL-LICENSES.md).
+
+Generated by \`node scripts/licenses-in-image.mjs\` from the Kriya One ${label} image${other ? `; the other architecture's
+differences at the end` : ''}.
+
+## Corresponding source
+
+Every package below comes unmodified from the Ubuntu 24.04 ("noble") archive. Its source is the Ubuntu source package
+named in the **Source** column, at the **Source version**:
+
+- from the archive: \`apt-get source <source>=<source version>\` (with \`deb-src\` enabled), or the package's page at
+  \`https://launchpad.net/ubuntu/+source/<source>/<source version>\`; a version the archive no longer has stays on
+  \`https://snapshot.ubuntu.com\`;
+- all of the GPL and LGPL ones at once: \`scripts/image-sources.sh IMAGE OUTDIR --fetch\`, which the release publishes
+  next to the images (docs/RELEASING.md);
+- or ask us in the repository's GitHub Issues (NOTICE has the written offer, valid for three years after we last
+  distribute an image).
+
+## FFmpeg
+
+\`/usr/bin/ffmpeg\` (and \`ffprobe\`) is Ubuntu's unmodified \`ffmpeg\` package. Ubuntu builds it with \`--enable-gpl\`, so it
+links GPL libraries (x264, x265, vid.stab, Rubber Band, ZVBI) and **the ffmpeg program as a whole is under the GNU GPL,
+version 2 or later** (some parts GPL-3+); its libraries are LGPL-2.1+ on their own. Kriya One calls it only as a
+separate program (\`execFile\`/\`spawn\` in \`server/audiorender.ts\`, \`server/voice.ts\`,
+\`tools/file-downloader/mcp.mjs\`, \`tools/web-browser/lib/audio.mjs\`) for MP3 (libmp3lame), M4A (aac), Opus, WAV and
+video stills; nothing in Kriya One links to libav*.
+
+Build configuration: \`${esc(ffConf)}\`
+
+| Package | Version | Source package | Source version | Licences (from its copyright file) |
+|---|---|---|---|---|
+${ffRows.map((r) => `| \`${r.name}\` | ${r.version} | \`${r.src}\` | ${r.srcVersion} | ${esc(r.lic)} |`).join('\n')}
+
+## Every Debian package in the image
+
+${rows.length} packages from ${srcs.size} source packages; ${copyleft.length} of them name the GPL, LGPL, AGPL or MPL in their
+copyright file. The licences column is a summary (the copyright file's \`License:\` fields, or the licence names found in
+it); the copyright file is authoritative.
+
+| Package | Version | Source package | Source version | Licences (from its copyright file) |
+|---|---|---|---|---|
+${rows.map((r) => `| \`${r.name}\` | ${r.version} | \`${r.src}\` | ${r.srcVersion} | ${esc(r.lic)} |`).join('\n')}
+${otherMd}`;
+fs.writeFileSync(out, md);
+console.log(`licenses-in-image: ${rows.length} packages (${srcs.size} source packages, ${copyleft.length} copyleft), ffmpeg rows ${ffRows.length} → ${path.relative(process.cwd(), out)}`);

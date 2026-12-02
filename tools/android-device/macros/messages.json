@@ -1,0 +1,25 @@
+{
+  "app": "messages",
+  "package": "com.google.android.apps.messaging",
+  "about": "Google Messages (SMS). Reads the conversation list; opens only the sender's own conversation, and only when the list's preview has no code.",
+  "macros": {
+    "latest_otp": {
+      "version": 1,
+      "description": "The one-time code in the newest SMS from a sender whose name starts with {sender_prefix} (like \"AX-KRIYBK\" or \"KRIYBK\"), read from the conversation list without opening other chats. newer_than (an ISO time or an age like \"5m\") refuses an older message.",
+      "params": {
+        "sender_prefix": { "required": true, "description": "the start of the sender's name as Messages shows it" },
+        "newer_than": { "required": false, "default": "", "description": "ISO time, epoch ms or an age (\"90s\", \"5m\")" }
+      },
+      "returns": ["code", "code_text", "code_from"],
+      "steps": [
+        { "id": "open", "open": "{package}", "timeout_s": 8, "expect": { "app": "{package}" } },
+        { "id": "to_list", "back_until": { "any": [{ "id": "start_chat_fab" }, { "text": "Start chat" }, { "id": "conversation_name" }] }, "reopen": "{package}", "max": 3 },
+        { "id": "read_preview", "read": { "id": "conversation_snippet" }, "in_row_of": { "id": "conversation_name", "text_starts": "{sender_prefix}" },
+          "time": { "id": "conversation_timestamp" }, "newer_than": "{newer_than}", "extract": "otp", "as": "code", "optional": true },
+        { "id": "open_sender", "unless": "code", "tap": { "id": "conversation_name", "text_starts": "{sender_prefix}", "pick": "top" }, "timeout_s": 5,
+          "expect": { "visible": { "id": "message_text" } } },
+        { "id": "read_message", "unless": "code", "read": { "id": "message_text" }, "pick": "bottom", "extract": "otp", "as": "code" }
+      ]
+    }
+  }
+}
