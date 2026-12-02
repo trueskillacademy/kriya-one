@@ -100,6 +100,35 @@ test('Fluid Speech Mini through the mirror, on WASM: hears what Kitten says; its
   assert.deepEqual(errors, []);
 });
 
+test('Parakeet 110M (0.4.9 V5) through the mirror, on WASM: hears what Kitten says, numbers as digits', { skip, timeout: 540_000 }, async () => {
+  // Not a GPU-only model: chosen with no WebGPU here, it runs on WASM itself (no fallback).
+  await configure(page, { asr: 'parakeet-110m', tts: 'kitten-nano', device: 'auto', language: 'en' });
+  const r = await page.evaluate(async () => {
+    const bv = await import('/ui/browservoice.js' as any);
+    const said = await bv.synth('Please print twenty five copies of the report for the design team on Monday morning.');
+    const { resample } = await import('/ui/browservoicelib.js' as any);
+    const audio = resample(said.audio, said.rate, 16000);
+    const t0 = performance.now();
+    const load = await bv.load('asr', 'parakeet-110m');
+    const loadMs = Math.round(performance.now() - t0);
+    const heard = await bv.hear(audio, { model: 'parakeet-110m' });
+    return { load, loadMs, heard, secs: audio.length / 16000, runs: await bv.asrModel('parakeet-110m') };
+  }).catch((e) => ({ error: String(e) }) as any);
+  assert.equal(r.error, undefined, r.error);
+  console.log(`parakeet-110m: loaded in ${r.loadMs} ms; heard ${r.secs.toFixed(1)} s in ${r.heard.ms} ms on ${r.heard.device}: "${r.heard.text}"`);
+  assert.equal(r.runs, 'parakeet-110m');
+  assert.equal(r.heard.model, 'parakeet-110m');
+  assert.equal(r.heard.device, 'wasm');
+  const words = String(r.heard.text).toLowerCase().replace(/[^a-z0-9 ]/g, '');
+  for (const w of ['print', 'copies', 'report', 'design', 'team', 'monday', 'morning']) assert.ok(words.includes(w), `"${w}" in "${r.heard.text}"`);
+  assert.match(r.heard.text, /\b25\b/, 'twenty five → 25');
+  // Mirrored at the pinned revision, from the public repo (nothing hosted by Kriya).
+  const rev = REVISIONS['mewse/parakeet-tdt_ctc-110m-onnx-int4']!;
+  const enc = fs.statSync(path.join(MIRROR, 'mewse', 'parakeet-tdt_ctc-110m-onnx-int4', rev, 'encoder-model.onnx'), { throwIfNoEntry: false }) ?? findFile(MIRROR, 'encoder-model.onnx');
+  assert.ok(enc && enc.size > 90e6, 'encoder mirrored');
+  assert.deepEqual(errors, []);
+});
+
 function findFile(dir: string, name: string): fs.Stats | undefined {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);

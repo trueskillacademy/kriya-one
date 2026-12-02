@@ -5,7 +5,17 @@
 }
 .msg.user.vf-failed .from { color: var(--ts-danger); }
 .msg.user.vf-failed .from time { color: var(--ts-text-muted); }
-.vf-err { margin-top: 4px; font-size: 12px; color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.vf-err { margin-top: 4px; font-size: 13px; line-height: 1.45; color: var(--ts-text); overflow-wrap: anywhere; }
+.vf-err .vf-settings { color: var(--ts-link); text-decoration: underline; text-underline-offset: 2px; }
+.vf-err .vf-settings:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; border-radius: 2px; }
+/* "details": small and quiet (the engine's own words, for whoever wants them); kit disclosure, plain. */
+.k-disclosure.vf-details { margin-top: 2px; background: none; font-size: 12px; color: var(--ts-text-muted); }
+.k-disclosure.vf-details > summary { min-height: 24px; padding: 2px 0; gap: 4px; font-weight: 500; color: var(--ts-link); width: fit-content; }
+.k-disclosure.vf-details > summary:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
+.k-disclosure.vf-details .k-disclosure-chev { width: 12px; height: 12px; color: currentColor; }
+.k-disclosure.vf-details .k-disclosure-body { padding: 2px 0 4px; }
+.vf-detail-text { display: block; padding: 6px 8px; border-radius: var(--ts-radius-sm); background: var(--ts-surface); border: 1px solid var(--ts-border); font: 12px/1.45 var(--mono); color: var(--ts-text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .k-disclosure.vf-details > summary { min-height: 44px; } }
 .vf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
 .vf-row button, .vf-acts button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; font-size: 13px; }
 .vf-row button .icon, .vf-acts button .icon { width: 15px; height: 15px; }

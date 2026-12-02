@@ -12,12 +12,26 @@ type WarnPart = { id: string; label: string; error: string; at: string };
 
 /** A speech server as people know it: its label and address (this machine's own as localhost, not the container's name). */
 export function serverName(s: { label: string; url?: string }): string {
-  let where = '';
-  try {
-    const u = new URL(s.url ?? '');
-    where = `${u.hostname === 'host.docker.internal' ? 'localhost' : u.hostname}${u.port ? `:${u.port}` : ''}`;
-  } catch {}
+  const where = machineOf(s.url);
   return where ? `${s.label} (${where})` : s.label;
+}
+
+/** The machine a service runs on, as its address says it ("build-box:8150"; this machine's Docker host: localhost). */
+function machineOf(url?: string): string {
+  try {
+    const u = new URL(url ?? '');
+    return `${u.hostname === 'host.docker.internal' ? 'localhost' : u.hostname}${u.port ? `:${u.port}` : ''}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A voice server and the machine it is on, for /api/voice/status's `servers` (0.4.9 R10b): the panel names them when
+ * a voice message or a reply fails ("The speech server (Granite on build-box:8150) isn't answering").
+ */
+export function serverWhere(s: { label: string; url?: string } | null | undefined): { label: string; machine: string } | null {
+  return s ? { label: s.label, machine: machineOf(s.url) } : null;
 }
 
 /** "Using this browser's voice: A is down" / "A and B are down" (the chip, the voice overlay: the same words). */

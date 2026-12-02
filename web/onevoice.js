@@ -68,7 +68,8 @@ export function browserPanel({ S, h, flat = false }) {
   const $prog = h('p', { class: 'small muted' });
   const $res = h('div', { class: 'small' });
   let hw = { gpu: null, deviceMemory: navigator.deviceMemory ?? null, device: 'wasm', gflops: null, mac: false };
-  // Speech-to-text's "Recommended for this computer" (0.4.8): Moonshine base, Fluid Speech Mini on a Mac with Apple
+  // Speech-to-text's "Recommended for this computer" (0.4.8; 0.4.9 V5): Parakeet 110M on a PC whose GPU passes the
+  // self-test, else Moonshine base; Fluid Speech Mini on a Mac with Apple
   // silicon, Whisper for another language (the GPU, its self-test and the RAM pick which).
   const asrRec = () => recommendAsr({ gpu: hw.gpu, gflops: hw.gflops, language: cur.language ?? 'en', ramGb: ram, deviceMemory: hw.deviceMemory, measured: bv.measuredSpeeds(), mac: hw.mac });
 

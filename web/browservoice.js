@@ -3,7 +3,7 @@
 // speech servers. web/voice.js calls it behind the same interface it uses for the servers: a recording (a Blob) in,
 // its text out; a reply's part i in, audio out. The server says which mode is on (/api/voice/status → engine).
 
-import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
+import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, gpuAdapter, DEFAULT_ASR, DEFAULT_TTS, recommendAsr, pickDevice, resample, slowAsr, speakable, spokenNumbers, speechChunks, suggestHighAccuracy, ttsFor, TTS_MODELS, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
 
 let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
 let keywords = [];
@@ -265,7 +265,7 @@ export async function hear(audio, { model = use()?.asr ?? DEFAULT_ASR, vocabular
     try {
       const r = await guarded(args, audio, audioS);
       if (!warm) noteSpeed(model, r.ms, r.audioS);
-      return { ...r, model };
+      return { ...r, text: digits(model, r.text), model };
     } catch (e) {
       if (!e.stuck && !asrTrap(e)) throw e;
       // It broke even in a fresh worker (or stuck): this take is heard by the model's fallback, and says so.
@@ -273,7 +273,7 @@ export async function hear(audio, { model = use()?.asr ?? DEFAULT_ASR, vocabular
       const to = await asrModel(model);
       if (to === model) throw why;
       const r = await guarded({ ...args, model: to, prompt: '', language: ASR_MODELS[to].kind === 'whisper' ? language : 'en' }, audio, audioS);
-      return { ...r, model: to, fellBack: { from: model, to, text: why.message } };
+      return { ...r, text: digits(to, r.text), model: to, fellBack: { from: model, to, text: why.message, detail: why.detail } };
     }
   } finally {
     clearTimeout(stall);
@@ -281,6 +281,9 @@ export async function hear(audio, { model = use()?.asr ?? DEFAULT_ASR, vocabular
     idleAfter(model);
   }
 }
+
+/** A model that says numbers as words (Parakeet 110M): digits where it is safe (0.4.9 V5, browservoicelib spokenNumbers). */
+const digits = (model, text) => (ASR_MODELS[model]?.numbers === 'words' && typeof text === 'string' ? spokenNumbers(text) : text);
 
 // ---------------------------------------------------------------- when ONNX Runtime traps or a run never answers (0.4.9)
 
@@ -343,9 +346,11 @@ function broke(model, e) {
   all[model] = { at: Date.now(), error: String(e?.message ?? e).slice(0, 200) };
   lsSet(LS_FAILED, all);
   const to = ASR_MODELS[model]?.fallback ?? BASE_ASR;
-  const text = `${ASR_MODELS[model]?.label ?? model} ${e?.stuck ? 'got stuck' : 'failed'} in this browser (${String(e?.message ?? e).slice(0, 80)}): ${ASR_MODELS[to]?.label ?? to} hears your speech instead`;
-  asrEvent({ failed: { id: model, to, text } });
-  return Object.assign(new Error(text), { stuck: !!e?.stuck, trap: asrTrap(e), cause: e });
+  // In plain words (0.4.9 R10b); the engine's own (a trap's "memory access out of bounds") only as detail.
+  const detail = String(e?.message ?? e).slice(0, 200);
+  const text = `${ASR_MODELS[model]?.label ?? model} stopped working in this browser: ${ASR_MODELS[to]?.label ?? to} hears your speech instead`;
+  asrEvent({ failed: { id: model, to, text, detail } });
+  return Object.assign(new Error(text), { stuck: !!e?.stuck, trap: asrTrap(e), cause: e, where: 'browser', half: 'asr', detail });
 }
 
 // ---------------------------------------------------------------- a heavy model's GPU session: loaded on the first

@@ -21,6 +21,8 @@ export const REVISIONS: Record<string, string> = {
   'onnx-community/whisper-large-v3-turbo': '360ebcde2559d60bb474678be3c1de9ef347d01a',
   'ryusei-46/parakeet-ultra-ONNX-WebGPU': '9c2bb9be4df050e495f0765470fff9335d8a3bd0',
   'mosiah/fluid-speech-mini-onnx-webgpu': '4c63803a0204f141cca5f83495f6a2669c078d21',
+  // 0.4.9 V5: Parakeet TDT-CTC 110M (NVIDIA, CC BY 4.0), the ONNX int4 build by mewse.
+  'mewse/parakeet-tdt_ctc-110m-onnx-int4': '0c0efa6d1b69d8a6dfcf4b3a4f78f5a2fc2369de',
   'onnx-community/Kokoro-82M-v1.0-ONNX': '1939ad2a8e416c0acfeecc08a694d14ef25f2231',
   'onnx-community/silero-vad': 'e71cae966052b992a7eca6b17738916ce0eca4ec',
   'Supertone/supertonic-3': '3cadd1ee6394adea1bd021217a0e650ede09a323',
@@ -153,7 +155,7 @@ export type Choice = { asr: string; tts: string; ttsVoice?: string; device: stri
 const prefetching = new Map<string, { done: number; total: number; error?: string }>();
 
 /** What 'auto' can become in a browser (browservoicelib recommendAsr, English: Parakeet Ultra is opt-in only). */
-export const AUTO_ASR = ['fluid-speech-mini', 'moonshine-base'];
+export const AUTO_ASR = ['parakeet-110m', 'fluid-speech-mini', 'moonshine-base'];
 
 /** The files a choice needs (both the WebGPU and the WASM variant: the browsers on the LAN differ). */
 export function choiceFiles(c: Choice): { repo: string; file: string }[] {

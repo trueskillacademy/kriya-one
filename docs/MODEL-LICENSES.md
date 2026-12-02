@@ -12,6 +12,7 @@ distributed by Kriya One at all.
 | `onnx-community/moonshine-base-ONNX`, `onnx-community/moonshine-tiny-ONNX` | speech to text | MIT |
 | `onnx-community/whisper-base` | speech to text | Apache-2.0 (Whisper: MIT) |
 | `onnx-community/whisper-large-v3-turbo` | speech to text | MIT (Whisper) |
+| `mewse/parakeet-tdt_ctc-110m-onnx-int4` | speech to text | **CC BY 4.0** (NVIDIA Parakeet TDT-CTC 110M; ONNX int4 build by mewse): attribution required |
 | `ryusei-46/parakeet-ultra-ONNX-WebGPU` | speech to text | **CC BY 4.0** (Moondream Parakeet Ultra, from NVIDIA Parakeet TDT 0.6B v3): attribution required |
 | `mosiah/fluid-speech-mini-onnx-webgpu` (or `FluidVoice-Labs/fluid-speech-mini-onnx`) | speech to text | **CC BY 4.0** (Fluid Speech Mini by FluidVoice, built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra): attribution required |
 | `KittenML/kitten-tts-2-nano` | text to speech | Apache-2.0 |

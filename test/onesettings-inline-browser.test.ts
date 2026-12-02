@@ -318,12 +318,13 @@ test('Voice: "In this browser" in tabs, the model tiles side by side, one Save f
   const card = p.locator('[data-setting=voice]');
   await card.locator('[role=tab][data-tab=asr][aria-selected=true]').waitFor();
   assert.deepEqual(await card.locator('[role=tab]').evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.tab)), ['asr', 'tts', 'listen', 'adv']);
-  // The card takes the whole row: speech-to-text's four choices (0.4.8: lightest first) on one line.
+  // The card takes the whole row: speech-to-text's five choices (0.4.8: lightest first; 0.4.9: Parakeet 110M) on one line.
   const asrCards = card.locator('[data-pane=asr] .vgroup > .vcards > label');
   const tops = await asrCards.evaluateAll((ls) => ls.map((l) => Math.round(l.getBoundingClientRect().top)));
-  assert.deepEqual(await asrCards.evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.model)), ['moonshine-tiny', 'moonshine-base', 'fluid-speech-mini', 'parakeet-ultra']);
-  assert.equal(new Set(tops).size, 1, `four across (${tops})`);
-  // Not a Mac (headless Chromium here): Moonshine base is the one recommended.
+  assert.deepEqual(await asrCards.evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.model)), ['moonshine-tiny', 'moonshine-base', 'parakeet-110m', 'fluid-speech-mini', 'parakeet-ultra']);
+  assert.equal(new Set(tops).size, 1, `five across (${tops})`);
+  if (process.env.VOICE_CARD_SHOT) await card.screenshot({ path: process.env.VOICE_CARD_SHOT });
+  // Not a Mac, and no WebGPU here (headless Chromium: the self-test fails): Moonshine base is the one recommended.
   assert.equal(await card.locator('[data-pane=asr] [data-model=moonshine-base] .pill.rec').count(), 1);
   assert.equal(await card.locator('[data-pane=asr] .pill.rec').count(), 1);
   assert.ok((await card.boundingBox())!.height < 1350, 'no taller than a screen and a half');

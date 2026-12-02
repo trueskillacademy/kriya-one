@@ -3,7 +3,8 @@
 import { cancelHint } from '/ui/clicker.js';
 import { micVoiceState, setMicState } from '/ui/composermic.js';
 import { icon } from '/ui/icons.js';
-import { handsFree, micAvailable, onSpeaking, onVoice, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
+import { handsFree, holdFlash, micAvailable, onSpeaking, onVoice, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
+import { disclosure } from '/ui/kit/kit.js';
 import { micState, onVoiceStatus, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
 import { frame } from '/ui/app/canvas.js';
@@ -94,6 +95,8 @@ function renderOverlay(v) {
       h('div', { class: 'vo-main' },
         h('div', { class: 'vo-status' }, v.state === 'rec' ? `● ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}${v.warn ? ` · ${v.warn}` : ''}` : v.status, v.target ? h('span', { class: 'to' }, `→ ${v.target.label}`) : null),
         v.hint ? h('div', { class: 'vo-hint' }, v.hint) : null,
+        // A failure's technical words (0.4.9 R10b): behind a small "details"; open, the line stays until it is closed.
+        v.state === 'idle' && v.detail ? disclosure({ summary: 'details', attrs: { class: 'k-disclosure--plain vo-details' }, onToggle: holdFlash }, h('code', { class: 'vo-detail-text' }, v.detail)) : null,
         // Esc stops and drops the take (web/clicker.js escCancel); a clicker button only when the user mapped cancel to one.
         v.state === 'rec' && !touchOnly() ? h('div', { class: 'vo-cancel' }, cancelHint()) : null),
       v.state === 'rec' ? h('div', { class: 'vo-bars' }, (v.level.length ? v.level : new Array(28).fill(0)).map((l) => h('i', { style: `height:${Math.max(4, l * 32)}px` }))) : null),

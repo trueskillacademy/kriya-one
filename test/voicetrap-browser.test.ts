@@ -118,9 +118,11 @@ test('a trap every time: Moonshine base hears it, says so, and stands in from th
   assert.match(r.text!, /^moonshine-base heard 2 s/);
   assert.equal(r.fellBack?.from, 'fluid-speech-mini');
   assert.equal(r.fellBack?.to, 'moonshine-base');
-  assert.match(r.fellBack?.text, /Fluid Speech Mini failed in this browser \(memory access out of bounds\): Moonshine base hears your speech instead/);
+  // In plain words (0.4.9 R10b): the trap's own words only as detail.
+  assert.equal(r.fellBack?.text, 'Fluid Speech Mini stopped working in this browser: Moonshine base hears your speech instead');
+  assert.doesNotMatch(r.fellBack?.text, /out of bounds/);
   const events = await page.evaluate(() => (window as any).asrEvents);
-  assert.ok(events.some((e: any) => e.failed?.id === 'fluid-speech-mini' && e.failed?.to === 'moonshine-base'), JSON.stringify(events));
+  assert.ok(events.some((e: any) => e.failed?.id === 'fluid-speech-mini' && e.failed?.to === 'moonshine-base' && e.failed?.detail === 'memory access out of bounds'), JSON.stringify(events));
   const failed = JSON.parse((await page.evaluate(() => localStorage.getItem('kriya-one.asr-failed'))) ?? '{}');
   assert.match(failed['fluid-speech-mini']?.error ?? '', /memory access out of bounds/);
   // The next take goes straight to Moonshine base (no trap, no restart).

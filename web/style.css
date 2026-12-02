@@ -796,6 +796,14 @@ body.booting > * { visibility: hidden; }
 .vo-status { font: 600 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
 .vo-status .to { font: 400 12px var(--sans); opacity: 0.7; margin-left: 6px; }
 .vo-hint { font-size: 12px; color: var(--pad-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-overlay .vo-status { overflow-wrap: anywhere; }
+.k-disclosure.vo-details { pointer-events: auto; margin-top: 2px; background: none; color: inherit; font-size: 12px; }
+.k-disclosure.vo-details > summary { min-height: 24px; padding: 2px 0; gap: 4px; width: fit-content; font-weight: 500; color: var(--ts-navy-200, #c9d4ff); }
+.k-disclosure.vo-details > summary:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
+.k-disclosure.vo-details .k-disclosure-chev { width: 12px; height: 12px; color: currentColor; }
+.k-disclosure.vo-details .k-disclosure-body { padding: 2px 0 0; color: inherit; }
+.vo-detail-text { display: block; max-height: 8lh; overflow: auto; font: 12px/1.45 var(--mono); opacity: 0.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .k-disclosure.vo-details > summary { min-height: 44px; } }
 .vo-bars { display: flex; align-items: center; gap: 3px; height: 32px; }
 .vo-bars i { display: block; width: 4px; border-radius: 2px; background: var(--ts-navy-300); }
 .voice-overlay.item .vo-bars i { background: var(--ts-amber-300); }

@@ -195,7 +195,9 @@ describe('voice takes are kept until sent (item 65)', { skip, concurrency: false
     const [k] = await kept(page);
     assert.equal(k.status, 'failed');
     assert.equal(k.tries, 2);
-    assert.match(k.error, /speech service error/);
+    // Plain words (0.4.9 R10b); the server's own kept as the detail.
+    assert.equal(k.error, 'The speech server (speech-to-text on 127.0.0.1:1) couldn’t hear this recording. Your recording is saved: Resend to try again.');
+    assert.match(k.detail, /speech service error/);
     await shot('failed-message-save', '#messages');
 
     const dl = page.waitForEvent('download');
