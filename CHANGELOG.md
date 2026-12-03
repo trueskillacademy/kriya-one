@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Phones: screen kept awake (MV1)
+
+- **Keep the screen awake** (MV1): the panel holds a Screen Wake Lock while a take is recorded or sent, the assistant
+  works on what was said, or a reply is spoken, and for a minute after the last tap or key (5 minutes in voice-only
+  mode); it is let go when idle or hidden and asked for again when the page is back in front or the system released
+  it. Settings → Voice → **Keep screen awake**: Off, In use (the default), Always (while open and in front). A browser
+  without the API (or plain http:// other than localhost) gets a no-op, and Settings says so. `web/wakelock.js` (the
+  manager, tested with a fake `navigator.wakeLock`), `web/app/wake.js` (the wiring).
+
 ### Telegram (T-TG)
 
 - Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from
