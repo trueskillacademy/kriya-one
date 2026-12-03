@@ -97,6 +97,12 @@
   instructions, the tool notes and Help (Canvas → VS Code) describe them.
 - `server/apps.ts`: a backend can opt in to the idle stop (`stopWhenIdle`), and WebSockets can be proxied to an app
   (`proxyUpgrade`); the canvas origin's port now takes WebSocket upgrades (VS Code's only).
+- Fix: VS Code was a blank white page when the panel's one check of the canvas origin had failed (slow over the
+  tailnet, the server restarting, a forwarder for the panel's port only): the panel then framed it on its own port,
+  sandboxed, where VS Code can't start (no localStorage / IndexedDB). The panel now checks again (each frame, each
+  reconnect, and by itself every 2–30 s) and moves the frame to the canvas origin once it answers; on the panel's port
+  VS Code is a page that says what is wrong (`web/canvasframe.js`, `vscode.needsCanvasOrigin`). Test: VS Code through
+  an https front like tailscale serve (`test/vscode-https-browser.test.ts`).
 
 ### Windows installer and the architecture map
 

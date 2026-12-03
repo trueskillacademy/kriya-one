@@ -15,14 +15,35 @@ export const SANDBOX_CANVAS = `${SANDBOX} allow-same-origin allow-popups-to-esca
 
 let origin = ''; // the canvas origin once it answered, else '' (this panel's own port, opaque)
 let probing = null;
+let settings = null; // the newest canvas settings (a restarted server has a new id)
 const waiting = [];
 
-/** The server's canvas settings ({offset, url, id}): find the canvas origin once, and check it is this server. */
+/**
+ * The server's canvas settings ({offset, url, id}): find the canvas origin and check it is this server. Until it has
+ * answered, every call (the panel's state, a reconnect, a frame loaded or reloaded) asks again: one slow or failed
+ * check (the server restarting, a slow first connection over the tailnet) must not leave every frame opaque until the
+ * page is reloaded, where VS Code can't run at all (fix/0411-vscode-blank).
+ */
 export function setCanvasConfig(cfg) {
-  probing ??= probe(cfg).then((at) => {
-    origin = at;
-    if (at) for (const f of waiting.splice(0)) f(at);
-    return at;
+  if (cfg?.id) settings = cfg;
+  return reprobe();
+}
+let retry = null;
+let backoff = 2000;
+function reprobe() {
+  if (origin) return Promise.resolve(origin);
+  probing ??= probe(settings).then((at) => {
+    probing = null;
+    if (at && !origin) {
+      origin = at;
+      clearTimeout(retry);
+      for (const f of waiting.splice(0)) f(at);
+    } else if (!origin && (settings?.url || settings?.offset) && !retry) {
+      // And by itself, a little later each time (at most every 30 s): a frame already on screen moves when it answers.
+      retry = setTimeout(() => ((retry = null), reprobe()), backoff);
+      backoff = Math.min(backoff * 2, 30_000);
+    }
+    return origin;
   });
   return probing;
 }
@@ -31,7 +52,7 @@ async function probe(cfg) {
   const port = Number(location.port || (location.protocol === 'https:' ? 443 : 80)) + Number(cfg.offset);
   const at = cfg.url || `${location.protocol}//${location.hostname}:${port}`;
   try {
-    const r = await fetch(`${at}/_upa/hello`, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+    const r = await fetch(`${at}/_upa/hello`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if ((await r.json()).canvas === cfg.id) return at;
   } catch {}
   console.warn(`canvas origin ${at} does not answer: canvas pages load sandboxed on this port`);
@@ -68,6 +89,8 @@ export function loadFrame(el, url) {
     if (isolated(url)) el.setAttribute('sandbox', SANDBOX);
     return (el.src = url);
   }
+  // No canvas origin yet: ask again; when it answers, the canvas moves this page there (onCanvasOrigin, canvas.js).
+  if (!origin) reprobe();
   const t = newToken();
   tokens.set(el, t);
   panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) })

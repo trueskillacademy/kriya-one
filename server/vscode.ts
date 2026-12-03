@@ -526,6 +526,28 @@ export async function serve(req: http.IncomingMessage, res: http.ServerResponse,
   return proxy(req, res, port, upstreamPath, true);
 }
 
+/**
+ * VS Code asked for on the panel's own port (http.ts): the panel framed it there because the canvas origin didn't
+ * answer from the browser (canvasframe.js). That frame is an opaque origin (the sandbox, csp.ts), where VS Code's
+ * workbench can't start (no localStorage, IndexedDB or service worker): it stayed a blank white page
+ * (fix/0411-vscode-blank). Say what is wrong instead; the panel moves the frame to the canvas origin once it answers.
+ */
+export function needsCanvasOrigin(res: http.ServerResponse) {
+  const offset = config.canvasPort ? config.canvasPort - config.port : 0;
+  const where = config.canvasUrl
+    ? `the canvas origin, ${config.canvasUrl.replace(/[<>&"]/g, '')}`
+    : offset
+      ? `the canvas origin: this panel's port + ${offset} (behind tailscale serve or a forwarder, that port has to be passed too)`
+      : 'the canvas origin, which is turned off on this server (UPA_CANVAS_PORT=0)';
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(`<!doctype html><meta charset="utf-8"><title>VS Code</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#334;background:#f6f7fb}
+@media (prefers-color-scheme:dark){body{color:#dde;background:#1e1f24}}main{max-width:36em;padding:24px}h1{font-size:18px;margin:0 0 8px}</style>
+<main id="kriya-vscode-needs-canvas-origin"><h1>VS Code can't open on this address</h1>
+<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p>
+<p>The panel keeps trying: press Reload above. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p></main>`);
+}
+
 const UPGRADE = /^\/_c\/([\w-]{32})\/tools\/vscode\/app(\/[^?#]*)?(\?.*)?$/;
 
 /**
