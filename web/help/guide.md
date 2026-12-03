@@ -311,7 +311,7 @@ routine jobs and keep careful work on a large model.
 
 ### Devices
 
-**Phone**, **Desktop and clicker**, **Machines**, **Other devices (HTTPS)**, **This device** (open full screen) and
+**Phone**, **Telegram**, **Desktop and clicker**, **Machines**, **Other devices (HTTPS)**, **This device** (open full screen) and
 **Network** (ports, “Can Kriya reach …?”, a disk soft cap). See [Devices](#devices).
 
 ### Security and logins
@@ -371,6 +371,16 @@ Settings → Devices → **Phone**. The Kriya Android app gives you the chat and
 phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press **Pair a phone**, then in the app
 tap **Scan QR code**. No camera? Type the address and paste the device token instead. Optionally, a phone bridge
 through Kriya Host lets the assistant see and tap the phone.
+
+### Telegram
+
+Settings → Devices → **Telegram** lets you talk to the assistant from Telegram. Make your own bot once: in Telegram
+open **@BotFather**, send `/newbot`, give it a name and a username ending in `bot`, and paste the token it answers
+with into the card (**Connect**; it is never shown again). Then **Pair my chat**, open the link in Telegram and press
+**Start**: that chat becomes the only one the bot listens to. What you write there joins the same conversation as the
+panel (it shows here with a *telegram* tag) and the reply comes back to Telegram. Send it documents, photos or voice
+notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals still need the panel or the
+Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
 
 ### Desktop and clicker
 

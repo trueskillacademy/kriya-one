@@ -27,6 +27,7 @@ import * as oneSettingsVerbs from './onesettingsverbs.ts';
 import * as otp from './otp.ts';
 import * as playbooks from './playbooks.ts';
 import * as skills from './skills.ts';
+import { TELEGRAM_VERBS } from './telegram.ts';
 import { store } from './store.ts';
 import { listTools, toolSummary } from './tools.ts';
 import { guardTools } from './toolguard.ts';
@@ -747,6 +748,7 @@ export const VERBS: Record<string, Verb> = {
   ...browserHandoff.VERBS,
   ...otp.VERBS,
   ...fileLinks.VERBS,
+  ...TELEGRAM_VERBS,
   progress: {
     description: 'Tell the master where you are (one line, at milestones).',
     input: { text: z.string() },

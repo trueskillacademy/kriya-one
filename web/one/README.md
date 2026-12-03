@@ -38,6 +38,7 @@ A module imports only from modules to its **left** (and from the shared modules 
 | [`cards/vocab.js`](cards/vocab.js) | `vocabCard` | core, state, live, ui |
 | [`cards/services.js`](cards/services.js) | `servicesCard`, `localModelsCard`; the `<style id="one-services-css">` block | core, state, live, ui |
 | [`cards/phone.js`](cards/phone.js) | `phoneCard` (the pairing state, the QR code: `qrSvg`, `when`) | core, state, live, ui |
+| [`cards/telegram.js`](cards/telegram.js) | `telegramCard` (the BotFather steps and the token form, the pairing link, the bot's state, on/off, Test, Unpair, Remove) | core, state, live, ui |
 | [`cards/desktop.js`](cards/desktop.js) | `desktopCard` (the install prompt; an installed app reports in through `../appinstall.js`), `legacyDesktopPairing`, `thisDeviceCard` | core, live, ui |
 | [`cards/machines.js`](cards/machines.js) | `machinesCard` (fills `M`) | core, state, live, ui |
 | [`cards/https.js`](cards/https.js) | `httpsCard` | core, state, live, ui |
@@ -131,6 +132,7 @@ that would come out the same (`same()`), and `swap()`s the ones that changed.
 | Engine | the sign-in box (a device code that completes), the usage view, the model list | 1.5 s while a sign-in is open |
 | Engines | the registry (signed in, quota, machines) | 60 s |
 | Phone | a pairing that completes, the phones' list | 2 s while pairing, else 10 s |
+| Telegram | a pairing that completes ("Paired"), the bot's state, the last message, ignored chats | 2 s while a pairing link waits, else 10 s |
 | Voice, Desktop, Vault, One-time codes, Skills, Version, Shared folders, Network | load their own data; refreshed on `one:refresh`, redrawn only when it changed | on a repaint |
 
 ## A card

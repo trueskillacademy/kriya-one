@@ -24,6 +24,9 @@ fs.writeFileSync(SONG, 'audio-bytes');
 fs.writeFileSync(path.join(HOME, 'out', 'api-token.txt'), 'x');
 fs.writeFileSync(path.join(HOME, 'out', '.ssh', 'config'), 'x');
 fs.writeFileSync(path.join(HOME, 'state', 'secrets.env'), 'x');
+// Kriya One's own folder (one.json: the password hash and cookie key; telegram.json: the bot token).
+fs.mkdirSync(path.join(HOME, '.one'), { recursive: true });
+fs.writeFileSync(path.join(HOME, '.one', 'one.json'), '{}');
 fs.symlinkSync(path.join(HOME, 'state', 'secrets.env'), path.join(HOME, 'out', 'innocent.txt'));
 const OUTSIDE = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-filelinks-outside-'));
 fs.writeFileSync(path.join(OUTSIDE, 'a.txt'), 'x');
@@ -82,6 +85,7 @@ describe('the module', () => {
       [path.join(HOME, 'out', 'api-token.txt'), /secret or key/],
       [path.join(HOME, 'out', '.ssh', 'config'), /credentials folder/],
       [path.join(HOME, 'out', 'innocent.txt'), /state folder/], // a symlink to a secret
+      [path.join(HOME, '.one', 'one.json'), /Kriya One’s own folder/],
       [path.join(OUTSIDE, 'a.txt'), /outside the folders/],
       [path.join(HOME, 'out'), /not a regular file/],
       ['out/song one.m4a', /absolute/],

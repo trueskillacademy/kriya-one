@@ -106,6 +106,8 @@ then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-o
 - **The voice** runs in the browser with ONNX Runtime Web; the models are downloaded from Hugging Face at pinned
   versions the first time you choose them and kept by Kriya One
   ([docs/kriya-one/browser-voice.md](docs/kriya-one/browser-voice.md)).
+- **Telegram** (optional): your own bot from @BotFather, paired with your one chat, brings the same conversation to
+  Telegram; it polls Telegram, so no port is opened ([docs/kriya-one/TELEGRAM.md](docs/kriya-one/TELEGRAM.md)).
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md).
 

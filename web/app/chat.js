@@ -24,9 +24,11 @@ const from = (ic, label, ts, extra) => h('div', { class: 'from' }, icon(ic), h('
 function renderMessage(m) {
   const meta = m.meta ?? {};
   if (m.role === 'user') {
-    const src = meta.kind === 'canvas' ? 'canvas' : meta.voice ? 'spoken' : 'you';
+    const src = meta.kind === 'canvas' ? 'canvas' : meta.telegram ? 'telegram' : meta.voice ? 'spoken' : 'you';
     return h('div', { class: `msg user src-${src}${meta.voice ? ' voiced' : ''}`, 'data-id': m.id },
       meta.kind === 'canvas' ? from(meta.voice ? 'mic' : 'panel-top', meta.voice ? 'spoken · canvas' : 'canvas', m.ts, meta.title)
+        // From the paired Telegram chat (server/telegram.ts); a forwarded message is someone else's words.
+        : meta.telegram ? from('send', 'telegram', m.ts, meta.forwarded ? 'forwarded' : null)
         : from(meta.voice ? 'mic' : 'user', meta.voice ? 'spoken' : 'you', m.ts),
       h('div', { class: 'body' }, m.text),
       meta.attachments ? h('div', {}, meta.attachments.map((a) => h('a', { class: 'att', href: fileLink(a.path), target: '_blank' }, isImage(a.path) ? h('img', { src: fileUrl(a.path) }) : [icon('paperclip'), a.name]))) : null,

@@ -246,3 +246,10 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 .vocab-import textarea { display: block; width: 100%; min-height: 8rem; max-height: 24rem; resize: vertical; font-size: 13px; margin: 6px 0; }
 .vocab-import .row { justify-content: space-between; }
 .vocab-import .err { color: var(--ts-danger, var(--ts-red)); }
+
+/* Telegram (cards/telegram.js): the bot's facts as a two-column list, the pairing link under its step. */
+#telegram .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+#telegram .facts dt { color: var(--ts-text-muted); }
+#telegram .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#telegram .pairbox li > .row { margin-block: 6px; }
+#telegram input[type='checkbox'][switch]:focus-visible { outline: 3px solid var(--ts-primary); outline-offset: 3px; }

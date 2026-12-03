@@ -93,6 +93,17 @@ export function setLiveCheck(fn: (origin: string) => boolean) {
   isLive = fn;
 }
 
+// Other channels with origins of their own ("telegram:<chat>", telegram.ts): whether such an origin is there now.
+const kinds = new Map<string, (o: string) => boolean>();
+/** A channel's origins (`prefix…`) are connected while `live(origin)` says so (an awaited result can go to them). */
+export function registerOriginKind(prefix: string, live: (o: string) => boolean) {
+  kinds.set(prefix, live);
+}
+const kindOf = (o: string) => {
+  for (const [p, fn] of kinds) if (o.startsWith(p)) return fn;
+  return null;
+};
+
 /**
  * A panel tab's event stream opened (user: who opened it, if the panel knows); returns the function to call when it
  * closes, which says whether that was the tab's last stream (the tab is gone).
@@ -139,7 +150,7 @@ export function foremostPanel(): string | null {
 }
 
 /** Is this client still there: a voice session connected (setLiveCheck), a panel tab whose stream hasn't closed. */
-export const originLive = (o: string) => !goneTabs.has(o) && isLive(o);
+export const originLive = (o: string) => !goneTabs.has(o) && (kindOf(o)?.(o) ?? isLive(o));
 
 /**
  * Is it there for sure: a panel tab whose stream is open now (not merely never seen closing, like every tab of a
@@ -147,6 +158,8 @@ export const originLive = (o: string) => !goneTabs.has(o) && isLive(o);
  */
 function connected(o: string): boolean {
   if (o.startsWith('panel:')) return tabStreams.has(o);
+  const kind = kindOf(o);
+  if (kind) return kind(o);
   return o.startsWith('voice:') && isLive(o);
 }
 
