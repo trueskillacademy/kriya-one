@@ -238,7 +238,14 @@ export function referenceFiles(): Record<string, string> {
   };
   for (const t of listTools().filter((x) => !x.error)) {
     const setupNote = SETUP_TOOLS[t.slug] && config.mode === 'one' ? `\n\nNeeds ${SETUP_TOOLS[t.slug].how}.` : '';
-    files[`tools/${t.slug}.md`] = `# ${t.name} (\`${t.slug}\`)\n\n${t.description}${setupNote}\n`;
+    // A built-in tool's longer how-to (tools/<slug>/notes.md: examples, gotchas) follows its description.
+    let notes = '';
+    if (t.source === 'builtin') {
+      try {
+        notes = `\n${fs.readFileSync(path.join(t.dir, 'notes.md'), 'utf8').trim()}\n`;
+      } catch {}
+    }
+    files[`tools/${t.slug}.md`] = `# ${t.name} (\`${t.slug}\`)\n\n${t.description}${setupNote}\n${notes}`;
   }
   return files;
 }
@@ -249,6 +256,8 @@ function vscodeLine() {
   return `- VS Code on the canvas: \`code_open({folder | file, line?})\` for "show me the source of <app>", \`code_diff({folder |
   file, base?})\` for "show me what you changed in <app / folder>" (git; base auto, HEAD, last-commit, branch-point, today
   or a ref; a folder without git or an earlier canvas version has no diff: say so plainly), \`code_focus()\` to bring it back.
+  \`code_run({command, args?})\` runs any VS Code command there (debugger, diff walkthrough, terminal, extensions) and
+  \`code_state()\` says what it shows: reference/tools/vscode.md has the examples.
 `;
 }
 

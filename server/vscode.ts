@@ -11,6 +11,9 @@
 //   extension docker/vscode/kriya-control long-polls /api/vscode-ext/next with this server's key (in code-server's
 //   environment, never on a command line) and runs them with VS Code's own commands (vscode.open, vscode.diff,
 //   vscode.changes).
+// - code_run({command, args?}) runs any VS Code command there, and code_state() says what it shows (VSC2): the same
+//   channel, one window (the newest that has the folder open), every command checked first (vscodecmds.ts: a denylist,
+//   terminal typing only with its setting on, files only in the folders above) and written to the audit log.
 // - Folders: only those the assistant can see (roots(): /shared, its drafts, the micro apps, canvas pages, workers'
 //   folders, skills); never the server's own state or settings.
 import { execFileSync } from 'node:child_process';
@@ -23,7 +26,10 @@ import { ensureApp, proxy, proxyUpgrade, stopWhenIdle } from './apps.ts';
 import * as canvas from './canvas.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { apiUrl, config, paths } from './config.ts';
-import { store, type CanvasItem } from './store.ts';
+import { audit } from './guard.ts';
+import { registerOneSetting } from './onesettingsreg.ts';
+import { atomicWrite, store, type CanvasItem } from './store.ts';
+import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts';
 import { getTool } from './tools.ts';
 import { refuseUpgrade } from './ws.ts';
 
@@ -325,7 +331,7 @@ export function diffPlan(a: { folder?: string; file?: string; base?: string }, n
  * it done: a tab closed or reloaded leaves its extension host running for a while (code-server keeps it for a
  * reconnect), and such a window, which nobody sees, must not be the only one to get it.
  */
-export type Cmd = { id: string; folder: string; at: number; taken: number | null; to: Set<string>; result: Record<string, unknown> | null; body: Record<string, unknown> };
+export type Cmd = { id: string; folder: string; at: number; taken: number | null; to: Set<string>; result: Record<string, unknown> | null; body: Record<string, unknown>; once?: boolean };
 const cmds: Cmd[] = [];
 const wake = new Set<() => void>();
 const poke = () => {
@@ -333,9 +339,9 @@ const poke = () => {
 };
 
 /** Queue a command for the VS Code window that has `folder` open. */
-export function enqueue(folder: string, body: Record<string, unknown>, now = Date.now()): Cmd {
+export function enqueue(folder: string, body: Record<string, unknown>, now = Date.now(), once = false): Cmd {
   for (let i = cmds.length - 1; i >= 0; i--) if (now - cmds[i]!.at > CMD_TTL_MS) cmds.splice(i, 1);
-  const c: Cmd = { id: crypto.randomBytes(6).toString('hex'), folder, at: now, taken: null, to: new Set(), result: null, body };
+  const c: Cmd = { id: crypto.randomBytes(6).toString('hex'), folder, at: now, taken: null, to: new Set(), result: null, body, ...(once ? { once } : {}) };
   cmds.push(c);
   poke();
   return c;
@@ -364,12 +370,34 @@ export async function takeFor(folder: string, ms = 25_000, win = 'w', applied: s
   return (await poll(folder, ms, applied, win)).commands;
 }
 
+/**
+ * The windows that poll, by folder: a command for one window only (code_run, code_state: `once`) goes to the newest
+ * window with the folder open that polled lately. A tab closed or reloaded leaves its extension host running for a
+ * while; the window that replaced it is newer.
+ */
+const windows = new Map<string, { folder: string; first: number; last: number }>();
+const LIVE_MS = 45_000;
+export function newestWindow(folder: string, now = Date.now()): string | null {
+  let best: string | null = null;
+  let first = -1;
+  for (const [w, x] of windows) if (x.folder === folder && now - x.last <= LIVE_MS && x.first > first) (best = w), (first = x.first);
+  return best;
+}
+const seen = (win: string, folder: string, now: number) => {
+  const w = windows.get(win);
+  if (w && w.folder === folder) w.last = now;
+  else windows.set(win, { folder, first: now, last: now });
+  for (const [k, x] of windows) if (now - x.last > 10 * 60_000) windows.delete(k);
+};
+
 export async function poll(folder: string, ms = 25_000, applied: string | null = theme, win = 'w'): Promise<{ commands: Record<string, unknown>[]; theme: string }> {
   const f = real(folder) ?? folder;
   const end = Date.now() + ms;
   for (;;) {
     const now = Date.now();
-    const mine = cmds.filter((c) => !c.result && !c.to.has(win) && c.folder === f && now - c.at <= CMD_TTL_MS);
+    seen(win, f, now);
+    const newest = newestWindow(f, now);
+    const mine = cmds.filter((c) => !c.result && !c.to.has(win) && c.folder === f && now - c.at <= CMD_TTL_MS && (!c.once || (!c.taken && newest === win)));
     if (mine.length) {
       for (const c of mine) (c.taken ??= now), c.to.add(win);
       poke();
@@ -417,7 +445,14 @@ export async function outcome(c: Cmd, ms: number): Promise<{ state: 'done' | 'ta
 /** Tests. */
 export function _reset() {
   cmds.length = 0;
+  windows.clear();
   theme = 'system';
+  bridge = null;
+}
+
+/** A command no window took within the wait: never delivered later (a step or a click minutes late would surprise). */
+export function cancel(c: Cmd, why = 'not delivered: no VS Code window took it in time') {
+  if (!c.taken && !c.result) c.result = { ok: false, error: why };
 }
 
 // ---------------------------------------------------------------- the canvas item
@@ -492,6 +527,114 @@ export function codeFocus() {
   if (!item || !folder) throw new VsCodeError('VS Code is not on the canvas yet: code_open({folder}) first');
   const r = canvas.openTool({ tool: SLUG, item_id: item.id, focus: true });
   return { item_id: r.item_id, folder, shown: 'VS Code is in front on the canvas' };
+}
+
+// ---------------------------------------------------------------- code_run / code_state (VSC2)
+
+/** The settings of the assistant's hand in VS Code (Settings → Code & files → VS Code): state/vscode-bridge.json. */
+export type Bridge = { terminalTyping: boolean };
+let bridge: Bridge | null = null;
+const bridgeFile = () => path.join(paths.state, 'vscode-bridge.json');
+export function bridgeSettings(): Bridge {
+  if (!bridge) {
+    try {
+      const j = JSON.parse(fs.readFileSync(bridgeFile(), 'utf8'));
+      bridge = { terminalTyping: j?.terminalTyping === true };
+    } catch {
+      bridge = { terminalTyping: false };
+    }
+  }
+  return bridge;
+}
+export function setBridgeSettings(patch: unknown): Bridge {
+  const p = (patch ?? {}) as Record<string, unknown>;
+  if (p.terminalTyping !== undefined && typeof p.terminalTyping !== 'boolean') throw new VsCodeError('terminalTyping is true or false');
+  bridge = { ...bridgeSettings(), ...(typeof p.terminalTyping === 'boolean' ? { terminalTyping: p.terminalTyping } : {}) };
+  atomicWrite(bridgeFile(), JSON.stringify(bridge));
+  return bridge;
+}
+registerOneSetting({
+  key: 'vscode.terminalTyping',
+  category: 'code',
+  title: 'Let the assistant type into VS Code’s terminal (code_run sendSequence)',
+  shape: 'on | off',
+  approval: 'ask',
+  get: () => bridgeSettings().terminalTyping,
+  set: (v) => {
+    const on = v === 'on' || v === true ? true : v === 'off' || v === false ? false : null;
+    if (on === null) throw new Error('on or off');
+    setBridgeSettings({ terminalTyping: on });
+    return { note: on ? 'The assistant may now type into VS Code’s terminal.' : 'The assistant can no longer type into VS Code’s terminal.' };
+  },
+});
+
+/** Is code_run allowed to ask for this, files and all? */
+export function judge(command: unknown, args: unknown): Verdict {
+  let v = checkCommand(command, bridgeSettings());
+  if (v.ok) v = checkArgs(command as string, args);
+  if (v.ok)
+    for (const p of argPaths(command as string, (args ?? []) as unknown[])) {
+      if (!allowedFile(p) && !allowedFolder(p)) return { ok: false, reason: `${p} is not a file or folder the assistant can see (or it doesn't exist). ${whereTo()}` };
+    }
+  return v;
+}
+
+/** Every code_run in the audit log (state/guard-audit.jsonl, the launchpad's Audit view), allowed or refused. */
+function logRun(command: string, args: unknown, v: Verdict) {
+  try {
+    const a = JSON.stringify(args ?? []);
+    audit({ kind: 'verb', tool: SLUG, action: `code_run ${command}`.slice(0, 220), result: v.ok ? 'allowed' : 'refused', session: 'master', target: a === '[]' ? null : a.slice(0, 300), ...(v.ok ? {} : { reason: v.reason.slice(0, 300) }), untrusted: [] });
+  } catch (e) {
+    console.error('vscode: the audit log failed:', (e as Error).message);
+  }
+}
+
+/**
+ * The folder VS Code has open, the canvas item showing it (opened again when it was closed; in front when `front`).
+ * Without one: says so plainly (code_open picks the folder).
+ */
+function shownFolder(front: boolean): { item_id: string; folder: string; reopened: boolean } {
+  if (!available()) throw new VsCodeError('VS Code is not in this installation (Kriya One\'s image ships it: /opt/code-server)', 404);
+  const item = currentItem();
+  const folder = itemFolder(item) ? allowedFolder(itemFolder(item)) : null;
+  if (!item || !folder) throw new VsCodeError('VS Code is not open on the canvas: code_open({folder}) first (the folder its commands work in), then code_run / code_state.', 409);
+  if (item.closed) return { item_id: openItem(folder, true).item_id, folder, reopened: true };
+  if (front && store.state.canvas.focus !== item.id) canvas.openTool({ tool: SLUG, item_id: item.id, focus: true });
+  return { item_id: item.id, folder, reopened: false };
+}
+
+const notAnswered = (o: { state: string }, reopened: boolean) =>
+  o.state === 'taken'
+    ? 'VS Code has it and is still working on it'
+    : reopened
+      ? 'VS Code was closed: it is open again on the canvas but had not loaded within the wait; ask again in a moment'
+      : 'no VS Code window answered within the wait (VS Code is on the canvas but no panel has it loaded): nothing was done';
+
+export async function codeRun(a: { command?: string; args?: unknown[] }) {
+  const command = String(a.command ?? '');
+  const args = a.args ?? [];
+  const v = judge(command, args);
+  logRun(command, args, v);
+  if (!v.ok) throw new VsCodeError(v.reason, 403);
+  const shown = shownFolder(true);
+  const c = enqueue(shown.folder, { type: 'run', command, args }, Date.now(), true);
+  // The debug helpers wait for the debugger to stop (up to 30 s in the extension).
+  const o = await outcome(c, /^kriya\.(debug|waitForStop)$/.test(command) ? Math.max(WAIT_MS(), 40_000) : WAIT_MS());
+  if (o.state === 'queued') cancel(c);
+  if (o.state !== 'done') return { item_id: shown.item_id, command, delivery: o.state, note: notAnswered(o, shown.reopened) };
+  if (o.result?.ok === false) throw new VsCodeError(`VS Code could not run ${command}: ${o.result.error}`, 422);
+  const { ok: _ok, ...rest } = o.result ?? {};
+  return { command, ...rest };
+}
+
+export async function codeState() {
+  const shown = shownFolder(false);
+  const c = enqueue(shown.folder, { type: 'state' }, Date.now(), true);
+  const o = await outcome(c, WAIT_MS());
+  if (o.state === 'queued') cancel(c);
+  if (o.state !== 'done') return { item_id: shown.item_id, folder: shown.folder, running: false, delivery: o.state, note: notAnswered(o, shown.reopened) };
+  if (o.result?.ok === false) throw new VsCodeError(`VS Code could not say: ${o.result.error}`, 422);
+  return { item_id: shown.item_id, running: true, ...((o.result?.state as Record<string, unknown>) ?? {}) };
 }
 
 // ---------------------------------------------------------------- serving it
@@ -591,7 +734,12 @@ export async function extRoute(req: http.IncomingMessage, res: http.ServerRespon
     const win = (url.searchParams.get('window') ?? '').slice(0, 64) || crypto.randomBytes(6).toString('hex');
     const r = await poll(url.searchParams.get('folder') ?? '', Math.min(30_000, Number(url.searchParams.get('wait')) || 25_000), url.searchParams.get('theme'), win);
     // The window went away while it waited: it may have them again when it comes back.
-    if (gone) for (const c of cmds) if (r.commands.some((x) => x.id === c.id)) c.to.delete(win);
+    if (gone)
+      for (const c of cmds)
+        if (r.commands.some((x) => x.id === c.id)) {
+          c.to.delete(win);
+          if (c.once) c.taken = null;
+        }
     return (json(res, 200, r), true);
   }
   if (url.pathname === '/api/vscode-ext/done' && req.method === 'POST') {
@@ -612,6 +760,8 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
       return (json(res, 200, { available: available(), version: codeServerVersion(), folder: item && !item.closed ? itemFolder(item) : null, places: roots() }), true);
     }
     if (p === '/api/vscode/theme' && req.method === 'POST') return (json(res, 200, { theme: setTheme((await readJson(req))?.mode) }), true);
+    if (p === '/api/vscode/bridge' && req.method === 'GET') return (json(res, 200, { ...bridgeSettings(), available: available() }), true);
+    if (p === '/api/vscode/bridge' && req.method === 'POST') return (json(res, 200, { ...setBridgeSettings(await readJson(req)), available: available() }), true);
     if (p === '/api/vscode/folders' && req.method === 'GET') return (json(res, 200, listFolders(url.searchParams.get('path'))), true);
     if (p === '/api/vscode/open' && req.method === 'POST') {
       const b = await readJson(req);

@@ -700,6 +700,26 @@ export const VERBS: Record<string, Verb> = {
     enabled: vscode.available,
     run: () => vscode.codeFocus(),
   },
+  code_run: {
+    description:
+      'Run any VS Code command in the VS Code on the canvas (opens it again if closed): debugger, diff navigation, editor, terminal, any extension\'s command. ' +
+      'File args as {"$uri": "/abs/path"}; helpers kriya.reveal, kriya.breakpoint, kriya.debug, kriya.waitForStop. Some commands are refused (installs, sync, remote, other folders; terminal typing needs a setting). ' +
+      'Read reference/tools/vscode.md first.',
+    input: {
+      command: z.string().min(1).max(200).describe('A command id, e.g. workbench.action.debug.stepOver'),
+      args: z.array(z.unknown()).max(20).optional().describe('Its arguments, in order'),
+    },
+    roles: masterOnly,
+    enabled: vscode.available,
+    run: (a) => vscode.codeRun(a),
+  },
+  code_state: {
+    description: 'What the VS Code on the canvas shows now: folder, active file, language, cursor, selection, tabs, diff view, diagnostics, debug session (stopped at file:line), breakpoints.',
+    input: {},
+    roles: masterOnly,
+    enabled: vscode.available,
+    run: () => vscode.codeState(),
+  },
   // The file-search tool's verbs (tools/file-search/mcp.mjs): one index in this server for every session.
   file_search_query: {
     description: 'Semantic file search over the indexed folders: the best files for a query, each with path, score, snippet and line.',

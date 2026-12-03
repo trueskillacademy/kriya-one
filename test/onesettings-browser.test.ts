@@ -43,7 +43,7 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Other devices (HTTPS)', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
 const SECTIONS = ['assistant', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>
@@ -572,7 +572,7 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   await p.goto(`${BASE}/setup`);
   assert.match((await p.textContent('[data-hint=code]'))!, /^gortex off · File search off$/);
   await p.goto(`${BASE}/setup#settings/code`);
-  assert.deepEqual(await cardsOf(p, 'code'), ['Code tools', 'File search']);
+  assert.deepEqual(await cardsOf(p, 'code'), ['Code tools', 'File search', 'VS Code']);
   const graphviz = p.locator('#codetools input[name=graphviz]');
   await graphviz.waitFor();
   assert.equal(await graphviz.isChecked(), true, 'Graphviz on by default');
