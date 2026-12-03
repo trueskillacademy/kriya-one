@@ -35,8 +35,22 @@ import { cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, tog
 import { activityBeat } from '/ui/app/timers.js';
 import { playUpdates } from '/ui/app/updates.js';
 
+// Whether a Telegram chat is paired (server/telegram.ts view: owner), for the ⋯ menu's item; asked again at most once
+// a minute, when the menu is drawn.
+let telegramPaired = false;
+let telegramAt = 0;
+function refreshTelegram() {
+  if (Date.now() - telegramAt < 60_000) return;
+  telegramAt = Date.now();
+  fetch('/api/one/telegram')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((v) => v && (telegramPaired = !!(v.owner && v.on !== false)))
+    .catch(() => {});
+}
+
 /** Kriya One keeps these out of its bar (web/onechrome.css): they are in the ⋯ menu, each the bar button's own click. */
 function oneAppControls() {
+  refreshTelegram();
   const press = (id) => () => document.getElementById(id)?.click();
   const mode = window.TSKit?.mode() ?? 'system';
   return [
@@ -48,6 +62,8 @@ function oneAppControls() {
     { id: 'vscode', icon: 'code-xml', label: 'VS Code', sub: 'open a folder in VS Code on the canvas', run: () => openVsCodePicker({ api, toast, show: () => reveal('canvas') }) },
     // Keyboard shortcuts (web/shortcutsui.js, 0.4.11 KB1/KB2): the keys, and the clicker's buttons beside them.
     { id: 'shortcuts', icon: 'keyboard', label: 'Keyboard shortcuts', sub: 'see and change the keys; the clicker\'s buttons beside them', run: () => void openShortcuts({ openClicker: () => settings('clicker') }) },
+    // Telegram (KB4): Settings → Devices → Telegram (web/one/cards/telegram.js), the card in view and highlighted.
+    { id: 'telegram', icon: 'send', label: telegramPaired ? 'Telegram · connected' : 'Connect to Telegram', sub: telegramPaired ? 'a Telegram chat is paired: Settings → Devices → Telegram' : 'talk to the assistant from Telegram: Settings → Devices → Telegram', run: () => (location.href = '/setup#settings/devices/telegram') },
     // Install as app (web/appinstall.js): the first-run dialog again, any time; not in the installed app itself.
     installMenuItem(),
   ].filter(Boolean);

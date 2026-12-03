@@ -400,6 +400,7 @@ with into the card (**Connect**; it is never shown again). Then **Pair my chat**
 panel (it shows here with a *telegram* tag) and the reply comes back to Telegram. Send it documents, photos or voice
 notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals still need the panel or the
 Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
+⋯ → **Connect to Telegram** opens this card (it says **Telegram · connected** once a chat is paired).
 
 ### Desktop and clicker
 

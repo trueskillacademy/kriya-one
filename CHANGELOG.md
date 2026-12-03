@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Keyboard shortcuts (KB1–KB3)
+### Keyboard shortcuts (KB1–KB4)
 
 - ⋯ → **Keyboard shortcuts**: every shortcut in one table, changeable: **Change** records a new combination (Esc
   keeps the old one), a key another action has asks which one keeps it, keys the browser keeps (Ctrl+W, Alt+F4,
@@ -21,6 +21,8 @@
 - A tip on a computer (a fine pointer that hovers; never a phone or a touch screen): after three voice messages
   started with the mouse in a day, "Tip: press F8 to talk and F8 again to send · Esc cancels", at most once a day,
   with **Shortcuts…** and **Don't show again** (a manual popover that takes no focus; KB3).
+- ⋯ → **Connect to Telegram** opens Settings → Devices → Telegram, the card in view and highlighted; it reads
+  **Telegram · connected** once a chat is paired (KB4).
 - web/app/talk.js: shared voice actions `toggleTalk(via)`, `toggleAnswer`, `sendTake`, `cancelTake`, `onTalkStart`
   for the Talk button, the keyboard and the phone's voice-only mode.
 

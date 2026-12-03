@@ -369,6 +369,31 @@ describe('the nudge (KB3)', { skip }, () => {
   });
 });
 
-describe('no page errors', { skip }, () => {
+describe('⋯ → Connect to Telegram (KB4)', { skip }, () => {
+  test('the item opens Settings → Devices → Telegram, the card highlighted; "connected" once paired', { timeout: 60_000 }, async () => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const p = await c.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.route('**/api/one/telegram', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ configured: true, on: true, owner: { name: 'Asha', pairedAt: new Date().toISOString() } }) }));
+    await login(p);
+    await p.click('#btn-more');
+    const item = p.locator('.lp-menu [data-app="telegram"]');
+    await until('connected in the menu', async () => {
+      if (/connected/.test(await item.innerText())) return true;
+      await p.keyboard.press('Escape');
+      await p.click('#btn-more');
+      return false;
+    });
+    await c.close();
+    // Not paired: "Connect to Telegram"; it leads to the card.
+    await page.click('#btn-more');
+    const it2 = page.locator('.lp-menu [data-app="telegram"]');
+    assert.match(await it2.innerText(), /Connect to Telegram/);
+    await it2.click();
+    await page.waitForURL((u) => u.pathname === '/setup' && u.hash === '#settings/devices/telegram');
+    await page.locator('[data-setting="telegram"].flash').waitFor();
+    assert.ok(await page.locator('[data-setting="telegram"]').isVisible());
+  });
+
   test('no page errors', () => assert.deepEqual(errors, []));
 });
