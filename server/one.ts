@@ -22,6 +22,7 @@ import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
 import * as onePhones from './onephones.ts';
 import * as oneSkills from './oneskills.ts';
+import * as telegram from './telegram.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
 import { NEVER_PASSED } from './safeenv.ts';
@@ -376,6 +377,8 @@ export function init() {
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
   onePhones.init({ read: readOwn, write: writeOwn });
+  // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
+  telegram.init({ read: readOwn, write: writeOwn });
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
@@ -1166,6 +1169,7 @@ async function view() {
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
+    telegram: telegram.view(),
     https: https.view(),
     services: oneServices.view(),
     models: oneModels.view(),
@@ -1520,6 +1524,15 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const pm = p.match(/^\/api\/one\/phones\/(d[a-f0-9]{4,16})(?:\/(agent-mode))?$/);
     if (pm && !pm[2] && method === 'DELETE') return ctx.json(res, 200, onePhones.revoke(pm[1]!)), true;
     if (pm && pm[2] === 'agent-mode' && method === 'POST') return ctx.json(res, 200, onePhones.setAgentMode(pm[1]!, (await ctx.readJson(req)).on === true)), true;
+    // Settings → Devices → Telegram (telegram.ts): the token, pairing, on/off, Test. The token is never sent back.
+    if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
+    if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;
+    if (p === '/api/one/telegram/token' && method === 'POST') return ctx.json(res, 200, await telegram.connect((await ctx.readJson(req)).token)), true;
+    if (p === '/api/one/telegram/on' && method === 'POST') return ctx.json(res, 200, telegram.setOn((await ctx.readJson(req)).on)), true;
+    if (p === '/api/one/telegram/pair' && method === 'POST') return ctx.json(res, 200, telegram.startPairing()), true;
+    if (p === '/api/one/telegram/pair' && method === 'DELETE') return ctx.json(res, 200, telegram.cancelPairing()), true;
+    if (p === '/api/one/telegram/unpair' && method === 'POST') return ctx.json(res, 200, telegram.unpair()), true;
+    if (p === '/api/one/telegram/test' && method === 'POST') return ctx.json(res, 200, await telegram.test()), true;
     if (p === '/api/one/https' && method === 'POST') {
       try {
         await https.save(await ctx.readJson(req));
@@ -1598,7 +1611,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }

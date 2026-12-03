@@ -56,6 +56,9 @@ const BAD_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.docker', '.kube', '.passwo
 export function refusal(p: string): string | null {
   const state = path.resolve(paths.state);
   if (p === state || p.startsWith(state + path.sep)) return 'upa’s state folder holds its secrets';
+  // Kriya One's own folder (one.json's password hash and cookie key, the vault, the Telegram bot token).
+  const own = path.join(path.resolve(paths.home), '.one');
+  if (p === own || p.startsWith(own + path.sep)) return 'Kriya One’s own folder holds its secrets';
   for (const part of p.split(path.sep).filter(Boolean)) {
     if (BAD_DIRS.has(part)) return `"${part}" is a credentials folder`;
     if (BAD_NAMES.some((re) => re.test(part))) return `"${part}" looks like a secret or key`;
