@@ -24,7 +24,7 @@ export const SERVER_GROUPS = [
     'apps.ts': 'starts a page’s backend (start.sh) and proxies it', 'review.ts': 'Point & say: screenshots with your pins', 'csp.ts': 'what canvas content may load', 'framecheck.ts': 'can this URL be shown in a frame?', 'panelauth.ts': 'only the panel itself may decide approvals' } },
   { id: 'tools', name: 'Tools', kind: 'srv', what: 'Plug-ins: an MCP server the agent calls plus an app the canvas shows.', files: {
     'tools.ts': 'finds tools, hands their MCP servers and secrets to sessions', 'toolguard.ts': 'each tool in git; snapshot, start-up check, revert on failure',
-    'vscode.ts': 'VS Code (code-server) on the canvas: started on demand, proxied, code_open / code_diff' } },
+    'vscode.ts': 'VS Code (code-server) on the canvas: started on demand, proxied, code_open / code_diff / code_run / code_state', 'vscodecmds.ts': 'which VS Code commands code_run may send (a denylist; terminal typing only when allowed)' } },
   { id: 'voice', name: 'Voice', kind: 'srv', what: 'Speech in and out: for the panel, the phone app and hands-free use.', files: {
     'voice.ts': 'transcribe, speak, split a reply into what to say', 'voicesession.ts': 'the phone’s live voice session over a WebSocket', 'ws.ts': 'a minimal WebSocket server', 'services.ts': 'which speech / model services are configured',
     'vocab.ts': 'your vocabulary: names it should get right', 'vocabfix.ts': 'corrects transcripts with it', 'dictate.ts': 'secure dictation into a page', 'dictategrammar.ts': 'its spoken commands', 'audiorender.ts': 'rendering audio files',
@@ -64,7 +64,7 @@ export const TOOLS = [
   ['file-search', 'Finds your files by meaning (embeddings)'],
   ['file-downloader', 'A list of files to download from the canvas'],
   ['music-player', 'An audio player the assistant can control'],
-  ['vscode', 'VS Code in the browser on the canvas; the assistant opens folders, files and diffs in it'],
+  ['vscode', 'VS Code in the browser on the canvas; the assistant opens folders, files and diffs in it, and drives it (debugger, any command)'],
 ];
 
 export const HOST_GROUPS = [
