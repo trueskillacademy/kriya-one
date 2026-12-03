@@ -15,7 +15,7 @@
     "sustained": { "gflops": 98, "first": 97, "last": 98, "batches": 138, "batchMs": 22, "ms": 3035, "base": { "frames": 29, "p95": 16.7, "longShare": 0, "max": 16.8 }, "load": { "frames": 181, "p95": 16.8, "longShare": 0, "max": 16.8 } }
   },
   "nvidia-gb10": {
-    "source": "recorded: spark-master (NVIDIA GB10, 128 GB unified), Playwright Chromium 159 headless, Vulkan, without developer features (with them: description 'NVIDIA GB10', type 'integrated GPU')",
+    "source": "recorded: an NVIDIA GB10 machine (128 GB unified), Playwright Chromium 159 headless, Vulkan, without developer features (with them: description 'NVIDIA GB10', type 'integrated GPU')",
     "deviceMemory": 32,
     "gpu": { "vendor": "nvidia", "architecture": "", "description": "", "type": "", "isFallbackAdapter": false, "f16": false, "subgroups": true, "maxBufferSize": 4294967292, "maxStorageBufferBindingSize": 2147483644, "maxComputeWorkgroupStorageSize": 49152, "maxComputeInvocationsPerWorkgroup": 1024 },
     "gflops": 2355,
