@@ -1,0 +1,57 @@
+/* ⋯ → Keyboard shortcuts (web/shortcutsui.js), in the kit's dialog, and the shortcut nudge (web/shortcuts.js). */
+dialog.k-dialog.ks-dialog { width: min(760px, calc(100vw - 24px)); }
+.ks { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ks-intro { margin: 0; color: var(--ts-text-muted); font-size: 13px; }
+.ks-scroll { max-height: min(56vh, 520px); overflow: auto; border: 1px solid var(--ts-border); border-radius: 10px; }
+.ks-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ks-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ts-surface-sunken); font: 500 11px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ts-text-muted); text-align: left; padding: 8px 10px; }
+.ks-table th[scope="row"], .ks-table td { padding: 8px 10px; border-top: 1px solid var(--ts-border); vertical-align: middle; text-align: left; }
+.ks-table th[scope="row"] { font-weight: 500; min-width: 160px; }
+.ks-table th[scope="row"] small { display: block; font-weight: 400; font-size: 12px; color: var(--ts-text-muted); }
+.ks-key { white-space: nowrap; }
+.ks-key .k-kbd + .k-kbd { margin-inline-start: 3px; }
+.ks-clicker { color: var(--ts-text-muted); font-size: 13px; }
+.ks-btn-label { display: inline-block; margin: 1px 8px 1px 0; }
+.ks-btn-label + .ks-btn-label::before { content: "· "; opacity: .6; }
+.ks-btn-label small { font-size: 11px; }
+.ks-none { color: var(--ts-text-subtle); }
+.ks-do { white-space: nowrap; text-align: right; }
+.ks-do .k-btn + .k-btn { margin-inline-start: 4px; }
+.ks-recording { background: var(--ts-primary-tint); }
+.ks-press { display: inline-flex; flex-direction: column; font-weight: 500; color: var(--ts-accent-text); }
+.ks-press small { font-weight: 400; font-size: 11px; color: var(--ts-text-muted); }
+.ks-sep th { padding: 10px 10px 4px; border-top: 1px solid var(--ts-border); font: 500 11px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ts-text-muted); text-align: left; }
+.ks-notes:empty { display: none; }
+.ks-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; background: var(--ts-surface-sunken); }
+.ks-note svg { flex: none; width: 16px; height: 16px; }
+.ks-note[data-kind="ok"] svg { color: var(--ts-success); }
+.ks-note[data-kind="warn"] svg, .ks-note[data-kind="clash"] svg { color: var(--ts-accent); }
+.ks-note[data-kind="block"] svg { color: var(--ts-danger); }
+.ks-note > span:not(.ks-note-acts) { flex: 1 1 260px; }
+.ks-note-acts { display: inline-flex; gap: 6px; }
+.ks-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.ks-synclabel { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; }
+.ks-synclabel input { margin-top: 3px; }
+.ks-synclabel small { display: block; font-size: 12px; color: var(--ts-text-muted); }
+.ks-foot-acts { display: inline-flex; gap: 6px; }
+.ks-foot-acts svg { width: 15px; height: 15px; }
+@media (max-width: 600px) {
+  .ks-table thead { display: none; }
+  .ks-table tr { display: grid; grid-template-columns: 1fr auto; padding: 6px 0; border-top: 1px solid var(--ts-border); }
+  .ks-table th[scope="row"], .ks-table td { border-top: 0; padding: 4px 10px; }
+  .ks-clicker, .ks-do { grid-column: 1 / -1; text-align: left; }
+}
+
+/* The nudge: a small tip, bottom right, above the composer; it never takes the focus (popover="manual"). */
+.ks-nudge { position: fixed; inset: auto 20px 96px auto; margin: 0; max-width: min(360px, calc(100vw - 40px)); padding: 12px 36px 12px 14px;
+  border: 1px solid var(--ts-border-strong); border-radius: 12px; background: var(--ts-surface); color: var(--ts-text);
+  box-shadow: var(--ts-shadow-lg, 0 8px 28px rgb(0 0 0 / .18)); font-size: 14px; line-height: 1.45;
+  opacity: 1; translate: 0 0; transition: opacity .18s ease, translate .18s ease, display .18s, overlay .18s;
+  transition-behavior: allow-discrete; }
+.ks-nudge:not(:popover-open):not(.ks-nudge--open) { display: none; }
+@starting-style { .ks-nudge:popover-open { opacity: 0; translate: 0 8px; } }
+@media (prefers-reduced-motion: reduce) { .ks-nudge { transition: none; } }
+.ks-nudge p { margin: 0 0 10px; }
+.ks-nudge .k-kbd { color: var(--ts-text); }
+.ks-nudge-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ks-nudge-x { position: absolute; top: 6px; right: 6px; min-width: 28px; padding: 2px 6px; font-size: 18px; line-height: 1; }

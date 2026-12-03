@@ -12,6 +12,9 @@ import { initLaunchpad } from '/ui/launchpad.js';
 import { onScreen } from '/ui/onscreen.js';
 import { initPhoneKeys } from '/ui/phonekeys.js';
 import { initReview, pointApi } from '/ui/review.js';
+import { comboLabel } from '/ui/shortcuts-map.js';
+import { getShortcuts, initShortcuts, isMac, noteTalkStart } from '/ui/shortcuts.js';
+import { openShortcuts } from '/ui/shortcutsui.js';
 import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
@@ -28,12 +31,26 @@ import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { settings } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
-import { talkToAssistant, talkToItem } from '/ui/app/talk.js';
+import { cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
 import { activityBeat } from '/ui/app/timers.js';
 import { playUpdates } from '/ui/app/updates.js';
 
+// Whether a Telegram chat is paired (server/telegram.ts view: owner), for the ⋯ menu's item; asked again at most once
+// a minute, when the menu is drawn.
+let telegramPaired = false;
+let telegramAt = 0;
+function refreshTelegram() {
+  if (Date.now() - telegramAt < 60_000) return;
+  telegramAt = Date.now();
+  fetch('/api/one/telegram')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((v) => v && (telegramPaired = !!(v.owner && v.on !== false)))
+    .catch(() => {});
+}
+
 /** Kriya One keeps these out of its bar (web/onechrome.css): they are in the ⋯ menu, each the bar button's own click. */
 function oneAppControls() {
+  refreshTelegram();
   const press = (id) => () => document.getElementById(id)?.click();
   const mode = window.TSKit?.mode() ?? 'system';
   return [
@@ -43,6 +60,10 @@ function oneAppControls() {
     { id: 'restart', icon: 'rotate-ccw', label: 'Restart the assistant', sub: 'the conversation is kept', run: press('btn-restart') },
     // VS Code on the canvas (web/vscodepicker.js, server/vscode.ts): a folder picker, then VS Code in front.
     { id: 'vscode', icon: 'code-xml', label: 'VS Code', sub: 'open a folder in VS Code on the canvas', run: () => openVsCodePicker({ api, toast, show: () => reveal('canvas') }) },
+    // Keyboard shortcuts (web/shortcutsui.js, 0.4.11 KB1/KB2): the keys, and the clicker's buttons beside them.
+    { id: 'shortcuts', icon: 'keyboard', label: 'Keyboard shortcuts', sub: 'see and change the keys; the clicker\'s buttons beside them', run: () => void openShortcuts({ openClicker: () => settings('clicker') }) },
+    // Telegram (KB4): Settings → Devices → Telegram (web/one/cards/telegram.js), the card in view and highlighted.
+    { id: 'telegram', icon: 'send', label: telegramPaired ? 'Telegram · connected' : 'Connect to Telegram', sub: telegramPaired ? 'a Telegram chat is paired: Settings → Devices → Telegram' : 'talk to the assistant from Telegram: Settings → Devices → Telegram', run: () => (location.href = '/setup#settings/devices/telegram') },
     // Install as app (web/appinstall.js): the first-run dialog again, any time; not in the installed app itself.
     installMenuItem(),
   ].filter(Boolean);
@@ -75,7 +96,7 @@ export function wireControls() {
   // switch, restart, stop, settings, logs).
   // VS Code on the canvas follows this panel's theme (web/vscodepicker.js).
   syncVsCodeTheme(api);
-  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: 'R', run: () => setReviewMode(!reviewOn(), true) }], () => (S.mode === 'one' ? oneAppControls() : []));
+  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) }], () => (S.mode === 'one' ? oneAppControls() : []));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
   // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.
   initAudioRender({ tab: ORIGIN });
@@ -93,6 +114,21 @@ export function wireControls() {
   initVoiceApprovals({ api, sent, pending: pendingApprovals, focusedItemId: () => focusedItem()?.id ?? null, speak, speakOn: () => S.speakOn, toast, startListening, voiceTurn: () => (S.voiceTurn = true) });
   // Item 65: takes that weren't sent stay on the device, with Resend in the chat and a Failed recordings list.
   initVoiceFailed({ api, toast, rerender: () => invalidate('chat') });
+  // The keyboard shortcuts (web/shortcuts.js, 0.4.11 KB1): before the clicker, so a key bound there runs once. The
+  // voice actions are talk.js's shared ones (the Talk button and the phone's voice-only mode call the same).
+  initShortcuts({
+    toggleTalk,
+    answer: toggleAnswer,
+    cancelTake,
+    step,
+    reviewMode: () => setReviewMode(!reviewOn(), true),
+    repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()),
+    point: () => pointApi.toggle({}),
+    dictating,
+    poke: () => activityBeat.poke(),
+    openShortcuts: () => void openShortcuts({ openClicker: () => settings('clicker') }),
+  });
+  onTalkStart(noteTalkStart);
   initClicker(pokedClicker({ talkToAssistant, talkToItem, step, repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), cancel: cancelAll, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, scroll: reviewScroll, approve: approveOnScreen, changes: changesOnScreen, playUpdates: () => (S.updates.length ? playUpdates() : toast('No updates waiting')), volume: createMusicVolume({ items: () => S.canvas.items, focus: () => S.canvas.focus, api }), dictate: () => openDictation(), dictating, dictateAction }));
   // The gamepad (web/gamepad.js, item 98): the same functions as the clicker's, plus the chat's and the canvas's scrolling.
   initGamepad({ talkToAssistant, talkToItem, step, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, approve: approveOnScreen, changes: changesOnScreen, frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), dictating, dictateAction, settings: (tab) => settings(tab), poke: () => activityBeat.poke() });

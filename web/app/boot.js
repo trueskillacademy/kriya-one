@@ -31,7 +31,7 @@ import { speakEarly } from '/ui/app/read-aloud.js';
 import { booted, invalidate, settle, toastLater } from '/ui/app/render.js';
 import { $voiceOpts } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
-import { $talk } from '/ui/app/talk.js';
+import { talkClick } from '/ui/app/talk.js';
 import { renderTools } from '/ui/app/tools.js';
 import { loadUpdates, reportActive, scheduleAuto } from '/ui/app/updates.js';
 import { deskPause, deskResume } from '/ui/app/voice-ui.js';
@@ -222,7 +222,7 @@ function mountOneChrome() {
   renderMaster();
   document.getElementById('btn-theme')?.after(fullscreenButton('ghost icon-btn'));
   // Talk is the mic in the message box (the bar's Talk button is hidden: web/onechrome.css).
-  mountComposerMic(document.querySelector('#composer .prompt'), () => $talk.onclick());
+  mountComposerMic(document.querySelector('#composer .prompt'), (e) => talkClick(e));
   // Help (web/help/), next to Settings: highlighted until this user has opened it once.
   $voiceOpts.after(helpButton({ call: panelFetch, onPrompt: tryPrompt }));
   armOpenFullscreen();

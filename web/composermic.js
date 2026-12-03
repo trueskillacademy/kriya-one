@@ -58,14 +58,14 @@ export function micVoiceState(voiceState) {
 /** What the mic shows now (for tests and the voice code). */
 export const micState = () => ({ state: btn?.dataset.state ?? (pub.state !== 'ready' ? pub.state : own), progress: pub.state === 'loading' ? pub.progress : null });
 
-/** Put the mic into the message box, before its end (the box keeps its width: the text area gives way). */
+/** Put the mic into the message box, before its end (the box keeps its width: the text area gives way). onTap(click). */
 export function mountComposerMic(box, onTap) {
   if (btn) return btn;
   btn = document.createElement('button');
   btn.type = 'button';
   btn.id = 'btn-mic';
   btn.className = 'cmic';
-  btn.addEventListener('click', (e) => (e.preventDefault(), onTap()));
+  btn.addEventListener('click', (e) => (e.preventDefault(), onTap(e)));
   box.append(btn);
   draw();
   return btn;

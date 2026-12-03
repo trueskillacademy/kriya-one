@@ -36,7 +36,8 @@ describe('canvas keys', () => {
   });
 
   test('the message check', () => {
-    assert.deepEqual(K.cleanKeyMsg({ upa: 'clicker-key', key: 'PageDown', code: 'PageDown', up: false, shiftKey: true, extra: 1 }), { key: 'PageDown', code: 'PageDown', up: false, shiftKey: true });
+    assert.deepEqual(K.cleanKeyMsg({ upa: 'clicker-key', key: 'PageDown', code: 'PageDown', up: false, shiftKey: true, extra: 1 }), { key: 'PageDown', code: 'PageDown', up: false, shiftKey: true, ctrlKey: false, altKey: false, metaKey: false });
+    assert.equal(K.cleanKeyMsg({ upa: 'clicker-key', key: 'ArrowLeft', ctrlKey: true }).ctrlKey, true, 'a keyboard shortcut\'s Ctrl (web/shortcuts.js)');
     assert.equal(K.cleanKeyMsg({ upa: 'clicker-key', key: 3 }), null);
     assert.equal(K.cleanKeyMsg({ upa: 'clicker-key', key: '' }), null);
     assert.equal(K.cleanKeyMsg({ upa: 'clicker-key', key: 'x'.repeat(31) }), null);

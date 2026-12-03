@@ -66,6 +66,7 @@ the break reminders.
 
 - Press **Talk** (or **F8**, which works from anywhere, even while another box has the focus), speak, and press it
   again to send. A live transcript shows while you talk.
+  F8 is the default: change it in ⋯ → **Keyboard shortcuts** (see [Keyboard shortcuts](#keyboard-shortcuts)).
 - **Esc** while recording cancels that recording.
 - **Hands-free**: Settings menu (sliders) → **Listen for my voice**: talk any time and a pause sends it (voice in
   this browser only).
@@ -399,6 +400,7 @@ with into the card (**Connect**; it is never shown again). Then **Pair my chat**
 panel (it shows here with a *telegram* tag) and the reply comes back to Telegram. Send it documents, photos or voice
 notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals still need the panel or the
 Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
+⋯ → **Connect to Telegram** opens this card (it says **Telegram · connected** once a chat is paired).
 
 ### Desktop and clicker
 
@@ -457,15 +459,33 @@ it to add, move or comment on cards.
 
 ## Keyboard shortcuts
 
-| Key | Does |
+⋯ → **Keyboard shortcuts** lists every shortcut and lets you change it: **Change**, then press the new keys (**Esc**
+keeps the old one). A key another action already has asks which one keeps it; keys the browser keeps for itself
+(Ctrl+W, Ctrl+T, Alt+F4 …) are refused, and ones it uses (F5, F12, Ctrl+F …) come with a warning. **Default** and
+**Clear** per row, **Reset all** for everything. They are kept in this browser; tick **Same shortcuts in every
+browser** to keep them on this Kriya for every browser you sign in with. The same table shows the clicker's buttons
+for each action (press, twice, held, and what changes in Review mode); **Edit clicker buttons…** opens Settings →
+Clicker, where they are learned.
+
+| Key (default) | Does |
 |---|---|
+| **F8** | talk (from anywhere, even from a text box or a canvas page); press again to send |
+| **Shift+F8** | talk about the item on screen (its approval, when one waits); press again to send |
+| **Esc** | cancel a recording (only while recording); also stops speaking, leaves Review mode, closes Help |
+| **Ctrl+←** / **Ctrl+→** | previous / next canvas tab (not while typing in a box: there they move by a word) |
+| **Alt+R** (also **R**) | Review mode on or off |
 | **Enter** / **Shift+Enter** | send / new line |
-| **F8** | talk (from anywhere); press again to send |
-| **Esc** | cancel a recording, stop speaking, leave Review mode, close Help |
-| **R** | Review mode on or off |
 | **Alt+PageUp** / **Alt+PageDown** | previous / next item in Review mode |
 | **Ctrl+S** (**Cmd+S**) | save a file in the Memory view |
 | **F11** | full screen |
+
+Shortcuts never fire while you type in a text box, except the F-keys (they type nothing) and Esc for a recording.
+Why not **Tab** to talk? Tab moves the focus from button to button, which keyboard and screen-reader users need; a
+presentation clicker's Tab still talks once the browser has seen the clicker. On a Mac, Control+← / → switch desktops
+unless that is turned off in System Settings → Keyboard → Shortcuts → Mission Control; pick other keys if so.
+
+If you start voice messages with the mouse a few times, a small tip says which key does it (at most once a day, on a
+computer only; **Don't show again** stops it).
 
 ## First-run setup
 
