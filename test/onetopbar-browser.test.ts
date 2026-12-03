@@ -156,7 +156,8 @@ test('U5: the bar keeps Help, Settings, the chips and the status dot; Restart, s
   const items = await page.$$eval('.lp-menu [data-app]', (l) => l.map((b) => b.getAttribute('data-app')));
   // (0.4.7 N16: Install as app, in a browser tab; not in the installed app: test/appinstall-browser.test.ts.)
   // (T-VSC: VS Code, its folder picker: test/vscode-browser.test.ts.)
-  assert.deepEqual(items, ['speak', 'beeps', 'theme', 'restart', 'vscode', 'install-app']);
+  // (0.4.11 KB1: Keyboard shortcuts: test/shortcuts-browser.test.ts.)
+  assert.deepEqual(items, ['speak', 'beeps', 'theme', 'restart', 'vscode', 'shortcuts', 'install-app']);
   // Spoken replies off from the menu: the menu stays open, the switch shows it, the setting is kept.
   assert.equal(await page.getAttribute('[data-app="speak"]', 'aria-checked'), 'true');
   await page.click('[data-app="speak"]');

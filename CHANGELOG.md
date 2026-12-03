@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Keyboard shortcuts (KB1–KB3)
+
+- ⋯ → **Keyboard shortcuts**: every shortcut in one table, changeable: **Change** records a new combination (Esc
+  keeps the old one), a key another action has asks which one keeps it, keys the browser keeps (Ctrl+W, Alt+F4,
+  Alt+1…9 …) are refused and busy ones (F5, F12, Ctrl+F …) warned about, **Default** / **Clear** per row, **Reset
+  all**. Kept per browser (localStorage `upa.shortcuts.map`, only what differs from the defaults); **Same shortcuts
+  in every browser** keeps them on the server too (`GET / PUT / DELETE /api/shortcuts`, `state/shortcuts.json`,
+  changed by the panel itself only: server/shortcuts.ts). Defaults: **F8** talk / send (not Tab: it moves the focus,
+  which keyboard and screen-reader users need), **Shift+F8** talk about the item on screen, **Esc** cancel a
+  recording (only while recording), **Ctrl+← / Ctrl+→** previous / next canvas tab, **Alt+R** review mode (R stays).
+  Never while typing in a text box, except F-keys and Esc-cancel; not behind a modal dialog or an open menu.
+- From a canvas page with the focus, the shortcuts with Ctrl / Alt / Meta are handed to the panel too (web/bridge.js
+  `combos`; never from a text box in the page), and Esc while a voice message is recorded.
+- The same table shows the clicker's buttons for each action (press, twice, held, the implied holds of ▲ / ▼, and
+  what review mode changes), read-only, with **Edit clicker buttons…** to Settings → Clicker (KB2). The clicker's
+  keyboard key F8 now follows the keyboard table: rebound elsewhere, F8 does nothing.
+- A tip on a computer (a fine pointer that hovers; never a phone or a touch screen): after three voice messages
+  started with the mouse in a day, "Tip: press F8 to talk and F8 again to send · Esc cancels", at most once a day,
+  with **Shortcuts…** and **Don't show again** (a manual popover that takes no focus; KB3).
+- web/app/talk.js: shared voice actions `toggleTalk(via)`, `toggleAnswer`, `sendTake`, `cancelTake`, `onTalkStart`
+  for the Talk button, the keyboard and the phone's voice-only mode.
+
 ### Telegram (T-TG)
 
 - Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from

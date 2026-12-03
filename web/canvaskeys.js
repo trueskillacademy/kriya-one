@@ -2,11 +2,15 @@
 // the panel. The page's bridge (web/bridge.js) hands the panel's clicker keys over as {upa:'clicker-key', key, code,
 // up, shiftKey}; web/clicker.js runs them like its own (docs/CLICKER.md "Without Kriya Host").
 //
-//   panel → page   {upa:'clicker-keys', keys:[key…]}   the keys the panel takes (the bridge forwards only these, and
+//   panel → page   {upa:'clicker-keys', keys:[key…], combos:[{key, ctrl?, alt?, shift?, meta?}…], anywhere:['Escape']?}
+//                                                       the keys the panel takes (anywhere: from a text box too, Esc
+//                                                       while a voice message is recorded) (the bridge forwards only these, and
 //                                                       only once the panel has said so: a page opened on its own, or
 //                                                       framed by anything else, keeps every key)
 //   page → panel   {upa:'clicker-hello'}               the bridge is there: which keys?
-//   page → panel   {upa:'clicker-key', key, code, up, shiftKey}   one press or release (no auto-repeats)
+//   page → panel   {upa:'clicker-key', key, code, up, shiftKey, ctrlKey?, altKey?, metaKey?}   one press or release
+//                                                       (no auto-repeats); with Ctrl / Alt / Meta only a keyboard
+//                                                       shortcut's combination (web/shortcuts.js), never from a text box
 //
 // The canvas is untrusted content (docs/PROMPT-INJECTION.md): its own script can post the same message as the bridge.
 // So a forwarded key is taken only from the panel's own canvas frame that has the focus right now (the user is in it),
@@ -42,7 +46,7 @@ export function canvasKeys(bindings, { seen, off = false } = {}) {
 /** A forwarded key message, checked: {key, code, up, shiftKey}, or null. */
 export function cleanKeyMsg(d) {
   if (!d || d.upa !== 'clicker-key' || typeof d.key !== 'string' || !d.key || d.key.length > 30) return null;
-  return { key: d.key, code: typeof d.code === 'string' ? d.code.slice(0, 40) : '', up: d.up === true, shiftKey: d.shiftKey === true };
+  return { key: d.key, code: typeof d.code === 'string' ? d.code.slice(0, 40) : '', up: d.up === true, shiftKey: d.shiftKey === true, ctrlKey: d.ctrlKey === true, altKey: d.altKey === true, metaKey: d.metaKey === true };
 }
 
 /** At most `limit` presses in any `ms`: call it per press; false means drop it. */

@@ -51,6 +51,7 @@ import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
 import * as vscode from './vscode.ts';
+import * as shortcuts from './shortcuts.ts';
 
 // One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
 
@@ -673,6 +674,20 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   }
 
   // Review mode, from a panel (the agent has the review_mode verb): every panel of this agent follows.
+  // The keyboard shortcuts kept for every browser (shortcuts.ts): changed by the panel itself only.
+  if (p === '/api/shortcuts') {
+    if (method === 'GET') return json(res, 200, shortcuts.read());
+    if (entered || !panelAuth.fromPanel(req)) throw new HttpError(403, 'the panel only');
+    if (method === 'PUT') {
+      try {
+        return json(res, 200, shortcuts.write(await readJson(req)));
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }
+    if (method === 'DELETE') return json(res, 200, shortcuts.remove());
+    throw new HttpError(405, 'GET, PUT or DELETE');
+  }
   if (p === '/api/review-mode' && method === 'POST') {
     const b = await readJson(req);
     if (typeof b.on !== 'boolean') throw new HttpError(400, 'on is true or false');

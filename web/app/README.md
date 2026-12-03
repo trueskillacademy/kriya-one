@@ -41,7 +41,7 @@ api · dom · state
 | [read-aloud.js](read-aloud.js) | which new messages this tab speaks (`speakNew`), the early SAY line (`speakEarly`) | api, cues, dom, state |
 | [updates.js](updates.js) | background updates: the pill, play / dismiss, auto-play, `reportActive` | api, cues, dom, render, state |
 | [status-dot.js](status-dot.js) | the status dot (`renderBlob`) | approvals, dom, state |
-| [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen | api, composer, cues, dom, state |
+| [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen; the shared voice actions (`toggleTalk`, `toggleAnswer`, `sendTake`, `cancelTake`, `onTalkStart`) the keyboard shortcuts and the phone call | api, composer, cues, dom, state |
 | [canvas.js](canvas.js) | the tabs, the item on screen (`frame`), its bar and approval bar, `focusItem`, `setView`, `step`, a page's `UPA.decide`, the splitter; the view registry (`registerView`) and review mode's hooks (`registerReviewUi`) | api, approvals, composer, cues, dom, idle, layout, render, state, status-dot |
 | [terminal.js](terminal.js) | the Terminal view; the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
 | [tools.js](tools.js) | the Tools view | canvas, dom, state |
@@ -52,7 +52,7 @@ api · dom · state
 | [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, render, state, terminal |
 | [settings-menu.js](settings-menu.js) | the sliders menu, `settings()` (opens the Settings dialog) | api, cues, dom, layout, master-status, state, timers, updates, voice-ui |
 | [chat.js](chat.js) | messages and cards (approval, audio, handoff), Play again, the patched message list that follows only at the bottom, `upsertMessage` | api, approvals, canvas, dom, layout, read-aloud, render, state, workers |
-| [controls.js](controls.js) | the panel's actions handed to the ⋯ menu, the clicker, the gamepad, the scroll keys, Point & say, approvals by voice | most of the above |
+| [controls.js](controls.js) | the panel's actions handed to the ⋯ menu (Keyboard shortcuts, Connect to Telegram), the keyboard shortcuts (`/ui/shortcuts.js`), the clicker, the gamepad, the scroll keys, Point & say, approvals by voice | most of the above |
 | [boot.js](boot.js) | `load()`, the event stream (`connect`), catching up (`resumed`), Kriya One's header extras | most of the above |
 
 ## How the pieces meet

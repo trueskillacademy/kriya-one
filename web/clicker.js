@@ -304,14 +304,17 @@ export function initClicker(h) {
   const rate = createRate();
   window.addEventListener('message', (e) => {
     const t = e.data?.upa;
-    if (t === 'clicker-hello') return void (canvasFrameOf(e) && e.source.postMessage({ upa: 'clicker-keys', keys: currentCanvasKeys() }, '*'));
+    if (t === 'clicker-hello') return void (canvasFrameOf(e) && e.source.postMessage({ upa: 'clicker-keys', ...currentCanvasKeys() }, '*'));
     if (t !== 'clicker-key') return;
     const d = cleanKeyMsg(e.data);
     if (!d || !focusedCanvasFrame(e) || (!d.up && !rate())) return;
+    // The keyboard shortcuts first (web/shortcuts.js: Ctrl + ← / →, Alt + R, F8 …); keys with Ctrl / Alt / Meta are only theirs.
+    const ev = { type: d.up ? 'keyup' : 'keydown', key: d.key, code: d.code, repeat: false, shiftKey: d.shiftKey, altKey: d.altKey, ctrlKey: d.ctrlKey, metaKey: d.metaKey, canUp: true, fromCanvas: true, preventDefault() {}, stopPropagation() {} };
+    if (keyboardHook?.handle(ev) || d.ctrlKey || d.altKey || d.metaKey) return;
     // A bridge or Kriya Host has the presenter: its own copy of a presenter key runs; only the keyboard's global keys
     // (F8) come from the page, and not one a non-seizing host clicker sends too.
     if (canvasKeysOff() && (!matchKey(active(), d)?.global || localDup({ type: d.up ? 'keyup' : 'keydown', key: d.key }))) return;
-    onKey({ type: d.up ? 'keyup' : 'keydown', key: d.key, code: d.code, repeat: false, shiftKey: d.shiftKey, altKey: false, ctrlKey: false, metaKey: false, canUp: true, fromCanvas: true, preventDefault() {}, stopPropagation() {} });
+    onKey(ev);
   });
   // A clicker bridge or Kriya Host clicker coming or going: the canvas pages stop or start handing keys over.
   let off = canvasKeysOff();
@@ -576,16 +579,35 @@ function announceKeys() {
 /** Which keys the canvas pages hand over (web/canvaskeys.js): to every canvas frame of this panel. */
 /** A TV bridge or a Kriya Host clicker has the presenter: its keys come from there whatever the focus, not from pages. */
 const canvasKeysOff = () => bridge.state === 'connected' || hostClickerLive();
-const currentCanvasKeys = () => canvasKeys(bindings, { seen, off: canvasKeysOff() });
+/**
+ * The clicker's keys and the keyboard shortcuts' (web/shortcuts.js): with the shortcuts wired, the clicker's own
+ * keyboard key (F8, `global`) is theirs, so it comes from their list. combos: keys with Ctrl / Alt / Meta (bridge.js).
+ */
+function currentCanvasKeys() {
+  const kb = keyboardHook?.list() ?? { keys: [], combos: [] };
+  const own = canvasKeys(keyboardHook ? bindings.filter((b) => !b.global) : bindings, { seen, off: canvasKeysOff() });
+  const keys = [...new Set([...own, ...kb.keys.map((k) => (k.length === 1 ? k.toLowerCase() : k))])].slice(0, 40);
+  return { keys, combos: kb.combos.slice(0, 20), anywhere: kb.anywhere ?? [] };
+}
 function announceCanvasKeys() {
   if (typeof document === 'undefined') return;
-  const keys = currentCanvasKeys();
+  const list = currentCanvasKeys();
   for (const f of document.querySelectorAll('iframe[sandbox]')) {
     try {
-      f.contentWindow?.postMessage({ upa: 'clicker-keys', keys }, '*');
+      f.contentWindow?.postMessage({ upa: 'clicker-keys', ...list }, '*');
     } catch {}
   }
 }
+
+// ---- the keyboard shortcuts (web/shortcuts.js) ----
+let keyboardHook = null; // { handle(ev) → true when it was theirs, list() → { keys, combos } }
+/** The keyboard shortcuts take canvas pages' keys first, and add theirs to what the pages hand over. */
+export function setKeyboardHook(hook) {
+  keyboardHook = hook;
+  announceCanvasKeys();
+}
+/** A key event the clicker map binds as the keyboard's own key (F8: a `global` binding), outside review layers. */
+export const isClickerKeyboardKey = (e) => !!matchKey(active(), e)?.global;
 export { announceKeys as clickerKeysAnnounce };
 
 /** The learn screen takes every key and mouse press while it captures (f gets the raw events); null gives them back. */

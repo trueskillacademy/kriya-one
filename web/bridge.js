@@ -159,6 +159,13 @@
   // it would, unless it follows a handed-over Tab (the USB clicker's double press is Tab then Enter). A handed-over
   // key's default (PageDown scrolling this page) is prevented; the page's own listeners still see it.
   let clickerKeys = null; // Set of keys (letters lowercased) the panel takes, or null
+  // The panel's keyboard shortcuts with Ctrl / Alt / Meta (web/shortcuts.js: Ctrl + ← / →, Alt + R): [{key, ctrl, alt,
+  // shift, meta}]. Handed over as they are pressed (with their modifiers), never from a text box (there Ctrl + ←
+  // moves by a word), no release.
+  let combos = [];
+  let anywhere = new Set(); // keys handed over from a text box too: Esc while the panel records a voice message
+  const comboHit = (e) => combos.some((c) => !!c.ctrl === e.ctrlKey && !!c.alt === e.altKey && !!c.meta === e.metaKey && !!c.shift === e.shiftKey &&
+    (e.key.toLowerCase() === c.key.toLowerCase() || (c.key.length === 1 && (e.code === 'Key' + c.key.toUpperCase() || e.code === 'Digit' + c.key))));
   let lastTab = 0;
   const handed = new Set(); // keys whose press went to the panel: their release goes too
   const SHARED = new Set(['Tab', 'Enter', 'Escape', ' ']);
@@ -170,7 +177,14 @@
   const typing = (a) => !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(a.type)));
   const control = (a) => !!a && (/^(BUTTON|INPUT|SUMMARY|AUDIO|VIDEO)$/.test(a.tagName) || (a.tagName === 'A' && a.hasAttribute('href')) || /^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|checkbox|radio|option|switch|treeitem)$/.test(a.getAttribute('role') || ''));
   function clickerKey(e) {
-    if (!clickerKeys || !e.isTrusted || !e.key) return;
+    if (!e.isTrusted || !e.key) return;
+    if ((e.ctrlKey || e.altKey || e.metaKey) && e.type === 'keydown') {
+      if (e.isComposing || !comboHit(e) || typing(focused())) return;
+      e.preventDefault();
+      if (!e.repeat) window.parent.postMessage({ upa: 'clicker-key', key: e.key, code: e.code, up: false, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey }, '*');
+      return;
+    }
+    if (!clickerKeys) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const up = e.type === 'keyup';
     if (up) {
@@ -178,7 +192,7 @@
     } else {
       if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || !clickerKeys.has(k)) return;
       const a = focused();
-      if ((k.length === 1 || SHARED.has(k)) && typing(a)) return;
+      if ((k.length === 1 || SHARED.has(k)) && typing(a) && !anywhere.has(k)) return;
       if (k === 'Enter' && control(a) && Date.now() - lastTab > 450) return;
       if (k === 'Tab') lastTab = Date.now();
       handed.add(k);
@@ -195,6 +209,8 @@
       if (e.source !== window.parent || !d || d.upa !== 'clicker-keys' || !Array.isArray(d.keys)) return;
       const keys = d.keys.filter((k) => typeof k === 'string' && k && k.length <= 30).slice(0, 40);
       clickerKeys = keys.length ? new Set(keys.map((k) => (k.length === 1 ? k.toLowerCase() : k))) : null;
+      anywhere = new Set((Array.isArray(d.anywhere) ? d.anywhere : []).filter((k) => k === 'Escape'));
+      combos = (Array.isArray(d.combos) ? d.combos : []).filter((c) => c && typeof c.key === 'string' && c.key && c.key.length <= 24 && (c.ctrl === true || c.alt === true || c.meta === true)).slice(0, 20);
     });
     window.parent.postMessage({ upa: 'clicker-hello' }, '*');
   }

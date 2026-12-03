@@ -71,4 +71,48 @@ export function talkToItem() {
   );
 }
 
-$talk.onclick = () => (voice.state === 'rec' ? stopListening(true) : voice.state === 'idle' && talkToAssistant());
+// ---- the shared voice actions (0.4.11 KB1): start / send / cancel, whatever drives them ----
+// The Talk button, the keyboard shortcuts (web/shortcuts.js), and the phone's voice-only mode (0411-mobile-voice) call
+// these, so a voice message starts, sends and cancels the same way from each. `via` says what started it ('mouse',
+// 'touch', 'pen', 'keyboard', 'other'): the shortcut nudge counts the mouse's (web/shortcuts.js noteTalkStart).
+const startListeners = new Set();
+/** f(via) after a voice message for the assistant started. */
+export const onTalkStart = (f) => (startListeners.add(f), () => startListeners.delete(f));
+
+/** Talk / send: idle starts a voice message for the assistant, recording sends it, finishing waits. */
+export function toggleTalk(via = 'other') {
+  if (voice.state === 'rec') return void stopListening(true);
+  if (voice.state !== 'idle') return;
+  talkToAssistant();
+  startListeners.forEach((f) => f(via));
+}
+/** Answer: the same about the item on screen. */
+export function toggleAnswer() {
+  if (voice.state === 'rec') return void stopListening(true);
+  if (voice.state === 'idle') talkToItem();
+}
+/** Send the voice message being recorded (true when there was one). */
+export function sendTake() {
+  if (voice.state !== 'rec') return false;
+  void stopListening(true);
+  return true;
+}
+/** Cancel: drop the voice message being recorded or finishing, nothing sent (true when there was one). */
+export function cancelTake() {
+  if (voice.state === 'idle') return false;
+  void stopListening(false);
+  return true;
+}
+
+// What pressed Talk (the bar's button, or Kriya One's mic in the message box: composermic.js): a click's pointerType
+// ('mouse' | 'touch' | 'pen'), else the last pointer pressed; a click with no pointer (detail 0: Enter / Space) is the
+// keyboard's.
+let lastPointer = '';
+window.addEventListener('pointerdown', (e) => (lastPointer = e.pointerType || ''), true);
+/** A click on Talk (or the composer's mic): talk / send, and say what pressed it. */
+export function talkClick(e) {
+  const via = !e ? 'other' : e.detail === 0 ? 'keyboard' : e.pointerType || lastPointer || 'other';
+  lastPointer = '';
+  toggleTalk(via);
+}
+$talk.onclick = talkClick;
