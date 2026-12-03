@@ -7,7 +7,7 @@ local models you already have. Free and open source.**
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.9](https://img.shields.io/badge/version-0.4.9-informational)](CHANGELOG.md)
+[![Version 0.4.10](https://img.shields.io/badge/version-0.4.10-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 

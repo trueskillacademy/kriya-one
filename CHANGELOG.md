@@ -2,233 +2,148 @@
 
 ## Unreleased
 
-### Keyboard shortcuts: Tab talks and sends (KB5, 0.4.10-dev.5)
+## 0.4.10 (2026-12-03)
 
-- **Tab** is now the default key to start a voice message and send it (press, speak, press again), F8 the second key
-  (founder, 3 Dec: "F8 is too far for people"). ⋯ → Keyboard shortcuts shows **Talk / send: Tab** and a new row
-  **Talk / send: second key: F8**; Shift+F8, Esc, Alt+R and Ctrl+←/→ are unchanged.
-- Tab is focus navigation too, so it talks only with no modifier and the focus on the page itself, the panel's own
-  buttons or the chat composer. In the composer, empty or with text, Tab starts / sends the take, inserts nothing, and
-  the focus and the typed text stay there (founder's report 11:07 on dev.4: Tab there moved the focus to the mic). In
-  any other text box, a dialog, a form, a menu, a canvas page or VS Code, Tab moves the focus as before; **Shift+Tab**
-  always does. Any other bound key that types and edits nothing (an F-key, Ctrl+Space …) works from the composer too.
-  `web/shortcuts.js` `focusPlace`, `web/shortcuts-map.js` `isFocusKey` / `focusKeyOk` / `worksInComposer`.
-- The USB presenter's presentation button also sends Tab. A press runs once: when this browser gets the presenter's
-  keys itself (a clicker seen here, no Kriya Host or bridge holding it) the clicker's own handling has Tab (press =
-  talk, Tab Tab / Tab Enter = answer); a non-seizing Kriya Host clicker (Windows) acts from its copy and the
-  browser's Tab keeps moving the focus; with a Kriya Host holding the presenter (Linux, the Norwii) the browser's Tab
-  is the keyboard's. `web/clicker.js` `clickerTakesKey`. Canvas pages no longer get Tab from the panel's list.
-- Accessibility: **F8 only (Tab moves the focus)** in the dialog sets Talk / send to F8 with no second key; **Reset
-  all** brings Tab back.
-- Saved maps are v2. A v1 map (dev.4) with the old default F8 gets Tab added with F8 kept; a custom talk key stays the
-  only one; Tab given to another action keeps it (talk stays F8). Synced copies on the server are read the same way.
-- The Talk button's and the mic's tooltips name the keys as set ("Tab or F8"); Help, the Getting started step, the
-  nudge ("press Tab to talk and Tab again to send (F8 too)") and docs/USING.md say Tab.
-- Tests: `test/shortcuts-map.test.ts` (defaults, Shift+Tab, places, composer keys, migration), `test/shortcuts-server.test.ts`
-  (a v1 file), `test/shortcuts-browser.test.ts` (Tab from the page / buttons / composer with text and focus kept,
-  Shift+Tab, Tab in a dialog / other box / canvas page, a seen presenter's Tab once and Tab Tab = answer, Ctrl+Space
-  from the composer, F8 only, v1 migration), `test/panel-browser.test.ts` and `test/help.test.ts` updated.
+VS Code on the canvas, and the assistant can drive it (open a folder, show a diff, set breakpoints and step through a
+debugger, run any VS Code command); talk to the assistant from Telegram with your own bot; every keyboard shortcut in
+one table you can change, with **Tab** to talk and send (F8 too); on a phone, a voice-only mode and the screen kept
+awake while you talk; a presenter clicker drives the Kriya One window on its own machine; better GPU detection picks
+the right speech model for your computer, and Rumble-2-Flash (best for Indian English) as an opt-in on a strong GPU;
+the browser hand-off's live view no longer freezes; the Windows installer has the 0.4.9 command-line verbs; the
+architecture map is generated from this repository.
 
-### Clicker: a machine's clicker drives the Kriya One window on that machine (R20)
-
-- A presenter held by a machine's Kriya Host now goes to the Kriya One window open on that same machine, whichever
-  panel elsewhere was used last (founder, 3 Dec: the desk's Norwii, back on after a while, went to the phone's Kriya
-  One, used last; only the "Clicker → Kriya One" shortcut seemed to help, by moving the focus back to the desk's
-  window). The server knows a panel is on the machine by the address both connect from (Tailscale serve's
-  `x-forwarded-for`), or because that browser chose it: Settings → Clicker → **Send <machine>'s clicker to this
-  window** (kept per browser). With no Kriya One window on that machine, the window you used last, as before.
-  Settings → Clicker says where each machine's presses go ("desk clicker → this window"). `server/inbox.ts`
-  `clickerRoute`, `server/oneclicker.ts`, `web/clicker.js`, `web/settings.js`; tests `test/oneclicker.test.ts`,
-  `test/clicker-route-browser.test.ts`. kriya-host unchanged: it never lost the clicker (desk trace in the R20 report).
-
-### Keyboard shortcuts (KB1–KB4)
-
-- ⋯ → **Keyboard shortcuts**: every shortcut in one table, changeable: **Change** records a new combination (Esc
-  keeps the old one), a key another action has asks which one keeps it, keys the browser keeps (Ctrl+W, Alt+F4,
-  Alt+1…9 …) are refused and busy ones (F5, F12, Ctrl+F …) warned about, **Default** / **Clear** per row, **Reset
-  all**. Kept per browser (localStorage `upa.shortcuts.map`, only what differs from the defaults); **Same shortcuts
-  in every browser** keeps them on the server too (`GET / PUT / DELETE /api/shortcuts`, `state/shortcuts.json`,
-  changed by the panel itself only: server/shortcuts.ts). Defaults: **F8** talk / send (not Tab: it moves the focus,
-  which keyboard and screen-reader users need), **Shift+F8** talk about the item on screen, **Esc** cancel a
-  recording (only while recording), **Ctrl+← / Ctrl+→** previous / next canvas tab, **Alt+R** review mode (R stays).
-  Never while typing in a text box, except F-keys and Esc-cancel; not behind a modal dialog or an open menu.
-- From a canvas page with the focus, the shortcuts with Ctrl / Alt / Meta are handed to the panel too (web/bridge.js
-  `combos`; never from a text box in the page), and Esc while a voice message is recorded.
-- The same table shows the clicker's buttons for each action (press, twice, held, the implied holds of ▲ / ▼, and
-  what review mode changes), read-only, with **Edit clicker buttons…** to Settings → Clicker (KB2). The clicker's
-  keyboard key F8 now follows the keyboard table: rebound elsewhere, F8 does nothing.
-- A Norwii presenter through Kriya Host (0.4.9 R5d: its ▼ hold arrives as the `reviewmode` action) shows as such in
-  that table: **▼ held (Norwii)** under Review mode on / off, and no "▼ held" under Cancel for it (marked "(not Norwii)"
-  when another clicker is also connected; other clickers' implied holds unchanged). When the panel can't tell the
-  clicker (no Kriya Host clicker connected) a note says "▼ held: review mode (Norwii)". `web/clicker-map.js`
-  `downHoldModel` / `clickerButtons` (unit-tested).
-- A tip on a computer (a fine pointer that hovers; never a phone or a touch screen): after three voice messages
-  started with the mouse in a day, "Tip: press F8 to talk and F8 again to send · Esc cancels", at most once a day,
-  with **Shortcuts…** and **Don't show again** (a manual popover that takes no focus; KB3).
-- ⋯ → **Connect to Telegram** opens Settings → Devices → Telegram, the card in view and highlighted; it reads
-  **Telegram · connected** once a chat is paired (KB4).
-- web/app/talk.js: shared voice actions `toggleTalk(via)`, `toggleAnswer`, `sendTake`, `cancelTake`, `onTalkStart`
-  for the Talk button, the keyboard and the phone's voice-only mode.
-
-### Phones: screen kept awake, voice-only mode, Send sends a recording (MV1–MV3)
-
-- **Keep the screen awake** (MV1): the panel holds a Screen Wake Lock while a take is recorded or sent, the assistant
-  works on what was said, or a reply is spoken, and for a minute after the last tap or key (5 minutes in voice-only
-  mode); it is let go when idle or hidden and asked for again when the page is back in front or the system released
-  it. Settings → Voice → **Keep screen awake**: Off, In use (the default), Always (while open and in front). A browser
-  without the API (or plain http:// other than localhost) gets a no-op, and Settings says so. `web/wakelock.js` (the
-  manager, tested with a fake `navigator.wakeLock`), `web/app/wake.js` (the wiring).
-- **Voice-only mode** (MV2, backlog B2): one large button over the whole panel: tap to talk, tap again to send; the
-  phase under it (`// listening · 0:04`, sending, thinking, speaking, not sent) with what a tap does now; the reply
-  spoken (also with the speaker button off) and the last exchange small below; Cancel (×) or a swipe down or sideways
-  drops the take; Repeat; **Full panel** goes back. From the bar's **Voice** switch on a phone, the ⋯ menu, or the
-  Settings menu; it opens again when the panel was left in it. Modelled on the Android app's voice screen.
-  `web/voiceonlylib.js` (the state machine), `web/app/voice-only.js`, `web/voiceonly.css`.
-- **Send sends the recording** (MV3): while a take is recorded, the blue Send button sends it too (and Enter in an
-  empty message box), on a phone and a PC; Settings → Voice → **Send button sends the recording too** (on by default;
-  off: only the mic sends it). Send's tooltip says "Send the recording" while it does.
-- The voice's actions are shared: `voiceActions` in `web/app/talk.js` (start, send, cancel, toggle; also
-  `window.kriyaVoice`) are aliases of the keyboard's `startTake` / `sendTake` / `cancelTake` / `toggleTalk`, so Talk,
-  the composer's mic and Send, voice-only mode's button and ×, and F8 / Esc all go through the same functions. The
-  keyboard tip (KB3) never shows in voice-only mode.
-- Settings gets a **Voice** section (this browser's: keep awake, Send, voice-only mode); the Settings menu (sliders)
-  links it as **Voice settings…**. Help → Talk and voice: Voice-only mode, Keeping the screen awake.
-
-### Telegram (T-TG)
-
-- Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from
-  @BotFather (`/newbot`; kept in the server's own `.one/telegram.json`, never shown again or logged), then **Pair my
-  chat**: a one-time link `t.me/<bot>?start=<code>` (10 minutes, five wrong codes cancel it, private chats only) makes
-  that chat the only one heard. The card shows the bot, the paired chat, the last message and how many messages from
-  other chats were ignored, with On/off, Test, Unpair and Remove the bot. This reverses backlog D15 ("no chat-app
-  channels") on the founder's request.
-- A message from the paired chat goes into the master's inbox as `[you (telegram) · HH:MM]` (origin
-  `telegram:<chat>`) and into the panel's chat with a *telegram* tag; the turn's reply goes back (its `SAY:` line
-  left out, Markdown as Telegram HTML, split under 4096 characters, plain text when Telegram can't parse it), as does
-  a result asked for from Telegram (inbox.ts `registerOriginKind`). "typing…" while it works.
-- Files: documents, photos, voice notes, audio and video sent to the bot are saved in `<shared>/Inbox/telegram/`
-  (else `uploads/telegram/`, up to 20 MB) and listed as untrusted content; a voice note is transcribed when a
-  speech-to-text server answers. The new master verb `telegram_send_file({path, caption})` sends a file to the chat
-  (up to 50 MB; the download links' secret rules).
-- Security: long polling (no webhook, no open port); every other chat ignored and logged without its text; approvals
-  can't be given from Telegram (the bot says so; the approval stays pending); forwarded messages wrapped as
-  untrusted; 20 messages a minute; the off switch stops polling and skips what was sent meanwhile. Docs:
-  docs/kriya-one/TELEGRAM.md, Help → Devices → Telegram.
-- Download links (and `telegram_send_file`) now also refuse Kriya One's own folder (`$UPA_HOME/.one`: the password
-  hash and cookie key, the vault, the bot token), which the folders the panel may read include.
-
-### VS Code on the canvas (T-VSC)
+### VS Code on the canvas
 
 - VS Code in the browser, in Kriya One's image: code-server 4.146.0 (VS Code 1.146, MIT), pinned with a sha256 per
-  arch, run with the image's Node 24 and without its own Node, the Copilot extension and runtime, `@vscode/copilot-api`
-  (GitHub's proprietary terms) and the Mermaid preview: about 194 MB per arch (of 714 MB). Extensions from Open VSX
-  only. It starts on first open, as the session user on 127.0.0.1, and stops after 15 minutes with no window open
-  (`UPA_VSCODE_IDLE_MIN`). It is reached only through the panel's canvas origin under a canvas token, HTTP and
-  WebSockets proxied (no new port, no password of its own; the sign-in cookie never reaches it). docs/kriya-one/vscode.md.
+  arch, run with the image's Node 24, without the Copilot extension and runtime (GitHub's proprietary terms) and the
+  Mermaid preview: about 194 MB per arch. Extensions come from Open VSX only. It starts on first open, as the session
+  user on 127.0.0.1, and stops after 15 minutes with no window open (`UPA_VSCODE_IDLE_MIN`). It is reached only
+  through the panel's canvas origin under a canvas token, HTTP and WebSockets proxied: no new port, no password of its
+  own, and the sign-in cookie never reaches it. docs/kriya-one/vscode.md.
 - ⋯ → App → **VS Code**: a folder picker over the folders the assistant can see (shared files, its drafts, the micro
   apps, canvas pages, workers' folders; never its state or settings), then VS Code in front on the canvas. Its colours
   follow the panel (System, Light, Dark).
 - The assistant's verbs `code_open({folder | file, line?})`, `code_diff({folder | file, base?})` and `code_focus()`:
   "show me the source code of <app>" opens its folder; "show me the diff of what you did in <app>" shows VS Code's
   diff view (git: uncommitted changes or the last commit's by default, `HEAD`, `last-commit`, `branch-point`, `today`
-  or any ref; a canvas page against its previous version; any other folder without git: said plainly). They reach VS
-  Code through Kriya's built-in extension `kriya-control`, which long-polls the server with a per-start key. The
-  instructions, the tool notes and Help (Canvas → VS Code) describe them.
-- `server/apps.ts`: a backend can opt in to the idle stop (`stopWhenIdle`), and WebSockets can be proxied to an app
-  (`proxyUpgrade`); the canvas origin's port now takes WebSocket upgrades (VS Code's only).
-- Fix: VS Code was a blank white page when the panel's one check of the canvas origin had failed (slow over the
-  tailnet, the server restarting, a forwarder for the panel's port only): the panel then framed it on its own port,
-  sandboxed, where VS Code can't start (no localStorage / IndexedDB). The panel now checks again (each frame, each
-  reconnect, and by itself every 2–30 s) and moves the frame to the canvas origin once it answers; on the panel's port
-  VS Code is a page that says what is wrong (`web/canvasframe.js`, `vscode.needsCanvasOrigin`). Test: VS Code through
-  an https front like tailscale serve (`test/vscode-https-browser.test.ts`).
+  or any ref; a canvas page against its previous version; a folder without git: said plainly).
+- The assistant can drive VS Code with one general verb, `code_run({command, args?})`: any VS Code command (the
+  debugger, the diff walkthrough, the terminal, any extension's command), with the helpers `kriya.reveal`,
+  `kriya.breakpoint`, `kriya.debug` and `kriya.waitForStop`; and it sees what VS Code shows with `code_state()` (the
+  active file, cursor, selection, tabs, diff, diagnostics, debug session, breakpoints). It all goes through Kriya's
+  built-in extension `kriya-control` over its authenticated channel; no new port.
+- VS Code safety: a denylist refuses extension installs, settings sync, accounts, remote and tunnels, other folders
+  and windows, git push and VS Code's internal commands. Typing into VS Code's terminal needs the new setting **Let
+  the assistant type into VS Code's terminal** (Settings → Code & files → VS Code, off by default; the assistant can
+  only ask for it through an approval). Every `code_run` is in the audit log.
+- Fix: VS Code no longer shows a blank white page when the panel's check of the canvas origin failed once (slow over
+  a tailnet, the server restarting, a forwarder for the panel's port only). The panel checks again by itself and
+  moves VS Code to the canvas origin once it answers; until then it says what is wrong.
 
-### Windows installer and the architecture map
+### Telegram
 
-- Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab list|import FILE|- [--replace]`,
-  `kriya-one brand [--assistant-name] [--org] [--logo FILE|-] [--no-logo] [--display-name] [--accent]`,
-  `kriya-one join-code [--label] [--url]`, `kriya-one config --host-ports none|all|LIST` and
-  `config --display-name/--accent`, with the same behaviour and messages (a file goes in on stdin byte for byte; the
-  badge recreates the container; `--host-ports` offers the restart, or rides on a recreate). Its revision is 3, as
-  install.sh's; help and the cheat sheet list them.
-- The architecture map (the portal's /docs/architecture/) is generated from this repository: `scripts/arch-map.mjs`
-  (`npm run arch-map`; its words in `scripts/arch-map/content.mjs`) builds it from the public code and VERSION, with
-  `server/hosts/` and only the tools that are here, and fails when a server file or tool has no words. `npm run release`
-  checks it and writes `dist/architecture/`; `scripts/portal.sh arch` puts the page into the portal checkout
-  (docs/RELEASING.md step 10), so each release refreshes it.
+- Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from
+  @BotFather (`/newbot`; kept in the server's own folder, never shown again or logged), then **Pair my chat**: a
+  one-time link (10 minutes, five wrong codes cancel it, private chats only) makes that chat the only one heard. The
+  card shows the bot, the paired chat, the last message and how many messages from other chats were ignored, with
+  On/off, Test, Unpair and Remove the bot. ⋯ → **Connect to Telegram** opens it; it reads **Telegram · connected**
+  once a chat is paired.
+- A message from the paired chat reaches the assistant and shows in the panel's chat with a *telegram* tag; the reply
+  goes back (Markdown as Telegram formatting, split under Telegram's limit), as does a result asked for from
+  Telegram, with "typing…" while it works.
+- Files: documents, photos, voice notes, audio and video sent to the bot are saved in `<shared>/Inbox/telegram/` (up
+  to 20 MB) and handled as untrusted content; a voice note is transcribed when a speech-to-text server answers. The
+  assistant's new verb `telegram_send_file({path, caption})` sends a file to the chat (up to 50 MB).
+- Security: long polling (no webhook, no open port); every other chat is ignored and logged without its text;
+  approvals can't be given from Telegram (the bot says so); forwarded messages are wrapped as untrusted; 20 messages a
+  minute; the off switch stops polling. docs/kriya-one/TELEGRAM.md, Help → Devices → Telegram.
+- Download links (and `telegram_send_file`) now also refuse Kriya One's own folder (the password hash, cookie key,
+  vault and bot token).
 
-### Host workers and tests
+### Keyboard shortcuts
 
-- Host workers on a joined machine: the copy-back into the shared folder no longer fails for files the master had
-  prepared (R17). The master (another uid) made the folder and its sub-folders 0755, and the copy-back wrote a temp
-  file next to every file, so e.g. 10 unchanged files in web/ failed with EACCES. Unchanged files (same size and
-  mtime, or the same bytes) are now not written at all; a changed file in such a folder is written in place when the
-  file allows it; the job folder's folders are made group-writable when the job starts and before the copy-back (the
-  master's through a chmod as the session user); folders the copy-back makes are group-writable; and the report says
-  per file what wasn't copied and why ("web/new.js (EACCES: web/ is not writable, owned by uid 1000 mode 0755; Kriya
-  writes as uid 990; a new file)"), with the count of unchanged files.
-- kriya-host clicker: the hello that names a newly opened presenter is sent before its keys (the readers start after
-  it), and hellos are sent one at a time, so a presenter unplugged right after opening can't leave an older hello
-  (still listing it) as the last one Kriya shows. This was TestClickerManagerStreams's flake (10 of 30 under -race).
-- Tests: test/oneinstall.test.ts no longer fails when run side by side or on a busy network. Every installer run
-  downloaded the control app (6 MB) from the real portal (now a local stand-in, and no portal), which pushed runs past
-  their 60 s limit; the --adopt case used the fixed port 28810; and the two-instances case, which needs the
-  installer's own default ports (8810 and the pairs after it), now holds a machine-wide lock (harness machineLock).
-- Setup's "Getting your voice ready" bar is no longer empty while the line already says "Downloading voice model…
-  1/96 MB": its width is the exact share, not rounded to a whole percent (test/voicewarm-browser.test.ts's "the bar
-  moves: 0%" under load). That test also waits for the message box's mic after a reload (it is mounted after the Talk
-  button) instead of reading it at once.
-- Tests: test/speechqueue-browser.test.ts checks "both wait" and "tab two holds its line" only while the line before
-  still plays (read in the same step in the page, or with tab one's end time), not after fixed sleeps that a slow
-  machine could outlast.
+- ⋯ → **Keyboard shortcuts**: every shortcut in one table, changeable. **Change** records a new combination (Esc
+  keeps the old one); a key another action has asks which one keeps it; keys the browser keeps (Ctrl+W, Alt+F4 …) are
+  refused and busy ones (F5, F12, Ctrl+F …) warned about; **Default** / **Clear** per row, **Reset all**. Kept per
+  browser; **Same shortcuts in every browser** keeps them on the server too.
+- **Tab** talks and sends (press, speak, press again), with **F8** as the second key; **Shift+F8** talks about the
+  item on screen, **Esc** cancels a recording, **Ctrl+← / Ctrl+→** go to the previous / next canvas tab, **Alt+R**
+  toggles review mode. Tab talks only with no modifier and the focus on the page, the panel's buttons or the chat
+  composer (where it inserts nothing and keeps your text); in any other text box, a dialog, a menu, a canvas page or
+  VS Code, Tab moves the focus as before, and **Shift+Tab** always does. For keyboard and screen-reader users, **F8
+  only (Tab moves the focus)** in the dialog keeps Tab for focus. Shortcuts saved by a 0.4.10 preview are carried
+  over.
+- Tab to talk works on every computer even when another computer's presenter clicker is connected through Kriya
+  Host. Before, such a clicker could leave Tab only moving the focus in every browser.
+- From a canvas page with the focus, shortcuts with Ctrl / Alt / Meta reach the panel too (never from a text box in
+  the page).
+- The table also shows the presenter clicker's buttons for each action (press, twice, held, and what review mode
+  changes), with **Edit clicker buttons…** to Settings → Clicker; a Norwii presenter's ▼ hold shows as Review mode.
+  The USB presenter's presentation button sends Tab and runs once.
+- On a computer, after three voice messages started with the mouse in a day, a tip "press Tab to talk and Tab again
+  to send", at most once a day, with **Shortcuts…** and **Don't show again**. The Talk button's and the mic's tooltips
+  name the keys as set.
 
-### Browser hand-off
+### Phones: voice-only mode, the screen kept awake, Send sends a recording
 
-- The live view no longer freezes after a hand-off: handing back (on any device) releases take-control and any mouse
-  button still held in the page and restarts the view's connection; every new page gets a fresh screencast, a
-  navigation with no frame in 3 s reconnects, and a click or key the tab doesn't answer in 2.5 s reconnects and is sent
-  again, instead of each event timing out after 20 s behind the last (Input.dispatchMouseEvent). A press released
-  outside the live view now reaches the page; queued pointer moves collapse to the last one.
-- One place for a hand-off instead of six: the live view's banner is the only one (what to do, Take control, Dictate
-  secret, Done, hand back; a reminder updates its title), the chat has one quiet line that reminders and the hand-back
-  change in place (with "show the live view" while it waits), and the panel adds no card, toast, updates pill or second
-  Dictate button. A system notification comes only while the panel is out of sight, a reminder replacing it.
+- **Voice-only mode**: one large button over the whole panel: tap to talk, tap again to send; what is happening under
+  it (listening, sending, thinking, speaking, not sent); the reply spoken and the last exchange small below; Cancel
+  (×) or a swipe drops the take; Repeat; **Full panel** goes back. From the bar's **Voice** switch on a phone, the ⋯
+  menu or the Settings menu.
+- **Keep the screen awake**: while you record, the assistant works on what you said or a reply is spoken, and for a
+  minute after the last tap (5 minutes in voice-only mode). Settings → Voice → **Keep screen awake**: Off, In use (the
+  default), Always. A browser without it (or plain http:// other than localhost) is told so in Settings.
+- **Send sends the recording**: while a take is recorded, the blue Send button sends it too (and Enter in an empty
+  message box), on a phone and a PC; Settings → Voice → **Send button sends the recording too** (on by default).
+- Settings gets a **Voice** section for this browser's choices; Help → Talk and voice describes voice-only mode and
+  keeping the screen awake.
 
 ### Voice
 
-- Better GPU detection (G1): Settings → Voice and the setup's Voice step rate this browser's GPU none / weak / mid /
-  strong from the adapter (vendor, architecture, fallback adapter, shader-f16, buffer limits), the RAM, a few seconds
-  of sustained GPU load that times the page's frames meanwhile, and real takes, and say it plainly: "This computer:
+- Better GPU detection: Settings → Voice and the setup's Voice step rate this browser's GPU none / weak / mid / strong
+  (from the adapter, the RAM, a few seconds of GPU load and real takes) and say it plainly, e.g. "This computer:
   integrated Intel graphics — light models only". Weak → Moonshine base, mid → Parakeet 110M, strong → Parakeet 110M
-  with heavy models offered (opt-in). Older integrated Intel graphics (the i3-1215U's UHD measured 96–98 GFLOP/s,
-  rated capable by 0.4.9's one-number self-test in the founder's Chrome) no longer get Parakeet 110M by default; a heavy
-  model's card says when it is too heavy here; a model you chose stays chosen. The check runs again when the GPU or
-  the browser's version changes, or on Check again (Advanced). For heavy opt-in models: `gpuTierHere()` /
-  `fitsHere()`.
+  with heavy models offered. Older integrated graphics no longer get Parakeet 110M by default; a heavy model's card
+  says when it is too heavy here; a model you chose stays chosen. Check again (Advanced) runs it again.
+- **Rumble-2-Flash** (Reson8, Apache-2.0) in the browser: the most accurate for Indian English (10.85 % word errors on
+  500 real Indian-English clips against Parakeet 110M's 14.6 %; ~600 MB). Opt-in only, never picked automatically,
+  and offered only where the browser has WebAssembly JSPI and the GPU is rated **strong**; any failure hears the take
+  with Parakeet 110M and says so. Its files are served from the server's own model folder (`$KRIYA_MODEL_DIR`, default
+  `<data>/models/rumble-2-flash-web/`) until it is published on Hugging Face. ONNX Runtime Web 1.31.1's JSPI build
+  (MIT) is vendored for it. docs/kriya-one/browser-voice.md.
+- Setup's "Getting your voice ready" bar moves from the first megabyte.
 
-### Voice: Rumble-2-Flash in the browser (V6)
+### Presenter clicker and Kriya Host
 
-- ONNX Runtime Web 1.31.1's JSPI build is vendored in `web/vendor/voice/ort-jspi/` (MIT, from the same npm package
-  as `ort-wasm/`; sha256 in `VERSIONS.json`), for Rumble-2-Flash only: its 8-bit decoder needs the native WebGPU EP.
-- `web/rumbleasr.js`: Rumble-2-Flash's pipeline in the browser (log-mel, 8 s encoder windows, int8 embedding lookup,
-  greedy decode with the K/V cache on the GPU, each ONNX Runtime call through the worker's one-at-a-time queue) and a
-  byte-level BPE detokeniser for the model's `tokenizer.json` (the same text as Hugging Face tokenizers on 1,827/1,827
-  decoded clips).
-- Speech-to-text catalogue: **Rumble-2-Flash** (Reson8, Apache-2.0; best for Indian English: 10.85 % WER on 500 real
-  Indian-English clips against Parakeet 110M's 14.6 %; ~600 MB; needs a strong GPU). Opt-in only: never "auto", never
-  suggested as "better"; offered only where WebAssembly JSPI is and the GPU check (G1) rates the GPU **strong**
-  (`gpuCapable` = `fitsHere(gpuTier…, {minTier: 'strong'})`, the id that `GPU_STRONG_OFFERS` names); without WebGPU (even with the CPU chosen), on a GPU that isn't
-  capable, or once it ran slower than half real time, Parakeet 110M hears instead (then Moonshine base).
-- The voice model mirror serves models from a folder of the server's own (`LOCAL_SOURCES`, `$KRIYA_MODEL_DIR`, default
-  `<data>/models`): Rumble-2-Flash from `rumble-2-flash-web/` until its Kriya repo is on Hugging Face
-  (`kriya-local/rumble-2-flash-web` is a placeholder id, a TODO); a file the folder lacks is a 404, never a download; served with the mirror off too.
-- The voice worker runs Rumble-2-Flash (`makeRumble`: the JSPI build imported only when it loads, its sessions and
-  runs in the one-call-at-a-time queue, the K/V cache on the GPU; from this server only while it isn't on Hugging
-  Face). Any failure of it (files missing, no JSPI, a lost GPU) hears the take with Parakeet 110M and says so in plain
-  words; the slowness hint names Parakeet 110M. Settings → Voice: its card only where it can run (or where it is the
-  one chosen, with what hears instead), marked "never picked automatically".
-- docs/kriya-one/browser-voice.md: Rumble-2-Flash (how it runs, who is offered it, its fallback, the local model
-  folder); `test/rumble-settings-browser.test.ts`: its card with a capable GPU (light and dark), none without WebGPU.
+- A presenter held by a machine's Kriya Host now drives the Kriya One window open on that same machine, whichever
+  panel elsewhere was used last (before, a clicker back on after a while could go to a phone used last). A panel is
+  known to be on the machine by the address both connect from, or because that browser chose it: Settings → Clicker →
+  **Send <machine>'s clicker to this window**. With no Kriya One window on that machine, the window you used last, as
+  before. Settings → Clicker says where each machine's presses go.
+- Kriya Host clicker: a presenter unplugged right after it was opened no longer stays listed as connected.
+- Host workers on a joined machine: copying the work back into the shared folder no longer fails for files the
+  assistant had prepared (EACCES on folders it made). Unchanged files are not written at all, changed ones are written
+  in place, and the report says per file what wasn't copied and why.
+
+### Browser hand-off
+
+- The live view no longer freezes after a hand-off: handing back releases take-control and any mouse button still
+  held and restarts the view's connection; every new page gets a fresh view, and a click or key the page doesn't
+  answer reconnects and is sent again, instead of each one timing out behind the last.
+- One place for a hand-off instead of six: the live view's banner (what to do, Take control, Dictate secret, Done,
+  hand back), one quiet line in the chat that reminders and the hand-back update in place, and a system notification
+  only while the panel is out of sight.
+
+### Windows installer, the architecture map and tests
+
+- Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab`, `kriya-one brand`,
+  `kriya-one join-code` and `kriya-one config --host-ports / --display-name / --accent`, with the same behaviour and
+  messages; its revision is 3, as install.sh's.
+- The architecture map (the portal's /docs/architecture/) is generated from this repository: `npm run arch-map`
+  (`scripts/arch-map.mjs`) builds it from the public code and VERSION, and `npm run release` checks it and writes
+  `dist/architecture/`, so each release refreshes it (docs/RELEASING.md).
+- Tests: the installer tests no longer download the control app from the real portal or use fixed ports, and the
+  speech-queue and voice-progress browser tests no longer depend on fixed sleeps, so they pass on a busy machine.
 
 ## 0.4.9 (2026-12-02)
 
