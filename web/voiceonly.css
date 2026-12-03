@@ -11,6 +11,7 @@
 @media (max-width: 420px) {
   header.top .top-actions #btn-voice-only .lbl { display: none; }
 }
+#btn-voice-only { -webkit-tap-highlight-color: transparent; }
 #btn-voice-only[aria-pressed="true"] { color: var(--ts-link); }
 
 html.voice-only-on, html.voice-only-on body { overflow: hidden; }
@@ -111,3 +112,6 @@ html.voice-only-on .toast { z-index: 1060; }
   .vom-exchange { grid-column: 2; align-self: end; }
   .vom-actions { grid-column: 2; }
 }
+
+/* Settings → Voice: the words take the room the control leaves (the 3-way Keep screen awake doesn't cover them). */
+[data-sec="voice"] .set-row > div:first-child { flex: 1 1 0; min-inline-size: 0; }

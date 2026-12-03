@@ -61,7 +61,7 @@ test('cancel (× or swipe) only while there is something to cancel; a swipe is l
   assert.equal(swipeCancels({ dx: 150, dy: 0 }, 'ready'), false, 'nothing to cancel');
 });
 
-test('the last exchange: the newest reply (its SAY line) and the user\'s message before it', () => {
+test('the last exchange: the user\'s newest message and the newest reply after it (its SAY line)', () => {
   assert.deepEqual(lastExchange([]), { said: '', heard: '' });
   const chat = [
     { role: 'user', text: 'old question' },
@@ -72,4 +72,7 @@ test('the last exchange: the newest reply (its SAY line) and the user\'s message
   ];
   assert.deepEqual(lastExchange(chat), { said: 'The short spoken line.', heard: 'what is next' });
   assert.deepEqual(lastExchange([{ role: 'user', text: 'only me' }]), { said: '', heard: 'only me' });
+  // Asked, no reply yet: the older reply isn't paired with the new question.
+  assert.deepEqual(lastExchange([{ role: 'assistant', text: 'Good morning.' }, { role: 'user', text: 'what now' }]), { said: '', heard: 'what now' });
+  assert.deepEqual(lastExchange([{ role: 'assistant', text: 'Good morning.' }]), { said: 'Good morning.', heard: '' });
 });

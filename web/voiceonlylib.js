@@ -59,15 +59,13 @@ export function swipeCancels({ dx = 0, dy = 0 } = {}, phase = 'listening') {
   return ax > ay * 1.5;
 }
 
-/** The last exchange: the newest assistant reply and the newest message of the user's before it. chat: S.chat. */
+/**
+ * The last exchange (as the Android app's "you › / agent ‹" card): the user's newest message and the newest reply
+ * after it (none yet while it thinks); with no message of the user's, the newest reply alone. chat: S.chat.
+ */
 export function lastExchange(chat = []) {
-  let said = null;
-  let heard = null;
-  for (let i = chat.length - 1; i >= 0; i--) {
-    const m = chat[i];
-    if (!said && m.role === 'assistant' && (m.meta?.say || m.text)) said = m;
-    else if (!heard && m.role === 'user' && m.text) heard = m;
-    if (said && heard) break;
-  }
-  return { said: said ? String(said.meta?.say || said.text) : '', heard: heard ? String(heard.text) : '' };
+  const isReply = (m) => m.role === 'assistant' && !!(m.meta?.say || m.text);
+  const u = chat.findLastIndex((m) => m.role === 'user' && !!m.text);
+  const said = chat.slice(u + 1).findLast(isReply) ?? null;
+  return { said: said ? String(said.meta?.say || said.text) : '', heard: u >= 0 ? String(chat[u].text) : '' };
 }
