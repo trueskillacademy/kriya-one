@@ -383,3 +383,55 @@ export function createCapture({ done, wait = setTimeout, clear = clearTimeout })
     },
   };
 }
+
+// ---- the Norwii's ▼ hold in the Keyboard shortcuts dialog (0.4.11; host/clicker_norwii.go, R5d) ----
+// Kriya Host sends a grabbed Norwii's ▼ hold as the `reviewmode` action (the founder's choice), not as a held ▼, so
+// for that clicker the implied hold "▼ held → Cancel" (IMPLIED_HOLDS) doesn't happen: ▼ held is Review mode on / off.
+// Its ▲ hold reaches the panel as F5 (repeat), as the map already says.
+
+export const NORWII_VID = '3243';
+
+/**
+ * Which ▼ hold the panel can tell from the clickers it knows: 'norwii' (a Kriya Host holds a Norwii, and no other
+ * clicker is known), 'mixed' (a Norwii and another clicker), 'other' (only other clickers), 'unknown' (no Kriya Host
+ * clicker with a device: a clicker straight into the browser doesn't say what it is).
+ * hosts: web/clicker.js hostClickerStatus(); otherLive: another clicker is known to be live (the clicker bridge).
+ */
+export function downHoldModel(hosts = [], otherLive = false) {
+  const devs = hosts.filter((s) => s?.online && s.info?.enabled !== false).flatMap((s) => s.info?.devices ?? []).filter((d) => d && !d.error);
+  const norwii = devs.some((d) => String(d.vid).toLowerCase() === NORWII_VID && d.grabbed);
+  const other = otherLive || devs.some((d) => String(d.vid).toLowerCase() !== NORWII_VID);
+  return norwii ? (other ? 'mixed' : 'norwii') : other ? 'other' : 'unknown';
+}
+
+const GESTURE_LABEL = { press: '', double: 'twice', long: 'held' };
+export const NORWII_DOWN_HOLD = '▼ held (Norwii)';
+/** The dialog's note when the model can't be told. */
+export const NORWII_DOWN_HOLD_NOTE = '▼ held: review mode (Norwii)';
+
+/**
+ * The clicker's buttons for one action, as the Keyboard shortcuts dialog shows them: [{ label, review }] (the global
+ * layer, then what review mode changes). F8 (global) is the keyboard's, so not here. model: downHoldModel().
+ * 'norwii': the implied ▼ hold leaves Cancel (and review mode's scroll down) and Review mode gets "▼ held (Norwii)";
+ * 'mixed': it stays, marked "(not Norwii)", and Review mode gets the Norwii's; 'other' / 'unknown': as mapped.
+ */
+export function clickerButtons(action, bindings, model = 'unknown') {
+  const out = [];
+  const norwii = model === 'norwii' || model === 'mixed';
+  const add = (list, review) => {
+    for (const b of list) {
+      if (b.action !== action || b.global) continue;
+      // An implied ▼ hold (from a "next" press: IMPLIED_HOLDS) is the Norwii's review mode instead.
+      const downHold = b.implied && (b.action === IMPLIED_HOLDS.global.next || b.action === IMPLIED_HOLDS.review.next);
+      if (downHold && model === 'norwii') continue;
+      const label = `${inputLabel(b.input)}${GESTURE_LABEL[b.gesture] ? ` ${GESTURE_LABEL[b.gesture]}` : ''}${downHold && model === 'mixed' ? ' (not Norwii)' : ''}`;
+      if (!out.some((x) => x.label === label && x.review === review)) out.push({ label, review });
+    }
+  };
+  const g = layered(bindings, false);
+  add(g, false);
+  if (action === 'reviewmode' && norwii) out.push({ label: NORWII_DOWN_HOLD, review: false });
+  // Review mode: only what it changes.
+  add(layered(bindings, true).filter((b) => !g.some((x) => x.action === b.action && x.gesture === b.gesture && x.input.key === b.input.key && x.input.button === b.input.button)), true);
+  return out;
+}

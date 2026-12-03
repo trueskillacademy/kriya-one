@@ -452,7 +452,7 @@ Any wireless presenter works. The default buttons:
 | double press | answer the item on screen (“approve …” approves; anything else requests those changes) |
 | ▲ / ▼ | previous / next canvas tab (in Review mode: scroll) |
 | hold ▲ | say the last spoken reply again, or stop speaking |
-| hold ▼ | cancel: the recording, then the speech, then the current turn |
+| hold ▼ | cancel: the recording, then the speech, then the current turn (a Norwii through Kriya Host: Review mode on / off) |
 
 Other presenters: Settings menu (sliders) → **Clicker…** → **Learn a button**, press it, and pick what it does.
 **Clicker playground…** shows what each press would do without doing it. If key presses don't reach the page, Kriya

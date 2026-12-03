@@ -273,6 +273,24 @@ describe('⋯ → Keyboard shortcuts (KB1, KB2)', { skip }, () => {
     await close();
   });
 
+  test('the Norwii\'s ▼ hold (Kriya Host: review mode) shows under Review mode, not Cancel; unknown clicker: a note', { timeout: 60_000 }, async () => {
+    const row = (a: string) => page.locator(`dialog.ks-dialog tr[data-action="${a}"] .ks-clicker`);
+    const note = page.locator('dialog.ks-dialog .ks-holdnote');
+    await open();
+    assert.ok(await note.isVisible(), 'no Kriya Host clicker: the panel can\'t tell the model, so the note shows');
+    assert.match(await note.innerText(), /▼ held: review mode \(Norwii\)/);
+    assert.match(await row('cancel').innerText(), /▼ held/, 'other clickers keep their implied hold');
+    await close();
+    // A Kriya Host holding a Norwii (its hello: host/clicker.go clickerDevView).
+    await page.evaluate(() => import('/ui/clicker.js' as any).then((m: any) => m.clickerFromHost({ type: 'hello', configured: true, devices: [{ path: '/dev/input/event9', name: 'BLE Presenter Dongle Keyboard', vid: '3243', pid: '03f2', kind: 'keyboard', grabbed: true }] }, { machine: 'test-norwii', label: 'desk' })));
+    await open();
+    assert.match(await row('reviewmode').innerText(), /▼ held \(Norwii\)/);
+    assert.doesNotMatch(await row('cancel').innerText(), /held/, 'not under Cancel for that clicker');
+    assert.equal(await note.isVisible(), false, 'the model is known: no note');
+    await close();
+    await page.evaluate(() => import('/ui/clicker.js' as any).then((m: any) => m.clickerFromHost({ type: 'hello', configured: true, online: false, devices: [] }, { machine: 'test-norwii', label: 'desk' })));
+  });
+
   test('record a new key: it works, the old one stops; a clash is warned about; reset', { timeout: 60_000 }, async () => {
     await open();
     await page.locator('dialog.ks-dialog tr[data-action="talk"] button.ks-rec').click();

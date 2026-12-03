@@ -18,6 +18,11 @@
 - The same table shows the clicker's buttons for each action (press, twice, held, the implied holds of ▲ / ▼, and
   what review mode changes), read-only, with **Edit clicker buttons…** to Settings → Clicker (KB2). The clicker's
   keyboard key F8 now follows the keyboard table: rebound elsewhere, F8 does nothing.
+- A Norwii presenter through Kriya Host (0.4.9 R5d: its ▼ hold arrives as the `reviewmode` action) shows as such in
+  that table: **▼ held (Norwii)** under Review mode on / off, and no "▼ held" under Cancel for it (marked "(not Norwii)"
+  when another clicker is also connected; other clickers' implied holds unchanged). When the panel can't tell the
+  clicker (no Kriya Host clicker connected) a note says "▼ held: review mode (Norwii)". `web/clicker-map.js`
+  `downHoldModel` / `clickerButtons` (unit-tested).
 - A tip on a computer (a fine pointer that hovers; never a phone or a touch screen): after three voice messages
   started with the mouse in a day, "Tip: press F8 to talk and F8 again to send · Esc cancels", at most once a day,
   with **Shortcuts…** and **Don't show again** (a manual popover that takes no focus; KB3).

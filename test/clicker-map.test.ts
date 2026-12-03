@@ -473,3 +473,49 @@ describe('hold ▼ / ▲ when the presenter sends the same key held', () => {
     });
   }
 });
+
+// The Keyboard shortcuts dialog's Clicker column and the Norwii's ▼ hold (0.4.11; host/clicker_norwii.go R5d: Kriya
+// Host sends it as the reviewmode action).
+describe('clickerButtons / downHoldModel: the Norwii\'s ▼ hold is Review mode', () => {
+  const host = (devices: any[], extra: any = {}) => ({ machine: 'desk', label: 'desk', online: true, info: { devices, configured: true, enabled: true }, ...extra });
+  const norwii = { name: 'BLE Presenter Dongle Keyboard', vid: '3243', pid: '03f2', grabbed: true };
+  const usb = { name: 'USB Presenter', vid: '1d57', pid: 'ad03', grabbed: true };
+  const labels = (a: string, model?: string): string[] => M.clickerButtons(a, M.loadBindings(null), model).map((x: any) => `${x.label}${x.review ? ' [review]' : ''}`);
+
+  test('downHoldModel: what the panel can tell', () => {
+    assert.equal(M.downHoldModel([]), 'unknown');
+    assert.equal(M.downHoldModel([host([norwii])]), 'norwii');
+    assert.equal(M.downHoldModel([host([{ ...norwii, grabbed: false }])]), 'unknown', 'not grabbed: Kriya Host leaves its keys alone');
+    assert.equal(M.downHoldModel([host([norwii], { online: false })]), 'unknown', 'offline');
+    assert.equal(M.downHoldModel([host([{ ...norwii, error: 'permission denied' }])]), 'unknown');
+    assert.equal(M.downHoldModel([host([usb])]), 'other');
+    assert.equal(M.downHoldModel([host([norwii, usb])]), 'mixed');
+    assert.equal(M.downHoldModel([host([norwii])], true), 'mixed', 'the clicker bridge is another clicker');
+    assert.equal(M.downHoldModel([], true), 'other');
+  });
+
+  test('other clickers (and unknown): as mapped, ▼ held under Cancel, nothing under Review mode', () => {
+    for (const m of ['other', 'unknown', undefined]) {
+      assert.ok(labels('cancel', m).includes('PageDown ▼ held'), `${m}: the implied hold`);
+      assert.deepEqual(labels('reviewmode', m), [], `${m}`);
+    }
+  });
+
+  test('a Norwii: "▼ held (Norwii)" under Review mode, not under Cancel; ▲ held stays Repeat', () => {
+    assert.deepEqual(labels('reviewmode', 'norwii'), ['▼ held (Norwii)']);
+    const cancel = labels('cancel', 'norwii');
+    assert.ok(!cancel.some((l: string) => /held/.test(l)), `no hold under Cancel: ${cancel}`);
+    assert.ok(cancel.includes('. (period)') && cancel.includes('B'), 'the USB clicker\'s own keys stay');
+    assert.ok(labels('repeat', 'norwii').includes('PageUp ▲ held'), 'the ▲ hold');
+    // An arrow-mode Norwii learned as → / ←: its implied ▼ hold leaves Cancel too.
+    const learned = [{ input: { type: 'key', key: 'ArrowRight' }, gesture: 'press', action: 'next' }, { input: { type: 'key', key: 'ArrowLeft' }, gesture: 'press', action: 'prev' }];
+    assert.deepEqual(M.clickerButtons('cancel', learned, 'norwii'), []);
+    assert.deepEqual(M.clickerButtons('cancel', learned, 'other').map((x: any) => x.label), ['→ held']);
+    assert.deepEqual(M.clickerButtons('repeat', learned, 'norwii').map((x: any) => x.label), ['← held']);
+  });
+
+  test('a Norwii and another clicker: both, each named', () => {
+    assert.deepEqual(labels('reviewmode', 'mixed'), ['▼ held (Norwii)']);
+    assert.ok(labels('cancel', 'mixed').includes('PageDown ▼ held (not Norwii)'));
+  });
+});

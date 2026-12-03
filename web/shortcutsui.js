@@ -5,32 +5,17 @@
 // server (web/shortcuts.js setSync). The clicker's buttons (web/clicker-map.js: single press, double press, held, the
 // implied holds, review mode's layer) are shown read-only: they are learned in Settings → Clicker (Edit clicker
 // buttons…), which already edits them.
-import { ACTIONS as CLICKER_ACTIONS, inputLabel, layered } from './clicker-map.js';
-import { getBindings } from './clicker.js';
+import { ACTIONS as CLICKER_ACTIONS, clickerButtons, downHoldModel, NORWII_DOWN_HOLD_NOTE } from './clicker-map.js';
+import { bridgeStatus, getBindings, hostClickerStatus } from './clicker.js';
 import { icon } from './icons.js';
 import { h } from './kit/dom.js';
 import { dialog } from './kit/kit.js';
 import * as SM from './shortcuts-map.js';
 import { getShortcuts, isMac, setRecorder, setShortcuts, setSync, syncOn } from './shortcuts.js';
 
-const GESTURE = { press: '', double: 'twice', long: 'held' };
-
-/** The clicker's buttons for one action: [{ label, review }] (global layer, then review mode's own). */
-function clickerFor(action, bindings) {
-  const out = [];
-  const add = (list, review) => {
-    for (const b of list) {
-      if (b.action !== action || b.global) continue; // F8 (global) is the keyboard's: it is in the Keyboard column
-      const label = `${inputLabel(b.input)}${GESTURE[b.gesture] ? ` ${GESTURE[b.gesture]}` : ''}`;
-      if (!out.some((x) => x.label === label && x.review === review)) out.push({ label, review });
-    }
-  };
-  add(layered(bindings, false), false);
-  // Review mode: only what it changes.
-  const g = layered(bindings, false);
-  add(layered(bindings, true).filter((b) => !g.some((x) => x.action === b.action && x.gesture === b.gesture && x.input.key === b.input.key && x.input.button === b.input.button)), true);
-  return out;
-}
+/** The clicker's buttons for one action (web/clicker-map.js clickerButtons), with the Norwii's ▼ hold as Kriya Host sends it. */
+const clickerFor = (action, bindings) => clickerButtons(action, bindings, holdModel());
+const holdModel = () => downHoldModel(hostClickerStatus(), bridgeStatus().state === 'connected');
 
 const keys = (c) => (c ? SM.comboKeys(c, { mac: isMac() }).map((k) => h('kbd', { class: 'k-kbd' }, k)) : [h('span', { class: 'ks-none' }, 'Not set')]);
 const actionLabel = (a) => SM.ACTIONS.find(([x]) => x === a)?.[1] ?? CLICKER_ACTIONS.find(([x]) => x === a)?.[1] ?? a;
@@ -118,8 +103,11 @@ export async function openShortcuts(o = {}) {
     // The clicker's other actions that have a button: the same table, keyboard "—".
     const more = CLICKER_ACTIONS.filter(([a]) => !SM.ACTION_IDS.includes(a) && clickerFor(a, bindings).length).map(([a, label]) => row(a, label, null, bindings, map));
     tbody.replaceChildren(...rows, ...(more.length ? [h('tr', { class: 'ks-sep' }, h('th', { colspan: '4', scope: 'colgroup' }, 'Clicker only'))] : []), ...more);
+    // The Norwii's ▼ hold is Review mode through Kriya Host (R5d); when the panel can't tell the clicker, say so.
+    holdNote.hidden = holdModel() !== 'unknown';
   }
 
+  const holdNote = h('p', { class: 'ks-holdnote', title: 'A Norwii presenter through Kriya Host: holding ▼ turns review mode on or off (other clickers: as in the table)' }, NORWII_DOWN_HOLD_NOTE);
   draw();
   const body = h('div', { class: 'ks' },
     h('p', { class: 'ks-intro' }, 'Shortcuts work anywhere in the panel and on a canvas page, but not while you type in a text box (F-keys excepted: they type nothing). Esc cancels only while a voice message is recorded.'),
@@ -128,6 +116,7 @@ export async function openShortcuts(o = {}) {
         h('caption', { class: 'k-sr' }, 'Keyboard and clicker shortcuts'),
         h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Action'), h('th', { scope: 'col' }, 'Keyboard'), h('th', { scope: 'col' }, 'Clicker'), h('th', { scope: 'col' }, h('span', { class: 'k-sr' }, 'Change')))),
         tbody)),
+    holdNote,
     note,
     h('div', { class: 'ks-foot' },
       h('label', { class: 'ks-synclabel', for: 'ks-sync' }, syncBox, h('span', {}, 'Same shortcuts in every browser', h('small', {}, 'kept on this Kriya; off: this browser only'))),
