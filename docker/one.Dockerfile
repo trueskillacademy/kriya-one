@@ -77,7 +77,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz popple
 # AI service of its own that Kriya doesn't use), @vscode/copilot-api (GitHub's proprietary terms, not open source: only
 # the Copilot agent host loads it) and the Mermaid preview: about 194 MB stay. Extensions come from Open
 # VSX only, never Microsoft's marketplace (start.sh sets EXTENSIONS_GALLERY). Kriya's own extension, kriya-control
-# (docker/vscode/kriya-control: code_open / code_diff), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
+# (docker/vscode/kriya-control: code_open / code_diff / code_run / code_state), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
 ARG CODE_SERVER_VERSION=4.146.0
 ARG CODE_SERVER_SHA256_AMD64=cf7e82ca5fe1df664d43a43d900c3c9710f8f3403a5e8d0e18f6a12d10d7401b
 ARG CODE_SERVER_SHA256_ARM64=3df88f7f1feecce3583ab0109c5f6bf14f90ae3a44939b4257ccd9850ef37a6e

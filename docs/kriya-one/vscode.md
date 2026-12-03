@@ -39,6 +39,8 @@ is copied into its built-in extensions. Extensions the user installs come from O
 | `code_open({folder?, file?, line?, column?})` | VS Code in front on the canvas with the folder open; a file at a line. With only `file`: the folder VS Code has open when the file is in it, else the file's repository, else its folder. |
 | `code_diff({folder? \| file?, base?})` | VS Code's diff view (one file: the side-by-side diff; several: the multi-file changes view). |
 | `code_focus()` | VS Code in front again. |
+| `code_run({command, args?})` | Any VS Code command in it (`vscode.commands.executeCommand`), checked against a denylist first; its result as JSON plus `now` (the active file:line, where the debugger stopped). VS Code in front (opened again when closed). |
+| `code_state()` | What it shows: folders, the active editor (file, language, cursor, selection up to 4 KB), visible editors, tabs, a diff showing, the active file's diagnostics, the debug session (stopped at file:line), breakpoints, terminals. Not in front. |
 
 Folders: only those the assistant can see (`server/vscode.ts roots`): the shared folder (`UPA_SHARED_DIR`,
 `UPA_FILE_ROOTS`), the master's folder (drafts, notes), the micro apps (`/agent/tools`), canvas pages
@@ -54,6 +56,42 @@ Folders: only those the assistant can see (`server/vscode.ts roots`): the shared
 A canvas page's version folder (`/agent/canvas/<item>/v<n>`, not a git repository) is compared with its previous
 version (or `base: "v2"`). Any other folder without git: refused with a plain message (409), which the assistant
 passes on.
+
+## code_run and code_state (VSC2)
+
+One general verb instead of many: `code_run` runs a VS Code command by its id, and the agent's notes
+(`tools/vscode/notes.md`, appended to reference/tools/vscode.md) show the useful ones: debugging
+(`workbench.action.debug.start`, `stepOver`, `continue`, `editor.debug.action.toggleBreakpoint`), walking a diff
+(`workbench.action.compareEditor.nextChange` / `previousChange`), the terminal (`workbench.action.terminal.new`,
+`sendSequence`), any extension's command. Arguments are JSON; `{"$uri": path}`, `{"$position": [l, c]}` and
+`{"$range": [l, c, l2, c2]}` (1-based) become VS Code values. Helpers where raw commands are awkward: `kriya.reveal
+{file, line}`, `kriya.breakpoint {file, line, on?}`, `kriya.debug {program, kind?: node|python}` / `{name}` (a
+launch.json configuration) / `{config}`, `kriya.waitForStop`. Debug commands that move the program wait up to 5 s for
+the next stop, so the answer says where it is.
+
+The policy (`server/vscodecmds.ts`, checked in the server before anything is queued):
+
+- typing into a terminal (`workbench.action.terminal.sendSequence`, `runSelectedText`, `runActiveFile`, `paste`,
+  `runRecentCommand` …) only while **Settings → Code & files → VS Code → "Let the assistant type into VS Code's
+  terminal"** is on (off by default; `vscode.terminalTyping`, which the assistant can only ask for: approval `ask`);
+- always refused: extensions (install, uninstall, enable, disable, VSIX) and profiles; settings sync; accounts, sign-in,
+  workspace trust; remote connections and tunnels; opening another folder or window, closing or quitting
+  (`code_open` picks the folder); `git.push` / `publish` / `sync` / `clone` (outward: the assistant's own shell, where
+  the guard asks); `workbench.action.url.openUrl` and the like; VS Code's internal `_` commands; `runCommands` (one
+  command per call, each checked and logged);
+- arguments: a `command:` link anywhere is refused; an outside URL handed to an opener is refused; every `$uri` and
+  helper file must be in the folders the assistant can see (the same rule as `code_open`); 64 KB at most.
+- No raw JavaScript eval. `workbench.action.reloadWindow` is allowed (it only reloads the frame; the extension comes
+  back).
+
+Every `code_run`, allowed or refused, goes into the audit log (`state/guard-audit.jsonl`, the launchpad's Audit
+view): kind `verb`, tool `vscode`, action `code_run <command>`, the arguments (300 characters), the reason when refused.
+
+A `code_run` / `code_state` command goes to one window only: the newest that has the folder open and polled in the
+last 45 s (a tab closed or reloaded leaves an older one behind). One no window took within the wait is cancelled,
+never run late. In the extension, a command that waits for the user (a pick, a prompt) is reported as still running
+after 15 s (35 s for the debug helpers) and the channel goes on. Without VS Code on the canvas: `code_open({folder})`
+first, said plainly (409); closed on the canvas: opened again.
 
 ## How the commands reach VS Code
 
@@ -74,7 +112,7 @@ every change), and the extension sets the matching theme. The last panel to say 
 ## Panel routes
 
 `GET /api/vscode` (available, version, the folder open, the places), `GET /api/vscode/folders?path=` (the picker),
-`POST /api/vscode/open {folder}`, `POST /api/vscode/theme {mode}`: signed in, on the panel's own port, never from a
+`POST /api/vscode/open {folder}`, `POST /api/vscode/theme {mode}`, `GET|POST /api/vscode/bridge {terminalTyping}` (the Settings card): signed in, on the panel's own port, never from a
 canvas page (its token).
 
 ## Tests
@@ -84,3 +122,7 @@ canvas page (its token).
 canvas origin; the extension's channel; with a stand-in code-server), `test/vscode-browser.test.ts` (a real
 code-server: the menu, the picker, the folder, the diff view, a line, the theme; `KRIYA_TEST_CODE_SERVER=<an unpacked
 release>`; screenshots with `SCREENSHOT_DIR`).
+`test/vscode-run.test.ts` (the denylist, the setting, file arguments, the one-window protocol, the audit log, the
+verbs and notes), `test/vscode-run-browser.test.ts` (a real code-server: code_state, a breakpoint, a Node debug
+session stopped there, stepOver, nextChange in a diff, refused commands, terminal typing with the setting on, the
+Settings card light and dark).

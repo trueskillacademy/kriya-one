@@ -1,7 +1,7 @@
 {
   "name": "kriya-control",
   "displayName": "Kriya control",
-  "description": "Lets the Kriya assistant open files and diffs in this VS Code (code_open, code_diff). Built into Kriya One's image; not from any marketplace.",
+  "description": "Lets the Kriya assistant open files and diffs in this VS Code and run its commands (code_open, code_diff, code_run, code_state). Built into Kriya One's image; not from any marketplace.",
   "version": "1.0.0",
   "publisher": "kriya",
   "license": "Apache-2.0",
