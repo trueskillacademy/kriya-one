@@ -277,6 +277,7 @@ function onMouse(e) {
  */
 export function initClicker(h) {
   handlers = h;
+  thisTab = typeof h.tab === 'string' ? h.tab : '';
   try {
     seen = localStorage.getItem(SEEN_KEY) === '1';
   } catch {}
@@ -482,7 +483,8 @@ export function fromBridge(d, source = 'tv') {
 // text box, a cross-origin canvas page). Only the tab `to` (the one the user is at: in view, focused last) acts;
 // every tab keeps the hellos for Settings → Clicker.
 // Windows can't take the presenter from the system (ev.seize false; also a Linux node that is pointer and keys at
-// once): the focused page gets each press as a keyboard key too. While such a clicker is connected, this page ignores
+// once): the focused page gets each press as a keyboard key too. While such a clicker is connected to the machine this
+// browser runs on (KB7: its route to this tab says so; another machine's presenter types there, not here), this page ignores
 // the browser's own events for the presenter's keys entirely (localDup: the keys it has sent, and the usual presenter
 // keys in HOST_KEYS) and lets the bridge drive them, so a press acts once, with no time window to guess. The browser
 // keeps their native meaning (Tab moves the focus, PageDown scrolls): only the clicker action is skipped. A keyboard
@@ -491,16 +493,30 @@ const hostClicker = new Map(); // machine → { label, info: hello, online, last
 const HOST_KEYS = ['PageUp', 'PageDown', 'Tab', 'Enter', 'Escape', 'F5', 'b', 'B', '.', 'AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute'];
 const hostSent = new Set(); // keys a non-seizing host clicker has sent
 
-/** A Kriya Host clicker's hello or button (web/app.js, the 'clicker' event). meta = { machine, label, mine }. */
+let thisTab = ''; // this tab's id (web/app/api.js ORIGIN, the `to` of a press): initClicker's h.tab
+
+/**
+ * Where a machine's presses go now (server inbox.ts clickerRoute, R20): {tab, why}, for Settings → Clicker. A route to
+ * this very tab as that machine's own (why 'machine': the same address) or chosen here ('pinned') says this browser
+ * runs on that machine (KB7): only then can its presenter's keys reach this page as keyboard keys too (localDup).
+ * Kept once known: a tab doesn't move to another machine, and the route follows the tab the user was at last.
+ */
+function setRoute(st, route) {
+  st.route = route && typeof route.tab === 'string' ? { tab: route.tab, why: route.why } : null;
+  if (st.route && thisTab && st.route.tab === thisTab && (st.route.why === 'machine' || st.route.why === 'pinned')) st.here = true;
+}
+
+/** A Kriya Host clicker's hello or button (web/app.js, the 'clicker' event). meta = { machine, label, mine, route }. */
 export function clickerFromHost(ev, meta = {}) {
   if (!ev || typeof ev.type !== 'string') return;
   const machine = typeof meta.machine === 'string' ? meta.machine : '?';
   const st = hostClicker.get(machine) ?? { label: meta.label || machine, info: null, online: true, lastAt: 0 };
   st.label = meta.label || st.label;
   hostClicker.set(machine, st);
-  // Where this machine's presses go now (server inbox.ts clickerRoute, R20): {tab, why} for Settings → Clicker.
-  if (meta.route !== undefined) st.route = meta.route && typeof meta.route.tab === 'string' ? { tab: meta.route.tab, why: meta.route.why } : null;
+  if (meta.route !== undefined) setRoute(st, meta.route);
   if (ev.type === 'hello') {
+    // The hello says whether it holds its presenter now: an earlier press's seize:false no longer counts (KB7).
+    delete st.noSeize;
     st.info = { devices: Array.isArray(ev.devices) ? ev.devices : [], configured: !!ev.configured, seize: ev.seize !== false, enabled: ev.enabled !== false, ...(ev.airClick === 'talk' || ev.airClick === 'mouse' ? { airClick: ev.airClick } : {}), ...(typeof ev.airClickWhy === 'string' ? { airClickWhy: ev.airClickWhy } : {}) };
     st.online = ev.online !== false;
     return void statusListeners.forEach((f) => f());
@@ -561,8 +577,13 @@ export function setClickerPin(machine, on) {
 }
 export const onClickerPins = (f) => (pinListeners.add(f), () => pinListeners.delete(f));
 
-/** A clicker that doesn't hold its device is connected (its hello says so, or its last key did). */
-const noSeizeLive = () => [...hostClicker.values()].some((s) => s.online && (s.noSeize || (s.info && !s.info.seize && s.info.devices.some((d) => !d.error))));
+/**
+ * A clicker that doesn't hold its device is connected (its hello says so, or its last key did) on the machine this
+ * browser runs on (KB7: another machine's presenter types into that machine, never into this page; before, any such
+ * clicker anywhere took this keyboard's Tab, Enter, Esc, PageUp / PageDown away from every browser).
+ */
+const onThisMachine = (machine, s) => !!s.here || clickerPins().includes(machine);
+const noSeizeLive = () => [...hostClicker].some(([m, s]) => s.online && onThisMachine(m, s) && (s.noSeize || (s.info && !s.info.seize && s.info.devices.some((d) => !d.error))));
 
 /** A real key on this page that a non-seizing host clicker also sends: the bridge's copy is the one that acts. */
 function localDup(e) {
@@ -588,7 +609,7 @@ async function loadHostClicker() {
       if (typeof m?.machine !== 'string') continue;
       const known = hostClicker.get(m.machine);
       if (known) {
-        known.route = m.route && typeof m.route.tab === 'string' ? { tab: m.route.tab, why: m.route.why } : null;
+        setRoute(known, m.route);
         continue;
       }
       clickerFromHost({ type: 'hello', devices: m.devices ?? [], configured: m.configured, seize: m.seize, enabled: m.enabled, online: m.online, airClick: m.airClick, airClickWhy: m.airClickWhy }, { machine: m.machine, label: m.label, route: m.route ?? null });

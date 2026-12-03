@@ -296,6 +296,37 @@ describe('Tab talks (KB5)', { skip }, () => {
     await reopen(page);
     await until('two canvas tabs again', () => page.evaluate(async () => (await import('/ui/app/state.js' as any)).S.canvas.items.length === 2));
   });
+
+  test('KB7: a Kriya Host clicker that can\'t hold its presenter on ANOTHER machine leaves this keyboard\'s Tab alone; on this machine its copy still acts', { timeout: 90_000 }, async () => {
+    // The founder's Mac: Tab moved the focus instead of talking. Any online Kriya Host clicker that says seize:false
+    // (Windows, or a presenter node that is pointer and keys at once) made every browser's Tab a "local duplicate"
+    // (web/clicker.js localDup), though only a browser on that machine can get the presenter's key twice.
+    const hello = (seize: boolean, route: unknown, machine = 'Other PC') => page.evaluate(async ([seize, route, machine]) => {
+      const { ORIGIN } = await import('/ui/app/api.js' as any);
+      const r = route === 'here' ? { tab: ORIGIN, why: 'machine' } : route === 'foremost-here' ? { tab: ORIGIN, why: 'foremost' } : route;
+      (await import('/ui/clicker.js' as any)).clickerFromHost({ type: 'hello', source: 'host', enabled: true, configured: true, seize, pointer: 'os', devices: [{ path: 'hid:1', name: 'Norwii N9S', vid: '3243', pid: '0122', kind: 'keys', grabbed: seize }] }, { machine, label: machine, route: r });
+    }, [seize, route, machine] as const);
+    const takesTab = () => page.evaluate(async () => (await import('/ui/clicker.js' as any)).clickerTakesKey({ type: 'keydown', key: 'Tab', code: 'Tab' }) as boolean);
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    // Its presses go to a panel on that machine.
+    await hello(false, { tab: 'a-tab-on-that-pc', why: 'machine' });
+    assert.equal(await takesTab(), false, 'another machine\'s clicker never sends this browser a key');
+    await keyTalks('Tab', 'the page, a non-seizing clicker on another machine');
+    // No panel open on that machine: its presses come to this tab (foremost), its keys still land on that machine.
+    await hello(false, 'foremost-here');
+    assert.equal(await takesTab(), false, 'foremost: still another machine');
+    await keyTalks('Tab', 'the page, another machine\'s clicker routed here');
+    // A presenter key event that said seize:false, then a hello that holds the device: Tab is the keyboard's again.
+    await page.evaluate(async () => (await import('/ui/clicker.js' as any)).clickerFromHost({ type: 'key', key: 'PageDown', code: 'KEY_PAGEDOWN', down: false, seize: false }, { machine: 'Mac', label: 'Mac', mine: false }));
+    await hello(true, 'here', 'Mac');
+    assert.equal(await takesTab(), false, 'a hello that holds the presenter clears the old seize:false');
+    await keyTalks('Tab', 'the page, the clicker now held');
+    // This machine's own non-seizing clicker (Windows): the bridge's copy acts, the browser's Tab is skipped (as before).
+    await hello(false, 'here', 'This PC');
+    assert.equal(await takesTab(), true, 'this machine\'s non-seizing clicker: its copy acts');
+    await reopen(page);
+    await until('two canvas tabs again', () => page.evaluate(async () => (await import('/ui/app/state.js' as any)).S.canvas.items.length === 2));
+  });
 });
 
 describe('the default shortcuts (KB1)', { skip }, () => {

@@ -4,7 +4,7 @@ import { announcePanelUpdate } from '/ui/appupdate.js';
 import { onAudioJob } from '/ui/audiorender.js';
 import { initBrowserHandoffs, onBrowserHandoff } from '/ui/browserhandoff.js';
 import { setCanvasConfig } from '/ui/canvasframe.js';
-import { clickerFromHost } from '/ui/clicker.js';
+import { clickerFromHost, refreshHostClicker } from '/ui/clicker.js';
 import { mountComposerMic } from '/ui/composermic.js';
 import { isDesk, onDeskAction } from '/ui/desk.js';
 import { initDictate, openDictation } from '/ui/dictate.js';
@@ -187,8 +187,10 @@ function connect() {
         break;
     }
   };
-  // Every (re)connect: the server learns again whether this tab is in view (it forgets on a restart).
-  src.addEventListener('open', () => reportActive(true));
+  // Every (re)connect: the server learns again whether this tab is in view (it forgets on a restart); then where each
+  // machine's clicker goes, which says whether this browser is on a machine whose clicker can't hold its presenter
+  // (web/clicker.js localDup, KB7).
+  src.addEventListener('open', () => void reportActive(true)?.then(() => refreshHostClicker()));
   src.onerror = () => {
     if (src !== es) return;
     // Failed while offline: the browser gives up on the stream. Start a new one (it refetches everything).
