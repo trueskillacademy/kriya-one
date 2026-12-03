@@ -4,10 +4,18 @@
 // ACTIONS ids), so one table shows both (KB2).
 //
 // Defaults, and why each key:
-//   Talk / send        F8          one key starts a voice message and the same key sends it. Not Tab: Tab moves the
-//                                  focus (WCAG 2.1.1 / 2.1.2: keyboard and screen-reader users need it), and it is the
-//                                  USB clicker's own talk button already. F8 does nothing in Chrome, Edge, Firefox or
-//                                  Safari, types no text, so it works from a text box and from a canvas page too.
+//   Talk / send        Tab         one key starts a voice message and the same key sends it (0.4.10 KB5, the founder:
+//                                  "F8 is too far for people"). Tab is also focus navigation (WCAG 2.1.1 / 2.1.2), so
+//                                  it talks only where focus navigation isn't needed (focusKeyOk below; web/shortcuts.js
+//                                  tabHere): no Ctrl / Alt / Meta / Shift (Shift + Tab always moves the focus back), and
+//                                  the focus on the page itself, the panel's own buttons or the chat composer (typed
+//                                  text stays there). In another text box, a dialog, a form, a menu or a canvas page Tab
+//                                  moves the focus as always. A USB presenter's presentation button sends Tab too: where
+//                                  this browser gets that presenter's keys itself, the clicker's own Tab handling runs
+//                                  it (web/clicker.js clickerTakesKey), so a press acts once. Accessibility: the dialog's
+//                                  "F8 only" gives Tab back to focus navigation.
+//   Talk / send (2nd)  F8          the old default, kept: F8 does nothing in Chrome, Edge, Firefox or Safari and types
+//                                  no text, so it works from any text box and from a canvas page too.
 //   Answer the item    Shift + F8  the same key, about what is on the canvas (its approval, when one waits).
 //   Cancel             Esc         while a take is recorded only: otherwise Esc keeps its meaning (close, leave).
 //   Previous / next    Ctrl + ← / Ctrl + →   canvas tabs. Never in a text box (there they move by a word).
@@ -17,13 +25,17 @@
 //                                  old plain R stays (web/app/review-mode.js).
 //   Repeat the reply   (none)      unset: each F-key left is someone's (F5 reload, F7 caret browsing, F9 Firefox's
 //                                  reader view, F10 menu, F11 full screen, F12 tools); pick one in the dialog.
+//
+// Saved maps (only what differs from the defaults) carry a version: v1 (0.4.10-dev.4, F8 the only talk key) is moved
+// to v2 by migrate(): no custom talk key → Tab and F8 (nothing saved changes); a custom talk key stays the only one.
 
 export const MAP_KEY = 'upa.shortcuts.map';
-export const MAP_VERSION = 1;
+export const MAP_VERSION = 2;
 
 /** The actions a keyboard shortcut can run, in the table's order: [id, label, what it does]. */
 export const ACTIONS = [
   ['talk', 'Talk / send', 'Start a voice message; the same key sends it'],
+  ['talk2', 'Talk / send: second key', 'The same, from a second key (F8 works from a text box too)'],
   ['answer', 'Answer the item on screen', 'A voice message about the canvas item (its approval, when one waits)'],
   ['cancel', 'Cancel the recording', 'Drop the voice message being recorded, nothing is sent'],
   ['prev', 'Previous canvas tab', 'The tab to the left'],
@@ -37,7 +49,8 @@ export const ACTION_IDS = ACTIONS.map(([a]) => a);
 /** A key combination: { key, ctrl?, alt?, shift?, meta? }; key as KeyboardEvent.key ("F8", "ArrowLeft", "r"). */
 const combo = (key, mods = {}) => ({ key, ...mods });
 export const DEFAULTS = Object.freeze({
-  talk: combo('F8'),
+  talk: combo('Tab'),
+  talk2: combo('F8'),
   answer: combo('F8', { shift: true }),
   cancel: combo('Escape'),
   prev: combo('ArrowLeft', { ctrl: true }),
@@ -117,6 +130,43 @@ export function ariaKeys(c) {
  */
 export const worksInText = (c, action) => !!c && (isFKey(c.key) || (action === 'cancel' && c.key === 'Escape' && !c.ctrl && !c.alt && !c.meta));
 
+// Keys with Ctrl / Alt / Meta that edit text or move the caret in a text box (Windows, Linux and Mac): never taken there.
+const EDITING = new Set([
+  ...['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end', 'backspace', 'delete'].flatMap((k) => [`ctrl+${k}`, `ctrl+shift+${k}`, `alt+${k}`, `alt+shift+${k}`, `meta+${k}`, `meta+shift+${k}`]),
+  ...['a', 'c', 'v', 'x', 'z', 'y', 'b', 'i', 'u', 'k'].flatMap((k) => [`ctrl+${k}`, `meta+${k}`]),
+  'ctrl+shift+z', 'meta+shift+z', 'ctrl+shift+v', 'meta+shift+v', 'ctrl+enter', 'meta+enter',
+]);
+
+/**
+ * Whether a combination may act from the chat composer (KB5, the founder: "the composer must not swallow or pass
+ * through the bound key"): everything that works in a text box, Tab (focus navigation there is not needed), and any
+ * combination with Ctrl / Alt / Meta that neither types nor edits (not Ctrl + ← etc., Ctrl + C / V / Z …, and not
+ * Alt / Option + a letter or digit, which types a character on a Mac). A plain letter, Space, Enter or an arrow types
+ * or moves the caret: it stays the composer's.
+ */
+export function worksInComposer(c, action) {
+  if (!c) return false;
+  if (worksInText(c, action) || isFocusKey(c)) return true;
+  if (!c.ctrl && !c.alt && !c.meta) return false;
+  if (c.alt && !c.ctrl && !c.meta && /^[a-z0-9]$/i.test(c.key)) return false;
+  return !EDITING.has(comboId(c));
+}
+
+/** Talk / send's two rows run the same action. */
+export const TALK_ACTIONS = new Set(['talk', 'talk2']);
+export const runsAs = (action) => (TALK_ACTIONS.has(action) ? 'talk' : action);
+
+/** Tab with no modifier: a key that is also focus navigation (KB5). */
+export const isFocusKey = (c) => !!c && String(c.key).toLowerCase() === 'tab' && !c.ctrl && !c.alt && !c.meta && !c.shift;
+
+/**
+ * Where a focus-navigation key (bare Tab) may run its action instead of moving the focus (KB5). place = what has the
+ * focus: 'page' (nothing, the page itself), 'chrome' (the panel's own buttons and links), 'composer' (the chat box, its
+ * text kept), 'text' (another text box), 'dialog' (a modal dialog or a form in one), 'form' (a settings form), 'menu',
+ * 'frame' (a canvas page, VS Code). Only the first three.
+ */
+export const focusKeyOk = (place) => place === 'page' || place === 'chrome' || place === 'composer';
+
 // Combinations the browser or the OS keeps for itself: the page never gets them, or must not take them.
 const TAKEN = new Map([
   ['ctrl+w', 'closes the tab'], ['ctrl+t', 'opens a tab'], ['ctrl+n', 'opens a window'], ['ctrl+tab', 'switches tabs'], ['ctrl+shift+tab', 'switches tabs'],
@@ -148,12 +198,13 @@ export function check(c, action, map, { clickerKeys = [], mac = false } = {}) {
   const k = c.key.toLowerCase();
   if (TAKEN.has(id)) return { block: `${comboLabel(c, { mac })} ${TAKEN.get(id)}: the page never gets it`, warn: [] };
   if (/^alt\+\d$/.test(id) || /^alt\+shift\+\d$/.test(id)) return { block: `${comboLabel(c, { mac })} switches agents (the launchpad's Alt + 1 … 9)`, warn: [] };
-  if (k === 'tab' && bare) out.warn.push('Tab moves the focus between buttons and links: keyboard and screen-reader users need it. As a shortcut it acts only outside text boxes, and Tab stops moving the focus there. Better: an F-key.');
+  if (k === 'tab' && bare && !c.shift) out.warn.push('Tab also moves the focus between buttons and links. As a shortcut it acts on the page, the panel\'s buttons and the chat box only; in other text boxes, dialogs, menus and canvas pages (and Shift + Tab everywhere) it still moves the focus. Keyboard or screen-reader user: "F8 only" gives Tab back.');
   else if (k === 'escape' && action !== 'cancel') out.warn.push('Esc closes menus and dialogs and leaves review mode; it keeps doing that and also runs this.');
   else if (BUSY.has(id)) out.warn.push(`${comboLabel(c, { mac })} ${BUSY.get(id)}; here it runs this instead.`);
   if (mac && c.ctrl && (k === 'arrowleft' || k === 'arrowright') && !c.alt && !c.meta && !c.shift) out.warn.push('On a Mac, Control + ← / → switch desktops (Mission Control) unless that is turned off in System Settings → Keyboard → Shortcuts.');
-  if (bare && !isFKey(c.key) && k !== 'escape') out.warn.push('It acts only when the focus is not in a text box (there it types or moves the caret).');
-  const clash = Object.entries(map).find(([a, b]) => a !== action && b && comboId(b) === id);
+  if (bare && !isFKey(c.key) && k !== 'escape' && k !== 'tab') out.warn.push('It acts only when the focus is not in a text box (there it types or moves the caret).');
+  // Talk / send's two rows are one action: the same key on both is no clash.
+  const clash = Object.entries(map).find(([a, b]) => a !== action && !(TALK_ACTIONS.has(a) && TALK_ACTIONS.has(action)) && b && comboId(b) === id);
   if (clash) out.clash = clash[0];
   const clickerIds = new Set(clickerKeys.map((k) => comboId(cleanCombo(k))));
   if (clickerIds.has(id)) out.warn.push('The clicker uses this key too (Settings → Clicker): from this keyboard the shortcut wins.');
@@ -190,9 +241,28 @@ export function overridesOf(map) {
   return out;
 }
 
-/** A saved or synced map, checked: { v, overrides } with known actions and clean combinations only, or null. */
+/**
+ * A v1 map's overrides (0.4.10-dev.4 and before: F8 the only talk key) as v2's (KB5). Saved maps hold only what
+ * differs from the defaults, so a v1 map without a talk key had F8: it now gets Tab with F8 kept as the second key
+ * (nothing to change). A custom talk key (or none) stays as it was, the only one: talk2 none. A v1 map that gave Tab to
+ * another action keeps it there: talk stays F8, no second key.
+ */
+export function migrate(overrides) {
+  const o = { ...overrides };
+  if ('talk2' in o) return o;
+  const tabElsewhere = Object.entries(o).some(([a, c]) => a !== 'talk' && c && isFocusKey(cleanCombo(c)));
+  if ('talk' in o) o.talk2 = null;
+  else if (tabElsewhere) Object.assign(o, { talk: combo('F8'), talk2: null });
+  return o;
+}
+
+/**
+ * A saved or synced map, checked: { v, overrides } with known actions and clean combinations only, or null. One that
+ * says v1 is migrated first; one without a version (the panel's own PUT) is current.
+ */
 export function cleanSaved(j) {
   if (!j || typeof j !== 'object' || !j.overrides || typeof j.overrides !== 'object' || Array.isArray(j.overrides)) return null;
+  if (j.v === 1) j = { ...j, overrides: migrate(j.overrides) };
   const overrides = {};
   for (const a of ACTION_IDS) {
     if (!(a in j.overrides)) continue;

@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Keyboard shortcuts: Tab talks and sends (KB5, 0.4.10-dev.5)
+
+- **Tab** is now the default key to start a voice message and send it (press, speak, press again), F8 the second key
+  (founder, 3 Dec: "F8 is too far for people"). ⋯ → Keyboard shortcuts shows **Talk / send: Tab** and a new row
+  **Talk / send: second key: F8**; Shift+F8, Esc, Alt+R and Ctrl+←/→ are unchanged.
+- Tab is focus navigation too, so it talks only with no modifier and the focus on the page itself, the panel's own
+  buttons or the chat composer. In the composer, empty or with text, Tab starts / sends the take, inserts nothing, and
+  the focus and the typed text stay there (founder's report 11:07 on dev.4: Tab there moved the focus to the mic). In
+  any other text box, a dialog, a form, a menu, a canvas page or VS Code, Tab moves the focus as before; **Shift+Tab**
+  always does. Any other bound key that types and edits nothing (an F-key, Ctrl+Space …) works from the composer too.
+  `web/shortcuts.js` `focusPlace`, `web/shortcuts-map.js` `isFocusKey` / `focusKeyOk` / `worksInComposer`.
+- The USB presenter's presentation button also sends Tab. A press runs once: when this browser gets the presenter's
+  keys itself (a clicker seen here, no Kriya Host or bridge holding it) the clicker's own handling has Tab (press =
+  talk, Tab Tab / Tab Enter = answer); a non-seizing Kriya Host clicker (Windows) acts from its copy and the
+  browser's Tab keeps moving the focus; with a Kriya Host holding the presenter (Linux, the Norwii) the browser's Tab
+  is the keyboard's. `web/clicker.js` `clickerTakesKey`. Canvas pages no longer get Tab from the panel's list.
+- Accessibility: **F8 only (Tab moves the focus)** in the dialog sets Talk / send to F8 with no second key; **Reset
+  all** brings Tab back.
+- Saved maps are v2. A v1 map (dev.4) with the old default F8 gets Tab added with F8 kept; a custom talk key stays the
+  only one; Tab given to another action keeps it (talk stays F8). Synced copies on the server are read the same way.
+- The Talk button's and the mic's tooltips name the keys as set ("Tab or F8"); Help, the Getting started step, the
+  nudge ("press Tab to talk and Tab again to send (F8 too)") and docs/USING.md say Tab.
+- Tests: `test/shortcuts-map.test.ts` (defaults, Shift+Tab, places, composer keys, migration), `test/shortcuts-server.test.ts`
+  (a v1 file), `test/shortcuts-browser.test.ts` (Tab from the page / buttons / composer with text and focus kept,
+  Shift+Tab, Tab in a dialog / other box / canvas page, a seen presenter's Tab once and Tab Tab = answer, Ctrl+Space
+  from the composer, F8 only, v1 migration), `test/panel-browser.test.ts` and `test/help.test.ts` updated.
+
 ### Clicker: a machine's clicker drives the Kriya One window on that machine (R20)
 
 - A presenter held by a machine's Kriya Host now goes to the Kriya One window open on that same machine, whichever

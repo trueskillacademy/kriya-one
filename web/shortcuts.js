@@ -4,6 +4,12 @@
 //     keyboard key (F8, a `global` binding of clicker-map.js) belongs to this table: rebound elsewhere, F8 does nothing.
 //   - Never while typing: in a text box only F-keys act (they type nothing; F8 talks from the composer, item U6), and
 //     Esc for Cancel. Esc acts only while a take is recorded or finishing; otherwise it keeps its meaning.
+//   - Tab (the default talk key since KB5, F8 the second) is focus navigation too: it talks only with no modifier and
+//     the focus on the page, the panel's own buttons or the chat composer (tabHere; its typed text stays). In another
+//     text box, a dialog, a form, a menu, a canvas page or VS Code it moves the focus as always; Shift + Tab always does.
+//     A presenter's presentation button sends Tab too: when this browser gets that presenter's keys itself (seen here,
+//     no Kriya Host or bridge holding it), or a Kriya Host that can't hold it sends its copy (Windows), the clicker's
+//     own handling has Tab (web/clicker.js clickerTakesKey), so one press never runs twice.
 //   - Not behind a modal dialog or an open menu (but F-keys and Esc-cancel, as before).
 //   - From a canvas page with the focus: its bridge hands the keys over (web/bridge.js: plain keys as `keys`, the
 //     ones with Ctrl / Alt / Meta as `combos`; never from a text box in the page); web/clicker.js checks the message
@@ -14,7 +20,7 @@
 //   - The nudge (KB3): a desktop (a fine pointer that hovers) where voice messages are started with the mouse three
 //     times in a day gets a small tip, once a day at most, with "Don't show again"; never on a phone or a touch screen.
 import * as SM from './shortcuts-map.js';
-import { setKeyboardHook, clickerKeysAnnounce, isClickerKeyboardKey } from './clicker.js';
+import { setKeyboardHook, clickerKeysAnnounce, clickerTakesKey, isClickerKeyboardKey } from './clicker.js';
 import { panelShown } from './onscreen.js';
 import { panelFetch, trusted } from './panelauth.js';
 import { onVoice, voice } from './voice.js';
@@ -37,6 +43,8 @@ export const isMac = () => /Mac|iPhone|iPad/.test(navigator.userAgentData?.platf
 export const getShortcuts = () => structuredClone(map);
 export const onShortcuts = (f) => (listeners.add(f), () => listeners.delete(f));
 export const syncOn = () => sync;
+/** Talk / send's keys as people read them: "Tab or F8" ('' when none); the Talk button's and the mic's hints. */
+export const talkKeysText = () => [map.talk, map.talk2].filter(Boolean).map((c) => SM.comboLabel(c, { mac: isMac() })).join(' or ');
 const changed = () => {
   clickerKeysAnnounce();
   listeners.forEach((f) => f(getShortcuts()));
@@ -101,6 +109,21 @@ function typing() {
 }
 const covered = () => !!document.querySelector('dialog[open], .lp-menu');
 
+/** What has the focus, for a focus-navigation key (shortcuts-map.js focusKeyOk): 'page', 'chrome', 'composer', …. */
+export function focusPlace() {
+  const a = focused();
+  if (document.querySelector('dialog[open]')) return 'dialog';
+  if (document.querySelector('.lp-menu')) return 'menu';
+  if (!a || a === document.body || a === document.documentElement) return 'page';
+  if (a.tagName === 'IFRAME' || a.tagName === 'OBJECT' || a.tagName === 'EMBED') return 'frame';
+  if (a.closest?.('#composer')) return typing() && a.id !== 'input' ? 'text' : 'composer';
+  if (typing()) return 'text';
+  if (a.closest?.('dialog, [role="dialog"], [role="alertdialog"]')) return 'dialog';
+  if (a.closest?.('[role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], .lp-menu')) return 'menu';
+  if (a.closest?.('form')) return 'form';
+  return 'chrome';
+}
+
 /** A key event (real, or handed over by a canvas page: fromCanvas): true when it was this table's. */
 function handle(e, fromCanvas = false) {
   if (e.type !== 'keydown' || !panelShown()) return false;
@@ -123,11 +146,18 @@ function handle(e, fromCanvas = false) {
   const c = map[action];
   if (action === 'cancel' && voice.state === 'idle') return false; // Esc keeps its meaning
   if (handlers?.dictating?.()) return false; // secure dictation has the keys (web/dictate.js)
-  const fkey = SM.worksInText(c, action);
-  if (!fromCanvas && !fkey && (typing() || covered())) return false;
+  if (SM.isFocusKey(c)) {
+    // Tab (KB5): never from a canvas page (its own focus), only where focus navigation isn't what is wanted, and not
+    // when it may be a presenter's Tab that the clicker runs (once).
+    if (fromCanvas || !SM.focusKeyOk(focusPlace()) || clickerTakesKey(e)) return false;
+  } else {
+    // From the composer, any bound key that neither types nor edits (KB5): it must not swallow or pass it through.
+    const ok = SM.worksInText(c, action) || (!fromCanvas && focusPlace() === 'composer' && SM.worksInComposer(c, action));
+    if (!fromCanvas && !ok && (typing() || covered())) return false;
+  }
   e.preventDefault();
   e.stopImmediatePropagation?.();
-  if (!e.repeat) run(action);
+  if (!e.repeat) run(SM.runsAs(action));
   return true;
 }
 
@@ -152,7 +182,8 @@ function canvasList() {
   const keys = [];
   const combos = [];
   for (const [a, c] of Object.entries(map)) {
-    if (!c || (a === 'cancel' && voice.state === 'idle')) continue;
+    // Tab stays a canvas page's own (its focus navigation; the clicker's list hands it over once a presenter is seen).
+    if (!c || (a === 'cancel' && voice.state === 'idle') || SM.isFocusKey(c)) continue;
     if (c.ctrl || c.alt || c.meta) combos.push({ key: c.key, ...(c.ctrl ? { ctrl: true } : {}), ...(c.alt ? { alt: true } : {}), ...(c.meta ? { meta: true } : {}), ...(c.shift ? { shift: true } : {}) });
     else if (!c.shift || c.key.length > 1) keys.push(c.key);
   }
@@ -206,7 +237,7 @@ const voiceOnlyOn = () => document.documentElement.classList.contains('voice-onl
 export function noteTalkStart(via) {
   if (via === 'keyboard') return noteKey();
   if (via !== 'mouse' || voiceOnlyOn()) return;
-  const r = SM.nudgeAfterMouse(nudgeState(), { day: today(), desktop: isDesktop(), hasKey: !!map.talk });
+  const r = SM.nudgeAfterMouse(nudgeState(), { day: today(), desktop: isDesktop(), hasKey: !!(map.talk || map.talk2) });
   saveNudge(r.state);
   if (r.show) pendingNudge = true;
 }
@@ -242,7 +273,9 @@ export function showNudge() {
   el.setAttribute('role', 'region');
   el.setAttribute('aria-label', 'Keyboard tip');
   const text = document.createElement('p');
-  text.append('Tip: press ', ...kbds(map.talk), ' to talk and ', ...kbds(map.talk), ' again to send');
+  const [k1, k2] = [map.talk, map.talk2].filter(Boolean);
+  text.append('Tip: press ', ...kbds(k1), ' to talk and ', ...kbds(k1), ' again to send');
+  if (k2) text.append(' (', ...kbds(k2), ' too)');
   if (map.cancel) text.append(' · ', ...kbds(map.cancel), ' cancels');
   text.append('.');
   const btn = (label, cls, f) => Object.assign(document.createElement('button'), { type: 'button', className: `k-btn k-btn--sm ${cls}`, textContent: label, onclick: f });

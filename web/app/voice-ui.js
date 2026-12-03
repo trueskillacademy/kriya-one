@@ -155,7 +155,8 @@ function renderVoiceChip(st = voiceStatusNow()) {
   $talk.dataset.mic = mic.state;
   $talk.classList.toggle('loading', mic.state === 'loading');
   $talk.style.setProperty('--vprog', `${Math.round((mic.progress ?? 0) * 100)}%`);
-  $talk.title = mic.state === 'loading' && mic.why ? `${mic.why} (F8)` : TALK_TITLE;
+  const keys = $talk.dataset.keys ?? 'Tab or F8'; // the keyboard's talk keys (web/app/controls.js talkHint)
+  $talk.title = mic.state === 'loading' && mic.why ? `${mic.why}${keys ? ` (${keys})` : ''}` : $talk.dataset.title ?? TALK_TITLE;
   // The composer's mic (U7) follows it: loading (with its ring) until speech recognition is ready, then ready.
   // Listening and transcribing come from the recorder itself (renderOverlay → micVoiceState).
   if (mic.state === 'loading') setMicState('loading', mic.progress, mic.why);

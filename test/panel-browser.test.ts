@@ -185,10 +185,12 @@ describe('panel in Chromium', { skip }, () => {
     await page.waitForSelector('iframe.frame');
     await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-    // Before any clicker key, Tab keeps its keyboard meaning.
+    // Before any clicker key, Tab is the keyboard's talk key (KB5): it starts a take at once (no double-press wait).
     await page.keyboard.press('Tab');
-    await sleep(450);
-    assert.equal(await voiceState(), 'idle');
+    await until('the keyboard\'s Tab talks', async () => (await voiceState()) === 'rec');
+    await page.evaluate(async () => (await import('/ui/voice.js' as any)).stopListening(false));
+    await until('idle', async () => (await voiceState()) === 'idle');
+    await sleep(1200);
     // A clicker-only key: from now on Tab / Enter are clicker keys too.
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     await page.keyboard.press('PageDown');

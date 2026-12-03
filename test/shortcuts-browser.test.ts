@@ -7,8 +7,9 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, Frame, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 
-// Keyboard shortcuts in Kriya One's panel (0.4.11 KB1–KB4; web/shortcuts.js, web/shortcutsui.js): F8 starts and sends
-// a voice message, Esc cancels it, Ctrl + ← / → switch canvas tabs (also from a canvas page), Alt + R toggles review
+// Keyboard shortcuts in Kriya One's panel (0.4.11 KB1–KB5; web/shortcuts.js, web/shortcutsui.js): Tab (KB5) and F8
+// start and send a voice message (Tab only from the page, the panel's buttons and the composer; Shift + Tab and Tab in
+// other boxes, dialogs and canvas pages move the focus; a seen presenter's Tab runs once), Esc cancels it, Ctrl + ← / → switch canvas tabs (also from a canvas page), Alt + R toggles review
 // mode, nothing fires while typing (but F8 and Esc); ⋯ → Keyboard shortcuts records a new key, warns on a clash,
 // resets, syncs to the server and shows the clicker's buttons beside the keys; the nudge after three voice messages
 // started with the mouse (a desktop only); ⋯ → Connect to Telegram. Headless Chromium with a fake mic; skips without it.
@@ -91,6 +92,10 @@ async function login(p: Page) {
   await p.fill('input[type=password]', PASSWORD);
   await p.press('input[type=password]', 'Enter');
   await p.waitForURL((u) => !u.pathname.startsWith('/login'));
+  await reopen(p);
+}
+/** The panel loaded again (signed in): what this browser keeps is read afresh. */
+async function reopen(p: Page) {
   await p.goto(BASE);
   await p.waitForSelector('#input', { state: 'attached' });
   await p.evaluate(async () => {
@@ -155,6 +160,142 @@ after(async () => {
   if (server) await new Promise<void>((r) => (server!.exitCode !== null ? r() : (server!.once('exit', () => r()), server!.kill())));
   spawnSync('tmux', ['-L', SOCKET, 'kill-server']);
   fs.rmSync(ROOT, { recursive: true, force: true });
+});
+
+describe('Tab talks (KB5)', { skip }, () => {
+  const active = () => page.evaluate(() => { const a = document.activeElement; return a ? `${a.tagName}#${a.id}` : ''; });
+  test('Tab from the page and from the panel\'s buttons starts a voice message, Tab sends it; F8 still does', { timeout: 60_000 }, async () => {
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await keyTalks('Tab', 'the page');
+    await page.focus('#btn-talk');
+    await keyTalks('Tab', 'the Talk button');
+    await keyTalks('F8', 'the page (second key)');
+  });
+
+  test('Tab in the composer with text: records and sends, the text stays, no tab character', { timeout: 60_000 }, async () => {
+    await page.fill('#input', 'half a thought');
+    await page.focus('#input');
+    await keyTalks('Tab', 'the composer with text');
+    assert.equal(await page.inputValue('#input'), 'half a thought');
+    assert.equal(await active(), 'TEXTAREA#input', 'the focus stays in the composer');
+    await page.fill('#input', '');
+  });
+
+  test('founder 11:07: Tab in the composer with text starts recording and keeps the focus there; Tab again sends', { timeout: 60_000 }, async () => {
+    await page.focus('#input');
+    await page.keyboard.type('typed first');
+    const n = (await takes()).length;
+    await page.keyboard.press('Tab');
+    await until('recording from the composer', async () => (await voiceState()) === 'rec');
+    assert.equal(await active(), 'TEXTAREA#input', 'the focus is still in the composer (not the mic button)');
+    assert.equal(await page.inputValue('#input'), 'typed first', 'no tab character, the text kept');
+    await recorded();
+    await page.keyboard.press('Tab');
+    await until('Tab again sends', async () => sentSince(n));
+    assert.equal(await active(), 'TEXTAREA#input');
+    await settle();
+    // Shift + Tab from the composer still moves the focus backward, and never talks.
+    await page.focus('#input');
+    await page.keyboard.press('Shift+Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle');
+    assert.notEqual(await active(), 'TEXTAREA#input', 'Shift + Tab left the composer');
+    await page.fill('#input', '');
+  });
+
+  test('any bound key that types nothing works from the composer (Ctrl + Space here); a bound letter would type', { timeout: 60_000 }, async () => {
+    await page.evaluate(async () => {
+      const s = await import('/ui/shortcuts.js' as any);
+      s.setShortcuts({ ...s.getShortcuts(), talk: { key: ' ', ctrl: true } });
+    });
+    await page.fill('#input', 'some text');
+    await page.focus('#input');
+    await keyTalks('Control+Space', 'the composer, Ctrl + Space');
+    assert.equal(await active(), 'TEXTAREA#input');
+    assert.equal(await page.inputValue('#input'), 'some text');
+    await page.evaluate(async () => {
+      const s = await import('/ui/shortcuts.js' as any);
+      s.setShortcuts({ ...s.getShortcuts(), talk: { key: 'Tab' } });
+    });
+    await page.fill('#input', '');
+  });
+
+  test('Shift + Tab moves the focus and never talks; Tab in another text box or a dialog moves the focus', { timeout: 60_000 }, async () => {
+    await page.focus('#btn-talk');
+    await page.keyboard.press('Shift+Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle', 'Shift + Tab never talks');
+    assert.notEqual(await active(), 'BUTTON#btn-talk', 'Shift + Tab moved the focus');
+    // A text box that is not the composer (inside a modal dialog: the Keyboard shortcuts dialog's checkbox and buttons).
+    await page.click('#btn-more');
+    await page.locator('.lp-menu [data-app="shortcuts"]').click();
+    await page.locator('dialog.ks-dialog').waitFor();
+    await page.locator('dialog.ks-dialog input.ks-sync').focus();
+    const before = await active();
+    await page.keyboard.press('Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle', 'Tab in a dialog never talks');
+    assert.notEqual(await active(), before, 'Tab moved the focus in the dialog');
+    await page.locator('dialog.ks-dialog .k-dialog-acts button').last().click();
+    await page.locator('dialog.ks-dialog').waitFor({ state: 'detached' });
+    // An input of the panel outside the composer.
+    await page.evaluate(() => {
+      const i = Object.assign(document.createElement('input'), { id: 'kb5-other', value: 'x' });
+      document.body.append(i, Object.assign(document.createElement('button'), { id: 'kb5-next', textContent: 'next' }));
+    });
+    await page.focus('#kb5-other');
+    await page.keyboard.press('Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle', 'Tab in another text box never talks');
+    assert.equal(await active(), 'BUTTON#kb5-next', 'Tab moved the focus to the next control');
+    await page.evaluate(() => (document.getElementById('kb5-other')?.remove(), document.getElementById('kb5-next')?.remove()));
+  });
+
+  test('Tab inside a canvas page keeps its focus navigation there', { timeout: 60_000 }, async () => {
+    const frame: Frame = await until('the canvas page', async () => {
+      const src = await page.locator('iframe.frame').getAttribute('src');
+      if (!src || (await page.locator('iframe.frame.loading').count())) return null;
+      const f = page.frames().find((x) => !x.isDetached() && x.url() === new URL(src, BASE).href);
+      return f && (await f.evaluate(() => !!(window as any).__keys)) ? f : null;
+    }, 30_000);
+    assert.ok(!(await frame.evaluate(() => (window as any).__keys.keys.includes('Tab'))), 'the panel does not take Tab from canvas pages');
+    const h1 = (await (await frame.$('#t'))!.boundingBox())!;
+    await page.mouse.click(h1.x + 40, h1.y + h1.height / 2);
+    await until('the focus in the canvas frame', () => page.evaluate(() => document.activeElement?.tagName === 'IFRAME'));
+    await page.keyboard.press('Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle', 'Tab in a canvas page never talks');
+    assert.equal(await frame.evaluate(() => document.activeElement?.id), 'in', 'Tab moved to the page\'s text box');
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  });
+
+  test('a presenter this browser gets itself (seen): its Tab runs once; Tab Tab answers (the clicker\'s double press)', { timeout: 60_000 }, async () => {
+    await page.evaluate(async () => (await import('/ui/clicker.js' as any)).noteClickerSeen());
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    const starts = () => page.evaluate(() => (window as any).__states.filter((x: string) => x.startsWith('rec:')).length);
+    await page.evaluate(() => ((window as any).__states = []));
+    await page.keyboard.press('Tab');
+    await until('recording from one press', async () => (await voiceState()) === 'rec');
+    await sleep(600);
+    assert.equal(await voiceState(), 'rec', 'one press: recording, not started and sent at once');
+    const label = await page.evaluate(async () => (await import('/ui/voice.js' as any)).voice.target?.kind as string);
+    assert.equal(label, 'assistant');
+    await recorded();
+    await page.keyboard.press('Tab');
+    await until('sent', async () => (await voiceState()) !== 'rec');
+    await settle();
+    assert.ok((await starts()) >= 1);
+    // The double press: about the item on screen.
+    await page.keyboard.press('Tab');
+    await sleep(60);
+    await page.keyboard.press('Tab');
+    await until('an answer take', async () => (await voiceState()) === 'rec');
+    assert.notEqual(await page.evaluate(async () => (await import('/ui/voice.js' as any)).voice.target?.kind as string), 'Assistant', 'Tab Tab is the clicker\'s answer');
+    await settle();
+    await page.evaluate(() => localStorage.removeItem('upa.clicker.seen'));
+    await reopen(page);
+    await until('two canvas tabs again', () => page.evaluate(async () => (await import('/ui/app/state.js' as any)).S.canvas.items.length === 2));
+  });
 });
 
 describe('the default shortcuts (KB1)', { skip }, () => {
@@ -253,7 +394,8 @@ describe('⋯ → Keyboard shortcuts (KB1, KB2)', { skip }, () => {
   test('one table: the keyboard\'s keys and the clicker\'s buttons for each action', { timeout: 60_000 }, async () => {
     await open();
     const row = (a: string) => page.locator(`dialog.ks-dialog tr[data-action="${a}"]`);
-    assert.match(await row('talk').locator('.ks-key').innerText(), /F8/);
+    assert.match(await row('talk').locator('.ks-key').innerText(), /Tab/);
+    assert.match(await row('talk2').locator('.ks-key').innerText(), /F8/);
     assert.match(await row('talk').locator('.ks-clicker').innerText(), /Tab/);
     assert.match(await row('prev').locator('.ks-key').innerText(), /Ctrl/);
     assert.match(await row('prev').locator('.ks-clicker').innerText(), /PageUp/);
@@ -308,15 +450,53 @@ describe('⋯ → Keyboard shortcuts (KB1, KB2)', { skip }, () => {
     await close();
     await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
     await keyTalks('F2', 'a recorded key');
-    await page.keyboard.press('F8');
+    await page.keyboard.press('Tab');
     await sleep(500);
-    assert.equal(await voiceState(), 'idle', 'F8 is no talk key any more');
+    assert.equal(await voiceState(), 'idle', 'Tab is no talk key any more');
+    await keyTalks('F8', 'the second key, kept');
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('upa.shortcuts.map') ?? 'null')?.overrides?.talk?.key), 'F2');
     await open();
     await page.locator('dialog.ks-dialog button', { hasText: 'Reset all' }).click();
-    assert.match(await page.locator('dialog.ks-dialog tr[data-action="talk"] .ks-key').innerText(), /F8/);
+    assert.match(await page.locator('dialog.ks-dialog tr[data-action="talk"] .ks-key').innerText(), /Tab/);
     await close();
-    await keyTalks('F8', 'after reset');
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await keyTalks('Tab', 'after reset');
+  });
+
+  test('"F8 only (Tab moves the focus)": the accessibility way back; the hints follow', { timeout: 60_000 }, async () => {
+    assert.match((await page.getAttribute('#btn-talk', 'title')) ?? '', /Tab or F8/);
+    await open();
+    await page.locator('dialog.ks-dialog button.ks-f8only').click();
+    assert.match(await page.locator('dialog.ks-dialog tr[data-action="talk"] .ks-key').innerText(), /F8/);
+    assert.match(await page.locator('dialog.ks-dialog tr[data-action="talk2"] .ks-key').innerText(), /Not set/);
+    if (SHOTS) await page.locator('dialog.ks-dialog').screenshot({ path: path.join(SHOTS, 'shortcuts-f8only-light.png') });
+    await close();
+    assert.match((await page.getAttribute('#btn-talk', 'title')) ?? '', /\(F8, or press the clicker\)/);
+    await page.focus('#btn-talk');
+    await page.keyboard.press('Tab');
+    await sleep(400);
+    assert.equal(await voiceState(), 'idle', 'Tab moves the focus again');
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'btn-talk');
+    await page.locator('#messages').click({ position: { x: 5, y: 5 } }).catch(() => {});
+    await keyTalks('F8', 'F8 only');
+    await open();
+    await page.locator('dialog.ks-dialog button', { hasText: 'Reset all' }).click();
+    await close();
+  });
+
+  test('a v1 map (dev.4) with the old default: Tab added, F8 kept; a custom key stays alone', { timeout: 60_000 }, async () => {
+    await page.evaluate(() => localStorage.setItem('upa.shortcuts.map', JSON.stringify({ v: 1, overrides: { repeat: { key: 'F4' } } })));
+    await reopen(page);
+    let m = await page.evaluate(async () => (await import('/ui/shortcuts.js' as any)).getShortcuts());
+    assert.equal(m.talk.key, 'Tab');
+    assert.equal(m.talk2.key, 'F8');
+    await page.evaluate(() => localStorage.setItem('upa.shortcuts.map', JSON.stringify({ v: 1, overrides: { talk: { key: 'F2' } } })));
+    await reopen(page);
+    m = await page.evaluate(async () => (await import('/ui/shortcuts.js' as any)).getShortcuts());
+    assert.equal(m.talk.key, 'F2');
+    assert.equal(m.talk2, null);
+    await page.evaluate(() => localStorage.removeItem('upa.shortcuts.map'));
+    await reopen(page);
   });
 
   test('the same shortcuts in every browser: synced to the server', { timeout: 60_000 }, async () => {
@@ -356,7 +536,7 @@ describe('the nudge (KB3)', { skip }, () => {
     await mouseTakes(page, 1);
     const tip = page.locator('.ks-nudge:popover-open');
     await tip.waitFor();
-    assert.match(await tip.innerText(), /F8/);
+    assert.match(await tip.innerText(), /Tab.*F8/s);
     assert.notEqual(await page.evaluate(() => document.activeElement?.closest('.ks-nudge')), true, 'it takes no focus');
     if (SHOTS) {
       for (const theme of ['light', 'dark'] as const) {

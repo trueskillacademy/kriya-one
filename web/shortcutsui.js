@@ -5,6 +5,8 @@
 // server (web/shortcuts.js setSync). The clicker's buttons (web/clicker-map.js: single press, double press, held, the
 // implied holds, review mode's layer) are shown read-only: they are learned in Settings → Clicker (Edit clicker
 // buttons…), which already edits them.
+// Talk / send has two rows (KB5): Tab by default, F8 the second key. "F8 only" (accessibility: keyboard and
+// screen-reader users need Tab to move the focus) sets Talk / send to F8 with no second key; Reset all brings Tab back.
 import { ACTIONS as CLICKER_ACTIONS, clickerButtons, downHoldModel, NORWII_DOWN_HOLD_NOTE } from './clicker-map.js';
 import { bridgeStatus, getBindings, hostClickerStatus } from './clicker.js';
 import { icon } from './icons.js';
@@ -110,7 +112,7 @@ export async function openShortcuts(o = {}) {
   const holdNote = h('p', { class: 'ks-holdnote', title: 'A Norwii presenter through Kriya Host: holding ▼ turns review mode on or off (other clickers: as in the table)' }, NORWII_DOWN_HOLD_NOTE);
   draw();
   const body = h('div', { class: 'ks' },
-    h('p', { class: 'ks-intro' }, 'Shortcuts work anywhere in the panel and on a canvas page, but not while you type in a text box (F-keys excepted: they type nothing). Esc cancels only while a voice message is recorded.'),
+    h('p', { class: 'ks-intro' }, 'Shortcuts work anywhere in the panel and on a canvas page, but not while you type in a text box (F-keys excepted: they type nothing). Tab talks from the page, the panel\'s buttons and the chat box; in other boxes, dialogs, menus and canvas pages, and with Shift, it moves the focus. Esc cancels only while a voice message is recorded.'),
     h('div', { class: 'ks-scroll' },
       h('table', { class: 'ks-table' },
         h('caption', { class: 'k-sr' }, 'Keyboard and clicker shortcuts'),
@@ -122,6 +124,7 @@ export async function openShortcuts(o = {}) {
       h('label', { class: 'ks-synclabel', for: 'ks-sync' }, syncBox, h('span', {}, 'Same shortcuts in every browser', h('small', {}, 'kept on this Kriya; off: this browser only'))),
       h('span', { class: 'ks-foot-acts' },
         o.openClicker ? h('button', { type: 'button', class: 'k-btn k-btn--ghost k-btn--sm', onclick: () => (closeBox(), o.openClicker()) }, icon('presentation'), 'Edit clicker buttons…') : null,
+        h('button', { type: 'button', class: 'k-btn k-btn--ghost k-btn--sm ks-f8only', title: 'Tab moves the focus again (keyboard and screen-reader use); F8 talks and sends', onclick: () => (setShortcuts({ ...getShortcuts(), talk: SM.DEFAULTS.talk2, talk2: null }), say('ok', `Talk / send: ${SM.comboLabel(SM.DEFAULTS.talk2, { mac: isMac() })} only. Tab moves the focus again.`), draw()) }, 'F8 only (Tab moves the focus)'),
         h('button', { type: 'button', class: 'k-btn k-btn--secondary k-btn--sm', onclick: () => (setShortcuts(SM.resolve(null)), say('ok', 'Back to the default keys.'), draw()) }, 'Reset all'))));
 
   const shown = dialog({ title: 'Keyboard shortcuts', body, actions: [{ label: 'Done', value: true, variant: 'primary' }] });
