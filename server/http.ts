@@ -532,7 +532,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     bus.on('event', send);
     const unwatch = hostWorkers.watchHostPanel();
     const tab = (url.searchParams.get('tab') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-    const gone = tab ? panelConnected(tab, who.uid ?? null) : null;
+    // Its address (Tailscale serve's x-forwarded-for: the machine's tailnet address): a Kriya Host clicker on that same
+    // machine sends its presses here (R20, inbox.ts clickerRoute).
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0]!.trim();
+    const gone = tab ? panelConnected(tab, who.uid ?? null, Date.now(), ip) : null;
     // The UPA Desk shell's panel (window.UPADesk): desk actions come down this stream only (desk.ts).
     const offDesk = tab && url.searchParams.get('desk') === '1' ? deskConnected(tab, send) : null;
     const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -550,7 +553,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p === '/api/panel/active' && method === 'POST') {
     const b = await readJson(req);
     const tab = String(req.headers['x-upa-origin'] ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-    if (tab) panelActive(tab, b.visible !== false, b.focused === true);
+    if (tab) panelActive(tab, b.visible !== false, b.focused === true, Date.now(), Array.isArray(b.clickers) ? b.clickers.filter((m: unknown) => typeof m === 'string') : undefined);
     return json(res, 200, { ok: true });
   }
   if (p === '/api/chat' && method === 'POST') {

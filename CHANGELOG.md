@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Clicker: a machine's clicker drives the Kriya One window on that machine (R20)
+
+- A presenter held by a machine's Kriya Host now goes to the Kriya One window open on that same machine, whichever
+  panel elsewhere was used last (founder, 3 Dec: the desk's Norwii, back on after a while, went to the phone's Kriya
+  One, used last; only the "Clicker → Kriya One" shortcut seemed to help, by moving the focus back to the desk's
+  window). The server knows a panel is on the machine by the address both connect from (Tailscale serve's
+  `x-forwarded-for`), or because that browser chose it: Settings → Clicker → **Send <machine>'s clicker to this
+  window** (kept per browser). With no Kriya One window on that machine, the window you used last, as before.
+  Settings → Clicker says where each machine's presses go ("desk clicker → this window"). `server/inbox.ts`
+  `clickerRoute`, `server/oneclicker.ts`, `web/clicker.js`, `web/settings.js`; tests `test/oneclicker.test.ts`,
+  `test/clicker-route-browser.test.ts`. kriya-host unchanged: it never lost the clicker (desk trace in the R20 report).
+
 ### Keyboard shortcuts (KB1–KB4)
 
 - ⋯ → **Keyboard shortcuts**: every shortcut in one table, changeable: **Change** records a new combination (Esc

@@ -142,8 +142,9 @@ export async function init() {
     online: (id) => m.hostlink.online(id),
     call: (id, op, args, timeoutMs) => m.hostlink.call(id, op, args, timeoutMs),
   });
-  // A machine's presenter (Kriya Host --clicker): its buttons go to the panel the user is at (oneclicker.ts).
-  (await import('./oneclicker.ts')).init(await import('./hosts/hostclicker.ts'), (id) => m.hostlink.find(id)?.label ?? id);
+  // A machine's presenter (Kriya Host --clicker): its buttons go to the panel on that machine, else the one the user is
+  // at (oneclicker.ts, R20).
+  (await import('./oneclicker.ts')).init(await import('./hosts/hostclicker.ts'), (id) => m.hostlink.find(id)?.label ?? id, (id) => m.hostlink.machineIp(id));
   const n = m.hostlink.all().filter((j) => !j.revokedAt).length;
   console.log(`kriya-one: Kriya Host machines on (${n} joined; state in ${hostsDir()})`);
 }

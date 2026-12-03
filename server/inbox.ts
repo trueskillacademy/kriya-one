@@ -80,6 +80,10 @@ const goneTabs = new Set<string>();
 // user; null with the password login). users outlives the tab, so a closed tab's successor is the same person's.
 const seen = new Map<string, { at: number; visible: boolean; user: string | null }>();
 const users = new Map<string, string | null>();
+// Which machine each panel tab is on, for a Kriya Host clicker (R20): the address its stream came from (the client's,
+// x-forwarded-for behind Tailscale serve: the machine's tailnet address, the same as its Kriya Host's), and the
+// machines whose clicker this browser chose to get (Settings → Clicker, POST /api/panel/active `clickers`).
+const panelWhere = new Map<string, { ip: string; pins: string[] }>();
 const MAX_USERS = 500;
 
 /** A client's own window (a voice session's `reply_window`); null for the default. */
@@ -108,9 +112,10 @@ const kindOf = (o: string) => {
  * A panel tab's event stream opened (user: who opened it, if the panel knows); returns the function to call when it
  * closes, which says whether that was the tab's last stream (the tab is gone).
  */
-export function panelConnected(tab: string, user: string | null = null, at = Date.now()): () => boolean {
+export function panelConnected(tab: string, user: string | null = null, at = Date.now(), ip = ''): () => boolean {
   const o = `panel:${tab}`;
   tabStreams.set(o, (tabStreams.get(o) ?? 0) + 1);
+  panelWhere.set(o, { ip: ip || panelWhere.get(o)?.ip || '', pins: panelWhere.get(o)?.pins ?? [] });
   goneTabs.delete(o);
   seen.set(o, { at, visible: seen.get(o)?.visible ?? true, user });
   users.delete(o);
@@ -122,16 +127,46 @@ export function panelConnected(tab: string, user: string | null = null, at = Dat
     tabStreams.delete(o);
     goneTabs.add(o);
     seen.delete(o);
+    panelWhere.delete(o);
     return true;
   };
 }
 
-/** A panel tab came into view or went out of it, or got the focus (it is where the user is now). */
-export function panelActive(tab: string, visible: boolean, focused: boolean, at = Date.now()) {
+/**
+ * A panel tab came into view or went out of it, or got the focus (it is where the user is now). clickers: the machines
+ * whose Kriya Host clicker this browser chose to get (Settings → Clicker); undefined leaves them as they were.
+ */
+export function panelActive(tab: string, visible: boolean, focused: boolean, at = Date.now(), clickers?: string[]) {
   const s = seen.get(`panel:${tab}`);
   if (!s) return;
   s.visible = visible;
   if (focused) s.at = at;
+  const w = panelWhere.get(`panel:${tab}`);
+  if (w && clickers) w.pins = clickers.filter((m) => typeof m === 'string' && m).map((m) => m.slice(0, 64)).slice(0, 16);
+}
+
+export type ClickerRoute = { tab: string; why: 'pinned' | 'machine' | 'foremost' };
+
+/**
+ * Where a machine's Kriya Host clicker presses go (R20, oneclicker.ts): to a panel on that machine, whichever panel
+ * elsewhere (a phone, a laptop) was used last. Of the open tabs, those that chose this machine's clicker here
+ * (Settings → Clicker) first, else those whose stream came from the machine's own address (machineIp: its Kriya Host's
+ * connection); among them the one in view, focused last. No such tab: the panel the user is at (foremostPanel).
+ */
+export function clickerRoute(machine: string, machineIp: string): ClickerRoute | null {
+  let best: { o: string; rank: number; visible: boolean; at: number } | null = null;
+  for (const [o, w] of panelWhere) {
+    const s = seen.get(o);
+    if (!s || !tabStreams.has(o)) continue;
+    const rank = w.pins.includes(machine) ? 2 : machineIp && w.ip === machineIp ? 1 : 0;
+    if (!rank) continue;
+    const visible = s.visible !== false;
+    const better = !best || rank > best.rank || (rank === best.rank && ((visible && !best.visible) || (visible === best.visible && s.at > best.at)));
+    if (better) best = { o, rank, visible, at: s.at };
+  }
+  if (best) return { tab: best.o.slice('panel:'.length), why: best.rank === 2 ? 'pinned' : 'machine' };
+  const f = foremostPanel();
+  return f ? { tab: f, why: 'foremost' } : null;
 }
 
 /**

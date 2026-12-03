@@ -6,7 +6,8 @@
 // is drawn again is drawn in place: the focus stays on the control that was used, and nothing else is rebuilt.
 
 import { ACTIONS, actionLabel, createCapture, createGestures, GESTURES, inputId, inputLabel, matchKey, matchMouse } from './clicker-map.js';
-import { BRIDGE_URL, bridgeSetting, bridgeStatus, clickerStatus, clickerWhere, getBindings, hostClickerStatus, inputOf, noteClickerSeen, onClickerStatus, setBindings, setBridgeSetting, setBridgeToken, setCapture, setHostAirClick } from './clicker.js';
+import { BRIDGE_URL, bridgeSetting, bridgeStatus, clickerPins, clickerStatus, clickerWhere, getBindings, hostClickerStatus, inputOf, noteClickerSeen, onClickerStatus, refreshHostClicker, setBindings, setBridgeSetting, setBridgeToken, setCapture, setClickerPin, setHostAirClick } from './clicker.js';
+import { ORIGIN } from './app/api.js';
 import { openPlayground } from './clickerplay.js';
 import { browserWatchOn, setBrowserWatch } from './browserscroll.js';
 import { HINT, phoneKeysOn, setPhoneKeys } from './phonekeys.js';
@@ -55,6 +56,24 @@ export function hostClickerText({ label, online, info }) {
   if (!ok.length) return { state: 'idle', text: `${who} connected · presenter ${bad ? `not readable: ${bad.error}` : 'not plugged in (or asleep)'}` };
   const names = [...new Set(ok.map((d) => d.name))].join(', ');
   return { state: 'seen', text: `${who} connected · ${names}${ok.every((d) => d.grabbed) ? ' · held exclusively' : ' · not held: Windows sends its keys to the focused window too (duplicates are dropped)'}` };
+}
+
+/**
+ * Where a machine's Kriya Host clicker presses go (R20; server inbox.ts clickerRoute): "Desk clicker → this window".
+ * route: {tab, why} from the server; here: this tab's id; pinned: this browser chose that machine's clicker.
+ */
+export function hostClickerRouteText({ label, online, route }, here, pinned = false) {
+  if (!online) return '';
+  const who = `${label} clicker →`;
+  if (!route) return pinned ? `${who} this window (chosen in this browser)` : `${who} no Kriya One window is open`;
+  if (route.tab === here) {
+    if (route.why === 'pinned') return `${who} this window (chosen in this browser)`;
+    if (route.why === 'machine') return `${who} this window (Kriya One on ${label} itself)`;
+    return `${who} this window (the one you used last: no Kriya One window is open on ${label})`;
+  }
+  if (route.why === 'pinned') return `${who} another window chosen for it`;
+  if (route.why === 'machine') return `${who} the Kriya One window on ${label}`;
+  return `${who} the window you used last (no Kriya One window is open on ${label})`;
 }
 
 /**
@@ -172,15 +191,23 @@ export function openSettings(o, tab = 'clicker') {
     // Kriya One: presenters read by Kriya Host on joined machines (docs/CLICKER.md). Drawn again only when what
     // they report changed, and then the focus stays on the switch that had it.
     const hosts = hostClickerStatus();
-    const now = JSON.stringify(hosts);
+    const now = JSON.stringify([hosts, clickerPins()]);
     if (now === hostShown) return;
     hostShown = now;
     keepFocus(hostEl, () => hostEl.replaceChildren(...hosts.flatMap((m) => {
       const t = hostClickerText(m);
       const air = airClickView(m);
       const st = airStatus(m.machine);
+      const pinned = clickerPins().includes(m.machine);
+      const route = hostClickerRouteText(m, ORIGIN, pinned);
       return [
         h('div', { class: 'cl-status', 'data-state': t.state, 'data-machine': m.machine }, h('span', { class: 'dot' }), t.text),
+        // R20: where its presses go (the Kriya One window on that machine, unless a browser chose it), and the choice.
+        route ? h('div', { class: 'cl-route', 'data-machine': m.machine },
+          h('div', { class: 'small', 'data-route': m.route?.tab === ORIGIN ? 'here' : 'elsewhere' }, route),
+          h('div', { class: 'row' },
+            toggle({ label: `Send ${m.label}'s clicker to this window`, checked: pinned, name: `clicker-here-${m.machine}`, onChange: (on) => setClickerPin(m.machine, on) })),
+          h('div', { class: 'small muted' }, `Off: its presses go to the Kriya One window open on ${m.label} itself, else to the window you used last. On: to this window, kept in this browser.`)) : null,
         // The air mouse's centre / left button: Talk (Kriya Host takes it; the pointer still moves) or a mouse click.
         // The kit's switch (web/kit); a failed call puts it back and says why, beside the switch.
         air ? h('div', { class: 'cl-air', 'data-machine': m.machine },
@@ -501,6 +528,7 @@ export function openSettings(o, tab = 'clicker') {
   paintLearn();
   const tick = setInterval(paintStatus, 1000);
   const offStatus = onClickerStatus(paintStatus);
+  void refreshHostClicker(); // where each machine's presses go now (R20: this window or another)
   setCapture(onRaw);
   dlg.addEventListener('close', () => {
     clearInterval(tick);
