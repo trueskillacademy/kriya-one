@@ -13,6 +13,7 @@ import { phoneCard } from './cards/phone.js';
 import { passwordChange, secretsCard } from './cards/security.js';
 import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard } from './cards/skills.js';
+import { telegramCard } from './cards/telegram.js';
 import { deferredCard, sharesCard, systemCard } from './cards/system.js';
 import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
@@ -58,11 +59,13 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'devices', icon: 'smartphone', name: 'Devices', summary: 'Your phone, this app on a computer, the machines it works on, and HTTPS for other devices.',
-    hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
+    id: 'devices', icon: 'smartphone', name: 'Devices', summary: 'Your phone, Telegram, this app on a computer, the machines it works on, and HTTPS for other devices.',
+    hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), S.telegram?.owner && S.telegram.on ? 'Telegram' : null, M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
     cards: [
       { key: 'phone', group: 'Your devices', title: 'Phone', words: 'android kriya app pair qr code mobile notifications bridge agent mode', make: phoneCard },
       { key: 'desktop', group: 'Your devices', title: 'Desktop and clicker', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', make: desktopCard },
+      // 0.4.11 (T-TG): Telegram, a chat with the assistant from a paired Telegram chat (server/telegram.ts).
+      { key: 'telegram', group: 'Your devices', title: 'Telegram', words: 'telegram bot botfather chat message messenger pair token send files voice notes mobile', make: telegramCard },
       { key: 'this-device', group: 'Your devices', title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space', make: thisDeviceCard },
       { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before', make: machinesCard },
       { key: 'https', group: 'Machines and network', title: 'Other devices (HTTPS)', words: 'https tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },

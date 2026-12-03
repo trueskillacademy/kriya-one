@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Telegram (T-TG)
+
+- Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from
+  @BotFather (`/newbot`; kept in the server's own `.one/telegram.json`, never shown again or logged), then **Pair my
+  chat**: a one-time link `t.me/<bot>?start=<code>` (10 minutes, five wrong codes cancel it, private chats only) makes
+  that chat the only one heard. The card shows the bot, the paired chat, the last message and how many messages from
+  other chats were ignored, with On/off, Test, Unpair and Remove the bot. This reverses backlog D15 ("no chat-app
+  channels") on the founder's request.
+- A message from the paired chat goes into the master's inbox as `[you (telegram) · HH:MM]` (origin
+  `telegram:<chat>`) and into the panel's chat with a *telegram* tag; the turn's reply goes back (its `SAY:` line
+  left out, Markdown as Telegram HTML, split under 4096 characters, plain text when Telegram can't parse it), as does
+  a result asked for from Telegram (inbox.ts `registerOriginKind`). "typing…" while it works.
+- Files: documents, photos, voice notes, audio and video sent to the bot are saved in `<shared>/Inbox/telegram/`
+  (else `uploads/telegram/`, up to 20 MB) and listed as untrusted content; a voice note is transcribed when a
+  speech-to-text server answers. The new master verb `telegram_send_file({path, caption})` sends a file to the chat
+  (up to 50 MB; the download links' secret rules).
+- Security: long polling (no webhook, no open port); every other chat ignored and logged without its text; approvals
+  can't be given from Telegram (the bot says so; the approval stays pending); forwarded messages wrapped as
+  untrusted; 20 messages a minute; the off switch stops polling and skips what was sent meanwhile. Docs:
+  docs/kriya-one/TELEGRAM.md, Help → Devices → Telegram.
+- Download links (and `telegram_send_file`) now also refuse Kriya One's own folder (`$UPA_HOME/.one`: the password
+  hash and cookie key, the vault, the bot token), which the folders the panel may read include.
+
 ### Windows installer and the architecture map
 
 - Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab list|import FILE|- [--replace]`,
