@@ -50,6 +50,7 @@ import { refuseUpgrade } from './ws.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
+import * as vscode from './vscode.ts';
 
 // One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
 
@@ -367,6 +368,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // reports (each worker's own token), on the panel's port only, no cookie (server/onehosts.ts).
   if (side === 'panel' && !entered && (await oneHosts.publicRoute(req, res, url, json, readJson))) return;
 
+  // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
+  if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
+
   // Liveness for Docker's health check.
   if (p === '/healthz') {
     const master = await masterView().then((v) => v.status, () => null);
@@ -439,6 +443,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (await automations.panelRoute(req, res, p)) return;
   // Held replies and this tab's focus (item 78, unheard.ts).
   if (await unheard.panelRoute(req, res, url, method, json, readJson)) return;
+  // VS Code on the canvas: its status, the folder picker and Open (vscode.ts); the panel only, never a canvas page.
+  if (side === 'panel' && !entered && (await vscode.panelRoute(req, res, url, json, readJson))) return;
   // Browser hand-offs: the list, and "Done, hand back" (browserhandoff.ts).
   if (await browserHandoff.panelRoute(req, res, p, method, url, json, readJson, who.name ?? who.role)) return;
   // The Gmail tool's app: the owner's mailbox, no sending (mailbox.ts).
@@ -494,6 +500,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
     if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
     res.setHeader('content-security-policy', canvasCsp(tool.csp, side === 'panel')); // no remote images or fetches but its manifest's (csp.ts)
+    // VS Code (code-server, vscode.ts): started on demand, its WebSockets through attachUpgrades.
+    if (tool.slug === vscode.SLUG && tool.source === 'builtin') return vscode.serve(req, res, m[2] + url.search);
     if (tool.app.start) {
       const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` });
       return proxy(req, res, port, m[2] + url.search);
@@ -756,11 +764,27 @@ export function createServer(side: 'panel' | 'canvas' = 'panel') {
   });
 }
 
+/** The canvas origin's WebSockets: VS Code's (vscode.ts), under its canvas token. */
+export function attachCanvasUpgrades(server: http.Server) {
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {});
+    try {
+      if (vscode.upgrade(req, socket, head)) return;
+      refuseUpgrade(socket, 404, 'no WebSocket here');
+    } catch (e) {
+      console.error(`upgrade ${req.url}:`, e);
+      socket.destroy();
+    }
+  });
+}
+
 /** WebSocket upgrades: the voice session (GET /api/voice/session), and in Kriya One the phone link. */
 export function attachUpgrades(server: http.Server) {
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
     try {
+      // VS Code framed on this port (the canvas origin didn't answer: canvasframe.js), under its canvas token.
+      if (vscode.upgrade(req, socket, head)) return;
       if (oneHosts.upgrade(req, socket, head)) return; // Kriya One: a joined machine's connection (/host/connect)
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: a phone bridge (or the app in agent mode) links here, as it does to the launchpad (onephones.ts).

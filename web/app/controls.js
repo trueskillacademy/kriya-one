@@ -16,12 +16,14 @@ import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } 
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
 import { initVoiceFocus } from '/ui/voicefocus.js';
+import { openVsCodePicker, syncVsCodeTheme } from '/ui/vscodepicker.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { pendingApprovals } from '/ui/app/approvals.js';
 import { frame, step, viewItems } from '/ui/app/canvas.js';
 import { landed, sent } from '/ui/app/cues.js';
 import { toast, toastAction } from '/ui/app/dom.js';
 import { focusSink } from '/ui/app/idle.js';
+import { reveal } from '/ui/app/layout.js';
 import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { settings } from '/ui/app/settings-menu.js';
@@ -39,6 +41,8 @@ function oneAppControls() {
     { id: 'beeps', icon: cueSettings.on ? 'bell' : 'bell-off', label: 'Beeps', sub: 'a beep when a take starts and when the assistant starts on it', on: cueSettings.on, run: press('btn-cue') },
     { id: 'theme', icon: { system: 'monitor', light: 'sun', dark: 'moon' }[mode] ?? 'monitor', label: `Theme: ${{ system: 'System', light: 'Light', dark: 'Dark' }[mode] ?? 'System'}`, sub: 'click to switch: system, light, dark', keep: true, run: press('btn-theme') },
     { id: 'restart', icon: 'rotate-ccw', label: 'Restart the assistant', sub: 'the conversation is kept', run: press('btn-restart') },
+    // VS Code on the canvas (web/vscodepicker.js, server/vscode.ts): a folder picker, then VS Code in front.
+    { id: 'vscode', icon: 'code-xml', label: 'VS Code', sub: 'open a folder in VS Code on the canvas', run: () => openVsCodePicker({ api, toast, show: () => reveal('canvas') }) },
     // Install as app (web/appinstall.js): the first-run dialog again, any time; not in the installed app itself.
     installMenuItem(),
   ].filter(Boolean);
@@ -69,6 +73,8 @@ export function wireControls() {
   });
   // The ⋯ button at the end of the canvas tab row: the views and, embedded, the launchpad's own controls (all agents,
   // switch, restart, stop, settings, logs).
+  // VS Code on the canvas follows this panel's theme (web/vscodepicker.js).
+  syncVsCodeTheme(api);
   initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: 'R', run: () => setReviewMode(!reviewOn(), true) }], () => (S.mode === 'one' ? oneAppControls() : []));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
   // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.

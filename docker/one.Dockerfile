@@ -68,6 +68,36 @@ RUN set -e; \
 RUN apt-get update && apt-get install -y --no-install-recommends graphviz poppler-utils \
     && rm -rf /var/lib/apt/lists/* && dot -V && pdftotext -v
 
+# VS Code in the browser on the canvas (server/vscode.ts, docs/kriya-one/vscode.md): code-server (coder/code-server,
+# MIT; VS Code's open-source build, MIT), the release pinned per platform and checked against its sha256 (the digest
+# GitHub lists for the asset), into /opt/code-server. Started by the server on first open as the session user, on
+# 127.0.0.1 only, reached only through the panel's canvas origin (tools/vscode/start.sh). Left out of the ~714 MB
+# release: its own Node (this image's Node 24 runs it; same major version, so its native modules load), GitHub
+# Copilot's chat extension and its agent runtime (extensions/copilot, node_modules/@github/copilot-sdk-linux-*: an
+# AI service of its own that Kriya doesn't use), @vscode/copilot-api (GitHub's proprietary terms, not open source: only
+# the Copilot agent host loads it) and the Mermaid preview: about 194 MB stay. Extensions come from Open
+# VSX only, never Microsoft's marketplace (start.sh sets EXTENSIONS_GALLERY). Kriya's own extension, kriya-control
+# (docker/vscode/kriya-control: code_open / code_diff), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
+ARG CODE_SERVER_VERSION=4.146.0
+ARG CODE_SERVER_SHA256_AMD64=cf7e82ca5fe1df664d43a43d900c3c9710f8f3403a5e8d0e18f6a12d10d7401b
+ARG CODE_SERVER_SHA256_ARM64=3df88f7f1feecce3583ab0109c5f6bf14f90ae3a44939b4257ccd9850ef37a6e
+ARG TARGETARCH
+RUN set -e; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in amd64) sha="$CODE_SERVER_SHA256_AMD64" ;; arm64) sha="$CODE_SERVER_SHA256_ARM64" ;; *) echo "no code-server for $arch"; exit 1 ;; esac; \
+    curl -fsSL -o /tmp/code-server.tgz "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server-${CODE_SERVER_VERSION}-linux-${arch}.tar.gz"; \
+    echo "${sha}  /tmp/code-server.tgz" | sha256sum -c --quiet -; \
+    mkdir -p /opt/code-server; \
+    tar -xzf /tmp/code-server.tgz -C /opt/code-server --strip-components=1 --no-same-owner; \
+    rm -f /tmp/code-server.tgz; \
+    cd /opt/code-server; \
+    rm -rf lib/node bin lib/vscode/extensions/copilot lib/vscode/extensions/mermaid-markdown-features lib/vscode/node_modules/@github/copilot-sdk-linux-* lib/vscode/node_modules/@vscode/copilot-api; \
+    cp -r /opt/upa/docker/vscode/kriya-control lib/vscode/extensions/kriya-control; \
+    [ "$(node -p 'require("/opt/code-server/package.json").version')" = "${CODE_SERVER_VERSION}" ]; \
+    HOME=/tmp/code-server-check node /opt/code-server --version | grep -q "^${CODE_SERVER_VERSION} "; \
+    rm -rf /tmp/code-server-check; \
+    du -sh /opt/code-server
+
 # The kriya-host binaries Kriya One serves at /host/bin/ (server/hosts/hostlink.ts; KRIYA_HOST_DIST).
 COPY --from=hostbuild /out /opt/upa/host-dist
 
@@ -78,7 +108,8 @@ LABEL org.opencontainers.image.title="Kriya One" \
       org.opencontainers.image.revision="${KRIYA_REVISION}" \
       one.kriya.codex="${CODEX_VERSION}" \
       one.kriya.agy-on-first-use="${AGY_VERSION}" \
-      one.kriya.mwg="${MWG_VERSION}"
+      one.kriya.mwg="${MWG_VERSION}" \
+      one.kriya.code-server="${CODE_SERVER_VERSION}"
 # The panel on 7800, its canvas origin on 7900 (publish them as 8810 and 8910: the panel finds the canvas at its own
 # port + 100). /agent and /home/agent are the assistant's (~/Kriya/<name>/data and home), /shared is ~/Kriya/shared.
 # The engines keep their sign-ins in /home/agent (~/.claude, ~/.codex, ~/.gemini), never in /agent/.one.

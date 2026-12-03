@@ -152,6 +152,7 @@ that each one may be redistributed in it.**
 | Playwright and its Chromium build | npm, Playwright's download | Apache-2.0 (Playwright); Chromium: BSD-3-Clause and others |
 | OpenAI Codex CLI (`@openai/codex` and its platform package `@openai/codex-linux-<arch>`) | npm, pinned | Apache-2.0; the platform package carries ripgrep (`rg`), MIT / Unlicense |
 | Modern Web Guidance (`modern-web-guidance`) | npm tarball, pinned and checksum-verified | Apache-2.0 |
+| code-server 4.146.0 (coder/code-server: VS Code 1.146 in the browser), in `/opt/code-server` | GitHub release per platform, pinned and sha256-verified (`docker/one.Dockerfile`); run with the image's Node 24. Left out: its bundled Node, the GitHub Copilot chat extension and agent runtime, `@vscode/copilot-api` (GitHub's proprietary terms) and the Mermaid preview | MIT (code-server, Coder Technologies; Code - OSS, Microsoft). Its own `ThirdPartyNotices.txt` (kept in `/opt/code-server/`) lists what it bundles: MIT, ISC, BSD, Apache-2.0, BlueOak-1.0.0, PSF-2.0 (argparse) and LGPL-2.1+ (jschardet, unmodified JavaScript). Extensions only from Open VSX, installed by the user into the home volume, under their own licences. Kriya's built-in extension `kriya-control` (`docker/vscode/kriya-control/`) is Kriya's own code, Apache-2.0 |
 | gortex (https://github.com/zzet/gortex) | downloaded at run time only when the user turns it on, pinned and checksum-verified | Apache-2.0 |
 
 ## Downloaded at run time, on first use (not in this repository or the image)

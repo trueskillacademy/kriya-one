@@ -140,6 +140,24 @@ downloader); the assistant opens them on the canvas when they help.
 
 Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
 
+### VS Code
+
+VS Code runs right on the canvas, for reading and editing code and files. Open it from the ⋯ menu → **VS Code**, pick
+a folder (your shared files, the assistant's drafts, its micro apps, canvas pages, workers' folders) and press
+**Open**. Its colours follow Kriya's light or dark theme. It starts when you first open it and stops by itself after
+15 minutes with no VS Code window open; it uses your Kriya sign-in, so there is no password of its own. Extensions come
+from Open VSX.
+
+Or ask the assistant:
+
+- “Show me the source code of the habit tracker”: VS Code opens on that app's folder, in front.
+- “Open README.md at line 40”: the file, at that line.
+- “Show me the diff of what you did in the habit tracker”: VS Code's diff view with every changed file. By default
+  it shows the changes not committed yet (or what the last commit changed); you can also ask for “since the branch
+  point”, “everything changed today” or “since commit a1b2c3d”. A folder that isn't a git repository has no history
+  to compare with, and the assistant says so (a canvas page compares with its previous version).
+- “Bring VS Code back”: it comes to the front again.
+
 ### Point & say
 
 Press **Point** on the item bar to review an item by pointing: click to drop a numbered pin, or drag to draw a box,
@@ -435,6 +453,7 @@ it to add, move or comment on cards.
 - ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
   (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
 - ⋯ → **Terminal** shows the assistant's session as it runs (read only), for the curious.
+- ⋯ → **VS Code** opens a folder in VS Code on the canvas (see [VS Code](#vs-code)).
 
 ## Keyboard shortcuts
 

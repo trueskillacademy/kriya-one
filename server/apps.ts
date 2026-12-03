@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { apiUrl, paths } from './config.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
@@ -10,7 +11,9 @@ import { toolEnv } from './tools.ts';
 // Backends for canvas pages and tool apps: a `start.sh` that listens on $PORT, started on first request and
 // proxied under a path prefix. Each one logs to state/logs/<key>.log. A canvas version's backend (canvas-*) that
 // nobody has requested for UPA_APP_IDLE_MIN minutes (default 5) and has no request open is stopped; the next request
-// starts it again. Tool app backends keep running (they may hold a tool's live state, e.g. a browser).
+// starts it again. Tool app backends keep running (they may hold a tool's live state, e.g. a browser), unless they
+// ask for the same with stopWhenIdle (VS Code: server/vscode.ts). A WebSocket proxied to an app (proxyUpgrade) counts
+// as a request open until it closes.
 
 interface App {
   key: string;
@@ -106,12 +109,17 @@ export function stopAllApps() {
 export const runningApps = () => [...apps.entries()].filter(([, a]) => !a.exited).map(([k]) => k);
 
 const idleMs = () => Math.max(1, Number(process.env.UPA_APP_IDLE_MIN) || 5) * 60_000;
+/** Other backends stopped when idle, and after how long (ms). */
+const idleOptIn = new Map<string, number>();
+/** Stop the backend `key` too once nothing has used it for `ms` and nothing is open (its next request starts it again). */
+export const stopWhenIdle = (key: string, ms: number) => void idleOptIn.set(key, ms);
 
-/** Stop the canvas version backends idle since before `now - UPA_APP_IDLE_MIN` with nothing open; returns their keys. */
+/** Stop the canvas version backends idle since before `now - UPA_APP_IDLE_MIN` with nothing open (and those that opted in, after their own time); returns their keys. */
 export function stopIdleApps(now = Date.now()): string[] {
   const out: string[] = [];
   for (const [k, a] of apps) {
-    if (!k.startsWith('canvas-') || a.open > 0 || now - a.lastUsed < idleMs()) continue;
+    const limit = k.startsWith('canvas-') ? idleMs() : idleOptIn.get(k);
+    if (limit === undefined || a.open > 0 || now - a.lastUsed < limit) continue;
     stopApp(k);
     out.push(k);
   }
@@ -124,18 +132,25 @@ function idleSweep() {
   sweep.unref();
 }
 
-/** Forward the request to the app at `port`, with `upstreamPath` as its path. */
-export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port: number, upstreamPath: string) {
+/** Count a request (or a WebSocket) to the app at `port` as open until `closed` emits 'close'. */
+function track(port: number, closed: { once(e: 'close', f: () => void): unknown }) {
   const app = [...apps.values()].find((a) => a.port === port && !a.exited);
-  if (app) {
-    app.open++;
+  if (!app) return;
+  app.open++;
+  app.lastUsed = Date.now();
+  closed.once('close', () => {
+    app.open--;
     app.lastUsed = Date.now();
-    res.once('close', () => {
-      app.open--;
-      app.lastUsed = Date.now();
-    });
-  }
-  const headers = { ...req.headers, host: `127.0.0.1:${port}` };
+  });
+}
+
+/**
+ * Forward the request to the app at `port`, with `upstreamPath` as its path. `keepHost`: the Host header as the browser
+ * sent it (an app that checks a WebSocket's Origin against it: code-server), else the app's own address.
+ */
+export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port: number, upstreamPath: string, keepHost = false) {
+  track(port, res);
+  const headers = keepHost ? { ...req.headers } : { ...req.headers, host: `127.0.0.1:${port}` };
   const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers }, (r) => {
     // A policy set by the route (http.ts: csp.ts) stays, whatever the app sends: both then apply.
     const ours = res.getHeader('content-security-policy');
@@ -153,4 +168,37 @@ export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port:
     if (!res.writableFinished) up.destroy();
   });
   req.pipe(up);
+}
+
+/**
+ * Forward a WebSocket upgrade to the app at `port` (`upstreamPath` as its path; the Host header kept, see proxy): the
+ * app's answer goes back as it is, and on a 101 both sockets are piped into each other until either closes.
+ */
+export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, port: number, upstreamPath: string) {
+  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers: req.headers });
+  const rawHead = (status: number, msg: string, raw: string[]) => {
+    let s = `HTTP/1.1 ${status} ${msg}\r\n`;
+    for (let i = 0; i < raw.length; i += 2) s += `${raw[i]}: ${raw[i + 1]}\r\n`;
+    return `${s}\r\n`;
+  };
+  up.on('upgrade', (r, upSocket, upHead) => {
+    track(port, socket);
+    socket.write(rawHead(101, r.statusMessage || 'Switching Protocols', r.rawHeaders));
+    if (upHead.length) socket.write(upHead);
+    if (head.length) upSocket.write(head);
+    upSocket.pipe(socket).pipe(upSocket);
+    const end = () => (upSocket.destroy(), socket.destroy());
+    upSocket.on('error', end).on('close', end);
+    socket.on('error', end).on('close', end);
+  });
+  // No upgrade (the app refused it): its status and body, then close.
+  up.on('response', (r) => {
+    socket.write(`HTTP/1.1 ${r.statusCode ?? 502} ${r.statusMessage ?? ''}\r\ncontent-type: ${r.headers['content-type'] ?? 'text/plain'}\r\nconnection: close\r\n\r\n`);
+    r.pipe(socket);
+  });
+  up.on('error', (e) => {
+    if (socket.writable) socket.end(`HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\napp unavailable: ${e.message}`);
+  });
+  socket.on('error', () => up.destroy());
+  up.end();
 }

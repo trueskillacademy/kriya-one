@@ -1,0 +1,16 @@
+/* ⋯ → VS Code: the folder picker (web/vscodepicker.js), in the kit's dialog. */
+dialog.k-dialog.vsp-dialog { width: min(600px, calc(100vw - 24px)); }
+.vsp { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.vsp-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vsp-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ts-text-muted); }
+.vsp-list { list-style: none; margin: 0; padding: 4px; max-height: min(52vh, 420px); overflow: auto; border: 1px solid var(--ts-border); border-radius: 10px; }
+.vsp-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.vsp-item:hover, .vsp-item:focus-visible { background: var(--ts-surface-sunken); }
+.vsp-item svg { flex: none; width: 18px; height: 18px; }
+.vsp-name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.vsp-name small { opacity: 0.7; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vsp-git { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; opacity: 0.75; }
+.vsp-go { opacity: 0.5; }
+.vsp-empty { padding: 10px; opacity: 0.75; }
+.vsp-note:empty { display: none; }
+.vsp-note { margin: 0; color: var(--ts-danger); font-size: 13px; }

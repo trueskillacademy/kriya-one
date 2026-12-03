@@ -25,6 +25,26 @@
 - Download links (and `telegram_send_file`) now also refuse Kriya One's own folder (`$UPA_HOME/.one`: the password
   hash and cookie key, the vault, the bot token), which the folders the panel may read include.
 
+### VS Code on the canvas (T-VSC)
+
+- VS Code in the browser, in Kriya One's image: code-server 4.146.0 (VS Code 1.146, MIT), pinned with a sha256 per
+  arch, run with the image's Node 24 and without its own Node, the Copilot extension and runtime, `@vscode/copilot-api`
+  (GitHub's proprietary terms) and the Mermaid preview: about 194 MB per arch (of 714 MB). Extensions from Open VSX
+  only. It starts on first open, as the session user on 127.0.0.1, and stops after 15 minutes with no window open
+  (`UPA_VSCODE_IDLE_MIN`). It is reached only through the panel's canvas origin under a canvas token, HTTP and
+  WebSockets proxied (no new port, no password of its own; the sign-in cookie never reaches it). docs/kriya-one/vscode.md.
+- ⋯ → App → **VS Code**: a folder picker over the folders the assistant can see (shared files, its drafts, the micro
+  apps, canvas pages, workers' folders; never its state or settings), then VS Code in front on the canvas. Its colours
+  follow the panel (System, Light, Dark).
+- The assistant's verbs `code_open({folder | file, line?})`, `code_diff({folder | file, base?})` and `code_focus()`:
+  "show me the source code of <app>" opens its folder; "show me the diff of what you did in <app>" shows VS Code's
+  diff view (git: uncommitted changes or the last commit's by default, `HEAD`, `last-commit`, `branch-point`, `today`
+  or any ref; a canvas page against its previous version; any other folder without git: said plainly). They reach VS
+  Code through Kriya's built-in extension `kriya-control`, which long-polls the server with a per-start key. The
+  instructions, the tool notes and Help (Canvas → VS Code) describe them.
+- `server/apps.ts`: a backend can opt in to the idle stop (`stopWhenIdle`), and WebSockets can be proxied to an app
+  (`proxyUpgrade`); the canvas origin's port now takes WebSocket upgrades (VS Code's only).
+
 ### Windows installer and the architecture map
 
 - Windows: `kriya-one.ps1` has the 0.4.9 verbs of install.sh too: `kriya-one vocab list|import FILE|- [--replace]`,

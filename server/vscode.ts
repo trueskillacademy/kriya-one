@@ -1,0 +1,605 @@
+// VS Code in the browser on the canvas (T-VSC, docs/kriya-one/vscode.md): code-server (coder/code-server, MIT), shipped
+// in Kriya One's image (docker/one.Dockerfile) and shown as the built-in tool app tools/vscode.
+// - It runs inside the container on demand: the first request for /tools/vscode/app/ starts it (apps.ts ensureApp, as
+//   the session user, tools/vscode/start.sh) on 127.0.0.1 only, and it is stopped once nothing has used it for
+//   UPA_VSCODE_IDLE_MIN minutes (default 15) with no window open (an open window holds its WebSocket).
+// - It is reached only through this server's proxy, like every tool app: on the canvas origin under a canvas token the
+//   panel mints with its panel token (canvasorigin.ts), HTTP (apps.ts proxy) and WebSockets (upgrade below). No port of
+//   its own, no password of its own (--auth none on loopback): the panel's sign-in is the gate.
+// - The assistant drives it with code_open, code_diff and code_focus (verbs.ts): the folder is the canvas item's state
+//   (its URL carries ?folder=), and a file to open or a diff to show is queued here for that folder. The built-in
+//   extension docker/vscode/kriya-control long-polls /api/vscode-ext/next with this server's key (in code-server's
+//   environment, never on a command line) and runs them with VS Code's own commands (vscode.open, vscode.diff,
+//   vscode.changes).
+// - Folders: only those the assistant can see (roots(): /shared, its drafts, the micro apps, canvas pages, workers'
+//   folders, skills); never the server's own state or settings.
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import { ensureApp, proxy, proxyUpgrade, stopWhenIdle } from './apps.ts';
+import * as canvas from './canvas.ts';
+import * as canvasOrigin from './canvasorigin.ts';
+import { apiUrl, config, paths } from './config.ts';
+import { store, type CanvasItem } from './store.ts';
+import { getTool } from './tools.ts';
+import { refuseUpgrade } from './ws.ts';
+
+export const SLUG = 'vscode';
+export const APP_KEY = `tool-${SLUG}`;
+/** git's empty tree: the base of a repository with no commit before the one asked for. */
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const MAX_PAIRS = 300;
+const CMD_TTL_MS = 10 * 60_000;
+
+export class VsCodeError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** This server's key for the extension's calls: in code-server's environment only, new on every start. */
+export const KEY = crypto.randomBytes(24).toString('base64url');
+
+export const codeServerDir = () => path.resolve(process.env.KRIYA_CODE_SERVER_DIR || '/opt/code-server');
+
+/** The code-server release this server would run, or null when there is none (an image without it, a dev checkout). */
+export function codeServerVersion(dir = codeServerDir()): string | null {
+  try {
+    if (!fs.existsSync(path.join(dir, 'out', 'node', 'entry.js'))) return null;
+    return String(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version ?? '') || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Is VS Code there: the built-in tool loaded and a code-server release to run? */
+export const available = () => getTool(SLUG)?.source === 'builtin' && !!codeServerVersion();
+
+// ---------------------------------------------------------------- folders
+
+export type Root = { label: string; path: string };
+
+const real = (p: string) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+const within = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+
+/** The folders the assistant can see, as the picker offers them (those that exist). */
+export function roots(): Root[] {
+  const out: Root[] = [];
+  const add = (label: string, p: string | undefined) => {
+    if (!p) return;
+    const r = real(path.resolve(p));
+    if (r && fs.statSync(r).isDirectory() && !out.some((x) => x.path === r)) out.push({ label, path: r });
+  };
+  add('Shared files', config.sharedDir);
+  for (const f of config.fileRoots) add(f, f);
+  add('Assistant: drafts and notes', paths.master);
+  add('Micro apps (tools)', paths.userTools);
+  add('Canvas pages', paths.canvas);
+  add('Worker folders', paths.workspaces);
+  add('Skills', paths.skills);
+  for (const w of store.state.workers ?? []) for (const d of [w.folder, ...(w.extraDirs ?? [])]) if (d && !out.some((x) => within(path.resolve(d), x.path))) add(`Worker ${w.id}`, d);
+  return out.filter((r) => !denied(r.path));
+}
+
+/** Never shown, whatever the roots: the server's state and settings (tokens, the vault). */
+function denied(p: string) {
+  const no = [path.join(paths.home, '.one'), paths.state].map((d) => real(d) ?? path.resolve(d));
+  return no.some((d) => within(p, d));
+}
+
+/** The real path of a folder the assistant can see, or null. */
+export function allowedFolder(p: unknown): string | null {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  const r = real(p);
+  if (!r || !fs.statSync(r).isDirectory() || denied(r)) return null;
+  return roots().some((x) => within(r, x.path)) ? r : null;
+}
+
+/** The real path of a file in a folder the assistant can see, or null. */
+export function allowedFile(p: unknown): string | null {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  const r = real(p);
+  if (!r || !fs.statSync(r).isFile()) return null;
+  return allowedFolder(path.dirname(r)) ? r : null;
+}
+
+const whereTo = () => `Folders VS Code can open: ${roots().map((r) => r.path).join(', ')}.`;
+
+/** The picker's listing: the roots (no path), or a folder's sub-folders. */
+export function listFolders(p?: string | null) {
+  const places = roots();
+  if (!p) return { path: null, parent: null, places, dirs: [] };
+  const dir = allowedFolder(p);
+  if (!dir) throw new VsCodeError(`${p} is not a folder the assistant can see. ${whereTo()}`, 403);
+  const dirs: { name: string; path: string; git: boolean }[] = [];
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (d.name === '.git' || d.name === 'node_modules') continue;
+    const full = path.join(dir, d.name);
+    if (!(d.isDirectory() || (d.isSymbolicLink() && allowedFolder(full)))) continue;
+    dirs.push({ name: d.name, path: full, git: fs.existsSync(path.join(full, '.git')) });
+    if (dirs.length >= 500) break;
+  }
+  dirs.sort((a, b) => Number(a.name.startsWith('.')) - Number(b.name.startsWith('.')) || a.name.localeCompare(b.name));
+  const isRoot = places.some((r) => r.path === dir);
+  return { path: dir, parent: isRoot ? null : path.dirname(dir), git: !!gitRoot(dir), places, dirs };
+}
+
+// ---------------------------------------------------------------- git
+
+function git(repo: string, args: string[]): string {
+  // safe.directory: the folders belong to the session user, not this server's. No optional locks: a status here must
+  // not write the repository's index.
+  return execFileSync('git', ['-c', 'safe.directory=*', '-C', repo, ...args], { encoding: 'utf8', timeout: 20_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } });
+}
+const tryGit = (repo: string, args: string[]) => {
+  try {
+    return git(repo, args).trim();
+  } catch {
+    return null;
+  }
+};
+
+/** The top folder of the git repository `dir` is in, or null. */
+export function gitRoot(dir: string): string | null {
+  const top = tryGit(dir, ['rev-parse', '--show-toplevel']);
+  return top ? (real(top) ?? top) : null;
+}
+
+export type Base = { sha: string; ref: string; label: string };
+
+/** Local midnight of `now`, as git reads a date. */
+const midnight = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+
+/** The default branch a branch point is measured from: origin's HEAD, else main or master. */
+function defaultBranch(repo: string): string | null {
+  const o = tryGit(repo, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
+  if (o) return o;
+  for (const b of ['main', 'master', 'origin/main', 'origin/master']) if (tryGit(repo, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])) return b;
+  return null;
+}
+
+/**
+ * The commit a diff compares the working tree with. `base`:
+ * - 'auto' (default): HEAD when the folder has changes not committed yet, else the commit before HEAD (what the last
+ *   commit changed);
+ * - 'HEAD': the last commit (only what isn't committed); 'last-commit': the commit before HEAD;
+ * - 'branch-point': where this branch left the default branch (origin's HEAD, main or master);
+ * - 'today': the last commit before local midnight (everything changed today, committed or not);
+ * - any other commit, branch or tag name ('main', 'v1.2', 'a1b2c3d', 'HEAD~3').
+ */
+export function resolveBase(repo: string, base = 'auto', spec = '.', now = new Date()): Base {
+  const b = String(base || 'auto').trim();
+  const head = tryGit(repo, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  const empty = (label: string): Base => ({ sha: EMPTY_TREE, ref: 'empty', label });
+  if (!head) return empty('nothing yet (no commit in this repository)');
+  const parent = () => tryGit(repo, ['rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}']);
+  const lc = b.toLowerCase();
+  if (lc === 'auto') {
+    const dirty = tryGit(repo, ['status', '--porcelain', '--untracked-files=normal', '--', spec]);
+    if (dirty) return { sha: head, ref: 'HEAD', label: 'the last commit (changes not committed yet)' };
+    const p = parent();
+    return p ? { sha: p, ref: 'HEAD~1', label: 'the commit before the last one (what the last commit changed)' } : empty('nothing (the only commit: everything in it)');
+  }
+  if (lc === 'head') return { sha: head, ref: 'HEAD', label: 'the last commit (changes not committed yet)' };
+  if (lc === 'last-commit' || lc === 'previous') {
+    const p = parent();
+    return p ? { sha: p, ref: 'HEAD~1', label: 'the commit before the last one (what the last commit changed)' } : empty('nothing (the only commit: everything in it)');
+  }
+  if (lc === 'branch-point' || lc === 'merge-base') {
+    const main = defaultBranch(repo);
+    if (!main) throw new VsCodeError(`${repo} has no main, master or origin/HEAD branch to measure a branch point from: give base a branch or commit`);
+    const mb = tryGit(repo, ['merge-base', 'HEAD', main]);
+    if (!mb) throw new VsCodeError(`HEAD and ${main} in ${repo} have no common commit`);
+    if (mb === head) throw new VsCodeError(`HEAD is on ${main} in ${repo} (no branch point): use base "HEAD", "last-commit", "today" or a commit`);
+    return { sha: mb, ref: `merge-base(HEAD, ${main})`, label: `where this branch left ${main} (${mb.slice(0, 7)})` };
+  }
+  if (lc === 'today') {
+    const sha = tryGit(repo, ['rev-list', '-1', `--before=${midnight(now)}`, 'HEAD']);
+    return sha ? { sha, ref: 'today', label: `the start of today (${sha.slice(0, 7)})` } : empty('nothing (the repository started today: everything in it)');
+  }
+  if (!/^[\w./~^@{}+-]{1,200}$/.test(b) || b.startsWith('-')) throw new VsCodeError(`base "${b}" is not a commit, branch or tag name`);
+  const sha = tryGit(repo, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]);
+  if (!sha) throw new VsCodeError(`there is no commit, branch or tag "${b}" in ${repo}`);
+  return { sha, ref: b, label: `${b} (${sha.slice(0, 7)})` };
+}
+
+export type Side = { kind: 'file'; path: string } | { kind: 'git'; repo: string; sha: string; path: string; abs: string } | { kind: 'empty'; label: string; abs?: string };
+export type Pair = { status: 'M' | 'A' | 'D' | 'R'; path: string; original: Side; modified: Side };
+
+/** The working tree of `spec` (relative to `repo`) against `sha`, file by file, untracked files as added ones. */
+export function gitPairs(repo: string, sha: string, spec = '.'): Pair[] {
+  const out: Pair[] = [];
+  const at = (p: string) => path.join(repo, p);
+  const g = (p: string): Side => ({ kind: 'git', repo, sha, path: p, abs: at(p) });
+  const f = (p: string): Side => ({ kind: 'file', path: at(p) });
+  const e = (p: string): Side => ({ kind: 'empty', label: p, abs: at(p) });
+  const parts = git(repo, ['diff', '--name-status', '-z', '-M', '--no-ext-diff', sha, '--', spec]).split('\0').filter((x, i, a) => x !== '' || i < a.length - 1);
+  for (let i = 0; i < parts.length && parts[i]; ) {
+    const st = parts[i]![0]!;
+    if (st === 'R' || st === 'C') {
+      const [from, to] = [parts[i + 1]!, parts[i + 2]!];
+      out.push(st === 'R' ? { status: 'R', path: to, original: g(from), modified: f(to) } : { status: 'A', path: to, original: e(to), modified: f(to) });
+      i += 3;
+      continue;
+    }
+    const p = parts[i + 1]!;
+    if (st === 'A') out.push({ status: 'A', path: p, original: e(p), modified: f(p) });
+    else if (st === 'D') out.push({ status: 'D', path: p, original: g(p), modified: e(p) });
+    else out.push({ status: 'M', path: p, original: g(p), modified: f(p) });
+    i += 2;
+  }
+  for (const p of git(repo, ['ls-files', '--others', '--exclude-standard', '-z', '--', spec]).split('\0').filter(Boolean)) {
+    if (!out.some((x) => x.path === p)) out.push({ status: 'A', path: p, original: e(p), modified: f(p) });
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+// ---------------------------------------------------------------- canvas page snapshots (folders without git)
+
+/** A canvas page's version folder (canvas/<item>/v<n>) and the version to compare it with, or null. */
+function canvasSnapshot(dir: string, base: string | undefined): { cur: string; prev: string; label: string; item: string } | null {
+  const root = real(paths.canvas);
+  if (!root || !within(dir, root)) return null;
+  const m = path.relative(root, dir).split(path.sep);
+  if (m.length < 2 || !/^v\d+$/.test(m[1]!)) return null;
+  const item = store.state.canvas.items.find((i) => i.id === m[0]);
+  if (!item) return null;
+  const n = Number(m[1]!.slice(1));
+  const want = base && base !== 'auto' && base !== 'previous' && base !== 'last-commit' ? base : null;
+  let prev: CanvasItem['versions'][number] | undefined;
+  if (want) {
+    const k = Number(String(want).replace(/^v/i, ''));
+    prev = item.versions.find((v) => v.n === k && v.dir);
+    if (!prev) throw new VsCodeError(`"${item.title}" has no version ${want} with files (base is a version: v1, v2 …)`);
+  } else prev = [...item.versions].reverse().find((v) => v.n < n && v.dir);
+  if (!prev?.dir) return null;
+  return { cur: path.join(root, m[0]!, m[1]!), prev: real(prev.dir) ?? prev.dir, label: `version ${prev.n} of the canvas page "${item.title}"`, item: item.id };
+}
+
+function walk(dir: string, rel = '', out = new Map<string, string>()) {
+  if (out.size > 5000) return out;
+  for (const d of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+    if (d.name === '.git' || d.name === 'node_modules') continue;
+    const r = rel ? path.join(rel, d.name) : d.name;
+    if (d.isDirectory()) walk(dir, r, out);
+    else if (d.isFile()) out.set(r, path.join(dir, r));
+  }
+  return out;
+}
+
+function snapshotPairs(prev: string, cur: string): Pair[] {
+  const a = walk(prev);
+  const b = walk(cur);
+  const out: Pair[] = [];
+  for (const [r, p] of b) {
+    const old = a.get(r);
+    if (!old) out.push({ status: 'A', path: r, original: { kind: 'empty', label: r, abs: p }, modified: { kind: 'file', path: p } });
+    else if (!fs.readFileSync(old).equals(fs.readFileSync(p))) out.push({ status: 'M', path: r, original: { kind: 'file', path: old }, modified: { kind: 'file', path: p } });
+  }
+  for (const [r, p] of a) if (!b.has(r)) out.push({ status: 'D', path: r, original: { kind: 'file', path: p }, modified: { kind: 'empty', label: r } });
+  return out.sort((x, y) => x.path.localeCompare(y.path));
+}
+
+// ---------------------------------------------------------------- the diff plan
+
+export type Plan = { folder: string; repo: string | null; base: Base | { sha: null; ref: string; label: string }; title: string; pairs: Pair[]; total: number };
+
+/** What code_diff shows: the folder (or file) against its base, as pairs of sides for the extension. */
+export function diffPlan(a: { folder?: string; file?: string; base?: string }, now = new Date()): Plan {
+  if (!a.folder && !a.file) throw new VsCodeError('give folder or file');
+  const target = a.file ? allowedFile(a.file) : allowedFolder(a.folder);
+  if (!target) throw new VsCodeError(`${a.file ?? a.folder} is not a ${a.file ? 'file' : 'folder'} the assistant can see. ${whereTo()}`, 403);
+  const dir = a.file ? path.dirname(target) : target;
+  const name = path.basename(target);
+  const repo = gitRoot(dir);
+  if (repo) {
+    const spec = path.relative(repo, target) || '.';
+    const base = resolveBase(repo, a.base, spec, now);
+    const all = gitPairs(repo, base.sha, spec);
+    return { folder: a.file ? repo : target, repo, base, title: `${name}: changes since ${base.label}`, pairs: all.slice(0, MAX_PAIRS), total: all.length };
+  }
+  const snap = canvasSnapshot(dir, a.base);
+  if (snap) {
+    let all = snapshotPairs(snap.prev, snap.cur);
+    if (a.file) all = all.filter((p) => p.modified.kind === 'file' && p.modified.path === target);
+    return { folder: snap.cur, repo: null, base: { sha: null, ref: 'snapshot', label: snap.label }, title: `${name}: changes since ${snap.label}`, pairs: all.slice(0, MAX_PAIRS), total: all.length };
+  }
+  throw new VsCodeError(`${dir} is not a git repository and has no earlier snapshot (a canvas page's previous version) to compare with, so there is no diff to show. To diff it from now on: git init there and commit.`, 409);
+}
+
+// ---------------------------------------------------------------- commands for the extension
+
+/**
+ * A queued command. Every window with its folder open gets it once (`to`: the windows that have it), until one reports
+ * it done: a tab closed or reloaded leaves its extension host running for a while (code-server keeps it for a
+ * reconnect), and such a window, which nobody sees, must not be the only one to get it.
+ */
+export type Cmd = { id: string; folder: string; at: number; taken: number | null; to: Set<string>; result: Record<string, unknown> | null; body: Record<string, unknown> };
+const cmds: Cmd[] = [];
+const wake = new Set<() => void>();
+const poke = () => {
+  for (const f of [...wake]) f();
+};
+
+/** Queue a command for the VS Code window that has `folder` open. */
+export function enqueue(folder: string, body: Record<string, unknown>, now = Date.now()): Cmd {
+  for (let i = cmds.length - 1; i >= 0; i--) if (now - cmds[i]!.at > CMD_TTL_MS) cmds.splice(i, 1);
+  const c: Cmd = { id: crypto.randomBytes(6).toString('hex'), folder, at: now, taken: null, to: new Set(), result: null, body };
+  cmds.push(c);
+  poke();
+  return c;
+}
+
+/**
+ * The panel's theme for VS Code: 'system' (VS Code follows the browser's light / dark, as a panel on System does) or
+ * the panel's own choice, 'light' or 'dark'. A frame on another origin doesn't get the panel's colour scheme, so the
+ * extension applies it (its poll says which it has applied; a change answers the poll at once). The last panel wins.
+ */
+let theme: 'system' | 'light' | 'dark' = 'system';
+export function setTheme(mode: unknown) {
+  if (mode !== 'system' && mode !== 'light' && mode !== 'dark') throw new VsCodeError('mode is system, light or dark');
+  if (theme !== mode) {
+    theme = mode;
+    poke();
+  }
+  return theme;
+}
+
+/**
+ * The commands for the window `win` with `folder` open that it hasn't had yet, waiting up to `ms` for one, or for a
+ * theme other than the one it has `applied`.
+ */
+export async function takeFor(folder: string, ms = 25_000, win = 'w', applied: string | null = theme): Promise<Record<string, unknown>[]> {
+  return (await poll(folder, ms, applied, win)).commands;
+}
+
+export async function poll(folder: string, ms = 25_000, applied: string | null = theme, win = 'w'): Promise<{ commands: Record<string, unknown>[]; theme: string }> {
+  const f = real(folder) ?? folder;
+  const end = Date.now() + ms;
+  for (;;) {
+    const now = Date.now();
+    const mine = cmds.filter((c) => !c.result && !c.to.has(win) && c.folder === f && now - c.at <= CMD_TTL_MS);
+    if (mine.length) {
+      for (const c of mine) (c.taken ??= now), c.to.add(win);
+      poke();
+      return { commands: mine.map((c) => ({ id: c.id, ...c.body })), theme };
+    }
+    if (now >= end || applied !== theme) return { commands: [], theme };
+    await new Promise<void>((r) => {
+      const t = setTimeout(done, Math.min(end - now, 5000));
+      function done() {
+        clearTimeout(t);
+        wake.delete(done);
+        r();
+      }
+      wake.add(done);
+    });
+  }
+}
+
+/** The extension's report on a command. */
+export function report(id: unknown, result: Record<string, unknown>) {
+  const c = cmds.find((x) => x.id === id);
+  if (!c) return false;
+  c.result = result;
+  poke();
+  return true;
+}
+
+/** A command's outcome, waiting up to `ms`: 'done' (with the extension's report), 'taken' (a window has it) or 'queued'. */
+export async function outcome(c: Cmd, ms: number): Promise<{ state: 'done' | 'taken' | 'queued'; result?: Record<string, unknown> }> {
+  const end = Date.now() + ms;
+  while (!c.result && Date.now() < end) {
+    await new Promise<void>((r) => {
+      const t = setTimeout(done, Math.min(end - Date.now(), 1000));
+      function done() {
+        clearTimeout(t);
+        wake.delete(done);
+        r();
+      }
+      wake.add(done);
+    });
+  }
+  return c.result ? { state: 'done', result: c.result } : { state: c.taken ? 'taken' : 'queued' };
+}
+
+/** Tests. */
+export function _reset() {
+  cmds.length = 0;
+  theme = 'system';
+}
+
+// ---------------------------------------------------------------- the canvas item
+
+/** The VS Code item on the canvas (open, or the newest closed one), or null. */
+export function currentItem(): CanvasItem | null {
+  const all = store.state.canvas.items.filter((i) => i.kind === 'tool' && i.tool === SLUG);
+  return all.filter((i) => !i.closed).at(-1) ?? all.at(-1) ?? null;
+}
+
+/** The folder VS Code shows (its item's state), or null. */
+export const itemFolder = (item: CanvasItem | null) => (typeof item?.state?.folder === 'string' ? (item.state.folder as string) : null);
+
+/** Show VS Code on the canvas with `folder` open (one item: it reloads on the new folder); in front unless focus is false. */
+export function openItem(folder: string, focus = true) {
+  if (!available()) throw new VsCodeError('VS Code is not in this installation (Kriya One\'s image ships it: /opt/code-server)', 404);
+  const item = currentItem();
+  const title = `VS Code · ${path.basename(folder) || folder}`;
+  return canvas.openTool({ tool: SLUG, title, ...(item ? { item_id: item.id } : {}), state: { folder }, focus });
+}
+
+/** The folder a file opens in: the one VS Code has open when the file is in it, else its repository's top, else its own. */
+function folderFor(file: string): string {
+  const open = itemFolder(currentItem());
+  if (open && within(file, open) && allowedFolder(open)) return open;
+  const repo = gitRoot(path.dirname(file));
+  if (repo && allowedFolder(repo)) return repo;
+  return path.dirname(file);
+}
+
+const WAIT_MS = () => Number(process.env.UPA_VSCODE_WAIT_MS) || 20_000;
+const deliveryNote = (o: { state: string; result?: Record<string, unknown> }) =>
+  o.state === 'done'
+    ? o.result?.ok === false
+      ? `VS Code could not do it: ${o.result.error}`
+      : 'done in VS Code'
+    : o.state === 'taken'
+      ? 'VS Code has it (still working on it)'
+      : 'queued: VS Code does it as soon as it has loaded in a panel (no panel showed it within the wait)';
+
+// ---------------------------------------------------------------- the verbs
+
+export async function codeOpen(a: { folder?: string; file?: string; line?: number; column?: number }) {
+  if (!a.folder && !a.file) throw new VsCodeError('give folder (and optionally file and line) or file');
+  const file = a.file ? allowedFile(a.file) : null;
+  if (a.file && !file) throw new VsCodeError(`${a.file} is not a file the assistant can see (or it doesn't exist). ${whereTo()}`, 403);
+  let folder = a.folder ? allowedFolder(a.folder) : null;
+  if (a.folder && !folder) throw new VsCodeError(`${a.folder} is not a folder the assistant can see (or it doesn't exist). ${whereTo()}`, 403);
+  if (file && folder && !within(file, folder)) folder = null;
+  folder ??= folderFor(file!);
+  const shown = openItem(folder);
+  if (!file) return { item_id: shown.item_id, folder, shown: 'VS Code is in front on the canvas with the folder open' };
+  const c = enqueue(folder, { type: 'open', file, ...(a.line ? { line: a.line } : {}), ...(a.column ? { column: a.column } : {}) });
+  const o = await outcome(c, WAIT_MS());
+  return { item_id: shown.item_id, folder, file, line: a.line ?? null, delivery: o.state, note: deliveryNote(o) };
+}
+
+export async function codeDiff(a: { folder?: string; file?: string; base?: string }) {
+  const plan = diffPlan(a);
+  const folder = a.file && itemFolder(currentItem()) && within(allowedFile(a.file) ?? '', itemFolder(currentItem())!) ? itemFolder(currentItem())! : plan.folder;
+  const shown = openItem(folder);
+  const files = plan.pairs.map((p) => `${p.status} ${p.path}`);
+  if (!plan.pairs.length) return { item_id: shown.item_id, folder, base: plan.base, files: [], note: `no changes since ${plan.base.label}: nothing to diff (VS Code is open on the folder)` };
+  const c = enqueue(folder, { type: 'diff', title: plan.title, pairs: plan.pairs.map((p) => ({ original: p.original, modified: p.modified })) });
+  const o = await outcome(c, WAIT_MS());
+  return { item_id: shown.item_id, folder, base: plan.base, files, ...(plan.total > plan.pairs.length ? { shown_files: plan.pairs.length, total_files: plan.total } : {}), delivery: o.state, note: deliveryNote(o) };
+}
+
+export function codeFocus() {
+  const item = currentItem();
+  const folder = itemFolder(item);
+  if (!item || !folder) throw new VsCodeError('VS Code is not on the canvas yet: code_open({folder}) first');
+  const r = canvas.openTool({ tool: SLUG, item_id: item.id, focus: true });
+  return { item_id: r.item_id, folder, shown: 'VS Code is in front on the canvas' };
+}
+
+// ---------------------------------------------------------------- serving it
+
+/** Start code-server (once) and return its port. */
+export async function ensure(): Promise<number> {
+  const tool = getTool(SLUG);
+  if (!tool || tool.source !== 'builtin' || !codeServerVersion()) throw new VsCodeError('VS Code is not in this installation', 404);
+  stopWhenIdle(APP_KEY, Math.max(1, Number(process.env.UPA_VSCODE_IDLE_MIN) || 15) * 60_000);
+  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/` };
+  if (process.env.KRIYA_VSCODE_DATA) env.KRIYA_VSCODE_DATA = process.env.KRIYA_VSCODE_DATA;
+  return ensureApp(APP_KEY, path.join(tool.dir, 'start.sh'), env, { KRIYA_VSCODE_KEY: KEY });
+}
+
+/**
+ * The browser sends this server's sign-in cookie to the canvas origin too (cookies are per host, not port): it never
+ * reaches code-server, which runs as the session user. Its own cookies (none with --auth none) would pass.
+ */
+export function withoutOurCookie(req: http.IncomingMessage) {
+  const ours = new Set([config.cookieName, config.legacyCookieName].filter(Boolean));
+  const kept = String(req.headers.cookie ?? '')
+    .split(/;\s*/)
+    .filter((c) => c && !ours.has(c.split('=')[0]!.trim()));
+  if (kept.length) req.headers.cookie = kept.join('; ');
+  else delete req.headers.cookie;
+}
+
+/** An HTTP request for the app (http.ts, after the canvas token and the CSP): to code-server, the Host header kept. */
+export async function serve(req: http.IncomingMessage, res: http.ServerResponse, upstreamPath: string) {
+  const port = await ensure();
+  withoutOurCookie(req);
+  return proxy(req, res, port, upstreamPath, true);
+}
+
+const UPGRADE = /^\/_c\/([\w-]{32})\/tools\/vscode\/app(\/[^?#]*)?(\?.*)?$/;
+
+/**
+ * A WebSocket for VS Code (its connection to code-server): only under a live canvas token of the VS Code app. While
+ * it is open, the token's idle time doesn't run out. Returns false when the request isn't one of these.
+ */
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+  const m = String(req.url ?? '').match(UPGRADE);
+  if (!m) return false;
+  const grant = canvasOrigin.lookup(m[1]!);
+  if (!grant) return (refuseUpgrade(socket, 401, 'this page’s canvas token expired: reload it from the panel'), true);
+  if (grant.scope.kind !== 'tool' || grant.scope.slug !== SLUG) return (refuseUpgrade(socket, 403, 'outside this page’s canvas scope'), true);
+  ensure().then(
+    (port) => {
+      const keep = setInterval(() => canvasOrigin.lookup(m[1]!), 60_000);
+      socket.once('close', () => clearInterval(keep));
+      withoutOurCookie(req);
+      proxyUpgrade(req, socket, head, port, (m[2] || '/') + (m[3] ?? ''));
+    },
+    (e) => refuseUpgrade(socket, 503, (e as Error).message),
+  );
+  return true;
+}
+
+// ---------------------------------------------------------------- routes
+
+type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
+
+const keyOk = (req: http.IncomingMessage) => {
+  const k = String(req.headers['x-kriya-vscode'] ?? '');
+  return k.length === KEY.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(KEY));
+};
+
+/** The extension's calls (no cookie: this server's key). */
+export async function extRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (r: http.IncomingMessage) => Promise<any>): Promise<boolean> {
+  if (!url.pathname.startsWith('/api/vscode-ext/')) return false;
+  if (!keyOk(req)) return (json(res, 401, { error: 'not this server’s VS Code' }), true);
+  if (url.pathname === '/api/vscode-ext/next' && req.method === 'GET') {
+    let gone = false;
+    res.once('close', () => (gone = true));
+    const win = (url.searchParams.get('window') ?? '').slice(0, 64) || crypto.randomBytes(6).toString('hex');
+    const r = await poll(url.searchParams.get('folder') ?? '', Math.min(30_000, Number(url.searchParams.get('wait')) || 25_000), url.searchParams.get('theme'), win);
+    // The window went away while it waited: it may have them again when it comes back.
+    if (gone) for (const c of cmds) if (r.commands.some((x) => x.id === c.id)) c.to.delete(win);
+    return (json(res, 200, r), true);
+  }
+  if (url.pathname === '/api/vscode-ext/done' && req.method === 'POST') {
+    const b = await readJson(req);
+    const { id, ...rest } = b ?? {};
+    return (json(res, report(id, rest) ? 200 : 404, { ok: true }), true);
+  }
+  return (json(res, 404, { error: 'not found' }), true);
+}
+
+/** The panel's calls (signed in, on the panel's port: never a canvas page's token): status, the folder picker, open, the theme. */
+export async function panelRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (r: http.IncomingMessage) => Promise<any>): Promise<boolean> {
+  const p = url.pathname;
+  if (!p.startsWith('/api/vscode')) return false;
+  try {
+    if (p === '/api/vscode' && req.method === 'GET') {
+      const item = currentItem();
+      return (json(res, 200, { available: available(), version: codeServerVersion(), folder: item && !item.closed ? itemFolder(item) : null, places: roots() }), true);
+    }
+    if (p === '/api/vscode/theme' && req.method === 'POST') return (json(res, 200, { theme: setTheme((await readJson(req))?.mode) }), true);
+    if (p === '/api/vscode/folders' && req.method === 'GET') return (json(res, 200, listFolders(url.searchParams.get('path'))), true);
+    if (p === '/api/vscode/open' && req.method === 'POST') {
+      const b = await readJson(req);
+      const folder = allowedFolder(b?.folder);
+      if (!folder) throw new VsCodeError(`${b?.folder} is not a folder the assistant can see. ${whereTo()}`, 403);
+      return (json(res, 200, { ...openItem(folder), folder }), true);
+    }
+  } catch (e) {
+    if (e instanceof VsCodeError) return (json(res, e.status, { error: e.message }), true);
+    throw e;
+  }
+  return false;
+}
