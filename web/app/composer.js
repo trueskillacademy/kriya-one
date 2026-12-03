@@ -28,11 +28,13 @@ $input.addEventListener('keydown', (e) => {
     $form.requestSubmit();
   }
 });
+// The shared send (web/app/talk.js voiceActions, on window.kriyaVoice: talk.js imports this module, so not imported back).
+const sendRecording = () => (window.kriyaVoice ? window.kriyaVoice.send() : stopListening(true));
 $form.addEventListener('submit', (e) => {
   e.preventDefault();
   // A take being recorded (0.4.11 MV3): Send sends it, like the mic's own send icon (Settings → Voice → "Send button
   // sends the recording too", on by default). Enter does too when the box is empty; typed text stays in the box.
-  if (voice.state === 'rec' && sendSendsRecording() && (e.submitter === $send || !$input.value.trim())) return void stopListening(true);
+  if (voice.state === 'rec' && sendSendsRecording() && (e.submitter === $send || !$input.value.trim())) return void sendRecording();
   if (S.queued) return;
   const text = $input.value.trim();
   if (!text && !S.attachments.length) return;

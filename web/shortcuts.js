@@ -200,10 +200,12 @@ function saveNudge(s) {
 export const isDesktop = () => matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse) and (not (any-pointer: fine))').matches;
 
 let pendingNudge = false;
+/** Voice-only mode is on (web/app/voice-only.js marks the page; not imported: it imports talk.js, which the panel wires to this). */
+const voiceOnlyOn = () => document.documentElement.classList.contains('voice-only-on');
 /** A voice message started by Talk (web/app/talk.js onTalkStart): via 'mouse', 'touch', 'pen', 'keyboard', …. */
 export function noteTalkStart(via) {
   if (via === 'keyboard') return noteKey();
-  if (via !== 'mouse') return;
+  if (via !== 'mouse' || voiceOnlyOn()) return;
   const r = SM.nudgeAfterMouse(nudgeState(), { day: today(), desktop: isDesktop(), hasKey: !!map.talk });
   saveNudge(r.state);
   if (r.show) pendingNudge = true;
@@ -217,6 +219,8 @@ let nudgeEl = null;
 let nudgeTries = 0;
 function showPendingNudge() {
   if (!pendingNudge) return;
+  // Never over voice-only mode (web/app/voice-only.js): it is a phone's one-button screen, not the desktop's.
+  if (voiceOnlyOn()) return void (pendingNudge = false);
   // Not over a modal dialog (it would be missed): later, once it is closed.
   if (document.querySelector('dialog[open]')) {
     if (nudgeTries++ < 30) setTimeout(showPendingNudge, 2000);
