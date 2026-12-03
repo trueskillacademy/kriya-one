@@ -173,7 +173,7 @@ function connect() {
         break;
       case 'clicker':
         // A presenter read by Kriya Host on a joined machine (web/clicker.js): only the tab the user is at acts.
-        clickerFromHost(e.ev, { machine: e.machine, label: e.label, mine: !e.to || e.to === ORIGIN });
+        clickerFromHost(e.ev, { machine: e.machine, label: e.label, mine: !e.to || e.to === ORIGIN, ...(e.route !== undefined ? { route: e.route } : {}) });
         break;
       case 'desk-action':
         onDeskAction(e, { post: (b) => api('/api/desk/result', b).catch(() => {}), pause: deskPause, resume: deskResume, gamepad: setPadEnabled });

@@ -183,9 +183,20 @@ This code path is compile-checked only so far. See `MAC-WIN-TEST.md`.
 
 ## Several panels open
 
-Each event goes on the panels' event stream as `{type:'clicker', machine, label, ev, to}`. `to` is the panel tab the
-user is at: of the tabs whose stream is open, the most recently focused one that is in view (`server/inbox.ts`
-`foremostPanel`). Only that tab acts, so a laptop and a phone with Kriya open don't both switch tabs, cancel or
+Each event goes on the panels' event stream as `{type:'clicker', machine, label, ev, to, route}`. `to` is the panel
+tab on **that same machine** (R20, 0.4.11: the desk's clicker drives the desk's Kriya One window, even when Kriya One
+was used last on the phone or a laptop; `server/inbox.ts` `clickerRoute`):
+
+- a tab whose browser chose that machine's clicker (Settings → Clicker → **Send <machine>'s clicker to this window**,
+  kept in that browser as `upa.clicker.here` and sent with the tab's view state, `POST /api/panel/active`
+  `clickers`), else
+- a tab whose event stream comes from the address the machine's Kriya Host is connected from (behind Tailscale serve
+  both carry the machine's tailnet address in `x-forwarded-for`);
+- among those, the one in view, focused last; with none open, the tab the user is at: of the tabs whose stream is
+  open, the most recently focused one that is in view (`foremostPanel`).
+
+`route` (`{tab, why: 'pinned' | 'machine' | 'foremost'}`, also in `GET /api/one/clicker`) is what Settings → Clicker
+shows: "desk clicker → this window (Kriya One on desk itself)". Only that tab acts, so a laptop and a phone with Kriya open don't both switch tabs, cancel or
 approve on one press. Every tab still gets the hellos for Settings → Clicker. On top of that, a talk that a press
 starts uses the press id as its take id (`server/takes.ts`), so even a second panel that acted anyway can't send the
 same spoken message twice.

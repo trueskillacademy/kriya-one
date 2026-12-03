@@ -24,8 +24,10 @@ export type UpaEvent =
   | { type: 'say.early'; say: string; meta: Record<string, unknown> }
   // An audio file being made (audiorender.ts): a panel tab renders it with the in-browser voice.
   | { type: 'audio.job'; job: Record<string, unknown> }
-  // A presenter button from a machine's Kriya Host (oneclicker.ts); to: the one panel tab that acts on it (null: all).
-  | { type: 'clicker'; machine: string; label: string; ev: Record<string, unknown>; to: string | null }
+  // A presenter button from a machine's Kriya Host (oneclicker.ts); to: the one panel tab that acts on it (null: all);
+  // route: where that machine's presses go now and why (the panel on that machine, one chosen in Settings → Clicker,
+  // or the foremost: inbox.ts clickerRoute).
+  | { type: 'clicker'; machine: string; label: string; ev: Record<string, unknown>; to: string | null; route?: { tab: string; why: 'pinned' | 'machine' | 'foremost' } | null }
   // Open the user's Help at a section (help.ts, the help_lookup verb's open: true; web/help/help.js).
   | { type: 'help'; link: string };
 

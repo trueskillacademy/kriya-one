@@ -14,7 +14,9 @@ const inbox = await import('../server/inbox.ts');
 
 const published: any[] = [];
 bus.on('event', (e: any) => e.type === 'clicker' && published.push(e));
-oc.init(hc, (id) => `Label ${id}`);
+// Each machine's Kriya Host connection address (hostlink.ts machineIp): the desk's is its tailnet address.
+const machineIps: Record<string, string> = { desk: '100.65.224.89', mac: '100.96.203.3' };
+oc.init(hc, (id) => `Label ${id}`, (id) => machineIps[id] ?? '');
 
 describe('clicker events', { concurrency: false }, () => {
   test('clean: known fields only, short strings, bad ones dropped', () => {
@@ -101,5 +103,75 @@ describe('air mouse click = Talk', { concurrency: false }, () => {
     await assert.rejects(oc.setAirClick({ machine: 'm3', airClick: 'left' }, call), /talk" or "mouse/);
     await assert.rejects(oc.setAirClick({ machine: 'nope', airClick: 'talk' }, call), (e: any) => e.status === 404);
     gone();
+  });
+});
+
+// R20 (founder, 3 Dec): the desk's Norwii went to the phone's panel, used last, after the clicker came back on; only
+// clicking into the desk's window (the shortcut's focus round trip) got it back. A machine's clicker goes to the panel
+// open on that same machine (it reaches Kriya One from the address its Kriya Host does, or this browser chose it in
+// Settings → Clicker), whichever panel elsewhere was used last; the foremost rule only when that machine has none.
+describe('a machine\'s clicker goes to the panel on that machine (R20)', { concurrency: false }, () => {
+  test('desk panel + phone panel, phone focused last: the desk clicker still goes to the desk panel', () => {
+    published.length = 0;
+    const goneDesk = inbox.panelConnected('deskTab', null, 1000, '100.65.224.89');
+    const gonePhone = inbox.panelConnected('phoneTab', null, 1100, '100.81.148.55');
+    inbox.panelActive('deskTab', true, true, 2000);
+    inbox.panelActive('phoneTab', true, true, 3000); // the phone, used last (voice-only mode keeps it in view)
+    assert.equal(inbox.foremostPanel(), 'phoneTab');
+    hc.clickerIn('desk', { type: 'hello', devices: [], configured: true, seize: true });
+    hc.clickerIn('desk', { type: 'action', action: 'talk', phase: 'down', code: 'BTN_LEFT', down: true, id: 'hd1-1', seize: true });
+    hc.clickerIn('desk', { type: 'key', key: 'PageDown', code: 'KEY_PAGEDOWN', down: true, id: 'hd1-2', seize: true });
+    assert.deepEqual(published.filter((e) => e.ev.type !== 'hello').map((e) => e.to), ['deskTab', 'deskTab']);
+    assert.deepEqual(published.at(-1).route, { tab: 'deskTab', why: 'machine' });
+    // Even out of view (the desk's screen locked): still the desk's, not the phone's.
+    inbox.panelActive('deskTab', false, false, 4000);
+    hc.clickerIn('desk', { type: 'key', key: 'PageDown', code: 'KEY_PAGEDOWN', down: false, id: 'hd1-3', seize: true });
+    assert.equal(published.at(-1).to, 'deskTab');
+    // Settings → Clicker says where each machine's presses go.
+    assert.deepEqual(oc.status().machines.find((m) => m.machine === 'desk')!.route, { tab: 'deskTab', why: 'machine' });
+    // The desk's window closed: the old rule (the panel the user is at), the phone.
+    goneDesk();
+    hc.clickerIn('desk', { type: 'key', key: 'PageUp', code: 'KEY_PAGEUP', down: true, id: 'hd1-4', seize: true });
+    assert.equal(published.at(-1).to, 'phoneTab');
+    assert.deepEqual(published.at(-1).route, { tab: 'phoneTab', why: 'foremost' });
+    // A clicker on a machine with no panel of its own (the Mac's, no Kriya One open there): the foremost panel.
+    hc.clickerIn('mac', { type: 'key', key: 'PageUp', code: 'KEY_PAGEUP', down: true, id: 'hm1-1', seize: true });
+    assert.equal(published.at(-1).to, 'phoneTab');
+    gonePhone();
+  });
+
+  test('two windows on the desk: the one used last there; a window chosen in Settings → Clicker wins', () => {
+    published.length = 0;
+    const a = inbox.panelConnected('deskA', null, 1000, '100.65.224.89');
+    const b = inbox.panelConnected('deskB', null, 1000, '100.65.224.89');
+    const tv = inbox.panelConnected('tvTab', null, 1000, '100.70.0.9');
+    inbox.panelActive('deskA', true, true, 2000);
+    inbox.panelActive('deskB', true, true, 2500);
+    inbox.panelActive('tvTab', true, true, 3000);
+    hc.clickerIn('desk', { type: 'key', key: 'Tab', code: 'KEY_TAB', down: true, id: 'hd2-1', seize: true });
+    assert.equal(published.at(-1).to, 'deskB');
+    // The TV's browser chose "Desk's clicker → this window" (Settings → Clicker, kept in that browser).
+    inbox.panelActive('tvTab', true, false, 3500, ['desk']);
+    hc.clickerIn('desk', { type: 'key', key: 'Tab', code: 'KEY_TAB', down: true, id: 'hd2-2', seize: true });
+    assert.deepEqual([published.at(-1).to, published.at(-1).route.why], ['tvTab', 'pinned']);
+    // … and let it go again: back to the desk's own window.
+    inbox.panelActive('tvTab', true, false, 3600, []);
+    hc.clickerIn('desk', { type: 'key', key: 'Tab', code: 'KEY_TAB', down: true, id: 'hd2-3', seize: true });
+    assert.equal(published.at(-1).to, 'deskB');
+    a();
+    b();
+    tv();
+  });
+
+  test('no address known (a machine offline, a panel without one): nothing matches an empty address', () => {
+    published.length = 0;
+    const p = inbox.panelConnected('noIp', null, 1000);
+    const q = inbox.panelConnected('other', null, 1000, '100.1.1.1');
+    inbox.panelActive('noIp', true, true, 2000);
+    inbox.panelActive('other', true, true, 3000);
+    hc.clickerIn('ghost', { type: 'key', key: 'Tab', code: 'KEY_TAB', down: true, id: 'hg-1', seize: true });
+    assert.equal(published.at(-1).to, 'other');
+    p();
+    q();
   });
 });

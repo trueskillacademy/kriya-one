@@ -2,6 +2,7 @@
 // them, playing and dismissing them, auto-play (in focus, or always), and telling the server whether this tab is in view.
 import { chime } from '/ui/cue.js';
 import { isDesk } from '/ui/desk.js';
+import { clickerPins, onClickerPins, refreshHostClicker } from '/ui/clicker.js';
 import { onScreen, onShownChange } from '/ui/onscreen.js';
 import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
@@ -228,15 +229,16 @@ function focusChanged() {
 // Kriya Host clicker's press goes to the tab the user is at (inbox.ts foremostPanel). In view means on screen: a panel
 // the launchpad keeps mounted but hidden (a display:none iframe) still says visibilityState 'visible', and drops the
 // presses sent to it (web/clicker.js fromBridge), so as 'visible' it took them from the tab on screen once its stream
-// (re)connected later, as after a server restart (R15, 0.4.9).
+// (re)connected later, as after a server restart (R15, 0.4.9). clickers: the machines whose Kriya Host clicker this
+// browser chose to get (web/clicker.js clickerPins, R20).
 let reported = '';
 export function reportActive(force = false) {
   const visible = onScreen();
-  const st = { visible, focused: visible && document.hasFocus() };
+  const st = { visible, focused: visible && document.hasFocus(), clickers: clickerPins() };
   const key = JSON.stringify(st);
-  if (key === reported && !force) return;
+  if (key === reported && !force) return null;
   reported = key;
-  api('/api/panel/active', st).catch(() => (reported = ''));
+  return api('/api/panel/active', st).catch(() => (reported = ''));
 }
 
 export function playUpdates() {
@@ -258,5 +260,8 @@ export function wireUpdates() {
   window.addEventListener('online', () => loadUpdates(false).finally(focusChanged));
   document.addEventListener('visibilitychange', focusChanged);
   onShownChange(() => reportActive()); // the launchpad showed or hid this panel
+  // This browser chose (or stopped choosing) a machine's clicker: the server hears it, then Settings → Clicker shows
+  // where that machine's presses go now.
+  onClickerPins(() => void reportActive(true)?.then(() => refreshHostClicker()));
   setInterval(focusChanged, 1000);
 }

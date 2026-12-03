@@ -487,7 +487,7 @@ export function fromBridge(d, source = 'tv') {
 // keys in HOST_KEYS) and lets the bridge drive them, so a press acts once, with no time window to guess. The browser
 // keeps their native meaning (Tab moves the focus, PageDown scrolls): only the clicker action is skipped. A keyboard
 // used beside it loses those keys' clicker actions meanwhile (F8 and other keys stay).
-const hostClicker = new Map(); // machine → { label, info: hello, online, lastAt }
+const hostClicker = new Map(); // machine → { label, info: hello, online, lastAt, route }
 const HOST_KEYS = ['PageUp', 'PageDown', 'Tab', 'Enter', 'Escape', 'F5', 'b', 'B', '.', 'AudioVolumeUp', 'AudioVolumeDown', 'AudioVolumeMute'];
 const hostSent = new Set(); // keys a non-seizing host clicker has sent
 
@@ -498,6 +498,8 @@ export function clickerFromHost(ev, meta = {}) {
   const st = hostClicker.get(machine) ?? { label: meta.label || machine, info: null, online: true, lastAt: 0 };
   st.label = meta.label || st.label;
   hostClicker.set(machine, st);
+  // Where this machine's presses go now (server inbox.ts clickerRoute, R20): {tab, why} for Settings → Clicker.
+  if (meta.route !== undefined) st.route = meta.route && typeof meta.route.tab === 'string' ? { tab: meta.route.tab, why: meta.route.why } : null;
   if (ev.type === 'hello') {
     st.info = { devices: Array.isArray(ev.devices) ? ev.devices : [], configured: !!ev.configured, seize: ev.seize !== false, enabled: ev.enabled !== false, ...(ev.airClick === 'talk' || ev.airClick === 'mouse' ? { airClick: ev.airClick } : {}), ...(typeof ev.airClickWhy === 'string' ? { airClickWhy: ev.airClickWhy } : {}) };
     st.online = ev.online !== false;
@@ -531,6 +533,34 @@ export async function setHostAirClick(machine, on) {
   }
 }
 
+// R20: a machine's Kriya Host clicker drives the Kriya One window on that same machine (the server knows it by the
+// address both come from), whichever panel elsewhere was used last. A browser can also choose to get a machine's
+// clicker (Settings → Clicker, "Send <machine>'s clicker to this window": a TV's browser for a mini PC's presenter);
+// the choice stays in this browser and goes to the server with this tab's view state (web/app/updates.js reportActive).
+const PINS_KEY = 'upa.clicker.here';
+const pinListeners = new Set();
+/** The machines whose clicker this browser chose to get. */
+export function clickerPins() {
+  try {
+    const v = JSON.parse(storage()?.getItem(PINS_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((m) => typeof m === 'string' && m).slice(0, 16) : [];
+  } catch {
+    return [];
+  }
+}
+/** Choose (or stop choosing) this browser for a machine's clicker. */
+export function setClickerPin(machine, on) {
+  const s = new Set(clickerPins());
+  if (on) s.add(machine);
+  else s.delete(machine);
+  try {
+    storage()?.setItem(PINS_KEY, JSON.stringify([...s]));
+  } catch {}
+  pinListeners.forEach((f) => f());
+  statusListeners.forEach((f) => f());
+}
+export const onClickerPins = (f) => (pinListeners.add(f), () => pinListeners.delete(f));
+
 /** A clicker that doesn't hold its device is connected (its hello says so, or its last key did). */
 const noSeizeLive = () => [...hostClicker.values()].some((s) => s.online && (s.noSeize || (s.info && !s.info.seize && s.info.devices.some((d) => !d.error))));
 
@@ -545,18 +575,28 @@ export const hostClickerStatus = () => [...hostClicker].map(([machine, s]) => ({
 /** A Kriya Host clicker holds a presenter now (canvas pages needn't hand its keys over). */
 export const hostClickerLive = () => [...hostClicker.values()].some((s) => s.online && s.info?.devices?.some((d) => !d.error));
 
-/** Kriya One: the machines' clickers as the server last heard them (a tab opened after their hello). */
+/**
+ * Kriya One: the machines' clickers as the server last heard them (a tab opened after their hello), and where each
+ * one's presses go now (route: Settings → Clicker, again after this browser's choice changed).
+ */
 async function loadHostClicker() {
   try {
     const r = await fetch('/api/one/clicker');
     if (!r.ok) return;
     const j = await r.json();
     for (const m of Array.isArray(j?.machines) ? j.machines : []) {
-      if (typeof m?.machine !== 'string' || hostClicker.has(m.machine)) continue;
-      clickerFromHost({ type: 'hello', devices: m.devices ?? [], configured: m.configured, seize: m.seize, enabled: m.enabled, online: m.online, airClick: m.airClick, airClickWhy: m.airClickWhy }, { machine: m.machine, label: m.label });
+      if (typeof m?.machine !== 'string') continue;
+      const known = hostClicker.get(m.machine);
+      if (known) {
+        known.route = m.route && typeof m.route.tab === 'string' ? { tab: m.route.tab, why: m.route.why } : null;
+        continue;
+      }
+      clickerFromHost({ type: 'hello', devices: m.devices ?? [], configured: m.configured, seize: m.seize, enabled: m.enabled, online: m.online, airClick: m.airClick, airClickWhy: m.airClickWhy }, { machine: m.machine, label: m.label, route: m.route ?? null });
     }
+    statusListeners.forEach((f) => f());
   } catch {}
 }
+export const refreshHostClicker = loadHostClicker;
 
 // ---- the mapping, for the learn screen ----
 

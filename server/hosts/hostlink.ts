@@ -343,6 +343,8 @@ type Conn = { ws: WsSocket; machine: string; since: string; ip: string; pending:
 const conns = new Map<string, Conn>();
 
 export const online = (id: string) => conns.has(id);
+/** The address a machine's Kriya Host is connected from ('' offline): its own panels come from it too (R20, oneclicker.ts). */
+export const machineIp = (id: string) => conns.get(id)?.ip ?? '';
 
 export function view(m: Joined, jobs = 0) {
   const c = conns.get(m.id);
