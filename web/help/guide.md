@@ -67,6 +67,9 @@ the break reminders.
 - Press **Talk** (or **F8**, which works from anywhere, even while another box has the focus), speak, and press it
   again to send. A live transcript shows while you talk.
 - **Esc** while recording cancels that recording.
+- While a recording runs, the blue **Send** button sends it too (as does the mic's own send icon, and Enter in an
+  empty message box). To keep Send for typed text only, turn off Settings menu (sliders) → **Voice settings…** →
+  **Send button sends the recording too**.
 - **Hands-free**: Settings menu (sliders) → **Listen for my voice**: talk any time and a pause sends it (voice in
   this browser only).
 - On a presentation clicker the main button (**Tab**) talks too, but only after the browser has seen one of the

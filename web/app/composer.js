@@ -2,6 +2,8 @@
 // handed over by the desk's shell: uploaded at once, each with its progress, cancel and retry).
 import { playPhoto } from '/ui/cue.js';
 import { icon } from '/ui/icons.js';
+import { onVoice, stopListening, voice } from '/ui/voice.js';
+import { sendSendsRecording } from '/ui/voiceprefs.js';
 import { api } from '/ui/app/api.js';
 import { sent } from '/ui/app/cues.js';
 import { $input, h, toast } from '/ui/app/dom.js';
@@ -28,6 +30,9 @@ $input.addEventListener('keydown', (e) => {
 });
 $form.addEventListener('submit', (e) => {
   e.preventDefault();
+  // A take being recorded (0.4.11 MV3): Send sends it, like the mic's own send icon (Settings → Voice → "Send button
+  // sends the recording too", on by default). Enter does too when the box is empty; typed text stays in the box.
+  if (voice.state === 'rec' && sendSendsRecording() && (e.submitter === $send || !$input.value.trim())) return void stopListening(true);
   if (S.queued) return;
   const text = $input.value.trim();
   if (!text && !S.attachments.length) return;
@@ -235,6 +240,16 @@ export function renderAttachments() {
   $send.title = S.queued ? 'Queued: sends when the uploads finish' : busy ? 'Queue the message: it is sent when the uploads finish' : 'Send';
   $send.querySelector('.lbl').textContent = S.queued ? 'Queued' : busy ? 'Queue' : 'Send';
 }
+// While a take is recorded, Send says it sends the recording (MV3), when it does.
+let sendSaysRec = false;
+onVoice((v) => {
+  const now = v.state === 'rec' && sendSendsRecording();
+  if (now === sendSaysRec) return;
+  sendSaysRec = now;
+  $send.classList.toggle('sends-rec', now);
+  if (now) $send.title = 'Send the recording';
+  else renderAttachments();
+});
 document.getElementById('file').addEventListener('change', (e) => {
   const files = [...e.target.files];
   // Reset right away, so picking the same file again (after removing it) fires change again.

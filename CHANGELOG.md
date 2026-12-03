@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Phones: screen kept awake, voice-only mode (MV1–MV2)
+### Phones: screen kept awake, voice-only mode, Send sends a recording (MV1–MV3)
 
 - **Keep the screen awake** (MV1): the panel holds a Screen Wake Lock while a take is recorded or sent, the assistant
   works on what was said, or a reply is spoken, and for a minute after the last tap or key (5 minutes in voice-only
@@ -16,6 +16,9 @@
   drops the take; Repeat; **Full panel** goes back. From the bar's **Voice** switch on a phone, the ⋯ menu, or the
   Settings menu; it opens again when the panel was left in it. Modelled on the Android app's voice screen.
   `web/voiceonlylib.js` (the state machine), `web/app/voice-only.js`, `web/voiceonly.css`.
+- **Send sends the recording** (MV3): while a take is recorded, the blue Send button sends it too (and Enter in an
+  empty message box), on a phone and a PC; Settings → Voice → **Send button sends the recording too** (on by default;
+  off: only the mic sends it). Send's tooltip says "Send the recording" while it does.
 - The voice's actions are shared: `voiceActions` in `web/app/talk.js` (start, send, cancel, toggle; also
   `window.kriyaVoice`), used by Talk, the composer's mic and Send, voice-only mode and the keyboard shortcuts.
 - Settings gets a **Voice** section (this browser's: keep awake, Send, voice-only mode); the Settings menu (sliders)
