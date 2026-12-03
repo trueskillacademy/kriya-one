@@ -5,7 +5,8 @@
 // UPA_STUB_MASTER), seeds made-up demo content (a week plan, a newsletter waiting for approval, memory, skills,
 // workers; no real data, no secrets), signs in and captures each step in headless Chromium at 1440×900, light theme,
 // as WebP (Chromium's own encoder: canvas.toDataURL('image/webp')). --extra DIR also saves the Help panel itself
-// (light, dark, phone, the first-run highlight before and after, the guide's contents) for a report.
+// (light, dark, phone, the first-run highlight before and after, the guide's contents, ⋯ → Keyboard shortcuts and Settings →
+// Code & files → VS Code in light and dark) for a report.
 // Chromium: CHROMIUM_PATH, else the newest Playwright Chromium in ~/.cache/ms-playwright.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -316,6 +317,22 @@ async function main() {
     await d.waitForSelector('.help-toc a');
     await d.waitForTimeout(600);
     await webp(d, await d.screenshot({ type: 'png' }), path.join(EXTRA, 'guide-dark.webp'));
+    // ⋯ → Keyboard shortcuts and Settings → Code & files → VS Code, light and dark.
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await q.goto(`${BASE}/`);
+      await q.waitForSelector('#btn-more');
+      await q.waitForTimeout(900);
+      await q.click('#btn-more');
+      await q.locator('.lp-menu [data-app="shortcuts"]').click();
+      await q.locator('dialog.ks-dialog').waitFor();
+      await q.waitForTimeout(500);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `shortcuts-${theme}.webp`));
+      await q.goto(`${BASE}/setup#settings/code/vscode`);
+      await q.locator('#vscode-bridge input[name=vscode-terminal-typing]').waitFor({ timeout: 30_000 });
+      await q.locator('#vscode-bridge').scrollIntoViewIfNeeded();
+      await q.waitForTimeout(600);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `vscode-settings-${theme}.webp`));
+    }
     // A phone.
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
     await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));
