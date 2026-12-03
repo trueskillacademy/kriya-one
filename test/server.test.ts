@@ -83,7 +83,7 @@ test('the password protects the UI; health, public files and agent tokens bypass
 test('UI state and CLAUDE.md', async () => {
   const { status, body } = await ui('/api/state');
   assert.equal(status, 200);
-  assert.deepEqual(body.tools.map((t: any) => t.slug).sort(), ['android-device', 'desktop', 'file-downloader', 'file-search', 'gmail', 'music-player', 'web-browser']);
+  assert.deepEqual(body.tools.map((t: any) => t.slug).sort(), ['android-device', 'desktop', 'file-downloader', 'file-search', 'gmail', 'music-player', 'vscode', 'web-browser']);
   const md = fs.readFileSync(path.join(HOME, 'master', 'CLAUDE.md'), 'utf8');
   assert.match(md, /@memory\/MEMORY\.md/);
   assert.match(md, /file-downloader/);

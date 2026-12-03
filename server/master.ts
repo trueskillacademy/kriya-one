@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { brandSection } from './brand.ts';
 import { codeToolsSection } from './onecodetools.ts';
+import { available as vscodeAvailable } from './vscode.ts';
 import { bus, type ChatMessage, type SessionView } from './bus.ts';
 import { automationsReference, automationsSection } from './automations.ts';
 import { workSection, vaultReference } from './localwork.ts';
@@ -241,6 +242,15 @@ export function referenceFiles(): Record<string, string> {
   return files;
 }
 
+/** VS Code on the canvas (vscode.ts), while code-server is in the installation. */
+function vscodeLine() {
+  if (!vscodeAvailable()) return '';
+  return `- VS Code on the canvas: \`code_open({folder | file, line?})\` for "show me the source of <app>", \`code_diff({folder |
+  file, base?})\` for "show me what you changed in <app / folder>" (git; base auto, HEAD, last-commit, branch-point, today
+  or a ref; a folder without git or an earlier canvas version has no diff: say so plainly), \`code_focus()\` to bring it back.
+`;
+}
+
 /** The instructions as named parts (the size gate measures them; the order is the file's). */
 function claudeMd() {
   const setup = setupNow();
@@ -272,7 +282,7 @@ canvas instead of pasting it into the chat:
   \`item_id\` publishes a new version of the same item. \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`:
   a tool's app. Interactive pages (\`UPA.send\`, \`UPA.setState\` …), backends, framing: reference/canvas.md.
 - \`review_mode({on, item_id?})\`: the panel's full-screen Review mode, when the user asks; off when they're done.
-- \`request_approval({title, details, item_id})\` when the user must sign off (short, speakable titles). End your turn
+${vscodeLine()}- \`request_approval({title, details, item_id})\` when the user must sign off (short, speakable titles). End your turn
   after asking; the decision arrives in your inbox. **Never do anything outward-facing (publish, post, send, pay,
   delete) without an approved approval for exactly that thing.** Outbound tools take the \`approval_id\` and check it
   themselves. When the user's spoken message clearly decides one pending approval by its title (or the only one

@@ -17,6 +17,8 @@ import { checkFrame } from './framecheck.ts';
 export class CanvasError extends Error {}
 
 export function itemUrl(item: CanvasItem, n = item.current): string {
+  // VS Code (server/vscode.ts) opens the folder in its state: a new folder is a new URL, so the panel reloads it there.
+  if (item.kind === 'tool' && item.tool === 'vscode' && typeof item.state?.folder === 'string') return `/tools/vscode/app/?folder=${encodeURIComponent(item.state.folder)}&item=${item.id}`;
   if (item.kind === 'tool') return `/tools/${item.tool}/app/?item=${item.id}`;
   const v = item.versions.find((x) => x.n === n) ?? item.versions.at(-1)!;
   if (item.kind === 'url') return v.url!;

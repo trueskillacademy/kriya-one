@@ -5,7 +5,7 @@ import { startSweep as startAudioJobs } from './audiorender.ts';
 import { startAutomations } from './automations.ts';
 import { startCanvasPrune } from './canvasprune.ts';
 import { cancelStaleApprovals } from './canvas.ts';
-import { attachUpgrades, createCanvasServer, createServer } from './http.ts';
+import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer } from './http.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
@@ -54,6 +54,7 @@ attachUpgrades(server);
 // Canvas pages and tool apps on their own origin (canvasorigin.ts). If the port is taken the panel falls back to an
 // opaque origin on its own port (it checks the canvas origin answers as this server first).
 const canvasServer = config.canvasPort ? createCanvasServer() : null;
+if (canvasServer) attachCanvasUpgrades(canvasServer);
 canvasServer?.on('error', (e) => console.error(`upa: the canvas origin is off (port ${config.canvasPort}: ${(e as Error).message})`));
 canvasServer?.listen(config.canvasPort, config.host, () => console.log(`upa: canvas origin on port ${config.canvasPort}`));
 server.listen(config.port, config.host, () => {

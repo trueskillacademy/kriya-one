@@ -33,6 +33,7 @@ import { guardTools } from './toolguard.ts';
 import * as vault from './vault.ts';
 import * as vaultweb from './vaultweb.ts';
 import * as vocab from './vocab.ts';
+import * as vscode from './vscode.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import * as delegateGuard from './delegateguard.ts';
@@ -659,6 +660,45 @@ export const VERBS: Record<string, Verb> = {
     enabled: () => config.mode === 'one',
     run: (a) => codeTools.track(a.folder).catch((e) => Promise.reject(e instanceof codeTools.CodeToolsError ? new VerbError(e.message, e.status) : e)),
   },
+  // VS Code on the canvas (vscode.ts, docs/kriya-one/vscode.md): listed while code-server is in the installation.
+  code_open: {
+    description:
+      'Open VS Code on the canvas (in front) on a folder, and optionally a file at a line: "show me the source code of <micro app>" → its folder; ' +
+      '"open X at line N" → file + line. folder or file (absolute; a folder the assistant can see: /shared, your drafts, the micro apps in /agent/tools, canvas pages, workers\' folders). ' +
+      'With only file, VS Code opens its repository (or the folder VS Code already has, when the file is in it). One VS Code item: a new folder reloads it there.',
+    input: {
+      folder: z.string().max(4000).optional().describe('Absolute path of the folder to open'),
+      file: z.string().max(4000).optional().describe('Absolute path of a file to open in it'),
+      line: z.number().int().min(1).optional().describe('Line to show (1-based)'),
+      column: z.number().int().min(1).optional(),
+    },
+    roles: masterOnly,
+    enabled: vscode.available,
+    run: (a) => vscode.codeOpen(a),
+  },
+  code_diff: {
+    description:
+      'Show a diff in VS Code\'s diff view on the canvas (in front): "show me the diff of what you did in <micro app / folder>". folder or file (absolute). ' +
+      'A git folder: its working tree against base: "auto" (default: uncommitted changes, or what the last commit changed when there are none), "HEAD", "last-commit", ' +
+      '"branch-point" (where the branch left main), "today" (everything changed since midnight) or any commit / branch / tag. ' +
+      'A canvas page\'s version folder without git: against its previous version (or base "v2"). Any other folder without git has no diff: the error says so; tell the user plainly. ' +
+      'Returns the files (M/A/D/R) and whether VS Code showed them.',
+    input: {
+      folder: z.string().max(4000).optional().describe('Absolute path of the folder'),
+      file: z.string().max(4000).optional().describe('Absolute path of one file'),
+      base: z.string().max(200).optional().describe('auto (default), HEAD, last-commit, branch-point, today, or a commit / branch / tag'),
+    },
+    roles: masterOnly,
+    enabled: vscode.available,
+    run: (a) => vscode.codeDiff(a),
+  },
+  code_focus: {
+    description: 'Bring VS Code (already on the canvas) to the front, e.g. "show me VS Code again".',
+    input: {},
+    roles: masterOnly,
+    enabled: vscode.available,
+    run: () => vscode.codeFocus(),
+  },
   // The file-search tool's verbs (tools/file-search/mcp.mjs): one index in this server for every session.
   file_search_query: {
     description: 'Semantic file search over the indexed folders: the best files for a query, each with path, score, snippet and line.',
@@ -810,6 +850,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
     return await v.run(parsed.data, caller);
   } catch (e) {
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
+    if (e instanceof vscode.VsCodeError) throw new VerbError(e.message, e.status);
     if (e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError) throw new VerbError(e.message, e.status);
     throw e;
   }

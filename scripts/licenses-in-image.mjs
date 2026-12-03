@@ -105,7 +105,7 @@ third-party programs under their own licences, e.g. FFmpeg (GPL), and the Ubuntu
 are separate programs: Kriya One runs them as subprocesses and does not link to them, so they and Kriya One are an
 aggregate on one image ("mere aggregation", GPL-2.0 §2; "aggregate", GPL-3.0 §5) and their licences don't extend to
 Kriya One's code. Each package's licence text is in the image at \`/usr/share/doc/<package>/copyright\`. What else the
-image installs that isn't a Debian package (Node.js, Playwright's Chromium, uv, the Codex CLI, Modern Web Guidance) is
+image installs that isn't a Debian package (Node.js, Playwright's Chromium, uv, the Codex CLI, Modern Web Guidance, code-server) is
 in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md); the models downloaded at run time are in
 [MODEL-LICENSES.md](MODEL-LICENSES.md).
 
