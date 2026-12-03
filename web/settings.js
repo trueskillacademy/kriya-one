@@ -13,6 +13,7 @@ import { HINT, phoneKeysOn, setPhoneKeys } from './phonekeys.js';
 import { icon } from './icons.js';
 import { padSettings } from './gamepad.js';
 import { confirm, status, toggle } from './kit/kit.js';
+import { keepAwake, sendSendsRecording, setKeepAwake, setSendSendsRecording } from './voiceprefs.js';
 
 const GESTURE_LABEL = { press: 'press', double: 'double press', long: 'long press' };
 const LAYER_LABEL = { global: 'Global', review: 'Review mode' };
@@ -350,6 +351,34 @@ export function openSettings(o, tab = 'clicker') {
     h('div', {}, h('b', {}, 'Compact top bar'), h('div', { class: 'small muted' }, 'Workers as one number, the model\'s name alone, context, 5-hour and weekly limits as three coloured percentages, and the usage timers instead of the clock. Off: the full chips, with the timers next to the clock.')),
     seg('Compact top bar', o.compact(), (on) => o.setCompact(on))));
 
+  // ---- voice (0.4.11 MV1–MV3): this browser's ----
+  // Keep the screen awake (web/wakelock.js through web/app/wake.js), Send sends a take being recorded (web/app/composer.js),
+  // voice-only mode (web/app/voice-only.js). o.wake: the lock's state(); o.voiceOnly(on): the mode.
+  const AWAKE = [['off', 'Off'], ['voice', 'In use'], ['always', 'Always']];
+  const awakeRow = () => {
+    const st = status();
+    const can = o.wake ? o.wake().supported : !!navigator.wakeLock;
+    const el = segOf('Keep screen awake', AWAKE, keepAwake(), (v, was) => {
+      try {
+        setKeepAwake(v);
+        saved(st);
+      } catch (e) {
+        el.mark(was);
+        st.set(e?.message ?? 'Could not save', 'down');
+      }
+    });
+    return h('div', { class: 'set-row', 'data-set': 'keep-awake' },
+      h('div', {}, h('b', {}, 'Keep screen awake'), h('div', { class: 'small muted' }, 'In use (the default): the screen doesn\'t sleep while you talk, a take is sent, the assistant works on what you said or a reply is spoken, and for a minute after you last touched the panel (5 minutes in voice-only mode). Always: as long as the panel is open and in front. Hidden or in the background, the screen sleeps as usual.'),
+        can ? null : h('div', { class: 'small muted', 'data-wake-unsupported': '' }, 'This browser can\'t keep the screen awake (no Screen Wake Lock here, or the page isn\'t on HTTPS): the setting does nothing.')),
+      withStatus(st, el));
+  };
+  const sendRecRow = () => h('div', { class: 'set-row', 'data-set': 'send-rec' },
+    h('div', {}, h('b', {}, 'Send button sends the recording too'), h('div', { class: 'small muted' }, 'While a take is being recorded, the blue Send button (and Enter in an empty message box) sends it, as the mic\'s own send icon does. Off: only the mic sends it; Send sends what is typed.')),
+    seg('Send button sends the recording too', sendSendsRecording(), (on) => setSendSendsRecording(on)));
+  const voiceOnlyRow = () => (!o.voiceOnly ? null : h('div', { class: 'set-row', 'data-set': 'voice-only' },
+    h('div', {}, h('b', {}, 'Voice-only mode'), h('div', { class: 'small muted' }, 'One big button: tap to talk, tap again to send; the reply is spoken and shown small. Made for a phone (its switch is in the top bar there); also in the ⋯ menu. "Full panel" goes back.')),
+    h('button', { type: 'button', onclick: () => (dlg?.close(), o.voiceOnly(true)) }, icon('audio-lines'), 'Open')));
+
   // The phone's live view in review mode (item 85, web/phonekeys.js): ↑ ↓ PgUp PgDn scroll the phone. This browser's.
   const phoneKeysRow = () => h('div', { class: 'set-row cl-phonekeys', 'data-set': 'phone-keys' },
     h('div', {}, h('b', {}, 'Phone scroll keys'), h('div', { class: 'small muted' }, `With your phone's live view in review mode or full screen, ↑ ↓ and PageUp / PageDown (the clicker's ▲ ▼ too) scroll inside the phone: a short swipe per arrow, about a screen per page key. ← → and keys mapped to other actions (approve, changes …) keep their meaning. The view shows "${HINT}" while it is on. Off: they do what they do on any other item.`)),
@@ -455,6 +484,7 @@ export function openSettings(o, tab = 'clicker') {
     // The game controller's remap screen (web/gamepad.js, item 98).
     h('section', { class: 'set-sec', 'data-sec': 'gamepad' }, h('h3', {}, icon('gamepad-2'), 'Gamepad'), padEl),
     h('section', { class: 'set-sec' }, h('h3', {}, icon('tv'), 'Display'), tvRow(), compactRow()),
+    h('section', { class: 'set-sec', 'data-sec': 'voice' }, h('h3', {}, icon('mic'), 'Voice'), awakeRow(), sendRecRow(), voiceOnlyRow()),
     o.saveActivity ? h('section', { class: 'set-sec', 'data-sec': 'breaks' }, h('h3', {}, icon('clock'), 'Break reminders'), breaksEl) : null,
     h('section', { class: 'set-sec' }, h('h3', {}, icon('bot'), 'Watchdog'), wdEl),
     h('section', { class: 'set-sec', 'data-sec': 'about' }, h('h3', {}, icon('server'), 'About'), aboutEl),
@@ -484,6 +514,11 @@ export function openSettings(o, tab = 'clicker') {
   dlg.showModal();
   if (tab === 'display') body.querySelector('.seg button')?.focus();
   if (tab === 'gamepad') body.querySelector('[data-sec="gamepad"]')?.scrollIntoView({ block: 'start' });
+  if (tab === 'voice') {
+    const sec = body.querySelector('[data-sec="voice"]');
+    sec?.scrollIntoView({ block: 'start' });
+    sec?.querySelector('.seg button[aria-checked="true"]')?.focus({ preventScroll: true });
+  }
   if (tab === 'breaks') {
     const sec = body.querySelector('[data-sec="breaks"]');
     sec?.scrollIntoView({ block: 'start' });

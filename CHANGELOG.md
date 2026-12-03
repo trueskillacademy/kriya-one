@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Phones: screen kept awake (MV1)
+### Phones: screen kept awake, voice-only mode (MV1–MV2)
 
 - **Keep the screen awake** (MV1): the panel holds a Screen Wake Lock while a take is recorded or sent, the assistant
   works on what was said, or a reply is spoken, and for a minute after the last tap or key (5 minutes in voice-only
@@ -10,6 +10,16 @@
   it. Settings → Voice → **Keep screen awake**: Off, In use (the default), Always (while open and in front). A browser
   without the API (or plain http:// other than localhost) gets a no-op, and Settings says so. `web/wakelock.js` (the
   manager, tested with a fake `navigator.wakeLock`), `web/app/wake.js` (the wiring).
+- **Voice-only mode** (MV2, backlog B2): one large button over the whole panel: tap to talk, tap again to send; the
+  phase under it (`// listening · 0:04`, sending, thinking, speaking, not sent) with what a tap does now; the reply
+  spoken (also with the speaker button off) and the last exchange small below; Cancel (×) or a swipe down or sideways
+  drops the take; Repeat; **Full panel** goes back. From the bar's **Voice** switch on a phone, the ⋯ menu, or the
+  Settings menu; it opens again when the panel was left in it. Modelled on the Android app's voice screen.
+  `web/voiceonlylib.js` (the state machine), `web/app/voice-only.js`, `web/voiceonly.css`.
+- The voice's actions are shared: `voiceActions` in `web/app/talk.js` (start, send, cancel, toggle; also
+  `window.kriyaVoice`), used by Talk, the composer's mic and Send, voice-only mode and the keyboard shortcuts.
+- Settings gets a **Voice** section (this browser's: keep awake, Send, voice-only mode); the Settings menu (sliders)
+  links it as **Voice settings…**. Help → Talk and voice: Voice-only mode, Keeping the screen awake.
 
 ### Telegram (T-TG)
 

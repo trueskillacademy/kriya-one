@@ -81,6 +81,29 @@ the break reminders.
   waits. The Settings menu (sliders) has each cue and their volume.
 - With spoken replies on, approvals are announced: “Approval needed: …”.
 
+### Voice-only mode
+
+One large button and nothing else, for talking to the assistant on a phone (or anywhere): **tap to talk, tap again to
+send**. Under the button it says what is happening: *listening* (with the time), *sending*, *thinking* or *speaking*;
+the reply is spoken (even with the speaker button off) and the last exchange shows small below.
+
+- Open it with the **Voice** switch (audio-lines icon) in the top bar on a phone, the **⋯** menu → **Voice-only mode**,
+  or the Settings menu (sliders) → **Voice-only mode**. The panel opens in it again next time, until you leave it.
+- A tap while it thinks talks over it; a tap while it speaks stops the reply and starts a new take.
+- **Cancel** (×) under the button, or a swipe down or sideways, drops the take: nothing is sent. While a reply plays the
+  same button says **Stop**. **Repeat** says the last reply again.
+- **Full panel** (top right) goes back.
+
+### Keeping the screen awake
+
+On a phone the screen doesn't sleep while you are talking to the assistant: while a take is recorded or sent, while
+the assistant works on what you said, while a reply is spoken, and for a minute after you last touched the panel (5
+minutes in voice-only mode). In the background, or with the screen turned off yourself, it sleeps as usual.
+Settings menu (sliders) → **Voice settings…** → **Keep screen awake**: **Off**, **In use** (the default) or **Always**
+(as long as the panel is open and in front). It needs a browser with the Screen Wake Lock (Chrome, Edge and Samsung
+Internet on Android, Safari 16.4 and later on iPhone, Firefox 126 and later) and HTTPS; elsewhere it does nothing and
+Settings says so.
+
 ### Where speech runs
 
 Settings → **Voice & speech** → **Voice**:
@@ -112,7 +135,8 @@ pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The 
 
 The sliders button in the top bar opens a menu: **Voice audio** (compressed or WAV, for slow connections),
 **Failed recordings…** (voice messages that weren't sent: resend or save them), **Voice feedback** (the cues),
-**Updates** (read updates aloud, auto-play), **Hands-free**, **Clicker…**, **Clicker playground…**, **TV layout**, and
+**Updates** (read updates aloud, auto-play), **Hands-free**, **Voice-only mode**, **Voice settings…** (keep the screen
+awake, what Send does while recording), **Clicker…**, **Clicker playground…**, **TV layout**, and
 **Update / reload app**.
 
 ## Canvas

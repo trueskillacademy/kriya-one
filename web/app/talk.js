@@ -71,4 +71,24 @@ export function talkToItem() {
   );
 }
 
-$talk.onclick = () => (voice.state === 'rec' ? stopListening(true) : voice.state === 'idle' && talkToAssistant());
+/**
+ * The voice's shared actions (0.4.11): what every control that talks calls, so they all behave the same: the Talk
+ * button and the composer's mic, the composer's Send while recording (MV3), voice-only mode's big button and its ×
+ * (MV2), and the keyboard shortcuts. Each does nothing (and returns false) when it doesn't apply: start while a take
+ * runs, send or cancel with none. Also on window.kriyaVoice, for code that doesn't import this module.
+ *   start()   a take for the assistant (it cuts a reply being spoken)
+ *   send()    send the take being recorded (to whatever it is for: the assistant, or the item on screen)
+ *   cancel()  drop the take being recorded or sent: nothing is sent
+ *   toggle()  start, or send the take being recorded (the mic, Talk, F8)
+ *   state()   'idle' | 'rec' | 'busy'
+ */
+export const voiceActions = {
+  start: () => (voice.state === 'idle' ? (talkToAssistant(), true) : false),
+  send: () => (voice.state === 'rec' ? (void stopListening(true), true) : false),
+  cancel: () => (voice.state !== 'idle' ? (void stopListening(false), true) : false),
+  toggle: () => (voice.state === 'rec' ? voiceActions.send() : voiceActions.start()),
+  state: () => voice.state,
+};
+window.kriyaVoice = voiceActions;
+
+$talk.onclick = () => voiceActions.toggle();

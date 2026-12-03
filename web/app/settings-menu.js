@@ -17,11 +17,13 @@ import { S } from '/ui/app/state.js';
 import { $timers, activity, gotActivity } from '/ui/app/timers.js';
 import { aloudOn, autoOn, setAloud, setAutoOn } from '/ui/app/updates.js';
 import { toggleHandsFree, voiceEngine } from '/ui/app/voice-ui.js';
+import { setVoiceOnly } from '/ui/app/voice-only.js';
+import { wake } from '/ui/app/wake.js';
 
 // Voice settings: how recordings upload and spoken replies download. Compressed (Opus) is about a tenth of WAV up
 // and half of MP3 down, for slow connections.
 export const $voiceOpts = document.getElementById('btn-voice-opts');
-export const settings = (tab) => openSettings({ tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)) }, tab);
+export const settings = (tab) => openSettings({ tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)), wake: () => wake.state(), voiceOnly: (on) => setVoiceOnly(on) }, tab);
 let voMenu = null;
 function closeVoiceOpts() {
   voMenu?.remove();
@@ -58,6 +60,8 @@ function openVoiceOpts() {
       ? h('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(handsFree()), class: 'vo-opt vo-handsfree', onclick: () => (closeVoiceOpts(), toggleHandsFree()) },
           icon('check', 'tick'), h('span', { class: 'lp-label' }, 'Listen for my voice', h('small', {}, 'no button: talk any time and a pause sends it (voice in this browser, its VAD)')))
       : null,
+    h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-voice-only', onclick: () => (closeVoiceOpts(), setVoiceOnly(true)) }, icon('audio-lines'), h('span', { class: 'lp-label' }, 'Voice-only mode', h('small', {}, 'one big button: tap to talk, tap again to send'))),
+    h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-voice-settings', onclick: () => (closeVoiceOpts(), settings('voice')) }, icon('mic'), h('span', { class: 'lp-label' }, 'Voice settings…', h('small', {}, 'keep the screen awake, what Send does while recording'))),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt', onclick: () => (closeVoiceOpts(), settings('clicker')) }, icon('presentation'), h('span', { class: 'lp-label' }, 'Clicker…', h('small', {}, 'learn your presenter\'s buttons'))),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt', onclick: () => (closeVoiceOpts(), openPlayground({ toast })) }, icon('crosshair'), h('span', { class: 'lp-label' }, 'Clicker playground…', h('small', {}, 'press a button: see what it would do, without running it'))),
     h('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(tvOn()), class: 'vo-opt', onclick: () => (closeVoiceOpts(), setTv(!tvOn())) }, icon('tv'), h('span', { class: 'lp-label' }, 'TV layout', h('small', {}, tvOn() ? 'on · canvas first, large type' : 'off · canvas first, large type, for a TV'))),
