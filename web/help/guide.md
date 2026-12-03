@@ -64,17 +64,20 @@ the break reminders.
 
 ### Talking
 
-- Press **Talk** (or **F8**, which works from anywhere, even while another box has the focus), speak, and press it
-  again to send. A live transcript shows while you talk.
-  F8 is the default: change it in ⋯ → **Keyboard shortcuts** (see [Keyboard shortcuts](#keyboard-shortcuts)).
+- Press **Talk** (or **Tab**, or **F8**), speak, and press it again to send. A live transcript shows while you talk.
+  **Tab** talks from the page, the panel's buttons and the message box (what you typed stays there); in other boxes,
+  dialogs, menus and canvas pages, and with Shift, Tab moves the focus as usual. **F8** works from anywhere, even
+  while another box has the focus. Change them in ⋯ → **Keyboard shortcuts** (see
+  [Keyboard shortcuts](#keyboard-shortcuts)); **F8 only** there gives Tab back to moving the focus.
 - **Esc** while recording cancels that recording.
 - While a recording runs, the blue **Send** button sends it too (as does the mic's own send icon, and Enter in an
   empty message box). To keep Send for typed text only, turn off Settings menu (sliders) → **Voice settings…** →
   **Send button sends the recording too**.
 - **Hands-free**: Settings menu (sliders) → **Listen for my voice**: talk any time and a pause sends it (voice in
   this browser only).
-- On a presentation clicker the main button (**Tab**) talks too, but only after the browser has seen one of the
-  clicker's own keys (▲ or ▼). On a normal keyboard Tab keeps moving the focus. See [Clicker](#clicker).
+- On a presentation clicker the main button (**Tab**) talks too (twice: about the item on screen). Once this browser
+  has seen the clicker's own keys (▲ or ▼), or a Kriya Host sends the clicker's presses, a press runs once: the
+  keyboard's Tab and the clicker's are never both run. See [Clicker](#clicker).
 
 ### Hearing replies
 
@@ -496,7 +499,8 @@ Clicker, where they are learned.
 
 | Key (default) | Does |
 |---|---|
-| **F8** | talk (from anywhere, even from a text box or a canvas page); press again to send |
+| **Tab** | talk (from the page, the panel's buttons or the message box); press again to send. Shift+Tab and Tab in other boxes, dialogs, menus and canvas pages move the focus |
+| **F8** | talk too (the second key: from anywhere, even from a text box or a canvas page); press again to send |
 | **Shift+F8** | talk about the item on screen (its approval, when one waits); press again to send |
 | **Esc** | cancel a recording (only while recording); also stops speaking, leaves Review mode, closes Help |
 | **Ctrl+←** / **Ctrl+→** | previous / next canvas tab (not while typing in a box: there they move by a word) |
@@ -506,9 +510,11 @@ Clicker, where they are learned.
 | **Ctrl+S** (**Cmd+S**) | save a file in the Memory view |
 | **F11** | full screen |
 
-Shortcuts never fire while you type in a text box, except the F-keys (they type nothing) and Esc for a recording.
-Why not **Tab** to talk? Tab moves the focus from button to button, which keyboard and screen-reader users need; a
-presentation clicker's Tab still talks once the browser has seen the clicker. On a Mac, Control+← / → switch desktops
+Shortcuts never fire while you type in a text box, except the F-keys (they type nothing), Esc for a recording and
+Tab in the message box. **Tab** to talk: Tab also moves the focus from button to button, which keyboard and
+screen-reader users need. If you use it that way, press **F8 only (Tab moves the focus)** in ⋯ → Keyboard shortcuts:
+F8 then talks and sends, and Tab is focus navigation again (**Reset all** brings Tab back). If you had chosen your own
+talk key before, it stays as it was. On a Mac, Control+← / → switch desktops
 unless that is turned off in System Settings → Keyboard → Shortcuts → Mission Control; pick other keys if so.
 
 If you start voice messages with the mouse a few times, a small tip says which key does it (at most once a day, on a

@@ -15,8 +15,8 @@ export const STEPS = [
   {
     id: 'talk',
     title: 'Talk instead of typing',
-    text: 'Press Talk (or F8, from anywhere), speak, then press it again to send. What you say gets a spoken reply; the speaker button next to Talk turns spoken replies off.',
-    keys: ['F8'],
+    text: 'Press Talk (or Tab, or F8 from anywhere), speak, then press it again to send. What you say gets a spoken reply; the speaker button next to Talk turns spoken replies off.',
+    keys: ['Tab', 'F8'],
     prompt: 'In two sentences, tell me how I can talk to you hands-free.',
     more: 'talk-and-voice',
     alt: 'The Talk button in the top bar, highlighted.',

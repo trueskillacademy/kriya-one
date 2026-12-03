@@ -13,7 +13,8 @@ import { onScreen } from '/ui/onscreen.js';
 import { initPhoneKeys } from '/ui/phonekeys.js';
 import { initReview, pointApi } from '/ui/review.js';
 import { comboLabel } from '/ui/shortcuts-map.js';
-import { getShortcuts, initShortcuts, isMac, noteTalkStart } from '/ui/shortcuts.js';
+import { getShortcuts, initShortcuts, isMac, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
+import { setTalkKeys } from '/ui/composermic.js';
 import { openShortcuts } from '/ui/shortcutsui.js';
 import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
@@ -31,7 +32,7 @@ import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { settings } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
-import { cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
+import { $talk, cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
 import { setVoiceOnly } from '/ui/app/voice-only.js';
 import { activityBeat } from '/ui/app/timers.js';
 import { playUpdates } from '/ui/app/updates.js';
@@ -130,6 +131,16 @@ export function wireControls() {
     openShortcuts: () => void openShortcuts({ openClicker: () => settings('clicker') }),
   });
   onTalkStart(noteTalkStart);
+  // The Talk button's and the mic's tooltips name the keyboard's talk keys as set (KB5: "Tab or F8").
+  const talkHint = () => {
+    const k = talkKeysText();
+    $talk.dataset.keys = k;
+    $talk.dataset.title = `Talk to the assistant (${k ? `${k}, ` : ''}or press the clicker)`;
+    $talk.title = $talk.dataset.title;
+    setTalkKeys(k);
+  };
+  talkHint();
+  onShortcuts(talkHint);
   initClicker(pokedClicker({ talkToAssistant, talkToItem, step, repeat: () => (isSpeaking() ? stopSpeaking() : repeatSpoken()), cancel: cancelAll, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, scroll: reviewScroll, approve: approveOnScreen, changes: changesOnScreen, playUpdates: () => (S.updates.length ? playUpdates() : toast('No updates waiting')), volume: createMusicVolume({ items: () => S.canvas.items, focus: () => S.canvas.focus, api }), dictate: () => openDictation(), dictating, dictateAction }));
   // The gamepad (web/gamepad.js, item 98): the same functions as the clicker's, plus the chat's and the canvas's scrolling.
   initGamepad({ talkToAssistant, talkToItem, step, toast, point: pointApi, reviewMode: () => setReviewMode(!reviewOn(), true), reviewing: () => reviewOn() && !!frame, approve: approveOnScreen, changes: changesOnScreen, frame: () => frame, item: () => S.canvas.items.find((i) => i.id === frame?.itemId), dictating, dictateAction, settings: (tab) => settings(tab), poke: () => activityBeat.poke() });

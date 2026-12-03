@@ -22,6 +22,17 @@ test('a map is saved cleaned, read back, removed', () => {
   assert.deepEqual(S.read(), { overrides: null });
 });
 
+test('a v1 file (0.4.10-dev.4) reads migrated: no talk key saved → Tab + F8; a custom one stays alone (KB5)', () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ v: 1, overrides: { repeat: { key: 'F4' } } }));
+  assert.deepEqual(S.read(), { overrides: { repeat: { key: 'F4' } } });
+  fs.writeFileSync(file, JSON.stringify({ v: 1, overrides: { talk: { key: 'F2' } } }));
+  assert.deepEqual(S.read(), { overrides: { talk: { key: 'F2' }, talk2: null } });
+  S.write({ overrides: { talk: { key: 'F2' }, talk2: null } });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).v, 2);
+  S.remove();
+});
+
 test('refused: not a map, too large; a broken file reads as off', () => {
   assert.throws(() => S.write({ overrides: [] }), /overrides/);
   assert.throws(() => S.write('x'), /overrides/);

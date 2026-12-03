@@ -646,6 +646,19 @@ export function setKeyboardHook(hook) {
   keyboardHook = hook;
   announceCanvasKeys();
 }
+/**
+ * A keyboard shortcut's key the clicker should run instead (web/shortcuts.js, KB5: Tab, the presenter's presentation
+ * button and now the keyboard's talk key): a key the clicker map binds (not a `global` one) that may come from a
+ * presenter this browser gets itself, a seen one with no Kriya Host or bridge holding it (the clicker's press / double
+ * press then decides, once), or one a non-seizing Kriya Host clicker sends too (its copy acts; the browser's keeps its
+ * meaning). With a Kriya Host or a bridge holding the presenter, the browser's Tab is the keyboard's: false.
+ */
+export function clickerTakesKey(e) {
+  const m = matchKey(active(), e);
+  if (!m || m.global) return false;
+  if (localDup(e)) return true;
+  return seen && !canvasKeysOff();
+}
 /** A key event the clicker map binds as the keyboard's own key (F8: a `global` binding), outside review layers. */
 export const isClickerKeyboardKey = (e) => !!matchKey(active(), e)?.global;
 export { announceKeys as clickerKeysAnnounce };

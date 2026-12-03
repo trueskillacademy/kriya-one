@@ -13,7 +13,7 @@
 import { icon } from './icons.js';
 
 export const MIC_STATES = ['ready', 'loading', 'listening', 'transcribing'];
-const LABEL = { ready: 'Talk to the assistant (F8)', loading: 'Voice is loading', listening: 'Listening: tap to send', transcribing: 'Transcribing…' };
+const LABEL = { ready: 'Talk to the assistant (Tab or F8)', loading: 'Voice is loading', listening: 'Listening: tap to send', transcribing: 'Transcribing…' };
 
 let btn = null;
 let pub = { state: 'ready', progress: null, why: '' }; // setMicState's
@@ -53,6 +53,12 @@ export function setMicState(state, progress, why) {
 /** app.js: the recorder's state (voice.state 'idle' | 'rec' | 'busy'). */
 export function micVoiceState(voiceState) {
   own = voiceState === 'rec' ? 'listening' : voiceState === 'busy' ? 'transcribing' : 'ready';
+  draw();
+}
+/** The keyboard's talk keys for the tooltip ("Tab or F8"; web/shortcuts.js talkKeysText), '' for none. */
+export function setTalkKeys(text) {
+  LABEL.ready = text ? `Talk to the assistant (${text})` : 'Talk to the assistant';
+  if (btn) btn.dataset.state = '';
   draw();
 }
 /** What the mic shows now (for tests and the voice code). */

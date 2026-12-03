@@ -93,10 +93,10 @@ test('Getting started: 10 steps, short, each with a prompt, a WebP screenshot an
     assert.equal(img.subarray(8, 12).toString('latin1'), 'WEBP', `${s.id}.webp is WebP`);
     assert.ok(img.length < 200 * 1024, `${s.id}.webp is optimised (${img.length} bytes)`);
   }
-  // The talk shortcut is F8 (web/clicker-map.js DEFAULT_BINDINGS: global); Tab is the clicker's, not the keyboard's.
+  // The talk shortcut is Tab, F8 the second key (KB5; web/shortcuts-map.js DEFAULTS); F8 is still the clicker map's global key.
   const talk = STEPS.find((s) => s.id === 'talk')!;
-  assert.match(talk.text, /F8/);
-  assert.deepEqual(talk.keys, ['F8']);
+  assert.match(talk.text, /Tab.*F8/);
+  assert.deepEqual(talk.keys, ['Tab', 'F8']);
   const map = fs.readFileSync(path.join(REPO, 'web', 'clicker-map.js'), 'utf8');
   assert.match(map, /input: key\('F8'\), gesture: 'press', action: 'talk', global: true/, 'F8 is still the global talk key');
 });

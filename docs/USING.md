@@ -128,7 +128,7 @@ Speech uses two services you run on this machine or your network: a speech-to-te
 server (TTS). Set them up in the launchpad under **Settings → Services** (kind `asr` and `tts`); until then voice is
 off. The header shows when either is offline.
 
-- **🎙 Talk** (or F8): speak to the assistant. A live transcript previews while you talk; one full pass gives the
+- **🎙 Talk** (or Tab, or F8): speak to the assistant. A live transcript previews while you talk; one full pass gives the
   final text when you stop.
 - **🔊 Spoken replies**: what you say gets a spoken answer. The master starts replies to spoken messages with a
   `SAY:` line, which the TTS service reads out. Approval requests are announced. Typing makes the conversation silent again.
