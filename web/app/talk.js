@@ -79,12 +79,16 @@ const startListeners = new Set();
 /** f(via) after a voice message for the assistant started. */
 export const onTalkStart = (f) => (startListeners.add(f), () => startListeners.delete(f));
 
-/** Talk / send: idle starts a voice message for the assistant, recording sends it, finishing waits. */
-export function toggleTalk(via = 'other') {
-  if (voice.state === 'rec') return void stopListening(true);
-  if (voice.state !== 'idle') return;
+/** Start a voice message for the assistant when idle (true when it started); `via` goes to onTalkStart. */
+export function startTake(via = 'other') {
+  if (voice.state !== 'idle') return false;
   talkToAssistant();
   startListeners.forEach((f) => f(via));
+  return true;
+}
+/** Talk / send: idle starts a voice message for the assistant, recording sends it, finishing waits. */
+export function toggleTalk(via = 'other') {
+  return voice.state === 'rec' ? sendTake() : startTake(via);
 }
 /** Answer: the same about the item on screen. */
 export function toggleAnswer() {
@@ -115,4 +119,24 @@ export function talkClick(e) {
   lastPointer = '';
   toggleTalk(via);
 }
+/**
+ * The same actions under the names voice-only mode and the composer use (0.4.11 MV1–MV3): aliases of the functions
+ * above, so the Talk button, the composer's mic, the blue Send while recording, voice-only mode's big button and its ×,
+ * and the keyboard shortcuts all start, send and cancel through one path. Each does nothing (and returns false) when it
+ * doesn't apply. Also on window.kriyaVoice, for code that doesn't import this module.
+ *   start(via?)   a take for the assistant (it cuts a reply being spoken)
+ *   send()        send the take being recorded (to whatever it is for: the assistant, or the item on screen)
+ *   cancel()      drop the take being recorded or sent: nothing is sent
+ *   toggle(via?)  start, or send the take being recorded (the mic, Talk, F8)
+ *   state()       'idle' | 'rec' | 'busy'
+ */
+export const voiceActions = {
+  start: startTake,
+  send: sendTake,
+  cancel: cancelTake,
+  toggle: toggleTalk,
+  state: () => voice.state,
+};
+window.kriyaVoice = voiceActions;
+
 $talk.onclick = talkClick;

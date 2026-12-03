@@ -26,6 +26,30 @@
 - web/app/talk.js: shared voice actions `toggleTalk(via)`, `toggleAnswer`, `sendTake`, `cancelTake`, `onTalkStart`
   for the Talk button, the keyboard and the phone's voice-only mode.
 
+### Phones: screen kept awake, voice-only mode, Send sends a recording (MV1–MV3)
+
+- **Keep the screen awake** (MV1): the panel holds a Screen Wake Lock while a take is recorded or sent, the assistant
+  works on what was said, or a reply is spoken, and for a minute after the last tap or key (5 minutes in voice-only
+  mode); it is let go when idle or hidden and asked for again when the page is back in front or the system released
+  it. Settings → Voice → **Keep screen awake**: Off, In use (the default), Always (while open and in front). A browser
+  without the API (or plain http:// other than localhost) gets a no-op, and Settings says so. `web/wakelock.js` (the
+  manager, tested with a fake `navigator.wakeLock`), `web/app/wake.js` (the wiring).
+- **Voice-only mode** (MV2, backlog B2): one large button over the whole panel: tap to talk, tap again to send; the
+  phase under it (`// listening · 0:04`, sending, thinking, speaking, not sent) with what a tap does now; the reply
+  spoken (also with the speaker button off) and the last exchange small below; Cancel (×) or a swipe down or sideways
+  drops the take; Repeat; **Full panel** goes back. From the bar's **Voice** switch on a phone, the ⋯ menu, or the
+  Settings menu; it opens again when the panel was left in it. Modelled on the Android app's voice screen.
+  `web/voiceonlylib.js` (the state machine), `web/app/voice-only.js`, `web/voiceonly.css`.
+- **Send sends the recording** (MV3): while a take is recorded, the blue Send button sends it too (and Enter in an
+  empty message box), on a phone and a PC; Settings → Voice → **Send button sends the recording too** (on by default;
+  off: only the mic sends it). Send's tooltip says "Send the recording" while it does.
+- The voice's actions are shared: `voiceActions` in `web/app/talk.js` (start, send, cancel, toggle; also
+  `window.kriyaVoice`) are aliases of the keyboard's `startTake` / `sendTake` / `cancelTake` / `toggleTalk`, so Talk,
+  the composer's mic and Send, voice-only mode's button and ×, and F8 / Esc all go through the same functions. The
+  keyboard tip (KB3) never shows in voice-only mode.
+- Settings gets a **Voice** section (this browser's: keep awake, Send, voice-only mode); the Settings menu (sliders)
+  links it as **Voice settings…**. Help → Talk and voice: Voice-only mode, Keeping the screen awake.
+
 ### Telegram (T-TG)
 
 - Settings → Devices → **Telegram**: talk to the assistant from Telegram with your own bot. Paste the token from

@@ -26,6 +26,9 @@ export const S = {
   // off until desk.resume, and nothing plays by itself meanwhile.
   speakOn: true,
   deskPaused: false,
+  // Voice-only mode (voice-only.js, 0.4.11 MV2): one big button over the panel; replies are spoken there even with the
+  // speaker button off (not while the desk paused the voice).
+  voiceOnly: false,
 };
 try {
   S.speakOn = localStorage.getItem('upa.speak') !== '0';

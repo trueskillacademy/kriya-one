@@ -32,6 +32,7 @@ import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { settings } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
 import { cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
+import { setVoiceOnly } from '/ui/app/voice-only.js';
 import { activityBeat } from '/ui/app/timers.js';
 import { playUpdates } from '/ui/app/updates.js';
 
@@ -96,7 +97,7 @@ export function wireControls() {
   // switch, restart, stop, settings, logs).
   // VS Code on the canvas follows this panel's theme (web/vscodepicker.js).
   syncVsCodeTheme(api);
-  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) }], () => (S.mode === 'one' ? oneAppControls() : []));
+  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) }, { id: 'voice-only', icon: 'audio-lines', label: 'Voice-only mode', on: S.voiceOnly, run: () => setVoiceOnly(!S.voiceOnly) }], () => (S.mode === 'one' ? oneAppControls() : []));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
   // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.
   initAudioRender({ tab: ORIGIN });

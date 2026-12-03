@@ -17,7 +17,7 @@ const EARLY_MS = 5 * 60_000;
 export function speakEarly(e) {
   if (!S.loaded || typeof e.say !== 'string' || !e.say.trim()) return;
   const m = { role: 'assistant', text: e.say, meta: { ...(e.meta ?? {}), say: e.say } };
-  const ctx = { origin: ORIGIN, speakOn: S.speakOn, voiceTurn: S.voiceTurn, hidden: document.visibilityState === 'hidden' || !focusSpeaks(), lastSent, now: Date.now(), windowMs: (S.config.replyWindow ?? 60) * 1000 };
+  const ctx = { origin: ORIGIN, speakOn: S.speakOn || (S.voiceOnly && !S.deskPaused), voiceTurn: S.voiceTurn, hidden: document.visibilityState === 'hidden' || !focusSpeaks(), lastSent, now: Date.now(), windowMs: (S.config.replyWindow ?? 60) * 1000 };
   if (!autoRead(m, ctx)) return;
   early = { say: e.say, at: Date.now() };
   void speak(e.say);
@@ -35,7 +35,7 @@ export function speakNew(m) {
   // Item 78: a panel whose agent isn't on screen in the launchpad says nothing by itself (web/voicefocus.js), except
   // an approval that needs the user.
   const approval = m.meta?.kind === 'approval' && m.meta.approval?.status === 'pending';
-  const ctx = { origin: ORIGIN, speakOn: S.speakOn, voiceTurn: S.voiceTurn, hidden: document.visibilityState === 'hidden' || (!approval && !focusSpeaks()), lastSent, now: Date.now(), windowMs: (S.config.replyWindow ?? 60) * 1000 };
+  const ctx = { origin: ORIGIN, speakOn: S.speakOn || (S.voiceOnly && !S.deskPaused), voiceTurn: S.voiceTurn, hidden: document.visibilityState === 'hidden' || (!approval && !focusSpeaks()), lastSent, now: Date.now(), windowMs: (S.config.replyWindow ?? 60) * 1000 };
   if (!autoRead(m, ctx)) {
     // Said in a turn someone else asked for (another tab, the phone): theirs to speak. Repeat still plays it here
     // (the server has the audio already). A background update waits for the updates pill.

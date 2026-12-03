@@ -46,6 +46,9 @@ import '/ui/chatcap.js';
 import '/ui/audiorender.js';
 import '/ui/voicestatus.js';
 import '/ui/voice.js';
+import '/ui/voiceprefs.js';
+import '/ui/wakelock.js';
+import '/ui/voiceonlylib.js';
 
 // The panel's own modules, lowest layer first. Loading one draws its own buttons and registers its painters and
 // views; what listens on the window, starts a timer or asks the server is started below, in order.
@@ -72,6 +75,8 @@ import '/ui/app/read-aloud.js';
 import '/ui/app/chat.js';
 import { startReviewMode } from '/ui/app/review-mode.js';
 import { wireVoice } from '/ui/app/voice-ui.js';
+import { wireWake } from '/ui/app/wake.js';
+import { wireVoiceOnly } from '/ui/app/voice-only.js';
 import '/ui/app/settings-menu.js';
 import { wireControls } from '/ui/app/controls.js';
 import { boot } from '/ui/app/boot.js';
@@ -82,9 +87,11 @@ startTimers(); // the usage timers: the first look at today's activity
 wireControls(); // the ⋯ menu, voice focus, approvals by voice, the clicker, the gamepad, the scroll keys, Point & say
 watchIdle(); // input anywhere is activity; idle, the focus comes back to the panel
 wireVoice(); // the listening pill, the voice chip, the voice check
+wireWake(); // keep the screen awake while the voice is in use (Screen Wake Lock)
 wireCues(); // the cues after a send; audio unlocks on the first gesture
 wireUpdates(); // auto-play follows the voice and the window's focus
 hydrateIcons();
 applyTv();
 startReviewMode(); // its keys; review mode right away when this browser was in it
+wireVoiceOnly(); // voice-only mode: again when this browser was left in it
 boot(); // the state, then the live stream

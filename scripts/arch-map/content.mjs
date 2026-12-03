@@ -82,7 +82,7 @@ export const WEB_GROUPS = [
   ['kit/', 'The building blocks: button, chip, toggle, tabs, cards, form rows, dialog, toast…', (p) => p.startsWith('kit/')],
   ['app/', 'The panel (chat + canvas), one module per feature', (p) => p.startsWith('app/') || p === 'app.js' || p === 'index.html' || p === 'style.css'],
   ['one/', 'Kriya One: first-run setup and Settings, one module per card', (p) => p.startsWith('one/') || /^one[-.]/.test(p) || /^onechrome|^onevoice/.test(p)],
-  ['voice', 'Speech: recording, playing, models in the browser, hands-free', (p) => /^(voice|browservoice|miclevel|cue|composermic|speakrule|audiorender|rec-worklet|dictate)/.test(p)],
+  ['voice', 'Speech: recording, playing, models in the browser, hands-free', (p) => /^(voice|browservoice|miclevel|cue|composermic|speakrule|audiorender|rec-worklet|dictate|wakelock)/.test(p)],
   ['devices', 'Clicker, gamepad, phone keys, desktop', (p) => /^(clicker|gamepad|padgate|phonekeys|desk|onscreen|pagescroll|browserscroll|canvaskeys)/.test(p)],
   ['canvas + review', 'The canvas frame, the page bridge, Point & say, approvals', (p) => /^(canvasframe|bridge|review|pendingapprovals|browserhandoff|chatcap)/.test(p)],
   ['help/', 'The in-app guide', (p) => p.startsWith('help/')],
