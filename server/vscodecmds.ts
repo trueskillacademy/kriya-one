@@ -11,6 +11,7 @@
 //   - opening another folder or window (code_open picks the folder, from the folders the assistant may see), closing
 //     or quitting VS Code;
 //   - git push / publish / sync / clone (outward: the assistant does that from its own shell, where the guard asks);
+//   - running a task or an npm script (a shell command outside the assistant's shell and its guard);
 //   - opening an outside URL, VS Code's internal commands (`_…`) and `runCommands` (one command per code_run, so each
 //     is checked and logged).
 // File arguments ({"$uri": "/abs/path"}) must be in the folders the assistant may see (the caller checks them with the
@@ -50,6 +51,9 @@ export const DENY: { re: RegExp; why: string }[] = [
     why: 'VS Code stays on the folder code_open gave it: use code_open({folder}) for another one; windows are for the user',
   },
   { re: /^git\.(push|pushTo|pushForce|pushWithTags|pushTags|publish|sync|syncRebase|clone|cloneRecursive|addRemote|removeRemote)/i, why: 'pushing, publishing, syncing or cloning reaches outside: do it from your own shell, where the guard asks the user' },
+  // A task (.vscode/tasks.json) or an npm script is a shell command run by VS Code, outside the assistant's own shell
+  // (its guard, its approvals): refused like terminal typing, whatever the setting (red team 0.4.11).
+  { re: /^workbench\.action\.tasks\.(?!showTasks$|configureTaskRunner$|configureDefault(Build|Test)Task$|openUserTasks$|openWorkspaceFileTasks$)|^workbench\.action\.terminal\.runTask|^npm\.run/, why: 'tasks and npm scripts are shell commands: run them from your own shell, where the guard applies' },
   { re: /^workbench\.action\.url\.openUrl$|^workbench\.action\.(openIssueReporter|reportIssue|installCommandLine|uninstallCommandLine|configureRuntimeArguments|configureLocale|configureLocalePlatform)$/, why: 'this reaches outside VS Code or changes how it starts: it is for the user' },
 ];
 
