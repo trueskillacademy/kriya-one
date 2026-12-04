@@ -279,7 +279,7 @@ call, `host/tsserve.go`), as the machine's user, when an agent starts; and remov
 `host/` is a small Go program with no dependencies (a minimal WebSocket client on net/http, archive/tar).
 `host/build.sh` builds linux/darwin/windows × amd64/arm64 into `launchpad/host-dist/` with a local Go, or the
 `golang` image through Docker; the launchpad image builds them in its own stage (`launchpad/Dockerfile`). Go unit
-tests: `cd host && go test ./...` (or `docker run --rm -v "$PWD/host":/src -w /src golang:1.24-alpine go test ./...`).
+tests: `cd host && go test ./...` (or `docker run --rm -v "$PWD/host":/src -w /src golang:1.26-alpine go test ./...`).
 The launchpad side: `launchpad/test/tar.test.ts`, `launchpad/test/hostlink-readiness.test.ts` and
 `launchpad/test/hostlink.test.ts` (a real launchpad in container mode, the real binary joining with a throwaway HOME, a
 job run by the fake claude, the folder in and back, revoke; a second machine without tmux running a Claude Code job

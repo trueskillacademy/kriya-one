@@ -4,7 +4,7 @@
 //   npm run ci:local                     (= node scripts/ci-local.mjs)
 // 1. lint          npm run lint (tsc ×2, lint-js, lint-kit, lint-imports, and shellcheck: lint-sh)
 // 2. go            host/: go vet and go build for linux, darwin, windows × amd64, arm64, and go test (this machine's
-//                  platform); a local Go, else the golang:1.24 image through Docker
+//                  platform); a local Go, else the golang:1.26 image through Docker
 // 3. modern-web    the Modern Web Guidance legacy scan of web/ (the version ci.yml pins): findings are warnings
 // 4. tests         the whole suite under coverage (scripts/coverage.mjs run all: the load-aware runner, one merged
 //                  report, the baseline comparison as warnings), then the coverage floor (total lines)
@@ -125,10 +125,10 @@ async function go() {
     const cache = path.join(REPO, 'node_modules', '.cache', 'ci-local-go');
     fs.mkdirSync(cache, { recursive: true });
     r = await run('go', 'docker', ['run', '--rm', '-u', `${process.getuid()}:${process.getgid()}`, '-v', `${path.join(REPO, 'host')}:/src:ro`, '-v', `${path.join(REPO, 'deploy', 'one', 'panel')}:/panel:ro`, '-e', 'PANEL=/panel', '-v', `${cache}:/cache`, '-w', '/src',
-      '-e', 'HOME=/tmp', '-e', 'GOCACHE=/cache/build', '-e', 'GOMODCACHE=/cache/mod', '-e', 'GOFLAGS=-buildvcs=false', '-e', 'GOTOOLCHAIN=local', 'golang:1.24', 'sh', '-c', script]);
+      '-e', 'HOME=/tmp', '-e', 'GOCACHE=/cache/build', '-e', 'GOMODCACHE=/cache/mod', '-e', 'GOFLAGS=-buildvcs=false', '-e', 'GOTOOLCHAIN=local', 'golang:1.26', 'sh', '-c', script]);
   }
   const tests = r.out.match(/^(ok|FAIL)\s+\S+.*$/gm)?.join('; ') ?? '';
-  step('go', r.code === 0, r.ms, r.code === 0 ? `vet + build ${TARGETS.length} targets, test (${local ? 'local Go' : 'golang:1.24 in Docker'}): ${tests}` : `failed: see logs/go.log\n${clip(r.out, 2000)}`);
+  step('go', r.code === 0, r.ms, r.code === 0 ? `vet + build ${TARGETS.length} targets, test (${local ? 'local Go' : 'golang:1.26 in Docker'}): ${tests}` : `failed: see logs/go.log\n${clip(r.out, 2000)}`);
 }
 
 // ---------------------------------------------------------------- 3. modern-web

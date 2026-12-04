@@ -16,5 +16,5 @@ script='set -e; for t in '"$targets"'; do os=${t%/*}; arch=${t#*/}; ext=; [ "$os
 if command -v go >/dev/null 2>&1; then
   cd "$here" && sh -c "$(echo "$script" | sed "s#/out/#$out/#g")"
 else
-  docker run --rm -v "$here":/src:ro -v "$out":/out -w /src -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gocache/mod -e GOFLAGS=-buildvcs=false -u "$(id -u):$(id -g)" golang:1.24-alpine sh -c "$script"
+  docker run --rm -v "$here":/src:ro -v "$out":/out -w /src -e GOCACHE=/tmp/gocache -e GOMODCACHE=/tmp/gocache/mod -e GOFLAGS=-buildvcs=false -u "$(id -u):$(id -g)" golang:1.26-alpine sh -c "$script"
 fi

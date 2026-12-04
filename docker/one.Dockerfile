@@ -6,7 +6,7 @@
 #   docker build -f docker/one.Dockerfile --build-arg BASE=<agent image> -t kriya-one:local .
 # (the repository is the context; docker/one.Dockerfile.dockerignore lets in only what this file copies).
 ARG BASE=kriya-agent:one-base
-ARG GO_IMAGE=golang:1.24-alpine
+ARG GO_IMAGE=golang:1.26-alpine
 
 # Kriya Host (server/onehosts.ts, server/hosts/): the kriya-host program for every OS and architecture, which Kriya One serves
 # at /host/bin/ for Settings → Machines → Add a machine. Go cross-compiles, so this stage runs on the builder's own
