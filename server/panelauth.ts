@@ -56,8 +56,19 @@ export function panelPage(req: http.IncomingMessage, html: string): { html: stri
   const meta = mayIssue(req) ? `<meta name="upa-panel" content="${issue()}">` : '';
   return {
     html: meta ? html.replace(/<head>/i, `<head>\n${meta}`) : html,
-    headers: { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'noopener-allow-popups', 'content-security-policy': PANEL_CSP },
+    headers: { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'noopener-allow-popups', 'content-security-policy': PANEL_CSP + frameAncestors() },
   };
+}
+
+/**
+ * Who may frame the panel page (red team 0.4.11): UPA_FRAME_ANCESTORS, e.g. "'self' https://launchpad.example:18800"
+ * (the launchpad's origins). Unset: no frame-ancestors (the launchpad frames the panel from an origin this server
+ * doesn't know); web/panelauth.js then drops the token of a panel framed deeper than one level or by its own canvas
+ * origin. Sources other than 'self', 'none' and plain origins are left out.
+ */
+export function frameAncestors(env = process.env): string {
+  const list = String(env.UPA_FRAME_ANCESTORS ?? '').split(/\s+/).filter((s) => s === "'self'" || s === "'none'" || /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(s));
+  return list.length ? `; frame-ancestors ${list.join(' ')}` : '';
 }
 
 // web/kit/bootguard.js goes INTO the page (renderIndex, renderOne): a guard loaded as a file of its own is lost with
