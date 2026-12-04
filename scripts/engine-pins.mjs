@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// The macOS installer's engine pins (deploy/one/install.sh: COLIMA_*, LIMA_*, DOCKER_CLI_*), checked against what each
-// project publishes. Bumped per release like the harness pins (docs/RELEASING.md step 1c). Needs the network; nothing
+// The installer's own-engine pins (deploy/one/install.sh: macOS COLIMA_*, LIMA_*, DOCKER_CLI_*; Linux DOCKER_LINUX_*,
+// DOCKER_EXTRAS_*), checked against what each project publishes. Bumped per release like the harness pins (docs/RELEASING.md step 1c). Needs the network; nothing
 // here pushes or publishes.
 //
-//   node scripts/mac-engine-pins.mjs           every pinned sha256 equals the project's own published checksum for that
+//   node scripts/engine-pins.mjs               every pinned sha256 equals the project's own published checksum for that
 //                                              version and file (Colima's .sha256sum, Lima's SHA256SUMS, Docker's
-//                                              .sha256); also says when a newer release is out. Exit 1 on a mismatch.
-//   node scripts/mac-engine-pins.mjs --bump    the newest releases' versions and published checksums written into
+//                                              .sha256 files); also says when a newer release is out. Exit 1 on a mismatch.
+//   node scripts/engine-pins.mjs --bump        the newest releases' versions and published checksums written into
 //                                              install.sh (then: THIRD_PARTY_LICENSES.md, CHANGELOG, a real-Mac test,
 //                                              docs/kriya-one/MAC-TEST.md)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SH = join(root, 'deploy/one/install.sh');
+const LINUX = [
+  { pin: 'X86_64', dir: 'x86_64' },
+  { pin: 'AARCH64', dir: 'aarch64' },
+];
 const ARCHES = [
   { pin: 'ARM64', colima: 'arm64', lima: 'arm64', docker: 'aarch64' },
   { pin: 'X86_64', colima: 'x86_64', lima: 'x86_64', docker: 'x86_64' },
@@ -53,6 +57,14 @@ const SOURCES = {
   },
 };
 
+/** Linux: Docker's static binaries and rootless extras, one version (DOCKER_LINUX_VERSION), two files per arch. */
+const dockerLinuxLatest = async () => {
+  const page = await text('https://download.docker.com/linux/static/stable/x86_64/');
+  const vs = [...page.matchAll(/docker-rootless-extras-(\d+\.\d+\.\d+)\.tgz"/g)].map((m) => m[1]);
+  return vs.sort((x, y) => x.localeCompare(y, 'en', { numeric: true })).at(-1);
+};
+const dockerLinuxSha = async (v, a, f) => shaIn(await text(`https://download.docker.com/linux/static/stable/${a.dir}/${f}-${v}.tgz.sha256`), `${f}-${v}.tgz`);
+
 let sh = readFileSync(SH, 'utf8');
 const pin = (k) => sh.match(new RegExp(`^${k}=(\\S+)$`, 'm'))?.[1] ?? '';
 const bump = process.argv.includes('--bump');
@@ -78,6 +90,30 @@ for (const [k, src] of Object.entries(SOURCES)) {
   if (bump) {
     sh = sh.replace(new RegExp(`^${k}_VERSION=\\S+$`, 'm'), `${k}_VERSION=${v}`);
     console.log(`${k}: ${pinned} → ${v}`);
+  }
+}
+{
+  const pinned = pin('DOCKER_LINUX_VERSION');
+  const latest = await dockerLinuxLatest();
+  const v = bump ? latest : pinned;
+  if (!bump && latest && latest !== pinned) console.log(`DOCKER_LINUX: ${pinned} pinned, ${latest} is out (--bump takes it)`);
+  for (const a of LINUX) {
+    for (const [k, f] of [['DOCKER_LINUX', 'docker'], ['DOCKER_EXTRAS', 'docker-rootless-extras']]) {
+      const want = await dockerLinuxSha(v, a, f);
+      const key = `${k}_SHA256_${a.pin}`;
+      if (!want) {
+        console.log(`${key} ${v}: no published checksum found`);
+        bad++;
+      } else if (bump) sh = sh.replace(new RegExp(`^${key}=\\S+$`, 'm'), `${key}=${want}`);
+      else if (pin(key) !== want) {
+        console.log(`${key} ${v}: pinned ${pin(key)}, published ${want}`);
+        bad++;
+      } else console.log(`${key} ${v}: ok ${want}`);
+    }
+  }
+  if (bump) {
+    sh = sh.replace(/^DOCKER_LINUX_VERSION=\S+$/m, `DOCKER_LINUX_VERSION=${v}`);
+    console.log(`DOCKER_LINUX: ${pinned} → ${v}`);
   }
 }
 if (bump && !bad) {

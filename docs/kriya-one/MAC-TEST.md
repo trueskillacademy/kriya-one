@@ -58,8 +58,11 @@ sh ~/install-test.sh --name mactest --port 8890 --memory 4g --disk 30
 
 Check that:
 
-- it says: *"Kriya One needs a container engine. It will download Colima (a small Linux VM, runs as you, no admin
-  password) into /Users/<you>/Kriya/engine and start it with 6 GB of memory, N CPUs and a 50 GB disk."*, and asks;
+- it first prints *"What Kriya One needs on this machine, and what is here:"* (Container engine: missing: Kriya One
+  installs Colima…; macOS 13+: ok; Admin password: not needed; Homebrew: not needed, not used);
+- it then says *"Docker isn't installed, so Kriya One is installing Colima (a free Docker equivalent that runs as you,
+  no admin password needed) into /Users/<you>/Kriya/engine…"* and "(its VM: 6 GB of memory, N CPUs, a 50 GB disk)", and
+  **asks nothing** about the engine (only the usual install questions, if any, that your options didn't answer);
 - it lists the three downloads (Colima, Lima, docker CLI, your processor) and "Installed in …/Kriya/engine/bin";
 - `Starting Colima (vz; …)` then Colima's own log, then the usual install (image pull, the setup page opens);
 - the last lines include `To use docker and colima in your own Terminal: . "/Users/<you>/Kriya/engine/env.sh"`;
