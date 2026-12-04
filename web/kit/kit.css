@@ -115,6 +115,20 @@ dialog.k-dialog[open] { animation: k-in var(--ts-dur-standard, 200ms) var(--ts-e
   .k-dialog .k-dialog-acts { flex-direction: column-reverse; }
   .k-dialog .k-dialog-acts .k-btn { width: 100%; min-height: 44px; }
 }
+/* A big one (size: 'lg', UI1's machine settings): a fixed head and foot, the body scrolls between them; a full-screen
+   sheet on a phone. */
+dialog.k-dialog[data-size="lg"] { width: min(760px, calc(100vw - 32px)); max-height: min(86dvh, 840px); overflow: hidden; overscroll-behavior: contain; border-color: var(--ts-border-strong); }
+dialog.k-dialog[data-size="lg"][open] { display: flex; flex-direction: column; }
+.k-dialog[data-size="lg"] form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; gap: 0; padding: 0; }
+.k-dialog[data-size="lg"] .k-dialog-body { flex: 1 1 auto; min-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px; color: var(--ts-text); }
+.k-dialog[data-size="lg"] .k-dialog-acts { flex: none; align-items: center; padding: 12px 20px; border-top: 1px solid var(--ts-border); background: color-mix(in srgb, var(--ts-surface-sunken) 55%, var(--ts-surface)); }
+.k-dialog .k-dialog-note { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--ts-text-muted); }
+@media (max-width: 640px) {
+  dialog.k-dialog[data-size="lg"] { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; padding-bottom: 0; }
+  .k-dialog[data-size="lg"] .k-dialog-body { padding: 14px; }
+  .k-dialog[data-size="lg"] .k-dialog-acts { flex-direction: row; flex-wrap: nowrap; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); }
+  .k-dialog[data-size="lg"] .k-dialog-acts .k-btn { width: auto; }
+}
 @keyframes k-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* Toasts: a polite live region at the bottom; one line each, an optional action. */

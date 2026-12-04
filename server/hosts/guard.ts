@@ -2,7 +2,8 @@
 // Each joined machine has guard settings (Settings → Devices → Machines → Guard), kept on its record:
 //   - on by default: the job folder read-write, the harness and its runtime read-only, a private tmp, the rest hidden;
 //   - the owner's read-write and read-only folders, and folders blocked on top of the fixed list;
-//   - network: off, model only (the model endpoint + this Kriya server), or full;
+//   - network: full (a new machine's default since 0.4.12), model + Kriya only (the model endpoint + this Kriya
+//     server), or off;
 //   - "Allow everything" (allowAll): every folder, minus the always-blocked list (credentials, browser profiles,
 //     password stores, Kriya Host's own keys); confirmed with a warning, a red badge on the machine;
 //   - "Run unguarded" (unguarded): host workers there run with no guard at all, only by the owner's explicit choice
@@ -42,6 +43,10 @@ export type FolderAsk = { path: string; access: 'rw' | 'ro' };
 export type GuardEvent = { at: string; kind: 'file' | 'network' | 'start' | 'unguarded' | 'error'; text: string };
 
 export const DEFAULT_GUARD: GuardSettings = { allowAll: false, rw: [], ro: [], blocked: [], network: 'model', unguarded: false, updatedAt: null };
+// A machine joined from now on (UI1, the founder's decision of 4 Dec 2026): guard on, the job folder only, the Full
+// network (host workers reach the internet and the local network as on the machine itself). Machines joined before
+// keep what they have (their record holds it); an unreadable record falls back to DEFAULT_GUARD.
+export const JOIN_GUARD: GuardSettings = { ...DEFAULT_GUARD, network: 'full' };
 
 export const ALLOW_ALL_WARNING =
   'Allow everything gives host workers on this machine every folder its user can open, read and write, except the always-blocked ones (SSH and GPG keys, cloud credentials, browser profiles, password stores, Kriya Host’s own keys). A worker that goes wrong, or is talked into it by what it reads, can change or delete any of it.';

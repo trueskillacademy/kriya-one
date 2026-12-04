@@ -40,7 +40,8 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 // The cards of the settings page before the categories (97bc25f: every card at once, in this order; Kriya Desktop's
 // card is "Desktop and clicker" since 0.4.4).
 // (0.4.7: Engine is in Engines, the one card for the engines.)
-const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Other devices (HTTPS)', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
+// (0.4.12, UI1: "Other devices (HTTPS)" is "Open Kriya from other devices".)
+const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
 const SECTIONS = ['assistant', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
 const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices' };

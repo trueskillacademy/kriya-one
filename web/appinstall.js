@@ -63,7 +63,7 @@ export function whereText(os) {
  * can't install apps at all: the note says what to do instead).
  */
 export function installHelp({ os, browser }, secure = true) {
-  if (!secure) return { steps: [], note: 'Installing needs the secure (https://) address of Kriya One. On the computer it runs on, open Settings → Devices → Other devices to set it up, then open that address here and install it from there.' };
+  if (!secure) return { steps: [], note: 'Installing needs the secure (https://) address of Kriya One. On the computer it runs on, open Settings → Devices → Open Kriya from other devices to set it up, then open that address here and install it from there.' };
   if (os === 'ios') {
     if (browser === 'firefox') return { steps: ['Tap the menu (☰) at the bottom, then Share.', 'Scroll down and tap “Add to Home Screen”.', 'Tap “Add”.'] };
     return { steps: ['Tap the Share button (a square with an arrow pointing up).', 'Scroll down and tap “Add to Home Screen”.', 'Tap “Add”.'] };

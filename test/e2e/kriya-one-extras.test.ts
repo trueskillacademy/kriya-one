@@ -306,9 +306,9 @@ test('10 · HTTPS, local CA: reach.sh runs Caddy on high ports; https has a vali
   // Anything else on the plain port goes to HTTPS.
   const redir = await fetch(`http://127.0.0.1:${PA + 10001}/`, { redirect: 'manual', headers: { host: `${HOSTNAME}:${PA + 10001}` } });
   assert.equal(redir.headers.get('location'), `https://${HOSTNAME}:${hp}/`);
-  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-light.png', { scrollTo: 'Other devices' });
-  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-dark.png', { scrollTo: 'Other devices', dark: true });
-  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-phone.png', { scrollTo: 'Other devices', phone: true });
+  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-light.png', { scrollTo: 'Open Kriya from other devices' });
+  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-dark.png', { scrollTo: 'Open Kriya from other devices', dark: true });
+  await shot(A, `${A.base}/setup#settings/devices`, 'https-settings-phone.png', { scrollTo: 'Open Kriya from other devices', phone: true });
   await shot(A, `${A.base}/trust`, 'trust-page-light.png', { full: true });
   await shot(A, `${A.base}/trust`, 'trust-page-dark.png', { full: true, dark: true });
   await shot(A, `${A.base}/trust`, 'trust-page-phone.png', { phone: true, full: true });

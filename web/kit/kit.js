@@ -182,16 +182,21 @@ const FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select:no
 /**
  * A modal dialog. body: a string (paragraphs split on blank lines) or a Node. actions: [{ label, value, variant,
  * autofocus? }], in reading order (the last is the main one). tone: 'danger' colours the title. Resolves with the
- * picked action's value, or null for Esc / the backdrop / Cancel. The focus stays inside and goes back where it was.
+ * picked action's value, or null for Esc / the backdrop / Cancel (or d.close()). The focus stays inside and goes back
+ * where it was.
+ * For a bigger one (UI1, a machine's settings): size 'lg' (a full-screen sheet on a phone, the body scrolls between
+ * a fixed head and foot); head: a Node in place of the title (labelledBy: the id of its heading); note: words at the
+ * start of the actions row; onOpen(d): the <dialog> once it is open (to close it, or to draw into it later);
+ * focus: the element to focus first (or a function of d); back(): where the focus goes when what opened it is gone.
  */
-export function dialog({ title, body = '', actions = [{ label: 'OK', value: true, variant: 'primary' }], tone, label } = {}) {
+export function dialog({ title, body = '', actions = [{ label: 'OK', value: true, variant: 'primary' }], tone, label, size, head, note, labelledBy, onOpen, focus, back: backTo } = {}) {
   return new Promise((resolve) => {
     const back = document.activeElement;
     const content = typeof body === 'string' ? body.split(/\n\s*\n/).filter(Boolean).map((p) => h('p', {}, p)) : body;
     const titleId = `k-dlg-${Math.random().toString(36).slice(2, 8)}`;
     const btns = actions.map((a) => button({ label: a.label, variant: a.variant ?? 'secondary', attrs: { value: String(a.value ?? ''), 'data-k-autofocus': a.autofocus ? '' : null } }));
-    const d = h('dialog', { class: 'k-dialog', 'aria-labelledby': title ? titleId : null, 'aria-label': title ? null : label ?? 'Dialog', 'data-tone': tone ?? null },
-      h('form', { method: 'dialog' }, title ? h('h2', { id: titleId }, title) : null, h('div', { class: 'k-dialog-body' }, content), h('div', { class: 'k-dialog-acts' }, btns)));
+    const d = h('dialog', { class: 'k-dialog', 'aria-labelledby': title ? titleId : labelledBy ?? null, 'aria-label': title || labelledBy ? null : label ?? 'Dialog', 'data-tone': tone ?? null, 'data-size': size ?? null },
+      h('form', { method: 'dialog' }, title ? h('h2', { id: titleId }, title) : null, head ?? null, h('div', { class: 'k-dialog-body' }, content), h('div', { class: 'k-dialog-acts' }, note ? h('span', { class: 'k-dialog-note' }, note) : null, btns)));
     let result = null;
     btns.forEach((b, i) => b.addEventListener('click', (e) => (e.preventDefault(), (result = actions[i].value ?? null), d.close())));
     d.addEventListener('cancel', () => (result = null));
@@ -216,12 +221,14 @@ export function dialog({ title, body = '', actions = [{ label: 'OK', value: true
     });
     d.addEventListener('close', () => {
       d.remove();
-      if (back && back.isConnected && typeof back.focus === 'function') back.focus();
+      const to = back && back.isConnected ? back : backTo?.();
+      if (to && to.isConnected && typeof to.focus === 'function') to.focus();
       resolve(result);
     });
     document.body.append(d);
     d.showModal();
-    (d.querySelector('[data-k-autofocus]') ?? btns[btns.length - 1] ?? d.querySelector(FOCUSABLE))?.focus();
+    onOpen?.(d);
+    ((typeof focus === 'function' ? focus(d) : focus) ?? d.querySelector('[data-k-autofocus]') ?? btns[btns.length - 1] ?? d.querySelector(FOCUSABLE))?.focus();
   });
 }
 

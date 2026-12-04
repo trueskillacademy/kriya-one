@@ -1,11 +1,16 @@
-// Machines joined with Kriya Host (server/onehosts.ts): add one (a join code and the command to run there), the list
-// with what each can do, remove; the host workers on them; and whether each host worker asks first.
-import { button, chip, confirm } from '../../kit/kit.js';
+// Machines joined with Kriya Host (server/onehosts.ts): add one (a join code and the command to run there), the list,
+// the host workers on them, and whether each host worker asks first. UI1 (0.4.12, the founder's "Dialog (Main)"
+// design): each machine is a compact row (online, name, OS/arch, harnesses, workers, last seen, its Guard button,
+// Manage ›); the row opens the machine's dialog (machinedialog.js: Overview, Harnesses, Guard, Engines, Actions), the
+// Guard button opens it on Guard.
+import { button, chip, confirm, statusDot } from '../../kit/kit.js';
+import { icon } from '../../icons.js';
 import { api } from '../core.js';
 import { M, setM } from '../state.js';
 import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
-import { guardBadge, guardBox } from './machineguard.js';
+import { guardButton } from './machineguard.js';
+import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
 // the card in place (web/kit/live.js): the rows are keyed, the fields and the message line are made once.
@@ -35,47 +40,63 @@ export function machinesCard() {
       say($m, err.message, 'err');
     }
   });
-  const remove = (mc) => async (e) => {
+  const sayCard = (text, kind) => say($m, text, kind);
+  // The machine's own actions (in its dialog): each reports with `tell` (the dialog's message line).
+  const remove = (mc, tell = sayCard) => async (e) => {
+    const btn = e.currentTarget ?? e.target;
     if (!(await confirm({ title: `Remove ${mc.label}?`, message: 'Its key stops working at once and its jobs stop. To come back it joins again with a new code.', ok: 'Remove', danger: true }))) return;
-    await busy(e.target, async () => {
+    await busy(btn, async () => {
       try {
         await api(`/api/one/machines/${mc.id}/remove`, {});
+        closeMachineDialog();
         await refresh();
         say($m, `${mc.label} removed.`, 'ok');
       } catch (err) {
-        say($m, err.message, 'err');
+        tell(err.message, 'err');
       }
     });
   };
-  const stopHw = (w) => async (e) => {
-    await busy(e.target, async () => {
+  const stopHw = (w, tell = sayCard) => async (e) => {
+    await busy(e.currentTarget ?? e.target, async () => {
       try {
         await api(`/api/one/host-workers/${w.id}/stop`, {});
         await refresh();
-        say($m, `${w.name} stopped.`, 'ok');
+        tell(`${w.name} stopped.`, 'ok');
       } catch (err) {
-        say($m, err.message, 'err');
+        tell(err.message, 'err');
+      }
+    });
+  };
+  // HS1 rollout and the Actions tab: update Kriya Host there (onehosts.ts updateHost: a task job on the machine).
+  const updateHost = (mc, tell = sayCard) => async (e) => {
+    await busy(e.currentTarget ?? e.target, async () => {
+      try {
+        await api(`/api/one/machines/${mc.id}/update-host`, {});
+        await refresh();
+        tell(`Updating Kriya Host on ${mc.label}: it reconnects by itself in a minute or two${mc.guard?.state === 'pending' ? ', and the guard turns on' : ''}.`, 'ok');
+      } catch (err) {
+        tell(err.message, 'err');
       }
     });
   };
   // Computer control (server/onecomputer.ts, item B4): the assistant sees and uses this machine's screen when on.
-  const setComputer = (mc) => (e) => busy(e.target, async () => {
+  const setComputer = (mc, tell) => (e) => busy(e.target, async () => {
     const on = e.target.checked;
     try {
       const r = await api(`/api/one/machines/${mc.id}/computer`, { on });
       await refresh();
-      say($m, on ? `Computer control on for ${mc.label}.${r.a11y === false ? ' Accessibility could not be switched on there, so apps may show no elements.' : ''}` : `Computer control off for ${mc.label}.`, 'ok');
+      tell(on ? `Computer control on for ${mc.label}.${r.a11y === false ? ' Accessibility could not be switched on there, so apps may show no elements.' : ''}` : `Computer control off for ${mc.label}.`, 'ok');
     } catch (err) {
       e.target.checked = !on;
-      say($m, err.message, 'err');
+      tell(err.message, 'err');
     }
   });
-  const stopComputer = (mc) => (e) => busy(e.target, async () => {
+  const stopComputer = (mc, tell) => (e) => busy(e.target, async () => {
     try {
       await api(`/api/one/machines/${mc.id}/computer-stop`, {});
-      say($m, `Control of ${mc.label} is back with you: the assistant stops until you tell it to carry on.`, 'ok');
+      tell(`Control of ${mc.label} is back with you: the assistant stops until you tell it to carry on.`, 'ok');
     } catch (err) {
-      say($m, err.message, 'err');
+      tell(err.message, 'err');
     }
   });
   const computerLine = (mc, cc) => {
@@ -86,15 +107,15 @@ export function machinesCard() {
     if (!cc.hostEnabled) return mc.online ? 'On here, waiting for the computer to confirm.' : 'On; the computer is offline.';
     return 'On: when you ask, the assistant reads the window in front, clicks, types and takes screenshots there. Sending, paying, deleting and installing ask you first; any key or mouse move there takes control back.';
   };
-  const computerBox = (mc) => {
+  const computerBox = (mc, tell = sayCard) => {
     const cc = mc.computer;
     if (!cc) return null;
     return h(
       'div',
       { style: 'display:grid;gap:4px', 'data-computer': mc.id },
-      h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'computer-control', 'aria-label': `Computer control on ${mc.label}`, checked: cc.on, disabled: !cc.on && (!cc.supported || cc.old || !mc.online), onchange: setComputer(mc) }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, `Computer control: ${cc.on ? 'on' : 'off'}`), h('span', { class: 'muted small', style: 'font-weight:400', 'data-computer-state': '' }, computerLine(mc, cc)))),
+      h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'computer-control', 'aria-label': `Computer control on ${mc.label}`, checked: cc.on, disabled: !cc.on && (!cc.supported || cc.old || !mc.online), onchange: setComputer(mc, tell) }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, `Computer control: ${cc.on ? 'on' : 'off'}`), h('span', { class: 'muted small', style: 'font-weight:400', 'data-computer-state': '' }, computerLine(mc, cc)))),
       h('span', { class: 'muted small', 'data-computer-note': '' }, cc.note),
-      cc.on ? h('div', { class: 'row' }, h('button', { type: 'button', name: 'computer-stop', 'aria-label': `Stop the assistant on ${mc.label}`, onclick: stopComputer(mc), disabled: !mc.online }, 'Stop now')) : null,
+      cc.on ? h('div', { class: 'row' }, h('button', { type: 'button', name: 'computer-stop', 'aria-label': `Stop the assistant on ${mc.label}`, onclick: stopComputer(mc, tell), disabled: !mc.online }, 'Stop now')) : null,
     );
   };
   const $label = h('input', { type: 'text', 'data-transient': '', placeholder: 'e.g. Office PC', maxlength: '40', 'aria-label': 'Machine name' });
@@ -113,21 +134,21 @@ export function machinesCard() {
     });
   };
   // EN1: Install / Uninstall a harness there (onehosts.ts harness → Kriya Host, host/harness.go).
-  const harnessAct = (mc, x, action) => async (e) => {
+  const harnessAct = (mc, x, action, tell) => async (e) => {
     if (action === 'uninstall' && !(await confirm({ title: `Uninstall ${x.label} from ${mc.label}?`, message: `Kriya removes the ${x.label} it installed there (${x.version ?? ''}). Host workers on it stop working there until it is installed again.`, ok: 'Uninstall', danger: true }))) return;
     await busy(e.currentTarget ?? e.target, async () => {
       try {
         const r = await api(`/api/one/machines/${mc.id}/harness`, { harness: x.id, action });
         await refresh();
-        say($m, action === 'install' ? `Installing ${x.label} ${r.version} on ${mc.label}${r.method === 'npm' ? ' with npm' : r.method === 'native' ? ' (its native package)' : ''}…` : `Uninstalling ${x.label} from ${mc.label}…`, 'ok');
+        tell(action === 'install' ? `Installing ${x.label} ${r.version} on ${mc.label}${r.method === 'npm' ? ' with npm' : r.method === 'native' ? ' (its native package)' : ''}…` : `Uninstalling ${x.label} from ${mc.label}…`, 'ok');
       } catch (err) {
-        say($m, err.message, 'err');
+        tell(err.message, 'err');
       }
     });
   };
   const mb = (n) => `${Math.round(n / 1e6)} MB`;
   // One harness on the machine: installed (version, whose), being installed (progress), or Not installed · Install.
-  const harnessRow = (mc, x) => {
+  const harnessRow = (mc, x, tell = sayCard) => {
     const i = x.install;
     const running = i?.state === 'running';
     const failed = i?.state === 'failed' && !x.installed === (i.action === 'install');
@@ -147,37 +168,61 @@ export function machinesCard() {
     const act = running
       ? null
       : !x.installed
-        ? button({ label: 'Install', size: 'sm', variant: 'primary', icon: 'download', disabled: !x.canInstall, title: x.canInstall ? `Install ${x.label} ${x.pinned} on ${mc.label}` : x.why ?? '', attrs: { name: 'harness-install', 'data-harness': x.id, 'aria-label': `Install ${x.label} on ${mc.label}` }, onClick: harnessAct(mc, x, 'install') })
+        ? button({ label: 'Install', size: 'sm', variant: 'primary', icon: 'download', disabled: !x.canInstall, title: x.canInstall ? `Install ${x.label} ${x.pinned} on ${mc.label}` : x.why ?? '', attrs: { name: 'harness-install', 'data-harness': x.id, 'aria-label': `Install ${x.label} on ${mc.label}` }, onClick: harnessAct(mc, x, 'install', tell) })
         : x.by === 'kriya'
-          ? button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', disabled: !mc.online, attrs: { name: 'harness-uninstall', 'data-harness': x.id, 'aria-label': `Uninstall ${x.label} from ${mc.label}` }, onClick: harnessAct(mc, x, 'uninstall') })
+          ? button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', disabled: !mc.online, attrs: { name: 'harness-uninstall', 'data-harness': x.id, 'aria-label': `Uninstall ${x.label} from ${mc.label}` }, onClick: harnessAct(mc, x, 'uninstall', tell) })
           : null;
     return h(
       'li',
       { class: 'mc-harness', 'data-key': `${mc.id}-h-${x.id}`, 'data-machine-harness-row': x.id, 'data-state': running ? 'running' : x.installed ? 'installed' : 'missing' },
-      h('span', { class: 'mc-h-top' }, h('b', {}, x.label), h('span', { class: 'sp' }), state),
+      h('div', { class: 'mc-h-main' }, h('div', { class: 'mc-h-left' }, h('b', { class: 'mc-h-name' }, x.label), note), h('div', { class: 'mc-h-right' }, state, act)),
       running && pct !== null ? h('progress', { class: 'dl', max: '100', value: String(pct), 'aria-label': `${x.label} download on ${mc.label}` }) : null,
-      h('span', { class: 'mc-h-foot' }, note, act),
     );
   };
   const copy = (text) => copyBtn(text);
+  // The machine's dialog: what it needs from this card.
+  const dctx = {
+    mc: (id) => M?.machines.find((x) => x.id === id) ?? null,
+    hostWorkers: () => M?.hostWorkers ?? [],
+    refresh,
+    harnessRow,
+    computerBox,
+    stopHw,
+    updateHost,
+    remove,
+    // The focus goes back to the row (or its Guard button) that opened the dialog, even if a redraw replaced it.
+    invoker: (id, kind) => $box.querySelector(`li.mc-row[data-machine="${CSS.escape(id)}"] ${kind === 'guard' ? 'button.guard-btn' : 'button.mc-row-trigger'}`),
+  };
+  // One machine: a compact row. The whole row opens its dialog (the button stretches over it); the Guard button opens
+  // it on the Guard tab.
   const machineRow = (mc) => {
-    const c = mc.caps || {};
-    const os = mc.info ? `${mc.info.os}/${mc.info.arch}` : '';
-    const facts = [mc.id, os, c.gpus?.length ? c.gpus.map((g) => g.name).join(', ') : '', mc.jobs ? `${mc.jobs} running` : ''].filter(Boolean).join(' · ');
-    // The engines the machine reports (Kriya Host checks them on every connect): one pill each.
-    // Claude Code, Codex and OpenCode have their own rows below (harnessInventory, EN1); the others stay pills.
-    const found = (mc.engines ?? []).filter((e) => e.found && !(mc.harnessInventory?.length && ['claude', 'codex', 'opencode', 'pi', 'qwen'].includes(e.id)));
-    const engine = (e) => h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`);
-    const $engines = h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap', 'data-machine-engines': mc.id }, found.length ? found.map(engine) : mc.harnessInventory?.length ? null : h('span', { class: 'muted' }, mc.engines?.length ? 'No coding engine installed there' : 'Engines: not reported yet (an older Kriya Host, or it is checking)'));
-    const $inventory = mc.harnessInventory?.length ? h('div', { class: 'mc-harnesses', 'data-machine-inventory': mc.id }, h('span', { class: 'muted small' }, 'Harnesses (the agent programs host workers run on, with a model of yours or their own account):'), h('ul', {}, mc.harnessInventory.map((x) => harnessRow(mc, x)))) : null;
-    // The host-worker harnesses it can run (Claude Code, Codex, Antigravity): ✓, ⚠ with a condition, or ✗ (why on hover).
-    const harness = (x) => h('span', { class: `pill${x.ok && !x.note ? ' ok' : ''}`, 'data-machine-harness': x.id, 'data-ok': x.ok ? '1' : '0', title: x.ok ? x.note || `Host workers with harness ${x.id} run here` : x.why || '' }, `${x.ok ? (x.note ? '⚠' : '✓') : '✗'} ${x.label}${x.note ? ' (no sandbox here)' : ''}`);
-    const $harnesses = mc.harnesses?.length ? h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap;align-items:center', 'data-machine-harnesses': mc.id }, h('span', { class: 'muted' }, 'Runs host workers on:'), mc.harnesses.map(harness)) : null;
+    const inv = mc.harnessInventory ?? [];
+    const installed = inv.filter((x) => x.installed).length;
+    const running = runningOn(M.hostWorkers, mc.id).length;
+    const os = osOf(mc);
+    const sep = () => h('span', { class: 'mc-meta-sep', 'aria-hidden': 'true' }, '·');
+    const meta = [
+      h('span', { class: mc.online ? 'mc-meta-online' : null }, mc.online ? 'Online' : 'Offline'),
+      inv.length ? h('span', {}, `${installed} of ${inv.length} harnesses`) : null,
+      h('span', { class: running ? 'mc-meta-workers' : null }, running ? `${running} ${running === 1 ? 'worker' : 'workers'} running` : '0 workers'),
+      h('span', {}, seenText(mc)),
+    ].filter(Boolean).flatMap((x, i) => (i ? [sep(), x] : [x]));
     return h(
       'li',
-      { 'data-machine': mc.id },
-      h('span', { style: 'display:grid;gap:4px;min-width:0' }, h('span', {}, h('b', {}, mc.label), ' ', h('span', { class: `pill${mc.online ? ' ok' : ''}` }, mc.online ? 'online' : 'offline'), ' ', guardBadge(mc)), h('span', { class: 'muted small' }, facts), $inventory, $engines, $harnesses, mc.ready ? h('span', { class: 'small note' }, mc.ready) : null, guardBox(mc, { refresh, say: (t, k) => say($m, t, k) }), computerBox(mc)),
-      h('button', { type: 'button', name: 'machine-remove', 'aria-label': `Remove ${mc.label}`, onclick: remove(mc) }, 'Remove'),
+      { class: 'mc-row', 'data-machine': mc.id, 'data-online': String(!!mc.online), 'data-guard': mc.guard?.state ?? '' },
+      h(
+        'button',
+        { type: 'button', class: 'mc-row-trigger', name: 'machine-open', 'aria-label': `Manage ${mc.label} (${[os, mc.online ? 'online' : 'offline', inv.length ? `${installed} of ${inv.length} harnesses` : null].filter(Boolean).join(', ')})`, onclick: () => openMachineDialog(mc.id, 'overview', dctx, 'row') },
+        h('span', { class: 'mc-sum-line1' }, statusDot(mc.online ? 'ok' : 'neutral', { pulse: mc.online }), h('span', { class: 'mc-name' }, mc.label), os ? h('span', { class: 'mc-os' }, os) : null),
+        h('span', { class: 'mc-sum-meta' }, meta),
+      ),
+      h(
+        'span',
+        { class: 'mc-row-right' },
+        running ? chip(`${running} running`, 'info', { dot: true }) : null,
+        guardButton(mc, () => openMachineDialog(mc.id, 'guard', dctx, 'guard')),
+        h('span', { class: 'mc-manage-cue', 'aria-hidden': 'true' }, 'Manage', icon('chevron-right')),
+      ),
     );
   };
   const hwRow = (w) =>
@@ -190,16 +235,18 @@ export function machinesCard() {
   function draw() {
     shown = JSON.stringify([M, joinShown]);
     if (!M) return patch($box, [h('h2', {}, 'Machines'), h('p', { class: 'muted small' }, 'Loading…'), $m]);
+    const online = M.machines.filter((x) => x.online).length;
+    const workers = M.hostWorkers.filter((w) => !TERMINAL_HW.includes(w.status)).length;
     const join = joinShown && Date.parse(joinShown.expiresAt) > Date.now() ? joinShown : null;
     const joinedNow = join && M.machines.some((mc) => Date.parse(mc.createdAt) > Date.parse(join.expiresAt) - 3600_000);
     patch($box, [
-      h('h2', {}, 'Machines'),
-      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). Each machine reports the engines installed and signed in on it when it connects. The machine connects out to this Kriya One; nothing is opened on it.'),
-      M.machines.length ? h('ul', { class: 'list' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
+      h('div', { class: 'row mc-card-head' }, h('h2', {}, 'Machines'), M.machines.length ? h('span', { class: 'mc-summary-stats' }, chip(`${online} of ${M.machines.length} online`, online ? 'ok' : 'neutral', { dot: true }), workers ? chip(`${workers} ${workers === 1 ? 'worker' : 'workers'} running`, 'info', { dot: true }) : null) : null),
+      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). The machine connects out to this Kriya One; nothing is opened on it. Click a machine to open its settings, or its Guard button to change its folders and network.'),
+      M.machines.length ? h('ul', { class: 'mc-rows', 'aria-label': 'Joined machines' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       h('h3', {}, 'Add a machine'),
       $fields,
       /^(localhost|127\.|\[::1\])/.test(location.hostname) ? h('p', { class: 'note' }, 'localhost works for this computer only. For another computer, put an address of this one that it can reach (e.g. its LAN or Tailscale address); Kriya One must listen there too (by default it listens on this computer only).') : '',
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', name: 'join-code', onclick: add }, join ? 'New join code' : 'Get a join code')),
+      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', name: 'join-code', onclick: add }, join ? 'New join code' : 'Get a join code'), h('span', { class: 'muted small' }, 'A new machine starts guarded, with the Full network.')),
       join
         ? h(
             'div',
@@ -223,6 +270,7 @@ export function machinesCard() {
       M.hostWorkers.length ? h('ul', { class: 'list' }, M.hostWorkers.slice(0, 8).map(hwRow)) : h('p', { class: 'muted small' }, 'None yet.'),
       $m,
     ]);
+    drawMachineDialog();
   }
   draw();
   void refresh();

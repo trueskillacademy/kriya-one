@@ -17,6 +17,11 @@ test('settings: defaults for a new machine (guard on, job folder only, model net
   assert.deepEqual(g.cleanGuard(undefined), g.DEFAULT_GUARD);
   assert.equal(g.DEFAULT_GUARD.network, 'model');
   assert.equal(g.DEFAULT_GUARD.allowAll, false);
+  // UI1 (founder, 4 Dec 12:16): a machine joined from now on starts with the Full network; the others keep theirs.
+  assert.equal(g.JOIN_GUARD.network, 'full');
+  assert.deepEqual({ ...g.JOIN_GUARD, network: 'model' }, g.DEFAULT_GUARD);
+  assert.equal(g.cleanGuard({ ...g.DEFAULT_GUARD, network: 'model' }).network, 'model');
+  assert.equal(g.cleanGuard({ ...g.DEFAULT_GUARD, network: 'off' }).network, 'off');
   const s = g.applyGuard(g.cleanGuard(null), { rw: ['~/projects/site/', '/data//models'], ro: ['~/ref'], network: 'off' });
   assert.deepEqual(s.rw, ['~/projects/site', '/data/models']);
   assert.deepEqual(s.ro, ['~/ref']);

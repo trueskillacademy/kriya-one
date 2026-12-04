@@ -18,7 +18,7 @@ import * as users from './users.ts';
 import type { User } from './users.ts';
 import { cleanLaunchpadHeal, type LaunchpadHeal } from './heal.ts';
 import { cleanClickerCaps, clickerGone, clickerIn, type ClickerCaps } from './hostclicker.ts';
-import { applyGuard, cleanGuard, cleanGuardCaps, DEFAULT_GUARD, guardStatus, type GuardCaps, type GuardSettings } from './guard.ts';
+import { applyGuard, cleanGuard, cleanGuardCaps, DEFAULT_GUARD, guardStatus, JOIN_GUARD, type GuardCaps, type GuardSettings } from './guard.ts';
 
 // Kriya Host: machines that join this install with one command and then connect OUTWARD to the launchpad (a WebSocket
 // over the launchpad's own HTTPS address; no ssh, no inbound port on the machine). docs/HOST.md has the whole design.
@@ -369,7 +369,7 @@ export function join(body: any, ip: string) {
   let id = base;
   for (let i = 2; s.machines.some((m) => m.id === id); i++) id = `${base}-${i}`.slice(0, 32);
   const key = `kh_${crypto.randomBytes(32).toString('base64url')}`;
-  const m: Joined = { id, label: c.label || info?.hostname || id, owner: c.owner, users: c.users, keyHash: sha(key), createdAt: now(), revokedAt: null, sudo: false, info, caps: null, lastSeen: null, guard: { ...DEFAULT_GUARD } };
+  const m: Joined = { id, label: c.label || info?.hostname || id, owner: c.owner, users: c.users, keyHash: sha(key), createdAt: now(), revokedAt: null, sudo: false, info, caps: null, lastSeen: null, guard: { ...JOIN_GUARD } };
   c.usedAt = now();
   c.machine = id;
   s.machines.push(m);

@@ -8,7 +8,7 @@ import { trustedOwner } from './ownfile.ts';
 
 // Kriya One over HTTPS for other devices (phones, other computers): the microphone and the installable app need a
 // secure context, which localhost already is, so "off" (localhost only) stays the default. Kriya One settings →
-// Other devices picks one of (the launchpad's secure access, launchpad/server/secure.ts, for one assistant):
+// Settings → Devices → Open Kriya from other devices picks one of (the launchpad's secure access, launchpad/server/secure.ts, for one assistant):
 //   tailscale  `tailscale serve` on the host: https://<machine>.<tailnet>.ts.net:<port + 10000>, the tailnet only
 //   domain     Caddy with a publicly trusted certificate for *.<sub>.<domain> by a DNS-01 challenge through the DNS
 //              provider's API (Cloudflare); the name points at this machine's private address
@@ -169,7 +169,7 @@ const q = (s: string) => `"${s.replace(/["\\]/g, '')}"`;
 
 /** The Caddyfile for a state (pure). */
 export function caddyfile(s: State, tok: string, p = ports()): string {
-  const head = ['# Written by Kriya One (settings → Other devices); edits here are overwritten.', '# Caddy reloads it on change (caddy run --watch). Upstreams: {$KRIYA_PANEL}, {$KRIYA_CANVAS} (deploy/one/reach.sh).'];
+  const head = ['# Written by Kriya One (settings → Open Kriya from other devices); edits here are overwritten.', '# Caddy reloads it on change (caddy run --watch). Upstreams: {$KRIYA_PANEL}, {$KRIYA_CANVAS} (deploy/one/reach.sh).'];
   if ((s.mode !== 'local' && s.mode !== 'domain') || !s.host) {
     return [...head, '{', '\tadmin off', '}', `http://:${p.trust} {`, '\trespond "HTTPS for other devices is off in Kriya One settings." 503', '}', ''].join('\n');
   }
@@ -330,7 +330,7 @@ export function trustPage(s: State, pem: string | null): string {
     ? `<p>Kriya One uses a certificate for <b>${esc(`*.${s.host.split('.').slice(1).join('.')}`)}</b> from Let's Encrypt, which every device already trusts: nothing to install.</p>`
     : `<p>Kriya One at <b>${host}</b> uses its own certificate authority, so the microphone, the installable app and the padlock work on your network without a public domain. Each device trusts it once: download the certificate and follow the steps for the device.</p>
 ${pem ? `<p class="actions"><a class="btn" href="/trust/ca.crt" download="${file}">Download certificate</a> <a class="btn ghost" href="/trust/ca.der" download="kriya-one-root-ca.cer">DER format (.cer)</a></p>
-<p class="small">Check before trusting it: <b>${esc(info!.subject)}</b><br>SHA-256 fingerprint <code>${esc(info!.fingerprint256)}</code><br>Kriya One settings → Other devices shows the same fingerprint: compare the start and the end.</p>` : `<p class="warn">The certificate isn't there yet: on the host, run <code>sh deploy/one/reach.sh --name &lt;name&gt; https on</code>.</p>`}
+<p class="small">Check before trusting it: <b>${esc(info!.subject)}</b><br>SHA-256 fingerprint <code>${esc(info!.fingerprint256)}</code><br>Kriya One settings → Devices → Open Kriya from other devices shows the same fingerprint: compare the start and the end.</p>` : `<p class="warn">The certificate isn't there yet: on the host, run <code>sh deploy/one/reach.sh --name &lt;name&gt; https on</code>.</p>`}
 <div class="qr"><div>${qr.svg(trustUrl(s), 200)}</div><p class="small">On a phone: scan to open this page there, then download the certificate.<br><code>${esc(trustUrl(s))}</code></p></div>
 ${steps.map(([id, title, html]) => `<details data-os="${id}"><summary>${title}</summary>${html}</details>`).join('\n')}
 <p class="small">This certificate can sign for any name: install only the one from your own Kriya One, and remove it from devices you give away.</p>`;
