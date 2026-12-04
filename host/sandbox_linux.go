@@ -175,8 +175,14 @@ func guardCommand(pl *guardPlan, argv, env []string) (*exec.Cmd, error) {
 	return nil, fmt.Errorf("no guard backend %q on Linux", pl.Backend)
 }
 
-// planPathOf: where the plan file is (the inner process reads it again).
-func planPathOf(pl *guardPlan) string { return filepath.Join(stateRoot(), pl.Job+".guard.json") }
+// planPathOf: where the plan file is (the inner process reads it again): where it was read from, which is not always
+// this environment's stateRoot() (jobs don't inherit KRIYA_HOST_HOME).
+func planPathOf(pl *guardPlan) string {
+	if pl.path != "" {
+		return pl.path
+	}
+	return filepath.Join(stateRoot(), pl.Job+".guard.json")
+}
 
 // ---------------------------------------------------------------- Landlock
 

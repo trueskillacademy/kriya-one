@@ -99,12 +99,13 @@ func TestGuardSeccompFilter(t *testing.T) {
 // guardRun: `kriya-host guard PLAN -- sh -c SCRIPT` (the test binary as kriya-host), its combined output.
 func guardRun(t *testing.T, f *guardFixture, pol *GuardPolicy, script string) string {
 	t.Helper()
-	argv, env, err := guardWrap(f.c, pol, f.job(), []string{"/bin/sh", "-c", script}, append(cleanEnv(), "HOME="+f.home))
+	// The job's env as Kriya Host gives it: no KRIYA_HOST_HOME (the guard must not need it).
+	argv, env, err := guardWrap(f.c, pol, f.job(), []string{"/bin/sh", "-c", script}, append(withoutEnv(cleanEnv(), "HOME"), "HOME="+f.home))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env, cmd.Dir = env, f.folder
+	cmd.Env, cmd.Dir = withoutEnv(env, "KRIYA_HOST_HOME"), f.folder
 	out, _ := cmd.CombinedOutput()
 	return string(out)
 }

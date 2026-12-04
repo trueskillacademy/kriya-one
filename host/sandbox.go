@@ -64,6 +64,8 @@ type guardPlan struct {
 	Exe       string   `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
+	// Where this plan was read from (the inner process reads it again; not in the file).
+	path string
 }
 
 // alwaysBlocked: never reachable from a guarded job, whatever the owner allowed ("~/" is the user's home).
@@ -385,6 +387,7 @@ func cmdGuard(args []string) {
 	if err := json.Unmarshal(b, &pl); err != nil {
 		fail("guard: %v", err)
 	}
+	pl.path, _ = filepath.Abs(args[0])
 	code, err := runGuarded(&pl, args[2:], os.Environ())
 	if err != nil {
 		guardLog(pl.Log, map[string]any{"event": "error", "error": err.Error()})
