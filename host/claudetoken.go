@@ -11,6 +11,7 @@ package main
 // alone. It must be private to its owner (no group or other permissions), else it is not used.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const tokenVar = "CLAUDE_CODE_OAUTH_TOKEN"
@@ -112,11 +114,7 @@ func withClaudeToken(f string, env []string) []string {
 // tokenArgv: the command of a tmux job, through `kriya-host claude-exec FILE -- claude …` when a token file is set,
 // so the token reaches Claude Code through its environment and not tmux's command line.
 func tokenArgv(c *Config, argv []string) []string {
-	f := claudeTokenFile(c)
-	if f == "" || runtime.GOOS == "windows" {
-		return argv
-	}
-	return append([]string{exePath(), "claude-exec", f, "--"}, argv...)
+	return tokenArgvFile(claudeTokenFile(c), argv)
 }
 
 // cmdClaudeExec: kriya-host claude-exec FILE -- PROGRAM ARGS…: run PROGRAM in place of this process with the token
@@ -160,4 +158,67 @@ func tokenFileState(c *Config) map[string]any {
 		st["error"] = "no such file"
 	}
 	return st
+}
+
+// ---------------------------------------------------------------- guarded Claude Code on a Mac
+
+// Claude Code on macOS keeps its claude.ai login in the Keychain (item "Claude Code-credentials"), and the guard
+// denies the Keychains to the job (always blocked; a Seatbelt rule precise enough to let the Security framework
+// read that one item and no other can't be written: the client reads the keychain file itself). So Kriya Host, outside
+// the sandbox, reads the login through /usr/bin/security (the tool that item's access list already trusts: no prompt)
+// and hands the job only its access token, as CLAUDE_CODE_OAUTH_TOKEN, through a 0600 file under ~/.kriya-host
+// (blocked to the job): never the refresh token, a command line, a log or the job's own folders. The access token
+// lasts hours: a long job, or a Mac whose login lapses, wants `claude setup-token` and the token file (item 82),
+// which wins over this. Linux keeps ~/.claude/.credentials.json in the job's read-write runtime (ops.go).
+
+// keychainClaude: the Keychain item's secret (tests replace it).
+var keychainClaude = readKeychainClaude
+
+func readKeychainClaude() ([]byte, error) {
+	out, err := exec.Command("/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w").Output()
+	if err != nil {
+		return nil, fmt.Errorf("security find-generic-password: %v", err)
+	}
+	return out, nil
+}
+
+// claudeJobTokenFile: the token file a Claude Code job starts with: the owner's (item 82) when set; on a Mac, for a
+// guarded job on the claude.ai login, one written from the Keychain's login; else "" (none).
+func claudeJobTokenFile(c *Config, job string, pol *GuardPolicy, endpoint bool, goos string) (string, error) {
+	if f := claudeTokenFile(c); f != "" {
+		return f, nil
+	}
+	if goos != "darwin" || endpoint || pol == nil || pol.Mode != "guard" {
+		return "", nil
+	}
+	raw, err := keychainClaude()
+	if err != nil {
+		return "", fmt.Errorf("the guard keeps the Keychain from Claude Code, and Kriya Host could not read its login from the Keychain for it (%v): sign in with `claude` on this Mac, or set up a token file with `claude setup-token` (Kriya Host: --claude-token-file)", err)
+	}
+	var cred struct {
+		OAuth struct {
+			AccessToken string `json:"accessToken"`
+			ExpiresAt   int64  `json:"expiresAt"`
+		} `json:"claudeAiOauth"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &cred); err != nil || cred.OAuth.AccessToken == "" {
+		return "", errors.New("Claude Code's Keychain login has no access token: sign in with `claude` on this Mac, or set up a token file with `claude setup-token`")
+	}
+	if cred.OAuth.ExpiresAt > 0 && time.UnixMilli(cred.OAuth.ExpiresAt).Before(time.Now().Add(5*time.Minute)) {
+		return "", errors.New("Claude Code's login in the Keychain has expired (a guarded job can't refresh it): run `claude` once on this Mac, or set up a long-lived token file with `claude setup-token`")
+	}
+	f := filepath.Join(stateRoot(), job+".claude-token")
+	if err := os.WriteFile(f, []byte(tokenVar+"="+cred.OAuth.AccessToken+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	_ = os.Chmod(f, 0o600)
+	return f, nil
+}
+
+// tokenArgvFile: argv through `kriya-host claude-exec FILE -- …` (the token in the environment of what it runs).
+func tokenArgvFile(f string, argv []string) []string {
+	if f == "" || runtime.GOOS == "windows" {
+		return argv
+	}
+	return append([]string{exePath(), "claude-exec", f, "--"}, argv...)
 }

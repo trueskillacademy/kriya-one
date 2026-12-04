@@ -523,12 +523,16 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	if argv, _, err = guardWrap(c, pol, gj, argv, nil); err != nil {
 		return nil, err
 	}
+	// Its claude.ai login: the token file, or on a guarded Mac the Keychain's login read here (claudetoken.go).
+	tf, err := claudeJobTokenFile(c, job, pol, ep != nil, runtime.GOOS)
+	if err != nil {
+		return nil, err
+	}
 	if usesJobd() {
 		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())
 		for k, v := range envArg(a) {
 			env = append(env, k+"="+v)
 		}
-		tf := claudeTokenFile(c)
 		if ep != nil {
 			env, tf = append(env, epEnv...), ""
 		}
@@ -540,7 +544,7 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	// The Claude token file, read by kriya-host claude-exec as the job starts (never on tmux's command line).
 	pre := ""
 	if ep == nil {
-		argv = tokenArgv(c, argv)
+		argv = tokenArgvFile(tf, argv)
 	} else {
 		// The endpoint's env (its key among it) from a 0600 file the session reads and removes: never on tmux's
 		// command line, and it blanks the Claude token the tmux server holds.
