@@ -249,7 +249,7 @@ export function spawnWorker(a: SpawnArgs) {
     }
   }
   if (ossEngine) return spawnOn(id, folder, a, ossEngine, useDef);
-  if (a.harness === 'opencode') throw new WorkerError(`OpenCode runs on an open-source engine: pass \`engine\` (${engineChoices()})`);
+  if (a.harness === 'opencode' || a.harness === 'pi' || a.harness === 'qwen') throw new WorkerError(`${a.harness === 'pi' ? 'Pi' : a.harness === 'qwen' ? 'Qwen Code' : 'OpenCode'} runs on an open-source engine: pass \`engine\` (${engineChoices()})`);
   if (useDef && !a.model && useDef.model) a = { ...a, model: useDef.model };
   const harness = (a.harness ?? useDef?.engine ?? workerHarness() ?? config.masterHarness) as HarnessName;
   if (!HARNESSES.includes(harness)) throw new WorkerError(`harness is one of ${HARNESSES.join(', ')}, or an open-source engine's id (${engineChoices()})`);
@@ -318,7 +318,7 @@ function ossFor(ref: string): oss.OssEngine {
 function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, useDef: { kind: TaskKind } | null) {
   const r = oss.runtime(e.id);
   const harness: HarnessName = e.harness === 'claude' ? 'local' : e.harness;
-  // gortex comes pre-configured on Codex and OpenCode engines: the code graph is in their tools, and the folder is
+  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their tools, and the folder is
   // tracked when it is a git repo (the graph answers for it).
   let tools = a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools());
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];

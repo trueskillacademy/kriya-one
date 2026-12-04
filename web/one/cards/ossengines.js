@@ -4,7 +4,7 @@
 //          installed → Download / model unreachable → Test again, Edit model / needs another API / disabled), Test (a
 //          tiny real prompt through the harness), Use for workers, its defaults per kind of task, its settings, Delete;
 //          a Claude Code engine can be the assistant's own (Default: the "Local model" engine, a restart).
-//   pane   the Open source tab: the harnesses (Claude Code, Codex, OpenCode: Download / Uninstall), My models (the
+//   pane   the Open source tab: the harnesses (Claude Code, Codex, OpenCode, Pi, Qwen Code: Download / Uninstall), My models (the
 //          llm services of Models & services: one list, two views; Add model, Test, Edit, Remove with its engines),
 //          Create engine, and the engines again.
 // Plus pickerPreview() for the "Workers use by default" tab: what the worker engine picker (spawn_worker) offers.
@@ -44,6 +44,8 @@ export function ossEngines(ctx) {
   const engineOf = (id) => O?.engines.find((e) => e.id === id) ?? null;
   const modelOf = (id) => O?.models.find((m) => m.id === id) ?? null;
   const harnessOf = (id) => O?.harnesses.find((x) => x.id === id) ?? null;
+  // The settings a harness takes (server HARNESS.knobs): effort (Claude Code, Codex), temperature and reasoning (OpenCode, Pi, Qwen Code).
+  const takes = (id, k) => !!harnessOf(id)?.knobs?.includes(k);
   // The assistant runs on this Claude Code engine: the Local model engine on the same service and model.
   const isAssistant = (e) => {
     const c = ctx.chosen();
@@ -176,9 +178,9 @@ export function ossEngines(ctx) {
     const parts = [];
     if (e.harness === 'claude') parts.push(h('label', {}, 'Effort', h('select', { name: `effort-${where}-${e.id}`, onchange: (ev) => save({ effort: ev.target.value }) }, O.efforts.claude.map((x) => h('option', { value: x, selected: e.effort === x }, x)))));
     if (e.harness === 'codex') parts.push(h('label', {}, 'Reasoning effort', h('select', { name: `effort-${where}-${e.id}`, onchange: (ev) => save({ effort: ev.target.value }) }, O.efforts.codex.map((x) => h('option', { value: x, selected: e.effort === x }, x)))));
-    if (e.harness === 'opencode') {
+    if (takes(e.harness, 'temperature')) {
       parts.push(h('label', {}, 'Temperature', h('select', { name: `temp-${where}-${e.id}`, onchange: (ev) => save({ temperature: ev.target.value === '' ? null : Number(ev.target.value) }) }, h('option', { value: '' }, 'model default'), [0, 0.2, 0.4, 0.7, 1].map((x) => h('option', { value: String(x), selected: e.temperature === x }, String(x))), typeof e.temperature === 'number' && ![0, 0.2, 0.4, 0.7, 1].includes(e.temperature) ? h('option', { value: String(e.temperature), selected: true }, String(e.temperature)) : null)));
-      parts.push(h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: `reason-${where}-${e.id}`, onchange: (ev) => save({ reasoning: ev.target.value || null }) }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: e.reasoning === x }, x)))));
+      if (takes(e.harness, 'reasoning')) parts.push(h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: `reason-${where}-${e.id}`, onchange: (ev) => save({ reasoning: ev.target.value || null }) }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: e.reasoning === x }, x)))));
     }
     return h('div', { class: 'grid2 align-start' }, parts);
   }
@@ -419,10 +421,10 @@ export function ossEngines(ctx) {
         h('label', {}, 'Name ', h('span', { class: 'muted' }, '(optional)'), h('input', { name: 'c-name', value: draft.name, placeholder: auto, autocomplete: 'off', oninput: (ev) => ((draft.name = ev.target.value), (draft.msg = null)) }))),
       clash ? h('p', { class: 'small bad', role: 'alert' }, clash) : null,
       warn ? h('p', { class: 'small', style: 'color:var(--ts-warning)' }, warn) : null,
-      draft.harness !== 'opencode' ? h('div', { class: 'grid2 align-start' }, h('label', {}, draft.harness === 'claude' ? 'Effort' : 'Reasoning effort', h('select', { name: 'c-effort', onchange: set('effort') }, effortList.map((x) => h('option', { value: x, selected: draft.effort === x }, x))))) : null,
-      draft.harness === 'opencode' ? h('div', { class: 'grid2 align-start' },
+      takes(draft.harness, 'effort') ? h('div', { class: 'grid2 align-start' }, h('label', {}, draft.harness === 'claude' ? 'Effort' : 'Reasoning effort', h('select', { name: 'c-effort', onchange: set('effort') }, effortList.map((x) => h('option', { value: x, selected: draft.effort === x }, x))))) : null,
+      takes(draft.harness, 'temperature') ? h('div', { class: 'grid2 align-start' },
         h('label', {}, 'Temperature ', h('span', { class: 'muted' }, '(empty: the model’s default)'), h('span', { class: 'range-row' }, h('input', { type: 'range', name: 'c-temp', min: '0', max: '1', step: '0.1', value: draft.temperature === '' ? '0.2' : String(draft.temperature), 'aria-label': 'Temperature', oninput: (ev) => ((draft.temperature = ev.target.value), (ev.target.nextElementSibling.value = ev.target.value)) }), h('output', {}, draft.temperature === '' ? '—' : String(draft.temperature)))),
-        h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: 'c-reason', onchange: set('reasoning') }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: draft.reasoning === x }, x))))) : null,
+        takes(draft.harness, 'reasoning') && h('label', {}, 'Reasoning effort ', h('span', { class: 'muted' }, '(if the model has it)'), h('select', { name: 'c-reason', onchange: set('reasoning') }, h('option', { value: '' }, 'model default'), O.efforts.reasoning.map((x) => h('option', { value: x, selected: draft.reasoning === x }, x))))) : null,
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'c-workers', checked: draft.workers, onchange: set('workers') }), 'Use for workers (offer it in the worker engine picker)'),
       H.ready ? null : h('p', { class: 'muted small' }, `${H.label} isn’t installed yet: the engine is created now and shows “harness not installed” with a Download button until it is.`),
       draft.harness !== 'claude' ? h('p', { class: 'muted small' }, `${H.label} engines run workers (the assistant itself runs on Claude Code engines). They get the code graph (gortex) as an MCP server.`) : null,
@@ -431,7 +433,7 @@ export function ossEngines(ctx) {
   }
 
   async function createEngine() {
-    const body = { harness: draft.harness, model: draft.model, name: draft.name.trim(), workers: draft.workers, ...(draft.harness === 'opencode' ? { temperature: draft.temperature === '' ? null : Number(draft.temperature), reasoning: draft.reasoning || null } : { effort: draft.effort }) };
+    const body = { harness: draft.harness, model: draft.model, name: draft.name.trim(), workers: draft.workers, ...(takes(draft.harness, 'temperature') ? { temperature: draft.temperature === '' ? null : Number(draft.temperature), ...(takes(draft.harness, 'reasoning') ? { reasoning: draft.reasoning || null } : {}) } : { effort: draft.effort }) };
     try {
       const r = await api('/api/one/oss/engines', body);
       O = { ...O, ...r };

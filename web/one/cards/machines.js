@@ -141,7 +141,7 @@ export function machinesCard() {
       : failed
         ? h('span', { class: 'small', style: 'color:var(--ts-danger)', 'data-harness-error': x.id }, i.error || `${i.action === 'install' ? 'Install' : 'Uninstall'} failed`)
         : x.installed
-          ? h('span', { class: 'muted small' }, x.by === 'kriya' ? `Installed by Kriya${x.version !== x.pinned ? ` (Kriya pins ${x.pinned})` : ''}` : x.id === 'opencode' ? 'The machine’s own install' : x.signedIn === false ? 'The machine’s own install · not signed in there (fine on a model endpoint)' : 'The machine’s own install')
+          ? h('span', { class: 'muted small' }, x.by === 'kriya' ? `Installed by Kriya${x.version !== x.pinned ? ` (Kriya pins ${x.pinned})` : ''}` : ['opencode', 'pi', 'qwen'].includes(x.id) ? 'The machine’s own install' : x.signedIn === false ? 'The machine’s own install · not signed in there (fine on a model endpoint)' : 'The machine’s own install')
           : h('span', { class: 'muted small' }, x.canInstall ? `${x.pinned}, ${x.method === 'npm' ? 'with npm (Node.js is there)' : 'its native package (no Node.js needed)'}, into Kriya Host’s own folder` : x.why ?? '');
     const act = running
       ? null
@@ -165,7 +165,7 @@ export function machinesCard() {
     const facts = [mc.id, os, c.gpus?.length ? c.gpus.map((g) => g.name).join(', ') : '', mc.jobs ? `${mc.jobs} running` : ''].filter(Boolean).join(' · ');
     // The engines the machine reports (Kriya Host checks them on every connect): one pill each.
     // Claude Code, Codex and OpenCode have their own rows below (harnessInventory, EN1); the others stay pills.
-    const found = (mc.engines ?? []).filter((e) => e.found && !(mc.harnessInventory?.length && ['claude', 'codex', 'opencode'].includes(e.id)));
+    const found = (mc.engines ?? []).filter((e) => e.found && !(mc.harnessInventory?.length && ['claude', 'codex', 'opencode', 'pi', 'qwen'].includes(e.id)));
     const engine = (e) => h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`);
     const $engines = h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap', 'data-machine-engines': mc.id }, found.length ? found.map(engine) : mc.harnessInventory?.length ? null : h('span', { class: 'muted' }, mc.engines?.length ? 'No coding engine installed there' : 'Engines: not reported yet (an older Kriya Host, or it is checking)'));
     const $inventory = mc.harnessInventory?.length ? h('div', { class: 'mc-harnesses', 'data-machine-inventory': mc.id }, h('span', { class: 'muted small' }, 'Harnesses (the agent programs host workers run on, with a model of yours or their own account):'), h('ul', {}, mc.harnessInventory.map((x) => harnessRow(mc, x)))) : null;

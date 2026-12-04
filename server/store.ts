@@ -144,7 +144,7 @@ export interface Worker {
   // Waiting for the Claude plan's reset (limits.ts): its turn hit the usage limit, or new turns are held at 95%.
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // What it runs on (harness.ts); absent = claude.
-  harness?: 'claude' | 'codex' | 'agy' | 'local' | 'opencode';
+  harness?: 'claude' | 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
   // Local: the llm service it runs on (the agent's own, item 46); absent = the default llm service.
   llmService?: string;
   // EN1: the open-source engine it runs on (ossengines.ts: `opencode·inkling-2-mini`); absent: none.

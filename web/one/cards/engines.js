@@ -274,7 +274,7 @@ export function enginesCard() {
     h('li', { 'data-machine-engines-row': m.id, 'data-key': m.id },
       h('span', { style: 'display:grid;gap:3px;min-width:0' },
         h('span', { class: 'row', style: 'gap:6px;align-items:center' }, h('b', {}, m.label), chip(m.online ? 'online' : 'offline', m.online ? 'ok' : 'off', { dot: m.online })),
-        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${e.id === 'opencode' ? 'installed' : e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.by === 'kriya' ? ' (by Kriya)' : ''}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
+        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${['opencode', 'pi', 'qwen'].includes(e.id) ? 'installed' : e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.by === 'kriya' ? ' (by Kriya)' : ''}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
 
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 

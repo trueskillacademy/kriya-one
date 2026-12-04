@@ -4,6 +4,7 @@ import { agyLabel } from './agyproto.ts';
 import { CodexSession } from './codex.ts';
 import { LocalSession } from './local.ts';
 import { OpenCodeSession } from './opencode.ts';
+import { HeadlessSession } from './osssession.ts';
 import { Session, type SessionSpec, type StatusFile, type TurnResult } from './session.ts';
 import type { SessionRecord } from './store.ts';
 import type { TranscriptEvent } from './transcript.ts';
@@ -13,8 +14,9 @@ import type { TranscriptEvent } from './transcript.ts';
 // and the master loop (master.ts: the whole agent on one harness, item 46) see only HarnessSession.
 
 // EN1: `opencode` (opencode.ts) runs only on an open-source engine (ossengines.ts), as Codex can (its `engine`).
-export type HarnessName = 'claude' | 'codex' | 'agy' | 'local' | 'opencode';
-export const HARNESSES: HarnessName[] = ['claude', 'codex', 'agy', 'local', 'opencode'];
+// EN1: `pi` and `qwen` (osssession.ts: Pi, Qwen Code) likewise, headless on an open-source engine only.
+export type HarnessName = 'claude' | 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
+export const HARNESSES: HarnessName[] = ['claude', 'codex', 'agy', 'local', 'opencode', 'pi', 'qwen'];
 
 export interface HarnessSession {
   readonly harness: HarnessName;
@@ -50,6 +52,8 @@ const INFO: Record<HarnessName, HarnessInfo> = {
   // Claude Code's hooks work as ever; cost, plan limits and the context % (it assumes a 200k window) are not the local model's.
   local: { name: 'local', label: 'Local', caps: { contextPct: false, cost: false, planLimits: false, hooks: true, midTurnInput: false } },
   opencode: { name: 'opencode', label: 'OpenCode', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
+  pi: { name: 'pi', label: 'Pi', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
+  qwen: { name: 'qwen', label: 'Qwen Code', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
 };
 
 export const harnessInfo = (h: string | undefined): HarnessInfo => INFO[(h as HarnessName) ?? 'claude'] ?? INFO.claude;
@@ -60,6 +64,10 @@ export function newHarnessSession(harness: HarnessName | undefined, name: string
     if (!engine) throw new Error('an OpenCode session runs on an open-source engine: name it (engine)');
     return new OpenCodeSession(name, engine);
   }
+  if (harness === 'pi' || harness === 'qwen') {
+    if (!engine) throw new Error(`a ${INFO[harness].label} session runs on an open-source engine: name it (engine)`);
+    return new HeadlessSession(harness, name, engine);
+  }
   return harness === 'codex' ? new CodexSession(name, engine) : harness === 'agy' ? new AgySession(name) : harness === 'local' ? new LocalSession(name, llmService) : new Session(name);
 }
 
@@ -69,5 +77,6 @@ export function agentHarnessLabel(harness: string | undefined, model: string): s
   if (harness === 'agy') return agyLabel(model);
   if (harness === 'local') return `Local · ${model || 'unknown'}`;
   if (harness === 'opencode') return `OpenCode · ${model || 'unknown'}`;
+  if (harness === 'pi' || harness === 'qwen') return `${INFO[harness].label} · ${model || 'unknown'}`;
   return 'Claude';
 }

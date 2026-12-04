@@ -17,7 +17,7 @@ export const PROTOCOL = `## Protocol (upa MCP tools)
 Do the verification yourself before calling finish. Don't stop with a question in plain text: nobody reads this terminal, only the master reads what you send through these tools.`;
 
 /** The instruction file's name for a harness: CLAUDE.md, AGENTS.md or GEMINI.md. */
-export const instructionFile = (h: HarnessName) => (h === 'codex' || h === 'opencode' ? 'AGENTS.md' : h === 'agy' ? 'GEMINI.md' : 'CLAUDE.md');
+export const instructionFile = (h: HarnessName) => (h === 'codex' || h === 'opencode' || h === 'pi' ? 'AGENTS.md' : h === 'qwen' ? 'QWEN.md' : h === 'agy' ? 'GEMINI.md' : 'CLAUDE.md');
 
 /** What a worker on `h` gets as its standing instructions (`rules`: WORKER_RULES, or a host worker's own). */
 export function workerInstructions(h: HarnessName, rules = WORKER_RULES, protocol = PROTOCOL): string {

@@ -393,7 +393,7 @@ export function start() {
 // engine says who installed it (by: kriya | user).
 type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[]; by?: 'kriya' | 'user' };
 /** A machine engine's state in a word: OpenCode has no sign-in (it runs on the user's own endpoints). */
-export const machineEngineState = (e: MachineEngine) => (e.id === 'opencode' ? 'installed' : e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown');
+export const machineEngineState = (e: MachineEngine) => (e.id === 'opencode' || e.id === 'pi' || e.id === 'qwen' ? 'installed' : e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown');
 export type MachineEngines = { id: string; label: string; online: boolean; engines: MachineEngine[] };
 
 /** The joined machines and the engines each reports (an older Kriya Host: Claude Code from its claude caps). */

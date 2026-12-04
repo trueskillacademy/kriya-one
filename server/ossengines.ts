@@ -9,6 +9,8 @@ import * as engineInstall from './engineinstall.ts';
 import { localEnv, seedScript } from './localproto.ts';
 import * as svc from './oneservices.ts';
 import { KEY_ENV, OPENCODE_ENV, OPENCODE_NPM, OPENCODE_SIZE, OPENCODE_VERSION, OpenCodeParser, opencodeConfig, REASONING, runArgs } from './opencodeproto.ts';
+import * as piProto from './piproto.ts';
+import * as qwenProto from './qwenproto.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // Kriya One EN1: open-source engines = a harness × a model endpoint (Settings → Assistant → Engines → Open source).
@@ -28,8 +30,11 @@ import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 // code graph (gortex, the `code-graph` tool) as an MCP server by default. In v1 only Claude Code engines may run the
 // assistant itself; Codex and OpenCode engines are for workers.
 
-export type OssHarness = 'claude' | 'codex' | 'opencode';
-export const OSS_HARNESSES: OssHarness[] = ['claude', 'codex', 'opencode'];
+export type OssHarness = 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen';
+export const OSS_HARNESSES: OssHarness[] = ['claude', 'codex', 'opencode', 'pi', 'qwen'];
+/** The headless harnesses that take OpenCode's settings (temperature, reasoning effort) and download on demand. */
+const ON_DEMAND_H: OssHarness[] = ['opencode', 'pi', 'qwen'];
+const onDemand = (h: OssHarness) => ON_DEMAND_H.includes(h);
 export type OssEngine = {
   id: string;
   harness: OssHarness;
@@ -101,6 +106,34 @@ export const HARNESS = {
     packaged: false,
     assistant: false,
     what: 'The open-source coding agent for the terminal (formerly sst/opencode). Any OpenAI- or Anthropic-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
+  },
+  pi: {
+    label: 'Pi',
+    slug: 'pi',
+    by: 'Earendil',
+    cli: 'pi' as engineInstall.CliId,
+    licence: 'MIT',
+    src: `npm ${piProto.PI_NPM} ${piProto.PI_VERSION}`,
+    link: 'https://github.com/earendil-works/pi',
+    apis: ['openai', 'anthropic'],
+    knobs: ['temperature', 'reasoning'],
+    packaged: false,
+    assistant: false,
+    what: 'A minimal, extensible coding agent (Mario Zechner’s pi, now Earendil’s). Any OpenAI- or Anthropic-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
+  },
+  qwen: {
+    label: 'Qwen Code',
+    slug: 'qwen',
+    by: 'Alibaba Qwen team',
+    cli: 'qwen' as engineInstall.CliId,
+    licence: 'Apache-2.0',
+    src: `npm ${qwenProto.QWEN_NPM} ${qwenProto.QWEN_VERSION}`,
+    link: 'https://github.com/QwenLM/qwen-code',
+    apis: ['openai', 'anthropic'],
+    knobs: ['temperature'],
+    packaged: false,
+    assistant: false,
+    what: 'Qwen’s coding agent for the terminal (a Gemini CLI fork), tuned for Qwen3-Coder but fine with any OpenAI-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
   },
 } as const;
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -184,7 +217,7 @@ export function labelOf(e: Pick<OssEngine, 'name' | 'harness' | 'model'>): strin
   return `${HARNESS[e.harness].label} · ${m ? modelName(m) : e.model}`;
 }
 const settingsKey = (e: Pick<OssEngine, 'effort' | 'temperature' | 'reasoning'>) => JSON.stringify([e.effort ?? null, e.temperature ?? null, e.reasoning ?? null]);
-const knobText = (e: OssEngine) => [e.harness !== 'opencode' && e.effort ? `${e.harness === 'codex' ? 'reasoning effort' : 'effort'} ${e.effort}` : null, typeof e.temperature === 'number' ? `temperature ${e.temperature}` : null, e.reasoning ? `reasoning ${e.reasoning}` : null].filter(Boolean).join(' · ');
+const knobText = (e: OssEngine) => [!onDemand(e.harness) && e.effort ? `${e.harness === 'codex' ? 'reasoning effort' : 'effort'} ${e.effort}` : null, typeof e.temperature === 'number' ? `temperature ${e.temperature}` : null, e.reasoning ? `reasoning ${e.reasoning}` : null].filter(Boolean).join(' · ');
 
 /** The settings an engine of this harness takes, checked (the rest is dropped). */
 function cleanSettings(h: OssHarness, b: Record<string, unknown>): Pick<OssEngine, 'effort' | 'temperature' | 'reasoning'> {
@@ -214,7 +247,7 @@ export function apiClash(h: OssHarness, m: svc.Entry): string | null {
   if (!a) return null;
   if (h === 'claude' && !a.anthropic) return CLAUDE_NEEDS_ANTHROPIC;
   if (h === 'codex' && !a.openai && !a.responses) return 'Codex talks the OpenAI Responses API only and this model serves only Anthropic’s Messages API: use Claude Code or OpenCode for this model';
-  if (h === 'opencode' && !a.openai && !a.anthropic) return 'OpenCode needs an OpenAI- or Anthropic-compatible endpoint';
+  if (onDemand(h) && !a.openai && !a.anthropic) return `${HARNESS[h].label} needs an OpenAI- or Anthropic-compatible endpoint`;
   return null;
 }
 
@@ -369,7 +402,7 @@ export function harnessView(h: OssHarness) {
     what: H.what,
     ready: harnessReady(h),
     cli,
-    ...(h === 'opencode' ? { size: OPENCODE_SIZE, want: OPENCODE_VERSION } : {}),
+    ...(h === 'opencode' ? { size: OPENCODE_SIZE, want: OPENCODE_VERSION } : h === 'pi' ? { size: piProto.PI_SIZE, want: piProto.PI_VERSION } : h === 'qwen' ? { size: qwenProto.QWEN_SIZE, want: qwenProto.QWEN_VERSION } : {}),
     usedBy: engines.filter((e) => e.harness === h).length,
   };
 }
@@ -473,6 +506,8 @@ export function harnessEnv(id: string, dir: string): Record<string, string> {
   const e = r.engine;
   if (e.harness === 'claude') return localEnv({ url: r.anthropicUrl, model: r.modelId, ...(r.key ? { token: r.key } : {}) }, path.join(dir, 'claude-local'));
   if (e.harness === 'codex') return { CODEX_HOME: path.join(dir, 'codex'), [KEY_ENV]: r.key || 'none' };
+  if (e.harness === 'pi') return { ...piProto.PI_ENV, [KEY_ENV]: r.key || 'none', PI_CODING_AGENT_DIR: path.join(dir, 'pi') };
+  if (e.harness === 'qwen') return { ...qwenProto.QWEN_ENV, [KEY_ENV]: r.key || 'none', QWEN_HOME: path.join(dir, 'qwen'), ...qwenProto.keyEnv({ api: r.api, baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, key: r.key }) };
   return { ...OPENCODE_ENV, [KEY_ENV]: r.key || 'none', OPENCODE_CONFIG: path.join(dir, 'opencode', 'opencode.json'), XDG_CONFIG_HOME: path.join(dir, 'opencode', 'config'), XDG_DATA_HOME: path.join(dir, 'opencode', 'data'), XDG_STATE_HOME: path.join(dir, 'opencode', 'state'), XDG_CACHE_HOME: path.join(dir, 'opencode', 'cache') };
 }
 
@@ -513,6 +548,8 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
       const m = llm(e.model);
       if (m && ok) m.apis = { ...(apisOf(m) ?? { anthropic: false, openai: true, responses: null }), responses: true };
       else if (m && /404/.test(err) && /responses/i.test(err)) m.apis = { ...(apisOf(m) ?? { anthropic: false, openai: true, responses: null }), responses: false };
+    } else if (e.harness === 'pi' || e.harness === 'qwen') {
+      res = await testHeadless(e, dir, env, cwd, t0);
     } else {
       fs.mkdirSync(path.dirname(env.OPENCODE_CONFIG!), { recursive: true });
       fs.writeFileSync(env.OPENCODE_CONFIG!, JSON.stringify(opencodeConfig({ baseUrl: r.api === 'anthropic' ? `${r.anthropicUrl}/v1` : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: e.temperature ?? null }), null, 2), { mode: 0o640 });
@@ -532,6 +569,21 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
   } finally {
     testing.delete(id);
   }
+}
+/** Test on Pi or Qwen Code: one headless run of the tiny prompt (no MCP servers: the endpoint and harness only). */
+async function testHeadless(e: OssEngine, dir: string, env: Record<string, string>, cwd: string, t0: number): Promise<NonNullable<OssEngine['test']>> {
+  const { ADAPTERS } = await import('./osssession.ts');
+  const h = e.harness as 'pi' | 'qwen';
+  const a = ADAPTERS[h];
+  const w = a.prepare(dir, null, e.id, null);
+  const prompt = path.join(dir, 'prompt.txt');
+  fs.writeFileSync(prompt, TEST_PROMPT, { mode: 0o644 });
+  const o = await run('bash', ['-c', `exec "$0" "$@" < ${JSON.stringify(prompt)}`, a.bin(), ...w.args], { ...env, ...(h === 'qwen' ? { OPENAI_API_KEY: env.OPENAI_API_KEY ?? env[KEY_ENV] ?? 'none' } : {}) }, cwd, 240_000);
+  const p = a.parser();
+  for (const l of o.out.split('\n')) p.feed(l);
+  const ok = o.code === 0 && !p.failed && !!p.lastText;
+  const err = p.error ?? (o.err.split('\n').filter((l) => l.trim() && !/^Warning: Node\.js/.test(l)).slice(-2).join(' ') || `exit ${o.code}`);
+  return { ok, at: now(), ms: Date.now() - t0, text: ok ? `${labelOf(e)} answered “${short(p.lastText, 60)}” in ${secs(Date.now() - t0)}.` : `${HARNESS[h].label}: ${short(err, 300)}`, ...(p.usage ? { tokens: p.usage } : {}) };
 }
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const short = (s: unknown, n: number) => {
@@ -622,7 +674,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const e = create(await ctx.readJson(req));
       return ctx.json(res, 200, { engine: engineView(e), ...view() }), true;
     }
-    const h = p.match(/^\/api\/one\/oss\/harness\/(claude|codex|opencode)\/(install|uninstall)$/);
+    const h = p.match(/^\/api\/one\/oss\/harness\/(claude|codex|opencode|pi|qwen)\/(install|uninstall)$/);
     if (h && method === 'POST') {
       const cli = HARNESS[h[1] as OssHarness].cli;
       if (!engineInstall.enabled()) throw new OssError('downloads happen inside the Kriya One container only', 409);
