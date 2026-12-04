@@ -11,7 +11,7 @@ import { tmpDir } from './harness.ts';
 
 const ROOT = tmpDir('kriya-en1-hosts-');
 const SERVICES = path.join(ROOT, 'services.json');
-fs.writeFileSync(SERVICES, JSON.stringify({ services: { inkling: { kind: 'llm', label: 'Inkling 2 Mini', url: 'http://10.10.2.2:8888', model: 'Inkling-2-Mini' }, tts: { kind: 'tts', url: 'http://x:1' } } }));
+fs.writeFileSync(SERVICES, JSON.stringify({ services: { inkling: { kind: 'llm', label: 'Inkling 2 Mini', url: 'http://192.0.2.20:8888', model: 'Inkling-2-Mini' }, tts: { kind: 'tts', url: 'http://x:1' } } }));
 process.env.UPA_SERVICES_FILE = SERVICES;
 
 const oc = await import('../server/hosts/opencodehost.ts');
@@ -54,10 +54,10 @@ test('OpenCode events: the session, the tool, the answer, the tokens; done only 
 test('OpenCode failures: its error event, or its stderr, in its own words', () => {
   const p = new oc.OpencodeParser();
   p.feed('{"type":"step_start","sessionID":"ses_x"}');
-  p.feed('{"type":"error","sessionID":"ses_x","error":{"name":"APIError","data":{"message":"Cannot connect to API: connect ECONNREFUSED 10.10.2.2:8888"}}}');
-  const o = oc.turnOutcome({ reason: 'done', parser: p, code: 1, stderr: '' }, 'OpenCode on spark-c');
+  p.feed('{"type":"error","sessionID":"ses_x","error":{"name":"APIError","data":{"message":"Cannot connect to API: connect ECONNREFUSED 192.0.2.20:8888"}}}');
+  const o = oc.turnOutcome({ reason: 'done', parser: p, code: 1, stderr: '' }, 'OpenCode on gpu-box');
   assert.equal(o.ok, false);
-  assert.equal(o.error, 'OpenCode on spark-c: Cannot connect to API: connect ECONNREFUSED 10.10.2.2:8888');
+  assert.equal(o.error, 'OpenCode on gpu-box: Cannot connect to API: connect ECONNREFUSED 192.0.2.20:8888');
   const silent = oc.turnOutcome({ reason: 'done', parser: new oc.OpencodeParser(), code: 2, stderr: 'line 1\nError: model not found\n' });
   assert.equal(silent.ok, false);
   assert.match(silent.error!, /model not found/);
@@ -65,10 +65,10 @@ test('OpenCode failures: its error event, or its stderr, in its own words', () =
 });
 
 test('opencode.json: the endpoint as provider kriya, its key from the env, the upa MCP server, gortex, the folder guard', () => {
-  const c = oc.opencodeConfig({ endpoint: { url: 'http://10.10.2.2:8888/v1/', api: 'openai', model: 'Inkling-2-Mini', key: 'sk-secret' }, upaUrl: 'http://k:7800/hw/mcp', open: false, gortex: { bin: '/home/u/.local/bin/gortex', tools: 'nav' } }) as any;
+  const c = oc.opencodeConfig({ endpoint: { url: 'http://192.0.2.20:8888/v1/', api: 'openai', model: 'Inkling-2-Mini', key: 'sk-secret' }, upaUrl: 'http://k:7800/hw/mcp', open: false, gortex: { bin: '/home/u/.local/bin/gortex', tools: 'nav' } }) as any;
   assert.equal(c.model, 'kriya/Inkling-2-Mini');
   assert.equal(c.provider.kriya.npm, '@ai-sdk/openai-compatible');
-  assert.equal(c.provider.kriya.options.baseURL, 'http://10.10.2.2:8888/v1');
+  assert.equal(c.provider.kriya.options.baseURL, 'http://192.0.2.20:8888/v1');
   assert.equal(c.provider.kriya.options.apiKey, '{env:KRIYA_ENGINE_KEY}');
   assert.ok(!JSON.stringify(c).includes('sk-secret'), 'the key is never in the file');
   assert.deepEqual(c.mcp.upa, { type: 'remote', url: 'http://k:7800/hw/mcp', enabled: true, headers: { Authorization: 'Bearer {env:HW_TOKEN}' } });
@@ -86,7 +86,7 @@ test('opencode.json: the endpoint as provider kriya, its key from the env, the u
 const worker = { id: 'hwab12cd', name: 'oc', folder: '/shared/host-jobs/oc', extraDirs: [], model: '', effort: 'medium', allow: [], token: 't'.repeat(40), turn: null };
 
 test('the files an engine turn writes on the machine: OpenCode config and rules; Codex on a model endpoint', () => {
-  const ep = { url: 'http://10.10.2.2:8888/v1', api: 'openai' as const, model: 'Inkling-2-Mini', key: 'sk-secret' };
+  const ep = { url: 'http://192.0.2.20:8888/v1', api: 'openai' as const, model: 'Inkling-2-Mini', key: 'sk-secret' };
   const f = engineFiles('opencode', { ...worker, endpoint: ep }, 'http://k/hw/mcp', '/opt/gortex');
   assert.deepEqual(
     f.map((x) => x.name),
@@ -101,14 +101,14 @@ test('the files an engine turn writes on the machine: OpenCode config and rules;
   // Top-level keys before the first table, else TOML puts them in that table.
   const first = toml.indexOf('\n[');
   assert.ok(toml.indexOf('model_provider = "kriya"') < first && toml.indexOf('model = "Inkling-2-Mini"') < first, toml);
-  assert.match(toml, /\[model_providers\.kriya\]\nname = "Kriya model endpoint"\nbase_url = "http:\/\/10\.10\.2\.2:8888\/v1"\nenv_key = "KRIYA_ENGINE_KEY"\nwire_api = "responses"/);
+  assert.match(toml, /\[model_providers\.kriya\]\nname = "Kriya model endpoint"\nbase_url = "http:\/\/192\.0\.2\.20:8888\/v1"\nenv_key = "KRIYA_ENGINE_KEY"\nwire_api = "responses"/);
   assert.ok(!toml.includes('sk-secret'));
   assert.match(codexEndpointToml({ url: 'https://api.openai.com/v1', api: 'openai', model: 'gpt-x' }), /wire_api = "responses"/);
 });
 
 test('engines named <harness>:<llm service>: the endpoint as each harness wants it', () => {
-  assert.deepEqual(resolveEngine('opencode:inkling'), { id: 'opencode:inkling', label: 'OpenCode · Inkling 2 Mini', harness: 'opencode', endpoint: { url: 'http://10.10.2.2:8888/v1', api: 'openai', model: 'Inkling-2-Mini' } });
-  assert.deepEqual(resolveEngine('claude:inkling@other-model')?.endpoint, { url: 'http://10.10.2.2:8888', api: 'anthropic', model: 'other-model' });
+  assert.deepEqual(resolveEngine('opencode:inkling'), { id: 'opencode:inkling', label: 'OpenCode · Inkling 2 Mini', harness: 'opencode', endpoint: { url: 'http://192.0.2.20:8888/v1', api: 'openai', model: 'Inkling-2-Mini' } });
+  assert.deepEqual(resolveEngine('claude:inkling@other-model')?.endpoint, { url: 'http://192.0.2.20:8888', api: 'anthropic', model: 'other-model' });
   assert.deepEqual(resolveEngine('codex'), { id: 'codex', label: 'Codex', harness: 'codex', endpoint: null });
   assert.equal(resolveEngine('opencode'), null, 'OpenCode has no account of its own');
   assert.equal(resolveEngine('opencode:tts'), null, 'not an llm service');
@@ -143,7 +143,7 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
     ],
   );
   assert.deepEqual(caps.harnessSetup, { node: null, npm: false, prefix: '/u/.kriya-host/harnesses', native: true, gortex: null, installs: [{ harness: 'codex', version: '0.166.0', action: 'install', state: 'running', method: 'native', bytes: 5e7, total: 2e8, error: null, startedAt: '2026-12-04T08:00:00Z', endedAt: null }] });
-  const m = { id: 'spark-c', label: 'spark-c', info: { os: 'linux', arch: 'arm64' } as any, caps, revokedAt: null };
+  const m = { id: 'gpu-box', label: 'gpu-box', info: { os: 'linux', arch: 'arm64' } as any, caps, revokedAt: null };
   // Offline here (no connection in this test): what it has, but Install waits for it.
   const rows = hostlink.harnessInventory(m);
   assert.deepEqual(
@@ -156,7 +156,7 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
       ['qwen', false, null, null, HARNESS_PINS.qwen.version, false, 'native', null],
     ],
   );
-  assert.equal(rows[0]!.why, 'spark-c is offline');
+  assert.equal(rows[0]!.why, 'gpu-box is offline');
   // An older Kriya Host: no Install there.
   const old = hostlink.harnessInventory({ ...m, caps: { ...caps, harnessSetup: undefined } });
   assert.equal(old[0]!.method, null);
@@ -164,12 +164,12 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
 
 test('OpenCode and model endpoints: ready where OpenCode is installed, no Claude/Codex sign-in needed on an endpoint', () => {
   const caps = capsWith({});
-  const m = { label: 'spark-c', info: { os: 'linux' } as any, caps };
+  const m = { label: 'gpu-box', info: { os: 'linux' } as any, caps };
   assert.equal(hostlink.jobReadiness(m, 'opencode'), null);
   assert.match(hostlink.jobReadiness(m, 'claude')!, /not signed in/);
   assert.equal(hostlink.jobReadiness(m, 'claude', { endpoint: true }), null);
   const none = { ...m, caps: capsWith({ engines: [{ id: 'opencode', found: false }] }) };
-  assert.match(hostlink.jobReadiness(none, 'opencode')!, /OpenCode is not installed on spark-c: Install it in Settings → Devices → Machines/);
+  assert.match(hostlink.jobReadiness(none, 'opencode')!, /OpenCode is not installed on gpu-box: Install it in Settings → Devices → Machines/);
   const older = { ...m, caps: capsWith({ jobs: ['claude', 'codex', 'agy', 'task'], harnessSetup: undefined }) };
   assert.match(hostlink.jobReadiness(older, 'opencode')!, /older Kriya Host/);
   assert.match(hostlink.jobReadiness(older, 'claude', { endpoint: true })!, /older Kriya Host without model endpoints/);
@@ -210,7 +210,7 @@ test('OpenCode 2 (@opencode/cli 2.4.4, a real run on Inkling): the same events, 
   assert.equal(HARNESS_PINS.opencode.version, '2.4.4');
 });
 
-test('OpenCode 2 code mode: the upa calls inside `execute` read as such (a real host worker turn on spark-c)', () => {
+test('OpenCode 2 code mode: the upa calls inside `execute` read as such (a real host worker turn on gpu-box)', () => {
   const lines = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'opencode2-hosts-worker.jsonl'), 'utf8').split('\n').filter(Boolean);
   const screen = oc.renderEvents(lines);
   assert.match(screen, /⎿ find tool: upa finish/);

@@ -126,7 +126,7 @@ func TestEnginePiAndQwenTurns(t *testing.T) {
 	writeTok(t, filepath.Join(bin, "qwen"), fakeHeadless, 0o755)
 	setEngines(t, []EngineInfo{{ID: "pi", Found: true, Path: filepath.Join(bin, "pi")}, {ID: "qwen", Found: true, Path: filepath.Join(bin, "qwen")}})
 	folder := filepath.Join(c.Root, "host-jobs", "pq")
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
 
 	piFiles := []any{map[string]any{"name": "pi/models.json", "content": `{"providers":{}}`}, map[string]any{"name": "pi/mcp.json", "content": `{"mcpServers":{}}`}, map[string]any{"name": "pi/AGENTS.md", "content": "rules"}}
 	ev, code, _ := turn(t, c, map[string]any{"job": "hwpi1", "engine": "pi", "folder": folder, "prompt": "hello pi", "token": testToken, "files": piFiles, "endpoint": ep})
@@ -141,7 +141,7 @@ func TestEnginePiAndQwenTurns(t *testing.T) {
 
 	qFiles := []any{map[string]any{"name": "qwen/settings.json", "content": `{"mcpServers":{}}`}, map[string]any{"name": "qwen/QWEN.md", "content": "rules"}}
 	ev, code, _ = turn(t, c, map[string]any{"job": "hwqw1", "engine": "qwen", "folder": folder, "prompt": "hello qwen", "threadId": "5cc25f42-d471", "token": testToken, "files": qFiles, "endpoint": ep})
-	if code != "0" || !strings.Contains(ev, "args=--auth-type openai --openai-base-url http://10.10.2.2:8888/v1 -m Inkling-2-Mini -o stream-json --approval-mode yolo --resume 5cc25f42-d471") || !strings.Contains(ev, "openai=sk-test") || !strings.Contains(ev, "qwenhome="+filepath.Join(jobDir("hwqw1"), "qwen")) {
+	if code != "0" || !strings.Contains(ev, "args=--auth-type openai --openai-base-url http://192.0.2.20:8888/v1 -m Inkling-2-Mini -o stream-json --approval-mode yolo --resume 5cc25f42-d471") || !strings.Contains(ev, "openai=sk-test") || !strings.Contains(ev, "qwenhome="+filepath.Join(jobDir("hwqw1"), "qwen")) {
 		t.Fatalf("exit %q events %s", code, ev)
 	}
 	// The key never lands in the jobs' files; a file Kriya may not write, or no endpoint: refused.
@@ -176,7 +176,7 @@ func TestEngineQwenEndsAfterItsResult(t *testing.T) {
 	bin := filepath.Join(home(), "fakebin", "qwen")
 	writeTok(t, bin, "#!/bin/sh\n[ \"$1\" = \"--version\" ] && { echo 0.29.4; exit 0; }\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\nexec sleep 120\n", 0o755)
 	setEngines(t, []EngineInfo{{ID: "qwen", Found: true, Path: bin}})
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
 	t0 := time.Now()
 	ev, code, _ := turn(t, c, map[string]any{"job": "hwqw9", "engine": "qwen", "folder": filepath.Join(c.Root, "host-jobs", "q9"), "prompt": "x", "token": testToken, "endpoint": ep})
 	if code != "0" || !strings.Contains(ev, `"type":"result"`) || time.Since(t0) > 20*time.Second {

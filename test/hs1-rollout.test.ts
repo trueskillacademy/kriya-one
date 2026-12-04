@@ -15,7 +15,7 @@ const state = path.join(root, '_launchpad');
 fs.mkdirSync(state, { recursive: true });
 const file = path.join(state, 'host-machines.json');
 const old = (id: string, os = 'linux') => ({ id, label: id, owner: 'u1', users: [], keyHash: 'sha256:x', createdAt: '2026-11-20T10:00:00.000Z', revokedAt: null, sudo: false, info: { version: '0.4.10', hostname: id, os, arch: 'arm64', user: 'a', home: '/home/a', exe: '/home/a/.kriya-host/bin/kriya-host', root: '/home/a/kriya-jobs', stateRoot: '', url: 'https://kriya.example.ts.net:18814/' }, caps: { jobs: ['claude', 'task'] }, lastSeen: null });
-fs.writeFileSync(file, JSON.stringify({ machines: [old('desk'), old('spark-b'), { ...old('set-by-owner'), guard: { allowAll: false, rw: ['~/site'], ro: [], blocked: [], network: 'full', unguarded: false, updatedAt: '2026-12-04T09:00:00.000Z' } }], codes: [] }));
+fs.writeFileSync(file, JSON.stringify({ machines: [old('desk'), old('lab-pc'), { ...old('set-by-owner'), guard: { allowAll: false, rw: ['~/site'], ro: [], blocked: [], network: 'full', unguarded: false, updatedAt: '2026-12-04T09:00:00.000Z' } }], codes: [] }));
 
 const g = await import('../server/hosts/guard.ts');
 const hostlink = await import('../server/hosts/hostlink.ts');
@@ -34,7 +34,7 @@ test('existing machines (older Kriya Host): guard pending, yellow badge, workers
   assert.deepEqual(g.policyFor(desk), { mode: 'unguarded' });
   // Written back, so a restart keeps it (and a machine joined later is never mistaken for an old one).
   const saved = JSON.parse(fs.readFileSync(file, 'utf8')).machines;
-  assert.equal(saved.find((m: any) => m.id === 'spark-b').guard.pending, true);
+  assert.equal(saved.find((m: any) => m.id === 'lab-pc').guard.pending, true);
   // A record that already had guard settings (HS1 server) is left as it was.
   assert.equal(hostlink.find('set-by-owner')!.guard!.pending, undefined);
   assert.equal(hostlink.find('set-by-owner')!.guard!.network, 'full');
@@ -75,11 +75,11 @@ test('after the update: the machine reports the guard → the guard is on by its
 });
 
 test('the owner can require the guard now (pending off): then it is refused until Kriya Host can guard', () => {
-  const b = hostlink.update('cli', 'spark-b', { guard: { pending: false } });
+  const b = hostlink.update('cli', 'lab-pc', { guard: { pending: false } });
   assert.equal(b.guard!.pending, undefined);
   assert.equal(g.guardStatus(b).state, 'unavailable');
   // Pending can't be switched back on from Settings (only the migration sets it).
-  assert.equal(hostlink.update('cli', 'spark-b', { guard: { pending: true } }).guard!.pending, undefined);
+  assert.equal(hostlink.update('cli', 'lab-pc', { guard: { pending: true } }).guard!.pending, undefined);
 });
 
 test('a machine joined from now on: guard required from the start (no pending)', () => {

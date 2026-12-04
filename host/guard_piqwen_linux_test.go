@@ -36,7 +36,7 @@ func TestGuardPiQwenTurns(t *testing.T) {
 	writeTok(t, filepath.Join(bin, "pi"), fakeHeadlessProbe, 0o755)
 	writeTok(t, filepath.Join(bin, "qwen"), fakeHeadlessProbe, 0o755)
 	setEngines(t, []EngineInfo{{ID: "pi", Found: true, Path: filepath.Join(bin, "pi")}, {ID: "qwen", Found: true, Path: filepath.Join(bin, "qwen")}})
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
 	guard := map[string]any{"mode": "guard", "network": "model"}
 	for _, eng := range []string{"pi", "qwen"} {
 		job := "hwg" + eng
@@ -57,7 +57,7 @@ func TestGuardPiQwenTurns(t *testing.T) {
 		}
 		var pl guardPlan
 		_ = json.Unmarshal(b, &pl)
-		if !contains(pl.Hosts, "10.10.2.2:8888") || !contains(pl.RuntimeRO, bin) || !contains(pl.Runtime, jobDir(job)) || !contains(pl.RW, folder) {
+		if !contains(pl.Hosts, "192.0.2.20:8888") || !contains(pl.RuntimeRO, bin) || !contains(pl.Runtime, jobDir(job)) || !contains(pl.RW, folder) {
 			t.Errorf("%s plan: %s", eng, b)
 		}
 		if strings.Contains(string(b), "sk-test") {

@@ -45,7 +45,7 @@ func newGuardFixture(t *testing.T) *guardFixture {
 	}
 	t.Setenv("HOME", f.home)
 	t.Setenv("KRIYA_HOST_HOME", f.khome)
-	f.c = &Config{URL: "http://10.10.2.1:18852", Root: f.root}
+	f.c = &Config{URL: "http://192.0.2.10:18852", Root: f.root}
 	return f
 }
 
@@ -72,7 +72,7 @@ func TestGuardResolve(t *testing.T) {
 	f := newGuardFixture(t)
 	guardSystemRO = func() []string { return []string{"/usr"} }
 	t.Cleanup(func() { guardSystemRO = nil })
-	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model", RO: []string{"~/ref"}, RW: []string{"~/notes"}, Hosts: []string{"pypi.org:443"}}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "opencode", Endpoint: "http://10.10.2.2:8888/v1"}, "landlock")
+	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model", RO: []string{"~/ref"}, RW: []string{"~/notes"}, Hosts: []string{"pypi.org:443"}}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "opencode", Endpoint: "http://192.0.2.20:8888/v1"}, "landlock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +87,13 @@ func TestGuardResolve(t *testing.T) {
 			t.Errorf("%s not always blocked", b)
 		}
 	}
-	want := []string{"10.10.2.1:18852", "10.10.2.2:8888", "pypi.org:443"}
+	want := []string{"192.0.2.10:18852", "192.0.2.20:8888", "pypi.org:443"}
 	if strings.Join(pl.Hosts, ",") != strings.Join(want, ",") {
 		t.Fatalf("hosts %v, want %v", pl.Hosts, want)
 	}
 	// Claude Code on its own login: its vendor, not an endpoint.
 	pl, _ = resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model"}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "claude"}, "landlock")
-	if !contains(pl.Hosts, "api.anthropic.com:443") || contains(pl.Hosts, "10.10.2.2:8888") {
+	if !contains(pl.Hosts, "api.anthropic.com:443") || contains(pl.Hosts, "192.0.2.20:8888") {
 		t.Fatalf("claude hosts %v", pl.Hosts)
 	}
 	// An allowed folder that is (or is in) an always-blocked one is refused, even with allow-all.

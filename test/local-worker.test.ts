@@ -97,7 +97,7 @@ after(async () => {
 
 test('the env of a local session: the llm service, a dummy token, every model alias, no Claude credential, its own home', () => {
   // Saved the OpenAI way (…/v1, as My models suggests): Claude Code adds /v1/messages itself.
-  assert.equal(localEnv({ url: 'http://10.10.2.2:8888/v1', model: 'Inkling-2-Mini' }, '/x').ANTHROPIC_BASE_URL, 'http://10.10.2.2:8888');
+  assert.equal(localEnv({ url: 'http://192.0.2.20:8888/v1', model: 'Inkling-2-Mini' }, '/x').ANTHROPIC_BASE_URL, 'http://192.0.2.20:8888');
   const e = localEnv({ url: 'http://10.0.1.2:8186/', model: 'qwen3-coder' }, '/s/w-1/claude-local');
   assert.deepEqual(e, {
     CLAUDE_CONFIG_DIR: '/s/w-1/claude-local',

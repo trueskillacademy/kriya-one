@@ -12,7 +12,7 @@ const g = await import('../server/hosts/guard.ts');
 const hostlink = await import('../server/hosts/hostlink.ts');
 
 const CAPS = { available: true, backend: 'landlock', reason: '', hint: '', network: true, landlockAbi: 7, bwrap: 'blocked', blocked: ['~/.ssh'] };
-const machine = (over: Record<string, unknown> = {}) => ({ label: 'spark-c', info: { os: 'linux' }, caps: hostlink.cleanCaps({ guard: CAPS }), ...over }) as any;
+const machine = (over: Record<string, unknown> = {}) => ({ label: 'gpu-box', info: { os: 'linux' }, caps: hostlink.cleanCaps({ guard: CAPS }), ...over }) as any;
 
 test('the exceptions a brief asks for: checked', () => {
   assert.deepEqual(g.cleanGuardExtras({}), {});

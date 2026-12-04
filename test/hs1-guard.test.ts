@@ -11,7 +11,7 @@ const g = await import('../server/hosts/guard.ts');
 const hostlink = await import('../server/hosts/hostlink.ts');
 
 const CAPS = { available: true, backend: 'landlock', reason: 'bubblewrap can’t start here; using Landlock (ABI 7)', hint: 'as root: …', network: true, landlockAbi: 7, bwrap: 'blocked', blocked: ['~/.ssh', '~/.kriya-host'] };
-const machine = (over: Record<string, unknown> = {}) => ({ label: 'spark-c', info: { os: 'linux' }, caps: hostlink.cleanCaps({ guard: CAPS }), ...over }) as any;
+const machine = (over: Record<string, unknown> = {}) => ({ label: 'gpu-box', info: { os: 'linux' }, caps: hostlink.cleanCaps({ guard: CAPS }), ...over }) as any;
 
 test('settings: defaults for a new machine (guard on, job folder only, model network), checked changes', () => {
   assert.deepEqual(g.cleanGuard(undefined), g.DEFAULT_GUARD);
@@ -61,7 +61,7 @@ test('policy: what Kriya Host gets, or a refusal where the machine can’t guard
   const p = g.policyFor(machine({ guard: g.applyGuard(g.DEFAULT_GUARD, { rw: ['~/site'], blocked: ['~/site/.env'], allowAll: true, network: 'full' }) }), [{ path: '/data/x', access: 'ro' }]);
   assert.deepEqual(p, { mode: 'guard', allowAll: true, rw: ['~/site'], ro: ['/data/x'], blocked: ['~/site/.env'], network: 'full' });
   // An older Kriya Host would ignore the guard: refused, unless the owner chose Run unguarded.
-  assert.throws(() => g.policyFor(machine({ caps: hostlink.cleanCaps({}) })), /guard is unavailable on spark-c/);
+  assert.throws(() => g.policyFor(machine({ caps: hostlink.cleanCaps({}) })), /guard is unavailable on gpu-box/);
   assert.deepEqual(g.policyFor(machine({ caps: hostlink.cleanCaps({}), guard: { ...g.DEFAULT_GUARD, unguarded: true } })), { mode: 'unguarded' });
   // A kernel that can't limit the network: only "full" works there.
   const noNet = machine({ caps: hostlink.cleanCaps({ guard: { ...CAPS, network: false, landlockAbi: 3 } }) });

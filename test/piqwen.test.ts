@@ -14,9 +14,9 @@ const feed = <P extends { feed(l: string): unknown[] }>(p: P, lines: string[]) =
 const GORTEX = { 'code-graph': { command: 'sh', args: ['/tools/code-graph/run.sh'], env: { UPA_TOKEN: '{env:UPA_TOKEN}' } } };
 
 test("Pi's agent dir: provider kriya on the endpoint, $KRIYA_ENGINE_KEY, upa + code-graph direct, temperature", () => {
-  const f = pi.piFiles({ baseUrl: 'http://10.10.2.2:8888/v1/', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 65536, temperature: 0.3, upa: { url: 'http://one:8080/mcp', tokenEnv: 'UPA_TOKEN' }, tools: GORTEX });
+  const f = pi.piFiles({ baseUrl: 'http://192.0.2.20:8888/v1/', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 65536, temperature: 0.3, upa: { url: 'http://one:8080/mcp', tokenEnv: 'UPA_TOKEN' }, tools: GORTEX });
   const p = (f['models.json'] as any).providers.kriya;
-  assert.equal(p.baseUrl, 'http://10.10.2.2:8888/v1');
+  assert.equal(p.baseUrl, 'http://192.0.2.20:8888/v1');
   assert.equal(p.api, 'openai-completions');
   assert.equal(p.apiKey, '$KRIYA_ENGINE_KEY');
   assert.equal(p.models[0].id, 'Inkling-2-Mini');

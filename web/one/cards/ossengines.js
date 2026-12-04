@@ -339,7 +339,7 @@ export function ossEngines(ctx) {
   function modelDialog(m) {
     const edit = !!m;
     const $name = h('input', { name: 'm-name', required: true, value: m?.name ?? '', placeholder: 'e.g. Qwen3 Coder', autocomplete: 'off' });
-    const $url = h('input', { name: 'm-url', required: true, value: m?.url ?? '', placeholder: 'http://spark-b:8000/v1', autocomplete: 'off', spellcheck: 'false' });
+    const $url = h('input', { name: 'm-url', required: true, value: m?.url ?? '', placeholder: 'http://lab-pc:8000/v1', autocomplete: 'off', spellcheck: 'false' });
     const $api = h('select', { name: 'm-api' }, Object.entries(API).map(([k, t]) => h('option', { value: k, selected: (m?.declared ?? m?.style ?? 'openai') === k }, `${t}${k === 'openai' ? ' (POST /v1/chat/completions)' : k === 'anthropic' ? ' (POST /v1/messages)' : ' (both)'}`)));
     const $dl = h('datalist', { id: 'm-model-list' }, (m?.models ?? []).map((x) => h('option', { value: x })));
     const $model = h('input', { name: 'm-model', required: true, value: m?.modelId ?? '', list: 'm-model-list', placeholder: 'e.g. Qwen/Qwen3-Coder-30B-A3B-Instruct', autocomplete: 'off', spellcheck: 'false' });

@@ -61,7 +61,7 @@ What to do with a finding:
 | in the image: code-server, npm, uv, the Codex CLI | their next release (bump the pinned version); until then, accept with the reason |
 | reachable only on another OS (e.g. Windows-only), or a feature not used | accept with the reason |
 
-## The nightly watch (spark-master)
+## The nightly watch (on the release machine)
 
 A systemd --user timer, `kriya-security-nightly.timer` (05:15 IST), runs `kriya-security-nightly.py`: OSV-Scanner,
 `npm audit` and govulncheck (in the golang image of `GO_IMAGE`) on origin/main of its own clone of this repository,
@@ -138,7 +138,7 @@ pair, its public key next to the old one in the installers for a release, then t
 
 Dependency-Track (Apache-2.0) keeps every release's SBOM and re-checks them as advisories appear, with a dashboard.
 Its API server needs about 4.5 GB of RAM at the minimum (8–16 GB recommended) plus the frontend and a database:
-too heavy to keep running beside the assistants on spark-master. The nightly watch covers the same need for the
+too heavy to keep running beside the assistants on the release machine. The nightly watch covers the same need for the
 current release; if a dashboard of every release is wanted later: `docker compose` of `dependencytrack/apiserver`
 and `dependencytrack/frontend` on 127.0.0.1 only, fed with `kriya-one-<version>-*.cdx.json` through its
 `/api/v1/bom` endpoint.

@@ -27,7 +27,7 @@ const PROJ = path.join(SHARED, 'notes-app');
 const CS = path.join(ROOT, 'code-server');
 const PORT = await freePort(2);
 const BASE = `http://127.0.0.1:${PORT}`;
-// A LAN-like name (not localhost): plain http there is no secure context, as http://192.168.1.4:8814 isn't.
+// A LAN-like name (not localhost): plain http there is no secure context, as http://192.168.20.4:8814 isn't.
 const LAN = 'kriya-lan.test';
 const SOCKET = `upa-vsc3-${PORT}`;
 const MASTER = 'vsc3-master-token';

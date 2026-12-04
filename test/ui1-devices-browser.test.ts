@@ -181,7 +181,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
   });
 
   test('a newly joined machine: guard on with Full network; a compact row with an actionable Guard button', { timeout: 60_000 }, async () => {
-    mc = await fakeMachine('spark-master');
+    mc = await fakeMachine('studio-pc');
     await until('online', async () => (await machineOf(mc.id))?.online);
     const m = await machineOf(mc.id);
     assert.equal(m.guard.settings.network, 'full', 'founder 4 Dec 12:16: Full is the default for new machines');
@@ -190,7 +190,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     const row = page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
     await until('the row', async () => /4 of 5 harnesses|3 of 5 harnesses/.test(await row.innerText()));
     const text = await row.innerText();
-    assert.match(text, /spark-master/);
+    assert.match(text, /studio-pc/);
     assert.match(text, /linux\/arm64/);
     assert.match(text, /Online/);
     assert.match(text, /3 of 5 harnesses/);
@@ -212,7 +212,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     await trigger.click();
     await dlg().waitFor();
     assert.equal(await dlg().evaluate((d) => (d as HTMLDialogElement).matches(':modal')), true, 'showModal');
-    assert.equal(await dlg().locator('.mc-dlg-head h2').innerText(), 'spark-master');
+    assert.equal(await dlg().locator('.mc-dlg-head h2').innerText(), 'studio-pc');
     const tabs = await dlg().locator('[role=tab]').allInnerTexts();
     assert.deepEqual(tabs.map((t) => t.replace(/\s+/g, ' ').trim()), ['Overview', 'Harnesses 3/5', 'Guard', 'Engines 3', 'Actions']);
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Overview');
@@ -230,7 +230,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'tab');
     await page.keyboard.press('ArrowRight');
     assert.match(await dlg().locator('[role=tab][aria-selected=true]').innerText(), /^Harnesses/);
-    assert.match(await dlg().locator('[role=tabpanel]:not([hidden])').innerText(), /Harnesses on spark-master/);
+    assert.match(await dlg().locator('[role=tabpanel]:not([hidden])').innerText(), /Harnesses on studio-pc/);
     await page.keyboard.press('End');
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Actions');
     await page.keyboard.press('Home');
@@ -273,7 +273,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     await panel.locator('input[name=guard-allow-all]').click(); // it asks first: the box stays as it was until then
     const confirm = page.locator('dialog.k-dialog[data-tone=danger][open]');
     await confirm.waitFor();
-    assert.match(await confirm.innerText(), /Allow everything on spark-master\?/);
+    assert.match(await confirm.innerText(), /Allow everything on studio-pc\?/);
     await confirm.getByRole('button', { name: 'Cancel' }).click();
     assert.equal((await machineOf(mc.id)).guard.settings.allowAll, false);
     assert.equal(await panel.locator('input[name=guard-allow-all]').isChecked(), false);
@@ -362,7 +362,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     await panel.locator('button[name=machine-remove]').click();
     const confirm = page.locator('dialog.k-dialog[data-tone=danger][open]');
     await confirm.waitFor();
-    assert.match(await confirm.innerText(), /Remove spark-master\?/);
+    assert.match(await confirm.innerText(), /Remove studio-pc\?/);
     await confirm.getByRole('button', { name: 'Remove' }).click();
     await until('removed', async () => !(await machineOf(mc.id)));
     await until('dialog closed', async () => (await page.locator('dialog.mc-dialog').count()) === 0);

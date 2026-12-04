@@ -72,7 +72,7 @@ test('the probe learns every API a model speaks (Messages, Chat Completions, Res
   const q = await svc.probe(await fake({ messages: false, chat: true, responses: false }), 'llm');
   assert.equal(q.api, 'openai');
   assert.deepEqual(q.apis, { anthropic: false, openai: true, responses: false });
-  // A base typed with /v1 (what the OpenAI APIs want; Inkling at http://10.10.2.2:8888/v1): Messages is still found.
+  // A base typed with /v1 (what the OpenAI APIs want; Inkling at http://192.0.2.20:8888/v1): Messages is still found.
   const v1 = await svc.probe(`${await fake({ messages: true, chat: true, responses: true })}/v1`, 'llm');
   assert.deepEqual(v1.apis, { anthropic: true, openai: true, responses: true });
   chatonly = svc.upsert({ url: q.url, kind: 'llm', label: 'Qwen3 Coder', model: 'Qwen/Qwen3-Coder-30B-A3B-Instruct', apiStyle: 'openai' }, 'user', svc.foundOf(q)).id;
@@ -165,10 +165,10 @@ test('the runtime a worker gets: the endpoint as each client wants it, the key o
 });
 
 test("OpenCode's opencode.json: the endpoint, the model's settings, upa and gortex as MCP servers, no key in it", () => {
-  const c = proto.opencodeConfig({ baseUrl: 'http://10.10.2.2:8888/v1', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 262144, temperature: 0.2, instructions: '/s/AGENTS.md', upaUrl: 'http://127.0.0.1:8080/mcp', tools: { 'code-graph': { type: 'stdio', command: 'sh', args: ['/t/run.sh'], env: { HOME: '/g' } }, 'bad name;': { command: 'x' } } }) as any;
+  const c = proto.opencodeConfig({ baseUrl: 'http://192.0.2.20:8888/v1', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 262144, temperature: 0.2, instructions: '/s/AGENTS.md', upaUrl: 'http://127.0.0.1:8080/mcp', tools: { 'code-graph': { type: 'stdio', command: 'sh', args: ['/t/run.sh'], env: { HOME: '/g' } }, 'bad name;': { command: 'x' } } }) as any;
   const p = c.provider.kriya;
   assert.equal(p.npm, '@ai-sdk/openai-compatible');
-  assert.deepEqual(p.options, { baseURL: 'http://10.10.2.2:8888/v1', apiKey: '{env:KRIYA_ENGINE_KEY}' });
+  assert.deepEqual(p.options, { baseURL: 'http://192.0.2.20:8888/v1', apiKey: '{env:KRIYA_ENGINE_KEY}' });
   assert.deepEqual(p.models['Inkling-2-Mini'].options, { temperature: 0.2 });
   assert.deepEqual(p.models['Inkling-2-Mini'].variants.high, { reasoningEffort: 'high' });
   assert.equal(p.models['Inkling-2-Mini'].limit.context, 262144);
@@ -222,11 +222,11 @@ test("OpenCode's JSON events (1.19.6, a real run with gortex): text, tools, MCP 
 });
 
 test("Codex on an engine: a model provider of its own (Responses API), web search off, no ChatGPT sign-in", () => {
-  const toml = codex.configToml({ model: 'Inkling-2-Mini', effort: 'high', sandbox: 'danger-full-access', upaUrl: 'http://127.0.0.1:1/mcp', tokenEnv: 'UPA_TOKEN', provider: { name: 'Inkling 2 Mini', baseUrl: 'http://10.10.2.2:8888/v1', envKey: 'KRIYA_ENGINE_KEY', context: 262144 } });
+  const toml = codex.configToml({ model: 'Inkling-2-Mini', effort: 'high', sandbox: 'danger-full-access', upaUrl: 'http://127.0.0.1:1/mcp', tokenEnv: 'UPA_TOKEN', provider: { name: 'Inkling 2 Mini', baseUrl: 'http://192.0.2.20:8888/v1', envKey: 'KRIYA_ENGINE_KEY', context: 262144 } });
   assert.match(toml, /^model_provider = "kriya"$/m);
   assert.match(toml, /^web_search = "disabled"$/m);
   assert.match(toml, /^model_context_window = 262144$/m);
-  assert.match(toml, /\[model_providers\.kriya\]\nname = "Inkling 2 Mini"\nbase_url = "http:\/\/10\.10\.2\.2:8888\/v1"\nwire_api = "responses"\nenv_key = "KRIYA_ENGINE_KEY"/);
+  assert.match(toml, /\[model_providers\.kriya\]\nname = "Inkling 2 Mini"\nbase_url = "http:\/\/192\.0\.2\.20:8888\/v1"\nwire_api = "responses"\nenv_key = "KRIYA_ENGINE_KEY"/);
   // Top-level keys come before the first table (TOML).
   assert.ok(toml.indexOf('approval_policy') < toml.indexOf('[model_providers.kriya]'));
   assert.ok(!/sk-|auth\.json/.test(toml));

@@ -260,7 +260,7 @@ func TestEngineOpencodeTurn(t *testing.T) {
 	setEngines(t, []EngineInfo{{ID: "opencode", Found: true, Path: filepath.Join(bin, "opencode")}})
 	folder := filepath.Join(c.Root, "host-jobs", "oc")
 	files := []any{map[string]any{"name": "opencode/opencode.json", "content": `{"model":"kriya/Inkling-2-Mini"}`}, map[string]any{"name": "opencode/AGENTS.md", "content": "rules"}}
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
 	ev, code, _ := turn(t, c, map[string]any{"job": "hwoc1", "engine": "opencode", "folder": folder, "prompt": "hello", "token": testToken, "files": files, "endpoint": ep})
 	if code != "0" || !strings.Contains(ev, "prompt=hello args=run,--format,json config=true key=sk-test token=true data=true") || !strings.Contains(ev, "ses_abc123") {
 		t.Fatalf("exit %q events %s", code, ev)
@@ -297,7 +297,7 @@ func TestEngineCodexOnEndpointNeedsNoSignIn(t *testing.T) {
 	setEngines(t, []EngineInfo{{ID: "codex", Found: true, Path: filepath.Join(home(), "fakebin", "codex"), SignedIn: boolp(false)}})
 	folder := filepath.Join(c.Root, "host-jobs", "cxe")
 	files := []any{map[string]any{"name": "codex/config.toml", "content": "model_provider = \"kriya\"\n"}}
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini"}
 	ev, code, _ := turn(t, c, map[string]any{"job": "hwcxe", "engine": "codex", "folder": folder, "prompt": "hello", "token": testToken, "files": files, "endpoint": ep})
 	if code != "0" || !strings.Contains(ev, "auth=false config=true") {
 		t.Fatalf("exit %q events %s", code, ev)
@@ -312,12 +312,12 @@ func TestEngineCodexOnEndpointNeedsNoSignIn(t *testing.T) {
 func TestEndpointClaudeEnv(t *testing.T) {
 	testHost(t)
 	dir := filepath.Join(stateRoot(), "hwcl1")
-	env, err := endpointClaude(dir, "/w/f", &engineEndpoint{URL: "http://10.10.2.2:8888/", API: "anthropic", Model: "Inkling-2-Mini"})
+	env, err := endpointClaude(dir, "/w/f", &engineEndpoint{URL: "http://192.0.2.20:8888/", API: "anthropic", Model: "Inkling-2-Mini"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	j := strings.Join(env, "\n")
-	for _, want := range []string{"ANTHROPIC_BASE_URL=http://10.10.2.2:8888\n", "ANTHROPIC_AUTH_TOKEN=local-no-key", "ANTHROPIC_MODEL=Inkling-2-Mini", "CLAUDE_CODE_OAUTH_TOKEN=\n", "CLAUDE_CONFIG_DIR=" + filepath.Join(dir, "claude-local")} {
+	for _, want := range []string{"ANTHROPIC_BASE_URL=http://192.0.2.20:8888\n", "ANTHROPIC_AUTH_TOKEN=local-no-key", "ANTHROPIC_MODEL=Inkling-2-Mini", "CLAUDE_CODE_OAUTH_TOKEN=\n", "CLAUDE_CONFIG_DIR=" + filepath.Join(dir, "claude-local")} {
 		if !strings.Contains(j, want) {
 			t.Fatalf("missing %q in %s", want, j)
 		}
@@ -337,7 +337,7 @@ func TestEngineOpencode2Flags(t *testing.T) {
 	setEngines(t, []EngineInfo{{ID: "opencode", Found: true, Path: filepath.Join(bin, "opencode"), Version: "2.4.4"}})
 	folder := filepath.Join(c.Root, "host-jobs", "oc2")
 	files := []any{map[string]any{"name": "opencode/opencode.json", "content": `{}`}}
-	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini"}
+	ep := map[string]any{"url": "http://192.0.2.20:8888/v1", "api": "openai", "model": "Inkling-2-Mini"}
 	ev, code, _ := turn(t, c, map[string]any{"job": "hwoc2v", "engine": "opencode", "folder": folder, "prompt": "hi", "token": testToken, "files": files, "endpoint": ep})
 	if code != "0" || !strings.Contains(ev, "args=run,--format,json,--standalone,--auto ") {
 		t.Fatalf("exit %q events %s", code, ev)
