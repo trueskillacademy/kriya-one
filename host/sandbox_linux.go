@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -339,10 +340,12 @@ func cmdGuardInner(args []string) {
 		}
 	}
 	local, _ := strconv.Atoi(os.Getenv("KRIYA_GUARD_LOCAL_PORT"))
+	// HS1b: the guard's Docker bridge (Docker approved), one more port.
+	dport, _ := strconv.Atoi(os.Getenv("KRIYA_GUARD_DOCKER_PORT"))
 	// Everything from here on this one thread: Landlock and seccomp apply to the thread that execs (and to what it
 	// starts: the local server and the job, below, are started from it too).
 	runtime.LockOSThread()
-	if err := applyLandlock(&pl, port, local); err != nil {
+	if err := applyLandlock(&pl, port, local, dport); err != nil {
 		fail("guard-inner: %v", err)
 	}
 	filter, err := seccompFilter(&pl, false)
@@ -410,7 +413,7 @@ var scTable = map[string]scNums{
 
 // seccompFilter: the guard's filter. Always: the syscalls above and the terminal-injection ioctls (TIOCSTI,
 // TIOCLINUX) fail with EPERM. With Landlock and a limited network (inBwrap false): new unix sockets (no path ones
-// can be hidden from Landlock) and UDP sockets too.
+// can be hidden from Landlock) and any inet socket but plain TCP (UDP, MPTCP, SCTP, raw) too.
 func seccompFilter(pl *guardPlan, inBwrap bool) ([]sockFilter, error) {
 	t, ok := scTable[runtime.GOARCH]
 	if !ok {
@@ -439,7 +442,12 @@ func seccompFilter(pl *guardPlan, inBwrap bool) ([]sockFilter, error) {
 		// socket(AF_UNIX, …): refused (socketpair stays); socket(AF_INET/6, SOCK_DGRAM): refused when limited.
 		blockUnix := []sockFilter{jeq(t.socket, 0, 0), stmt(bpfLD|bpfW|bpfABS, 16), jeq(1 /*AF_UNIX*/, 0, 1), stmt(bpfRET|bpfK, retEPERM)}
 		if limited {
-			blockUnix = append(blockUnix, jeq(2, 1, 0), jeq(10, 0, 4), stmt(bpfLD|bpfW|bpfABS, 24), sockFilter{Code: bpfALU | bpfAND | bpfK, K: 0xf}, jeq(2 /*SOCK_DGRAM*/, 0, 1), stmt(bpfRET|bpfK, retEPERM))
+			// socket(AF_INET/6, …) when limited: plain TCP only (SOCK_STREAM, protocol 0 or IPPROTO_TCP). Landlock's
+			// network rules cover TCP alone, so UDP, MPTCP (262: a stream socket Landlock doesn't see, red team
+			// 0.4.11), SCTP and raw sockets would get past the proxy's allow-list.
+			blockUnix = append(blockUnix, jeq(2, 1, 0), jeq(10, 0, 8),
+				stmt(bpfLD|bpfW|bpfABS, 24), sockFilter{Code: bpfALU | bpfAND | bpfK, K: 0xf}, jeq(1 /*SOCK_STREAM*/, 1, 0), stmt(bpfRET|bpfK, retEPERM),
+				stmt(bpfLD|bpfW|bpfABS, 32), jeq(0, 2, 0), jeq(6 /*IPPROTO_TCP*/, 1, 0), stmt(bpfRET|bpfK, retEPERM))
 		}
 		blockUnix = append(blockUnix, stmt(bpfRET|bpfK, retAllow))
 		// The first jump skips the whole block for any other syscall.
@@ -498,4 +506,30 @@ func sortedRules(rs []llRule) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// loopbackPeerUID: the user owning the other end of a loopback TCP connection (from /proc/net/tcp, tcp6).
+func loopbackPeerUID(c net.Conn) (int, bool) {
+	ra, ok1 := c.RemoteAddr().(*net.TCPAddr)
+	la, ok2 := c.LocalAddr().(*net.TCPAddr)
+	if !ok1 || !ok2 || !ra.IP.IsLoopback() {
+		return 0, false
+	}
+	want := fmt.Sprintf(":%04X", ra.Port)
+	other := fmt.Sprintf(":%04X", la.Port)
+	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n")[1:] {
+			x := strings.Fields(line)
+			// sl local rem st tx:rx tr:when retrnsmt uid …: the client's side has our port as its remote.
+			if len(x) > 7 && strings.HasSuffix(x[1], want) && strings.HasSuffix(x[2], other) {
+				uid, err := strconv.Atoi(x[7])
+				return uid, err == nil
+			}
+		}
+	}
+	return 0, false
 }

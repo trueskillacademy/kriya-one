@@ -32,10 +32,12 @@ func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	if pl.AllowAll {
 		w(`(allow file-read* file-write* (subpath "/"))`)
 	}
-	for _, p := range pl.RO {
+	// Seatbelt matches real paths: the allowed folders as they resolve now, never one leading into a blocked folder
+	// (red team 0.4.11 M4); the blocked ones are denied at their real paths too (resolveGuard adds them).
+	for _, p := range liveAllowed(pl.RO, pl.Blocked) {
 		w("(allow file-read* (subpath " + sbq(p) + "))")
 	}
-	for _, p := range pl.RW {
+	for _, p := range liveAllowed(pl.RW, pl.Blocked) {
 		w("(allow file-read* file-write* (subpath " + sbq(p) + "))")
 	}
 	for _, p := range pl.Blocked {
@@ -46,6 +48,12 @@ func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	}
 	for _, p := range append(append([]string{}, pl.Runtime...), pl.Tmp) {
 		w("(allow file-read* file-write* (subpath " + sbq(p) + "))")
+	}
+	// HS1b: Docker approved: that one socket (unix sockets otherwise stay off).
+	if pl.Docker && pl.DockerSock != "" {
+		w("(allow file-read* file-write* (literal " + sbq(pl.DockerSock) + "))")
+		w("(allow network-outbound (literal " + sbq(pl.DockerSock) + "))")
+		w("(allow system-socket (socket-domain AF_UNIX))")
 	}
 	switch pl.Network {
 	case "full":

@@ -90,7 +90,13 @@ func (p *guardProxy) allowed(hp string) bool { return p.allow[strings.ToLower(hp
 
 func (p *guardProxy) deny(c net.Conn, hp string) {
 	guardLog(p.log, map[string]any{"event": "denied", "kind": "network", "host": hp})
-	_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nKriya guard: "+hp+" is not allowed for this host worker (network: model endpoint and Kriya only)\n")
+	_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"+proxyRefusal(hp))
+}
+
+// proxyRefusal: what a job sees when the guard refuses a host (HS1b): that it is the guard, and how to get more.
+func proxyRefusal(hp string) string {
+	return "Kriya guard: " + hp + " is not allowed for this host worker (its machine's guard: network is the model endpoint and Kriya only). " +
+		"If the task needs it, say so to the master (ask_master): it can brief the worker again with network: \"full\" (the user approves it once).\n"
 }
 
 func (p *guardProxy) handle(c net.Conn) {

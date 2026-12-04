@@ -27,12 +27,44 @@ function nestedInOwnOrigin() {
   return false;
 }
 
+/** This panel's canvas origin (the <meta name="upa-canvas"> the server put in: its offset or URL), or ''. */
+function ownCanvasOrigin() {
+  try {
+    const c = JSON.parse(document.querySelector('meta[name="upa-canvas"]')?.getAttribute('content') || '{}');
+    if (c.url) return new URL(c.url).origin;
+    if (!c.offset) return '';
+    const port = Number(location.port || (location.protocol === 'https:' ? 443 : 80)) + Number(c.offset);
+    return `${location.protocol}//${location.hostname}:${port}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Framed in a way a clickjacking page would frame it (red team 0.4.11, test/injection/panelframe-browser.test.ts)?
+ * Cookies are per site, not per port, so any other origin of this host frames the panel signed in, and the server
+ * gives a framed panel a token (that is how the launchpad shows it). The launchpad frames the panel directly under
+ * its own top page; so a panel deeper than that (another assistant's canvas page inside its panel framing this one)
+ * or framed by this panel's own canvas origin (a canvas page opened in a tab of its own) keeps no token.
+ */
+function framedByAPage() {
+  if (window.top === window) return false;
+  try {
+    if (window.parent !== window.top) return true;
+  } catch {
+    return true;
+  }
+  const canvas = ownCanvasOrigin();
+  const ancestors = [...(location.ancestorOrigins ?? [])];
+  return !!canvas && ancestors.includes(canvas);
+}
+
 let token = '';
 {
   const m = document.querySelector('meta[name="upa-panel"]');
   if (m) {
     // A panel in an opaque origin (a sandboxed canvas page framed or opened it: server/canvasorigin.ts) drops it too.
-    token = nestedInOwnOrigin() || window.origin === 'null' ? '' : m.getAttribute('content') || '';
+    token = nestedInOwnOrigin() || framedByAPage() || window.origin === 'null' ? '' : m.getAttribute('content') || '';
     m.remove();
   }
 }

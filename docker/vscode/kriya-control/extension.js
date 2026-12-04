@@ -281,8 +281,16 @@ const helpers = {
 /** Debug commands that move the program: their result waits (up to 5 s) for the next stop, so it says where it is. */
 const MOVES = /^(workbench\.action\.debug\.(start|run|restart|continue|stepOver|stepInto|stepOut|stepBack|reverseContinue|pause|stop|disconnect|selectandstart)|editor\.debug\.action\.(runToCursor|stepIntoTargets|jumpToCursor))$/;
 
+// What Restricted Mode (workspace trust off for the folder: red team 0.4.11 M2) doesn't run: debugging (launch.json
+// runs programs) and tasks. The user trusts the folder in VS Code itself; the trust page is shown for that.
+const NEEDS_TRUST = /^(kriya\.debug|workbench\.action\.debug\.(start|run|selectandstart|restart))$/;
+
 async function runCommand(cmd) {
   const args = Array.isArray(cmd.args) ? cmd.args : [];
+  if (NEEDS_TRUST.test(cmd.command) && !vscode.workspace.isTrusted) {
+    await vscode.commands.executeCommand('workbench.trust.manage').then(() => {}, () => {});
+    throw new Error(`this folder is in VS Code's Restricted Mode (not trusted), where debugging doesn't run: ask the user to trust it in VS Code (its trust page is open now: "Trust"), then try again`);
+  }
   const from = stopGen;
   let result;
   if (helpers[cmd.command]) result = await helpers[cmd.command](args[0] ?? {});
@@ -350,6 +358,8 @@ async function state() {
   const diff = shown.find((t) => t.kind === 'diff' || t.kind === 'changes') ?? null;
   return {
     folders: (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+    // false: Restricted Mode (workspace trust): no debugging or tasks until the user trusts the folder in VS Code.
+    trusted: vscode.workspace.isTrusted,
     active_editor: active,
     visible_editors: vscode.window.visibleTextEditors.map((e) => ({ file: e.document.uri.scheme === 'file' ? e.document.uri.fsPath : e.document.uri.toString(), lines: e.visibleRanges[0] ? `${e.visibleRanges[0].start.line + 1}-${e.visibleRanges[0].end.line + 1}` : null })),
     tabs,

@@ -61,6 +61,9 @@ const canvasSrv = http.createServer(async (req, res) => {
   const entered = await canvasOrigin.enter(req, res, url, 'canvas');
   if (entered === 'done') return;
   if (url.pathname === '/_upa/bridge.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('window.UPA = { setState: async () => {} };'); }
+  // The self-hosted fonts (server/http.ts /_upa/fonts/), as the server serves them under a token too.
+  const font = /^(?:\/_c\/[\w-]+)?\/_upa\/fonts\/([\w.-]+)$/.exec(url.pathname);
+  if (font) { res.writeHead(200, { 'content-type': font[1].endsWith('.css') ? 'text/css' : 'font/woff2', 'access-control-allow-origin': '*' }); return res.end(fs.readFileSync(path.join(REPO, 'web', 'fonts', font[1]))); }
   if (!entered || 'error' in entered) { res.writeHead(entered?.error ?? 404); return res.end(entered?.message ?? 'not found'); }
   const m = /^\/tools\/android-device\/app(\/.*)$/.exec(entered.rest);
   if (!m) { res.writeHead(404); return res.end(); }

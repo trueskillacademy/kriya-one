@@ -10,5 +10,8 @@
   "extensions.autoCheckUpdates": false,
   "chat.disableAIFeatures": true,
   "git.openRepositoryInParentFolders": "always",
-  "security.workspace.trust.enabled": false
+  "security.workspace.trust.enabled": true,
+  "security.workspace.trust.startupPrompt": "never",
+  "security.workspace.trust.emptyWindow": false,
+  "task.allowAutomaticTasks": "off"
 }

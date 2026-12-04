@@ -116,6 +116,7 @@ Summary: MIT × 83, ISC × 7, BSD-3-Clause × 2, BSD-2-Clause × 1, Apache-2.0 �
 | `web/pdfview/pdfjs-4.10.38/` | PDF.js 4.10.38 (Mozilla) | Apache-2.0 (its `LICENSE` beside it) |
 | `web/pdfview/pdfjs-4.10.38/cmaps/` | Adobe CMaps (part of the PDF.js distribution) | BSD-3-Clause (`cmaps/LICENSE`) |
 | `web/pdfview/pdfjs-4.10.38/standard_fonts/` | Foxit fonts (PDFium) and Liberation Sans (part of the PDF.js distribution) | BSD-3-Clause (`LICENSE_FOXIT`), SIL Open Font License 1.1 (`LICENSE_LIBERATION`) |
+| `web/fonts/` | IBM Plex Sans and Mono, Roboto Slab, Chakra Petch, JetBrains Mono (latin subsets, woff2, from Google Fonts), self-hosted for canvas pages | SIL Open Font License 1.1 (`web/fonts/LICENSES.md`) |
 | `web/qrcode.mjs` | QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase | MIT (notice in the file; text below) |
 | `web/icons.js`, `web/help/help.js`, `brands/kriya/kit.js` (inlined icon paths) | Lucide icons (lucide.dev), Copyright (c) Lucide Contributors; parts from Feather, Copyright (c) Cole Bemis | ISC (Lucide), MIT (Feather); texts below |
 | `web/vendor/voice/voicelibs.js` | Transformers.js 4.3.2 with the ONNX Runtime Web it bundles | Apache-2.0 / MIT |

@@ -37,6 +37,8 @@ export interface CanvasVersion {
   entry?: string;
   url?: string;
   backend?: boolean;
+  // Origins an outside library of the page loads from (canvas_show outside_origins; csp.ts): scripts, styles, fonts.
+  outside?: string[];
   note?: string;
   // url: why the site refuses to be framed (server/framecheck.ts), when it does; the panel shows a fallback card.
   frameBlocked?: string;
@@ -114,6 +116,9 @@ export interface HostWorkerSpec {
   timeout_s?: number;
   // HS1: folders on the joined machine beyond its guard settings (path, rw or ro); approving the brief grants them.
   machine_folders?: { path: string; access: 'rw' | 'ro' }[];
+  // HS1b: network "full" and/or Docker beyond the machine's guard; approving the brief grants them.
+  network?: 'full';
+  docker?: boolean;
 }
 
 export type WorkerStatus = 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';

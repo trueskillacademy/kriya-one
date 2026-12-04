@@ -11,10 +11,12 @@ data="${KRIYA_VSCODE_DATA:-$HOME/.local/share/code-server}"
 mkdir -p "$data/User" "$data/extensions"
 # The first start's settings: the theme follows the panel (light / dark), no telemetry, no update checks, no AI chat.
 [ -e "$data/User/settings.json" ] || cp "$(dirname "$0")/settings.json" "$data/User/settings.json"
+# Workspace trust on and no automatic tasks, on every start (red team 0.4.11 M2; an older install's file had trust off).
+node "$(dirname "$0")/enforce-settings.mjs" "$data/User/settings.json"
 # Every setting is on this command line: an empty config file, so code-server writes none (with a password) of its own.
 [ -e "$data/config.yaml" ] || : > "$data/config.yaml"
 # Extensions from Open VSX only, never Microsoft's marketplace.
 export EXTENSIONS_GALLERY='{"serviceUrl":"https://open-vsx.org/vscode/gallery","itemUrl":"https://open-vsx.org/vscode/item","resourceUrlTemplate":"https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}"}'
 exec node "$root" --bind-addr "127.0.0.1:$PORT" --auth none --config "$data/config.yaml" \
   --user-data-dir "$data" --extensions-dir "$data/extensions" \
-  --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --disable-proxy
+  --disable-telemetry --disable-update-check --disable-getting-started-override --disable-proxy

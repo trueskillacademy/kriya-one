@@ -22,6 +22,8 @@ or a client's brand in a design, use that instead of these colours.
 ## Type
 - Headings (h1–h3, display): **Roboto Slab** 700/800. UI and body: **IBM Plex Sans** 400/500/600. Code: **IBM Plex Mono**.
 - No other families. Apps default to 14 px body; tabular numerals for numbers.
+- On a canvas page, link `/_upa/fonts/fonts.css` (these families, self-hosted): canvas pages load no outside
+  fonts, stylesheets or scripts (bundle a library, or name its origin in canvas_show `outside_origins`).
 
 ## Logo
 - Use the business logo files as they are (`/brand/logo/light` on light surfaces, `/brand/logo/dark` on navy or

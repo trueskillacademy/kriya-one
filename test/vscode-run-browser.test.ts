@@ -66,6 +66,18 @@ async function vscodeFrame(page: Page): Promise<FrameLocator> {
   return f;
 }
 
+/** The user trusts the folder in VS Code (workspace trust is on since red team 0.4.11 M2): its trust page, Trust. */
+async function trustFolder(f: FrameLocator) {
+  // (Trust is kept by code-server for this folder: a second browser finds it trusted.)
+  for (let i = 0; i < 20 && (await agent('code_state', {})).status !== 200; i++) await new Promise((r) => setTimeout(r, 250));
+  if ((await agent('code_state', {})).body.trusted === true) return;
+  await run('workbench.trust.manage');
+  const btn = f.locator('.workspace-trust-editor .workspace-trust-buttons-row .monaco-button', { hasText: /^Trust$/ }).first();
+  await btn.waitFor({ timeout: 20_000 });
+  await btn.click();
+  for (let i = 0; i < 50 && (await agent('code_state', {})).body.trusted !== true; i++) await new Promise((r) => setTimeout(r, 200));
+}
+
 // A Node program to debug, committed; then diff.js changed in two places far apart (two changes to walk).
 const APP = ['let total = 0;', 'for (let i = 1; i <= 3; i++) {', '  total += i;', '  console.log("step", i, total);', '}', 'console.log("done", total);', ''].join('\n');
 const DIFF_OLD = Array.from({ length: 40 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n') + '\n';
@@ -171,6 +183,13 @@ describe('code_run and code_state in a real VS Code', { skip }, () => {
     assert.deepEqual(s2.body.breakpoints, [{ file: appJs, line: 3, enabled: true }]);
     await f.locator('.codicon-debug-breakpoint').first().waitFor({ timeout: 15_000 });
 
+    // Restricted Mode (an untrusted folder): no debugging, and the trust page opens for the user.
+    assert.equal(s1.body.trusted, false, 'a folder opens untrusted');
+    const nd = await run('kriya.debug', [{ program: appJs }]);
+    assert.equal(nd.status >= 400, true, JSON.stringify(nd.body));
+    assert.match(JSON.stringify(nd.body), /Restricted Mode/);
+    await trustFolder(f);
+
     // A Node debug session stops at the breakpoint.
     const d = await run('kriya.debug', [{ program: appJs }]);
     log('kriya.debug', d.body);
@@ -254,7 +273,7 @@ describe('code_run and code_state in a real VS Code', { skip }, () => {
     for (const scheme of ['light', 'dark'] as const) {
       const ctx = await context(scheme);
       const panel = scheme === 'light' ? await openPanel(ctx) : null;
-      if (panel) await vscodeFrame(panel);
+      const vf = panel ? await vscodeFrame(panel) : null;
       const page = await openPanel(ctx, '/setup#settings/code/vscode');
       const card = page.locator('#vscode-bridge');
       await card.locator('input[name=vscode-terminal-typing]').waitFor({ timeout: 30_000 });
@@ -271,6 +290,10 @@ describe('code_run and code_state in a real VS Code', { skip }, () => {
         const tn = await run('workbench.action.terminal.new');
         log('terminal.new', tn.body);
         assert.equal(tn.status, 200, JSON.stringify(tn.body));
+        // Restricted Mode (red team 0.4.11 M2): a terminal runs code, so VS Code asks the user to trust the folder first.
+        const trust = vf!.locator('.monaco-dialog-box .monaco-button', { hasText: 'Trust Folder & Continue' });
+        await trust.waitFor({ timeout: 20_000 });
+        await trust.click();
         await sleep(2500); // the shell starts
         const ok = await run('workbench.action.terminal.sendSequence', [{ text: 'echo typed-by-kriya > typed.txt\r' }]);
         log('sendSequence with the setting on', ok);

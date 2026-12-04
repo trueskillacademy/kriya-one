@@ -10,6 +10,7 @@ import { supersededIds } from './approvalsupersede.ts';
 import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
 import { getTool } from './tools.ts';
 import { checkFrame } from './framecheck.ts';
+import { outsideOrigins } from './csp.ts';
 
 // The right pane: items (pages the master wrote, tool apps, URLs), each with versions, a shared JSON state and
 // at most one pending approval.
@@ -95,6 +96,7 @@ export interface ShowArgs {
   url?: string;
   note?: string;
   focus?: boolean;
+  outside_origins?: string[];
 }
 
 /** Show a page on the canvas: a new item, or a new version of `item_id`. */
@@ -107,6 +109,13 @@ export function showPage(a: ShowArgs) {
   const n = (existing?.versions.at(-1)?.n ?? 0) + 1;
   const dir = path.join(paths.canvas, id, `v${n}`);
   const v: CanvasVersion = { n, createdAt: now(), note: a.note };
+  let outside: string[];
+  try {
+    outside = outsideOrigins(a.outside_origins);
+  } catch (e) {
+    throw new CanvasError((e as Error).message);
+  }
+  if (outside.length) v.outside = outside;
 
   if (a.url) {
     v.url = a.url;
@@ -251,7 +260,7 @@ export function setVersion(id: string, n: number) {
 export function versionDir(id: string, n: number) {
   const item = store.state.canvas.items.find((i) => i.id === id);
   const v = item?.versions.find((x) => x.n === n);
-  return v?.dir ? { dir: v.dir, backend: !!v.backend } : null;
+  return v?.dir ? { dir: v.dir, backend: !!v.backend, outside: v.outside ?? [] } : null;
 }
 
 // ---- approvals ----

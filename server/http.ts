@@ -11,6 +11,7 @@ import * as one from './one.ts';
 import * as oneHosts from './onehosts.ts';
 import * as onePhones from './onephones.ts';
 import * as panelAuth from './panelauth.ts';
+import * as loginLimit from './loginlimit.ts';
 import { loginLocation, loginNotice } from './relogin.ts';
 import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
@@ -166,6 +167,9 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
     throw new HttpError(404, 'not found');
   }
   if (st.isDirectory()) {
+    // A folder named like an image (x.png/index.html) is no image: its page never goes out on the panel's origin
+    // with the image route's headers (red team 0.4.11: it went out as text/html without any CSP).
+    if (opts.panelImage) throw new HttpError(404, 'not found');
     const index = path.join(file, 'index.html');
     if (!fs.existsSync(index)) throw new HttpError(404, 'not found');
     return sendFile(req, res, index, opts);
@@ -237,6 +241,13 @@ function selfLoad() {
   return { origin: `http://${host}:${config.port}`, cookie: config.password ? { name: config.cookieName, value: authCookie() } : null };
 }
 
+/** The address a sign-in comes from: a proxy on this machine (tailscale serve) passes it in X-Forwarded-For. */
+function clientIp(req: http.IncomingMessage): string {
+  const peer = req.socket.remoteAddress ?? '';
+  const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+  return /^(127\.|::1$|::ffff:127\.)/.test(peer) && fwd ? fwd : peer;
+}
+
 function setAuthCookie(res: http.ServerResponse, secure = '') {
   res.writeHead(303, { location: '/', 'set-cookie': `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}` });
   res.end();
@@ -248,7 +259,7 @@ const oneCtx: one.Ctx = {
   readJson,
   readBody,
   authed: (req) => canvasOrigin.cookieAllowed(req) && authed(req),
-  cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`,
+  cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${panelAuth.cookieSecure(req)}`,
   page: (req, res) => {
     const page = panelAuth.panelPage(req, renderOne());
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers });
@@ -363,6 +374,8 @@ async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResp
 async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 'panel' | 'canvas' = 'panel') {
   let url = new URL(req.url ?? '/', 'http://local');
   // A canvas page's own requests (canvasorigin.ts): /_c/<token>/<path>, as the viewer who opened it, in its scope only.
+  // Red team 0.4.11 (low): nothing the panel sends is sniffed into another type (pages, files, errors, redirects).
+  if (side === 'panel') res.setHeader('x-content-type-options', 'nosniff');
   const entered = await canvasOrigin.enter<Viewer>(req, res, url, side);
   if (entered === 'done') return;
   if (entered && 'error' in entered) throw new HttpError(entered.error, entered.message);
@@ -430,6 +443,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (await brandRoute(req, res, url)) return;
   // The canvas bridge: static, and loaded by pages in their own origin, without the cookie (canvasorigin.ts).
   if (p === '/_upa/bridge.js') return sendFile(req, res, path.join(paths.web, 'bridge.js'));
+  // The self-hosted fonts (web/fonts/, red team 0.4.11 M5: canvas pages load no outside fonts): static, no auth, and
+  // for any origin (a sandboxed page is an opaque one; fonts need CORS).
+  if (p.startsWith('/_upa/fonts/')) {
+    const f = inside(path.join(paths.web, 'fonts'), decodeURIComponent(p.slice('/_upa/fonts/'.length)));
+    if (!f || !/\.(css|woff2)$/.test(f)) throw new HttpError(404, 'not found');
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('x-content-type-options', 'nosniff');
+    return sendFile(req, res, f, { cache: 'public, max-age=86400' });
+  }
   // Kriya One's sign-in page links these too (server/brand.ts pwaHead): static, no auth (they redirected to /login).
   if (one.isOne() && (p === '/ui/pwa.js' || p === '/ui/onechrome.css')) return sendFile(req, res, path.join(paths.web, p.slice(4)));
 
@@ -438,12 +460,17 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (side === 'panel' && !entered && (await one.route(req, res, url, oneCtx))) return;
   if (p === '/login') {
     if (method === 'POST') {
+      // Red team 0.4.11 (low): password guessing slowed per address (server/loginlimit.ts).
+      const ip = clientIp(req);
+      const wait = loginLimit.blocked(ip);
+      if (wait) return void res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': String(Math.ceil(wait / 1000)) }).end('Too many wrong passwords from this address: try again later.\n');
       const pw = new URLSearchParams((await readBody(req)).toString()).get('password') ?? '';
       const ok = one.isOne() ? one.checkPassword(pw) : config.password && pw.length === config.password.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(config.password));
-      if (!ok) return void res.writeHead(303, { location: '/login?failed=1' }).end();
-      return setAuthCookie(res);
+      if (!ok) return loginLimit.failed(ip), void res.writeHead(303, { location: '/login?failed=1' }).end();
+      loginLimit.succeeded(ip);
+      return setAuthCookie(res, panelAuth.cookieSecure(req));
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': panelAuth.LOGIN_CSP + panelAuth.frameAncestors() });
     return void res.end(renderLogin(undefined, loginNotice(url)));
   }
   // The canvas token's viewer, or the cookie's (never on a request an opaque-origin page made: canvasorigin.ts).
@@ -493,7 +520,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // UI
   if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }));
   // The kit's gallery (web/kit/README.md): signed in only, like the panel.
-  if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP }).end(renderKit());
+  if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP + panelAuth.frameAncestors() }).end(renderKit());
   if (p.startsWith('/ui/')) {
     const f = inside(paths.web, p.slice(4));
     if (!f) throw new HttpError(404, 'not found');
@@ -518,12 +545,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       if (svgDoc && entered) throw new HttpError(403, 'an SVG opens in the panel’s image viewer');
       const away = svgDoc ? panelImageAway(req, url, f) : null;
       if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
-      return sendFile(req, res, f, { panelImage: true, download: url.searchParams.has('download') });
+      return sendFile(req, res, f, { panelImage: true, sandbox: true, download: url.searchParams.has('download') });
     }
     const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
     if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
-    res.setHeader('content-security-policy', canvasCsp({}, side === 'panel')); // no remote loads; opaque on the panel's port (csp.ts)
     const v = canvas.versionDir(m[1], Number(m[2]));
+    // No remote loads but the version's own outside_origins; opaque on the panel's port (csp.ts).
+    res.setHeader('content-security-policy', canvasCsp({}, side === 'panel', v?.outside));
     if (!v) throw new HttpError(404, 'no such canvas version');
     if (v.backend) {
       const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` });

@@ -42,6 +42,8 @@ func TestMain(m *testing.M) {
 			cmdGuardBridge(os.Args[2:])
 		case "fakefetch":
 			os.Exit(fakeFetch(os.Args[2:]))
+		case "fakemptcp": // sandbox_linux_test.go: a GET over an MPTCP socket
+			os.Exit(fakeMPTCP(os.Args[2:]))
 		case "fakeserve":
 			fakeServe(os.Args[2])
 			os.Exit(0)

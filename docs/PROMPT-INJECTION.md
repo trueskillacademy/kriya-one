@@ -111,3 +111,13 @@ await upa('outward_check', { approval_id, action: 'mail.send', tool: 'gmail', re
 
 A refusal is an HTTP 4xx with the reason; pass it on. A tool that reads outside content calls `untrusted_wrap({source,
 text, html?})` and returns its `text`. The red-team suite (`test/injection/`) shows the attacks and what stops each.
+
+## Red team 0.4.11 (redteam-0411)
+
+| Way in | What stops it |
+|---|---|
+| A page on another port of the host (another assistant's canvas page inside its panel, this assistant's canvas page opened in a tab of its own) frames the panel, signed in (cookies are per site, not per port) and with a panel token, transparent over its own button: one real tap approves | `web/panelauth.js` drops the token of a panel framed deeper than one level or by its own canvas origin (`location.ancestorOrigins`); `UPA_FRAME_ANCESTORS` puts `frame-ancestors` on the panel page (set it to the launchpad's origins). Test: `test/injection/panelframe-browser.test.ts`. |
+| `/files?path=<home>/state/state.json` (every session's bearer token), `.one/one.json` (cookie key), from a canvas page's token or the panel | `server/files.ts` `secretFile`: state/, .one/ and credentials folders are never a file the UI reads (as given and as resolved). Test: `test/injection/panelfiles.test.ts`. |
+| A canvas folder `x.png/` with an `index.html`: the panel port's image route sent the page as `text/html` without a CSP | A folder on the image route is a 404; the route also asks for the sandbox. Same test. |
+| `code_run` with `workbench.action.tasks.runTask` / `npm.runScript` (a `tasks.json` task is a shell command outside the guard) | Refused in `server/vscodecmds.ts`. Test: `test/injection/coderun.test.ts`. |
+| A guarded host worker opens an MPTCP (or SCTP, raw) socket: Landlock's TCP rules don't see it, so it went past the model-only proxy | With a limited network the guard's seccomp filter allows only plain TCP inet sockets (`host/sandbox_linux.go`). Tests: `TestGuardSeccompFilter`, `TestGuardLandlockMPTCP`. |

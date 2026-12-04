@@ -8,6 +8,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -40,3 +41,6 @@ func guardCommand(pl *guardPlan, argv, env []string) (*exec.Cmd, error) {
 }
 
 func cmdGuardInner(args []string) { fail("guard-inner is Linux only") }
+
+// loopbackPeerUID: Linux only (the Docker bridge is for Landlock).
+func loopbackPeerUID(c net.Conn) (int, bool) { return 0, false }
