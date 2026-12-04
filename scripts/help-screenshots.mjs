@@ -6,7 +6,8 @@
 // workers; no real data, no secrets), signs in and captures each step in headless Chromium at 1440×900, light theme,
 // as WebP (Chromium's own encoder: canvas.toDataURL('image/webp')). --extra DIR also saves the Help panel itself
 // (light, dark, phone, the first-run highlight before and after, the guide's contents, ⋯ → Keyboard shortcuts and Settings →
-// Code & files → VS Code in light and dark) for a report.
+// Code & files → VS Code, Settings → Devices with a joined machine and its dialog (Overview, Guard) and Settings →
+// Assistant → Engines → Open source, in light and dark) for a report.
 // Chromium: CHROMIUM_PATH, else the newest Playwright Chromium in ~/.cache/ms-playwright.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -140,6 +141,37 @@ const verb = async (name, args) => {
   if (!r.ok) throw new Error(`${name}: ${r.status} ${await r.text()}`);
   return r.json();
 };
+
+/** A made-up machine joined over /host/connect, as kriya-host would (its guard, engines and harnesses; no jobs). */
+async function demoMachine(name) {
+  const c = await post('/api/one/machines/join-code', { label: name, base: BASE });
+  const info = { hostname: name, os: 'linux', arch: 'x86_64', version: fs.readFileSync(path.join(REPO, 'VERSION'), 'utf8').trim(), url: BASE, root: '/home/demo/.kriya-host/root' };
+  const r = await fetch(`${BASE}/host/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c.code, name, info }) });
+  const j = await r.json();
+  if (r.status !== 200) throw new Error(`join: ${r.status} ${JSON.stringify(j)}`);
+  const ws = new WebSocket(`ws://localhost:${PORT}/host/connect`, { headers: { authorization: `Bearer ${j.key}` } });
+  await new Promise((ok, no) => ((ws.onopen = () => ok()), (ws.onerror = () => no(new Error('ws refused')))));
+  const caps = {
+    cpus: 16, docker: true, gpus: [{ name: 'NVIDIA RTX 4090', memMiB: 24564 }], jobs: ['claude', 'codex', 'opencode', 'pi', 'qwen', 'task'], tmux: true,
+    guard: { available: true, backend: 'landlock', reason: '', hint: '', network: true, landlockAbi: 7, bwrap: '', blocked: ['~/.ssh', '~/.gnupg', '~/.aws', '~/.config/gcloud', '~/.kriya-host'] },
+    claude: { found: true, path: '/home/demo/.local/bin/claude', login: 'credentials', version: '2.1.322' },
+    engines: [
+      { id: 'claude', found: true, version: '2.1.322', signedIn: true, by: 'user' },
+      { id: 'codex', found: true, version: '0.166.0', signedIn: true, by: 'user' },
+      { id: 'opencode', found: true, version: '1.19.6', by: 'kriya' },
+      { id: 'pi', found: false },
+      { id: 'qwen', found: false },
+    ],
+    harnessSetup: { node: 'v24.1.0', npm: true, prefix: '/home/demo/.kriya-host/harnesses', native: true, gortex: '', installs: [] },
+  };
+  ws.send(JSON.stringify({ t: 'hello', info, caps }));
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(String(ev.data));
+    if (m.t === 'call') ws.send(JSON.stringify({ t: 'result', id: m.id, ok: true, result: null }));
+  };
+  await new Promise((ok) => setTimeout(ok, 500));
+  return ws;
+}
 
 const page = (title, body, css = '') => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title><style>
 body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:28px 32px;color:#1d2440;background:#fbfaf7}h1{font-size:24px;margin:0 0 4px}p.sub{color:#667;margin:0 0 18px}
@@ -333,6 +365,34 @@ async function main() {
       await q.waitForTimeout(600);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `vscode-settings-${theme}.webp`));
     }
+    // A machine joined with Kriya Host (made up, speaking kriya-host's protocol): Settings → Devices with the machine's
+    // row, its dialog (Overview, Guard), and Settings → Assistant → Engines → Open source, light and dark.
+    const ws = await demoMachine('studio-pc');
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await q.goto(`${BASE}/setup#settings/devices`);
+      const row = q.locator('#machines li.mc-row').first();
+      await row.waitFor({ timeout: 30_000 });
+      await q.waitForTimeout(900);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `devices-machines-${theme}.webp`));
+      await row.locator('button.mc-row-trigger').click();
+      const dlg = q.locator('dialog.mc-dialog[open]');
+      await dlg.waitFor();
+      await q.waitForTimeout(700);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `machine-dialog-overview-${theme}.webp`));
+      await dlg.locator('[role=tab][data-tab=guard]').click();
+      await q.waitForTimeout(600);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `machine-dialog-guard-${theme}.webp`));
+      await q.keyboard.press('Escape');
+      await q.goto(`${BASE}/setup#settings/assistant/engines`);
+      const oss = q.locator('[data-setting=engines] [role=tab][data-tab=oss]');
+      await oss.waitFor({ timeout: 30_000 });
+      await oss.click();
+      await q.waitForTimeout(1200);
+      await q.locator('[data-setting=engines]').scrollIntoViewIfNeeded();
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `engines-open-source-${theme}.webp`));
+    }
+    ws.close();
     // A phone.
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
     await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));
