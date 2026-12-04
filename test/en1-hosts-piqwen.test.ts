@@ -66,3 +66,9 @@ test('engines named pi:<service> / qwen:<service> (the fallback resolver): the O
   assert.equal(resolveEngine('qwen:inkling')!.harness, 'qwen');
   assert.equal(resolveEngine('qwen'), null, 'Qwen Code has no account of its own: an endpoint is needed');
 });
+
+test('spawn_host_worker takes Kriya One’s engine ids (pi·<model>, with its middle dot) and the fallback ones', async () => {
+  const { ENGINE_ID } = await import('../server/hosts/hostworkers.ts');
+  for (const id of ['pi·inkling-2-mini', 'qwen·inkling-2-mini', 'opencode·qwen3-coder-30b-a3b-instruct', 'opencode:inkling@Inkling-2-Mini', 'codex']) assert.match(id, ENGINE_ID, id);
+  for (const id of ['', '·pi', 'pi inkling', 'a;b', '$(x)', 'x'.repeat(129)]) assert.doesNotMatch(id, ENGINE_ID, id);
+});

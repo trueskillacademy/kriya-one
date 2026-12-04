@@ -193,7 +193,7 @@ export function machinesCard() {
     const joinedNow = join && M.machines.some((mc) => Date.parse(mc.createdAt) > Date.parse(join.expiresAt) - 3600_000);
     patch($box, [
       h('h2', {}, 'Machines'),
-      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity there, its own and signed in there) and task jobs (a script). Each machine reports the engines installed and signed in on it when it connects. The machine connects out to this Kriya One; nothing is opened on it.'),
+      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). Each machine reports the engines installed and signed in on it when it connects. The machine connects out to this Kriya One; nothing is opened on it.'),
       M.machines.length ? h('ul', { class: 'list' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       h('h3', {}, 'Add a machine'),
       $fields,

@@ -1331,10 +1331,13 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   };
 }
 
+/** An engine id: the fallback's `<harness>[:<service>[@<model>]]`, or Kriya One's registry's `<harness>·<model>` (ossengines.ts). */
+export const ENGINE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/+·-]{0,127}$/u;
+
 /** The engine named in a brief (EN1), through Kriya One's registry; a plain error when it isn't one. */
 function resolveEngineArg(a: Agent, raw: any): ResolvedEngine {
   const id = String(raw.engine).trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$/.test(id)) throw new HostError(`“${id}” isn't an engine id`);
+  if (!ENGINE_ID.test(id)) throw new HostError(`“${id}” isn't an engine id`);
   if (raw.harness !== undefined && raw.harness !== null && raw.harness !== '') throw new HostError('name the engine or the harness, not both (the engine says its harness)');
   const e = services.resolveEngine(a.id, id);
   if (!e) throw new HostError(`no engine “${id}” (Settings → Assistant → Engines lists them; list_machines shows the harnesses each machine has)`, 404);
