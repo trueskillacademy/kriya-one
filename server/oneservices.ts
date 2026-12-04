@@ -18,6 +18,11 @@ export type Kind = ServiceKind;
 export const KINDS = SERVICE_KINDS;
 export type Check = { ok: boolean; ms: number; at: string; error?: string };
 export type Api = 'anthropic' | 'openai';
+/** EN1: which APIs an llm endpoint answered (probe): Anthropic Messages, OpenAI Chat Completions, OpenAI Responses. */
+export type Apis = { anthropic: boolean; openai: boolean; responses: boolean | null };
+/** EN1: the API style the user says it has (My models → Add model), used until a probe answers. */
+export type ApiStyle = 'openai' | 'anthropic' | 'both';
+export const API_STYLES: ApiStyle[] = ['openai', 'anthropic', 'both'];
 export interface Entry {
   id: string;
   kind: Kind;
@@ -41,6 +46,10 @@ export interface Entry {
   lastCheck?: Check;
   /** llm: the API it answered on (only anthropic can run the local harness). */
   api?: Api;
+  /** llm (EN1): every API it answered on (the open-source engines' harnesses need one of them). */
+  apis?: Apis;
+  /** llm (EN1): the API style the user gave (until a probe says). */
+  apiStyle?: ApiStyle;
   /** asr: Kriya's POST /v1/transcribe (none said: that) or OpenAI's POST /v1/audio/transcriptions (asrclient.ts). */
   protocol?: AsrProtocol;
   /** asr: the language hint (en, hi, en-IN) when `model` is a model name. */
@@ -247,8 +256,8 @@ const freeId = (kind: Kind) => {
 
 // ---------------------------------------------------------------- changing
 
-export type Input = { id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
-type Found = Partial<Pick<Entry, 'api' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
+export type Input = { apiStyle?: unknown; id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
+type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
 
 /**
  * Add a service, or change one (`id`; or the same address and kind). `token` only from the panel: left out keeps the
@@ -296,6 +305,12 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Ent
   // What the endpoint answered stays with the address it answered on.
   const sameAddr = same && same.url === e.url;
   const api = found.api ?? (sameAddr ? same.api : undefined);
+  const apis = found.apis ?? (sameAddr ? same.apis : undefined);
+  if (apis && kind === 'llm') e.apis = apis;
+  if (raw.apiStyle !== undefined && raw.apiStyle !== null && raw.apiStyle !== '') {
+    if (!API_STYLES.includes(raw.apiStyle as ApiStyle)) throw new ServiceError('the API style is openai, anthropic or both');
+    if (kind === 'llm') e.apiStyle = raw.apiStyle as ApiStyle;
+  } else if (same?.apiStyle && kind === 'llm') e.apiStyle = same.apiStyle;
   const context = found.context ?? (sameAddr ? same.context : undefined);
   const dims = found.dims ?? (sameAddr ? same.dims : undefined);
   if (api && kind === 'llm') e.api = api;
@@ -310,9 +325,19 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Ent
   return e;
 }
 
+/** EN1: who else follows a removal (ossengines.ts: a model's engines go with it). */
+export const removeHooks: ((e: Entry) => void)[] = [];
+
 export function remove(id: string) {
   const e = must(id);
   reg.services = reg.services.filter((s) => s !== e);
+  for (const h of removeHooks) {
+    try {
+      h(e);
+    } catch (err) {
+      console.error(`services: after removing ${e.id}: ${(err as Error).message}`);
+    }
+  }
   if (e.default) {
     const next = reg.services.find((s) => s.kind === e.kind);
     if (next) next.default = true;
@@ -484,6 +509,7 @@ export type Probe = {
   reachable: boolean;
   ms: number;
   api?: Api;
+  apis?: Apis;
   engineReady?: boolean;
   models?: string[];
   model?: string;
@@ -552,7 +578,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       if (heard(openaiA)) kind = 'asr';
     }
     if (!kind) {
-      modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
+      modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
       const ids = ok2(modelsA) ? parseModels(modelsA.json) : null;
       kind = ids?.some((m) => /embed/i.test(m)) ? 'embedding' : ids ? 'llm' : denied(modelsA) || denied(voicesA) ? null : null;
       if (!kind && (denied(modelsA) || denied(voicesA))) out.needsToken = true;
@@ -568,7 +594,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     out.notes.push(`it looks like ${LABELS[kind]} (${kind})`);
   }
   if (kind === 'llm') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) ?? [] : [];
     if (denied(modelsA)) out.needsToken = true;
     if (ids.length) out.models = ids;
@@ -581,14 +607,21 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     out.model = model;
     out.context = contextIn(modelsA.json, model);
     const ping = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
-    const msg = await call(url, typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
+    // A base typed with /v1 (as the OpenAI APIs want it) is asked at <host>/v1/messages, not /v1/v1/messages.
+    const msg = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
     if (ok2(msg) || (msg.status === 400 && msg.json?.type === 'error')) out.api = 'anthropic';
     else if (denied(msg)) out.needsToken = true;
-    else if (msg.status === null || missing(msg)) {
-      const chat = await call(url, typed, '/v1/chat/completions', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify(ping), ms: AUDIO_MS });
-      if (ok2(chat)) out.api = 'openai';
-      else if (denied(chat)) out.needsToken = true;
+    // EN1: the OpenAI APIs too (OpenCode speaks Chat Completions, Codex only Responses), whatever Messages said.
+    const base = openaiBase(url);
+    const chat = await call(base, typed, '/v1/chat/completions', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify(ping), ms: AUDIO_MS });
+    if (ok2(chat) && !out.api) out.api = 'openai';
+    else if (denied(chat) && !out.api) out.needsToken = true;
+    let responses: boolean | null = null;
+    if (ok2(chat) || out.api) {
+      const r = await call(base, typed, '/v1/responses', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ model, input: 'ping', max_output_tokens: 16 }), ms: AUDIO_MS });
+      responses = ok2(r) && r.json?.object === 'response' ? true : r.status === null ? null : false;
     }
+    out.apis = { anthropic: out.api === 'anthropic', openai: ok2(chat), responses };
     // Ollama says the context in /api/show.
     if (!out.context) {
       const show = await call(url, typed, '/api/show', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ model }) });
@@ -642,7 +675,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     const path = used === 'openai' ? `POST ${OPENAI_PATH}` : 'POST /v1/transcribe';
     out.notes.push(out.ok ? `it transcribed a second of silence in ${a.ms} ms (${PROTOCOL_TEXT[used]}${used === 'openai' && (wanted || out.model) ? `, model ${wanted || out.model}` : ''})` : (fail = failed(path, a)));
   } else if (kind === 'embedding') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) ?? [] : [];
     if (ids.length) out.models = ids;
     const model = wanted || ids.find((m) => /embed/i.test(m)) || ids[0] || '';
@@ -656,7 +689,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       out.notes.push(`it embeds into ${vec.length} dimensions${model ? ` with ${model}` : ''}`);
     } else out.notes.push((fail = failed('POST /v1/embeddings', emb)));
   } else if (kind === 'image') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) : null;
     if (ids?.length) out.models = ids;
     if (denied(modelsA)) out.needsToken = true;
@@ -675,6 +708,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
 /** What a probe learnt, to keep on the entry. */
 export const foundOf = (p: Probe): Found => ({
   ...(p.api ? { api: p.api } : {}),
+  ...(p.apis ? { apis: p.apis } : {}),
   ...(p.context ? { context: p.context } : {}),
   ...(p.dims ? { dims: p.dims } : {}),
   ...(p.models ? { models: p.models } : {}),
@@ -693,6 +727,7 @@ export async function test(id: string): Promise<Probe> {
   if (cur) {
     const f = foundOf(p);
     if (f.api) cur.api = f.api;
+    if (f.apis) cur.apis = f.apis;
     if (f.context) cur.context = f.context;
     if (f.dims) cur.dims = f.dims;
     if (f.models) cur.models = f.models;
@@ -761,13 +796,13 @@ export type LlmCheck = { ok: boolean; ms: number; reply?: string; error?: string
 export async function llmCheck(rawUrl: unknown, token: string | undefined, model: string): Promise<LlmCheck> {
   const { typed, url } = normalizeUrl(rawUrl);
   const headers = headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' });
-  const say = await call(url, typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }), ms: 120_000 });
+  const say = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }), ms: 120_000 });
   const textOf = (a: Answer) => (Array.isArray(a.json?.content) ? (a.json.content as any[]).filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('').trim() : '');
   if (!ok2(say)) return { ok: false, ms: say.ms, error: denied(say) ? NEEDS_TOKEN.replace('add its token in Settings → Models & services', 'give its API key') : failed('POST /v1/messages', say), tools: null };
   const reply = textOf(say);
   if (say.json?.type !== 'message' || !Array.isArray(say.json?.content)) return { ok: false, ms: say.ms, error: 'POST /v1/messages answered, but not with an Anthropic message (type "message", content blocks)', tools: null };
   const tool = { name: 'get_time', description: 'The current time in a time zone.', input_schema: { type: 'object', properties: { zone: { type: 'string', description: 'An IANA time zone, e.g. UTC' } }, required: ['zone'] } };
-  const t = await call(url, typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 1024, tools: [tool], messages: [{ role: 'user', content: 'What time is it in UTC? Use the get_time tool.' }] }), ms: 120_000 });
+  const t = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 1024, tools: [tool], messages: [{ role: 'user', content: 'What time is it in UTC? Use the get_time tool.' }] }), ms: 120_000 });
   const used = ok2(t) && Array.isArray(t.json?.content) && (t.json.content as any[]).some((c) => c?.type === 'tool_use' && c.name === 'get_time');
   const tools = used ? { ok: true, note: 'it called a tool when asked' } : { ok: false, note: ok2(t) ? 'it answered without calling the tool it was given: Claude Code needs a model with good tool calling' : `a request with a tool failed (${failed('POST /v1/messages', t)}): Claude Code sends tools with every request` };
   return { ok: true, ms: say.ms, reply: reply.slice(0, 200), tools };

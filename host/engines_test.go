@@ -52,7 +52,7 @@ func TestEnginesSignedInFromFilesAndProbe(t *testing.T) {
 	writeTok(t, filepath.Join(home(), ".codex", "models_cache.json"), cache, 0o600)
 	writeTok(t, filepath.Join(home(), ".gemini", "oauth_creds.json"), `{"refresh_token":"SECRET-gemini"}`, 0o600)
 	l := probeEngines(c)
-	if len(l) != 4 {
+	if len(l) != 7 {
 		t.Fatalf("engines %+v", l)
 	}
 	cx := byID(l, "codex")
@@ -146,7 +146,7 @@ func TestEnginesInCapsAfterRefresh(t *testing.T) {
 		t.Fatal("the connection was not told")
 	}
 	caps := capabilities(c)
-	if len(caps.Engines) != 4 || byID(caps.Engines, "agy").Version != "1.5.16" {
+	if len(caps.Engines) != 7 || byID(caps.Engines, "agy").Version != "1.5.16" {
 		t.Fatalf("caps engines %+v", caps.Engines)
 	}
 	b, _ := json.Marshal(caps)

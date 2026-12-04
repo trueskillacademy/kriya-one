@@ -105,6 +105,8 @@ export interface HostWorkerSpec {
   target?: string;
   // What it runs on (harness.ts); absent = claude.
   harness?: 'claude' | 'codex' | 'agy' | 'local';
+  // EN1: an engine (harness × model endpoint) by its id: resolved when it starts (the host subsystem).
+  engine?: string;
   // A task job on a machine joined with Kriya Host: this fixed script (PowerShell on Windows, sh elsewhere), no AI
   // session, with a timeout in seconds. The user approves the script itself.
   kind?: 'task';
@@ -142,9 +144,11 @@ export interface Worker {
   // Waiting for the Claude plan's reset (limits.ts): its turn hit the usage limit, or new turns are held at 95%.
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // What it runs on (harness.ts); absent = claude.
-  harness?: 'claude' | 'codex' | 'agy' | 'local';
+  harness?: 'claude' | 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
   // Local: the llm service it runs on (the agent's own, item 46); absent = the default llm service.
   llmService?: string;
+  // EN1: the open-source engine it runs on (ossengines.ts: `opencode·inkling-2-mini`); absent: none.
+  engine?: string;
   // It handles untrusted content (guard.ts): it may only read and report.
   untrusted?: boolean;
 }

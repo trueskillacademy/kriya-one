@@ -1,6 +1,6 @@
 // Machines joined with Kriya Host (server/onehosts.ts): add one (a join code and the command to run there), the list
 // with what each can do, remove; the host workers on them; and whether each host worker asks first.
-import { confirm } from '../../kit/kit.js';
+import { button, chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { M, setM } from '../state.js';
 import { patch } from '../../kit/live.js';
@@ -111,22 +111,71 @@ export function machinesCard() {
       }
     });
   };
+  // EN1: Install / Uninstall a harness there (onehosts.ts harness → Kriya Host, host/harness.go).
+  const harnessAct = (mc, x, action) => async (e) => {
+    if (action === 'uninstall' && !(await confirm({ title: `Uninstall ${x.label} from ${mc.label}?`, message: `Kriya removes the ${x.label} it installed there (${x.version ?? ''}). Host workers on it stop working there until it is installed again.`, ok: 'Uninstall', danger: true }))) return;
+    await busy(e.currentTarget ?? e.target, async () => {
+      try {
+        const r = await api(`/api/one/machines/${mc.id}/harness`, { harness: x.id, action });
+        await refresh();
+        say($m, action === 'install' ? `Installing ${x.label} ${r.version} on ${mc.label}${r.method === 'npm' ? ' with npm' : r.method === 'native' ? ' (its native package)' : ''}…` : `Uninstalling ${x.label} from ${mc.label}…`, 'ok');
+      } catch (err) {
+        say($m, err.message, 'err');
+      }
+    });
+  };
+  const mb = (n) => `${Math.round(n / 1e6)} MB`;
+  // One harness on the machine: installed (version, whose), being installed (progress), or Not installed · Install.
+  const harnessRow = (mc, x) => {
+    const i = x.install;
+    const running = i?.state === 'running';
+    const failed = i?.state === 'failed' && !x.installed === (i.action === 'install');
+    const pct = running && i.total ? Math.min(100, Math.round(((i.bytes ?? 0) / i.total) * 100)) : null;
+    const state = running
+      ? chip(i.action === 'install' ? 'Installing' : 'Uninstalling', 'info', { dot: true })
+      : x.installed
+        ? chip(`Installed · ${x.version ?? 'unknown version'}`, 'ok', { dot: true, title: x.by === 'kriya' ? 'Installed by Kriya' : 'The machine’s own install' })
+        : chip('Not installed', 'neutral');
+    const note = running
+      ? h('span', { class: 'muted small', role: 'status', 'data-harness-progress': x.id }, i.action === 'install' ? (i.total ? `${mb(i.bytes ?? 0)} of ${mb(i.total)} · ${pct}% · ${x.label} ${i.version}` : i.method === 'npm' ? `npm install ${x.label} ${i.version}…` : `Downloading ${x.label} ${i.version}…`) : 'Removing…')
+      : failed
+        ? h('span', { class: 'small', style: 'color:var(--ts-danger)', 'data-harness-error': x.id }, i.error || `${i.action === 'install' ? 'Install' : 'Uninstall'} failed`)
+        : x.installed
+          ? h('span', { class: 'muted small' }, x.by === 'kriya' ? `Installed by Kriya${x.version !== x.pinned ? ` (Kriya pins ${x.pinned})` : ''}` : ['opencode', 'pi', 'qwen'].includes(x.id) ? 'The machine’s own install' : x.signedIn === false ? 'The machine’s own install · not signed in there (fine on a model endpoint)' : 'The machine’s own install')
+          : h('span', { class: 'muted small' }, x.canInstall ? `${x.pinned}, ${x.method === 'npm' ? 'with npm (Node.js is there)' : 'its native package (no Node.js needed)'}, into Kriya Host’s own folder` : x.why ?? '');
+    const act = running
+      ? null
+      : !x.installed
+        ? button({ label: 'Install', size: 'sm', variant: 'primary', icon: 'download', disabled: !x.canInstall, title: x.canInstall ? `Install ${x.label} ${x.pinned} on ${mc.label}` : x.why ?? '', attrs: { name: 'harness-install', 'data-harness': x.id, 'aria-label': `Install ${x.label} on ${mc.label}` }, onClick: harnessAct(mc, x, 'install') })
+        : x.by === 'kriya'
+          ? button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', disabled: !mc.online, attrs: { name: 'harness-uninstall', 'data-harness': x.id, 'aria-label': `Uninstall ${x.label} from ${mc.label}` }, onClick: harnessAct(mc, x, 'uninstall') })
+          : null;
+    return h(
+      'li',
+      { class: 'mc-harness', 'data-key': `${mc.id}-h-${x.id}`, 'data-machine-harness-row': x.id, 'data-state': running ? 'running' : x.installed ? 'installed' : 'missing' },
+      h('span', { class: 'mc-h-top' }, h('b', {}, x.label), h('span', { class: 'sp' }), state),
+      running && pct !== null ? h('progress', { class: 'dl', max: '100', value: String(pct), 'aria-label': `${x.label} download on ${mc.label}` }) : null,
+      h('span', { class: 'mc-h-foot' }, note, act),
+    );
+  };
   const copy = (text) => copyBtn(text);
   const machineRow = (mc) => {
     const c = mc.caps || {};
     const os = mc.info ? `${mc.info.os}/${mc.info.arch}` : '';
     const facts = [mc.id, os, c.gpus?.length ? c.gpus.map((g) => g.name).join(', ') : '', mc.jobs ? `${mc.jobs} running` : ''].filter(Boolean).join(' · ');
     // The engines the machine reports (Kriya Host checks them on every connect): one pill each.
-    const found = (mc.engines ?? []).filter((e) => e.found);
+    // Claude Code, Codex and OpenCode have their own rows below (harnessInventory, EN1); the others stay pills.
+    const found = (mc.engines ?? []).filter((e) => e.found && !(mc.harnessInventory?.length && ['claude', 'codex', 'opencode', 'pi', 'qwen'].includes(e.id)));
     const engine = (e) => h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`);
-    const $engines = h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap', 'data-machine-engines': mc.id }, found.length ? found.map(engine) : h('span', { class: 'muted' }, mc.engines?.length ? 'No coding engine installed there' : 'Engines: not reported yet (an older Kriya Host, or it is checking)'));
+    const $engines = h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap', 'data-machine-engines': mc.id }, found.length ? found.map(engine) : mc.harnessInventory?.length ? null : h('span', { class: 'muted' }, mc.engines?.length ? 'No coding engine installed there' : 'Engines: not reported yet (an older Kriya Host, or it is checking)'));
+    const $inventory = mc.harnessInventory?.length ? h('div', { class: 'mc-harnesses', 'data-machine-inventory': mc.id }, h('span', { class: 'muted small' }, 'Harnesses (the agent programs host workers run on, with a model of yours or their own account):'), h('ul', {}, mc.harnessInventory.map((x) => harnessRow(mc, x)))) : null;
     // The host-worker harnesses it can run (Claude Code, Codex, Antigravity): ✓, ⚠ with a condition, or ✗ (why on hover).
     const harness = (x) => h('span', { class: `pill${x.ok && !x.note ? ' ok' : ''}`, 'data-machine-harness': x.id, 'data-ok': x.ok ? '1' : '0', title: x.ok ? x.note || `Host workers with harness ${x.id} run here` : x.why || '' }, `${x.ok ? (x.note ? '⚠' : '✓') : '✗'} ${x.label}${x.note ? ' (no sandbox here)' : ''}`);
     const $harnesses = mc.harnesses?.length ? h('span', { class: 'row small', style: 'gap:4px;flex-wrap:wrap;align-items:center', 'data-machine-harnesses': mc.id }, h('span', { class: 'muted' }, 'Runs host workers on:'), mc.harnesses.map(harness)) : null;
     return h(
       'li',
       { 'data-machine': mc.id },
-      h('span', { style: 'display:grid;gap:4px;min-width:0' }, h('span', {}, h('b', {}, mc.label), ' ', h('span', { class: `pill${mc.online ? ' ok' : ''}` }, mc.online ? 'online' : 'offline')), h('span', { class: 'muted small' }, facts), $engines, $harnesses, mc.ready ? h('span', { class: 'small note' }, mc.ready) : null, computerBox(mc)),
+      h('span', { style: 'display:grid;gap:4px;min-width:0' }, h('span', {}, h('b', {}, mc.label), ' ', h('span', { class: `pill${mc.online ? ' ok' : ''}` }, mc.online ? 'online' : 'offline')), h('span', { class: 'muted small' }, facts), $inventory, $engines, $harnesses, mc.ready ? h('span', { class: 'small note' }, mc.ready) : null, computerBox(mc)),
       h('button', { type: 'button', name: 'machine-remove', 'aria-label': `Remove ${mc.label}`, onclick: remove(mc) }, 'Remove'),
     );
   };
@@ -144,7 +193,7 @@ export function machinesCard() {
     const joinedNow = join && M.machines.some((mc) => Date.parse(mc.createdAt) > Date.parse(join.expiresAt) - 3600_000);
     patch($box, [
       h('h2', {}, 'Machines'),
-      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity there, its own and signed in there) and task jobs (a script). Each machine reports the engines installed and signed in on it when it connects. The machine connects out to this Kriya One; nothing is opened on it.'),
+      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). Each machine reports the engines installed and signed in on it when it connects. The machine connects out to this Kriya One; nothing is opened on it.'),
       M.machines.length ? h('ul', { class: 'list' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       h('h3', {}, 'Add a machine'),
       $fields,

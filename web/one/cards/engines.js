@@ -7,6 +7,8 @@
 // /api/one/engines/settings engineDefaults, server/engineregistry.ts); its sign-in, sign-out and usage are there too.
 // The card's second tab is "Workers use by default" (an engine and a model per kind of task, and the reminder that
 // keeps the assistant free); the engines each joined machine reports (Kriya Host) are under the list.
+// EN1: open-source engines (a harness × a model endpoint, cards/ossengines.js) are listed under the signed-in ones, the
+// "Open source" tab builds them (harnesses, My models, Create engine), and the defaults tab offers them per kind.
 // Setup's Engine step stays cards/engine.js (engineCard with a "next"), whose parts this card uses.
 // The card is live (web/kit/live.js): the registry is asked again every minute and when another card repaints, and only
 // what changed is patched (a chip, a quota bar); an opened engine's controls are made once per what they show, so a
@@ -19,6 +21,7 @@ import { api } from '../core.js';
 import { reload, S } from '../state.js';
 import { busy, every, h, live, msg, restartNotice, say } from '../ui.js';
 import { agyModelsBox, ENGINE_TEXT, localModelBox, signInBox } from './engine.js';
+import { ossEngines } from './ossengines.js';
 
 const KIND = {
   coding: ['Coding', 'apps, games, scripts, fixes'],
@@ -45,13 +48,24 @@ export function enginesCard() {
   const chosen = () => E.chosen ?? E.running;
   const reg = (id) => data?.engines.find((x) => x.id === id) ?? null;
   const isTyped = (e) => e.id === 'local' && (localNew || !(e.services ?? []).length);
-  const label = (id) => E.list.find((x) => x.id === id)?.label ?? id;
+  const label = (id) => E.list.find((x) => x.id === id)?.label ?? oss?.engines().find((x) => x.id === id)?.label ?? id;
 
   /** The state read again (an engine signed in, the default saved): this card with it. */
   const fresh = async () => {
     await reload();
     Object.assign(E, S.engine);
   };
+
+  // ---------------------------------------------------------------- the open-source engines (EN1)
+
+  const saveDefaults = async (part) => {
+    const r = await api('/api/one/engines/settings', { workerDefaults: part });
+    if (data) data.settings = r.settings;
+    shown = JSON.stringify(data);
+    draw();
+    return r;
+  };
+  const oss = ossEngines({ $m, chosen, defaults: () => data?.settings?.workerDefaults ?? {}, saveDefaults, fresh: async () => (await fresh(), draw()), redraw: () => draw(), showTab: (id) => $tabs.select(id) });
 
   // ---------------------------------------------------------------- the parts made once per card
 
@@ -260,19 +274,25 @@ export function enginesCard() {
     h('li', { 'data-machine-engines-row': m.id, 'data-key': m.id },
       h('span', { style: 'display:grid;gap:3px;min-width:0' },
         h('span', { class: 'row', style: 'gap:6px;align-items:center' }, h('b', {}, m.label), chip(m.online ? 'online' : 'offline', m.online ? 'ok' : 'off', { dot: m.online })),
-        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
+        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${['opencode', 'pi', 'qwen'].includes(e.id) ? 'installed' : e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.by === 'kriya' ? ' (by Kriya)' : ''}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
 
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 
   let form = { sig: '', el: null };
-  const formSig = () => JSON.stringify([data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models])]);
+  const formSig = () => JSON.stringify([oss.engines().map((e) => [e.id, e.label, e.workers, e.status.state]), data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models])]);
   const defaultsForm = () => {
     const picks = {};
     const rows = data.kinds.map((k) => {
       const cur = data.settings.workerDefaults[k] ?? null;
-      const $engine = h('select', { name: `default-${k}-engine`, 'aria-label': `${KIND[k][0]}: engine` }, h('option', { value: '' }, 'The assistant’s own engine'), data.engines.filter((e) => e.available).map((e) => h('option', { value: e.id, selected: cur?.engine === e.id }, `${e.label}${e.id !== 'local' && e.signedIn === false ? ' (not signed in)' : ''}`)));
+      const open = oss.engines();
+      const $engine = h('select', { name: `default-${k}-engine`, 'aria-label': `${KIND[k][0]}: engine` }, h('option', { value: '' }, 'The assistant’s own engine'),
+        h('optgroup', { label: 'Signed-in engines' }, data.engines.filter((e) => e.available).map((e) => h('option', { value: e.id, selected: cur?.engine === e.id }, `${e.label}${e.id !== 'local' && e.signedIn === false ? ' (not signed in)' : ''}`))),
+        h('optgroup', { label: 'Open-source engines' }, open.length ? open.map((e) => h('option', { value: e.id, selected: cur?.engine === e.id, disabled: !e.workers && cur?.engine !== e.id }, `${e.label}${e.status.state === 'ready' ? '' : ` (${e.status.text})`}`)) : h('option', { disabled: true }, 'none yet: create one in Open source')));
       const $model = h('select', { name: `default-${k}-model`, 'aria-label': `${KIND[k][0]}: model` });
       const fill = () => {
+        const o = open.find((x) => x.id === $engine.value);
+        // An open-source engine's model is its own.
+        if (o) return void ($model.replaceChildren(h('option', { value: '' }, `${o.modelId} (set by the engine)`)), ($model.disabled = true));
         const e = data.engines.find((x) => x.id === $engine.value);
         const list = e ? e.models : [];
         const opts = [h('option', { value: '' }, e ? 'Its default model' : '—'), ...list.filter((x) => x.id).map((x) => h('option', { value: x.id, selected: cur?.engine === e?.id && cur?.model === x.id }, x.label || x.id))];
@@ -318,8 +338,11 @@ export function enginesCard() {
         },
       },
       h('h3', {}, 'Workers use by default'),
-      h('p', { class: 'muted small' }, 'What a worker runs on when the assistant doesn’t name an engine, per kind of task. “Hand this to Codex” still goes where you say. A default on an engine that isn’t signed in is skipped (the worker runs on the assistant’s own engine). The model and effort a worker gets on an engine: open that engine in the Engines tab.'),
+      h('p', { class: 'muted small' }, 'What a worker runs on when the assistant doesn’t name an engine, per kind of task. “Hand this to Codex” still goes where you say. Open-source engines are listed with the signed-in ones; a default on an engine that isn’t signed in or ready is skipped (the worker runs on the assistant’s own engine). The model and effort a worker gets on an engine: open that engine in the Engines tab.'),
       ...rows,
+      h('h3', {}, 'In the worker engine picker'),
+      h('p', { class: 'muted small' }, 'What the assistant (spawn_worker, list_engines) can pick from: every signed-in engine and every open-source engine with “Use for workers” on. Not ready ones are listed with why.'),
+      oss.pickerPreview(data.engines.filter((e) => e.available).map((e) => ({ label: e.label, ok: e.id === 'local' ? !!e.signedIn : e.signedIn === true, text: e.id === 'local' ? (e.signedIn ? 'ready' : 'no local model') : e.signedIn ? 'signed in' : 'not signed in' }))),
       h('h3', {}, 'Keep the assistant free'),
       h('p', { class: 'muted small' }, 'The assistant hands coding, building, research and long jobs to workers and answers you at once. If one of its turns passes this many tool calls without a worker, it gets a short reminder to delegate (Claude Code and Local model; workers never get it).'),
       $remind,
@@ -340,6 +363,7 @@ export function enginesCard() {
   const $def = h('div', { class: 'eng-pane' }, h('p', { class: 'muted small' }, 'Checking the engines…'));
   const $tabs = tabs({ label: 'Engines', name: 'engines', selected: lastTab, onChange: (id) => (lastTab = id), tabs: [
     { id: 'list', label: 'Engines', icon: 'bot', panel: $list },
+    { id: 'oss', label: 'Open source', icon: 'terminal', panel: oss.$pane },
     { id: 'defaults', label: 'Workers use by default', icon: 'sliders-horizontal', panel: $def },
   ] });
   const ready = () => (data ? data.engines.filter((e) => e.signedIn && e.available).length : 0);
@@ -351,9 +375,11 @@ export function enginesCard() {
     const lead = 'Mark the engine the assistant runs on Default; open an engine for its model, effort and sign-in.';
     patch($list, [
       h('p', { class: 'muted small', 'data-key': 'eng-lead' }, data ? `${ready()} of ${data.engines.length} ready inside this container · checked ${when(data.engines[0]?.checkedAt)}. ${lead}` : lead),
+      h('div', { class: 'eng-group-h', 'data-key': 'eng-signed-h' }, h('h3', {}, 'Signed-in engines'), h('span', { class: 'muted small' }, 'each with its own account')),
       h('ul', { class: 'eng-list', 'aria-label': 'Engines' }, E.list.map(row)),
+      oss.$list,
       E.restart ? h('p', { class: 'note', 'data-key': 'eng-restart' }, `Chosen: ${label(chosen().id)}. Running: ${label(E.running.id)} until Kriya One restarts.`) : null,
-      ...(data?.machines.length ? [h('h3', { 'data-key': 'eng-machines-h' }, 'On your machines'), h('p', { class: 'muted small', 'data-key': 'eng-machines-p' }, 'What each machine joined with Kriya Host reports when it connects (Devices → Machines). Host workers there run Claude Code.'), h('ul', { class: 'list', 'aria-label': 'Engines on your machines' }, data.machines.map(machineRow))] : []),
+      ...(data?.machines.length ? [h('h3', { 'data-key': 'eng-machines-h' }, 'On your machines'), h('p', { class: 'muted small', 'data-key': 'eng-machines-p' }, 'What each machine joined with Kriya Host reports when it connects (Devices → Machines). Host workers there run Claude Code, Codex or OpenCode (an open-source engine’s harness, on its model endpoint).'), h('ul', { class: 'list', 'aria-label': 'Engines on your machines' }, data.machines.map(machineRow))] : []),
     ]);
     if (data) {
       const sig = formSig();
@@ -384,9 +410,10 @@ export function enginesCard() {
   }) });
   const $card = h('div', { class: 'card', id: 'engines' },
     h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' }, h('h2', {}, 'Engines'), h('span', { style: 'display:flex;flex-direction:row-reverse;align-items:center;gap:8px;min-width:0' }, $again)),
-    h('p', { class: 'muted small' }, 'The coding-agent engines your assistant and its workers run on. Claude Code, Codex and Antigravity each sign in with their own account, inside this container: Kriya never sees a password or a token. A Local model needs no sign-in.'),
+    h('p', { class: 'muted small' }, 'The coding-agent engines your assistant and its workers run on. Claude Code, Codex and Antigravity each sign in with their own account, inside this container: Kriya never sees a password or a token. ', h('b', {}, 'Open-source engines'), ' are yours to build: an agent program (harness) on a model you run.'),
     $tabs, $m);
   draw();
+  oss.load().catch((err) => say($m, `Open-source engines: ${err.message}`, 'err'));
   load().catch((err) => {
     if (!data) patch($def, [h('p', { class: 'muted small' }, 'The engines did not answer: Check again.')]);
     say($m, err.message, 'err');

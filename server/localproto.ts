@@ -19,7 +19,8 @@ export interface LocalLlm {
 export function localEnv(llm: LocalLlm, configDir: string): Record<string, string> {
   return {
     CLAUDE_CONFIG_DIR: configDir,
-    ANTHROPIC_BASE_URL: llm.url.replace(/\/+$/, ''),
+    // Without a trailing /v1 (Claude Code adds /v1/messages): an endpoint saved the OpenAI way (…/v1) works too.
+    ANTHROPIC_BASE_URL: llm.url.replace(/\/+$/, '').replace(/\/v1$/i, ''),
     ANTHROPIC_AUTH_TOKEN: llm.token || DUMMY_TOKEN,
     ANTHROPIC_MODEL: llm.model,
     ANTHROPIC_SMALL_FAST_MODEL: llm.model,

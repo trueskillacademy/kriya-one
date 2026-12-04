@@ -6,6 +6,9 @@ import { AGY_VERSION, installLines } from './agyproto.ts';
 import { CLAUDE_CODE_VERSION, compareVersions, parseVersion } from './claudecode.ts';
 import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
 import { config, paths } from './config.ts';
+import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
+import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
+import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
@@ -18,6 +21,12 @@ import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 //   claude  npm install -g @anthropic-ai/claude-code@<CLAUDE_CODE_VERSION>   → $NPM_CONFIG_PREFIX (~/.npm-global)
 //   agy     Google's official download (the installer's tar.gz, pinned, sha512-checked: agyproto.ts) → ~/.local/bin
 //   codex   Apache-2.0, in the image (/usr/local/bin/codex); installed like claude only when it is missing.
+//   opencode  MIT, not in the image (EN1): npm install -g @opencode/cli@<OPENCODE_VERSION> (V2) (its native package for this
+//           machine comes with it) only when the user presses Download (Settings → Engines → Open source); Uninstall
+//           removes it. Never installed at start by itself (ensureAtStart leaves it out).
+//   pi      MIT, likewise (EN1): npm install -g @earendil-works/pi-coding-agent@<PI_VERSION> (piproto.ts).
+//   qwen    Apache-2.0, likewise (EN1): npm install -g --omit=optional @qwen-code/qwen-code@<QWEN_VERSION> (qwenproto.ts):
+//           one bundled package; its optional Bun / sharp / node-pty / clipboard packages serve only its TUI.
 // Everything runs as the session user (`agent`, whose home is the volume /home/agent). Offline: a clear message, and
 // the install is tried again at the next start or on Retry. A newer Kriya One with a newer pin updates the CLI at its
 // first start (an older one installed here is replaced; a newer one is kept). Nothing is downloaded outside Kriya One.
@@ -29,8 +38,10 @@ import { asSessionUser, scrubbedEnv } from './safeenv.ts';
  */
 export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (process.env.KRIYA_ONE_CONTAINER === '1' ? '1' : '0')) === '1';
 
-export type CliId = 'claude' | 'codex' | 'agy';
-export const CLIS: CliId[] = ['claude', 'codex', 'agy'];
+export type CliId = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
+export const CLIS: CliId[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen'];
+/** The CLIs a user downloads and removes themself (Settings → Engines → Open source): never installed at start. */
+export const ON_DEMAND: CliId[] = ['opencode', 'pi', 'qwen'];
 export type CliState = 'installed' | 'missing' | 'installing' | 'failed' | 'offline' | 'outdated';
 export type CliStatus = {
   id: CliId;
@@ -84,6 +95,41 @@ export const SPECS: Record<CliId, Spec> = {
     target: () => path.join(npmPrefix(), 'bin', 'codex'),
     script: () => `echo "Downloading Codex ${CODEX_VERSION} from npm…"\n${npm(CODEX_PACKAGE)}`,
   },
+  opencode: {
+    label: 'OpenCode',
+    want: OPENCODE_VERSION,
+    licence: `MIT: not in the image, downloaded when you ask (about ${OPENCODE_SIZE.downloadMb} MB, ${OPENCODE_SIZE.installedMb} MB installed)`,
+    host: 'registry.npmjs.org',
+    target: () => path.join(npmPrefix(), 'bin', 'opencode'),
+    // Its postinstall links the native binary for this machine into bin/ (allowed by name: npm 11 asks); npm also
+    // fetches the other libc's native package, which nothing uses: removed (≈ 245 MB).
+    script: () => {
+      const dir = `${npmPrefix()}/lib/node_modules/${OPENCODE_NPM}`;
+      return `echo "Downloading OpenCode ${OPENCODE_VERSION} from npm…"\n${npm(OPENCODE_PACKAGE).replace('npm install -g ', `npm install -g --allow-scripts=${OPENCODE_NPM} `)}\nfor d in ${q(dir)}/node_modules/@opencode/cli-*; do [ -d "$d" ] && ! [ "$d/bin/opencode" -ef ${q(dir)}/bin/opencode.exe ] && rm -rf "$d"; done; true`;
+    },
+  },
+  pi: {
+    label: 'Pi',
+    want: PI_VERSION,
+    licence: `MIT: not in the image, downloaded when you ask (about ${PI_SIZE.downloadMb} MB, ${PI_SIZE.installedMb} MB installed)`,
+    host: 'registry.npmjs.org',
+    target: () => path.join(npmPrefix(), 'bin', 'pi'),
+    script: () => `echo "Downloading Pi ${PI_VERSION} from npm…"\n${npm(PI_PACKAGE)}`,
+  },
+  qwen: {
+    label: 'Qwen Code',
+    want: QWEN_VERSION,
+    licence: `Apache-2.0: not in the image, downloaded when you ask (about ${QWEN_SIZE.downloadMb} MB, ${QWEN_SIZE.installedMb} MB installed)`,
+    host: 'registry.npmjs.org',
+    target: () => path.join(npmPrefix(), 'bin', 'qwen'),
+    // Its optional native packages (Bun ≈ 103 MB, sharp and its libvips, clipboard, node-pty, audio capture) are for the
+    // interactive TUI; headless runs don't use them (shell commands fall back to child_process). npm 11 ignores
+    // --omit=optional on a global install, so they are removed after it (295 MB → 164 MB installed).
+    script: () => {
+      const nm = `${npmPrefix()}/lib/node_modules/${QWEN_NPM}/node_modules`;
+      return `echo "Downloading Qwen Code ${QWEN_VERSION} from npm…"\n${npm(QWEN_PACKAGE).replace('npm install -g ', 'npm install -g --omit=optional ')}\ncd ${q(nm)} 2>/dev/null && rm -rf ${QWEN_PRUNE.join(' ')}; true`;
+    },
+  },
   agy: {
     label: 'Antigravity CLI',
     want: AGY_VERSION,
@@ -94,7 +140,7 @@ export const SPECS: Record<CliId, Spec> = {
   },
 };
 
-const configured = (id: CliId) => (id === 'claude' ? config.claudeBin : id === 'codex' ? config.codexBin : config.agyBin);
+const configured = (id: CliId) => (id === 'claude' ? config.claudeBin : id === 'codex' ? config.codexBin : id === 'opencode' ? config.opencodeBin : id === 'pi' ? config.piBin : id === 'qwen' ? config.qwenBin : config.agyBin);
 
 /** The session's PATH (the image's: ~/.local/bin and ~/.npm-global/bin first), and the install folders. */
 const searchPath = () => [...new Set([...(process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(':'), path.join(npmPrefix(), 'bin'), path.join(home(), '.local', 'bin')])].filter(Boolean);
@@ -284,6 +330,7 @@ export function signedInBefore(id: CliId): boolean {
   };
   if (id === 'claude') return has(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude'), '.credentials.json'));
   if (id === 'codex') return has(path.join(config.codexAuthDir, 'auth.json'));
+  if (id === 'opencode' || id === 'pi' || id === 'qwen') return false;
   // agy keeps its sign-in and conversations in ~/.gemini/antigravity-cli (its file storage in a container): anything
   // in it says agy ran here (a turn creates the folder empty).
   try {
@@ -305,6 +352,7 @@ export async function ensureAtStart(o: { engine: string; workerEngines: string[]
   if (own) want.add(own);
   for (const e of o.workerEngines) if (cliFor(e)) want.add(cliFor(e)!);
   for (const id of CLIS) if (signedInBefore(id)) want.add(id);
+  for (const id of ON_DEMAND) want.delete(id);
   const jobs = [...want].map(async (id) => {
     const s = await check(id, true);
     if (s.state === 'installed') return s;
@@ -315,6 +363,29 @@ export async function ensureAtStart(o: { engine: string; workerEngines: string[]
   let t: NodeJS.Timeout | undefined;
   await Promise.race([mine, new Promise((r) => (t = setTimeout(r, o.waitMs ?? 10 * 60_000)))]);
   clearTimeout(t);
+}
+
+/**
+ * Uninstall an on-demand CLI (OpenCode): `npm uninstall -g` from the home volume, as the session user. The engines
+ * that use it stay (they show "harness not installed" with Download until it is back).
+ */
+export async function uninstall(id: CliId): Promise<CliStatus> {
+  if (!ON_DEMAND.includes(id)) throw new Error(`${SPECS[id].label} comes with Kriya One: it is not uninstalled here`);
+  if (running.has(id)) throw new Error(`${SPECS[id].label} is being installed: wait for it to finish`);
+  const pkg = id === 'opencode' ? OPENCODE_NPM : id === 'pi' ? PI_NPM : id === 'qwen' ? QWEN_NPM : id;
+  const env = { ...scrubbedEnv(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix() };
+  const c = asSessionUser('bash', ['-c', `npm uninstall -g --no-audit --no-fund --prefix ${q(npmPrefix())} ${q(pkg)}`], env);
+  await new Promise<void>((resolve) => {
+    const p = spawn(c.file, c.args, { env: c.env, cwd: fs.existsSync(home()) ? home() : '/', stdio: 'ignore' });
+    const t = setTimeout(() => p.kill('SIGKILL'), 5 * 60_000);
+    p.on('error', () => (clearTimeout(t), resolve()));
+    p.on('close', () => (clearTimeout(t), resolve()));
+  });
+  st.delete(id);
+  const s = await probe(id);
+  emit(id);
+  console.log(`kriya-one: ${SPECS[id].label} uninstalled (${s.state})`);
+  return s;
 }
 
 let retryTimer: NodeJS.Timeout | null = null;

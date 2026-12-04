@@ -6,6 +6,7 @@ import { config, paths } from './config.ts';
 import * as engines from './enginelogin.ts';
 import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
+import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
@@ -23,7 +24,10 @@ import { rateLimits, type RateLimits } from './usage.ts';
 export type EngineId = engines.EngineId;
 export const TASK_KINDS = ['coding', 'research', 'images', 'mechanical'] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
-export type WorkerDefault = { engine: EngineId; model: string };
+/** `engine`: claude, codex, agy, local, or (EN1) an open-source engine's id (ossengines.ts; its model is its own). */
+export type WorkerDefault = { engine: EngineId | string; model: string };
+/** Is this a worker default's engine: one of the four, or an open-source engine there is? */
+const workerEngine = (e: unknown): e is string => engines.isEngine(e) || (typeof e === 'string' && !!oss.get(e));
 /** What a worker on an engine runs with when the master names no model or effort (Settings → Engines, an engine opened). */
 export type EngineDefault = { model: string; effort: string };
 export type Quota = { line: string; leftPct: number | null; resetsAt: string | null };
@@ -93,6 +97,8 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
   for (const k of TASK_KINDS) {
     const v = raw?.workerDefaults?.[k];
     if (v && engines.isEngine(v.engine)) d[k] = { engine: v.engine, model: typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) ? v.model : '' };
+    // An open-source engine's id is kept as saved (ossengines.ts may load after this: an unknown one is skipped at spawn).
+    else if (v && typeof v.engine === 'string' && /^[a-z][a-z0-9-]*·[^\s]{1,120}$/.test(v.engine)) d[k] = { engine: v.engine, model: '' };
   }
   const ed: Partial<Record<EngineId, EngineDefault>> = {};
   for (const [id, v] of Object.entries(raw?.engineDefaults ?? {})) {
@@ -118,10 +124,20 @@ const applyCompact = () => autoCompact.setSavedThresholds({ master: conf.autoCom
 
 export function init(d: Deps) {
   deps = d;
+  // EN1: a deleted open-source engine is no worker default any more.
+  if (!oss.deleteHooks.includes(dropDefaultsOf)) oss.deleteHooks.push(dropDefaultsOf);
   conf = cleanConf(d.read<Partial<Conf>>(FILE));
   applyCompact();
 }
 const save = () => deps?.write(FILE, conf);
+function dropDefaultsOf(id: string) {
+  const kinds = TASK_KINDS.filter((k) => conf.workerDefaults[k]?.engine === id);
+  if (!kinds.length) return;
+  conf = { ...conf, workerDefaults: { ...conf.workerDefaults } };
+  for (const k of kinds) delete conf.workerDefaults[k];
+  save();
+  emit();
+}
 
 export const settings = (): Conf => conf;
 /** The soft guard's threshold (0: off). Outside Kriya One (no init): off. */
@@ -143,8 +159,9 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
         continue;
       }
       const e = (v as any)?.engine;
-      if (!engines.isEngine(e)) throw new RegistryError('the engine is claude, codex, agy or local');
-      const model = String((v as any)?.model ?? '').trim();
+      if (!workerEngine(e)) throw new RegistryError('the engine is claude, codex, agy, local or an open-source engine’s id (Settings → Engines → Open source)');
+      // An open-source engine's model is its own.
+      const model = engines.isEngine(e) ? String((v as any)?.model ?? '').trim() : '';
       if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
       next.workerDefaults[k as TaskKind] = { engine: e, model };
     }
@@ -197,12 +214,13 @@ export function guessKind(text: string): TaskKind {
  * What a worker runs on when the master names no harness: the user's default for this kind of task, when that engine
  * is signed in here (a default on a signed-out engine is skipped, with why). null: no default for it.
  */
-export function workerDefault(kind: TaskKind | undefined, text: string): { engine: EngineId; model: string; kind: TaskKind; skipped?: string } | null {
+export function workerDefault(kind: TaskKind | undefined, text: string): { engine: EngineId | string; model: string; kind: TaskKind; skipped?: string } | null {
   if (!deps) return null;
   const k = kind && TASK_KINDS.includes(kind) ? kind : guessKind(text);
   const d = conf.workerDefaults[k];
   if (!d) return null;
   const r = records.find((x) => x.id === d.engine);
+  // An open-source engine (EN1): spawn_worker checks it is ready (and skips it when not).
   if (r && (r.signedIn === false || !r.available)) return { ...d, kind: k, skipped: `the default for ${k} is ${r.label}, which is not signed in here` };
   return { ...d, kind: k };
 }
@@ -371,7 +389,11 @@ export function start() {
 
 // ---------------------------------------------------------------- the machines' engines (Kriya Host)
 
-type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[] };
+// EN1 (CONTRACT with en1-hosts, kriya-host caps.engines[]): OpenCode is listed too (no sign-in: signedIn null), and each
+// engine says who installed it (by: kriya | user).
+type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[]; by?: 'kriya' | 'user' };
+/** A machine engine's state in a word: OpenCode has no sign-in (it runs on the user's own endpoints). */
+export const machineEngineState = (e: MachineEngine) => (e.id === 'opencode' || e.id === 'pi' || e.id === 'qwen' ? 'installed' : e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown');
 export type MachineEngines = { id: string; label: string; online: boolean; engines: MachineEngine[] };
 
 /** The joined machines and the engines each reports (an older Kriya Host: Claude Code from its claude caps). */
@@ -408,17 +430,19 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
         })
         .join('\n')
     : '- (not checked yet: the list fills in a few seconds after the start)';
-  const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${engines.LABEL[conf.workerDefaults[k]!.engine]}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}`);
+  const defLabel = (e: string) => (engines.isEngine(e) ? engines.LABEL[e] : oss.get(e) ? `${oss.labelOf(oss.get(e)!)} (\`engine: "${e}"\`)` : e);
+  const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${defLabel(conf.workerDefaults[k]!.engine)}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}`);
+  const ossLines = oss.enabled() ? oss.section() : '';
   const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][]).filter(([id]) => id !== running.id).map(([id, d]) => `${engines.LABEL[id]} → ${[d.model ? `\`${d.model}\`` : null, d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(', ')}`);
   const machines = machineEngines();
-  const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ') : 'no engine reported yet'}`);
+  const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${machineEngineState(e)}`).join(', ') : 'no engine reported yet'}`);
   const signed = records.filter((r) => r.signedIn === true && r.available).map((r) => r.label);
   return `## Engines and delegation (Kriya One)
 
 Engines in this container (Settings → Assistant → Engines; last checked ${records[0]?.checkedAt?.slice(11, 16) ?? '—'} UTC):
 
 ${lines}
-${machines.length ? `\nOn the machines joined with Kriya Host:\n\n${mLines.join('\n')}\n` : ''}
+${ossLines ? `\n${ossLines}` : ''}${machines.length ? `\nOn the machines joined with Kriya Host:\n\n${mLines.join('\n')}\n` : ''}
 ${defaults.length ? `Workers use by default (when you pass no \`harness\`; give \`kind\`: coding, research, images or mechanical): ${defaults.join('; ')}.
 Other kinds run on your own engine.` : `Workers run on your own engine unless you pass \`harness\` (the user can set a default per \`kind\` of task: coding,
 research, images, mechanical).`}
@@ -467,7 +491,7 @@ registerOneSetting({
   key: 'engines.workerDefaults',
   category: 'assistant',
   title: 'Workers use by default (engine and model per kind of task)',
-  shape: '{ coding|research|images|mechanical: { engine: "claude"|"codex"|"agy"|"local", model } | null }',
+  shape: '{ coding|research|images|mechanical: { engine: "claude"|"codex"|"agy"|"local"|"<open-source engine id>", model } | null }',
   approval: 'ask',
   get: () => (deps ? conf.workerDefaults : undefined),
   set: (v) => (setSettings({ workerDefaults: v }), { note: 'spawn_worker uses them when no harness is given' }),

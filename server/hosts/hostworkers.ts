@@ -24,12 +24,22 @@ import { joinedEngineScreen, runJoinedEngineTurn, type Engine } from './engineho
 import { AGY_MODEL_RE, HOST_NOT_SIGNED_IN as AGY_HOST_NOT_SIGNED_IN } from '../agyproto.ts';
 import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
+import type { Endpoint } from './opencodehost.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });
 /** The llm service for `local` host workers. Kriya One has none for machines yet (the agent's own llm services are
  * addressed from inside its container), so a `local` host worker is refused with NO_LLM. */
-const services = { localLlm: (_agentId: string): { url: string; model?: string; token?: string } | null => null };
+/**
+ * EN1: an engine (harness × model endpoint) by its id, for spawn_host_worker's `engine`. Kriya One's engine registry
+ * provides it (onehosts.ts setEngineResolver); none here: `engine` is refused.
+ */
+export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number };
+export const services = {
+  localLlm: (_agentId: string): { url: string; model?: string; token?: string } | null => null,
+  resolveEngine: (_agentId: string, _engineId: string): ResolvedEngine | null => null,
+};
+export const setEngineResolver = (fn: typeof services.resolveEngine) => void (services.resolveEngine = fn);
 
 // Host workers: Claude Code sessions the launchpad runs directly on the host (tmux socket upa-host, as the launchpad's
 // user) for an agent that may ask for them (agent.hostWorkers). By default one starts at once from the brief the agent
@@ -67,7 +77,11 @@ export type Spec = {
   // The machine (machines.ts id); absent = master.
   target?: string;
   // What it runs on (docs/HARNESSES.md); absent = Claude Code.
-  harness?: 'codex' | 'agy' | 'local';
+  harness?: 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
+  // EN1: the engine it was asked for (its id and name) and the model endpoint the harness runs on (Claude Code, Codex
+  // on a joined machine; OpenCode always). Without one, the harness's own account.
+  engine?: { id: string; label: string };
+  endpoint?: Endpoint;
   // A task job (joined machines): a fixed script, no AI session; its timeout in seconds.
   kind?: 'task';
   script?: string;
@@ -112,8 +126,11 @@ export type HostWorker = {
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // Codex (codexhost.ts) or Antigravity (agyhost.ts) instead of Claude Code, and the thread / conversation its next
   // turn resumes; or Claude Code on the agent's llm service (local: its own Claude Code home, no login).
-  harness?: 'codex' | 'agy' | 'local';
+  harness?: 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
   threadId?: string | null;
+  // EN1: the engine (harness × model endpoint) and its endpoint (the key with it: kept in this state file only).
+  engine?: { id: string; label: string };
+  endpoint?: Endpoint;
   // Codex only: its sandbox can't start on that machine, so it runs without it (codexhost.ts NO_SANDBOX_NOTE).
   noSandbox?: boolean;
   // A task job: the script (PowerShell on Windows, sh elsewhere) run once in the folder on a joined machine, no AI
@@ -184,7 +201,7 @@ function need(id: string, agent?: string) {
 const tmuxName = (w: HostWorker) => `upa-hw-${w.id}`;
 const isTask = (w: HostWorker) => w.kind === 'task';
 /** A Codex or Antigravity worker: its turns are processes of their own, not a session typed into. */
-const isEngine = (w: HostWorker) => w.harness === 'codex' || w.harness === 'agy';
+const isEngine = (w: HostWorker) => w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode' || w.harness === 'pi' || w.harness === 'qwen';
 /** Paths on a joined machine, in its own OS's form (Windows: C:\\Users\\…). */
 const jpath = (j: Machine) => (hostlink.find(j.id)?.info?.os === 'windows' ? path.win32 : path.posix);
 const onWindows = (j: Machine | null) => !!j && hostlink.find(j.id)?.info?.os === 'windows';
@@ -235,7 +252,7 @@ export function view(w: HostWorker, full = true) {
     agentName: agent?.name ?? w.agent,
     status: w.status,
     harness: w.harness ?? 'claude',
-    harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
+    harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.engine ? w.engine.label : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'opencode' ? 'OpenCode' : w.harness === 'pi' ? 'Pi' : w.harness === 'qwen' ? 'Qwen Code' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
     kind: w.kind ?? 'claude',
     ...(isTask(w) && full ? { script: w.script, timeoutS: w.timeoutS } : {}),
     machine: w.machine ?? machines.MASTER,
@@ -256,8 +273,8 @@ export function view(w: HostWorker, full = true) {
     apiError: apiErrorView(apiErrors.get(w.id)),
     question: w.awaitingAnswer ? (w.question ?? null) : null,
     // What the harness can't report (Codex: cost, context; local: Claude Code's estimates of them) is null: unknown.
-    costUsd: w.harness === 'local' ? null : (st?.cost?.total_cost_usd ?? null),
-    contextPct: w.harness === 'local' ? null : (st?.context_window?.used_percentage ?? null),
+    costUsd: w.harness === 'local' || w.endpoint ? null : (st?.cost?.total_cost_usd ?? null),
+    contextPct: w.harness === 'local' || w.endpoint ? null : (st?.context_window?.used_percentage ?? null),
     tokens: st?.usage ?? null,
     attach: attachCommand(w),
     waitingForReset: w.limitWait?.until ?? null,
@@ -628,20 +645,21 @@ function claudeArgs(w: HostWorker, dir: string, resume: boolean, p: path.Platfor
  */
 async function startJoined(w: HostWorker, j: Machine) {
   const jm = hostlink.find(j.id);
-  const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, 'claude');
+  const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, 'claude', { endpoint: !!w.endpoint });
   if (why) throw new Error(why);
   const dir = stateDir(w);
   const files = [
     { name: 'mcp.json', mode: 0o600, content: JSON.stringify(mcpConfig(w, w.reportUrl ?? ''), null, 2) },
     { name: 'settings.json', mode: 0o600, content: JSON.stringify(settingsFor(w), null, 2) },
   ];
-  const r = await joinedCall<{ resume: boolean; folder: string }>(j, 'prepare', { job: w.id, folder: w.remoteFolder, sessionId: w.sessionId, files }, 30_000);
+  const r = await joinedCall<{ resume: boolean; folder: string }>(j, 'prepare', { job: w.id, folder: w.remoteFolder, sessionId: w.sessionId, files, ...(w.endpoint ? { endpoint: true } : {}) }, 30_000);
   if (!w.synced) {
     const s = await hostlink.syncIn(j.id, w.id, w.folder, w.remoteFolder!);
     update(() => (w.synced = true));
     if (s?.skipped?.length) console.log(`host worker ${w.id}: copying to ${j.id} skipped ${s.skipped.length}: ${s.skipped.slice(0, 5).join(', ')}`);
   }
-  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir) }, 30_000);
+  // EN1: Claude Code on a model endpoint there (host/ops.go endpointClaude: its own config folder, no login).
+  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir), ...(w.endpoint ? { endpoint: w.endpoint } : {}) }, 30_000);
 }
 
 // Right after new-session the pane is still `bash -lc` sourcing the login profile, with no claude child yet, which
@@ -846,7 +864,7 @@ const graceMs = () => Number(process.env.LP_LIMIT_GRACE_MS) || limits.GRACE_MS;
 const wakeTimers = new Map<string, NodeJS.Timeout>();
 
 /** The plan limits as this worker's session last reported them, else as the agent's master did. Not Codex's: unknown. */
-const planLimits = (w: HostWorker) => (w.harness === 'codex' || w.harness === 'agy' || w.harness === 'local' ? null : (rateLimits(statusFile(w)) ?? agentUsage(registry.agentDir(w.agent))));
+const planLimits = (w: HostWorker) => (w.harness === 'codex' || w.harness === 'agy' || hostlink.endpointOnly(w.harness ?? '') || w.harness === 'local' || w.endpoint ? null : (rateLimits(statusFile(w)) ?? agentUsage(registry.agentDir(w.agent))));
 
 /** Wait for the reset at `until` (epoch s): no nudges, not stalled; woken a minute after it. */
 function waitForReset(w: HostWorker, until: number, kind: 'limit' | 'hold') {
@@ -915,12 +933,12 @@ async function pump(id: string, resume = false) {
       resume = false;
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
-      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : await runTurn(w, prompt);
+      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt);
       if (find(id)?.status === 'stopped') break;
       // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
       if (w.finishedThisTurn && !w.pending.length) break;
       // A local model has no plan, so no plan limit.
-      const hit = w.finishedThisTurn || w.harness === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
+      const hit = w.finishedThisTurn || w.harness === 'local' || hostlink.endpointOnly(w.harness ?? '') || w.endpoint ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
       if (hit) {
         if (!r.sent && isBrief) update(() => (w.briefSent = false));
         else if (!r.sent && prompt) update(() => w.pending.unshift(prompt!));
@@ -1049,7 +1067,7 @@ async function runTask(w: HostWorker) {
 async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, prompt: string | null): Promise<TurnResult> {
   if (prompt !== null) {
     const jm = hostlink.find(j.id);
-    const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, engine);
+    const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, engine, { endpoint: !!w.endpoint });
     if (why) return { ok: false, sent: false, text: '', reason: 'error', error: why };
     if (!w.synced) {
       try {
@@ -1066,6 +1084,7 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     label: j.label,
     folder: w.remoteFolder!,
     reportUrl: w.reportUrl ?? '',
+    gortex: hostlink.find(j.id)?.caps?.harnessSetup?.gortex ?? null,
     call: (op, args, timeoutMs) => joinedCall(j, op, args, timeoutMs),
     stopped: () => find(w.id)?.status === 'stopped',
     save: (fn) => update(fn),
@@ -1087,6 +1106,14 @@ const codexTurn = (w: HostWorker, prompt: string | null) => {
     save: (fn) => update(fn),
     timeoutMs: TURN_TIMEOUT_MS,
   }).finally(() => w.turn && update(() => (w.turn = null)));
+};
+
+/** An OpenCode, Pi or Qwen Code turn (EN1): on a joined machine only (enginehost.ts, host/engine.go). */
+const opencodeTurn = async (w: HostWorker, prompt: string | null): Promise<TurnResult> => {
+  const j = joinedOf(w);
+  const h = w.harness as hostlink.EndpointOnly;
+  if (!j) return { ok: false, sent: false, text: '', reason: 'error', error: `${h === 'pi' ? 'Pi' : h === 'qwen' ? 'Qwen Code' : 'OpenCode'} host workers run on machines joined with Kriya Host` };
+  return joinedEngineTurn(w, j, h, prompt);
 };
 
 /** An Antigravity turn (agyhost.ts) in this worker's tmux session on the launchpad's host, or on its joined machine. */
@@ -1243,16 +1270,19 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   if (raw.kind === 'task') return checkTaskSpec(a, raw, name);
   const task = String(raw.task ?? '').trim();
   if (!task || task.length > 50_000) throw new HostError('the task is required (at most 50 000 characters)');
-  const harness = raw.harness === undefined || raw.harness === null || raw.harness === 'claude' ? undefined : String(raw.harness);
-  if (harness !== undefined && harness !== 'codex' && harness !== 'agy' && harness !== 'local') throw new HostError('harness is claude or codex, agy (Antigravity), or local (the llm service)');
+  // EN1: an engine (harness × model endpoint) from Kriya One's registry instead of harness + model.
+  const eng = raw.engine === undefined || raw.engine === null || raw.engine === '' ? null : resolveEngineArg(a, raw);
+  const harness = eng ? (eng.harness === 'claude' ? undefined : eng.harness) : raw.harness === undefined || raw.harness === null || raw.harness === 'claude' ? undefined : String(raw.harness);
+  if (harness !== undefined && harness !== 'codex' && harness !== 'agy' && harness !== 'local' && !hostlink.endpointOnly(harness)) throw new HostError('harness is claude or codex, agy (Antigravity), or local (the llm service); OpenCode, Pi and Qwen Code come with an engine');
+  if (harness !== undefined && hostlink.endpointOnly(harness) && !eng?.endpoint) throw new HostError(`${harness === 'pi' ? 'a Pi' : harness === 'qwen' ? 'a Qwen Code' : 'an OpenCode'} host worker runs on a model endpoint: name the engine (engine: its id, Settings → Assistant → Engines)`);
   // Local: the agent's llm service (Settings → Services), on the launchpad's own host; its model unless one is named.
   const llm = harness === 'local' ? services.localLlm(a.id) : null;
   if (harness === 'local' && !llm) throw new HostError(NO_LLM, 409);
-  const model = String(raw.model ?? '').trim() || llm?.model || '';
+  const model = eng?.endpoint ? eng.endpoint.model : String(raw.model ?? '').trim() || llm?.model || '';
   if (harness === 'local' && !model) throw new HostError(`${NO_LLM} (the llm service names no model)`, 409);
   // Codex, Antigravity: no model = their own default (agy's model names are labels: "Gemini 4 Hydrogen (High)").
-  if (harness === 'local' ? !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(model) : harness === 'agy' ? !!model && !AGY_MODEL_RE.test(model) : !(harness === 'codex' && !model) && !/^[a-z0-9][a-z0-9.\-[\]]{1,60}$/i.test(model)) throw new HostError(`“${model}” isn't a model name`);
-  const effort = String(raw.effort ?? '');
+  if (eng?.endpoint ? !/^[A-Za-z0-9][A-Za-z0-9 ._:/()+[\]-]{0,79}$/.test(model) : harness === 'local' ? !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(model) : harness === 'agy' ? !!model && !AGY_MODEL_RE.test(model) : !(harness === 'codex' && !model) && !/^[a-z0-9][a-z0-9.\-[\]]{1,60}$/i.test(model)) throw new HostError(`“${model}” isn't a model name`);
+  const effort = String(raw.effort ?? '') || eng?.effort || '';
   if (!EFFORTS.includes(effort)) throw new HostError(`effort must be one of ${EFFORTS.join(', ')}`);
   const allow = Array.isArray(raw.allow) ? raw.allow.map(String) : [];
   for (const k of allow) if (!(ALLOW_KEYS as readonly string[]).includes(k)) throw new HostError(`allow takes ${ALLOW_KEYS.join(', ')}, not ${k}`);
@@ -1266,6 +1296,8 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   // Refused when agy said so within the last minute; when nobody asked it lately the first turn tells.
   if (harness === 'agy' && machine.id === machines.MASTER && hostAgySignedIn() === false) throw new HostError(AGY_HOST_NOT_SIGNED_IN, 409);
   if (harness === 'local' && machine.id !== machines.MASTER) throw new HostError(`a local-model host worker runs on the launchpad's own host only, not on ${machine.label}`);
+  // EN1: an engine on a model endpoint runs on a machine joined with Kriya Host (it passes the endpoint to the harness).
+  if (eng?.endpoint && machine.share !== 'joined') throw new HostError(`the engine ${eng.label} runs host workers on machines joined with Kriya Host, not on ${machine.label}`);
   let joined: { hostFolder: string; hostExtraDirs: string[]; remoteFolder: string; reportUrl: string } | null = null;
   let noSandbox = false;
   if (machine.share === 'joined') {
@@ -1273,10 +1305,11 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
     if (extra.length) throw new HostError(`extra_dirs are not copied to a joined machine; put what ${jm.label} needs inside the folder`);
     if (allow.includes('sudo') && !jm.sudo) throw new HostError(`sudo is off for ${jm.label} (Settings → Machines → ${jm.label} → Allow sudo with an approval)`, 403);
-    const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' ? harness : 'claude');
+    const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' || (harness !== undefined && hostlink.endpointOnly(harness)) ? (harness as hostlink.JobKind) : 'claude', { endpoint: !!eng?.endpoint });
     if (why) throw new HostError(why, 503);
     // Codex's sandbox can't start there (founder's decision, 0.4.7): Codex runs without it, and says so.
     if (harness === 'codex' && !allow.includes('delete-outside-folder') && hostlink.codexSandboxBlocked(jm)) noSandbox = true;
+    if (eng?.endpoint && harness === undefined && eng.endpoint.api !== 'anthropic') throw new HostError(`Claude Code talks Anthropic's Messages API only: ${eng.label}'s endpoint speaks ${eng.endpoint.api}`);
     joined = joinedFolders(a, jm, raw.folder, name);
   }
   return {
@@ -1290,11 +1323,26 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     effort,
     allow: [...new Set(allow)] as AllowKey[],
     target: machine.id,
-    ...(harness ? { harness: harness as 'codex' | 'agy' | 'local' } : {}),
+    ...(harness ? { harness: harness as 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen' } : {}),
+    ...(eng ? { engine: { id: eng.id, label: eng.label }, ...(eng.endpoint ? { endpoint: eng.endpoint } : {}) } : {}),
     ...(noSandbox ? { noSandbox } : {}),
     machine,
     ...(joined ?? { hostFolder: hostPath(a, raw.folder), hostExtraDirs: extra.map((d: string) => hostPath(a, d, 'extra folder')) }),
   };
+}
+
+/** An engine id: the fallback's `<harness>[:<service>[@<model>]]`, or Kriya One's registry's `<harness>·<model>` (ossengines.ts). */
+export const ENGINE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/+·-]{0,127}$/u;
+
+/** The engine named in a brief (EN1), through Kriya One's registry; a plain error when it isn't one. */
+function resolveEngineArg(a: Agent, raw: any): ResolvedEngine {
+  const id = String(raw.engine).trim();
+  if (!ENGINE_ID.test(id)) throw new HostError(`“${id}” isn't an engine id`);
+  if (raw.harness !== undefined && raw.harness !== null && raw.harness !== '') throw new HostError('name the engine or the harness, not both (the engine says its harness)');
+  const e = services.resolveEngine(a.id, id);
+  if (!e) throw new HostError(`no engine “${id}” (Settings → Assistant → Engines lists them; list_machines shows the harnesses each machine has)`, 404);
+  if (e.endpoint && (!/^https?:\/\//.test(e.endpoint.url) || (e.endpoint.api !== 'openai' && e.endpoint.api !== 'anthropic') || !e.endpoint.model)) throw new HostError(`the engine ${e.label} has no usable model endpoint`);
+  return e;
 }
 
 /** A joined machine's job folder: in the shared folder here, under the machine's root there (in its OS's path form). */
@@ -1447,7 +1495,9 @@ export async function spawn(a: Agent, body: any) {
     effort: spec.effort,
     allow: spec.allow,
     machine: spec.machine.id,
-    ...(spec.harness === 'codex' || spec.harness === 'agy' ? { harness: spec.harness, threadId: null } : spec.harness ? { harness: spec.harness } : {}),
+    ...(spec.harness === 'codex' || spec.harness === 'agy' || hostlink.endpointOnly(spec.harness ?? '') ? { harness: spec.harness, threadId: null } : spec.harness ? { harness: spec.harness } : {}),
+    ...(spec.engine ? { engine: spec.engine } : {}),
+    ...(spec.endpoint ? { endpoint: spec.endpoint } : {}),
     ...(spec.noSandbox ? { noSandbox: true } : {}),
     ...(spec.remoteFolder ? { remoteFolder: spec.remoteFolder, reportUrl: spec.reportUrl } : {}),
     ...(spec.kind === 'task' ? { kind: 'task' as const, script: spec.script, timeoutS: spec.timeout_s } : {}),
@@ -1491,7 +1541,7 @@ export async function agentApi(caller: Agent, method: string, p: string, query: 
   if (p === '/agent-api/machines' && method === 'GET') {
     const own = config.hostWorkers ? machines.all().filter((m) => m.enabled).map((m) => ({ id: m.id, label: m.label, remote: machines.isRemote(m), online: machines.isRemote(m) ? (machines.lastHealth(m.id)?.online ?? null) : true, share: m.share })) : [];
     // Joined machines (Kriya Host) its owner may use, with why one can't take a job right now.
-    const joined = hostlink.all().filter((j) => !j.revokedAt && hostlink.mayUse(j, caller)).map((j) => ({ id: j.id, label: j.label, remote: true, online: hostlink.online(j.id), share: 'joined', os: j.info ? `${j.info.os}/${j.info.arch}` : null, notReady: hostlink.readiness(j), jobs: hostlink.jobKinds(j), notReadyTask: hostlink.readiness(j, 'task'), harnesses: hostlink.harnessesOf(j).map((h) => ({ id: h.id, ok: h.ok, ...(h.why ? { why: h.why } : {}), ...(h.note ? { note: h.note } : {}) })), engines: hostlink.enginesOf(j.caps).filter((e) => e.found).map((e) => ({ id: e.id, version: e.version, signedIn: e.signedIn, ...(e.models.length ? { models: e.models.slice(0, 12) } : {}) })) }));
+    const joined = hostlink.all().filter((j) => !j.revokedAt && hostlink.mayUse(j, caller)).map((j) => ({ id: j.id, label: j.label, remote: true, online: hostlink.online(j.id), share: 'joined', os: j.info ? `${j.info.os}/${j.info.arch}` : null, notReady: hostlink.readiness(j), jobs: hostlink.jobKinds(j), notReadyTask: hostlink.readiness(j, 'task'), harnesses: hostlink.harnessesOf(j).map((h) => ({ id: h.id, ok: h.ok, ...(h.why ? { why: h.why } : {}), ...(h.note ? { note: h.note } : {}) })), engines: hostlink.enginesOf(j.caps).filter((e) => e.found).map((e) => ({ id: e.id, version: e.version, signedIn: e.signedIn, ...(e.models.length ? { models: e.models.slice(0, 12) } : {}) })), harnessInventory: hostlink.harnessInventory(j).map((h) => ({ id: h.id, installed: h.installed, version: h.version, by: h.by })) }));
     return { machines: [...own, ...joined] };
   }
   if (p === '/agent-api/host-workers' && method === 'POST') return spawn(caller, await body());
@@ -1559,7 +1609,7 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
 async function inTurn(w: HostWorker) {
   const turn = w.turn;
   // Codex exec and agy print mode take nothing mid-turn: the message waits for the next turn.
-  if (w.harness === 'codex' || w.harness === 'agy') return null;
+  if (w.harness === 'codex' || w.harness === 'agy' || hostlink.endpointOnly(w.harness ?? '')) return null;
   if (!pumping.has(w.id) || !turn || !w.briefSent || w.status !== 'working') return null;
   const s = await stopFile(w).catch(() => null);
   if (s && s.mtimeMs >= turn.sentAt - 500) return null;

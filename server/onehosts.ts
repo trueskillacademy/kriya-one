@@ -136,6 +136,12 @@ export async function init() {
       }
     },
   });
+  // EN1: spawn_host_worker's `engine` (engineresolve.ts until the engine registry sets its own resolver).
+  // The registry's engine ids first (`pi·inkling-2-mini`: INTEGRATION.md step 3, made here so Pi and Qwen Code host
+  // workers could be tested end to end), else engineresolve.ts's `<harness>:<llm service>`.
+  const { resolveEngine } = await import('./engineresolve.ts');
+  const oss = await import('./ossengines.ts');
+  m.hostWorkers.setEngineResolver((_agent, id) => (oss.enabled() ? oss.hostEngine(id) : null) ?? resolveEngine(id));
   m.hostWorkers.init();
   setOneHostLink({
     machines: () => m.hostlink.all().map((j) => ({ id: j.id, label: j.label, caps: (j.caps ?? null) as Record<string, unknown> | null, info: j.info, revokedAt: j.revokedAt })),
@@ -286,6 +292,32 @@ export async function remove(id: string) {
     apiError(e);
   }
   return { ok: true, id };
+}
+
+/**
+ * Install or uninstall a harness on a machine (EN1, Settings → Devices → Machines): the pinned version, run there by
+ * Kriya Host (host/harness.go: npm where Node.js is, else the harness's native package). It answers at once; the
+ * machine's caps carry the progress, and its row in the list shows it.
+ */
+export async function harness(id: string, b: { harness?: unknown; action?: unknown }) {
+  const m = await need();
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  const h = String(b.harness ?? '');
+  const action = b.action === 'uninstall' ? 'uninstall' : b.action === 'install' ? 'install' : null;
+  if (!action) throw new OneHostsError('action is install or uninstall');
+  const row = m.hostlink.harnessInventory(j).find((r) => r.id === h);
+  if (!row) throw new OneHostsError(`harness is ${m.hostlink.INSTALLABLE.join(', ')}, not “${h}”`);
+  if (action === 'install' && !row.canInstall) throw new OneHostsError(row.why ?? `${row.label} is being installed on ${j.label} already`, 409);
+  if (action === 'uninstall' && row.by !== 'kriya') throw new OneHostsError(row.installed ? `${row.label} on ${j.label} is the machine's own install: Kriya leaves it alone` : `${row.label} is not installed on ${j.label}`, 409);
+  try {
+    const r = await m.hostlink.call<{ ok: boolean; state: string; method?: string; error?: string }>(id, 'harness', { harness: h, action, ...(action === 'install' ? { version: row.pinned } : {}) }, 30_000);
+    if (r.ok === false) throw new OneHostsError(r.error ?? `${row.label} could not be installed on ${j.label}`, 409);
+    return { ok: true, harness: h, action, version: action === 'install' ? row.pinned : null, method: r.method ?? null };
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
 }
 
 export async function rename(id: string, label: unknown) {

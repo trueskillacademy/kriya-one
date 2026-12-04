@@ -48,6 +48,10 @@ type jobSpec struct {
 	ExitFile string `json:"exitFile,omitempty"`
 	AuthFile string `json:"authFile,omitempty"`
 	AuthLink string `json:"authLink,omitempty"`
+	// EndAfter: the final event's marker in Stdout (Qwen Code's `"type":"result"`). A CLI still up LingerS seconds after
+	// it (Qwen Code 0.29.4 waits ~45 s for its HTTP MCP client to close) is ended, and the turn counts as that event says.
+	EndAfter string `json:"endAfter,omitempty"`
+	LingerS  int    `json:"lingerS,omitempty"`
 }
 
 type jobCtl struct {
@@ -157,7 +161,7 @@ func jobd(job string) error {
 	vt := newVterm(sp.Cols, sp.Rows, 20000)
 	var mu sync.Mutex
 	var ended *jobExit
-	killed, timedOut := false, false
+	killed, timedOut, afterEnd := false, false, false
 	outDone := make(chan struct{})
 	go func() {
 		defer close(outDone)
@@ -187,6 +191,36 @@ func jobd(job string) error {
 			}
 		})
 	}
+	if sp.Kind == "engine" && sp.EndAfter != "" && sp.Stdout != "" {
+		go func() {
+			for {
+				time.Sleep(time.Second)
+				mu.Lock()
+				done := ended != nil
+				mu.Unlock()
+				if done {
+					return
+				}
+				if b, err := os.ReadFile(sp.Stdout); err == nil && strings.Contains(string(b), sp.EndAfter) {
+					break
+				}
+			}
+			linger := sp.LingerS
+			if linger <= 0 {
+				linger = 5
+			}
+			time.Sleep(time.Duration(linger) * time.Second)
+			mu.Lock()
+			done := ended != nil
+			if !done {
+				afterEnd = true
+			}
+			mu.Unlock()
+			if !done {
+				ch.Kill()
+			}
+		}()
+	}
 	quit := make(chan struct{})
 	var quitOnce sync.Once
 	stop := func() { quitOnce.Do(func() { close(quit); ln.Close() }) }
@@ -199,6 +233,9 @@ func jobd(job string) error {
 		case <-time.After(3 * time.Second):
 		}
 		mu.Lock()
+		if afterEnd {
+			code = 0 // its final event was written: the turn is what that says
+		}
 		e := jobExit{Code: code, TimedOut: timedOut, Killed: killed, EndedAt: time.Now().UTC().Format(time.RFC3339)}
 		if werr != nil {
 			e.Error = werr.Error()

@@ -122,6 +122,11 @@ export const config = {
   // Antigravity sessions (agyproto.ts): the CLI (installed on first use when it's the bare name) and the home whose
   // ~/.gemini holds its sign-in and conversations (each session runs agy with a HOME of its own linked to it).
   agyBin: process.env.UPA_AGY_BIN ?? 'agy',
+  // EN1: OpenCode (open-source engines, ossengines.ts): not in the image, downloaded on demand (engineinstall.ts).
+  opencodeBin: process.env.UPA_OPENCODE_BIN ?? 'opencode',
+  // EN1: Pi and Qwen Code (piproto.ts, qwenproto.ts), downloaded on demand like OpenCode.
+  piBin: process.env.UPA_PI_BIN ?? 'pi',
+  qwenBin: process.env.UPA_QWEN_BIN ?? 'qwen',
   agyHome: process.env.UPA_AGY_HOME ?? os.homedir(),
   tmuxSocket: process.env.UPA_TMUX_SOCKET ?? 'upa',
   // Extra folders the UI may read files from (colon-separated), besides UPA_HOME, tools and worker folders.

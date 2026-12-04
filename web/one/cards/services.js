@@ -50,9 +50,11 @@ const status = (s) => {
   if (!s.lastCheck) return chip('not checked yet');
   return s.lastCheck.ok ? chip(`up · ${s.lastCheck.ms} ms`, 'ok', { dot: true }) : chip('down', 'down', { dot: true });
 };
+// EN1: an llm endpoint's APIs (the probe's apis, or what was declared in My models): both, Anthropic or OpenAI only.
+const llmApi = (s) => (s.apis?.anthropic && s.apis?.openai) || s.apiStyle === 'both' ? 'both' : s.apis?.anthropic || s.apiStyle === 'anthropic' ? 'anthropic' : s.apis?.openai || s.apiStyle === 'openai' ? 'openai' : s.api ?? null;
 const detail = (s) =>
   [
-    s.kind === 'llm' && s.api ? (s.api === 'anthropic' ? 'Anthropic API (can run Claude Code)' : 'OpenAI API only') : null,
+    s.kind === 'llm' && llmApi(s) ? { both: 'OpenAI + Anthropic APIs (can run Claude Code, Codex and OpenCode)', anthropic: 'Anthropic API (can run Claude Code)', openai: 'OpenAI API only' }[llmApi(s)] : null,
     s.kind === 'asr' ? (s.protocol === 'openai' ? 'OpenAI-compatible API' : 'Kriya protocol') : null,
     s.model ? `model ${s.model}` : null,
     s.language ? `language ${s.language}` : null,
@@ -267,9 +269,9 @@ export function localModelsCard() {
         // Only the controls are one unit (Use reads the select and the field): the header's chip changes with every
         // health check, and a whole-row unit was replaced each time (an open model list closed under the pointer).
         { class: 'llm', 'data-llm': s.id },
-        h('div', { class: 'row', style: 'gap:6px' }, h('b', {}, s.label), s.api === 'anthropic' ? h('span', { class: 'pill ok' }, 'Anthropic API') : s.api === 'openai' ? h('span', { class: 'pill down' }, 'OpenAI API only') : h('span', { class: 'pill' }, 'API not known: Test it'), status(s), s.context ? h('span', { class: 'pill' }, `${Math.round(s.context / 1024)}k context`) : null),
+        h('div', { class: 'row', style: 'gap:6px' }, h('b', {}, s.label), llmApi(s) === 'both' ? h('span', { class: 'pill ok' }, 'OpenAI + Anthropic APIs') : llmApi(s) === 'anthropic' ? h('span', { class: 'pill ok' }, 'Anthropic API') : llmApi(s) === 'openai' ? h('span', { class: 'pill down' }, 'OpenAI API only') : h('span', { class: 'pill' }, 'API not known: Test it'), status(s), s.context ? h('span', { class: 'pill' }, `${Math.round(s.context / 1024)}k context`) : null),
         h('span', { class: 'mono muted small' }, s.url),
-        s.api === 'openai' ? h('p', { class: 'small bad' }, 'Claude Code needs an Anthropic-compatible endpoint (POST /v1/messages): Ollama 0.14 or later, llama.cpp’s llama-server, vLLM, or a LiteLLM proxy in front of this one.') : null,
+        llmApi(s) === 'openai' ? h('p', { class: 'small bad' }, 'Open-source engines (Settings → Assistant → Engines → Open source) can run it under Codex or OpenCode. Claude Code needs an Anthropic-compatible endpoint (POST /v1/messages): Ollama 0.14 or later, llama.cpp’s llama-server, vLLM, or a LiteLLM proxy in front of this one.') : null,
         s.warning ? h('p', { class: 'small bad' }, s.warning) : null,
         h('div', { 'data-unit': '' }, h('div', { class: 'row' }, $model, $fetch), h('div', { class: 'row' }, $typed, $use)),
       );

@@ -28,7 +28,7 @@ case "$1" in
     start) [ -f "$HOME/running" ] && exit 1; if [ -f "$HOME/race" ]; then rm "$HOME/race"; (sleep 0.3; touch "$HOME/running") & echo 'daemon exited during startup' >&2; exit 1; fi; touch "$HOME/running"; echo '[gortex daemon] detached' ;;
     stop) rm -f "$HOME/running"; echo '[gortex daemon] stopped' ;;
   esac ;;
-  track) echo "$2" >> "$HOME/repos"; echo "[gortex] tracked $2" ;;
+  track) echo "start $2" >> "$HOME/order"; [ -f "$HOME/slow" ] && sleep 0.2; echo "$2" >> "$HOME/repos"; echo "end $2" >> "$HOME/order"; echo "[gortex] tracked $2" ;;
   untrack) grep -vx "$2" "$HOME/repos" > "$HOME/repos.new"; mv "$HOME/repos.new" "$HOME/repos" ;;
   repos) printf '['; sep=''; while read -r p; do printf '%s{"name":"%s","path":"%s","indexed":true,"stale":false,"last_indexed":"2026-11-29T06:00:00Z"}' "$sep" "$(basename "$p")" "$p"; sep=','; done < "$HOME/repos"; printf ']' ;;
   version) echo 'gortex v0.0.1-fake' ;;
@@ -147,11 +147,28 @@ test('code_graph_track: a git repo is tracked and listed; not a repo, or a missi
   assert.deepEqual(v.gortex.repos.map((x) => [x.name, x.indexed]), [['kriya', true]]);
   assert.match(ct.codeToolsSection(), /code_graph_track\(\{folder\}\)/);
   const sh = fs.readFileSync(path.join(paths.userTools, 'code-graph', 'run.sh'), 'utf8');
+  assert.ok(sh.includes('unset XDG_CACHE_HOME XDG_RUNTIME_DIR'), 'an OpenCode worker\'s XDG folders don\'t hide the daemon');
   assert.ok(sh.includes(`case "$PWD/" in '${fs.realpathSync(repo)}/'*) ;; *) cd '${fs.realpathSync(repo)}' 2>/dev/null ;; esac`), sh);
   await ct.untrack(fs.realpathSync(repo));
   assert.ok(calls().includes(`untrack ${fs.realpathSync(repo)} --confirm`));
   assert.deepEqual((await ct.cardView()).gortex.repos, []);
   await ct.track(repo);
+});
+
+test('tracks run one at a time (three workers spawned together must not race gortex\'s index)', async () => {
+  const repos = ['a', 'b', 'c'].map((n) => path.join(ROOT, 'work', `par-${n}`));
+  for (const r of repos) fs.mkdirSync(path.join(r, '.git'), { recursive: true });
+  const home = ct.gortexHome();
+  fs.writeFileSync(path.join(home, 'slow'), '');
+  fs.rmSync(path.join(home, 'order'), { force: true });
+  await Promise.all(repos.map((r) => ct.track(r)));
+  fs.rmSync(path.join(home, 'slow'));
+  const order = fs.readFileSync(path.join(home, 'order'), 'utf8').trim().split('\n').map((l) => l.split(' ')[0]);
+  assert.deepEqual(order, ['start', 'end', 'start', 'end', 'start', 'end'], 'no two tracks overlap');
+  // A failed one doesn't stop the queue.
+  await assert.rejects(ct.track(path.join(ROOT, 'nope')), /doesn't exist/);
+  await ct.track(repos[0]!);
+  for (const r of repos) await ct.untrack(fs.realpathSync(r));
 });
 
 test('the routes: GET the card, POST graphviz off, a bad value is a 400', async () => {

@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import type { Duplex } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { CLAUDE_CODE_VERSION, versionNote } from '../claudecode.ts';
+import { HARNESS_PINS } from '../harnesspins.ts';
 import { asSessionUser, scrubbedEnv } from '../safeenv.ts';
 import { acceptUpgrade, refuseUpgrade, type WsSocket } from '../ws.ts';
 import { emit } from './bus.ts';
@@ -65,13 +66,26 @@ export type Caps = {
   clicker?: ClickerCaps | null;
   // The coding-agent engines on the machine (host/engines.go, Kriya One 0.4.5 N2d): version, signed in, models.
   engines?: HostEngine[];
+  // What Install can use there and its installs (host/harness.go, EN1); absent from an older Kriya Host.
+  harnessSetup?: HarnessSetup;
 };
 
+/** One install or uninstall on a machine (host/harness.go), as it reports it. */
+export type HarnessInstall = { harness: InstallableHarness; version: string | null; action: 'install' | 'uninstall'; state: 'running' | 'done' | 'failed'; method: 'npm' | 'native' | null; bytes: number | null; total: number | null; error: string | null; startedAt: string | null; endedAt: string | null };
+export type HarnessSetup = { node: string | null; npm: boolean; prefix: string; native: boolean; gortex: string | null; installs: HarnessInstall[] };
+
 /** One engine a machine reports: signedIn null is unknown (its check didn't answer). */
-export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string };
-export type HostEngineId = 'claude' | 'codex' | 'agy' | 'gemini';
-export const HOST_ENGINES: HostEngineId[] = ['claude', 'codex', 'agy', 'gemini'];
-const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini CLI' };
+export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string; by?: 'kriya' | 'user' };
+export type HostEngineId = 'claude' | 'codex' | 'agy' | 'gemini' | 'opencode' | 'pi' | 'qwen';
+export const HOST_ENGINES: HostEngineId[] = ['claude', 'codex', 'agy', 'gemini', 'opencode', 'pi', 'qwen'];
+const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini CLI', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
+/** The harnesses without an account of their own (EN1): they run on a model endpoint only. */
+export const ENDPOINT_ONLY = ['opencode', 'pi', 'qwen'] as const;
+export type EndpointOnly = (typeof ENDPOINT_ONLY)[number];
+export const endpointOnly = (id: string): id is EndpointOnly => (ENDPOINT_ONLY as readonly string[]).includes(id);
+/** The harnesses Kriya installs on a machine on request (EN1): Settings → Devices → Machines, Install. */
+export type InstallableHarness = keyof typeof HARNESS_PINS;
+export const INSTALLABLE: InstallableHarness[] = Object.keys(HARNESS_PINS) as InstallableHarness[];
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
 
 /** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */
@@ -95,9 +109,72 @@ export function cleanEngines(raw: unknown): HostEngine[] | undefined {
       // Codex on Linux: whether its sandbox can start there (host/engines.go codexSandbox), and the line it said.
       ...(typeof e.sandbox === 'boolean' ? { sandbox: e.sandbox } : {}),
       ...(e.sandbox === false ? { sandboxWhy: str(e.sandboxWhy, 160).replace(/[\u0000-\u001f\u007f]/g, ' ') } : {}),
+      ...(e.found === true && (e.by === 'kriya' || e.by === 'user') ? { by: e.by } : {}),
     });
   }
   return out;
+}
+
+const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** What a machine says about Install (host/harness.go), cleaned: known harnesses only, short plain strings. */
+export function cleanHarnessSetup(raw: any): HarnessSetup | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const line = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n) : '');
+  const installs: HarnessInstall[] = [];
+  for (const i of Array.isArray(raw.installs) ? raw.installs.slice(0, 8) : []) {
+    if (!INSTALLABLE.includes(i?.harness) || installs.some((x) => x.harness === i.harness)) continue;
+    installs.push({
+      harness: i.harness,
+      version: /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(i.version) ? i.version : null,
+      action: i.action === 'uninstall' ? 'uninstall' : 'install',
+      state: ['running', 'done', 'failed'].includes(i.state) ? i.state : 'failed',
+      method: i.method === 'npm' || i.method === 'native' ? i.method : null,
+      bytes: num(i.bytes),
+      total: num(i.total),
+      error: line(i.error, 400) || null,
+      startedAt: ISO.test(i.startedAt) ? i.startedAt : null,
+      endedAt: ISO.test(i.endedAt) ? i.endedAt : null,
+    });
+  }
+  return {
+    node: typeof raw.node === 'string' && /^v\d+\.\d+\.\d+$/.test(raw.node) ? raw.node : null,
+    npm: raw.npm === true,
+    prefix: line(raw.prefix, 300),
+    native: raw.native === true,
+    gortex: line(raw.gortex, 300) || null,
+    installs,
+  };
+}
+
+/** One harness on a machine, as the Machines card and list_machines show it (the contract: CONTRACT.md §2). */
+export type HarnessRow = { id: InstallableHarness; label: string; installed: boolean; version: string | null; by: 'kriya' | 'user' | null; pinned: string; signedIn: boolean | null; canInstall: boolean; why: string | null; method: 'npm' | 'native' | null; install: HarnessInstall | null };
+
+/** Per harness Kriya can install: installed there (and its version, who installed it), and whether Install can run. */
+export function harnessInventory(m: Pick<Joined, 'id' | 'label' | 'info' | 'caps' | 'revokedAt'>): HarnessRow[] {
+  const hs = m.caps?.harnessSetup;
+  const engines = enginesOf(m.caps);
+  const why = m.revokedAt ? `${m.label} was revoked` : !conns.has(m.id) ? `${m.label} is offline` : !hs ? `${m.label} runs an older Kriya Host without Install; update Kriya Host there (run the install command from Settings → Machines again)` : null;
+  const method: HarnessRow['method'] = hs ? (hs.node && hs.npm ? 'npm' : hs.native ? 'native' : null) : null;
+  return INSTALLABLE.map((id) => {
+    const e = engines.find((x) => x.id === id);
+    const install = hs?.installs.find((i) => i.harness === id) ?? null;
+    const noWay = hs && !method ? `Node.js is not installed on ${m.label} and its system (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}) has no native package: install Node.js (with npm) there, then Install` : null;
+    return {
+      id,
+      label: HARNESS_PINS[id].label,
+      installed: !!e?.found,
+      version: e?.found ? e.version : null,
+      by: e?.found ? (e.by ?? 'user') : null,
+      pinned: HARNESS_PINS[id].version,
+      signedIn: endpointOnly(id) ? null : (e?.signedIn ?? null),
+      canInstall: !why && !noWay && install?.state !== 'running',
+      why: why ?? noWay,
+      method,
+      install,
+    };
+  });
 }
 
 /**
@@ -115,10 +192,10 @@ export function enginesOf(caps: Caps | null | undefined): HostEngine[] {
  * claude: a Claude Code session (tmux, or ConPTY on Windows); codex, agy: a Codex or Antigravity CLI session, one turn
  * at a time in the machine's job supervisor (host/engine.go; not on Windows yet); task: a fixed script, no AI session.
  */
-export type JobKind = 'claude' | 'codex' | 'agy' | 'task';
-export const JOB_KINDS: JobKind[] = ['claude', 'codex', 'agy', 'task'];
+export type JobKind = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen' | 'task';
+export const JOB_KINDS: JobKind[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen', 'task'];
 /** The harnesses of host workers (job kinds with an AI session). */
-export const HARNESSES = ['claude', 'codex', 'agy'] as const;
+export const HARNESSES = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen'] as const;
 
 export type Info = {
   version: string;
@@ -321,6 +398,7 @@ export function cleanCaps(raw: any): Caps {
       : null,
     clicker: cleanClickerCaps(raw?.clicker),
     ...(Array.isArray(raw?.engines) ? { engines: cleanEngines(raw.engines) } : {}),
+    ...(raw?.harnessSetup ? { harnessSetup: cleanHarnessSetup(raw.harnessSetup) } : {}),
   };
 }
 
@@ -369,6 +447,7 @@ export function view(m: Joined, jobs = 0) {
     claudeCode: claudeCodeView(m.caps),
     engines: enginesOf(m.caps),
     harnesses: harnessesOf(m),
+    harnessInventory: harnessInventory(m),
   };
 }
 
@@ -379,18 +458,19 @@ export function claudeCodeView(caps: Joined['caps']) {
 }
 
 /** Why a job (of this kind) can't start there right now, or null. */
-export function readiness(m: Joined, kind: JobKind = 'claude'): string | null {
+export function readiness(m: Joined, kind: JobKind = 'claude', o: { endpoint?: boolean } = {}): string | null {
   if (m.revokedAt) return `${m.label} was revoked`;
   if (!conns.has(m.id)) return `${m.label} is offline (last seen ${m.lastSeen ?? 'never'})`;
-  return jobReadiness(m, kind);
+  return jobReadiness(m, kind, o);
 }
 
 /**
  * What the machine reports, for a job of this kind. A kriya-host that reports `jobs` says itself what it runs (Windows:
  * Claude Code in ConPTY, tasks in PowerShell); an older one runs Claude Code in tmux only, so Windows is refused there.
  */
-export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: JobKind = 'claude'): string | null {
-  if (kind === 'codex' || kind === 'agy') return engineReadiness(m, kind);
+export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: JobKind = 'claude', o: { endpoint?: boolean } = {}): string | null {
+  if (endpointOnly(kind)) return opencodeReadiness(m, kind);
+  if (kind === 'codex' || kind === 'agy') return engineReadiness(m, kind, o);
   const jobs = m.caps?.jobs;
   const update = 'update Kriya Host there (run the install command from Settings → Machines again)';
   if (!jobs) {
@@ -403,6 +483,8 @@ export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: J
   }
   if (kind === 'task') return null;
   if (m.caps?.claude && !m.caps.claude.found) return `Claude Code is not installed on ${m.label} (${m.caps.claude.path || 'claude'} not found); install it there and run claude /login`;
+  // On a model endpoint (EN1) Claude Code needs no login there; a Kriya Host that knows endpoints (harnessSetup).
+  if (o.endpoint) return m.caps?.harnessSetup ? null : `${m.label} runs an older Kriya Host without model endpoints; update Kriya Host there`;
   if (m.caps?.claude?.login === 'none') return `Claude Code on ${m.label} is not signed in: its owner runs \`claude\` there and /login, then tries again`;
   return null;
 }
@@ -411,13 +493,23 @@ export function jobReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: J
  * Codex or Antigravity there (Kriya One 0.4.7, N10): a Kriya Host that runs them (not on Windows yet) with the engine
  * installed and signed in, as the machine reported it on its last check (host/engines.go, N2d).
  */
-function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'codex' | 'agy'): string | null {
+/** OpenCode, Pi or Qwen Code there (EN1): a Kriya Host that runs it, with it installed (no account: the endpoint is Kriya's). */
+function opencodeReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: EndpointOnly = 'opencode'): string | null {
+  const name = HOST_ENGINE_LABEL[kind];
+  if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
+  if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
+  if (!m.caps.engines.find((x) => x.id === kind)?.found) return `${name} is not installed on ${m.label}: Install it in Settings → Devices → Machines (${m.label}), then try again`;
+  return null;
+}
+
+function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'codex' | 'agy', o: { endpoint?: boolean } = {}): string | null {
   const name = kind === 'codex' ? 'Codex' : 'Antigravity';
   if (m.info?.os === 'windows') return `${name} host workers don't run on Windows machines yet (${m.label}); use Claude Code (harness claude) or a task job there`;
   if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
   if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
   const e = m.caps.engines.find((x) => x.id === kind);
   if (!e?.found) return `${name} is not installed on ${m.label}: its owner installs the ${name} CLI there and signs in, then tries again`;
+  if (o.endpoint) return kind === 'codex' && m.caps.harnessSetup ? null : `${name} doesn't run on a model endpoint on ${m.label} (an older Kriya Host, or Antigravity)`;
   if (e.signedIn === false) return kind === 'codex' ? `Codex on ${m.label} is not signed in: its owner runs \`codex login\` there, then tries again` : `Antigravity on ${m.label} is not signed in: its owner runs \`agy\` there and signs in, then tries again`;
   return null;
 }
@@ -442,7 +534,7 @@ export const harnessesOf = (m: Pick<Joined, 'label' | 'info' | 'caps'>) =>
   HARNESSES.map((id) => {
     const why = jobReadiness(m, id);
     const note = id === 'codex' && why === null ? codexSandboxBlocked(m) : null;
-    return { id, label: id === 'claude' ? 'Claude Code' : id === 'codex' ? 'Codex' : 'Antigravity', ok: why === null, why, ...(note ? { note } : {}) };
+    return { id, label: HOST_ENGINE_LABEL[id], ok: why === null, why, ...(note ? { note } : {}) };
   });
 
 export const views = (jobsOn: (id: string) => number = () => 0) => all().map((m) => view(m, jobsOn(m.id)));

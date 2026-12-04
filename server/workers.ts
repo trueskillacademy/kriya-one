@@ -16,10 +16,11 @@ import { localLlm } from './local.ts';
 import { localLabel, NO_LLM } from './localproto.ts';
 import { workerHarness, workerService as oneWorkerService } from './onemodels.ts';
 import { engineDefault, workerDefault, type TaskKind } from './engineregistry.ts';
+import * as oss from './ossengines.ts';
 import type { SessionSpec } from './session.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
-import { mcpServersFor, workerDefaultTools } from './tools.ts';
+import { listTools, mcpServersFor, workerDefaultTools } from './tools.ts';
 import { rateLimits } from './usage.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
@@ -61,7 +62,7 @@ export function workerRules(tools: string[] = []): string {
 
 function session(w: Worker) {
   let s = sessions.get(w.id);
-  if (!s) sessions.set(w.id, (s = newHarnessSession(w.harness, sessionName(w), w.llmService)));
+  if (!s) sessions.set(w.id, (s = newHarnessSession(w.harness, sessionName(w), w.llmService, w.engine)));
   return s;
 }
 
@@ -81,7 +82,8 @@ export function workerView(w: Worker) {
     name: w.name,
     status: w.status,
     harness: harnessOf(w),
-    harnessLabel: w.harness === 'local' ? localLabel(w.model) : harnessInfo(w.harness).label,
+    harnessLabel: w.engine ? (oss.get(w.engine) ? oss.labelOf(oss.get(w.engine)!) : w.engine) : w.harness === 'local' ? localLabel(w.model) : harnessInfo(w.harness).label,
+    ...(w.engine ? { engine: w.engine } : {}),
     model: w.model,
     effort: w.effort,
     folder: w.folder,
@@ -180,7 +182,7 @@ function spec(w: Worker): SessionSpec {
     mcpServers: mcpServersFor(session(w).token, w.tools),
     allowTools: [],
     addDirs: w.extraDirs,
-    appendSystemPrompt: workerInstructions(harnessOf(w), workerRules(w.tools)),
+    appendSystemPrompt: workerInstructions(harnessOf(w), w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${workerRules(w.tools)}\n\n${oss.GORTEX_LINE}` : workerRules(w.tools)),
   };
 }
 
@@ -216,7 +218,9 @@ export interface SpawnArgs {
   effort?: string;
   tools?: string[];
   extra_dirs?: string[];
-  harness?: HarnessName;
+  harness?: HarnessName | string;
+  /** EN1: an open-source engine (ossengines.ts), by its id (`opencode·inkling-2-mini`) or name. */
+  engine?: string;
   /** Kriya One: the kind of task, for the user's default engine per kind (engineregistry.ts). */
   kind?: TaskKind;
   untrusted?: boolean;
@@ -229,11 +233,26 @@ export function spawnWorker(a: SpawnArgs) {
   // The agent's own harness unless the master names one (item 46): a local or Codex agent's workers run there too.
   // Kriya One: "all workers on the local model" (onemodels.ts) when the user chose it.
   // Kriya One 0.4.5: Settings → Engines → "Workers use by default" (engine and model per kind of task) comes first.
-  const def = a.harness ? null : workerDefault(a.kind, `${a.name} ${a.task}`);
-  const useDef = def && !def.skipped ? def : null;
+  // EN1: an open-source engine, named as `engine` (or as `harness`), or the user's default for this kind of task.
+  const ref = a.engine || (a.harness && !HARNESSES.includes(a.harness as HarnessName) ? a.harness : '');
+  const def = a.harness || a.engine ? null : workerDefault(a.kind, `${a.name} ${a.task}`);
+  let useDef = def && !def.skipped ? def : null;
+  let ossEngine = ref ? ossFor(ref) : null;
+  // A default on an open-source engine that isn't ready (or was deleted) is skipped, as a signed-out one is.
+  let skipped = def?.skipped ?? '';
+  if (!ossEngine && useDef && !HARNESSES.includes(useDef.engine as HarnessName)) {
+    const e = oss.resolve(useDef.engine);
+    if (e && oss.usable(e)) ossEngine = e;
+    else {
+      skipped = `the default for ${useDef.kind} is ${e ? `${oss.labelOf(e)}, which is ${oss.statusOf(e).text}` : `the engine ${useDef.engine}, which is gone`}`;
+      useDef = null;
+    }
+  }
+  if (ossEngine) return spawnOn(id, folder, a, ossEngine, useDef);
+  if (a.harness === 'opencode' || a.harness === 'pi' || a.harness === 'qwen') throw new WorkerError(`${a.harness === 'pi' ? 'Pi' : a.harness === 'qwen' ? 'Qwen Code' : 'OpenCode'} runs on an open-source engine: pass \`engine\` (${engineChoices()})`);
   if (useDef && !a.model && useDef.model) a = { ...a, model: useDef.model };
-  const harness = a.harness ?? useDef?.engine ?? workerHarness() ?? config.masterHarness;
-  if (!HARNESSES.includes(harness)) throw new WorkerError(`harness is one of ${HARNESSES.join(', ')}`);
+  const harness = (a.harness ?? useDef?.engine ?? workerHarness() ?? config.masterHarness) as HarnessName;
+  if (!HARNESSES.includes(harness)) throw new WorkerError(`harness is one of ${HARNESSES.join(', ')}, or an open-source engine's id (${engineChoices()})`);
   // Kriya One 0.4.7: Settings → Engines, an engine opened → the model and effort its workers get when none is named
   // (not the assistant's own engine: its card sets the assistant's model, and its workers keep the usual defaults).
   const perEngine = harness === config.masterHarness ? null : engineDefault(harness);
@@ -280,16 +299,85 @@ export function spawnWorker(a: SpawnArgs) {
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, ...(w.harness ? { harness: w.harness } : {}) });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(def?.skipped ? { note: `${def.skipped}: it runs on ${harness} instead` } : {}) };
+  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}) };
+}
+
+/** The open-source engines a worker may run on now, for an error message. */
+const engineChoices = () => oss.list().filter(oss.usable).map((e) => e.id).join(', ') || 'none is ready: Settings → Assistant → Engines → Open source';
+
+/** An open-source engine named for a worker: it must be there, offered to workers and ready. */
+function ossFor(ref: string): oss.OssEngine {
+  const e = oss.resolve(ref);
+  if (!e) throw new WorkerError(`no engine "${ref}": the open-source engines ready for workers are ${engineChoices()}`);
+  const s = oss.statusOf(e);
+  if (s.state !== 'ready') throw new WorkerError(`${oss.labelOf(e)} is ${s.state === 'disabled' ? 'disabled for workers (Settings → Assistant → Engines: Use for workers)' : `not ready: ${s.text}${s.why ? ` (${s.why})` : ''}`}`);
+  return e;
+}
+
+/** A worker on an open-source engine (EN1): its harness, model and settings are the engine's. */
+function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, useDef: { kind: TaskKind } | null) {
+  const r = oss.runtime(e.id);
+  const harness: HarnessName = e.harness === 'claude' ? 'local' : e.harness;
+  // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their tools, and the folder is
+  // tracked when it is a git repo (the graph answers for it).
+  let tools = a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools());
+  if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
+  const w: Worker = {
+    id,
+    name: a.name,
+    task: a.task,
+    approach: a.approach ?? '',
+    verification: a.verification ?? '',
+    folder,
+    model: r.modelId,
+    effort: e.effort || a.effort || config.workerEffort,
+    tools,
+    ...(a.untrusted ? { untrusted: true } : {}),
+    harness,
+    ...(e.harness === 'claude' ? { llmService: e.model } : {}),
+    engine: e.id,
+    extraDirs: a.untrusted ? [] : (a.extra_dirs ?? []).map((d) => path.resolve(d)),
+    status: 'starting',
+    progress: [],
+    result: null,
+    pending: [],
+    briefSent: false,
+    nudges: 0,
+    costUsd: 0,
+    createdAt: now(),
+    finishedAt: null,
+  };
+  fs.mkdirSync(folder, { recursive: true });
+  // The first turn waits for the first index (found on Inkling: a worker that asked the graph at once got
+  // "repository not tracked" while three folders were being indexed one after the other).
+  if (tools.includes('code-graph') && fs.existsSync(path.join(folder, '.git')))
+    indexing.set(id, import('./onecodetools.ts').then((c) => c.track(folder)).then(() => {}, (err) => console.error(`workers: gortex track ${folder}: ${(err as Error).message}`)));
+  store.update((s) => s.workers.push(w));
+  atomicWrite(path.join(paths.session(sessionName(w)), 'brief.md'), briefText(w));
+  store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
+  publish();
+  void pump(w.id);
+  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}) };
 }
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;
+
+/** Workers on an open-source engine whose folder gortex is indexing: their brief waits for it (2 minutes at most). */
+const indexing = new Map<string, Promise<void>>();
+const INDEX_WAIT_MS = 120_000;
 
 /** Feed the worker its next prompt (brief, answers, follow-ups, nudges) until there's nothing left to send. */
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
   pumping.add(id);
   try {
+    const ix = indexing.get(id);
+    if (ix) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([ix, new Promise<void>((r) => (timer = setTimeout(r, INDEX_WAIT_MS)))]);
+      clearTimeout(timer);
+      indexing.delete(id);
+    }
     while (true) {
       const w = getWorker(id);
       if (w.status === 'stopped') break;

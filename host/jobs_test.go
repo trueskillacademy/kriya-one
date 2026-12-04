@@ -32,6 +32,8 @@ func TestMain(m *testing.M) {
 			os.Exit(fakeCodex(os.Args[2:]))
 		case "fakeagy":
 			os.Exit(fakeAgy(os.Args[2:]))
+		case "fakeopencode":
+			os.Exit(fakeOpencode(os.Args[2:]))
 		case "khmain": // the test binary as kriya-host itself (serviceowner_test.go)
 			os.Args = os.Args[1:]
 			main()
@@ -230,9 +232,9 @@ func TestLongPathUntar(t *testing.T) {
 func TestCapsReportJobs(t *testing.T) {
 	c := testHost(t)
 	caps := capabilities(c)
-	want := "claude codex agy task"
+	want := "claude codex agy opencode pi qwen task"
 	if runtime.GOOS == "windows" {
-		want = "claude task"
+		want = "claude opencode pi qwen task"
 	}
 	if caps.PTY == "" || strings.Join(caps.Jobs, " ") != want {
 		t.Fatalf("pty %q jobs %v", caps.PTY, caps.Jobs)

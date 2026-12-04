@@ -186,6 +186,9 @@ export function writeTool() {
     '# Written by Kriya One (server/onecodetools.ts; Settings → Code & files → Code tools). Changes are overwritten.',
     `HOME=${shq(gortexHome())}; export HOME`,
     'GORTEX_TELEMETRY=0; DO_NOT_TRACK=1; export GORTEX_TELEMETRY DO_NOT_TRACK',
+    // gortex finds its daemon under XDG_CACHE_HOME / XDG_RUNTIME_DIR when they are set: an OpenCode worker sets the XDG
+    // folders to its own (EN1), and its gortex then saw no daemon ("repository not tracked"). The daemon's HOME only.
+    'unset XDG_CACHE_HOME XDG_RUNTIME_DIR XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME',
     // gortex answers for the repo the session runs in (its cwd). A session outside every tracked repo (the master in
     // its own folder) gets the repo tracked last; a worker started in a repo keeps its own.
     ...(st.tracked.length ? [`case "$PWD/" in ${st.tracked.map((t) => `${shq(t + '/')}*`).join('|')}) ;; *) cd ${shq(st.tracked.at(-1)!)} 2>/dev/null ;; esac`] : []),
@@ -347,7 +350,17 @@ export async function removeDownload() {
 // ---------------------------------------------------------------- repos
 
 /** Track a git repo (the master's or a worker's folder): gortex indexes it; waits up to 90 s for the first index. */
-export async function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+// One `gortex track` at a time: three at once (three workers spawned together, EN1 on Inkling) made gortex 0.64.11 log
+// "indexed repos missing per-repo counters — graph mutation cleared per-repo index?" and answer "repository not
+// tracked" for the last one until a later reconcile, a minute or two on.
+let tracking: Promise<unknown> = Promise.resolve();
+export function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+  const run = tracking.then(() => trackNow(folder));
+  tracking = run.catch(() => {});
+  return run;
+}
+
+async function trackNow(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
   if (!st.gortex) throw new CodeToolsError('the code graph (gortex) is off: the user turns it on in Settings → Code & files → Code tools', 409);
   if (!installed()) throw new CodeToolsError(install.running ? `gortex is still being set up (${install.phase}): try again in a minute` : `gortex isn't installed${install.error ? `: ${install.error}` : ''}`, 409);
   const f = path.resolve(String(folder ?? ''));

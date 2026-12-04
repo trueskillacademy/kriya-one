@@ -258,7 +258,7 @@ func TestEngineRefusals(t *testing.T) {
 			t.Fatalf("want %q, got %v", want, err)
 		}
 	}
-	refused(base(map[string]any{"engine": "gemini"}), "engine is codex or agy")
+	refused(base(map[string]any{"engine": "gemini"}), "engine is codex, agy, opencode, pi or qwen")
 	refused(base(map[string]any{"job": "../x"}), "bad job id")
 	refused(base(map[string]any{"folder": "/etc"}), "outside this machine's job root")
 	refused(base(map[string]any{"prompt": " "}), "the prompt is required")

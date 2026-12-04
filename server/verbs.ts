@@ -39,6 +39,7 @@ import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
+import * as ossEngines from './ossengines.ts';
 
 // The verbs agents (and tool servers, with the agent's token) can call. Exposed as the `upa` MCP server and as
 // POST /api/agent/<verb>. Each verb says which roles may call it.
@@ -254,7 +255,8 @@ export const VERBS: Record<string, Verb> = {
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Default medium'),
       tools: z.array(z.string()).optional().describe('Tool slugs to give it (default: tools marked for workers)'),
       extra_dirs: z.array(z.string()).optional().describe('Other folders it may read and write'),
-      harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
+      harness: z.string().max(140).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs), or an open-source engine\'s id (as `engine`). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
+      engine: z.string().max(140).optional().describe('Kriya One: an open-source engine (a harness on the user\'s own model endpoint) by its id from list_engines, e.g. "opencode·inkling-2-mini", "pi·inkling-2-mini", "qwen·inkling-2-mini" or "codex·inkling-2-mini"; its harness, model and settings are the engine\'s (model/effort are ignored)'),
       kind: z.enum(['coding', 'research', 'images', 'mechanical']).optional().describe('Kriya One: the kind of task, which picks the user\'s default engine and model when no harness is given (guessed from the task when left out)'),
       untrusted: z.boolean().optional().describe('It works on untrusted content (mail, outside pages): it may only read and report (no send/publish/upload, vault, shell)'),
     },
@@ -262,11 +264,11 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => workers.spawnWorker(a),
   },
   list_engines: {
-    description: 'Kriya One: the engines signed in inside this container (account, models, effort options, quota left, what each is good for), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
+    description: 'Kriya One: the engines signed in inside this container (account, models, effort options, quota left, what each is good for), the open-source engines (a harness on the user\'s own model: spawn_worker({engine: id}) when ready), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
     input: { refresh: z.boolean().optional() },
     roles: masterOnly,
     enabled: oneMode,
-    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant', { fresh: true }) : engineRegistry.list(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
+    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant', { fresh: true }) : engineRegistry.list(), openSource: ossEngines.forAssistant(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
   },
   turn_nudge: {
     description: "From the master's PostToolUse hook: a \"stay free\" reminder when one is due (delegateguard.ts).",
@@ -323,6 +325,7 @@ export const VERBS: Record<string, Verb> = {
       kind: z.enum(['claude', 'task']).optional().describe('claude (default): a Claude Code session. task: run `script` once on a machine joined with Kriya Host (target; Windows too), no AI session: it finishes with the exit code and the end of the output. Same approvals; name, folder (/shared/…), verification apply, model/effort/allow do not'),
       script: z.string().optional().describe('kind task only: the script, PowerShell on Windows machines, sh elsewhere, run in the job folder'),
       timeout_s: z.number().int().positive().optional().describe('kind task only: stop it after this many seconds (default 3600)'),
+      engine: z.string().optional().describe('An engine = harness × model endpoint (Settings → Assistant → Engines), e.g. "pi·inkling-2-mini" (its id in list_engines) or "opencode:inkling" (OpenCode on the llm service inkling): the harness then runs on that model endpoint on the target machine (Claude Code with an Anthropic-compatible endpoint, Codex, OpenCode, Pi or Qwen Code with an OpenAI-compatible one); model comes from the engine. Instead of harness. The harness must be installed there (list_machines: harnessInventory; the user installs a missing one in Settings → Devices → Machines)'),
       harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code, default), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm, on the master host only; model default its model; for bounded, mechanical jobs). codex and agy run on the master host (its sign-in there) or on a machine joined with Kriya Host (not Windows yet) where that engine is installed and signed in (list_machines: harnesses); otherwise it is refused with why. Codex keeps its sandbox; where it cannot start there (harnesses note) Codex runs without it by itself and its progress/report say so. A message to a working Codex / Antigravity worker waits for its next turn'),
     },
     roles: masterOnly,
@@ -330,7 +333,7 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => hostWorkers.spawnHostWorker(a),
   },
   list_machines: {
-    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, task), notReady (why not), harnesses (claude / codex / agy: ok, or why not, e.g. not installed or not signed in there) and engines (installed there, signed in or not).',
+    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, opencode, pi, qwen, task), notReady (why not), harnesses (claude / codex / agy / opencode: ok, or why not, e.g. not installed or not signed in there), engines (installed there, signed in or not) and harnessInventory (claude / codex / opencode: installed, version, by kriya or the user).',
     input: {},
     roles: masterOnly,
     // Kriya One only (under the launchpad the machines come with spawn_host_worker's error, as before).
