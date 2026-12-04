@@ -1,7 +1,14 @@
 # Kriya One
 
-**Your own AI assistant that talks with you and gets real work done: on your computer, with the AI subscriptions or
-local models you already have. Free and open source.**
+**Your AI team, run from one desk.**
+
+Tell it what you need, the way you'd tell a colleague, or let it run on a schedule while you're away. Kriya One hands
+the work to a team of AI helpers, keeps an eye on them, and brings it back for your OK. Letters, reports, research,
+websites, code. It runs on your own computer and works with Claude, ChatGPT, Gemini or your own local AI.
+
+> **Uses the AI subscriptions you already have (Claude, ChatGPT, Gemini), no API keys needed, or a free local model.**
+
+Free and open source (Apache-2.0).
 
 **Website: [getkriya.in](https://getkriya.in)** <!-- website -->
 
