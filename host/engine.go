@@ -336,6 +336,8 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every engine's turn runs inside the guard: Pi and Qwen Code too (their agent dir / QWEN_HOME is in the job's
+	// state, read-write; their install read-only; Node ≥ 24 sends their traffic through the guard's proxy).
 	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: eng, Progs: []string{bin}}
 	if ep != nil {
 		gj.Endpoint = ep.URL

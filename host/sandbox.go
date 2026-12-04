@@ -226,6 +226,8 @@ var harnessHosts = map[string][]string{
 	"codex":    {"api.openai.com:443", "chatgpt.com:443", "auth.openai.com:443"},
 	"agy":      {"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443"},
 	"opencode": {},
+	"pi":       {}, // Pi and Qwen Code run on a model endpoint only (harness_piqwen.go): the endpoint is allowed
+	"qwen":     {},
 	"task":     {},
 }
 
@@ -289,7 +291,7 @@ type guardJob struct {
 	Job      string
 	Folder   string   // the job folder (read-write)
 	State    string   // the job's state folder (read-write: hooks, the harness's own config there)
-	Harness  string   // claude | codex | opencode | agy | task
+	Harness  string   // claude | codex | opencode | pi | qwen | agy | task
 	Progs    []string // the programs it runs (argv[0], node): their install read-only
 	RW       []string // more read-write (the harness's own config on the user's account, the OpenCode cache)
 	Endpoint string   // the model endpoint's URL, if any
