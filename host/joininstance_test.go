@@ -11,7 +11,7 @@ func TestURLSlug(t *testing.T) {
 	for in, want := range map[string]string{
 		"http://localhost:8850":                  "localhost-8850",
 		"https://Big-Box.tail1.ts.net:18850/x?y": "big-box-18850",
-		"http://10.0.0.20:8810":               "10-0-0-20-8810",
+		"http://10.0.0.20:8810":                  "10-0-0-20-8810",
 		"https://kriya.example.com":              "kriya",
 		"http://[::1]:8810":                      "1-8810",
 	} {

@@ -22,10 +22,12 @@ import (
 )
 
 type EngineInfo struct {
-	ID    string `json:"id"` // claude, codex, agy, gemini
+	ID    string `json:"id"` // claude, codex, agy, gemini, opencode
 	Label string `json:"label"`
 	Found bool   `json:"found"`
 	Path  string `json:"path,omitempty"`
+	// kriya: installed by this kriya-host (harness.go, under its own folder); user: the machine's own install.
+	By string `json:"by,omitempty"`
 	// `<cli> --version`, the version number only; empty when it didn't answer.
 	Version string `json:"version,omitempty"`
 	// nil: unknown (the check didn't answer).
@@ -118,7 +120,12 @@ func probeEngines(c *Config) []EngineInfo {
 	}
 	cl.Models = []string{"opus", "sonnet", "haiku", "fable"}
 	cl.Efforts = []string{"low", "medium", "high", "xhigh", "max"}
-	list := []EngineInfo{cl, probeCodex(now), probeAgy(now), probeGemini(now)}
+	list := []EngineInfo{cl, probeCodex(now), probeAgy(now), probeGemini(now), probeOpenCode(now)}
+	for i := range list {
+		if list[i].Found {
+			list[i].By = installedBy(list[i].Path)
+		}
+	}
 	return list
 }
 
@@ -136,7 +143,7 @@ func findCLI(names ...string) string {
 		if runtime.GOOS == "windows" {
 			n += ".cmd"
 		}
-		for _, d := range []string{filepath.Join(h, ".local", "bin"), filepath.Join(h, ".npm-global", "bin"), filepath.Join(h, "bin"), "/usr/local/bin", "/opt/homebrew/bin", filepath.Join(h, "AppData", "Roaming", "npm")} {
+		for _, d := range []string{harnessBinDir(), filepath.Join(h, ".local", "bin"), filepath.Join(h, ".npm-global", "bin"), filepath.Join(h, "bin"), "/usr/local/bin", "/opt/homebrew/bin", filepath.Join(h, "AppData", "Roaming", "npm")} {
 			p := filepath.Join(d, n)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() && (runtime.GOOS == "windows" || st.Mode()&0o111 != 0) {
 				return p
@@ -311,6 +318,18 @@ func probeGemini(now string) EngineInfo {
 		e.SignedIn, e.Login = boolp(true), "env"
 	default:
 		e.SignedIn = boolp(false)
+	}
+	return e
+}
+
+// probeOpenCode: OpenCode (EN1) has no account of its own: it runs on the model endpoint Kriya gives it, so signedIn
+// stays unknown (nil).
+func probeOpenCode(now string) EngineInfo {
+	e := EngineInfo{ID: "opencode", Label: "OpenCode", CheckedAt: now}
+	e.Path = findCLI("opencode")
+	e.Found = e.Path != ""
+	if e.Found {
+		e.Version = cliVersion(e.Path)
 	}
 	return e
 }

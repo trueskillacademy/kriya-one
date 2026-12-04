@@ -32,6 +32,8 @@ func TestMain(m *testing.M) {
 			os.Exit(fakeCodex(os.Args[2:]))
 		case "fakeagy":
 			os.Exit(fakeAgy(os.Args[2:]))
+		case "fakeopencode":
+			os.Exit(fakeOpencode(os.Args[2:]))
 		case "khmain": // the test binary as kriya-host itself (serviceowner_test.go)
 			os.Args = os.Args[1:]
 			main()

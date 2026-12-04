@@ -80,6 +80,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opJobKill(a)
 	case "engine": // engine.go: a turn of Codex or agy
 		return opEngine(c, a)
+	case "harness": // harness.go: install or uninstall a harness (EN1)
+		return opHarness(c, a)
 	case "enginestate":
 		return opEngineState(a)
 	case "phonebridge":
@@ -385,7 +387,11 @@ func opPane(a map[string]any) (any, error) {
 }
 
 func transcriptPath(cwd, sid string) string {
-	return filepath.Join(home(), ".claude", "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(filepath.Clean(cwd), "-"), sid+".jsonl")
+	return transcriptIn(filepath.Join(home(), ".claude"), cwd, sid)
+}
+
+func transcriptIn(configDir, cwd, sid string) string {
+	return filepath.Join(configDir, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(filepath.Clean(cwd), "-"), sid+".jsonl")
 }
 
 func opPrepare(c *Config, a map[string]any) (any, error) {
@@ -428,7 +434,12 @@ func opPrepare(c *Config, a map[string]any) (any, error) {
 	if _, err := inRoot(c, folder); err != nil {
 		return nil, err
 	}
-	_, terr := os.Stat(transcriptPath(folder, sid))
+	tp := transcriptPath(folder, sid)
+	if a["endpoint"] == true {
+		// Claude Code on a model endpoint (EN1): its own config folder in the job's state (opStart).
+		tp = transcriptIn(filepath.Join(dir, "claude-local"), folder, sid)
+	}
+	_, terr := os.Stat(tp)
 	return map[string]any{"resume": terr == nil, "folder": folder, "stateDir": dir}, nil
 }
 
@@ -470,7 +481,14 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	if !caps.Claude.Found {
 		return nil, fmt.Errorf("Claude Code is not installed here (%s)", caps.Claude.Path)
 	}
-	if caps.Claude.Login == "none" {
+	ep, err := endpointArg(a)
+	if err != nil {
+		return nil, err
+	}
+	if ep != nil && ep.API != "anthropic" {
+		return nil, errors.New("Claude Code talks Anthropic's Messages API only: this endpoint speaks " + ep.API)
+	}
+	if ep == nil && caps.Claude.Login == "none" {
 		return nil, errors.New("Claude Code is not signed in on this machine: its owner runs `claude` and /login")
 	}
 	raw, _ := a["args"].([]any)
@@ -483,23 +501,49 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		argv = append(argv, s)
 	}
 	dir := filepath.Join(stateRoot(), job)
+	var epEnv []string
+	if ep != nil {
+		if epEnv, err = endpointClaude(dir, folder, ep); err != nil {
+			return nil, err
+		}
+	}
 	if usesJobd() {
 		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())
 		for k, v := range envArg(a) {
 			env = append(env, k+"="+v)
 		}
-		if err := startJobd(job, folder, argv, env, claudeTokenFile(c)); err != nil {
+		tf := claudeTokenFile(c)
+		if ep != nil {
+			env, tf = append(env, epEnv...), ""
+		}
+		if err := startJobd(job, folder, argv, env, tf); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
 	}
 	// The Claude token file, read by kriya-host claude-exec as the job starts (never on tmux's command line).
-	argv = tokenArgv(c, argv)
+	pre := ""
+	if ep == nil {
+		argv = tokenArgv(c, argv)
+	} else {
+		// The endpoint's env (its key among it) from a 0600 file the session reads and removes: never on tmux's
+		// command line, and it blanks the Claude token the tmux server holds.
+		f := filepath.Join(dir, "endpoint.env")
+		var b strings.Builder
+		for _, kv := range epEnv {
+			k, v, _ := strings.Cut(kv, "=")
+			b.WriteString(k + "=" + shq(v) + "\n")
+		}
+		if err := os.WriteFile(f, []byte(b.String()), 0o600); err != nil {
+			return nil, err
+		}
+		pre = "set -a; . " + shq(f) + "; set +a; rm -f " + shq(f) + "; "
+	}
 	quoted := make([]string, len(argv))
 	for i, s := range argv {
 		quoted[i] = shq(s)
 	}
-	cmd := strings.Join(quoted, " ") + "; echo; echo '[claude exited; Kriya restarts it before the next turn]'; exec bash -l"
+	cmd := pre + strings.Join(quoted, " ") + "; echo; echo '[claude exited; Kriya restarts it before the next turn]'; exec bash -l"
 	targs := []string{"new-session", "-d", "-s", "upa-hw-" + job, "-x", "200", "-y", "50", "-c", folder, "-e", "HW_STATE=" + dir,
 		// R14: the Stop hook (kriya-host hook stop) runs as this Kriya Host, also a second one (KRIYA_HOST_HOME): else
 		// it checks HW_STATE against ~/.kriya-host/jobs, writes no stop.json, and the turn never ends for Kriya.
@@ -583,4 +627,29 @@ func cmdHook(args []string) {
 		_ = json.Unmarshal(in, &s)
 		fmt.Printf("%s · %s · $%.2f · context %.0f%%\n", firstNonEmpty(os.Getenv("HW_LABEL"), "host worker"), s.Model.DisplayName, s.Cost.Total, s.Ctx.Used)
 	}
+}
+
+// endpointClaude: Claude Code on a model endpoint (EN1; launchpad/server/localproto.ts localEnv, the same variables):
+// its own config folder in the job's state (no login in it; onboarding done, the folder trusted), every model alias
+// the endpoint's model, the Claude credentials blanked so nothing reaches or bills the Claude plan.
+func endpointClaude(dir, folder string, ep *engineEndpoint) ([]string, error) {
+	cd := filepath.Join(dir, "claude-local")
+	if err := os.MkdirAll(cd, 0o700); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(cd, ".claude.json")); err != nil {
+		seed, _ := json.Marshal(map[string]any{"hasCompletedOnboarding": true, "theme": "dark", "projects": map[string]any{folder: map[string]any{"hasTrustDialogAccepted": true}}})
+		if err := os.WriteFile(filepath.Join(cd, ".claude.json"), seed, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	key := ep.Key
+	if key == "" {
+		key = "local-no-key"
+	}
+	m := ep.Model
+	return []string{"CLAUDE_CONFIG_DIR=" + cd, "ANTHROPIC_BASE_URL=" + strings.TrimRight(ep.URL, "/"), "ANTHROPIC_AUTH_TOKEN=" + key,
+		"ANTHROPIC_MODEL=" + m, "ANTHROPIC_SMALL_FAST_MODEL=" + m, "ANTHROPIC_DEFAULT_OPUS_MODEL=" + m, "ANTHROPIC_DEFAULT_SONNET_MODEL=" + m,
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL=" + m, "ANTHROPIC_DEFAULT_FABLE_MODEL=" + m, "CLAUDE_CODE_SUBAGENT_MODEL=" + m,
+		"ANTHROPIC_API_KEY=", "CLAUDE_CODE_OAUTH_TOKEN=", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1"}, nil
 }

@@ -59,7 +59,7 @@ func selfStats() map[string]any {
 	if _, ok := s["rssMB"]; !ok {
 		var m runtime.MemStats
 		runtime.ReadMemStats(&m)
-		s["rssMB"] = float64(m.Sys/(1<<20))
+		s["rssMB"] = float64(m.Sys / (1 << 20))
 	}
 	lastErr.Lock()
 	if lastErr.msg != "" {
