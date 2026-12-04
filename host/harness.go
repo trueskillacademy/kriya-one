@@ -363,6 +363,9 @@ func harnessUninstall(id string) error {
 	if err := os.RemoveAll(filepath.Join(harnessPrefix(), id)); err != nil {
 		return err
 	}
+	if id == "opencode" {
+		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "opencode-cache")) // the providers it downloaded (engine.go)
+	}
 	_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", filepath.FromSlash(pkg.NPM)))
 	for _, b := range []string{pkg.Bin, pkg.Bin + ".cmd", pkg.Bin + ".ps1"} {
 		_ = os.Remove(filepath.Join(harnessPrefix(), "npm", "node_modules", ".bin", b))

@@ -131,13 +131,17 @@ func TestHarnessNativeInstallAndUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(harnessPrefix(), "opencode", "installed.json")); err != nil {
 		t.Fatal(err)
 	}
-	// Uninstall: what Kriya put there is gone; a second one says it wasn't installed by Kriya.
+	// Uninstall: what Kriya put there is gone (and OpenCode's provider cache); a second one says it wasn't installed by Kriya.
+	writeTok(t, filepath.Join(harnessPrefix(), "opencode-cache", "x"), "cached", 0o600)
 	call(t, c, "harness", map[string]any{"harness": "opencode", "action": "uninstall"})
 	if in := waitInstall(t, "opencode"); in.State != "done" || in.Action != "uninstall" {
 		t.Fatalf("%+v", in)
 	}
 	if findCLI("opencode") != "" {
 		t.Fatal("still there")
+	}
+	if _, err := os.Stat(filepath.Join(harnessPrefix(), "opencode-cache")); err == nil {
+		t.Fatal("the provider cache is still there")
 	}
 	call(t, c, "harness", map[string]any{"harness": "opencode", "action": "uninstall"})
 	if in := waitInstall(t, "opencode"); in.State != "failed" || !strings.Contains(in.Error, "not installed by Kriya") {
