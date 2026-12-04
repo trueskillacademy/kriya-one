@@ -6,7 +6,20 @@ import { marked } from '/vendor/marked.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // The assistant's Markdown, with raw HTML shown as text.
 // Images only from this server or data: (a remote one could carry data out, server/csp.ts): others become a link.
-const localImg = (u) => /^(data:image\/|blob:|\/(?!\/))/i.test(String(u ?? '').trim());
+// The href is parsed as the browser will parse it (red team 0.4.11 M1): "/\host", a tab or newline inside the URL,
+// mixed case and spaces all mean another origin to the URL parser, whatever the text looks like. The panel's CSP
+// (img-src, server/panelauth.ts) is the second line.
+export function localImg(u, base = location.href) {
+  const s = String(u ?? '');
+  if (/^\s*data:image\//i.test(s)) return true;
+  try {
+    const url = new URL(s, base);
+    if (url.protocol === 'blob:') return new URL(url.pathname).origin === new URL(base).origin;
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === new URL(base).origin;
+  } catch {
+    return false;
+  }
+}
 marked.use({ renderer: { html: (t) => esc(t.text ?? t.raw ?? ''), image: (t) => (localImg(t.href) ? `<img src="${esc(t.href)}" alt="${esc(t.text)}">` : `<span class="blocked-img" title="Remote image not loaded">[image: ${esc(t.text || 'remote')}]</span>`) } });
 export const md = (s) => marked.parse(String(s ?? ''), { async: false });
 

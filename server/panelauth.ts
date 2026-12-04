@@ -82,7 +82,7 @@ export const BOOTGUARD_HASH = `sha256-${crypto.createHash('sha256').update(BOOTG
 // The panel page runs only this server's scripts: a canvas page can't run code in it to use its token (no inline
 // script but the boot guard above, no handler, eval, blob: or data: script), and scriptGate keeps a canvas page's
 // own files out of it.
-export const PANEL_CSP = `script-src 'self' '${BOOTGUARD_HASH}'; object-src 'none'; base-uri 'self'`;
+export const PANEL_CSP = `script-src 'self' '${BOOTGUARD_HASH}'; object-src 'none'; base-uri 'self'; img-src 'self' data: blob:`;
 
 const SCRIPT_DEST = new Set(['script', 'worker', 'sharedworker', 'serviceworker', 'audioworklet', 'paintworklet']);
 const PANEL_CODE = /^\/(ui|vendor)\//;
