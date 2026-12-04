@@ -327,6 +327,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		for i, a := range sp.Argv {
 			if a == "--standalone" {
 				gj.LocalServer = []string{bin, "serve", "--hostname", "127.0.0.1", "--port", "{port}"}
+				gj.LocalSecretEnv = "OPENCODE_PASSWORD"
 				gj.LocalArgv = append(append(append([]string{}, sp.Argv[:i]...), "--server", "http://127.0.0.1:{port}"), sp.Argv[i+1:]...)
 			}
 		}

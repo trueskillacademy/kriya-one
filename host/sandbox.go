@@ -13,6 +13,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +72,8 @@ type guardPlan struct {
 	// picks ("{port}" in it and in the job's argv) when Landlock limits the network: its own loopback port can't be
 	// told from another host's, so only that one port is opened (beside the proxy's).
 	LocalServer []string `json:"localServer,omitempty"`
+	// The variable that carries the local server's password to it and to the job (a random one per run).
+	LocalSecretEnv string `json:"localSecretEnv,omitempty"`
 	// Where this plan was read from (the inner process reads it again; not in the file).
 	path string
 }
@@ -291,8 +295,9 @@ type guardJob struct {
 	Endpoint string   // the model endpoint's URL, if any
 	// LocalServer and LocalArgv: when the guard limits the network with Landlock, the harness's own loopback server
 	// (argv with "{port}") and the job's argv that uses it instead of argv (OpenCode 2: serve + run --server).
-	LocalServer []string
-	LocalArgv   []string
+	LocalServer    []string
+	LocalArgv      []string
+	LocalSecretEnv string
 }
 
 // resolveGuard: the plan for one job, from the owner's policy and the job's needs.
@@ -382,7 +387,7 @@ func guardWrap(c *Config, pol *GuardPolicy, j guardJob, argv, env []string) ([]s
 		return nil, nil, err
 	}
 	if len(j.LocalServer) > 0 && len(j.LocalArgv) > 0 && (pl.Backend == "landlock" || pl.Backend == "seatbelt") && pl.Network != "full" {
-		pl.LocalServer, argv = j.LocalServer, j.LocalArgv
+		pl.LocalServer, pl.LocalSecretEnv, argv = j.LocalServer, j.LocalSecretEnv, j.LocalArgv
 	}
 	if err := writeJSONFile(plan, pl); err != nil {
 		return nil, nil, err
@@ -457,6 +462,11 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 		}
 		argv = withPort(argv, port)
 		env = append(env, "KRIYA_GUARD_LOCAL_PORT="+strconv.Itoa(port))
+		if pl.LocalSecretEnv != "" {
+			b := make([]byte, 24)
+			_, _ = rand.Read(b)
+			env = append(withoutEnv(env, pl.LocalSecretEnv), pl.LocalSecretEnv+"="+hex.EncodeToString(b))
+		}
 	}
 	cmd, err := guardCommand(pl, argv, env)
 	if err != nil {
