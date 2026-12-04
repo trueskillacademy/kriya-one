@@ -18,6 +18,7 @@ import * as users from './users.ts';
 import type { User } from './users.ts';
 import { cleanLaunchpadHeal, type LaunchpadHeal } from './heal.ts';
 import { cleanClickerCaps, clickerGone, clickerIn, type ClickerCaps } from './hostclicker.ts';
+import { applyGuard, cleanGuard, cleanGuardCaps, guardStatus, type GuardCaps, type GuardSettings } from './guard.ts';
 
 // Kriya Host: machines that join this install with one command and then connect OUTWARD to the launchpad (a WebSocket
 // over the launchpad's own HTTPS address; no ssh, no inbound port on the machine). docs/HOST.md has the whole design.
@@ -68,6 +69,8 @@ export type Caps = {
   engines?: HostEngine[];
   // What Install can use there and its installs (host/harness.go, EN1); absent from an older Kriya Host.
   harnessSetup?: HarnessSetup;
+  // HS1: whether host workers there can run inside the guard, and how (host/sandbox.go); absent from an older one.
+  guard?: GuardCaps;
 };
 
 /** One install or uninstall on a machine (host/harness.go), as it reports it. */
@@ -224,6 +227,8 @@ export type Joined = {
   info: Info | null;
   caps: Caps | null;
   lastSeen: string | null;
+  // HS1: the guard's settings for host workers there (guard.ts); absent on older records: the defaults (guard on).
+  guard?: GuardSettings;
 };
 
 type Code = { hash: string; label: string; owner: string; users: string[]; createdAt: string; expiresAt: string; usedAt: string | null; machine: string | null };
@@ -399,6 +404,7 @@ export function cleanCaps(raw: any): Caps {
     clicker: cleanClickerCaps(raw?.clicker),
     ...(Array.isArray(raw?.engines) ? { engines: cleanEngines(raw.engines) } : {}),
     ...(raw?.harnessSetup ? { harnessSetup: cleanHarnessSetup(raw.harnessSetup) } : {}),
+    ...(raw?.guard ? { guard: cleanGuardCaps(raw.guard) } : {}),
   };
 }
 
@@ -448,6 +454,7 @@ export function view(m: Joined, jobs = 0) {
     engines: enginesOf(m.caps),
     harnesses: harnessesOf(m),
     harnessInventory: harnessInventory(m),
+    guard: guardStatus(m),
   };
 }
 
@@ -840,8 +847,17 @@ export function update(actor: User | 'cli', id: string, b: any) {
   if (typeof b.label === 'string' && b.label.trim()) (m.label = b.label.trim().slice(0, 40)), fields.push('label');
   if (Array.isArray(b.users)) (m.users = b.users.map(String).filter((u: string) => !!users.byId(u)).slice(0, 200)), fields.push('users');
   if (typeof b.sudo === 'boolean') (m.sudo = b.sudo), fields.push('sudo');
+  // HS1: the guard's settings (checked by guard.ts; throws on a bad folder).
+  if (b.guard && typeof b.guard === 'object') {
+    try {
+      m.guard = applyGuard(cleanGuard(m.guard), b.guard);
+    } catch (e) {
+      throw new HostError((e as Error).message, 400);
+    }
+    fields.push('guard');
+  }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, network: m.guard!.network, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
 }

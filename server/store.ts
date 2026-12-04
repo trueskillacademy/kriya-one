@@ -112,6 +112,8 @@ export interface HostWorkerSpec {
   kind?: 'task';
   script?: string;
   timeout_s?: number;
+  // HS1: folders on the joined machine beyond its guard settings (path, rw or ro); approving the brief grants them.
+  machine_folders?: { path: string; access: 'rw' | 'ro' }[];
 }
 
 export type WorkerStatus = 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';

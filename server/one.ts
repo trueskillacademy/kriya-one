@@ -1588,6 +1588,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // EN1: Install / Uninstall a harness on a machine (onehosts.ts harness, host/harness.go).
     const hh = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/harness$/);
     if (hh && method === 'POST') return ctx.json(res, 200, await oneHosts.harness(hh[1]!, await ctx.readJson(req))), true;
+    // HS1: the guard's settings for host workers on a machine (onehosts.ts guard, hosts/guard.ts).
+    const gm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/guard$/);
+    if (gm && method === 'POST') return ctx.json(res, 200, await oneHosts.guard(gm[1]!, await ctx.readJson(req))), true;
     // Computer control per machine (server/onecomputer.ts, item B4): the switch, and Stop now.
     const ccm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/computer(-stop)?$/);
     if (ccm && method === 'POST') {

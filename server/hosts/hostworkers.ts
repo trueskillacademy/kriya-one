@@ -25,6 +25,7 @@ import { AGY_MODEL_RE, HOST_NOT_SIGNED_IN as AGY_HOST_NOT_SIGNED_IN } from '../a
 import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import type { Endpoint } from './opencodehost.ts';
+import { cleanFolderAsks, extraFolders, guardEvents, policyFor, type FolderAsk } from './guard.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });
@@ -82,6 +83,8 @@ export type Spec = {
   // on a joined machine; OpenCode always). Without one, the harness's own account.
   engine?: { id: string; label: string };
   endpoint?: Endpoint;
+  // HS1: folders on the joined machine the brief asks for beyond its guard settings (one approval for them).
+  machine_folders?: FolderAsk[];
   // A task job (joined machines): a fixed script, no AI session; its timeout in seconds.
   kind?: 'task';
   script?: string;
@@ -133,6 +136,8 @@ export type HostWorker = {
   endpoint?: Endpoint;
   // Codex only: its sandbox can't start on that machine, so it runs without it (codexhost.ts NO_SANDBOX_NOTE).
   noSandbox?: boolean;
+  // HS1: the folders its approved brief added to the machine's guard (guard.ts).
+  guardFolders?: FolderAsk[];
   // A task job: the script (PowerShell on Windows, sh elsewhere) run once in the folder on a joined machine, no AI
   // session; started there (taskStarted) and polled until it exits, then copied back and reported.
   kind?: 'task';
@@ -265,6 +270,7 @@ export function view(w: HostWorker, full = true) {
     extraDirs: w.extraDirs,
     allow: w.allow,
     ...(w.noSandbox ? { noSandbox: true, sandboxNote: NO_SANDBOX_NOTE } : {}),
+    ...(w.guardFolders?.length ? { guardFolders: w.guardFolders } : {}),
     ...(full ? { task: w.task, approach: w.approach, verification: w.verification } : {}),
     progress: w.progress.slice(full ? -20 : -3),
     result: w.result,
@@ -659,7 +665,7 @@ async function startJoined(w: HostWorker, j: Machine) {
     if (s?.skipped?.length) console.log(`host worker ${w.id}: copying to ${j.id} skipped ${s.skipped.length}: ${s.skipped.slice(0, 5).join(', ')}`);
   }
   // EN1: Claude Code on a model endpoint there (host/ops.go endpointClaude: its own config folder, no login).
-  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir), ...(w.endpoint ? { endpoint: w.endpoint } : {}) }, 30_000);
+  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir), ...(w.endpoint ? { endpoint: w.endpoint } : {}), ...guardArg(w, j) }, 30_000);
 }
 
 // Right after new-session the pane is still `bash -lc` sourcing the login profile, with no claude child yet, which
@@ -1032,7 +1038,7 @@ async function runTask(w: HostWorker) {
         if (s?.skipped?.length) console.log(`task job ${w.id}: copying to ${j.id} skipped ${s.skipped.length}: ${s.skipped.slice(0, 5).join(', ')}`);
       }
       if (find(w.id)?.status === 'stopped') return;
-      await joinedCall(j, 'task', { job: w.id, folder: w.remoteFolder, script: w.script, timeoutS: w.timeoutS ?? TASK_TIMEOUT_S }, 60_000);
+      await joinedCall(j, 'task', { job: w.id, folder: w.remoteFolder, script: w.script, timeoutS: w.timeoutS ?? TASK_TIMEOUT_S, ...guardArg(w, j) }, 60_000);
     } catch (e) {
       return fail((e as Error).message);
     }
@@ -1085,7 +1091,8 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     folder: w.remoteFolder!,
     reportUrl: w.reportUrl ?? '',
     gortex: hostlink.find(j.id)?.caps?.harnessSetup?.gortex ?? null,
-    call: (op, args, timeoutMs) => joinedCall(j, op, args, timeoutMs),
+    // HS1: each turn starts inside the machine's guard.
+    call: (op, args, timeoutMs) => joinedCall(j, op, op === 'engine' ? { ...args, ...guardArg(w, j) } : args, timeoutMs),
     stopped: () => find(w.id)?.status === 'stopped',
     save: (fn) => update(fn),
     status: (st) => remoteStatus.set(w.id, st),
@@ -1300,10 +1307,13 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   if (eng?.endpoint && machine.share !== 'joined') throw new HostError(`the engine ${eng.label} runs host workers on machines joined with Kriya Host, not on ${machine.label}`);
   let joined: { hostFolder: string; hostExtraDirs: string[]; remoteFolder: string; reportUrl: string } | null = null;
   let noSandbox = false;
+  let asks: FolderAsk[] = [];
+  if (machine.share !== 'joined' && raw.machine_folders?.length) throw new HostError('machine_folders are for machines joined with Kriya Host (their guard)');
   if (machine.share === 'joined') {
     const jm = hostlink.find(machine.id)!;
     if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
     if (extra.length) throw new HostError(`extra_dirs are not copied to a joined machine; put what ${jm.label} needs inside the folder`);
+    asks = guardAsks(jm, raw);
     if (allow.includes('sudo') && !jm.sudo) throw new HostError(`sudo is off for ${jm.label} (Settings → Machines → ${jm.label} → Allow sudo with an approval)`, 403);
     const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' || (harness !== undefined && hostlink.endpointOnly(harness)) ? (harness as hostlink.JobKind) : 'claude', { endpoint: !!eng?.endpoint });
     if (why) throw new HostError(why, 503);
@@ -1326,6 +1336,7 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     ...(harness ? { harness: harness as 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen' } : {}),
     ...(eng ? { engine: { id: eng.id, label: eng.label }, ...(eng.endpoint ? { endpoint: eng.endpoint } : {}) } : {}),
     ...(noSandbox ? { noSandbox } : {}),
+    ...(asks.length ? { machine_folders: asks } : {}),
     machine,
     ...(joined ?? { hostFolder: hostPath(a, raw.folder), hostExtraDirs: extra.map((d: string) => hostPath(a, d, 'extra folder')) }),
   };
@@ -1343,6 +1354,33 @@ function resolveEngineArg(a: Agent, raw: any): ResolvedEngine {
   if (!e) throw new HostError(`no engine “${id}” (Settings → Assistant → Engines lists them; list_machines shows the harnesses each machine has)`, 404);
   if (e.endpoint && (!/^https?:\/\//.test(e.endpoint.url) || (e.endpoint.api !== 'openai' && e.endpoint.api !== 'anthropic') || !e.endpoint.model)) throw new HostError(`the engine ${e.label} has no usable model endpoint`);
   return e;
+}
+
+/**
+ * HS1: the folders a brief asks for on a joined machine (machine_folders), checked; and whether a worker can start there
+ * at all (the guard unavailable and "Run unguarded" not chosen: refused now, not at the start).
+ */
+function guardAsks(jm: hostlink.Joined, raw: any): FolderAsk[] {
+  let asks: FolderAsk[];
+  try {
+    asks = cleanFolderAsks(raw.machine_folders);
+    policyFor(jm, asks);
+  } catch (e) {
+    throw new HostError((e as Error).message, 409);
+  }
+  return asks;
+}
+
+/** HS1: the machine's guard as list_machines shows it to the assistant. */
+function guardBrief(j: hostlink.Joined) {
+  const g = hostlink.view(j).guard;
+  return { state: g.state, line: g.line, network: g.settings.network, rw: g.settings.rw, ro: g.settings.ro, allowAll: g.settings.allowAll };
+}
+
+/** HS1: the guard policy Kriya Host gets with a start of this worker (the machine's settings + its approved folders). */
+function guardArg(w: HostWorker, j: Machine): { guard?: ReturnType<typeof policyFor> } {
+  const jm = hostlink.find(j.id);
+  return jm ? { guard: policyFor(jm, w.guardFolders ?? []) } : {};
 }
 
 /** A joined machine's job folder: in the shared folder here, under the machine's root there (in its OS's path form). */
@@ -1375,6 +1413,7 @@ function checkTaskSpec(a: Agent, raw: any, name: string) {
   if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
   const why = hostlink.readiness(jm, 'task');
   if (why) throw new HostError(why, 503);
+  const asks = guardAsks(jm, raw);
   return {
     name,
     task,
@@ -1389,6 +1428,7 @@ function checkTaskSpec(a: Agent, raw: any, name: string) {
     kind: 'task' as const,
     script,
     timeout_s: t,
+    ...(asks.length ? { machine_folders: asks } : {}),
     machine,
     ...joinedFolders(a, jm, raw.folder, name),
   };
@@ -1470,6 +1510,9 @@ export async function spawn(a: Agent, body: any) {
     const why = needsApproval(a, allow);
     if (why) throw Object.assign(new HostError(`${why}: this host worker needs the approval_id of an approval the user granted`, 403), { approvalRequired: true });
     spec = checkSpec(a, body);
+    // HS1: a folder on the machine beyond its guard settings needs the user's approval (one card for the brief).
+    const more = spec.machine.share === 'joined' ? extraFolders(hostlink.find(spec.machine.id)?.guard, spec.machine_folders ?? []) : [];
+    if (more.length) throw Object.assign(new HostError(`the brief asks for ${more.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')} on ${spec.machine.label}, outside its guard: this host worker needs the approval_id of an approval the user granted`, 403), { approvalRequired: true });
   }
   if (!config.hostWorkers && spec.machine.share !== 'joined') throw off();
   // Codex on the launchpad's own host: its sandbox checked here (a joined machine reports it: checkSpec).
@@ -1499,6 +1542,7 @@ export async function spawn(a: Agent, body: any) {
     ...(spec.engine ? { engine: spec.engine } : {}),
     ...(spec.endpoint ? { endpoint: spec.endpoint } : {}),
     ...(spec.noSandbox ? { noSandbox: true } : {}),
+    ...(spec.machine_folders?.length ? { guardFolders: spec.machine_folders } : {}),
     ...(spec.remoteFolder ? { remoteFolder: spec.remoteFolder, reportUrl: spec.reportUrl } : {}),
     ...(spec.kind === 'task' ? { kind: 'task' as const, script: spec.script, timeoutS: spec.timeout_s } : {}),
     status: 'starting',
@@ -1541,7 +1585,7 @@ export async function agentApi(caller: Agent, method: string, p: string, query: 
   if (p === '/agent-api/machines' && method === 'GET') {
     const own = config.hostWorkers ? machines.all().filter((m) => m.enabled).map((m) => ({ id: m.id, label: m.label, remote: machines.isRemote(m), online: machines.isRemote(m) ? (machines.lastHealth(m.id)?.online ?? null) : true, share: m.share })) : [];
     // Joined machines (Kriya Host) its owner may use, with why one can't take a job right now.
-    const joined = hostlink.all().filter((j) => !j.revokedAt && hostlink.mayUse(j, caller)).map((j) => ({ id: j.id, label: j.label, remote: true, online: hostlink.online(j.id), share: 'joined', os: j.info ? `${j.info.os}/${j.info.arch}` : null, notReady: hostlink.readiness(j), jobs: hostlink.jobKinds(j), notReadyTask: hostlink.readiness(j, 'task'), harnesses: hostlink.harnessesOf(j).map((h) => ({ id: h.id, ok: h.ok, ...(h.why ? { why: h.why } : {}), ...(h.note ? { note: h.note } : {}) })), engines: hostlink.enginesOf(j.caps).filter((e) => e.found).map((e) => ({ id: e.id, version: e.version, signedIn: e.signedIn, ...(e.models.length ? { models: e.models.slice(0, 12) } : {}) })), harnessInventory: hostlink.harnessInventory(j).map((h) => ({ id: h.id, installed: h.installed, version: h.version, by: h.by })) }));
+    const joined = hostlink.all().filter((j) => !j.revokedAt && hostlink.mayUse(j, caller)).map((j) => ({ id: j.id, label: j.label, remote: true, online: hostlink.online(j.id), share: 'joined', os: j.info ? `${j.info.os}/${j.info.arch}` : null, notReady: hostlink.readiness(j), jobs: hostlink.jobKinds(j), notReadyTask: hostlink.readiness(j, 'task'), harnesses: hostlink.harnessesOf(j).map((h) => ({ id: h.id, ok: h.ok, ...(h.why ? { why: h.why } : {}), ...(h.note ? { note: h.note } : {}) })), engines: hostlink.enginesOf(j.caps).filter((e) => e.found).map((e) => ({ id: e.id, version: e.version, signedIn: e.signedIn, ...(e.models.length ? { models: e.models.slice(0, 12) } : {}) })), harnessInventory: hostlink.harnessInventory(j).map((h) => ({ id: h.id, installed: h.installed, version: h.version, by: h.by })), guard: guardBrief(j) }));
     return { machines: [...own, ...joined] };
   }
   if (p === '/agent-api/host-workers' && method === 'POST') return spawn(caller, await body());
@@ -1663,7 +1707,17 @@ export async function screen(id: string, agent?: string, lines = 60) {
 
 export async function get(id: string, agent?: string, withScreen = false) {
   const w = need(id, agent);
-  return { ...view(w), ...(withScreen ? { screen: await screen(w.id, agent) } : {}) };
+  if (!withScreen) return view(w);
+  const text = await screen(w.id, agent);
+  return { ...view(w), screen: text, ...(await guardView(w, text)) };
+}
+
+/** HS1: what the guard did for a worker on a joined machine (its log there, denials in its output). */
+async function guardView(w: HostWorker, text: string) {
+  const j = joinedOf(w);
+  if (!j) return {};
+  const log = await joinedCall<any>(j, 'guardlog', { job: w.id, lines: 200 }, 10_000).catch(() => null);
+  return { guard: { events: guardEvents(log, text) } };
 }
 
 // ---------------------------------------------------------------- relays to the agent's inbox

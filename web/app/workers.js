@@ -481,6 +481,24 @@ function headSection(e, w) {
   };
 }
 
+// HS1: what the guard on a joined machine did for a host worker: how it ran, and each access it blocked (the guard's
+// log there: network refusals, denials in the output; best effort).
+function guardSection(events) {
+  const blocked = events.filter((x) => x.kind === 'file' || x.kind === 'network');
+  const head = events.filter((x) => x.kind === 'start' || x.kind === 'unguarded' || x.kind === 'error').at(-1);
+  return {
+    key: 'guard',
+    sig: JSON.stringify(events),
+    make: () =>
+      h('div', { class: 'section wk-guard', 'data-guard-events': String(blocked.length) },
+        h('h4', {}, blocked.length ? `Guard · ${blocked.length} blocked` : 'Guard'),
+        head ? h('div', { class: 'small muted' }, head.text) : null,
+        blocked.length
+          ? h('ul', { class: 'wk-guard-list', style: 'margin:4px 0 0;padding-left:0;list-style:none;display:grid;gap:4px' }, blocked.slice(-30).map((x) => h('li', { 'data-kind': x.kind }, h('span', { class: 'status-chip failed' }, x.kind === 'network' ? 'network' : 'file'), ' ', h('code', {}, x.text))))
+          : h('div', { class: 'small muted' }, 'Nothing blocked so far.')),
+  };
+}
+
 function messageForm(placeholder, url) {
   const msg = h('input', { class: 'text', placeholder, 'aria-label': placeholder });
   return h('form', { class: 'row msg-form', onsubmit: (e) => { e.preventDefault(); if (msg.value.trim()) api(url, { text: msg.value }).then(() => ((msg.value = ''), toast('Sent'))).catch((err) => alert(err.message)); } },
@@ -511,6 +529,7 @@ function workerPane(e0) {
         // A host worker's brief is in its full view: its outline until that is here.
         : host && !full && { key: 'brief', sig: 'loading', make: () => h('div', { class: 'section wk-brief loading', 'aria-busy': 'true' }, h('h4', {}, 'Task'), skeleton({ lines: 3 })) },
       w.progress?.length && progressSection(w),
+      host && w.guard?.events?.length && guardSection(w.guard.events),
     ]);
   };
   fill(e0.w);

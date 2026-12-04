@@ -57,6 +57,8 @@ export interface SpawnHostArgs {
   kind?: 'claude' | 'task';
   script?: string;
   timeout_s?: number;
+  // HS1: folders on the joined machine beyond its guard (one approval).
+  machine_folders?: { path: string; access?: 'rw' | 'ro' }[];
 }
 
 async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
@@ -78,6 +80,10 @@ async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
   }
 }
 
+// HS1: the machine folders a brief asks for, as the approval card says them.
+const folderAsks = (s: HostWorkerSpec) => (s.machine_folders?.length ? [`ALSO ON THE MACHINE (outside its guard): ${s.machine_folders.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')}`] : []);
+const askArg = (a: SpawnHostArgs) => (a.machine_folders?.length ? { machine_folders: a.machine_folders.map((f) => ({ path: String(f?.path ?? '').trim(), access: f?.access === 'ro' ? ('ro' as const) : ('rw' as const) })) } : {});
+
 const program = (s: HostWorkerSpec) => (s.engine ? `the engine ${s.engine}` : s.harness === 'codex' ? 'Codex' : s.harness === 'agy' ? 'Antigravity' : s.harness === 'local' ? 'Claude Code on the local model' : 'Claude Code');
 
 function approvalText(s: HostWorkerSpec) {
@@ -87,6 +93,7 @@ function approvalText(s: HostWorkerSpec) {
       `Machine: ${s.target}`,
       `Folder: ${s.folder} (copied there and back)`,
       `Timeout: ${s.timeout_s ?? 3600} s`,
+      ...folderAsks(s),
       '',
       `Task: ${s.task}`,
       '',
@@ -105,6 +112,7 @@ function approvalText(s: HostWorkerSpec) {
     s.engine ? `Engine: ${s.engine} (its harness on its model endpoint)` : `Model: ${s.model || (s.harness === 'local' ? 'the local model' : s.harness === 'agy' ? 'Antigravity default' : 'Codex default')} · effort ${s.harness === 'agy' ? agyRunEffort(s.model, s.effort) : s.effort}`,
   ];
   if (lifted.length) lines.push(`ALSO ALLOWED: ${lifted.join(', ')}`);
+  lines.push(...folderAsks(s));
   if (kept.length) lines.push(`Not allowed: ${kept.join(', ')}`);
   lines.push('', `Task: ${s.task}`);
   if (s.approach) lines.push('', `Approach: ${s.approach}`);
@@ -162,6 +170,7 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
     allow: [...new Set(a.allow ?? [])],
     ...(target !== 'master' ? { target } : {}),
     ...(a.engine ? { engine: a.engine.trim() } : a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? { harness: a.harness } : {}),
+    ...askArg(a),
   };
   // Straight to the launchpad: it starts the worker unless the user's settings want an approval for this brief.
   let why = '';
@@ -204,6 +213,7 @@ async function spawnTask(a: SpawnHostArgs, name: string) {
     kind: 'task',
     script: a.script,
     ...(a.timeout_s !== undefined ? { timeout_s: a.timeout_s } : {}),
+    ...askArg(a),
   };
   let why = '';
   try {
