@@ -1,7 +1,7 @@
 # Kriya One installer for Windows (PowerShell 5.1+ or pwsh 7; Docker Desktop, Podman, or else Docker Engine in WSL2):
 # one assistant in one container
 # (docs/kriya-one/INSTALL-ONE.md). The same options and behaviour as install.sh (Linux, macOS, WSL2):
-#   irm https://kriya-ai.web.app/install.ps1 | iex
+#   irm https://getkriya.in/install.ps1 | iex
 # (the Kriya portal; KRIYA_ONE_DOWNLOAD=<url> uses a mirror or a local copy for reach.sh)
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Upgrade
@@ -269,7 +269,7 @@ function Install-KriyaOne {
   $ErrorActionPreference = 'Stop'
   Set-StrictMode -Version 2
   $DefaultImage = 'ghcr.io/trueskillacademy/kriya-one:latest'
-  $DownloadBase = if ($env:KRIYA_ONE_DOWNLOAD) { $env:KRIYA_ONE_DOWNLOAD.TrimEnd('/') } else { 'https://kriya-ai.web.app' }
+  $DownloadBase = if ($env:KRIYA_ONE_DOWNLOAD) { $env:KRIYA_ONE_DOWNLOAD.TrimEnd('/') } else { 'https://getkriya.in' }
   $CosignId = '^https://github\.com/trueskillacademy/kriya-one/\.github/workflows/release\.yml@refs/tags/v'
   $OnWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
   $OnLinux = ($PSVersionTable.PSVersion.Major -ge 6) -and $IsLinux

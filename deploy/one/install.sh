@@ -1,7 +1,7 @@
 #!/bin/sh
 # Kriya One installer for Linux, macOS and Windows (WSL2): one assistant in one container (docs/kriya-one/INSTALL-ONE.md).
-#   curl -fsSL https://kriya-ai.web.app/install.sh | sh
-#   curl -fsSL https://kriya-ai.web.app/install.sh | sh -s -- --yes --memory 6g --share ~/Documents:docs:ro
+#   curl -fsSL https://getkriya.in/install.sh | sh
+#   curl -fsSL https://getkriya.in/install.sh | sh -s -- --yes --memory 6g --share ~/Documents:docs:ro
 # The downloads (this script, install.ps1, reach.sh and SHA256SUMS) come from the Kriya portal; KRIYA_ONE_DOWNLOAD=<url>
 # uses a mirror (or a local copy) instead.
 # Windows (PowerShell, Docker Desktop): deploy/one/install.ps1. Needs Docker (Docker Desktop, Docker Engine, OrbStack,
@@ -75,7 +75,7 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
   --no-share           no shared folders (with --upgrade: drops the saved ones)
 Afterwards the kriya-one command does all of this: kriya-one help.
 Env: KRIYA_ONE_IMAGE, KRIYA_DIR, KRIYA_ONE_YES, KRIYA_ONE_VERIFY=1 (cosign verify the image),
-     KRIYA_ONE_DOWNLOAD (the download base, default https://kriya-ai.web.app).
+     KRIYA_ONE_DOWNLOAD (the download base, default https://getkriya.in).
 EOF
 }
 
@@ -102,7 +102,7 @@ MOVED_FROM_IMAGES="ghcr.io/abhishekashokvkumar/kriya-one" # the mirror (release-
 CLI_REV=3
 CFGDIR="${XDG_CONFIG_HOME:-$HOME/.config}/kriya-one"
 # The public downloads (the Kriya portal): install.sh, install.ps1, reach.sh and SHA256SUMS.
-DOWNLOAD_BASE=${KRIYA_ONE_DOWNLOAD:-https://kriya-ai.web.app}
+DOWNLOAD_BASE=${KRIYA_ONE_DOWNLOAD:-https://getkriya.in}
 DOWNLOAD_BASE=${DOWNLOAD_BASE%/}
 # The engine setup's downloads (overridable for a mirror): Docker's install script and Homebrew's.
 GET_DOCKER=${KRIYA_ONE_GET_DOCKER:-https://get.docker.com}

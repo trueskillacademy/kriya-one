@@ -804,10 +804,10 @@ export function commands(b: string, code: string) {
   };
 }
 
-/** The Kriya portal that serves kriya-host.tgz and the binaries: $KRIYA_PORTAL_URL, else https://kriya-ai.web.app. */
+/** The Kriya portal that serves kriya-host.tgz and the binaries: $KRIYA_PORTAL_URL, else https://getkriya.in. */
 export function portalUrl() {
   const u = (process.env.KRIYA_PORTAL_URL || '').replace(/\/+$/, '');
-  return /^https?:\/\/[^\s'"`;|&$<>]+$/.test(u) ? u : 'https://kriya-ai.web.app';
+  return /^https?:\/\/[^\s'"`;|&$<>]+$/.test(u) ? u : 'https://getkriya.in';
 }
 
 export function builtTargets() {

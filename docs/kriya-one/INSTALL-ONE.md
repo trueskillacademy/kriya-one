@@ -28,7 +28,7 @@ irm https://getkriya.in/install.ps1 | iex
 & ([scriptblock]::Create((irm https://getkriya.in/install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
 ```
 
-The downloads come from the Kriya portal (`https://getkriya.in`, also at `https://kriya-ai.web.app`: install.sh, install.ps1, reach.sh and their
+The downloads come from the Kriya portal (`https://getkriya.in`, also at `https://getkriya.in`: install.sh, install.ps1, reach.sh and their
 `SHA256SUMS`). `KRIYA_ONE_DOWNLOAD=<url>` points the script at
 a mirror or a local copy.
 

@@ -8,7 +8,7 @@ import path from 'node:path';
 // replace itself: the kriya-one command on the host pulls the new image and recreates it with the saved options.
 
 const DEFAULT_IMAGE = 'ghcr.io/trueskillacademy/kriya-one:latest';
-const DOWNLOAD_BASE = (process.env.KRIYA_ONE_DOWNLOAD || 'https://kriya-ai.web.app').replace(/\/+$/, '');
+const DOWNLOAD_BASE = (process.env.KRIYA_ONE_DOWNLOAD || 'https://getkriya.in').replace(/\/+$/, '');
 const ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',

@@ -124,7 +124,7 @@ test('wsl: WSL not turned on: wsl --install -d Ubuntu --no-launch, then the rest
   assert.equal(r.code, 0, r.out);
   assert.ok(r.wsl.some((c) => c.join(' ') === '--install -d Ubuntu --no-launch'), JSON.stringify(r.wsl));
   assert.match(r.out, /needs a container engine\. It will turn on WSL2 with Ubuntu, then install Docker Engine inside it \(not Docker Desktop\)/);
-  assert.match(r.out, /Restart Windows, then run the same command again: irm https:\/\/kriya-ai\.web\.app\/install\.ps1 \| iex/);
+  assert.match(r.out, /Restart Windows, then run the same command again: irm https:\/\/getkriya\.in\/install\.ps1 \| iex/);
   assert.equal(dockerRuns(r).length, 0);
   assert.equal(shIdx(r, /get\.docker\.com/), -1, 'no Docker install before the restart');
   assert.equal(r.inWsl.length + r.desktop.length, 0);

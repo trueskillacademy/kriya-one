@@ -3,7 +3,7 @@
 Join this computer to Kriya as a machine its agents can work on, with one command (Node.js 18 or newer):
 
 ```sh
-npx -y https://kriya-ai.web.app/kriya-host.tgz join https://your-kriya.example ABCD-EFGH-JKLM --name desk
+npx -y https://getkriya.in/kriya-host.tgz join https://your-kriya.example ABCD-EFGH-JKLM --name desk
 ```
 
 Get the address and the one-time code in Kriya → Settings → Machines → Add machine. `join` trades the code for this
@@ -12,11 +12,11 @@ machine's own key (kept in `~/.kriya-host/config.json`, 0600) and installs a log
 connects out to Kriya. No root needed.
 
 ```sh
-npx -y https://kriya-ai.web.app/kriya-host.tgz status      # its settings and the service's state
-npx -y https://kriya-ai.web.app/kriya-host.tgz stop        # stop the service (it stays installed)
-npx -y https://kriya-ai.web.app/kriya-host.tgz start       # install or update and start it again
-npx -y https://kriya-ai.web.app/kriya-host.tgz update      # move to the newest kriya-host, restart the service
-npx -y https://kriya-ai.web.app/kriya-host.tgz uninstall   # remove the service and the machine key
+npx -y https://getkriya.in/kriya-host.tgz status      # its settings and the service's state
+npx -y https://getkriya.in/kriya-host.tgz stop        # stop the service (it stays installed)
+npx -y https://getkriya.in/kriya-host.tgz start       # install or update and start it again
+npx -y https://getkriya.in/kriya-host.tgz update      # move to the newest kriya-host, restart the service
+npx -y https://getkriya.in/kriya-host.tgz uninstall   # remove the service and the machine key
 ```
 
 This package is a small launcher with no dependencies. It downloads the static kriya-host binary for this computer

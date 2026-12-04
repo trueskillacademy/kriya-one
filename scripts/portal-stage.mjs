@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Kriya Host for the Kriya portal (https://kriya-ai.web.app; docs/KRIYA-HOST-NPX.md): everything it serves for
-// `npx -y https://kriya-ai.web.app/kriya-host.tgz …`, staged in one folder. No dependencies; nothing is uploaded.
+// Kriya Host for the Kriya portal (https://getkriya.in; docs/KRIYA-HOST-NPX.md): everything it serves for
+// `npx -y https://getkriya.in/kriya-host.tgz …`, staged in one folder. No dependencies; nothing is uploaded.
 //   node scripts/portal-stage.mjs [--bin-dir DIR] [--targets "linux/amd64 linux/arm64 …"] [--out DIR]   (npm run stage:portal)
 // <out> (default dist/portal/, gitignored):
 //   kriya-host.tgz, kriya-clicker.tgz      the launchers (npm pack of npm/kriya-host, npm/kriya-clicker; served at /)

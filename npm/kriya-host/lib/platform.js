@@ -3,7 +3,7 @@
 // running it. No dependencies: Node's fetch and crypto. npm/kriya-clicker/lib/platform.js is the same file (a test
 // checks that they don't drift apart). See docs/KRIYA-HOST-NPX.md.
 //
-// The portal (https://kriya-ai.web.app, or $KRIYA_PORTAL_URL):
+// The portal (https://getkriya.in, or $KRIYA_PORTAL_URL):
 //   /host/latest.json                              {"version": "0.4.0"}: the newest kriya-host (`update` moves to it)
 //   /host/<version>/SHA256SUMS                     sha256sum's format: "<64 hex>  kriya-host-linux-arm64"
 //   /host/<version>/kriya-host-<os>-<arch>[.exe]   host/build.sh's names: os linux|darwin|windows, arch amd64|arm64
@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const DEFAULT_PORTAL = 'https://kriya-ai.web.app';
+export const DEFAULT_PORTAL = 'https://getkriya.in';
 
 /** node's process.platform-process.arch → host/build.sh's target. */
 export const PLATFORMS = Object.freeze({
@@ -55,7 +55,7 @@ export function checkUrl(u) {
   throw new PlatformError(`refusing ${url.protocol}//${url.host}: kriya-host is downloaded over https only (http only from 127.0.0.1 or localhost)`);
 }
 
-/** The portal's base URL: $KRIYA_PORTAL_URL, else https://kriya-ai.web.app (no trailing slash). */
+/** The portal's base URL: $KRIYA_PORTAL_URL, else https://getkriya.in (no trailing slash). */
 export function portalBase(env = process.env) {
   return checkUrl(env.KRIYA_PORTAL_URL || DEFAULT_PORTAL).href.replace(/\/+$/, '');
 }

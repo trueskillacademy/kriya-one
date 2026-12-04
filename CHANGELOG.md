@@ -15,6 +15,12 @@
   the frame's width, so a tall one scrolls; a click fits it to the screen. A URL item that names this panel's own
   address in full gets the same viewers for an image or a PDF, and scrolls (R22, D18).
 
+### getkriya.in
+
+- The installers, the update check, Kriya Host's npx join command and the npx launchers (kriya-host, kriya-clicker)
+  download from **https://getkriya.in** (release-identity.json `portal`; was https://kriya-ai.web.app). The portal
+  serves the same files at both names, so installs from before keep updating from the old one.
+
 ### VS Code
 
 - After Kriya restarts with a panel open, VS Code no longer falls back silently to the panel's port (where it can't
