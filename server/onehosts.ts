@@ -333,6 +333,16 @@ export async function guard(id: string, b: any) {
   }
 }
 
+/** HS1 rollout: update Kriya Host on a machine (a task job there runs the install command without --join). */
+export async function updateHost(id: string) {
+  const m = await need();
+  try {
+    return await m.hostlink.updateHost({ id: USER_ID, login: 'owner' } as any, id);
+  } catch (e) {
+    apiError(e);
+  }
+}
+
 export async function rename(id: string, label: unknown) {
   const m = await need();
   try {

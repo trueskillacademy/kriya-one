@@ -7,6 +7,9 @@
 //     password stores, Kriya Host's own keys); confirmed with a warning, a red badge on the machine;
 //   - "Run unguarded" (unguarded): host workers there run with no guard at all, only by the owner's explicit choice
 //     (the machine can't guard: native Windows, no bubblewrap or Landlock, an older Kriya Host).
+//   - "Guard pending" (pending): a machine joined before the guard existed (0.4.11), with an older Kriya Host: its host
+//     workers keep running unguarded, a yellow badge says so, and "Update Kriya Host" updates it there; once it reports
+//     the guard, the guard is on by itself (hostlink.settleGuard). Machines joined from 0.4.11 on start guard-required.
 // policyFor() turns the settings into what Kriya Host gets with each start (`guard`), or refuses to start a worker the
 // machine can't guard. A brief can ask for one more folder (machine_folders): that needs one approval (extraFolders).
 // What the guard denied (Kriya Host's guard log, and denials in the worker's output) is shown on the worker's page.
@@ -20,6 +23,8 @@ export type GuardSettings = {
   network: GuardNetwork;
   unguarded: boolean;
   updatedAt: string | null;
+  // The rollout (hostlink.ts migrateGuard): joined before the guard, still waiting for a Kriya Host that has it.
+  pending?: true;
 };
 
 /** What a machine reports (host/sandbox.go GuardInfo). Absent: an older Kriya Host, which can't guard. */
@@ -66,6 +71,7 @@ export function cleanGuard(raw: any): GuardSettings {
     network: (['off', 'model', 'full'] as const).includes(raw.network) ? raw.network : 'model',
     unguarded: raw.unguarded === true,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt.slice(0, 40) : null,
+    ...(raw.pending === true ? { pending: true as const } : {}),
   };
 }
 
@@ -86,6 +92,8 @@ export function applyGuard(cur: GuardSettings, b: any): GuardSettings {
   }
   if (b?.allowAll !== undefined) next.allowAll = b.allowAll === true;
   if (b?.unguarded !== undefined) next.unguarded = b.unguarded === true;
+  // "Require the guard now": the owner ends the rollout's grace; only the migration ever sets it.
+  if (b?.pending === false) delete next.pending;
   const both = next.rw.filter((p) => next.ro.includes(p));
   if (both.length) throw new Error(`${both[0]} is both read-write and read-only`);
   next.updatedAt = new Date().toISOString();
@@ -116,6 +124,10 @@ export function guardStatus(m: { label: string; caps?: { guard?: GuardCaps } | n
   const caps = m.caps?.guard;
   const backend = caps?.available ? caps.backend : null;
   if (g.unguarded) return { state: 'unguarded' as const, badge: 'red' as const, label: 'Unguarded', line: `Host workers on ${m.label} run unguarded (the owner’s choice).`, backend, settings: g, caps: caps ?? null };
+  if (g.pending && !caps?.available) {
+    const why = !caps ? `${m.label} runs an older Kriya Host without the guard` : `${m.label}’s Kriya Host can’t guard here yet (${caps.reason || 'no sandbox'})`;
+    return { state: 'pending' as const, badge: 'yellow' as const, label: 'Guard pending: update Kriya Host', line: `${why}: its host workers keep running unguarded, as before, until you update Kriya Host there; the guard then turns on by itself.`, backend: null, settings: g, caps: caps ?? null };
+  }
   if (!caps?.available) {
     const why = !caps ? `${m.label} runs an older Kriya Host without the guard: update Kriya Host there` : caps.reason || 'no sandbox here';
     return { state: 'unavailable' as const, badge: 'amber' as const, label: 'Guard unavailable', line: `${why}. Host workers can’t start there until it can guard them, or you choose “Run unguarded”.`, backend: null, settings: g, caps: caps ?? null };
@@ -157,7 +169,7 @@ export const extraFolders = (g: GuardSettings | null | undefined, asks: FolderAs
  */
 export function policyFor(m: Parameters<typeof guardStatus>[0], asks: FolderAsk[] = []): GuardPolicy {
   const st = guardStatus(m);
-  if (st.state === 'unguarded') return { mode: 'unguarded' };
+  if (st.state === 'unguarded' || st.state === 'pending') return { mode: 'unguarded' };
   if (st.state === 'unavailable') throw new Error(`the guard is unavailable on ${m.label}: ${st.line}`);
   const g = st.settings;
   if (g.network !== 'full' && st.caps && !st.caps.network) throw new Error(`${m.label} can’t limit the network (${st.caps.reason}): set its network to “full” in Settings → Devices → Machines, or update its kernel`);

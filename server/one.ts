@@ -1591,6 +1591,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // HS1: the guard's settings for host workers on a machine (onehosts.ts guard, hosts/guard.ts).
     const gm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/guard$/);
     if (gm && method === 'POST') return ctx.json(res, 200, await oneHosts.guard(gm[1]!, await ctx.readJson(req))), true;
+    // HS1 rollout: Update Kriya Host on a machine joined before the guard (one click; onehosts.ts updateHost).
+    const um = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/update-host$/);
+    if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!)), true;
     // Computer control per machine (server/onecomputer.ts, item B4): the switch, and Stop now.
     const ccm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/computer(-stop)?$/);
     if (ccm && method === 'POST') {

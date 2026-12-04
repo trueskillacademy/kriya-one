@@ -11,7 +11,8 @@ const ALLOW_ALL_WARNING =
 const UNGUARDED_WARNING =
   'Host workers on this machine will run with no guard at all: every folder, the SSH keys and credentials too, and the full network. Choose it only for a machine you would hand to the worker anyway.';
 
-const STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'down', unavailable: 'warn' };
+// pending (HS1 rollout): joined before the guard, an older Kriya Host: running unguarded until it is updated (yellow).
+const STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'down', unavailable: 'warn', pending: 'warn' };
 
 /** The badge by the machine's name: green Guarded, red Allow everything / Unguarded, amber Guard unavailable. */
 export function guardBadge(mc) {
@@ -79,6 +80,29 @@ export function guardBox(mc, ctx) {
     if (on && !(await confirm({ title: `Run host workers on ${mc.label} unguarded?`, message: UNGUARDED_WARNING, ok: 'Run unguarded', danger: true }))) return;
     await save({ unguarded: on }, on ? `${mc.label}: host workers run unguarded.` : `${mc.label}: host workers run inside the guard again.`)(e);
   };
+  const updateHost = async (e) => {
+    await busy(e.currentTarget ?? e.target, async () => {
+      try {
+        await api(`/api/one/machines/${mc.id}/update-host`, {});
+        await ctx.refresh();
+        ctx.say(`Updating Kriya Host on ${mc.label}: the guard turns on when it reports back (a minute or two).`, 'ok');
+      } catch (err) {
+        ctx.say(err.message, 'err');
+      }
+    });
+  };
+  // HS1 rollout: a machine joined before the guard. One click updates Kriya Host there; or the guard can be required now.
+  const pendingBox = () =>
+    h(
+      'div',
+      { class: 'mc-g-sec', 'data-guard-pending': '' },
+      h('p', { class: 'small note', role: 'note' }, mc.hostUpdate ? `Updating Kriya Host on ${mc.label} (started ${new Date(mc.hostUpdate.at).toLocaleTimeString()}). Its host workers run unguarded until it reports the guard.` : `${mc.label} was joined before the guard. Its host workers still run as before, without it. Update Kriya Host there and the guard turns on by itself.`),
+      h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+        button({ label: mc.hostUpdate ? 'Update Kriya Host again' : 'Update Kriya Host', variant: 'primary', size: 'sm', icon: 'refresh-cw', attrs: { name: 'guard-update-host' }, disabled: !mc.online, onClick: updateHost }),
+        button({ label: 'Require the guard now', size: 'sm', attrs: { name: 'guard-require' }, onClick: save({ pending: false }, `${mc.label}: host workers need the guard now (refused until Kriya Host there has it).`) }),
+      ),
+      mc.online ? null : h('span', { class: 'muted small' }, `${mc.label} is offline: update it when it is back.`),
+    );
   const caps = g.caps;
   const always = caps?.blocked ?? [];
   return h(
@@ -93,6 +117,7 @@ export function guardBox(mc, ctx) {
         : null,
       g.state === 'allow-all' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, ALLOW_ALL_WARNING) : null,
       g.state === 'unguarded' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, UNGUARDED_WARNING) : null,
+      g.state === 'pending' ? pendingBox() : null,
       h('div', { class: 'mc-g-sec' }, h('span', { class: 'small' }, h('b', {}, 'Folders'), h('span', { class: 'muted' }, ' · every worker gets its job folder (read-write), the harness and its runtime (read-only) and a private tmp; the rest of the machine is hidden.')),
         s.rw.length + s.ro.length + s.blocked.length ? h('ul', { class: 'mc-g-list' }, [...s.rw.map((p) => folderRow(p, 'rw')), ...s.ro.map((p) => folderRow(p, 'ro')), ...s.blocked.map((p) => folderRow(p, 'blocked'))]) : h('span', { class: 'muted small' }, 'No more folders: the job folder only.'),
         h('div', { class: 'row mc-g-add' }, $path, $access, button({ label: 'Add', size: 'sm', icon: 'plus', attrs: { name: 'guard-folder-add' }, onClick: addFolder })),

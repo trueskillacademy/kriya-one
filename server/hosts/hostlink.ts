@@ -18,7 +18,7 @@ import * as users from './users.ts';
 import type { User } from './users.ts';
 import { cleanLaunchpadHeal, type LaunchpadHeal } from './heal.ts';
 import { cleanClickerCaps, clickerGone, clickerIn, type ClickerCaps } from './hostclicker.ts';
-import { applyGuard, cleanGuard, cleanGuardCaps, guardStatus, type GuardCaps, type GuardSettings } from './guard.ts';
+import { applyGuard, cleanGuard, cleanGuardCaps, DEFAULT_GUARD, guardStatus, type GuardCaps, type GuardSettings } from './guard.ts';
 
 // Kriya Host: machines that join this install with one command and then connect OUTWARD to the launchpad (a WebSocket
 // over the launchpad's own HTTPS address; no ssh, no inbound port on the machine). docs/HOST.md has the whole design.
@@ -227,7 +227,8 @@ export type Joined = {
   info: Info | null;
   caps: Caps | null;
   lastSeen: string | null;
-  // HS1: the guard's settings for host workers there (guard.ts); absent on older records: the defaults (guard on).
+  // HS1: the guard's settings for host workers there (guard.ts). Written at join; a record from before the guard has
+  // none and is migrated to "guard pending" when loaded (migrateGuard).
   guard?: GuardSettings;
 };
 
@@ -261,7 +262,37 @@ function load(): State {
     console.error(`launchpad: ${file()}: ${(e as Error).message}`);
   }
   mtime = m;
+  if (migrateGuard(state)) save();
   return state;
+}
+
+/**
+ * HS1 rollout: the machines joined before the guard (no guard settings on their record) run an older Kriya Host, which
+ * can't guard. Requiring the guard there would stop all their host workers the moment Kriya One updates. So they
+ * move to "guard pending": their workers keep running unguarded (a yellow badge says so) until Kriya Host is updated
+ * there (Update Kriya Host), and the guard turns on by itself once it reports it (settleGuard). Machines joined from
+ * now on get guard settings at join: guard required.
+ */
+function migrateGuard(s: State) {
+  let n = 0;
+  for (const m of s.machines) {
+    if (m.guard && typeof m.guard === 'object') continue;
+    m.guard = { ...DEFAULT_GUARD, pending: true, updatedAt: now() };
+    n++;
+    users.audit('host', 'host.guard-pending', { machine: m.id, why: 'joined before the guard: runs unguarded until Kriya Host is updated there' });
+  }
+  return n > 0;
+}
+
+/** HS1 rollout: a pending machine whose Kriya Host now reports the guard: the guard is on from now on. */
+export function settleGuard(m: Joined) {
+  if (!m.guard?.pending || !m.caps?.guard?.available) return false;
+  const { pending: _, ...rest } = m.guard;
+  m.guard = { ...rest, updatedAt: now() };
+  hostUpdates.delete(m.id);
+  save();
+  users.audit('host', 'host.guard-on', { machine: m.id, backend: m.caps.guard.backend, why: 'Kriya Host there reports the guard' });
+  return true;
 }
 
 function save() {
@@ -338,7 +369,7 @@ export function join(body: any, ip: string) {
   let id = base;
   for (let i = 2; s.machines.some((m) => m.id === id); i++) id = `${base}-${i}`.slice(0, 32);
   const key = `kh_${crypto.randomBytes(32).toString('base64url')}`;
-  const m: Joined = { id, label: c.label || info?.hostname || id, owner: c.owner, users: c.users, keyHash: sha(key), createdAt: now(), revokedAt: null, sudo: false, info, caps: null, lastSeen: null };
+  const m: Joined = { id, label: c.label || info?.hostname || id, owner: c.owner, users: c.users, keyHash: sha(key), createdAt: now(), revokedAt: null, sudo: false, info, caps: null, lastSeen: null, guard: { ...DEFAULT_GUARD } };
   c.usedAt = now();
   c.machine = id;
   s.machines.push(m);
@@ -455,6 +486,8 @@ export function view(m: Joined, jobs = 0) {
     harnesses: harnessesOf(m),
     harnessInventory: harnessInventory(m),
     guard: guardStatus(m),
+    // HS1 rollout: "Update Kriya Host" was clicked (until the machine reports the guard, or 15 minutes).
+    hostUpdate: hostUpdateOf(m.id),
   };
 }
 
@@ -646,6 +679,8 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
     if (msg.t !== 'result' && !active(m.id)) return; // the watcher closes it (after stopping its jobs)
     if (msg.t === 'hello') {
       touch(m.id, { info: cleanInfo(msg.info), caps: cleanCaps(msg.caps) });
+      const mh = active(m.id);
+      if (mh) settleGuard(mh);
       publish();
     } else if (msg.t === 'caps') {
       // Only what doesn't change all the time (load, free memory) is news for the UI.
@@ -655,7 +690,8 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
       const changed = steady(mm?.caps) !== steady(caps);
       if (mm) mm.caps = caps;
       touch(m.id);
-      if (changed) publish();
+      if (mm && settleGuard(mm)) publish();
+      else if (changed) publish();
     } else if (msg.t === 'clicker') {
       clickerIn(m.id, msg.ev); // a presenter button (hostclicker.ts: cleaned, rate-limited, to Kriya One's panels)
     } else if (msg.t === 'result' && typeof msg.id === 'number') {
@@ -860,6 +896,50 @@ export function update(actor: User | 'cli', id: string, b: any) {
   users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, network: m.guard!.network, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
+}
+
+// ---------------------------------------------------------------- Update Kriya Host (one click, HS1 rollout)
+
+const hostUpdates = new Map<string, { at: number; job: string }>();
+const hostUpdateOf = (id: string) => {
+  const u = hostUpdates.get(id);
+  return u && Date.now() - u.at < 15 * 60_000 ? { at: new Date(u.at).toISOString(), job: u.job } : null;
+};
+
+/**
+ * The command that updates Kriya Host on a machine in place (docs/HOST.md: the install command without --join updates
+ * the binary and restarts the service; its jobs keep running), from this Kriya One's own address as the machine knows
+ * it; for several Kriya Ones on one machine, this one's Kriya Host folder and service (onehosts.ts instanceCommands).
+ */
+export function updateCommand(m: Joined, name = process.env.KRIYA_ONE_NAME ?? '') {
+  const b = (m.info?.url ?? '').replace(/\/+$/, '');
+  if (!b) throw new HostError(`${m.label} hasn't said which Kriya address it uses: run the install command from Settings → Machines there`, 409);
+  const named = /^[a-z0-9][a-z0-9-]{0,30}$/.test(name) && name !== 'assistant';
+  const env = named ? { KRIYA_HOST_HOME: `~/.kriya-host-${name}`, KRIYA_HOST_UNIT: `kriya-host-${name}`, KRIYA_HOST_LAUNCHPAD_HEAL: 'off' } : {};
+  const win = m.info?.os === 'windows';
+  const root = m.info?.root || '';
+  const folder = root ? (win ? `${root.replace(/[\\/]+$/, '')}\\.kriya-host-update` : `${root.replace(/\/+$/, '')}/.kriya-host-update`) : '';
+  if (win) {
+    const ps = Object.entries(env).map(([k, v]) => `$env:${k}="${v.replace(/^~\//, '$HOME/')}"; `).join('');
+    return { shell: 'powershell' as const, folder, script: `${ps}& ([scriptblock]::Create((irm ${b}/host/install.ps1)))` };
+  }
+  const sh = Object.entries(env).map(([k, v]) => `${k}=${v} `).join('');
+  return { shell: 'sh' as const, folder, script: `curl -fsSL ${b}/host/install.sh | ${sh}sh` };
+}
+
+/** Update Kriya Host there now: the update command as a task job on the machine (every Kriya Host with task jobs). */
+export async function updateHost(actor: User | 'cli', id: string) {
+  const m = active(id);
+  if (!m) throw new HostError(`no machine ${id}`, 404);
+  if (!conns.has(id)) throw new HostError(`${m.label} is offline: update Kriya Host when it is back, or run the install command there`, 503);
+  const u = updateCommand(m);
+  if (!m.caps?.jobs?.includes('task') || !u.folder) throw new HostError(`${m.label}’s Kriya Host is too old to update itself from here: run this there: ${u.script}`, 409);
+  const job = `hwupd${crypto.randomBytes(5).toString('hex')}`;
+  await call(id, 'task', { job, folder: u.folder, script: u.script, timeoutS: 900 }, 30_000);
+  hostUpdates.set(id, { at: Date.now(), job });
+  users.audit(actor, 'host.update-kriya-host', { machine: id, job, from: m.info?.version ?? null });
+  publish();
+  return { ok: true, job, command: u.script };
 }
 
 // Supplied by hostworkers.ts (no import cycle): stop the jobs of a revoked machine, count the active ones.
