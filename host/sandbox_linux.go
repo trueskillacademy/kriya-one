@@ -33,6 +33,9 @@ import (
 	"unsafe"
 )
 
+// oPath: O_PATH (Linux 2.6.39+), 010000000 on amd64 and arm64 alike; Go's syscall package defines it on arm64 only.
+const oPath = 0x200000
+
 const (
 	sysLandlockCreateRuleset = 444
 	sysLandlockAddRule       = 445
@@ -267,7 +270,7 @@ func applyLandlock(pl *guardPlan, netPorts ...int) error {
 	}
 	defer syscall.Close(int(fd))
 	for _, r := range landlockRules(pl) {
-		f, err := syscall.Open(r.Path, syscall.O_PATH|syscall.O_CLOEXEC, 0)
+		f, err := syscall.Open(r.Path, oPath|syscall.O_CLOEXEC, 0)
 		if err != nil {
 			continue // gone: nothing to allow
 		}
