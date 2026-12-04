@@ -453,7 +453,7 @@ Any wireless presenter works. The default buttons:
 |---|---|
 | press (Tab) | talk to the assistant; press again to send |
 | double press | answer the item on screen (“approve …” approves; anything else requests those changes) |
-| ▲ / ▼ | previous / next canvas tab (in Review mode: scroll) |
+| ▲ / ▼ | previous / next canvas tab (in Review mode: scroll; also images and PDFs) |
 | hold ▲ | say the last spoken reply again, or stop speaking |
 | hold ▼ | cancel: the recording, then the speech, then the current turn (a Norwii through Kriya Host: Review mode on / off) |
 

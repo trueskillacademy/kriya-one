@@ -8,6 +8,13 @@
   Clicker…. Settings → Clicker lists the clicker's buttons only: the keyboard's keys (F8 …) are the shortcuts', with a
   **Keyboard shortcuts…** button there (KB6).
 
+### Clicker
+
+- Review mode: the clicker's scroll (a page for ▲ ▼, half a page twice quickly or held) moves image items too, not only
+  pages: an image of the canvas shows in a small viewer of the panel's (`web/imageview.html`, like PDFs in pdf.js) at
+  the frame's width, so a tall one scrolls; a click fits it to the screen. A URL item that names this panel's own
+  address in full gets the same viewers for an image or a PDF, and scrolls (R22, D18).
+
 ### VS Code
 
 - After Kriya restarts with a panel open, VS Code no longer falls back silently to the panel's port (where it can't

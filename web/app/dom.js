@@ -26,6 +26,8 @@ export function h(tag, attrs = {}, ...children) {
 export const fileUrl = (p) => `/files?path=${encodeURIComponent(p)}`;
 /** The bundled pdf.js viewer (web/pdfview/) for a PDF of this panel. */
 export const pdfViewer = (url, name) => `/ui/pdfview/index.html?src=${encodeURIComponent(url)}&name=${encodeURIComponent(name)}`;
+/** The image viewer (web/imageview.html, R22): a tall image at the frame's width, scrolled like a page. */
+export const imageViewer = (url, name) => `/ui/imageview.html?src=${encodeURIComponent(url)}&name=${encodeURIComponent(name)}`;
 /** Where a link to a file opens: a PDF in the bundled viewer, anything else as it is. */
 export const fileLink = (p) => (/\.pdf$/i.test(p) ? pdfViewer(fileUrl(p), p.split('/').pop()) : fileUrl(p));
 export const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

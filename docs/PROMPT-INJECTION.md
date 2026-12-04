@@ -66,6 +66,10 @@ Canvas pages and tool apps no longer share the panel's origin. `server/canvasori
   also the fallback when the canvas origin doesn't answer (a proxy that doesn't serve its port): pages still work
   through the bridge, without the microphone, camera, clipboard reading or a real `localStorage` (the bridge keeps
   one on the server).
+- **PDFs and images of this panel are shown by the panel's own viewers**, not as pages: a PDF in the bundled pdf.js
+  (`web/pdfview/`, `isEvalSupported: false`), an image in `web/imageview.html` (0.4.11 R22: an `<img>`, so neither an
+  image nor an SVG runs a script). Both take only a file of their own origin (`?src=`), so they are no way to show
+  another site's; they are the panel's origin so that the clicker's scroll reaches them (`web/pagescroll.js`).
 
 | Way in | What stops it |
 |---|---|

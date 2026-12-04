@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image</title>
+<!-- The image viewer of the canvas (web/app/canvas.js viewable, 0.4.11 R22), the PDF viewer's sibling (web/pdfview/):
+     imageview.html?src=<same-origin URL of the image>&name=<file name>. The image at the frame's width (never wider
+     than it is), so a tall one (a full-page screenshot, a long infographic) scrolls like a page, and the clicker's
+     scroll in review mode moves it (this page is the panel's own origin: web/pagescroll.js reaches it). Click: the
+     whole image on the screen, and back. Brand tokens from /api/brand; light and dark follow the colour scheme. -->
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; }
+  body { background: var(--ts-surface-sunken, #EEF1F8); color: var(--ts-text, #0B1433); font: 14px/1.4 var(--ts-font-sans, system-ui, sans-serif); }
+  header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--ts-surface, #fff); border-bottom: 1px solid var(--ts-border, #D5DBEA); }
+  #name { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #msg { color: var(--ts-text-muted, #5B6478); white-space: nowrap; font-size: 13px; }
+  #msg.bad { color: var(--ts-danger, #C8323B); white-space: normal; }
+  .grow { flex: 1; }
+  [hidden] { display: none !important; }
+  a.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--ts-border-strong, #B9C2D6); background: var(--ts-surface, #fff); color: var(--ts-text, #0B1433); font-weight: 550; text-decoration: none; white-space: nowrap; }
+  a.btn:hover { border-color: var(--ts-primary, #112672); }
+  a.btn svg { width: 16px; height: 16px; }
+  main { display: flex; justify-content: center; padding: 14px; }
+  main img { display: block; max-width: 100%; height: auto; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); cursor: zoom-out; }
+  body.fit main { height: calc(100vh - 47px - 28px); }
+  body.fit main img { max-height: 100%; width: auto; object-fit: contain; cursor: zoom-in; }
+</style>
+</head>
+<body>
+<header>
+  <span id="name">Image</span><span id="msg">Loading…</span>
+  <!-- Download on the left: review mode's own controls sit at the top right (web/app/review-mode.js). -->
+  <a class="btn" id="download" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></svg>Download</a><span class="grow"></span>
+</header>
+<main><img id="img" alt=""></main>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const $msg = document.getElementById('msg');
+const $img = document.getElementById('img');
+const say = (t, bad = false) => (($msg.textContent = t), $msg.classList.toggle('bad', bad));
+
+fetch('/api/brand').then((r) => (r.ok ? r.json() : Promise.reject())).then((b) => [b.tokens, b.accentCss]).catch(() => ['/brand/tokens.css'])
+  .then((hrefs) => { for (const href of hrefs.filter(Boolean)) document.head.prepend(Object.assign(document.createElement('link'), { rel: 'stylesheet', href })); });
+
+// Only an image of this site: the viewer is no way to show other sites' files.
+let src = null;
+try {
+  const u = new URL(q.get('src') ?? '', location.href);
+  if (u.origin === location.origin) src = u;
+} catch {}
+const name = q.get('name') || decodeURIComponent(src?.pathname.split('/').pop() || 'image');
+document.title = name;
+document.getElementById('name').textContent = name;
+$img.alt = name;
+const $dl = document.getElementById('download');
+if (src) {
+  $dl.href = src.href;
+  $dl.download = name;
+} else $dl.hidden = true;
+
+if (!src) say('No image to show', true);
+else {
+  $img.addEventListener('load', () => (say(`${$img.naturalWidth} × ${$img.naturalHeight}`), (document.body.dataset.ready = 'true')), { once: true });
+  $img.addEventListener('error', () => (say('Could not show this image', true), (document.body.dataset.ready = 'error')), { once: true });
+  $img.src = src.href;
+  $img.addEventListener('click', () => document.body.classList.toggle('fit'));
+}
+</script>
+</body>
+</html>
