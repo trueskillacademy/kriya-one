@@ -31,7 +31,7 @@ export const imageViewer = (url, name) => `/ui/imageview.html?src=${encodeURICom
 /** Where a link to a file opens: a PDF in the bundled viewer, anything else as it is. */
 export const fileLink = (p) => (/\.pdf$/i.test(p) ? pdfViewer(fileUrl(p), p.split('/').pop()) : fileUrl(p));
 export const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-export const isImage = (p) => /\.(png|jpe?g|gif|webp|svg)$/i.test(p);
+export const isImage = (p) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(p);
 
 /** The first sentence or two of a Markdown reply, for when the master didn't give a SAY line. */
 export function gist(text) {

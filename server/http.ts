@@ -71,6 +71,7 @@ const TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.avif': 'image/avif',
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
   '.mp4': 'video/mp4',
@@ -136,7 +137,28 @@ function injectBridge(html: string) {
   return BRIDGE_TAG + html;
 }
 
-function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, opts: { bridge?: boolean; download?: boolean; cache?: string; token?: string; sandbox?: boolean } = {}) {
+// Image files on the PANEL's origin (0.4.11 R22: canvas images show there, in web/imageview.html, so the clicker's
+// scroll reaches them). Whatever the file holds (an SVG with a <script>, HTML named .png), it must never run a script
+// with the panel's origin: only these types count as images, they are sent with nosniff and a sandbox with no scripts
+// and no loads, and an SVG is never a document there (panelImage below: a navigation to one opens the image viewer).
+const PANEL_IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml' };
+export const PANEL_IMAGE_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+export const panelImageType = (file: string) => PANEL_IMAGE_TYPES[path.extname(file).toLowerCase()] ?? null;
+
+/**
+ * An image file asked for on the panel's own port: null when it may be sent (as an image: sendFile's panelImage), or
+ * where to send the browser instead. An SVG is a document only on the canvas origin: on the panel's origin it is an
+ * <img> (Sec-Fetch-Dest: image) or a download, and a navigation to it (typed, a new tab, another site's link, a frame)
+ * goes to the image viewer, which shows it as an <img>.
+ */
+export function panelImageAway(req: http.IncomingMessage, url: URL, file: string): string | null {
+  if (path.extname(file).toLowerCase() !== '.svg' || url.searchParams.has('download')) return null;
+  if (String(req.headers['sec-fetch-dest'] ?? '') === 'image') return null;
+  const own = url.pathname + url.search;
+  return `/ui/imageview.html?src=${encodeURIComponent(own)}&name=${encodeURIComponent(path.basename(file))}`;
+}
+
+function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, opts: { bridge?: boolean; download?: boolean; cache?: string; token?: string; sandbox?: boolean; panelImage?: boolean } = {}) {
   let st: fs.Stats;
   try {
     st = fs.statSync(file);
@@ -148,9 +170,16 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
     if (!fs.existsSync(index)) throw new HttpError(404, 'not found');
     return sendFile(req, res, index, opts);
   }
-  const type = TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+  const image = opts.panelImage ? panelImageType(file) : null;
+  const type = image ?? TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
   const headers: Record<string, string> = { 'content-type': type, 'cache-control': opts.cache ?? 'no-cache' };
   if (opts.download) headers['content-disposition'] = `attachment; filename="${path.basename(file).replace(/"/g, '')}"`;
+  if (image) {
+    // An image on the panel's origin: no script, no load, no sniffing it into a page (whatever the file holds).
+    headers['content-security-policy'] = PANEL_IMAGE_CSP;
+    headers['x-content-type-options'] = 'nosniff';
+    opts = { ...opts, bridge: false, sandbox: false };
+  }
   // A document anyone could have written (/files, /public) opens in an opaque origin too (canvasorigin.ts).
   if (opts.sandbox && /^(text\/html|image\/svg|application\/xml|text\/xml)/.test(type)) headers['content-security-policy'] = canvasOrigin.SANDBOX_CSP;
   if (opts.bridge && type.startsWith('text/html')) {
@@ -394,7 +423,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p.startsWith('/public/')) {
     const f = inside(paths.public, decodeURIComponent(p.slice('/public/'.length)));
     if (!f) throw new HttpError(404, 'not found');
-    return sendFile(req, res, f, { sandbox: true });
+    // (Fetched by outside services too, without Sec-Fetch-*: an image is sent script-free, not redirected.)
+    return sendFile(req, res, f, { sandbox: true, panelImage: side === 'panel' });
   }
 
   if (await brandRoute(req, res, url)) return;
@@ -478,6 +508,18 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   let m = p.match(/^\/canvas\/([\w-]+)\/v(\d+)(\/.*)?$/);
   if (m) {
     if (!m[3]) return void res.writeHead(301, { location: `${entered ? canvasOrigin.PREFIX + entered.token : ''}${p}/` }).end();
+    // An image file of the item on the panel's port (R22: web/imageview.html shows it there): script-free, and an SVG
+    // never a document here (panelImageAway). Pages and the rest go on as below.
+    if (side === 'panel' && panelImageType(m[3]) && !canvas.versionDir(m[1], Number(m[2]))?.backend) {
+      const v = canvas.versionDir(m[1], Number(m[2]));
+      const f = v ? inside(v.dir, decodeURIComponent(m[3])) : null;
+      if (!f) throw new HttpError(404, 'not found');
+      const svgDoc = path.extname(f).toLowerCase() === '.svg' && req.headers['sec-fetch-dest'] !== 'image' && !url.searchParams.has('download');
+      if (svgDoc && entered) throw new HttpError(403, 'an SVG opens in the panel’s image viewer');
+      const away = svgDoc ? panelImageAway(req, url, f) : null;
+      if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
+      return sendFile(req, res, f, { panelImage: true, download: url.searchParams.has('download') });
+    }
     const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
     if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
     res.setHeader('content-security-policy', canvasCsp({}, side === 'panel')); // no remote loads; opaque on the panel's port (csp.ts)
@@ -516,7 +558,11 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (p === '/files') {
     const f = allowedFile(url.searchParams.get('path') ?? '');
     if (!f) throw new HttpError(403, 'that file is outside the folders the UI may read');
-    return sendFile(req, res, f, { download: url.searchParams.has('download'), sandbox: true });
+    const img = side === 'panel' && panelImageType(f);
+    const away = img && !entered ? panelImageAway(req, url, f) : null;
+    if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
+    if (img && entered && path.extname(f).toLowerCase() === '.svg' && req.headers['sec-fetch-dest'] !== 'image' && !url.searchParams.has('download')) throw new HttpError(403, 'an SVG opens in the panel’s image viewer');
+    return sendFile(req, res, f, { download: url.searchParams.has('download'), sandbox: true, panelImage: !!img });
   }
 
   // ---- REST for the UI ----

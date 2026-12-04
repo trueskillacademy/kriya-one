@@ -70,6 +70,14 @@ Canvas pages and tool apps no longer share the panel's origin. `server/canvasori
   (`web/pdfview/`, `isEvalSupported: false`), an image in `web/imageview.html` (0.4.11 R22: an `<img>`, so neither an
   image nor an SVG runs a script). Both take only a file of their own origin (`?src=`), so they are no way to show
   another site's; they are the panel's origin so that the clicker's scroll reaches them (`web/pagescroll.js`).
+- **An image file on the panel's origin never runs a script** (0.4.11; `server/http.ts` `PANEL_IMAGE_CSP`,
+  `panelImageAway`): `/canvas/<item>/v<n>/<image>`, `/files?path=<image>` and `/public/<image>` on the panel's port
+  are sent only with an image type from an allow-list (PNG, JPEG, GIF, WebP, AVIF, SVG), `X-Content-Type-Options:
+  nosniff` and `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'`
+  (no scripts, no loads, an opaque origin), whatever the file holds (HTML named `.png` stays an image). An SVG is never
+  a document there: only an `<img>` (`Sec-Fetch-Dest: image`) or a download gets it; a navigation to it (typed, a new
+  tab, another site's link, a frame) goes to the image viewer, which shows it as an `<img>`. The canvas origin keeps
+  serving SVG pages in its sandbox as before. Red team: `test/injection/svgpanel-browser.test.ts`.
 
 | Way in | What stops it |
 |---|---|

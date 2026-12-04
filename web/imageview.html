@@ -56,7 +56,10 @@ document.getElementById('name').textContent = name;
 $img.alt = name;
 const $dl = document.getElementById('download');
 if (src) {
-  $dl.href = src.href;
+  // A download (the server sends it as an attachment: an SVG is never a page on the panel's origin).
+  const dl = new URL(src.href);
+  dl.searchParams.set('download', '1');
+  $dl.href = dl.href;
   $dl.download = name;
 } else $dl.hidden = true;
 
