@@ -5,14 +5,16 @@
 //       sets VERSION, package.json, package-lock.json, npm/*/package.json, the README's version badge and the /healthz
 //       literals of test/agent.test.ts and test/server.test.ts; turns CHANGELOG.md's "## Unreleased" into the release's section
 //       (a pre-release keeps "## Unreleased"). Commit that, then:
-//   npm run release [-- --dry-run] [--arch arm64|amd64] [--no-image] [--git-tag]
+//   npm run release [-- --dry-run] [--arch arm64|amd64] [--no-image] [--git-tag] [--sbom]
 //       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere),
 //       builds the image for this machine's arch from a clean detached worktree of HEAD (scripts/build-arch.sh),
 //       builds the control app (deploy/one/panel/build.sh → dist/panel/) and Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/), the architecture map of this version (scripts/arch-map.mjs →
 //       dist/architecture/: the portal's /docs/architecture/, scripts/portal.sh arch), and assembles the GitHub Release's assets in dist/release/:
 //       install.sh, install.ps1, reach.sh, kriya-one-panel-*, CHANGELOG.md and SHA256SUMS. --git-tag adds the
-//       annotated tag v<version> here (not pushed). --dry-run prints every step and changes nothing.
+//       annotated tag v<version> here (not pushed). --sbom (optional; needs syft) adds the SBOMs (scripts/sbom.sh:
+//       CycloneDX + SPDX of the source and of the image built here, kriya-one-<version>-{source,image-<arch>}.{cdx,spdx}.json)
+//       to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run prints every step and changes nothing.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -31,6 +33,7 @@ const { values: o } = parseArgs({
     'git-tag': { type: 'boolean', default: false },
     'allow-dirty': { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
+    sbom: { type: 'boolean', default: false },
   },
 });
 const dry = o['dry-run'];
@@ -140,7 +143,8 @@ run('sh', [file('deploy/one/panel/build.sh'), file('dist/panel')], { env: { ...p
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
 const assets = ['install.sh', 'install.ps1', 'reach.sh'];
-console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md, SHA256SUMS`);
+console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, SHA256SUMS`);
+if (dry && o.sbom) run('bash', [file('scripts/sbom.sh'), '--out', file('dist/release'), '--version', version, '--image', `docker:${id.image}/kriya-one:${version}-${o.arch}`]);
 if (!dry) {
   const out = file('dist/release');
   fs.rmSync(out, { recursive: true, force: true });
@@ -150,7 +154,17 @@ if (!dry) {
   if (panels.length !== 6) die(`dist/panel has ${panels.length} kriya-one-panel binaries, not 6`);
   for (const f of panels) fs.copyFileSync(file(`dist/panel/${f}`), path.join(out, f));
   fs.copyFileSync(file('CHANGELOG.md'), path.join(out, 'CHANGELOG.md'));
-  const names = [...assets, ...panels.sort()];
+  const sboms = [];
+  if (o.sbom) {
+    // The image of this arch when it was built here (scripts/build-arch.sh tags it <image>/kriya-one:<version>-<arch>).
+    const ref = `${id.image}/kriya-one:${version}-${o.arch}`;
+    const have = spawnSync('docker', ['image', 'inspect', ref], { stdio: 'ignore' }).status === 0;
+    if (!have) console.log(`release: --sbom: no local image ${ref}, so the source SBOM only`);
+    run('bash', [file('scripts/sbom.sh'), '--out', out, '--version', version, ...(have ? ['--image', `docker:${ref}`] : [])]);
+    sboms.push(...fs.readdirSync(out).filter((f) => /\.(cdx|spdx)\.json$/.test(f)).sort());
+    fs.rmSync(path.join(out, 'SBOM-SHA256SUMS'), { force: true }); // listed in SHA256SUMS below
+  }
+  const names = [...assets, ...panels.sort(), ...sboms];
   const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(out, f))).digest('hex');
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), names.map((n) => `${sha(n)}  ${n}\n`).join(''));
   process.stdout.write(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8'));

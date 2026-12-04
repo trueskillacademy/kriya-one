@@ -31,3 +31,4 @@ control; issues that need an attacker who already has the panel password or shel
 
 How Kriya One keeps secrets away from the sessions and treats outside content: [docs/PROMPT-INJECTION.md](docs/PROMPT-INJECTION.md),
 [docs/VAULT-SECURITY.md](docs/VAULT-SECURITY.md), and the "Security" notes in [ARCHITECTURE.md](ARCHITECTURE.md).
+SBOMs, vulnerability scanning and image signing: [docs/SECURITY-SUPPLY-CHAIN.md](docs/SECURITY-SUPPLY-CHAIN.md).

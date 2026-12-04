@@ -56,8 +56,16 @@ for ref in "${IMAGES[@]+"${IMAGES[@]}"}"; do
   mv "$tmp/i.cdx.json" "$OUT/$base.cdx.json"; mv "$tmp/i.spdx.json" "$OUT/$base.spdx.json"; rm -rf "$tmp"
   made+=("$base.cdx.json" "$base.spdx.json")
 done
-( cd "$OUT" && sha256sum "${made[@]}" > SBOM-SHA256SUMS )
+# SBOM-SHA256SUMS: this run's files, plus the lines of earlier runs into the same folder for other files (one run per
+# arch, then the source, end up in one list).
+(
+  cd "$OUT"
+  keep="$( [ -f SBOM-SHA256SUMS ] && awk -v made="$(printf '%s ' "${made[@]}")" 'BEGIN{n=split(made,m," "); for(i=1;i<=n;i++) skip[m[i]]=1} !($2 in skip)' SBOM-SHA256SUMS || true)"
+  { [ -n "$keep" ] && printf '%s\n' "$keep"; sha256sum "${made[@]}"; } | sort -k2 > SBOM-SHA256SUMS.new
+  mv SBOM-SHA256SUMS.new SBOM-SHA256SUMS
+)
 for f in "${made[@]}"; do
-  n="$(node -e 'console.log((JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).components||[]).length)' "$OUT/$f" 2>/dev/null || true)"
-  case "$f" in *.cdx.json) echo "sbom: $OUT/$f ($n components)" ;; *) echo "sbom: $OUT/$f" ;; esac
+  # Packages (components with a purl); CycloneDX from syft also lists the image's files as components.
+  n="$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).components||[];console.log(c.filter((x)=>x.purl).length+" packages, "+c.length+" components")' "$OUT/$f" 2>/dev/null || true)"
+  case "$f" in *.cdx.json) echo "sbom: $OUT/$f ($n)" ;; *) echo "sbom: $OUT/$f" ;; esac
 done

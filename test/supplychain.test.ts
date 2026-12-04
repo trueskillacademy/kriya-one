@@ -1,11 +1,14 @@
 // The supply chain (docs/SECURITY-SUPPLY-CHAIN.md): the lock file stays off the versions with known advisories that
-// 0.4.11 bumped past (all from @modelcontextprotocol/sdk), and scripts/sbom.sh's arguments.
+// 0.4.11 bumped past (all from @modelcontextprotocol/sdk), scripts/sbom.sh's arguments, and the severity counts of
+// scripts/ci-local.mjs --security (scripts/security-counts.mjs).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+// @ts-expect-error: a plain .mjs script, no types
+import { countSeverities, fmtCounts } from '../scripts/security-counts.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const lock = JSON.parse(fs.readFileSync(path.join(REPO, 'package-lock.json'), 'utf8'));
@@ -51,4 +54,21 @@ test('scripts/sbom.sh: --help, an unknown argument, nothing to do', () => {
   const missing = spawnSync('bash', [path.join(REPO, 'scripts/sbom.sh')], { encoding: 'utf8', env: { ...process.env, SYFT: '/nonexistent/syft' } });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /syft not found/);
+});
+
+test('security-counts: OSV groups (aliases once), npm audit metadata, Trivy findings; most severe first', () => {
+  const osv = {
+    results: [{ packages: [
+      { package: { name: 'cross-spawn' }, groups: [{ ids: ['GHSA-a', 'CVE-1'] }, { ids: ['GHSA-b'], max_severity: '7.5' }],
+        vulnerabilities: [{ id: 'GHSA-a', database_specific: { severity: 'CRITICAL' } }, { id: 'CVE-1' }, { id: 'GHSA-b' }] },
+      { package: { name: 'x' }, vulnerabilities: [{ id: 'GHSA-c', database_specific: { severity: 'MODERATE' } }] },
+    ] }],
+  };
+  assert.deepEqual(countSeverities('osv', osv), { critical: 1, high: 1, moderate: 1 });
+  assert.deepEqual(countSeverities('npm', { metadata: { vulnerabilities: { info: 0, low: 2, moderate: 0, high: 1, critical: 0, total: 3 } } }), { low: 2, high: 1 });
+  const trivy = { Results: [{ Vulnerabilities: [{ Severity: 'HIGH' }, { Severity: 'MEDIUM' }] }, { Target: 'no findings' }] };
+  assert.deepEqual(countSeverities('trivy', trivy), { high: 1, moderate: 1 });
+  assert.equal(fmtCounts({ low: 2, critical: 1, high: 0 }), '1 critical, 2 low');
+  assert.equal(fmtCounts({}), 'none');
+  assert.throws(() => countSeverities('nope', {}), /unknown scanner/);
 });

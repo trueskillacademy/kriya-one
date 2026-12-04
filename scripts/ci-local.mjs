@@ -8,6 +8,12 @@
 // 3. modern-web    the Modern Web Guidance legacy scan of web/ (the version ci.yml pins): findings are warnings
 // 4. tests         the whole suite under coverage (scripts/coverage.mjs run all: the load-aware runner, one merged
 //                  report, the baseline comparison as warnings), then the coverage floor (total lines)
+// 5. security     (advisory, only with --security or CI_LOCAL_SECURITY=1; never fails the run, never stamps or blocks a
+//                  stamp) OSV-Scanner on package-lock.json + the Go modules, npm audit of the production dependencies,
+//                  govulncheck on host/ and deploy/one/panel, and with --security-image REF (CI_LOCAL_SECURITY_IMAGE)
+//                  Trivy on that image (OS packages + app dependencies). Findings and missing scanners are warnings;
+//                  the JSON is in logs/security-*.json. Scanners from PATH, KRIYA_SECURITY_BIN first
+//                  (docs/SECURITY-SUPPLY-CHAIN.md: install them in user space).
 // Fails (exit 1) on a lint, Go or coverage-floor failure, or on a test file that failed and is not in
 // scripts/ci-known-failures.txt. A file that failed and is not known runs once more on its own: passing then, it is
 // reported as flaky under load (a warning, listed in the report), not hidden; --no-retry fails it at once.
@@ -24,10 +30,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { countSeverities, fmtCounts } from './security-counts.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
-const opt = { skip: new Set(), retry: true, floor: Number(process.env.CI_LOCAL_COVERAGE_FLOOR || 82), out: path.join(REPO, '.ci-local'), check: null };
+const opt = { skip: new Set(), retry: true, floor: Number(process.env.CI_LOCAL_COVERAGE_FLOOR || 82), out: path.join(REPO, '.ci-local'), check: null, security: process.env.CI_LOCAL_SECURITY === '1', securityImage: process.env.CI_LOCAL_SECURITY_IMAGE || '' };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--skip') for (const s of String(argv[++i] ?? '').split(',').filter(Boolean)) opt.skip.add(s);
@@ -35,8 +42,10 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--coverage-floor') opt.floor = Number(argv[++i]);
   else if (a === '--out') opt.out = path.resolve(argv[++i]);
   else if (a === '--check') opt.check = argv[++i];
+  else if (a === '--security') opt.security = true;
+  else if (a === '--security-image') (opt.security = true), (opt.securityImage = String(argv[++i] ?? ''));
   else {
-    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA]');
+    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA] [--security] [--security-image REF]');
     process.exit(2);
   }
 }
@@ -153,6 +162,50 @@ async function modernWeb() {
   }
 }
 
+// ---------------------------------------------------------------- 5. security (advisory)
+async function security() {
+  if (!opt.security) return step('security', null, 0, 'not asked (--security)');
+  const env = process.env.KRIYA_SECURITY_BIN ? { PATH: `${process.env.KRIYA_SECURITY_BIN}${path.delimiter}${process.env.PATH}` } : {};
+  const has = (t) => spawnSync('sh', ['-c', `command -v ${t}`], { env: { ...process.env, ...env }, stdio: 'ignore' }).status === 0;
+  const parts = [];
+  const warns = [];
+  const start = Date.now();
+  // Each scanner's JSON straight to logs/security-<name>.json (stdout only: their progress goes to stderr, the log).
+  const json = async (name, cmd, args) => {
+    const file = path.join(opt.out, 'logs', `security-${name}.json`);
+    await run(`security-${name}`, 'sh', ['-c', '"$0" "$@" > "$KRIYA_SECURITY_OUT"', cmd, ...args], { env: { ...env, KRIYA_SECURITY_OUT: file } });
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      warns.push(`${name}: no JSON (see logs/security-${name}.log)`);
+      return null;
+    }
+  };
+  if (has('osv-scanner')) {
+    const j = await json('osv', 'osv-scanner', ['scan', 'source', '-L', 'package-lock.json', '-L', 'host/go.mod', '-L', 'deploy/one/panel/go.mod', '--format', 'json']);
+    if (j) parts.push(`osv: ${fmtCounts(countSeverities('osv', j))}`);
+  } else warns.push('osv-scanner not installed');
+  if (has('npm')) {
+    const j = await json('npm-audit', 'npm', ['audit', '--omit=dev', '--json']);
+    if (j) parts.push(`npm audit (prod): ${fmtCounts(countSeverities('npm', j))}`);
+  }
+  if (has('govulncheck') && has('go')) {
+    for (const [name, dir] of [['host', 'host'], ['panel', path.join('deploy', 'one', 'panel')]]) {
+      const r = await run(`security-govulncheck-${name}`, 'govulncheck', ['./...'], { cwd: path.join(REPO, dir), env });
+      const n = Number(r.out.match(/affected by (\d+) vulnerabilit/)?.[1] ?? (/No vulnerabilities found/.test(r.out) ? 0 : NaN));
+      parts.push(`govulncheck ${name}: ${Number.isNaN(n) ? 'did not run' : `${n} reachable`}`);
+    }
+  } else warns.push('govulncheck (or go) not installed');
+  if (opt.securityImage) {
+    if (has('trivy')) {
+      const j = await json('trivy', 'trivy', ['image', '--quiet', '--scanners', 'vuln', '--pkg-types', 'os,library', '--format', 'json', opt.securityImage]);
+      if (j) parts.push(`trivy ${opt.securityImage}: ${fmtCounts(countSeverities('trivy', j))}`);
+    } else warns.push('trivy not installed');
+  }
+  const bad = parts.some((p) => /\b\d+ (critical|high)\b|[1-9]\d* reachable/.test(p));
+  step('security', true, Date.now() - start, `advisory: ${parts.join('; ') || 'no scanner ran'}`, [bad ? 'Critical/High or reachable findings (docs/SECURITY-SUPPLY-CHAIN.md)' : '', ...warns].filter(Boolean).join('; '));
+}
+
 // ---------------------------------------------------------------- 4. tests + coverage
 const known = new Map(
   fs.readFileSync(path.join(REPO, 'scripts', 'ci-known-failures.txt'), 'utf8').split('\n')
@@ -201,7 +254,7 @@ async function tests() {
 // ---------------------------------------------------------------- the run
 console.log(`▶ ci:local ${sha.slice(0, 8)} (${branch})${dirty ? ' — uncommitted changes: tested, but not stamped' : ''}; load ${load0.toFixed(1)} on ${os.cpus().length} cores\n`);
 // The short ones side by side (lint, Go in Docker, the scan), then the suite on its own (it sizes itself to the load).
-await Promise.all([lint(), go(), modernWeb()]);
+await Promise.all([lint(), go(), modernWeb(), security()]);
 await tests();
 
 const total = Date.now() - t0;

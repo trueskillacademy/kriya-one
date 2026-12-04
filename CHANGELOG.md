@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Supply chain
+
+- SBOMs: `scripts/sbom.sh` (syft) writes CycloneDX 1.6 and SPDX 2.3 SBOMs of the source and of the images;
+  `npm run release -- --sbom` adds them to the GitHub Release's assets. `npm run ci:local -- --security` (or
+  `--security-image <image>`) runs OSV-Scanner, npm audit, govulncheck and Trivy as an advisory step.
+  docs/SECURITY-SUPPLY-CHAIN.md, with the plan for signed images (a cosign key pair).
+- Dependencies past their advisories (all through the MCP SDK): cross-spawn 7.1.2, body-parser 2.4.0, hono 4.13.23,
+  @hono/node-server 2.1.11, fast-uri 3.1.9.
+- kriya-host and the control app (kriya-one-panel) are built with Go 1.26 (was 1.24.13, with standard-library
+  advisories in reachable code: net/http, crypto/tls, crypto/x509, net/url). Their macOS builds need macOS 12
+  Monterey or later (was 11).
+
 ## 0.4.10 (2026-12-03)
 
 VS Code on the canvas, and the assistant can drive it (open a folder, show a diff, set breakpoints and step through a
