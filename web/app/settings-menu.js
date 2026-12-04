@@ -6,6 +6,7 @@ import { cueSettings, playCue, setCueSetting, testCues } from '/ui/cue.js';
 import { isDesk } from '/ui/desk.js';
 import { icon } from '/ui/icons.js';
 import { openSettings } from '/ui/settings.js';
+import { openShortcuts } from '/ui/shortcutsui.js';
 import { compressedMime, handsFree, OPUS_BPS, setUploadFormat, uploadFormat } from '/ui/voice.js';
 import { failedCount, openFailedRecordings } from '/ui/voicefailed.js';
 import { api } from '/ui/app/api.js';
@@ -23,7 +24,9 @@ import { wake } from '/ui/app/wake.js';
 // Voice settings: how recordings upload and spoken replies download. Compressed (Opus) is about a tenth of WAV up
 // and half of MP3 down, for slow connections.
 export const $voiceOpts = document.getElementById('btn-voice-opts');
-export const settings = (tab) => openSettings({ tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)), wake: () => wake.state(), voiceOnly: (on) => setVoiceOnly(on) }, tab);
+export const settings = (tab) => openSettings({ tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)), wake: () => wake.state(), voiceOnly: (on) => setVoiceOnly(on), shortcuts: () => openKeyboardShortcuts() }, tab);
+/** ⋯ / the sliders menu / Settings → Clicker → Keyboard shortcuts (web/shortcutsui.js; KB6: its own place, for everyone). */
+export const openKeyboardShortcuts = () => void openShortcuts({ openClicker: () => settings('clicker') });
 let voMenu = null;
 function closeVoiceOpts() {
   voMenu?.remove();
@@ -62,6 +65,7 @@ function openVoiceOpts() {
       : null,
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-voice-only', onclick: () => (closeVoiceOpts(), setVoiceOnly(true)) }, icon('audio-lines'), h('span', { class: 'lp-label' }, 'Voice-only mode', h('small', {}, 'one big button: tap to talk, tap again to send'))),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-voice-settings', onclick: () => (closeVoiceOpts(), settings('voice')) }, icon('mic'), h('span', { class: 'lp-label' }, 'Voice settings…', h('small', {}, 'keep the screen awake, what Send does while recording'))),
+    h('button', { type: 'button', role: 'menuitem', class: 'vo-opt vo-shortcuts', onclick: () => (closeVoiceOpts(), openKeyboardShortcuts()) }, icon('keyboard'), h('span', { class: 'lp-label' }, 'Keyboard shortcuts…', h('small', {}, 'the keyboard\'s keys: talk, send, tabs, review mode'))),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt', onclick: () => (closeVoiceOpts(), settings('clicker')) }, icon('presentation'), h('span', { class: 'lp-label' }, 'Clicker…', h('small', {}, 'learn your presenter\'s buttons'))),
     h('button', { type: 'button', role: 'menuitem', class: 'vo-opt', onclick: () => (closeVoiceOpts(), openPlayground({ toast })) }, icon('crosshair'), h('span', { class: 'lp-label' }, 'Clicker playground…', h('small', {}, 'press a button: see what it would do, without running it'))),
     h('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(tvOn()), class: 'vo-opt', onclick: () => (closeVoiceOpts(), setTv(!tvOn())) }, icon('tv'), h('span', { class: 'lp-label' }, 'TV layout', h('small', {}, tvOn() ? 'on · canvas first, large type' : 'off · canvas first, large type, for a TV'))),

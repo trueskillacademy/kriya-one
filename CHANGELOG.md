@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Panel
+
+- ⋯ → **Keyboard shortcuts** is its own item in every panel, not only Kriya One's, and in the sliders menu beside
+  Clicker…. Settings → Clicker lists the clicker's buttons only: the keyboard's keys (F8 …) are the shortcuts', with a
+  **Keyboard shortcuts…** button there (KB6).
+
 ## 0.4.10 (2026-12-03)
 
 VS Code on the canvas, and the assistant can drive it (open a folder, show a diff, set breakpoints and step through a

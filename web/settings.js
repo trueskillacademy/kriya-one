@@ -272,7 +272,8 @@ export function openSettings(o, tab = 'clicker') {
         h('button', { type: 'button', class: 'ghost icon-btn', title: `Remove ${inputLabel(b.input)} · ${GESTURE_LABEL[b.gesture]}`, 'aria-label': 'Remove', onclick: () => save(bindings.filter((_, j) => j !== i), { layer: layerOf(b), text: `Removed ${inputLabel(b.input)} · ${GESTURE_LABEL[b.gesture]}` }) }, icon('x')),
       );
     const layer = (l, note) => {
-      const rows = bindings.map((b, i) => (layerOf(b) === l ? row(b, i) : null)).filter(Boolean);
+      // The keyboard's own keys (F8: `global`, "from anywhere") are the Keyboard shortcuts' (KB6): not listed here.
+      const rows = bindings.map((b, i) => (layerOf(b) === l && !b.global ? row(b, i) : null)).filter(Boolean);
       return h('div', { class: 'cl-layer', 'data-layer': l },
         h('div', { class: 'cl-lh' }, h('b', {}, LAYER_LABEL[l]), h('span', { class: 'small muted' }, note)),
         ...(rows.length ? rows : [h('div', { class: 'muted small' }, 'Nothing mapped here.')]));
@@ -496,6 +497,12 @@ export function openSettings(o, tab = 'clicker') {
   };
   fetch('/api/about').then((r) => (r.ok ? r.json() : null)).then(paintAbout, () => paintAbout(null));
 
+  // KB6: the keyboard's keys have their own place (⋯ → Keyboard shortcuts); this section is the clicker's buttons.
+  const kbdRow = () => o.shortcuts
+    ? h('div', { class: 'cl-kbd set-row' },
+        h('div', {}, h('b', {}, 'Keyboard'), h('div', { class: 'small muted' }, 'The keyboard\'s keys (Tab and F8 talk and send, Ctrl + ← / → for the tabs, Alt + R for review mode …) are in Keyboard shortcuts, also in the ⋯ menu.')),
+        h('button', { type: 'button', onclick: () => (dlg.addEventListener('close', () => o.shortcuts(), { once: true }), dlg.close()) }, icon('keyboard'), 'Keyboard shortcuts…'))
+    : null;
   const padEl = padSettings();
   const sections = () => [
     h('section', { class: 'set-sec' },
@@ -504,6 +511,7 @@ export function openSettings(o, tab = 'clicker') {
       h('p', { class: 'small muted cl-where' }, `Learn your presenter's buttons (for example a Norwii N9S over Bluetooth): press one, choose what it does, everywhere or only in review mode. ${clickerWhere() === 'staff' ? 'Saved for you: the same buttons in every agent and on the desktop app.' : 'Saved in this browser.'} Press a mapped button any time to see its row light up, or open the Playground to see what each press would do in Normal and Review mode.`),
       learnEl,
       listEl,
+      kbdRow(),
       hostEl,
       bridgeEl,
       phoneKeysRow(),

@@ -489,7 +489,7 @@ it to add, move or comment on cards.
 
 ## Keyboard shortcuts
 
-⋯ → **Keyboard shortcuts** lists every shortcut and lets you change it: **Change**, then press the new keys (**Esc**
+⋯ → **Keyboard shortcuts** (also in the sliders menu, and from Settings → Clicker) lists every shortcut and lets you change it: **Change**, then press the new keys (**Esc**
 keeps the old one). A key another action already has asks which one keeps it; keys the browser keeps for itself
 (Ctrl+W, Ctrl+T, Alt+F4 …) are refused, and ones it uses (F5, F12, Ctrl+F …) come with a warning. **Default** and
 **Clear** per row, **Reset all** for everything. They are kept in this browser; tick **Same shortcuts in every
