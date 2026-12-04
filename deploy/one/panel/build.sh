@@ -15,7 +15,7 @@ script='set -e; for t in '"$targets"'; do os=${t%/*}; arch=${t#*/}; ext=; gui=; 
 if command -v go >/dev/null 2>&1; then
   cd "$here" && sh -c "$(echo "$script" | sed "s#/out/#$out/#g")"
 else
-  docker run --rm -v "$here":/src:ro -v "$out":/out -w /src -e GOCACHE=/tmp/gocache -e GOFLAGS=-buildvcs=false -u "$(id -u):$(id -g)" golang:1.24 sh -c "$script"
+  docker run --rm -v "$here":/src:ro -v "$out":/out -w /src -e GOCACHE=/tmp/gocache -e GOFLAGS=-buildvcs=false -u "$(id -u):$(id -g)" golang:1.26 sh -c "$script"
 fi
 (cd "$out" && sha256sum kriya-one-panel-* 2>/dev/null >SHA256SUMS || shasum -a 256 kriya-one-panel-* >SHA256SUMS)
 echo "kriya-one-panel $version: $out"

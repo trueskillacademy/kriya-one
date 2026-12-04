@@ -107,6 +107,7 @@ whole picture.
 | `npm run test:failed` | only the files that failed last time |
 | `npm run coverage` | the same run under V8 coverage, one report (`coverage/index.html`; [docs/COVERAGE.md](docs/COVERAGE.md)) |
 | `npm run ci:local` | the gate before a pull request: lint, Go (vet, build for 6 targets, test), the Modern Web Guidance scan, the whole suite under coverage with the coverage floor |
+| `npm run ci:local -- --security` | adds the advisory vulnerability scan (OSV-Scanner, npm audit, govulncheck; Trivy with `--security-image <image>`): never fails the run (docs/SECURITY-SUPPLY-CHAIN.md) |
 | `npm run test:image`, `node --test test/e2e/kriya-one.test.ts` | against a built image (Docker) |
 
 **Where tests go:** server code → `test/<module>.test.ts`; a tool → `tools/<slug>/test/*-test.mjs`; anything that
