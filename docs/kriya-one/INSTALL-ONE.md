@@ -112,8 +112,8 @@ Running it again starts the existing container. To change its options: `kriya-on
 
 ### No Docker yet: the script sets up an engine
 
-**First, the requirements** (0.4.12). Before an install changes anything it prints what this machine needs and what is
-here, e.g. on Linux:
+**First, the requirements** (0.4.11). Before an install changes anything it prints what this machine needs and what is
+here (`install.sh --check` prints only this list and exits, changing nothing), e.g. on Linux:
 
 ```
 What Kriya One needs on this machine, and what is here:
@@ -131,11 +131,12 @@ An engine that works (Docker Desktop, OrbStack, Colima, Docker Engine you can us
 Otherwise Kriya One sets up **its own, in `~/Kriya/engine`, running as you**. `--no-engine-setup` /
 `-NoEngineSetup` (or `KRIYA_ONE_NO_ENGINE_SETUP=1`) stops with the "needs Docker" hint instead.
 
-- **macOS** (0.4.12): **no Homebrew, no sudo, no question, ever.** Docker Desktop or OrbStack installed but not
-  running is opened and waited for. Otherwise it says *"Docker isn't installed, so Kriya One is installing Colima (a
+- **macOS** (0.4.11): **no Homebrew, no sudo, no question, ever.** Docker Desktop or OrbStack installed but not
+  running is opened and waited for (up to 90 s, `KRIYA_ONE_DESKTOP_WAIT`); when it doesn't come up, the installer says
+  so and only then sets up its own engine. Otherwise it says *"Docker isn't installed, so Kriya One is installing Colima (a
   free Docker equivalent that runs as you, no admin password needed) into ~/Kriya/engine…"* and goes on. See
   [macOS: Kriya One's own engine](#macos-kriya-ones-own-engine-no-homebrew-no-sudo) below.
-- **Linux and WSL** (0.4.12): see [Linux: rootless Docker, and the admin steps](#linux-rootless-docker-and-the-admin-steps)
+- **Linux and WSL** (0.4.11): see [Linux: rootless Docker, and the admin steps](#linux-rootless-docker-and-the-admin-steps)
   below. With nothing missing it needs no sudo at all. When the machine lacks something only root can add, the
   installer writes those steps to `~/Kriya/setup-as-admin.sh`, shows it, and you choose who runs it.
 - **Windows** (install.ps1): WSL2 with Ubuntu (`wsl --install -d Ubuntu`, one administrator prompt). The first time

@@ -56,6 +56,7 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
   --no-engine-setup    no Docker here: stop with how to install it (default: set one up in ~/Kriya/engine, running as
                        you: Colima on macOS, no Homebrew, no sudo; rootless Docker on Linux and WSL; also
                        KRIYA_ONE_NO_ENGINE_SETUP=1)
+  --check              print what this machine needs and what is here (the requirements list), then exit; changes nothing
   --with-sudo          Linux: when the machine needs one-time admin steps for that engine, run them here with sudo
                        (after showing them) instead of stopping with the script ~/Kriya/setup-as-admin.sh to run yourself
   --engine apple       macOS 26+ on Apple silicon: Apple's container tool instead of Colima (not supported yet)
@@ -265,7 +266,10 @@ find_engine() {
   elif command -v podman >/dev/null 2>&1; then ENGINE=podman
   elif own_engine_ready; then own_engine_start
   elif mac_desktop_start; then ENGINE=docker
-  elif [ "${ACTION:-}" = install ] && [ "${ENGINE_SETUP:-0}" = 1 ] && engine_setup_os; then setup_engine
+  elif [ "${ACTION:-}" = install ] && [ "${ENGINE_SETUP:-0}" = 1 ] && engine_setup_os; then
+    [ -z "${MAC_DESKTOP_FAILED:-}" ] || note "${MAC_DESKTOP_FAILED}, so Kriya One sets up its own engine (Colima) instead."
+    setup_engine
+  elif [ -n "${MAC_DESKTOP_FAILED:-}" ]; then die "${MAC_DESKTOP_FAILED}: open it yourself, wait until it says it is running, then run this again."
   elif command -v docker >/dev/null 2>&1; then die "Docker is installed but doesn't answer you (start Docker Desktop, or: colima start; on Linux it may be stopped, or you're not in the docker group). Or run the Kriya One installer: it sets up its own engine that runs as you."
   else
     case "$(uname -s)" in
@@ -304,6 +308,7 @@ req_report() {
       req_line "memory/CPU limits" "$REQ_CGROUP"
       req_line "systemd user session" "$REQ_SYSTEMD"
       if [ -z "$REQ_ADMIN" ]; then req_line "Admin steps" "none: everything runs as you"
+      elif [ "${ENGINE_SETUP:-0}" != 1 ]; then req_line "Admin steps" "$(echo "$REQ_ADMIN" | wc -w | tr -d ' ') for Kriya One's own engine (not written: --no-engine-setup)"
       else req_line "Admin steps" "$(echo "$REQ_ADMIN" | wc -w | tr -d ' ') (written to a script you see first, below)"; fi ;;
   esac
 }
@@ -312,8 +317,8 @@ engine_works() { { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2
 engine_state() {
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then echo "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || true), running: used as it is"; return; fi
   if command -v podman >/dev/null 2>&1; then echo "Podman: used as it is"; return; fi
-  if own_engine_ready; then echo "Kriya One's own, in $KENG, stopped: started again"; return; fi
-  [ "$(uname -s)" != Darwin ] || [ -z "$(mac_desktop_app)" ] || { echo "$(basename "$(mac_desktop_app)" .app) is installed but not running: started"; return; }
+  if own_engine_ready; then echo "Kriya One's own, in $KENG, stopped: will start it"; return; fi
+  [ "$(uname -s)" != Darwin ] || [ -z "$(mac_desktop_app)" ] || { echo "$(basename "$(mac_desktop_app)" .app) is installed but not running: will start it (and wait up to ${KRIYA_ONE_DESKTOP_WAIT:-90} s)"; return; }
   _how="missing"
   if command -v docker >/dev/null 2>&1; then
     case "$(docker info 2>&1 >/dev/null)" in
@@ -461,14 +466,25 @@ mac_desktop_app() {
     [ -d "$_a" ] && { echo "$_a"; return 0; }
   done
 }
-# mac_desktop_start: Docker Desktop or OrbStack installed but not running: opened, and docker waited for (90 s).
+# mac_desktop_start: Docker Desktop or OrbStack installed but not running: opened, and docker waited for, at most
+# KRIYA_ONE_DESKTOP_WAIT seconds (90). Every line on stdout, in order: what it does, then whether it came up. When it
+# doesn't, MAC_DESKTOP_FAILED says so plainly for the caller (the fallback, or the error).
 mac_desktop_start() {
+  MAC_DESKTOP_FAILED=""
   [ "$(uname -s)" = Darwin ] || return 1
   _app=$(mac_desktop_app); [ -n "$_app" ] || return 1
-  note "$(basename "$_app" .app) is installed but not running: starting it…"
-  open -a "$_app" >/dev/null 2>&1 || return 1
-  PATH="$PATH:$HOME/.docker/bin:/usr/local/bin:$HOME/.orbstack/bin"; export PATH
-  engine_wait "${KRIYA_ONE_DESKTOP_WAIT:-90}" || { warn "$(basename "$_app" .app) didn't answer: Kriya One sets up its own engine instead"; return 1; }
+  _dn=$(basename "$_app" .app); _dw=${KRIYA_ONE_DESKTOP_WAIT:-90}
+  note "${_dn} is installed but not running: starting it and waiting for it (up to ${_dw} s)…"
+  # A failed open is said, but still waited for: the app may come up anyway (it was starting already, say).
+  _oe=$(open -a "$_app" 2>&1 >/dev/null) || note "macOS didn't open ${_dn}${_oe:+ ($_oe)}; waiting in case it starts anyway…"
+  PATH="$PATH:$HOME/.docker/bin:/usr/local/bin:$HOME/.orbstack/bin:$_app/Contents/Resources/bin"; export PATH
+  _w=0
+  while ! docker info >/dev/null 2>&1; do
+    if [ "$_w" -ge "$_dw" ]; then MAC_DESKTOP_FAILED="${_dn} didn't start within ${_dw} s"; return 1; fi
+    sleep 1; _w=$((_w + 1))
+    [ $((_w % 15)) != 0 ] || note "  still waiting for ${_dn} (${_w} s)…"
+  done
+  note "${_dn} is running."
 }
 setup_mac_engine() {
   [ "$ENGINE_KIND" != apple ] || die "--engine apple (Apple's container tool) isn't supported yet. Leave it out to use Colima."
@@ -483,7 +499,7 @@ setup_mac_engine() {
   _vd=$(( DISK + 20 ))
   _vt=$(mac_vm_type) || die "$_vt"
   # No question: the founder's rule for macOS (no sudo, no Homebrew, no prompt). It says what it does and does it.
-  say "Docker isn't installed, so Kriya One is installing Colima (a free Docker equivalent that runs as you, no admin password needed) into $KENG…"
+  say "Docker isn't installed, so Kriya One is installing Colima (a free Docker equivalent that runs as you, no admin password needed) into ${KENG}…"
   note "(its VM: $_vm GB of memory, $_vc CPUs, a $_vd GB disk)"
   mac_engine_install || die "the container engine isn't installed (above); nothing changed outside $KENG. Fix that, or install Docker Desktop or OrbStack yourself, then run this again."
   engine_env
@@ -1487,7 +1503,8 @@ cheat_sheet() {
     "kriya-one uninstall" "remove it (your data stays)" \
     "kriya-one menu" "all of this as a menu" \
     "kriya-one help" "every command, in detail"
-  note "The command is in $(cli_bin). The control app: \"$(server_label)\" on your Desktop and in your apps (or: kriya-one panel$_nm)."
+  if [ "${SHORTCUT:-1}" = 0 ]; then note "The command is in $(cli_bin). The control app: kriya-one panel$_nm (no shortcut: --no-shortcut)."
+  else note "The command is in $(cli_bin). The control app: \"$(server_label)\" on your Desktop and in your apps (or: kriya-one panel$_nm)."; fi
 }
 
 # ---------------------------------------------------------------- the kriya-one command
@@ -1601,10 +1618,11 @@ path_add() {
     */fish) note "kriya-one is in $1: add it to PATH (fish: fish_add_path $1)"; return 0 ;;
     *) _rc="$HOME/.profile" ;;
   esac
-  if ! grep -qsF "$_pd" "$_rc" && ! grep -qsF "$1" "$_rc"; then
-    # shellcheck disable=SC2016 # $PATH is for the startup file
-    printf '\n# the kriya-one command (Kriya One)\nexport PATH="%s:$PATH"\n' "$_pd" >>"$_rc" || { note "kriya-one is in $1: add that folder to PATH"; return 0; }
+  if grep -qsF "$_pd" "$_rc" || grep -qsF "$1" "$_rc"; then
+    note "kriya-one is in $1 (on PATH in $_rc already: a new terminal finds it)"; return 0
   fi
+  # shellcheck disable=SC2016 # $PATH is for the startup file
+  printf '\n# the kriya-one command (Kriya One)\nexport PATH="%s:$PATH"\n' "$_pd" >>"$_rc" || { note "kriya-one is in $1: add that folder to PATH"; return 0; }
   note "kriya-one is in $1, added to PATH in $_rc: open a new terminal (or run: export PATH=\"$1:\$PATH\")"
 }
 
@@ -2057,7 +2075,7 @@ cli() {
       say "Kriya One \"$NAME\" is stopped (kriya-one start$_nm starts it; it doesn't start with the machine until then)" ;;
     restart)
       need_installed
-      say "Restarting $CNAME…"
+      say "Restarting ${CNAME}…"
       $ENGINE restart "$CNAME" >/dev/null
       PORT=${PORT:-$(live_port)}; wait_ready
       say "Kriya One \"$NAME\" is running again: $URL/" ;;
@@ -2237,7 +2255,7 @@ cli_services() {
   [ "${_recreate:-0}" != 1 ] || return 0
   # 3: done, and the firewall lets the new service through only after a restart (Settings → Restart).
   if [ "$YES" = 1 ] || { [ "$TTY" = 1 ] && yesno "Restart Kriya One \"$NAME\" now so its firewall lets them through? (y/n)" y; }; then
-    say "Restarting $CNAME…"
+    say "Restarting ${CNAME}…"
     $ENGINE restart "$CNAME" >/dev/null
     PORT=${PORT:-$(live_port)}; wait_ready
     say "Kriya One \"$NAME\" is running again: $URL/"
@@ -2316,7 +2334,7 @@ cli_update() {
   echo "$TAG" | grep -Eq '^v?[0-9]+(\.[0-9]+)+' && _chan=latest
   _ref="${_img%:*}"; case "${_img##*/}" in *:*) ;; *) _ref=$_img ;; esac
   _ref="${_ref%@*}"
-  note "Kriya One \"$NAME\": ${_cur:-unknown version} ($_img). Checking $_ref:$_chan…"
+  note "Kriya One \"$NAME\": ${_cur:-unknown version} ($_img). Checking $_ref:${_chan}…"
   reg_latest "$_ref:$_chan" "$(engine_arch)" || die "couldn't read $_ref:$_chan from its registry (offline? the image private?)"
   _avail=0
   case " $_have " in
@@ -2452,6 +2470,7 @@ main() {
       --yes|-y) YES=1; shift ;;
       --desktop | --no-desktop) DESKTOP=retired; shift ;;
       --no-engine-setup) ENGINE_SETUP=0; shift ;;
+      --check) CHECK=1; shift ;;
       --with-sudo) WITH_SUDO=1; shift ;;
       --no-share) _given="" SHARES_SET=1; shift ;;
       --upgrade) ACTION=upgrade; shift ;;
@@ -2464,6 +2483,8 @@ main() {
   done
   [ -z "$MODEL_NAME" ] || [ -n "$MODEL_URL" ] || die "--model goes with --model-url (the address of the model's server)"
   if [ "$YES" != 1 ] && [ "$ACTION" = install ] && (: </dev/tty) 2>/dev/null; then TTY=1; fi
+  # --check: the requirements list only (what this machine needs and what is here), then exit; nothing is changed.
+  if [ "${CHECK:-0}" = 1 ]; then engine_env; req_report; exit 0; fi
 
   find_engine
   [ "${KRIYA_ONE_QUIET_ENGINE:-0}" = 1 ] || say "Kriya One: using $ENGINE"
@@ -2554,7 +2575,9 @@ main() {
       load_env || die "no saved options in $ENVFILE: install it first (sh install.sh --name $NAME)"
       if [ "$REINSTALL" = 1 ]; then
         # The install command names no image: a saved version tag (…:0.4.7) follows latest, as kriya-one update does.
-        if [ -z "$_img_given" ] && [ -n "$IMAGE" ]; then
+        # Only a registry image (repo/name:tag): a local one (kriya-one:0.4.11-…, from docker load or build-one.sh) has
+        # no :latest to follow and would be looked up on Docker Hub.
+        if [ -z "$_img_given" ] && [ -n "$IMAGE" ] && [ "${IMAGE#*/}" != "$IMAGE" ]; then
           case "${IMAGE##*/}" in *:*) echo "${IMAGE##*:}" | grep -Eq '^v?[0-9]+(\.[0-9]+)+' && IMAGE="${IMAGE%:*}:latest" ;; esac
         fi
         # Its images moved (the old address stays as a mirror): the same tag from the new one.

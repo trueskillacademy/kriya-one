@@ -849,6 +849,142 @@ test('sh: Linux needing admin steps, (b) --with-sudo: the commands are shown, th
   assert.match(user.stderr, /run it as root/);
 });
 
+// ---------------------------------------------------------------- 0.4.11 smoke-test fixes (a real Mac, the desk)
+
+// macOS's /bin/sh is bash 3.2: with a UTF-8 locale it reads a multibyte character right after $NAME as part of the
+// name, so `"$KENG…"` under set -u died with "KENG…: unbound variable" (a real Mac). Every shipped shell script braces
+// such a variable: ${KENG}…. Shipped: every tracked *.sh, and every tracked file with a sh/bash shebang.
+test('shell scripts: no $VAR directly followed by a non-ASCII character (bash 3.2 reads it as part of the name)', () => {
+  const files = spawnSync('git', ['ls-files'], { cwd: REPO, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+  const bad: string[] = [];
+  for (const f of files) {
+    const full = path.join(REPO, f);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+    const text = fs.readFileSync(full, 'utf8');
+    if (!f.endsWith('.sh') && !/^#!\s*\S*\b(env\s+)?(ba|da)?sh\b/.test(text)) continue;
+    text.split('\n').forEach((line, i) => {
+      if (/\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/.test(line)) bad.push(`${f}:${i + 1}: ${line.trim().slice(0, 120)}`);
+    });
+  }
+  assert.deepEqual(bad, [], `brace these (\${NAME}…):\n${bad.join('\n')}`);
+});
+
+/** A Mac with Docker Desktop installed (~/Applications/Docker.app) but stopped. `open -a` "starts" it: after `upAfter`
+ *  seconds its docker answers (never, when upAfter is null). */
+function macDockerDesktop(home: string, upAfter: number | null, arch: 'arm64' | 'x86_64' = 'arm64') {
+  fs.mkdirSync(path.join(home, 'Applications', 'Docker.app'), { recursive: true });
+  const flag = path.join(home, '.docker-desktop-up');
+  const ne = noEngine({
+    uname: macUname(arch),
+    sysctl: macSysctl,
+    sw_vers: '[ "$1" = -productVersion ] && echo 15.6.1',
+    sudo: 'exit 1',
+    brew: 'exit 1',
+    open: upAfter === null ? 'exit 0' : `( sleep ${upAfter}; touch ${JSON.stringify(flag)} ) >/dev/null 2>&1 &\nexit 0`,
+    docker: `[ -e ${JSON.stringify(flag)} ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }\nexec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"`,
+  });
+  return ne;
+}
+
+test('sh: macOS, Docker Desktop installed but stopped: the list says it WILL start it; it is started and waited for, and used (no Colima)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const home = path.join(ROOT, `home${++n}`);
+  const ne = macDockerDesktop(home, 3);
+  const r = install(['--yes', '--no-open', '--name', 'dd', '--port', String(await installerPort())], { env: { PATH: ne.PATH, KRIYA_ONE_DESKTOP_WAIT: '30' }, home });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Container engine:\s+Docker is installed but not running: will start it/);
+  assert.doesNotMatch(r.out, /not running: started/);
+  assert.match(r.out, /Docker is installed but not running: starting it and waiting for it \(up to 30 s\)/);
+  assert.match(r.out, /Docker is running/);
+  assert.match(ne.calls(), /^open -a .*Docker\.app$/m);
+  assert.doesNotMatch(r.out, /installing Colima|Starting Colima/);
+  assert.match(ne.calls(), /^docker info/m);
+  assert.doesNotMatch(ne.calls(), /^colima /m);
+  assert.match(r.out, /Kriya One: using docker/);
+  assert.ok(runArgs(r).length === 1, r.out);
+  neverSudoOrBrew(ne.calls());
+});
+
+test('sh: macOS, Docker Desktop installed but it does not start: waits (bounded), says so plainly, then installs Colima, saying why', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const home = path.join(ROOT, `home${++n}`);
+  const ne = macDockerDesktop(home, null);
+  const m = macReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const t0 = Date.now();
+  const r = install(['--yes', '--no-open', '--name', 'dd2', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env, KRIYA_ONE_DESKTOP_WAIT: '3' }, home, script: m.pinned });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(Date.now() - t0 >= 3000, 'it waited for Docker Desktop');
+  const gave = r.out.indexOf("Docker didn't start within 3 s");
+  const colima = r.out.indexOf("so Kriya One is installing Colima");
+  assert.ok(gave > 0 && colima > gave, r.out);
+  assert.match(r.out, /Docker didn't start within 3 s.*\n?.*Kriya One sets up its own engine \(Colima\) instead/);
+  assert.match(ne.calls(), /^colima start /m);
+  neverSudoOrBrew(ne.calls());
+});
+
+test('sh: macOS, uninstall while Docker Desktop is stopped and does not start: waits, then says plainly it did not start', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const home = path.join(ROOT, `home${++n}`);
+  const ne = macDockerDesktop(home, null);
+  const t0 = Date.now();
+  const r = install(['--uninstall', '--yes', '--name', 'dd3'], { env: { PATH: ne.PATH, KRIYA_ONE_DESKTOP_WAIT: '2' }, home });
+  assert.notEqual(r.code, 0, r.out);
+  assert.ok(Date.now() - t0 >= 2000, 'it waited for Docker Desktop');
+  assert.match(r.out, /Docker didn't start within 2 s/);
+  assert.doesNotMatch(r.out, /doesn't answer you/);
+  neverSudoOrBrew(ne.calls());
+});
+
+test('sh: --check prints only the requirements list and exits 0, changing nothing', { skip: process.platform !== 'linux' && 'Linux' }, () => {
+  const r = install(['--check']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /What Kriya One needs on this machine, and what is here:/);
+  assert.match(r.out, /Container engine:\s+Docker .*running: used as it is/);
+  assert.equal(r.calls.filter((c) => !['info', 'version'].includes(c[0]!)).length, 0, JSON.stringify(r.calls));
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya')), 'nothing written');
+});
+
+test('sh: --no-shortcut: the cheat sheet names no shortcut', async () => {
+  const r = install([...BASE, '--no-shortcut', '--name', 'nosc', '--port', String(await installerPort())]);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /on your Desktop and in your apps/);
+  assert.match(r.out, /The control app: kriya-one panel/);
+});
+
+test('sh: the kriya-one folder already on PATH in the startup file: says so, writes nothing, never "added"', async () => {
+  const home = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(home, { recursive: true });
+  const rc = path.join(home, '.bashrc');
+  fs.writeFileSync(rc, 'export PATH="$HOME/.local/bin:$PATH"\n');
+  const r = install([...BASE, '--no-shortcut', '--name', 'pa', '--port', String(await installerPort())], { home, env: { SHELL: '/bin/bash' } });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /added to PATH in/);
+  assert.match(r.out, /on PATH in .*\.bashrc already/);
+  assert.equal(fs.readFileSync(rc, 'utf8'), 'export PATH="$HOME/.local/bin:$PATH"\n');
+});
+
+test('sh: the same install command again with a saved LOCAL image (no registry) keeps that image, never :latest', async () => {
+  const port = await installerPort();
+  const img = 'kriya-one:0.4.11-abcdef12-amd64';
+  const first = install([...BASE, '--name', 'loc', '--port', String(port), '--image', img]);
+  assert.equal(first.code, 0, first.out);
+  assert.equal(lastRun(first).at(-1), img);
+  const again = install([...BASE, '--name', 'loc'], { home: first.home });
+  assert.equal(again.code, 0, again.out);
+  assert.equal(lastRun(again).at(-1), img, again.out);
+  assert.doesNotMatch(again.out, /kriya-one:latest/);
+  assert.ok(!again.calls.some((c) => c[0] === 'pull' && c[1] === 'kriya-one:latest'), JSON.stringify(again.calls));
+});
+
+test('sh: Linux needing admin steps with --no-engine-setup: the list says they are not written (and nothing is)', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const ne = noEngineLinux();
+  const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: false, apparmor: true }) };
+  const r = install(['--yes', '--no-open', '--no-engine-setup', '--name', 'adm0', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.notEqual(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /written to a script/);
+  assert.match(r.out, /Admin steps:\s+3 for Kriya One's own engine \(not written: --no-engine-setup\)/);
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya', 'setup-as-admin.sh')));
+  neverSudoOrBrew(ne.calls());
+});
+
 test('install.sh: no engine code runs brew; sudo only in admin_steps_sudo, after showing the script; the pins are versions and sha256s', () => {
   const s = fs.readFileSync(SH, 'utf8');
   const fns = [...s.matchAll(/^((?:setup_mac_engine|setup_linux_engine|mac_[a-z_]+|linux_[a-z_]+|own_engine_[a-z_]+|engine_[a-z_]+|req_[a-z_]+|admin_script_write|find_engine)\(\) \{[\s\S]*?^\})/gm)].map((x) => x[1]!);
