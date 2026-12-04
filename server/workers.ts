@@ -348,7 +348,10 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
     finishedAt: null,
   };
   fs.mkdirSync(folder, { recursive: true });
-  if (tools.includes('code-graph') && fs.existsSync(path.join(folder, '.git'))) void import('./onecodetools.ts').then((c) => c.track(folder)).catch((err) => console.error(`workers: gortex track ${folder}: ${(err as Error).message}`));
+  // The first turn waits for the first index (found on Inkling: a worker that asked the graph at once got
+  // "repository not tracked" while three folders were being indexed one after the other).
+  if (tools.includes('code-graph') && fs.existsSync(path.join(folder, '.git')))
+    indexing.set(id, import('./onecodetools.ts').then((c) => c.track(folder)).then(() => {}, (err) => console.error(`workers: gortex track ${folder}: ${(err as Error).message}`)));
   store.update((s) => s.workers.push(w));
   atomicWrite(path.join(paths.session(sessionName(w)), 'brief.md'), briefText(w));
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
@@ -359,11 +362,22 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;
 
+/** Workers on an open-source engine whose folder gortex is indexing: their brief waits for it (2 minutes at most). */
+const indexing = new Map<string, Promise<void>>();
+const INDEX_WAIT_MS = 120_000;
+
 /** Feed the worker its next prompt (brief, answers, follow-ups, nudges) until there's nothing left to send. */
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
   pumping.add(id);
   try {
+    const ix = indexing.get(id);
+    if (ix) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([ix, new Promise<void>((r) => (timer = setTimeout(r, INDEX_WAIT_MS)))]);
+      clearTimeout(timer);
+      indexing.delete(id);
+    }
     while (true) {
       const w = getWorker(id);
       if (w.status === 'stopped') break;

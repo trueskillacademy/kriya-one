@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { parseVersion } from '../server/claudecode.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -176,6 +177,10 @@ test("OpenCode's opencode.json: the endpoint, the model's settings, upa and gort
   const t = proto.turnScript({ bin: 'opencode', dir: '/s/w', cwd: '/work', modelId: 'm', sessionId: null, reasoning: null });
   assert.match(t, /'opencode' 'run' '--standalone' '--auto' '--format' 'json' '--model' 'kriya\/m' -- "\$\(cat '\/s\/w'\/prompt\.txt\)" < \/dev\/null > '\/s\/w'\/turn\.jsonl/);
   assert.equal(proto.OPENCODE_PACKAGE, '@opencode/cli@2.4.4');
+  // What V2 says to --version.
+  assert.equal(parseVersion('opencode v2.4.4\n'), '2.4.4');
+  assert.equal(parseVersion('2.1.302 (Claude Code)'), '2.1.302');
+  assert.equal(parseVersion('codex-cli 0.166.0'), '0.166.0');
 });
 
 test("OpenCode V2's code mode (2.4.4, a real run): MCP calls inside `execute` scripts are counted by server", () => {

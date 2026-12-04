@@ -431,10 +431,25 @@ function run(file: string, args: string[], env: Record<string, string>, cwd: str
   });
 }
 
-/** A folder for a test run, writable by the sessions' user (as a worker's state folder). */
-function testDir(id: string) {
-  const d = paths.session(`etest-${slug(id)}`);
+/** Remove a test folder: the harness ran as the sessions' user and may have left 0700 folders (Claude Code's config). */
+async function removeTree(d: string) {
+  try {
+    fs.rmSync(d, { recursive: true, force: true });
+    return;
+  } catch {}
+  const c = asSessionUser('rm', ['-rf', '--', d], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  await new Promise<void>((resolve) => {
+    const p = spawn(c.file, c.args, { env: c.env, stdio: 'ignore' });
+    p.on('error', () => resolve());
+    p.on('close', () => resolve());
+  });
   fs.rmSync(d, { recursive: true, force: true });
+}
+
+/** A folder for a test run, writable by the sessions' user (as a worker's state folder). */
+async function testDir(id: string) {
+  const d = paths.session(`etest-${slug(id)}`);
+  await removeTree(d);
   fs.mkdirSync(path.join(d, 'work'), { recursive: true });
   return d;
 }
@@ -459,7 +474,7 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
   const t0 = Date.now();
   try {
     const r = runtime(id);
-    const dir = testDir(id);
+    const dir = await testDir(id);
     const cwd = path.join(dir, 'work');
     const env: Record<string, string> = { ...scrubbedEnv(), HOME: process.env.HOME || '/tmp', ...harnessEnv(id, dir) };
     let res: NonNullable<OssEngine['test']>;
@@ -499,7 +514,7 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
       cur.test = res;
       save();
     }
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeTree(dir).catch(() => {});
     return res;
   } finally {
     testing.delete(id);

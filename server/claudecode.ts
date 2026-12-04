@@ -9,7 +9,8 @@ export const CLAUDE_CODE_VERSION = '2.1.322';
 
 /** "2.1.322 (Claude Code)" → "2.1.322"; null when there is no version in it. */
 export function parseVersion(out: unknown): string | null {
-  return /\b(\d+\.\d+\.\d+)\b/.exec(String(out ?? ''))?.[1] ?? null;
+  // "2.1.302 (Claude Code)", "codex-cli 0.166.0", "opencode v2.4.4" (no word boundary after the v).
+  return /(?<![\w.])v?(\d+\.\d+\.\d+)(?![\d.])/.exec(String(out ?? ''))?.[1] ?? null;
 }
 
 /** -1, 0 or 1, like a sort comparator; versions are a.b.c. */
