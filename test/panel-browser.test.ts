@@ -584,4 +584,23 @@ describe('panel in Chromium', { skip }, () => {
     assert.equal(await p.locator('dialog.settings[open]').count(), 0, 'the clicker settings gave way to the shortcuts');
     await p.close();
   });
+
+  test('KB6 screenshots: the ⋯ menu and the clicker list, light, dark and phone', { skip: !SHOTS && 'set SCREENSHOT_DIR', timeout: 60_000 }, async () => {
+    for (const [scheme, w, hgt] of [['light', 1440, 900], ['dark', 1440, 900], ['light', 390, 844]] as const) {
+      const c = await browser.newContext({ viewport: { width: w, height: hgt }, colorScheme: scheme });
+      const p = await c.newPage();
+      await openPanel(p);
+      await p.click('#btn-more');
+      await p.locator('.lp-menu [data-app="shortcuts"]').waitFor();
+      await shot(p, `kb6-menu-${scheme}-${w}.png`);
+      await p.keyboard.press('Escape');
+      await p.click('#btn-voice-opts');
+      await shot(p, `kb6-sliders-${scheme}-${w}.png`);
+      await p.getByRole('menuitem', { name: /^Clicker… / }).click();
+      const kbd = p.locator('dialog.settings .cl-kbd');
+      await kbd.scrollIntoViewIfNeeded();
+      await shot(p, `kb6-clicker-${scheme}-${w}.png`);
+      await c.close();
+    }
+  });
 });
