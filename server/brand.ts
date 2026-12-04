@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { config, paths, REPO } from './config.ts';
 import { BOOTGUARD_SCRIPT, panelPage } from './panelauth.ts';
 import { badge } from './pngbadge.ts';
+import { HEADLINE, SUBLINE } from '../web/help/tagline.js';
 
 // The brand the panel wears: product name, logo, colours, fonts and the rules the master follows when it designs.
 // A brand pack is a folder with brand.json and its assets. Four layers, most specific first (PLAN §6), merged field
@@ -311,7 +312,7 @@ export function webManifest(b: Brand = loadBrand()) {
     id,
     name,
     short_name: short.length > 12 ? short.slice(0, 12).trim() : short,
-    description: 'Your Kriya One assistant: chat, canvas, voice, workers and approvals.',
+    description: `${HEADLINE} ${SUBLINE}`,
     start_url: '/',
     scope: '/',
     display: 'standalone',

@@ -13,6 +13,7 @@ import { browserWatchOn, setBrowserWatch } from './browserscroll.js';
 import { HINT, phoneKeysOn, setPhoneKeys } from './phonekeys.js';
 import { icon } from './icons.js';
 import { padSettings } from './gamepad.js';
+import { HEADLINE } from './help/tagline.js';
 import { confirm, status, toggle } from './kit/kit.js';
 import { keepAwake, sendSendsRecording, setKeepAwake, setSendSendsRecording } from './voiceprefs.js';
 
@@ -493,7 +494,7 @@ export function openSettings(o, tab = 'clicker') {
     const cc = a.claudeCode ?? {};
     const row = (title, value, note, key) => h('div', { class: 'set-row', 'data-about': key }, h('div', {}, h('b', {}, title), note ? h('div', { class: 'small muted' }, note) : null), h('span', { class: 'mono' }, value));
     const ccNote = cc.note || (!cc.version ? '' : cc.version === cc.pinned ? 'the version Kriya is built and tested with' : `Kriya is tested with ${cc.pinned}`);
-    aboutEl.replaceChildren(row('Kriya', a.kriya ?? '—', null, 'kriya'), row('Claude Code', cc.version ?? 'not found', ccNote, 'claude-code'));
+    aboutEl.replaceChildren(row('Kriya', a.kriya ?? '—', HEADLINE, 'kriya'), row('Claude Code', cc.version ?? 'not found', ccNote, 'claude-code'));
   };
   fetch('/api/about').then((r) => (r.ok ? r.json() : null)).then(paintAbout, () => paintAbout(null));
 

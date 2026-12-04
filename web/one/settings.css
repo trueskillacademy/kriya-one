@@ -5,6 +5,10 @@
 
 :root { --s-top: 49px; --s-nav-w: 264px; --s-gap: clamp(14px, 2vw, 28px); --s-grid: color-mix(in srgb, var(--ts-text) 7%, transparent); }
 
+/* Kriya One's line on the first-run page (web/one/setup.js; web/help/tagline.js). */
+.one-tagline { max-width: 62ch; color: var(--ts-text-muted); margin: 6px 0 4px; }
+.one-tagline b { color: var(--ts-text); }
+
 /* A faint dot grid behind the page, as on the portal (the first run too). */
 .steps li { font-family: var(--ts-font-mono); letter-spacing: .02em; }
 body { background-image: radial-gradient(var(--s-grid) 1px, transparent 1.4px); background-size: 18px 18px; background-attachment: fixed; }

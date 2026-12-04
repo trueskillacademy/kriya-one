@@ -15,6 +15,12 @@
   the frame's width, so a tall one scrolls; a click fits it to the screen. A URL item that names this panel's own
   address in full gets the same viewers for an image or a PDF, and scrolls (R22, D18).
 
+### Kriya One's line
+
+- The app says **"Your AI team, run from one desk."** (the README's headline) with its sub-line where it fits: the
+  installable app's description, the first-run page, Help (Getting started and the guide) and Settings → About
+  (`web/help/tagline.js`, one place).
+
 ### getkriya.in
 
 - The installers, the update check, Kriya Host's npx join command and the npx launchers (kriya-host, kriya-clicker)

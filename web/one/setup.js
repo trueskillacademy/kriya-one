@@ -2,6 +2,7 @@
 // the installer printed; on the machine Kriya One runs on without it: server/onethismachine.ts) → name
 // and brand → the engine and its sign-in → voice (and its models' warm-up) → done. The cards of steps 2 to 4 are the
 // settings' own (cards/brand.js, cards/engine.js, cards/voice.js, cards/vocab.js), made with a "next".
+import { HEADLINE, SUBLINE } from '../help/tagline.js';
 import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { api } from './core.js';
@@ -152,7 +153,7 @@ export function renderSetup() {
     // No password yet: always the first step, whatever step this tab remembers (never "5. Done" over the password).
     if (step !== 0) setStep(0);
     sessionStorage.removeItem('kriya-one-step');
-    $app.replaceChildren(h('div', {}, h('h1', {}, 'Set up Kriya One'), h('p', { class: 'muted' }, 'Your own assistant, in one container on this machine.'), steps()), passwordSetup());
+    $app.replaceChildren(h('div', {}, h('h1', {}, 'Set up Kriya One'), h('p', { class: 'one-tagline' }, h('b', {}, HEADLINE), ' ', SUBLINE), h('p', { class: 'muted' }, 'It runs in one container on this machine.'), steps()), passwordSetup());
     return;
   }
   const go = (n) => () => (setStep(n), render());

@@ -53,6 +53,7 @@ body.help-open { overflow: hidden; }
 
 .help-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 18px 40px; scroll-padding-top: 12px; overscroll-behavior: contain; }
 .help-lead { margin: 0 0 16px; color: var(--ts-text-muted, #555); max-width: 72ch; }
+.help-tagline b { color: var(--ts-text, #111); } /* Kriya One's line (web/help/tagline.js) */
 .help-muted { color: var(--ts-text-muted, #555); }
 
 /* ---------- Getting started ---------- */

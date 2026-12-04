@@ -7,6 +7,7 @@
 // A "Try" prompt goes to the message box (opts.onPrompt); on /help it opens the chat with it (/#try=…).
 import { marked } from '/vendor/marked.js';
 import { STEPS } from '/ui/help/steps.js';
+import { HEADLINE, SUBLINE } from '/ui/help/tagline.js';
 import { excerpt, helpEntries, parseGuide, parseHelpHref, searchHelp, tocOf } from '/ui/help/helplib.js';
 
 const IMG = '/ui/help/img/';
@@ -115,6 +116,7 @@ export function renderHelp(root, opts = {}) {
           tryBtn(s.prompt),
           s.more ? el('a', { class: 'hs-more', href: `/help#${s.more}`, 'data-help': '' }, 'More in the guide', svg(IC.right)) : null))));
     $body.replaceChildren(
+      el('p', { class: 'help-lead help-tagline' }, el('b', {}, HEADLINE), ' ', SUBLINE),
       el('p', { class: 'help-lead' }, 'Setup is done: you have a password, an engine and voice. Here is what to know in your first session, in ten steps. Press ', el('b', {}, 'Try'), ' to put a prompt in the message box.'),
       list,
       el('a', { class: 'help-all', href: '/help#guide', 'data-help': '' }, svg(IC.book), el('span', {}, el('b', {}, 'All features (detailed guide)'), el('small', {}, 'Every feature and setting, with a table of contents')), svg(IC.right)));
@@ -248,7 +250,7 @@ export function keepOffline() {
   kept = true;
   // Everything /help loads (its brand stylesheets as this page names them), fresh from the server (a 304 isn't kept).
   const brand = [...document.querySelectorAll('link[rel=stylesheet][href^="/brand/"]')].map((l) => l.getAttribute('href'));
-  const all = ['/help', GUIDE, '/ui/help/help.css', '/ui/help/page.js', '/ui/help/help.js', '/ui/help/helplib.js', '/ui/help/steps.js', '/vendor/marked.js', '/ui/kit/theme.js', '/ui/pwa.js', '/ui/onechrome.css', ...brand, ...STEPS.map((s) => `${IMG}${s.id}.webp`)];
+  const all = ['/help', GUIDE, '/ui/help/help.css', '/ui/help/page.js', '/ui/help/help.js', '/ui/help/helplib.js', '/ui/help/steps.js', '/ui/help/tagline.js', '/vendor/marked.js', '/ui/kit/theme.js', '/ui/pwa.js', '/ui/onechrome.css', ...brand, ...STEPS.map((s) => `${IMG}${s.id}.webp`)];
   for (const u of all) fetch(u, { credentials: 'same-origin', cache: 'reload' }).catch(() => {});
 }
 

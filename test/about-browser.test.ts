@@ -65,7 +65,7 @@ describe('panel: Settings → About', { skip, concurrency: false }, () => {
         await page.evaluate(async () => (await import('/ui/settings.js' as any)).openSettings({ tv: () => false, setTv() {}, toast() {} }));
         const about = page.locator('dialog.settings section[data-sec="about"]');
         await about.locator('[data-about="claude-code"]').waitFor();
-        assert.match(await about.locator('[data-about="kriya"]').innerText(), /Kriya\s+0\.3\.0\+test/);
+        assert.match(await about.locator('[data-about="kriya"]').innerText(), /^Kriya\s+Your AI team, run from one desk\.\s+0\.3\.0\+test$/);
         const cc = await about.locator('[data-about="claude-code"]').innerText();
         assert.match(cc, /Claude Code[\s\S]*older than \d+\.\d+\.\d+[\s\S]*2\.1\.302/);
         // Text in the theme's text colours (never --ts-ink).

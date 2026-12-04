@@ -1,5 +1,9 @@
 # Installing Kriya One
 
+**Your AI team, run from one desk.** Tell it what you need, the way you'd tell a colleague, or let it run on a
+schedule while you're away. Kriya One hands the work to a team of AI helpers, keeps an eye on them, and brings it
+back for your OK.
+
 Kriya One is one Kriya assistant in one container: the chat and canvas panel, Claude Code (on your own sign-in, or on
 a local model with no account at all: [below](#a-local-model-no-cloud-account)), the
 tools (browser, file downloader, file search, music player…), workers, automations, approvals and memory. You

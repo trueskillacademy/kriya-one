@@ -1,3 +1,7 @@
+**Your AI team, run from one desk.** Tell it what you need, the way you’d tell a colleague, or let it run on a
+schedule while you’re away. Kriya One hands the work to a team of AI helpers, keeps an eye on them, and brings it
+back for your OK.
+
 This guide describes every part of Kriya One and how to use it. It is part of the app, so it works without the
 internet. New to Kriya? Start with [Getting started](/help). You can also ask the assistant: “how do I …?” — it
 answers and links the right section here.
