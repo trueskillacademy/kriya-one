@@ -182,3 +182,10 @@ test('OpenCode and model endpoints: ready where OpenCode is installed, no Claude
     ],
   );
 });
+
+test('spawn_host_worker takes engine (and spawn_worker does not: it is a host-worker field)', async () => {
+  const { VERBS } = await import('../server/verbs.ts');
+  const shape = (v: string) => Object.keys(VERBS[v]!.input ?? {});
+  assert.ok(shape('spawn_host_worker').includes('engine'));
+  assert.ok(!shape('spawn_worker').includes('engine'));
+});
