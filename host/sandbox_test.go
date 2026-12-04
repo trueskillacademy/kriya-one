@@ -317,3 +317,17 @@ func fakeFetch(args []string) int {
 	fmt.Println("FETCH", r.StatusCode, strings.TrimSpace(string(b)))
 	return 0
 }
+
+func TestGuardMentionsBlocked(t *testing.T) {
+	b := []string{"/home/u/.ssh", "/home/u/.kriya-host"}
+	for line, want := range map[string]bool{
+		"cat: '/home/u/.ssh/id_*': No such file or directory":                true,
+		"ls: cannot access '/home/u/.kriya-host': No such file or directory": true,
+		"cat: /home/u/notes.txt: No such file or directory":                  false,
+		"all fine /home/u/.ssh mentioned":                                    false,
+	} {
+		if got := mentionsBlocked(line, b); got != want {
+			t.Errorf("%q: %v", line, got)
+		}
+	}
+}

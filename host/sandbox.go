@@ -431,7 +431,7 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 		for sc.Scan() {
 			line := sc.Text()
 			fmt.Fprintln(os.Stderr, line)
-			if n < 200 && reDenied.MatchString(line) {
+			if n < 200 && (reDenied.MatchString(line) || mentionsBlocked(line, pl.Blocked)) {
 				n++
 				guardLog(pl.Log, map[string]any{"event": "denied", "kind": "file", "line": trimLine(line)})
 			}
@@ -461,6 +461,20 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 		return 0, werr
 	}
 	return 0, nil
+}
+
+// mentionsBlocked: an error line about a blocked path ("No such file" too: Landlock hides a blocked folder's names,
+// so a glob like ~/.ssh/id_* fails that way).
+func mentionsBlocked(line string, blocked []string) bool {
+	if !strings.Contains(line, "No such file") && !strings.Contains(line, "cannot access") && !strings.Contains(line, "can't") {
+		return false
+	}
+	for _, b := range blocked {
+		if strings.Contains(line, b+"/") || strings.HasSuffix(strings.TrimSpace(line), b) || strings.Contains(line, b+"'") || strings.Contains(line, b+":") {
+			return true
+		}
+	}
+	return false
 }
 
 func trimLine(s string) string {
