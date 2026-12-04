@@ -34,7 +34,7 @@ const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode:
  * EN1: an engine (harness × model endpoint) by its id, for spawn_host_worker's `engine`. Kriya One's engine registry
  * provides it (onehosts.ts setEngineResolver); none here: `engine` is refused.
  */
-export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode'; endpoint: Endpoint | null; effort?: string; temperature?: number };
+export type ResolvedEngine = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null; effort?: string; temperature?: number };
 export const services = {
   localLlm: (_agentId: string): { url: string; model?: string; token?: string } | null => null,
   resolveEngine: (_agentId: string, _engineId: string): ResolvedEngine | null => null,
@@ -77,7 +77,7 @@ export type Spec = {
   // The machine (machines.ts id); absent = master.
   target?: string;
   // What it runs on (docs/HARNESSES.md); absent = Claude Code.
-  harness?: 'codex' | 'agy' | 'local' | 'opencode';
+  harness?: 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
   // EN1: the engine it was asked for (its id and name) and the model endpoint the harness runs on (Claude Code, Codex
   // on a joined machine; OpenCode always). Without one, the harness's own account.
   engine?: { id: string; label: string };
@@ -126,7 +126,7 @@ export type HostWorker = {
   limitWait?: { until: number; kind: 'limit' | 'hold' } | null;
   // Codex (codexhost.ts) or Antigravity (agyhost.ts) instead of Claude Code, and the thread / conversation its next
   // turn resumes; or Claude Code on the agent's llm service (local: its own Claude Code home, no login).
-  harness?: 'codex' | 'agy' | 'local' | 'opencode';
+  harness?: 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen';
   threadId?: string | null;
   // EN1: the engine (harness × model endpoint) and its endpoint (the key with it: kept in this state file only).
   engine?: { id: string; label: string };
@@ -201,7 +201,7 @@ function need(id: string, agent?: string) {
 const tmuxName = (w: HostWorker) => `upa-hw-${w.id}`;
 const isTask = (w: HostWorker) => w.kind === 'task';
 /** A Codex or Antigravity worker: its turns are processes of their own, not a session typed into. */
-const isEngine = (w: HostWorker) => w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode';
+const isEngine = (w: HostWorker) => w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode' || w.harness === 'pi' || w.harness === 'qwen';
 /** Paths on a joined machine, in its own OS's form (Windows: C:\\Users\\…). */
 const jpath = (j: Machine) => (hostlink.find(j.id)?.info?.os === 'windows' ? path.win32 : path.posix);
 const onWindows = (j: Machine | null) => !!j && hostlink.find(j.id)?.info?.os === 'windows';
@@ -252,7 +252,7 @@ export function view(w: HostWorker, full = true) {
     agentName: agent?.name ?? w.agent,
     status: w.status,
     harness: w.harness ?? 'claude',
-    harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.engine ? w.engine.label : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'opencode' ? 'OpenCode' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
+    harnessLabel: isTask(w) ? `Task (${hostlink.find(w.machine ?? '')?.caps?.shell ?? 'script'})` : w.engine ? w.engine.label : w.harness === 'codex' ? 'Codex' : w.harness === 'agy' ? 'Antigravity' : w.harness === 'opencode' ? 'OpenCode' : w.harness === 'pi' ? 'Pi' : w.harness === 'qwen' ? 'Qwen Code' : w.harness === 'local' ? localLabel(w.model) : 'Claude Code',
     kind: w.kind ?? 'claude',
     ...(isTask(w) && full ? { script: w.script, timeoutS: w.timeoutS } : {}),
     machine: w.machine ?? machines.MASTER,
@@ -864,7 +864,7 @@ const graceMs = () => Number(process.env.LP_LIMIT_GRACE_MS) || limits.GRACE_MS;
 const wakeTimers = new Map<string, NodeJS.Timeout>();
 
 /** The plan limits as this worker's session last reported them, else as the agent's master did. Not Codex's: unknown. */
-const planLimits = (w: HostWorker) => (w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode' || w.harness === 'local' || w.endpoint ? null : (rateLimits(statusFile(w)) ?? agentUsage(registry.agentDir(w.agent))));
+const planLimits = (w: HostWorker) => (w.harness === 'codex' || w.harness === 'agy' || hostlink.endpointOnly(w.harness ?? '') || w.harness === 'local' || w.endpoint ? null : (rateLimits(statusFile(w)) ?? agentUsage(registry.agentDir(w.agent))));
 
 /** Wait for the reset at `until` (epoch s): no nudges, not stalled; woken a minute after it. */
 function waitForReset(w: HostWorker, until: number, kind: 'limit' | 'hold') {
@@ -933,12 +933,12 @@ async function pump(id: string, resume = false) {
       resume = false;
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
-      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : w.harness === 'opencode' ? await opencodeTurn(w, prompt) : await runTurn(w, prompt);
+      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt);
       if (find(id)?.status === 'stopped') break;
       // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
       if (w.finishedThisTurn && !w.pending.length) break;
       // A local model has no plan, so no plan limit.
-      const hit = w.finishedThisTurn || w.harness === 'local' || w.harness === 'opencode' || w.endpoint ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
+      const hit = w.finishedThisTurn || w.harness === 'local' || hostlink.endpointOnly(w.harness ?? '') || w.endpoint ? null : limits.limitHit(r.text || r.error || '', Date.now(), config.timezone);
       if (hit) {
         if (!r.sent && isBrief) update(() => (w.briefSent = false));
         else if (!r.sent && prompt) update(() => w.pending.unshift(prompt!));
@@ -1108,11 +1108,12 @@ const codexTurn = (w: HostWorker, prompt: string | null) => {
   }).finally(() => w.turn && update(() => (w.turn = null)));
 };
 
-/** An OpenCode turn (EN1): on a joined machine only (enginehost.ts, host/engine.go). */
+/** An OpenCode, Pi or Qwen Code turn (EN1): on a joined machine only (enginehost.ts, host/engine.go). */
 const opencodeTurn = async (w: HostWorker, prompt: string | null): Promise<TurnResult> => {
   const j = joinedOf(w);
-  if (!j) return { ok: false, sent: false, text: '', reason: 'error', error: 'OpenCode host workers run on machines joined with Kriya Host' };
-  return joinedEngineTurn(w, j, 'opencode', prompt);
+  const h = w.harness as hostlink.EndpointOnly;
+  if (!j) return { ok: false, sent: false, text: '', reason: 'error', error: `${h === 'pi' ? 'Pi' : h === 'qwen' ? 'Qwen Code' : 'OpenCode'} host workers run on machines joined with Kriya Host` };
+  return joinedEngineTurn(w, j, h, prompt);
 };
 
 /** An Antigravity turn (agyhost.ts) in this worker's tmux session on the launchpad's host, or on its joined machine. */
@@ -1272,8 +1273,8 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   // EN1: an engine (harness × model endpoint) from Kriya One's registry instead of harness + model.
   const eng = raw.engine === undefined || raw.engine === null || raw.engine === '' ? null : resolveEngineArg(a, raw);
   const harness = eng ? (eng.harness === 'claude' ? undefined : eng.harness) : raw.harness === undefined || raw.harness === null || raw.harness === 'claude' ? undefined : String(raw.harness);
-  if (harness !== undefined && harness !== 'codex' && harness !== 'agy' && harness !== 'local' && harness !== 'opencode') throw new HostError('harness is claude or codex, agy (Antigravity), or local (the llm service); OpenCode comes with an engine');
-  if (harness === 'opencode' && !eng?.endpoint) throw new HostError('an OpenCode host worker runs on a model endpoint: name the engine (engine: its id, Settings → Assistant → Engines)');
+  if (harness !== undefined && harness !== 'codex' && harness !== 'agy' && harness !== 'local' && !hostlink.endpointOnly(harness)) throw new HostError('harness is claude or codex, agy (Antigravity), or local (the llm service); OpenCode, Pi and Qwen Code come with an engine');
+  if (harness !== undefined && hostlink.endpointOnly(harness) && !eng?.endpoint) throw new HostError(`${harness === 'pi' ? 'a Pi' : harness === 'qwen' ? 'a Qwen Code' : 'an OpenCode'} host worker runs on a model endpoint: name the engine (engine: its id, Settings → Assistant → Engines)`);
   // Local: the agent's llm service (Settings → Services), on the launchpad's own host; its model unless one is named.
   const llm = harness === 'local' ? services.localLlm(a.id) : null;
   if (harness === 'local' && !llm) throw new HostError(NO_LLM, 409);
@@ -1304,7 +1305,7 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
     if (extra.length) throw new HostError(`extra_dirs are not copied to a joined machine; put what ${jm.label} needs inside the folder`);
     if (allow.includes('sudo') && !jm.sudo) throw new HostError(`sudo is off for ${jm.label} (Settings → Machines → ${jm.label} → Allow sudo with an approval)`, 403);
-    const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' || harness === 'opencode' ? harness : 'claude', { endpoint: !!eng?.endpoint });
+    const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' || (harness !== undefined && hostlink.endpointOnly(harness)) ? (harness as hostlink.JobKind) : 'claude', { endpoint: !!eng?.endpoint });
     if (why) throw new HostError(why, 503);
     // Codex's sandbox can't start there (founder's decision, 0.4.7): Codex runs without it, and says so.
     if (harness === 'codex' && !allow.includes('delete-outside-folder') && hostlink.codexSandboxBlocked(jm)) noSandbox = true;
@@ -1322,7 +1323,7 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     effort,
     allow: [...new Set(allow)] as AllowKey[],
     target: machine.id,
-    ...(harness ? { harness: harness as 'codex' | 'agy' | 'local' | 'opencode' } : {}),
+    ...(harness ? { harness: harness as 'codex' | 'agy' | 'local' | 'opencode' | 'pi' | 'qwen' } : {}),
     ...(eng ? { engine: { id: eng.id, label: eng.label }, ...(eng.endpoint ? { endpoint: eng.endpoint } : {}) } : {}),
     ...(noSandbox ? { noSandbox } : {}),
     machine,
@@ -1491,7 +1492,7 @@ export async function spawn(a: Agent, body: any) {
     effort: spec.effort,
     allow: spec.allow,
     machine: spec.machine.id,
-    ...(spec.harness === 'codex' || spec.harness === 'agy' || spec.harness === 'opencode' ? { harness: spec.harness, threadId: null } : spec.harness ? { harness: spec.harness } : {}),
+    ...(spec.harness === 'codex' || spec.harness === 'agy' || hostlink.endpointOnly(spec.harness ?? '') ? { harness: spec.harness, threadId: null } : spec.harness ? { harness: spec.harness } : {}),
     ...(spec.engine ? { engine: spec.engine } : {}),
     ...(spec.endpoint ? { endpoint: spec.endpoint } : {}),
     ...(spec.noSandbox ? { noSandbox: true } : {}),
@@ -1605,7 +1606,7 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
 async function inTurn(w: HostWorker) {
   const turn = w.turn;
   // Codex exec and agy print mode take nothing mid-turn: the message waits for the next turn.
-  if (w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode') return null;
+  if (w.harness === 'codex' || w.harness === 'agy' || hostlink.endpointOnly(w.harness ?? '')) return null;
   if (!pumping.has(w.id) || !turn || !w.briefSent || w.status !== 'working') return null;
   const s = await stopFile(w).catch(() => null);
   if (s && s.mtimeMs >= turn.sentAt - 500) return null;

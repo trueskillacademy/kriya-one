@@ -137,8 +137,11 @@ export async function init() {
     },
   });
   // EN1: spawn_host_worker's `engine` (engineresolve.ts until the engine registry sets its own resolver).
+  // The registry's engine ids first (`pi·inkling-2-mini`: INTEGRATION.md step 3, made here so Pi and Qwen Code host
+  // workers could be tested end to end), else engineresolve.ts's `<harness>:<llm service>`.
   const { resolveEngine } = await import('./engineresolve.ts');
-  m.hostWorkers.setEngineResolver((_agent, id) => resolveEngine(id));
+  const oss = await import('./ossengines.ts');
+  m.hostWorkers.setEngineResolver((_agent, id) => (oss.enabled() ? oss.hostEngine(id) : null) ?? resolveEngine(id));
   m.hostWorkers.init();
   setOneHostLink({
     machines: () => m.hostlink.all().map((j) => ({ id: j.id, label: j.label, caps: (j.caps ?? null) as Record<string, unknown> | null, info: j.info, revokedAt: j.revokedAt })),

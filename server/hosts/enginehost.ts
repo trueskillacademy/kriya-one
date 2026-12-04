@@ -5,6 +5,8 @@ import { PROTOCOL } from '../instructions.ts';
 import { agentsMd, OpencodeParser, opencodeConfig, renderEvents as opencodeRender, turnOutcome as opencodeOutcome, type Endpoint } from './opencodehost.ts';
 import { GORTEX_TOOLS } from '../onecodetools.ts';
 import { codexFiles, RULES as CODEX_RULES, type CodexHostWorker, type HostTurn } from './codexhost.ts';
+import * as pi from '../piproto.ts';
+import * as qwen from '../qwenproto.ts';
 
 // Codex and Antigravity host workers on a machine joined with Kriya Host (Kriya One 0.4.7, N10). The same turns as on
 // the launchpad's own host (codexhost.ts, agyhost.ts): the same files (codexFiles / agyFiles, its MCP server being
@@ -14,7 +16,7 @@ import { codexFiles, RULES as CODEX_RULES, type CodexHostWorker, type HostTurn }
 // over the connection (`enginestate`: turn.jsonl from an offset, turn.exit, turn.err) and stops it with `jobkill`.
 // hostworkers.ts drives it like the other host workers: the pump, the MCP verbs, the relays, the folder copies.
 
-export type Engine = 'codex' | 'agy' | 'opencode';
+export type Engine = 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 
 /** A worker on an engine; EN1: on a model endpoint (Codex, OpenCode) instead of the engine's own account. */
 export type EngineWorker = CodexHostWorker & { endpoint?: Endpoint };
@@ -39,6 +41,19 @@ export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, 
       { name: 'opencode/opencode.json', content: JSON.stringify(cfg, null, 2) },
       { name: 'opencode/AGENTS.md', content: agentsMd(CODEX_RULES.replace('a Codex session', 'an OpenCode session'), PROTOCOL) },
     ];
+  }
+  // Pi and Qwen Code (EN1, piproto.ts / qwenproto.ts): the same config as in Kriya One, with upa at Kriya's address as
+  // the machine reaches it (its token from $HW_TOKEN) and gortex there as the code-graph MCP server.
+  if (engine === 'pi' || engine === 'qwen') {
+    const e = w.endpoint;
+    if (!e) throw new Error(`${NAME[engine]} runs on a model endpoint: the worker has none`);
+    const tools: Record<string, Record<string, unknown>> = gortex ? { 'code-graph': { command: gortex, args: ['mcp', '--tools', GORTEX_TOOLS] } } : {};
+    const upa = { url: reportUrl, tokenEnv: 'HW_TOKEN' };
+    const rules = agentsMd(CODEX_RULES.replace('a Codex session', `a ${NAME[engine]} session`), PROTOCOL);
+    if (engine === 'qwen') return [{ name: 'qwen/settings.json', content: JSON.stringify(qwen.qwenSettings({ upa, tools }), null, 2) }, { name: 'qwen/QWEN.md', content: rules }];
+    const base = e.api === 'anthropic' ? e.url.replace(/\/v1\/?$/, '') : e.url;
+    const f = pi.piFiles({ baseUrl: base, api: e.api, modelId: e.model, upa, tools });
+    return [...Object.entries(f).map(([n, c]) => ({ name: `pi/${n}`, content: JSON.stringify(c, null, 2) })), { name: 'pi/AGENTS.md', content: rules }];
   }
   // Codex: a model endpoint puts the model_providers entry first (top-level keys before the tables).
   return codexFiles({ ...w, extraDirs: [], ...(w.endpoint ? { model: w.endpoint.model } : {}) }, reportUrl).map((f) => {
@@ -65,7 +80,7 @@ export interface JoinedEngineIO {
   pollMs?: number;
 }
 
-const NAME: Record<Engine, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
+const NAME: Record<Engine, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
 
 /** The sign-in hint for an engine that stopped being signed in on that machine. */
 export const notSignedInOn = (e: Engine, label: string) =>
@@ -130,14 +145,15 @@ export async function runJoinedEngineTurn(engine: Engine, w: EngineWorker, promp
       deadline: sentAt + io.timeoutMs,
       kill: () => io.call('jobkill', { job: w.id }).catch(() => null),
       pollMs: io.pollMs ?? 1500,
-      ...(engine === 'agy' ? { parser: new AgyParser() } : engine === 'opencode' ? { parser: new OpencodeParser() } : {}),
+      ...(engine === 'agy' ? { parser: new AgyParser() } : engine === 'opencode' ? { parser: new OpencodeParser() } : engine === 'pi' ? { parser: new pi.PiParser() } : engine === 'qwen' ? { parser: new qwen.QwenParser() } : {}),
     });
     if (f.parser.threadId && f.parser.threadId !== w.threadId) io.save(() => (w.threadId = f.parser.threadId));
     const usage = f.parser.usage;
     const model = w.endpoint?.model || w.model || `${NAME[engine]} default`;
-    io.status({ harness: engine, session_id: w.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}) });
+    const mcp = (f.parser as { mcpCalls?: Record<string, number> }).mcpCalls;
+    io.status({ harness: engine, session_id: w.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}), ...(mcp && Object.keys(mcp).length ? { mcp_calls: mcp } : {}) });
     if (io.stopped()) return { ok: false, sent, text: '', reason: 'stopped' };
-    const o = engine === 'agy' ? agyOutcome(f as unknown as Parameters<typeof agyOutcome>[0], notSignedInOn(engine, io.label)) : engine === 'opencode' ? opencodeOutcome(f as unknown as Parameters<typeof opencodeOutcome>[0], `OpenCode on ${io.label}`) : codexOutcome(f as unknown as Parameters<typeof codexOutcome>[0], notSignedInOn(engine, io.label));
+    const o = engine === 'pi' ? pi.turnOutcome(f as unknown as Parameters<typeof pi.turnOutcome>[0]) : engine === 'qwen' ? qwen.turnOutcome(f as unknown as Parameters<typeof qwen.turnOutcome>[0]) : engine === 'agy' ? agyOutcome(f as unknown as Parameters<typeof agyOutcome>[0], notSignedInOn(engine, io.label)) : engine === 'opencode' ? opencodeOutcome(f as unknown as Parameters<typeof opencodeOutcome>[0], `OpenCode on ${io.label}`) : codexOutcome(f as unknown as Parameters<typeof codexOutcome>[0], notSignedInOn(engine, io.label));
     const reason: HostTurn['reason'] = o.ok ? 'done' : o.kind === 'exited' || o.kind === 'timeout' ? o.kind : o.kind === 'cancelled' ? 'stopped' : 'error';
     return { ok: o.ok, sent: sent && o.reached, text: o.text, reason, ...(o.error ? { error: o.error } : {}) };
   } catch (e) {
@@ -153,6 +169,6 @@ export async function joinedEngineScreen(engine: Engine, job: string, call: Join
   const all = text.split('\n');
   const events = ((st.offset ?? 0) > 0 ? all.slice(1) : all).filter(Boolean);
   const err = String(st.stderr ?? '').trim();
-  const render = engine === 'agy' ? agyRender : engine === 'opencode' ? opencodeRender : codexRender;
+  const render = engine === 'agy' ? agyRender : engine === 'opencode' ? opencodeRender : engine === 'pi' ? pi.renderEvents : engine === 'qwen' ? qwen.renderEvents : codexRender;
   return [render(events), err && `[stderr]\n${err.split('\n').slice(-20).join('\n')}`].filter(Boolean).join('\n').split('\n').slice(-lines).join('\n');
 }

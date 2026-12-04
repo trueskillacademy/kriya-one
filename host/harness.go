@@ -45,7 +45,13 @@ var harnessPkgs = map[string]harnessPkg{
 	"claude":   {Label: "Claude Code", NPM: "@anthropic-ai/claude-code", Bin: "claude"},
 	"codex":    {Label: "Codex", NPM: "@openai/codex", Bin: "codex"},
 	"opencode": {Label: "OpenCode", NPM: "opencode-ai", Bin: "opencode"},
+	// EN1: Pi and Qwen Code (harness_piqwen.go: their native method is their GitHub release's standalone build).
+	"pi":   {Label: "Pi", NPM: "@earendil-works/pi-coding-agent", Bin: "pi"},
+	"qwen": {Label: "Qwen Code", NPM: "@qwen-code/qwen-code", Bin: "qwen"},
 }
+
+// harnessIDs: the harnesses in the order the caps list them.
+var harnessIDs = []string{"claude", "codex", "opencode", "pi", "qwen"}
 
 // OpenCode 2 moved to @opencode/cli (opencode-ai ended at 1.19.6): the package for the version Kriya asks for.
 func harnessNPM(id, version string) string {
@@ -84,12 +90,12 @@ type HarnessInstall struct {
 
 // HarnessSetup: what Install can use on this machine, and the installs since this service started.
 type HarnessSetup struct {
-	Node     string           `json:"node"` // `node --version`, "" when there is none
-	NPM      bool             `json:"npm"`
-	Prefix   string           `json:"prefix"`
-	Native   bool             `json:"native"` // this OS/CPU has native packages
+	Node   string `json:"node"` // `node --version`, "" when there is none
+	NPM    bool   `json:"npm"`
+	Prefix string `json:"prefix"`
+	Native bool   `json:"native"` // this OS/CPU has native packages
 	// gortex (a code graph as an MCP server) on this machine, its path: an OpenCode worker here gets it as a tool.
-	Gortex string `json:"gortex,omitempty"`
+	Gortex   string           `json:"gortex,omitempty"`
 	Installs []HarnessInstall `json:"installs"`
 }
 
@@ -136,7 +142,7 @@ func harnessSetupInfo() *HarnessSetup {
 	hs.Native = err == nil
 	hs.Gortex = findCLI("gortex")
 	hState.Lock()
-	for _, id := range []string{"claude", "codex", "opencode"} {
+	for _, id := range harnessIDs {
 		if i := hState.installs[id]; i != nil {
 			hs.Installs = append(hs.Installs, *i)
 		}
@@ -178,6 +184,11 @@ func nativePkg(id, version string) (string, string, error) {
 		return "@openai/codex", version + "-" + win + "-" + arch, nil
 	case "claude":
 		return "@anthropic-ai/claude-code-" + win + "-" + arch, version, nil
+	case "pi", "qwen":
+		if _, err := ghReleaseOf(id, version); err != nil {
+			return "", "", err
+		}
+		return id, version, nil
 	}
 	return "", "", fmt.Errorf("unknown harness %q", id)
 }
@@ -187,7 +198,7 @@ func opHarness(c *Config, a map[string]any) (any, error) {
 	id, action, version := sArg(a, "harness"), sArg(a, "action"), sArg(a, "version")
 	pkg, ok := harnessPkgs[id]
 	if !ok {
-		return nil, fmt.Errorf("harness is claude, codex or opencode, not %q", id)
+		return nil, fmt.Errorf("harness is claude, codex, opencode, pi or qwen, not %q", id)
 	}
 	if action != "install" && action != "uninstall" {
 		return nil, errors.New("action is install or uninstall")
@@ -298,7 +309,11 @@ func harnessInstall(c *Config, id, version, method string, in *HarnessInstall) e
 		if nd := filepath.Dir(findCLI("node")); nd != "." {
 			env = append(withoutEnv(env, "PATH"), "PATH="+nd+string(os.PathListSeparator)+os.Getenv("PATH"))
 		}
-		r := runEnv(15*time.Minute, env, "", npm, "install", "--prefix", dir, "--no-fund", "--no-audit", "--loglevel=error", harnessNPM(id, version)+"@"+version)
+		args := []string{"install", "--prefix", dir, "--no-fund", "--no-audit", "--loglevel=error"}
+		if id == "qwen" {
+			args = append(args, "--omit=optional") // its Bun, sharp, node-pty and clipboard packages serve only its TUI
+		}
+		r := runEnv(15*time.Minute, env, "", npm, append(args, harnessNPM(id, version)+"@"+version)...)
 		if r.Code != 0 {
 			return fmt.Errorf("npm install %s@%s failed: %s", harnessNPM(id, version), version, hLast(r.Stderr+"\n"+r.Stdout))
 		}
@@ -306,6 +321,12 @@ func harnessInstall(c *Config, id, version, method string, in *HarnessInstall) e
 		if runtime.GOOS == "windows" {
 			target += ".cmd"
 		}
+	} else if id == "pi" || id == "qwen" {
+		t, err := ghInstall(id, version, filepath.Join(harnessPrefix(), id, version), in)
+		if err != nil {
+			return err
+		}
+		target = t
 	} else {
 		dest := filepath.Join(harnessPrefix(), id, version)
 		if err := nativeInstall(id, version, dest, in); err != nil {
@@ -320,7 +341,11 @@ func harnessInstall(c *Config, id, version, method string, in *HarnessInstall) e
 	if _, err := os.Stat(target); err != nil {
 		return fmt.Errorf("the install has no %s CLI (%s)", pkg.Label, target)
 	}
-	if err := linkBin(pkg.Bin, target); err != nil {
+	link := linkBin
+	if id == "qwen" && method == "native" {
+		link = linkScript
+	}
+	if err := link(pkg.Bin, target); err != nil {
 		return err
 	}
 	v := cliVersion(filepath.Join(harnessBinDir(), binName(pkg.Bin)))

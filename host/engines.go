@@ -123,7 +123,7 @@ func probeEngines(c *Config) []EngineInfo {
 	}
 	cl.Models = []string{"opus", "sonnet", "haiku", "fable"}
 	cl.Efforts = []string{"low", "medium", "high", "xhigh", "max"}
-	list := []EngineInfo{cl, probeCodex(now), probeAgy(now), probeGemini(now), probeOpenCode(now)}
+	list := []EngineInfo{cl, probeCodex(now), probeAgy(now), probeGemini(now), probeOpenCode(now), probeHeadless("pi", "Pi", now), probeHeadless("qwen", "Qwen Code", now)}
 	for i := range list {
 		if list[i].Found {
 			list[i].By = installedBy(list[i].Path)

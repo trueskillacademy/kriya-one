@@ -152,6 +152,8 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
       ['claude', true, '2.1.322', 'user', HARNESS_PINS.claude.version, false, 'native', null],
       ['codex', false, null, null, HARNESS_PINS.codex.version, false, 'native', 'running'],
       ['opencode', true, '1.19.6', 'kriya', HARNESS_PINS.opencode.version, false, 'native', null],
+      ['pi', false, null, null, HARNESS_PINS.pi.version, false, 'native', null],
+      ['qwen', false, null, null, HARNESS_PINS.qwen.version, false, 'native', null],
     ],
   );
   assert.equal(rows[0]!.why, 'spark-c is offline');
@@ -179,15 +181,17 @@ test('OpenCode and model endpoints: ready where OpenCode is installed, no Claude
       ['codex', false],
       ['agy', false],
       ['opencode', true],
+      ['pi', false],
+      ['qwen', false],
     ],
   );
 });
 
-test('spawn_host_worker takes engine (and spawn_worker does not: it is a host-worker field)', async () => {
+test('spawn_host_worker takes engine (and, since en1-engines, spawn_worker too: an open-source engine id)', async () => {
   const { VERBS } = await import('../server/verbs.ts');
   const shape = (v: string) => Object.keys(VERBS[v]!.input ?? {});
   assert.ok(shape('spawn_host_worker').includes('engine'));
-  assert.ok(!shape('spawn_worker').includes('engine'));
+  assert.ok(shape('spawn_worker').includes('engine'));
 });
 
 test('OpenCode 2 (@opencode/cli 2.4.4, a real run on Inkling): the same events, read the same way', () => {

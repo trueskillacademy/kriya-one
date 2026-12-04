@@ -39,7 +39,14 @@ var engineFiles = map[string]map[string]bool{
 	"agy":   {"agy/.gemini/config/mcp_config.json": true, "agy/.gemini/GEMINI.md": true},
 	// OpenCode (EN1): its config (the model endpoint as provider "kriya", the MCP servers) and the worker's rules.
 	"opencode": {"opencode/opencode.json": true, "opencode/AGENTS.md": true},
+	// Pi and Qwen Code (EN1, harness_piqwen.go): Pi's agent dir (the endpoint as provider "kriya", the MCP servers,
+	// the worker's rules); Qwen Code's home (its settings with the MCP servers, the rules as QWEN.md).
+	"pi":   {"pi/models.json": true, "pi/mcp.json": true, "pi/settings.json": true, "pi/AGENTS.md": true},
+	"qwen": {"qwen/settings.json": true, "qwen/QWEN.md": true},
 }
+
+// headless: the harnesses with no account of their own, on a model endpoint only (EN1).
+func headless(id string) bool { return id == "opencode" || id == "pi" || id == "qwen" }
 
 // engineEndpoint: the model endpoint an engine runs on (EN1: harness × model endpoint) instead of its own account.
 // The key goes in the turn's env (KRIYA_ENGINE_KEY), never in a file or on a command line.
@@ -84,7 +91,7 @@ func codexAuthDir() string {
 
 // engineBin: the engine's CLI here (the last check's path, else a fresh look), and why it can't run a turn now.
 func engineBin(c *Config, id string, ep *engineEndpoint) (string, error) {
-	label := map[string]string{"codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}[id]
+	label := map[string]string{"codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode", "pi": "Pi", "qwen": "Qwen Code"}[id]
 	var known *EngineInfo
 	for _, e := range enginesInfo(c) {
 		if e.ID == id {
@@ -97,22 +104,22 @@ func engineBin(c *Config, id string, ep *engineEndpoint) (string, error) {
 		p = known.Path
 	}
 	if p == "" {
-		if id == "codex" || id == "opencode" {
+		if id == "codex" || headless(id) {
 			p = findCLI(id)
 		} else {
 			p = findCLI("agy", "antigravity")
 		}
 	}
 	if p == "" {
-		if id == "opencode" {
-			return "", errors.New("OpenCode is not installed on this machine: install it from Settings → Devices → Machines (Install), then try again")
+		if headless(id) {
+			return "", fmt.Errorf("%s is not installed on this machine: install it from Settings → Devices → Machines (Install), then try again", label)
 		}
 		return "", fmt.Errorf("%s is not installed on this machine: its owner installs the %s CLI there (and signs in), then tries again", label, label)
 	}
 	switch id {
-	case "opencode":
+	case "opencode", "pi", "qwen":
 		if ep == nil {
-			return "", errors.New("OpenCode runs on a model endpoint: the engine names none")
+			return "", fmt.Errorf("%s runs on a model endpoint: the engine names none", label)
 		}
 	case "codex":
 		if ep != nil {
@@ -133,7 +140,7 @@ func engineBin(c *Config, id string, ep *engineEndpoint) (string, error) {
 // opEngine starts one turn of an engine job: its files, the prompt, then the engine in the supervisor.
 func opEngine(c *Config, a map[string]any) (any, error) {
 	eng := sArg(a, "engine")
-	if !engineJobs() && eng != "opencode" {
+	if !engineJobs() && !headless(eng) {
 		return nil, errors.New(engineWindows)
 	}
 	job, err := jobArg(a)
@@ -141,7 +148,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	if engineFiles[eng] == nil {
-		return nil, fmt.Errorf("engine is codex, agy or opencode, not %q", eng)
+		return nil, fmt.Errorf("engine is codex, agy, opencode, pi or qwen, not %q", eng)
 	}
 	ep, err := endpointArg(a)
 	if err != nil {
@@ -277,6 +284,17 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 			"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
 			// Not the machine user's own ~/.claude or the project's opencode.json: the worker's config and rules only.
 			"OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "HW_TOKEN="+token, "KRIYA_ENGINE_KEY="+ep.Key)
+	case "pi", "qwen":
+		argv, extra, err := headlessTurn(eng, dir, thread, token, ep)
+		if err != nil {
+			return nil, err
+		}
+		sp.Stdin = filepath.Join(dir, "prompt.txt")
+		if err := writeFileAtomic(sp.Stdin, []byte(prompt)); err != nil {
+			return nil, err
+		}
+		sp.Argv = append([]string{bin}, argv...)
+		env = append(env, extra...)
 	case "agy":
 		h := filepath.Join(dir, "agy")
 		if err := os.MkdirAll(filepath.Join(h, ".gemini", "config"), 0o700); err != nil {

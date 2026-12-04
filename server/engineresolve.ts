@@ -9,9 +9,9 @@ import { byId, ofKind } from './services.ts';
 // Local models: the same list as the Engines card's "My models"). The model is the service's own unless named after
 // an @: `opencode:inkling@Inkling-2-Mini`.
 
-export type Resolved = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode'; endpoint: Endpoint | null };
+export type Resolved = { id: string; label: string; harness: 'claude' | 'codex' | 'opencode' | 'pi' | 'qwen'; endpoint: Endpoint | null };
 
-const HARNESS = ['claude', 'codex', 'opencode'] as const;
+const HARNESS = ['claude', 'codex', 'opencode', 'pi', 'qwen'] as const;
 
 /** The base URL as the harness wants it: OpenAI-compatible with /v1, Anthropic Messages without it. */
 export function endpointUrl(url: string, api: Endpoint['api']): string {
@@ -21,11 +21,11 @@ export function endpointUrl(url: string, api: Endpoint['api']): string {
 }
 
 export function resolveEngine(id: string): Resolved | null {
-  const m = id.match(/^(claude|codex|opencode)(?::([A-Za-z0-9._-]{1,64})(?:@([A-Za-z0-9][A-Za-z0-9 ._:/()+-]{0,79}))?)?$/);
+  const m = id.match(/^(claude|codex|opencode|pi|qwen)(?::([A-Za-z0-9._-]{1,64})(?:@([A-Za-z0-9][A-Za-z0-9 ._:/()+-]{0,79}))?)?$/);
   if (!m) return null;
   const harness = m[1] as (typeof HARNESS)[number];
   const name = HARNESS_PINS[harness].label;
-  if (!m[2]) return harness === 'opencode' ? null : { id, label: name, harness, endpoint: null };
+  if (!m[2]) return harness === 'opencode' || harness === 'pi' || harness === 'qwen' ? null : { id, label: name, harness, endpoint: null };
   const s = byId(m[2]) ?? ofKind('llm').find((x) => x.id === m[2]) ?? null;
   if (!s || s.kind !== 'llm') return null;
   const model = m[3] || s.model || s.models?.[0] || '';
