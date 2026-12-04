@@ -254,7 +254,7 @@ func opTask(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	argv := taskShell(sp)
-	if argv, env, err = guardWrap(c, pol, guardJob{Job: job, Folder: folder, State: dir, Harness: "task", Progs: argv[:1]}, argv, env); err != nil {
+	if argv, env, err = guardWrap(c, pol, guardJob{Job: job, Folder: folder, State: dir, Harness: "task", Progs: []string{argv[0]}}, argv, env); err != nil {
 		return nil, err
 	}
 	if err := spawnJobd(job, jobSpec{Kind: "task", Argv: argv, Dir: folder, Env: env, TimeoutS: timeout}); err != nil {

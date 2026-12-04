@@ -286,7 +286,8 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	pl.RW = append(pl.RW, j.Folder)
 	pl.RO = append(pl.RO, systemRO()...)
 	h := home()
-	for _, p := range append(j.Progs, "node") {
+	// (A copy: Progs may share its array with the job's argv.)
+	for _, p := range append(append([]string{}, j.Progs...), "node") {
 		for _, r := range runtimeRoots(p) {
 			// Never a program's folder that is the home itself, or above it.
 			if !within(h, r) {

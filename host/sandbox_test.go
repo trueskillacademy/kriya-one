@@ -107,6 +107,11 @@ func TestGuardResolve(t *testing.T) {
 	if !contains(pl.Blocked, filepath.Join(f.home, "notes")) {
 		t.Fatal("owner's blocked folder missing")
 	}
+	// Progs sharing its array with the argv (opTask: argv[:1]) leaves the argv alone.
+	argv := []string{"/bin/sh", "/state/task.sh"}
+	if _, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard"}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "task", Progs: argv[:1]}, "landlock"); err != nil || argv[1] != "/state/task.sh" {
+		t.Fatalf("argv changed: %v %v", argv, err)
+	}
 	// The program's install, never the home itself.
 	if rr := runtimeRoots("/bin/sh"); len(rr) == 0 {
 		t.Fatal("no runtime for /bin/sh")
