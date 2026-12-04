@@ -11,14 +11,17 @@
 #   scripts/portal.sh arch [PORTAL_DIR]        the architecture map of this checkout (scripts/arch-map.mjs, its VERSION)
 #                                              → the portal's site/docs/architecture/index.html (/docs/architecture/);
 #                                              a change there is committed in the portal like its other docs
+#   scripts/portal.sh notes [PORTAL_DIR]       the release notes in plain words (docs/WHATS-NEW.md, checked against
+#                                              CHANGELOG.md) → the portal's releases/WHATS-NEW.md, which its build turns
+#                                              into /releases/ and the home page's "New" strip; committed in the portal
 # PORTAL_DIR: default $KRIYA_PORTAL_DIR, else ../kriya-portal next to this checkout.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 cmd=${1:-}; [ $# -gt 0 ] && shift
 case $cmd in
   fetch) tag=${1:?usage: scripts/portal.sh fetch vX.Y.Z [PORTAL_DIR]}; shift ;;
-  stage|host|arch) ;;
-  *) echo "usage: scripts/portal.sh stage|fetch TAG|host|arch [PORTAL_DIR]" >&2; exit 2 ;;
+  stage|host|arch|notes) ;;
+  *) echo "usage: scripts/portal.sh stage|fetch TAG|host|arch|notes [PORTAL_DIR]" >&2; exit 2 ;;
 esac
 portal=${1:-${KRIYA_PORTAL_DIR:-$here/../kriya-portal}}
 [ -f "$portal/build.sh" ] || { echo "portal: $portal is not the Kriya portal (no build.sh)" >&2; exit 1; }
@@ -38,4 +41,9 @@ case $cmd in
     mkdir -p "$portal/site/docs/architecture"
     cp "$here/dist/architecture/index.html" "$portal/site/docs/architecture/index.html"
     echo "portal: $portal/site/docs/architecture/index.html ← the architecture map of Kriya One $(cat "$here/VERSION")" ;;
+  notes)
+    node "$here/scripts/release-notes.mjs" --check
+    mkdir -p "$portal/releases"
+    cp "$here/docs/WHATS-NEW.md" "$portal/releases/WHATS-NEW.md"
+    echo "portal: $portal/releases/WHATS-NEW.md ← docs/WHATS-NEW.md of Kriya One $(cat "$here/VERSION")" ;;
 esac

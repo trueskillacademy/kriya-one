@@ -43,6 +43,15 @@ docker buildx inspect --bootstrap "$B" >/dev/null
 cc=$(sed -n "s/^export const CLAUDE_CODE_VERSION = '\([0-9.]*\)';$/\1/p" server/claudecode.ts)
 name=${IMAGE:-kriya-one}:$version-$sha-amd64$suffix
 tar=$out/kriya-one-$version-$sha-amd64$suffix.tar
+# The per-release labels remote-build.sh sends (KRIYA_LABELS_B64: KEY=VALUE lines, base64) as an HCL map: backslashes
+# and quotes escaped, ${ and %{ doubled so HCL takes them literally. None sent: the Dockerfile's labels only.
+labels_hcl=""
+while IFS= read -r l; do
+  [ -n "$l" ] || continue
+  k=${l%%=*}; v=${l#*=}
+  v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//\$\{/\$\$\{}; v=${v//%\{/%%\{}
+  labels_hcl="$labels_hcl \"$k\" = \"$v\","
+done < <(printf '%s' "${KRIYA_LABELS_B64:-}" | base64 -d 2>/dev/null)
 cat > "$root/bake-$sha$suffix.hcl" <<EOF
 target "agent" {
   context    = "."
@@ -56,6 +65,7 @@ target "one" {
   platforms  = ["linux/amd64"]
   contexts   = { "kriya-agent:one-base" = "target:agent" }
   args = { BASE = "kriya-agent:one-base", KRIYA_VERSION = "$version", KRIYA_REVISION = "$sha", KRIYA_HOST_VERSION = "$version+$sha" }
+  labels = {${labels_hcl%,} }
   output = ["type=docker,name=$name,dest=$tar"]
 }
 EOF

@@ -21,7 +21,10 @@ fresh=(); [ "${FRESH:-0}" != 1 ] || fresh=(--pull --no-cache)
 cc=$(sed -n "s/^export const CLAUDE_CODE_VERSION = '\([0-9.]*\)';$/\1/p" server/claudecode.ts)
 docker build "${fresh[@]}" --platform "linux/$arch" -f docker/agent.Dockerfile -t "$image-base:rel-$arch" --build-arg WITH_CLAUDE_CODE=0 \
   --build-arg UPA_VERSION="$version+$sha" --build-arg KRIYA_VERSION="$version" --build-arg KRIYA_REVISION="$sha" --build-arg CLAUDE_CODE_VERSION="$cc" .
-docker build --platform "linux/$arch" -f docker/one.Dockerfile -t "$image:$version-$arch" -t "$image:$sha-$arch" \
+# The per-release labels (docs/WHATS-NEW.md): the short description, the website, and the release notes link that
+# Settings → System shows when an update is available (scripts/release-notes.mjs --labels).
+labels=(); while IFS= read -r l; do labels+=(--label "$l"); done < <(node scripts/release-notes.mjs --labels "$version")
+docker build --platform "linux/$arch" -f docker/one.Dockerfile -t "$image:$version-$arch" -t "$image:$sha-$arch" "${labels[@]}" \
   --build-arg BASE="$image-base:rel-$arch" --build-arg KRIYA_VERSION="$version" --build-arg KRIYA_REVISION="$sha" \
   --build-arg KRIYA_HOST_VERSION="$version+$sha" .
 docker image inspect "$image:$version-$arch" --format "$image:$version-$arch {{.Architecture}} {{.Size}} rev={{index .Config.Labels \"org.opencontainers.image.revision\"}}"

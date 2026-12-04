@@ -122,6 +122,12 @@ const id = JSON.parse(read('release-identity.json'));
 // The architecture map has words for every server file and tool (the portal's /docs/architecture/ is made from it).
 const arch = spawnSync('node', [file('scripts/arch-map.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
 if (arch.status !== 0) die(`the architecture map is out of date (scripts/arch-map/content.mjs):\n${arch.stderr}`);
+// The release notes in plain words (docs/WHATS-NEW.md: the website's /releases/, the README's "What's new", the GitHub
+// Release, the image's description): this version's section is written and the README shows it.
+if (!version.includes('-')) {
+  const notes = spawnSync('node', [file('scripts/release-notes.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
+  if (notes.status !== 0) die(`the release notes aren't ready (docs/WHATS-NEW.md, docs/RELEASING.md "Release notes"):\n${notes.stderr}`);
+}
 const dirty = git('status', '--porcelain').stdout.trim();
 if (dirty && !o['allow-dirty'] && !dry) die(`uncommitted changes (commit them, or --allow-dirty):\n${dirty}`);
 const head = git('rev-parse', '--short', 'HEAD').stdout.trim();
@@ -169,8 +175,27 @@ if (!dry) {
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), names.map((n) => `${sha(n)}  ${n}\n`).join(''));
   process.stdout.write(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8'));
 }
+// The texts the publish steps use (not Release assets): the GitHub Release notes (step 9) and the image index's
+// annotations with the imagetools command (step 8).
+console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh release create --notes-file), annotations.txt (imagetools create --annotation)`);
+{
+  const notesOut = file('dist/release-notes');
+  const rn = (...a) => spawnSync('node', [file('scripts/release-notes.mjs'), ...a], { cwd: REPO, encoding: 'utf8', env: { ...process.env, KRIYA_REVISION: head } });
+  const gh = rn('--github', version.replace(/-.*$/, ''));
+  const ann = rn('--annotations', version);
+  if (dry) process.stdout.write(ann.stdout);
+  else {
+    fs.rmSync(notesOut, { recursive: true, force: true });
+    fs.mkdirSync(notesOut, { recursive: true });
+    if (gh.status === 0) fs.writeFileSync(path.join(notesOut, 'github.md'), gh.stdout);
+    else console.log(`release-notes: no GitHub notes for ${version}: ${gh.stderr.trim()}`);
+    fs.writeFileSync(path.join(notesOut, 'annotations.txt'), ann.stdout);
+  }
+}
 if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
 console.log(`next (docs/RELEASING.md): the other arch (scripts/amd64-builder/remote-build.sh ${head}), scripts/layer-scan.sh on both,
   scripts/image-sources.sh IMAGE dist/sources-${version} --fetch, the throwaway checks; then, with approval only:
   push ${id.image}/kriya-one:${version} (+ :latest)${(id.mirrors ?? []).map((m) => ` and the mirror ${m}/kriya-one`).join('')}, the tag v${version}, the GitHub Release (dist/release/*), scripts/portal.sh stage|host|arch (arch: the architecture map
-  of ${version} into the portal's site/docs/architecture/, committed there) + the portal's deploy.`);
+  of ${version} into the portal's site/docs/architecture/, committed there) + the portal's deploy.
+  Release notes (docs/RELEASING.md "Release notes"): the image index with dist/release-notes/annotations.txt, the GitHub Release
+  with --notes-file dist/release-notes/github.md, scripts/portal.sh notes (the portal's /releases/, committed there).`);

@@ -16,9 +16,14 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 T0=$(date +%s)
 git -C "$repo" archive --format=tar "$commit" > "$tmp/src.tar"
 if [ -n "$patch" ]; then mkdir "$tmp/t"; tar -xf "$tmp/src.tar" -C "$tmp/t"; (cd "$tmp/t" && patch -p1 < "$patch" >/dev/null); tar -C "$tmp/t" -cf "$tmp/src.tar" .; fi
+# The per-release labels (docs/WHATS-NEW.md, scripts/release-notes.mjs --labels), made here from the commit's own files
+# (the builder needs no Node) and sent as KRIYA_LABELS_B64: one KEY=VALUE per line, base64. A commit without them: none.
+mkdir "$tmp/n"
+labels=$( (tar -xf "$tmp/src.tar" -C "$tmp/n" scripts/release-notes.mjs docs/WHATS-NEW.md CHANGELOG.md release-identity.json VERSION 2>/dev/null &&
+  node "$tmp/n/scripts/release-notes.mjs" --labels "$version" | base64 -w0) || true)
 gzip -1 "$tmp/src.tar"
 "${SSH[@]}" 'mkdir -p ~/kriya-build && cat > ~/kriya-build/build-amd64.sh && chmod +x ~/kriya-build/build-amd64.sh' < "$here/build-amd64.sh"
-"${SSH[@]}" "FRESH=${FRESH:-0} IMAGE=${IMAGE:-kriya-one} KRIYA_AMD64_BUILDER=${KRIYA_AMD64_BUILDER:-kriya-amd64} ~/kriya-build/build-amd64.sh $sha $version $suffix" < "$tmp/src.tar.gz"
+"${SSH[@]}" "KRIYA_LABELS_B64=$labels FRESH=${FRESH:-0} IMAGE=${IMAGE:-kriya-one} KRIYA_AMD64_BUILDER=${KRIYA_AMD64_BUILDER:-kriya-amd64} ~/kriya-build/build-amd64.sh $sha $version $suffix" < "$tmp/src.tar.gz"
 T1=$(date +%s)
 tar=kriya-build/out/kriya-one-$version-$sha-amd64$suffix.tar
 "${SSH[@]}" "cat ~/$tar" | docker load
