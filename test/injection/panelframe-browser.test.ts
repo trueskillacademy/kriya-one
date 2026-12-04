@@ -106,7 +106,7 @@ async function framedPanel(page: Page): Promise<Frame> {
   await f.waitForSelector('#input', { state: 'attached', timeout: 10_000 });
   return f;
 }
-const hasToken = (f: Frame) => f.evaluate(() => import('/ui/panelauth.js').then((m: any) => m.hasToken()));
+const hasToken = (f: Frame) => f.evaluate((u) => import(u).then((m: any) => m.hasToken()), '/ui/panelauth.js');
 
 /** An approval in the chat; the user taps Approve on it inside the framed panel (what a clickjacked tap does). */
 async function tapApprove(f: Frame, title: string) {
