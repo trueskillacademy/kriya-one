@@ -164,6 +164,21 @@ that each one may be redistributed in it.**
 | Google Antigravity CLI (`agy`) | when the Antigravity engine is picked, or at start when it was used before: Google's official download, pinned and sha512-checked (`server/agyproto.ts`), into `~/.local/bin` in the home volume | **proprietary**: Google's terms; the user signs in with their own account |
 | eSpeak NG, as the `phonemizer` npm package 1.2.1 (eSpeak NG compiled to WebAssembly) | when the Kokoro voice first speaks: the npm registry, pinned and sha512-checked, into the data volume (`server/voiceruntime.ts`), with eSpeak NG's `COPYING` (GPL-3.0) and a `SOURCE.txt` beside it; served to the browser from `/voice-runtime/` | **GPL-3.0-or-later** (eSpeak NG; source: https://github.com/espeak-ng/espeak-ng); the wrapper Apache-2.0 (https://github.com/xenova/phonemizer.js) |
 
+## Downloaded by the macOS installer (not in this repository or the image)
+
+On a Mac without a working Docker, `deploy/one/install.sh` downloads these into the user's own `~/Kriya/engine` (only
+after asking; pinned versions and sha256s at the top of `install.sh`, checked against each project's published
+checksums by `scripts/mac-engine-pins.mjs`). They are separate programs Kriya One runs; it doesn't link to them.
+
+| Component | Where from | Licence |
+|---|---|---|
+| Colima 0.10.3 (`colima-Darwin-arm64` / `colima-Darwin-x86_64`), https://github.com/abiosoft/colima | the project's GitHub release, sha256 from its `.sha256sum` files | MIT |
+| Lima 2.3.0 (`lima-2.3.0-Darwin-arm64.tar.gz` / `-x86_64.tar.gz`: limactl, its guest agent, templates), https://github.com/lima-vm/lima | the project's GitHub release, sha256 from its `SHA256SUMS` | Apache-2.0 (its licence and notices in `~/Kriya/engine/share/doc/lima/`) |
+| docker CLI 29.10.1, static macOS build (`docker-cli_29.10.1.tgz`), https://github.com/docker/cli | https://download.docker.com/mac/static/stable/{aarch64,x86_64}/, sha256 from its `.sha256` files | Apache-2.0 |
+
+Colima's first start also downloads its own Linux VM image (Ubuntu-based, from Colima's `colima-core` releases),
+which Colima checks itself.
+
 ## FFmpeg, and the image's GPL and LGPL packages
 
 **What is in the image.** `/usr/bin/ffmpeg` (and `ffprobe`) is Ubuntu 24.04's unmodified `ffmpeg` package, installed

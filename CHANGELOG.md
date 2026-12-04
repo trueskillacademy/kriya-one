@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **macOS installer: no Homebrew, no sudo** (WIN1). On a Mac without a working Docker, `install.sh` downloads pinned,
+  sha256-checked releases of Colima 0.10.3 (MIT), Lima 2.3.0 (Apache-2.0) and the static docker CLI 29.10.1
+  (Apache-2.0) into `~/Kriya/engine` (Apple silicon and Intel), and starts Colima as you with Apple's Virtualization
+  (`--vm-type vz`, macOS 13+), sized from your answers; a checksum mismatch is refused and nothing is installed. The
+  `kriya-one` command and the shortcuts find it (and start it again after a restart); `kriya-one uninstall` offers to
+  remove it; shell startup files are left alone (`. ~/Kriya/engine/env.sh` for your own Terminal). A Docker Desktop,
+  OrbStack, Colima or Podman that works already is used as before. Pins: top of `install.sh`,
+  `node scripts/mac-engine-pins.mjs` to check or bump them.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible

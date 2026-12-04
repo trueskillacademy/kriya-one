@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -8,8 +9,9 @@ import { installerPort, machineLock, tmpDir } from './harness.ts';
 // The one-line installer (deploy/one/install.sh, POSIX sh; deploy/one/install.ps1, PowerShell) against a fake
 // `docker` first on PATH (test/fixtures/fake-docker.mjs: logs its argv, keeps containers, listens like Kriya One on
 // the panel port), with real curl. The docker run arguments for the defaults, limits and a shared folder, host
-// network; the refusals; --upgrade / --rollback / --uninstall; a download cut short runs nothing; shellcheck when it
-// is installed; and the same for install.ps1 when pwsh is (PWSH, or pwsh on PATH). Also server/oneinstall.ts, the
+// network; the refusals; --upgrade / --rollback / --uninstall; a download cut short runs nothing; no engine yet
+// (Linux: Docker Engine with sudo; macOS: Colima, Lima and the docker CLI downloaded, checksum-verified, no Homebrew
+// or sudo, with uname/sysctl/sw_vers faked and a file:// mirror of the releases); shellcheck when it is installed; and the same for install.ps1 when pwsh is (PWSH, or pwsh on PATH). Also server/oneinstall.ts, the
 // disk soft cap.
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -481,7 +483,7 @@ function noEngine(extra: Record<string, string>) {
   for (const d of ['/usr/local/bin', '/usr/bin', '/bin', path.dirname(process.execPath)]) {
     if (!fs.existsSync(d)) continue;
     for (const f of fs.readdirSync(d)) {
-      if (['docker', 'podman', 'sudo', 'brew', 'colima'].includes(f) || fs.existsSync(path.join(tools, f))) continue;
+      if (['docker', 'podman', 'sudo', 'brew', 'colima', 'limactl', 'qemu-img', 'qemu-system-aarch64', 'qemu-system-x86_64'].includes(f) || fs.existsSync(path.join(tools, f))) continue;
       try {
         fs.symlinkSync(path.join(d, f), path.join(tools, f));
       } catch {}
@@ -516,25 +518,183 @@ test('sh: Linux without Docker: says so, installs Docker Engine with get.docker.
   assert.equal(ne2.calls(), '');
 });
 
-test('sh: macOS without Docker: Colima and docker from Homebrew, the VM sized from the answers', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
-  const ne = noEngine({
-    uname: 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac',
-    sysctl: 'case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo 17179869184 ;; esac',
-    colima: 'exit 0',
-  });
-  // brew is there; `brew install colima docker` puts docker on PATH.
-  fs.writeFileSync(path.join(ne.fake, 'brew'), `#!/bin/sh\necho "brew $*" >> "${ne.dir}/calls"\ncase "$1" in shellenv) echo ':' ;; install) ${ne.installDocker} ;; esac\n`);
-  fs.chmodSync(path.join(ne.fake, 'brew'), 0o755);
-  const r = install(['--yes', '--no-open', '--name', 'mac', '--port', String(await installerPort()), '--memory', '6g', '--cpus', '4', '--disk', '80'], { env: { PATH: ne.PATH } });
+// macOS without Docker: Colima, Lima and the docker CLI, downloaded into ~/Kriya/engine (no Homebrew, no sudo, ever).
+// The Mac is faked on Linux: uname, sysctl, sw_vers; the three releases are fake files under a file:// mirror, laid
+// out like the real ones (GitHub releases, download.docker.com), and a copy of install.sh is pinned to their sha256.
+
+const PIN = (name: string) => fs.readFileSync(SH, 'utf8').match(new RegExp(`^${name}=(\\S+)$`, 'm'))?.[1] ?? '';
+const sha = (f: string) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const macUname = (m: string) => `case "$1" in -s) echo Darwin ;; -m) echo ${m} ;; *) echo Darwin ;; esac`;
+const macSysctl = 'case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo 17179869184 ;; esac';
+const ARCHES = { arm64: { colima: 'arm64', lima: 'arm64', docker: 'aarch64', pin: 'ARM64' }, x86_64: { colima: 'x86_64', lima: 'x86_64', docker: 'x86_64', pin: 'X86_64' } } as const;
+
+/** Fake Colima, Lima and docker CLI releases under DIR/releases (both arches), a pinned copy of install.sh, the env. */
+function macReleases(dir: string, calls: string) {
+  const rel = path.join(dir, 'releases');
+  const cv = PIN('COLIMA_VERSION'), lv = PIN('LIMA_VERSION'), dv = PIN('DOCKER_CLI_VERSION');
+  assert.ok(cv && lv && dv, 'the pins are in install.sh');
+  // colima: logs its arguments with what it was given (COLIMA_HOME, DOCKER_HOST, the first PATH entry); start makes
+  // the profile and "the socket" (a file), stop takes the socket away. limactl must be beside it (Lima's tarball).
+  const colima = `#!/bin/sh
+echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*}" >> ${JSON.stringify(calls)}
+case "$1" in
+  start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
+         mkdir -p "$COLIMA_HOME/default" && touch "$COLIMA_HOME/default/colima.yaml" "$COLIMA_HOME/default/docker.sock" ;;
+  stop) rm -f "$COLIMA_HOME/default/docker.sock" ;;
+  status) [ -e "$COLIMA_HOME/default/docker.sock" ] ;;
+  delete) rm -rf "$COLIMA_HOME/default" ;;
+  list) echo "PROFILE STATUS ARCH CPUS MEMORY DISK RUNTIME ADDRESS"; echo "default Running aarch64 4 8GiB 100GiB docker" ;;
+esac
+`;
+  // docker: answers only through DOCKER_HOST's socket (there while "Colima" runs), then the usual fake docker.
+  const docker = `#!/bin/sh
+case "\${DOCKER_HOST:-}" in unix://*) [ -e "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
+[ "$1" != info ] || echo "docker info | DOCKER_HOST=$DOCKER_HOST" >> ${JSON.stringify(calls)}
+exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
+`;
+  let script = fs.readFileSync(SH, 'utf8');
+  for (const a of Object.values(ARCHES)) {
+    const c = path.join(rel, 'colima', `v${cv}`, `colima-Darwin-${a.colima}`);
+    fs.mkdirSync(path.dirname(c), { recursive: true });
+    fs.writeFileSync(c, colima, { mode: 0o644 });
+    const lt = fs.mkdtempSync(path.join(dir, 'lima-'));
+    for (const [f, body] of [['bin/limactl', '#!/bin/sh\necho limactl\n'], ['bin/lima', '#!/bin/sh\n'], [`share/lima/lima-guestagent.Linux-${a.docker}.gz`, 'agent'], ['libexec/lima/limactl-mcp', '#!/bin/sh\n']]) {
+      fs.mkdirSync(path.join(lt, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(lt, f), body, { mode: 0o755 });
+    }
+    const l = path.join(rel, 'lima', `v${lv}`, `lima-${lv}-Darwin-${a.lima}.tar.gz`);
+    fs.mkdirSync(path.dirname(l), { recursive: true });
+    assert.equal(spawnSync('tar', ['czf', l, '-C', lt, '.']).status, 0);
+    const dt = fs.mkdtempSync(path.join(dir, 'docker-'));
+    fs.mkdirSync(path.join(dt, 'bin'));
+    fs.mkdirSync(path.join(dt, 'doc'));
+    fs.writeFileSync(path.join(dt, 'bin/docker'), docker, { mode: 0o755 });
+    fs.writeFileSync(path.join(dt, 'doc/LICENSE'), 'Apache-2.0');
+    const d = path.join(rel, 'docker', a.docker, `docker-cli_${dv}.tgz`);
+    fs.mkdirSync(path.dirname(d), { recursive: true });
+    assert.equal(spawnSync('tar', ['czf', d, '-C', dt, 'bin', 'doc']).status, 0);
+    for (const [k, f] of [['COLIMA', c], ['LIMA', l], ['DOCKER_CLI', d]] as const) {
+      const re = new RegExp(`^${k}_SHA256_${a.pin}=[0-9a-f]{64}$`, 'm');
+      assert.match(script, re, `${k}_SHA256_${a.pin} pinned`);
+      script = script.replace(re, `${k}_SHA256_${a.pin}=${sha(f)}`);
+    }
+  }
+  const pinned = path.join(dir, 'install.sh');
+  fs.writeFileSync(pinned, script);
+  const env = { KRIYA_ONE_COLIMA_URL: `file://${rel}/colima`, KRIYA_ONE_LIMA_URL: `file://${rel}/lima`, KRIYA_ONE_DOCKER_CLI_URL: `file://${rel}/docker` };
+  return { rel, pinned, env, cv, lv, dv };
+}
+/** A Mac without Docker: no docker, podman, colima, brew or sudo on PATH (sudo and brew are traps that log a call). */
+function noEngineMac(arch: 'arm64' | 'x86_64', macos: string) {
+  return noEngine({ uname: macUname(arch), sysctl: macSysctl, sw_vers: `[ "$1" = -productVersion ] && echo ${macos}`, sudo: 'exit 1', brew: 'exit 1' });
+}
+const neverSudoOrBrew = (calls: string) => assert.doesNotMatch(calls, /^(sudo|brew) /m, `sudo or brew was run:\n${calls}`);
+
+test('sh: macOS without Docker: Colima, Lima and the docker CLI downloaded into ~/Kriya/engine, checksum-verified, no Homebrew or sudo; kriya-one finds them', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('arm64', '14.6');
+  const calls = path.join(ne.dir, 'calls');
+  const m = macReleases(ne.dir, calls);
+  const env = { PATH: ne.PATH, ...m.env };
+  const r = install(['--yes', '--no-open', '--name', 'mac', '--port', String(await installerPort()), '--memory', '6g', '--cpus', '4', '--disk', '80'], { env, script: m.pinned });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /install Colima and the docker command with Homebrew, and start Colima with 8 GB of memory, 4 CPUs and a 100 GB disk/);
-  assert.match(ne.calls(), /brew install colima docker\ncolima start --cpu 4 --memory 8 --disk 100/);
+  const eng = path.join(r.home, 'Kriya', 'engine');
+  assert.match(r.out, /Kriya One needs a container engine\. It will download Colima \(a small Linux VM, runs as you, no admin password\) into .*\/Kriya\/engine and start it/);
+  assert.match(r.out, /8 GB of memory, 4 CPUs and a 100 GB disk/);
+  for (const f of ['bin/colima', 'bin/limactl', 'bin/docker', 'share/lima/lima-guestagent.Linux-aarch64.gz']) assert.ok(fs.existsSync(path.join(eng, f)), f);
+  assert.ok(fs.statSync(path.join(eng, 'bin/colima')).mode & 0o100, 'colima is executable');
+  // Started with Apple's Virtualization, sized from the answers, with our bin first on PATH and Colima's socket as DOCKER_HOST.
+  const sock = `unix://${eng}/colima/default/docker.sock`;
+  assert.ok(ne.calls().includes(`colima start --vm-type vz --runtime docker --cpu 4 --memory 8 --disk 100 | COLIMA_HOME=${eng}/colima DOCKER_HOST=${sock} PATH1=${eng}/bin`), ne.calls());
+  assert.ok(ne.calls().includes(`docker info | DOCKER_HOST=${sock}`), ne.calls());
   assert.ok(hasPair(lastRun(r), '--memory', '6g'));
-  // --engine apple: not yet.
-  const ne2 = noEngine({ uname: 'case "$1" in -s) echo Darwin ;; *) echo arm64 ;; esac' });
-  const apple = install(['--yes', '--no-open', '--engine', 'apple', '--name', 'mac2', '--port', String(await installerPort())], { env: { PATH: ne2.PATH } });
+  neverSudoOrBrew(ne.calls());
+  // The pins, written down; the env file for your own Terminal, only offered (no shell startup file mentions the engine).
+  assert.match(fs.readFileSync(path.join(eng, 'VERSIONS'), 'utf8'), new RegExp(`colima ${m.cv}\\nlima ${m.lv}\\ndocker-cli ${m.dv}`));
+  assert.match(fs.readFileSync(path.join(eng, 'env.sh'), 'utf8'), /COLIMA_HOME=/);
+  assert.match(r.out, /To use docker and colima in your own Terminal: \. ".*\/Kriya\/engine\/env\.sh"/);
+  for (const rc of ['.zshrc', '.bash_profile', '.bashrc', '.profile']) {
+    const f = path.join(r.home, rc);
+    if (fs.existsSync(f)) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /Kriya\/engine/, rc);
+  }
+  // The shortcut's launcher has the engine on its PATH.
+  assert.match(fs.readFileSync(path.join(r.home, '.config/kriya-one/launchers/mac.sh'), 'utf8'), /Kriya\/engine\/bin/);
+
+  // The Mac restarted: Colima is stopped and nothing but the kriya-one command is on PATH. status --json says what
+  // starts it; kriya-one start starts Colima (as it was set up) and then Kriya One.
+  fs.rmSync(path.join(eng, 'colima/default/docker.sock'));
+  const cli = path.join(r.home, '.local/bin/kriya-one');
+  const st = install(['status', '--json', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(st.code, 0, st.out);
+  assert.match(st.out, /"docker":false,"dockerHint":"Kriya One's engine \(Colima, in [^"]*Kriya\/engine\) isn't running/);
+  const before = ne.calls().length;
+  const start = install(['start', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(start.code, 0, start.out);
+  assert.ok(ne.calls().slice(before).includes(`colima start | COLIMA_HOME=${eng}/colima DOCKER_HOST=${sock} PATH1=${eng}/bin`), ne.calls().slice(before));
+  assert.match(start.out, /Kriya One "mac" is running/);
+
+  // --upgrade and kriya-one logs use the same engine; nothing is downloaded or set up again.
+  const relBak = `${m.rel}.gone`;
+  fs.renameSync(m.rel, relBak);
+  const up = install(['--upgrade', '--yes', '--no-open', '--name', 'mac'], { env, home: r.home, script: m.pinned });
+  assert.equal(up.code, 0, up.out);
+  assert.doesNotMatch(up.out, /needs a container engine/);
+  const logs = install(['logs', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(logs.code, 0, logs.out);
+
+  // Uninstall (no terminal, --yes): the engine stays, with how to remove it.
+  const un = install(['uninstall', '--name', 'mac', '--yes'], { env, home: r.home, script: cli });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /Kriya One's container engine stays in .*Kriya\/engine/);
+  assert.ok(fs.existsSync(path.join(eng, 'bin/colima')));
+  neverSudoOrBrew(ne.calls());
+});
+
+test('sh: macOS engine download: a checksum mismatch is refused and nothing is installed (Intel)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('x86_64', '13.7');
+  const calls = path.join(ne.dir, 'calls');
+  const m = macReleases(ne.dir, calls);
+  // Lima's Intel tarball changed after it was pinned.
+  fs.appendFileSync(path.join(m.rel, 'lima', `v${m.lv}`, `lima-${m.lv}-Darwin-x86_64.tar.gz`), 'tampered');
+  const r = install(['--yes', '--no-open', '--name', 'bad', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`lima-${m.lv.replace(/\./g, '\\.')}-Darwin-x86_64\\.tar\\.gz doesn't match its pinned checksum`));
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya/engine/bin')), 'nothing installed');
+  assert.doesNotMatch(ne.calls(), /^colima /m);
+  neverSudoOrBrew(ne.calls());
+  assert.equal(runArgs(r).length, 0);
+});
+
+test('sh: macOS 12 without QEMU: says why (macOS 13 for Apple Virtualization) and downloads nothing; --engine apple: not yet', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('arm64', '12.7.6');
+  const m = macReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const r = install(['--yes', '--no-open', '--name', 'old', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /needs macOS 13 or newer for Apple.s Virtualization \(this Mac has 12\.7\.6\)/);
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya/engine')), 'nothing downloaded');
+  neverSudoOrBrew(ne.calls());
+  // --no-engine-setup: the message names no Homebrew.
+  const off = install(['--yes', '--no-open', '--no-engine-setup', '--name', 'old2', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(off.code, 0);
+  assert.match(off.out, /needs Docker or Podman/);
+  assert.doesNotMatch(off.out, /brew/i);
+  const apple = install(['--yes', '--no-open', '--engine', 'apple', '--name', 'mac2', '--port', String(await installerPort())], { env: { PATH: ne.PATH } });
   assert.notEqual(apple.code, 0);
   assert.match(apple.out, /--engine apple .* isn't supported yet/);
+});
+
+test('install.sh: the macOS engine code never runs sudo or brew, and its pins are versions and sha256s', () => {
+  const s = fs.readFileSync(SH, 'utf8');
+  const fns = [...s.matchAll(/^((?:setup_mac_engine|mac_engine_[a-z_]+|engine_fetch)\(\) \{[\s\S]*?^\})/gm)].map((x) => x[1]!);
+  assert.ok(fns.length >= 5, `found ${fns.length} macOS engine functions`);
+  for (const f of fns) {
+    const code = f.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n').replace(/"[^"\n]*"/g, '""');
+    assert.doesNotMatch(code, /\b(sudo|brew)\b/, f.slice(0, 80));
+  }
+  assert.doesNotMatch(s, /BREW_INSTALL|brew install/);
+  for (const k of ['COLIMA', 'LIMA', 'DOCKER_CLI']) {
+    assert.match(PIN(`${k}_VERSION`), /^\d+\.\d+\.\d+$/);
+    for (const a of ['ARM64', 'X86_64']) assert.match(PIN(`${k}_SHA256_${a}`), /^[0-9a-f]{64}$/, `${k}_SHA256_${a}`);
+  }
 });
 
 test('shellcheck deploy/one/install.sh (when shellcheck is installed)', { skip: !(process.env.SHELLCHECK || which('shellcheck')) && 'no shellcheck' }, () => {

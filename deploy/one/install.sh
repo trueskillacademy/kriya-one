@@ -10,7 +10,8 @@
 # remembers the answers in ~/Kriya/<name>/kriya-one.env (0600) for --upgrade; prints the setup URL (no setup code
 # on this machine; another device needs the code it prints) and opens it. Data: ~/Kriya/<name>/{data,home} and
 # ~/Kriya/shared. Without Docker it sets up
-# an engine after asking (Linux: Docker Engine, the only time it uses sudo; macOS: Colima from Homebrew).
+# an engine after asking (Linux: Docker Engine, the only time it uses sudo; macOS: Colima, Lima and the docker CLI
+# downloaded into ~/Kriya/engine, checksum-verified: no Homebrew, no sudo, no admin password).
 # It also installs itself as the `kriya-one` command (~/.local/bin/kriya-one, added to PATH): the same script, which
 # run as `kriya-one <subcommand>` manages the instance (start, stop, restart, status, logs, open, update, config,
 # rollback, uninstall, version, list; kriya-one help) and keeps itself up to date on `kriya-one update`.
@@ -51,7 +52,8 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
                        Uninstall removes only this instance's entries. local: Caddy on PORT+10000/+10100/+10001
                        (KRIYA_HTTPS_OFFSET changes 10000)
   --no-engine-setup    no Docker here: stop with how to install it (default: set one up, after asking: Docker
-                       Engine on Linux with sudo, Colima from Homebrew on macOS; also KRIYA_ONE_NO_ENGINE_SETUP=1)
+                       Engine on Linux with sudo; on macOS Colima, downloaded into ~/Kriya/engine, no Homebrew and
+                       no sudo; also KRIYA_ONE_NO_ENGINE_SETUP=1)
   --engine apple       macOS 26+ on Apple silicon: Apple's container tool instead of Colima (not supported yet)
   --desktop | --no-desktop   ignored: Kriya One Desktop is retired; install the web UI as an app (PWA) instead
   --model-url URL      a local model for the engine, no Claude or other cloud account needed: its base URL, an
@@ -104,9 +106,28 @@ CFGDIR="${XDG_CONFIG_HOME:-$HOME/.config}/kriya-one"
 # The public downloads (the Kriya portal): install.sh, install.ps1, reach.sh and SHA256SUMS.
 DOWNLOAD_BASE=${KRIYA_ONE_DOWNLOAD:-https://getkriya.in}
 DOWNLOAD_BASE=${DOWNLOAD_BASE%/}
-# The engine setup's downloads (overridable for a mirror): Docker's install script and Homebrew's.
+# The engine setup's downloads (overridable for a mirror): Docker's install script (Linux).
 GET_DOCKER=${KRIYA_ONE_GET_DOCKER:-https://get.docker.com}
-BREW_INSTALL=${KRIYA_ONE_BREW_INSTALL:-https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh}
+# macOS: Kriya One's own container engine, in the user's own folder (no Homebrew, no sudo): Colima (MIT), Lima
+# (Apache-2.0) and the docker CLI (Apache-2.0), each a pinned release checked against its sha256 here. The pins are
+# the projects' own published checksums (Colima's colima-Darwin-<arch>.sha256sum, Lima's SHA256SUMS, Docker's
+# docker-cli_<version>.tgz.sha256); bump them per release like the harness pins: node scripts/mac-engine-pins.mjs
+# (docs/RELEASING.md). The mirrors below change where they come from, never what is accepted.
+COLIMA_VERSION=0.10.3
+COLIMA_SHA256_ARM64=980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34
+COLIMA_SHA256_X86_64=3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b
+LIMA_VERSION=2.3.0
+LIMA_SHA256_ARM64=b7af444bd8f91d3c307477e562f2cf3bd7595d62b9429185e4fa841563578cfc
+LIMA_SHA256_X86_64=d58bc7d6b8158d638720d8c8fdb17eb58527dfead6a29a5b60f48a35ee4a65a6
+DOCKER_CLI_VERSION=29.10.1
+DOCKER_CLI_SHA256_ARM64=16bb7878c5bf13dd8c25575bcb0328aec7781200e3442e15ddaa20c14f276be9
+DOCKER_CLI_SHA256_X86_64=8d8858a06dd5acf89aec39b8dd6754cc657648a8f50263adfef0971df63ab925
+COLIMA_URL=${KRIYA_ONE_COLIMA_URL:-https://github.com/abiosoft/colima/releases/download}
+LIMA_URL=${KRIYA_ONE_LIMA_URL:-https://github.com/lima-vm/lima/releases/download}
+DOCKER_CLI_URL=${KRIYA_ONE_DOCKER_CLI_URL:-https://download.docker.com/mac/static/stable}
+# Where it lives: bin/ (colima, limactl, docker), libexec/ and share/ (Lima's), colima/ (Colima's home: its VM and
+# the docker socket), env.sh (for the user's own Terminal) and VERSIONS.
+KENG=${KRIYA_ONE_ENGINE_DIR:-$HOME/Kriya/engine}
 COSIGN_ID='^https://github\.com/trueskillacademy/kriya-one/\.github/workflows/release\.yml@refs/tags/v'
 
 # ---------------------------------------------------------------- questions: from the terminal, not stdin (stdin is
@@ -226,13 +247,15 @@ add_share() { _ok=$(check_share "$1") || die "$_ok"; SHARES="${SHARES:+$SHARES|}
 
 find_engine() {
   ENGINE=""
+  mac_engine_env
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then ENGINE=docker
   elif command -v podman >/dev/null 2>&1; then ENGINE=podman
+  elif mac_engine_ready; then mac_engine_start
   elif [ "$ACTION" = install ] && [ "$ENGINE_SETUP" = 1 ] && engine_setup_os; then setup_engine
   elif command -v docker >/dev/null 2>&1; then die "Docker is installed but not running (start Docker Desktop, or: colima start; on Linux: sudo systemctl start docker, and add yourself to the docker group: sudo usermod -aG docker \$USER)"
   else
     case "$(uname -s)" in
-      Darwin) die "needs Docker or Podman: install Docker Desktop (https://www.docker.com/products/docker-desktop/), OrbStack, or Colima: brew install colima docker && colima start --cpu 4 --memory 8" ;;
+      Darwin) die "needs Docker or Podman: install Docker Desktop (https://www.docker.com/products/docker-desktop/) or OrbStack, or run this again without --no-engine-setup: it downloads Colima into $KENG (no admin password)" ;;
       Linux)
         if grep -qi microsoft /proc/version 2>/dev/null; then die "needs Docker: install Docker Desktop for Windows with the WSL2 backend and turn on this distro in Settings → Resources → WSL integration, or install Podman in WSL"; fi
         die "needs Docker or Podman: e.g. curl -fsSL https://get.docker.com | sudo sh (then: sudo usermod -aG docker \$USER, log out and in), or your distro's podman package" ;;
@@ -243,8 +266,9 @@ find_engine() {
 
 # ---------------------------------------------------------------- the engine, set up for someone who has none
 # Linux (not WSL: install.ps1 sets WSL up from Windows): Docker Engine from Docker's own script (get.docker.com), with
-# sudo. macOS: Colima and the docker CLI from Homebrew (Homebrew too, if it's missing), the Colima VM sized from the
-# answers. Only on an install, after saying what will happen and asking (--yes: yes); --no-engine-setup (or
+# sudo. macOS: never Homebrew, never sudo: Colima, Lima and the docker CLI downloaded into ~/Kriya/engine (pinned,
+# sha256-checked), Colima's VM started as the user with Apple's Virtualization and sized from the answers. Only on an
+# install, after saying what will happen and asking (--yes: yes); --no-engine-setup (or
 # KRIYA_ONE_NO_ENGINE_SETUP=1) keeps the old "needs Docker" message. --engine apple (Apple's `container`, macOS 26+
 # on Apple silicon) is not supported yet: it says so.
 engine_setup_os() {
@@ -293,23 +317,114 @@ setup_mac_engine() {
   _vm=$(( _vm + 2 ))
   _vc=${CPUS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}; _vc=${_vc%%.*}; [ "${_vc:-0}" -ge 1 ] || _vc=1
   _vd=$(( DISK + 20 ))
-  _brew=$(command -v brew || true)
-  [ -n "$_brew" ] || for _b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$_b" ] && _brew=$_b && break; done
-  if [ -z "$_brew" ]; then
-    need_yes "Kriya One needs a container engine. It will install Homebrew (https://brew.sh: it asks for your password), then Colima and the docker command, and start Colima with $_vm GB of memory, $_vc CPUs and a $_vd GB disk."
-    NONINTERACTIVE=$YES /bin/bash -c "$(curl -fsSL "$BREW_INSTALL")" </dev/tty || die "Homebrew's installer failed (above). Install Homebrew (https://brew.sh), then run this again."
-    for _b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$_b" ] && _brew=$_b && break; done
-    [ -n "$_brew" ] || _brew=$(command -v brew || true)
-    [ -n "$_brew" ] || die "Homebrew is installed but brew isn't found: open a new Terminal and run this again"
-  else
-    need_yes "Kriya One needs a container engine. It will install Colima and the docker command with Homebrew, and start Colima with $_vm GB of memory, $_vc CPUs and a $_vd GB disk."
-  fi
-  eval "$("$_brew" shellenv)"
-  "$_brew" install colima docker || die "brew install colima docker failed (above)"
-  colima start --cpu "$_vc" --memory "$_vm" --disk "$_vd" || die "colima didn't start (above): colima start --cpu $_vc --memory $_vm --disk $_vd"
-  docker info >/dev/null 2>&1 || die "Colima is running but docker can't reach it: docker context use colima, then run this again"
+  _vt=$(mac_vm_type) || die "$_vt"
+  need_yes "Kriya One needs a container engine. It will download Colima (a small Linux VM, runs as you, no admin password) into $KENG and start it with $_vm GB of memory, $_vc CPUs and a $_vd GB disk."
+  mac_engine_install || die "the container engine isn't installed (above); nothing changed outside $KENG. Fix that, or install Docker Desktop or OrbStack yourself, then run this again."
+  mac_engine_env
+  DOCKER_HOST="unix://$KENG/colima/default/docker.sock"; export DOCKER_HOST
+  note "Starting Colima ($_vt; its first start downloads its Linux image, a few minutes)…"
+  colima start --vm-type "$_vt" --runtime docker --cpu "$_vc" --memory "$_vm" --disk "$_vd" \
+    || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start --vm-type $_vt --cpu $_vc --memory $_vm --disk $_vd"
+  mac_engine_wait || die "Colima is running but docker can't reach it at $DOCKER_HOST: in Terminal, . \"$KENG/env.sh\" && colima status"
   ENGINE=docker
-  note "Colima is running (it starts again with: colima start). Kriya One uses it."
+  note "Colima is running, from $KENG (Kriya One starts it again when it needs it: kriya-one start)."
+  note "To use docker and colima in your own Terminal: . \"$KENG/env.sh\" (add that line to ~/.zshrc to keep it)"
+}
+
+# ---------------------------------------------------------------- macOS: Kriya One's own engine in ~/Kriya/engine
+# Colima runs a small Linux VM as the user (Apple's Virtualization on macOS 13+), Lima (limactl, and its guest agent
+# in share/lima) underneath, the docker CLI talks to it through Colima's socket. Nothing here runs sudo or Homebrew:
+# whatever would need either stops with a message instead. curl doesn't set the quarantine attribute, so Gatekeeper
+# doesn't stop the downloaded binaries; signed, notarised builds would still be better (docs/kriya-one/INSTALL-ONE.md).
+
+# mac_vm_type: vz (Apple's Virtualization, macOS 13 or newer), else qemu when QEMU is installed already, else why not.
+mac_vm_type() {
+  _mv=$(sw_vers -productVersion 2>/dev/null || echo 0)
+  if [ "${_mv%%.*}" -ge 13 ] 2>/dev/null; then echo vz; return 0; fi
+  case "$(uname -m)" in arm64|aarch64) _qa=aarch64 ;; *) _qa=x86_64 ;; esac
+  if command -v qemu-img >/dev/null 2>&1 && command -v "qemu-system-$_qa" >/dev/null 2>&1; then echo qemu; return 0; fi
+  echo "Kriya One's engine (Colima) needs macOS 13 or newer for Apple's Virtualization (this Mac has $_mv), or QEMU, which isn't installed. Update macOS (System Settings → General → Software Update), or install Docker Desktop or OrbStack yourself, then run this again."
+  return 1
+}
+# engine_fetch URL SHA256 FILE: URL into FILE, kept only when its sha256 is SHA256 (the pin); else removed, and why.
+engine_fetch() {
+  note "  $1"
+  curl -fsSL --retry 2 -m 900 -o "$3" "$1" || { rm -f "$3"; warn "couldn't download $1"; return 1; }
+  _got=$(sha256 "$3")
+  [ "$_got" = "$2" ] || { rm -f "$3"; warn "$(basename "$1") doesn't match its pinned checksum (sha256 $_got, pinned $2): refused, nothing installed"; return 1; }
+}
+# mac_engine_install: Colima, Lima and the docker CLI for this Mac's processor into $KENG (bin, libexec, share). All
+# three are downloaded and checked before any is put in place; the set that is there already, with these pins, stays.
+mac_engine_install() {
+  case "$(uname -m)" in
+    arm64|aarch64) _ca=arm64 _da=aarch64 _cs=$COLIMA_SHA256_ARM64 _ls=$LIMA_SHA256_ARM64 _ds=$DOCKER_CLI_SHA256_ARM64 ;;
+    x86_64) _ca=x86_64 _da=x86_64 _cs=$COLIMA_SHA256_X86_64 _ls=$LIMA_SHA256_X86_64 _ds=$DOCKER_CLI_SHA256_X86_64 ;;
+    *) warn "no Colima for this Mac's processor ($(uname -m))"; return 1 ;;
+  esac
+  _pins=$(printf 'colima %s\nlima %s\ndocker-cli %s' "$COLIMA_VERSION" "$LIMA_VERSION" "$DOCKER_CLI_VERSION")
+  if [ -x "$KENG/bin/colima" ] && [ -x "$KENG/bin/limactl" ] && [ -x "$KENG/bin/docker" ] && [ "$(cat "$KENG/VERSIONS" 2>/dev/null)" = "$_pins" ]; then return 0; fi
+  { mkdir -p "$KENG" && [ -w "$KENG" ]; } 2>/dev/null || { warn "can't write $KENG (it needs no admin rights; is the folder yours? ls -ld \"$KENG\")"; return 1; }
+  _st="$KENG/.new.$$"
+  rm -rf "$_st"; mkdir -p "$_st/dl" "$_st/root/bin" || return 1
+  note "Downloading Colima $COLIMA_VERSION, Lima $LIMA_VERSION and the docker CLI $DOCKER_CLI_VERSION ($_ca), each checked against its pinned sha256:"
+  if engine_fetch "$COLIMA_URL/v$COLIMA_VERSION/colima-Darwin-$_ca" "$_cs" "$_st/dl/colima" \
+    && engine_fetch "$LIMA_URL/v$LIMA_VERSION/lima-$LIMA_VERSION-Darwin-$_ca.tar.gz" "$_ls" "$_st/dl/lima.tar.gz" \
+    && engine_fetch "$DOCKER_CLI_URL/$_da/docker-cli_$DOCKER_CLI_VERSION.tgz" "$_ds" "$_st/dl/docker.tgz" \
+    && tar -xzf "$_st/dl/lima.tar.gz" -C "$_st/root" \
+    && tar -xzf "$_st/dl/docker.tgz" -C "$_st/root" bin/docker \
+    && cp "$_st/dl/colima" "$_st/root/bin/colima" && chmod 755 "$_st/root/bin/colima" "$_st/root/bin/docker" \
+    && [ -x "$_st/root/bin/limactl" ]; then :
+  else
+    rm -rf "$_st"; return 1
+  fi
+  for _d in bin libexec share; do
+    rm -rf "${KENG:?}/$_d"
+    [ ! -d "$_st/root/$_d" ] || mv "$_st/root/$_d" "$KENG/$_d" || { rm -rf "$_st"; return 1; }
+  done
+  rm -rf "$_st"
+  printf '%s\n' "$_pins" >"$KENG/VERSIONS"
+  _ef=$(sq "$KENG/env.sh")
+  { printf '# Kriya One'"'"'s container engine (Colima) in this shell: . %s (made by the Kriya One installer)\n' "$_ef"
+    printf 'export PATH=%s:"$PATH" COLIMA_HOME=%s DOCKER_HOST=%s\n' "$(sq "$KENG/bin")" "$(sq "$KENG/colima")" "$(sq "unix://$KENG/colima/default/docker.sock")"
+  } >"$KENG/env.sh"
+  note "Installed in $KENG/bin: colima, limactl and docker."
+}
+# mac_engine_env: Kriya One's own engine, when it is here (macOS): its bin first on PATH, its Colima home, and Colima's
+# socket as DOCKER_HOST unless one is set. For this run only (the installer, kriya-one, the shortcuts' launchers);
+# shell startup files are never changed.
+mac_engine_env() {
+  [ -x "$KENG/bin/colima" ] && [ "$(uname -s)" = Darwin ] || return 0
+  case ":$PATH:" in *":$KENG/bin:"*) ;; *) PATH="$KENG/bin:$PATH" ;; esac
+  COLIMA_HOME="$KENG/colima"
+  DOCKER_HOST=${DOCKER_HOST:-unix://$KENG/colima/default/docker.sock}
+  export PATH COLIMA_HOME DOCKER_HOST
+}
+# mac_engine_ready: Kriya One's own Colima has been started here before (its home is made then): stopped now, or
+# docker would have answered.
+mac_engine_ready() { [ -x "$KENG/bin/colima" ] && [ -d "$KENG/colima" ] && [ "$(uname -s)" = Darwin ]; }
+# mac_engine_start: start it as it was set up (after the Mac restarted, say), then wait for docker.
+mac_engine_start() {
+  [ "${KRIYA_ONE_QUIET_ENGINE:-0}" = 1 ] || printf '%s\n' "Starting Kriya One's container engine (Colima, in $KENG)…" >&2
+  colima start >&2 || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start"
+  mac_engine_wait || die "Colima is running but docker can't reach it at $DOCKER_HOST: in Terminal, . \"$KENG/env.sh\" && colima status"
+  ENGINE=docker
+}
+mac_engine_wait() { _w=0; while ! docker info >/dev/null 2>&1; do [ "$_w" -lt 30 ] || return 1; sleep 1; _w=$((_w + 1)); done; }
+# mac_engine_offer_remove: after an uninstall, once no Kriya One container is left in it, Kriya One's own engine is
+# offered for removal: in a terminal it asks (default no); else (--yes, no terminal) it stays and it says how.
+mac_engine_offer_remove() {
+  [ -x "$KENG/bin/colima" ] && [ "$(uname -s)" = Darwin ] || return 0
+  _left=$($ENGINE ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^kriya-one-' | tr '\n' ' ' | sed 's/ $//' || true)
+  if [ -n "$_left" ]; then note "Kriya One's container engine stays in $KENG: $_left still use it."; return 0; fi
+  if [ "$YES" != 1 ] && (: </dev/tty) 2>/dev/null; then
+    TTY=1
+    if yesno "Also remove Kriya One's container engine, $KENG (Colima, its VM and anything else in it)? (y/n)" n; then
+      colima delete --force >/dev/null 2>&1 || colima stop >/dev/null 2>&1 || true
+      if rm -rf "${KENG:?}"; then note "removed $KENG"; else warn "couldn't remove all of $KENG: delete it yourself"; fi
+      return 0
+    fi
+  fi
+  note "Kriya One's container engine stays in $KENG. To remove it: . \"$KENG/env.sh\" && colima delete --force && rm -rf \"$KENG\""
 }
 
 # A Linux engine on this machine's own network (where host mode means something): not Docker Desktop, not WSL.
@@ -745,8 +860,11 @@ NAME=$NAME
 DESK=$(sq "$1")
 KRIYA_ONE=$(sq "$(cli_bin)/kriya-one")
 TIDIED=$(sq "$(launcher_dir)/$NAME.tidied")
+ENGINE_BIN=$(sq "$KENG/bin")
 EOF
   cat <<'EOF'
+# Kriya One's own container engine (macOS, when the installer set it up): on PATH for what this starts.
+if [ -d "$ENGINE_BIN" ]; then PATH="$ENGINE_BIN:$PATH"; export PATH; fi
 URL="http://localhost:$PORT/"
 status() { curl -fsS -m 3 "http://127.0.0.1:$PORT/api/one/status" 2>/dev/null || true; }
 st=$(status)
@@ -949,8 +1067,10 @@ server_launcher() {
 NAME=$NAME
 KRIYA_ONE=$(sq "$(cli_bin)/kriya-one")
 PANEL=$(sq "$(panel_bin)")
+ENGINE_BIN=$(sq "$KENG/bin")
 EOF
   cat <<'EOF'
+if [ -d "$ENGINE_BIN" ]; then PATH="$ENGINE_BIN:$PATH"; export PATH; fi
 if [ -x "$PANEL" ]; then exec "$PANEL" --name "$NAME"; fi
 cmd="sh '$KRIYA_ONE' menu --name $NAME"
 if [ "$(uname -s)" = Darwin ]; then
@@ -1448,7 +1568,8 @@ engine_up() { { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
 docker_hint() {
   case "$(uname -s)" in
     Darwin)
-      if command -v colima >/dev/null 2>&1; then echo "Docker isn't running. Start it in Terminal: colima start"
+      if [ -x "$KENG/bin/colima" ]; then echo "Kriya One's engine (Colima, in $KENG) isn't running. kriya-one start starts it (or in Terminal: . \"$KENG/env.sh\" && colima start)."
+      elif command -v colima >/dev/null 2>&1; then echo "Docker isn't running. Start it in Terminal: colima start"
       elif [ -d /Applications/Docker.app ]; then echo "Docker isn't running. Open Docker Desktop (Applications), wait for it to say it is running, then try again."
       elif [ -d /Applications/OrbStack.app ]; then echo "Docker isn't running. Open OrbStack (Applications), then try again."
       else echo "Docker isn't installed. Run the Kriya One install command again: it sets Docker up."; fi ;;
@@ -1531,6 +1652,7 @@ cli() {
   if [ "$_sub" = use ]; then cli_use "$@"; return; fi
   case "$_sub" in services|voice|vocab|brand|join-code) cli_services "$_sub" "$@"; return ;; esac
   KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" OPEN=1 ACTION=cli ENGINE_SETUP=0 ENGINE_KIND="" TTY=0
+  mac_engine_env
   _follow=0 _tail=200 _check=0 _purge=0 _cfg="" _nosh=0 _shares="" _cm="" _cc="" _cd="" _adds="" _rms="" _list=0 _json=0 _short=0 _hp="" _hpset=0
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
@@ -2064,6 +2186,7 @@ main() {
   KDIR=$(expand "${KDIR:-$HOME/Kriya}")
   case "$KDIR" in /*) ;; *) KDIR="$(pwd)/$KDIR" ;; esac
   ENVFILE="$KDIR/$NAME/kriya-one.env"
+  [ "$ACTION" != install ] || [ "$KDIR/$NAME" != "$KENG" ] || die "--name engine: $KENG is Kriya One's container engine (macOS); choose another name"
 
   case "$ACTION" in
     uninstall)
@@ -2082,6 +2205,7 @@ main() {
       if [ -n "$DOCKER_NET" ] && [ "$DOCKER_NET" != bridge ] && $ENGINE network inspect "$DOCKER_NET" >/dev/null 2>&1; then
         $ENGINE network rm "$DOCKER_NET" >/dev/null 2>&1 && note "removed the network $DOCKER_NET" || true
       fi
+      mac_engine_offer_remove
       if [ "${KRIYA_ONE_PURGE:-0}" = 1 ]; then say "Kriya One \"$NAME\" is uninstalled."
       else say "Kriya One \"$NAME\" is uninstalled. Its data is still in $KDIR/$NAME (delete that folder yourself, or: kriya-one uninstall --purge)."; fi
       return 0 ;;

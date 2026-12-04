@@ -118,14 +118,57 @@ Only on an install, and only after saying what it will do and asking (`--yes` an
 - **Linux**: Docker Engine from Docker's script (`get.docker.com`, `KRIYA_ONE_GET_DOCKER` for a mirror) with `sudo`
   (the only time the script uses sudo), started with systemd, and you are added to the `docker` group; that run uses
   `sudo docker`, later ones work without sudo after one log-out and in. WSL is set up from Windows (install.ps1).
-- **macOS**: Homebrew if it's missing (its own installer asks for your password), then `brew install colima docker`
-  and `colima start` sized from your answers: memory limit + 2 GB, the CPU limit (all: the Mac's), disk cap + 20 GB.
-  `--engine apple` (Apple's `container` tool, macOS 26+ on Apple silicon) is not supported yet.
+- **macOS** (0.4.12): **no Homebrew and no sudo, ever.** A Docker that works already (Docker Desktop, OrbStack,
+  Colima, Podman) is used as it is. Otherwise it says: *"Kriya One needs a container engine. It will download Colima (a
+  small Linux VM, runs as you, no admin password) into ~/Kriya/engine and start it."* See [macOS: Kriya One's own
+  engine](#macos-kriya-ones-own-engine-no-homebrew-no-sudo) below.
 - **Windows** (install.ps1): WSL2 with Ubuntu (`wsl --install -d Ubuntu`, one administrator prompt). The first time
   Windows restarts once: run the same command again afterwards. Then Docker Engine inside Ubuntu (get.docker.com, systemd on), and
   Kriya One runs there as `wsl -d Ubuntu -u root docker`, its data in Ubuntu at `/root/Kriya/<name>`
   (`\\wsl$\Ubuntu\root\Kriya` from Windows); WSL forwards `localhost:8810` to Windows. Known gap: WSL may stop Ubuntu
   when no WSL window is open, so after a restart run the command again (or open Ubuntu) to start Kriya One.
+
+### macOS: Kriya One's own engine (no Homebrew, no sudo)
+
+What the installer does on a Mac without a working Docker, all as you, in your own folder:
+
+1. **Downloads three pinned releases** for your Mac's processor (Apple silicon or Intel) and checks each against the
+   sha256 pinned in `install.sh` (the projects' own published checksums); a mismatch is refused and nothing is put in
+   place:
+
+   | What | From | Licence |
+   |---|---|---|
+   | [Colima](https://github.com/abiosoft/colima) (`colima-Darwin-arm64` / `-x86_64`) | GitHub release, checked against its `.sha256sum` | MIT |
+   | [Lima](https://github.com/lima-vm/lima) (`lima-<v>-Darwin-arm64.tar.gz` / `-x86_64`: `limactl` and its guest agent) | GitHub release, checked against `SHA256SUMS` | Apache-2.0 |
+   | the docker CLI (`docker-cli_<v>.tgz`, static) | `download.docker.com/mac/static/stable/{aarch64,x86_64}/`, checked against its `.sha256` | Apache-2.0 |
+
+   The versions and checksums are in one place, the top of `install.sh` (`COLIMA_VERSION`, `LIMA_VERSION`,
+   `DOCKER_CLI_VERSION` and a `*_SHA256_ARM64` / `*_SHA256_X86_64` for each), bumped per release with
+   `node scripts/mac-engine-pins.mjs` (docs/RELEASING.md). `KRIYA_ONE_COLIMA_URL`, `KRIYA_ONE_LIMA_URL` and
+   `KRIYA_ONE_DOCKER_CLI_URL` point at a mirror; the pinned checksums still decide what is accepted.
+2. **Puts them in `~/Kriya/engine`**: `bin/` (colima, limactl, docker), `libexec/` and `share/` (Lima's), `colima/`
+   (Colima's home: its VM and the docker socket), `VERSIONS` and `env.sh`.
+3. **Starts Colima** with Apple's Virtualization (`colima start --vm-type vz --runtime docker`; macOS 13 or newer, Apple
+   silicon or Intel), sized from your answers: memory limit + 2 GB, the CPU limit (all: the Mac's), disk cap + 20 GB.
+   Its first start downloads Colima's Linux image (a few minutes). On macOS 12 it uses QEMU only when QEMU is
+   installed already; otherwise it stops and says to update macOS or install Docker Desktop / OrbStack.
+4. **Uses it for this run**: `~/Kriya/engine/bin` first on `PATH`, `COLIMA_HOME=~/Kriya/engine/colima` and
+   `DOCKER_HOST=unix://~/Kriya/engine/colima/default/docker.sock` (expanded). The `kriya-one` command and the
+   shortcuts' launchers do the same, so `start`, `stop`, `logs`, `update`, `config`, `--upgrade` and `uninstall` find
+   it; after the Mac restarts, `kriya-one start` (or the Kriya One shortcut) starts Colima again first.
+
+Your shell startup files are never changed. To use `docker` and `colima` in your own Terminal, the installer prints:
+`. ~/Kriya/engine/env.sh` (add that line to `~/.zshrc` yourself to keep it). Nothing on the Mac needs an
+administrator: whatever would (e.g. `colima start --network-address`, which needs socket_vmnet) is not used; if a step
+fails it stops with a message rather than asking for a password. `kriya-one uninstall` offers, once no Kriya One
+container is left in it, to remove `~/Kriya/engine` (Colima's VM and everything in it; default no; with `--yes` or no
+terminal it stays and the command to remove it is printed: `. ~/Kriya/engine/env.sh && colima delete --force && rm -rf
+~/Kriya/engine`). `--name engine` is refused for a new install (that folder is the engine's).
+
+Gatekeeper: files downloaded with `curl` don't get the quarantine attribute, so macOS doesn't block them. Colima's and
+Lima's release binaries are not notarised by Apple; signed, notarised builds (or our own signed bundle) would be better
+later. The binaries are not part of the container image: they are downloaded on your Mac, under their own licences
+(THIRD_PARTY_LICENSES.md). A real-Mac test plan: [MAC-TEST.md](MAC-TEST.md).
 
 ### The kriya-one command
 
@@ -191,7 +234,8 @@ kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kr
   has them too (0.4.10), with the same options and messages; its file goes in byte for byte (a logo is binary).
 - `status --json` (0.4.8) is one line of JSON for programs (the control app): name, display, docker, installed,
   saved, state, health, version, image, port, url, engine, pending, setupDone, kept, data, … With Docker not running it
-  still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}`.
+  still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}` (with
+  Kriya One's own engine: "Kriya One's engine (Colima, in ~/Kriya/engine) isn't running. kriya-one start starts it …").
 - Every install and update (the installer, the same install command again, `kriya-one update`) ends with a short cheat
   sheet of these commands, where the command lives and the control app; `kriya-one help --short` prints it again.
 - `config` and `update` are `--upgrade` underneath: the old container is kept with its options in

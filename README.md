@@ -72,7 +72,8 @@ flowchart LR
 ## Quick start
 
 You need **Docker** (Docker Desktop, Docker Engine, OrbStack or colima; Podman works too) and about 4 GB of free
-memory. No Docker yet? The installer offers to set one up.
+memory. No Docker yet? The installer offers to set one up (on a Mac: Colima in `~/Kriya/engine`, no Homebrew, no admin
+password).
 
 | Your computer | Paste this into a terminal |
 |---|---|

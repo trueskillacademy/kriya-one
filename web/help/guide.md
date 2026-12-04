@@ -572,8 +572,12 @@ Change any of it later in ⋯ → Kriya One settings.
   use Kriya's HTTPS address instead; VS Code can't run there.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
 - **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
-  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (on a Mac with
-  Colima: `colima start`; or open Docker Desktop).
+  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (open Docker
+  Desktop or OrbStack; with your own Colima: `colima start`). On a Mac where the installer set up Kriya One's own engine
+  (in `~/Kriya/engine`), `kriya-one start` and the Kriya One shortcut start it for you.
+- **A Mac without Docker**: the installer downloads Colima (a small Linux VM that runs as you) into `~/Kriya/engine`
+  and starts it: no Homebrew, no administrator password. To use `docker` in your own Terminal: `. ~/Kriya/engine/env.sh`.
+  `kriya-one uninstall` offers to remove it once no Kriya One uses it. It needs macOS 13 or newer.
 - **Setup started again after an update or a restart** (Kriya One 0.4.7 on a Mac): paste the same install command
   you used the first time again. It finds your Kriya One, updates it and keeps your settings; then sign in with the
   password you chose before.
