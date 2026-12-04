@@ -32,10 +32,12 @@ func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	if pl.AllowAll {
 		w(`(allow file-read* file-write* (subpath "/"))`)
 	}
-	for _, p := range pl.RO {
+	// Seatbelt matches real paths: the allowed folders as they resolve now, never one leading into a blocked folder
+	// (red team 0.4.11 M4); the blocked ones are denied at their real paths too (resolveGuard adds them).
+	for _, p := range liveAllowed(pl.RO, pl.Blocked) {
 		w("(allow file-read* (subpath " + sbq(p) + "))")
 	}
-	for _, p := range pl.RW {
+	for _, p := range liveAllowed(pl.RW, pl.Blocked) {
 		w("(allow file-read* file-write* (subpath " + sbq(p) + "))")
 	}
 	for _, p := range pl.Blocked {

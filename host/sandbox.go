@@ -60,12 +60,15 @@ type guardPlan struct {
 	Runtime   []string `json:"runtime"`
 	RuntimeRO []string `json:"runtimeRo"`
 	Blocked   []string `json:"blocked"`
-	Network   string   `json:"network"`
-	Hosts     []string `json:"hosts,omitempty"`
-	Tmp       string   `json:"tmp"`
-	Log       string   `json:"log"`
-	Sock      string   `json:"sock,omitempty"`
-	Exe       string   `json:"exe"`
+	// Allowed paths given through a symlink: the path asked for → the real path the plan grants (bubblewrap puts the
+	// link back inside the sandbox so the path asked for still works).
+	Links   map[string]string `json:"links,omitempty"`
+	Network string            `json:"network"`
+	Hosts   []string          `json:"hosts,omitempty"`
+	Tmp     string            `json:"tmp"`
+	Log     string            `json:"log"`
+	Sock    string            `json:"sock,omitempty"`
+	Exe     string            `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
 	// A local server the harness talks to on loopback (OpenCode 2), started inside the sandbox on a port the guard
@@ -76,6 +79,17 @@ type guardPlan struct {
 	LocalSecretEnv string `json:"localSecretEnv,omitempty"`
 	// Where this plan was read from (the inner process reads it again; not in the file).
 	path string
+}
+
+// link notes an allowed path given through a symlink (p → its real path r).
+func (pl *guardPlan) link(p, r string) {
+	if p == r {
+		return
+	}
+	if pl.Links == nil {
+		pl.Links = map[string]string{}
+	}
+	pl.Links[p] = r
 }
 
 // alwaysBlocked: never reachable from a guarded job, whatever the owner allowed ("~/" is the user's home).
@@ -144,30 +158,85 @@ func isBlocked(p string, blocked []string) bool {
 	return false
 }
 
-// carve: p, or when p holds blocked paths, the entries around them (recursively): the allowed pieces.
+// realPath: p with every symlink resolved (red team 0.4.11 M4: Landlock grants the inode an open follows to,
+// bubblewrap binds what a link points to, Seatbelt matches real paths; a textual check is no check). A path that
+// doesn't exist: its existing parent resolved, the rest as is. ok is false when nothing of it resolves.
+func realPath(p string) (string, bool) {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r, true
+	}
+	d, rest := filepath.Dir(p), filepath.Base(p)
+	for d != filepath.Dir(d) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(r, rest), false
+		}
+		d, rest = filepath.Dir(d), filepath.Join(filepath.Base(d), rest)
+	}
+	return p, false
+}
+
+// withReal: the blocked paths and, where one is (or sits under) a symlink, its real path too.
+func withReal(blocked []string) []string {
+	out := append([]string{}, blocked...)
+	for _, b := range blocked {
+		if r, _ := realPath(b); r != b {
+			out = append(out, r)
+		}
+	}
+	return dedupe(out)
+}
+
+// carve: p's real path, or when that holds blocked paths, the entries around them (recursively, each resolved): the
+// allowed pieces. A symlink among them is followed to where it leads and checked there (a Landlock rule on it would
+// grant its target): one to a blocked folder is left out.
 func carve(p string, blocked []string) []string {
-	if isBlocked(p, blocked) {
+	return carveSeen(p, blocked, map[string]bool{})
+}
+
+func carveSeen(p string, blocked []string, seen map[string]bool) []string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil || isBlocked(p, blocked) || isBlocked(r, blocked) || seen[r] {
 		return nil
 	}
+	seen[r] = true
 	inner := false
 	for _, b := range blocked {
-		if within(b, p) && b != p {
+		if within(b, r) && b != r {
 			inner = true
 			break
 		}
 	}
 	if !inner {
-		return []string{p}
+		return []string{r}
 	}
-	ents, err := os.ReadDir(p)
+	ents, err := os.ReadDir(r)
 	if err != nil {
 		return nil
 	}
 	var out []string
 	for _, e := range ents {
-		out = append(out, carve(filepath.Join(p, e.Name()), blocked)...)
+		out = append(out, carveSeen(filepath.Join(r, e.Name()), blocked, seen)...)
 	}
 	return out
+}
+
+// liveAllowed: the allowed folders of a plan as the backends grant them when the job starts, checked again on what
+// they resolve to now (a folder turned into a link to a blocked one since the plan was written is left out).
+func liveAllowed(ps, blocked []string) []string {
+	var out []string
+	for _, p := range ps {
+		r, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			if !isBlocked(p, blocked) {
+				out = append(out, p) // gone: the --*-try binds skip it
+			}
+			continue
+		}
+		if !isBlocked(p, blocked) && !isBlocked(r, blocked) {
+			out = append(out, r)
+		}
+	}
+	return dedupe(out)
 }
 
 // policyArg: the "guard" argument (nil: none sent, an older server: the job runs as before).
@@ -304,7 +373,7 @@ type guardJob struct {
 
 // resolveGuard: the plan for one job, from the owner's policy and the job's needs.
 func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*guardPlan, error) {
-	blocked := dedupe(append(alwaysBlocked(), expandAll(pol.Blocked)...))
+	blocked := withReal(dedupe(append(alwaysBlocked(), expandAll(pol.Blocked)...)))
 	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Network: pol.Network, Blocked: blocked,
 		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp")}
 	if err := os.MkdirAll(pl.Tmp, 0o700); err != nil {
@@ -320,13 +389,29 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 			if isBlocked(p, blocked) {
 				return nil, fmt.Errorf("%s is a blocked folder: a guarded worker can't be given it", p)
 			}
-			if _, err := os.Stat(p); err != nil {
+			r, err := filepath.EvalSymlinks(p)
+			if err != nil {
 				continue // gone since it was allowed: nothing to bind
 			}
-			*set.out = append(*set.out, p)
+			// Where it really leads (a symlink to or into ~/.ssh is ~/.ssh): checked and granted there.
+			if isBlocked(r, blocked) {
+				return nil, fmt.Errorf("%s leads to %s, a blocked folder: a guarded worker can't be given it", p, r)
+			}
+			pl.link(p, r)
+			*set.out = append(*set.out, r)
 		}
 	}
-	pl.RW = append(pl.RW, j.Folder)
+	folder := j.Folder
+	if r, err := filepath.EvalSymlinks(j.Folder); err == nil {
+		if isBlocked(r, blocked) {
+			return nil, fmt.Errorf("the job folder %s leads to %s, a blocked folder", j.Folder, r)
+		}
+		pl.link(j.Folder, r)
+		folder = r
+	} else if isBlocked(j.Folder, blocked) {
+		return nil, fmt.Errorf("the job folder %s is a blocked folder", j.Folder)
+	}
+	pl.RW = append(pl.RW, folder)
 	pl.RO = append(pl.RO, systemRO()...)
 	h := home()
 	// (A copy: Progs may share its array with the job's argv.)
