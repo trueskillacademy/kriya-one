@@ -34,7 +34,7 @@ no SSH, no open port on the machine, nothing to configure on its firewall. It on
    ```
 
    With Node.js on the machine (any OS), from the Kriya portal:
-   `npx -y https://kriya-ai.web.app/kriya-host.tgz join https://<kriya> XXXX-XXXX-XXXX` (downloads the binary, checks
+   `npx -y https://getkriya.in/kriya-host.tgz join https://<kriya> XXXX-XXXX-XXXX` (downloads the binary, checks
    it against the portal's SHA256SUMS, joins and starts the service; `start|stop|status|update|uninstall` later). See
    [KRIYA-HOST-NPX.md](KRIYA-HOST-NPX.md).
 

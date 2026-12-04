@@ -17,26 +17,26 @@ open it in the browser at **http://localhost:8810**, and its first run sets ever
 **Linux, macOS, Windows with WSL2** (POSIX sh):
 
 ```sh
-curl -fsSL https://kriya-ai.web.app/install.sh | sh
-curl -fsSL https://kriya-ai.web.app/install.sh | sh -s -- --yes --memory 6g --share ~/Documents:docs:ro    # with options
+curl -fsSL https://getkriya.in/install.sh | sh
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --yes --memory 6g --share ~/Documents:docs:ro    # with options
 ```
 
 **Windows** (PowerShell 5.1 or 7, Docker Desktop with the WSL2 backend; no administrator needed):
 
 ```powershell
-irm https://kriya-ai.web.app/install.ps1 | iex
-& ([scriptblock]::Create((irm https://kriya-ai.web.app/install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
+irm https://getkriya.in/install.ps1 | iex
+& ([scriptblock]::Create((irm https://getkriya.in/install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
 ```
 
-The downloads come from the Kriya portal (`https://kriya-ai.web.app`: install.sh, install.ps1, reach.sh and their
+The downloads come from the Kriya portal (`https://getkriya.in`, also at `https://kriya-ai.web.app`: install.sh, install.ps1, reach.sh and their
 `SHA256SUMS`). `KRIYA_ONE_DOWNLOAD=<url>` points the script at
 a mirror or a local copy.
 
 **Download, check, run** (the same, with the checksums each release publishes next to the scripts):
 
 ```sh
-curl -fsSLO https://kriya-ai.web.app/install.sh \
-  && curl -fsSLO https://kriya-ai.web.app/SHA256SUMS \
+curl -fsSLO https://getkriya.in/install.sh \
+  && curl -fsSLO https://getkriya.in/SHA256SUMS \
   && sha256sum -c --ignore-missing SHA256SUMS && sh install.sh          # macOS: shasum -a 256 -c --ignore-missing
 ```
 ```powershell
@@ -257,8 +257,8 @@ their files on disk); the instances can't read each other's.
 On a machine with Kriya One "professional" and Kriya One "therapist", for example:
 
 ```sh
-curl -fsSL https://kriya-ai.web.app/install.sh | sh -s -- --name professional --display-name Professional --https tailscale
-curl -fsSL https://kriya-ai.web.app/install.sh | sh -s -- --name therapist --display-name Therapist --accent '#2f9e44' --https tailscale
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --name professional --display-name Professional --https tailscale
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --name therapist --display-name Therapist --accent '#2f9e44' --https tailscale
 kriya-one list
 kriya-one use professional            # kriya-one status / logs / update now mean professional
 kriya-one status --name therapist
@@ -430,7 +430,7 @@ with it filled in (a key, if it needs one, goes in there). A model on this machi
 addresses) gets its port opened in the container's firewall; the rest of the machine stays closed.
 
 ```sh
-curl -fsSL https://kriya-ai.web.app/install.sh | sh -s -- --model-url http://10.0.0.20:11434 --model qwen3-coder:30b
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --model-url http://10.0.0.20:11434 --model qwen3-coder:30b
 ```
 
 ## Other agents

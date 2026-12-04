@@ -1,12 +1,12 @@
 # Kriya Host with npx, from the Kriya portal
 
 Kriya Host (the program that joins a machine to Kriya, [HOST.md](HOST.md)) is served from our own portal,
-https://kriya-ai.web.app, as a small npm launcher. A machine with Node.js (18 or newer) joins with one command on
+https://getkriya.in (also https://kriya-ai.web.app, the same files), as a small npm launcher. A machine with Node.js (18 or newer) joins with one command on
 Linux, macOS and Windows alike, with no npm registry involved:
 
 ```sh
-npx -y https://kriya-ai.web.app/kriya-host.tgz join https://<kriya> XXXX-XXXX-XXXX --name desk
-npx -y https://kriya-ai.web.app/kriya-clicker.tgz join https://<kriya> XXXX-XXXX-XXXX     # a clicker only
+npx -y https://getkriya.in/kriya-host.tgz join https://<kriya> XXXX-XXXX-XXXX --name desk
+npx -y https://getkriya.in/kriya-clicker.tgz join https://<kriya> XXXX-XXXX-XXXX     # a clicker only
 ```
 
 Settings → Machines → Add machine shows this command next to the install script (the `npx` field of the join-code
@@ -16,7 +16,7 @@ API: `POST /api/host-machines/join-codes` on the launchpad, `POST /api/one/machi
 ## Usage
 
 ```sh
-K="npx -y https://kriya-ai.web.app/kriya-host.tgz"
+K="npx -y https://getkriya.in/kriya-host.tgz"
 $K join [URL] CODE [--name NAME] [--root ~/kriya-jobs] [--claude PATH] [--clicker] [--no-start]
 $K status       # settings, the service's state and name, what it reports to Kriya
 $K stop         # stop the service now (it stays installed and comes back at the next login)
@@ -62,7 +62,7 @@ The launcher (`npm/kriya-host/`, `npm/kriya-clicker/`: `bin/*.js`, `lib/platform
    reaches kriya-host directly).
 
 Downloads are over **https only**; plain `http://` only from `127.0.0.1`, `localhost` or `[::1]` (local tests),
-redirects included. The portal is `https://kriya-ai.web.app`, or `$KRIYA_PORTAL_URL`.
+redirects included. The launcher downloads from `https://kriya-ai.web.app` (the same files as https://getkriya.in), or `$KRIYA_PORTAL_URL`.
 
 Other settings: `KRIYA_HOST_BINARY` (run that binary, no download), `KRIYA_HOST_DRY_RUN=1` (print the URLs, cache
 path and arguments as JSON, without downloading or running; `KRIYA_HOST_PLATFORM`/`KRIYA_HOST_ARCH` then stand in for
@@ -80,7 +80,7 @@ replaces the first one's key or service.
   `~/.kriya-host-<host>-<port>`, the service `kriya-host-<host>-<port>`, the jobs folder `~/kriya-jobs-<host>-<port>`
   (unless `--root`) and `KRIYA_HOST_LAUNCHPAD_HEAL=off`, and prints them. A re-join to the same address is as before.
 - **Later commands** for that one need the same two variables: `KRIYA_HOST_HOME=~/.kriya-host-therapist
-  KRIYA_HOST_UNIT=kriya-host-therapist npx -y https://kriya-ai.web.app/kriya-host.tgz status` (or `uninstall`).
+  KRIYA_HOST_UNIT=kriya-host-therapist npx -y https://getkriya.in/kriya-host.tgz status` (or `uninstall`).
   `KRIYA_HOST_HOME` alone finds it too (the name is saved in its `config.json`).
 - **The clicker**: one presenter is grabbed by one Kriya Host at a time (EVIOCGRAB). Join the clicker-only host
   (`--clicker-only`) to the instance whose person uses the presenter.

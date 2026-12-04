@@ -35,7 +35,7 @@ curl -fsSL https://kriya.example/host/install.sh | sh -s -- --join XXXX-XXXX-XXX
 ```
 
 With Node.js on the machine, the launcher from the Kriya portal does the same (it downloads the same checked binary
-from the portal instead): `npx -y https://kriya-ai.web.app/kriya-clicker.tgz join https://kriya.example XXXX-XXXX-XXXX`.
+from the portal instead): `npx -y https://getkriya.in/kriya-clicker.tgz join https://kriya.example XXXX-XXXX-XXXX`.
 (`npx kriya-clicker …` without the URL doesn't work: the package is not on the npm registry, docs/KRIYA-HOST-NPX.md.)
 Either way the service that stays running is the kriya-host binary alone; Node.js is only the launcher's.
 

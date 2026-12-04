@@ -3,7 +3,7 @@
 **Your own AI assistant that talks with you and gets real work done: on your computer, with the AI subscriptions or
 local models you already have. Free and open source.**
 
-**Website: [kriya-ai.web.app](https://kriya-ai.web.app)** <!-- website -->
+**Website: [getkriya.in](https://getkriya.in)** <!-- website -->
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
@@ -53,15 +53,15 @@ memory. No Docker yet? The installer offers to set one up.
 
 | Your computer | Paste this into a terminal |
 |---|---|
-| **macOS** or **Linux** | `curl -fsSL https://kriya-ai.web.app/install.sh \| sh` |
-| **Windows** (PowerShell, Docker Desktop with WSL2) | `irm https://kriya-ai.web.app/install.ps1 \| iex` |
+| **macOS** or **Linux** | `curl -fsSL https://getkriya.in/install.sh \| sh` |
+| **Windows** (PowerShell, Docker Desktop with WSL2) | `irm https://getkriya.in/install.ps1 \| iex` |
 
 The installer asks a few questions (or none, with `--yes`), starts Kriya One and opens **http://localhost:8810/setup**.
 The setup asks for a password, a name for your assistant, its engine (and that engine's own sign-in) and where its
 voice runs. On the computer it runs on there is **no setup code**; from another device it asks for the code the
 installer printed.
 
-To check the download first: `curl -fsSLO https://kriya-ai.web.app/install.sh && curl -fsSLO https://kriya-ai.web.app/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`,
+To check the download first: `curl -fsSLO https://getkriya.in/install.sh && curl -fsSLO https://getkriya.in/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS`,
 then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-one/INSTALL-ONE.md).
 
 ## Screenshots
