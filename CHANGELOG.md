@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+**0.4.11-dev.1** (dev build, 2026-12-04; not published). Open-source engines: run a worker on any model you added
+(Inkling, a local model, any OpenAI- or Anthropic-compatible endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen
+Code, in Kriya One and on your machines joined with Kriya Host; host workers on those machines now run inside a
+sandbox (the guard) that keeps them to their own folder; SBOMs and security scanning for every release; ⋯ → Keyboard
+shortcuts in every panel; the clicker scrolls images in review mode; VS Code says why when it can't open; downloads
+from https://getkriya.in.
+
+### Open-source engines
+
+- Settings → Assistant → **Engines → Open source**: an engine is a harness × a model endpoint. Five harnesses, each
+  pinned, downloaded on first use and removable: Claude Code, Codex, OpenCode 2 (MIT), **Pi** (MIT) and **Qwen Code**
+  (Apache-2.0). Add a model under My models (Fetch and test finds which APIs it speaks: OpenAI Chat, Responses,
+  Anthropic), then Create engine; each engine has a status and a **Test** button. A worker can use one
+  (`spawn_worker({engine})`, `list_engines`), and you choose which engine each kind of worker uses by default.
+- Codex on an endpoint needs the OpenAI Responses API (`/v1/responses`); where a model lacks it, the engine says so
+  and suggests OpenCode. The code graph (gortex) is given to engine workers when it is on.
+
+### Machines joined with Kriya Host
+
+- Settings → Devices → Machines → **Harnesses**: install, see and uninstall Claude Code, Codex, OpenCode, Pi and Qwen
+  Code on a machine (its user's own folder, no sudo; npm where Node.js is, else the harness's own checked package).
+- `spawn_host_worker({engine})` runs any of those on a model endpoint on that machine.
+- **The guard**: host workers on a joined machine run inside an OS sandbox (Landlock + seccomp or bubblewrap on Linux,
+  Seatbelt on macOS): their job folder read-write, the harness read-only, the rest of the home hidden, SSH and GPG
+  keys, cloud credentials, browser profiles and password stores always blocked, and the network limited to the model
+  and Kriya (Settings → Devices → Machines → Guard: more folders, network off / model / full, Allow everything, Run
+  unguarded). What it blocked shows on the worker's page. A brief that needs another folder asks you first.
+- **Machines you joined before this version keep working**: their badge says **Guard pending: update Kriya Host** (in
+  yellow) and their host workers run unguarded, as before, until you press **Update Kriya Host** there; once the
+  machine reports the guard, it is on by itself. Machines joined from now on start with the guard required.
+
+### Security
+
+- An image the assistant shows on the canvas can no longer run a script on the panel's own address, whatever the file
+  holds (an SVG with a script, a page named .png): images are sent there script-free, and an SVG opened directly
+  opens in the image viewer.
+
+### Release notes
+
+- Every version's notes in plain words (docs/WHATS-NEW.md), checked by `npm run lint` and `npm run release`; the
+  image's labels and the package page's description come from them, and the in-app update card's **Release notes**
+  link opens that version's notes on https://getkriya.in/releases/.
+
 ### Supply chain
 
 - SBOMs: `scripts/sbom.sh` (syft) writes CycloneDX 1.6 and SPDX 2.3 SBOMs of the source and of the images;
@@ -13,6 +56,7 @@
 - kriya-host and the control app (kriya-one-panel) are built with Go 1.26 (was 1.24.13, with standard-library
   advisories in reachable code: net/http, crypto/tls, crypto/x509, net/url). Their macOS builds need macOS 12
   Monterey or later (was 11).
+- **Kriya Host and the control app on Macs now need macOS 12 or newer.**
 
 ### Panel
 
