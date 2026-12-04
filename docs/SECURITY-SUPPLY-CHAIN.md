@@ -126,7 +126,9 @@ signature from a release workflow. With the key pair they change to the publishe
 nothing is fetched to check against):
 
 ```sh
-cosign verify --key <(printf '%s\n' "$COSIGN_PUB") "$IMAGE" >/dev/null || die "cosign: $IMAGE is not signed with Kriya One's release key"
+_pub=$(mktemp); printf '%s\n' "$COSIGN_PUB" > "$_pub"     # install.sh is POSIX sh: a file, not <(…)
+cosign verify --key "$_pub" "$IMAGE" >/dev/null || { rm -f "$_pub"; die "cosign: $IMAGE is not signed with Kriya One's release key"; }
+rm -f "$_pub"
 ```
 
 Make it the default (opt-out) a release after the first signed one, once `:latest` is signed. Rotation: a new key
