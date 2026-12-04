@@ -229,6 +229,10 @@ func TestGuardSeatbeltProfile(t *testing.T) {
 	if strings.Contains(p, "(allow network*)") {
 		t.Error("model network allows everything")
 	}
+	// A harness's own local server (OpenCode 2): that one localhost port too, nothing else.
+	if p := seatbeltProfile(pl, 40123, 40500); !strings.Contains(p, `(allow network-bind network-inbound (local ip "localhost:40500"))`) || !strings.Contains(p, `(remote ip "localhost:40500")`) || strings.Contains(p, `localhost:*`) {
+		t.Errorf("local server port:\n%s", p)
+	}
 	pl.AllowAll, pl.Network = true, "off"
 	p = seatbeltProfile(pl, 0)
 	if !strings.Contains(p, `(allow file-read* file-write* (subpath "/"))`) || strings.Index(p, `(subpath "/"))`) > strings.Index(p, ssh) || strings.Contains(p, "network-outbound") {
@@ -330,4 +334,9 @@ func TestGuardMentionsBlocked(t *testing.T) {
 			t.Errorf("%q: %v", line, got)
 		}
 	}
+}
+
+// fakeServe (TestMain "fakeserve PORT"): answers LOCAL-SERVER-OK on 127.0.0.1:PORT.
+func fakeServe(port string) {
+	_ = http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "LOCAL-SERVER-OK") }))
 }

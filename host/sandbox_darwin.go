@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -41,9 +42,25 @@ func guardCommand(pl *guardPlan, argv, env []string) (*exec.Cmd, error) {
 			}
 		}
 	}
-	cmd := exec.Command(sandboxExec, append([]string{"-p", seatbeltProfile(pl, port), "--"}, argv...)...)
+	local := 0
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "KRIYA_GUARD_LOCAL_PORT="); ok {
+			local, _ = strconv.Atoi(v)
+		}
+	}
+	if len(pl.LocalServer) > 0 && local > 0 {
+		argv = append([]string{pl.Exe, "guard-local", planPathOf(pl), strconv.Itoa(local), "--"}, argv...)
+	}
+	cmd := exec.Command(sandboxExec, append([]string{"-p", seatbeltProfile(pl, port, local), "--"}, argv...)...)
 	cmd.Env = env
 	return cmd, nil
 }
 
 func cmdGuardInner(args []string) { fail("guard-inner is Linux only") }
+
+func planPathOf(pl *guardPlan) string {
+	if pl.path != "" {
+		return pl.path
+	}
+	return filepath.Join(stateRoot(), pl.Job+".guard.json")
+}

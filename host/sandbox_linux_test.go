@@ -230,3 +230,29 @@ func lanIP(t *testing.T) string {
 	t.Skip("no non-loopback address")
 	return ""
 }
+
+// OpenCode 2 under Landlock with a limited network: serve on a port the guard opens + run --server, instead of
+// --standalone's random port (which Landlock can't tell from another host's).
+func TestGuardLocalServer(t *testing.T) {
+	f := newGuardFixture(t)
+	needLandlock(t)
+	j := f.job()
+	j.LocalServer = []string{exePath(), "fakeserve", "{port}"}
+	j.LocalArgv = []string{exePath(), "fakefetch", "http://127.0.0.1:{port}/"}
+	pol := &GuardPolicy{Mode: "guard", Network: "off"}
+	argv, env, err := guardWrap(f.c, pol, j, []string{"/bin/false", "--standalone"}, append(withoutEnv(cleanEnv(), "HOME"), "HOME="+f.home))
+	if err != nil || argv[len(argv)-2] != "fakefetch" {
+		t.Fatalf("argv %v %v", argv, err)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env, cmd.Dir = withoutEnv(env, "KRIYA_HOST_HOME"), f.folder
+	out, _ := cmd.CombinedOutput()
+	if !strings.Contains(string(out), "FETCH 200 LOCAL-SERVER-OK") {
+		t.Fatalf("local server not reached:\n%s", out)
+	}
+	// Full network: the job's own argv, no local server.
+	argv, _, _ = guardWrap(f.c, &GuardPolicy{Mode: "guard", Network: "full"}, j, []string{"/bin/true", "--standalone"}, nil)
+	if argv[len(argv)-1] != "--standalone" {
+		t.Fatalf("full network argv %v", argv)
+	}
+}

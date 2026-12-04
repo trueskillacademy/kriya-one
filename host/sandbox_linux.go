@@ -225,32 +225,6 @@ func landlockRules(pl *guardPlan) []llRule {
 	return rules
 }
 
-// carve: p, or when p holds blocked paths, the entries around them (recursively): the allowed pieces.
-func carve(p string, blocked []string) []string {
-	if isBlocked(p, blocked) {
-		return nil
-	}
-	inner := false
-	for _, b := range blocked {
-		if within(b, p) && b != p {
-			inner = true
-			break
-		}
-	}
-	if !inner {
-		return []string{p}
-	}
-	ents, err := os.ReadDir(p)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range ents {
-		out = append(out, carve(filepath.Join(p, e.Name()), blocked)...)
-	}
-	return out
-}
-
 type llRulesetAttr struct {
 	fs     uint64
 	net    uint64
@@ -267,16 +241,17 @@ type llNetPort struct {
 	port    uint64
 }
 
-// applyLandlock restricts this thread (and what it execs) to the rules; netPort > 0 is the only TCP port it may
-// connect to when the network is limited.
-func applyLandlock(pl *guardPlan, netPort int) error {
+// applyLandlock restricts this thread (and what it execs) to the rules; netPorts are the only TCP ports it may
+// connect to when the network is limited (the proxy's, the harness's local server's). Binding is not limited: a
+// listener reaches nothing by itself, and harnesses run local servers (OpenCode 2).
+func applyLandlock(pl *guardPlan, netPorts ...int) error {
 	abi := pl.ABI
 	attr := llRulesetAttr{fs: fsAll(abi)}
 	size := unsafe.Sizeof(uint64(0)) // ABI 1-3: fs only
 	if abi >= 4 {
 		size = 2 * unsafe.Sizeof(uint64(0))
 		if pl.Network != "full" {
-			attr.net = llNetBind | llNetConnect
+			attr.net = llNetConnect
 		}
 	}
 	if abi >= 6 {
@@ -312,10 +287,15 @@ func applyLandlock(pl *guardPlan, netPort int) error {
 			return fmt.Errorf("landlock_add_rule %s: %v", r.Path, e)
 		}
 	}
-	if abi >= 4 && pl.Network != "full" && netPort > 0 {
-		np := llNetPort{allowed: llNetConnect, port: uint64(netPort)}
-		if _, _, e := syscall.Syscall6(sysLandlockAddRule, uintptr(fd), 2, uintptr(unsafe.Pointer(&np)), 0, 0, 0); e != 0 {
-			return fmt.Errorf("landlock_add_rule port %d: %v", netPort, e)
+	if abi >= 4 && pl.Network != "full" {
+		for _, p := range netPorts {
+			if p <= 0 {
+				continue
+			}
+			np := llNetPort{allowed: llNetConnect, port: uint64(p)}
+			if _, _, e := syscall.Syscall6(sysLandlockAddRule, uintptr(fd), 2, uintptr(unsafe.Pointer(&np)), 0, 0, 0); e != 0 {
+				return fmt.Errorf("landlock_add_rule port %d: %v", p, e)
+			}
 		}
 	}
 	if _, _, e := syscall.Syscall(syscall.SYS_PRCTL, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0); e != 0 {
@@ -355,9 +335,11 @@ func cmdGuardInner(args []string) {
 			fail("guard-inner: no proxy for network \"model\"")
 		}
 	}
-	// Everything from here on this one thread: Landlock and seccomp apply to the thread that execs.
+	local, _ := strconv.Atoi(os.Getenv("KRIYA_GUARD_LOCAL_PORT"))
+	// Everything from here on this one thread: Landlock and seccomp apply to the thread that execs (and to what it
+	// starts: the local server and the job, below, are started from it too).
 	runtime.LockOSThread()
-	if err := applyLandlock(&pl, port); err != nil {
+	if err := applyLandlock(&pl, port, local); err != nil {
 		fail("guard-inner: %v", err)
 	}
 	filter, err := seccompFilter(&pl, false)
@@ -366,6 +348,9 @@ func cmdGuardInner(args []string) {
 	}
 	if err := applySeccomp(filter); err != nil {
 		fail("guard-inner: %v", err)
+	}
+	if len(pl.LocalServer) > 0 && local > 0 {
+		os.Exit(runWithLocalServer(withPort(pl.LocalServer, local), local, args[2:]))
 	}
 	if err := syscall.Exec(prog, args[2:], os.Environ()); err != nil {
 		fail("%s: %v", args[2], err)

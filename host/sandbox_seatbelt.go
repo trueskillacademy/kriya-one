@@ -13,7 +13,7 @@ func sbq(s string) string {
 }
 
 // seatbeltProfile: the SBPL profile for a plan; proxyPort is the guard's proxy (network "model").
-func seatbeltProfile(pl *guardPlan, proxyPort int) string {
+func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s + "\n") }
 	w("(version 1)")
@@ -53,6 +53,12 @@ func seatbeltProfile(pl *guardPlan, proxyPort int) string {
 		w(`(allow system-socket)`)
 	case "model":
 		w(`(allow network-outbound (remote ip "localhost:` + strconv.Itoa(proxyPort) + `"))`)
+		for _, p := range localPorts {
+			if p > 0 {
+				w(`(allow network-bind network-inbound (local ip "localhost:` + strconv.Itoa(p) + `"))`)
+				w(`(allow network-outbound (remote ip "localhost:` + strconv.Itoa(p) + `"))`)
+			}
+		}
 		w(`(allow system-socket (socket-domain AF_INET) (socket-domain AF_INET6) (socket-domain AF_SYSTEM))`)
 	default:
 		w(`(allow system-socket (socket-domain AF_SYSTEM))`)

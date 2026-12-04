@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,6 +66,10 @@ type guardPlan struct {
 	Exe       string   `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
+	// A local server the harness talks to on loopback (OpenCode 2), started inside the sandbox on a port the guard
+	// picks ("{port}" in it and in the job's argv) when Landlock limits the network: its own loopback port can't be
+	// told from another host's, so only that one port is opened (beside the proxy's).
+	LocalServer []string `json:"localServer,omitempty"`
 	// Where this plan was read from (the inner process reads it again; not in the file).
 	path string
 }
@@ -132,6 +138,32 @@ func isBlocked(p string, blocked []string) bool {
 		}
 	}
 	return false
+}
+
+// carve: p, or when p holds blocked paths, the entries around them (recursively): the allowed pieces.
+func carve(p string, blocked []string) []string {
+	if isBlocked(p, blocked) {
+		return nil
+	}
+	inner := false
+	for _, b := range blocked {
+		if within(b, p) && b != p {
+			inner = true
+			break
+		}
+	}
+	if !inner {
+		return []string{p}
+	}
+	ents, err := os.ReadDir(p)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		out = append(out, carve(filepath.Join(p, e.Name()), blocked)...)
+	}
+	return out
 }
 
 // policyArg: the "guard" argument (nil: none sent, an older server: the job runs as before).
@@ -257,6 +289,10 @@ type guardJob struct {
 	Progs    []string // the programs it runs (argv[0], node): their install read-only
 	RW       []string // more read-write (the harness's own config on the user's account, the OpenCode cache)
 	Endpoint string   // the model endpoint's URL, if any
+	// LocalServer and LocalArgv: when the guard limits the network with Landlock, the harness's own loopback server
+	// (argv with "{port}") and the job's argv that uses it instead of argv (OpenCode 2: serve + run --server).
+	LocalServer []string
+	LocalArgv   []string
 }
 
 // resolveGuard: the plan for one job, from the owner's policy and the job's needs.
@@ -345,6 +381,9 @@ func guardWrap(c *Config, pol *GuardPolicy, j guardJob, argv, env []string) ([]s
 	if err != nil {
 		return nil, nil, err
 	}
+	if len(j.LocalServer) > 0 && len(j.LocalArgv) > 0 && (pl.Backend == "landlock" || pl.Backend == "seatbelt") && pl.Network != "full" {
+		pl.LocalServer, argv = j.LocalServer, j.LocalArgv
+	}
 	if err := writeJSONFile(plan, pl); err != nil {
 		return nil, nil, err
 	}
@@ -411,6 +450,14 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 	} else {
 		env = proxyFree(env)
 	}
+	if len(pl.LocalServer) > 0 {
+		port, err := guardFreePort()
+		if err != nil {
+			return 0, err
+		}
+		argv = withPort(argv, port)
+		env = append(env, "KRIYA_GUARD_LOCAL_PORT="+strconv.Itoa(port))
+	}
 	cmd, err := guardCommand(pl, argv, env)
 	if err != nil {
 		return 0, err
@@ -475,6 +522,84 @@ func mentionsBlocked(line string, blocked []string) bool {
 		}
 	}
 	return false
+}
+
+// runWithLocalServer (inside the sandbox, on the locked thread): the harness's server on 127.0.0.1:port, then the
+// job once it answers; the server is stopped when the job ends. The job's exit code.
+func runWithLocalServer(server []string, port int, argv []string) int {
+	srv := exec.Command(server[0], server[1:]...)
+	srv.Stdout, srv.Stderr = os.Stderr, os.Stderr
+	setPdeathsig(srv)
+	if err := srv.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "kriya-host guard: local server:", err)
+		return 126
+	}
+	defer func() { _ = srv.Process.Signal(syscall.SIGTERM); _ = srv.Wait() }()
+	for i := 0; i < 300; i++ {
+		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond)
+		if err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "kriya-host guard:", err)
+		return 126
+	}
+	go func() {
+		for s := range sig {
+			_ = cmd.Process.Signal(s)
+		}
+	}()
+	if err := cmd.Wait(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode()
+		}
+		return 126
+	}
+	return 0
+}
+
+// cmdGuardLocal: kriya-host guard-local PORT -- PROGRAM ARGS… (inside a Seatbelt sandbox): the plan's local server on
+// PORT, then PROGRAM (sandbox_darwin.go; on Linux guard-inner does this itself).
+func cmdGuardLocal(args []string) {
+	if len(args) < 4 || args[2] != "--" {
+		fail("guard-local <plan> <port> -- <program> [args…]")
+	}
+	b, err := os.ReadFile(args[0])
+	if err != nil {
+		fail("guard-local: %v", err)
+	}
+	var pl guardPlan
+	if err := json.Unmarshal(b, &pl); err != nil {
+		fail("guard-local: %v", err)
+	}
+	port, _ := strconv.Atoi(args[1])
+	os.Exit(runWithLocalServer(withPort(pl.LocalServer, port), port, args[3:]))
+}
+
+// guardFreePort: a loopback port free right now (for the harness's local server).
+func guardFreePort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func withPort(argv []string, port int) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = strings.ReplaceAll(a, "{port}", strconv.Itoa(port))
+	}
+	return out
 }
 
 func trimLine(s string) string {

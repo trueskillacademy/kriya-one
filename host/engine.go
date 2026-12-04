@@ -322,6 +322,14 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	switch {
 	case eng == "opencode":
 		gj.RW = append(gj.RW, filepath.Join(harnessPrefix(), "opencode-cache"))
+		// OpenCode 2 under Landlock with a limited network: its server on a port the guard opens, not --standalone's
+		// random one (sandbox.go LocalServer).
+		for i, a := range sp.Argv {
+			if a == "--standalone" {
+				gj.LocalServer = []string{bin, "serve", "--hostname", "127.0.0.1", "--port", "{port}"}
+				gj.LocalArgv = append(append(append([]string{}, sp.Argv[:i]...), "--server", "http://127.0.0.1:{port}"), sp.Argv[i+1:]...)
+			}
+		}
 	case eng == "codex" && ep == nil:
 		gj.RW = append(gj.RW, codexAuthDir())
 	case eng == "agy":
