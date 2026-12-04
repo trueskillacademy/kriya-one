@@ -572,8 +572,20 @@ Change any of it later in ⋯ → Kriya One settings.
   use Kriya's HTTPS address instead; VS Code can't run there.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
 - **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
-  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (on a Mac with
-  Colima: `colima start`; or open Docker Desktop).
+  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (open Docker
+  Desktop or OrbStack; with your own Colima: `colima start`). On a Mac where the installer set up Kriya One's own engine
+  (in `~/Kriya/engine`), `kriya-one start` and the Kriya One shortcut start it for you.
+- **A Mac without Docker**: the installer installs Colima (a free Docker equivalent that runs as you) into
+  `~/Kriya/engine` and starts it, without asking: no Homebrew, no administrator password. To use `docker` in your own
+  Terminal: `. ~/Kriya/engine/env.sh`. `kriya-one uninstall` offers to remove it once no Kriya One uses it. It needs
+  macOS 13 or newer.
+- **Linux without Docker**: the installer first lists what the machine needs and what is there, then sets up rootless
+  Docker in `~/Kriya/engine`, running as you. If the machine lacks something only an administrator can add, it writes
+  those steps to `~/Kriya/setup-as-admin.sh` and shows it: run it yourself (`sudo sh ~/Kriya/setup-as-admin.sh`, or
+  give it to your admin) and press Enter, or let the installer run it with sudo. Nothing else ever uses sudo.
+- **Windows without PowerShell**: run `install.cmd`. It uses Docker Desktop if it's there, otherwise Docker inside
+  your WSL Linux. Without WSL it writes `kriya-admin-steps.cmd` for you or your IT to run as administrator once, then
+  you run `install.cmd` again.
 - **Setup started again after an update or a restart** (Kriya One 0.4.7 on a Mac): paste the same install command
   you used the first time again. It finds your Kriya One, updates it and keeps your settings; then sign in with the
   password you chose before.

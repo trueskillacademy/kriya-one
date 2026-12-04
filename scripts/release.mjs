@@ -11,7 +11,7 @@
 //       builds the control app (deploy/one/panel/build.sh → dist/panel/) and Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/), the architecture map of this version (scripts/arch-map.mjs →
 //       dist/architecture/: the portal's /docs/architecture/, scripts/portal.sh arch), and assembles the GitHub Release's assets in dist/release/:
-//       install.sh, install.ps1, reach.sh, kriya-one-panel-*, CHANGELOG.md and SHA256SUMS. --git-tag adds the
+//       install.sh, install.ps1, install.cmd, reach.sh, kriya-one-panel-*, CHANGELOG.md and SHA256SUMS. --git-tag adds the
 //       annotated tag v<version> here (not pushed). --sbom (optional; needs syft) adds the SBOMs (scripts/sbom.sh:
 //       CycloneDX + SPDX of the source and of the image built here, kriya-one-<version>-{source,image-<arch>}.{cdx,spdx}.json)
 //       to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run prints every step and changes nothing.
@@ -148,7 +148,7 @@ if (!o['no-image']) {
 run('sh', [file('deploy/one/panel/build.sh'), file('dist/panel')], { env: { ...process.env, KRIYA_PANEL_VERSION: version } });
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
-const assets = ['install.sh', 'install.ps1', 'reach.sh'];
+const assets = ['install.sh', 'install.ps1', 'install.cmd', 'reach.sh'];
 console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, SHA256SUMS`);
 if (dry && o.sbom) run('bash', [file('scripts/sbom.sh'), '--out', file('dist/release'), '--version', version, '--image', `docker:${id.image}/kriya-one:${version}-${o.arch}`]);
 if (!dry) {

@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+
+// deploy/one/install.cmd, the cmd.exe starter for Windows without PowerShell, checked statically on Linux (no cmd.exe
+// here; wine runs it only to parse it when it is installed): ASCII and CRLF (cmd's goto misreads LF-only files),
+// every goto/call has its label, the parentheses balance, the three routes say which they picked, the administrator
+// steps it writes (its ::ADMIN: lines, copied out by :write_admin) are commented, guarded (safe to run again) and
+// hold no secret, elevation comes only after the steps are shown, and --yes never elevates.
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const CMD = path.join(REPO, 'deploy/one/install.cmd');
+const PS1 = path.join(REPO, 'deploy/one/install.ps1');
+const raw = fs.readFileSync(CMD);
+const text = raw.toString('latin1');
+const lines = text.split('\r\n');
+/** What :write_admin writes: the dated header, then each ::ADMIN: line without its prefix (as `echo(!L:~8!` does). */
+const ADMIN = ['@echo off', 'rem Written by the Kriya One installer (install.cmd) on <date>.', ...lines.filter((l) => l.startsWith('::ADMIN:')).map((l) => l.slice(8))];
+const body = lines.filter((l) => !l.startsWith('::ADMIN:'));
+const isRem = (l: string) => /^\s*(rem\b|::)/i.test(l);
+
+/** Labels defined, and the labels goto / call : use (goto :eof is built in). */
+function labels(ls: string[]) {
+  const defined = new Set(ls.filter((l) => /^:[A-Za-z_]/.test(l)).map((l) => l.slice(1).split(/\s/)[0]!.toLowerCase()));
+  const used = ls.filter((l) => !isRem(l)).flatMap((l) => [...l.matchAll(/\b(?:goto\s+:?|call\s+:)([A-Za-z_][\w-]*)/gi)].map((m) => m[1]!.toLowerCase())).filter((x) => x !== 'eof');
+  return { defined, used };
+}
+/** The block depth after each line: ( and ) outside quotes and not ^-escaped (echo( is echo), rem and :: lines skipped. */
+function depths(ls: string[]) {
+  let d = 0;
+  const out: number[] = [];
+  for (const l of ls) {
+    if (!isRem(l)) {
+      let q = false;
+      for (let i = 0; i < l.length; i++) {
+        const c = l[i];
+        if (c === '"') q = !q;
+        else if (!q && c === '^') i++;
+        else if (!q && c === '(' && !/echo$/i.test(l.slice(0, i))) d++; // echo( prints, it opens nothing
+        else if (!q && c === ')') d--;
+        assert.ok(d >= 0, `a ) closes nothing: ${l}`);
+      }
+    }
+    out.push(d);
+  }
+  return out;
+}
+
+test('install.cmd: ASCII, CRLF line endings, @echo off and delayed expansion', () => {
+  assert.equal(/[^\x00-\x7f]/.test(text), false, 'ASCII only');
+  assert.equal(/(^|[^\r])\n/.test(text), false, 'every line ends in CRLF');
+  assert.ok(text.endsWith('\r\n'));
+  assert.equal(lines[0], '@echo off');
+  assert.equal(lines[1], 'setlocal EnableExtensions EnableDelayedExpansion');
+});
+
+test('install.cmd: every goto and call has its label; the parentheses balance', () => {
+  const { defined, used } = labels(body);
+  for (const u of used) assert.ok(defined.has(u), `goto/call ${u}: no :${u}`);
+  for (const l of ['detect', 'route_desktop', 'route_wsl', 'route_nowsl', 'elevate', 'admin_yourself', 'need_distro', 'find_distro', 'fetch', 'write_admin']) assert.ok(defined.has(l), l);
+  assert.equal(depths(body).at(-1), 0);
+  const a = labels(ADMIN);
+  for (const u of a.used) assert.ok(a.defined.has(u), `admin steps: goto ${u}: no :${u}`);
+  assert.equal(depths(ADMIN).at(-1), 0);
+});
+
+test('install.cmd: says which route it picked and why; never asks "Docker or WSL?"', () => {
+  assert.match(text, /echo Kriya One: Docker Desktop found, using it \(install\.ps1 with Windows PowerShell\)\./);
+  assert.match(text, /echo Kriya One: Using Docker inside your WSL %DISTRO%: free, no Windows admin needed\./);
+  assert.match(text, /echo Kriya One needs WSL \^\(Windows Subsystem for Linux\^\): free, from Microsoft/);
+  // The only question: a or b, for the administrator step.
+  const asks = body.filter((l) => /set \/p/i.test(l));
+  assert.equal(asks.length, 1, asks.join('\n'));
+  assert.match(asks[0]!, /a or b \[a\]/);
+  assert.doesNotMatch(body.filter((l) => !isRem(l)).join('\n'), /Docker or WSL/i);
+  // Downloads are checked against SHA256SUMS with certutil before use; never Docker Desktop's own distros.
+  assert.match(text, /certutil -hashfile "%KDIR%\\%~1" SHA256/);
+  assert.match(text, /doesn't match its checksum in SHA256SUMS: not used/);
+  assert.match(text, /"docker-desktop"/);
+});
+
+test('install.cmd: the administrator steps are shown before any elevation, and --yes never elevates', () => {
+  const at = (re: RegExp) => body.findIndex((l) => re.test(l));
+  const shown = at(/^type "%ADMIN%"$/);
+  assert.ok(shown > 0, 'the steps are printed');
+  const elevations = body.map((l, i) => (/RunAs|"runas"|ShellExecute/i.test(l) && !isRem(l) ? i : -1)).filter((i) => i >= 0);
+  assert.ok(elevations.length >= 2, 'Start-Process -Verb RunAs, and the VBScript fallback');
+  for (const i of elevations) assert.ok(i > shown, `elevation before the steps are shown: ${body[i]}`);
+  // The only ways into :elevate are after the steps are shown.
+  const gotos = body.map((l, i) => (/goto elevate\b/i.test(l) ? i : -1)).filter((i) => i >= 0);
+  assert.ok(gotos.length >= 1);
+  for (const i of gotos) assert.ok(i > shown);
+  assert.ok(at(/^:elevate$/) > shown);
+  // Only the written file is elevated.
+  assert.match(text, /Start-Process -Verb RunAs -Wait -FilePath '%ADMINQ%'/);
+  // --yes: (a); only --with-admin / --with-sudo picks (b); the question only without either.
+  assert.ok(body.includes('set "PICK=a"'));
+  assert.ok(body.includes('if "%WITHADMIN%"=="1" set "PICK=b"'));
+  assert.ok(body.includes('if "%YES%"=="1" if "%WITHADMIN%"=="0" set "PICK=a"'));
+  assert.ok(body.includes('if "%YES%"=="0" if "%WITHADMIN%"=="0" ('));
+  assert.match(text, /if \/i "!T!"=="--with-admin" set "WITHADMIN=1"/);
+  // (a) ends with how to continue and exit code 3 (needs a step), never running anything as administrator.
+  const a = at(/^:admin_yourself$/);
+  const aEnd = body.findIndex((l, i) => i > a && /^exit \/b 3$/.test(l));
+  assert.ok(aEnd > a);
+  for (const l of body.slice(a, aEnd)) assert.doesNotMatch(l, /RunAs|ShellExecute|powershell/i);
+  assert.match(body.slice(a, aEnd).join('\n'), /run this installer again \^\(no admin\^\): it checks again and continues from where it left off/);
+});
+
+test('kriya-admin-steps.cmd (what :write_admin writes): commented, every change guarded by its check, no secrets', () => {
+  const steps = ADMIN.join('\r\n');
+  assert.equal(/!/.test(lines.filter((l) => l.startsWith('::ADMIN:')).join('')), false, 'no ! (delayed expansion while copying)');
+  // Administrator rights checked first.
+  assert.match(steps, /net session >nul 2>&1 \|\| \(echo This needs administrator rights/);
+  // Every line that changes the machine is behind its check (a || after a check, or && after "already").
+  const changes = ADMIN.filter((l) => !isRem(l) && /enable-feature|wsl\.exe --update|wsl\.exe --install|wsl --install/i.test(l));
+  assert.ok(changes.length >= 3, changes.join('\n'));
+  for (const l of changes) assert.match(l, /^(dism\.exe \/online \/English \/get-featureinfo \/featurename:\S+ \| find "State : Enabled" >nul|wsl\.exe --version >nul 2>&1) \|\| /, `not guarded: ${l}`);
+  assert.match(steps, /wsl\.exe --status >nul 2>&1 && \(echo WSL is ready already: nothing to do\. & goto done\)/);
+  // Each command has a comment above it saying what it does and why.
+  ADMIN.forEach((l, i) => {
+    if (i < 2 || isRem(l) || /^(setlocal|set "REBOOT=0"|:done|exit \/b 0|if "%REBOOT%")/.test(l)) return;
+    assert.ok(isRem(ADMIN[i - 1]!), `no comment above: ${l}`);
+  });
+  // No secrets, no URLs, no passwords, no Linux distro for the administrator's account (the user installs Ubuntu).
+  assert.doesNotMatch(steps, /https?:\/\/|token|secret|api[_-]?key|\/p(assword)?:|password\s*=|[A-Za-z0-9+/]{32,}/i);
+  assert.doesNotMatch(steps, /--install -d|sudo/);
+  // It leaves its result next to itself (an over-the-shoulder administrator has another %LOCALAPPDATA%).
+  assert.match(steps, /> "%~dp0kriya-admin-steps\.result" echo reboot=%REBOOT%/);
+});
+
+test('install.cmd: install.sh options become install.ps1 parameters (--foo-bar → -foobar)', () => {
+  const ps1 = fs.readFileSync(PS1, 'utf8');
+  const params = new Set([...(ps1.match(/function Install-KriyaOne \{[\s\S]*?param\(([\s\S]*?)\n {2}\)/)?.[1] ?? '').matchAll(/\$(\w+)/g)].map((m) => m[1]!.toLowerCase()));
+  for (const a of ['Brand', 'Accent']) params.add(a.toLowerCase());
+  assert.ok(params.has('noopen'));
+  // The mapping install.cmd does: strip the leading --, drop every -, one - in front (case doesn't matter in PowerShell).
+  const toPs = (o: string) => `-${o.slice(2).replace(/-/g, '')}`;
+  for (const o of ['--name', '--display-name', '--accent', '--port', '--memory', '--cpus', '--data', '--disk', '--share', '--network', '--bind', '--https', '--model-url', '--model', '--public-url', '--no-open', '--no-shortcut', '--yes', '--upgrade', '--rollback', '--uninstall', '--no-engine-setup']) {
+    assert.ok(params.has(toPs(o).slice(1)), `${o} → ${toPs(o)}: no such install.ps1 parameter`);
+  }
+  assert.match(text, /if "!T:~0,2!"=="--" \(set "P=!T:~2!" & set "P=-!P:-=!" & set "PSARGS=!PSARGS! !P!"\)/);
+});
+
+test('install.cmd parses under wine (when wine is installed)', { skip: spawnSync('sh', ['-c', 'command -v wine']).status !== 0 && 'no wine' }, () => {
+  // A portal where nothing listens: whatever route wine's cmd takes, nothing is downloaded or run.
+  const r = spawnSync('wine', ['cmd', '/c', CMD, '--yes'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, KRIYA_ONE_DOWNLOAD: 'http://127.0.0.1:1' } });
+  assert.doesNotMatch(`${r.stdout}${r.stderr}`, /was unexpected at this time|The syntax of the command is incorrect/);
+});

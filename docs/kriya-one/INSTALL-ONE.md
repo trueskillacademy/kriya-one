@@ -112,20 +112,144 @@ Running it again starts the existing container. To change its options: `kriya-on
 
 ### No Docker yet: the script sets up an engine
 
-Only on an install, and only after saying what it will do and asking (`--yes` answers yes). `--no-engine-setup` /
-`-NoEngineSetup` (or `KRIYA_ONE_NO_ENGINE_SETUP=1`) stops with the old "needs Docker" hint instead.
+**First, the requirements** (0.4.12). Before an install changes anything it prints what this machine needs and what is
+here, e.g. on Linux:
 
-- **Linux**: Docker Engine from Docker's script (`get.docker.com`, `KRIYA_ONE_GET_DOCKER` for a mirror) with `sudo`
-  (the only time the script uses sudo), started with systemd, and you are added to the `docker` group; that run uses
-  `sudo docker`, later ones work without sudo after one log-out and in. WSL is set up from Windows (install.ps1).
-- **macOS**: Homebrew if it's missing (its own installer asks for your password), then `brew install colima docker`
-  and `colima start` sized from your answers: memory limit + 2 GB, the CPU limit (all: the Mac's), disk cap + 20 GB.
-  `--engine apple` (Apple's `container` tool, macOS 26+ on Apple silicon) is not supported yet.
+```
+What Kriya One needs on this machine, and what is here:
+  Container engine:              Docker is installed, but you can't use it (you're not in the docker group): Kriya One sets up rootless Docker in /home/you/Kriya/engine (runs as you)
+  newuidmap, newgidmap (uidmap): missing (admin step: install uidmap)
+  subordinate IDs (/etc/subuid): here for you
+  user namespaces:               blocked by AppArmor (admin step: allow them for Kriya One's rootlesskit only)
+  Docker group:                  you're not in it (not needed: Kriya One runs its own engine as you)
+  memory/CPU limits:             not enforced by a rootless engine here (it runs anyway; docs: cgroup delegation)
+  systemd user session:          yes: the engine is a user service
+  Admin steps:                   2 (written to a script you see first, below)
+```
+
+An engine that works (Docker Desktop, OrbStack, Colima, Docker Engine you can use, Podman) is always used as it is.
+Otherwise Kriya One sets up **its own, in `~/Kriya/engine`, running as you**. `--no-engine-setup` /
+`-NoEngineSetup` (or `KRIYA_ONE_NO_ENGINE_SETUP=1`) stops with the "needs Docker" hint instead.
+
+- **macOS** (0.4.12): **no Homebrew, no sudo, no question, ever.** Docker Desktop or OrbStack installed but not
+  running is opened and waited for. Otherwise it says *"Docker isn't installed, so Kriya One is installing Colima (a
+  free Docker equivalent that runs as you, no admin password needed) into ~/Kriya/engine…"* and goes on. See
+  [macOS: Kriya One's own engine](#macos-kriya-ones-own-engine-no-homebrew-no-sudo) below.
+- **Linux and WSL** (0.4.12): see [Linux: rootless Docker, and the admin steps](#linux-rootless-docker-and-the-admin-steps)
+  below. With nothing missing it needs no sudo at all. When the machine lacks something only root can add, the
+  installer writes those steps to `~/Kriya/setup-as-admin.sh`, shows it, and you choose who runs it.
 - **Windows** (install.ps1): WSL2 with Ubuntu (`wsl --install -d Ubuntu`, one administrator prompt). The first time
   Windows restarts once: run the same command again afterwards. Then Docker Engine inside Ubuntu (get.docker.com, systemd on), and
   Kriya One runs there as `wsl -d Ubuntu -u root docker`, its data in Ubuntu at `/root/Kriya/<name>`
   (`\\wsl$\Ubuntu\root\Kriya` from Windows); WSL forwards `localhost:8810` to Windows. Known gap: WSL may stop Ubuntu
   when no WSL window is open, so after a restart run the command again (or open Ubuntu) to start Kriya One.
+
+### Linux: rootless Docker, and the admin steps
+
+On Linux (and inside WSL) without an engine you can use, Kriya One sets up **rootless Docker** in `~/Kriya/engine`:
+Docker's static binaries and its rootless extras (rootlesskit, dockerd-rootless.sh), `docker-<v>.tgz` and
+`docker-rootless-extras-<v>.tgz` from `download.docker.com/linux/static/stable/{x86_64,aarch64}/`, each checked
+against the sha256 pinned in install.sh (`DOCKER_LINUX_*`, `DOCKER_EXTRAS_*`; `KRIYA_ONE_DOCKER_LINUX_URL` for a mirror).
+The daemon runs as you: its data in `~/Kriya/engine/docker`, its socket `~/Kriya/engine/run/docker.sock` (the
+`DOCKER_HOST` of the installer, `kriya-one` and the shortcuts; `. ~/Kriya/engine/env.sh` for your own terminal). It is
+a systemd user service, `kriya-one-docker`, when you have a user session (`systemctl --user`), else a background
+process; either way `kriya-one start` starts it again after a restart. (A user service stops when you log out unless
+you turn on lingering yourself: `loginctl enable-linger`.)
+
+Rootless Docker needs three things from the machine, which only root can add. The requirements list says which are
+missing; with none missing, nothing needs sudo:
+
+| Needed | What the admin step does (only when missing) |
+|---|---|
+| `newuidmap`, `newgidmap` | installs the distribution's package (`uidmap` on Debian/Ubuntu, `shadow-utils` on Fedora/RHEL, `shadow` elsewhere) |
+| 65536 subordinate user and group IDs for you | appends `you:<start>:65536` to `/etc/subuid` and `/etc/subgid`, after every range already given out |
+| unprivileged user namespaces | Debian's `kernel.unprivileged_userns_clone=1` or `user.max_user_namespaces`, now and in `/etc/sysctl.d/90-kriya-one.conf`; Ubuntu 23.10+'s AppArmor restriction: a profile `/etc/apparmor.d/kriya-one-rootlesskit` that allows them for Kriya One's own `~/Kriya/engine/bin/rootlesskit` only (Docker's rootless guide does the same for its own) |
+
+The missing steps are written to **`~/Kriya/setup-as-admin.sh`**: commented, one step per line, each checking first
+(safe to run twice), for your user only, no passwords or keys. Then you choose:
+
+- **a) Do it yourself** (the default): read it, then in another terminal `sudo sh ~/Kriya/setup-as-admin.sh` (or hand
+  it to whoever administers the machine). The installer waits ("Press Enter once it has run"), checks again and goes on
+  **without sudo**. With `--yes` or no terminal it stops there (exit code 3) with the path: run it, then the installer
+  again.
+- **b) Let this installer do it now** (`--with-sudo` without a terminal): it prints the whole script, asks, then runs
+  exactly that with `sudo sh` (your password), checks again and goes on without sudo.
+
+The installer never runs sudo for anything else, and never without showing it first. Memory and CPU limits need cgroup
+v2 delegation for a rootless engine; where it isn't on, the container runs without them (the list says so; turning it
+on is an admin's choice: Docker's rootless guide, "Limiting resources"). `--network host` with this engine is
+rootlesskit's network, not the machine's. `kriya-one uninstall` offers to remove the engine (`rootlesskit rm -rf` for
+the files its containers made). A real-machine test plan: [LINUX-TEST.md](LINUX-TEST.md).
+
+### macOS: Kriya One's own engine (no Homebrew, no sudo)
+
+What the installer does on a Mac without a working Docker, all as you, in your own folder, without a question:
+
+1. **Downloads three pinned releases** for your Mac's processor (Apple silicon or Intel) and checks each against the
+   sha256 pinned in `install.sh` (the projects' own published checksums); a mismatch is refused and nothing is put in
+   place:
+
+   | What | From | Licence |
+   |---|---|---|
+   | [Colima](https://github.com/abiosoft/colima) (`colima-Darwin-arm64` / `-x86_64`) | GitHub release, checked against its `.sha256sum` | MIT |
+   | [Lima](https://github.com/lima-vm/lima) (`lima-<v>-Darwin-arm64.tar.gz` / `-x86_64`: `limactl` and its guest agent) | GitHub release, checked against `SHA256SUMS` | Apache-2.0 |
+   | the docker CLI (`docker-cli_<v>.tgz`, static) | `download.docker.com/mac/static/stable/{aarch64,x86_64}/`, checked against its `.sha256` | Apache-2.0 |
+
+   The versions and checksums are in one place, the top of `install.sh` (`COLIMA_VERSION`, `LIMA_VERSION`,
+   `DOCKER_CLI_VERSION` and a `*_SHA256_ARM64` / `*_SHA256_X86_64` for each), bumped per release with
+   `node scripts/engine-pins.mjs` (docs/RELEASING.md). `KRIYA_ONE_COLIMA_URL`, `KRIYA_ONE_LIMA_URL` and
+   `KRIYA_ONE_DOCKER_CLI_URL` point at a mirror; the pinned checksums still decide what is accepted.
+2. **Puts them in `~/Kriya/engine`**: `bin/` (colima, limactl, docker), `libexec/` and `share/` (Lima's), `colima/`
+   (Colima's home: its VM and the docker socket), `VERSIONS` and `env.sh`.
+3. **Starts Colima** with Apple's Virtualization (`colima start --vm-type vz --runtime docker`; macOS 13 or newer, Apple
+   silicon or Intel), sized from your answers: memory limit + 2 GB, the CPU limit (all: the Mac's), disk cap + 20 GB.
+   Its first start downloads Colima's Linux image (a few minutes). On macOS 12 it uses QEMU only when QEMU is
+   installed already; otherwise it stops and says to update macOS or install Docker Desktop / OrbStack.
+4. **Uses it for this run**: `~/Kriya/engine/bin` first on `PATH`, `COLIMA_HOME=~/Kriya/engine/colima` and
+   `DOCKER_HOST=unix://~/Kriya/engine/colima/default/docker.sock` (expanded). The `kriya-one` command and the
+   shortcuts' launchers do the same, so `start`, `stop`, `logs`, `update`, `config`, `--upgrade` and `uninstall` find
+   it; after the Mac restarts, `kriya-one start` (or the Kriya One shortcut) starts Colima again first.
+
+Your shell startup files are never changed. To use `docker` and `colima` in your own Terminal, the installer prints:
+`. ~/Kriya/engine/env.sh` (add that line to `~/.zshrc` yourself to keep it). Nothing on the Mac needs an
+administrator: whatever would (e.g. `colima start --network-address`, which needs socket_vmnet) is not used; if a step
+fails it stops with a message rather than asking for a password. `kriya-one uninstall` offers, once no Kriya One
+container is left in it, to remove `~/Kriya/engine` (Colima's VM and everything in it; default no; with `--yes` or no
+terminal it stays and the command to remove it is printed: `. ~/Kriya/engine/env.sh && colima delete --force && rm -rf
+~/Kriya/engine`). `--name engine` is refused for a new install (that folder is the engine's).
+
+Gatekeeper: files downloaded with `curl` don't get the quarantine attribute, so macOS doesn't block them. Colima's and
+Lima's release binaries are not notarised by Apple; signed, notarised builds (or our own signed bundle) would be better
+later. The binaries are not part of the container image: they are downloaded on your Mac, under their own licences
+(THIRD_PARTY_LICENSES.md). A real-Mac test plan: [MAC-TEST.md](MAC-TEST.md).
+
+### Windows without PowerShell: install.cmd
+
+`install.cmd` is a small cmd.exe starter, next to install.ps1 (which keeps working where PowerShell is). It takes the
+install.sh options (`install.cmd --name NAME --memory 6g --yes`), picks the route itself and says which and why; it
+never asks "Docker or WSL?":
+
+1. **Docker Desktop answers** (`docker info`): "Docker Desktop found, using it": install.ps1 with Windows PowerShell
+   (its options as `-Name`, `-Memory`, …), or, with no PowerShell, install.sh in your WSL distro through Docker
+   Desktop's WSL integration.
+2. **A WSL Linux distro is here, no Docker Desktop**: "Using Docker inside your WSL Ubuntu: free, no Windows admin
+   needed". install.sh runs inside that distro (the default one, never Docker Desktop's own), with its own
+   requirements check; anything that needs that Linux's root is shown first, as on Linux (`--with-sudo`).
+3. **No WSL yet**: the one Windows administrator step. It writes `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd`
+   (commented; each step checks first, so it is safe to run again: Virtual Machine Platform, Windows Subsystem for
+   Linux, `wsl --update`) and prints it, then:
+   - **a. Run it yourself, or give it to your IT** (the default; `--yes`): right-click → Run as administrator, restart
+     if it says so, then run install.cmd again without admin: it checks again and continues (WSL ready → Ubuntu for
+     your user with `wsl --install -d Ubuntu`, no admin, you choose its Linux user → route 2).
+   - **b. Continue here** (`--with-admin`): after showing the same file, Windows' standard UAC prompt for just that
+     file (PowerShell's `Start-Process -Verb RunAs`; without PowerShell, Windows Script Host's `ShellExecute "runas"`;
+     a declined prompt falls back to a).
+
+Downloads come from `KRIYA_ONE_DOWNLOAD` (default https://getkriya.in) with `curl.exe` (Windows 10 1803+), each checked
+with `certutil -hashfile … SHA256` against SHA256SUMS. It keeps `%LOCALAPPDATA%\Kriya\install-state.txt` (route,
+admin steps written, restart pending) but checks the machine again every run. Exit codes: 0 done, 3 a step is needed
+first (then run it again), 1 an error. A real-PC test plan: [WINDOWS-TEST.md](WINDOWS-TEST.md). install.ps1 itself
+doesn't have the admin-steps file yet (it still asks for the one UAC prompt of `wsl --install`): a follow-up.
 
 ### The kriya-one command
 
@@ -191,7 +315,8 @@ kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kr
   has them too (0.4.10), with the same options and messages; its file goes in byte for byte (a logo is binary).
 - `status --json` (0.4.8) is one line of JSON for programs (the control app): name, display, docker, installed,
   saved, state, health, version, image, port, url, engine, pending, setupDone, kept, data, … With Docker not running it
-  still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}`.
+  still answers: `{"docker":false,"dockerHint":"Docker isn't running. Start it in Terminal: colima start", …}` (with
+  Kriya One's own engine: "Kriya One's engine (Colima, in ~/Kriya/engine) isn't running. kriya-one start starts it …").
 - Every install and update (the installer, the same install command again, `kriya-one update`) ends with a short cheat
   sheet of these commands, where the command lives and the control app; `kriya-one help --short` prints it again.
 - `config` and `update` are `--upgrade` underneath: the old container is kept with its options in

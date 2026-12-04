@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -8,8 +9,9 @@ import { installerPort, machineLock, tmpDir } from './harness.ts';
 // The one-line installer (deploy/one/install.sh, POSIX sh; deploy/one/install.ps1, PowerShell) against a fake
 // `docker` first on PATH (test/fixtures/fake-docker.mjs: logs its argv, keeps containers, listens like Kriya One on
 // the panel port), with real curl. The docker run arguments for the defaults, limits and a shared folder, host
-// network; the refusals; --upgrade / --rollback / --uninstall; a download cut short runs nothing; shellcheck when it
-// is installed; and the same for install.ps1 when pwsh is (PWSH, or pwsh on PATH). Also server/oneinstall.ts, the
+// network; the refusals; --upgrade / --rollback / --uninstall; a download cut short runs nothing; no engine yet
+// (Linux: Docker Engine with sudo; macOS: Colima, Lima and the docker CLI downloaded, checksum-verified, no Homebrew
+// or sudo, with uname/sysctl/sw_vers faked and a file:// mirror of the releases); shellcheck when it is installed; and the same for install.ps1 when pwsh is (PWSH, or pwsh on PATH). Also server/oneinstall.ts, the
 // disk soft cap.
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -481,7 +483,7 @@ function noEngine(extra: Record<string, string>) {
   for (const d of ['/usr/local/bin', '/usr/bin', '/bin', path.dirname(process.execPath)]) {
     if (!fs.existsSync(d)) continue;
     for (const f of fs.readdirSync(d)) {
-      if (['docker', 'podman', 'sudo', 'brew', 'colima'].includes(f) || fs.existsSync(path.join(tools, f))) continue;
+      if (['docker', 'podman', 'sudo', 'brew', 'colima', 'limactl', 'newuidmap', 'newgidmap', 'qemu-img', 'qemu-system-aarch64', 'qemu-system-x86_64'].includes(f) || fs.existsSync(path.join(tools, f))) continue;
       try {
         fs.symlinkSync(path.join(d, f), path.join(tools, f));
       } catch {}
@@ -495,46 +497,377 @@ function noEngine(extra: Record<string, string>) {
   return { dir, fake, installDocker, PATH: `${fake}:${tools}`, calls: () => (fs.existsSync(path.join(dir, 'calls')) ? fs.readFileSync(path.join(dir, 'calls'), 'utf8') : '') };
 }
 
-test('sh: Linux without Docker: says so, installs Docker Engine with get.docker.com and sudo, then runs on it', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
-  const ne = noEngine({ sudo: 'exec "$@"', usermod: 'exit 0', systemctl: 'exit 0' });
-  const getDocker = path.join(ne.dir, 'get-docker.sh');
-  fs.writeFileSync(getDocker, `echo "get-docker ran as $(id -un)" >> ${JSON.stringify(path.join(ne.dir, 'calls'))}\n${ne.installDocker}\n`);
-  const port = await installerPort();
-  const r = install(['--yes', '--no-open', '--name', 'fresh', '--port', String(port)], { env: { PATH: ne.PATH, KRIYA_ONE_GET_DOCKER: `file://${getDocker}` } });
+// macOS without Docker: Colima, Lima and the docker CLI, downloaded into ~/Kriya/engine (no Homebrew, no sudo, ever).
+// The Mac is faked on Linux: uname, sysctl, sw_vers; the three releases are fake files under a file:// mirror, laid
+// out like the real ones (GitHub releases, download.docker.com), and a copy of install.sh is pinned to their sha256.
+
+const PIN = (name: string) => fs.readFileSync(SH, 'utf8').match(new RegExp(`^${name}=(\\S+)$`, 'm'))?.[1] ?? '';
+const sha = (f: string) => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const macUname = (m: string) => `case "$1" in -s) echo Darwin ;; -m) echo ${m} ;; *) echo Darwin ;; esac`;
+const macSysctl = 'case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo 17179869184 ;; esac';
+const ARCHES = { arm64: { colima: 'arm64', lima: 'arm64', docker: 'aarch64', pin: 'ARM64' }, x86_64: { colima: 'x86_64', lima: 'x86_64', docker: 'x86_64', pin: 'X86_64' } } as const;
+
+/** Fake Colima, Lima and docker CLI releases under DIR/releases (both arches), a pinned copy of install.sh, the env. */
+function macReleases(dir: string, calls: string) {
+  const rel = path.join(dir, 'releases');
+  const cv = PIN('COLIMA_VERSION'), lv = PIN('LIMA_VERSION'), dv = PIN('DOCKER_CLI_VERSION');
+  assert.ok(cv && lv && dv, 'the pins are in install.sh');
+  // colima: logs its arguments with what it was given (COLIMA_HOME, DOCKER_HOST, the first PATH entry); start makes
+  // the profile and "the socket" (a file), stop takes the socket away. limactl must be beside it (Lima's tarball).
+  const colima = `#!/bin/sh
+echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*}" >> ${JSON.stringify(calls)}
+case "$1" in
+  start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
+         mkdir -p "$COLIMA_HOME/default" && touch "$COLIMA_HOME/default/colima.yaml" "$COLIMA_HOME/default/docker.sock" ;;
+  stop) rm -f "$COLIMA_HOME/default/docker.sock" ;;
+  status) [ -e "$COLIMA_HOME/default/docker.sock" ] ;;
+  delete) rm -rf "$COLIMA_HOME/default" ;;
+  list) echo "PROFILE STATUS ARCH CPUS MEMORY DISK RUNTIME ADDRESS"; echo "default Running aarch64 4 8GiB 100GiB docker" ;;
+esac
+`;
+  // docker: answers only through DOCKER_HOST's socket (there while "Colima" runs), then the usual fake docker.
+  const docker = `#!/bin/sh
+case "\${DOCKER_HOST:-}" in unix://*) [ -e "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
+[ "$1" != info ] || echo "docker info | DOCKER_HOST=$DOCKER_HOST" >> ${JSON.stringify(calls)}
+exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
+`;
+  let script = fs.readFileSync(SH, 'utf8');
+  for (const a of Object.values(ARCHES)) {
+    const c = path.join(rel, 'colima', `v${cv}`, `colima-Darwin-${a.colima}`);
+    fs.mkdirSync(path.dirname(c), { recursive: true });
+    fs.writeFileSync(c, colima, { mode: 0o644 });
+    const lt = fs.mkdtempSync(path.join(dir, 'lima-'));
+    for (const [f, body] of [['bin/limactl', '#!/bin/sh\necho limactl\n'], ['bin/lima', '#!/bin/sh\n'], [`share/lima/lima-guestagent.Linux-${a.docker}.gz`, 'agent'], ['libexec/lima/limactl-mcp', '#!/bin/sh\n']]) {
+      fs.mkdirSync(path.join(lt, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(lt, f), body, { mode: 0o755 });
+    }
+    const l = path.join(rel, 'lima', `v${lv}`, `lima-${lv}-Darwin-${a.lima}.tar.gz`);
+    fs.mkdirSync(path.dirname(l), { recursive: true });
+    assert.equal(spawnSync('tar', ['czf', l, '-C', lt, '.']).status, 0);
+    const dt = fs.mkdtempSync(path.join(dir, 'docker-'));
+    fs.mkdirSync(path.join(dt, 'bin'));
+    fs.mkdirSync(path.join(dt, 'doc'));
+    fs.writeFileSync(path.join(dt, 'bin/docker'), docker, { mode: 0o755 });
+    fs.writeFileSync(path.join(dt, 'doc/LICENSE'), 'Apache-2.0');
+    const d = path.join(rel, 'docker', a.docker, `docker-cli_${dv}.tgz`);
+    fs.mkdirSync(path.dirname(d), { recursive: true });
+    assert.equal(spawnSync('tar', ['czf', d, '-C', dt, 'bin', 'doc']).status, 0);
+    for (const [k, f] of [['COLIMA', c], ['LIMA', l], ['DOCKER_CLI', d]] as const) {
+      const re = new RegExp(`^${k}_SHA256_${a.pin}=[0-9a-f]{64}$`, 'm');
+      assert.match(script, re, `${k}_SHA256_${a.pin} pinned`);
+      script = script.replace(re, `${k}_SHA256_${a.pin}=${sha(f)}`);
+    }
+  }
+  const pinned = path.join(dir, 'install.sh');
+  fs.writeFileSync(pinned, script);
+  const env = { KRIYA_ONE_COLIMA_URL: `file://${rel}/colima`, KRIYA_ONE_LIMA_URL: `file://${rel}/lima`, KRIYA_ONE_DOCKER_CLI_URL: `file://${rel}/docker` };
+  return { rel, pinned, env, cv, lv, dv };
+}
+/** A Mac without Docker: no docker, podman, colima, brew or sudo on PATH (sudo and brew are traps that log a call). */
+function noEngineMac(arch: 'arm64' | 'x86_64', macos: string) {
+  return noEngine({ uname: macUname(arch), sysctl: macSysctl, sw_vers: `[ "$1" = -productVersion ] && echo ${macos}`, sudo: 'exit 1', brew: 'exit 1' });
+}
+const neverSudoOrBrew = (calls: string) => assert.doesNotMatch(calls, /^(sudo|brew) /m, `sudo or brew was run:\n${calls}`);
+
+test('sh: macOS without Docker: Colima, Lima and the docker CLI downloaded into ~/Kriya/engine, checksum-verified, no Homebrew or sudo; kriya-one finds them', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('arm64', '14.6');
+  const calls = path.join(ne.dir, 'calls');
+  const m = macReleases(ne.dir, calls);
+  const env = { PATH: ne.PATH, ...m.env };
+  // No --yes and no terminal: it must not ask anything (macOS never asks; the old question stopped here).
+  const r = install(['--no-open', '--name', 'mac', '--port', String(await installerPort()), '--memory', '6g', '--cpus', '4', '--disk', '80'], { env, script: m.pinned });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /needs Docker Engine, which isn't installed\. It will install it with Docker's own script .* sudo will ask for your password/);
-  assert.match(ne.calls(), /^sudo sh .*\nget-docker ran/m);
-  assert.match(ne.calls(), /sudo usermod -aG docker /);
-  assert.match(r.out, /Kriya One: using sudo docker/);
-  assert.match(r.out, /Log out and in once/);
-  assert.ok(hasPair(lastRun(r), '-p', `127.0.0.1:${port}:7800`));
-  // --no-engine-setup: the old message, nothing installed.
-  const ne2 = noEngine({ sudo: 'exec "$@"' });
-  const off = install(['--yes', '--no-open', '--no-engine-setup', '--name', 'fresh2', '--port', String(await installerPort())], { env: { PATH: ne2.PATH, KRIYA_ONE_GET_DOCKER: `file://${getDocker}` } });
-  assert.notEqual(off.code, 0);
-  assert.match(off.out, /needs Docker or Podman: e\.g\. curl -fsSL https:\/\/get\.docker\.com/);
-  assert.equal(ne2.calls(), '');
+  const eng = path.join(r.home, 'Kriya', 'engine');
+  assert.match(r.out, /Docker isn't installed, so Kriya One is installing Colima \(a free Docker equivalent that runs as you, no admin password needed\) into .*\/Kriya\/engine…/);
+  assert.match(r.out, /8 GB of memory, 4 CPUs, a 100 GB disk/);
+  assert.doesNotMatch(r.out, /Go ahead|\(y\/n\)|a or b/);
+  assert.ok(r.out.indexOf('What Kriya One needs on this machine') < r.out.indexOf('Downloading Colima'), r.out);
+  assert.match(r.out, /Container engine:\s+missing: Kriya One installs Colima into .*Kriya\/engine \(runs as you\)/);
+  assert.match(r.out, /macOS 13\+ \(for Colima's VM\):\s+macOS 14\.6, arm64: ok/);
+  assert.match(r.out, /Admin password:\s+not needed/);
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya', 'setup-as-admin.sh')), 'no admin script on a Mac');
+  for (const f of ['bin/colima', 'bin/limactl', 'bin/docker', 'share/lima/lima-guestagent.Linux-aarch64.gz']) assert.ok(fs.existsSync(path.join(eng, f)), f);
+  assert.ok(fs.statSync(path.join(eng, 'bin/colima')).mode & 0o100, 'colima is executable');
+  // Started with Apple's Virtualization, sized from the answers, with our bin first on PATH and Colima's socket as DOCKER_HOST.
+  const sock = `unix://${eng}/colima/default/docker.sock`;
+  assert.ok(ne.calls().includes(`colima start --vm-type vz --runtime docker --cpu 4 --memory 8 --disk 100 | COLIMA_HOME=${eng}/colima DOCKER_HOST=${sock} PATH1=${eng}/bin`), ne.calls());
+  assert.ok(ne.calls().includes(`docker info | DOCKER_HOST=${sock}`), ne.calls());
+  assert.ok(hasPair(lastRun(r), '--memory', '6g'));
+  neverSudoOrBrew(ne.calls());
+  // The pins, written down; the env file for your own Terminal, only offered (no shell startup file mentions the engine).
+  assert.match(fs.readFileSync(path.join(eng, 'VERSIONS'), 'utf8'), new RegExp(`colima ${m.cv}\\nlima ${m.lv}\\ndocker-cli ${m.dv}`));
+  assert.match(fs.readFileSync(path.join(eng, 'env.sh'), 'utf8'), /COLIMA_HOME=/);
+  assert.match(r.out, /To use docker and colima in your own Terminal: \. ".*\/Kriya\/engine\/env\.sh"/);
+  for (const rc of ['.zshrc', '.bash_profile', '.bashrc', '.profile']) {
+    const f = path.join(r.home, rc);
+    if (fs.existsSync(f)) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /Kriya\/engine/, rc);
+  }
+  // The shortcut's launcher has the engine on its PATH.
+  assert.match(fs.readFileSync(path.join(r.home, '.config/kriya-one/launchers/mac.sh'), 'utf8'), /Kriya\/engine\/bin/);
+
+  // The Mac restarted: Colima is stopped and nothing but the kriya-one command is on PATH. status --json says what
+  // starts it; kriya-one start starts Colima (as it was set up) and then Kriya One.
+  fs.rmSync(path.join(eng, 'colima/default/docker.sock'));
+  const cli = path.join(r.home, '.local/bin/kriya-one');
+  const st = install(['status', '--json', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(st.code, 0, st.out);
+  assert.match(st.out, /"docker":false,"dockerHint":"Kriya One's engine \(Colima, in [^"]*Kriya\/engine\) isn't running/);
+  const before = ne.calls().length;
+  const start = install(['start', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(start.code, 0, start.out);
+  assert.ok(ne.calls().slice(before).includes(`colima start | COLIMA_HOME=${eng}/colima DOCKER_HOST=${sock} PATH1=${eng}/bin`), ne.calls().slice(before));
+  assert.match(start.out, /Kriya One "mac" is running/);
+
+  // --upgrade and kriya-one logs use the same engine; nothing is downloaded or set up again.
+  const relBak = `${m.rel}.gone`;
+  fs.renameSync(m.rel, relBak);
+  const up = install(['--upgrade', '--yes', '--no-open', '--name', 'mac'], { env, home: r.home, script: m.pinned });
+  assert.equal(up.code, 0, up.out);
+  assert.doesNotMatch(up.out, /needs a container engine/);
+  const logs = install(['logs', '--name', 'mac'], { env, home: r.home, script: cli });
+  assert.equal(logs.code, 0, logs.out);
+
+  // Uninstall (no terminal, --yes): the engine stays, with how to remove it.
+  const un = install(['uninstall', '--name', 'mac', '--yes'], { env, home: r.home, script: cli });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /Kriya One's container engine stays in .*Kriya\/engine/);
+  assert.ok(fs.existsSync(path.join(eng, 'bin/colima')));
+  neverSudoOrBrew(ne.calls());
 });
 
-test('sh: macOS without Docker: Colima and docker from Homebrew, the VM sized from the answers', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
-  const ne = noEngine({
-    uname: 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac',
-    sysctl: 'case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo 17179869184 ;; esac',
-    colima: 'exit 0',
-  });
-  // brew is there; `brew install colima docker` puts docker on PATH.
-  fs.writeFileSync(path.join(ne.fake, 'brew'), `#!/bin/sh\necho "brew $*" >> "${ne.dir}/calls"\ncase "$1" in shellenv) echo ':' ;; install) ${ne.installDocker} ;; esac\n`);
-  fs.chmodSync(path.join(ne.fake, 'brew'), 0o755);
-  const r = install(['--yes', '--no-open', '--name', 'mac', '--port', String(await installerPort()), '--memory', '6g', '--cpus', '4', '--disk', '80'], { env: { PATH: ne.PATH } });
-  assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /install Colima and the docker command with Homebrew, and start Colima with 8 GB of memory, 4 CPUs and a 100 GB disk/);
-  assert.match(ne.calls(), /brew install colima docker\ncolima start --cpu 4 --memory 8 --disk 100/);
-  assert.ok(hasPair(lastRun(r), '--memory', '6g'));
-  // --engine apple: not yet.
-  const ne2 = noEngine({ uname: 'case "$1" in -s) echo Darwin ;; *) echo arm64 ;; esac' });
-  const apple = install(['--yes', '--no-open', '--engine', 'apple', '--name', 'mac2', '--port', String(await installerPort())], { env: { PATH: ne2.PATH } });
+test('sh: macOS engine download: a checksum mismatch is refused and nothing is installed (Intel)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('x86_64', '13.7');
+  const calls = path.join(ne.dir, 'calls');
+  const m = macReleases(ne.dir, calls);
+  // Lima's Intel tarball changed after it was pinned.
+  fs.appendFileSync(path.join(m.rel, 'lima', `v${m.lv}`, `lima-${m.lv}-Darwin-x86_64.tar.gz`), 'tampered');
+  const r = install(['--yes', '--no-open', '--name', 'bad', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`lima-${m.lv.replace(/\./g, '\\.')}-Darwin-x86_64\\.tar\\.gz doesn't match its pinned checksum`));
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya/engine/bin')), 'nothing installed');
+  assert.doesNotMatch(ne.calls(), /^colima /m);
+  neverSudoOrBrew(ne.calls());
+  assert.equal(runArgs(r).length, 0);
+});
+
+test('sh: macOS 12 without QEMU: says why (macOS 13 for Apple Virtualization) and downloads nothing; --engine apple: not yet', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
+  const ne = noEngineMac('arm64', '12.7.6');
+  const m = macReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const r = install(['--yes', '--no-open', '--name', 'old', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /needs macOS 13 or newer for Apple.s Virtualization \(this Mac has 12\.7\.6\)/);
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya/engine')), 'nothing downloaded');
+  neverSudoOrBrew(ne.calls());
+  // --no-engine-setup: the message names no Homebrew.
+  const off = install(['--yes', '--no-open', '--no-engine-setup', '--name', 'old2', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, script: m.pinned });
+  assert.notEqual(off.code, 0);
+  assert.match(off.out, /needs Docker or Podman/);
+  assert.doesNotMatch(off.out, /brew install|install Homebrew/i);
+  const apple = install(['--yes', '--no-open', '--engine', 'apple', '--name', 'mac2', '--port', String(await installerPort())], { env: { PATH: ne.PATH } });
   assert.notEqual(apple.code, 0);
   assert.match(apple.out, /--engine apple .* isn't supported yet/);
+});
+
+// Linux without Docker: the requirements list, Kriya One's own rootless Docker in ~/Kriya/engine (no sudo), and,
+// when the machine lacks what only root can add, ~/Kriya/setup-as-admin.sh: (a) the user runs it (the default; --yes
+// stops with its path), (b) --with-sudo: the installer shows it, then runs it with sudo. The machine's /proc, /sys and
+// /etc are a fake tree (KRIYA_ONE_SYSROOT); Docker's static releases a file:// mirror; sudo a trap or a logged stand-in.
+
+const ME = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+/** Fake Docker static + rootless-extras releases (both arches) under DIR/releases, and a copy of install.sh pinned to them. */
+function linuxReleases(dir: string, calls: string, base = SH) {
+  const rel = path.join(dir, 'lreleases');
+  const v = PIN('DOCKER_LINUX_VERSION');
+  assert.ok(v, 'DOCKER_LINUX_VERSION is pinned');
+  const rootless = `#!/bin/sh
+echo "dockerd-rootless.sh $* | XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR PATH1=\${PATH%%:*}" >> ${JSON.stringify(calls)}
+while [ $# -gt 0 ]; do [ "$1" != --data-root ] || mkdir -p "$2"; shift; done
+touch "$XDG_RUNTIME_DIR/docker.sock"
+`;
+  const rootlesskit = `#!/bin/sh\necho "rootlesskit $*" >> ${JSON.stringify(calls)}\n[ "$1" != rm ] || exec "$@"\n`;
+  const docker = `#!/bin/sh
+case "\${DOCKER_HOST:-}" in unix://*) [ -e "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
+[ "$1" != info ] || echo "docker info | DOCKER_HOST=$DOCKER_HOST" >> ${JSON.stringify(calls)}
+exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
+`;
+  let script = fs.readFileSync(base, 'utf8');
+  for (const a of ['x86_64', 'aarch64']) {
+    const t = fs.mkdtempSync(path.join(dir, 'ld-'));
+    for (const [f, body] of [['docker/docker', docker], ['docker/dockerd', '#!/bin/sh\n'], ['docker/containerd', '#!/bin/sh\n'], ['docker-rootless-extras/dockerd-rootless.sh', rootless], ['docker-rootless-extras/rootlesskit', rootlesskit]]) {
+      fs.mkdirSync(path.join(t, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(t, f), body, { mode: 0o755 });
+    }
+    const d = path.join(rel, a, `docker-${v}.tgz`);
+    const x = path.join(rel, a, `docker-rootless-extras-${v}.tgz`);
+    fs.mkdirSync(path.dirname(d), { recursive: true });
+    assert.equal(spawnSync('tar', ['czf', d, '-C', t, 'docker']).status, 0);
+    assert.equal(spawnSync('tar', ['czf', x, '-C', t, 'docker-rootless-extras']).status, 0);
+    const k = a.toUpperCase();
+    for (const [name, f] of [[`DOCKER_LINUX_SHA256_${k}`, d], [`DOCKER_EXTRAS_SHA256_${k}`, x]] as const) {
+      const re = new RegExp(`^${name}=[0-9a-f]{64}$`, 'm');
+      assert.match(script, re, `${name} pinned`);
+      script = script.replace(re, `${name}=${sha(f)}`);
+    }
+  }
+  const pinned = path.join(dir, 'install-linux.sh');
+  fs.writeFileSync(pinned, script);
+  return { rel, pinned, env: { KRIYA_ONE_DOCKER_LINUX_URL: `file://${rel}` }, v };
+}
+/** A fake machine root: subordinate IDs for this user (or none), AppArmor's userns restriction on or off. */
+function sysroot(dir: string, o: { subids: boolean; apparmor: boolean }) {
+  const sys = path.join(dir, 'sys');
+  for (const d of ['etc/apparmor.d', 'etc/sysctl.d', 'proc/sys/kernel', 'proc/sys/user']) fs.mkdirSync(path.join(sys, d), { recursive: true });
+  fs.writeFileSync(path.join(sys, 'etc/subuid'), o.subids ? `someone:100000:65536\n${ME}:165536:65536\n` : 'someone:100000:65536\n');
+  fs.writeFileSync(path.join(sys, 'etc/subgid'), o.subids ? `someone:100000:65536\n${ME}:165536:65536\n` : 'someone:100000:65536\n');
+  fs.writeFileSync(path.join(sys, 'proc/sys/kernel/apparmor_restrict_unprivileged_userns'), o.apparmor ? '1\n' : '0\n');
+  fs.writeFileSync(path.join(sys, 'proc/sys/user/max_user_namespaces'), '15000\n');
+  return sys;
+}
+/** Linux without a usable Docker: a docker CLI that is refused (not in the docker group), no systemd user session. */
+function noEngineLinux(extra: Record<string, string> = {}) {
+  return noEngine({
+    docker: 'echo "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock" >&2; exit 1',
+    systemctl: 'exit 1',
+    sudo: 'exit 1',
+    ...extra,
+  });
+}
+const uidmap = (fake: string) => {
+  for (const f of ['newuidmap', 'newgidmap']) fs.writeFileSync(path.join(fake, f), '#!/bin/sh\n', { mode: 0o755 });
+};
+
+test('sh: Linux without a usable Docker: the requirements, then rootless Docker in ~/Kriya/engine with no sudo; kriya-one finds it', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const ne = noEngineLinux();
+  uidmap(ne.fake);
+  const calls = path.join(ne.dir, 'calls');
+  const l = linuxReleases(ne.dir, calls);
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: true, apparmor: false }) };
+  const r = install(['--yes', '--no-open', '--name', 'lin', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(r.code, 0, r.out);
+  const eng = path.join(r.home, 'Kriya', 'engine');
+  // The list comes first, before anything is downloaded.
+  assert.ok(r.out.indexOf('What Kriya One needs on this machine') < r.out.indexOf('Downloading Docker'), r.out);
+  assert.match(r.out, /Container engine:\s+Docker is installed, but you can't use it \(you're not in the docker group\): Kriya One sets up rootless Docker in .*Kriya\/engine \(runs as you\)/);
+  assert.match(r.out, /newuidmap, newgidmap \(uidmap\):\s+here/);
+  assert.match(r.out, new RegExp(`subordinate IDs \\(/etc/subuid\\):\\s+here for ${ME}`));
+  assert.match(r.out, /user namespaces:\s+allowed/);
+  assert.match(r.out, /Docker group:\s+you're not in it \(not needed/);
+  assert.match(r.out, /memory\/CPU limits:\s+not enforced by a rootless engine here/);
+  assert.match(r.out, /Admin steps:\s+none: everything runs as you/);
+  assert.match(r.out, new RegExp(`rootless Docker ${l.v.replace(/\./g, '\\.')} in .*Kriya/engine \\(runs as you, no sudo\\)`));
+  const sock = `unix://${eng}/run/docker.sock`;
+  assert.ok(ne.calls().includes(`dockerd-rootless.sh --data-root ${eng}/docker | XDG_RUNTIME_DIR=${eng}/run PATH1=${eng}/bin`), ne.calls());
+  assert.ok(ne.calls().includes(`docker info | DOCKER_HOST=${sock}`), ne.calls());
+  assert.ok(runArgs(r).length > 0, 'Kriya One runs on it');
+  for (const f of ['bin/dockerd', 'bin/rootlesskit', 'bin/dockerd-rootless.sh', 'env.sh', 'VERSIONS']) assert.ok(fs.existsSync(path.join(eng, f)), f);
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya', 'setup-as-admin.sh')), 'no admin script');
+  neverSudoOrBrew(ne.calls());
+
+  // After a restart: the engine is down; kriya-one says what starts it, and start starts it (no sudo).
+  fs.rmSync(path.join(eng, 'run/docker.sock'));
+  const cli = path.join(r.home, '.local/bin/kriya-one');
+  const st = install(['status', '--json', '--name', 'lin'], { env, home: r.home, script: cli });
+  assert.match(st.out, /"docker":false,"dockerHint":"Kriya One's engine \(rootless Docker, in [^"]*\) isn't running/);
+  const before = ne.calls().length;
+  const start = install(['start', '--name', 'lin'], { env, home: r.home, script: cli });
+  assert.equal(start.code, 0, start.out);
+  assert.match(ne.calls().slice(before), /dockerd-rootless\.sh --data-root /);
+  const un = install(['uninstall', '--name', 'lin', '--yes'], { env, home: r.home, script: cli });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /Kriya One's container engine stays in .*Kriya\/engine\. To remove it: systemctl --user disable --now kriya-one-docker; .*rootlesskit" rm -rf/);
+  neverSudoOrBrew(ne.calls());
+});
+
+test('sh: Linux needing admin steps, (a) the default: it writes ~/Kriya/setup-as-admin.sh, shows where, never runs sudo, installs nothing', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const ne = noEngineLinux();
+  const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: false, apparmor: true }) };
+  const r = install(['--yes', '--no-open', '--name', 'adm', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /newuidmap, newgidmap \(uidmap\):\s+missing \(admin step: install uidmap\)/);
+  assert.match(r.out, new RegExp(`subordinate IDs \\(/etc/subuid\\):\\s+missing for ${ME}`));
+  assert.match(r.out, /user namespaces:\s+blocked by AppArmor/);
+  assert.match(r.out, /Admin steps:\s+3 \(written to a script you see first/);
+  const as = path.join(r.home, 'Kriya', 'setup-as-admin.sh');
+  assert.match(r.out, new RegExp(`sudo sh ${as.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`));
+  assert.match(r.out, /--with-sudo/);
+  neverSudoOrBrew(ne.calls());
+  assert.ok(!fs.existsSync(path.join(r.home, 'Kriya/engine/bin')), 'nothing downloaded');
+  assert.equal(runArgs(r).length, 0);
+  // The script: commented, one guarded step per line, for this user, nothing secret.
+  const text = fs.readFileSync(as, 'utf8');
+  assert.match(text, /^#!\/bin\/sh\n/);
+  assert.match(text, /^set -eu$/m);
+  assert.match(text, /^\[ "\$\(id -u\)" = 0 \] \|\| \{ echo "run it as root/m);
+  for (const n of [1, 2, 3]) assert.match(text, new RegExp(`^# ${n}\\. `, 'm'), `step ${n} says what and why`);
+  for (const line of text.split('\n').filter((x) => x && !x.startsWith('#') && x !== 'set -eu')) {
+    assert.ok(/\|\|/.test(line) || /^apparmor_parser -r /.test(line) || /^echo "Kriya One: the admin steps are done/.test(line), `an unguarded step: ${line}`);
+  }
+  assert.match(text, new RegExp(`^grep -q '\\^${ME}:' .*/etc/subuid 2>/dev/null \\|\\| echo '${ME}:165536:65536' >> `, 'm'));
+  assert.ok(text.includes(`"${path.join(r.home, 'Kriya/engine/bin/rootlesskit')}" flags=(unconfined)`), text);
+  assert.doesNotMatch(text, /(token|secret|api[_-]?key|private key|passwd)\s*[=:]/i);
+  for (const line of text.split('\n').filter((x) => !x.startsWith('#'))) assert.doesNotMatch(line.replace(/"[^"]*"/g, '""'), /\bsudo\b/, 'the script itself never calls sudo');
+});
+
+test('sh: Linux needing admin steps, (b) --with-sudo: the commands are shown, then run once with sudo; the rest without; the script is idempotent', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const realId = which('id');
+  const ne = noEngineLinux({
+    sudo: 'FAKE_ROOT=1 exec "$@"',
+    id: `if [ "$1" = -u ] && [ -n "\${FAKE_ROOT:-}" ]; then echo 0; else exec ${realId} "$@"; fi`,
+    'apt-get': `for f in newuidmap newgidmap; do printf '#!/bin/sh\\n' > "$(dirname "$0")/$f"; chmod 755 "$(dirname "$0")/$f"; done`,
+    apparmor_parser: 'exit 0',
+  });
+  const calls = path.join(ne.dir, 'calls');
+  const l = linuxReleases(ne.dir, calls);
+  const sys = sysroot(ne.dir, { subids: false, apparmor: true });
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sys };
+  const r = install(['--yes', '--no-open', '--with-sudo', '--name', 'adm2', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(r.code, 0, r.out);
+  const as = path.join(r.home, 'Kriya', 'setup-as-admin.sh');
+  // Shown before it ran: the listing, then the script's own last line.
+  const shown = r.out.indexOf(`These are the commands it runs with sudo (${as})`);
+  assert.ok(shown >= 0 && shown < r.out.indexOf('    apparmor_parser -r'), r.out);
+  assert.equal(r.out.split('Kriya One: the admin steps are done').length - 1, 2, 'shown (in the listing), then run');
+  assert.ok(r.out.lastIndexOf('Kriya One: the admin steps are done') > r.out.indexOf('    apparmor_parser -r'));
+  const sudos = ne.calls().split('\n').filter((x) => x.startsWith('sudo '));
+  assert.deepEqual(sudos, [`sudo sh ${as}`], 'sudo ran once, for that script only');
+  assert.match(fs.readFileSync(path.join(sys, 'etc/subuid'), 'utf8'), new RegExp(`^${ME}:165536:65536$`, 'm'));
+  assert.ok(fs.readFileSync(path.join(sys, 'etc/apparmor.d/kriya-one-rootlesskit'), 'utf8').includes('/Kriya/engine/bin/rootlesskit" flags=(unconfined)'));
+  assert.match(r.out, /The admin steps are done: the rest runs as you, without sudo/);
+  assert.ok(runArgs(r).length > 0, 'Kriya One runs on its rootless engine');
+  // Run twice: nothing changes the second time (no install, no duplicate IDs, the same profile).
+  const snap = () => ['etc/subuid', 'etc/subgid', 'etc/apparmor.d/kriya-one-rootlesskit'].map((f) => fs.readFileSync(path.join(sys, f), 'utf8')).join('|');
+  const s1 = snap();
+  const n1 = ne.calls().split('\n').filter((x) => x.startsWith('apt-get ')).length;
+  const again = spawnSync('sh', [as], { env: { ...process.env, PATH: ne.PATH, FAKE_ROOT: '1' }, encoding: 'utf8' });
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(snap(), s1);
+  assert.equal(ne.calls().split('\n').filter((x) => x.startsWith('apt-get ')).length, n1, 'apt-get not run again');
+  // Not as root: it refuses, changing nothing.
+  const user = spawnSync('sh', [as], { env: { ...process.env, PATH: ne.PATH }, encoding: 'utf8' });
+  assert.notEqual(user.status, 0);
+  assert.match(user.stderr, /run it as root/);
+});
+
+test('install.sh: no engine code runs brew; sudo only in admin_steps_sudo, after showing the script; the pins are versions and sha256s', () => {
+  const s = fs.readFileSync(SH, 'utf8');
+  const fns = [...s.matchAll(/^((?:setup_mac_engine|setup_linux_engine|mac_[a-z_]+|linux_[a-z_]+|own_engine_[a-z_]+|engine_[a-z_]+|req_[a-z_]+|admin_script_write|find_engine)\(\) \{[\s\S]*?^\})/gm)].map((x) => x[1]!);
+  assert.ok(fns.length >= 15, `found ${fns.length} engine functions`);
+  for (const f of fns) {
+    const code = f.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n').replace(/"[^"\n]*"/g, '""');
+    assert.doesNotMatch(code, /\b(sudo|brew)\b/, f.slice(0, 80));
+  }
+  assert.doesNotMatch(s, /BREW_INSTALL|brew install|get\.docker\.com \| sudo|sudo docker/);
+  // The one line of the script that runs sudo: in admin_steps_sudo, after the script is printed (sed) and agreed to.
+  const runs = s.split('\n').filter((l) => !/^\s*#/.test(l) && /(^|[;&|{(]|\bthen|\bdo|\belse)\s*sudo\s/.test(l.replace(/"[^"\n]*"/g, '""').replace(/'[^'\n]*'/g, "''").trim()));
+  assert.deepEqual(runs.map((l) => l.trim()), ['sudo sh "$1" || die "the admin steps failed (above): fix that, run sudo sh $1 again, then this installer"']);
+  const fn = s.match(/^admin_steps_sudo\(\) \{[\s\S]*?^\}/m)![0];
+  assert.ok(fn.indexOf("sed 's/^/    /' \"$1\"") < fn.indexOf('sudo sh "$1"'), 'shown before it runs');
+  for (const k of ['DOCKER_LINUX_SHA256_X86_64', 'DOCKER_LINUX_SHA256_AARCH64', 'DOCKER_EXTRAS_SHA256_X86_64', 'DOCKER_EXTRAS_SHA256_AARCH64']) assert.match(PIN(k), /^[0-9a-f]{64}$/, k);
+  for (const k of ['COLIMA', 'LIMA', 'DOCKER_CLI']) {
+    assert.match(PIN(`${k}_VERSION`), /^\d+\.\d+\.\d+$/);
+    for (const a of ['ARM64', 'X86_64']) assert.match(PIN(`${k}_SHA256_${a}`), /^[0-9a-f]{64}$/, `${k}_SHA256_${a}`);
+  }
 });
 
 test('shellcheck deploy/one/install.sh (when shellcheck is installed)', { skip: !(process.env.SHELLCHECK || which('shellcheck')) && 'no shellcheck' }, () => {
