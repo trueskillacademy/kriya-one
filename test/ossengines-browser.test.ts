@@ -262,7 +262,7 @@ test('light, dark and phone with Inkling and three engines: the Open source tab 
   for (const o of [{ light: true }, { dark: true }, { phone: true }]) {
     const p = await signedIn(o as { dark?: boolean; phone?: boolean });
     await ossTab(p);
-    if (SHOTS) await p.locator('#engines').screenshot({ path: path.join(SHOTS, `oss-pane-${'dark' in o ? 'dark' : 'phone' in o ? 'phone' : 'full-light'}.png`), fullPage: false });
+    if (SHOTS) await p.locator('#engines').screenshot({ path: path.join(SHOTS, `oss-pane-${'dark' in o ? 'dark' : 'phone' in o ? 'phone' : 'full-light'}.png`) });
     await p.click('#engines [role=tab][data-tab=list]');
     await p.waitForSelector('#engines [data-oss=list] [data-engine-row]');
     if (SHOTS) await p.locator('#engines').screenshot({ path: path.join(SHOTS, `oss-engines-list-${'dark' in o ? 'dark' : 'phone' in o ? 'phone' : 'full-light'}.png`) });

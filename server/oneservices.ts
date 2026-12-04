@@ -578,7 +578,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       if (heard(openaiA)) kind = 'asr';
     }
     if (!kind) {
-      modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
+      modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
       const ids = ok2(modelsA) ? parseModels(modelsA.json) : null;
       kind = ids?.some((m) => /embed/i.test(m)) ? 'embedding' : ids ? 'llm' : denied(modelsA) || denied(voicesA) ? null : null;
       if (!kind && (denied(modelsA) || denied(voicesA))) out.needsToken = true;
@@ -594,7 +594,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     out.notes.push(`it looks like ${LABELS[kind]} (${kind})`);
   }
   if (kind === 'llm') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token, { 'anthropic-version': '2023-06-01' }) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) ?? [] : [];
     if (denied(modelsA)) out.needsToken = true;
     if (ids.length) out.models = ids;
@@ -607,7 +607,8 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     out.model = model;
     out.context = contextIn(modelsA.json, model);
     const ping = { model, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
-    const msg = await call(url, typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
+    // A base typed with /v1 (as the OpenAI APIs want it) is asked at <host>/v1/messages, not /v1/v1/messages.
+    const msg = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
     if (ok2(msg) || (msg.status === 400 && msg.json?.type === 'error')) out.api = 'anthropic';
     else if (denied(msg)) out.needsToken = true;
     // EN1: the OpenAI APIs too (OpenCode speaks Chat Completions, Codex only Responses), whatever Messages said.
@@ -674,7 +675,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     const path = used === 'openai' ? `POST ${OPENAI_PATH}` : 'POST /v1/transcribe';
     out.notes.push(out.ok ? `it transcribed a second of silence in ${a.ms} ms (${PROTOCOL_TEXT[used]}${used === 'openai' && (wanted || out.model) ? `, model ${wanted || out.model}` : ''})` : (fail = failed(path, a)));
   } else if (kind === 'embedding') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) ?? [] : [];
     if (ids.length) out.models = ids;
     const model = wanted || ids.find((m) => /embed/i.test(m)) || ids[0] || '';
@@ -688,7 +689,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
       out.notes.push(`it embeds into ${vec.length} dimensions${model ? ` with ${model}` : ''}`);
     } else out.notes.push((fail = failed('POST /v1/embeddings', emb)));
   } else if (kind === 'image') {
-    modelsA ??= await call(url, typed, '/v1/models', { headers: headersFor(token) });
+    modelsA ??= await call(openaiBase(url), typed, '/v1/models', { headers: headersFor(token) });
     const ids = ok2(modelsA) ? parseModels(modelsA.json) : null;
     if (ids?.length) out.models = ids;
     if (denied(modelsA)) out.needsToken = true;
@@ -795,13 +796,13 @@ export type LlmCheck = { ok: boolean; ms: number; reply?: string; error?: string
 export async function llmCheck(rawUrl: unknown, token: string | undefined, model: string): Promise<LlmCheck> {
   const { typed, url } = normalizeUrl(rawUrl);
   const headers = headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' });
-  const say = await call(url, typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }), ms: 120_000 });
+  const say = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }), ms: 120_000 });
   const textOf = (a: Answer) => (Array.isArray(a.json?.content) ? (a.json.content as any[]).filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join('').trim() : '');
   if (!ok2(say)) return { ok: false, ms: say.ms, error: denied(say) ? NEEDS_TOKEN.replace('add its token in Settings → Models & services', 'give its API key') : failed('POST /v1/messages', say), tools: null };
   const reply = textOf(say);
   if (say.json?.type !== 'message' || !Array.isArray(say.json?.content)) return { ok: false, ms: say.ms, error: 'POST /v1/messages answered, but not with an Anthropic message (type "message", content blocks)', tools: null };
   const tool = { name: 'get_time', description: 'The current time in a time zone.', input_schema: { type: 'object', properties: { zone: { type: 'string', description: 'An IANA time zone, e.g. UTC' } }, required: ['zone'] } };
-  const t = await call(url, typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 1024, tools: [tool], messages: [{ role: 'user', content: 'What time is it in UTC? Use the get_time tool.' }] }), ms: 120_000 });
+  const t = await call(openaiBase(url), typed, '/v1/messages', { method: 'POST', headers, body: JSON.stringify({ model, max_tokens: 1024, tools: [tool], messages: [{ role: 'user', content: 'What time is it in UTC? Use the get_time tool.' }] }), ms: 120_000 });
   const used = ok2(t) && Array.isArray(t.json?.content) && (t.json.content as any[]).some((c) => c?.type === 'tool_use' && c.name === 'get_time');
   const tools = used ? { ok: true, note: 'it called a tool when asked' } : { ok: false, note: ok2(t) ? 'it answered without calling the tool it was given: Claude Code needs a model with good tool calling' : `a request with a tool failed (${failed('POST /v1/messages', t)}): Claude Code sends tools with every request` };
   return { ok: true, ms: say.ms, reply: reply.slice(0, 200), tools };

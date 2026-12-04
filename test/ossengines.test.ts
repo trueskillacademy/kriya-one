@@ -71,6 +71,9 @@ test('the probe learns every API a model speaks (Messages, Chat Completions, Res
   const q = await svc.probe(await fake({ messages: false, chat: true, responses: false }), 'llm');
   assert.equal(q.api, 'openai');
   assert.deepEqual(q.apis, { anthropic: false, openai: true, responses: false });
+  // A base typed with /v1 (what the OpenAI APIs want; Inkling at http://10.10.2.2:8888/v1): Messages is still found.
+  const v1 = await svc.probe(`${await fake({ messages: true, chat: true, responses: true })}/v1`, 'llm');
+  assert.deepEqual(v1.apis, { anthropic: true, openai: true, responses: true });
   chatonly = svc.upsert({ url: q.url, kind: 'llm', label: 'Qwen3 Coder', model: 'Qwen/Qwen3-Coder-30B-A3B-Instruct', apiStyle: 'openai' }, 'user', svc.foundOf(q)).id;
   const v = oss.view();
   assert.deepEqual(v.models.map((m) => [m.name, m.style, m.hasKey]), [['Inkling 2 Mini', 'both', true], ['Qwen3 Coder', 'openai', false]]);
