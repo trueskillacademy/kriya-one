@@ -20,6 +20,12 @@ export function guardBadge(mc) {
   return h('span', { 'data-guard-badge': g.state }, chip(g.label, STATUS[g.state] ?? 'neutral', { dot: true, icon: g.state === 'guarded' ? 'shield-check' : 'triangle-alert', title: g.line }));
 }
 
+// Install guidance: its words, and the commands to run (after "as root:") as code.
+const hintOf = (t) => {
+  const i = t.indexOf('as root: ');
+  return i < 0 ? h('span', { class: 'mc-g-hint' }, ' ', t) : h('span', { class: 'mc-g-hint' }, ' ', t.slice(0, i + 8), h('code', { class: 'mc-g-cmd' }, t.slice(i + 9)));
+};
+
 /** The guard block of a machine row. ctx: refresh() and say(text, kind). */
 export function guardBox(mc, ctx) {
   const g = mc.guard;
@@ -83,7 +89,7 @@ export function guardBox(mc, ctx) {
       'div',
       { class: 'mc-g-body' },
       caps?.reason || caps?.hint
-        ? h('p', { class: `small ${g.state === 'unavailable' ? 'note' : 'muted'}`, 'data-guard-reason': '' }, caps.available ? `Sandbox: ${caps.backend === 'bwrap' ? 'bubblewrap + seccomp' : caps.backend === 'landlock' ? 'Landlock + seccomp' : 'Seatbelt'}${caps.reason ? ` (${caps.reason})` : ''}.` : caps.reason, caps.hint ? h('span', { class: 'mc-g-hint' }, ' ', caps.hint) : null)
+        ? h('p', { class: `small ${g.state === 'unavailable' ? 'note' : 'muted'}`, 'data-guard-reason': '' }, caps.available ? `Sandbox: ${caps.backend === 'bwrap' ? 'bubblewrap + seccomp' : caps.backend === 'landlock' ? 'Landlock + seccomp' : 'Seatbelt'}${caps.reason ? ` (${caps.reason})` : ''}.` : caps.reason, caps.hint ? hintOf(caps.hint) : null)
         : null,
       g.state === 'allow-all' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, ALLOW_ALL_WARNING) : null,
       g.state === 'unguarded' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, UNGUARDED_WARNING) : null,

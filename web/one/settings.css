@@ -288,4 +288,5 @@ details.mc-guard > summary { cursor: pointer; display: flex; align-items: center
 .mc-g-always { overflow-wrap: anywhere; margin: 0; }
 .mc-g-warn { margin: 0; padding: 8px 10px; border-radius: var(--ts-radius-sm, 6px); border-inline-start: 3px solid var(--ts-danger); background: color-mix(in oklab, var(--ts-danger) 10%, transparent); font-size: 0.875rem; }
 .mc-g-hint { overflow-wrap: anywhere; }
+.mc-g-cmd { display: block; margin-block-start: 4px; padding: 6px 8px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface-sunken); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8rem; }
 label.mc-g-danger b { color: var(--ts-danger); }
