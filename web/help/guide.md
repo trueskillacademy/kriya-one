@@ -541,7 +541,10 @@ Change any of it later in ⋯ → Kriya One settings.
 - **The microphone doesn't work**: the browser needs HTTPS or this computer itself, and microphone permission. Check
   Settings → Voice & speech → Voice, and **Test**.
 - **A voice message was not sent**: Settings menu (sliders) → **Failed recordings…** to resend it.
-- **“Reload this page”**: after Kriya One restarts, reload (F5) to approve or talk again.
+- **“Kriya restarted — reload …”**: after Kriya One restarts, a page that was open reloads by itself when nothing would
+  be lost; otherwise this banner stays at the top. Press **Reload** (or F5) to approve, talk or open VS Code again.
+- **“VS Code can't open on this address”**: the page says why. Over a plain-http LAN address (http://192.168.…),
+  use Kriya's HTTPS address instead; VS Code can't run there.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
 - **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
   **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (on a Mac with

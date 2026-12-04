@@ -31,6 +31,19 @@ is copied into its built-in extensions. Extensions the user installs come from O
 - It runs in the canvas origin as a real origin (not the opaque sandbox: VS Code needs storage and workers), like the
   other tool apps there; it can't reach the panel (another port, another origin). What it can do is what the session
   user can do already: VS Code's terminal and extensions run as that user.
+- When VS Code can't open there, the panel frames it on its own port, and the server answers a page that says which check
+  failed (`server/vscode.ts needsCanvasOrigin`; the panel passes `kriya-why`, 0.4.11 VSC3):
+  - **Kriya restarted** (`token`): the canvas token was refused (403) because the panel page is from before a restart
+    (panel tokens live in the server's memory). The panel reloads itself when nothing would be lost (empty message box,
+    nothing spoken or heard, no reload in the last 20 s); otherwise a banner stays at the top, "Kriya restarted — reload
+    to reconnect VS Code", with **Reload**. It checks on every stream reconnect, when the tab is back in view
+    (`visibilitychange`) and when a canvas token is refused. There is no silent renewal: a panel token is given only to
+    a real page load.
+  - **Plain-http address** (`insecure`): the panel is on `http://` at an address other than this computer (a LAN IP).
+    That isn't a secure context: the browser sends no Sec-Fetch headers, so the page gets no panel token, and VS Code
+    needs a secure context anyway. Use the HTTPS (tailnet) address, or `http://localhost` on the machine itself.
+  - **Canvas origin unreachable** (`origin`): the browser can't reach port + 100 (a forwarder or proxy for the panel's
+    port only). The panel keeps checking (also when the tab is back in view) and moves VS Code there once it answers.
 
 ## The assistant's verbs
 

@@ -8,6 +8,14 @@
   Clicker…. Settings → Clicker lists the clicker's buttons only: the keyboard's keys (F8 …) are the shortcuts', with a
   **Keyboard shortcuts…** button there (KB6).
 
+### VS Code
+
+- After Kriya restarts with a panel open, VS Code no longer falls back silently to the panel's port (where it can't
+  start): a refused canvas token (403) renews the page (it reloads by itself when nothing would be lost; otherwise a
+  banner "Kriya restarted — reload to reconnect VS Code" with **Reload**), and the check runs again when the tab comes
+  back into view. The "VS Code can't open on this address" page says which check failed: the panel is from before a
+  restart, the canvas origin isn't reachable, or a plain-http LAN address (use the HTTPS address) (VSC3).
+
 ## 0.4.10 (2026-12-03)
 
 VS Code on the canvas, and the assistant can drive it (open a folder, show a diff, set breakpoints and step through a
