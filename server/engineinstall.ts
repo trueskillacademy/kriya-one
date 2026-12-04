@@ -8,7 +8,7 @@ import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
 import { config, paths } from './config.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
-import { QWEN_NPM, QWEN_PACKAGE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
+import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
@@ -122,7 +122,13 @@ export const SPECS: Record<CliId, Spec> = {
     licence: `Apache-2.0: not in the image, downloaded when you ask (about ${QWEN_SIZE.downloadMb} MB, ${QWEN_SIZE.installedMb} MB installed)`,
     host: 'registry.npmjs.org',
     target: () => path.join(npmPrefix(), 'bin', 'qwen'),
-    script: () => `echo "Downloading Qwen Code ${QWEN_VERSION} from npm…"\n${npm(QWEN_PACKAGE).replace('npm install -g ', 'npm install -g --omit=optional ')}`,
+    // Its optional native packages (Bun ≈ 103 MB, sharp and its libvips, clipboard, node-pty, audio capture) are for the
+    // interactive TUI; headless runs don't use them (shell commands fall back to child_process). npm 11 ignores
+    // --omit=optional on a global install, so they are removed after it (295 MB → 164 MB installed).
+    script: () => {
+      const nm = `${npmPrefix()}/lib/node_modules/${QWEN_NPM}/node_modules`;
+      return `echo "Downloading Qwen Code ${QWEN_VERSION} from npm…"\n${npm(QWEN_PACKAGE).replace('npm install -g ', 'npm install -g --omit=optional ')}\ncd ${q(nm)} 2>/dev/null && rm -rf ${QWEN_PRUNE.join(' ')}; true`;
+    },
   },
   agy: {
     label: 'Antigravity CLI',

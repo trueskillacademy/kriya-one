@@ -74,7 +74,8 @@ test('Pi exits 0 when the endpoint is down: the parser reads the failure', () =>
 
 test("Qwen Code's settings: upa + code-graph trusted and always loaded, no key, no statistics; argv", () => {
   const s: any = qwen.qwenSettings({ upa: { url: 'http://m:1/hw/mcp', tokenEnv: 'HW_TOKEN' }, tools: GORTEX, temperature: 0.2 });
-  assert.deepEqual(s.mcpServers.upa, { url: 'http://m:1/hw/mcp', headers: { Authorization: 'Bearer ${HW_TOKEN}' }, trust: true, alwaysLoadTools: true });
+  // Streamable HTTP is `httpUrl` in Qwen Code (a Gemini CLI fork): `url` would mean SSE, and upa wouldn't connect.
+  assert.deepEqual(s.mcpServers.upa, { httpUrl: 'http://m:1/hw/mcp', headers: { Authorization: 'Bearer ${HW_TOKEN}' }, trust: true, alwaysLoadTools: true });
   assert.equal(s.mcpServers['code-graph'].command, 'sh');
   assert.equal(s.mcpServers['code-graph'].alwaysLoadTools, true);
   assert.equal(s.usageStatistics.enabled, false);
@@ -116,4 +117,35 @@ test('Qwen Code on a down endpoint: exit 1 and the API error', () => {
   const o = qwen.turnOutcome({ reason: 'done', parser: p, code: 1, stderr: 'Warning: Node.js 24 …' });
   assert.equal(o.ok, false);
   assert.match(o.error!, /^Qwen Code: \[API Error: Connection error/);
+});
+
+test("Qwen Code's download: --omit=optional, then its optional native packages removed (npm 11 keeps them on -g)", async () => {
+  const { SPECS } = await import('../server/engineinstall.ts');
+  const sc = SPECS.qwen.script();
+  assert.match(sc, /npm install -g --omit=optional .*'@qwen-code\/qwen-code@0\.29\.4'/);
+  assert.match(sc, /\ncd '[^']*\/lib\/node_modules\/@qwen-code\/qwen-code\/node_modules' 2>\/dev\/null && rm -rf @oven @img sharp @teddyzhu @lydell @qwen-code\/audio-capture; true$/);
+});
+
+test('a Qwen Code turn ends soon after its result line, though Qwen Code lingers (its HTTP MCP client closing)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'qwen-linger-'));
+  const run = (body: string) => {
+    const bin = path.join(d, 'qwen');
+    fs.writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(d, 'prompt.txt'), 'hi');
+    fs.rmSync(path.join(d, 'turn.exit'), { force: true });
+    const t0 = Date.now();
+    execFileSync('bash', ['-c', qwen.turnScript({ bin, dir: d, cwd: d, args: ['-o', 'stream-json'] })], { env: { ...process.env, KRIYA_QWEN_LINGER_S: '1' } });
+    return { ms: Date.now() - t0, exit: fs.readFileSync(path.join(d, 'turn.exit'), 'utf8').trim(), out: fs.readFileSync(path.join(d, 'turn.jsonl'), 'utf8') };
+  };
+  const r = run(`echo '{"type":"system","subtype":"init"}'\necho '{"type":"result","subtype":"success","is_error":false}'\nexec sleep 60`);
+  assert.ok(r.ms < 15_000, `took ${r.ms} ms`);
+  assert.equal(r.exit, '0');
+  assert.match(r.out, /"type":"result"/);
+  // No result: its own exit code, at once.
+  const bad = run(`echo '{"type":"system","subtype":"init"}'\nexit 1`);
+  assert.equal(bad.exit, '1');
+  assert.ok(bad.ms < 5_000);
+  fs.rmSync(d, { recursive: true, force: true });
 });

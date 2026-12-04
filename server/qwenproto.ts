@@ -27,7 +27,10 @@ export const QWEN_VERSION = '0.29.4';
 export const QWEN_NPM = '@qwen-code/qwen-code';
 export const QWEN_PACKAGE = `${QWEN_NPM}@${QWEN_VERSION}`;
 /** Measured for 0.29.4 (4 Dec 2026), installed with --omit=optional: one bundled package, no dependencies. */
-export const QWEN_SIZE = { downloadMb: 37, installedMb: 164 };
+/** The optional native packages removed after Kriya One's global npm install (engineinstall.ts). kriya-host's npm install is
+ *  local (--prefix), where --omit=optional is honoured, so it needs no prune. */
+export const QWEN_PRUNE = ['@oven', '@img', 'sharp', '@teddyzhu', '@lydell', '@qwen-code/audio-capture'];
+export const QWEN_SIZE = { downloadMb: 106, installedMb: 164 }; // measured 4 Dec 2026, linux-arm64, npm 11.21 -g (Bun's tarball is fetched, then pruned)
 /** turn.exit code the turn script writes when Qwen Code is not installed. */
 export const EXIT_NO_QWEN = 90;
 
@@ -51,7 +54,12 @@ export function qwenSettings(c: QwenConfig): Record<string, unknown> {
     telemetry: { enabled: false },
     general: { disableAutoUpdate: true, disableUpdateNag: true, checkpointing: { enabled: false } },
     ...(typeof c.temperature === 'number' ? { model: { generationConfig: { samplingParams: { temperature: c.temperature } } } } : {}),
-    mcpServers: mcpServers(c, () => ({ trust: true, alwaysLoadTools: true })),
+    // An HTTP server is `httpUrl` here (Streamable HTTP, as Kriya's /mcp and Kriya Host's /hw/mcp speak): Qwen Code takes
+    // `url` for SSE (its MCP client, from Gemini CLI), and upa would not connect.
+    mcpServers: Object.fromEntries(Object.entries(mcpServers(c, () => ({ trust: true, alwaysLoadTools: true }))).map(([k, v]) => {
+      const { url, ...rest } = v as Record<string, unknown>;
+      return [k, typeof url === 'string' ? { httpUrl: url, ...rest } : v];
+    })),
   };
 }
 
@@ -76,8 +84,15 @@ export function turnScript(o: { bin: string; dir: string; cwd: string; args: str
   return [
     `cd ${sh(o.cwd)} || { echo "can't open the folder" > ${d}/turn.err; ${done('2')}; exit; }`,
     `command -v ${sh(o.bin)} >/dev/null 2>&1 || { echo "Qwen Code is not installed here: Settings → Assistant → Engines → Open source → Download Qwen Code" > ${d}/turn.err; ${done(String(EXIT_NO_QWEN))}; exit; }`,
-    `OPENAI_API_KEY="\${${KEY_ENV}:-none}" ${sh(o.bin)} ${o.args.map(sh).join(' ')} < ${d}/prompt.txt > ${d}/turn.jsonl 2> ${d}/turn.err`,
-    'rc=$?',
+    `OPENAI_API_KEY="\${${KEY_ENV}:-none}" ${sh(o.bin)} ${o.args.map(sh).join(' ')} < ${d}/prompt.txt > ${d}/turn.jsonl 2> ${d}/turn.err &`,
+    'pid=$!',
+    // Qwen Code 0.29.4 can stay up ~45 s after its result line while its HTTP MCP client closes (upa): the turn ends a
+    // few seconds after that line (TERM, then KILL), and counts as its result says.
+    `( until grep -q '"type":"result"' ${d}/turn.jsonl 2>/dev/null; do kill -0 $pid 2>/dev/null || exit 0; sleep 1; done; sleep "\${KRIYA_QWEN_LINGER_S:-5}"; kill $pid 2>/dev/null; sleep 5; kill -9 $pid 2>/dev/null ) &`,
+    'watch=$!',
+    'wait $pid; rc=$?',
+    'kill $watch 2>/dev/null',
+    `[ $rc -ge 128 ] && grep -q '"type":"result"' ${d}/turn.jsonl && rc=0`,
     done('$rc'),
   ].join('\n');
 }

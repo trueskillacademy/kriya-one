@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // EN1: Pi and Qwen Code on a joined machine (harness_piqwen.go): Install's native method from their GitHub release
@@ -162,5 +163,23 @@ func TestEnginePiAndQwenTurns(t *testing.T) {
 		if _, err := dispatch(c, "engine", b); err == nil {
 			t.Fatalf("%v accepted", a)
 		}
+	}
+}
+
+// Qwen Code can stay up long after its result line (its HTTP MCP client closing): the turn ends a few seconds after
+// that line, with exit 0, instead of waiting for it.
+func TestEngineQwenEndsAfterItsResult(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for the CLI")
+	}
+	c := engineHost(t)
+	bin := filepath.Join(home(), "fakebin", "qwen")
+	writeTok(t, bin, "#!/bin/sh\n[ \"$1\" = \"--version\" ] && { echo 0.29.4; exit 0; }\necho '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\nexec sleep 120\n", 0o755)
+	setEngines(t, []EngineInfo{{ID: "qwen", Found: true, Path: bin}})
+	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini", "key": "sk-test"}
+	t0 := time.Now()
+	ev, code, _ := turn(t, c, map[string]any{"job": "hwqw9", "engine": "qwen", "folder": filepath.Join(c.Root, "host-jobs", "q9"), "prompt": "x", "token": testToken, "endpoint": ep})
+	if code != "0" || !strings.Contains(ev, `"type":"result"`) || time.Since(t0) > 20*time.Second {
+		t.Fatalf("exit %q after %s: %s", code, time.Since(t0), ev)
 	}
 }

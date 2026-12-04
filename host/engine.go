@@ -295,6 +295,9 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		}
 		sp.Argv = append([]string{bin}, argv...)
 		env = append(env, extra...)
+		if eng == "qwen" {
+			sp.EndAfter = `"type":"result"`
+		}
 	case "agy":
 		h := filepath.Join(dir, "agy")
 		if err := os.MkdirAll(filepath.Join(h, ".gemini", "config"), 0o700); err != nil {

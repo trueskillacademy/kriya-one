@@ -26,7 +26,7 @@ export const PI_VERSION = '1.8.0';
 export const PI_NPM = '@earendil-works/pi-coding-agent';
 export const PI_PACKAGE = `${PI_NPM}@${PI_VERSION}`;
 /** Measured for 1.8.0 (4 Dec 2026): npm's tarballs for it and its dependencies, and the folder installed. */
-export const PI_SIZE = { downloadMb: 38, installedMb: 173 };
+export const PI_SIZE = { downloadMb: 27, installedMb: 173 }; // measured 4 Dec 2026, linux-arm64, npm 11.21 -g (129 tarballs)
 /** turn.exit code the turn script writes when Pi is not installed. */
 export const EXIT_NO_PI = 89;
 export const PROVIDER = 'kriya';
