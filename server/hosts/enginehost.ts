@@ -22,8 +22,9 @@ export type EngineWorker = CodexHostWorker & { endpoint?: Endpoint };
 /** Codex on a model endpoint (EN1): config.toml's provider "kriya", its key from KRIYA_ENGINE_KEY (env only). */
 export function codexEndpointToml(e: Endpoint): string {
   const q = (v: string) => JSON.stringify(v);
-  // Responses API for OpenAI's own; chat completions for the OpenAI-compatible servers people run.
-  const wire = /(^|\.)openai\.com$/.test(new URL(e.url).hostname) ? 'responses' : 'chat';
+  // The Responses API (POST /v1/responses) always: Codex 0.166 refuses `wire_api = "chat"` ("no longer supported";
+  // found by en1-engines). An endpoint that answers only Chat Completions can't run Codex: use OpenCode there.
+  const wire = 'responses';
   return ['', `model_provider = "kriya"`, '', '[model_providers.kriya]', `name = "Kriya model endpoint"`, `base_url = ${q(e.url.replace(/\/+$/, ''))}`, `env_key = "KRIYA_ENGINE_KEY"`, `wire_api = ${q(wire)}`, ''].join('\n');
 }
 

@@ -101,7 +101,7 @@ test('the files an engine turn writes on the machine: OpenCode config and rules;
   // Top-level keys before the first table, else TOML puts them in that table.
   const first = toml.indexOf('\n[');
   assert.ok(toml.indexOf('model_provider = "kriya"') < first && toml.indexOf('model = "Inkling-2-Mini"') < first, toml);
-  assert.match(toml, /\[model_providers\.kriya\]\nname = "Kriya model endpoint"\nbase_url = "http:\/\/10\.10\.2\.2:8888\/v1"\nenv_key = "KRIYA_ENGINE_KEY"\nwire_api = "chat"/);
+  assert.match(toml, /\[model_providers\.kriya\]\nname = "Kriya model endpoint"\nbase_url = "http:\/\/10\.10\.2\.2:8888\/v1"\nenv_key = "KRIYA_ENGINE_KEY"\nwire_api = "responses"/);
   assert.ok(!toml.includes('sk-secret'));
   assert.match(codexEndpointToml({ url: 'https://api.openai.com/v1', api: 'openai', model: 'gpt-x' }), /wire_api = "responses"/);
 });
