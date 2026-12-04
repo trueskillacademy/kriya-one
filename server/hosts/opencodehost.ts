@@ -1,6 +1,8 @@
-import type { CodexEvent, Followed } from './codexproto.ts';
+import type { CodexEvent, Followed } from '../codexproto.ts';
 
-// OpenCode (EN1: engines are harness × model endpoint; https://github.com/anomalyco/opencode, MIT), driven one turn at
+// OpenCode host workers on a machine joined with Kriya Host (EN1: engines are harness × model endpoint;
+// https://github.com/anomalyco/opencode, MIT). The container side of OpenCode is server/opencodeproto.ts (feat/0411-
+// en1-engines), which owns the pinned version; this is what the joined machine's turns need. Driven one turn at
 // a time like Codex: `opencode run --format json [--session <id>]` with the prompt on stdin, its config from
 // OPENCODE_CONFIG (written by Kriya for the worker: the model endpoint as provider "kriya", the MCP servers), the
 // endpoint's key in KRIYA_ENGINE_KEY (env only). Its JSON events (1.19.6), one object per line, all with `sessionID`:
@@ -10,8 +12,10 @@ import type { CodexEvent, Followed } from './codexproto.ts';
 // A turn is over when the process exits (turn.exit); it is done when the last step_finish's reason is "stop" (or any
 // reason but "tool-calls") and no error came.
 
-export const OPENCODE_VERSION = '1.19.6';
-export const OPENCODE_PACKAGE = 'opencode-ai';
+// OpenCode 2 (npm @opencode/cli; V1 was opencode-ai, last 1.19.6): the same pin as Kriya One's own (opencodeproto.ts on
+// feat/0411-en1-engines). Kriya Host runs `run --standalone --auto` for 2.x (host/engine.go) and reads either's events.
+export const OPENCODE_VERSION = '2.4.4';
+export const OPENCODE_NPM = '@opencode/cli';
 
 export type Endpoint = { url: string; api: 'openai' | 'anthropic'; model: string; key?: string };
 

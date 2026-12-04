@@ -1,5 +1,5 @@
 import { HARNESS_PINS } from './harnesspins.ts';
-import type { Endpoint } from './opencodeproto.ts';
+import type { Endpoint } from './hosts/opencodehost.ts';
 import { byId, ofKind } from './services.ts';
 
 // EN1, joined machines: spawn_host_worker's `engine` (harness × model endpoint) resolved to what Kriya Host passes to

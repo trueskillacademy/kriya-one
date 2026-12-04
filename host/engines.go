@@ -49,6 +49,9 @@ const enginesEvery = 10 * time.Minute
 // A model id or effort as a CLI names it (nothing else from a file or an output goes into the caps).
 var reSignedOut = regexp.MustCompile(`(?i)sign in|not signed in|not logged in|log in`)
 
+// A CLI's version, also as "v2.4.4" (OpenCode 2 prints "opencode v2.4.4").
+var reCLIVersion = regexp.MustCompile(`(?:\b|\bv)(\d+\.\d+\.\d+)\b`)
+
 var reModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$`)
 
 var engState struct {
@@ -158,8 +161,8 @@ func cliVersion(p string) string {
 		return ""
 	}
 	r := run(15*time.Second, "", p, "--version")
-	if m := reVersion.FindString(r.Stdout + " " + r.Stderr); r.Code == 0 && m != "" {
-		return m
+	if m := reCLIVersion.FindStringSubmatch(r.Stdout + " " + r.Stderr); r.Code == 0 && m != nil {
+		return m[1]
 	}
 	return ""
 }

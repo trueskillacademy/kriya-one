@@ -24,7 +24,7 @@ import { joinedEngineScreen, runJoinedEngineTurn, type Engine } from './engineho
 import { AGY_MODEL_RE, HOST_NOT_SIGNED_IN as AGY_HOST_NOT_SIGNED_IN } from '../agyproto.ts';
 import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
-import type { Endpoint } from '../opencodeproto.ts';
+import type { Endpoint } from './opencodehost.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });

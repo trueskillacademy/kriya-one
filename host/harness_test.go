@@ -238,6 +238,10 @@ func fakeOpencode(args []string) int {
 		fmt.Println("1.19.6")
 		return 0
 	}
+	if os.Getenv("OPENCODE_DISABLE_CLAUDE_CODE") != "1" || os.Getenv("OPENCODE_DISABLE_PROJECT_CONFIG") != "1" {
+		fmt.Fprintln(os.Stderr, "the user's own config would be read")
+		return 9
+	}
 	in, _ := io.ReadAll(os.Stdin)
 	cfg, cerr := os.ReadFile(os.Getenv("OPENCODE_CONFIG"))
 	enc := json.NewEncoder(os.Stdout)
@@ -321,5 +325,42 @@ func TestEndpointClaudeEnv(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(dir, "claude-local", ".claude.json"))
 	if !strings.Contains(string(b), `"/w/f":{"hasTrustDialogAccepted":true}`) {
 		t.Fatal(string(b))
+	}
+}
+
+func TestEngineOpencode2Flags(t *testing.T) {
+	c := engineHost(t)
+	bin := filepath.Join(home(), "fakebin")
+	exe, _ := os.Executable()
+	writeTok(t, filepath.Join(bin, "opencode"), fmt.Sprintf("#!/bin/sh\nexec %s fakeopencode \"$@\"\n", shq(exe)), 0o755)
+	// OpenCode 2 (the engines' last check says 2.4.4): a server of its own for the run, no permission prompts.
+	setEngines(t, []EngineInfo{{ID: "opencode", Found: true, Path: filepath.Join(bin, "opencode"), Version: "2.4.4"}})
+	folder := filepath.Join(c.Root, "host-jobs", "oc2")
+	files := []any{map[string]any{"name": "opencode/opencode.json", "content": `{}`}}
+	ep := map[string]any{"url": "http://10.10.2.2:8888/v1", "api": "openai", "model": "Inkling-2-Mini"}
+	ev, code, _ := turn(t, c, map[string]any{"job": "hwoc2v", "engine": "opencode", "folder": folder, "prompt": "hi", "token": testToken, "files": files, "endpoint": ep})
+	if code != "0" || !strings.Contains(ev, "args=run,--format,json,--standalone,--auto ") {
+		t.Fatalf("exit %q events %s", code, ev)
+	}
+}
+
+func TestHarnessOpencode2Package(t *testing.T) {
+	c := harnessHost(t)
+	if n, v, err := nativePkg("opencode", "2.4.4"); err != nil || !strings.HasPrefix(n, "@opencode/cli-") || v != "2.4.4" {
+		t.Fatal(n, v, err)
+	}
+	if n, _, _ := nativePkg("opencode", "1.19.6"); !strings.HasPrefix(n, "opencode-") {
+		t.Fatal(n)
+	}
+	if harnessNPM("opencode", "2.4.4") != "@opencode/cli" || harnessNPM("opencode", "1.19.6") != "opencode-ai" || harnessNPM("codex", "0.166.0") != "@openai/codex" {
+		t.Fatal("npm names")
+	}
+	fakeRegistry(t, "opencode", "2.4.4", map[string]string{"package/bin/opencode": "#!/bin/sh\necho opencode v2.4.4\n"}, false)
+	call(t, c, "harness", map[string]any{"harness": "opencode", "action": "install", "version": "2.4.4"})
+	if in := waitInstall(t, "opencode"); in.State != "done" {
+		t.Fatalf("%+v", in)
+	}
+	if v := probeOpenCode("now"); v.Version != "2.4.4" {
+		t.Fatalf("%+v", v)
 	}
 }

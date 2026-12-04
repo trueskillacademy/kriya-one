@@ -47,6 +47,25 @@ var harnessPkgs = map[string]harnessPkg{
 	"opencode": {Label: "OpenCode", NPM: "opencode-ai", Bin: "opencode"},
 }
 
+// OpenCode 2 moved to @opencode/cli (opencode-ai ended at 1.19.6): the package for the version Kriya asks for.
+func harnessNPM(id, version string) string {
+	if id == "opencode" && majorOf(version) >= 2 {
+		return "@opencode/cli"
+	}
+	return harnessPkgs[id].NPM
+}
+
+func majorOf(v string) int {
+	n := 0
+	for _, r := range strings.TrimPrefix(v, "v") {
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
 var reHarnessVersion = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,6}(-[0-9A-Za-z.]{1,40})?$`)
 
 // HarnessInstall: one install or uninstall, as the caps report it.
@@ -151,6 +170,9 @@ func nativePkg(id, version string) (string, string, error) {
 	win := map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[goos]
 	switch id {
 	case "opencode":
+		if majorOf(version) >= 2 {
+			return "@opencode/cli-" + goos + "-" + arch, version, nil
+		}
 		return "opencode-" + goos + "-" + arch, version, nil
 	case "codex":
 		return "@openai/codex", version + "-" + win + "-" + arch, nil
@@ -276,9 +298,9 @@ func harnessInstall(c *Config, id, version, method string, in *HarnessInstall) e
 		if nd := filepath.Dir(findCLI("node")); nd != "." {
 			env = append(withoutEnv(env, "PATH"), "PATH="+nd+string(os.PathListSeparator)+os.Getenv("PATH"))
 		}
-		r := runEnv(15*time.Minute, env, "", npm, "install", "--prefix", dir, "--no-fund", "--no-audit", "--loglevel=error", pkg.NPM+"@"+version)
+		r := runEnv(15*time.Minute, env, "", npm, "install", "--prefix", dir, "--no-fund", "--no-audit", "--loglevel=error", harnessNPM(id, version)+"@"+version)
 		if r.Code != 0 {
-			return fmt.Errorf("npm install %s@%s failed: %s", pkg.NPM, version, hLast(r.Stderr+"\n"+r.Stdout))
+			return fmt.Errorf("npm install %s@%s failed: %s", harnessNPM(id, version), version, hLast(r.Stderr+"\n"+r.Stdout))
 		}
 		target = filepath.Join(dir, "node_modules", ".bin", pkg.Bin)
 		if runtime.GOOS == "windows" {
@@ -367,6 +389,9 @@ func harnessUninstall(id string) error {
 		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "opencode-cache")) // the providers it downloaded (engine.go)
 	}
 	_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", filepath.FromSlash(pkg.NPM)))
+	if id == "opencode" {
+		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", "@opencode"))
+	}
 	for _, b := range []string{pkg.Bin, pkg.Bin + ".cmd", pkg.Bin + ".ps1"} {
 		_ = os.Remove(filepath.Join(harnessPrefix(), "npm", "node_modules", ".bin", b))
 	}

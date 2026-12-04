@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { tmpDir } from './harness.ts';
 
-// EN1 on machines joined with Kriya Host: OpenCode's protocol (opencodeproto.ts: its config, its JSON events as
+// EN1 on machines joined with Kriya Host: OpenCode's protocol (hosts/opencodehost.ts: its config, its JSON events as
 // opencode-ai 1.19.6 prints them, verified against a real run on Inkling), the harness inventory and Install state a
 // machine reports (hostlink.ts), the files an engine turn writes there (enginehost.ts) and engines named
 // `<harness>:<llm service>` (engineresolve.ts).
@@ -14,7 +14,7 @@ const SERVICES = path.join(ROOT, 'services.json');
 fs.writeFileSync(SERVICES, JSON.stringify({ services: { inkling: { kind: 'llm', label: 'Inkling 2 Mini', url: 'http://10.10.2.2:8888', model: 'Inkling-2-Mini' }, tts: { kind: 'tts', url: 'http://x:1' } } }));
 process.env.UPA_SERVICES_FILE = SERVICES;
 
-const oc = await import('../server/opencodeproto.ts');
+const oc = await import('../server/hosts/opencodehost.ts');
 const hostlink = await import('../server/hosts/hostlink.ts');
 const { engineFiles, codexEndpointToml } = await import('../server/hosts/enginehost.ts');
 const { resolveEngine, endpointUrl } = await import('../server/engineresolve.ts');
@@ -188,4 +188,20 @@ test('spawn_host_worker takes engine (and spawn_worker does not: it is a host-wo
   const shape = (v: string) => Object.keys(VERBS[v]!.input ?? {});
   assert.ok(shape('spawn_host_worker').includes('engine'));
   assert.ok(!shape('spawn_worker').includes('engine'));
+});
+
+test('OpenCode 2 (@opencode/cli 2.4.4, a real run on Inkling): the same events, read the same way', () => {
+  const lines = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'opencode2-hosts-run.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const p = new oc.OpencodeParser();
+  const ev = lines.flatMap((l) => p.feed(l));
+  assert.deepEqual(
+    ev.map((e) => e.kind),
+    ['tool', 'tool_result', 'text'],
+  );
+  assert.equal(ev[0]!.kind === 'tool' && ev[0]!.summary, 'write hello.txt');
+  assert.match(p.threadId!, /^ses_/);
+  assert.equal(p.completed, true);
+  assert.equal(oc.turnOutcome({ reason: 'done', parser: p, code: 0, stderr: '' }).ok, true);
+  assert.equal(HARNESS_PINS.opencode.npm, '@opencode/cli');
+  assert.equal(HARNESS_PINS.opencode.version, '2.4.4');
 });

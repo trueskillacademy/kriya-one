@@ -264,12 +264,19 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 			return nil, err
 		}
 		sp.Argv = []string{bin, "run", "--format", "json"}
+		// OpenCode 2: --standalone (a server of its own for the run, not its background service that would outlive
+		// the turn) and --auto (no permission prompts; opencode.json allows everything too).
+		if openCodeMajor(c, bin) >= 2 {
+			sp.Argv = append(sp.Argv, "--standalone", "--auto")
+		}
 		if thread != "" {
 			sp.Argv = append(sp.Argv, "--session", thread)
 		}
 		env = append(env, "OPENCODE_CONFIG="+filepath.Join(oc, "opencode.json"), "XDG_DATA_HOME="+filepath.Join(oc, "data"),
 			"XDG_CONFIG_HOME="+filepath.Join(oc, "config"), "XDG_STATE_HOME="+filepath.Join(oc, "state"), "XDG_CACHE_HOME="+cache,
-			"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", "HW_TOKEN="+token, "KRIYA_ENGINE_KEY="+ep.Key)
+			"OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1", "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1",
+			// Not the machine user's own ~/.claude or the project's opencode.json: the worker's config and rules only.
+			"OPENCODE_DISABLE_CLAUDE_CODE=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1", "HW_TOKEN="+token, "KRIYA_ENGINE_KEY="+ep.Key)
 	case "agy":
 		h := filepath.Join(dir, "agy")
 		if err := os.MkdirAll(filepath.Join(h, ".gemini", "config"), 0o700); err != nil {
@@ -397,4 +404,14 @@ func opEngineState(a map[string]any) (any, error) {
 		out["stderr"] = string(b)
 	}
 	return out, nil
+}
+
+// openCodeMajor: the major version of the OpenCode at bin (the engines' last check, else `--version`).
+func openCodeMajor(c *Config, bin string) int {
+	for _, e := range enginesInfo(c) {
+		if e.ID == "opencode" && e.Path == bin && e.Version != "" {
+			return majorOf(e.Version)
+		}
+	}
+	return majorOf(cliVersion(bin))
 }

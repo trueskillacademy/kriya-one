@@ -2,7 +2,7 @@ import { AgyParser, agyEffortArg, promptLine, renderEvents as agyRender, turnOut
 import { followTurn, renderEvents as codexRender, turnOutcome as codexOutcome, type EventParser, type TurnSource } from '../codexproto.ts';
 import { agyFiles } from './agyhost.ts';
 import { PROTOCOL } from '../instructions.ts';
-import { agentsMd, OpencodeParser, opencodeConfig, renderEvents as opencodeRender, turnOutcome as opencodeOutcome, type Endpoint } from '../opencodeproto.ts';
+import { agentsMd, OpencodeParser, opencodeConfig, renderEvents as opencodeRender, turnOutcome as opencodeOutcome, type Endpoint } from './opencodehost.ts';
 import { GORTEX_TOOLS } from '../onecodetools.ts';
 import { codexFiles, RULES as CODEX_RULES, type CodexHostWorker, type HostTurn } from './codexhost.ts';
 
