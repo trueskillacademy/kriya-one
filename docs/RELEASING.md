@@ -67,9 +67,9 @@ own no-reply form for maintainer commits made on its behalf: `True Skill Academy
 ## Release notes: one source, four places
 
 docs/WHATS-NEW.md says, per version, what you can now do, in plain words, grouped (Voice, Workers & engines,
-Browser & devices, Security, Install), with a one-line summary (`> `, at most 300 characters) and the roadmap
-(`## Coming next`: only directions the maintainers approved, marked "planned, may change"). CHANGELOG.md keeps every
-detail. No issue ids, internal names or hostnames: `--check` refuses the obvious ones. `scripts/release-notes.mjs`
+Browser & devices, Security, Install), with a one-line summary (`> `, at most 300 characters). **Release notes say
+only what shipped: no "Coming next"** (no roadmap, no planned items; `--check` refuses a `## Coming next` section).
+CHANGELOG.md keeps every detail. No issue ids, internal names or hostnames: `--check` refuses the obvious ones. `scripts/release-notes.mjs`
 turns it into:
 
 | Where | How | When |

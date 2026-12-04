@@ -8,18 +8,11 @@ and the short description on the container image (docs/RELEASING.md, "Release no
 Format (read by `scripts/release-notes.mjs` and the portal's build): `## X.Y.Z (YYYY-MM-DD)` as in CHANGELOG.md, then
 one `> ` line (the summary: at most 300 characters, used on the container image and the home page), then `### Group`
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
-hostnames. `## Coming next` is the roadmap the Releases page shows: planned, and it may change.
-
-## Coming next
-
-> Planned for 0.4.12 and after. Plans, not promises: this may change.
-
-- **Signed images**: every release's images signed, and the installers checking the signature.
-- **The guard on Macs tested end to end** on a real Mac, beyond the unit tests.
+hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
 ## 0.4.11 (2026-12-04)
 
-> Run workers on your own models with five open-source engines, a guard that keeps workers on your other machines to their own folder, each machine in its own settings dialog, and a round of security hardening.
+> Run workers on your own models with five open-source engines, a guard that keeps workers on your other machines to their own folder, each machine in its own settings dialog, an installer that sets up Docker as you, and a round of security hardening.
 
 ### Workers & engines
 
@@ -33,7 +26,7 @@ hostnames. `## Coming next` is the roadmap the Releases page shows: planned, and
 - **Settings → Devices in one column**: each machine is a compact row that opens its own dialog (overview, engines,
   guard, actions); on a phone it is a full-screen sheet.
 - "Other devices (HTTPS)" is now **Open Kriya from other devices**, with four plain choices.
-- ⋯ → **Keyboard shortcuts** is in every panel.
+- ⋯ → Keyboard shortcuts is in every panel.
 - In review mode the clicker scrolls images too, not only pages.
 - VS Code says why when it can't open, and reconnects after Kriya restarts.
 
@@ -50,6 +43,10 @@ hostnames. `## Coming next` is the roadmap the Releases page shows: planned, and
 
 ### Install
 
+- **The installer checks first, then sets up Docker that runs as you**: it lists what your computer needs before
+  changing anything. Without Docker, a Mac gets Colima with no Homebrew and no password (macOS 13 or newer), Linux gets
+  rootless Docker with any step only an admin can do written to a script you see first, and on Windows `install.cmd`
+  picks Docker Desktop or Docker in WSL.
 - Installs, updates and join commands download from **getkriya.in**.
 - **Macs need macOS 12 or newer** for Kriya Host and the control app.
 

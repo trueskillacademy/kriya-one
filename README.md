@@ -33,12 +33,12 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **Open-source engines**: run a worker on any model you added (a local model or any compatible endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen Code.
 - **Settings → Devices in one column**: each machine is a compact row that opens its own dialog (overview, engines, guard, actions); on a phone it is a full-screen sheet.
 - "Other devices (HTTPS)" is now **Open Kriya from other devices**, with four plain choices.
-- ⋯ → **Keyboard shortcuts** is in every panel.
 - **The guard**: workers on your joined machines run in a sandbox that keeps them to their own folder, hides your keys, passwords and browser profiles, and limits the network. New machines start with the full network; you can narrow it.
+- **The installer checks first, then sets up Docker that runs as you**: it lists what your computer needs before changing anything. Without Docker, a Mac gets Colima with no Homebrew and no password (macOS 13 or newer), Linux gets rootless Docker with any step only an admin can do written to a script you see first, and on Windows `install.cmd` picks Docker Desktop or Docker in WSL.
 - Installs, updates and join commands download from **getkriya.in**.
 - **Macs need macOS 12 or newer** for Kriya Host and the control app.
 
-Every version, and what's coming next: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
+Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
 On GitHub: [the 0.4.11 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.11) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->

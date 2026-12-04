@@ -15,7 +15,8 @@
 //                                                          imagetools command of docs/RELEASING.md step 8 (printed)
 //   node scripts/release-notes.mjs --labels [X.Y.Z]        the per-release image labels, one KEY=VALUE per line (the
 //                                                          build scripts pass each as --label)
-//   node scripts/release-notes.mjs --json                  every version and the roadmap, as JSON
+//   node scripts/release-notes.mjs --json                  every version, as JSON
+// Release notes say only what shipped: a "## Coming next" (roadmap) section is refused by --check.
 // X.Y.Z defaults to VERSION.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -52,7 +53,8 @@ export function parseChangelog(text) {
   return out;
 }
 
-/** WHATS-NEW.md: {coming: {note, items}, versions: [{version, date, summary, groups: [{name, items}]}]}. */
+/** WHATS-NEW.md: {coming, versions: [{version, date, summary, groups: [{name, items}]}]}. `coming` is set only when
+ *  the file has a "## Coming next" section, which --check refuses (release notes say only what shipped). */
 export function parseWhatsNew(text) {
   const sections = text.split(/^## /m).slice(1);
   const res = { coming: null, versions: [] };
@@ -62,11 +64,11 @@ export function parseWhatsNew(text) {
     const note = (body.match(/^> (.+)$/m) || [])[1]?.trim() ?? '';
     const bullets = (chunk) => chunk.split(/^- /m).slice(1).map((b) => b.replace(/\s*\n\s*/g, ' ').trim());
     if (head.trim() === 'Coming next') {
-      res.coming = { note, items: bullets(body) };
+      res.coming = { note, items: bullets(body) }; // refused by check()
       continue;
     }
     const m = head.match(/^(\d+\.\d+\.\d+) \((\d{4}-\d{2}-\d{2})\)\s*$/);
-    if (!m) throw new Error(`WHATS-NEW.md: "## ${head}" is neither "Coming next" nor "X.Y.Z (YYYY-MM-DD)"`);
+    if (!m) throw new Error(`WHATS-NEW.md: "## ${head}" is not "X.Y.Z (YYYY-MM-DD)"`);
     const groups = body.split(/^### /m).slice(1).map((g) => {
       const [name, ...lines] = g.split('\n');
       return { name: name.trim(), items: bullets(lines.join('\n')) };
@@ -116,7 +118,7 @@ export function readmeSection(w) {
     '',
     ...highlights(w).map((b) => `- ${b}`),
     '',
-    `Every version, and what's coming next: **[getkriya.in/releases](${RELEASES_PAGE})** <!-- website -->`,
+    `Every version: **[getkriya.in/releases](${RELEASES_PAGE})** <!-- website -->`,
     '',
     `On GitHub: [the ${w.version} release](https://github.com/${repo()}/releases/tag/${tag}) · [all releases](https://github.com/${repo()}/releases) · ` +
       `every detail in [CHANGELOG.md](CHANGELOG.md).`,
@@ -135,7 +137,7 @@ export function githubNotes(v, notes, changelog) {
   for (const g of w.groups) parts.push(`### ${g.name}`, '', ...g.items.map((b) => `- ${b}`), '');
   parts.push(
     `Install or update: \`curl -fsSL ${WEBSITE}/install.sh | sh\` (Windows: \`irm ${WEBSITE}/install.ps1 | iex\`), or \`kriya-one update\`. ` +
-      `Image: \`${image()}/kriya-one:${v}\`. Every version and what's coming: ${RELEASES_PAGE}`,
+      `Image: \`${image()}/kriya-one:${v}\`. Every version: ${RELEASES_PAGE}`,
     '',
     '<details><summary>Full changelog</summary>',
     '',
@@ -197,13 +199,13 @@ export function check(notes, changelog, readme) {
       if (!g.items.length) errs.push(`${w.version}: "### ${g.name}" has no bullets`);
     }
   }
-  const texts = [...notes.versions.flatMap((w) => [w.summary, ...w.groups.flatMap((g) => g.items)]), ...(notes.coming?.items ?? [])];
+  const texts = notes.versions.flatMap((w) => [w.summary, ...w.groups.flatMap((g) => g.items)]);
   for (const t of texts)
     for (const re of INTERNAL) {
       const m = plain(t).match(re);
       if (m && !ALLOWED_TOKENS.has(m[0])) errs.push(`internal-looking "${m[0]}" in: ${t.slice(0, 80)}`);
     }
-  if (!notes.coming?.items.length) errs.push('WHATS-NEW.md has no "## Coming next" bullets');
+  if (notes.coming) errs.push('WHATS-NEW.md has a "## Coming next" section: release notes say only what shipped (remove it)');
   const newest = notes.versions[0];
   const block = readme.match(/<!-- whats-new[^>]*-->[\s\S]*?<!-- \/whats-new -->/);
   if (!block) errs.push('README.md has no <!-- whats-new --> … <!-- /whats-new --> section');
@@ -221,7 +223,7 @@ function main(argv) {
     const errs = check(notes, changelog, read('README.md'));
     for (const e of errs) console.error(`release-notes: ${e}`);
     if (errs.length) process.exit(1);
-    console.log(`release-notes: ${notes.versions.length} versions, the roadmap and README's "What's new in ${notes.versions[0].version}" agree with CHANGELOG.md`);
+    console.log(`release-notes: ${notes.versions.length} versions and README's "What's new in ${notes.versions[0].version}" agree with CHANGELOG.md`);
   } else if (mode === '--readme') {
     const section = readmeSection(notes.versions[0]);
     if (!argv.includes('--write')) return console.log(section);
@@ -253,7 +255,7 @@ function main(argv) {
     console.log('\n# the image labels (scripts/build-arch.sh and scripts/amd64-builder/build-amd64.sh add these at build time)');
     for (const [k, val] of Object.entries(labels(v, notes, changelog))) console.log(`--label ${sh(`${k}=${val}`)}`);
   } else if (mode === '--json') {
-    console.log(JSON.stringify({ firstPublic: FIRST_PUBLIC, groups: GROUPS, coming: notes.coming, versions: notes.versions.map((w) => ({ ...w, github: cmp(w.version, FIRST_PUBLIC) >= 0 ? `https://github.com/${repo()}/releases/tag/v${w.version}` : null })) }, null, 2));
+    console.log(JSON.stringify({ firstPublic: FIRST_PUBLIC, groups: GROUPS, versions: notes.versions.map((w) => ({ ...w, github: cmp(w.version, FIRST_PUBLIC) >= 0 ? `https://github.com/${repo()}/releases/tag/v${w.version}` : null })) }, null, 2));
   } else {
     console.error('usage: node scripts/release-notes.mjs --check | --readme [--write] | --github [X.Y.Z] | --summary [X.Y.Z] | --labels [X.Y.Z] | --annotations [X.Y.Z] | --json');
     process.exit(2);

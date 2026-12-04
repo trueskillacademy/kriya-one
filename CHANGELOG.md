@@ -2,31 +2,6 @@
 
 ## Unreleased
 
-- **Installer: the requirements first, then an engine of its own that runs as you** (WIN1). Before it changes
-  anything, `install.sh` prints what this machine needs and what is here (container engine, and on Linux uidmap,
-  subordinate IDs, user namespaces / AppArmor, the docker group, cgroup limits, a systemd user session, the admin steps).
-  An engine that works is used as before; otherwise Kriya One sets up its own in `~/Kriya/engine`, pinned and
-  sha256-checked, found by the `kriya-one` command and the shortcuts (and started again after a restart), offered for
-  removal by `kriya-one uninstall`; shell startup files are left alone (`. ~/Kriya/engine/env.sh`).
-  - **macOS: no Homebrew, no sudo, no question.** Docker Desktop or OrbStack installed but stopped is opened; else
-    "Docker isn't installed, so Kriya One is installing Colima …": Colima 0.10.3 (MIT), Lima 2.3.0 (Apache-2.0) and the
-    static docker CLI 29.10.1 (Apache-2.0), Apple silicon and Intel, Colima started with Apple's Virtualization
-    (`--vm-type vz`, macOS 13+) sized from your answers.
-  - **Linux and WSL: rootless Docker 29.10.1** (Docker's static binaries and rootless extras, Apache-2.0), as a
-    systemd user service or in the background. What only root can add (uidmap, subordinate IDs, user namespaces or an
-    AppArmor profile for Kriya One's rootlesskit only) is written to `~/Kriya/setup-as-admin.sh`, commented and safe
-    to run twice, and shown: (a) you run it (`sudo sh …`, or your admin does) and the installer goes on without sudo,
-    or (b) it runs exactly that with sudo after showing it (`--with-sudo`). `--yes` defaults to (a) and stops with the
-    path (exit 3). The old get.docker.com + sudo route is gone; the installer never runs sudo for anything else.
-  - Pins: top of `install.sh`; `node scripts/engine-pins.mjs` checks them against the projects' published checksums
-    and bumps them.
-- **Windows without PowerShell: `install.cmd`** (WIN1). A cmd.exe starter that picks the route and says why: Docker
-  Desktop (install.ps1), else Docker inside your WSL distro (install.sh there: free, no Windows admin), else the one
-  administrator step, written to `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` (commented, safe to run again) and shown
-  first: run it yourself or give it to IT and run install.cmd again (it continues where it left off), or continue
-  here with a standard UAC prompt for just that file (`--with-admin`; `--yes` never elevates). Downloads are checked
-  against SHA256SUMS with certutil.
-
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible
@@ -34,7 +9,9 @@ endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen Code, in Kriya One and o
 host workers on those machines run inside a sandbox (the guard) that keeps them to their own folder, and a worker can
 ask once for Docker or the full network; Settings → Devices in one column, each machine in its own dialog; a round of
 security hardening from a red-team review; SBOMs for every release; ⋯ → Keyboard shortcuts in every panel; the
-clicker scrolls images in review mode; VS Code says why when it can't open; downloads from https://getkriya.in. Kriya
+clicker scrolls images in review mode; VS Code says why when it can't open; downloads from https://getkriya.in; an
+installer that lists what the machine needs first and, without Docker, sets up an engine that runs as you (Colima on a
+Mac without Homebrew or sudo, rootless Docker on Linux with any admin step shown first, `install.cmd` on Windows). Kriya
 Host and the control app on Macs now need macOS 12 or newer.
 
 ### Open-source engines
@@ -97,11 +74,40 @@ Host and the control app on Macs now need macOS 12 or newer.
   sign-in cookie is marked Secure over https; every panel response says `nosniff`, and Help and the VS Code notice
   page have a content security policy.
 
+### Installer
+
+- **Installer: the requirements first, then an engine of its own that runs as you** (WIN1). Before it changes
+  anything, `install.sh` prints what this machine needs and what is here (container engine, and on Linux uidmap,
+  subordinate IDs, user namespaces / AppArmor, the docker group, cgroup limits, a systemd user session, the admin steps).
+  An engine that works is used as before; otherwise Kriya One sets up its own in `~/Kriya/engine`, pinned and
+  sha256-checked, found by the `kriya-one` command and the shortcuts (and started again after a restart), offered for
+  removal by `kriya-one uninstall`; shell startup files are left alone (`. ~/Kriya/engine/env.sh`).
+  - **macOS: no Homebrew, no sudo, no question.** Docker Desktop or OrbStack installed but stopped is opened; else
+    "Docker isn't installed, so Kriya One is installing Colima …": Colima 0.10.3 (MIT), Lima 2.3.0 (Apache-2.0) and the
+    static docker CLI 29.10.1 (Apache-2.0), Apple silicon and Intel, Colima started with Apple's Virtualization
+    (`--vm-type vz`, macOS 13+) sized from your answers.
+  - **Linux and WSL: rootless Docker 29.10.1** (Docker's static binaries and rootless extras, Apache-2.0), as a
+    systemd user service or in the background. What only root can add (uidmap, subordinate IDs, user namespaces or an
+    AppArmor profile for Kriya One's rootlesskit only) is written to `~/Kriya/setup-as-admin.sh`, commented and safe
+    to run twice, and shown: (a) you run it (`sudo sh …`, or your admin does) and the installer goes on without sudo,
+    or (b) it runs exactly that with sudo after showing it (`--with-sudo`). `--yes` defaults to (a) and stops with the
+    path (exit 3). The old get.docker.com + sudo route is gone; the installer never runs sudo for anything else.
+  - Pins: top of `install.sh`; `node scripts/engine-pins.mjs` checks them against the projects' published checksums
+    and bumps them.
+- **Windows without PowerShell: `install.cmd`** (WIN1). A cmd.exe starter that picks the route and says why: Docker
+  Desktop (install.ps1), else Docker inside your WSL distro (install.sh there: free, no Windows admin), else the one
+  administrator step, written to `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` (commented, safe to run again) and shown
+  first: run it yourself or give it to IT and run install.cmd again (it continues where it left off), or continue
+  here with a standard UAC prompt for just that file (`--with-admin`; `--yes` never elevates). Downloads are checked
+  against SHA256SUMS with certutil.
+
 ### Release notes
 
 - Every version's notes in plain words (docs/WHATS-NEW.md), checked by `npm run lint` and `npm run release`; the
   image's labels and the package page's description come from them, and the in-app update card's **Release notes**
   link opens that version's notes on https://getkriya.in/releases/.
+- Release notes say only what shipped: `scripts/release-notes.mjs --check` refuses a roadmap section
+  (planned items), and the README's "What's new" and the GitHub Release no longer point to one.
 
 ### Supply chain
 
