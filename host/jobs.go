@@ -47,7 +47,8 @@ func usesJobd() bool { b := ptyBackend(); return b == "conpty" || b == "jobd" }
 // jobKinds: the job kinds this machine can run (each engine's own presence and login are reported apart): claude,
 // codex and agy (engine.go, not on Windows yet), task.
 func jobKinds() []string {
-	k := []string{"task"}
+	// OpenCode engine jobs (EN1) need no symlinks, so Windows runs them too.
+	k := []string{"opencode", "task"}
 	if engineJobs() {
 		k = append([]string{"codex", "agy"}, k...)
 	}

@@ -64,6 +64,8 @@ type Caps struct {
 	Clicker map[string]any `json:"clicker,omitempty"`
 	// The coding-agent engines on this machine (engines.go): Claude Code, Codex, Antigravity, Gemini CLI.
 	Engines []EngineInfo `json:"engines,omitempty"`
+	// What Install can use here and the installs since this service started (harness.go, EN1).
+	HarnessSetup *HarnessSetup `json:"harnessSetup,omitempty"`
 }
 
 type DiskInfo struct {
@@ -127,6 +129,7 @@ func capabilities(c *Config) Caps {
 	}
 	caps.Self = selfStats()
 	caps.Engines = enginesInfo(c)
+	caps.HarnessSetup = harnessSetupInfo()
 	if runtime.GOOS == "linux" {
 		if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 			for _, f := range strings.Fields(string(b))[:3] {
@@ -150,11 +153,18 @@ func claudePath(c *Config) string {
 	if p, err := exec.LookPath("claude"); err == nil {
 		return p
 	}
+	def := filepath.Join(home(), ".local", "bin", "claude")
 	if runtime.GOOS == "windows" {
 		// The native installer's place (npm's claude.cmd is found on the PATH above).
-		return filepath.Join(home(), ".local", "bin", "claude.exe")
+		def += ".exe"
 	}
-	return filepath.Join(home(), ".local", "bin", "claude")
+	// None of the owner's own: the one Kriya installed (harness.go), if any.
+	if _, err := os.Stat(def); err != nil {
+		if p := filepath.Join(harnessBinDir(), binName("claude")); nonEmptyFile(p) {
+			return p
+		}
+	}
+	return def
 }
 
 func claude(c *Config) ClaudeInfo {

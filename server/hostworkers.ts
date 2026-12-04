@@ -52,6 +52,8 @@ export interface SpawnHostArgs {
   allow?: string[];
   target?: string;
   harness?: 'claude' | 'codex' | 'agy' | 'local';
+  // EN1: an engine (harness × model endpoint) by its id, instead of harness + model.
+  engine?: string;
   kind?: 'claude' | 'task';
   script?: string;
   timeout_s?: number;
@@ -76,7 +78,7 @@ async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
   }
 }
 
-const program = (s: HostWorkerSpec) => (s.harness === 'codex' ? 'Codex' : s.harness === 'agy' ? 'Antigravity' : s.harness === 'local' ? 'Claude Code on the local model' : 'Claude Code');
+const program = (s: HostWorkerSpec) => (s.engine ? `the engine ${s.engine}` : s.harness === 'codex' ? 'Codex' : s.harness === 'agy' ? 'Antigravity' : s.harness === 'local' ? 'Claude Code on the local model' : 'Claude Code');
 
 function approvalText(s: HostWorkerSpec) {
   if (s.kind === 'task') {
@@ -100,7 +102,7 @@ function approvalText(s: HostWorkerSpec) {
     on ? `Runs ${program(s)} directly on ${on} (${isOne() ? 'a machine joined to Kriya One with Kriya Host' : 'another machine registered in the launchpad'}) as your user (GPU, Docker, services; not in a container).` : `Runs ${program(s)} directly on the host as your user (GPU, Docker, services; not in a container).`,
     `Machine: ${on ?? 'master (this host)'}`,
     `Folder: ${s.folder}${s.extra_dirs.length ? ` (also ${s.extra_dirs.join(', ')})` : ''}${isOne() ? ' (copied there and back)' : ''}`,
-    `Model: ${s.model || (s.harness === 'local' ? 'the local model' : s.harness === 'agy' ? 'Antigravity default' : 'Codex default')} · effort ${s.harness === 'agy' ? agyRunEffort(s.model, s.effort) : s.effort}`,
+    s.engine ? `Engine: ${s.engine} (its harness on its model endpoint)` : `Model: ${s.model || (s.harness === 'local' ? 'the local model' : s.harness === 'agy' ? 'Antigravity default' : 'Codex default')} · effort ${s.harness === 'agy' ? agyRunEffort(s.model, s.effort) : s.effort}`,
   ];
   if (lifted.length) lines.push(`ALSO ALLOWED: ${lifted.join(', ')}`);
   if (kept.length) lines.push(`Not allowed: ${kept.join(', ')}`);
@@ -155,11 +157,11 @@ export async function spawnHostWorker(a: SpawnHostArgs) {
     folder,
     extra_dirs: (a.extra_dirs ?? []).map((d) => path.posix.normalize(d.trim())),
     // Codex, Antigravity: their own default model unless one is named; local: the llm service's (the launchpad fills it in).
-    model: a.model || (a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? '' : config.workerModel),
+    model: a.engine ? '' : a.model || (a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? '' : config.workerModel),
     effort: a.effort || config.workerEffort,
     allow: [...new Set(a.allow ?? [])],
     ...(target !== 'master' ? { target } : {}),
-    ...(a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? { harness: a.harness } : {}),
+    ...(a.engine ? { engine: a.engine.trim() } : a.harness === 'codex' || a.harness === 'agy' || a.harness === 'local' ? { harness: a.harness } : {}),
   };
   // Straight to the launchpad: it starts the worker unless the user's settings want an approval for this brief.
   let why = '';
@@ -301,9 +303,12 @@ const ONE_SECTION = `## Host workers (machines joined with Kriya Host)
 
 You run in a container. For work that needs a real machine (its GPU, Docker, a service, files on a PC), the user
 joins that machine to you with **Kriya Host** (Kriya One settings → Machines → Add machine: one command on the
-machine). \`list_machines\` shows them: \`id\`, \`online\`, \`os\`, \`jobs\` (claude, codex, agy, task), \`notReady\` (why
-one can't take a job now, e.g. Claude Code not signed in there), \`harnesses\` (claude / codex / agy: ok, or why not)
-and \`engines\`. No machine joined yet: tell the user how to add one.
+machine). \`list_machines\` shows them: \`id\`, \`online\`, \`os\`, \`jobs\` (claude, codex, agy, opencode, task), \`notReady\`
+(why one can't take a job now, e.g. Claude Code not signed in there), \`harnesses\` (claude / codex / agy / opencode:
+ok, or why not), \`engines\` and \`harnessInventory\` (claude / codex / opencode installed there, version, by kriya or
+the user). No machine joined yet: tell the user how to add one. An engine (harness × model endpoint) runs there too:
+\`engine\` (e.g. \`opencode:<llm service>\`) instead of \`harness\`+\`model\`; a harness missing there is installed by the
+user (Settings → Devices → Machines → Install), not by you.
 
 1. \`spawn_host_worker\` with the brief, like \`spawn_worker\`: \`name\`, \`task\`, \`approach\`, \`verification\`, \`model\`,
    \`effort\`, \`target\` (the machine id; may be left out when only one is joined) and \`folder\`: a folder under

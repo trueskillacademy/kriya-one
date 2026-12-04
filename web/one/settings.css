@@ -324,6 +324,15 @@ li.harness {
 .h-prog { display: grid; gap: 4px; font-size: 12.5px; color: var(--ts-text-muted); }
 
 /* Progress bars (Modern Web Guidance: a native <progress>, custom-styled). */
+/* Settings → Devices → Machines: the harnesses on each machine (EN1), installed or Not installed · Install. */
+.mc-harnesses { display: grid; gap: 4px; }
+.mc-harnesses ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+li.mc-harness { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); min-width: 0; }
+li.mc-harness[data-state="installed"] { border-color: color-mix(in oklab, var(--ts-success, var(--ts-border)) 45%, var(--ts-border)); }
+.mc-harnesses ul > li.mc-harness { justify-content: stretch; align-items: stretch; }
+.mc-h-top, .mc-h-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; inline-size: 100%; justify-self: stretch; }
+.mc-h-top .sp, .mc-h-foot > span:first-child { flex: 1 1 auto; }
+/* The download's progress: a native <progress>, custom-styled. */
 progress.dl {
   appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 8px;
   --progress-bar-radius: 1e5px; border-radius: var(--progress-bar-radius); background: var(--ts-surface-sunken);
@@ -388,3 +397,4 @@ h3.eng-title > button.eng-toggle { flex-wrap: nowrap; align-items: flex-start; }
 h3.eng-title > button.eng-toggle svg { margin-top: 2px; }
 /* On a phone the explainer's sum reads top to bottom. */
 @container card (max-width: 560px) { .eq { flex-direction: column; } .eq > span.op { align-self: center; } }
+@media (prefers-reduced-motion: reduce) { progress.dl::-webkit-progress-value { transition: none; } }

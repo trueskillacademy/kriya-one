@@ -105,6 +105,8 @@ export interface HostWorkerSpec {
   target?: string;
   // What it runs on (harness.ts); absent = claude.
   harness?: 'claude' | 'codex' | 'agy' | 'local';
+  // EN1: an engine (harness × model endpoint) by its id: resolved when it starts (the host subsystem).
+  engine?: string;
   // A task job on a machine joined with Kriya Host: this fixed script (PowerShell on Windows, sh elsewhere), no AI
   // session, with a timeout in seconds. The user approves the script itself.
   kind?: 'task';
