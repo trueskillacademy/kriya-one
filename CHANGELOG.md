@@ -2,12 +2,15 @@
 
 ## Unreleased
 
-**0.4.11-dev.1** (dev build, 2026-12-04; not published). Open-source engines: run a worker on any model you added
-(Inkling, a local model, any OpenAI- or Anthropic-compatible endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen
-Code, in Kriya One and on your machines joined with Kriya Host; host workers on those machines now run inside a
-sandbox (the guard) that keeps them to their own folder; SBOMs and security scanning for every release; ⋯ → Keyboard
-shortcuts in every panel; the clicker scrolls images in review mode; VS Code says why when it can't open; downloads
-from https://getkriya.in.
+## 0.4.11 (2026-12-04)
+
+Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible
+endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen Code, in Kriya One and on your machines joined with Kriya Host;
+host workers on those machines run inside a sandbox (the guard) that keeps them to their own folder, and a worker can
+ask once for Docker or the full network; Settings → Devices in one column, each machine in its own dialog; a round of
+security hardening from a red-team review; SBOMs for every release; ⋯ → Keyboard shortcuts in every panel; the
+clicker scrolls images in review mode; VS Code says why when it can't open; downloads from https://getkriya.in. Kriya
+Host and the control app on Macs now need macOS 12 or newer.
 
 ### Open-source engines
 
@@ -33,7 +36,7 @@ from https://getkriya.in.
   yellow) and their host workers run unguarded, as before, until you press **Update Kriya Host** there; once the
   machine reports the guard, it is on by itself. Machines joined from now on start with the guard required.
 
-### Settings → Devices (after 0.4.11-dev.1)
+### Settings → Devices
 
 - One column, in the order Machines, **Open Kriya from other devices** (was “Other devices (HTTPS)”: Only this
   computer, My devices through Tailscale, My home or office network, Anywhere with my own domain), Network, Telegram,
@@ -43,12 +46,31 @@ from https://getkriya.in.
   full-screen sheet on a phone), the Guard button opens it on Guard.
 - A newly joined machine's guard network is **Full** (the internet and the local network); Model + Kriya only and Off
   are a click away. Machines joined before keep their setting.
+- On very wide screens the column stops at 1100 pixels.
 
 ### Security
 
 - An image the assistant shows on the canvas can no longer run a script on the panel's own address, whatever the file
   holds (an SVG with a script, a page named .png): images are sent there script-free, and an SVG opened directly
   opens in the image viewer.
+- **A host worker can ask for Docker or the full network** in its brief, next to more folders: one approval covers what
+  the machine's guard doesn't already allow, for that worker only, and the machine's settings stay as they are. Docker
+  always asks (it gives the worker the power of the machine's owner). When the guard refuses something, the worker is
+  told it was the guard and how to ask.
+- **On a Mac**, a guarded Claude Code signs in with its Keychain login, read by Kriya Host outside the sandbox; the
+  Keychains themselves stay blocked to the job. The guard on macOS is tested in unit tests.
+- The guard follows symlinks: a link inside an allowed folder can no longer reach a blocked one (`~/.ssh`, keys,
+  credentials); with a limited network, only plain TCP connections go out (no MPTCP or other socket types).
+- Approvals can't be clicked through a page on another port of the same computer that frames the panel; Kriya One's
+  panel and sign-in page refuse to be framed by other sites.
+- `/files` never serves Kriya's own state or keys; a folder named like an image is never shown as a page.
+- The assistant can't run VS Code tasks or npm scripts through `code_run` (they would run outside the guard); VS Code
+  on the canvas asks before trusting a folder and runs no tasks by itself.
+- Chat images load only from Kriya's own address; canvas pages and tool apps load scripts, styles, fonts and frames
+  only from Kriya (fonts are now bundled) unless a version names its outside sites.
+- Sign-in: after 10 wrong passwords from one address in 15 minutes, sign-in waits until the 15 minutes are over; the
+  sign-in cookie is marked Secure over https; every panel response says `nosniff`, and Help and the VS Code notice
+  page have a content security policy.
 
 ### Release notes
 

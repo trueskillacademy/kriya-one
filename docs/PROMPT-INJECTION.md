@@ -112,7 +112,7 @@ await upa('outward_check', { approval_id, action: 'mail.send', tool: 'gmail', re
 A refusal is an HTTP 4xx with the reason; pass it on. A tool that reads outside content calls `untrusted_wrap({source,
 text, html?})` and returns its `text`. The red-team suite (`test/injection/`) shows the attacks and what stops each.
 
-## Red team 0.4.11 (redteam-0411)
+## Red team 0.4.11
 
 | Way in | What stops it |
 |---|---|
@@ -121,3 +121,11 @@ text, html?})` and returns its `text`. The red-team suite (`test/injection/`) sh
 | A canvas folder `x.png/` with an `index.html`: the panel port's image route sent the page as `text/html` without a CSP | A folder on the image route is a 404; the route also asks for the sandbox. Same test. |
 | `code_run` with `workbench.action.tasks.runTask` / `npm.runScript` (a `tasks.json` task is a shell command outside the guard) | Refused in `server/vscodecmds.ts`. Test: `test/injection/coderun.test.ts`. |
 | A guarded host worker opens an MPTCP (or SCTP, raw) socket: Landlock's TCP rules don't see it, so it went past the model-only proxy | With a limited network the guard's seccomp filter allows only plain TCP inet sockets (`host/sandbox_linux.go`). Tests: `TestGuardSeccompFilter`, `TestGuardLandlockMPTCP`. |
+| A chat message shows an image from `/\host/…` (the browser reads it as another site's address): the image request carries data out | Chat images load only from this origin, judged by the URL as the browser parses it; the panel's CSP has `img-src 'self' data: blob:`. Test: `test/injection/chatimg-browser.test.ts`. |
+| A top-level page on another port frames Kriya One's panel or `/login` | Kriya One without a launchpad sends `frame-ancestors 'self'` (`UPA_FRAME_ANCESTORS` widens it); `/login` has a CSP and nosniff. Test: `test/injection/frameancestors-browser.test.ts`. |
+| A symlink inside an allowed folder points at a blocked one (`~/.ssh`): the guard compared the paths as text | The guard resolves symlinks when it plans the job and checks again when the job starts (Landlock carve-outs, bubblewrap, Seatbelt). Tests: `host/sandbox_symlink_test.go`, `host/sandbox_symlink_linux_test.go`. |
+| A canvas page or tool app loads a script, style, font or frame from another site and sends data there | Canvas pages and tool apps load scripts, styles, fonts and frames only from this server (fonts are self-hosted); a version opts in to named outside origins with `outside_origins`. Test: `test/injection/canvascsp-browser.test.ts`. |
+| A folder opened in VS Code on the canvas runs its tasks or extensions' code because every folder was trusted | Workspace trust is on (enforced on every start) and tasks never run by themselves. Test: `test/injection/vscodetrust-browser.test.ts`. |
+| macOS: a guarded Claude Code needs its Keychain login, and the Keychains would hold every other secret too | Kriya Host reads Claude's login outside the Seatbelt sandbox and passes the token to the job in its environment; the Keychains stay blocked to the job. Test: `host/claudekeychain_test.go`. |
+| A host worker needs Docker or the full network and works around the guard, or the guard's refusal leaves it guessing | The brief asks for `network: "full"` and/or `docker: true` next to `machine_folders`; only what the machine's settings don't already give needs **one** approval ("ALSO BEYOND THE MACHINE'S GUARD"), stored on that worker only. Docker always needs it (root-equivalent). Under Landlock Docker goes through a loopback bridge that checks the connecting user; other Unix sockets stay refused. Refusals name the guard and the fields to ask for (`guard.hint`). Tests: `test/hs1b-exceptions.test.ts`, `host/sandbox_docker_test.go`, `host/sandbox_docker_linux_test.go`. |
+| Guessing the panel password; a sniffed response type; a page without a CSP; the sign-in cookie over plain http behind https | 10 wrong passwords from one address in 15 minutes → `429` until the window ends (`server/loginlimit.ts`); `nosniff` on every panel response; a CSP on `/help` and the VS Code notice page; the cookie is `Secure` behind https. Test: `test/lows-0411.test.ts`. |

@@ -71,7 +71,7 @@ test('the password protects the UI; health, public files and agent tokens bypass
   assert.equal(bad.headers.get('set-cookie'), null);
   const health = await fetch(`${BASE}/healthz`);
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: true, agent: null, version: '0.4.10', master: 'stopped' });
+  assert.deepEqual(await health.json(), { ok: true, agent: null, version: '0.4.11', master: 'stopped' });
   assert.equal((await agent('canvas_list')).status, 200);
   // WebAssembly is served as application/wasm (0.4.7: octet-stream made the browser voice compile it without streaming).
   const wasm = await f(`${BASE}/ui/vendor/voice/ort-wasm/ort-wasm-simd-threaded.wasm`);

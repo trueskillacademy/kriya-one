@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.10](https://img.shields.io/badge/version-0.4.10-informational)](CHANGELOG.md)
+[![Version 0.4.11](https://img.shields.io/badge/version-0.4.11-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.10
+## What's new in 0.4.11
 
-- On a phone, **voice-only mode**: one big button, tap to talk and tap again to send, and the reply is spoken.
-- **Rumble-2-Flash**, the most accurate model for Indian English, as an opt-in on a computer with a strong GPU.
-- **VS Code on the canvas**: open any folder the assistant can see, in the panel's own colours.
-- **Talk from Telegram** with your own bot: messages, files and voice notes, with replies sent back to the chat.
-- **Keyboard shortcuts**: every shortcut in one table you can change; **Tab** talks and sends (F8 too).
-- VS Code can't install extensions, sign in, push code or open other folders, and typing into its terminal is off until you allow it; every command the assistant runs there is logged.
-- On Windows, the `kriya-one` command has the same setup commands as on macOS and Linux (vocabulary, name and brand, join codes, ports).
+- **Open-source engines**: run a worker on any model you added (a local model or any compatible endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen Code.
+- **Settings → Devices in one column**: each machine is a compact row that opens its own dialog (overview, engines, guard, actions); on a phone it is a full-screen sheet.
+- "Other devices (HTTPS)" is now **Open Kriya from other devices**, with four plain choices.
+- ⋯ → **Keyboard shortcuts** is in every panel.
+- **The guard**: workers on your joined machines run in a sandbox that keeps them to their own folder, hides your keys, passwords and browser profiles, and limits the network. New machines start with the full network; you can narrow it.
+- Installs, updates and join commands download from **getkriya.in**.
+- **Macs need macOS 12 or newer** for Kriya Host and the control app.
 
 Every version, and what's coming next: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.10 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.10) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.11 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.11) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

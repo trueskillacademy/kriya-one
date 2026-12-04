@@ -12,14 +12,46 @@ hostnames. `## Coming next` is the roadmap the Releases page shows: planned, and
 
 ## Coming next
 
-> Planned for 0.4.11 and after. Plans, not promises: this may change.
+> Planned for 0.4.12 and after. Plans, not promises: this may change.
 
-- **Open-source engines with your own models**: Claude Code, Codex and OpenCode running on your own local models, in
-  Kriya One and on the machines you joined with Kriya Host.
-- **A security page**: what is inside each image (a software bill of materials) and the results of its vulnerability
-  scan, for every release.
-- **Keyboard shortcuts in the ⋯ menu**, so the shortcuts table is one click away.
-- **getkriya.in everywhere in the app**: install, update and join commands all point at the website.
+- **Signed images**: every release's images signed, and the installers checking the signature.
+- **The guard on Macs tested end to end** on a real Mac, beyond the unit tests.
+
+## 0.4.11 (2026-12-04)
+
+> Run workers on your own models with five open-source engines, a guard that keeps workers on your other machines to their own folder, each machine in its own settings dialog, and a round of security hardening.
+
+### Workers & engines
+
+- **Open-source engines**: run a worker on any model you added (a local model or any compatible endpoint) with Claude
+  Code, Codex, OpenCode, Pi or Qwen Code.
+- Install, update and remove those five on any machine you joined with Kriya Host, from Settings.
+- Choose which engine each kind of worker uses by default; each engine has a Test button.
+
+### Browser & devices
+
+- **Settings → Devices in one column**: each machine is a compact row that opens its own dialog (overview, engines,
+  guard, actions); on a phone it is a full-screen sheet.
+- "Other devices (HTTPS)" is now **Open Kriya from other devices**, with four plain choices.
+- ⋯ → **Keyboard shortcuts** is in every panel.
+- In review mode the clicker scrolls images too, not only pages.
+- VS Code says why when it can't open, and reconnects after Kriya restarts.
+
+### Security
+
+- **The guard**: workers on your joined machines run in a sandbox that keeps them to their own folder, hides your keys,
+  passwords and browser profiles, and limits the network. New machines start with the full network; you can narrow it.
+- A worker that needs Docker or the full network asks you once, for that worker only.
+- On a Mac, the guard is tested in unit tests; a guarded Claude Code signs in with its Keychain login while the
+  Keychains stay out of the worker's reach.
+- A round of security hardening from a red-team review: approvals can't be clicked through a framing page, Kriya's own
+  keys are never served, images can't run scripts, and sign-in slows down guessing.
+- Every release now ships its software bills of materials (SBOMs) and is scanned for known vulnerabilities.
+
+### Install
+
+- Installs, updates and join commands download from **getkriya.in**.
+- **Macs need macOS 12 or newer** for Kriya Host and the control app.
 
 ## 0.4.10 (2026-12-03)
 
