@@ -37,7 +37,9 @@ type guardProxy struct {
 
 func (p *guardProxy) Env() []string {
 	u := "http://" + p.inner
-	return []string{"HTTP_PROXY=" + u, "HTTPS_PROXY=" + u, "http_proxy=" + u, "https_proxy=" + u, "ALL_PROXY=" + u, "all_proxy=" + u, "NO_PROXY=", "no_proxy="}
+	return []string{"HTTP_PROXY=" + u, "HTTPS_PROXY=" + u, "http_proxy=" + u, "https_proxy=" + u, "ALL_PROXY=" + u, "all_proxy=" + u, "NO_PROXY=", "no_proxy=",
+		// Node's fetch and http (Qwen Code, Pi, Node harnesses and scripts) use the proxy only when told to (Node ≥ 24).
+		"NODE_USE_ENV_PROXY=1"}
 }
 
 func (p *guardProxy) Close() { _ = p.ln.Close() }
