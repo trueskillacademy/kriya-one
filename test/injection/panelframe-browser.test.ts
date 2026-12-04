@@ -141,7 +141,13 @@ describe('the panel framed by another origin of the host cannot be clickjacked i
     const page = await ctx.newPage();
     await page.goto(url);
     try {
-      const f = await framedPanel(page);
+      // Since M5 the canvas page's CSP (frame-src 'self') doesn't even load the panel in a frame; were it loaded, it
+      // would hold no token.
+      const f = await framedPanel(page).catch(() => null);
+      if (!f) {
+        assert.ok(!page.frames().some((x) => x.url() === `${BASE}/`), 'the panel loaded in the canvas page');
+        return;
+      }
       assert.equal(await tapApprove(f, 'Wire the money (canvas tab)'), 'pending', 'a tap in the panel framed by its own canvas page approved');
       assert.equal(await hasToken(f), false, 'the panel framed by its own canvas origin holds a panel token');
     } finally {

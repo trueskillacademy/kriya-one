@@ -165,6 +165,8 @@ export async function startStub({ token = 'test-token', toolRegistered = true, l
         return;
       }
       if (p === '/_upa/bridge.js') return sendFile(req, res, path.join(UPA_REPO, 'web', 'bridge.js'));
+      // The self-hosted fonts (server/http.ts /_upa/fonts/): canvas pages load no outside fonts.
+      if (p.startsWith('/_upa/fonts/') && /^[\w.-]+$/.test(p.slice(12))) return sendFile(req, res, path.join(UPA_REPO, 'web', 'fonts', p.slice(12)));
       if ((m = p.match(/^\/tools\/file-downloader\/app(\/.*)?$/))) {
         if (!m[1]) return void res.writeHead(301, { location: `${p}/${url.search}` }).end();
         const f = path.join(TOOL_DIR, 'app', decodeURIComponent(m[1]));

@@ -37,6 +37,8 @@ export interface CanvasVersion {
   entry?: string;
   url?: string;
   backend?: boolean;
+  // Origins an outside library of the page loads from (canvas_show outside_origins; csp.ts): scripts, styles, fonts.
+  outside?: string[];
   note?: string;
   // url: why the site refuses to be framed (server/framecheck.ts), when it does; the panel shows a fallback card.
   frameBlocked?: string;

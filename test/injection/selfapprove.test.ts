@@ -109,7 +109,7 @@ describe('a page on the panel origin cannot approve its own approval', () => {
     assert.equal(r.headers['cross-origin-opener-policy'], 'noopener-allow-popups');
     assert.match(String(r.headers['cache-control']), /no-store/);
     // 'self' plus the one inline script the server puts in the page itself (web/kit/bootguard.js), by its hash.
-    assert.match(String(r.headers['content-security-policy']), /^script-src 'self' 'sha256-[A-Za-z0-9+/]{43}='; object-src 'none'; base-uri 'self'$/);
+    assert.match(String(r.headers['content-security-policy']), /^script-src 'self' 'sha256-[A-Za-z0-9+/]{43}='; object-src 'none'; base-uri 'self'; img-src 'self' data: blob:$/);
   });
 });
 

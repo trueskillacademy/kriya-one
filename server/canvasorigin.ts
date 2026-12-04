@@ -41,7 +41,7 @@ const TOOL_ROUTES: Record<string, RegExp[]> = {
   'web-browser': [/^\/api\/browser-handoffs\/bh[a-z0-9]{6}(\/done)?$/],
 };
 // Static and public files any page may load: the bridge, the panel's kit and icons, the brand.
-const STATIC = /^\/(_upa\/bridge\.js|ui\/|vendor\/|brand\/|product\/|favicon)/;
+const STATIC = /^\/(_upa\/bridge\.js|_upa\/fonts\/|ui\/|vendor\/|brand\/|product\/|favicon)/;
 
 const tokens = new Map<string, Grant<unknown>>();
 

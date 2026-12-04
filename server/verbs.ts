@@ -77,6 +77,7 @@ const show = {
   url: z.string().optional().describe('Any URL, e.g. a dev server'),
   note: z.string().optional().describe('What changed in this version'),
   focus: z.boolean().optional().describe('Bring it to the front (default true)'),
+  outside_origins: z.array(z.string()).max(8).optional().describe('Rare, off by default: https origins an outside library of the page loads from (scripts, styles, fonts), e.g. ["https://cdn.jsdelivr.net"]. Canvas pages load nothing from outside otherwise (images, fetches and frames stay this server only); bundle what you can, and the brand fonts are at /_upa/fonts/fonts.css'),
 };
 
 export const VERBS: Record<string, Verb> = {

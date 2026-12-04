@@ -24,7 +24,7 @@ export interface Manifest {
   /** Read-only: an untrusted worker (guard.ts) may keep it. */
   untrustedSafe?: boolean;
   /** Its canvas app's Content-Security-Policy additions (http.ts canvasCsp): origins for img-src / connect-src / media-src. */
-  csp?: { img?: string[]; connect?: string[]; media?: string[] };
+  csp?: { img?: string[]; connect?: string[]; media?: string[]; script?: string[]; style?: string[]; font?: string[]; frame?: string[] };
   /** Jobs the watchdog keeps an eye on (server/watchdog.ts toolJobs). */
   watch?: { jobsFile: string; running?: string[]; waiting?: string[]; maxMinutes?: number };
   /**

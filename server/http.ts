@@ -433,6 +433,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (await brandRoute(req, res, url)) return;
   // The canvas bridge: static, and loaded by pages in their own origin, without the cookie (canvasorigin.ts).
   if (p === '/_upa/bridge.js') return sendFile(req, res, path.join(paths.web, 'bridge.js'));
+  // The self-hosted fonts (web/fonts/, red team 0.4.11 M5: canvas pages load no outside fonts): static, no auth, and
+  // for any origin (a sandboxed page is an opaque one; fonts need CORS).
+  if (p.startsWith('/_upa/fonts/')) {
+    const f = inside(path.join(paths.web, 'fonts'), decodeURIComponent(p.slice('/_upa/fonts/'.length)));
+    if (!f || !/\.(css|woff2)$/.test(f)) throw new HttpError(404, 'not found');
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('x-content-type-options', 'nosniff');
+    return sendFile(req, res, f, { cache: 'public, max-age=86400' });
+  }
   // Kriya One's sign-in page links these too (server/brand.ts pwaHead): static, no auth (they redirected to /login).
   if (one.isOne() && (p === '/ui/pwa.js' || p === '/ui/onechrome.css')) return sendFile(req, res, path.join(paths.web, p.slice(4)));
 
@@ -525,8 +534,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     }
     const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
     if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
-    res.setHeader('content-security-policy', canvasCsp({}, side === 'panel')); // no remote loads; opaque on the panel's port (csp.ts)
     const v = canvas.versionDir(m[1], Number(m[2]));
+    // No remote loads but the version's own outside_origins; opaque on the panel's port (csp.ts).
+    res.setHeader('content-security-policy', canvasCsp({}, side === 'panel', v?.outside));
     if (!v) throw new HttpError(404, 'no such canvas version');
     if (v.backend) {
       const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` });
