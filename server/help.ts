@@ -3,6 +3,7 @@ import type http from 'node:http';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { renderHelp } from './brand.ts';
+import { pageCsp } from './panelauth.ts';
 import { atomicWrite } from './store.ts';
 import { excerpt, helpEntries, helpHighlighted, markHelpSeen, parseGuide, searchHelp } from '../web/help/helplib.js';
 import { STEPS } from '../web/help/steps.js';
@@ -92,8 +93,10 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
   const method = req.method ?? 'GET';
   if (p === '/help' || p === '/help/') {
     if (method !== 'GET') return json(res, 405, { error: 'GET' }), true;
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(renderHelp());
+    // Red team 0.4.11 (low): its CSP (its inline scripts by hash) and nosniff.
+    const html = renderHelp();
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': pageCsp(html) });
+    res.end(html);
     return true;
   }
   if (p === '/api/help' && method === 'GET') return json(res, 200, { highlight: highlighted(uid) }), true;

@@ -32,6 +32,7 @@ import { atomicWrite, store, type CanvasItem } from './store.ts';
 import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts';
 import { getTool } from './tools.ts';
 import { refuseUpgrade } from './ws.ts';
+import { NOTICE_CSP } from './panelauth.ts';
 
 export const SLUG = 'vscode';
 export const APP_KEY = `tool-${SLUG}`;
@@ -691,7 +692,7 @@ export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null)
     insecure: ['VS Code can\'t open on this address', '<p>This panel is open over plain http on an address other than this computer (a LAN address such as http://192.168.x.x). Browsers don\'t give such a page what VS Code needs (a secure context), and the panel can\'t start VS Code for it.</p><p>Open Kriya through its <b>HTTPS</b> address (the tailnet one, https://&lt;machine&gt;.ts.net:&lt;port&gt;), or on this computer through http://localhost.</p>'],
     origin: ['VS Code can\'t open on this address', `<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p><p>The panel keeps trying: press Reload above. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p>`],
   }[kind];
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': NOTICE_CSP });
   res.end(`<!doctype html><meta charset="utf-8"><title>VS Code</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#334;background:#f6f7fb}
 @media (prefers-color-scheme:dark){body{color:#dde;background:#1e1f24}}main{max-width:36em;padding:24px}h1{font-size:18px;margin:0 0 8px}</style>

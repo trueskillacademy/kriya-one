@@ -101,6 +101,19 @@ export function staticPageCsp(file: string): string {
 }
 export const LOGIN_CSP = staticPageCsp('login.html');
 
+/** A rendered page's CSP (red team 0.4.11 low: the help page): this server's scripts, and its inline ones by hash. */
+export function pageCsp(html: string): string {
+  const hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]!).digest('base64')}'`);
+  return `script-src 'self'${hashes.map((h) => ' ' + h).join('')}; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data: blob:` + frameAncestors();
+}
+
+/** A static notice with no script at all (the VS Code page): its own inline style only. */
+export const NOTICE_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
+/** "; Secure" for a cookie set over https (TLS here, or a proxy in front that says X-Forwarded-Proto: https). */
+export const cookieSecure = (req: { socket?: unknown; headers: Record<string, string | string[] | undefined> }) =>
+  (req.socket as { encrypted?: boolean } | undefined)?.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+
 const SCRIPT_DEST = new Set(['script', 'worker', 'sharedworker', 'serviceworker', 'audioworklet', 'paintworklet']);
 const PANEL_CODE = /^\/(ui|vendor)\//;
 /**
@@ -128,7 +141,7 @@ export function scriptGate(req: http.IncomingMessage, p: string): boolean {
  * Refused on purpose (a token there would let that browser decide approvals too); said plainly, with the way the
  * assistant changes a setting (settings_change, which asks the owner).
  */
-export const SETTINGS_REFUSED = 'Settings can only be changed by you, in your own browser. This page has no settings key: it was opened by the assistant\'s web browser, inside another page, or over plain http from another device (use HTTPS there: Settings → Devices → Other devices (HTTPS)). The assistant changes a setting with settings_change, which asks for your approval.';
+export const SETTINGS_REFUSED = 'Settings can only be changed by you, in your own browser. This page has no settings key: it was opened by the assistant\'s web browser, inside another page, or over plain http from another device (use HTTPS there: Settings → Devices → Open Kriya from other devices). The assistant changes a setting with settings_change, which asks for your approval.';
 
 /** Did this request carry a panel token at all (valid or not)? */
 export const hasPanelHeader = (req: http.IncomingMessage) => String(req.headers['x-upa-panel'] ?? '') !== '';

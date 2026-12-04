@@ -11,6 +11,7 @@ import * as one from './one.ts';
 import * as oneHosts from './onehosts.ts';
 import * as onePhones from './onephones.ts';
 import * as panelAuth from './panelauth.ts';
+import * as loginLimit from './loginlimit.ts';
 import { loginLocation, loginNotice } from './relogin.ts';
 import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
@@ -240,6 +241,13 @@ function selfLoad() {
   return { origin: `http://${host}:${config.port}`, cookie: config.password ? { name: config.cookieName, value: authCookie() } : null };
 }
 
+/** The address a sign-in comes from: a proxy on this machine (tailscale serve) passes it in X-Forwarded-For. */
+function clientIp(req: http.IncomingMessage): string {
+  const peer = req.socket.remoteAddress ?? '';
+  const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+  return /^(127\.|::1$|::ffff:127\.)/.test(peer) && fwd ? fwd : peer;
+}
+
 function setAuthCookie(res: http.ServerResponse, secure = '') {
   res.writeHead(303, { location: '/', 'set-cookie': `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}` });
   res.end();
@@ -251,7 +259,7 @@ const oneCtx: one.Ctx = {
   readJson,
   readBody,
   authed: (req) => canvasOrigin.cookieAllowed(req) && authed(req),
-  cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`,
+  cookie: (req) => `${config.cookieName}=${authCookie()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${panelAuth.cookieSecure(req)}`,
   page: (req, res) => {
     const page = panelAuth.panelPage(req, renderOne());
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...page.headers });
@@ -366,6 +374,8 @@ async function canvasOriginRoute(req: http.IncomingMessage, res: http.ServerResp
 async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 'panel' | 'canvas' = 'panel') {
   let url = new URL(req.url ?? '/', 'http://local');
   // A canvas page's own requests (canvasorigin.ts): /_c/<token>/<path>, as the viewer who opened it, in its scope only.
+  // Red team 0.4.11 (low): nothing the panel sends is sniffed into another type (pages, files, errors, redirects).
+  if (side === 'panel') res.setHeader('x-content-type-options', 'nosniff');
   const entered = await canvasOrigin.enter<Viewer>(req, res, url, side);
   if (entered === 'done') return;
   if (entered && 'error' in entered) throw new HttpError(entered.error, entered.message);
@@ -450,10 +460,15 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (side === 'panel' && !entered && (await one.route(req, res, url, oneCtx))) return;
   if (p === '/login') {
     if (method === 'POST') {
+      // Red team 0.4.11 (low): password guessing slowed per address (server/loginlimit.ts).
+      const ip = clientIp(req);
+      const wait = loginLimit.blocked(ip);
+      if (wait) return void res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': String(Math.ceil(wait / 1000)) }).end('Too many wrong passwords from this address: try again later.\n');
       const pw = new URLSearchParams((await readBody(req)).toString()).get('password') ?? '';
       const ok = one.isOne() ? one.checkPassword(pw) : config.password && pw.length === config.password.length && crypto.timingSafeEqual(Buffer.from(pw), Buffer.from(config.password));
-      if (!ok) return void res.writeHead(303, { location: '/login?failed=1' }).end();
-      return setAuthCookie(res);
+      if (!ok) return loginLimit.failed(ip), void res.writeHead(303, { location: '/login?failed=1' }).end();
+      loginLimit.succeeded(ip);
+      return setAuthCookie(res, panelAuth.cookieSecure(req));
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': panelAuth.LOGIN_CSP + panelAuth.frameAncestors() });
     return void res.end(renderLogin(undefined, loginNotice(url)));
