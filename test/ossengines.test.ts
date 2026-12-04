@@ -155,6 +155,13 @@ test('the runtime a worker gets: the endpoint as each client wants it, the key o
   assert.equal(env.OPENCODE_DISABLE_DEFAULT_PLUGINS, '1');
   assert.equal(env.XDG_DATA_HOME, '/state/w-1/opencode/data');
   assert.equal(oss.resolve('OpenCode · Inkling 2 Mini')?.id, 'opencode·inkling-2-mini');
+  // A host worker on a joined machine (en1-hosts' resolver): the endpoint as its harness wants it.
+  const cx = oss.hostEngine('codex·inkling-2-mini')!;
+  assert.deepEqual([cx.harness, cx.endpoint.api, cx.endpoint.model, cx.endpoint.key], ['codex', 'openai', 'Inkling-2-Mini', 'sk-secret-key']);
+  assert.match(cx.endpoint.url, /\/v1$/);
+  const oc = oss.hostEngine('OpenCode · Inkling 2 Mini')!;
+  assert.equal(oc.endpoint.api, 'openai');
+  assert.equal(oss.hostEngine('nope·nothing'), null);
 });
 
 test("OpenCode's opencode.json: the endpoint, the model's settings, upa and gortex as MCP servers, no key in it", () => {

@@ -383,6 +383,19 @@ export const view = () => ({
 
 // ---------------------------------------------------------------- what a worker runs on
 
+/**
+ * An engine for a host worker on a joined machine (en1-hosts' spawn_host_worker, CONTRACT §4): at merge time
+ * `setEngineResolver((_agent, ref) => oss.hostEngine(ref))`. The endpoint as the harness wants it (OpenAI: …/v1;
+ * Anthropic: without /v1), the key only here (it travels in the call's env on the machine, never in files or argv).
+ */
+export function hostEngine(ref: string): { id: string; label: string; harness: OssHarness; endpoint: { url: string; api: 'openai' | 'anthropic'; model: string; key?: string }; effort?: string; temperature?: number; reasoning?: string } | null {
+  const e = resolve(ref);
+  if (!e || !llm(e.model)) return null;
+  const r = runtime(e.id);
+  const api: 'openai' | 'anthropic' = e.harness === 'claude' ? 'anthropic' : e.harness === 'codex' ? 'openai' : r.api === 'anthropic' ? 'anthropic' : 'openai';
+  return { id: e.id, label: r.label, harness: e.harness, endpoint: { url: api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api, model: r.modelId, ...(r.key ? { key: r.key } : {}) }, ...(e.effort ? { effort: e.effort } : {}), ...(typeof e.temperature === 'number' ? { temperature: e.temperature } : {}), ...(e.reasoning ? { reasoning: e.reasoning } : {}) };
+}
+
 /** An engine named by id (or by its label, case aside). */
 export function resolve(ref: string): OssEngine | null {
   const r = ref.trim();

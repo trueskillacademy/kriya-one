@@ -274,7 +274,7 @@ export function enginesCard() {
     h('li', { 'data-machine-engines-row': m.id, 'data-key': m.id },
       h('span', { style: 'display:grid;gap:3px;min-width:0' },
         h('span', { class: 'row', style: 'gap:6px;align-items:center' }, h('b', {}, m.label), chip(m.online ? 'online' : 'offline', m.online ? 'ok' : 'off', { dot: m.online })),
-        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : e.needsSignIn === false ? 'installed' : 'not checked'}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
+        h('span', { class: 'small' }, m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''}: ${e.id === 'opencode' ? 'installed' : e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : 'not checked'}${e.by === 'kriya' ? ' (by Kriya)' : ''}`).join(' · ') : h('span', { class: 'muted' }, 'No engine reported yet'))));
 
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 
@@ -379,7 +379,7 @@ export function enginesCard() {
       h('ul', { class: 'eng-list', 'aria-label': 'Engines' }, E.list.map(row)),
       oss.$list,
       E.restart ? h('p', { class: 'note', 'data-key': 'eng-restart' }, `Chosen: ${label(chosen().id)}. Running: ${label(E.running.id)} until Kriya One restarts.`) : null,
-      ...(data?.machines.length ? [h('h3', { 'data-key': 'eng-machines-h' }, 'On your machines'), h('p', { class: 'muted small', 'data-key': 'eng-machines-p' }, 'What each machine joined with Kriya Host reports when it connects (Devices → Machines). Host workers there run Claude Code.'), h('ul', { class: 'list', 'aria-label': 'Engines on your machines' }, data.machines.map(machineRow))] : []),
+      ...(data?.machines.length ? [h('h3', { 'data-key': 'eng-machines-h' }, 'On your machines'), h('p', { class: 'muted small', 'data-key': 'eng-machines-p' }, 'What each machine joined with Kriya Host reports when it connects (Devices → Machines). Host workers there run Claude Code, Codex or OpenCode (an open-source engine’s harness, on its model endpoint).'), h('ul', { class: 'list', 'aria-label': 'Engines on your machines' }, data.machines.map(machineRow))] : []),
     ]);
     if (data) {
       const sig = formSig();

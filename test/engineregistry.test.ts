@@ -121,7 +121,7 @@ test('the check, the machines and the generated instructions (redacted, no secre
 
   setOneHostLink({
     machines: () => [
-      { id: 'spark', label: 'Spark', caps: { engines: [{ id: 'claude', label: 'Claude Code', found: true, version: '2.1.330', signedIn: true }, { id: 'codex', label: 'Codex', found: true, version: '0.130.0', signedIn: true, models: ['gpt-6.1-sol'] }, { id: 'gemini', label: 'Gemini CLI', found: false, signedIn: null }] } },
+      { id: 'spark', label: 'Spark', caps: { engines: [{ id: 'claude', label: 'Claude Code', found: true, version: '2.1.330', signedIn: true }, { id: 'codex', label: 'Codex', found: true, version: '0.130.0', signedIn: true, models: ['gpt-6.1-sol'] }, { id: 'gemini', label: 'Gemini CLI', found: false, signedIn: null }, { id: 'opencode', label: 'OpenCode', found: true, version: '2.4.4', signedIn: null, by: 'kriya' }] } },
       { id: 'old', label: 'Old PC', caps: { claude: { found: true, login: 'none' } } },
       { id: 'gone', label: 'Gone', caps: null, revokedAt: '2026-11-01T00:00:00Z' },
     ],
@@ -129,13 +129,14 @@ test('the check, the machines and the generated instructions (redacted, no secre
     call: async () => ({}),
   });
   const m = reg.machineEngines();
-  assert.deepEqual(m.map((x) => [x.id, x.online, x.engines.map((e) => e.id)]), [['spark', true, ['claude', 'codex']], ['old', false, ['claude']]]);
+  assert.deepEqual(m.map((x) => [x.id, x.online, x.engines.map((e) => e.id)]), [['spark', true, ['claude', 'codex', 'opencode']], ['old', false, ['claude']]]);
   assert.equal(m[1]!.engines[0]!.signedIn, false, 'an older Kriya Host: Claude Code from its claude caps');
 
   const md = reg.enginesSection({ id: 'claude', label: 'Claude', model: '' });
   // The generated text, for a look (KRIYA_ENGINES_SECTION_OUT=<file>).
   if (process.env.KRIYA_ENGINES_SECTION_OUT) fs.writeFileSync(process.env.KRIYA_ENGINES_SECTION_OUT, md);
   assert.match(md, /^## Engines and delegation \(Kriya One\)/);
+  assert.match(md, /OpenCode 2\.4\.4 installed/, 'OpenCode on a machine: installed, not "unknown"');
   assert.match(md, /\*\*Codex\*\* \(`harness: "codex"`\): NOT signed in/);
   assert.match(md, /Hand this to <engine> \[on <model>\]/);
   assert.match(md, /say so in one line and offer to sign it in/);

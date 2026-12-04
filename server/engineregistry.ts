@@ -389,7 +389,11 @@ export function start() {
 
 // ---------------------------------------------------------------- the machines' engines (Kriya Host)
 
-type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[] };
+// EN1 (CONTRACT with en1-hosts, kriya-host caps.engines[]): OpenCode is listed too (no sign-in: signedIn null), and each
+// engine says who installed it (by: kriya | user).
+type MachineEngine = { id: string; label?: string; found?: boolean; version?: string | null; signedIn?: boolean | null; models?: string[]; by?: 'kriya' | 'user' };
+/** A machine engine's state in a word: OpenCode has no sign-in (it runs on the user's own endpoints). */
+export const machineEngineState = (e: MachineEngine) => (e.id === 'opencode' ? 'installed' : e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown');
 export type MachineEngines = { id: string; label: string; online: boolean; engines: MachineEngine[] };
 
 /** The joined machines and the engines each reports (an older Kriya Host: Claude Code from its claude caps). */
@@ -431,7 +435,7 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
   const ossLines = oss.enabled() ? oss.section() : '';
   const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][]).filter(([id]) => id !== running.id).map(([id, d]) => `${engines.LABEL[id]} → ${[d.model ? `\`${d.model}\`` : null, d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(', ')}`);
   const machines = machineEngines();
-  const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${e.signedIn === true ? 'signed in' : e.signedIn === false ? 'not signed in' : 'unknown'}`).join(', ') : 'no engine reported yet'}`);
+  const mLines = machines.map((m) => `- **${m.label}** (\`target: "${m.id}"\`, ${m.online ? 'online' : 'offline'}): ${m.engines.length ? m.engines.map((e) => `${e.label ?? e.id}${e.version ? ` ${e.version}` : ''} ${machineEngineState(e)}`).join(', ') : 'no engine reported yet'}`);
   const signed = records.filter((r) => r.signedIn === true && r.available).map((r) => r.label);
   return `## Engines and delegation (Kriya One)
 

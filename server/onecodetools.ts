@@ -347,7 +347,17 @@ export async function removeDownload() {
 // ---------------------------------------------------------------- repos
 
 /** Track a git repo (the master's or a worker's folder): gortex indexes it; waits up to 90 s for the first index. */
-export async function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+// One `gortex track` at a time: three at once (three workers spawned together, EN1 on Inkling) made gortex 0.64.11 log
+// "indexed repos missing per-repo counters — graph mutation cleared per-repo index?" and answer "repository not
+// tracked" for the last one until a later reconcile, a minute or two on.
+let tracking: Promise<unknown> = Promise.resolve();
+export function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+  const run = tracking.then(() => trackNow(folder));
+  tracking = run.catch(() => {});
+  return run;
+}
+
+async function trackNow(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
   if (!st.gortex) throw new CodeToolsError('the code graph (gortex) is off: the user turns it on in Settings → Code & files → Code tools', 409);
   if (!installed()) throw new CodeToolsError(install.running ? `gortex is still being set up (${install.phase}): try again in a minute` : `gortex isn't installed${install.error ? `: ${install.error}` : ''}`, 409);
   const f = path.resolve(String(folder ?? ''));
