@@ -1,7 +1,10 @@
 import { AgyParser, agyEffortArg, promptLine, renderEvents as agyRender, turnOutcome as agyOutcome } from '../agyproto.ts';
-import { followTurn, renderEvents as codexRender, turnOutcome as codexOutcome, type TurnSource } from '../codexproto.ts';
+import { followTurn, renderEvents as codexRender, turnOutcome as codexOutcome, type EventParser, type TurnSource } from '../codexproto.ts';
 import { agyFiles } from './agyhost.ts';
-import { codexFiles, type CodexHostWorker, type HostTurn } from './codexhost.ts';
+import { PROTOCOL } from '../instructions.ts';
+import { agentsMd, OpencodeParser, opencodeConfig, renderEvents as opencodeRender, turnOutcome as opencodeOutcome, type Endpoint } from '../opencodeproto.ts';
+import { GORTEX_TOOLS } from '../onecodetools.ts';
+import { codexFiles, RULES as CODEX_RULES, type CodexHostWorker, type HostTurn } from './codexhost.ts';
 
 // Codex and Antigravity host workers on a machine joined with Kriya Host (Kriya One 0.4.7, N10). The same turns as on
 // the launchpad's own host (codexhost.ts, agyhost.ts): the same files (codexFiles / agyFiles, its MCP server being
@@ -11,13 +14,47 @@ import { codexFiles, type CodexHostWorker, type HostTurn } from './codexhost.ts'
 // over the connection (`enginestate`: turn.jsonl from an offset, turn.exit, turn.err) and stops it with `jobkill`.
 // hostworkers.ts drives it like the other host workers: the pump, the MCP verbs, the relays, the folder copies.
 
-export type Engine = 'codex' | 'agy';
+export type Engine = 'codex' | 'agy' | 'opencode';
+
+/** A worker on an engine; EN1: on a model endpoint (Codex, OpenCode) instead of the engine's own account. */
+export type EngineWorker = CodexHostWorker & { endpoint?: Endpoint };
+
+/** Codex on a model endpoint (EN1): config.toml's provider "kriya", its key from KRIYA_ENGINE_KEY (env only). */
+export function codexEndpointToml(e: Endpoint): string {
+  const q = (v: string) => JSON.stringify(v);
+  // Responses API for OpenAI's own; chat completions for the OpenAI-compatible servers people run.
+  const wire = /(^|\.)openai\.com$/.test(new URL(e.url).hostname) ? 'responses' : 'chat';
+  return ['', `model_provider = "kriya"`, '', '[model_providers.kriya]', `name = "Kriya model endpoint"`, `base_url = ${q(e.url.replace(/\/+$/, ''))}`, `env_key = "KRIYA_ENGINE_KEY"`, `wire_api = ${q(wire)}`, ''].join('\n');
+}
+
+/** The files an engine turn writes on the machine (relative to the job's state folder there). */
+export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, gortex: string | null = null): { name: string; content: string }[] {
+  if (engine === 'agy') return agyFiles(w, reportUrl).map((f) => ({ name: `agy/.gemini/${f.name}`, content: f.content }));
+  if (engine === 'opencode') {
+    if (!w.endpoint) throw new Error('OpenCode runs on a model endpoint: the worker has none');
+    const open = w.allow.includes('delete-outside-folder');
+    const cfg = opencodeConfig({ endpoint: w.endpoint, upaUrl: reportUrl, open, gortex: gortex ? { bin: gortex, tools: GORTEX_TOOLS } : null });
+    return [
+      { name: 'opencode/opencode.json', content: JSON.stringify(cfg, null, 2) },
+      { name: 'opencode/AGENTS.md', content: agentsMd(CODEX_RULES.replace('a Codex session', 'an OpenCode session'), PROTOCOL) },
+    ];
+  }
+  // Codex: a model endpoint puts the model_providers entry first (top-level keys before the tables).
+  return codexFiles({ ...w, extraDirs: [], ...(w.endpoint ? { model: w.endpoint.model } : {}) }, reportUrl).map((f) => {
+    if (f.name === 'config.toml' && w.endpoint) {
+      const [head, ...rest] = f.content.split('\n\n');
+      return { name: `codex/${f.name}`, content: `${head}${codexEndpointToml(w.endpoint)}\n${rest.join('\n\n')}` };
+    }
+    return { name: `codex/${f.name}`, content: f.content };
+  });
+}
 
 export interface JoinedEngineIO {
   id: string; // the machine
   label: string; // its name, for messages
   folder: string; // the job folder there
   reportUrl: string; // Kriya's /hw/mcp as the machine reaches it
+  gortex?: string | null; // gortex's path on the machine (an OpenCode worker gets its MCP server), or none
   call: <T = any>(op: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<T>;
   stopped: () => boolean;
   save: (fn: () => void) => void;
@@ -27,7 +64,7 @@ export interface JoinedEngineIO {
   pollMs?: number;
 }
 
-const NAME: Record<Engine, string> = { codex: 'Codex', agy: 'Antigravity' };
+const NAME: Record<Engine, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
 
 /** The sign-in hint for an engine that stopped being signed in on that machine. */
 export const notSignedInOn = (e: Engine, label: string) =>
@@ -36,7 +73,7 @@ export const notSignedInOn = (e: Engine, label: string) =>
 type State = { exists: boolean; running: boolean; size: number; offset: number; chunk: string; exit: string | null; stderr: string };
 
 /** One turn on the machine; `prompt === null` follows the turn in flight again after a restart of Kriya. */
-export async function runJoinedEngineTurn(engine: Engine, w: CodexHostWorker, prompt: string | null, io: JoinedEngineIO): Promise<HostTurn> {
+export async function runJoinedEngineTurn(engine: Engine, w: EngineWorker, prompt: string | null, io: JoinedEngineIO): Promise<HostTurn> {
   let sent = false;
   let running = true;
   try {
@@ -46,7 +83,7 @@ export async function runJoinedEngineTurn(engine: Engine, w: CodexHostWorker, pr
       sent = true;
     } else {
       if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
-      const files = engine === 'codex' ? codexFiles({ ...w, extraDirs: [] }, io.reportUrl).map((f) => ({ name: `codex/${f.name}`, content: f.content })) : agyFiles(w, io.reportUrl).map((f) => ({ name: `agy/.gemini/${f.name}`, content: f.content }));
+      const files = engineFiles(engine, w, io.reportUrl, io.gortex ?? null);
       const open = w.allow.includes('delete-outside-folder');
       sentAt = Date.now();
       io.save(() => (w.turn = { sentAt }));
@@ -62,6 +99,8 @@ export async function runJoinedEngineTurn(engine: Engine, w: CodexHostWorker, pr
             // Codex reads its model and effort from config.toml; agy takes them as flags.
             ...(engine === 'agy' ? { model: w.model || '', effort: agyEffortArg(w.model, w.effort) ?? '', sandbox: !open } : {}),
             token: w.token,
+            // EN1: the model endpoint (its key goes in the turn's env there, never in a file).
+            ...(w.endpoint && engine !== 'agy' ? { endpoint: { url: w.endpoint.url, api: w.endpoint.api, model: w.endpoint.model, key: w.endpoint.key ?? '' } } : {}),
             files,
           },
           60_000,
@@ -81,7 +120,7 @@ export async function runJoinedEngineTurn(engine: Engine, w: CodexHostWorker, pr
       running = st.running;
       return { chunk: Buffer.from(st.chunk ?? '', 'base64'), offset: st.offset ?? 0, exit: st.exit ?? null, stderr: st.stderr ?? '' };
     };
-    const f = await followTurn({
+    const f = await followTurn<EventParser & { threadId: string | null; usage: { input_tokens: number; output_tokens: number } | null }>({
       dir: '',
       source,
       // Offline (the last look failed): unknown, so still alive; it is over only when the machine says so.
@@ -90,14 +129,14 @@ export async function runJoinedEngineTurn(engine: Engine, w: CodexHostWorker, pr
       deadline: sentAt + io.timeoutMs,
       kill: () => io.call('jobkill', { job: w.id }).catch(() => null),
       pollMs: io.pollMs ?? 1500,
-      ...(engine === 'agy' ? { parser: new AgyParser() } : {}),
+      ...(engine === 'agy' ? { parser: new AgyParser() } : engine === 'opencode' ? { parser: new OpencodeParser() } : {}),
     });
     if (f.parser.threadId && f.parser.threadId !== w.threadId) io.save(() => (w.threadId = f.parser.threadId));
     const usage = f.parser.usage;
-    const model = w.model || `${NAME[engine]} default`;
+    const model = w.endpoint?.model || w.model || `${NAME[engine]} default`;
     io.status({ harness: engine, session_id: w.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}) });
     if (io.stopped()) return { ok: false, sent, text: '', reason: 'stopped' };
-    const o = engine === 'agy' ? agyOutcome(f as Parameters<typeof agyOutcome>[0], notSignedInOn(engine, io.label)) : codexOutcome(f, notSignedInOn(engine, io.label));
+    const o = engine === 'agy' ? agyOutcome(f as unknown as Parameters<typeof agyOutcome>[0], notSignedInOn(engine, io.label)) : engine === 'opencode' ? opencodeOutcome(f as unknown as Parameters<typeof opencodeOutcome>[0], `OpenCode on ${io.label}`) : codexOutcome(f as unknown as Parameters<typeof codexOutcome>[0], notSignedInOn(engine, io.label));
     const reason: HostTurn['reason'] = o.ok ? 'done' : o.kind === 'exited' || o.kind === 'timeout' ? o.kind : o.kind === 'cancelled' ? 'stopped' : 'error';
     return { ok: o.ok, sent: sent && o.reached, text: o.text, reason, ...(o.error ? { error: o.error } : {}) };
   } catch (e) {
@@ -113,6 +152,6 @@ export async function joinedEngineScreen(engine: Engine, job: string, call: Join
   const all = text.split('\n');
   const events = ((st.offset ?? 0) > 0 ? all.slice(1) : all).filter(Boolean);
   const err = String(st.stderr ?? '').trim();
-  const render = engine === 'agy' ? agyRender : codexRender;
+  const render = engine === 'agy' ? agyRender : engine === 'opencode' ? opencodeRender : codexRender;
   return [render(events), err && `[stderr]\n${err.split('\n').slice(-20).join('\n')}`].filter(Boolean).join('\n').split('\n').slice(-lines).join('\n');
 }

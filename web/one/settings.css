@@ -253,3 +253,21 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #telegram .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 #telegram .pairbox li > .row { margin-block: 6px; }
 #telegram input[type='checkbox'][switch]:focus-visible { outline: 3px solid var(--ts-primary); outline-offset: 3px; }
+
+/* Settings → Devices → Machines: the harnesses on each machine (EN1), installed or Not installed · Install. */
+.mc-harnesses { display: grid; gap: 4px; }
+.mc-harnesses ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+li.mc-harness { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); min-width: 0; }
+li.mc-harness[data-state="installed"] { border-color: color-mix(in oklab, var(--ts-success, var(--ts-border)) 45%, var(--ts-border)); }
+.mc-h-top, .mc-h-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.mc-h-top .sp, .mc-h-foot > span:first-child { flex: 1 1 auto; }
+/* The download's progress: a native <progress>, custom-styled. */
+progress.dl {
+  appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 8px;
+  --progress-bar-radius: 1e5px; border-radius: var(--progress-bar-radius); background: var(--ts-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--ts-border);
+}
+progress.dl::-webkit-progress-bar { background: transparent; }
+progress.dl::-webkit-progress-value { background: var(--ts-primary); border-radius: var(--progress-bar-radius); transition: inline-size .3s; }
+progress.dl::-moz-progress-bar { background: var(--ts-primary); border-radius: var(--progress-bar-radius); }
+@media (prefers-reduced-motion: reduce) { progress.dl::-webkit-progress-value { transition: none; } }

@@ -1582,6 +1582,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/machines/settings' && method === 'POST') return ctx.json(res, 200, await oneHosts.setSettings(await ctx.readJson(req))), true;
     const mm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/(remove|rename)$/);
     if (mm && method === 'POST') return ctx.json(res, 200, mm[2] === 'remove' ? await oneHosts.remove(mm[1]!) : await oneHosts.rename(mm[1]!, (await ctx.readJson(req)).label)), true;
+    // EN1: Install / Uninstall a harness on a machine (onehosts.ts harness, host/harness.go).
+    const hh = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/harness$/);
+    if (hh && method === 'POST') return ctx.json(res, 200, await oneHosts.harness(hh[1]!, await ctx.readJson(req))), true;
     // Computer control per machine (server/onecomputer.ts, item B4): the switch, and Stop now.
     const ccm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/computer(-stop)?$/);
     if (ccm && method === 'POST') {

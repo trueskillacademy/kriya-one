@@ -254,6 +254,7 @@ export const VERBS: Record<string, Verb> = {
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Default medium'),
       tools: z.array(z.string()).optional().describe('Tool slugs to give it (default: tools marked for workers)'),
       extra_dirs: z.array(z.string()).optional().describe('Other folders it may read and write'),
+      engine: z.string().optional().describe('An engine = harness × model endpoint (Settings → Assistant → Engines), e.g. "opencode:inkling" (OpenCode on the llm service inkling): the harness then runs on that model endpoint on the target machine (Claude Code with an Anthropic-compatible endpoint, Codex or OpenCode with an OpenAI-compatible one); model comes from the engine. Instead of harness. The harness must be installed there (list_machines: harnessInventory; the user installs a missing one in Settings → Devices → Machines)'),
       harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
       kind: z.enum(['coding', 'research', 'images', 'mechanical']).optional().describe('Kriya One: the kind of task, which picks the user\'s default engine and model when no harness is given (guessed from the task when left out)'),
       untrusted: z.boolean().optional().describe('It works on untrusted content (mail, outside pages): it may only read and report (no send/publish/upload, vault, shell)'),
@@ -330,7 +331,7 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => hostWorkers.spawnHostWorker(a),
   },
   list_machines: {
-    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, task), notReady (why not), harnesses (claude / codex / agy: ok, or why not, e.g. not installed or not signed in there) and engines (installed there, signed in or not).',
+    description: 'The machines joined to Kriya One with Kriya Host that host workers and task jobs can run on: id, label, online, os, jobs (the kinds it can take now: claude, codex, agy, opencode, task), notReady (why not), harnesses (claude / codex / agy / opencode: ok, or why not, e.g. not installed or not signed in there), engines (installed there, signed in or not) and harnessInventory (claude / codex / opencode: installed, version, by kriya or the user).',
     input: {},
     roles: masterOnly,
     // Kriya One only (under the launchpad the machines come with spawn_host_worker's error, as before).
