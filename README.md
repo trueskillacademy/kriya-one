@@ -27,6 +27,22 @@ by [True Skill Academy](https://trueskillacademy.com)
   </picture>
 </p>
 
+<!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
+## What's new in 0.4.10
+
+- On a phone, **voice-only mode**: one big button, tap to talk and tap again to send, and the reply is spoken.
+- **Rumble-2-Flash**, the most accurate model for Indian English, as an opt-in on a computer with a strong GPU.
+- **VS Code on the canvas**: open any folder the assistant can see, in the panel's own colours.
+- **Talk from Telegram** with your own bot: messages, files and voice notes, with replies sent back to the chat.
+- **Keyboard shortcuts**: every shortcut in one table you can change; **Tab** talks and sends (F8 too).
+- VS Code can't install extensions, sign in, push code or open other folders, and typing into its terminal is off until you allow it; every command the assistant runs there is logged.
+- On Windows, the `kriya-one` command has the same setup commands as on macOS and Linux (vocabulary, name and brand, join codes, ports).
+
+Every version, and what's coming next: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
+
+On GitHub: [the 0.4.10 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.10) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+<!-- /whats-new -->
+
 ## In short
 
 - **Talk to it.** Voice runs **in your browser first**: speech recognition and speech run on your own computer's

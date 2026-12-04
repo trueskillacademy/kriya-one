@@ -1,0 +1,296 @@
+# What's new in Kriya One
+
+The short, plain-words version of [CHANGELOG.md](../CHANGELOG.md): per version, what you can now do, grouped as
+Voice, Workers & engines, Browser & devices, Security and Install. It is the one source for the website's
+[Releases page](https://getkriya.in/releases/), the README's "What's new" section, the top of each GitHub Release
+and the short description on the container image (docs/RELEASING.md, "Release notes").
+
+Format (read by `scripts/release-notes.mjs` and the portal's build): `## X.Y.Z (YYYY-MM-DD)` as in CHANGELOG.md, then
+one `> ` line (the summary: at most 300 characters, used on the container image and the home page), then `### Group`
+headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
+hostnames. `## Coming next` is the roadmap the Releases page shows: planned, and it may change.
+
+## Coming next
+
+> Planned for 0.4.11 and after. Plans, not promises: this may change.
+
+- **Open-source engines with your own models**: Claude Code, Codex and OpenCode running on your own local models, in
+  Kriya One and on the machines you joined with Kriya Host.
+- **A security page**: what is inside each image (a software bill of materials) and the results of its vulnerability
+  scan, for every release.
+- **Keyboard shortcuts in the ⋯ menu**, so the shortcuts table is one click away.
+- **getkriya.in everywhere in the app**: install, update and join commands all point at the website.
+
+## 0.4.10 (2026-12-03)
+
+> VS Code on the canvas that the assistant can drive, chat from Telegram, every shortcut in one table with Tab to talk, and a voice-only mode for phones.
+
+### Voice
+
+- On a phone, **voice-only mode**: one big button, tap to talk and tap again to send, and the reply is spoken.
+- The screen stays awake while you talk and while the assistant answers.
+- While you record, the Send button sends the recording too.
+- Better GPU detection picks the right speech model for your computer and says why in plain words.
+- **Rumble-2-Flash**, the most accurate model for Indian English, as an opt-in on a computer with a strong GPU.
+
+### Workers & engines
+
+- **VS Code on the canvas**: open any folder the assistant can see, in the panel's own colours.
+- Ask "show me the diff of what you did": the assistant opens VS Code's diff view, sets breakpoints and steps through
+  the debugger with you.
+- Work done by workers on a joined machine is copied back reliably, with a per-file note on anything skipped.
+
+### Browser & devices
+
+- **Talk from Telegram** with your own bot: messages, files and voice notes, with replies sent back to the chat.
+- **Keyboard shortcuts**: every shortcut in one table you can change; **Tab** talks and sends (F8 too).
+- A presenter clicker drives the Kriya One window on its own machine.
+- The browser hand-off's live view no longer freezes, and the hand-off is in one place instead of six.
+
+### Security
+
+- VS Code can't install extensions, sign in, push code or open other folders, and typing into its terminal is off
+  until you allow it; every command the assistant runs there is logged.
+- Telegram hears only the one chat you paired; approvals can't be given from Telegram, and files sent there are
+  treated as untrusted.
+- Download links refuse Kriya One's own settings folder (passwords, keys, the vault).
+
+### Install
+
+- On Windows, the `kriya-one` command has the same setup commands as on macOS and Linux (vocabulary, name and brand,
+  join codes, ports).
+
+## 0.4.9 (2026-12-02)
+
+> Presenter buttons do more, set up Kriya One from the command line, one approval for a whole vocabulary list, and a lighter, more accurate speech model on PCs with a capable GPU.
+
+### Voice
+
+- **Parakeet 110M** is picked automatically on a PC with a capable GPU: lighter and more accurate, and numbers are
+  written as digits.
+- A voice message that wasn't sent says why in plain words, with Resend.
+- On a presenter, **hold Talk to speak**, hold ▼ for review mode and hold ▲ to repeat the last reply.
+
+### Workers & engines
+
+- Workers on a machine with a second Kriya Host report back when they finish.
+- Auto-compaction of long conversations is a setting, for the assistant and for its workers.
+- Antigravity's sign-in is seen at once after an update.
+- Services that answer on their own health path (for example `/ready`) no longer show as down.
+
+### Browser & devices
+
+- A presenter clicker's presses reach the panel on screen after a restart.
+
+### Security
+
+- **One approval for a whole vocabulary list**, with a tick box per word; right after reading untrusted content each
+  word still asks on its own.
+- Kriya One's settings opened in the assistant's own browser are read-only, and say so.
+
+### Install
+
+- Set up vocabulary, name and brand, host ports and Kriya Host join codes with the `kriya-one` command, without
+  clicking.
+- The installer no longer refuses a port that another address of the machine uses, and says who holds a taken port.
+- The "Kriya One Server" control app shows the setup code until setup is done.
+
+## 0.4.8 (2026-12-02)
+
+> The first public release, open source under Apache 2.0: works on a Mac from the first run, a "Kriya One Server" control app, better speech-to-text in the browser, and images on ghcr.io/trueskillacademy/kriya-one.
+
+### Voice
+
+- Four English speech-to-text models in the browser, lightest first, with **Automatic** picking the right one for your
+  computer.
+- Heavy speech models go easier on the page, with a hint when one is too slow here.
+- OpenAI-compatible speech-to-text servers work (faster-whisper-server, speaches, vLLM and similar).
+
+### Workers & engines
+
+- The assistant's instructions are less than half as long and contain only what applies to your setup.
+- Claude Code and Antigravity are installed the first time you need them, with progress and Retry.
+
+### Browser & devices
+
+- The assistant's web browser declines cookie banners, closes pop-ups in the way and follows sign-in and payment
+  windows.
+- Holding ▼ / ▲ on a presenter cancels or repeats, also on presenters that repeat a key while held.
+
+### Security
+
+- Open source under the Apache License 2.0, with the licences of everything in the image documented.
+- No setup code on the machine Kriya One runs on; another device on the network still needs it.
+- Two Kriya Ones on one machine no longer sign each other out.
+
+### Install
+
+- On a Mac the setup survives the restart, and an install stuck on 0.4.7 heals by running the install command again.
+- **The same install command updates in place** and keeps your settings, with a cheat sheet of commands at the end.
+- **"Kriya One Server"**, a control app on the desktop: status, open, start, stop, update, logs, roll back.
+- Images come from ghcr.io/trueskillacademy/kriya-one; existing installs move there by themselves.
+
+## 0.4.7 (2026-12-01)
+
+> One Engines card, a desktop shortcut and "install as an app", Computer control per machine, and Codex and Antigravity workers on joined machines.
+
+### Voice
+
+- Voice servers can be listed, added and tested from the `kriya-one` command.
+- When a voice server is down, the browser's own voice stands in.
+- The browser voice loads faster.
+
+### Workers & engines
+
+- Settings → Engines is one card: every engine with its model, sign-in and usage.
+- Codex and Antigravity workers can run on machines joined with Kriya Host; Settings shows what each machine can run.
+- Modern Web Guidance comes pre-installed, so the web pages the assistant builds follow current best practice.
+
+### Browser & devices
+
+- A **Computer control** switch per machine lets the assistant use that machine's desktop.
+- An air mouse's click is Talk on macOS and Windows too; a clicker-only computer joins without Node.js.
+
+### Security
+
+- Computer control is off by default on every machine.
+
+### Install
+
+- A shortcut on the desktop and in the app list, and "Install Kriya One as an app" offered once after setup.
+
+## 0.4.6 (2026-11-30)
+
+> A new Settings layout, a calmer panel without jitter, and steadier pages on a changing network.
+
+### Browser & devices
+
+- **A new Settings layout**: sections on the left (chips on a phone), cards in a grid, and every result shown next to
+  the button you pressed.
+- A save state in the header: saved, saving, unsaved or error.
+- Workers as a list with filters (running, waiting, done, failed) and a detail view.
+- A page that loads during a network change still draws; screen readers hear each result once.
+
+### Security
+
+- Settings is back under the panel's strict security policy.
+
+## 0.4.5 (2026-11-30)
+
+> Choose which engine does what, the assistant hands long jobs to workers and stays free for you, and every destructive action asks first.
+
+### Workers & engines
+
+- Settings → Engines lists every engine in Kriya One and on each joined machine.
+- **Workers use by default**: an engine and a model per kind of task (coding, research, images, routine jobs).
+- Coding, research and long jobs go to a worker, so the assistant stays free to talk to you.
+
+### Voice
+
+- **Esc cancels a recording** from anywhere.
+- The title bar says plainly when speech recognition or a voice server is down.
+
+### Browser & devices
+
+- An air mouse's click is Talk on Linux.
+
+### Security
+
+- Every destructive action (removing a service, a machine, a phone, a secret, a skill) asks first.
+
+## 0.4.4 (2026-11-30)
+
+> A calmer top bar, Talk as the mic in the message box, and voice models that are ready by the end of setup.
+
+### Voice
+
+- The voice models download and warm up during setup, with their progress.
+- **Talk is the mic in the message box**, next to Send.
+- "Stop when I stop talking" is off by default for new installs.
+
+### Workers & engines
+
+- The engine chip shows the engine's logo and a short name.
+
+### Browser & devices
+
+- The live view of the assistant's web browser says why when there is no sound.
+
+### Security
+
+- A show-password eye on every password field.
+
+## 0.4.3 (2026-11-30)
+
+> Several Kriya Ones on one Windows machine, Help inside the app, spoken replies that start sooner, and "make this an audio file".
+
+### Voice
+
+- Spoken replies start from the first phrase instead of the whole first sentence.
+- "Make this an audio file": the assistant turns a text into a spoken audio file.
+
+### Browser & devices
+
+- **Help inside the app**: a Help button with ten Getting started steps and the full guide, offline.
+
+### Install
+
+- Windows catches up: several Kriya Ones on one machine, each with its own name, port and colour, and HTTPS through
+  Tailscale.
+
+## 0.4.2 (2026-11-29)
+
+> Several Kriya Ones on one machine, each a separate person's private assistant, and a local model with no cloud account.
+
+### Workers & engines
+
+- **A local model is an engine at first run**, with no sign-in and no cloud account.
+
+### Security
+
+- Each Kriya One on a machine keeps its own files and settings; no business details in the defaults.
+
+### Install
+
+- **Several Kriya Ones on one machine**, each with its own ports, name and colour; `kriya-one list` shows them all.
+- A container made by hand can be adopted, and a local model can be set up by the installer.
+
+## 0.4.1 (2026-11-29)
+
+> Kriya One as an installed app, Kriya Host joins a machine with one command, and the kriya-one command.
+
+### Workers & engines
+
+- The engine and its usage quota are shown in the header.
+
+### Browser & devices
+
+- As an installed app: full screen, an optional hidden title bar, and settings that save after a restart.
+- **Join a machine with one command** through npx, and a clicker bridge for presenters.
+
+### Install
+
+- **The `kriya-one` command** (open, status, update, logs and more), and Settings → System with Check for updates.
+
+## 0.4.0 (2026-11-29)
+
+> Public downloads with a one-line installer for Linux, macOS and Windows, voice in your own browser, models and services in one place, and skills.
+
+### Voice
+
+- **Speech-to-text and speech run in your own browser** (WebGPU), with a vocabulary of words to recognise and a
+  minimum mic level for hands-free.
+
+### Workers & engines
+
+- Settings → Models & services: local models and voice servers in one list.
+- **Skills**: Kriya keeps how it does a recurring job as a skill you can see, switch off and edit.
+- File search across your shared files; Antigravity's models and usage limits are shown.
+
+### Browser & devices
+
+- Settings in categories with search; Kriya One can reach the devices on your home network.
+
+### Install
+
+- **A one-line installer** for Linux, macOS, Windows (PowerShell) and WSL2, with checksums.
