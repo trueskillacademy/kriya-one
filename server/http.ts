@@ -446,7 +446,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       if (!ok) return void res.writeHead(303, { location: '/login?failed=1' }).end();
       return setAuthCookie(res);
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': panelAuth.LOGIN_CSP + panelAuth.frameAncestors() });
     return void res.end(renderLogin(undefined, loginNotice(url)));
   }
   // The canvas token's viewer, or the cookie's (never on a request an opaque-origin page made: canvasorigin.ts).
@@ -496,7 +496,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // UI
   if (p === '/' || p === '/index.html') return sendIndex(res, req, canvasOrigin.meta({ offset: config.canvasPort ? config.canvasPort - config.port : 0, url: config.canvasUrl || null }));
   // The kit's gallery (web/kit/README.md): signed in only, like the panel.
-  if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP }).end(renderKit());
+  if (p === '/kit' && side === 'panel' && !entered) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': panelAuth.PANEL_CSP + panelAuth.frameAncestors() }).end(renderKit());
   if (p.startsWith('/ui/')) {
     const f = inside(paths.web, p.slice(4));
     if (!f) throw new HttpError(404, 'not found');

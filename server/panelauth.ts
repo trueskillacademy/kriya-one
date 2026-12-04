@@ -62,13 +62,16 @@ export function panelPage(req: http.IncomingMessage, html: string): { html: stri
 
 /**
  * Who may frame the panel page (red team 0.4.11): UPA_FRAME_ANCESTORS, e.g. "'self' https://launchpad.example:18800"
- * (the launchpad's origins). Unset: no frame-ancestors (the launchpad frames the panel from an origin this server
- * doesn't know); web/panelauth.js then drops the token of a panel framed deeper than one level or by its own canvas
- * origin. Sources other than 'self', 'none' and plain origins are left out.
+ * (the launchpad's origins). Sources other than 'self', 'none' and plain origins are left out.
+ * Unset: Kriya One without a launchpad (KRIYA_MODE=one, no UPA_LAUNCHPAD_URL: the Kriya apps load it top level)
+ * gets 'self' (M6: no page on another port of the host frames it at all); the multi-agent panel gets none (the
+ * launchpad frames it from an origin this server doesn't know), and web/panelauth.js then drops the token of a panel
+ * framed deeper than one level or by its own canvas origin.
  */
-export function frameAncestors(env = process.env): string {
+export function frameAncestors(env: NodeJS.ProcessEnv = process.env): string {
   const list = String(env.UPA_FRAME_ANCESTORS ?? '').split(/\s+/).filter((s) => s === "'self'" || s === "'none'" || /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(s));
-  return list.length ? `; frame-ancestors ${list.join(' ')}` : '';
+  if (list.length) return `; frame-ancestors ${list.join(' ')}`;
+  return env.KRIYA_MODE === 'one' && !env.UPA_LAUNCHPAD_URL ? "; frame-ancestors 'self'" : '';
 }
 
 // web/kit/bootguard.js goes INTO the page (renderIndex, renderOne): a guard loaded as a file of its own is lost with
@@ -83,6 +86,20 @@ export const BOOTGUARD_HASH = `sha256-${crypto.createHash('sha256').update(BOOTG
 // script but the boot guard above, no handler, eval, blob: or data: script), and scriptGate keeps a canvas page's
 // own files out of it.
 export const PANEL_CSP = `script-src 'self' '${BOOTGUARD_HASH}'; object-src 'none'; base-uri 'self'; img-src 'self' data: blob:`;
+
+/**
+ * The CSP of a static page of web/ with inline scripts of its own (the sign-in page): its scripts by their hashes,
+ * read from the template (no placeholder is ever inside a script there), so nothing injected into the page runs.
+ */
+export function staticPageCsp(file: string): string {
+  const html = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', file), 'utf8');
+  const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => {
+    if (m[1].includes('{{')) throw new Error(`web/${file}: a placeholder inside an inline script`);
+    return `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`;
+  });
+  return `script-src 'self' ${hashes.join(' ')}; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data: blob:`;
+}
+export const LOGIN_CSP = staticPageCsp('login.html');
 
 const SCRIPT_DEST = new Set(['script', 'worker', 'sharedworker', 'serviceworker', 'audioworklet', 'paintworklet']);
 const PANEL_CODE = /^\/(ui|vendor)\//;
