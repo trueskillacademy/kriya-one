@@ -8,7 +8,7 @@ import { config, paths } from './config.ts';
 import * as engineInstall from './engineinstall.ts';
 import { localEnv, seedScript } from './localproto.ts';
 import * as svc from './oneservices.ts';
-import { KEY_ENV, OPENCODE_ENV, OPENCODE_SIZE, OPENCODE_VERSION, OpenCodeParser, opencodeConfig, REASONING, runArgs } from './opencodeproto.ts';
+import { KEY_ENV, OPENCODE_ENV, OPENCODE_NPM, OPENCODE_SIZE, OPENCODE_VERSION, OpenCodeParser, opencodeConfig, REASONING, runArgs } from './opencodeproto.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // Kriya One EN1: open-source engines = a harness × a model endpoint (Settings → Assistant → Engines → Open source).
@@ -94,7 +94,7 @@ export const HARNESS = {
     by: 'Anomaly (formerly SST)',
     cli: 'opencode' as engineInstall.CliId,
     licence: 'MIT',
-    src: `npm opencode-ai ${OPENCODE_VERSION} (+ its native package for linux-arm64 / x64)`,
+    src: `npm ${OPENCODE_NPM} ${OPENCODE_VERSION} (OpenCode V2, + its native package for linux-arm64 / x64)`,
     link: 'https://github.com/anomalyco/opencode',
     apis: ['openai', 'anthropic'],
     knobs: ['temperature', 'reasoning'],
@@ -488,7 +488,7 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
     } else {
       fs.mkdirSync(path.dirname(env.OPENCODE_CONFIG!), { recursive: true });
       fs.writeFileSync(env.OPENCODE_CONFIG!, JSON.stringify(opencodeConfig({ baseUrl: r.api === 'anthropic' ? `${r.anthropicUrl}/v1` : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: e.temperature ?? null }), null, 2), { mode: 0o640 });
-      const o = await run(config.opencodeBin, [...runArgs({ reasoning: e.reasoning }), '--', TEST_PROMPT], env, cwd, 240_000);
+      const o = await run(config.opencodeBin, [...runArgs({ modelId: r.modelId, reasoning: e.reasoning }), '--', TEST_PROMPT], env, cwd, 240_000);
       const p = new OpenCodeParser();
       for (const l of o.out.split('\n')) p.feed(l);
       const ok = o.code === 0 && !p.failed && !!p.lastText;
@@ -510,6 +510,46 @@ const short = (s: unknown, n: number) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+
+// ---------------------------------------------------------------- Test a model (My models → Test)
+
+/** Does the model call a tool it is given, over the OpenAI Chat API? (Anthropic-only models: svc.llmCheck.) */
+export async function openaiToolCheck(url: string, token: string | undefined, model: string, fetcher: typeof fetch = fetch): Promise<{ ok: boolean; note: string; ms: number; tps: number | null }> {
+  const t0 = performance.now();
+  const tool = { type: 'function', function: { name: 'get_time', description: 'The current time in a time zone.', parameters: { type: 'object', properties: { zone: { type: 'string', description: 'An IANA time zone, e.g. UTC' } }, required: ['zone'] } } };
+  try {
+    const r = await fetcher(`${openaiUrl(url)}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ model, max_tokens: 1024, tools: [tool], messages: [{ role: 'user', content: 'What time is it in UTC? Use the get_time tool.' }] }), signal: AbortSignal.timeout(120_000) });
+    const j: any = await r.json().catch(() => null);
+    const ms = Math.round(performance.now() - t0);
+    const out = Number(j?.usage?.completion_tokens) || 0;
+    const tps = out && ms ? Math.round((out / ms) * 1000) : null;
+    if (!r.ok) return { ok: false, note: `a request with a tool failed (HTTP ${r.status})`, ms, tps };
+    const used = (j?.choices?.[0]?.message?.tool_calls ?? []).some((c: any) => c?.function?.name === 'get_time');
+    return { ok: used, note: used ? 'it called a tool when asked' : 'it answered without calling the tool it was given: coding agents need a model with good tool calling', ms, tps };
+  } catch (e) {
+    return { ok: false, note: `a request with a tool failed (${(e as Error).message})`, ms: Math.round(performance.now() - t0), tps: null };
+  }
+}
+
+/** My models → Test: reachable, its APIs and context (the probe, kept on it), and tool calling. */
+export async function testModel(id: string) {
+  const m = llm(id);
+  if (!m) throw new OssError(`no model ${id}`, 404);
+  const probe = await svc.test(id);
+  const cur = llm(id)!;
+  const a = apisOf(cur);
+  let tools: { ok: boolean; note: string } | null = null;
+  let tps: number | null = null;
+  if (probe.ok && cur.model) {
+    if (a?.openai) {
+      const t = await openaiToolCheck(cur.url, cur.token, cur.model);
+      tools = { ok: t.ok, note: t.note };
+      tps = t.tps;
+    } else if (a?.anthropic) tools = (await svc.llmCheck(cur.typed, cur.token, cur.model)).tools;
+  }
+  const parts = probe.ok ? [`${cur.model || 'its model'} answered`, cur.context ? `${Math.round(cur.context / 1024)}k context` : null, styleOf(cur) ? { both: 'OpenAI + Anthropic APIs', openai: 'OpenAI API', anthropic: 'Anthropic API' }[styleOf(cur)!] : null, a?.responses === true ? 'Responses API too' : a?.responses === false ? 'no Responses API (Codex can’t use it)' : null, tps ? `${tps} tok/s` : null, tools ? (tools.ok ? 'tool calling works' : tools.note) : null].filter(Boolean) : [];
+  return { ok: probe.ok && (tools?.ok ?? true), text: probe.ok ? `${parts.join(' · ')}.` : probe.error ?? probe.notes.join('; ') ?? 'it didn’t answer', probe, tools, tps, model: modelView(cur) };
+}
 
 // ---------------------------------------------------------------- the master's CLAUDE.md and list_engines
 
@@ -560,6 +600,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     const mm = p.match(/^\/api\/one\/oss\/models\/([a-z][a-z0-9_-]{0,31})$/);
     if (mm && method === 'DELETE') return removeModel(mm[1]!), ctx.json(res, 200, view()), true;
+    const mt = p.match(/^\/api\/one\/oss\/models\/([a-z][a-z0-9_-]{0,31})\/test$/);
+    if (mt && method === 'POST') return ctx.json(res, 200, { result: await testModel(mt[1]!), ...view() }), true;
     const em = p.match(/^\/api\/one\/oss\/engines\/([^/]{1,140})(?:\/(test))?$/);
     if (em) {
       const id = decodeURIComponent(em[1]!);

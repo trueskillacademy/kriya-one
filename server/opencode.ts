@@ -110,7 +110,7 @@ export class OpenCodeSession {
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
-        const cmd = turnScript({ bin: config.opencodeBin, dir: this.dir, cwd: spec.cwd, sessionId: rec.threadId ?? null, reasoning: w.reasoning });
+        const cmd = turnScript({ bin: config.opencodeBin, dir: this.dir, cwd: spec.cwd, modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning });
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();

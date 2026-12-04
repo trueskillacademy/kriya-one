@@ -253,3 +253,138 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #telegram .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 #telegram .pairbox li > .row { margin-block: 6px; }
 #telegram input[type='checkbox'][switch]:focus-visible { outline: 3px solid var(--ts-primary); outline-offset: 3px; }
+
+/* EN1 · Engines → Open source (cards/ossengines.js): open-source engines = a harness × a model endpoint. From the
+   clickable mockup (job en1-engines/mockup), brand tokens only. */
+/* The Engines card's three tabs (the kit draws them); a pane is the same grid as today's. */
+#engines .k-tabpanel { padding-top: 8px; }
+.eng-group-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 8px; }
+.eng-group-h h3 { margin: 0; }
+.eng-group-h .sp { flex: 1; }
+
+/* An open-source engine's row: the harness × model pair under its name. */
+.eng-pair { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 6px; gap: 6px; font: 400 12.5px/1.4 var(--ts-font-mono); color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.eng-pair .x { color: var(--ts-accent-text, var(--ts-accent)); font-weight: 600; }
+li.eng-row[data-enabled="false"] { background: color-mix(in srgb, var(--ts-surface-sunken) 60%, transparent); }
+li.eng-row[data-enabled="false"] .eng-toggle > span:first-of-type { color: var(--ts-text-muted); }
+.eng-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: 22px; padding: 8px 10px; border-radius: var(--ts-radius-md, 10px); font-size: 13px; }
+.eng-fix[data-tone="warn"] { background: var(--ts-warning-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-warning) 35%, transparent); }
+.eng-fix[data-tone="down"] { background: var(--ts-danger-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-danger) 35%, transparent); }
+.eng-fix[data-tone="info"] { background: var(--ts-info-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-info) 35%, transparent); }
+.eng-fix > span { flex: 1 1 220px; min-width: 0; }
+.eng-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.eng-acts .sp { flex: 1; }
+.kinds { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 0; margin: 0; padding: 0; min-width: 0; }
+.kinds legend { float: left; padding: 0; margin-inline-end: 4px; font-size: 13px; font-weight: 600; }
+button.kind {
+  height: 30px; padding: 0 10px; font-size: 12.5px; font-weight: 500; border-radius: var(--ts-radius-full, 999px);
+  &[aria-pressed="true"] { border-color: var(--ts-primary); background: var(--ts-primary-tint); color: var(--ts-primary); font-weight: 600; }
+  &[aria-pressed="true"]::before { content: "✓ "; }
+}
+@media (pointer: coarse) { button.kind { height: 44px; } }
+.result-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; font-size: 13px; }
+.result-line .pill.down { border-color: var(--ts-danger); color: var(--ts-danger); }
+
+/* The pending "use this engine for the assistant" bar under the list (as today's note). */
+.use-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--ts-primary); border-radius: var(--ts-radius-md, 10px); background: var(--ts-primary-tint); font-size: 13.5px; }
+.use-bar > span { flex: 1 1 260px; }
+
+/* ---------------------------------------------------------------- Open source: the explainer */
+.os-explainer {
+  display: grid; gap: 10px; padding: 14px; border: 1px dashed var(--ts-border-strong); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg);
+  & p { max-width: 80ch; }
+}
+.eq { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; font-size: 13px; }
+.eq > span.op { align-self: center; font: 600 18px/1 var(--ts-font-mono); color: var(--ts-accent-text, var(--ts-accent)); }
+.eq-box { display: grid; gap: 2px; padding: 8px 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface); min-width: 0; }
+.eq-box b { font-size: 13px; }
+.eq-box span { color: var(--ts-text-muted); font-size: 12px; }
+.eq-box.out { border-color: var(--ts-primary); }
+
+.os-step { display: grid; gap: 10px; }
+.os-step > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.os-step > header h3 { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+.os-step > header h3 .n { font: 500 12px/1 var(--ts-font-mono); color: var(--ts-accent-text, var(--ts-accent)); }
+.os-step > header .sp { flex: 1; }
+.os-cols { display: grid; gap: 18px; }
+@container card (min-width: 980px) { .os-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
+
+/* Harnesses: one tile each. */
+ul.harness-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+li.harness {
+  display: grid; gap: 6px; padding: 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-surface); min-width: 0;
+  &[data-state="installed"] { border-color: color-mix(in srgb, var(--ts-success) 40%, var(--ts-border)); }
+}
+.h-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.h-top b { font: 600 15px/1.3 var(--ts-font-sans); }
+.h-top .sp { flex: 1; }
+.h-facts { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 400 12px/1.5 var(--ts-font-mono); color: var(--ts-text-muted); }
+.h-facts a { color: inherit; }
+.h-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.h-prog { display: grid; gap: 4px; font-size: 12.5px; color: var(--ts-text-muted); }
+
+/* Progress bars (Modern Web Guidance: a native <progress>, custom-styled). */
+progress.dl {
+  appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 8px;
+  --progress-bar-radius: 1e5px; border-radius: var(--progress-bar-radius); background: var(--ts-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--ts-border);
+}
+progress.dl::-webkit-progress-bar { background: transparent; }
+progress.dl::-webkit-progress-value { background: var(--ts-primary); border-radius: var(--progress-bar-radius); transition: inline-size .3s; }
+progress.dl::-moz-progress-bar { background: var(--ts-primary); border-radius: var(--progress-bar-radius); }
+
+/* My models: one row each. */
+ul.model-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+li.model {
+  display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); min-width: 0;
+  &[data-down="true"] { border-color: color-mix(in srgb, var(--ts-danger) 45%, var(--ts-border)); }
+}
+.m-url { font: 400 12.5px/1.4 var(--ts-font-mono); color: var(--ts-text-muted); overflow-wrap: anywhere; }
+
+/* Create engine. */
+form.create { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); }
+form.create select, form.create input:not([type=range]):not([type=checkbox]):not([type=radio]) { background: var(--ts-surface); }
+.h-pick { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); border: 0; margin: 0; padding: 0; min-width: 0; }
+.h-pick legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.h-pick .choice { background: var(--ts-surface); padding: 10px; }
+.h-pick .choice > span { display: grid; gap: 2px; }
+.create-msg:empty { display: none; }
+.create-msg { padding: 8px 10px; border-radius: var(--ts-radius-sm, 6px); font-size: 13px; }
+.create-msg[data-tone="err"] { background: var(--ts-danger-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-danger) 35%, transparent); }
+.create-msg[data-tone="ok"] { background: var(--ts-success-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-success) 35%, transparent); }
+.range-row { display: flex; gap: 10px; align-items: center; }
+.range-row input[type=range] { flex: 1; accent-color: var(--ts-primary); }
+.range-row output { font: 500 13px/1 var(--ts-font-mono); min-width: 3ch; }
+label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+label.check input { width: 18px; height: 18px; accent-color: var(--ts-primary); margin: 0; }
+
+/* Workers: the spawn-worker engine picker, as the assistant and the panel see it. */
+.picker-mock { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); }
+.picker-mock select { background: var(--ts-surface); max-width: 520px; }
+pre.tool-call { margin: 0; padding: 10px 12px; border-radius: var(--ts-radius-sm, 6px); border: 1px solid var(--ts-border); background: var(--ts-surface); font: 12.5px/1.5 var(--ts-font-mono); overflow-x: auto; white-space: pre; }
+ul.pick-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+ul.pick-list li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border-radius: var(--ts-radius-sm, 6px); }
+ul.pick-list li[data-off="true"] { color: var(--ts-text-muted); }
+ul.pick-list li .grp { font: 500 11px/1 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ts-text-muted); }
+
+/* The Add / Edit model dialog (native modal <dialog>; the kit's look). */
+dialog.model-dlg {
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg, 14px);
+  background: var(--ts-surface); color: var(--ts-text); box-shadow: var(--ts-shadow-3);
+  & form { display: grid; gap: 12px; padding: 20px; margin: 0; }
+  & h1 { margin: 0; font: 700 18px/1.3 var(--ts-font-display); }
+  & .acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  & .acts .sp { flex: 1; }
+}
+dialog.model-dlg:modal { overscroll-behavior: contain; }
+dialog.model-dlg::backdrop { background: rgb(6 13 40 / .45); overflow: hidden; overscroll-behavior: contain; }
+@media (max-width: 520px) { dialog.model-dlg { margin: auto 0 0; width: 100vw; max-width: 100vw; border-radius: var(--ts-radius-lg, 14px) var(--ts-radius-lg, 14px) 0 0; } }
+
+@media (prefers-reduced-motion: reduce) { progress.dl::-webkit-progress-value { transition: none; } }
+
+/* A long open-source engine name wraps under its chevron, never over the chips. */
+.eng-toggle > span:first-of-type { min-width: 0; overflow-wrap: anywhere; }
+h3.eng-title > button.eng-toggle { flex-wrap: nowrap; align-items: flex-start; }
+h3.eng-title > button.eng-toggle svg { margin-top: 2px; }
+/* On a phone the explainer's sum reads top to bottom. */
+@container card (max-width: 560px) { .eq { flex-direction: column; } .eq > span.op { align-self: center; } }

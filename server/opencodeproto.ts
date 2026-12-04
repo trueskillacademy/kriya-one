@@ -6,18 +6,25 @@ import { type CodexEvent, type Followed } from './codexproto.ts';
 // version pinned here (engineinstall.ts), into the home volume. Kriya runs it only headless, one `opencode run` per
 // turn (`--session <id>` from the second), on the model endpoint of an open-source engine (ossengines.ts), with its
 // state in the worker's own folder and none of the user's own OpenCode config, plugins or Claude Code files.
-// Checked against 1.19.6 (4 Dec 2026): `--pure` and OPENCODE_DISABLE_DEFAULT_PLUGINS=1 keep it from installing
-// @opencode-ai/plugin (64 MB) into the config folder on its first run; the model's temperature is a model option
-// (`provider.<id>.models.<model>.options.temperature`, sent as `temperature`), its reasoning effort a variant
-// (`variants.<effort>.reasoningEffort`, picked with `--variant`, sent as `reasoning_effort`); MCP servers are
-// `mcp.<name>` {type: local, command: [...], environment} or {type: remote, url, headers}; the tools show as
-// `<server>_<tool>` in its events.
+// OpenCode V2 (npm @opencode/cli; V1 was opencode-ai, last 1.19.6 of 17 Nov 2026). Checked against 2.4.4 (4 Dec
+// 2026): `run --standalone` (a private server for the run, not V2's background service that would outlive the turn),
+// `--auto` (no permission prompts; opencode.json allows all too), `--format json` (the same events as V1: step_start,
+// tool_use, text, step_finish with tokens, error), `--session <id>` to continue, `--model provider/model#variant` (V1's
+// `--variant` and `--pure` are gone). The model's temperature is a model option (`provider.<id>.models.<model>.options
+// .temperature`), its reasoning effort a variant (`variants.<effort>.reasoningEffort`, sent as `reasoning_effort`); MCP
+// servers are `mcp.<name>` {type: local, command: [...], environment} or {type: remote, url, headers}. V2 calls MCP
+// tools in "code mode": one `execute` tool runs a script that calls `tools["<server>"].<tool>(…)` (V1: a
+// `<server>_<tool>` tool each); both are read here.
 
 /** The pinned release (bump per Kriya One release; engineinstall.ts installs exactly this). */
-export const OPENCODE_VERSION = '1.19.6';
-export const OPENCODE_PACKAGE = `opencode-ai@${OPENCODE_VERSION}`;
-/** Measured for 1.19.6: the npm download (opencode-ai + its native package for this machine) and the size installed. */
-export const OPENCODE_SIZE = { downloadMb: 78, installedMb: 203 };
+export const OPENCODE_VERSION = '2.4.4';
+export const OPENCODE_NPM = '@opencode/cli';
+export const OPENCODE_PACKAGE = `${OPENCODE_NPM}@${OPENCODE_VERSION}`;
+/**
+ * Measured for 2.4.4 (linux arm64 and x64): npm fetches @opencode/cli and its glibc and musl native packages (each
+ * tarball ≈ 125–130 MB); the binary is 261 MB (arm64) / 267 MB (x64) and the unused one is removed after the install.
+ */
+export const OPENCODE_SIZE = { downloadMb: 255, installedMb: 262 };
 /** turn.exit code the turn script writes when OpenCode is not installed. */
 export const EXIT_NO_OPENCODE = 88;
 /** The provider id the engine's endpoint gets in opencode.json, and the env var with its key. */
@@ -91,9 +98,10 @@ export function opencodeConfig(c: OpenCodeConfig): Record<string, unknown> {
 
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The argv after the binary for one turn: `run --pure --format json [--session id] [--variant r] -- <prompt>`. */
-export function runArgs(o: { sessionId?: string | null; reasoning?: string | null }): string[] {
-  return ['run', '--pure', '--format', 'json', ...(o.sessionId ? ['--session', o.sessionId] : []), ...(o.reasoning && (REASONING as readonly string[]).includes(o.reasoning) ? ['--variant', o.reasoning] : [])];
+/** The argv after the binary for one turn: `run --standalone --auto --format json [--session id] --model kriya/<model>[#r]`. */
+export function runArgs(o: { modelId: string; sessionId?: string | null; reasoning?: string | null }): string[] {
+  const variant = o.reasoning && (REASONING as readonly string[]).includes(o.reasoning) ? `#${o.reasoning}` : '';
+  return ['run', '--standalone', '--auto', '--format', 'json', ...(o.sessionId ? ['--session', o.sessionId] : []), '--model', `${PROVIDER}/${o.modelId}${variant}`];
 }
 
 /**
@@ -101,7 +109,7 @@ export function runArgs(o: { sessionId?: string | null; reasoning?: string | nul
  * env file): OpenCode must be installed (Download), it reads the prompt file as its message, writes its JSON events to
  * turn.jsonl, and the exit code goes last into turn.exit.
  */
-export function turnScript(o: { bin: string; dir: string; cwd: string; sessionId: string | null; reasoning?: string | null }): string {
+export function turnScript(o: { bin: string; dir: string; cwd: string; modelId: string; sessionId: string | null; reasoning?: string | null }): string {
   const d = sh(o.dir);
   const done = (code: string) => `echo ${code} > ${d}/turn.exit.tmp && mv -f ${d}/turn.exit.tmp ${d}/turn.exit`;
   return [
@@ -122,6 +130,7 @@ const short = (s: unknown, n: number) => {
 function toolOf(tool: string, input: any): { name: string; summary: string } {
   switch (tool) {
     case 'bash':
+    case 'shell':
       return { name: 'Bash', summary: `$ ${short(input?.command, 100)}` };
     case 'edit':
     case 'write':
@@ -137,6 +146,11 @@ function toolOf(tool: string, input: any): { name: string; summary: string } {
     case 'webfetch':
       return { name: 'WebFetch', summary: `Fetch ${short(input?.url ?? '', 100)}` };
   }
+  // V2's code mode: a script calling MCP tools.
+  if (tool === 'execute') {
+    const calls = codeCalls(input?.code);
+    return { name: 'Execute', summary: calls.length ? calls.map(([s, t]) => `${s}.${t}`).join(', ') : short(input?.code, 100) };
+  }
   // An MCP tool: <server>_<tool> (the server's name has no "_": Kriya's tool slugs use "-").
   const i = tool.indexOf('_');
   if (i > 0) {
@@ -147,6 +161,14 @@ function toolOf(tool: string, input: any): { name: string; summary: string } {
     return { name: `mcp__${server}__${name}`, summary: `${server}.${name}` };
   }
   return { name: tool, summary: tool };
+}
+
+/** The MCP calls in a V2 `execute` script: [server, tool] for each `tools["server"].tool(` (or tools.server.tool). */
+export function codeCalls(code: unknown): [string, string][] {
+  if (typeof code !== 'string') return [];
+  const out: [string, string][] = [];
+  for (const m of code.matchAll(/\btools\s*(?:\[\s*["'`]([^"'`]+)["'`]\s*\]|\.\s*([A-Za-z_$][\w$]*))\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*["'`]([^"'`]+)["'`]\s*\])\s*\(/g)) out.push([m[1] ?? m[2]!, m[3] ?? m[4]!]);
+  return out;
 }
 
 /** Follows one turn's `opencode run --format json` events (one JSON object per line). */
@@ -184,6 +206,7 @@ export class OpenCodeParser {
           const server = t.name.split('__')[1]!;
           this.mcpCalls[server] = (this.mcpCalls[server] ?? 0) + 1;
         }
+        if (part.tool === 'execute' && (part.state?.status === 'completed' || part.state?.status === 'error')) for (const [server] of codeCalls(part.state?.input?.code)) this.mcpCalls[server] = (this.mcpCalls[server] ?? 0) + 1;
         const id = String(part.callID ?? part.id ?? '');
         out.push({ kind: 'tool', id, ...t });
         const st = part.state?.status;

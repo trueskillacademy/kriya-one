@@ -6,7 +6,7 @@ import { AGY_VERSION, installLines } from './agyproto.ts';
 import { CLAUDE_CODE_VERSION, compareVersions, parseVersion } from './claudecode.ts';
 import { CODEX_PACKAGE, CODEX_VERSION } from './codexproto.ts';
 import { config, paths } from './config.ts';
-import { OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
+import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
@@ -19,7 +19,7 @@ import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 //   claude  npm install -g @anthropic-ai/claude-code@<CLAUDE_CODE_VERSION>   → $NPM_CONFIG_PREFIX (~/.npm-global)
 //   agy     Google's official download (the installer's tar.gz, pinned, sha512-checked: agyproto.ts) → ~/.local/bin
 //   codex   Apache-2.0, in the image (/usr/local/bin/codex); installed like claude only when it is missing.
-//   opencode  MIT, not in the image (EN1): npm install -g opencode-ai@<OPENCODE_VERSION> (its native package for this
+//   opencode  MIT, not in the image (EN1): npm install -g @opencode/cli@<OPENCODE_VERSION> (V2) (its native package for this
 //           machine comes with it) only when the user presses Download (Settings → Engines → Open source); Uninstall
 //           removes it. Never installed at start by itself (ensureAtStart leaves it out).
 // Everything runs as the session user (`agent`, whose home is the volume /home/agent). Offline: a clear message, and
@@ -96,7 +96,12 @@ export const SPECS: Record<CliId, Spec> = {
     licence: `MIT: not in the image, downloaded when you ask (about ${OPENCODE_SIZE.downloadMb} MB, ${OPENCODE_SIZE.installedMb} MB installed)`,
     host: 'registry.npmjs.org',
     target: () => path.join(npmPrefix(), 'bin', 'opencode'),
-    script: () => `echo "Downloading OpenCode ${OPENCODE_VERSION} from npm…"\n${npm(OPENCODE_PACKAGE)}`,
+    // Its postinstall links the native binary for this machine into bin/ (allowed by name: npm 11 asks); npm also
+    // fetches the other libc's native package, which nothing uses: removed (≈ 245 MB).
+    script: () => {
+      const dir = `${npmPrefix()}/lib/node_modules/${OPENCODE_NPM}`;
+      return `echo "Downloading OpenCode ${OPENCODE_VERSION} from npm…"\n${npm(OPENCODE_PACKAGE).replace('npm install -g ', `npm install -g --allow-scripts=${OPENCODE_NPM} `)}\nfor d in ${q(dir)}/node_modules/@opencode/cli-*; do [ -d "$d" ] && ! [ "$d/bin/opencode" -ef ${q(dir)}/bin/opencode.exe ] && rm -rf "$d"; done; true`;
+    },
   },
   agy: {
     label: 'Antigravity CLI',
@@ -340,7 +345,7 @@ export async function ensureAtStart(o: { engine: string; workerEngines: string[]
 export async function uninstall(id: CliId): Promise<CliStatus> {
   if (!ON_DEMAND.includes(id)) throw new Error(`${SPECS[id].label} comes with Kriya One: it is not uninstalled here`);
   if (running.has(id)) throw new Error(`${SPECS[id].label} is being installed: wait for it to finish`);
-  const pkg = id === 'opencode' ? 'opencode-ai' : id;
+  const pkg = id === 'opencode' ? OPENCODE_NPM : id;
   const env = { ...scrubbedEnv(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix() };
   const c = asSessionUser('bash', ['-c', `npm uninstall -g --no-audit --no-fund --prefix ${q(npmPrefix())} ${q(pkg)}`], env);
   await new Promise<void>((resolve) => {

@@ -111,7 +111,7 @@ test('status: ready, harness not installed, needs the Responses API, unreachable
   // Codex on an endpoint without /v1/responses: shown as such, with the hint.
   assert.equal(st('codex·qwen3-coder-30b-a3b-instruct'), 'needs-responses');
   assert.match(oss.statusOf(oss.get('codex·qwen3-coder-30b-a3b-instruct')!).why!, /Responses API .* use OpenCode for this model/);
-  fs.writeFileSync(path.join(BIN, 'opencode'), '#!/bin/sh\necho 1.19.6\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(BIN, 'opencode'), '#!/bin/sh\necho 2.4.4\n', { mode: 0o755 });
   assert.equal(st('opencode·inkling-2-mini'), 'ready');
   svc.get(chatonly)!.lastCheck = { ok: false, ms: 3, at: new Date().toISOString(), error: 'connection refused' };
   assert.equal(st('opencode·qwen3-coder-30b-a3b-instruct'), 'model-unreachable');
@@ -167,10 +167,25 @@ test("OpenCode's opencode.json: the endpoint, the model's settings, upa and gort
   assert.deepEqual(c.mcp['code-graph'], { type: 'local', command: ['sh', '/t/run.sh'], environment: { HOME: '/g' }, enabled: true });
   assert.equal(c.mcp['bad name;'], undefined);
   assert.equal(proto.opencodeConfig({ baseUrl: 'http://x/v1', api: 'anthropic', modelId: 'm' }).provider && (proto.opencodeConfig({ baseUrl: 'http://x/v1', api: 'anthropic', modelId: 'm' }) as any).provider.kriya.npm, '@ai-sdk/anthropic');
-  assert.deepEqual(proto.runArgs({ sessionId: 'ses_1', reasoning: 'high' }), ['run', '--pure', '--format', 'json', '--session', 'ses_1', '--variant', 'high']);
-  assert.deepEqual(proto.runArgs({ reasoning: 'evil; rm' }), ['run', '--pure', '--format', 'json']);
-  const t = proto.turnScript({ bin: 'opencode', dir: '/s/w', cwd: '/work', sessionId: null, reasoning: null });
-  assert.match(t, /'opencode' 'run' '--pure' '--format' 'json' -- "\$\(cat '\/s\/w'\/prompt\.txt\)" < \/dev\/null > '\/s\/w'\/turn\.jsonl/);
+  // V2 (2.4.4): a private server per run, no prompts, the variant in --model.
+  assert.deepEqual(proto.runArgs({ modelId: 'Inkling-2-Mini', sessionId: 'ses_1', reasoning: 'high' }), ['run', '--standalone', '--auto', '--format', 'json', '--session', 'ses_1', '--model', 'kriya/Inkling-2-Mini#high']);
+  assert.deepEqual(proto.runArgs({ modelId: 'm', reasoning: 'evil; rm' }), ['run', '--standalone', '--auto', '--format', 'json', '--model', 'kriya/m']);
+  const t = proto.turnScript({ bin: 'opencode', dir: '/s/w', cwd: '/work', modelId: 'm', sessionId: null, reasoning: null });
+  assert.match(t, /'opencode' 'run' '--standalone' '--auto' '--format' 'json' '--model' 'kriya\/m' -- "\$\(cat '\/s\/w'\/prompt\.txt\)" < \/dev\/null > '\/s\/w'\/turn\.jsonl/);
+  assert.equal(proto.OPENCODE_PACKAGE, '@opencode/cli@2.4.4');
+});
+
+test("OpenCode V2's code mode (2.4.4, a real run): MCP calls inside `execute` scripts are counted by server", () => {
+  assert.deepEqual(proto.codeCalls('const a = await tools["code-graph"].get_repo_outline({}); await tools.upa.progress({text:"x"}); tools[\'code-graph\']["search_symbols"]({q:1})'), [['code-graph', 'get_repo_outline'], ['upa', 'progress'], ['code-graph', 'search_symbols']]);
+  assert.deepEqual(proto.codeCalls('return await search({ query: "code-graph" })'), []);
+  const lines = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'opencode2-run.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const p = new proto.OpenCodeParser();
+  const ev = lines.flatMap((l) => p.feed(l));
+  assert.ok(p.completed);
+  assert.ok(ev.some((e) => e.kind === 'tool' && e.name === 'Bash'), 'V2 "shell" is Bash');
+  assert.ok(ev.some((e) => e.kind === 'tool' && e.name === 'Execute' && /code-graph\.get_repo_outline/.test(e.summary)));
+  assert.equal(p.mcpCalls['code-graph'], 1);
+  assert.ok(p.usage!.input_tokens > 50_000 && p.usage!.output_tokens > 500);
 });
 
 test("OpenCode's JSON events (1.19.6, a real run with gortex): text, tools, MCP calls by server, tokens", () => {
