@@ -82,6 +82,15 @@ func TestGuardSeccompFilter(t *testing.T) {
 		{"socket AF_INET6 dgram, limited", false, "off", tb.socket, []uint64{10, 2}, retEPERM},
 		{"socket AF_INET dgram, full", false, "full", tb.socket, []uint64{2, 2}, retAllow},
 		{"socket AF_NETLINK", false, "off", tb.socket, []uint64{16, 3}, retAllow},
+		// Red team 0.4.11 (redteam-0411): Landlock's network rules cover TCP only; MPTCP and SCTP sockets got past them.
+		{"socket AF_INET stream tcp", false, "model", tb.socket, []uint64{2, 1 | 0x80000, 6}, retAllow},
+		{"socket AF_INET6 stream", false, "off", tb.socket, []uint64{10, 1, 0}, retAllow},
+		{"socket AF_INET stream MPTCP, limited", false, "model", tb.socket, []uint64{2, 1, 262}, retEPERM},
+		{"socket AF_INET6 stream MPTCP|cloexec, limited", false, "off", tb.socket, []uint64{10, 1 | 0x80000, 262}, retEPERM},
+		{"socket AF_INET stream SCTP, limited", false, "model", tb.socket, []uint64{2, 1, 132}, retEPERM},
+		{"socket AF_INET seqpacket SCTP, limited", false, "model", tb.socket, []uint64{2, 5, 132}, retEPERM},
+		{"socket AF_INET raw, limited", false, "model", tb.socket, []uint64{2, 3, 1}, retEPERM},
+		{"socket AF_INET stream MPTCP, full", false, "full", tb.socket, []uint64{2, 1, 262}, retAllow},
 	} {
 		p, err := seccompFilter(&guardPlan{Network: tc.network}, tc.inBwrap)
 		if err != nil {
@@ -217,6 +226,38 @@ func TestGuardLandlockNetwork(t *testing.T) {
 	out = guardRun(t, f, &GuardPolicy{Mode: "guard", Network: "full"}, fmt.Sprintf(`%s fakefetch %s`, exe, other.URL))
 	if !strings.Contains(out, "OTHER-REACHED") {
 		t.Errorf("network full:\n%s", out)
+	}
+}
+
+// Red team 0.4.11 (redteam-0411): an MPTCP socket (IPPROTO_MPTCP 262, a stream socket Landlock's TCP rules don't
+// cover) reached a host that is not on the allow-list, past the proxy, under a "model" or "off" network.
+func TestGuardLandlockMPTCP(t *testing.T) {
+	f := newGuardFixture(t)
+	needLandlock(t)
+	if b, _ := os.ReadFile("/proc/sys/net/mptcp/enabled"); strings.TrimSpace(string(b)) != "1" {
+		t.Skip("MPTCP is off on this machine")
+	}
+	ip := lanIP(t)
+	ln, err := net.Listen("tcp", ip+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "OTHER-REACHED") }))
+	s.Listener = ln
+	s.Start()
+	t.Cleanup(s.Close)
+	hp := strings.TrimPrefix(s.URL, "http://")
+	exe := exePath()
+	// Unguarded, the helper does reach it (so a refusal below is the guard's).
+	if out, _ := exec.Command(exe, "fakemptcp", hp).CombinedOutput(); !strings.Contains(string(out), "OTHER-REACHED") {
+		t.Skipf("MPTCP doesn't connect here even unguarded: %s", out)
+	}
+	for _, network := range []string{"model", "off"} {
+		out := guardRun(t, f, &GuardPolicy{Mode: "guard", Network: network, Hosts: []string{"127.0.0.1:9"}}, fmt.Sprintf(`%s fakemptcp %s`, exe, hp))
+		t.Log(network, out)
+		if strings.Contains(out, "OTHER-REACHED") || !strings.Contains(out, "MPTCP-ERROR") {
+			t.Errorf("network %s: an MPTCP socket got past the guard:\n%s", network, out)
+		}
 	}
 }
 

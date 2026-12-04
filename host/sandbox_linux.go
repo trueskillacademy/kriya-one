@@ -410,7 +410,7 @@ var scTable = map[string]scNums{
 
 // seccompFilter: the guard's filter. Always: the syscalls above and the terminal-injection ioctls (TIOCSTI,
 // TIOCLINUX) fail with EPERM. With Landlock and a limited network (inBwrap false): new unix sockets (no path ones
-// can be hidden from Landlock) and UDP sockets too.
+// can be hidden from Landlock) and any inet socket but plain TCP (UDP, MPTCP, SCTP, raw) too.
 func seccompFilter(pl *guardPlan, inBwrap bool) ([]sockFilter, error) {
 	t, ok := scTable[runtime.GOARCH]
 	if !ok {
@@ -439,7 +439,12 @@ func seccompFilter(pl *guardPlan, inBwrap bool) ([]sockFilter, error) {
 		// socket(AF_UNIX, …): refused (socketpair stays); socket(AF_INET/6, SOCK_DGRAM): refused when limited.
 		blockUnix := []sockFilter{jeq(t.socket, 0, 0), stmt(bpfLD|bpfW|bpfABS, 16), jeq(1 /*AF_UNIX*/, 0, 1), stmt(bpfRET|bpfK, retEPERM)}
 		if limited {
-			blockUnix = append(blockUnix, jeq(2, 1, 0), jeq(10, 0, 4), stmt(bpfLD|bpfW|bpfABS, 24), sockFilter{Code: bpfALU | bpfAND | bpfK, K: 0xf}, jeq(2 /*SOCK_DGRAM*/, 0, 1), stmt(bpfRET|bpfK, retEPERM))
+			// socket(AF_INET/6, …) when limited: plain TCP only (SOCK_STREAM, protocol 0 or IPPROTO_TCP). Landlock's
+			// network rules cover TCP alone, so UDP, MPTCP (262: a stream socket Landlock doesn't see, red team
+			// 0.4.11), SCTP and raw sockets would get past the proxy's allow-list.
+			blockUnix = append(blockUnix, jeq(2, 1, 0), jeq(10, 0, 8),
+				stmt(bpfLD|bpfW|bpfABS, 24), sockFilter{Code: bpfALU | bpfAND | bpfK, K: 0xf}, jeq(1 /*SOCK_STREAM*/, 1, 0), stmt(bpfRET|bpfK, retEPERM),
+				stmt(bpfLD|bpfW|bpfABS, 32), jeq(0, 2, 0), jeq(6 /*IPPROTO_TCP*/, 1, 0), stmt(bpfRET|bpfK, retEPERM))
 		}
 		blockUnix = append(blockUnix, stmt(bpfRET|bpfK, retAllow))
 		// The first jump skips the whole block for any other syscall.
