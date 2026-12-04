@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// npx -y https://kriya-ai.web.app/kriya-clicker.tgz …: Kriya Host in clicker-only mode (the same binary as
+// npx -y https://getkriya.in/kriya-clicker.tgz …: Kriya Host in clicker-only mode (the same binary as
 // kriya-host.tgz runs, from the Kriya portal). See docs/KRIYA-HOST-NPX.md in the Kriya repository.
 import { clickerArgs, USAGE } from '../lib/args.js';
 import { launch } from '../lib/platform.js';

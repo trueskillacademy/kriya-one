@@ -12,7 +12,7 @@ import { api } from '/ui/app/api.js';
 import { tapDecide } from '/ui/app/approvals.js';
 import { fitInput } from '/ui/app/composer.js';
 import { sent } from '/ui/app/cues.js';
-import { $body, $input, h, pdfViewer, toast } from '/ui/app/dom.js';
+import { $body, $input, h, imageViewer, isImage, pdfViewer, toast } from '/ui/app/dom.js';
 import { markActive, watchFrame } from '/ui/app/idle.js';
 import { reveal } from '/ui/app/layout.js';
 import { registerPainter } from '/ui/app/render.js';
@@ -158,10 +158,25 @@ function emptyCanvas() {
 }
 
 // A PDF of this panel shows in the bundled pdf.js viewer (web/pdfview/): Kriya Desktop and some browsers have no PDF
-// viewer of their own, and the frame would stay blank.
+// viewer of their own, and the frame would stay blank. An image of this panel shows in web/imageview.html (R22): at the
+// frame's width, so a tall one scrolls, and the clicker's scroll reaches it (the browser's own image page is on the
+// canvas origin, where nothing scrolls it). Both are this panel's origin (web/pagescroll.js scrolls them), also for a
+// URL item that names this panel's origin in full (D18) and a /files?path= link.
 function viewable(url) {
-  if (!url || !/^\/[^/]/.test(url) || !/\.pdf$/i.test(url.split(/[?#]/)[0])) return url;
-  return pdfViewer(url, decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()));
+  if (!url || /^\/\//.test(url)) return url;
+  let u;
+  try {
+    u = new URL(url, location.href);
+  } catch {
+    return url;
+  }
+  if (u.origin !== location.origin || u.pathname.startsWith('/ui/')) return url;
+  const file = u.pathname === '/files' ? u.searchParams.get('path') ?? '' : u.pathname;
+  const name = decodeURIComponent(file.split('/').pop() ?? '');
+  const own = u.pathname + u.search;
+  if (/\.pdf$/i.test(file)) return pdfViewer(own, name);
+  if (isImage(file)) return imageViewer(own, name);
+  return url;
 }
 
 function renderItem(item) {

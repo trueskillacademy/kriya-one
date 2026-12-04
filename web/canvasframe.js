@@ -65,6 +65,9 @@ async function probe(cfg) {
     if (m) setCanvasConfig(JSON.parse(m.getAttribute('content') || '{}'));
   } catch {}
 }
+// A tab back in view checks again at once (a laptop woken on another network, a tailnet back up): not only on a frame.
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && !origin && reprobe());
+
 /** Call f(origin) when the canvas origin answers after a frame was already made without it. */
 export const onCanvasOrigin = (f) => (origin ? undefined : waiting.push(f));
 export const canvasOrigin = () => origin;
@@ -74,6 +77,19 @@ export const isolated = (url) => typeof url === 'string' && /^\/(canvas\/|tools\
 const tokenized = (url) => /^\/(canvas\/|tools\/[\w-]+\/app)/.test(url);
 
 const tokens = new WeakMap(); // frame element → its token
+
+// VS Code can't start on this panel's own port (an opaque origin): the server answers a page that says why
+// (server/vscode.ts needsCanvasOrigin). Which check failed is known only here, so it goes in the frame's URL (VSC3):
+// insecure: plain http on an address other than this computer (no secure context: the browser sends no Sec-Fetch
+//           headers, so this page has no panel token, and VS Code needs a secure context anyway);
+// token:    the canvas token was refused (403): this page's panel token is from before Kriya restarted;
+// origin:   the canvas origin doesn't answer from this browser.
+const VSCODE_APP = /^\/tools\/vscode\/app\b/;
+const withWhy = (url, why) => (VSCODE_APP.test(url) ? `${url}${url.includes('?') ? '&' : '?'}kriya-why=${why}` : url);
+const notHereWhy = (status) => (!window.isSecureContext ? 'insecure' : status === 403 ? 'token' : 'origin');
+let onRefused = null;
+/** f({ vscode }) when the server refused a canvas token (403): the panel token may be stale (boot.js renews it). */
+export const onCanvasTokenRefused = (f) => (onRefused = f);
 
 function newToken() {
   const b = crypto.getRandomValues(new Uint8Array(24));
@@ -94,16 +110,18 @@ export function loadFrame(el, url) {
   const t = newToken();
   tokens.set(el, t);
   panelFetch('/api/canvas-origin/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, token: t }) })
-    .then((r) => r.ok || Promise.reject(new Error(`HTTP ${r.status}`)))
+    .then((r) => r.ok || Promise.reject(Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })))
     .catch((e) => {
-      // No token (this panel has no panel token): the plain URL, which the server serves on this port, opaque.
+      // No token (this panel has no panel token, or the server forgot it in a restart): the plain URL, which the
+      // server serves on this port, opaque; VS Code's says why it can't start there. A 403: renew the panel token.
       console.warn('canvas token:', e.message);
+      if (e.status === 403 && window.isSecureContext) onRefused?.({ vscode: VSCODE_APP.test(url) });
       if (!el.getAttribute('src')?.includes(t)) return;
       el.setAttribute('sandbox', SANDBOX);
-      el.src = url;
+      el.src = withWhy(url, notHereWhy(e.status));
     });
   el.setAttribute('sandbox', origin ? SANDBOX_CANVAS : SANDBOX);
-  return (el.src = `${origin}/_c/${t}${url}`);
+  return (el.src = `${origin}/_c/${t}${origin ? url : withWhy(url, notHereWhy(0))}`);
 }
 
 /** The frame's page loaded: hand its bridge the token (it uses the newest for its calls). */

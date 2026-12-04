@@ -10,7 +10,7 @@ steps marked **(publish)** are separate, need the maintainers' approval, and are
   "image": "ghcr.io/trueskillacademy",
   "mirrors": ["ghcr.io/abhishekashokvkumar"],
   "repo": "github.com/trueskillacademy/kriya-one",
-  "portal": "https://kriya-ai.web.app",
+  "portal": "https://getkriya.in",
   "website": "https://getkriya.in"
 }
 ```
@@ -20,8 +20,8 @@ steps marked **(publish)** are separate, need the maintainers' approval, and are
 | `image` | the registry and owner of the images: `<image>/kriya-one` (the installers' default image, `kriya-one update`'s check in `server/oneversion.ts`, `deploy/one/compose.yaml`, the control app's hint, the README and docs) and `<image>/kriya-caddy` (`reach.sh`'s HTTPS proxy) |
 | `mirrors` | owners the release **also** pushes every tag to. `ghcr.io/abhishekashokvkumar/kriya-one` is where Kriya One was published up to the public launch: installs made before then saved that image (`KRIYA_ONE_IMAGE` in their `kriya-one.env`) and update from it, so it is **kept updated as a mirror** (the same digests, every release). A line that says "mirror" keeps its image names when `--write` runs. |
 | `repo` | the source repository: the image's `org.opencontainers.image.source` label, the cosign identity the installers check with `KRIYA_ONE_VERIFY=1` (`<repo>/.github/workflows/release.yml`), SECURITY.md's private vulnerability reporting, the trademark and Code of Conduct contacts |
-| `portal` | the download base of the installers, the npx launchers (`npm/kriya-host`, `npm/kriya-clicker`), Kriya Host's join command and the update check (`KRIYA_ONE_DOWNLOAD` / `KRIYA_PORTAL_URL` still override it at run time) |
-| `website` | the public website the README links to (every line marked `<!-- website -->`). It is `https://getkriya.in` (connected 2026-12; the portal's Firebase site also answers at `https://kriya-ai.web.app`). The other user docs give the install and npx commands on getkriya.in by hand; `portal` stays `https://kriya-ai.web.app` until a release moves the code's default (then add it to `PORTALS`). |
+| `portal` | the download base of the installers, the npx launchers (`npm/kriya-host`, `npm/kriya-clicker`), Kriya Host's join command and the update check (`KRIYA_ONE_DOWNLOAD` / `KRIYA_PORTAL_URL` still override it at run time). It is `https://getkriya.in` from 0.4.11 (was `https://kriya-ai.web.app`, in `PORTALS`). The portal's Firebase site answers at both names with the same files, so installs from before 0.4.11, whose update check and saved commands name `kriya-ai.web.app`, keep working: keep serving it there. |
+| `website` | the public website the README links to (every line marked `<!-- website -->`). It is `https://getkriya.in` (connected 2026-12). |
 
 `node scripts/release-identity.mjs --write` writes the values into every file; `--check` (part of `npm run lint`,
 so of `ci:local` and of `npm run release`) fails when a file says something else. Changing `image` again later is

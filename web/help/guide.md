@@ -1,3 +1,7 @@
+**Your AI team, run from one desk.** Tell it what you need, the way you’d tell a colleague, or let it run on a
+schedule while you’re away. Kriya One hands the work to a team of AI helpers, keeps an eye on them, and brings it
+back for your OK.
+
 This guide describes every part of Kriya One and how to use it. It is part of the app, so it works without the
 internet. New to Kriya? Start with [Getting started](/help). You can also ask the assistant: “how do I …?” — it
 answers and links the right section here.
@@ -453,7 +457,7 @@ Any wireless presenter works. The default buttons:
 |---|---|
 | press (Tab) | talk to the assistant; press again to send |
 | double press | answer the item on screen (“approve …” approves; anything else requests those changes) |
-| ▲ / ▼ | previous / next canvas tab (in Review mode: scroll) |
+| ▲ / ▼ | previous / next canvas tab (in Review mode: scroll; also images and PDFs) |
 | hold ▲ | say the last spoken reply again, or stop speaking |
 | hold ▼ | cancel: the recording, then the speech, then the current turn (a Norwii through Kriya Host: Review mode on / off) |
 
@@ -489,7 +493,7 @@ it to add, move or comment on cards.
 
 ## Keyboard shortcuts
 
-⋯ → **Keyboard shortcuts** lists every shortcut and lets you change it: **Change**, then press the new keys (**Esc**
+⋯ → **Keyboard shortcuts** (also in the sliders menu, and from Settings → Clicker) lists every shortcut and lets you change it: **Change**, then press the new keys (**Esc**
 keeps the old one). A key another action already has asks which one keeps it; keys the browser keeps for itself
 (Ctrl+W, Ctrl+T, Alt+F4 …) are refused, and ones it uses (F5, F12, Ctrl+F …) come with a warning. **Default** and
 **Clear** per row, **Reset all** for everything. They are kept in this browser; tick **Same shortcuts in every
@@ -541,7 +545,10 @@ Change any of it later in ⋯ → Kriya One settings.
 - **The microphone doesn't work**: the browser needs HTTPS or this computer itself, and microphone permission. Check
   Settings → Voice & speech → Voice, and **Test**.
 - **A voice message was not sent**: Settings menu (sliders) → **Failed recordings…** to resend it.
-- **“Reload this page”**: after Kriya One restarts, reload (F5) to approve or talk again.
+- **“Kriya restarted — reload …”**: after Kriya One restarts, a page that was open reloads by itself when nothing would
+  be lost; otherwise this banner stays at the top. Press **Reload** (or F5) to approve, talk or open VS Code again.
+- **“VS Code can't open on this address”**: the page says why. Over a plain-http LAN address (http://192.168.…),
+  use Kriya's HTTPS address instead; VS Code can't run there.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
 - **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
   **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (on a Mac with

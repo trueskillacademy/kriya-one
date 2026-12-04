@@ -15,7 +15,6 @@ import { initReview, pointApi } from '/ui/review.js';
 import { comboLabel } from '/ui/shortcuts-map.js';
 import { getShortcuts, initShortcuts, isMac, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
 import { setTalkKeys } from '/ui/composermic.js';
-import { openShortcuts } from '/ui/shortcutsui.js';
 import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
 import { initVoiceFailed } from '/ui/voicefailed.js';
@@ -30,7 +29,7 @@ import { focusSink } from '/ui/app/idle.js';
 import { reveal } from '/ui/app/layout.js';
 import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
-import { settings } from '/ui/app/settings-menu.js';
+import { openKeyboardShortcuts, settings } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
 import { $talk, cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
 import { setVoiceOnly } from '/ui/app/voice-only.js';
@@ -50,6 +49,10 @@ function refreshTelegram() {
     .catch(() => {});
 }
 
+// Keyboard shortcuts (web/shortcutsui.js, 0.4.11 KB1/KB2): the keys, and the clicker's buttons beside them. Its own
+// item in every panel's ⋯ menu (KB6), not only Kriya One's.
+const shortcutsItem = () => ({ id: 'shortcuts', icon: 'keyboard', label: 'Keyboard shortcuts', sub: 'see and change the keys; the clicker\'s buttons beside them', run: openKeyboardShortcuts });
+
 /** Kriya One keeps these out of its bar (web/onechrome.css): they are in the ⋯ menu, each the bar button's own click. */
 function oneAppControls() {
   refreshTelegram();
@@ -62,8 +65,7 @@ function oneAppControls() {
     { id: 'restart', icon: 'rotate-ccw', label: 'Restart the assistant', sub: 'the conversation is kept', run: press('btn-restart') },
     // VS Code on the canvas (web/vscodepicker.js, server/vscode.ts): a folder picker, then VS Code in front.
     { id: 'vscode', icon: 'code-xml', label: 'VS Code', sub: 'open a folder in VS Code on the canvas', run: () => openVsCodePicker({ api, toast, show: () => reveal('canvas') }) },
-    // Keyboard shortcuts (web/shortcutsui.js, 0.4.11 KB1/KB2): the keys, and the clicker's buttons beside them.
-    { id: 'shortcuts', icon: 'keyboard', label: 'Keyboard shortcuts', sub: 'see and change the keys; the clicker\'s buttons beside them', run: () => void openShortcuts({ openClicker: () => settings('clicker') }) },
+    shortcutsItem(),
     // Telegram (KB4): Settings → Devices → Telegram (web/one/cards/telegram.js), the card in view and highlighted.
     { id: 'telegram', icon: 'send', label: telegramPaired ? 'Telegram · connected' : 'Connect to Telegram', sub: telegramPaired ? 'a Telegram chat is paired: Settings → Devices → Telegram' : 'talk to the assistant from Telegram: Settings → Devices → Telegram', run: () => (location.href = '/setup#settings/devices/telegram') },
     // Install as app (web/appinstall.js): the first-run dialog again, any time; not in the installed app itself.
@@ -98,7 +100,7 @@ export function wireControls() {
   // switch, restart, stop, settings, logs).
   // VS Code on the canvas follows this panel's theme (web/vscodepicker.js).
   syncVsCodeTheme(api);
-  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) }, { id: 'voice-only', icon: 'audio-lines', label: 'Voice-only mode', on: S.voiceOnly, run: () => setVoiceOnly(!S.voiceOnly) }], () => (S.mode === 'one' ? oneAppControls() : []));
+  initLaunchpad(viewItems, () => [{ id: 'review', icon: 'scan-eye', label: 'Review mode', on: reviewOn(), kbd: getShortcuts().reviewmode ? comboLabel(getShortcuts().reviewmode, { mac: isMac() }) : 'R', run: () => setReviewMode(!reviewOn(), true) }, { id: 'voice-only', icon: 'audio-lines', label: 'Voice-only mode', on: S.voiceOnly, run: () => setVoiceOnly(!S.voiceOnly) }], () => (S.mode === 'one' ? oneAppControls() : [shortcutsItem()]));
   // Only the agent in focus speaks (item 78): held replies play here when the launchpad puts this panel on screen.
   // Audio files made with the voice in this browser (web/audiorender.js): one open tab renders each job.
   initAudioRender({ tab: ORIGIN });
@@ -128,7 +130,7 @@ export function wireControls() {
     point: () => pointApi.toggle({}),
     dictating,
     poke: () => activityBeat.poke(),
-    openShortcuts: () => void openShortcuts({ openClicker: () => settings('clicker') }),
+    openShortcuts: openKeyboardShortcuts,
   });
   onTalkStart(noteTalkStart);
   // The Talk button's and the mic's tooltips name the keyboard's talk keys as set (KB5: "Tab or F8").

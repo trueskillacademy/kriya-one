@@ -94,18 +94,18 @@ test('the binary for every supported platform/arch, and clear errors for the res
 });
 
 test('the portal address: https only, plain http only from this computer', () => {
-  assert.equal(lib.portalBase({}), 'https://kriya-ai.web.app');
+  assert.equal(lib.portalBase({}), 'https://getkriya.in');
   assert.equal(lib.portalBase({ KRIYA_PORTAL_URL: 'https://portal.example/' }), 'https://portal.example');
   assert.equal(lib.portalBase({ KRIYA_PORTAL_URL: 'http://127.0.0.1:18787' }), 'http://127.0.0.1:18787');
   assert.equal(lib.portalBase({ KRIYA_PORTAL_URL: 'http://localhost:18787/' }), 'http://localhost:18787');
   assert.equal(lib.portalBase({ KRIYA_PORTAL_URL: 'http://[::1]:18787' }), 'http://[::1]:18787');
-  for (const u of ['http://kriya-ai.web.app', 'http://10.0.0.20:8787', 'http://127.0.0.1.evil.example', 'ftp://127.0.0.1/', 'file:///tmp/x', 'not a url']) {
+  for (const u of ['http://getkriya.in', 'http://10.0.0.20:8787', 'http://127.0.0.1.evil.example', 'ftp://127.0.0.1/', 'file:///tmp/x', 'not a url']) {
     assert.throws(() => lib.portalBase({ KRIYA_PORTAL_URL: u }), lib.PlatformError, u);
   }
-  assert.deepEqual(lib.hostUrls('https://kriya-ai.web.app', '0.4.0', 'linux', 'arm64'), {
+  assert.deepEqual(lib.hostUrls('https://getkriya.in', '0.4.0', 'linux', 'arm64'), {
     name: 'kriya-host-linux-arm64',
-    binary: 'https://kriya-ai.web.app/host/0.4.0/kriya-host-linux-arm64',
-    sums: 'https://kriya-ai.web.app/host/0.4.0/SHA256SUMS',
+    binary: 'https://getkriya.in/host/0.4.0/kriya-host-linux-arm64',
+    sums: 'https://getkriya.in/host/0.4.0/SHA256SUMS',
   });
   assert.equal(lib.hostUrls('https://p.example', '1.2.3-rc.1', 'win32', 'x64').binary, 'https://p.example/host/1.2.3-rc.1/kriya-host-windows-amd64.exe');
   assert.throws(() => lib.hostUrls('https://p.example', '../x', 'linux', 'x64'), /not a version/);
@@ -153,10 +153,10 @@ test('dry run: the URL, checksum list and cache path each target would use, with
       platform: p,
       arch: a,
       version: VERSION,
-      base: 'https://kriya-ai.web.app',
+      base: 'https://getkriya.in',
       name,
-      url: `https://kriya-ai.web.app/host/${VERSION}/${name}`,
-      sums: `https://kriya-ai.web.app/host/${VERSION}/SHA256SUMS`,
+      url: `https://getkriya.in/host/${VERSION}/${name}`,
+      sums: `https://getkriya.in/host/${VERSION}/SHA256SUMS`,
       binary: path.join('/c', VERSION, name),
       update: false,
       args: ['join', 'http://k:8810', 'ABCD-EFGH-JKLM'],

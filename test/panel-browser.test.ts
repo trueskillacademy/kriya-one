@@ -549,4 +549,58 @@ describe('panel in Chromium', { skip }, () => {
     }
     await fetch(`${BASE}/api/canvas/${id}/close`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   });
+
+  // KB6 (0.4.11): Keyboard shortcuts is its own item for every panel (not only Kriya One's), and in the sliders menu
+  // beside Clicker…; the clicker's learn list keeps the clicker's buttons (the keyboard's F8 is the shortcuts'), with a
+  // way across to the shortcuts.
+  test('KB6: ⋯ → Keyboard shortcuts in every panel; the clicker list without the keyboard\'s keys, a button across', { timeout: 60_000 }, async () => {
+    const p = await ctx.newPage();
+    await openPanel(p);
+    await p.click('#btn-more');
+    const item = p.locator('.lp-menu [data-app="shortcuts"]');
+    assert.equal((await item.textContent())?.trim(), 'Keyboard shortcuts');
+    await item.click();
+    const ks = p.locator('dialog.ks-dialog[open]');
+    await ks.waitFor();
+    await ks.getByRole('button', { name: 'Done' }).click();
+    await until('the shortcuts dialog closed', async () => !(await ks.count()));
+    // The sliders menu: Keyboard shortcuts… beside Clicker….
+    await p.click('#btn-voice-opts');
+    await p.getByRole('menuitem', { name: /^Keyboard shortcuts… / }).click();
+    await ks.waitFor();
+    await ks.getByRole('button', { name: 'Done' }).click();
+    await until('closed again', async () => !(await ks.count()));
+    // The clicker's learn list: no keyboard (global) rows; the button opens the shortcuts.
+    await p.click('#btn-voice-opts');
+    await p.getByRole('menuitem', { name: /^Clicker… / }).click();
+    const dlg = p.locator('dialog.settings');
+    await dlg.waitFor();
+    assert.ok((await dlg.locator('.cl-row').count()) >= 8, 'the clicker rows are listed');
+    assert.equal(await dlg.locator('.cl-row[data-input="k:F8"]').count(), 0, 'F8 is the keyboard\'s: not in the clicker list');
+    assert.match((await dlg.locator('.cl-kbd').textContent()) ?? '', /Keyboard shortcuts/);
+    await shot(p, 'kb6-clicker-list.png');
+    await dlg.locator('.cl-kbd button').click();
+    await ks.waitFor();
+    assert.equal(await p.locator('dialog.settings[open]').count(), 0, 'the clicker settings gave way to the shortcuts');
+    await p.close();
+  });
+
+  test('KB6 screenshots: the ⋯ menu and the clicker list, light, dark and phone', { skip: !SHOTS && 'set SCREENSHOT_DIR', timeout: 60_000 }, async () => {
+    for (const [scheme, w, hgt] of [['light', 1440, 900], ['dark', 1440, 900], ['light', 390, 844]] as const) {
+      const c = await browser.newContext({ viewport: { width: w, height: hgt }, colorScheme: scheme });
+      const p = await c.newPage();
+      await openPanel(p);
+      await p.click('#btn-more');
+      await p.locator('.lp-menu [data-app="shortcuts"]').waitFor();
+      await shot(p, `kb6-menu-${scheme}-${w}.png`);
+      await p.keyboard.press('Escape');
+      await p.click('#btn-voice-opts');
+      await shot(p, `kb6-sliders-${scheme}-${w}.png`);
+      await p.getByRole('menuitem', { name: /^Clicker… / }).click();
+      const kbd = p.locator('dialog.settings .cl-kbd');
+      await kbd.scrollIntoViewIfNeeded();
+      await shot(p, `kb6-clicker-${scheme}-${w}.png`);
+      await c.close();
+    }
+  });
 });

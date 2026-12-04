@@ -14,6 +14,39 @@
   advisories in reachable code: net/http, crypto/tls, crypto/x509, net/url). Their macOS builds need macOS 12
   Monterey or later (was 11).
 
+### Panel
+
+- ⋯ → **Keyboard shortcuts** is its own item in every panel, not only Kriya One's, and in the sliders menu beside
+  Clicker…. Settings → Clicker lists the clicker's buttons only: the keyboard's keys (F8 …) are the shortcuts', with a
+  **Keyboard shortcuts…** button there (KB6).
+
+### Clicker
+
+- Review mode: the clicker's scroll (a page for ▲ ▼, half a page twice quickly or held) moves image items too, not only
+  pages: an image of the canvas shows in a small viewer of the panel's (`web/imageview.html`, like PDFs in pdf.js) at
+  the frame's width, so a tall one scrolls; a click fits it to the screen. A URL item that names this panel's own
+  address in full gets the same viewers for an image or a PDF, and scrolls (R22, D18).
+
+### Kriya One's line
+
+- The app says **"Your AI team, run from one desk."** (the README's headline) with its sub-line where it fits: the
+  installable app's description, the first-run page, Help (Getting started and the guide) and Settings → About
+  (`web/help/tagline.js`, one place).
+
+### getkriya.in
+
+- The installers, the update check, Kriya Host's npx join command and the npx launchers (kriya-host, kriya-clicker)
+  download from **https://getkriya.in** (release-identity.json `portal`; was https://kriya-ai.web.app). The portal
+  serves the same files at both names, so installs from before keep updating from the old one.
+
+### VS Code
+
+- After Kriya restarts with a panel open, VS Code no longer falls back silently to the panel's port (where it can't
+  start): a refused canvas token (403) renews the page (it reloads by itself when nothing would be lost; otherwise a
+  banner "Kriya restarted — reload to reconnect VS Code" with **Reload**), and the check runs again when the tab comes
+  back into view. The "VS Code can't open on this address" page says which check failed: the panel is from before a
+  restart, the canvas origin isn't reachable, or a plain-http LAN address (use the HTTPS address) (VSC3).
+
 ## 0.4.10 (2026-12-03)
 
 VS Code on the canvas, and the assistant can drive it (open a folder, show a diff, set breakpoints and step through a

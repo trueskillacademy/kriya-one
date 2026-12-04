@@ -1,5 +1,9 @@
 # Installing Kriya One
 
+**Your AI team, run from one desk.** Tell it what you need, the way you'd tell a colleague, or let it run on a
+schedule while you're away. Kriya One hands the work to a team of AI helpers, keeps an eye on them, and brings it
+back for your OK.
+
 Kriya One is one Kriya assistant in one container: the chat and canvas panel, Claude Code (on your own sign-in, or on
 a local model with no account at all: [below](#a-local-model-no-cloud-account)), the
 tools (browser, file downloader, file search, music player…), workers, automations, approvals and memory. You
@@ -28,7 +32,7 @@ irm https://getkriya.in/install.ps1 | iex
 & ([scriptblock]::Create((irm https://getkriya.in/install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
 ```
 
-The downloads come from the Kriya portal (`https://getkriya.in`, also at `https://kriya-ai.web.app`: install.sh, install.ps1, reach.sh and their
+The downloads come from the Kriya portal (`https://getkriya.in`, also at `https://getkriya.in`: install.sh, install.ps1, reach.sh and their
 `SHA256SUMS`). `KRIYA_ONE_DOWNLOAD=<url>` points the script at
 a mirror or a local copy.
 

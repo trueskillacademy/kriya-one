@@ -670,25 +670,33 @@ export async function serve(req: http.IncomingMessage, res: http.ServerResponse,
 }
 
 /**
- * VS Code asked for on the panel's own port (http.ts): the panel framed it there because the canvas origin didn't
- * answer from the browser (canvasframe.js). That frame is an opaque origin (the sandbox, csp.ts), where VS Code's
- * workbench can't start (no localStorage, IndexedDB or service worker): it stayed a blank white page
- * (fix/0411-vscode-blank). Say what is wrong instead; the panel moves the frame to the canvas origin once it answers.
+ * VS Code asked for on the panel's own port (http.ts): the panel framed it there (canvasframe.js). That frame is an
+ * opaque origin (the sandbox, csp.ts), where VS Code's workbench can't start (no localStorage, IndexedDB or service
+ * worker): it stayed a blank white page (fix/0411-vscode-blank). Say what is wrong and what to do instead. `why` is the
+ * check that failed, as the panel saw it (VSC3, canvasframe.js notHereWhy):
+ * - token: the canvas token was refused: the panel page is from before Kriya restarted (panel tokens live in memory);
+ * - insecure: the panel is on plain http at an address other than this computer (no secure context, no panel token);
+ * - origin (or anything else): the canvas origin doesn't answer from the browser.
  */
-export function needsCanvasOrigin(res: http.ServerResponse) {
+export function needsCanvasOrigin(res: http.ServerResponse, why?: string | null) {
   const offset = config.canvasPort ? config.canvasPort - config.port : 0;
   const where = config.canvasUrl
     ? `the canvas origin, ${config.canvasUrl.replace(/[<>&"]/g, '')}`
     : offset
       ? `the canvas origin: this panel's port + ${offset} (behind tailscale serve or a forwarder, that port has to be passed too)`
       : 'the canvas origin, which is turned off on this server (UPA_CANVAS_PORT=0)';
+  const kind = why === 'token' || why === 'insecure' ? why : 'origin';
+  const say = {
+    token: ['VS Code can\'t open: Kriya restarted', '<p>This panel page is from before Kriya restarted, so the server no longer knows it and refused to open VS Code for it. Nothing is wrong with the network.</p><p><b>Reload the panel</b> (F5, or Reload in the banner at the top) to reconnect VS Code.</p>'],
+    insecure: ['VS Code can\'t open on this address', '<p>This panel is open over plain http on an address other than this computer (a LAN address such as http://192.168.x.x). Browsers don\'t give such a page what VS Code needs (a secure context), and the panel can\'t start VS Code for it.</p><p>Open Kriya through its <b>HTTPS</b> address (the tailnet one, https://&lt;machine&gt;.ts.net:&lt;port&gt;), or on this computer through http://localhost.</p>'],
+    origin: ['VS Code can\'t open on this address', `<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p><p>The panel keeps trying: press Reload above. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p>`],
+  }[kind];
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
   res.end(`<!doctype html><meta charset="utf-8"><title>VS Code</title>
 <style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#334;background:#f6f7fb}
 @media (prefers-color-scheme:dark){body{color:#dde;background:#1e1f24}}main{max-width:36em;padding:24px}h1{font-size:18px;margin:0 0 8px}</style>
-<main id="kriya-vscode-needs-canvas-origin"><h1>VS Code can't open on this address</h1>
-<p>VS Code runs on ${where}. This browser couldn't reach it, so the panel opened VS Code on its own port, where it can't start.</p>
-<p>The panel keeps trying: press Reload above. If you reach the panel through a forwarder or a proxy, it has to pass the canvas origin's port as well.</p></main>`);
+<main id="kriya-vscode-needs-canvas-origin" data-why="${kind}"><h1>${say[0]}</h1>
+${say[1]}</main>`);
 }
 
 const UPGRADE = /^\/_c\/([\w-]{32})\/tools\/vscode\/app(\/[^?#]*)?(\?.*)?$/;

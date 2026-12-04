@@ -503,7 +503,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     res.setHeader('content-security-policy', canvasCsp(tool.csp, side === 'panel')); // no remote images or fetches but its manifest's (csp.ts)
     // VS Code (code-server, vscode.ts): started on demand, its WebSockets through attachUpgrades.
     // On the panel's own port (the canvas origin didn't answer the panel) it can't start: a page that says so.
-    if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res) : vscode.serve(req, res, m[2] + url.search);
+    if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res, url.searchParams.get('kriya-why')) : vscode.serve(req, res, m[2] + url.search);
     if (tool.app.start) {
       const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` });
       return proxy(req, res, port, m[2] + url.search);

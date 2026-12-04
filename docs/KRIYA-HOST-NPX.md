@@ -1,7 +1,7 @@
 # Kriya Host with npx, from the Kriya portal
 
 Kriya Host (the program that joins a machine to Kriya, [HOST.md](HOST.md)) is served from our own portal,
-https://getkriya.in (also https://kriya-ai.web.app, the same files), as a small npm launcher. A machine with Node.js (18 or newer) joins with one command on
+https://getkriya.in (also https://getkriya.in, the same files), as a small npm launcher. A machine with Node.js (18 or newer) joins with one command on
 Linux, macOS and Windows alike, with no npm registry involved:
 
 ```sh
@@ -62,7 +62,7 @@ The launcher (`npm/kriya-host/`, `npm/kriya-clicker/`: `bin/*.js`, `lib/platform
    reaches kriya-host directly).
 
 Downloads are over **https only**; plain `http://` only from `127.0.0.1`, `localhost` or `[::1]` (local tests),
-redirects included. The launcher downloads from `https://kriya-ai.web.app` (the same files as https://getkriya.in), or `$KRIYA_PORTAL_URL`.
+redirects included. The launcher downloads from `https://getkriya.in` (the same files as https://getkriya.in), or `$KRIYA_PORTAL_URL`.
 
 Other settings: `KRIYA_HOST_BINARY` (run that binary, no download), `KRIYA_HOST_DRY_RUN=1` (print the URLs, cache
 path and arguments as JSON, without downloading or running; `KRIYA_HOST_PLATFORM`/`KRIYA_HOST_ARCH` then stand in for
@@ -92,7 +92,7 @@ replaces the first one's key or service.
 | `KRIYA_HOST_HOME` | `~/.kriya-host` | the config folder (machine key, jobs' state, `bin/`, logs) |
 | `KRIYA_HOST_UNIT` | `kriya-host` for `~/.kriya-host`, else from the folder's name | the service: systemd unit `<name>.service`, launchd label `ai.kriya.<name>`, Windows task `<name>` |
 | `KRIYA_HOST_CACHE` | `~/.kriya/host` | the launcher's download cache |
-| `KRIYA_PORTAL_URL` | `https://kriya-ai.web.app` | where the launcher downloads from |
+| `KRIYA_PORTAL_URL` | `https://getkriya.in` | where the launcher downloads from |
 
 `join` saves a `KRIYA_HOST_UNIT` name in `config.json` (`"unit"`), so later commands with the same `KRIYA_HOST_HOME`
 act on that service. The service gets `KRIYA_HOST_HOME`, `KRIYA_HOST_UNIT`, `KRIYA_HOST_LAUNCHPAD_HEAL`,

@@ -170,7 +170,7 @@ describe('Kriya One: machines with Kriya Host', () => {
     assert.match(c.body.code, /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
     assert.equal(c.body.sh, `curl -fsSL http://10.0.0.20:8810/host/install.sh | sh -s -- --join ${c.body.code}`);
     assert.equal(c.body.join, `kriya-host join --url http://10.0.0.20:8810 --code ${c.body.code}`);
-    assert.equal(c.body.npx, `npx -y https://kriya-ai.web.app/kriya-host.tgz join http://10.0.0.20:8810 ${c.body.code}`);
+    assert.equal(c.body.npx, `npx -y https://getkriya.in/kriya-host.tgz join http://10.0.0.20:8810 ${c.body.code}`);
     assert.equal((await api('/api/one/machines/join-code', { base: 'javascript:alert(1)' })).status, 400);
     assert.equal((await api('/api/one/machines')).body.codes.length, 1);
   });

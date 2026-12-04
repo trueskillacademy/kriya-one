@@ -470,8 +470,12 @@ for (const where of [DIRECT, VIA_LAUNCHPAD]) {
 
     test('file and url items', async () => {
       const file = (await agent('canvas_show', { title: `Picture (${where.name})`, file: PIC })).item_id;
-      const ff = await itemFrame(page, file, where.canvas);
+      // An image shows in the panel's own image viewer (web/imageview.html, 0.4.11 R22, like a PDF in web/pdfview/): an
+      // <img> of this panel's file (no script of the file runs: an image, or an SVG as an image), so the clicker's
+      // scroll reaches a tall one. The viewer takes only an image of its own origin.
+      const ff = await until('the image viewer', () => page.frames().find((f) => f.url().startsWith(`${where.base}/ui/imageview.html?src=`) && decodeURIComponent(f.url()).includes(`/canvas/${file}/`)));
       await until('the picture', () => ff.evaluate(() => (document.querySelector('img') as HTMLImageElement | null)?.naturalWidth === 1));
+      assert.equal(await ff.evaluate(() => new URL((document.querySelector('img') as HTMLImageElement).src).origin), where.base, 'the image is this panel\'s');
       await agent('canvas_show', { title: `Outside (${where.name})`, url: `${EXTERNAL}/` });
       const ext = await until('the outside page', () => page.frames().find((x) => x.url().startsWith(EXTERNAL)));
       await until('its heading', async () => (await ext.textContent('#ext')) === 'An outside page');

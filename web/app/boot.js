@@ -3,7 +3,7 @@
 import { announcePanelUpdate } from '/ui/appupdate.js';
 import { onAudioJob } from '/ui/audiorender.js';
 import { initBrowserHandoffs, onBrowserHandoff } from '/ui/browserhandoff.js';
-import { setCanvasConfig } from '/ui/canvasframe.js';
+import { onCanvasTokenRefused, setCanvasConfig } from '/ui/canvasframe.js';
 import { clickerFromHost, refreshHostClicker } from '/ui/clicker.js';
 import { mountComposerMic } from '/ui/composermic.js';
 import { isDesk, onDeskAction } from '/ui/desk.js';
@@ -69,10 +69,12 @@ function load() {
 }
 
 // After a server restart (an upgrade, a new engine) the page's panel token is gone: approvals, voice sessions and canvas
-// tokens would be refused (403). Load the page again for a new one when nothing is lost by it (the message box is
-// empty, nothing is being said or heard), at most once in 20 s; otherwise say so.
-let staleSaid = false;
-async function renewIfStale() {
+// tokens would be refused (403). There is no silent way to a new one: the server gives a panel token only to a real
+// navigation (Sec-Fetch headers, which a script can't send). So load the page again when nothing is lost by it (the
+// message box is empty, nothing is being said or heard), at most once in 20 s; otherwise a banner that stays, with
+// Reload (VSC3: "Kriya restarted — reload to reconnect VS Code" when VS Code was what needed it).
+// Checked on every stream reconnect, when the tab is back in view, and when a canvas token was refused.
+async function renewIfStale(why = {}) {
   if ((await tokenKnown()) !== false) return;
   let recent = false;
   try {
@@ -84,8 +86,23 @@ async function renewIfStale() {
     } catch {}
     return location.reload();
   }
-  if (!staleSaid) (staleSaid = true), toast('The assistant restarted: reload this page (F5) to approve or talk again.', 10_000);
+  staleBanner(why.vscode);
 }
+let $stale = null;
+function staleBanner(vscode) {
+  const text = vscode ? 'Kriya restarted — reload to reconnect VS Code' : 'Kriya restarted — reload this page to approve, talk or open VS Code again';
+  if ($stale) {
+    if (vscode) $stale.querySelector('.ks-text').textContent = text;
+    return;
+  }
+  $stale = h('div', { id: 'kriya-stale', class: 'stale-banner', role: 'alert' },
+    h('span', { class: 'ks-text' }, text),
+    h('span', { class: 'small' }, $input.value.trim() ? 'Copy what you typed first: a reload clears the message box.' : ''),
+    h('button', { type: 'button', class: 'primary', onclick: () => location.reload() }, 'Reload'),
+    h('button', { type: 'button', class: 'ghost', 'aria-label': 'Not now', title: 'Not now', onclick: () => ($stale?.remove(), ($stale = null)) }, '×'));
+  document.body.append($stale);
+}
+onCanvasTokenRefused((why) => void renewIfStale(why));
 
 let es = null;
 function connect() {
