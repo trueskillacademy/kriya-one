@@ -405,7 +405,8 @@ h3.eng-title > button.eng-toggle svg { margin-top: 2px; }
 @media (prefers-reduced-motion: reduce) { progress.dl::-webkit-progress-value { transition: none; } }
 
 /* Settings → Devices (UI1, 0.4.12: the founder's "Dialog (Main)" design): one column. */
-body.s-on main[data-view="devices"]:not([data-view="home"]) { grid-template-columns: minmax(0, 1fr); }
+/* On very wide screens the one column stops at 1100px (readable rows, a dialog-sized list), left-aligned with the heading. */
+body.s-on main[data-view="devices"]:not([data-view="home"]) { grid-template-columns: minmax(0, min(100%, 1100px)); }
 body.s-on main[data-view="devices"]:not([data-view="home"]) > .card[data-wide] { grid-column: 1 / -1; }
 
 /* Machines: compact rows; the row's button stretches over it (no nested buttons), its Guard button sits above. */
