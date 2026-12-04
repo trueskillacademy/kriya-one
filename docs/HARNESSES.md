@@ -10,8 +10,9 @@ its master and, by default, its workers; see [The agent's harness](#the-agents-h
 | `codex` | OpenAI Codex CLI | one `codex exec --json` per turn (`codex exec resume <thread> --json` after the first), in tmux; the JSONL event stream ends a turn | item 37, phase 1 (workers); item 46 (whole agents) |
 | `agy` | Google Antigravity CLI | one `agy --input-format stream-json --output-format stream-json --print=` per turn (`--conversation <id>` after the first), in tmux, with a HOME of its own; its `result` event ends a turn | item 107 (workers, host workers, whole agents) |
 | `local` | Claude Code on your own model | exactly as `claude`, started on the llm service of Settings → Services (an Anthropic Messages endpoint) instead of the Claude plan | item 37, phase 2a |
+| `opencode` | OpenCode (anomalyco/opencode, MIT), V2 | one `opencode run --standalone --auto --format json --model kriya/<model>[#effort]` per turn (`--session <id>` after the first), in tmux, its config and XDG folders in the worker's own state folder; always on an open-source engine | EN1 |
 
-Later: an open-source harness (OpenCode, Goose): see [Adding a harness](#adding-a-harness).
+Open-source engines (EN1): see [Open-source engines](#open-source-engines-en1).
 
 ## The interface
 
@@ -302,6 +303,31 @@ the local endpoint, never both, and the subagents inside a session can't switch 
 session (the master on Claude and a worker on `local`, or the master itself on `local`). Anthropic doesn't support
 non-Claude models in Claude Code: quality depends on the model's tool use.
 
+## Open-source engines (EN1)
+
+An **engine** = a harness × a model endpoint you run (`server/ossengines.ts`; Settings → Assistant → Engines → Open
+source). The endpoints are the llm services of Models & services (one registry, two views: "My models"); the key stays
+with the service tokens and reaches only the harness's environment (`KRIYA_ENGINE_KEY`, or Claude Code's
+`ANTHROPIC_AUTH_TOKEN`). Engine ids are `<harness>·<model>` (`opencode·inkling-2-mini`), a named variant adds
+`·<name>`; `spawn_worker({engine})` and the per-kind worker defaults take them, `list_engines` lists them.
+
+| Harness | On an endpoint | Needs | Settings | Assistant? |
+|---|---|---|---|---|
+| Claude Code | `local` (localEnv: ANTHROPIC_BASE_URL without `/v1`) | Anthropic Messages (`/v1/messages`) | effort | yes (the Local model engine) |
+| Codex 0.166 | its own `CODEX_HOME/config.toml`: `model_provider = "kriya"`, `[model_providers.kriya] base_url, wire_api = "responses", env_key`, `web_search = "disabled"` | OpenAI **Responses** (`/v1/responses`): `wire_api = "chat"` is refused since early 2026 | reasoning effort | workers only |
+| OpenCode 2.4.4 | `opencode.json`: provider `kriya` (`@ai-sdk/openai-compatible`, or `@ai-sdk/anthropic`), `apiKey: "{env:KRIYA_ENGINE_KEY}"` | OpenAI Chat Completions (or Anthropic Messages) | temperature, reasoning effort (a variant) | workers only |
+
+- OpenCode is not in the image: Download installs `@opencode/cli@<OPENCODE_VERSION>` from npm into the home volume
+  (`engineinstall.ts`, on demand only; Uninstall too). V2 calls MCP tools in "code mode": one `execute` tool runs a
+  script calling `tools["<server>"].<tool>(…)`; `OpenCodeParser` counts those calls per server (and V1's
+  `<server>_<tool>` tools).
+- Codex and OpenCode engines get the code graph (gortex, `code-graph`) as an MCP server; the worker's folder is
+  tracked first (one `gortex track` at a time) and the brief waits for it. gortex's `run.sh` unsets the XDG folders,
+  which an OpenCode worker points at its own (else gortex sees no daemon: "repository not tracked").
+- Test (per engine) runs a tiny real prompt through the harness (`claude -p`, `codex exec --json`, `opencode run`) and
+  learns whether the endpoint answers the Responses API.
+- Removing a model deletes its engines (the confirm names them) and the worker defaults on them.
+
 ## The agent's harness (item 46)
 
 An agent's settings carry `harness: { name: 'codex' | 'agy' | 'local', model?, service? }` (absent = Claude Code). New
@@ -359,5 +385,5 @@ Antigravity (item 107) followed these steps: `agyproto.ts` / `agy.ts` / `launchp
 `launchpad/test/hostworkers-agy.test.ts`, and the manual check on a signed-in machine, `scripts/agy-e2e-check.mjs`.
 A CLI with no config-dir variable gets a HOME of its own whose other entries link to the real one (`turnScript`).
 
-A local model needs no new harness when its server speaks the Anthropic Messages API: that is `local` above. OpenCode
-and Goose (an OpenAI-compatible base URL) would be harnesses of their own, pointed at the same llm service.
+A local model needs no new harness when its server speaks the Anthropic Messages API: that is `local` above. For an
+OpenAI-compatible base URL there is `opencode` (EN1); Goose would be another harness of its own, on the same llm service.
