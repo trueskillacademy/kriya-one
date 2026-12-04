@@ -5,6 +5,7 @@ import { api } from '../core.js';
 import { M, setM } from '../state.js';
 import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
+import { guardBadge, guardBox } from './machineguard.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
 // the card in place (web/kit/live.js): the rows are keyed, the fields and the message line are made once.
@@ -175,7 +176,7 @@ export function machinesCard() {
     return h(
       'li',
       { 'data-machine': mc.id },
-      h('span', { style: 'display:grid;gap:4px;min-width:0' }, h('span', {}, h('b', {}, mc.label), ' ', h('span', { class: `pill${mc.online ? ' ok' : ''}` }, mc.online ? 'online' : 'offline')), h('span', { class: 'muted small' }, facts), $inventory, $engines, $harnesses, mc.ready ? h('span', { class: 'small note' }, mc.ready) : null, computerBox(mc)),
+      h('span', { style: 'display:grid;gap:4px;min-width:0' }, h('span', {}, h('b', {}, mc.label), ' ', h('span', { class: `pill${mc.online ? ' ok' : ''}` }, mc.online ? 'online' : 'offline'), ' ', guardBadge(mc)), h('span', { class: 'muted small' }, facts), $inventory, $engines, $harnesses, mc.ready ? h('span', { class: 'small note' }, mc.ready) : null, guardBox(mc, { refresh, say: (t, k) => say($m, t, k) }), computerBox(mc)),
       h('button', { type: 'button', name: 'machine-remove', 'aria-label': `Remove ${mc.label}`, onclick: remove(mc) }, 'Remove'),
     );
   };

@@ -311,6 +311,25 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		sp.Argv = append(sp.Argv, "--print=")
 		env = append(withoutEnv(env, "HOME"), "HOME="+h, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 	}
+	pol, err := policyArg(a)
+	if err != nil {
+		return nil, err
+	}
+	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: eng, Progs: []string{bin}}
+	if ep != nil {
+		gj.Endpoint = ep.URL
+	}
+	switch {
+	case eng == "opencode":
+		gj.RW = append(gj.RW, filepath.Join(harnessPrefix(), "opencode-cache"))
+	case eng == "codex" && ep == nil:
+		gj.RW = append(gj.RW, codexAuthDir())
+	case eng == "agy":
+		gj.RW = append(gj.RW, filepath.Join(home(), ".gemini", "antigravity-cli"))
+	}
+	if sp.Argv, env, err = guardWrap(c, pol, gj, sp.Argv, env); err != nil {
+		return nil, err
+	}
 	sp.Env = env
 	if err := spawnJobd(job, sp); err != nil {
 		return nil, err

@@ -66,6 +66,8 @@ type Caps struct {
 	Engines []EngineInfo `json:"engines,omitempty"`
 	// What Install can use here and the installs since this service started (harness.go, EN1).
 	HarnessSetup *HarnessSetup `json:"harnessSetup,omitempty"`
+	// Whether host workers here can run inside the guard, and how (sandbox.go, HS1).
+	Guard *GuardInfo `json:"guard,omitempty"`
 }
 
 type DiskInfo struct {
@@ -130,6 +132,8 @@ func capabilities(c *Config) Caps {
 	caps.Self = selfStats()
 	caps.Engines = enginesInfo(c)
 	caps.HarnessSetup = harnessSetupInfo()
+	g := guardInfo()
+	caps.Guard = &g
 	if runtime.GOOS == "linux" {
 		if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 			for _, f := range strings.Fields(string(b))[:3] {

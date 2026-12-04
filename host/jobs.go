@@ -249,7 +249,15 @@ func opTask(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	env := append(jobEnv(), "HW_STATE="+dir, "HW_ID="+job, "KRIYA_JOB_FOLDER="+folder)
-	if err := spawnJobd(job, jobSpec{Kind: "task", Argv: taskShell(sp), Dir: folder, Env: env, TimeoutS: timeout}); err != nil {
+	pol, err := policyArg(a)
+	if err != nil {
+		return nil, err
+	}
+	argv := taskShell(sp)
+	if argv, env, err = guardWrap(c, pol, guardJob{Job: job, Folder: folder, State: dir, Harness: "task", Progs: argv[:1]}, argv, env); err != nil {
+		return nil, err
+	}
+	if err := spawnJobd(job, jobSpec{Kind: "task", Argv: argv, Dir: folder, Env: env, TimeoutS: timeout}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"ok": true, "shell": taskShellName(), "timeoutS": timeout, "startedAt": time.Now().UTC().Format(time.RFC3339)}, nil

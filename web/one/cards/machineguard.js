@@ -1,0 +1,104 @@
+// HS1 · the guard of one machine joined with Kriya Host (Settings → Devices → Machines → Guard): host workers there
+// run in an OS sandbox (server/hosts/guard.ts, host/sandbox*.go). The badge by the machine's name; the settings in a
+// <details>: folders read-write / read-only, blocked folders, the network, "Allow everything" (a confirm, a warning,
+// a red badge) and "Run unguarded" (the owner's explicit choice where the machine can't guard).
+import { button, chip, confirm } from '../../kit/kit.js';
+import { api } from '../core.js';
+import { busy, h } from '../ui.js';
+
+const ALLOW_ALL_WARNING =
+  'Host workers on this machine get every folder its user can open: they can read, change or delete any of it. Only the always-blocked folders stay out of reach (SSH and GPG keys, cloud credentials, browser profiles, password stores, Kriya Host’s own keys). A worker that goes wrong, or is talked into it by what it reads, can damage what is there.';
+const UNGUARDED_WARNING =
+  'Host workers on this machine will run with no guard at all: every folder, the SSH keys and credentials too, and the full network. Choose it only for a machine you would hand to the worker anyway.';
+
+const STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'down', unavailable: 'warn' };
+
+/** The badge by the machine's name: green Guarded, red Allow everything / Unguarded, amber Guard unavailable. */
+export function guardBadge(mc) {
+  const g = mc.guard;
+  if (!g) return null;
+  return h('span', { 'data-guard-badge': g.state }, chip(g.label, STATUS[g.state] ?? 'neutral', { dot: true, icon: g.state === 'guarded' ? 'shield-check' : 'triangle-alert', title: g.line }));
+}
+
+/** The guard block of a machine row. ctx: refresh() and say(text, kind). */
+export function guardBox(mc, ctx) {
+  const g = mc.guard;
+  if (!g) return null;
+  const s = g.settings;
+  const save = (change, done) => async (e) => {
+    await busy(e.currentTarget ?? e.target, async () => {
+      try {
+        await api(`/api/one/machines/${mc.id}/guard`, change);
+        await ctx.refresh();
+        ctx.say(done, 'ok');
+      } catch (err) {
+        ctx.say(err.message, 'err');
+      }
+    });
+  };
+  const folderRow = (p, kind) =>
+    h(
+      'li',
+      { class: 'mc-g-folder', 'data-key': `${mc.id}-g-${kind}-${p}`, 'data-guard-folder': kind },
+      h('code', {}, p),
+      chip(kind === 'rw' ? 'read-write' : kind === 'ro' ? 'read-only' : 'blocked', kind === 'rw' ? 'info' : kind === 'ro' ? 'neutral' : 'down'),
+      button({ label: `Remove ${p}`, variant: 'icon', size: 'sm', icon: 'x', attrs: { name: 'guard-folder-remove' }, onClick: save({ [kind]: s[kind].filter((x) => x !== p) }, `${p} removed from ${mc.label}’s guard.`) }),
+    );
+  // Typed text survives the 5 s redraw (web/kit/live.js patch keeps form state by name).
+  const $path = h('input', { type: 'text', name: `guard-path-${mc.id}`, placeholder: '~/projects/site or /data/models', 'aria-label': `Folder on ${mc.label}`, autocomplete: 'off', spellcheck: 'false' });
+  const $access = h('select', { name: `guard-access-${mc.id}`, 'aria-label': 'Access' }, h('option', { value: 'rw' }, 'Read-write'), h('option', { value: 'ro' }, 'Read-only'), h('option', { value: 'blocked' }, 'Blocked'));
+  const addFolder = async (e) => {
+    const p = $path.value.trim();
+    const kind = $access.value;
+    if (!p) return ctx.say('Type a folder first (absolute, or ~/… under the home).', 'err');
+    await save({ [kind]: [...s[kind], p] }, `${p} ${kind === 'blocked' ? 'blocked' : `allowed (${kind === 'rw' ? 'read-write' : 'read-only'})`} on ${mc.label}.`)(e);
+    $path.value = '';
+  };
+  const net = (v, label, note) =>
+    h(
+      'label',
+      { class: 'choice mc-g-net' },
+      h('input', { type: 'radio', name: `guard-net-${mc.id}`, value: v, checked: s.network === v, disabled: g.state === 'unguarded', onchange: (e) => save({ network: v }, `${mc.label}: network ${label.toLowerCase()}.`)(e) }),
+      h('span', {}, h('b', {}, label), ' ', h('span', { class: 'muted small' }, note)),
+    );
+  const setAllowAll = async (e) => {
+    const on = e.target.checked;
+    e.target.checked = !on;
+    if (on && !(await confirm({ title: `Allow everything on ${mc.label}?`, message: ALLOW_ALL_WARNING, ok: 'Allow everything', danger: true }))) return;
+    await save({ allowAll: on }, on ? `${mc.label}: every folder allowed, except the always-blocked ones.` : `${mc.label}: back to the allowed folders only.`)(e);
+  };
+  const setUnguarded = async (e) => {
+    const on = e.target.checked;
+    e.target.checked = !on;
+    if (on && !(await confirm({ title: `Run host workers on ${mc.label} unguarded?`, message: UNGUARDED_WARNING, ok: 'Run unguarded', danger: true }))) return;
+    await save({ unguarded: on }, on ? `${mc.label}: host workers run unguarded.` : `${mc.label}: host workers run inside the guard again.`)(e);
+  };
+  const caps = g.caps;
+  const always = caps?.blocked ?? [];
+  return h(
+    'details',
+    { class: 'mc-guard', 'data-machine-guard': mc.id, 'data-state': g.state },
+    h('summary', {}, h('b', {}, 'Guard'), ' ', chip(g.label, STATUS[g.state] ?? 'neutral', { dot: true }), ' ', h('span', { class: 'muted small' }, g.line)),
+    h(
+      'div',
+      { class: 'mc-g-body' },
+      caps?.reason || caps?.hint
+        ? h('p', { class: `small ${g.state === 'unavailable' ? 'note' : 'muted'}`, 'data-guard-reason': '' }, caps.available ? `Sandbox: ${caps.backend === 'bwrap' ? 'bubblewrap + seccomp' : caps.backend === 'landlock' ? 'Landlock + seccomp' : 'Seatbelt'}${caps.reason ? ` (${caps.reason})` : ''}.` : caps.reason, caps.hint ? h('span', { class: 'mc-g-hint' }, ' ', caps.hint) : null)
+        : null,
+      g.state === 'allow-all' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, ALLOW_ALL_WARNING) : null,
+      g.state === 'unguarded' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, UNGUARDED_WARNING) : null,
+      h('div', { class: 'mc-g-sec' }, h('span', { class: 'small' }, h('b', {}, 'Folders'), h('span', { class: 'muted' }, ' · every worker gets its job folder (read-write), the harness and its runtime (read-only) and a private tmp; the rest of the machine is hidden.')),
+        s.rw.length + s.ro.length + s.blocked.length ? h('ul', { class: 'mc-g-list' }, [...s.rw.map((p) => folderRow(p, 'rw')), ...s.ro.map((p) => folderRow(p, 'ro')), ...s.blocked.map((p) => folderRow(p, 'blocked'))]) : h('span', { class: 'muted small' }, 'No more folders: the job folder only.'),
+        h('div', { class: 'row mc-g-add' }, $path, $access, button({ label: 'Add', size: 'sm', icon: 'plus', attrs: { name: 'guard-folder-add' }, onClick: addFolder })),
+      ),
+      always.length ? h('div', { class: 'mc-g-sec' }, h('span', { class: 'small' }, h('b', {}, 'Always blocked'), h('span', { class: 'muted' }, ' · even with Allow everything')), h('p', { class: 'muted small mc-g-always', 'data-guard-always': '' }, always.join(' · '))) : null,
+      h('fieldset', { class: 'mc-g-sec' }, h('legend', { class: 'small' }, h('b', {}, 'Network')),
+        net('off', 'Off', 'no network at all'),
+        net('model', 'Model only', 'the model endpoint and this Kriya One (its MCP), nothing else'),
+        net('full', 'Full', 'anywhere'),
+      ),
+      h('label', { class: 'choice mc-g-danger' }, h('input', { type: 'checkbox', name: 'guard-allow-all', checked: s.allowAll, disabled: g.state === 'unguarded', onchange: setAllowAll }), h('span', {}, h('b', {}, 'Allow everything'), ' ', h('span', { class: 'muted small' }, 'every folder, except the always-blocked ones'))),
+      h('label', { class: 'choice mc-g-danger' }, h('input', { type: 'checkbox', name: 'guard-unguarded', checked: s.unguarded, onchange: setUnguarded }), h('span', {}, h('b', {}, 'Run unguarded'), ' ', h('span', { class: 'muted small' }, g.state === 'unavailable' ? 'this machine can’t guard its workers: let them run without it' : 'no guard at all on this machine'))),
+    ),
+  );
+}

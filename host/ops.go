@@ -84,6 +84,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opHarness(c, a)
 	case "enginestate":
 		return opEngineState(a)
+	case "guardlog": // sandbox.go: what the guard did for a job (HS1)
+		return opGuardLog(a)
 	case "phonebridge":
 		return opPhoneBridge(a)
 	case "desktop": // desk.go: the agent drives this machine's desktop (off unless its user enabled it)
@@ -506,6 +508,20 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		if epEnv, err = endpointClaude(dir, folder, ep); err != nil {
 			return nil, err
 		}
+	}
+	// HS1: Claude Code inside the guard (its own config on the user's account read-write when it runs on its login).
+	pol, err := policyArg(a)
+	if err != nil {
+		return nil, err
+	}
+	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: "claude", Progs: []string{caps.Claude.Path}}
+	if ep != nil {
+		gj.Endpoint = ep.URL
+	} else {
+		gj.RW = append(gj.RW, filepath.Join(home(), ".claude"), filepath.Join(home(), ".claude.json"))
+	}
+	if argv, _, err = guardWrap(c, pol, gj, argv, nil); err != nil {
+		return nil, err
 	}
 	if usesJobd() {
 		env := append(jobEnv(), "HW_STATE="+dir, "KRIYA_HOST_HOME="+baseDir())

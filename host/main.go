@@ -164,6 +164,12 @@ func main() {
 		cmdJobd(os.Args[2:])
 	case "claude-exec":
 		cmdClaudeExec(os.Args[2:])
+	case "guard": // sandbox.go: run a job inside the guard (HS1)
+		cmdGuard(os.Args[2:])
+	case "guard-inner": // sandbox_linux.go: Landlock + seccomp on itself, then the job
+		cmdGuardInner(os.Args[2:])
+	case "guard-bridge": // sandbox_proxy.go: inside bubblewrap, the proxy's socket on 127.0.0.1
+		cmdGuardBridge(os.Args[2:])
 	case "phone-bridge":
 		cmdPhoneBridge(os.Args[2:])
 	case "desktop":

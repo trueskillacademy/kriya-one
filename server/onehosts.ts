@@ -317,6 +317,19 @@ export async function harness(id: string, b: { harness?: unknown; action?: unkno
   }
 }
 
+/** HS1: a machine's guard settings (Settings → Devices → Machines → Guard). */
+export async function guard(id: string, b: any) {
+  const m = await need();
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  try {
+    const r = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { guard: b ?? {} });
+    return { ok: true, id: r.id, guard: m.hostlink.view(r).guard };
+  } catch (e) {
+    apiError(e);
+  }
+}
+
 export async function rename(id: string, label: unknown) {
   const m = await need();
   try {
