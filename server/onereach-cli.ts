@@ -67,7 +67,7 @@ if (cmd === 'plan') {
   writeOwnFile('reach-host.json', all);
   console.log('ok');
 } else if (cmd === 'set-https') {
-  // The installer's --https: the same choice as Kriya One settings → Other devices (tailscale or local; a domain needs
+  // The installer's --https: the same choice as Kriya One settings → Devices → Open Kriya from other devices (tailscale or local; a domain needs
   // its DNS token, so only the settings page takes it). Writes https.json and the Caddyfile as the server would.
   const https = await import('./onehttps.ts');
   https.init({ read: own, write: (n, data) => writeOwnFile(n, data), dir: () => dir });
@@ -77,7 +77,7 @@ if (cmd === 'plan') {
   } catch {
     fail('set-https \'{"mode":"local","host":"10.0.0.20"}\'');
   }
-  if ((b as any)?.mode === 'domain') fail('the domain mode takes its DNS token in Kriya One settings → Other devices');
+  if ((b as any)?.mode === 'domain') fail('the domain mode takes its DNS token in Kriya One settings → Devices → Open Kriya from other devices');
   try {
     await https.save(b);
   } catch (e) {

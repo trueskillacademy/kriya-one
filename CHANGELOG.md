@@ -33,6 +33,17 @@ from https://getkriya.in.
   yellow) and their host workers run unguarded, as before, until you press **Update Kriya Host** there; once the
   machine reports the guard, it is on by itself. Machines joined from now on start with the guard required.
 
+### Settings → Devices (after 0.4.11-dev.1)
+
+- One column, in the order Machines, **Open Kriya from other devices** (was “Other devices (HTTPS)”: Only this
+  computer, My devices through Tailscale, My home or office network, Anywhere with my own domain), Network, Telegram,
+  Phone, Desktop and clicker, This device.
+- Machines: a compact row per machine (online, system, harnesses, workers, last seen) with a **Guard** button in the
+  guard's colour; the row opens the machine's settings in a dialog (Overview, Harnesses, Guard, Engines, Actions; a
+  full-screen sheet on a phone), the Guard button opens it on Guard.
+- A newly joined machine's guard network is **Full** (the internet and the local network); Model + Kriya only and Off
+  are a click away. Machines joined before keep their setting.
+
 ### Security
 
 - An image the assistant shows on the canvas can no longer run a script on the panel's own address, whatever the file

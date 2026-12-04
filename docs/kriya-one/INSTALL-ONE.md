@@ -81,7 +81,7 @@ from the terminal (`/dev/tty`); with no terminal it takes the defaults.
 - **The app**: Kriya One's web UI installs as an app (a PWA: web app manifest + service worker, Kriya One only). The
   script ends by saying so: open `http://localhost:8810` in Chrome or Edge and click **Install** in the address bar;
   Safari: File → **Add to Dock**. Phones (Android, iPhone): open the address and **Add to Home Screen**; a phone needs
-  Kriya One over HTTPS first (Tailscale serve or your own domain: Settings → Other devices (HTTPS), [NETWORK.md](NETWORK.md)).
+  Kriya One over HTTPS first (Tailscale serve or your own domain: Settings → Devices → Open Kriya from other devices, [NETWORK.md](NETWORK.md)).
   Kriya One Desktop is retired: `--desktop` / `--no-desktop` (`-Desktop` / `-NoDesktop`) are accepted and ignored.
   **Asked once in the app**: the first time the chat opens after the setup, a short dialog invites you to install it,
   with a picture of where it will appear on that device (the Windows Start menu and taskbar, the Mac's Dock, a Linux
@@ -458,10 +458,12 @@ For services on the internet, pick a **Webhook address**:
 - **My own public address**: your reverse proxy or tunnel (`https://…` only) forwards `<address>/<id>` to
   `http://127.0.0.1:8810/hooks/<id>`, and nothing else.
 
-## Other devices (HTTPS)
+## Open Kriya from other devices (HTTPS)
 
 On this machine `http://localhost:8810` is all you need: browsers treat localhost as secure, so the microphone works.
-A phone or another computer needs HTTPS. ⋯ → Kriya One settings → **Other devices** picks one, then on the host
+A phone or another computer needs HTTPS. ⋯ → Kriya One settings → Devices → **Open Kriya from other devices** picks
+one (**Only this computer**, **My devices, through Tailscale**, **My home or office network (own certificate)**,
+**Anywhere, with my own domain**), then on the host
 `sh deploy/one/reach.sh --name <name> https on` does it (or at install: `install.sh --https tailscale` or
 `--https local[:<address>]`):
 
@@ -484,7 +486,7 @@ Docker Desktop (macOS, Windows) needs host networking turned on (Settings → Re
 
 ## Security, in short
 
-- The ports bind to `127.0.0.1`. For your phone or another computer, use **Other devices** (above): Tailscale or
+- The ports bind to `127.0.0.1`. For your phone or another computer, use **Open Kriya from other devices** (above): Tailscale or
   Caddy in front. The microphone needs HTTPS when you're not on localhost.
 - **The Kriya app on your phone**: Kriya One settings → Phone. Serve the panel and its canvas over HTTPS (Other
   devices above, or e.g. `tailscale serve --bg --https=8810 http://127.0.0.1:8810` and the same for 8910), save that
@@ -505,7 +507,7 @@ questions and options (`-Name`, `-Memory`, `-Share 'C:\Users\me\Documents:docs:r
 `%USERPROFILE%\Kriya`. No host network mode (Docker Desktop: the LAN works in the bridge already). `-Https tailscale`
 runs `tailscale serve` itself, with the same rules as install.sh (an existing entry is never changed; the pair it makes
 is recorded in `%USERPROFILE%\.config\kriya-one\<name>.serve` and is all that uninstall removes); `-Https local:ADDRESS`
-saves the choice and the host's part (`reach.sh`, Caddy) runs in WSL, or see Settings → Devices → Other devices.
+saves the choice and the host's part (`reach.sh`, Caddy) runs in WSL, or see Settings → Devices → Open Kriya from other devices.
 Several on one machine work as above: `-Name therapist -DisplayName Therapist -Accent '#2f9e44'`, the first free ports
 without `-Port`, each its own `/shared` and Docker network, and `kriya-one list` / `kriya-one use NAME`. Under `irm | iex` there
 are no options: set `KRIYA_ONE_YES=1`, `KRIYA_ONE_MEMORY=6g`, `KRIYA_ONE_SHARE=C:\a,D:\b`, … first, or use the

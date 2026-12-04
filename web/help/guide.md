@@ -140,7 +140,7 @@ Settings → **Voice & speech** → **Voice**:
 assistant may suggest some: a whole list is one approval card, where you untick any you don't want (right after it read
 outside content, such as a web page, each word asks on its own). **Import a list** in Settings → Vocabulary takes a
 pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs HTTPS or this computer itself
-(see [Other devices (HTTPS)](#other-devices-https)).
+(see [Open Kriya from other devices](#open-kriya-from-other-devices)).
 
 ### The Settings menu (sliders)
 
@@ -364,8 +364,9 @@ routine jobs and keep careful work on a large model.
 
 ### Devices
 
-**Phone**, **Telegram**, **Desktop and clicker**, **Machines**, **Other devices (HTTPS)**, **This device** (open full screen) and
-**Network** (ports, “Can Kriya reach …?”, a disk soft cap). See [Devices](#devices).
+One column, in this order: **Machines**, **Open Kriya from other devices**, **Network** (ports, “Can Kriya reach …?”,
+a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This device** (open full screen). See
+[Devices](#devices).
 
 ### Security and logins
 
@@ -409,21 +410,40 @@ at the end; `kriya-one help --short` shows it again.
 
 Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, Docker,
 services and files) with **host workers**. To join one: **Add a machine**, give it a name, press **Get a join code**
-and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time. Each
-machine shows online or offline, the engines it can run host workers on (Claude Code, Codex, Antigravity), and
-**Remove**. **Ask me before each host worker** makes it ask you first.
+and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time.
+**Ask me before each host worker** makes it ask you first.
 
-**Computer control** (on each machine, Linux for now): switch it on and the assistant can use that computer itself:
+Each machine is one row: online or offline, its name and system, how many harnesses it has, the host workers running
+there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
+row (or **Manage**) to open the machine's settings, in tabs:
+
+- **Overview**: the guard and network at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
+  workers running there (each with **Stop**).
+- **Harnesses**: install or uninstall Claude Code, Codex, OpenCode, Pi and Qwen Code there, with the download's
+  progress.
+- **Guard**: host workers there run in an OS sandbox: their job folder, the harness, a private tmp, nothing else of the
+  machine. Add folders (read-write, read-only or blocked), and choose the network: **Full** (the default for a newly
+  joined machine: the internet and your local network), **Model + Kriya only** (the model endpoint and this Kriya One)
+  or **Off**. **Allow everything** (every folder except SSH and GPG keys, cloud credentials, browser profiles and
+  password stores) asks first and turns the machine red; **Run unguarded** is for a machine that can't guard.
+  The Guard button on the row opens this tab directly.
+- **Engines**: the engines installed there and whether they are signed in, and **Computer control**.
+- **Actions**: **Update Kriya Host** there, and **Remove machine**.
+
+Esc, **Done** or ✕ closes it; on a phone it fills the screen. Changes apply at once.
+
+**Computer control** (Engines tab, Linux for now): switch it on and the assistant can use that computer itself:
 read what is on the screen, click, type and open apps, while you watch. **Stop now** takes control back at once, and
 so does moving the mouse or typing yourself. Typing into a document or a multi-line box adds to it at the cursor; it
 never replaces the text there. Sending, paying, installing or deleting asks you first.
 
-### Phone
+### Open Kriya from other devices
 
-Settings → Devices → **Phone**. The Kriya Android app gives you the chat and voice, notifications, approvals, and
-phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press **Pair a phone**, then in the app
-tap **Scan QR code**. No camera? Type the address and paste the device token instead. Optionally, a phone bridge
-through Kriya Host lets the assistant see and tap the phone.
+Settings → Devices → **Open Kriya from other devices** (it was “Other devices (HTTPS)”). On this computer,
+http://localhost and the port always works. Your phone or another computer need a secure (HTTPS) address: choose
+**Only this computer** (the default), **My devices, through Tailscale**, **My home or office network (own
+certificate)** (each device trusts it once) or **Anywhere, with my own domain** (Let's Encrypt through Cloudflare
+DNS).
 
 ### Telegram
 
@@ -435,6 +455,13 @@ panel (it shows here with a *telegram* tag) and the reply comes back to Telegram
 notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals still need the panel or the
 Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
 ⋯ → **Connect to Telegram** opens this card (it says **Telegram · connected** once a chat is paired).
+
+### Phone
+
+Settings → Devices → **Phone**. The Kriya Android app gives you the chat and voice, notifications, approvals, and
+phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press **Pair a phone**, then in the app
+tap **Scan QR code**. No camera? Type the address and paste the device token instead. Optionally, a phone bridge
+through Kriya Host lets the assistant see and tap the phone.
 
 ### Desktop and clicker
 
@@ -464,12 +491,6 @@ Any wireless presenter works. The default buttons:
 Other presenters: Settings menu (sliders) → **Clicker…** → **Learn a button**, press it, and pick what it does.
 **Clicker playground…** shows what each press would do without doing it. If key presses don't reach the page, Kriya
 Host can read the presenter directly (`kriya-host clicker on`).
-
-### Other devices (HTTPS)
-
-Settings → Devices → **Other devices (HTTPS)**. Other devices (and the microphone on them) need a secure address.
-Choose **This machine only** (the default), **Tailscale**, **My network** (your own certificate; each device trusts
-it once) or **My own domain** (Let's Encrypt through Cloudflare DNS).
 
 ## Automations and the task board
 

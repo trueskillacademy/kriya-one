@@ -152,16 +152,26 @@ describe('Settings → Devices → Machines → Computer control', { skip }, () 
     assert.equal(pc.state.calls.length, before0);
 
     await page.goto(`${BASE}/setup#settings/devices`);
-    const row = page.locator('#machines [data-machine=deskpc]');
+    // UI1 (0.4.12): a machine's settings are in its dialog; Computer control is on its Engines tab.
+    const engines = async (id: string) => {
+      await page.locator(`#machines li.mc-row[data-machine=${id}] button.mc-row-trigger`).click();
+      const d = page.locator(`dialog.mc-dialog[open][data-machine=${id}]`);
+      await d.waitFor();
+      await d.getByRole('tab', { name: /Engines/ }).click();
+      return d.locator('[role=tabpanel]:not([hidden])');
+    };
+    const macRow = await engines('macbook');
+    assert.equal(await macRow.locator('input[name=computer-control]').isDisabled(), true);
+    assert.match(await macRow.locator('[data-computer-state]').innerText(), /Linux only for now/);
+    assert.match(await macRow.locator('[data-computer-note]').innerText(), /Accessibility and Screen Recording/);
+    await page.keyboard.press('Escape');
+    await page.locator('dialog.mc-dialog').waitFor({ state: 'detached' });
+    const row = await engines('deskpc');
     const box = row.locator('input[name=computer-control]');
     await box.waitFor();
     assert.equal(await box.isChecked(), false);
     assert.match(await row.locator('[data-computer-state]').innerText(), /Off: the assistant can’t see or use/);
     assert.match(await row.locator('[data-computer-note]').innerText(), /GNOME.*allow remote control/);
-    const macRow = page.locator('#machines [data-machine=macbook]');
-    assert.equal(await macRow.locator('input[name=computer-control]').isDisabled(), true);
-    assert.match(await macRow.locator('[data-computer-state]').innerText(), /Linux only for now/);
-    assert.match(await macRow.locator('[data-computer-note]').innerText(), /Accessibility and Screen Recording/);
     await page.screenshot({ path: path.join(ROOT, 'off.png') });
 
     // on: the machine is asked, the card says so, and steps go through
@@ -179,7 +189,7 @@ describe('Settings → Devices → Machines → Computer control', { skip }, () 
     // Stop now: the machine hands control back
     await row.locator('button[name=computer-stop]').click();
     await until('stop sent', () => pc.state.calls.some((c) => c.op === 'desktop' && c.args.op === 'stop'));
-    await until('the message', async () => /back with you/.test(await page.locator('#machines .msg').last().innerText()));
+    await until('the message', async () => /back with you/.test(await page.locator('dialog.mc-dialog .msg').innerText()));
 
     // off: refused at once in Kriya One, and the machine is told
     await box.uncheck();

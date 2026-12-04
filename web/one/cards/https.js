@@ -1,5 +1,5 @@
-// Kriya One → Settings → Devices → Other devices (HTTPS) (server/onehttps.ts): Tailscale, a local certificate
-// authority, or the user's own domain.
+// Kriya One → Settings → Devices → Open Kriya from other devices (server/onehttps.ts; "Other devices (HTTPS)" before
+// 0.4.12, UI1): only this computer, Tailscale, a local certificate authority, or the user's own domain.
 import { api } from '../core.js';
 import { render, S, setS } from '../state.js';
 import { busy, h, msg, say } from '../ui.js';
@@ -59,12 +59,12 @@ export function httpsCard() {
         });
       },
     },
-    h('h2', {}, 'Other devices (HTTPS)'),
-    h('p', { class: 'muted small' }, `On this machine, http://localhost:${X.ports.panel} is all you need (the microphone works there). For a phone or another computer, the browser needs HTTPS:`),
-    radio('off', 'This machine only', 'The default.'),
-    radio('tailscale', 'Tailscale', `Your devices on your tailnet: https://<this machine>.ts.net:${X.ports.https}. Nothing to install on them.`),
-    radio('local', 'My network, own certificate', `A local certificate authority (Caddy). Each device trusts it once, from a page with a QR code.`),
-    radio('domain', 'My own domain', 'A real certificate from Let’s Encrypt for a name you own, through Cloudflare DNS. Nothing to install on devices.'),
+    h('h2', {}, 'Open Kriya from other devices'),
+    h('p', { class: 'muted small' }, `Choose where you can reach this Kriya from. On this computer, http://localhost:${X.ports.panel} always works. Your phone or another computer need a secure (HTTPS) address:`),
+    radio('off', 'Only this computer', 'The default. Nothing is reachable from other devices.'),
+    radio('tailscale', 'My devices, through Tailscale', `Your devices on your tailnet: https://<this machine>.ts.net:${X.ports.https}. Nothing to install on them.`),
+    radio('local', 'My home or office network (own certificate)', `A local certificate authority (Caddy). Each device trusts it once, from a page with a QR code.`),
+    radio('domain', 'Anywhere, with my own domain', 'A real certificate from Let’s Encrypt for a name you own, through Cloudflare DNS. Nothing to install on devices.'),
     $fields,
     ...status,
     h('div', { class: 'row' }, $save),

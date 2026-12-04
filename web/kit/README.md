@@ -109,6 +109,18 @@ const v = await dialog({ title: 'Unsaved changes', body: 'Save them before leavi
 ] }); // → the action's value, or null (Esc, the backdrop)
 ```
 
+A bigger one that stays open while you work in it (a machine's settings, [../one/cards/machinedialog.js](../one/cards/machinedialog.js)):
+
+```js
+dialog({ size: 'lg', head: headNode, labelledBy: 'its-h2-id', body: tabsNode, note: 'Changes apply immediately',
+  actions: [{ label: 'Done', value: true }], onOpen: (d) => (keep = d), focus: () => firstTab, back: () => rowButton });
+```
+
+`size: 'lg'`: up to 760 px wide, a fixed head and foot with the body scrolling between them, a full-screen sheet on a
+phone (≤ 640 px). `head` replaces the title; `note` sits at the start of the actions row; `onOpen(d)` hands over the
+`<dialog>` (to draw into it later, or `d.close()`); `focus` is where the focus starts; `back()` is where it goes when
+the element that opened the dialog was redrawn meanwhile.
+
 A modal `<dialog>` (`showModal`: the page behind is inert); Tab and Shift+Tab wrap inside it; Esc or a click on the
 backdrop is Cancel; the focus goes back to where it was. The last action is the main one and gets the focus, except
 in a `danger` confirm: there the focus starts on Cancel, so Enter alone never deletes. `body` is text (blank lines

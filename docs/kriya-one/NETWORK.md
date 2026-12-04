@@ -68,7 +68,7 @@ The bridge works the same: the LAN is reachable and the host is closed except th
 later has an opt-in "host networking" (Settings → Resources → Network → Enable host networking), but it is the Docker
 VM's network forwarded at layer 4 (TCP/UDP), not the Mac's or PC's real interfaces: no LAN multicast or broadcast
 discovery, and the container doesn't get the computer's addresses. Kriya One doesn't use it for itself (the Caddy
-helper of [Other devices](INSTALL-ONE.md#other-devices-https) does).
+helper of [Open Kriya from other devices](INSTALL-ONE.md#open-kriya-from-other-devices-https) does).
 
 ## Its own LAN address (macvlan; not built in)
 
@@ -96,7 +96,7 @@ macvlan at all.
 | Bridge, "ports 11434, …" | those ports on this machine | this machine |
 | Bridge, "all" | every service on its LAN address and `host.docker.internal` (not ones bound to `127.0.0.1`) | this machine |
 | Host network | everything, also `127.0.0.1`-only services (databases, other containers' published admin ports, a Docker API on TCP) | this machine (`--bind 0.0.0.0`: the LAN too) |
-| `--bind 0.0.0.0` (any mode) | – | every machine that reaches this one: put HTTPS in front ([Other devices](INSTALL-ONE.md#other-devices-https)) and keep a strong password |
+| `--bind 0.0.0.0` (any mode) | – | every machine that reaches this one: put HTTPS in front ([Open Kriya from other devices](INSTALL-ONE.md#open-kriya-from-other-devices-https)) and keep a strong password |
 
 In every mode the assistant's sessions run as their own user without capabilities, can't change the firewall (the
 entrypoint drops `NET_ADMIN` before anything else starts) and can't read `~/Kriya/<name>/data/.one`.

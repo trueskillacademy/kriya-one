@@ -222,7 +222,7 @@ with Docker and about 4 GB of free memory. A GPU makes the browser voice faster 
 
 **Can I run more than one?** Yes: `--name work`, `--name home`; each has its own port, data and sign-in.
 
-**Can I use it from my phone?** Yes, once HTTPS is on (Settings → Other devices, or `--https tailscale`); then add it
+**Can I use it from my phone?** Yes, once HTTPS is on (Settings → Devices → Open Kriya from other devices, or `--https tailscale`); then add it
 to your home screen.
 
 **Is this an official Claude, ChatGPT or Gemini product?** No (see the note at the end).

@@ -60,18 +60,19 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'devices', icon: 'smartphone', name: 'Devices', summary: 'Your phone, Telegram, this app on a computer, the machines it works on, and HTTPS for other devices.',
+    id: 'devices', icon: 'smartphone', name: 'Devices', summary: 'The machines it works on, opening Kriya from other devices, Telegram, your phone and this app on a computer.',
     hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), S.telegram?.owner && S.telegram.on ? 'Telegram' : null, M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
     cards: [
-      { key: 'phone', group: 'Your devices', title: 'Phone', words: 'android kriya app pair qr code mobile notifications bridge agent mode', make: phoneCard },
-      { key: 'desktop', group: 'Your devices', title: 'Desktop and clicker', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', make: desktopCard },
-      // 0.4.11 (T-TG): Telegram, a chat with the assistant from a paired Telegram chat (server/telegram.ts).
-      { key: 'telegram', group: 'Your devices', title: 'Telegram', words: 'telegram bot botfather chat message messenger pair token send files voice notes mobile', make: telegramCard },
-      { key: 'this-device', group: 'Your devices', title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space', make: thisDeviceCard },
-      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before', make: machinesCard },
-      { key: 'https', group: 'Machines and network', title: 'Other devices (HTTPS)', words: 'https tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },
+      // UI1 (0.4.12): one column, Machines and network first, then Telegram, Phone, Desktop and clicker, This device.
+      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before guard sandbox folders network allow everything unguarded harnesses install engines update remove', make: machinesCard },
+      { key: 'https', group: 'Machines and network', title: 'Open Kriya from other devices', words: 'other devices https phone another computer reach remote access only this computer tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },
       { key: 'network', group: 'Machines and network', title: 'Network', words: 'lan local network host machine ports firewall bridge host mode reach probe test ollama localhost disk cap space', make: networkCard,
         also: [{ key: 'net-probe', title: 'Can Kriya reach…?', words: 'test connection ping port reachable' }, { key: 'disk', title: 'Disk soft cap', words: 'disk space full storage cap limit' }] },
+      // 0.4.11 (T-TG): Telegram, a chat with the assistant from a paired Telegram chat (server/telegram.ts).
+      { key: 'telegram', group: 'Your devices', title: 'Telegram', words: 'telegram bot botfather chat message messenger pair token send files voice notes mobile', make: telegramCard },
+      { key: 'phone', group: 'Your devices', title: 'Phone', words: 'android kriya app pair qr code mobile notifications bridge agent mode', make: phoneCard },
+      { key: 'desktop', group: 'Your devices', title: 'Desktop and clicker', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', make: desktopCard },
+      { key: 'this-device', group: 'Your devices', title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space', make: thisDeviceCard },
     ],
   },
   {
