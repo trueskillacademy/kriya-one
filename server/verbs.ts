@@ -39,6 +39,7 @@ import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
+import * as ossEngines from './ossengines.ts';
 
 // The verbs agents (and tool servers, with the agent's token) can call. Exposed as the `upa` MCP server and as
 // POST /api/agent/<verb>. Each verb says which roles may call it.
@@ -254,7 +255,8 @@ export const VERBS: Record<string, Verb> = {
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Default medium'),
       tools: z.array(z.string()).optional().describe('Tool slugs to give it (default: tools marked for workers)'),
       extra_dirs: z.array(z.string()).optional().describe('Other folders it may read and write'),
-      harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
+      harness: z.string().max(140).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs), or an open-source engine\'s id (as `engine`). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
+      engine: z.string().max(140).optional().describe('Kriya One: an open-source engine (a harness on the user\'s own model endpoint) by its id from list_engines, e.g. "opencode·inkling-2-mini" or "codex·inkling-2-mini"; its harness, model and settings are the engine\'s (model/effort are ignored)'),
       kind: z.enum(['coding', 'research', 'images', 'mechanical']).optional().describe('Kriya One: the kind of task, which picks the user\'s default engine and model when no harness is given (guessed from the task when left out)'),
       untrusted: z.boolean().optional().describe('It works on untrusted content (mail, outside pages): it may only read and report (no send/publish/upload, vault, shell)'),
     },
@@ -262,11 +264,11 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => workers.spawnWorker(a),
   },
   list_engines: {
-    description: 'Kriya One: the engines signed in inside this container (account, models, effort options, quota left, what each is good for), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
+    description: 'Kriya One: the engines signed in inside this container (account, models, effort options, quota left, what each is good for), the open-source engines (a harness on the user\'s own model: spawn_worker({engine: id}) when ready), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
     input: { refresh: z.boolean().optional() },
     roles: masterOnly,
     enabled: oneMode,
-    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant', { fresh: true }) : engineRegistry.list(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
+    run: async (a) => ({ engines: a.refresh ? await engineRegistry.refresh('asked by the assistant', { fresh: true }) : engineRegistry.list(), openSource: ossEngines.forAssistant(), machines: engineRegistry.machineEngines(), workerDefaults: engineRegistry.settings().workerDefaults }),
   },
   turn_nudge: {
     description: "From the master's PostToolUse hook: a \"stay free\" reminder when one is due (delegateguard.ts).",

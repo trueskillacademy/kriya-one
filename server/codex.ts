@@ -6,6 +6,7 @@ import { configToml, followTurn, renderEvents, turnOutcome, turnScript, type Cod
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { harnessEnv, runtime } from './ossengines.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
 import type { TranscriptEvent } from './transcript.ts';
@@ -14,6 +15,8 @@ import type { TranscriptEvent } from './transcript.ts';
 // `exec resume <thread>`) in tmux, as the session user, reading the prompt file and writing its JSONL events to
 // turn.jsonl, which this follows; turn.exit marks the end. Its CODEX_HOME is in the state folder: config.toml (model,
 // the upa MCP server with the token from $UPA_TOKEN, the worker's tools) and AGENTS.md (the worker rules).
+// EN1: on an open-source engine (`engine`, ossengines.ts) that config.toml has a model provider of its own (the
+// engine's endpoint, Responses API, the key in KRIYA_ENGINE_KEY) and the ChatGPT sign-in is neither checked nor linked.
 
 function readJson<T>(file: string): T | null {
   try {
@@ -37,11 +40,14 @@ export class CodexSession {
   readonly name: string;
   readonly tmuxName: string;
   readonly dir: string;
+  /** EN1: the open-source engine it runs on (empty: Codex on the ChatGPT sign-in). */
+  readonly engine: string;
   private busy = false;
   private cancelled = false;
 
-  constructor(name: string) {
+  constructor(name: string, engine = '') {
     this.name = name;
+    this.engine = engine;
     this.tmuxName = `upa-${name}`;
     this.dir = paths.session(name);
     fs.mkdirSync(this.dir, { recursive: true });
@@ -85,7 +91,8 @@ export class CodexSession {
 
   private writeConfig(spec: SessionSpec) {
     fs.mkdirSync(this.home, { recursive: true });
-    const toml = configToml({ model: spec.model || undefined, effort: spec.effort, sandbox: 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: spec.mcpServers });
+    const r = this.engine ? runtime(this.engine) : null;
+    const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: spec.mcpServers, ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
     // 0640 like Claude's mcp.json: a tool's http headers may carry this session's token.
     atomicWrite(path.join(this.home, 'config.toml'), toml, 0o640);
     atomicWrite(path.join(this.home, 'AGENTS.md'), spec.appendSystemPrompt ?? '');
@@ -110,7 +117,7 @@ export class CodexSession {
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
-        const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/') });
+        const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine });
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();
@@ -125,6 +132,8 @@ export class CodexSession {
           UPA_TOKEN: this.token,
           UPA_HOME: paths.home,
           CODEX_HOME: this.home,
+          // An open-source engine: its endpoint's key (never in config.toml).
+          ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
         }, cmd, file('env'));
       }
 

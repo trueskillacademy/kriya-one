@@ -18,6 +18,11 @@ export type Kind = ServiceKind;
 export const KINDS = SERVICE_KINDS;
 export type Check = { ok: boolean; ms: number; at: string; error?: string };
 export type Api = 'anthropic' | 'openai';
+/** EN1: which APIs an llm endpoint answered (probe): Anthropic Messages, OpenAI Chat Completions, OpenAI Responses. */
+export type Apis = { anthropic: boolean; openai: boolean; responses: boolean | null };
+/** EN1: the API style the user says it has (My models → Add model), used until a probe answers. */
+export type ApiStyle = 'openai' | 'anthropic' | 'both';
+export const API_STYLES: ApiStyle[] = ['openai', 'anthropic', 'both'];
 export interface Entry {
   id: string;
   kind: Kind;
@@ -41,6 +46,10 @@ export interface Entry {
   lastCheck?: Check;
   /** llm: the API it answered on (only anthropic can run the local harness). */
   api?: Api;
+  /** llm (EN1): every API it answered on (the open-source engines' harnesses need one of them). */
+  apis?: Apis;
+  /** llm (EN1): the API style the user gave (until a probe says). */
+  apiStyle?: ApiStyle;
   /** asr: Kriya's POST /v1/transcribe (none said: that) or OpenAI's POST /v1/audio/transcriptions (asrclient.ts). */
   protocol?: AsrProtocol;
   /** asr: the language hint (en, hi, en-IN) when `model` is a model name. */
@@ -247,8 +256,8 @@ const freeId = (kind: Kind) => {
 
 // ---------------------------------------------------------------- changing
 
-export type Input = { id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
-type Found = Partial<Pick<Entry, 'api' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
+export type Input = { apiStyle?: unknown; id?: unknown; url?: unknown; kind?: unknown; label?: unknown; token?: unknown; model?: unknown; models?: unknown; voice?: unknown; default?: unknown; enabled?: unknown; health_path?: unknown; protocol?: unknown; language?: unknown };
+type Found = Partial<Pick<Entry, 'api' | 'apis' | 'context' | 'dims' | 'models' | 'model' | 'voice' | 'protocol' | 'lastCheck'>>;
 
 /**
  * Add a service, or change one (`id`; or the same address and kind). `token` only from the panel: left out keeps the
@@ -296,6 +305,12 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Ent
   // What the endpoint answered stays with the address it answered on.
   const sameAddr = same && same.url === e.url;
   const api = found.api ?? (sameAddr ? same.api : undefined);
+  const apis = found.apis ?? (sameAddr ? same.apis : undefined);
+  if (apis && kind === 'llm') e.apis = apis;
+  if (raw.apiStyle !== undefined && raw.apiStyle !== null && raw.apiStyle !== '') {
+    if (!API_STYLES.includes(raw.apiStyle as ApiStyle)) throw new ServiceError('the API style is openai, anthropic or both');
+    if (kind === 'llm') e.apiStyle = raw.apiStyle as ApiStyle;
+  } else if (same?.apiStyle && kind === 'llm') e.apiStyle = same.apiStyle;
   const context = found.context ?? (sameAddr ? same.context : undefined);
   const dims = found.dims ?? (sameAddr ? same.dims : undefined);
   if (api && kind === 'llm') e.api = api;
@@ -310,9 +325,19 @@ export function upsert(raw: Input, by: 'user' | 'agent', found: Found = {}): Ent
   return e;
 }
 
+/** EN1: who else follows a removal (ossengines.ts: a model's engines go with it). */
+export const removeHooks: ((e: Entry) => void)[] = [];
+
 export function remove(id: string) {
   const e = must(id);
   reg.services = reg.services.filter((s) => s !== e);
+  for (const h of removeHooks) {
+    try {
+      h(e);
+    } catch (err) {
+      console.error(`services: after removing ${e.id}: ${(err as Error).message}`);
+    }
+  }
   if (e.default) {
     const next = reg.services.find((s) => s.kind === e.kind);
     if (next) next.default = true;
@@ -484,6 +509,7 @@ export type Probe = {
   reachable: boolean;
   ms: number;
   api?: Api;
+  apis?: Apis;
   engineReady?: boolean;
   models?: string[];
   model?: string;
@@ -584,11 +610,17 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
     const msg = await call(url, typed, '/v1/messages', { method: 'POST', headers: headersFor(token || 'local-no-key', { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }), body: JSON.stringify(ping), ms: AUDIO_MS });
     if (ok2(msg) || (msg.status === 400 && msg.json?.type === 'error')) out.api = 'anthropic';
     else if (denied(msg)) out.needsToken = true;
-    else if (msg.status === null || missing(msg)) {
-      const chat = await call(url, typed, '/v1/chat/completions', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify(ping), ms: AUDIO_MS });
-      if (ok2(chat)) out.api = 'openai';
-      else if (denied(chat)) out.needsToken = true;
+    // EN1: the OpenAI APIs too (OpenCode speaks Chat Completions, Codex only Responses), whatever Messages said.
+    const base = openaiBase(url);
+    const chat = await call(base, typed, '/v1/chat/completions', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify(ping), ms: AUDIO_MS });
+    if (ok2(chat) && !out.api) out.api = 'openai';
+    else if (denied(chat) && !out.api) out.needsToken = true;
+    let responses: boolean | null = null;
+    if (ok2(chat) || out.api) {
+      const r = await call(base, typed, '/v1/responses', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ model, input: 'ping', max_output_tokens: 16 }), ms: AUDIO_MS });
+      responses = ok2(r) && r.json?.object === 'response' ? true : r.status === null ? null : false;
     }
+    out.apis = { anthropic: out.api === 'anthropic', openai: ok2(chat), responses };
     // Ollama says the context in /api/show.
     if (!out.context) {
       const show = await call(url, typed, '/api/show', { method: 'POST', headers: headersFor(token, { 'content-type': 'application/json' }), body: JSON.stringify({ model }) });
@@ -675,6 +707,7 @@ export async function probe(rawUrl: unknown, kindIn?: unknown, token?: string, m
 /** What a probe learnt, to keep on the entry. */
 export const foundOf = (p: Probe): Found => ({
   ...(p.api ? { api: p.api } : {}),
+  ...(p.apis ? { apis: p.apis } : {}),
   ...(p.context ? { context: p.context } : {}),
   ...(p.dims ? { dims: p.dims } : {}),
   ...(p.models ? { models: p.models } : {}),
@@ -693,6 +726,7 @@ export async function test(id: string): Promise<Probe> {
   if (cur) {
     const f = foundOf(p);
     if (f.api) cur.api = f.api;
+    if (f.apis) cur.apis = f.apis;
     if (f.context) cur.context = f.context;
     if (f.dims) cur.dims = f.dims;
     if (f.models) cur.models = f.models;

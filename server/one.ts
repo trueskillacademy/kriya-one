@@ -33,6 +33,7 @@ import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as engineInstall from './engineinstall.ts';
+import * as ossEngines from './ossengines.ts';
 import { fromThisMachine, isLoopback, where } from './onethismachine.ts';
 import { accounts, disk, setOwnersKept, trustedOwner as ownTrusted } from './ownfile.ts';
 import { ASR_MODELS, BASE_ASR, DEFAULT_ASR, DEFAULT_TTS, TTS_MODELS, WHISPER_LANGUAGES } from '../web/browservoicelib.js';
@@ -398,6 +399,8 @@ export function init() {
   oneModels.init({ read: readOwn, write: writeOwn });
   // Settings → Engines (0.4.5): the engines signed in here, the machines' engines, workers' defaults per kind of task.
   engineRegistry.init({ read: readOwn, write: writeOwn, models: (id) => engineModels(id) });
+  // EN1: open-source engines (a harness × a model of Models & services), Settings → Engines → Open source.
+  ossEngines.init({ read: readOwn, write: writeOwn });
   applyVoice();
   // The kriya-one command (services, voice): the same calls as Settings, over a socket only this uid can open.
   if (process.env.KRIYA_ONE_CLI !== '0') void oneCli.serve(cliRoute);
@@ -1604,6 +1607,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     if (p.startsWith('/api/one/services')) { const r = await oneServices.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/models')) { const r = await oneModels.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/oss')) { const r = await ossEngines.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/skills')) { const r = await oneSkills.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/codetools')) { const r = await codetools.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/files')) { const r = await filesearch.route(req, res, p, method, ctx); if (r) return true; }

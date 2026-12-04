@@ -3,6 +3,7 @@ import { AgySession } from './agy.ts';
 import { agyLabel } from './agyproto.ts';
 import { CodexSession } from './codex.ts';
 import { LocalSession } from './local.ts';
+import { OpenCodeSession } from './opencode.ts';
 import { Session, type SessionSpec, type StatusFile, type TurnResult } from './session.ts';
 import type { SessionRecord } from './store.ts';
 import type { TranscriptEvent } from './transcript.ts';
@@ -11,8 +12,9 @@ import type { TranscriptEvent } from './transcript.ts';
 // CLI (codex.ts); Google's Antigravity CLI (agy.ts); `local` (local.ts) is Claude Code on one of the agent's llm services. The worker loop (workers.ts)
 // and the master loop (master.ts: the whole agent on one harness, item 46) see only HarnessSession.
 
-export type HarnessName = 'claude' | 'codex' | 'agy' | 'local';
-export const HARNESSES: HarnessName[] = ['claude', 'codex', 'agy', 'local'];
+// EN1: `opencode` (opencode.ts) runs only on an open-source engine (ossengines.ts), as Codex can (its `engine`).
+export type HarnessName = 'claude' | 'codex' | 'agy' | 'local' | 'opencode';
+export const HARNESSES: HarnessName[] = ['claude', 'codex', 'agy', 'local', 'opencode'];
 
 export interface HarnessSession {
   readonly harness: HarnessName;
@@ -47,13 +49,18 @@ const INFO: Record<HarnessName, HarnessInfo> = {
   agy: { name: 'agy', label: 'Antigravity', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   // Claude Code's hooks work as ever; cost, plan limits and the context % (it assumes a 200k window) are not the local model's.
   local: { name: 'local', label: 'Local', caps: { contextPct: false, cost: false, planLimits: false, hooks: true, midTurnInput: false } },
+  opencode: { name: 'opencode', label: 'OpenCode', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
 };
 
 export const harnessInfo = (h: string | undefined): HarnessInfo => INFO[(h as HarnessName) ?? 'claude'] ?? INFO.claude;
 
-/** `llmService`: the llm service a local session runs on (empty: the agent's default one). */
-export function newHarnessSession(harness: HarnessName | undefined, name: string, llmService = ''): HarnessSession {
-  return harness === 'codex' ? new CodexSession(name) : harness === 'agy' ? new AgySession(name) : harness === 'local' ? new LocalSession(name, llmService) : new Session(name);
+/** `llmService`: the llm service a local session runs on (empty: the agent's default one); `engine`: an open-source engine (EN1). */
+export function newHarnessSession(harness: HarnessName | undefined, name: string, llmService = '', engine = ''): HarnessSession {
+  if (harness === 'opencode') {
+    if (!engine) throw new Error('an OpenCode session runs on an open-source engine: name it (engine)');
+    return new OpenCodeSession(name, engine);
+  }
+  return harness === 'codex' ? new CodexSession(name, engine) : harness === 'agy' ? new AgySession(name) : harness === 'local' ? new LocalSession(name, llmService) : new Session(name);
 }
 
 /** What the panels show: "Claude", "Codex · <model>", "Antigravity · <model>", "Local · <model>" (a model it can't name: "unknown"). */
@@ -61,5 +68,6 @@ export function agentHarnessLabel(harness: string | undefined, model: string): s
   if (harness === 'codex') return `Codex · ${model || 'default model'}`;
   if (harness === 'agy') return agyLabel(model);
   if (harness === 'local') return `Local · ${model || 'unknown'}`;
+  if (harness === 'opencode') return `OpenCode · ${model || 'unknown'}`;
   return 'Claude';
 }

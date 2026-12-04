@@ -35,13 +35,28 @@ export interface CodexConfig {
   tokenEnv: string;
   // Other MCP servers (tools.ts mcpServersFor): stdio {command, args, env} or http {url, headers}.
   tools?: Record<string, Record<string, unknown>>;
+  /**
+   * EN1: an open-source engine's model endpoint (ossengines.ts) instead of the ChatGPT sign-in: a model provider of
+   * its own in this CODEX_HOME. Codex 0.166 speaks only the Responses API to it (`wire_api = "chat"` is refused at
+   * load: "is no longer supported"), and its hosted web_search tool is turned off (a function-tools-only server
+   * refuses the whole request otherwise). The key is in the env var `envKey`, never in the file.
+   */
+  provider?: { name: string; baseUrl: string; envKey: string; context?: number };
 }
+
+/** The provider id an open-source engine's endpoint gets in config.toml. */
+export const OWN_PROVIDER = 'kriya';
 
 export function configToml(c: CodexConfig): string {
   const out: string[] = ['# Written by Kriya for this worker (docs/HARNESSES.md); rewritten before every turn.'];
   if (c.model) out.push(`model = ${q(c.model)}`);
   if (c.effort) out.push(`model_reasoning_effort = ${q(reasoningEffort(c.effort))}`);
+  if (c.provider) {
+    out.push(`model_provider = ${q(OWN_PROVIDER)}`, 'web_search = "disabled"');
+    if (c.provider.context && c.provider.context > 0) out.push(`model_context_window = ${Math.floor(c.provider.context)}`);
+  }
   out.push(`approval_policy = "never"`, `sandbox_mode = ${q(c.sandbox)}`, 'check_for_update_on_startup = false');
+  if (c.provider) out.push('', `[model_providers.${OWN_PROVIDER}]`, `name = ${q(c.provider.name)}`, `base_url = ${q(c.provider.baseUrl)}`, 'wire_api = "responses"', `env_key = ${q(c.provider.envKey)}`);
   if (c.sandbox === 'workspace-write') {
     out.push('', '[sandbox_workspace_write]', `writable_roots = [${(c.writableRoots ?? []).map(q).join(', ')}]`, 'network_access = true');
   }
@@ -71,22 +86,22 @@ export function configToml(c: CodexConfig): string {
  * use, runs `codex exec --json` (or `exec resume <thread>`) on the prompt file, keeps a login Codex refreshed, and
  * writes the exit code last: turn.exit present = the turn is over.
  */
-export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: string; threadId: string | null; install: boolean }): string {
+export function turnScript(o: { bin: string; dir: string; cwd: string; authDir: string; threadId: string | null; install: boolean; ownProvider?: boolean }): string {
   const d = sh(o.dir);
   const auth = sh(`${o.authDir}/auth.json`);
   const done = (code: string) => `echo ${code} > ${d}/turn.exit.tmp && mv -f ${d}/turn.exit.tmp ${d}/turn.exit`;
   const resume = o.threadId ? ` resume ${sh(o.threadId)}` : '';
   return [
     `cd ${sh(o.cwd)} || { echo "can't open the folder" > ${d}/turn.err; ${done('2')}; exit; }`,
-    `if [ ! -s ${auth} ]; then echo ${sh(NOT_SIGNED_IN)} > ${d}/turn.err; ${done(String(EXIT_SIGNED_OUT))}; exit; fi`,
-    `ln -sfn ${auth} "$CODEX_HOME/auth.json"`,
+    // An open-source engine (its own model provider) needs no ChatGPT sign-in, and never gets it linked in.
+    ...(o.ownProvider ? [] : [`if [ ! -s ${auth} ]; then echo ${sh(NOT_SIGNED_IN)} > ${d}/turn.err; ${done(String(EXIT_SIGNED_OUT))}; exit; fi`, `ln -sfn ${auth} "$CODEX_HOME/auth.json"`]),
     o.install
       ? `command -v ${sh(o.bin)} >/dev/null 2>&1 || npm install -g --no-audit --no-fund ${CODEX_PACKAGE} > ${d}/install.log 2>&1 || { tail -5 ${d}/install.log > ${d}/turn.err; ${done(String(EXIT_NO_CODEX))}; exit; }`
       : `command -v ${sh(o.bin)} >/dev/null 2>&1 || { echo "Codex CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_CODEX))}; exit; }`,
     `${sh(o.bin)} exec --json --skip-git-repo-check${resume} - < ${d}/prompt.txt > ${d}/turn.jsonl 2> ${d}/turn.err`,
     'rc=$?',
     // Codex replaced the link with a refreshed login: that is the login now.
-    `if [ -f "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ]; then mv -f "$CODEX_HOME/auth.json" ${auth} && ln -sfn ${auth} "$CODEX_HOME/auth.json"; fi`,
+    ...(o.ownProvider ? [] : [`if [ -f "$CODEX_HOME/auth.json" ] && [ ! -L "$CODEX_HOME/auth.json" ]; then mv -f "$CODEX_HOME/auth.json" ${auth} && ln -sfn ${auth} "$CODEX_HOME/auth.json"; fi`]),
     done('$rc'),
   ].join('\n');
 }
