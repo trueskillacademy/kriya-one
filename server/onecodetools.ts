@@ -186,6 +186,9 @@ export function writeTool() {
     '# Written by Kriya One (server/onecodetools.ts; Settings → Code & files → Code tools). Changes are overwritten.',
     `HOME=${shq(gortexHome())}; export HOME`,
     'GORTEX_TELEMETRY=0; DO_NOT_TRACK=1; export GORTEX_TELEMETRY DO_NOT_TRACK',
+    // gortex finds its daemon under XDG_CACHE_HOME / XDG_RUNTIME_DIR when they are set: an OpenCode worker sets the XDG
+    // folders to its own (EN1), and its gortex then saw no daemon ("repository not tracked"). The daemon's HOME only.
+    'unset XDG_CACHE_HOME XDG_RUNTIME_DIR XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME',
     // gortex answers for the repo the session runs in (its cwd). A session outside every tracked repo (the master in
     // its own folder) gets the repo tracked last; a worker started in a repo keeps its own.
     ...(st.tracked.length ? [`case "$PWD/" in ${st.tracked.map((t) => `${shq(t + '/')}*`).join('|')}) ;; *) cd ${shq(st.tracked.at(-1)!)} 2>/dev/null ;; esac`] : []),

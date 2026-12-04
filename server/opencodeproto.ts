@@ -21,10 +21,12 @@ export const OPENCODE_VERSION = '2.4.4';
 export const OPENCODE_NPM = '@opencode/cli';
 export const OPENCODE_PACKAGE = `${OPENCODE_NPM}@${OPENCODE_VERSION}`;
 /**
- * Measured for 2.4.4 (linux arm64 and x64): npm fetches @opencode/cli and its glibc and musl native packages (each
- * tarball ≈ 125–130 MB); the binary is 261 MB (arm64) / 267 MB (x64) and the unused one is removed after the install.
+ * Measured for 2.4.4 (registry sizes, 4 Dec 2026): npm fetches every native package of @opencode/cli for this OS and
+ * CPU whatever the libc (`--omit=optional` and `--libc` don't stop it): arm64 glibc 128.6 + musl 127.4 MB; x64 glibc,
+ * musl, baseline and baseline-musl ≈ 130 MB each. Its postinstall hardlinks the one for this machine into bin/
+ * (261 MB arm64, 267 MB x64); the others are removed after the install (engineinstall.ts).
  */
-export const OPENCODE_SIZE = { downloadMb: 255, installedMb: 262 };
+export const OPENCODE_SIZE = process.arch === 'x64' ? { downloadMb: 520, installedMb: 267 } : { downloadMb: 256, installedMb: 262 };
 /** turn.exit code the turn script writes when OpenCode is not installed. */
 export const EXIT_NO_OPENCODE = 88;
 /** The provider id the engine's endpoint gets in opencode.json, and the env var with its key. */

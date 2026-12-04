@@ -147,6 +147,7 @@ test('code_graph_track: a git repo is tracked and listed; not a repo, or a missi
   assert.deepEqual(v.gortex.repos.map((x) => [x.name, x.indexed]), [['kriya', true]]);
   assert.match(ct.codeToolsSection(), /code_graph_track\(\{folder\}\)/);
   const sh = fs.readFileSync(path.join(paths.userTools, 'code-graph', 'run.sh'), 'utf8');
+  assert.ok(sh.includes('unset XDG_CACHE_HOME XDG_RUNTIME_DIR'), 'an OpenCode worker\'s XDG folders don\'t hide the daemon');
   assert.ok(sh.includes(`case "$PWD/" in '${fs.realpathSync(repo)}/'*) ;; *) cd '${fs.realpathSync(repo)}' 2>/dev/null ;; esac`), sh);
   await ct.untrack(fs.realpathSync(repo));
   assert.ok(calls().includes(`untrack ${fs.realpathSync(repo)} --confirm`));

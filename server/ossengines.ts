@@ -613,7 +613,11 @@ type Ctx = { json: (res: http.ServerResponse, status: number, body: unknown) => 
 export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, ctx: Ctx): Promise<boolean> {
   if (!p.startsWith('/api/one/oss')) return false;
   try {
-    if (p === '/api/one/oss' && method === 'GET') return ctx.json(res, 200, view()), true;
+    if (p === '/api/one/oss' && method === 'GET') {
+      // The harnesses' versions (the on-demand ones aren't looked at when Kriya One starts): a minute-old answer is kept.
+      if (engineInstall.enabled()) await Promise.all(OSS_HARNESSES.map((h) => engineInstall.check(HARNESS[h].cli).catch(() => null)));
+      return ctx.json(res, 200, view()), true;
+    }
     if (p === '/api/one/oss/engines' && method === 'POST') {
       const e = create(await ctx.readJson(req));
       return ctx.json(res, 200, { engine: engineView(e), ...view() }), true;

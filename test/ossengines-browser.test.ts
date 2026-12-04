@@ -171,7 +171,7 @@ test('Open source: harnesses, My models (add, test), Create engine (the API rule
   await ossTab(p);
   // Harnesses: Claude Code installed (the fake), Codex and OpenCode not; OpenCode is a download, with its size.
   assert.deepEqual(await p.$$eval('#engines li.harness', (ls) => ls.map((l) => `${(l as HTMLElement).dataset.harness}:${(l as HTMLElement).dataset.state}`)), ['claude:installed', 'codex:missing', 'opencode:missing']);
-  assert.match((await p.locator('#engines li.harness[data-harness=opencode]').textContent())!, /workers only[\s\S]*MIT[\s\S]*262 MB installed/);
+  assert.match((await p.locator('#engines li.harness[data-harness=opencode]').textContent())!, /workers only[\s\S]*MIT[\s\S]*26\d MB installed/);
 
   // My models: Inkling (all three APIs) and Qwen (OpenAI Chat only).
   await addModel(p, BOTH_PORT, 'Inkling 2 Mini');
