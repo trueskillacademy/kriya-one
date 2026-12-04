@@ -2,7 +2,7 @@
 # Fill the Kriya portal checkout's release/kriya/ (the installers, the control app, CHANGELOG, SHA256SUMS) from this
 # repository, through the portal's own scripts. Nothing is uploaded or deployed: then the portal's ./build.sh checks
 # every checksum and ./deploy.sh publishes (a separate, approved step; docs/RELEASING.md).
-#   scripts/portal.sh stage [PORTAL_DIR]       from this checkout: deploy/one/{install.sh,install.ps1,reach.sh}, CHANGELOG.md
+#   scripts/portal.sh stage [PORTAL_DIR]       from this checkout: deploy/one/{install.sh,install.ps1,install.cmd,reach.sh}, CHANGELOG.md
 #                                              and dist/panel/ (sh deploy/one/panel/build.sh) → the portal's stage-local.sh
 #   scripts/portal.sh fetch TAG [PORTAL_DIR]   from this repository's GitHub Release TAG (vX.Y.Z) → its fetch-release.sh
 #                                              (the repository: "repo" in release-identity.json)
