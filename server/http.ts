@@ -166,6 +166,9 @@ function sendFile(req: http.IncomingMessage, res: http.ServerResponse, file: str
     throw new HttpError(404, 'not found');
   }
   if (st.isDirectory()) {
+    // A folder named like an image (x.png/index.html) is no image: its page never goes out on the panel's origin
+    // with the image route's headers (red team 0.4.11: it went out as text/html without any CSP).
+    if (opts.panelImage) throw new HttpError(404, 'not found');
     const index = path.join(file, 'index.html');
     if (!fs.existsSync(index)) throw new HttpError(404, 'not found');
     return sendFile(req, res, index, opts);
@@ -518,7 +521,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       if (svgDoc && entered) throw new HttpError(403, 'an SVG opens in the panel’s image viewer');
       const away = svgDoc ? panelImageAway(req, url, f) : null;
       if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();
-      return sendFile(req, res, f, { panelImage: true, download: url.searchParams.has('download') });
+      return sendFile(req, res, f, { panelImage: true, sandbox: true, download: url.searchParams.has('download') });
     }
     const away = entered ? null : canvasOrigin.redirectFor(req, url, who);
     if (away) return void res.writeHead(303, { location: away, 'cache-control': 'no-store' }).end();

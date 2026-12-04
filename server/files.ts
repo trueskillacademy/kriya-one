@@ -11,6 +11,23 @@ function fileRoots() {
   return roots.map((r) => path.resolve(r));
 }
 
+// The server's own secrets, never a file the UI reads (red team 0.4.11): state/ (state.json holds every session's
+// bearer token, file-links.key, the devices' tokens), Kriya One's .one/ (the password hash, the cookie key, the
+// vault) and credentials folders. UPA_HOME is a file root, so /files (a canvas page's token included) read them.
+const CRED_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.docker', '.kube', '.password-store']);
+export function secretFile(p: string): boolean {
+  const dirs = [path.resolve(paths.state), path.join(path.resolve(paths.home), '.one')];
+  for (const d of [...dirs]) {
+    try {
+      dirs.push(fs.realpathSync(d));
+    } catch {
+      /* not there (yet) */
+    }
+  }
+  if (dirs.some((d) => p === d || p.startsWith(d + path.sep))) return true;
+  return p.split(path.sep).some((part) => CRED_DIRS.has(part));
+}
+
 export function allowedFile(p: string) {
   const abs = path.resolve(p);
   let real = abs;
@@ -19,6 +36,7 @@ export function allowedFile(p: string) {
   } catch {
     /* missing: sendFile 404s */
   }
+  if (secretFile(abs) || secretFile(real)) return null;
   return fileRoots().some((r) => real === r || real.startsWith(r + path.sep)) ? abs : null;
 }
 
