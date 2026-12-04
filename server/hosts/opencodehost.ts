@@ -70,6 +70,15 @@ const short = (s: unknown, n: number) => {
 
 function toolSummary(name: string, input: any): string {
   const a = input && typeof input === 'object' ? input : {};
+  // OpenCode 2 calls MCP tools in code mode: one `execute` whose script calls tools.<server>.<tool>(…) (or
+  // tools["<server>"].<tool>), or looks one up with search({query}).
+  if (name === 'execute' && typeof a.code === 'string') {
+    const calls = [...a.code.matchAll(/tools(?:\.([\w$]+)|\[\s*["']([\w-]+)["']\s*\])\.(\w+)\s*\(/g)].map((m) => `${m[1] ?? m[2]}.${m[3]}`);
+    if (calls.includes('upa.finish')) return 'Finish';
+    if (calls.length) return calls.join(', ');
+    const q = a.code.match(/search\(\s*\{\s*query:\s*["'`]([^"'`]{1,60})/);
+    if (q) return `find tool: ${q[1]}`;
+  }
   if (/(^|_)progress$/.test(name)) return `Progress: ${short(a.text, 80)}`;
   if (/(^|_)finish$/.test(name)) return `Finish: ${short(a.status, 20)}`;
   if (/(^|_)ask_master$/.test(name)) return `Ask: ${short(a.question, 80)}`;

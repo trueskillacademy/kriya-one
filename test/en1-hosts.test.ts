@@ -205,3 +205,11 @@ test('OpenCode 2 (@opencode/cli 2.4.4, a real run on Inkling): the same events, 
   assert.equal(HARNESS_PINS.opencode.npm, '@opencode/cli');
   assert.equal(HARNESS_PINS.opencode.version, '2.4.4');
 });
+
+test('OpenCode 2 code mode: the upa calls inside `execute` read as such (a real host worker turn on spark-c)', () => {
+  const lines = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'opencode2-hosts-worker.jsonl'), 'utf8').split('\n').filter(Boolean);
+  const screen = oc.renderEvents(lines);
+  assert.match(screen, /⎿ find tool: upa finish/);
+  assert.match(screen, /⎿ Finish/);
+  assert.doesNotMatch(screen, /⎿ execute$/m);
+});
