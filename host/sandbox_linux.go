@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -339,10 +340,12 @@ func cmdGuardInner(args []string) {
 		}
 	}
 	local, _ := strconv.Atoi(os.Getenv("KRIYA_GUARD_LOCAL_PORT"))
+	// HS1b: the guard's Docker bridge (Docker approved), one more port.
+	dport, _ := strconv.Atoi(os.Getenv("KRIYA_GUARD_DOCKER_PORT"))
 	// Everything from here on this one thread: Landlock and seccomp apply to the thread that execs (and to what it
 	// starts: the local server and the job, below, are started from it too).
 	runtime.LockOSThread()
-	if err := applyLandlock(&pl, port, local); err != nil {
+	if err := applyLandlock(&pl, port, local, dport); err != nil {
 		fail("guard-inner: %v", err)
 	}
 	filter, err := seccompFilter(&pl, false)
@@ -503,4 +506,30 @@ func sortedRules(rs []llRule) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// loopbackPeerUID: the user owning the other end of a loopback TCP connection (from /proc/net/tcp, tcp6).
+func loopbackPeerUID(c net.Conn) (int, bool) {
+	ra, ok1 := c.RemoteAddr().(*net.TCPAddr)
+	la, ok2 := c.LocalAddr().(*net.TCPAddr)
+	if !ok1 || !ok2 || !ra.IP.IsLoopback() {
+		return 0, false
+	}
+	want := fmt.Sprintf(":%04X", ra.Port)
+	other := fmt.Sprintf(":%04X", la.Port)
+	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n")[1:] {
+			x := strings.Fields(line)
+			// sl local rem st tx:rx tr:when retrnsmt uid …: the client's side has our port as its remote.
+			if len(x) > 7 && strings.HasSuffix(x[1], want) && strings.HasSuffix(x[2], other) {
+				uid, err := strconv.Atoi(x[7])
+				return uid, err == nil
+			}
+		}
+	}
+	return 0, false
 }

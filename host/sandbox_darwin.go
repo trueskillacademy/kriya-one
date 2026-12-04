@@ -12,6 +12,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,3 +65,6 @@ func planPathOf(pl *guardPlan) string {
 	}
 	return filepath.Join(stateRoot(), pl.Job+".guard.json")
 }
+
+// loopbackPeerUID: Linux only (the Docker bridge is for Landlock).
+func loopbackPeerUID(c net.Conn) (int, bool) { return 0, false }

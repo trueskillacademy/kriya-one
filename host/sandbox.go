@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -45,6 +46,8 @@ type GuardPolicy struct {
 	Network string `json:"network,omitempty"`
 	// More host:port the network may reach when "model" (the model endpoint is added from the job's endpoint).
 	Hosts []string `json:"hosts,omitempty"`
+	// HS1b: the brief asked for Docker and the user approved it: ~/.docker readable and the daemon's socket reachable.
+	Docker bool `json:"docker,omitempty"`
 }
 
 // guardPlan: the resolved policy for one job, read by `kriya-host guard`.
@@ -64,11 +67,14 @@ type guardPlan struct {
 	// link back inside the sandbox so the path asked for still works).
 	Links   map[string]string `json:"links,omitempty"`
 	Network string            `json:"network"`
-	Hosts   []string          `json:"hosts,omitempty"`
-	Tmp     string            `json:"tmp"`
-	Log     string            `json:"log"`
-	Sock    string            `json:"sock,omitempty"`
-	Exe     string            `json:"exe"`
+	// HS1b: Docker approved; the daemon's socket (real path) the job reaches (Landlock: through the guard's bridge).
+	Docker     bool     `json:"docker,omitempty"`
+	DockerSock string   `json:"dockerSock,omitempty"`
+	Hosts      []string `json:"hosts,omitempty"`
+	Tmp        string   `json:"tmp"`
+	Log        string   `json:"log"`
+	Sock       string   `json:"sock,omitempty"`
+	Exe        string   `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
 	// A local server the harness talks to on loopback (OpenCode 2), started inside the sandbox on a port the guard
@@ -374,6 +380,9 @@ type guardJob struct {
 // resolveGuard: the plan for one job, from the owner's policy and the job's needs.
 func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*guardPlan, error) {
 	blocked := withReal(dedupe(append(alwaysBlocked(), expandAll(pol.Blocked)...)))
+	if pol.Docker {
+		blocked = withoutDocker(blocked)
+	}
 	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Network: pol.Network, Blocked: blocked,
 		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp")}
 	if err := os.MkdirAll(pl.Tmp, 0o700); err != nil {
@@ -412,6 +421,12 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 		return nil, fmt.Errorf("the job folder %s is a blocked folder", j.Folder)
 	}
 	pl.RW = append(pl.RW, folder)
+	if pol.Docker {
+		pl.Docker, pl.DockerSock = true, dockerSocket()
+		if r, err := filepath.EvalSymlinks(filepath.Join(home(), ".docker")); err == nil && !isBlocked(r, blocked) {
+			pl.RO = append(pl.RO, r)
+		}
+	}
 	pl.RO = append(pl.RO, systemRO()...)
 	h := home()
 	// (A copy: Progs may share its array with the job's argv.)
@@ -451,6 +466,83 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	}
 	pl.ABI = landlockABI()
 	return pl, nil
+}
+
+// dockerPaths: what a Docker approval opens (HS1b): the CLI's ~/.docker and the daemon's usual sockets.
+func dockerPaths() []string {
+	ps := expandAll([]string{"~/.docker", "/var/run/docker.sock", "/run/docker.sock"})
+	if s := dockerSocket(); s != "" {
+		ps = append(ps, s)
+	}
+	return withReal(ps)
+}
+
+// withoutDocker: the blocked list without what a Docker approval opens.
+func withoutDocker(blocked []string) []string {
+	open := dockerPaths()
+	var out []string
+	for _, b := range blocked {
+		if !isBlocked(b, open) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// dockerSocket: the Docker daemon's socket on this machine (its real path), or "": DOCKER_HOST's unix socket, else
+// the usual places (the system daemon, rootless, Docker Desktop, Colima, OrbStack).
+func dockerSocket() string {
+	var cand []string
+	if v, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok {
+		cand = append(cand, v)
+	}
+	cand = append(cand, "/var/run/docker.sock", "/run/docker.sock")
+	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+		cand = append(cand, filepath.Join(x, "docker.sock"))
+	}
+	cand = append(cand, expandAll([]string{"~/.docker/run/docker.sock", "~/.colima/default/docker.sock", "~/.orbstack/run/docker.sock"})...)
+	for _, c := range cand {
+		if r, err := filepath.EvalSymlinks(c); err == nil {
+			if st, err := os.Stat(r); err == nil && !st.IsDir() {
+				return r
+			}
+		}
+	}
+	return ""
+}
+
+// startDockerBridge: for Landlock (which can't hide other path sockets from a job allowed unix sockets), the
+// daemon's socket as a TCP port on 127.0.0.1, outside the sandbox; only this user's connections are passed on.
+func startDockerBridge(pl *guardPlan) (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if uid, ok := loopbackPeerUID(c); !ok || uid != os.Getuid() {
+					guardLog(pl.Log, map[string]any{"event": "denied", "kind": "network", "host": "docker bridge: a connection from another user"})
+					return
+				}
+				d, err := net.Dial("unix", pl.DockerSock)
+				if err != nil {
+					return
+				}
+				defer d.Close()
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(d, c); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(c, d); done <- struct{}{} }()
+				<-done
+			}(c)
+		}
+	}()
+	return ln, nil
 }
 
 // guardWrap: argv run inside the guard (or as it was: no policy, or the owner chose unguarded). It writes the plan
@@ -541,6 +633,20 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 		env = append(proxyFree(env), px.Env()...)
 	} else {
 		env = proxyFree(env)
+	}
+	if pl.Docker && pl.DockerSock != "" {
+		env = withoutEnv(withoutEnv(env, "DOCKER_HOST"), "KRIYA_GUARD_DOCKER_PORT")
+		if pl.Backend == "landlock" {
+			ln, err := startDockerBridge(pl)
+			if err != nil {
+				return 0, err
+			}
+			defer ln.Close()
+			p := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+			env = append(env, "DOCKER_HOST=tcp://127.0.0.1:"+p, "KRIYA_GUARD_DOCKER_PORT="+p)
+		} else {
+			env = append(env, "DOCKER_HOST=unix://"+pl.DockerSock)
+		}
 	}
 	if len(pl.LocalServer) > 0 {
 		port, err := guardFreePort()

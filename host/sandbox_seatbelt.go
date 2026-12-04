@@ -49,6 +49,12 @@ func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	for _, p := range append(append([]string{}, pl.Runtime...), pl.Tmp) {
 		w("(allow file-read* file-write* (subpath " + sbq(p) + "))")
 	}
+	// HS1b: Docker approved: that one socket (unix sockets otherwise stay off).
+	if pl.Docker && pl.DockerSock != "" {
+		w("(allow file-read* file-write* (literal " + sbq(pl.DockerSock) + "))")
+		w("(allow network-outbound (literal " + sbq(pl.DockerSock) + "))")
+		w("(allow system-socket (socket-domain AF_UNIX))")
+	}
 	switch pl.Network {
 	case "full":
 		w("(allow network*)")

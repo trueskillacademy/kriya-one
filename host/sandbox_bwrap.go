@@ -47,6 +47,10 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 	for _, p := range pl.Runtime {
 		a = append(a, "--bind-try", p, p)
 	}
+	// HS1b: Docker approved: the daemon's socket, and DOCKER_HOST at it.
+	if pl.Docker && pl.DockerSock != "" {
+		a = append(a, "--bind", pl.DockerSock, pl.DockerSock, "--setenv", "DOCKER_HOST", "unix://"+pl.DockerSock)
+	}
 	// Blocked folders under anything bound: an empty, inaccessible tmpfs (or /dev/null for a file); a blocked folder
 	// that holds what the job needs (the state folder under ~/.kriya-host) stays traversable, not listable.
 	for _, b := range pl.Blocked {

@@ -31,7 +31,10 @@ export type GuardSettings = {
 export type GuardCaps = { available: boolean; backend: 'bwrap' | 'landlock' | 'seatbelt' | null; reason: string; hint: string; network: boolean; landlockAbi: number | null; bwrap: string; wsl: boolean; blocked: string[] };
 
 /** What Kriya Host gets with a start (host/sandbox.go GuardPolicy). */
-export type GuardPolicy = { mode: 'guard' | 'unguarded'; allowAll?: boolean; rw?: string[]; ro?: string[]; blocked?: string[]; network?: GuardNetwork; hosts?: string[] };
+export type GuardPolicy = { mode: 'guard' | 'unguarded'; allowAll?: boolean; rw?: string[]; ro?: string[]; blocked?: string[]; network?: GuardNetwork; hosts?: string[]; docker?: true };
+
+/** HS1b: what a brief may ask for beyond the machine's guard besides folders (one approval with them). */
+export type GuardExtras = { network?: 'full'; docker?: true };
 
 /** A folder a brief asks for on the machine (spawn_host_worker machine_folders). */
 export type FolderAsk = { path: string; access: 'rw' | 'ro' };
@@ -167,15 +170,48 @@ export const extraFolders = (g: GuardSettings | null | undefined, asks: FolderAs
  * What Kriya Host gets with a start on this machine: the policy, or an Error when it can't run a worker there now (the
  * guard unavailable and the owner hasn't chosen "Run unguarded"). `asks`: the folders the approved brief added.
  */
-export function policyFor(m: Parameters<typeof guardStatus>[0], asks: FolderAsk[] = []): GuardPolicy {
+export function policyFor(m: Parameters<typeof guardStatus>[0], asks: FolderAsk[] = [], extras: GuardExtras = {}): GuardPolicy {
   const st = guardStatus(m);
   if (st.state === 'unguarded' || st.state === 'pending') return { mode: 'unguarded' };
   if (st.state === 'unavailable') throw new Error(`the guard is unavailable on ${m.label}: ${st.line}`);
   const g = st.settings;
-  if (g.network !== 'full' && st.caps && !st.caps.network) throw new Error(`${m.label} can’t limit the network (${st.caps.reason}): set its network to “full” in Settings → Devices → Machines, or update its kernel`);
+  const network = extras.network ?? g.network;
+  if (network !== 'full' && st.caps && !st.caps.network) throw new Error(`${m.label} can’t limit the network (${st.caps.reason}): set its network to “full” in Settings → Devices → Machines, or update its kernel`);
   const rw = [...g.rw, ...asks.filter((f) => f.access === 'rw').map((f) => f.path)];
   const ro = [...g.ro, ...asks.filter((f) => f.access === 'ro').map((f) => f.path)];
-  return { mode: 'guard', ...(g.allowAll ? { allowAll: true } : {}), rw: [...new Set(rw)], ro: [...new Set(ro)], blocked: g.blocked, network: g.network };
+  return { mode: 'guard', ...(g.allowAll ? { allowAll: true } : {}), rw: [...new Set(rw)], ro: [...new Set(ro)], blocked: g.blocked, network, ...(extras.docker ? { docker: true as const } : {}) };
+}
+
+/** HS1b: the brief's network / docker asks, checked ({} when none). */
+export function cleanGuardExtras(raw: any): GuardExtras {
+  const out: GuardExtras = {};
+  if (raw?.network !== undefined && raw?.network !== null) {
+    if (raw.network !== 'full') throw new Error('network: only "full" can be asked for (the machine\'s own setting applies otherwise)');
+    out.network = 'full';
+  }
+  if (raw?.docker !== undefined && raw?.docker !== null) {
+    if (typeof raw.docker !== 'boolean') throw new Error('docker is true or false');
+    if (raw.docker) out.docker = true;
+  }
+  return out;
+}
+
+/** HS1b: the exceptions that need the user's approval: what the machine's settings don't give already. */
+export function extrasNeeded(g: GuardSettings | null | undefined, e: GuardExtras): GuardExtras {
+  const s = cleanGuard(g);
+  if (s.unguarded) return {};
+  return { ...(e.network === 'full' && s.network !== 'full' ? { network: 'full' as const } : {}), ...(e.docker ? { docker: true as const } : {}) };
+}
+
+/** HS1b: the exceptions as the approval card says them. */
+export const extrasText = (e: GuardExtras) =>
+  [e.network === 'full' ? 'full network (any host, not only the model endpoint and Kriya)' : '', e.docker ? 'Docker (~/.docker and the Docker daemon: it can do what root can on the machine)' : ''].filter(Boolean).join('; ');
+
+/** HS1b: the line in a worker's brief about its machine's guard: what it is, and how to ask for more. */
+export function guardBriefLine(st: ReturnType<typeof guardStatus>, approved: GuardExtras = {}): string {
+  if (st.state === 'unguarded' || st.state === 'pending' || st.state === 'unavailable') return '';
+  const more = extrasText(approved);
+  return `${more ? `- The user's approval also gives it: ${more}${approved.docker ? ' (DOCKER_HOST is set)' : ''}.\n` : ''}- You run inside this machine's Kriya guard (${st.line}) Outside the folders it gives you, files read as "Permission denied" or "No such file"; a connection it refuses says "Kriya guard: … is not allowed" (or "Permission denied"); SSH/GPG keys, cloud credentials, browser profiles, password stores and ~/.kriya-host stay blocked whatever is approved. That is the guard, not a fault: if the task needs more, ask_master naming exactly what (a folder for machine_folders, network: "full", docker: true): the master briefs you again with it and the user approves it once.`;
 }
 
 // ---------------------------------------------------------------- what was denied
@@ -198,7 +234,7 @@ export function guardEvents(log: any, screen = '', max = 50): GuardEvent[] {
   const evs: GuardEvent[] = [];
   for (const e of Array.isArray(log?.events) ? log.events : []) {
     const at = typeof e?.at === 'string' ? e.at : '';
-    if (e?.event === 'denied' && e.kind === 'network') evs.push({ at, kind: 'network', text: `network: ${String(e.host ?? '?').slice(0, 200)} refused (not the model endpoint or Kriya)` });
+    if (e?.event === 'denied' && e.kind === 'network') evs.push({ at, kind: 'network', text: `network: ${String(e.host ?? '?').slice(0, 200)} refused by the machine’s Kriya guard (not the model endpoint or Kriya)` });
     else if (e?.event === 'denied') evs.push({ at, kind: 'file', text: String(e.line ?? '').slice(0, 300) });
     else if (e?.event === 'start') evs.push({ at, kind: 'start', text: `guarded by ${BACKEND_LABEL[e.backend as keyof typeof BACKEND_LABEL] ?? e.backend}, network ${e.network}${e.allowAll ? ', allow everything' : ''}` });
     else if (e?.event === 'unguarded') evs.push({ at, kind: 'unguarded', text: 'ran unguarded (the owner’s choice)' });
@@ -207,4 +243,10 @@ export function guardEvents(log: any, screen = '', max = 50): GuardEvent[] {
   const seen = new Set(evs.filter((e) => e.kind === 'file').map((e) => e.text));
   for (const l of deniedFromText(screen)) if (!seen.has(l)) evs.push({ at: '', kind: 'file', text: l });
   return evs.slice(-max);
+}
+
+/** HS1b: for get_host_worker, when the guard refused something: that it was the guard, and how to get the exception. */
+export function guardHint(evs: GuardEvent[]): string | null {
+  if (!evs.some((e) => e.kind === 'network' || e.kind === 'file')) return null;
+  return 'The machine’s Kriya guard refused what is listed here, not a fault of the worker. To allow it, brief a worker again with machine_folders [{path, access}] (a folder), network: "full" (other hosts) and/or docker: true (Docker); the user approves that brief once. The machine’s own settings: Settings → Devices → Machines → Guard.';
 }

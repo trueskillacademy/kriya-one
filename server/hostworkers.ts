@@ -8,6 +8,7 @@ import { bus } from './bus.ts';
 import { agyRunEffort } from './agyproto.ts';
 import { enqueue } from './inbox.ts';
 import { atomicWrite, store, type HostWorkerSpec } from './store.ts';
+import { extrasText } from './hosts/guard.ts';
 
 // Host workers (agent side): Claude Code (or Codex, Antigravity) sessions and task jobs run on machines joined to this
 // Kriya One with Kriya Host, e.g. to set up a GPU service. spawn_host_worker with a brief goes to the host subsystem
@@ -59,6 +60,9 @@ export interface SpawnHostArgs {
   timeout_s?: number;
   // HS1: folders on the joined machine beyond its guard (one approval).
   machine_folders?: { path: string; access?: 'rw' | 'ro' }[];
+  // HS1b: network "full" and/or Docker beyond the machine's guard (the same one approval).
+  network?: 'full';
+  docker?: boolean;
 }
 
 async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
@@ -81,8 +85,18 @@ async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
 }
 
 // HS1: the machine folders a brief asks for, as the approval card says them.
-const folderAsks = (s: HostWorkerSpec) => (s.machine_folders?.length ? [`ALSO ON THE MACHINE (outside its guard): ${s.machine_folders.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')}`] : []);
-const askArg = (a: SpawnHostArgs) => (a.machine_folders?.length ? { machine_folders: a.machine_folders.map((f) => ({ path: String(f?.path ?? '').trim(), access: f?.access === 'ro' ? ('ro' as const) : ('rw' as const) })) } : {});
+// HS1b: and network "full" / Docker, on the same card.
+const folderAsks = (s: HostWorkerSpec) => {
+  const out = s.machine_folders?.length ? [`ALSO ON THE MACHINE (outside its guard): ${s.machine_folders.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')}`] : [];
+  const x = extrasText({ ...(s.network === 'full' ? { network: 'full' as const } : {}), ...(s.docker ? { docker: true as const } : {}) });
+  if (x) out.push(`ALSO BEYOND THE MACHINE'S GUARD: ${x}`);
+  return out;
+};
+const askArg = (a: SpawnHostArgs) => ({
+  ...(a.machine_folders?.length ? { machine_folders: a.machine_folders.map((f) => ({ path: String(f?.path ?? '').trim(), access: f?.access === 'ro' ? ('ro' as const) : ('rw' as const) })) } : {}),
+  ...(a.network === 'full' ? { network: 'full' as const } : {}),
+  ...(a.docker === true ? { docker: true } : {}),
+});
 
 const program = (s: HostWorkerSpec) => (s.engine ? `the engine ${s.engine}` : s.harness === 'codex' ? 'Codex' : s.harness === 'agy' ? 'Antigravity' : s.harness === 'local' ? 'Claude Code on the local model' : 'Claude Code');
 
