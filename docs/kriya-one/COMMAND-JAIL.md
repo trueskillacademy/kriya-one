@@ -117,6 +117,16 @@ user too:
 * Not done: Antigravity's `mcp_config.json` still holds its session's token (agent-readable: agy's env expansion not
   verified); Codex's/agy's/OpenCode's config files stay in folders the engine writes.
 
+### Where file permissions aren't enforced (Docker Desktop)
+
+The engine's own user is kept out by file permissions, and Docker Desktop's bind mounts (Mac, Windows) don't enforce
+them for a non-root user: there the agent could read `state.json`, `.one` and the browser profile however they are
+owned (the jail still denies them to commands). The entrypoint probes it (root writes a 0600 file in each of those
+folders, the agent tries to read it: `KRIYA_ONE_PERMS`, `KRIYA_ONE_PERMS_OPEN`, `KRIYA_ONE_VOLUMES`); the Command jail
+card shows **File protection: on/off**; Claude Code's deny rules (`Read(//agent/state/**)`, `.one`, the browser
+profile) then apply even without the jail. The fix is the installer's: those folders on Docker volumes there
+(INSTALL-ONE.md, "Docker Desktop: Kriya's own files on Docker volumes").
+
 ## What it does not do (said plainly)
 
 * The engine processes are not jailed (by design): a prompt-injected engine can still use its own file tools.

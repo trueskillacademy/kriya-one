@@ -90,7 +90,7 @@ test('the same install command again over a stopped Kriya One updates it in plac
   assert.match(again.out, /Found your existing Kriya One "therapist": updated to 0\.4\.8-rc\.5 and kept your settings\./);
   assert.match(again.out, /Sign in with the password you chose before\./);
   assert.doesNotMatch(again.out, /Finish the setup|Name \(the container/);
-  const runs = b.docker().filter((a) => a[0] === 'run');
+  const runs = b.docker().filter((a) => a[0] === 'run' && !a.includes('--rm'));
   assert.equal(runs.length, 2);
   const last = runs.at(-1)!;
   assert.equal(last.at(-1), 'ghcr.io/trueskillacademy/kriya-one:latest', 'a saved version tag follows latest');

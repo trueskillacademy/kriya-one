@@ -34,6 +34,17 @@ PowerShell installer works like `install.cmd`; OpenCode 2.4.5.
   approvals and the assistant's session keys are the server's alone, and a session's settings and hooks can't be
   changed by it. Session keys that 0.4.11 left readable are replaced on the first start after the update, and running
   sessions restart once.
+- **Docker Desktop (Mac, Windows)**: its shared folders show file owners and permissions but don't enforce them, so
+  there the assistant's own programs could still read Kriya's state, its password hash and secrets and the browser
+  profile. The installer now tests this for real and, where they aren't enforced, keeps those three folders on Docker
+  volumes of their own (`kriya-one-<name>-state`, `-one`, `-browser`), which are; everything else stays in
+  `~/Kriya/<name>/data`. An update moves them there (checked, then removed from the folder), keeping your password,
+  approvals, sign-ins and browser logins; `kriya-one rollback` to 0.4.11 copies them back. `kriya-one uninstall`
+  keeps the volumes and says so, `--purge` removes them; `kriya-one backup` saves them; `kriya-one config`, `status`
+  and `list` show them. On Linux nothing changes (`--volumes yes|no` chooses yourself). Settings → Security & logins
+  → Command jail says whether file protection is on.
+- Claude Code's own file tools are refused Kriya's state folder too, and a server whose settings folder is a volume
+  no longer stops on a start that has to set an old folder aside.
 - `install.sh --vault-key-dir DIR` keeps the vault's key in a folder of its own on your machine, so a copy or backup of
   the data folder alone can't open the vault. An existing key moves there on the next start (the vault keeps working);
   without the option nothing changes. Back the folder up separately.

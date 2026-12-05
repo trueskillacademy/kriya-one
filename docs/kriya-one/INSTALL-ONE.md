@@ -429,6 +429,43 @@ with `docker run` (the layout above: `~/Kriya/NAME/data` at /agent, `~/Kriya/NAM
 and the folders under /shared, the disk cap. Nothing is recreated; the next `kriya-one config` or `update` recreates
 it with those settings (keeping the old container for `rollback`), adding only Kriya One's own variables.
 
+### Docker Desktop: Kriya's own files on Docker volumes (0.4.12)
+
+Docker Desktop's file sharing (Mac, Windows) shows file owners and modes but does not enforce them for a user without
+capabilities ("fakeowner"): the assistant's user could read `state/state.json` (approvals, every session's token),
+`.one/` (the password hash, secrets) and the browser profile whatever their owners. Docker volumes do enforce them.
+So the installer tests it on every install and recreate (`--volumes auto`, the default): root writes a 0600 file in
+`~/Kriya/<name>/data` from a throwaway container and uid 1000 (the agent, no groups or capabilities) tries to read it.
+Where it can, the three folders go on volumes of their own, `kriya-one-<name>-state`, `kriya-one-<name>-one` and
+`kriya-one-<name>-browser`, mounted over `/agent/state`, `/agent/.one` and `/agent/tool-data/web-browser/profile`;
+everything else stays in the data folder (Finder/Explorer still see the files, chats and uploads). Elsewhere (Linux,
+Docker Engine in WSL) nothing changes, so the data folder stays the one thing to copy. `--volumes yes|no` (install.ps1
+`-Volumes`) decides yourself; it is saved (`KRIYA_ONE_VOLUMES` in `kriya-one.env`).
+
+- **Moving in** (the first update on Docker Desktop, or forward again after a rollback): with the container stopped,
+  a helper container in the new image copies each of the three folders that isn't empty into its volume, checks the
+  copy (`diff -r`), then empties the folder (nothing is left there for the assistant to read), and sets the owners a
+  Linux install has (`upa:agent` for state and `.one`, `kriya-browser:agent` for the profile).
+- **Back** (`kriya-one rollback` to a container without volumes, such as 0.4.11, or a failed update): the volumes are
+  copied into the folders, only where those are empty, in that container's image. The volumes are kept, and a later
+  update moves the folder's newer copy in again. On Docker Desktop the files are readable by the assistant's user
+  again while that older version runs.
+- `kriya-one uninstall` keeps the volumes and says so; `kriya-one uninstall --purge` removes them with the data.
+- `kriya-one config`, `status` and `list` (a FILES column) say where they are.
+- **Back up**: `kriya-one backup` writes `~/Kriya/<name>/backups/kriya-one-<name>-volumes-<date>.tar` (0600: it holds
+  the sign-ins and the password hash), beside the data folder, never in it. For a copy with nothing half-written:
+  `kriya-one stop`, `backup`, `start`. The rest is the data folder: copy it as it is.
+- **Restore** a backup (Kriya One stopped; a fresh install's volumes are replaced):
+
+  ```sh
+  docker run --rm -u 0 --entrypoint bash -v kriya-one-NAME-state:/v/state -v kriya-one-NAME-one:/v/one \
+    -v kriya-one-NAME-browser:/v/browser -v ~/Kriya/NAME/backups:/b:ro ghcr.io/trueskillacademy/kriya-one:latest \
+    -c 'for d in state one browser; do find /v/$d -mindepth 1 -delete; done; tar -C /v -xpf /b/FILE.tar'
+  ```
+
+The server says what it found: Settings → Security & logins → Command jail shows **File protection: on** (and "on
+Docker volumes") or **off**, from the entrypoint's own probe (as the agent user, in each of the three folders).
+
 ### Upgrade, roll back, uninstall without the command
 
 ```sh

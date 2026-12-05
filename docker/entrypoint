@@ -88,6 +88,35 @@ fi
 # 3b. The web browser's own user (SEC1): Chromium and its profile belong to kriya-browser, out of the sessions' reach;
 #     a 0.4.11 profile is moved over in place (sign-ins kept). docker/browser-user says how and when it can't.
 /opt/upa/docker/browser-user "$A" || log "web browser: browser-user failed; Chromium runs as agent"
+# 3c. Are those files protected at all? Docker Desktop's file sharing (Mac, Windows: "fakeowner") shows owners and
+#     modes but doesn't enforce them for a user without capabilities, so a chown that sticks proves nothing. The real
+#     test: root writes a 0600 file in each of Kriya's own folders and the agent user (no groups, no capabilities)
+#     tries to read it. install.sh puts these folders on Docker volumes there (they enforce); the Command jail card
+#     shows what was found (server/jail.ts fileProtection).
+perm_open() {
+  pf="$1/.perm-probe-$$"
+  rm -f "$pf" 2>/dev/null
+  (umask 077; echo probe >"$pf") 2>/dev/null || return 1
+  chown 0:0 "$pf" 2>/dev/null; chmod 0600 "$pf" 2>/dev/null
+  if setpriv --reuid=agent --regid=agent --clear-groups --inh-caps=-all cat "$pf" >/dev/null 2>&1; then r=0; else r=1; fi
+  rm -f "$pf"
+  return $r
+}
+KRIYA_ONE_PERMS=enforced KRIYA_ONE_PERMS_OPEN=""
+for d in "$A/state" "$A/.one" "$A/tool-data/web-browser/profile"; do
+  pd=$d
+  [ -d "$pd" ] && [ ! -L "$pd" ] || pd=$(dirname "$d") # .one before the first start: where it will be made
+  if perm_open "$pd"; then KRIYA_ONE_PERMS=unenforced KRIYA_ONE_PERMS_OPEN="${KRIYA_ONE_PERMS_OPEN:+$KRIYA_ONE_PERMS_OPEN,}$d"; fi
+done
+KRIYA_ONE_VOLUMES=0
+mountpoint -q "$A/state" 2>/dev/null && mountpoint -q "$A/.one" 2>/dev/null && KRIYA_ONE_VOLUMES=1
+export KRIYA_ONE_PERMS KRIYA_ONE_PERMS_OPEN KRIYA_ONE_VOLUMES
+if [ "$KRIYA_ONE_PERMS" = unenforced ]; then
+  log "kriya-one: this Docker's file sharing doesn't enforce file permissions ($KRIYA_ONE_PERMS_OPEN): the agent user could read Kriya's state, its own settings and the browser profile; only the command jail protects them. Run kriya-one update (it moves them to Docker volumes)."
+else
+  [ "$KRIYA_ONE_VOLUMES" = 1 ] && pv=" (on Docker volumes)" || pv=""
+  log "kriya-one: file protection on$pv: the agent user can't read Kriya's state, .one or the browser profile"
+fi
 
 # 4. Which host ports this agent may reach.
 #    Kriya One (KRIYA_MODE=one, no launchpad): the host is closed unless UPA_HOST_PORTS says otherwise, the LAN open

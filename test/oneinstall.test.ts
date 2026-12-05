@@ -75,7 +75,8 @@ function install(args: string[], o: { env?: Record<string, string>; home?: strin
   const calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
   return { code: r.status, out: `${r.stdout}${r.stderr}`, calls, home, data, log };
 }
-const runArgs = (r: Run) => r.calls.filter((c) => c[0] === 'run');
+// The container's docker run (a `run --rm` is a helper: the file-permission probe, a copy to or from Docker volumes).
+const runArgs = (r: Run) => r.calls.filter((c) => c[0] === 'run' && !c.includes('--rm'));
 const lastRun = (r: Run) => {
   const all = runArgs(r);
   assert.ok(all.length, `no docker run:\n${r.out}`);
@@ -252,7 +253,7 @@ for (const shell of ['sh', 'pwsh'] as const) {
     const stop = i((c) => c[0] === 'stop' && c[1] === 'kriya-one-up');
     const rename = i((c) => c[0] === 'rename' && c[1] === 'kriya-one-up' && /^kriya-one-up-old-\d{8}-\d{6}$/.test(c[2]!));
     const pull = i((c) => c[0] === 'pull');
-    const run = i((c) => c[0] === 'run');
+    const run = i((c) => c[0] === 'run' && !c.includes('--rm'));
     assert.ok(pull >= 0 && stop > pull && rename > stop && run > rename, JSON.stringify(up.calls));
     assert.deepEqual(lastRun(up), before, 'the same docker run as before');
 

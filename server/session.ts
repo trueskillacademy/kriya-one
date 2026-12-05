@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
-import { claudeDenyRules, jailEnv, jailStatus } from './jail.ts';
+import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -257,7 +257,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on ? claudeDenyRules() : [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' ? claudeDenyRules() : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },

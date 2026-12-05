@@ -3,6 +3,7 @@ import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, msg, pwEye, say } from '../ui.js';
+import { filesState } from './filestate.js';
 
 export function passwordChange() {
   const $cur = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Current password' });
@@ -87,12 +88,14 @@ export function jailState(j) {
 
 export function jailCard() {
   const s = jailState(S.jail);
+  const f = filesState(S.jail?.files);
   return h(
     'div',
     { class: 'card', 'data-jail': s.state },
     h('h2', {}, 'Command jail'),
     h('p', {}, h('span', { 'data-jail-badge': s.state }, chip(s.label, s.tone, { dot: true }))),
     h('p', { class: 'muted small' }, s.line),
+    ...(f ? [h('p', { 'data-files': f.state }, chip(f.label, f.tone, { dot: true })), h('p', { class: 'muted small' }, f.line)] : []),
     h('p', { class: 'muted small' }, 'Every command the assistant and its workers run (npm install, scripts, builds) runs jailed: it can write only its job folder, /shared and temporary files. The engines themselves still sign in and refresh as before.'),
     h('p', { class: 'muted small', 'data-jail-not': '' }, 'Not jailed: the VS Code terminal runs unjailed (it is your own terminal: the assistant can type into it only if you turn that on under VS Code), and neither are VS Code’s own commands (code_run) or Kriya’s bundled tools.'),
   );

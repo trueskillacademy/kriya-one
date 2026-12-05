@@ -269,7 +269,21 @@ export function ensureDir(d = dir(), env: NodeJS.ProcessEnv = process.env): { ow
     const s = disk.lstat(d);
     if (!s.isDirectory() || !trustedOwner(s)) {
       aside = `${d}.untrusted-${Date.now()}`;
-      fs.renameSync(d, aside);
+      // A mount point (.one on a Docker volume: install.sh on Docker Desktop) can't be renamed (EBUSY): its contents
+      // move aside instead and the folder stays.
+      const mount = s.isDirectory() && s.dev !== disk.lstat(path.dirname(d)).dev;
+      try {
+        if (mount) throw Object.assign(new Error('mount point'), { code: 'EBUSY' });
+        fs.renameSync(d, aside);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EBUSY' || !s.isDirectory()) throw e;
+        fs.mkdirSync(aside, { mode: 0o700 });
+        // Copied, then removed: the mount is another file system (a rename across it is EXDEV).
+        for (const f of fs.readdirSync(d)) {
+          fs.cpSync(path.join(d, f), path.join(aside, f), { recursive: true, verbatimSymlinks: true });
+          fs.rmSync(path.join(d, f), { recursive: true, force: true });
+        }
+      }
       movedAside = aside;
       console.error(`kriya-one: ${d} was not this server's own folder (owner uid ${s.uid}, this server is ${myUid()}); moved it to ${aside} and started a new one (first-run setup again)`);
     }

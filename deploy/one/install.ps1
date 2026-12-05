@@ -27,7 +27,7 @@
 # Everything is in functions, called on the last line: a cut download runs nothing.
 
 $CliRev = 3 # the kriya-one command's revision: kriya-one update takes the portal's copy when it is this one or newer
-$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'update', 'config', 'rollback', 'uninstall', 'version', 'list', 'use', 'help', 'services', 'voice', 'vocab', 'brand', 'join-code', 'menu', 'panel'
+$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'update', 'config', 'rollback', 'uninstall', 'backup', 'version', 'list', 'use', 'help', 'services', 'voice', 'vocab', 'brand', 'join-code', 'menu', 'panel'
 
 # ---------------------------------------------------------------- the shortcut's parts (0.4.7 N15; Install-KriyaOne
 # ShortcutMake puts them together). Plain functions of their inputs, so a test can check what they make.
@@ -293,7 +293,9 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
                        --url: the address that machine reaches this one at (default: its public/HTTPS address)
   rollback             swap back to the container from before the last update or config (again: swap forward)
   uninstall [--purge]  remove the container, the kept ones, its network, its shortcuts and its tailscale serve entries;
-                       --purge also deletes the data (after asking)
+                       --purge also deletes the data and its Docker volumes, if it has them (after asking)
+  backup               save its Docker volumes (state, .one, the browser profile: Docker Desktop keeps them there) to
+                       a .tar in Kriya\NAME\backups (the rest is the folder Kriya\NAME\data: copy it as it is)
   version              this command's and Kriya One's version
   help [--short]       this list (--short: the short cheat sheet the installer prints)
   list                 every Kriya One here: name, version, health, address, memory (* the default)
@@ -316,7 +318,10 @@ function Install-KriyaOne {
     [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest,
     # vocab import FILE / brand --logo FILE: the file (or '-': this command's stdin) that goes in on the exec's stdin;
     # brand --accent/--display-name: the badge, so the container is recreated; config --host-ports.
-    [string]$InFile, [switch]$Badge, [string]$HostPorts
+    [string]$InFile, [switch]$Badge, [string]$HostPorts,
+    # auto|yes|no: Kriya's own files (state, .one, the browser profile) on Docker volumes where Docker's file sharing
+    # doesn't enforce file permissions (Docker Desktop), as install.sh --volumes.
+    [string]$Volumes
   )
   $ErrorActionPreference = 'Stop'
   Set-StrictMode -Version 2
@@ -341,6 +346,7 @@ function Install-KriyaOne {
   $YesAll = $Yes -or $env:KRIYA_ONE_YES -eq '1'
   # No shortcut on the Desktop and in the Start menu (saved: an upgrade keeps it that way).
   $ShortcutOff = [bool]$NoShortcut -or $env:KRIYA_ONE_NO_SHORTCUT -eq '1'
+  if ($Volumes -and $Volumes -notin 'auto', 'yes', 'no') { throw 'kriya-one: -Volumes: auto, yes or no' }
   $Action = if ($Uninstall) { 'uninstall' } elseif ($Rollback) { 'rollback' } elseif ($Upgrade) { 'upgrade' } else { 'install' }
   if ($Cli) { $Action = switch ($Cli) { 'rollback' { 'rollback' } 'uninstall' { 'uninstall' } default { 'cli' } } }
   $CanAsk = (-not $YesAll) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and $Host.Name -eq 'ConsoleHost'
@@ -831,7 +837,7 @@ function Install-KriyaOne {
 
   # ---------------------------------------------------------------- the saved answers
   $Keys = 'KRIYA_ONE_NAME', 'KRIYA_ONE_PORT', 'KRIYA_ONE_IMAGE', 'KRIYA_ONE_MEMORY', 'KRIYA_ONE_CPUS', 'KRIYA_DIR', 'KRIYA_ONE_DISK_GB', 'KRIYA_ONE_SHARES', 'KRIYA_ONE_NETWORK', 'KRIYA_ONE_BIND', 'KRIYA_ONE_ENGINE',
-    'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT', 'KRIYA_ONE_PUBLIC_URL', 'KRIYA_ONE_SHARED_DIR', 'KRIYA_ONE_DOCKER_NET', 'KRIYA_ONE_HTTPS', 'KRIYA_ONE_HTTPS_URL', 'KRIYA_ONE_SHORTCUT'
+    'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT', 'KRIYA_ONE_PUBLIC_URL', 'KRIYA_ONE_SHARED_DIR', 'KRIYA_ONE_DOCKER_NET', 'KRIYA_ONE_HTTPS', 'KRIYA_ONE_HTTPS_URL', 'KRIYA_ONE_SHORTCUT', 'KRIYA_ONE_VOLUMES'
   function SaveEnv([string]$file, [hashtable]$v) {
     $lines = @("# Kriya One `"$($v.KRIYA_ONE_NAME)`": the installer's answers (install.ps1 -Upgrade reuses them). Written $(Get-Date -Format 'yyyy-MM-dd HH:mm').")
     foreach ($k in $Keys) { $x = [string]$v[$k]; if ($x -match '[\r\n]') { Die 'a value has a line break' }; $lines += "$k=$x" }
@@ -1432,6 +1438,127 @@ function Install-KriyaOne {
     [IO.File]::WriteAllText($wc, (($out -join "`r`n") + "`r`n"))
     Note "Saved $wc. It takes effect after: wsl --shutdown, then start Docker Desktop again (Docker Engine in WSL: run kriya-one start)."
   }
+  # ---------------------------------------------------------------- Kriya's own files on Docker volumes (SEC1)
+  # As install.sh: Docker Desktop's file sharing shows owners and modes but doesn't enforce them for a user without
+  # capabilities, so the agent's user could read state.json, .one and the browser profile; Docker volumes enforce them.
+  # The three scripts are install.sh's word for word (no quotes in them: Windows PowerShell 5.1 passes double quotes
+  # to docker unescaped); test/oneinstall-volumes.test.ts checks they are the same.
+  $PermProbe = @'
+f=/agent/.kriya-perm-probe-$$; rm -f $f; (umask 077; echo probe >$f) || exit 3; chown 0:0 $f; chmod 600 $f
+if setpriv --reuid=1000 --regid=1000 --clear-groups cat $f >/dev/null 2>&1; then echo unenforced; else echo enforced; fi; rm -f $f
+'@
+  $VolToSh = @'
+set -u
+fail() { echo kriya-one: $* >&2; exit 4; }
+move() {
+  s=$1 d=$2
+  [ -d $s ] && [ ! -L $s ] || return 0
+  ls -A $s | grep -q . || return 0
+  find $d -mindepth 1 -delete || fail could not empty the volume for $s
+  cp -a $s/. $d/ || fail could not copy $s
+  diff -r --no-dereference $s $d >/dev/null || fail the copy of $s differs
+  find $s -mindepth 1 -delete || fail could not empty $s
+  echo moved $s
+}
+move /src/state /dst/state
+move /src/.one /dst/one
+move /src/tool-data/web-browser/profile /dst/prof
+mkdir -p /src/state /src/.one /src/tool-data/web-browser/profile
+for d in /src/tool-data /src/tool-data/web-browser; do [ $(stat -c %u $d) != 0 ] || chown agent:agent $d; done
+find /dst/state ! -user agent ! -user upa -exec chown -h upa:agent {} +
+find /dst/state ! -group agent -exec chgrp -h agent {} +
+find /dst/state \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \)
+chown upa:agent /dst/state && chmod 1775 /dst/state
+[ ! -f /dst/state/state.json ] || { chown upa:agent /dst/state/state.json && chmod 600 /dst/state/state.json; }
+chown -R -h upa:agent /dst/one && chmod 700 /dst/one && find /dst/one -type f -exec chmod 600 {} +
+if id kriya-browser >/dev/null 2>&1; then chown -R -h kriya-browser:agent /dst/prof; else chown -R -h agent:agent /dst/prof; fi
+chmod 700 /dst/prof
+'@
+  $VolBackSh = @'
+set -u
+back() {
+  v=$1 d=$2
+  ls -A $v | grep -q . || return 0
+  mkdir -p $d
+  ! ls -A $d | grep -q . || { echo kept $d; return 0; }
+  cp -a $v/. $d/ || exit 4
+  echo copied back $d
+}
+back /src/state /dst/state
+back /src/one /dst/.one
+back /src/prof /dst/tool-data/web-browser/profile
+id upa >/dev/null 2>&1 || chown -R -h agent:agent /dst/state /dst/.one /dst/tool-data/web-browser/profile
+id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-browser/profile
+'@
+  $script:UseVol = $false; $script:VolMode = ''
+  function NoCr([string]$t) { $t -replace "`r", '' }
+  function VolNames { @("kriya-one-$Name-state", "kriya-one-$Name-one", "kriya-one-$Name-browser") }
+  function VolList { (VolNames) -join ', ' }
+  function VolAny { foreach ($v in VolNames) { if (Quiet @('volume', 'inspect', $v)) { return $true } }; $false }
+  function UsesVolumes([string]$c) { (' ' + (EngineOut @('container', 'inspect', '--format', '{{range .Mounts}}{{.Destination}} {{end}}', $c)) + ' ') -match ' /agent/state ' }
+  function IsDockerDesktop { (EngineOut @('info', '--format', '{{.OperatingSystem}}')) -match 'Docker Desktop' }
+  function HelperNet { if ($script:Engine -eq 'podman' -and $OnLinux) { @('--network=none', '--userns=keep-id:uid=1000,gid=1000') } else { @('--network=none') } }
+  function VData {
+    if (InWsl) { $d = "$LxDir/$Name/data"; $null = WslSh "mkdir -p '$d'"; return $d }
+    $d = Join-Path (Join-Path $KDir $Name) 'data'; $null = New-Item -ItemType Directory -Force -Path $d; $d
+  }
+  function ProbePerms {
+    $o = EngineOut (@('run', '--rm', '-u', '0') + (HelperNet) + @('--entrypoint', 'sh', '-v', "$(VData):/agent", $Image, '-c', (NoCr $PermProbe)))
+    $l = @($o -split "`r?`n" | Where-Object { $_ })
+    if ($l.Count -and $l[-1] -in 'enforced', 'unenforced') { $l[-1] } else { '' }
+  }
+  # $script:UseVol from -Volumes (given or saved) and, for auto, the probe.
+  function DecideVolumes {
+    $script:UseVol = $false
+    switch ($(if ($Volumes) { $Volumes } else { 'auto' })) {
+      'yes' { $script:UseVol = $true }
+      'no' {
+        $script:VolMode = 'no'
+        Note "-Volumes no: state, .one and the browser profile stay in $(DataShow), untested (where Docker's file sharing doesn't enforce file permissions, as on Docker Desktop, only the command jail keeps the assistant's commands from them)"
+        if (VolAny) { Note "  the Docker volumes $(VolList) are left as they are" }
+        return
+      }
+      default {
+        $pr = ProbePerms
+        if ($pr) { $script:UseVol = $pr -eq 'unenforced' }
+        elseif (IsDockerDesktop) { $script:UseVol = $true; Warn "couldn't test whether Docker's file sharing enforces file permissions; Docker Desktop doesn't: on Docker volumes" }
+        else { Warn "couldn't test whether Docker's file sharing enforces file permissions: kept in the data folder (-Volumes yes puts them on Docker volumes)" }
+        if ($script:UseVol) { Say "This Docker's file sharing doesn't enforce file permissions: Kriya's state, its own settings and the browser profile go on Docker volumes ($(VolList)), out of the assistant's reach; the rest stays in $(DataShow)." }
+        else { $script:VolMode = 'auto'; return }
+      }
+    }
+    $script:VolMode = 'yes'
+  }
+  function VolTo([string]$img) {
+    foreach ($v in VolNames) {
+      if (-not (Quiet @('volume', 'inspect', $v)) -and -not (Quiet @('volume', 'create', '--label', "one.kriya.instance=$Name", $v))) { Warn "couldn't create the Docker volume $v"; return $false }
+    }
+    $ErrorActionPreference = 'Continue'
+    $all = @($script:EnginePrefix) + @('run', '--rm', '-u', '0') + (HelperNet) + @('--entrypoint', 'bash', '-v', "$(VData):/src", '-v', "kriya-one-$Name-state:/dst/state", '-v', "kriya-one-$Name-one:/dst/one", '-v', "kriya-one-$Name-browser:/dst/prof", $img, '-c', (NoCr $VolToSh))
+    $o = (& $script:Engine @all 2>&1 | Out-String).Trim()
+    if ($global:LASTEXITCODE -ne 0) { if ($o) { [Console]::Error.WriteLine($o) }; return $false }
+    if ($o -match '(?m)^moved') { Note "moved state, .one and the browser profile from $(DataShow) to the Docker volumes $(VolList)" }
+    $true
+  }
+  function VolBack([string]$img) {
+    if (-not (VolAny)) { return $true }
+    $ErrorActionPreference = 'Continue'
+    $all = @($script:EnginePrefix) + @('run', '--rm', '-u', '0') + (HelperNet) + @('--entrypoint', 'bash', '-v', "$(VData):/dst", '-v', "kriya-one-$Name-state:/src/state:ro", '-v', "kriya-one-$Name-one:/src/one:ro", '-v', "kriya-one-$Name-browser:/src/prof:ro", $img, '-c', (NoCr $VolBackSh))
+    $o = (& $script:Engine @all 2>&1 | Out-String).Trim()
+    if ($global:LASTEXITCODE -ne 0) { if ($o) { [Console]::Error.WriteLine($o) }; Warn "couldn't copy the Docker volumes $(VolList) back to $(DataShow)"; return $false }
+    Note "state, .one and the browser profile copied back from the Docker volumes to $(DataShow), where that container keeps them (into folders that were empty; the volumes are kept)"
+    $true
+  }
+  # Container $c is about to start: its files where it keeps them.
+  function VolSyncFor([string]$c) {
+    $img = EngineOut @('container', 'inspect', '--format', '{{.Config.Image}}', $c)
+    if (UsesVolumes $c) { VolTo $img } else { VolBack $img }
+  }
+  function FilesLine($sv) {
+    if ((SavedVal $sv 'KRIYA_ONE_VOLUMES') -eq 'yes' -or ((Exists $CName) -and (UsesVolumes $CName))) { Note "  files:    state, .one and the browser profile on Docker volumes: $(VolList) (kriya-one backup saves them)" }
+    else { Note "  files:    state, .one and the browser profile in the data folder (--volumes $(if (SavedVal $sv 'KRIYA_ONE_VOLUMES') { SavedVal $sv 'KRIYA_ONE_VOLUMES' } else { 'auto' }))" }
+  }
+
   function Status {
     if (-not (Exists $CName)) { Note "${CName}: not installed here"; if (Test-Path -LiteralPath $EnvFile) { Note "  (its data and options are still in $(DataShow))" }; return }
     $f = (EngineOut @('container', 'inspect', '--format', '{{.State.Status}}|{{.State.StartedAt}}|{{.Config.Image}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.NetworkMode}}', $CName)) -split '\|'
@@ -1458,6 +1585,7 @@ function Install-KriyaOne {
     foreach ($e in @(([string]$sv.KRIYA_ONE_SHARES) -split '\|' | Where-Object { $_ })) { $s = SplitShare $e; Note "  shared:   /shared/$($s.Name) ($($s.Mode)) <- $($s.Path)" }
     $kept = @(Names "$([regex]::Escape("kriya-one-$Name-old-"))[0-9-]+" | Where-Object { $_ })
     if ($kept) { Note "  kept:     $($kept -join ' ') (kriya-one rollback)" }
+    FilesLine $sv
   }
   function ShowShares {
     $sv = LoadEnv $EnvFile; $l = @(if ($sv) { ([string]$sv.KRIYA_ONE_SHARES) -split '\|' | Where-Object { $_ } })
@@ -1471,13 +1599,14 @@ function Install-KriyaOne {
     $all = @(CliNames)
     if (-not $all) { Note 'no Kriya One installed here'; return }
     $def = CliNameOnly
-    Note ('  {0,-16} {1,-10} {2,-9} {3,-34} {4,-10} {5}' -f 'NAME', 'VERSION', 'HEALTH', 'URL', 'MEMORY', 'OTHER DEVICES')
+    Note ('  {0,-16} {1,-10} {2,-9} {3,-34} {4,-10} {5,-8} {6}' -f 'NAME', 'VERSION', 'HEALTH', 'URL', 'MEMORY', 'FILES', 'OTHER DEVICES')
     foreach ($n in $all) {
       $c = "kriya-one-$n"
       $dd = Join-Path $CfgDir "$n.dir"
       $kd = if (Test-Path -LiteralPath $dd) { Full ([string](Get-Content -LiteralPath $dd -TotalCount 1)) } else { Full (Join-Path $HomeDir 'Kriya') }
       $sv = LoadEnv (Join-Path (Join-Path $kd $n) 'kriya-one.env')
       $v = '-'; $h = 'removed'; $m = '-'; $u = ''
+      $fl = if ((SavedVal $sv 'KRIYA_ONE_VOLUMES') -eq 'yes' -or ((Exists $c) -and (UsesVolumes $c))) { 'volumes' } else { 'folder' }
       if (Exists $c) {
         $p = [string](SavedVal $sv 'KRIYA_ONE_PORT'); if (-not $p) { $o = EngineOut @('port', $c, '7800/tcp'); $p = if ($o -match ':(\d+)') { $Matches[1] } else { '8810' } }
         $u = "http://localhost:$p/"
@@ -1487,7 +1616,7 @@ function Install-KriyaOne {
         if ($h -eq 'running') { try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri "http://localhost:$p/healthz"; $h = 'healthy' } catch { $h = 'starting' } }
         $m = if ($f.Count -gt 1 -and [double]$f[1] -gt 0) { "$([math]::Round([double]$f[1] / 1GB, 1))GB" -replace '\.0GB$', 'GB' } else { 'none' }
       }
-      Note ('{0} {1,-16} {2,-10} {3,-9} {4,-34} {5,-10} {6}' -f $(if ($n -eq $def) { '*' } else { ' ' }), $n, $v, $h, $u, $m, (RemoteUrl $sv))
+      Note ('{0} {1,-16} {2,-10} {3,-9} {4,-34} {5,-10} {6,-8} {7}' -f $(if ($n -eq $def) { '*' } else { ' ' }), $n, $v, $h, $u, $m, $fl, (RemoteUrl $sv))
     }
     if ($def -and $all -contains $def) { Note '(* the default: kriya-one use NAME changes it)' }
     return
@@ -1642,6 +1771,19 @@ function Install-KriyaOne {
     switch ($Cli) {
       'version' { Note "kriya-one command: revision $CliRev ($PSCommandPath)"; if (Exists $CName) { Note "Kriya One `"$Name`": $(Label 'org.opencontainers.image.version') ($(EngineOut @('container', 'inspect', '--format', '{{.Config.Image}}', $CName)), revision $(Label 'org.opencontainers.image.revision'))" } else { Note "Kriya One `"$Name`": not installed here" }; return }
       'status' { if ($Json) { StatusJson } else { Status }; return }
+      'backup' {
+        # The Docker volumes as a .tar in <data>\NAME\backups, beside the data folder, never in it (the container sees that).
+        if (-not (VolAny)) { Note "Kriya One `"$Name`" keeps everything in $(DataShow) (no Docker volumes): copy that folder to back it up."; return }
+        $bf = "kriya-one-$Name-volumes-$(Get-Date -Format 'yyyyMMdd-HHmmss').tar"
+        if (InWsl) { $bd = "$LxDir/$Name/backups"; $null = WslSh "mkdir -p '$bd' && chmod 700 '$bd'"; $bshow = "\\wsl$\Ubuntu\root\Kriya\$Name\backups\$bf" }
+        else { $bd = Join-Path (Join-Path $KDir $Name) 'backups'; $null = New-Item -ItemType Directory -Force -Path $bd; $bshow = Join-Path $bd $bf }
+        $img = EngineOut @('container', 'inspect', '--format', '{{.Config.Image}}', $CName); if (-not $img) { $img = if ($saved) { $saved.KRIYA_ONE_IMAGE } else { $DefaultImage } }
+        if (-not (Quiet (@('run', '--rm', '-u', '0') + (HelperNet) + @('--entrypoint', 'bash', '-v', "kriya-one-$Name-state:/v/state:ro", '-v', "kriya-one-$Name-one:/v/one:ro", '-v', "kriya-one-$Name-browser:/v/browser:ro", '-v', "${bd}:/out", $img, '-c', "tar -C /v -cf /out/$bf state one browser && chmod 600 /out/$bf")))) { Die "couldn't save the Docker volumes" }
+        Say "Saved the Docker volumes $(VolList) to $bshow"
+        Note '  It holds the sign-ins and the password hash: keep it as safe as the data folder. The rest is the data folder (copy it as it is).'
+        Note "  (For a copy without a change half-written: kriya-one stop$NameOpt, backup, start.)"
+        return
+      }
       'menu' { Menu; return }
       'panel' { Panel; return }
       { $_ -in 'services', 'voice', 'vocab', 'join-code' } { Services $Cli $Rest; return }
@@ -1685,6 +1827,7 @@ function Install-KriyaOne {
           Note "  memory:   $($saved.KRIYA_ONE_MEMORY)   cpus: $(if ($saved.KRIYA_ONE_CPUS) { $saved.KRIYA_ONE_CPUS } else { 'all' })   disk soft cap: $($saved.KRIYA_ONE_DISK_GB) GB"
           Note "  data:     $(DataShow)"
           ShowShares
+          FilesLine $saved
           Note "Change them: kriya-one config$NameOpt --memory 8g --cpus 4 --disk 60 --add-share PATH:NAME[:ro]"
           return
         }
@@ -1741,13 +1884,19 @@ function Install-KriyaOne {
     Remove-Item -Recurse -Force -LiteralPath (Join-Path (Join-Path $KDir $Name) 'kept') -ErrorAction SilentlyContinue
     $net = SavedVal $usv 'KRIYA_ONE_DOCKER_NET'
     if ($net -and $net -ne 'bridge' -and (Quiet @('network', 'inspect', $net))) { if (Quiet @('network', 'rm', $net)) { Note "removed the network $net" } }
-    if (-not $Purge) { Say "Kriya One `"$Name`" is uninstalled. Its data is still in $(DataShow) (delete that folder yourself to remove it)."; return }
+    if (-not $Purge) {
+      Say "Kriya One `"$Name`" is uninstalled. Its data is still in $(DataShow) (delete that folder yourself to remove it)."
+      if (VolAny) { Note "Its state, own settings and browser profile are kept in the Docker volumes $(VolList) (kriya-one uninstall --purge removes them too; or: docker volume rm $((VolNames) -join ' '))." }
+      return
+    }
     if (-not (Confirm "Delete $(DataShow) (its chats, files, settings and sign-ins) for good? (y/n)" 'n')) { Note "kept: $(DataShow)"; return }
     if (InWsl) { $null = WslSh "rm -rf '$LxDir/$Name'" }
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $KDir $Name) -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath (Join-Path $KDir $Name)) { Die "couldn't delete all of $(Join-Path $KDir $Name): delete it yourself" }
     Remove-Item -Force -LiteralPath (Join-Path $CfgDir "$Name.dir") -ErrorAction SilentlyContinue
     Say "Kriya One `"$Name`" is uninstalled and its data deleted."
+    $vr = @(VolNames | Where-Object { Quiet @('volume', 'inspect', $_) })
+    if ($vr.Count) { if (Quiet (@('volume', 'rm') + $vr)) { Note "removed the Docker volumes $($vr -join ', ')" } else { Warn "couldn't remove the Docker volumes $($vr -join ', '): docker volume rm $($vr -join ' ')" } }
     if (-not (CliNames) -and (CliBin)) {
       foreach ($f in 'kriya-one.ps1', 'kriya-one.cmd', 'kriya-one-panel.exe', 'kriya-one-panel.exe.old') { Remove-Item -Force -LiteralPath (Join-Path (CliBin) $f) -ErrorAction SilentlyContinue }
       Note 'No Kriya One is left here: the kriya-one command is removed too, and its control app.'
@@ -1765,6 +1914,9 @@ function Install-KriyaOne {
       KeepEnv $aside
     }
     if (-not (Quiet @('rename', $old, $CName))) { Die "couldn't rename $old" }
+    # Its files where it keeps them: copied back from the Docker volumes for one without them (0.4.11), into the
+    # volumes again for one with them (rollback again: what the other one changed in the data folder).
+    if (-not (VolSyncFor $CName)) { Die "$CName (from before) isn't started: its files couldn't be put where it keeps them (above). Nothing was deleted; kriya-one rollback swaps back." }
     $null = Run @('start', $CName)
     # 0.4.12 moves the web browser's profile to its own user (kriya-browser, uid 991); a container from before has no
     # such user, so its browser couldn't open the profile: give it back to agent there (as install.sh does; no double
@@ -1805,6 +1957,7 @@ function Install-KriyaOne {
     if (-not $Accent) { $Accent = SavedVal $saved 'KRIYA_ONE_ACCENT' }
     if (-not $PublicUrl) { $PublicUrl = SavedVal $saved 'KRIYA_ONE_PUBLIC_URL' }
     if ((SavedVal $saved 'KRIYA_ONE_SHORTCUT') -eq '0') { $ShortcutOff = $true }
+    if (-not $Volumes) { $Volumes = SavedVal $saved 'KRIYA_ONE_VOLUMES' }
     $OldVersion = ''
     if ($Reinstall) {
       if (Exists $CName) { $OldVersion = Label 'org.opencontainers.image.version' }
@@ -1937,6 +2090,10 @@ function Install-KriyaOne {
       if ($Network -ne 'host' -and (@('localhost', '127.0.0.1', 'host.docker.internal') + ((HostIps) -split ',')) -contains $mu.Host) { $a += @('-e', "UPA_HOST_PORTS=$($mu.Port)") }
     }
     $a += @('-v', "${vData}:/agent", '-v', "${vHome}:/home/agent", '-v', "${vShared}:/shared")
+    if ($script:UseVol) {
+      if (-not (VolTo $Image)) { Die "couldn't move state, .one and the browser profile to Docker volumes (nothing was deleted from $(DataShow))" }
+      $a += @('-v', "kriya-one-$Name-state:/agent/state", '-v', "kriya-one-$Name-one:/agent/.one", '-v', "kriya-one-$Name-browser:/agent/tool-data/web-browser/profile")
+    } elseif (-not (VolBack $Image)) { Die "couldn't copy state, .one and the browser profile back from the Docker volumes $(VolList)" }
     $roots = '/shared'
     foreach ($e in $Shares) {
       $s = SplitShare $e
@@ -1958,7 +2115,7 @@ function Install-KriyaOne {
   function SaveAll {
     SaveEnv $EnvFile @{ KRIYA_ONE_NAME = $Name; KRIYA_ONE_PORT = $PortN; KRIYA_ONE_IMAGE = $Image; KRIYA_ONE_MEMORY = $Memory; KRIYA_ONE_CPUS = $Cpus; KRIYA_DIR = $KDir; KRIYA_ONE_DISK_GB = $DiskGb; KRIYA_ONE_SHARES = ($Shares -join '|'); KRIYA_ONE_NETWORK = $Network; KRIYA_ONE_BIND = $Bind; KRIYA_ONE_ENGINE = $(if (InWsl) { 'wsl' } else { $script:Engine })
       KRIYA_ONE_DISPLAY_NAME = $DisplayName; KRIYA_ONE_ACCENT = $Accent; KRIYA_ONE_PUBLIC_URL = $PublicUrl; KRIYA_ONE_SHARED_DIR = $SharedDir; KRIYA_ONE_DOCKER_NET = $DockerNet; KRIYA_ONE_HTTPS = $HttpsMode; KRIYA_ONE_HTTPS_URL = $HttpsUrl
-      KRIYA_ONE_SHORTCUT = $(if ($ShortcutOff) { '0' } else { '1' }) }
+      KRIYA_ONE_SHORTCUT = $(if ($ShortcutOff) { '0' } else { '1' }); KRIYA_ONE_VOLUMES = $(if ($script:VolMode) { $script:VolMode } elseif ($Volumes) { $Volumes } else { 'auto' }) }
   }
   $Existing = $Action -eq 'install' -and (Exists $CName)
   if ($Existing) {
@@ -1972,6 +2129,7 @@ function Install-KriyaOne {
   } else {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $KDir $Name)
     GetImage
+    DecideVolumes
     $old = ''
     if ($Action -eq 'upgrade' -and (Exists $CName)) {
       $old = Stamp
@@ -1983,7 +2141,7 @@ function Install-KriyaOne {
     try { CreateContainer } catch {
       if ($old) {
         $null = Run @('rm', '-f', $CName)
-        if ((Quiet @('rename', $old, $CName)) -and (Quiet @('start', $CName))) { Warn "the new container didn't start: $CName is the old one again" }
+        if ((Quiet @('rename', $old, $CName)) -and ((VolSyncFor $CName) -or $true) -and (Quiet @('start', $CName))) { Warn "the new container didn't start: $CName is the old one again" }
       }
       throw
     }

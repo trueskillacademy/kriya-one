@@ -84,7 +84,7 @@ function run(b: Box, args: string[], o: { cli?: boolean; env?: Record<string, st
   return { code: r.status, out: `${r.stdout}${r.stderr}`, calls };
 }
 const lastRun = (r: Run) => {
-  const all = r.calls.filter((c) => c[0] === 'run');
+  const all = r.calls.filter((c) => c[0] === 'run' && !c.includes('--rm')); // not a helper (probe, volume copy)
   assert.ok(all.length, `no docker run:\n${r.out}`);
   return all[all.length - 1]!;
 };
@@ -231,7 +231,7 @@ for (const shell of ['sh', 'pwsh'] as const) {
     const i = (pred: (c: string[]) => boolean) => up.calls.findIndex(pred);
     const pull = i((c) => c[0] === 'pull' && c[1] === ref);
     const rename = i((c) => c[0] === 'rename' && c[1] === 'kriya-one-u');
-    const runAt = i((c) => c[0] === 'run');
+    const runAt = i((c) => c[0] === 'run' && !c.includes('--rm'));
     assert.ok(pull >= 0 && rename > pull && runAt > rename, JSON.stringify(up.calls));
     assert.equal(lastRun(up).at(-1), ref);
     assert.match(fs.readFileSync(path.join(b.home, 'Kriya', 'u', 'kriya-one.env'), 'utf8'), new RegExp(`^KRIYA_ONE_IMAGE=${ref.replace(/[.]/g, '\\.')}$`, 'm'));

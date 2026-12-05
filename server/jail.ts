@@ -24,6 +24,28 @@ export interface JailStatus {
   abi: number;
   network: boolean;
   reason: string;
+  /** Are Kriya's own files protected from the agent user by file permissions (the entrypoint's probe)? */
+  files?: FileProtection;
+}
+
+export interface FileProtection {
+  /** on: the agent user is refused them; off: this Docker's file sharing doesn't enforce permissions; unknown: not probed. */
+  state: 'on' | 'off' | 'unknown';
+  /** The folders it found open (off). */
+  open: string[];
+  /** state, .one and the browser profile are on Docker volumes (install.sh, Docker Desktop). */
+  volumes: boolean;
+}
+
+/**
+ * What the entrypoint found (docker/entrypoint step 0b): root writes a 0600 file in each of Kriya's own folders and the
+ * agent user tries to read it. Docker Desktop's bind mounts (Mac, Windows) show owners and modes but don't enforce them.
+ */
+export function fileProtection(env: NodeJS.ProcessEnv = process.env): FileProtection {
+  const volumes = env.KRIYA_ONE_VOLUMES === '1';
+  if (env.KRIYA_ONE_PERMS === 'enforced') return { state: 'on', open: [], volumes };
+  if (env.KRIYA_ONE_PERMS === 'unenforced') return { state: 'off', open: (env.KRIYA_ONE_PERMS_OPEN ?? '').split(',').map((x) => x.trim()).filter(Boolean), volumes };
+  return { state: 'unknown', open: [], volumes };
 }
 
 let cached: JailStatus | null = null;
@@ -38,11 +60,11 @@ export function jailWanted(env: NodeJS.ProcessEnv = process.env): boolean {
 export function jailStatus(refresh = false): JailStatus {
   if (cached && !refresh) return cached;
   const wanted = jailWanted();
-  let s: JailStatus = { wanted, on: false, abi: 0, network: false, reason: wanted ? '' : process.env.KRIYA_JAIL === 'off' ? 'turned off (KRIYA_JAIL=off)' : 'not in the Kriya One image' };
+  let s: JailStatus = { wanted, on: false, abi: 0, network: false, files: fileProtection(), reason: wanted ? '' : process.env.KRIYA_JAIL === 'off' ? 'turned off (KRIYA_JAIL=off)' : 'not in the Kriya One image' };
   if (wanted) {
     try {
       const j = JSON.parse(execFileSync(jailBin(), ['status'], { encoding: 'utf8', timeout: 5000 }));
-      s = { wanted, on: !!j.available && j.policy === 'ok', abi: Number(j.abi) || 0, network: !!j.network, reason: j.policy !== 'ok' ? `policy: ${j.policy}` : (j.reason ?? '') };
+      s = { wanted, on: !!j.available && j.policy === 'ok', abi: Number(j.abi) || 0, network: !!j.network, files: s.files, reason: j.policy !== 'ok' ? `policy: ${j.policy}` : (j.reason ?? '') };
     } catch (e) {
       s.reason = `kriya-jail status failed: ${(e as Error).message}`.slice(0, 300);
     }
@@ -102,8 +124,10 @@ export function jailedCommand(cmd: string, args: string[], st: JailStatus = jail
  */
 export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHome = paths.home): string[] {
   const abs = (p: string) => `/${p}`; // Claude Code's absolute-path rule syntax is //path
-  const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`];
-  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`, `${upaHome}/state/**`];
+  // state/ too (state.json: approvals and every session's bearer token), and the browser profile by name (tool-data/**
+  // covers it; named so a narrower tool-data rule later can't drop it).
+  const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`, `${upaHome}/tool-data/web-browser/profile/**`, `${upaHome}/state/**`];
+  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`];
   return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
 }
 

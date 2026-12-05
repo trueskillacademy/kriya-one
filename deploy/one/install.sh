@@ -70,6 +70,11 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
                        so a copy or backup of ~/Kriya/NAME/data alone can't open the vault. An existing key moves there
                        on the next start (saved: upgrades keep it; back DIR up separately). Default: the key stays in
                        the data folder (data/.one/vault.key), as before
+  --volumes auto|yes|no  where Kriya's own files (state: approvals and session tokens; .one: the password hash and
+                       secrets; the browser profile) live. auto (default): tested first (root writes a 0600 file in
+                       the data folder and the agent's user tries to read it); where this Docker's file sharing
+                       doesn't enforce file permissions (Docker Desktop on a Mac or Windows), on Docker volumes
+                       kriya-one-NAME-state, -one, -browser, which do; elsewhere in the data folder as before. Saved
   --no-open            don't open the browser
   --no-shortcut        no shortcut on the desktop and in the app list (default: one, "Kriya One" or "Kriya One
                        (Therapist)", that opens it; it removes its desktop copy once the app is installed). Saved:
@@ -909,6 +914,8 @@ save_env() {
       echo "KRIYA_ONE_HTTPS_URL=$HTTPS_URL"
       echo "KRIYA_ONE_SHORTCUT=${SHORTCUT:-1}"
       echo "KRIYA_ONE_VAULT_KEY_DIR=${VAULT_KEY_DIR:-}"
+      # auto: tested on each recreate; yes: state, .one and the browser profile on Docker volumes; no: never.
+      echo "KRIYA_ONE_VOLUMES=${VOLUMES:-auto}"
     } >"$ENVFILE.tmp"
   )
   chmod 600 "$ENVFILE.tmp"
@@ -943,6 +950,7 @@ load_env() {
       KRIYA_ONE_HTTPS_URL) [ -n "$HTTPS_URL" ] || HTTPS_URL=$_v ;;
       KRIYA_ONE_SHORTCUT) [ -n "${SHORTCUT:-}" ] || SHORTCUT=$_v ;;
       KRIYA_ONE_VAULT_KEY_DIR) [ -n "${VAULT_KEY_DIR:-}" ] || VAULT_KEY_DIR=$_v ;;
+      KRIYA_ONE_VOLUMES) [ -n "${VOLUMES:-}" ] || VOLUMES=$_v ;;
     esac
   done <"$ENVFILE"
   # Saved before 0.4.2 (no KRIYA_ONE_SHARED_DIR): /shared stays the common ~/Kriya/shared it always was, on the
@@ -979,6 +987,125 @@ get_image() {
 }
 
 # ---------------------------------------------------------------- the container
+
+# ---------------------------------------------------------------- Kriya's own files on Docker volumes (SEC1)
+# Docker Desktop's file sharing (Mac, Windows: "fakeowner") shows file owners and modes but doesn't enforce them for a
+# user without capabilities: the agent's user (the engines, their tools, app backends) could read state.json (the
+# approvals, every session's token), .one (the password hash, secrets) and the browser profile however they are
+# owned. Docker volumes enforce them. Only where needed: elsewhere the data folder stays whole (one folder to copy).
+
+vol_names() { echo "kriya-one-$NAME-state kriya-one-$NAME-one kriya-one-$NAME-browser"; }
+vol_list() { echo "kriya-one-$NAME-state, kriya-one-$NAME-one, kriya-one-$NAME-browser"; }
+vol_any() { for _vn in $(vol_names); do $ENGINE volume inspect "$_vn" >/dev/null 2>&1 && return 0; done; return 1; }
+# Does CONTAINER keep them on volumes?
+uses_volumes() { $ENGINE container inspect --format '{{range .Mounts}}{{.Destination}} {{end}}' "$1" 2>/dev/null | grep -Eq '(^| )/agent/state( |$)'; }
+docker_desktop() { $ENGINE info --format '{{.OperatingSystem}}' 2>/dev/null | grep -qi 'docker desktop'; }
+helper_net() { if [ "$ENGINE" = podman ]; then echo "--network=none --userns=keep-id:uid=1000,gid=1000"; else echo "--network=none"; fi; }
+
+# The real test, in the image: root writes a 0600 file in the data folder; uid 1000 (agent), no groups and no
+# capabilities, tries to read it. Prints enforced or unenforced; fails when it can't tell.
+PERM_PROBE='f=/agent/.kriya-perm-probe-$$; rm -f $f; (umask 077; echo probe >$f) || exit 3; chown 0:0 $f; chmod 600 $f
+if setpriv --reuid=1000 --regid=1000 --clear-groups cat $f >/dev/null 2>&1; then echo unenforced; else echo enforced; fi; rm -f $f'
+perm_probe() {
+  mkdir -p "$KDIR/$NAME/data"
+  # shellcheck disable=SC2046
+  $ENGINE run --rm -u 0 $(helper_net) --entrypoint sh -v "$KDIR/$NAME/data:/agent" "$IMAGE" -c "$PERM_PROBE" 2>/dev/null | tail -1 | grep -E '^(enforced|unenforced)$'
+}
+
+# USE_VOL (1: on volumes) from VOLUMES (saved or given) and, for auto, the probe.
+decide_volumes() {
+  USE_VOL=0
+  case "${VOLUMES:-auto}" in
+    yes) USE_VOL=1 ;;
+    no)
+      VOLUMES=no
+      note "--volumes no: state, .one and the browser profile stay in $KDIR/$NAME/data, untested (where Docker's file sharing doesn't enforce file permissions, as on Docker Desktop, only the command jail keeps the assistant's commands from them)"
+      ! vol_any || note "  the Docker volumes $(vol_list) are left as they are" ;;
+    *)
+      VOLUMES=auto
+      if _pr=$(perm_probe); then
+        [ "$_pr" = enforced ] || USE_VOL=1
+      elif docker_desktop; then
+        USE_VOL=1
+        warn "couldn't test whether Docker's file sharing enforces file permissions; Docker Desktop doesn't: on Docker volumes"
+      else
+        warn "couldn't test whether Docker's file sharing enforces file permissions: kept in the data folder (--volumes yes puts them on Docker volumes)"
+      fi
+      if [ "$USE_VOL" = 1 ]; then
+        VOLUMES=yes
+        say "This Docker's file sharing doesn't enforce file permissions: Kriya's state, its own settings and the browser profile go on Docker volumes ($(vol_list)), out of the assistant's reach; the rest stays in $KDIR/$NAME/data."
+      fi ;;
+  esac
+}
+
+# (These three scripts are install.ps1's too, word for word: no quotes in them, as Windows PowerShell 5.1 passes
+# double quotes to docker unescaped. test/oneinstall-volumes.test.ts checks they are the same.)
+# Into the volumes, in IMAGE (its users): a data folder that isn't empty holds the newest copy (a first move, or a
+# container without volumes ran since): it replaces the volume's, is checked, then emptied there. Then the owners a
+# Linux install has (the folder's emulated ones say little: a file replaced by a rename reads as root's).
+VOL_TO='set -u
+fail() { echo kriya-one: $* >&2; exit 4; }
+move() {
+  s=$1 d=$2
+  [ -d $s ] && [ ! -L $s ] || return 0
+  ls -A $s | grep -q . || return 0
+  find $d -mindepth 1 -delete || fail could not empty the volume for $s
+  cp -a $s/. $d/ || fail could not copy $s
+  diff -r --no-dereference $s $d >/dev/null || fail the copy of $s differs
+  find $s -mindepth 1 -delete || fail could not empty $s
+  echo moved $s
+}
+move /src/state /dst/state
+move /src/.one /dst/one
+move /src/tool-data/web-browser/profile /dst/prof
+mkdir -p /src/state /src/.one /src/tool-data/web-browser/profile
+for d in /src/tool-data /src/tool-data/web-browser; do [ $(stat -c %u $d) != 0 ] || chown agent:agent $d; done
+find /dst/state ! -user agent ! -user upa -exec chown -h upa:agent {} +
+find /dst/state ! -group agent -exec chgrp -h agent {} +
+find /dst/state \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \)
+chown upa:agent /dst/state && chmod 1775 /dst/state
+[ ! -f /dst/state/state.json ] || { chown upa:agent /dst/state/state.json && chmod 600 /dst/state/state.json; }
+chown -R -h upa:agent /dst/one && chmod 700 /dst/one && find /dst/one -type f -exec chmod 600 {} +
+if id kriya-browser >/dev/null 2>&1; then chown -R -h kriya-browser:agent /dst/prof; else chown -R -h agent:agent /dst/prof; fi
+chmod 700 /dst/prof'
+vol_to() { # IMAGE
+  for _vn in $(vol_names); do
+    $ENGINE volume inspect "$_vn" >/dev/null 2>&1 || $ENGINE volume create --label one.kriya.instance="$NAME" "$_vn" >/dev/null || { warn "couldn't create the Docker volume $_vn"; return 1; }
+  done
+  # shellcheck disable=SC2046
+  _vo=$($ENGINE run --rm -u 0 $(helper_net) --entrypoint bash -v "$KDIR/$NAME/data:/src" -v "kriya-one-$NAME-state:/dst/state" \
+    -v "kriya-one-$NAME-one:/dst/one" -v "kriya-one-$NAME-browser:/dst/prof" "$1" -c "$VOL_TO" 2>&1) || { printf '%s\n' "$_vo" >&2; return 1; }
+  echo "$_vo" | grep -q '^moved' && note "moved state, .one and the browser profile from $KDIR/$NAME/data to the Docker volumes $(vol_list)"
+  return 0
+}
+# Back from the volumes, for a container without them (a rollback to 0.4.11, a failed upgrade), in its IMAGE: only
+# into a folder that is empty (the volumes then hold the newest copy); its owners as that image has them.
+VOL_BACK='set -u
+back() {
+  v=$1 d=$2
+  ls -A $v | grep -q . || return 0
+  mkdir -p $d
+  ! ls -A $d | grep -q . || { echo kept $d; return 0; }
+  cp -a $v/. $d/ || exit 4
+  echo copied back $d
+}
+back /src/state /dst/state
+back /src/one /dst/.one
+back /src/prof /dst/tool-data/web-browser/profile
+id upa >/dev/null 2>&1 || chown -R -h agent:agent /dst/state /dst/.one /dst/tool-data/web-browser/profile
+id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-browser/profile'
+vol_back() { # IMAGE
+  vol_any || return 0
+  # shellcheck disable=SC2046
+  _vo=$($ENGINE run --rm -u 0 $(helper_net) --entrypoint bash -v "$KDIR/$NAME/data:/dst" -v "kriya-one-$NAME-state:/src/state:ro" \
+    -v "kriya-one-$NAME-one:/src/one:ro" -v "kriya-one-$NAME-browser:/src/prof:ro" "$1" -c "$VOL_BACK" 2>&1) || { printf '%s\n' "$_vo" >&2; warn "couldn't copy the Docker volumes $(vol_list) back to $KDIR/$NAME/data"; return 1; }
+  note "state, .one and the browser profile copied back from the Docker volumes to $KDIR/$NAME/data, where that container keeps them (into folders that were empty; the volumes are kept)"
+}
+# CONTAINER is about to start: its files where it keeps them.
+vol_sync_for() {
+  _img=$($ENGINE container inspect --format '{{.Config.Image}}' "$1" 2>/dev/null)
+  if uses_volumes "$1"; then vol_to "$_img"; else vol_back "$_img"; fi
+}
 
 create_container() {
   CPORT=$((PORT + 100))
@@ -1031,6 +1158,13 @@ create_container() {
     [ -z "$_mp" ] || [ "$NETWORK" = host ] || set -- "$@" -e UPA_HOST_PORTS="$_mp"
   fi
   set -- "$@" -v "$KDIR/$NAME/data:/agent" -v "$KDIR/$NAME/home:/home/agent" -v "$SHARED_DIR:/shared"
+  if [ "${USE_VOL:-0}" = 1 ]; then
+    vol_to "$IMAGE" || die "couldn't move state, .one and the browser profile to Docker volumes (nothing was deleted from $KDIR/$NAME/data)"
+    set -- "$@" -v "kriya-one-$NAME-state:/agent/state" -v "kriya-one-$NAME-one:/agent/.one" -v "kriya-one-$NAME-browser:/agent/tool-data/web-browser/profile"
+  else
+    # Off them again (--volumes no after yes): what they hold back into the folders, where those are empty.
+    vol_back "$IMAGE" || die "couldn't copy state, .one and the browser profile back from the Docker volumes $(vol_list)"
+  fi
   # SEC1: the vault's key apart from the data folder (server/onevault.ts moves an existing one there on start).
   if [ -n "${VAULT_KEY_DIR:-}" ]; then
     (umask 077; mkdir -p "$VAULT_KEY_DIR") || die "can't make $VAULT_KEY_DIR (--vault-key-dir)"
@@ -1546,7 +1680,10 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
                        which of this machine's ports the assistant may reach (LIST: 22,11434,8000-8010), as Settings →
                        Devices → Network; no recreate: it offers the restart the firewall needs (--yes: restart)
   rollback             swap back to the container from before the last update or config (again: swap forward)
-  uninstall [--purge]  remove the container, the kept ones and its shortcut; --purge also deletes the data (after asking)
+  uninstall [--purge]  remove the container, the kept ones and its shortcut; --purge also deletes the data and its
+                       Docker volumes, if it has them (after asking)
+  backup               save its Docker volumes (state, .one, the browser profile: Docker Desktop keeps them there) to
+                       a .tar in ~/Kriya/NAME/backups (the rest is the folder ~/Kriya/NAME/data: copy it as it is)
   version              this command's and the running Kriya One's version
   help [--short]       this list (--short: the short cheat sheet the installer prints)
   list                 the Kriya Ones installed here: name, version, URL, health, memory (* the default one)
@@ -1848,7 +1985,16 @@ cli_status() {
   [ -z "${SHARES:-}" ] || note "  shared:   $(echo "$SHARES" | tr '|' '\n' | sed 's#^\(.*\):\([^:]*\):\([^:]*\)$#/shared/\2 (\3) ← \1#' | paste -sd ',' - | sed 's/,/, /g')"
   _kept=$(containers_named "kriya-one-$NAME-old-[0-9-]+" | sort | tr '\n' ' ')
   [ -z "$_kept" ] || note "  kept:     $_kept(kriya-one rollback)"
+  files_line
   return 0
+}
+
+# Where Kriya's own files are (state, .one, the browser profile): kriya-one status and config.
+files_line() {
+  if [ "${VOLUMES:-auto}" = yes ] || { [ -n "${CNAME:-}" ] && uses_volumes "$CNAME"; }; then
+    note "  files:    state, .one and the browser profile on Docker volumes: $(vol_list) (kriya-one backup saves them)"
+  else note "  files:    state, .one and the browser profile in the data folder (--volumes ${VOLUMES:-auto})"
+  fi
 }
 
 cli_shares() {
@@ -1872,6 +2018,7 @@ cli_show_config() {
     echo "$SHARES" | tr '|' '\n' | sed 's#^\(.*\):\([^:]*\):\([^:]*\)$#  share:    \1 → /shared/\2 (\3)#'
   else note "  shares:   none"
   fi
+  files_line
   _nm=$(name_flag)
   note "Change them: kriya-one config$_nm --memory 8g --cpus 4 --disk 60 --share PATH:NAME[:ro]"
 }
@@ -1991,7 +2138,7 @@ cli() {
   _sub=$1; shift
   [ "$_sub" != update ] || self_update "$@"
   NAME="" PORT="" IMAGE="" MEMORY="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND=""
-  DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT=""
+  DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
   if [ "$_sub" = use ]; then cli_use "$@"; return; fi
   case "$_sub" in services|voice|vocab|brand|join-code) cli_services "$_sub" "$@"; return ;; esac
   KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" OPEN=1 ACTION=cli ENGINE_SETUP=0 ENGINE_KIND="" TTY=0
@@ -2075,6 +2222,7 @@ cli() {
         note "Kriya One \"$NAME\": $(label org.opencontainers.image.version || true) ($($ENGINE container inspect --format '{{.Config.Image}}' "$CNAME"), revision $(label org.opencontainers.image.revision || true))"
       else note "Kriya One \"$NAME\": not installed here"; fi ;;
     status) if [ "$_json" = 1 ]; then cli_status_json; else cli_status; fi ;;
+    backup) cli_backup ;;
     start)
       need_installed
       $ENGINE start "$CNAME" >/dev/null
@@ -2179,6 +2327,12 @@ cli() {
         rm -f "$CFGDIR/$NAME.dir"
         [ "$(default_name)" != "$NAME" ] || rm -f "$CFGDIR/default"
         say "Deleted $KDIR/$NAME."
+        _vr=""
+        for _vn in $(vol_names); do ! $ENGINE volume inspect "$_vn" >/dev/null 2>&1 || _vr="$_vr $_vn"; done
+        if [ -n "$_vr" ]; then
+          # shellcheck disable=SC2086
+          if $ENGINE volume rm $_vr >/dev/null; then note "removed the Docker volumes$_vr"; else warn "couldn't remove the Docker volumes$_vr: $ENGINE volume rm$_vr"; fi
+        fi
         if [ -z "$(cli_names)" ]; then
           rm -f "$(cli_bin)/kriya-one" "$(cli_bin)/kriya-one-panel"
           note "No Kriya One is left here: the kriya-one command is removed too, and its control app."
@@ -2299,17 +2453,36 @@ cli_use() {
 }
 
 # kriya-one list: every instance (the * one is the default), with its version, address, health and memory.
+# kriya-one backup: the Docker volumes (state, .one, the browser profile) as a .tar in ~/Kriya/NAME/backups, beside the
+# data folder, never in it (the container sees that one). Restore: docs/kriya-one (Back up and restore).
+cli_backup() {
+  vol_any || { note "Kriya One \"$NAME\" keeps everything in $KDIR/$NAME/data (no Docker volumes): copy that folder to back it up."; return 0; }
+  _bd="$KDIR/$NAME/backups" _bf="kriya-one-$NAME-volumes-$(date '+%Y%m%d-%H%M%S').tar"
+  (umask 077; mkdir -p "$_bd") || die "can't make $_bd"
+  chmod 700 "$_bd" 2>/dev/null || true
+  _img=$($ENGINE container inspect --format '{{.Config.Image}}' "$CNAME" 2>/dev/null) || _img=${IMAGE:-$DEFAULT_IMAGE}
+  # shellcheck disable=SC2046
+  $ENGINE run --rm -u 0 $(helper_net) --entrypoint bash -v "kriya-one-$NAME-state:/v/state:ro" -v "kriya-one-$NAME-one:/v/one:ro" \
+    -v "kriya-one-$NAME-browser:/v/browser:ro" -v "$_bd:/out" "$_img" -c "tar -C /v -cf /out/$_bf state one browser && chown $(id -u):$(id -g) /out/$_bf && chmod 600 /out/$_bf" >/dev/null ||
+    die "couldn't save the Docker volumes"
+  say "Saved the Docker volumes $(vol_list) to $_bd/$_bf"
+  note "  It holds the sign-ins and the password hash: keep it as safe as the data folder. The rest is $KDIR/$NAME/data (copy it as it is)."
+  note "  (For a copy without a change half-written: kriya-one stop$(name_flag), backup, start.)"
+}
+
 cli_list() {
   _names=$(cli_names)
   [ -n "$_names" ] || { note "no Kriya One installed here"; return 0; }
   find_engine
   _def=$(cli_name_only 2>/dev/null || true)
-  printf '  %-16s %-10s %-9s %-34s %-10s %s\n' NAME VERSION HEALTH URL MEMORY "OTHER DEVICES"
+  printf '  %-16s %-10s %-9s %-34s %-10s %-8s %s\n' NAME VERSION HEALTH URL MEMORY FILES "OTHER DEVICES"
   for _n in $_names; do
     NAME=$_n CNAME="kriya-one-$_n" KDIR=$(saved_dir "$_n") PORT="" HTTPS_URL="" PUBLIC_URL="" MEMORY="" DISPLAY_NAME="" DISPLAY_SET=""
     KDIR=$(expand "${KDIR:-$HOME/Kriya}") ENVFILE="$KDIR/$_n/kriya-one.env"
-    IMAGE="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACCENT="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED=""
+    IMAGE="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACCENT="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" VOLUMES=""
     load_env || true
+    _fl=folder
+    if [ "$VOLUMES" = yes ] || { exists "$CNAME" && uses_volumes "$CNAME"; }; then _fl=volumes; fi
     _v="" _h="-" _m="-"
     if exists "$CNAME"; then
       [ -n "$PORT" ] || PORT=$(live_port)
@@ -2321,7 +2494,7 @@ cli_list() {
     else _h="removed"
     fi
     _mark=" "; [ "$_n" != "$_def" ] || _mark="*"
-    printf '%s %-16s %-10s %-9s %-34s %-10s %s\n' "$_mark" "$_n" "${_v:--}" "$_h" "${PORT:+http://localhost:$PORT/}" "$_m" "$(remote_url)"
+    printf '%s %-16s %-10s %-9s %-34s %-10s %-8s %s\n' "$_mark" "$_n" "${_v:--}" "$_h" "${PORT:+http://localhost:$PORT/}" "$_m" "$_fl" "$(remote_url)"
   done
   [ -z "$_def" ] || note "(* the default: kriya-one use NAME changes it)"
 }
@@ -2447,13 +2620,13 @@ adopt() {
 main() {
   NAME="" PORT="" IMAGE="${KRIYA_ONE_IMAGE:-}" OPEN=1 MODEL_URL="" MODEL_NAME="" HTTPS="" YES="${KRIYA_ONE_YES:-0}" MEMORY="" CPUS="" CPUS_SET=""
   KDIR="${KRIYA_DIR:-}" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACTION=install DESKTOP="" _given=""
-  DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT=""
+  DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
   [ "${KRIYA_ONE_NO_SHORTCUT:-0}" != 1 ] || SHORTCUT=0
   ENGINE_SETUP=1 ENGINE_KIND="" WITH_SUDO=0; [ "${KRIYA_ONE_NO_ENGINE_SETUP:-0}" != 1 ] || ENGINE_SETUP=0
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
-      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--model-url|--model|--display-name|--accent|--brand|--public-url|--vault-key-dir)
+      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--model-url|--model|--display-name|--accent|--brand|--public-url|--vault-key-dir|--volumes)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --display-name) DISPLAY_NAME=$(check_display "$2") || die "$DISPLAY_NAME"; DISPLAY_SET=1 ;;
@@ -2473,6 +2646,7 @@ main() {
           --network) NETWORK="$2" ;;
           --bind) BIND="$2" ;;
           --https) HTTPS="$2" ;;
+          --volumes) case "$2" in auto|yes|no) VOLUMES="$2" ;; *) die "--volumes: auto, yes or no" ;; esac ;;
           --vault-key-dir) case "$2" in /*) VAULT_KEY_DIR="$2" ;; *) VAULT_KEY_DIR="$(pwd)/$2" ;; esac ;;
           --engine) case "$2" in colima|docker|apple) ENGINE_KIND="$2" ;; *) die "--engine: colima (default on macOS) or apple" ;; esac ;;
         esac
@@ -2555,7 +2729,10 @@ main() {
       fi
       engine_offer_remove
       if [ "${KRIYA_ONE_PURGE:-0}" = 1 ]; then say "Kriya One \"$NAME\" is uninstalled."
-      else say "Kriya One \"$NAME\" is uninstalled. Its data is still in $KDIR/$NAME (delete that folder yourself, or: kriya-one uninstall --purge)."; fi
+      else
+        say "Kriya One \"$NAME\" is uninstalled. Its data is still in $KDIR/$NAME (delete that folder yourself, or: kriya-one uninstall --purge)."
+        ! vol_any || note "Its state, own settings and browser profile are kept in the Docker volumes $(vol_list) (kriya-one uninstall --purge removes them too; or: $ENGINE volume rm $(vol_names))."
+      fi
       return 0 ;;
     rollback)
       _old=$(newest_old)
@@ -2568,6 +2745,9 @@ main() {
         keep_env "$_aside"
       fi
       $ENGINE rename "$_old" "$CNAME"
+      # Its files where it keeps them: copied back from the Docker volumes for one without them (0.4.11), into the
+      # volumes again for one with them (rollback again: what the other one changed in the data folder).
+      vol_sync_for "$CNAME" || die "$CNAME (from before) isn't started: its files couldn't be put where it keeps them (above). Nothing was deleted; kriya-one rollback swaps back."
       $ENGINE start "$CNAME" >/dev/null
       # 0.4.12 moves the web browser's profile to its own user (kriya-browser, uid 991); a container from before has no
       # such user, so its browser (Chromium as agent) couldn't open the profile: give it back to agent there. A 0.4.12
@@ -2673,6 +2853,7 @@ main() {
   else
     mkdir -p "$KDIR/$NAME"
     get_image
+    decide_volumes
     _old=""
     if [ "$ACTION" = upgrade ] && exists "$CNAME"; then
       _old=$(stamp)
@@ -2685,7 +2866,7 @@ main() {
       if [ -n "$_old" ]; then
         $ENGINE rm -f "$CNAME" >/dev/null 2>&1 || true
         rm -f "$KDIR/$NAME/kept/$_old.env"
-        $ENGINE rename "$_old" "$CNAME" && $ENGINE start "$CNAME" >/dev/null && warn "the new container didn't start: $CNAME is the old one again"
+        $ENGINE rename "$_old" "$CNAME" && { vol_sync_for "$CNAME" || true; } && $ENGINE start "$CNAME" >/dev/null && warn "the new container didn't start: $CNAME is the old one again"
       fi
       die "couldn't create $CNAME"
     fi
@@ -2744,7 +2925,7 @@ main() {
 # kriya-one <subcommand> (or, installed as kriya-one, no arguments or --help): the command; anything else installs.
 entry() {
   case "${1:-}" in
-    start|stop|restart|status|logs|open|update|config|rollback|uninstall|version|list|use|services|voice|vocab|brand|join-code|menu|panel|help) cli "$@" ;;
+    start|stop|restart|status|logs|open|update|config|rollback|uninstall|backup|version|list|use|services|voice|vocab|brand|join-code|menu|panel|help) cli "$@" ;;
     adopt) shift; main --adopt "$@" ;;
     install) shift; main "$@" ;;
     ""|-h|--help) if [ "$(basename "$0")" = kriya-one ]; then cli_usage; else main "$@"; fi ;;

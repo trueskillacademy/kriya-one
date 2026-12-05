@@ -8,7 +8,7 @@
 # - The profile <agent folder>/tool-data/web-browser/profile: kriya-browser's, 0700. A 0.4.11 profile (the agent's)
 #   is moved over in place (chown), so the user's sign-ins stay; nothing is copied or deleted.
 # - Where the agent folder doesn't keep file owners (Docker file sharing on a Mac or Windows: KRIYA_ONE_OWNERS=lost)
-#   or KRIYA_BROWSER_ISOLATE=0: the profile stays (or goes back to) the agent's and Chromium runs as agent, over the
+#   and the profile isn't on a Docker volume of its own, or KRIYA_BROWSER_ISOLATE=0: the profile stays (or goes back to) the agent's and Chromium runs as agent, over the
 #   pipe all the same (lib/sockcdp.mjs placement decides from the profile's owner).
 set -uo pipefail
 A="${1:-${UPA_HOME:-/agent}}"
@@ -25,7 +25,10 @@ for d in "$A/tool-data" "$B"; do
   [ -d "$d" ] || install -d -o agent -g agent -m 0775 "$d"
 done
 
-if [ "${KRIYA_BROWSER_ISOLATE:-1}" = 0 ] || [ "${KRIYA_ONE_OWNERS:-kept}" = lost ]; then
+# The profile on its own Docker volume (install.sh on Docker Desktop) keeps owners whatever the agent folder does.
+lost=0
+[ "${KRIYA_ONE_OWNERS:-kept}" != lost ] || mountpoint -q "$P" 2>/dev/null || lost=1
+if [ "${KRIYA_BROWSER_ISOLATE:-1}" = 0 ] || [ "$lost" = 1 ]; then
   # Back to the agent (also undoes an earlier move if file owners stopped being kept).
   if [ -d "$P" ] && [ "$(stat -c %U "$P" 2>/dev/null)" = "$U" ]; then
     chown -R -h agent:agent "$P" 2>/dev/null || true

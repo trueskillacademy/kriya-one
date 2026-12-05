@@ -8,6 +8,10 @@
 //   FAKE_DOCKER_RUN_FAIL=1  `run` fails (exit 125)   FAKE_DOCKER_CLI_OUT / FAKE_DOCKER_CLI_RC  `exec … onecli-run.ts` (FAKE_DOCKER_NO_CLI=1: an image without it)
 //   FAKE_DOCKER_OLD_CLI=1  an image from before 0.4.9 (its onecli-run.ts has no vocab/brand/join-code)
 //   FAKE_DOCKER_CLI_STDIN  a file where `exec -i … onecli-run.ts` keeps what it got on stdin (a file the kriya-one command sends in)
+//   `run --rm …` is a helper (the installer's file-permission probe, its copies to and from Docker volumes, purge):
+//   FAKE_DOCKER_PERMS  what the probe (a script with kriya-perm-probe) prints: enforced (default) or unenforced; fail: it fails
+//   FAKE_DOCKER_HELPER_FAIL=1  every other helper fails (exit 4)
+//   `volume create|inspect|rm|ls` keep volumes in the state file.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -94,6 +98,7 @@ switch (cmd) {
       const a0 = c.args;
       const flagVals = (flag) => a0.map((x, i) => (a0[i - 1] === flag ? x : null)).filter(Boolean);
       if (f.includes('.Config.Env')) { out(flagVals('-e').join('\n')); break; }
+      if (f.includes('.Destination') && !f.includes('.Source')) { out(flagVals('-v').map((v) => v.split(':')[1]).join(' ')); break; }
       if (f.includes('.Mounts')) { out(flagVals('-v').map((v) => { const [src, dst, ro] = v.split(':'); return `${src}|${dst}|${ro === 'ro' ? 'false' : 'true'}`; }).join('\n')); break; }
       const bind = (cport) => flagVals('-p').map((x) => x.split(':')).find((x) => x[2] === cport);
       if (f.includes('"7800/tcp"') && f.includes('.HostIp')) { const b = bind('7800'); out(b ? `${b[0]} ${b[1]}` : ''); break; }
@@ -130,7 +135,24 @@ switch (cmd) {
     else fail(`fake docker: network ${sub}?`);
     break;
   }
+  case 'volume': {
+    st.volumes ??= {};
+    const v = args[args.length - 1];
+    if (sub === 'inspect') { if (!st.volumes[v]) fail(`Error: No such volume: ${v}`); out('[{}]'); }
+    else if (sub === 'create') { const l = args.indexOf('--label'); st.volumes[v] = { label: l > 0 ? args[l + 1] : '' }; out(v); }
+    else if (sub === 'rm') { for (const x of args.slice(2).filter((a) => !a.startsWith('-'))) { if (!st.volumes[x]) fail(`Error: No such volume: ${x}`); delete st.volumes[x]; out(x); } }
+    else if (sub === 'ls') { const f = args.find((a) => a.startsWith('label=')); out(Object.entries(st.volumes).filter(([, o]) => !f || o.label === f.slice(6)).map(([k]) => k).join('\n')); }
+    else fail(`fake docker: volume ${sub}?`);
+    break;
+  }
   case 'run': {
+    if (args.includes('--rm')) {
+      if (args.some((a) => a.includes('kriya-perm-probe'))) {
+        if (process.env.FAKE_DOCKER_PERMS === 'fail') fail('docker: Error response from daemon: fake probe failure', 125);
+        out(process.env.FAKE_DOCKER_PERMS ?? 'enforced');
+      } else if (process.env.FAKE_DOCKER_HELPER_FAIL === '1') fail('copy of /src/state differs', 4);
+      break;
+    }
     if (process.env.FAKE_DOCKER_RUN_FAIL === '1') fail('docker: Error response from daemon: fake failure', 125);
     const n = args[args.indexOf('--name') + 1];
     if (st.containers[n]) fail(`docker: Error response from daemon: Conflict. The container name "/${n}" is already in use`, 125);

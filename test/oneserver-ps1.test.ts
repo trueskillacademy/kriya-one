@@ -226,7 +226,7 @@ test('pwsh: the same install command again over a stopped Kriya One updates it i
   assert.match(again.out, /Sign in with the password you chose before\./);
   assert.doesNotMatch(again.out, /Finish the setup/);
   const calls = b.docker();
-  const runs = calls.filter((a) => a[0] === 'run');
+  const runs = calls.filter((a) => a[0] === 'run' && !a.includes('--rm'));
   assert.equal(runs.length, 1);
   assert.equal(runs[0]!.at(-1), 'ghcr.io/trueskillacademy/kriya-one:latest', 'a saved version tag follows latest');
   assert.ok(calls.some((a) => a[0] === 'pull' && a[1] === 'ghcr.io/trueskillacademy/kriya-one:latest'), 'pulled');
