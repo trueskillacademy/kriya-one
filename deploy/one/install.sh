@@ -2569,6 +2569,10 @@ main() {
       fi
       $ENGINE rename "$_old" "$CNAME"
       $ENGINE start "$CNAME" >/dev/null
+      # 0.4.12 moves the web browser's profile to its own user (kriya-browser, uid 991); a container from before has no
+      # such user, so its browser (Chromium as agent) couldn't open the profile: give it back to agent there. A 0.4.12
+      # container moves it again when it starts (docker/browser-user).
+      $ENGINE exec -u 0 "$CNAME" sh -c 'p=/agent/tool-data/web-browser/profile; id kriya-browser >/dev/null 2>&1 || [ ! -d $p ] || [ $(stat -c %u $p) != 991 ] || chown -R -h agent:agent $p' >/dev/null 2>&1 || true
       say "Rolled back: $CNAME is the container from before ($_old)."
       # Its options come back with it (kept next to the data by --upgrade and kriya-one config/update).
       _kenv="$KDIR/$NAME/kept/$_old.env"

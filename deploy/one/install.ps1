@@ -1766,6 +1766,10 @@ function Install-KriyaOne {
     }
     if (-not (Quiet @('rename', $old, $CName))) { Die "couldn't rename $old" }
     $null = Run @('start', $CName)
+    # 0.4.12 moves the web browser's profile to its own user (kriya-browser, uid 991); a container from before has no
+    # such user, so its browser couldn't open the profile: give it back to agent there (as install.sh does; no double
+    # quotes inside: Windows PowerShell 5.1 passes them to docker unescaped).
+    $null = Quiet @('exec', '-u', '0', $CName, 'sh', '-c', 'p=/agent/tool-data/web-browser/profile; id kriya-browser >/dev/null 2>&1 || [ ! -d $p ] || [ $(stat -c %u $p) != 991 ] || chown -R -h agent:agent $p')
     Say "Rolled back: $CName is the container from before ($old)."
     $kenv = Join-Path (Join-Path (Join-Path $KDir $Name) 'kept') "$old.env"
     if (Test-Path -LiteralPath $kenv) { Move-Item -LiteralPath $kenv -Destination $EnvFile -Force }

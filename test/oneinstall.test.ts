@@ -265,6 +265,19 @@ for (const shell of ['sh', 'pwsh'] as const) {
     assert.match(renames[1]![1]!, /^kriya-one-up-old-/);
     assert.equal(renames[1]![2], 'kriya-one-up');
     assert.ok(back.calls.some((c) => c[0] === 'start' && c[1] === 'kriya-one-up'));
+    {
+      // 0.4.12: the web browser's profile belongs to kriya-browser (uid 991), a user a 0.4.11 container doesn't have, so
+      // its browser (Chromium as agent) couldn't open it: the rollback gives it back to agent in a container without that
+      // user (as root in the container, the profile only when uid 991 owns it); a 0.4.12 one moves it again on its start.
+      const started = back.calls.findIndex((c) => c[0] === 'start' && c[1] === 'kriya-one-up');
+      const handBack = back.calls.findIndex((c) => c[0] === 'exec' && c.includes('kriya-one-up') && c.join(' ').includes('kriya-browser') && c.join(' ').includes('chown'));
+      assert.ok(handBack > started, `the profile handed back after the start: ${JSON.stringify(back.calls)}`);
+      const cmd = back.calls[handBack]!.join(' ');
+      assert.match(cmd, /-u 0\b|--user 0\b|-u root\b/);
+      assert.match(cmd, /id kriya-browser/);
+      assert.match(cmd, /991/);
+      assert.match(cmd, /\/agent\/tool-data\/web-browser\/profile/);
+    }
 
     const gone = I(['--uninstall', '--name', 'up'], { home: first.home });
     assert.equal(gone.code, 0, gone.out);

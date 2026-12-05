@@ -92,6 +92,8 @@ PowerShell installer works like `install.cmd`; OpenCode 2.4.5.
 
 ### Install
 
+- `kriya-one rollback` to 0.4.11 gives the web browser's profile back to the assistant's user (0.4.12 moves it to
+  the browser's own user, which 0.4.11 doesn't have), so the browser and its sign-ins work again after a rollback.
 - Windows PowerShell installer (`install.ps1`): it first lists what your computer needs and what is already there
   (`-Check` or `--check`: only that list, nothing changed). When WSL is off, it writes the one administrator step to
   `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` and shows it: you or your IT run it (the default), or `-WithAdmin`
