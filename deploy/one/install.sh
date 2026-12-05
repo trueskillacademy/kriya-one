@@ -1044,6 +1044,8 @@ decide_volumes() {
 # container without volumes ran since): it replaces the volume's, is checked, then emptied there. Then the owners a
 # Linux install has (the folder's emulated ones say little: a file replaced by a rename reads as root's); a session's
 # conf (its MCP servers and settings: upa's, 0750) is left out of the group's write access.
+# The old container's lock file goes: the entrypoint (root) makes it again, and one moved here as upa's would refuse
+# root's own open in the sticky state folder (fs.protected_regular).
 VOL_TO='set -u
 fail() { echo kriya-one: $* >&2; exit 4; }
 move() {
@@ -1059,6 +1061,7 @@ move() {
 move /src/state /dst/state
 move /src/.one /dst/one
 move /src/tool-data/web-browser/profile /dst/prof
+rm -f /dst/state/.agent.lock
 mkdir -p /src/state /src/.one /src/tool-data/web-browser/profile
 for d in /src/tool-data /src/tool-data/web-browser; do [ $(stat -c %u $d) != 0 ] || chown agent:agent $d; done
 find /dst/state ! -user agent ! -user upa -exec chown -h upa:agent {} +

@@ -1463,6 +1463,7 @@ move() {
 move /src/state /dst/state
 move /src/.one /dst/one
 move /src/tool-data/web-browser/profile /dst/prof
+rm -f /dst/state/.agent.lock
 mkdir -p /src/state /src/.one /src/tool-data/web-browser/profile
 for d in /src/tool-data /src/tool-data/web-browser; do [ $(stat -c %u $d) != 0 ] || chown agent:agent $d; done
 find /dst/state ! -user agent ! -user upa -exec chown -h upa:agent {} +
