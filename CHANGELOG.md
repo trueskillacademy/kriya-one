@@ -2,47 +2,16 @@
 
 ## Unreleased
 
-- ⋯ → **Keyboard shortcuts**: each action's clicker buttons now have **change…** (or **add…** when no button runs it),
-  which opens Settings → Clicker with that action's buttons highlighted, or with **Learn a button** already set to that
-  action. Settings → Clicker → **Keyboard shortcuts…** brings you back to the one table of keys and buttons.
-- The shortcut tip ("press Tab to talk and Tab again to send") also counts clicking **Send** with the mouse to send a
-  voice message, not only clicking the mic; one voice message counts once. Still only on a computer with a mouse, at
-  most once a day, with **Don't show again**.
+## 0.4.12 (2026-12-05)
 
-### Install
+A secrets guard: every command the assistant and its workers run is jailed away from your sign-ins, keys, vault and
+Kriya's own state, the web browser runs as its own user with no debugging port, and approvals can't be forged; the
+assistant remembers past conversations and searches them with its memory; auto-compaction that happens while the
+assistant is busy, with the context % explained in the top bar; the browser follows pop-ups and new tabs with a tab
+strip and works inside embedded payment and sign-in frames; Rumble-2-Flash downloads from Hugging Face; the Windows
+PowerShell installer works like `install.cmd`; OpenCode 2.4.5.
 
-- Windows PowerShell installer (`install.ps1`): it first lists what your computer needs and what is already there
-  (`-Check` or `--check`: only that list, nothing changed). When WSL is off, it writes the one administrator step to
-  `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` and shows it: you or your IT run it (the default), or `-WithAdmin`
-  asks Windows once, for just that file. The same file and the same words as `install.cmd`; it never asks for
-  administrator rights for anything else. It also takes install.sh's spelling (`--memory 6g`, `--with-admin`).
-- `install.cmd --check` prints only the requirements list, whichever way your Windows is set up.
-
-### Releases
-
-- Every release has its own source code as a download (`kriya-one-X.Y.Z-source.tar.gz`, checked by SHA256SUMS).
-- The release checks now include one real chat turn with the assistant (a local model started for the check and
-  stopped after), and say plainly when it was skipped and why.
-- Honest download numbers: the release report counts our own image pulls during the checks, so they can be taken
-  off the download count; checks before the release use a private test image.
-
-- **The assistant remembers past conversations.** Before a compaction, the whole chat is kept as a file (private to
-  the assistant), and the assistant can search it, together with its memory, by words and by meaning
-  (`memory_search`): "what did we decide about the lease last week?" finds it even after the conversation was
-  compacted. It works without an embedding service too (by words only).
-- Memory facts can say when they were true (`valid_from`, `valid_until`, `superseded_by`): the current fact comes
-  first and an old one is shown as history.
-- Every change to the assistant's memory is logged (who, when, what), and one can be undone (`memory_undo`, or
-  `/api/memory/undo`); a change made right after reading untrusted content stays flagged.
-- File search finds exact names, ids and codes better: it ranks by the words as well as by meaning, and a very long
-  query is cut to 250 characters.
-- Auto-compaction now happens while the assistant is busy too: at the end of a turn over the limit it compacts before
-  the next message (which waits), even while an approval is pending; before, back-to-back messages could take the
-  context far past the limit.
-- The context % in the top bar says in its tooltip at what level the assistant compacts by itself, and turns amber
-  from that level.
-
-### The command jail (Kriya One)
+### Security: the command jail
 
 - Every command the assistant and its workers run inside Kriya One (an `npm install`, a build, a script, a tool's
   backend the assistant made) now runs in a **jail**: it can't see the engines' sign-ins (Claude Code, Codex,
@@ -63,41 +32,85 @@
   web browser.
 - The engines themselves (not only the commands they run) can no longer read or change Kriya's own state: the
   approvals and the assistant's session keys are the server's alone, and a session's settings and hooks can't be
-  changed by it. Session keys that 0.4.11 left readable are replaced on the first start after the update.
-
-### The vault key apart
-
+  changed by it. Session keys that 0.4.11 left readable are replaced on the first start after the update, and running
+  sessions restart once.
 - `install.sh --vault-key-dir DIR` keeps the vault's key in a folder of its own on your machine, so a copy or backup of
   the data folder alone can't open the vault. An existing key moves there on the next start (the vault keeps working);
   without the option nothing changes. Back the folder up separately.
 
-### Engines
-
-- OpenCode is now 2.4.5 (Settings → Assistant → Engines → Open source installs it), and a worker's OpenCode settings are written in OpenCode 2's own format (they work the same).
-
-### Fixes
-
-- The image's `/home/agent/.npm` and `/home/agent/.codex` belonged to root, so npm failed in a container started without
-  a home volume (R23).
+### Web browser
 
 - The assistant's web browser runs as its own user with no debugging port. The commands an assistant runs can't
   read its cookies and sign-ins or take it over, and the vault's read-back gap is closed. Existing sign-ins move over
-  by themselves on the first start.
+  by themselves on the first start. (On a Mac or Windows PC, where Docker's file sharing loses file owners, the
+  browser stays the assistant's user, still with no port; the command jail keeps commands out of its profile.)
 - Pop-ups and new tabs no longer get lost. The browser's live view follows a sign-in or payment window as soon as
   it opens, a small tab strip shows the page and its pop-ups (click one to show it, × to close a pop-up), and the
   view goes back to the page when the pop-up closes. The assistant works on whatever page the view shows.
 - The assistant can see and use what is inside embedded frames from other sites, such as card forms and sign-in
   boxes, and can click a point it picked from a screenshot ("click at 412,230").
 
-### Voice: Rumble-2-Flash from Hugging Face
+### Memory and compaction
 
-- Rumble-2-Flash (opt-in, WebGPU) is hosted: its files come from the Hugging Face repo
-  `trueskillacademy/rumble-2-flash-web` (the server's mirror downloads them at the pinned revision; a server's own
-  model folder, `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, still comes first). The browser keeps its Kriya name for the
-  repo (`kriya-local/rumble-2-flash-web`; web/ names no organisation, `test/brand.test.ts`): the server maps it
-  (`UPSTREAM_REPOS` in `server/voicemodels.ts`) and hands the map to browsers in the voice status (`upstream`) for
-  their direct fallback (`upstreamUrl` in `web/browservoicelib.js`). With the mirror off, a file the folder lacks is
-  still never downloaded.
+- **The assistant remembers past conversations.** Before a compaction, the whole chat is kept as a file (private to
+  the assistant), and the assistant can search it, together with its memory, by words and by meaning
+  (`memory_search`): "what did we decide about the lease last week?" finds it even after the conversation was
+  compacted. It works without an embedding service too (by words only). After the update, the existing memory and
+  chat are indexed in the background; nothing in them is changed.
+- Memory facts can say when they were true (`valid_from`, `valid_until`, `superseded_by`): the current fact comes
+  first and an old one is shown as history.
+- Every change to the assistant's memory is logged (who, when, what), and one can be undone (`memory_undo`, or
+  `/api/memory/undo`); a change made right after reading untrusted content stays flagged.
+- File search finds exact names, ids and codes better: it ranks by the words as well as by meaning, and a very long
+  query is cut to 250 characters.
+- Auto-compaction now happens while the assistant is busy too: at the end of a turn over the limit it compacts before
+  the next message (which waits), even while an approval is pending; before, back-to-back messages could take the
+  context far past the limit.
+- The context % in the top bar says in its tooltip at what level the assistant compacts by itself, and turns amber
+  from that level.
+
+### Voice
+
+- **Rumble-2-Flash for everyone who turns it on**: its files now download from Hugging Face
+  ([trueskillacademy/rumble-2-flash-web](https://huggingface.co/trueskillacademy/rumble-2-flash-web), at a pinned
+  revision), so it no longer needs a model folder on the server. A server's own model folder still comes first, and
+  with the server's model mirror off nothing is downloaded.
+
+### Keyboard shortcuts and the clicker
+
+- ⋯ → **Keyboard shortcuts**: each action's clicker buttons now have **change…** (or **add…** when no button runs it),
+  which opens Settings → Clicker with that action's buttons highlighted, or with **Learn a button** already set to that
+  action. Settings → Clicker → **Keyboard shortcuts…** brings you back to the one table of keys and buttons.
+- The shortcut tip ("press Tab to talk and Tab again to send") also counts clicking **Send** with the mouse to send a
+  voice message, not only clicking the mic; one voice message counts once. Still only on a computer with a mouse, at
+  most once a day, with **Don't show again**.
+
+### Engines
+
+- OpenCode is now 2.4.5 (Settings → Assistant → Engines → Open source installs it), and a worker's OpenCode settings
+  are written in OpenCode 2's own format (they work the same).
+
+### Install
+
+- Windows PowerShell installer (`install.ps1`): it first lists what your computer needs and what is already there
+  (`-Check` or `--check`: only that list, nothing changed). When WSL is off, it writes the one administrator step to
+  `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` and shows it: you or your IT run it (the default), or `-WithAdmin`
+  asks Windows once, for just that file. The same file and the same words as `install.cmd`; it never asks for
+  administrator rights for anything else. It also takes install.sh's spelling (`--memory 6g`, `--with-admin`).
+- `install.cmd --check` prints only the requirements list, whichever way your Windows is set up.
+
+### Releases
+
+- Every release has its own source code as a download (`kriya-one-X.Y.Z-source.tar.gz`, checked by SHA256SUMS).
+- The release checks now include one real chat turn with the assistant (a local model started for the check and
+  stopped after), and say plainly when it was skipped and why.
+- Honest download numbers: the release report counts our own image pulls during the checks, so they can be taken
+  off the download count; checks before the release use a private test image.
+
+### Fixes
+
+- The image's `/home/agent/.npm` and `/home/agent/.codex` belonged to root, so npm failed in a container started
+  without a home volume.
 
 ## 0.4.11 (2026-12-04)
 

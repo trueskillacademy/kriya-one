@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.11](https://img.shields.io/badge/version-0.4.11-informational)](CHANGELOG.md)
+[![Version 0.4.12](https://img.shields.io/badge/version-0.4.12-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.11
+## What's new in 0.4.12
 
-- **Open-source engines**: run a worker on any model you added (a local model or any compatible endpoint) with Claude Code, Codex, OpenCode, Pi or Qwen Code.
-- **Settings → Devices in one column**: each machine is a compact row that opens its own dialog (overview, engines, guard, actions); on a phone it is a full-screen sheet.
-- "Other devices (HTTPS)" is now **Open Kriya from other devices**, with four plain choices.
-- **The guard**: workers on your joined machines run in a sandbox that keeps them to their own folder, hides your keys, passwords and browser profiles, and limits the network. New machines start with the full network; you can narrow it.
-- **The installer checks first, then sets up Docker that runs as you**: it lists what your computer needs before changing anything. Without Docker, a Mac gets Colima with no Homebrew and no password (macOS 13 or newer), Linux gets rootless Docker with any step only an admin can do written to a script you see first, and on Windows `install.cmd` picks Docker Desktop or Docker in WSL.
-- Installs, updates and join commands download from **getkriya.in**.
-- **Macs need macOS 12 or newer** for Kriya Host and the control app.
+- **The command jail**: every command the assistant and its workers run can't see your sign-ins, keys, vault or browser profile, can't change the assistant's settings, memory or approvals, and reaches only model APIs and package registries. Settings → Security & logins → **Command jail** shows it is on.
+- **The web browser runs as its own user**, with no debugging port: commands can't read its cookies or take it over. Your existing sign-ins move over by themselves.
+- **Approvals can't be forged**: the assistant's engines can no longer read or change Kriya's own state; their session keys are replaced once after the update.
+- Settings → Secrets: each secret has **Commands may use this**, off until you tick it (for example `GH_TOKEN` for `git push`).
+- **The assistant remembers past conversations**: chats are kept before a compaction, and the assistant searches them together with its memory, by words and by meaning. Your existing memory is indexed in the background, unchanged.
+- **Auto-compaction keeps up while the assistant is busy**, even with an approval waiting; the context % in the top bar says when it compacts and turns amber from that level.
+- **Pop-ups and new tabs** show in the browser's live view as they open, with a small tab strip; the view goes back to the page when a pop-up closes.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.11 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.11) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.12 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.12) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

@@ -10,6 +10,53 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.12 (2026-12-05)
+
+> A secrets guard (commands jailed, the browser isolated, approvals that can't be forged), an assistant that searches its past conversations, auto-compaction that keeps up, pop-ups and payment frames in the browser, and Rumble-2-Flash from Hugging Face.
+
+### Security
+
+- **The command jail**: every command the assistant and its workers run can't see your sign-ins, keys, vault or
+  browser profile, can't change the assistant's settings, memory or approvals, and reaches only model APIs and
+  package registries. Settings → Security & logins → **Command jail** shows it is on.
+- **The web browser runs as its own user**, with no debugging port: commands can't read its cookies or take it over.
+  Your existing sign-ins move over by themselves.
+- **Approvals can't be forged**: the assistant's engines can no longer read or change Kriya's own state; their session
+  keys are replaced once after the update.
+- Settings → Secrets: each secret has **Commands may use this**, off until you tick it (for example `GH_TOKEN` for
+  `git push`).
+- A canary file raises an alert in the chat if any command tries to read it.
+- `install.sh --vault-key-dir` keeps the vault's key outside the data folder.
+
+### Workers & engines
+
+- **The assistant remembers past conversations**: chats are kept before a compaction, and the assistant searches them
+  together with its memory, by words and by meaning. Your existing memory is indexed in the background, unchanged.
+- Memory facts can say when they were true, every memory change is logged, and one can be undone.
+- **Auto-compaction keeps up while the assistant is busy**, even with an approval waiting; the context % in the top bar
+  says when it compacts and turns amber from that level.
+- File search finds exact names, ids and codes better.
+- OpenCode 2.4.5.
+
+### Browser & devices
+
+- **Pop-ups and new tabs** show in the browser's live view as they open, with a small tab strip; the view goes back
+  to the page when a pop-up closes.
+- The assistant works inside **embedded frames** from other sites, such as card payment and sign-in forms, and can
+  click a point from a screenshot.
+- ⋯ → Keyboard shortcuts: change a clicker button from its row; the shortcut tip also counts sending with the mouse.
+
+### Voice
+
+- **Rumble-2-Flash for everyone who turns it on**: it downloads from
+  [Hugging Face](https://huggingface.co/trueskillacademy/rumble-2-flash-web), with no model folder needed on the server.
+
+### Install
+
+- The **Windows PowerShell installer** works like `install.cmd`: it lists what your PC needs first (`--check`), and the
+  one administrator step is a file you or your IT run, or that Windows asks for once.
+- Every release has its own source code as a download.
+
 ## 0.4.11 (2026-12-04)
 
 > Run workers on your own models with five open-source engines, a guard that keeps workers on your other machines to their own folder, each machine in its own settings dialog, an installer that sets up Docker as you, and a round of security hardening.
