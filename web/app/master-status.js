@@ -14,6 +14,18 @@ import { invalidate, registerPainter } from '/ui/app/render.js';
 import { activeHostWorkers, activeWorkers, S, workersTitle } from '/ui/app/state.js';
 import { renderBlob } from '/ui/app/status-dot.js';
 
+// The context chip's tooltip (0.4.12, CX1): how full the context is, the level the server compacts at, and why a
+// compaction over it waits.
+const WAITS = { approval: 'an approval it asked for is pending', review: 'a canvas review is open', awaited: 'you are waiting for a result it watches', recent: 'it compacted a few minutes ago' };
+export function ctxTitle(m, ctx) {
+  const at = m.autoCompactPct;
+  const level = at > 0 ? ` It compacts by itself at ${at}% (Settings → Assistant), before its next message.` : at === 0 ? ' Compacting by itself is off (Settings → Assistant).' : '';
+  const waits = m.autoCompactWaits && WAITS[m.autoCompactWaits] ? ` Over that now, it waits: ${WAITS[m.autoCompactWaits]}.` : '';
+  return `Context used: ${ctx}% of the model's window.${level}${waits}`;
+}
+// Amber from the compaction level (or 80 % without one), red from 95 %.
+export const ctxLevel = (m, ctx) => (ctx >= 95 ? 'bad' : ctx >= (m.autoCompactPct > 0 ? Math.min(80, m.autoCompactPct) : 80) ? 'warn' : '');
+
 const opLabel = (op) => ({ compacting: 'Compacting…', clearing: 'Clearing…', switching: 'Switching model…' })[op] ?? 'Clearing…';
 
 // The compact top bar (Settings → Display; item 71): on unless turned off in this browser.
@@ -83,7 +95,7 @@ export function renderMaster() {
     ['model', (!m.harness || m.harness === 'claude') && m.model ? modelChip(m, 'model', [h('span', { class: 'k' }, 'model'), h('b', {}, m.model)], 'model') : null],
     ['ctx-unknown', m.harness && m.harness !== 'claude' && ctx === null ? chip('ctx', 'unknown', 'this harness does not report its context use', 'ctx unknown') : null],
     ['midturn', m.midTurn && m.status === 'working' ? h('span', { class: 'chip midturn', title: m.midTurn }, h('span', { class: 'k' }, 'next turn'), h('b', {}, 'messages wait')) : null],
-    ['ctx', ctx !== null ? h('span', { class: `chip ctx${ctx >= 80 ? ' hot' : ''}`, title: 'context used' }, h('span', { class: 'k' }, 'ctx'), h('span', { class: 'meter', style: `--v:${Math.min(100, ctx)}%` }), h('b', {}, `${ctx}%`)) : null],
+    ['ctx', ctx !== null ? h('span', { class: `chip ctx${ctxLevel(m, ctx) ? ' hot' : ''}`, title: ctxTitle(m, ctx), 'aria-label': `Context ${ctx}%` }, h('span', { class: 'k' }, 'ctx'), h('span', { class: 'meter', style: `--v:${Math.min(100, ctx)}%` }), h('b', {}, `${ctx}%`)) : null],
     // The plan usage limits when Claude Code reports them (Pro/Max logins); otherwise the session cost, as before.
     ['usage', usage ? usageChip(usage, m.costUsd) : m.costUsd ? chip('$', m.costUsd.toFixed(2), 'session cost', 'cost') : null],
     // The weekly limit, pro-rated (item 97, web/usagepaceui.js).
@@ -98,16 +110,16 @@ registerPainter('master', renderMaster);
 // (host workers included; the tooltip has the split), no harness chip, the model's name alone, and the three usage
 // figures as plain percentages in their own colours (context, 5-hour limit, weekly limit; amber / red when high).
 function compactChips(m, label, running, ctx, usage, limitWait) {
-  const pct = (cls, name, v, level) => h('b', { class: `pct ${cls}${level ? ` ${level}` : ''}`, title: `${name} ${v}%`, 'aria-label': `${name} ${v}%` }, `${v}%`);
+  const pct = (cls, name, v, level, title = `${name} ${v}%`) => h('b', { class: `pct ${cls}${level ? ` ${level}` : ''}`, title, 'aria-label': `${name} ${v}%` }, `${v}%`);
   const win = (key) => usage?.items.find((i) => i.key === key) ?? null;
   const five = win('5h');
   const week = win('wk');
   const pcts = [
-    ctx !== null ? pct('p-ctx', 'Context', ctx, ctx >= 95 ? 'bad' : ctx >= 80 ? 'warn' : '') : null,
+    ctx !== null ? pct('p-ctx', 'Context', ctx, ctxLevel(m, ctx), ctxTitle(m, ctx)) : null,
     five ? pct('p-5h', '5-hour limit', five.pct, five.level) : null,
     week ? pct('p-wk', 'Weekly limit', week.pct, week.level) : null,
   ].filter(Boolean);
-  const said = pcts.map((b) => b.getAttribute('title')).join(' · ');
+  const said = pcts.map((b) => b.getAttribute('aria-label')).join(' · ');
   const title = [said, usage?.title, m.costUsd ? `session cost $${m.costUsd.toFixed(2)}` : ''].filter(Boolean).join(' · ');
   // Not Claude: the model chip names the harness instead (e.g. "Codex · gpt-5"), so the bar still says what runs.
   const claude = !m.harness || m.harness === 'claude';

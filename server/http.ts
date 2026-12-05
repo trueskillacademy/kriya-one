@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { aboutView } from './about.ts';
+import * as memlog from './memlog.ts';
 import { ensureApp, proxy } from './apps.ts';
 import { brandRoute, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
@@ -829,9 +830,24 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (method === 'PUT') {
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, String((await readJson(req)).text ?? ''));
+      memlog.scan('you (panel)');
       return json(res, 200, { ok: true });
     }
-    if (method === 'DELETE') return (fs.rmSync(f, { force: true }), json(res, 200, { ok: true }));
+    if (method === 'DELETE') return (fs.rmSync(f, { force: true }), memlog.scan('you (panel)'), json(res, 200, { ok: true }));
+  }
+  // The memory write log and its undo (memlog.ts, 0.4.12).
+  if (p === '/api/memory/log' && method === 'GET') {
+    memlog.scan('outside Kriya');
+    return json(res, 200, { changes: memlog.log({ limit: Number(url.searchParams.get('limit')) || 50, file: url.searchParams.get('file') ?? undefined }).map(({ before: _b, after: _a, ...e }) => e) });
+  }
+  if (p === '/api/memory/undo' && method === 'POST') {
+    try {
+      const r = memlog.undo(String((await readJson(req)).id ?? ''), 'you (panel, undo)');
+      return json(res, 200, { ok: true, undone: r.undone.id, entry: r.entry?.id ?? null });
+    } catch (e) {
+      if (e instanceof memlog.MemLogError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
   }
 
   if (p === '/api/tools') return json(res, 200, { tools: listTools().map(toolSummary) });

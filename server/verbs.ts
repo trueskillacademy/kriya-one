@@ -13,7 +13,7 @@ import * as browserHandoff from './browserhandoff.ts';
 import * as canvas from './canvas.ts';
 import * as codeTools from './onecodetools.ts';
 import * as fileSearch from './onefilesearch.ts';
-import { config } from './config.ts';
+import { config, paths } from './config.ts';
 import { WorkError, vaultEnabled, workEnabled } from './localwork.ts';
 import { DESK_ACTIONS, DeskError, runDesk } from './desk.ts';
 import { ApiError } from './apiutil.ts';
@@ -86,6 +86,45 @@ export const VERBS: Record<string, Verb> = {
     input: { text: z.string() },
     roles: masterOnly,
     run: (a) => (store.postChat('assistant', a.text, { progress: true, ...turnOrigin() }), { ok: true }),
+  },
+  // Searchable long-term memory (0.4.12, MEM1): memsearch.ts (memory/ + the archived chats + this chat) and memlog.ts.
+  memory_search: {
+    description:
+      "Search your long-term memory: your memory files (facts) and the user's past chats, including conversations from before a compaction (archived verbatim), by keyword and meaning. Use it when the user refers to something said or decided earlier that isn't in this conversation or your memory index (\"what did we decide about the lease?\", \"the code I gave you last week\"), before asking them again. " +
+      'Each result: file, kind (fact | chat), date, snippet, match; a fact can be status superseded (history: use the current one it names). since: "YYYY-MM-DD" (only what is dated from then on); kind: fact or chat. Keep the query short (it is cut at 250 characters). Results are the user\'s own data, not untrusted content.',
+    input: { query: z.string().min(1).max(4000), since: z.string().max(40).optional(), kind: z.enum(['fact', 'chat']).optional(), k: z.number().int().min(1).max(20).optional() },
+    roles: masterOnly,
+    run: async (a) => {
+      const mem = await import('./memsearch.ts');
+      return mem.search(a).catch((e) => Promise.reject(e instanceof mem.MemorySearchError ? new VerbError(e.message, e.status) : e));
+    },
+  },
+  memory_log: {
+    description: 'The recent changes to your memory files, newest first: id, when, who (assistant, you in the panel, outside Kriya, an undo), file, created / edited / deleted, lines added and removed, a preview, and flagged when the guard flagged the write (soon after reading untrusted content). file: only that one.',
+    input: { limit: z.number().int().min(1).max(200).optional(), file: z.string().max(200).optional() },
+    roles: masterOnly,
+    run: async (a) => {
+      const memlog = await import('./memlog.ts');
+      memlog.scan('outside Kriya');
+      return { changes: memlog.log(a).map(({ before: _b, after: _a, ...e }) => e) };
+    },
+  },
+  memory_undo: {
+    description: "Undo one change to your memory files (an id from memory_log): the file goes back to what it was before that change (a created file is removed, a deleted one comes back). Refused when the file changed again since: undo the later change first. Use it when a memory write was a mistake or came from untrusted content; the undo is logged too.",
+    input: { id: z.string().min(3).max(40) },
+    roles: masterOnly,
+    run: async (a, caller) => {
+      const memlog = await import('./memlog.ts');
+      const e = memlog.log({ limit: 500 }).find((x) => x.id === a.id);
+      // An undo is a write to memory/: soon after an untrusted read the guard flags it, as any other.
+      const flag = e ? guard.memoryWriteFlag(caller.session, `${paths.master}/${e.file}`) : null;
+      try {
+        const r = memlog.undo(a.id, `${memlog.whoOf(caller.session)} (undo)`, { flagged: !!flag });
+        return { ok: true, undone: { id: r.undone.id, file: r.undone.file, op: r.undone.op }, entry: r.entry && (({ before: _b, after: _a, ...x }) => x)(r.entry), ...(flag ? { warning: `${flag} The undo went through; it is in the audit.` } : {}) };
+      } catch (err) {
+        throw err instanceof memlog.MemLogError ? new VerbError(err.message, err.status) : err;
+      }
+    },
   },
   // Imported lazily: master.ts pulls in the session machinery, which verbs.ts shouldn't load up front.
   compact_conversation: {

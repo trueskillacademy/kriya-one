@@ -9,6 +9,8 @@ import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer 
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
+import * as memlog from './memlog.ts';
+import * as memsearch from './memsearch.ts';
 import { loadTools } from './tools.ts';
 import { guardTools } from './toolguard.ts';
 import { resumeWorkers } from './workers.ts';
@@ -48,6 +50,11 @@ loadTools();
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts).
 void guardTools('boot');
 writeMasterFiles();
+// Long-term memory (0.4.12, MEM1): the memory write log (its snapshot on the first start) and the memory index, which
+// indexes memory/, the archived chats and the chat in the background (a 0.4.11 install's on its first start).
+memlog.init();
+memlog.onChange(() => memsearch.kick());
+memsearch.init();
 
 const server = createServer();
 attachUpgrades(server);

@@ -199,3 +199,69 @@ test('a worker over 80% between turns writes a summary, starts a fresh session a
   assert.equal(await ac.compactWorkerIfDue(w2, failing, 'b', { now: T0 }), null);
   assert.equal(resets, 1);
 });
+
+// CX1 (0.4.12): on 4 Dec the master reached ~87% with the threshold at 70% while it worked through back-to-back inbox
+// items: a hold (an approval it had asked for, an awaited watch) kept deferring the compaction while each next item
+// was delivered at once, so the context only grew. With items waiting, the next turn adds to the context anyway: the
+// compaction runs first (the items wait in the inbox), whatever the hold.
+test('items waiting in the inbox: compacted before the next one, even while an approval or an awaited watch holds it', () => {
+  reset();
+  store.postChat('user', 'publish it and keep an eye on the deploy');
+  store.state.approvals.push({ id: 'a1', title: 'Publish', details: '', itemId: null, version: null, status: 'pending', comment: null, createdAt: new Date(Date.now() + 1000).toISOString(), decidedAt: null });
+  store.state.watchdog!.watches.push({ id: 'deploy', what: 'the deploy', checkBy: null, until: new Date(Date.now() + 3600_000).toISOString(), createdAt: new Date().toISOString(), awaited: true, origin: null });
+  setPct(87);
+  let inbox = 0;
+  const h = { ...hooks, queued: () => inbox };
+  assert.deepEqual(ac.checkMaster(h), { due: false, why: 'approval' }, 'idle, nothing waiting: the hold stands');
+  inbox = 2;
+  assert.deepEqual(ac.checkMaster(h), { due: true, pct: 87, threshold: 70 });
+  assert.equal(runs.length, 1);
+  // Mid-turn still never.
+  runQueued();
+  turnRunning = true;
+  setPct(90);
+  clock = T0 + 20 * MIN;
+  assert.deepEqual(ac.checkMaster(h), { due: false, why: 'busy' });
+});
+
+test('with items waiting the gap after the last auto-compact is 2 minutes, not 10', () => {
+  reset();
+  let inbox = 3;
+  const h = { ...hooks, queued: () => inbox };
+  setPct(75);
+  assert.equal(ac.checkMaster(h).due, true);
+  runQueued();
+  setPct(88);
+  clock = T0 + 1 * MIN;
+  assert.deepEqual(ac.checkMaster(h), { due: false, why: 'recent' });
+  clock = T0 + 2 * MIN + 1;
+  assert.equal(ac.checkMaster(h).due, true);
+  inbox = 0;
+  runQueued();
+  setPct(88);
+  clock = T0 + 5 * MIN;
+  assert.deepEqual(ac.checkMaster(h), { due: false, why: 'recent' }, 'idle: the 10 minutes');
+});
+
+test('an approval asked more than 200 chat messages after the user\'s last message still holds (idle), and one left 30 minutes no longer does', () => {
+  reset();
+  const u = store.postChat('user', 'go through the worker reports');
+  u.ts = new Date(Date.now() - 60 * MIN).toISOString(); // an hour ago
+  // Long back-to-back work: many messages, none from the user.
+  for (let i = 0; i < 250; i++) store.postChat(i % 2 ? 'assistant' : 'event', `report ${i}`);
+  // Asked long after the user's message (the old look found no user message in the last 200 and held on any approval).
+  store.state.approvals.push({ id: 'a2', title: 'Send', details: '', itemId: null, version: null, status: 'pending', comment: null, createdAt: new Date(Date.now() - 40 * MIN).toISOString(), decidedAt: null });
+  setPct(80);
+  assert.equal(ac.masterHold(), null, 'pending for 40 minutes: the user is not deciding right now');
+  store.state.approvals[0].createdAt = new Date(Date.now() - 5 * MIN).toISOString();
+  assert.equal(ac.masterHold(), 'approval');
+});
+
+test('the decision is visible: lastDecision() says the level, the threshold and why a due compaction waits', () => {
+  reset();
+  setPct(80);
+  store.postChat('user', 'x');
+  store.state.approvals.push({ id: 'a3', title: 'Send', details: '', itemId: null, version: null, status: 'pending', comment: null, createdAt: new Date(Date.now() + 1000).toISOString(), decidedAt: null });
+  ac.checkMaster(hooks);
+  assert.deepEqual(ac.lastDecision(), { due: false, why: 'approval', pct: 80, threshold: 70 });
+});

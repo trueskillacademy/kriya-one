@@ -8,7 +8,11 @@ import { store } from './store.ts';
 //   (the user is deciding or reviewing what the master just showed);
 // - not while an awaited watch's reply is due (the user waits for a result);
 // - not within 10 minutes of the previous auto-compact.
-// A deferred one is tried again (after every turn and every 30 s). Workers in the container get their own threshold:
+// Except (0.4.12, CX1) when items wait in the inbox: the next turn adds to the context anyway, so the compaction runs
+// first, before the next item is delivered (it waits in the inbox), whatever holds it, and 2 minutes after the previous
+// one is enough. (On 4 Dec 2026 the master went to ~87% at a 70% threshold working through back-to-back items while an
+// approval it had asked for held the compaction.) An approval holds for at most 30 minutes after it was asked for.
+// It is looked at after every turn (before the next inbox item) and every 30 s. Workers in the container get their own threshold:
 // between two of their turns they write a summary, start a fresh session and continue from brief + summary.
 //
 // The thresholds: UPA_AUTOCOMPACT_PCT / UPA_AUTOCOMPACT_WORKER_PCT. Defaults 70 (master) and 80 (workers); 0 turns it off.
@@ -17,6 +21,10 @@ import { store } from './store.ts';
 
 export const DEFAULTS = { master: 70, worker: 80 };
 export const GAP_MS = 10 * 60_000;
+/** The gap when inbox items wait: the context only grows with each of them. */
+export const QUEUED_GAP_MS = 2 * 60_000;
+/** An approval holds the compaction while the user may be deciding it: this long after it was asked for. */
+export const APPROVAL_HOLD_MS = 30 * 60_000;
 export const RETRY_MS = 30_000;
 
 export type Thresholds = { master: number; worker: number };
@@ -73,6 +81,8 @@ export interface AutoCompactInput {
   hold: Exclude<Hold, 'busy' | 'recent'> | null;
   lastAt: number | null;
   now: number;
+  // Inbox items waiting for the next turn.
+  queued?: number;
 }
 
 export function decide(s: AutoCompactInput): Decision {
@@ -80,16 +90,20 @@ export function decide(s: AutoCompactInput): Decision {
   if (s.pct === null) return { due: false, why: 'unknown' };
   if (s.pct < s.threshold) return { due: false, why: 'below' };
   if (s.busy) return { due: false, why: 'busy' };
-  if (s.hold) return { due: false, why: s.hold };
-  if (s.lastAt !== null && s.now - s.lastAt < GAP_MS) return { due: false, why: 'recent' };
+  const waiting = (s.queued ?? 0) > 0;
+  if (s.hold && !waiting) return { due: false, why: s.hold };
+  if (s.lastAt !== null && s.now - s.lastAt < (waiting ? QUEUED_GAP_MS : GAP_MS)) return { due: false, why: 'recent' };
   return { due: true, pct: s.pct, threshold: s.threshold };
 }
 
 /** What the master's last message waits on: an approval asked since the user's last message, Review mode, an awaited watch. */
 export function masterHold(): AutoCompactInput['hold'] {
-  const lastUser = store.chatMessages(200).findLast((m) => m.role === 'user');
+  // The whole chat (long back-to-back work can push the user's last message past any window), and only an approval
+  // asked for in the last APPROVAL_HOLD_MS: one left longer is not being decided right now (its card is kept anyway).
+  const lastUser = store.chatMessages(Number.MAX_SAFE_INTEGER).findLast((m) => m.role === 'user');
   const since = lastUser ? Date.parse(lastUser.ts) : 0;
-  if (store.state.approvals.some((a) => a.status === 'pending' && Date.parse(a.createdAt) >= since)) return 'approval';
+  const now = Date.now();
+  if (store.state.approvals.some((a) => a.status === 'pending' && Date.parse(a.createdAt) >= since && now - Date.parse(a.createdAt) < APPROVAL_HOLD_MS)) return 'approval';
   if (store.state.canvas.review?.on) return 'review';
   if ((store.state.watchdog?.watches ?? []).some((w) => w.awaited && Date.parse(w.until) > Date.now())) return 'awaited';
   return null;
@@ -107,6 +121,8 @@ export interface MasterHooks {
   hold?(): AutoCompactInput['hold'];
   threshold?(): number;
   now?(): number;
+  // Inbox items waiting (the master: store.state.inbox.length).
+  queued?(): number;
 }
 
 const lastAutoAt = () => {
@@ -114,11 +130,25 @@ const lastAutoAt = () => {
   return Number.isNaN(t) ? null : t;
 };
 
+// The last look (the panel's context tooltip says why a compaction over the threshold waits); logged when it changes.
+let last: { due: boolean; why?: string; pct: number | null; threshold: number } | null = null;
+let lastLogged = '';
+export const lastDecision = () => last;
+
 /** One look: queue a compaction when it's due. Returns the decision (tests look at `why`). */
 export function checkMaster(h: MasterHooks): Decision {
   const now = h.now?.() ?? Date.now();
-  const d = decide({ pct: h.pct(), threshold: h.threshold?.() ?? thresholds().master, busy: h.busy(), hold: h.busy() ? null : (h.hold ?? masterHold)(), lastAt: lastAutoAt(), now });
+  const pct = h.pct();
+  const threshold = h.threshold?.() ?? thresholds().master;
+  const busy = h.busy();
+  const d = decide({ pct, threshold, busy, hold: busy ? null : (h.hold ?? masterHold)(), lastAt: lastAutoAt(), now, queued: h.queued?.() ?? 0 });
+  last = d.due ? { due: true, pct, threshold } : { due: false, why: d.why, pct, threshold };
+  // Over the threshold and waiting (not for a running turn): one log line per reason, so a stuck one shows.
+  const line = !d.due && pct !== null && threshold > 0 && pct >= threshold && d.why !== 'busy' ? `auto-compact: at ${Math.round(pct)}% (threshold ${threshold}%), waits: ${d.why}` : '';
+  if (line && line !== lastLogged) console.log(line);
+  lastLogged = line;
   if (d.due) {
+    console.log(`auto-compact: at ${Math.round(d.pct)}% (threshold ${d.threshold}%), compacting before the next turn`);
     store.update((s) => (s.autoCompact = { ...(s.autoCompact ?? {}), lastAt: new Date(now).toISOString() }));
     h.run(d);
   }

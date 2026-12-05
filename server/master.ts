@@ -27,10 +27,12 @@ import { Session, type SessionSpec } from './session.ts';
 import { atomicWrite, store, type InboxItem } from './store.ts';
 import { listTools, mcpServersFor } from './tools.ts';
 import { earlySay, splitSay } from './voice.ts';
-import { checkMaster, masterHold, note as autoNote, RETRY_MS, startAutoCompact, thresholds, usedPct } from './autocompact.ts';
+import { checkMaster, lastDecision, masterHold, note as autoNote, RETRY_MS, startAutoCompact, thresholds, usedPct } from './autocompact.ts';
 import * as modelSwitch from './modelswitch.ts';
 import { onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
 import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
+import * as memlog from './memlog.ts';
+import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
@@ -383,9 +385,11 @@ session.
 function autoCompactLine() {
   const t = thresholds().master;
   if (t <= 0) return '';
-  return `The server also compacts by itself when your context reaches ${t}% (the user's setting): between turns, never
-while an approval you just asked for or a canvas review is pending or while an awaited watch's reply is due. You then
-get the same \`[upa · housekeeping]\` prompt (save memory, write the summary) and continue from the summary.
+  return `The server also compacts by itself when your context reaches ${t}% (the user's setting): after a turn, before
+the next inbox item (which waits for it); while nothing waits in the inbox it holds off while an approval you just asked
+for or a canvas review is pending or an awaited watch's reply is due. You then get the same \`[upa · housekeeping]\`
+prompt (save memory, write the summary) and continue from the summary; the chat before it stays searchable
+(memory_search).
 `;
 }
 
@@ -404,7 +408,15 @@ What this assistant is for, from its owner (\`INSTRUCTIONS.md\` in this folder; 
 const MEMORY_TEXT = `Your memory is in \`memory/\` (this folder): one fact per file with frontmatter (\`name\`, \`description\`,
 \`type: user | preference | project | reference\`), and a one-line pointer in \`memory/MEMORY.md\`, which is always in
 your context. Save what will matter later: who the user is, their brands and accounts, preferences, decisions,
-corrections. Update or delete stale memories instead of adding duplicates. Don't save secrets.`;
+corrections. Update or delete stale memories instead of adding duplicates. Don't save secrets. When a fact changes
+(they moved, a new price), keep the old file as history: give it \`superseded_by: <new file>\` and \`valid_until:
+YYYY-MM-DD\`, and the new one \`valid_from: YYYY-MM-DD\`.
+
+When the user refers to something from before this conversation that isn't in your memory index ("what did we decide
+about…", "the code I gave you last week"), call \`memory_search({query, since?, kind?})\` before asking them again: it
+searches your memory files and every past chat (archived verbatim at each compaction) by keyword and meaning. Keep the
+query short. Every change to memory/ is logged: \`memory_log\` lists them, \`memory_undo({id})\` reverts one (e.g. a
+write that came from untrusted content).`;
 
 /** Telegram (telegram.ts): only while a chat is paired and the bot is on. */
 function telegramSection(): string {
@@ -590,7 +602,8 @@ async function loop() {
     // A turn in flight when the server stopped: wait for it to end.
     if (masterSession.record.turn) await runTurn(null);
     for (;;) {
-      // Between turns: compact by itself when the context is over the threshold (autocompact.ts).
+      // Between turns, so at the end of every turn and before the next inbox item is delivered: compact by itself when
+      // the context is over the threshold (autocompact.ts); the waiting items stay in the inbox until it is done.
       if (!pendingOp && !pendingSwitch && agentsOn()) checkMaster(autoHooks);
       // A model switch: when nothing waits on the user (else after a later turn, or the 30 s look).
       if (pendingSwitch && !pendingOp && agentsOn() && !masterHold()) {
@@ -629,6 +642,12 @@ async function loop() {
         turnEvents.emit('start', items);
         const r = await runTurn((carry ? carry + '\n\n' : '') + formatInbox(items), { items });
         turnEvents.emit('end', { items, sent: r.sent, ok: r.ok, text: r.text ?? '', reason: r.reason, ...(r.silent ? { silent: true } : {}) });
+        // What the turn changed in memory/ (a harness without the guard hook, or a write the hook missed): logged as the assistant's.
+        try {
+          memlog.scan('assistant');
+        } catch (e) {
+          console.error(`memory log: ${(e as Error).message}`);
+        }
         if (!r.sent) {
           requeue(items);
           // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
@@ -728,6 +747,14 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
   }
   const all = store.chatMessages(Number.MAX_SAFE_INTEGER);
   const kept = keptMessages(all);
+  // The chat as it was, archived before it is replaced (memsearch.ts): memory_search finds it later.
+  try {
+    archiveChat(fullChat(), auto ? 'auto-compaction' : 'compaction');
+  } catch (e) {
+    console.error(`master: archiving the chat: ${(e as Error).message}`);
+    store.postChat('event', `The chat could not be archived before compacting (${(e as Error).message}); the summary is kept.`, { error: true });
+  }
+  memlog.scan('assistant (compaction)');
   await masterSession.reset();
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
@@ -830,6 +857,8 @@ const autoHooks = {
   pct: () => (harnessInfo(masterHarness).caps.contextPct ? usedPct(masterSession.status()) : null),
   // A turn runs, or housekeeping runs or is queued: not now.
   busy: () => masterSession.isBusy || !!currentOp || !!pendingOp || !!pendingSwitch,
+  // Items waiting: the next turn adds to the context anyway, so a hold no longer defers it (CX1).
+  queued: () => store.state.inbox.length,
   run: (d: { pct: number; threshold: number }) => {
     pendingOp = 'compact';
     autoQueued = d;
@@ -837,6 +866,12 @@ const autoHooks = {
     kickMaster();
   },
 };
+
+const autoCompactLevel = () => (harnessInfo(masterHarness).caps.contextPct ? thresholds().master : null);
+function autoCompactWaits(): string | null {
+  const d = lastDecision();
+  return d && !d.due && d.why && ['approval', 'review', 'awaited', 'recent'].includes(d.why) && d.pct !== null && d.threshold > 0 && d.pct >= d.threshold ? d.why : null;
+}
 
 export function kickMaster() {
   void loop();
@@ -858,6 +893,10 @@ export async function masterView(): Promise<SessionView> {
   return {
     ...(await masterSession.view()),
     inbox: store.state.inbox.length,
+    // The context % (contextPct, from the session) and the level the server compacts at (0: off), with why a compaction
+    // over it waits (an approval, a review, an awaited watch, the last one minutes ago), for the top bar's tooltip.
+    autoCompactPct: autoCompactLevel(),
+    autoCompactWaits: autoCompactWaits(),
     op: switching ? 'switching' : op === 'compact' ? 'compacting' : op === 'clear' ? 'clearing' : null,
     ...harnessView(),
     // Claude: the model chip shows the switch right away (status.json names the model only after the next turn).

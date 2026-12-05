@@ -42,14 +42,22 @@ normalise it again. A change of model, URL, dimensions or prompt style rebuilds 
   poppler-utils, in the image) and docx (`word/document.xml`). Chunks of ~1,500 characters with 200 overlap.
 - Skips `.git`, `node_modules`, every dot folder and dot file, binaries, files over 5 MB. A symlink is read only when
   it points at a file inside a root; symlinked folders are never followed.
-- 32 inputs per `/v1/embeddings` call; a failed batch is retried 3 times with back-off (not on a 4xx other than
-  408/429). The service down: the pass stops and says so; the next one carries on.
-- Search is brute-force cosine in JS over the vectors kept in memory: ~19 ms for 20,000 chunks × 768 on a DGX Spark (GB10)
-  (arm64), so about 0.2 s at 200k chunks (then ~600 MB of vectors at 768 dims: use 256 dims for big folders).
+- A pass first reads each changed file into chunks and the keyword index (SQLite FTS5); a chunk whose text didn't
+  change keeps its vector. Then it embeds the chunks that have no vector yet, 32 inputs per `/v1/embeddings` call; a
+  failed batch is retried 3 times with back-off (not on a 4xx other than 408/429). The service down: the pass stops
+  and says so; the next one carries on with the chunks still without a vector (keyword search already finds them).
+- Search is hybrid (0.4.12): keyword ranking (FTS5 bm25: names, ids, exact phrases; common English words left out)
+  and brute-force cosine in JS over the vectors kept in memory (~19 ms for 20,000 chunks × 768 on a DGX Spark (GB10)
+  (arm64), so about 0.2 s at 200k chunks; then ~600 MB of vectors at 768 dims: use 256 dims for big folders), merged
+  by reciprocal rank fusion (k = 60; a keyword hit counts 0.5–1.5 by the share of the query's words it has). The
+  query is cut to 250 characters (a pasted prompt as a query wrecks recall). The score is that fused score.
+- An index made by 0.4.11 gets its keyword index in the background, 500 chunks at a time (resumable; no row of it is
+  rewritten). Until then keyword ranking covers what is filled in.
 
 ## Verbs (the `file-search` tool, master and workers)
 
-- `file_search({query, k?, folder?, kind?})` → the best files: path, score, snippet, line.
+- `file_search({query, k?, folder?, kind?})` → the best files: path, score, snippet, line, match (keyword, meaning
+  or both).
 - `file_index_status()` → on/off, service, folders, files, chunks, last pass, files that failed.
 - `file_reindex({folder?})` → a pass now (returns at once).
 

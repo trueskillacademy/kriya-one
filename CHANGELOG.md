@@ -26,6 +26,22 @@
 - Honest download numbers: the release report counts our own image pulls during the checks, so they can be taken
   off the download count; checks before the release use a private test image.
 
+- **The assistant remembers past conversations.** Before a compaction, the whole chat is kept as a file (private to
+  the assistant), and the assistant can search it, together with its memory, by words and by meaning
+  (`memory_search`): "what did we decide about the lease last week?" finds it even after the conversation was
+  compacted. It works without an embedding service too (by words only).
+- Memory facts can say when they were true (`valid_from`, `valid_until`, `superseded_by`): the current fact comes
+  first and an old one is shown as history.
+- Every change to the assistant's memory is logged (who, when, what), and one can be undone (`memory_undo`, or
+  `/api/memory/undo`); a change made right after reading untrusted content stays flagged.
+- File search finds exact names, ids and codes better: it ranks by the words as well as by meaning, and a very long
+  query is cut to 250 characters.
+- Auto-compaction now happens while the assistant is busy too: at the end of a turn over the limit it compacts before
+  the next message (which waits), even while an approval is pending; before, back-to-back messages could take the
+  context far past the limit.
+- The context % in the top bar says in its tooltip at what level the assistant compacts by itself, and turns amber
+  from that level.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible

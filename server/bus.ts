@@ -53,6 +53,10 @@ export interface SessionView {
   inbox?: number;
   // Housekeeping in progress: compacting or clearing the conversation.
   op?: 'compacting' | 'clearing' | 'switching' | null;
+  // Auto-compaction (0.4.12, CX1): the context % the server compacts at (0 off, null when the harness reports no
+  // context %), and why one over it waits (approval, review, awaited, recent) or null.
+  autoCompactPct?: number | null;
+  autoCompactWaits?: string | null;
   // Claude: the model id and effort it runs on, and a model switch waiting to run (item 76; waitsFor: what holds it).
   modelId?: string;
   effort?: string;
