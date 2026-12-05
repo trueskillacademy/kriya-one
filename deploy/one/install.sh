@@ -1042,7 +1042,8 @@ decide_volumes() {
 # double quotes to docker unescaped. test/oneinstall-volumes.test.ts checks they are the same.)
 # Into the volumes, in IMAGE (its users): a data folder that isn't empty holds the newest copy (a first move, or a
 # container without volumes ran since): it replaces the volume's, is checked, then emptied there. Then the owners a
-# Linux install has (the folder's emulated ones say little: a file replaced by a rename reads as root's).
+# Linux install has (the folder's emulated ones say little: a file replaced by a rename reads as root's); a session's
+# conf (its MCP servers and settings: upa's, 0750) is left out of the group's write access.
 VOL_TO='set -u
 fail() { echo kriya-one: $* >&2; exit 4; }
 move() {
@@ -1062,7 +1063,8 @@ mkdir -p /src/state /src/.one /src/tool-data/web-browser/profile
 for d in /src/tool-data /src/tool-data/web-browser; do [ $(stat -c %u $d) != 0 ] || chown agent:agent $d; done
 find /dst/state ! -user agent ! -user upa -exec chown -h upa:agent {} +
 find /dst/state ! -group agent -exec chgrp -h agent {} +
-find /dst/state \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \)
+find /dst/state -name conf -type d -exec chown -R -h upa:agent {} +
+find /dst/state -name conf -prune -o \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \)
 chown upa:agent /dst/state && chmod 1775 /dst/state
 [ ! -f /dst/state/state.json ] || { chown upa:agent /dst/state/state.json && chmod 600 /dst/state/state.json; }
 chown -R -h upa:agent /dst/one && chmod 700 /dst/one && find /dst/one -type f -exec chmod 600 {} +

@@ -199,7 +199,7 @@ for (const shell of ['sh', 'pwsh'] as const) {
     assert.match(s, /cp -a/);
     assert.match(s, /diff -r/);
     assert.ok(s.indexOf('diff -r') < s.lastIndexOf('-delete'), 'the folder emptied only after the check');
-    for (const want of [/\/src\/state/, /\/src\/\.one/, /\/src\/tool-data\/web-browser\/profile/, /upa:agent/, /kriya-browser:agent/, /chmod 1775/, /chmod 700/, /chmod 600/]) assert.match(s, want);
+    for (const want of [/-name conf -prune/, /\/src\/state/,/\/src\/\.one/, /\/src\/tool-data\/web-browser\/profile/, /upa:agent/, /kriya-browser:agent/, /chmod 1775/, /chmod 700/, /chmod 600/]) assert.match(s, want);
     for (const m of MOUNTS('mac')) assert.ok(vols(mainRuns(up)[0]!).includes(m), m);
     assert.match(up.out, /moved to Docker volumes|on Docker volumes/);
 

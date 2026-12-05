@@ -114,7 +114,7 @@ function install(args: string[], o: { env?: Record<string, string>; home?: strin
 }
 const ROOTE = ['-d', 'Ubuntu', '-u', 'root', '-e'];
 const isRoot = (c: string[]) => ROOTE.every((x, i) => c[i] === x);
-const dockerRuns = (r: Run) => r.wsl.filter((c) => isRoot(c) && c[5] === 'docker' && c[6] === 'run');
+const dockerRuns = (r: Run) => r.wsl.filter((c) => isRoot(c) && c[5] === 'docker' && c[6] === 'run' && !c.includes('--rm'));
 const shIdx = (r: Run, re: RegExp) => r.wsl.findIndex((c) => isRoot(c) && c[5] === 'sh' && c[6] === '-c' && re.test(c[7]!));
 const hasPair = (a: string[], flag: string, value: string) => a.some((x, i) => x === flag && a[i + 1] === value);
 const BASE = ['-Yes', '-NoOpen'];
@@ -279,7 +279,7 @@ test('wsl: WSL on, no Ubuntu, no Docker: Ubuntu, get.docker.com, systemd, then d
   const conf = shIdx(r, /\[boot\]\\nsystemd=true/);
   const term = r.wsl.findIndex((c) => c.join(' ') === '--terminate Ubuntu');
   const start = shIdx(r, /systemctl enable --now docker; else service docker start/);
-  const run = r.wsl.findIndex((c) => isRoot(c) && c[5] === 'docker' && c[6] === 'run');
+  const run = r.wsl.findIndex((c) => isRoot(c) && c[5] === 'docker' && c[6] === 'run' && !c.includes('--rm'));
   assert.ok(inst >= 0 && getDocker > inst && conf > getDocker && term > conf && start > term && run > start, JSON.stringify(r.wsl));
   assert.doesNotMatch(r.out, /Restart Windows/);
   const a = dockerRuns(r)[0]!.slice(6);
@@ -340,7 +340,7 @@ test('wsl: Docker Desktop running: no wsl call at all', { skip }, async () => {
   const r = install([...BASE, '-Name', 'd', '-Port', String(port)], { desktop: true, env: { FAKE_DOCKER_OS: 'Docker Desktop' } });
   assert.equal(r.code, 0, r.out);
   assert.equal(r.wsl.length, 0, JSON.stringify(r.wsl));
-  const run = r.desktop.find((c) => c[0] === 'run');
+  const run = r.desktop.find((c) => c[0] === 'run' && !c.includes('--rm'));
   assert.ok(run && hasPair(run, '-p', `127.0.0.1:${port}:7800`));
   assert.match(fs.readFileSync(path.join(r.home, 'Kriya', 'd', 'kriya-one.env'), 'utf8'), /^KRIYA_ONE_ENGINE=docker$/m);
 });
