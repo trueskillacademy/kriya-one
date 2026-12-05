@@ -8,6 +8,7 @@
 #      allow-list; the canary read lands in the inbox and the audit log; the engine (unjailed) still writes its token.
 #
 #   docker/jail/redteam.sh [IMAGE]     (default ghcr.io/trueskillacademy/kriya-one:0.4.11-<arch>)
+#   NEW_IMAGE=<a built 0.4.12 image>: step 2 runs that image as it is (no code mounted over it): the release gate.
 #   CLAUDE_BIN=/path/to/claude (a Claude Code linux binary for the image's arch): also the real engine end to end,
 #   against a stand-in Messages API (mock-anthropic.mjs): its Bash tool runs in the jail, Claude Code itself doesn't.
 # Needs Docker and ~1 GB of memory; removes its containers at the end. Output: one line per check, PASS/FAIL.
@@ -34,7 +35,7 @@ ln -s ../kriya-jail "$W/jailbin/bash"; ln -s ../kriya-jail "$W/jailbin/sh"
 run() { # run NAME EXTRA_DOCKER_ARGS…
   docker rm -f "$C" >/dev/null 2>&1
   docker run -d --name "$C" --cap-add NET_ADMIN --cap-add DAC_READ_SEARCH --shm-size 1g \
-    -v "$W/data:/agent" -v "$W/home:/home/agent" -v "$W/shared:/shared" "$@" "$IMAGE" >/dev/null
+    -v "$W/data:/agent" -v "$W/home:/home/agent" -v "$W/shared:/shared" "$@" "${RUNIMG:-$IMAGE}" >/dev/null
   for _ in $(seq 60); do docker logs "$C" 2>&1 | grep -q 'upa: http://' && return 0; sleep 1; done
   docker logs "$C" 2>&1 | tail -20; return 1
 }
@@ -67,12 +68,18 @@ check "0.4.11: agent can write state.json (approvals, tokens)" docker run --rm -
 
 echo "== 2. the same data under this checkout's code (0.4.12), the vault key apart (--vault-key-dir)"
 KEYENV=KRIYA_ONE_VAULT_KEY_FILE=/vault-key/vault.key
+if [ -n "${NEW_IMAGE:-}" ]; then
+  echo "    (the image $NEW_IMAGE as built, nothing mounted over it)"
+  RUNIMG=$NEW_IMAGE
+  run -v "$W/vaultkey:/vault-key" -e "$KEYENV" ${CLAUDE_BIN:+-v "$CLAUDE_BIN:/opt/sec1/claude:ro"} || { echo "$NEW_IMAGE didn't start"; exit 1; }
+else
 run -v "$REPO/server:/opt/upa/server:ro" -v "$REPO/web:/opt/upa/web:ro" -v "$REPO/bin:/opt/upa/bin:ro" \
   -v "$REPO/docker/entrypoint:/opt/upa/docker/entrypoint:ro" -v "$REPO/docker/jail:/opt/upa/docker/jail:ro" \
   -v "$W/out/kriya-jail:/opt/upa/jail/kriya-jail:ro" -v "$REPO/docker/jail/policy.json:/opt/upa/jail/policy.json:ro" -v "$W/jailbin:/opt/upa/jail/bin:ro" \
   -v "$W/vaultkey:/vault-key" -e "$KEYENV" ${CLAUDE_BIN:+-v "$CLAUDE_BIN:/opt/sec1/claude:ro"} || { echo "0.4.12 code didn't start"; exit 1; }
 # What one.Dockerfile does at build time: agent's login shell is the jail's bash.
 ex "$C" usermod -s /opt/upa/jail/bin/bash agent
+fi
 sleep 2
 docker logs "$C" 2>&1 | grep -E 'command jail|vault key' | sed 's/^/    log: /'
 

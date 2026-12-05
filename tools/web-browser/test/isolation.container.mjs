@@ -22,6 +22,10 @@ import path from 'node:path';
 
 const SRC = '/src';
 const TOOL = '/opt/upa/tools/web-browser';
+// ISO_IMAGE=new (isolation.container.sh on an image that has 0.4.12 built in): step A runs the 0.4.11 tool copied out
+// of the 0.4.11 image (/old/web-browser), and step B checks what the image already has instead of putting it in place.
+const NEW = process.env.ISO_IMAGE === 'new';
+const OLDTOOL = NEW ? '/old/web-browser' : TOOL;
 const A = '/agent';
 const STATE = `${A}/tool-data/web-browser`;
 const PROFILE = `${STATE}/profile`;
@@ -61,7 +65,7 @@ try {
   console.log('— A. 0.4.11: a sign-in in the agent-owned profile');
   sh(`install -d -o agent -g agent ${A} ${A}/tool-data /shared /shared/Downloads && chown agent:agent /shared /shared/Downloads`);
   let r = await asUser('agent', script('old', `
-    const B = await import('${TOOL}/lib/browser.mjs');
+    const B = await import('${OLDTOOL}/lib/browser.mjs');
     await B.ensureBrowser();
     const pg = await B.sessionPage('main');
     const c = await B.CDP.connect(pg.webSocketDebuggerUrl);
@@ -76,15 +80,20 @@ try {
 
   // ------------------------------------------------------------ B. the upgrade
   console.log('— B. upgrade: new tool, image lines, browser-user');
-  for (const x of ['lib', 'bin', 'app', 'mcp.mjs', 'server.mjs', 'manifest.json', 'start.sh']) sh(`rm -rf ${TOOL}/${x} && cp -a ${SRC}/tools/web-browser/${x} ${TOOL}/${x}`);
-  sh(`cp ${SRC}/docker/browser-user /opt/upa/docker/browser-user && chown -R root:root ${TOOL} /opt/upa/docker/browser-user && chmod 755 /opt/upa/docker/browser-user ${TOOL}/bin/kriya-browserd`);
-  // the lines of docker/agent.Dockerfile, as they are there
-  const df = fs.readFileSync(`${SRC}/docker/agent.Dockerfile`, 'utf8');
-  check(/useradd -r -M -d \/var\/lib\/kriya-browser -u \$\{BROWSER_UID\} -g \$\{AGENT_GID\}/.test(df) && /agent ALL=\(kriya-browser\) NOPASSWD: \/opt\/upa\/tools\/web-browser\/bin\/kriya-browserd/.test(df), 'agent.Dockerfile has the user and the sudoers rule this test applies');
-  r = sh(`useradd -r -M -d /var/lib/kriya-browser -u 991 -g 1000 -s /usr/sbin/nologin kriya-browser
-    printf '%s\\n' 'Defaults>kriya-browser !use_pty, !lecture, !pam_session, !syslog, env_reset' 'agent ALL=(kriya-browser) NOPASSWD: /opt/upa/tools/web-browser/bin/kriya-browserd' > /etc/sudoers.d/kriya-browser
-    chmod 440 /etc/sudoers.d/kriya-browser && visudo -c && install -d -o kriya-browser -g 1000 -m 0750 /var/lib/kriya-browser`);
-  check(r.status === 0, 'user, sudoers (visudo -c), /var/lib/kriya-browser', out(r));
+  if (NEW) {
+    r = sh(`id -u kriya-browser && visudo -c && grep -q 'agent ALL=(kriya-browser) NOPASSWD: /opt/upa/tools/web-browser/bin/kriya-browserd' /etc/sudoers.d/kriya-browser && stat -c '%U:%G %a' /var/lib/kriya-browser && test -x /opt/upa/docker/browser-user && test -x ${TOOL}/bin/kriya-browserd`);
+    check(r.status === 0 && /^991$/m.test(r.stdout) && /kriya-browser:agent 750/.test(r.stdout), 'the image has the user (991), the sudoers rule (visudo -c), /var/lib/kriya-browser and browser-user', out(r));
+  } else {
+    for (const x of ['lib', 'bin', 'app', 'mcp.mjs', 'server.mjs', 'manifest.json', 'start.sh']) sh(`rm -rf ${TOOL}/${x} && cp -a ${SRC}/tools/web-browser/${x} ${TOOL}/${x}`);
+    sh(`cp ${SRC}/docker/browser-user /opt/upa/docker/browser-user && chown -R root:root ${TOOL} /opt/upa/docker/browser-user && chmod 755 /opt/upa/docker/browser-user ${TOOL}/bin/kriya-browserd`);
+    // the lines of docker/agent.Dockerfile, as they are there
+    const df = fs.readFileSync(`${SRC}/docker/agent.Dockerfile`, 'utf8');
+    check(/useradd -r -M -d \/var\/lib\/kriya-browser -u \$\{BROWSER_UID\} -g \$\{AGENT_GID\}/.test(df) && /agent ALL=\(kriya-browser\) NOPASSWD: \/opt\/upa\/tools\/web-browser\/bin\/kriya-browserd/.test(df), 'agent.Dockerfile has the user and the sudoers rule this test applies');
+    r = sh(`useradd -r -M -d /var/lib/kriya-browser -u 991 -g 1000 -s /usr/sbin/nologin kriya-browser
+      printf '%s\\n' 'Defaults>kriya-browser !use_pty, !lecture, !pam_session, !syslog, env_reset' 'agent ALL=(kriya-browser) NOPASSWD: /opt/upa/tools/web-browser/bin/kriya-browserd' > /etc/sudoers.d/kriya-browser
+      chmod 440 /etc/sudoers.d/kriya-browser && visudo -c && install -d -o kriya-browser -g 1000 -m 0750 /var/lib/kriya-browser`);
+    check(r.status === 0, 'user, sudoers (visudo -c), /var/lib/kriya-browser', out(r));
+  }
   r = sh(`KRIYA_ONE_OWNERS=kept /opt/upa/docker/browser-user ${A}`);
   check(r.status === 0 && /moved the browser profile/.test(r.stderr), 'browser-user moved the 0.4.11 profile', out(r));
   const kb = Number(sh('id -u kriya-browser').stdout);
