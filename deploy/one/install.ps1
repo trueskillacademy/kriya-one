@@ -333,7 +333,7 @@ function Install-KriyaOne {
   function Die([string]$t) { throw [System.Exception]::new("kriya-one: $t") }
 
   if ($Help) {
-    Get-Content -LiteralPath $PSCommandPath -TotalCount 22 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content -LiteralPath $PSCommandPath -TotalCount 21 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
     return
   }
 
