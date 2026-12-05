@@ -66,7 +66,7 @@ test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base
 
 test('every model is mirrored at a pinned revision (and nothing else is)', () => {
   // (Rumble-2-Flash, 0.4.10 V6: served from a folder on this server until it is on Hugging Face: "main" until then.)
-  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', m.repo === 'kriya-local/rumble-2-flash-web' ? /^([0-9a-f]{40}|REPLACE_WITH_HF_COMMIT_SHA)$/ : /^[0-9a-f]{40}$/, m.repo);
+  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', /^[0-9a-f]{40}$/, m.repo);
   const rev = REVISIONS['onnx-community/moonshine-base-ONNX'];
   assert.deepEqual(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model.onnx`), { repo: 'onnx-community/moonshine-base-ONNX', rev, file: 'onnx/encoder_model.onnx' });
   assert.equal(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/${rev}/config.json`)?.file, 'config.json');

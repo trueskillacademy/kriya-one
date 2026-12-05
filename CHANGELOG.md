@@ -97,8 +97,7 @@
   repo (`kriya-local/rumble-2-flash-web`; web/ names no organisation, `test/brand.test.ts`): the server maps it
   (`UPSTREAM_REPOS` in `server/voicemodels.ts`) and hands the map to browsers in the voice status (`upstream`) for
   their direct fallback (`upstreamUrl` in `web/browservoicelib.js`). With the mirror off, a file the folder lacks is
-  still never downloaded. **Before release:** replace `REPLACE_WITH_HF_COMMIT_SHA` in `REVISIONS` with the model repo's
-  commit SHA.
+  still never downloaded.
 
 ## 0.4.11 (2026-12-04)
 

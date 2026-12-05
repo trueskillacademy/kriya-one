@@ -29,8 +29,8 @@ export const REVISIONS: Record<string, string> = {
   'KittenML/kitten-tts-2-nano': '0843ae614780b04e4260c91b601e374c4b81250d',
   'Zyphra/ZONOS3-Mini': '2921b8821772b0bd10a04456863d21abf9d2f283',
   // 0.4.10 V6 / 0.4.12: Rumble-2-Flash (Reson8, Apache-2.0), converted for the browser by Kriya, on Hugging Face as
-  // UPSTREAM_REPOS says. TODO(rumble hosted): put the model repo's commit SHA here once it is uploaded.
-  'kriya-local/rumble-2-flash-web': 'REPLACE_WITH_HF_COMMIT_SHA',
+  // UPSTREAM_REPOS says (commit of 5 Dec 2026, all 12 files checked against its SHA256SUMS).
+  'kriya-local/rumble-2-flash-web': 'cb585cf0922482bdcc404befc0cc271bdaf929e8',
 };
 
 /**

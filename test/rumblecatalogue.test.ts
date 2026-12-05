@@ -192,7 +192,7 @@ test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2
   else process.env.UPA_HOME = home;
   process.env.KRIYA_MODEL_DIR = MODELS;
   // Hosted: a commit SHA, or the placeholder until the repo is uploaded ("main" is no longer accepted as the pin).
-  assert.match(REVISIONS[ASR_MODELS[RUMBLE]!.repo]!, /^([0-9a-f]{40}|REPLACE_WITH_HF_COMMIT_SHA)$/);
+  assert.match(REVISIONS[ASR_MODELS[RUMBLE]!.repo]!, /^[0-9a-f]{40}$/);
   assert.equal(parseModelPath('/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx')?.file, 'encoder.onnx');
   const r = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx`);
   assert.equal(r.status, 200);
