@@ -164,6 +164,7 @@ as_agent node /opt/upa/docker/seed-claude.mjs "$A/master"
 #    SEC1: the canary credentials file (fake keys) the command jail leaves readable on purpose; the server watches it
 #    and any read is an alert. Only where there is no ~/.aws of the user's own (then that one stays hidden).
 if [ -x /opt/upa/jail/kriya-jail ] && [ ! -e /home/agent/.aws ]; then
+  # shellcheck disable=SC2016 # expanded by the inner sh, as agent
   as_agent sh -c 'umask 077; mkdir -p /home/agent/.aws && : > /home/agent/.aws/.kriya-canary &&
     printf "[default]\naws_access_key_id = AKIA%s\naws_secret_access_key = %s\nregion = us-east-1\n" \
       "$(head -c 8 /dev/urandom | od -An -tx1 | tr -d " \n" | tr a-f A-F)" "$(head -c 30 /dev/urandom | base64 | tr -d "/+=\n")" \
