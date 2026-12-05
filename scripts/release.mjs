@@ -130,6 +130,13 @@ if (!version.includes('-')) {
   const notes = spawnSync('node', [file('scripts/release-notes.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
   if (notes.status !== 0) die(`the release notes aren't ready (docs/WHATS-NEW.md, docs/RELEASING.md "Release notes"):\n${notes.stderr}`);
 }
+// No placeholder pins (scripts/release-pins.mjs: e.g. a model's Hugging Face commit SHA not filled in yet). A dry run
+// only says so, so the gates can rehearse before the upload.
+{
+  const pins = spawnSync('node', [file('scripts/release-pins.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
+  if (pins.status !== 0 && !dry) die(pins.stderr.trim());
+  if (pins.status !== 0) console.log(`(dry run) would stop here: ${pins.stderr.trim()}`);
+}
 const dirty = git('status', '--porcelain').stdout.trim();
 if (dirty && !o['allow-dirty'] && !dry) die(`uncommitted changes (commit them, or --allow-dirty):\n${dirty}`);
 const head = git('rev-parse', '--short', 'HEAD').stdout.trim();

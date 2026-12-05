@@ -47,6 +47,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: $local_ref → $remote_ref: npm run ci:local has not passed for $sha" >&2
     fail=1
   fi
+  # A placeholder pin (scripts/release-pins.mjs) never goes to main or a tag, stamped or not.
+  if git show "$sha:server/voicemodels.ts" 2>/dev/null | sed 's://.*$::' | grep -Eq "['\"\`]REPLACE_WITH_[A-Z0-9_]*['\"\`]"; then
+    echo "pre-push: $local_ref → $remote_ref: server/voicemodels.ts still pins REPLACE_WITH_… (put the published repo's commit SHA there)" >&2
+    fail=1
+  fi
   : "$remote_sha"
 done
 if [ "$fail" = 1 ]; then
