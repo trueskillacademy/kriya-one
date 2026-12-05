@@ -69,6 +69,16 @@ the user (messages, names), not passwords.
   code (never the secret, never for a check). Otherwise the agent hands the browser to the user
   (docs/BROWSER-HANDOFF.md).
 
+## Kriya One: the key apart (0.4.12)
+
+In Kriya One the vault is `data/.one/vault.json` and its key `data/.one/vault.key` (uid 990, 0600): the assistant's
+sessions and every command they run can't read either (the command jail hides `.one` too, docs/kriya-one/COMMAND-JAIL.md),
+but a copy or backup of the data folder carries both. `install.sh --vault-key-dir DIR` (or `KRIYA_ONE_VAULT_KEY_FILE`
+pointing into a mounted folder or a Docker secret) keeps the key elsewhere: on the next start the server copies an
+existing key there (never over a key that is already there), reads it back and only then removes `.one/vault.key`;
+a matching key already there (a Docker secret you made from it) removes the old copy too; a different one is used and
+the old one left as it is, with a line in the log. Upgrades from 0.4.11 without the option change nothing.
+
 ## What it does not protect against (residual risk)
 
 The browser is the tool's Chromium, which runs as the session user `agent`. A session that **deliberately** runs code

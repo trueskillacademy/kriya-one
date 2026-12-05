@@ -621,6 +621,18 @@ Docker Desktop (macOS, Windows) needs host networking turned on (Settings → Re
   (uid 990, mode 0700). The assistant's Claude sessions run as another user and can't read it. Your own host account
   can't read it either: to reset the password, `docker exec -u 0 kriya-one-<name> rm /agent/.one/one.json` and
   restart. That starts the first run again (password, name, voice). Secrets, the logo and the Claude login are kept.
+- **The command jail** (0.4.12): every command the assistant and its workers run (npm install, scripts, builds) runs
+  under Landlock + seccomp: the engines' sign-ins, `.one`, the agent state, the vault, keys and the browser profile are
+  hidden from it, settings/hooks/memory/skills read-only, secret env cleared, the network limited to model APIs,
+  Kriya and package registries; a canary `~/.aws/credentials` raises an alert when read. Settings → Security & logins
+  → Command jail shows it. Details and limits: [COMMAND-JAIL.md](COMMAND-JAIL.md). `KRIYA_JAIL=off` on the container
+  turns it off; `KRIYA_JAIL_PASS_ENV=GH_TOKEN,…` passes chosen secrets to commands; `KRIYA_JAIL_NET=full` opens their
+  network; `KRIYA_JAIL_HOSTS=host,*.domain,…` adds hosts to the allow-list.
+- **The vault key apart**: `install.sh --vault-key-dir DIR` (saved for upgrades) keeps the vault's key in `DIR` on
+  your machine, mounted at `/vault-key`, so a copy of `~/Kriya/<name>/data` alone can't open the vault; an existing
+  key moves there on the next start. With docker run or compose: mount a folder (or a Docker secret file made from
+  `data/.one/vault.key`, read-only) and set `KRIYA_ONE_VAULT_KEY_FILE` to the file in it. Back that folder up on its own:
+  without the key the vault's values can't be opened.
 - The container's firewall closes this machine (except the voice ports you configure) and leaves the local network
   open. Settings → Devices → **Network** opens ports of this machine (closed / a list / all) or closes the LAN too
   (it restarts to apply); `UPA_ALLOW_LAN=0` and `UPA_HOST_PORTS=…` on the container do the same. **Host network**

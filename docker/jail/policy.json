@@ -11,7 +11,7 @@
     "${HOME}/.local/share/code-server/User/globalStorage", "${HOME}/.local/share/keyrings", "${HOME}/.pki",
     "${HOME}/.mozilla", "${HOME}/.config/chromium", "${HOME}/.config/google-chrome",
     "${UPA_HOME}/.one", "${UPA_HOME}/state", "${UPA_HOME}/tool-data", "${UPA_HOME}/.provision",
-    "${UPA_HOME}/master/memory", "/run", "/var/run", "/root"
+    "${UPA_HOME}/master/memory", "/vault-key", "/run", "/var/run", "/root"
   ],
   "readOnly": ["/"],
   "readWrite": ["/tmp", "/var/tmp", "/dev/shm", "${HOME}/.npm", "${HOME}/.cache"],
