@@ -932,6 +932,9 @@ dialog.settings::backdrop { background: rgba(4, 6, 18, 0.55); }
 .cl-list { display: flex; flex-direction: column; gap: 4px; }
 .cl-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.6fr) 32px; gap: 8px; align-items: center; padding: 4px 6px; border-radius: var(--ts-radius-sm); border: 1px solid transparent; transition: background var(--ts-dur-micro) var(--ts-ease-in); }
 .cl-row:nth-child(odd) { background: var(--ts-surface-sunken); }
+.cl-row.cl-row--focus { background: var(--ts-primary-tint); border-color: var(--ts-primary); }
+.cl-focusnote { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 10px; border-radius: var(--ts-radius-sm); background: var(--ts-primary-tint); color: var(--ts-text); }
+.cl-focusnote svg { flex: none; width: 16px; height: 16px; color: var(--ts-primary); }
 .cl-row.hit { background: color-mix(in srgb, var(--ts-amber) 22%, transparent); border-color: var(--ts-amber); }
 .cl-row kbd, .cl-got kbd { font: 600 12px/1.6 var(--mono); padding: 1px 7px; border-radius: var(--ts-radius-xs); border: 1px solid var(--ts-border-strong); background: var(--ts-surface); box-shadow: 0 1px 0 var(--ts-border-strong); }
 .cl-row small { color: var(--ts-text-subtle); font-size: 11px; }

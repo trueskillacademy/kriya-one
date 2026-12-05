@@ -404,6 +404,16 @@ export function downHoldModel(hosts = [], otherLive = false) {
   return norwii ? (other ? 'mixed' : 'norwii') : other ? 'other' : 'unknown';
 }
 
+/**
+ * The saved bindings (indices into `bindings`) that run an action, in either layer: Settings → Clicker highlights them
+ * when the Keyboard shortcuts table's clicker cell opens it (0.4.12 KB2). Talk's second keyboard key (talk2) is Talk;
+ * F8 (global) is the keyboard's, so never one of them.
+ */
+export function clickerRowsFor(action, bindings) {
+  const a = action === 'talk2' ? 'talk' : action;
+  return (bindings ?? []).flatMap((b, i) => (b.action === a && !b.global ? [i] : []));
+}
+
 const GESTURE_LABEL = { press: '', double: 'twice', long: 'held' };
 export const NORWII_DOWN_HOLD = '▼ held (Norwii)';
 /** The dialog's note when the model can't be told. */

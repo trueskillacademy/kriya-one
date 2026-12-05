@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- ⋯ → **Keyboard shortcuts**: each action's clicker buttons now have **change…** (or **add…** when no button runs it),
+  which opens Settings → Clicker with that action's buttons highlighted, or with **Learn a button** already set to that
+  action. Settings → Clicker → **Keyboard shortcuts…** brings you back to the one table of keys and buttons.
+- The shortcut tip ("press Tab to talk and Tab again to send") also counts clicking **Send** with the mouse to send a
+  voice message, not only clicking the mic; one voice message counts once. Still only on a computer with a mouse, at
+  most once a day, with **Don't show again**.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible

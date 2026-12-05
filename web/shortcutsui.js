@@ -3,8 +3,9 @@
 // a clash with another action asks which one keeps it, keys the browser keeps are refused and busy ones warned about
 // (web/shortcuts-map.js check), Default / Clear per row, Reset all. "Same shortcuts in every browser" keeps them on the
 // server (web/shortcuts.js setSync). The clicker's buttons (web/clicker-map.js: single press, double press, held, the
-// implied holds, review mode's layer) are shown read-only: they are learned in Settings → Clicker (Edit clicker
-// buttons…), which already edits them.
+// implied holds, review mode's layer) are edited where they always were, Settings → Clicker: each row's clicker cell
+// has Change… (or Add… when no button runs it) that opens it at that action's buttons, highlighted, or with Learn a
+// button set to that action (0.4.12 KB2). Settings → Clicker → Keyboard shortcuts… comes back here.
 // Talk / send has two rows (KB5): Tab by default, F8 the second key. "F8 only" (accessibility: keyboard and
 // screen-reader users need Tab to move the focus) sets Talk / send to F8 with no second key; Reset all brings Tab back.
 import { ACTIONS as CLICKER_ACTIONS, clickerButtons, downHoldModel, NORWII_DOWN_HOLD_NOTE } from './clicker-map.js';
@@ -22,7 +23,7 @@ const holdModel = () => downHoldModel(hostClickerStatus(), bridgeStatus().state 
 const keys = (c) => (c ? SM.comboKeys(c, { mac: isMac() }).map((k) => h('kbd', { class: 'k-kbd' }, k)) : [h('span', { class: 'ks-none' }, 'Not set')]);
 const actionLabel = (a) => SM.ACTIONS.find(([x]) => x === a)?.[1] ?? CLICKER_ACTIONS.find(([x]) => x === a)?.[1] ?? a;
 
-/** Open the dialog. o = { openClicker() } (Settings → Clicker). */
+/** Open the dialog. o = { openClicker(action?) } (Settings → Clicker, at that action's buttons). */
 export async function openShortcuts(o = {}) {
   let rec = null; // the action being recorded
   const note = h('div', { class: 'ks-notes', role: 'status', 'aria-live': 'polite' });
@@ -88,7 +89,11 @@ export async function openShortcuts(o = {}) {
     return h('tr', { 'data-action': action, class: recording ? 'ks-recording' : null },
       h('th', { scope: 'row' }, h('span', { class: 'ks-act' }, label), sub ? h('small', {}, sub) : null),
       h('td', { class: 'ks-key' }, editable ? (recording ? h('span', { class: 'ks-press' }, 'Press the new keys…', h('small', {}, action === 'cancel' ? 'Click Stop to keep the old one' : 'Esc: keep the old one')) : keys(c)) : h('span', { class: 'ks-none', title: 'Only from the clicker (or the panel itself)' }, '—')),
-      h('td', { class: 'ks-clicker' }, clicker.length ? clicker.map((x) => h('span', { class: 'ks-btn-label' }, x.label, x.review ? h('small', {}, ' in review mode') : null)) : h('span', { class: 'ks-none' }, '—')),
+      h('td', { class: 'ks-clicker' },
+        clicker.length ? clicker.map((x) => h('span', { class: 'ks-btn-label' }, x.label, x.review ? h('small', {}, ' in review mode') : null)) : h('span', { class: 'ks-none' }, '—'),
+        o.openClicker && !recording
+          ? h('button', { type: 'button', class: 'ks-clk', 'aria-label': `${clicker.length ? 'Change the clicker buttons' : 'Add a clicker button'} for ${label} (Settings → Clicker)`, onclick: () => (closeBox(), o.openClicker(editable ? SM.runsAs(action) : action)) }, clicker.length ? 'change…' : 'add…')
+          : null),
       h('td', { class: 'ks-do' }, editable
         ? [
             h('button', { type: 'button', class: `k-btn k-btn--${recording ? 'primary' : 'secondary'} k-btn--sm ks-rec`, 'aria-label': recording ? `Stop recording the key for ${label}` : `Change the key for ${label}`, onclick: () => (recording ? stopRecording() : startRecording(action)) }, recording ? 'Stop' : 'Change'),

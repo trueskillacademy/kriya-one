@@ -17,8 +17,9 @@
 //   - Kept per browser (localStorage upa.shortcuts.map, only what differs from the defaults); "Same shortcuts in every
 //     browser" keeps them on the server too (GET / PUT / DELETE /api/shortcuts, server/shortcuts.ts): every browser
 //     then starts from that copy.
-//   - The nudge (KB3): a desktop (a fine pointer that hovers) where voice messages are started with the mouse three
-//     times in a day gets a small tip, once a day at most, with "Don't show again"; never on a phone or a touch screen.
+//   - The nudge (KB3): a desktop (a fine pointer that hovers) where voice messages are started or sent with the mouse
+//     (Talk, the mic, Send: 0.4.12) three times in a day gets a small tip naming the talk keys as set, once a day at
+//     most, with "Don't show again"; never on a phone or a touch screen. One take counts once.
 import * as SM from './shortcuts-map.js';
 import { setKeyboardHook, clickerKeysAnnounce, clickerTakesKey, isClickerKeyboardKey } from './clicker.js';
 import { panelShown } from './onscreen.js';
@@ -231,12 +232,22 @@ function saveNudge(s) {
 export const isDesktop = () => matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(any-pointer: coarse) and (not (any-pointer: fine))').matches;
 
 let pendingNudge = false;
+let takeCounted = false; // this take already counted for the nudge (started with the mouse, then sent with it)
 /** Voice-only mode is on (web/app/voice-only.js marks the page; not imported: it imports talk.js, which the panel wires to this). */
 const voiceOnlyOn = () => document.documentElement.classList.contains('voice-only-on');
 /** A voice message started by Talk (web/app/talk.js onTalkStart): via 'mouse', 'touch', 'pen', 'keyboard', …. */
 export function noteTalkStart(via) {
+  takeCounted = false;
   if (via === 'keyboard') return noteKey();
-  if (via !== 'mouse' || voiceOnlyOn()) return;
+  noteMouse(via);
+}
+/** The voice message being recorded was sent (web/app/talk.js onTalkSend): with the mouse, it counts (once a take). */
+export function noteTalkSend(via) {
+  if (via !== 'keyboard') noteMouse(via);
+}
+function noteMouse(via) {
+  if (via !== 'mouse' || voiceOnlyOn() || takeCounted) return;
+  takeCounted = true;
   const r = SM.nudgeAfterMouse(nudgeState(), { day: today(), desktop: isDesktop(), hasKey: !!(map.talk || map.talk2) });
   saveNudge(r.state);
   if (r.show) pendingNudge = true;

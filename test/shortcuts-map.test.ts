@@ -246,3 +246,53 @@ describe('the nudge (KB3)', () => {
     assert.equal(M.nudgeAfterMouse(st, env).show, false);
   });
 });
+
+// 0.4.12 upgrade: what a 0.4.11 panel saved (byte for byte, as its save() / saveBindings() / the nudge wrote it) loads
+// unchanged and is written back unchanged: nothing is migrated, nothing reset.
+describe('upgrade from 0.4.11: saved maps load unchanged', () => {
+  const SHORTCUTS_0411 = '{"v":2,"overrides":{"talk":{"key":"F2"},"talk2":null,"reviewmode":{"key":"m","alt":true},"repeat":{"key":"F4"}}}'; // 0.4.11's save()
+  const SERVER_0411 = { overrides: { talk: { key: 'F2' }, talk2: null, repeat: { key: 'F4' } } }; // $UPA_HOME/state/shortcuts.json
+  const CLICKER_0411 = '{"v":3,"bindings":[{"input":{"type":"key","key":"PageUp"},"gesture":"press","action":"prev"},{"input":{"type":"key","key":"PageDown"},"gesture":"double","action":"answer"},{"input":{"type":"key","key":"b"},"gesture":"press","action":"reviewmode","layer":"review"},{"input":{"type":"mouse","button":1},"gesture":"press","action":"talk"}]}';
+  test('a 0.4.11 shortcuts map (localStorage upa.shortcuts.map): the same keys, saved back byte for byte', () => {
+    const s = mem();
+    s.setItem(M.MAP_KEY, SHORTCUTS_0411);
+    const map = M.load(s);
+    assert.equal(map.talk.key, 'F2');
+    assert.equal(map.talk2, null);
+    assert.equal(map.repeat.key, 'F4');
+    assert.deepEqual(map.reviewmode, { key: 'm', alt: true });
+    assert.equal(map.cancel.key, 'Escape', 'untouched actions keep the default');
+    M.save(s, map);
+    assert.equal(s.getItem(M.MAP_KEY), SHORTCUTS_0411);
+  });
+  test('a 0.4.11 synced copy (/api/shortcuts) is current, not migrated', () => {
+    assert.deepEqual(M.cleanSaved(structuredClone(SERVER_0411)), { v: 2, overrides: SERVER_0411.overrides });
+  });
+  test('a 0.4.11 clicker map (localStorage upa.clicker.map): the same buttons, saved back byte for byte', () => {
+    const s = mem();
+    s.setItem(CM.MAP_KEY, CLICKER_0411);
+    const b = CM.loadBindings(s);
+    assert.equal(b.length, 4);
+    CM.saveBindings(s, b);
+    assert.equal(s.getItem(CM.MAP_KEY), CLICKER_0411);
+  });
+  test('a 0.4.11 nudge state ("Don\'t show again", shown today) is kept', () => {
+    const st = { day: '2026-12-04', mouse: 5, shownDay: '2026-12-04', never: true };
+    const r = M.nudgeAfterMouse(structuredClone(st), { day: '2026-12-05', desktop: true, hasKey: true });
+    assert.equal(r.show, false);
+    assert.equal(r.state.never, true);
+  });
+});
+
+// KB2 (0.4.12): the bindings view's clicker column opens Settings → Clicker at that action's buttons.
+describe('the clicker rows for an action (KB2)', () => {
+  test('the learned buttons that run it, in either layer; F8 (global) is the keyboard\'s; Talk\'s second key is Talk', () => {
+    const b = CM.loadBindings(null);
+    const ids = (a: string) => CM.clickerRowsFor(a, b).map((i: number) => `${b[i].input.key ?? b[i].input.button}:${b[i].gesture}${b[i].layer ? `:${b[i].layer}` : ''}`);
+    assert.ok(ids('prev').includes('PageUp:press'));
+    assert.ok(ids('talk').includes('Tab:press'));
+    assert.deepEqual(ids('talk2'), ids('talk'));
+    assert.ok(!CM.clickerRowsFor('talk', b).some((i: number) => b[i].global), 'never the global F8');
+    assert.deepEqual(CM.clickerRowsFor('nope', b), []);
+  });
+});

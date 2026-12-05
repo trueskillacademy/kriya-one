@@ -15,6 +15,10 @@ dialog.k-dialog.ks-dialog { width: min(760px, calc(100vw - 24px)); }
 .ks-btn-label + .ks-btn-label::before { content: "· "; opacity: .6; }
 .ks-btn-label small { font-size: 11px; }
 .ks-none { color: var(--ts-text-subtle); }
+.ks-clicker .ks-clk { display: inline; margin-inline-start: 4px; padding: 2px 4px; min-height: 0; border: 0; background: none; box-shadow: none;
+  color: var(--ts-accent-text); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+.ks-clicker .ks-clk:hover { text-decoration-thickness: 2px; }
+.ks-clicker .ks-clk:focus-visible { outline: 2px solid var(--ts-accent); outline-offset: 1px; border-radius: 4px; }
 .ks-do { white-space: nowrap; text-align: right; }
 .ks-do .k-btn + .k-btn { margin-inline-start: 4px; }
 .ks-recording { background: var(--ts-primary-tint); }
