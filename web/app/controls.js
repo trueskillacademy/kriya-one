@@ -13,7 +13,7 @@ import { onScreen } from '/ui/onscreen.js';
 import { initPhoneKeys } from '/ui/phonekeys.js';
 import { initReview, pointApi } from '/ui/review.js';
 import { comboLabel } from '/ui/shortcuts-map.js';
-import { getShortcuts, initShortcuts, isMac, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
+import { getShortcuts, initShortcuts, isMac, noteTalkSend, noteTalkStart, onShortcuts, talkKeysText } from '/ui/shortcuts.js';
 import { setTalkKeys } from '/ui/composermic.js';
 import { isSpeaking, repeatSpoken, speak, startListening, stopSpeaking, voice } from '/ui/voice.js';
 import { clickerApprove, clickerChanges, initVoiceApprovals } from '/ui/voiceapprove.js';
@@ -31,7 +31,7 @@ import { invalidate } from '/ui/app/render.js';
 import { reviewScroll, scrollEnd, setReviewMode } from '/ui/app/review-mode.js';
 import { openKeyboardShortcuts, settings } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
-import { $talk, cancelTake, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
+import { $talk, cancelTake, onTalkSend, onTalkStart, talkToAssistant, talkToItem, toggleAnswer, toggleTalk } from '/ui/app/talk.js';
 import { setVoiceOnly } from '/ui/app/voice-only.js';
 import { activityBeat } from '/ui/app/timers.js';
 import { playUpdates } from '/ui/app/updates.js';
@@ -133,6 +133,7 @@ export function wireControls() {
     openShortcuts: openKeyboardShortcuts,
   });
   onTalkStart(noteTalkStart);
+  onTalkSend(noteTalkSend);
   // The Talk button's and the mic's tooltips name the keyboard's talk keys as set (KB5: "Tab or F8").
   const talkHint = () => {
     const k = talkKeysText();

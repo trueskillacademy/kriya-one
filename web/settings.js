@@ -5,7 +5,7 @@
 // Every setting saves at once, and says so where it is: a kit status() beside the control ("Saved", or why not). What
 // is drawn again is drawn in place: the focus stays on the control that was used, and nothing else is rebuilt.
 
-import { ACTIONS, actionLabel, createCapture, createGestures, GESTURES, inputId, inputLabel, matchKey, matchMouse } from './clicker-map.js';
+import { ACTIONS, actionLabel, clickerRowsFor, createCapture, createGestures, GESTURES, inputId, inputLabel, matchKey, matchMouse } from './clicker-map.js';
 import { BRIDGE_URL, bridgeSetting, bridgeStatus, clickerPins, clickerStatus, clickerWhere, getBindings, hostClickerStatus, inputOf, noteClickerSeen, onClickerStatus, refreshHostClicker, setBindings, setBridgeSetting, setBridgeToken, setCapture, setClickerPin, setHostAirClick } from './clicker.js';
 import { ORIGIN } from './app/api.js';
 import { openPlayground } from './clickerplay.js';
@@ -169,6 +169,9 @@ export function openSettings(o, tab = 'clicker') {
   dlg?.close();
   let learning = null; // null, 'wait', or { input, gesture }
   let bindings = getBindings();
+  // Opened from the Keyboard shortcuts table's clicker cell (0.4.12 KB2): that action's rows are highlighted, and Learn a
+  // button starts with it chosen.
+  const focusAction = ACTIONS.some(([a]) => a === o.focusAction) ? o.focusAction : null;
   const flashT = new Map();
   const statusEl = h('div', { class: 'cl-status', role: 'status', 'aria-live': 'polite' });
   const listEl = h('div', { class: 'cl-list' });
@@ -266,7 +269,7 @@ export function openSettings(o, tab = 'clicker') {
 
   function paintList() {
     const row = (b, i) =>
-      h('div', { class: 'cl-row', 'data-input': inputId(b.input), 'data-gesture': b.gesture, 'data-layer': layerOf(b) },
+      h('div', { class: focusAction && clickerRowsFor(focusAction, bindings).includes(i) ? 'cl-row cl-row--focus' : 'cl-row', 'data-input': inputId(b.input), 'data-gesture': b.gesture, 'data-layer': layerOf(b), 'data-action': b.action },
         h('span', { class: 'cl-in' }, h('kbd', {}, inputLabel(b.input)), b.global ? h('small', {}, ' from anywhere') : null),
         selectOf(GESTURES.map((g) => [g, GESTURE_LABEL[g]]), b.gesture, (g) => save(bindings.map((x, j) => (j === i ? { ...x, gesture: g } : x)), { b: { ...b, gesture: g }, focus: 0 }), `How ${inputLabel(b.input)} is pressed`),
         selectOf(ACTIONS, b.action, (a) => save(bindings.map((x, j) => (j === i ? { ...x, action: a } : x)), { b: { ...b, action: a }, focus: 1 }), `What ${inputLabel(b.input)} does`),
@@ -334,7 +337,7 @@ export function openSettings(o, tab = 'clicker') {
     }
     const got = learning;
     let gesture = got.gesture;
-    let action = 'talk';
+    let action = focusAction ?? 'talk';
     let lyr = 'global';
     const same = () => bindings.find((b) => inputId(b.input) === inputId(got.input) && b.gesture === gesture && layerOf(b) === lyr);
     const now = h('div', { class: 'small muted' });
@@ -501,15 +504,23 @@ export function openSettings(o, tab = 'clicker') {
   // KB6: the keyboard's keys have their own place (⋯ → Keyboard shortcuts); this section is the clicker's buttons.
   const kbdRow = () => o.shortcuts
     ? h('div', { class: 'cl-kbd set-row' },
-        h('div', {}, h('b', {}, 'Keyboard'), h('div', { class: 'small muted' }, 'The keyboard\'s keys (Tab and F8 talk and send, Ctrl + ← / → for the tabs, Alt + R for review mode …) are in Keyboard shortcuts, also in the ⋯ menu.')),
+        h('div', {}, h('b', {}, 'Keyboard'), h('div', { class: 'small muted' }, 'Every action with its keyboard keys (Tab and F8 talk and send, Ctrl + ← / → for the tabs, Alt + R for review mode …) and these clicker buttons side by side: Keyboard shortcuts, also in the ⋯ menu.')),
         h('button', { type: 'button', onclick: () => (dlg.addEventListener('close', () => o.shortcuts(), { once: true }), dlg.close()) }, icon('keyboard'), 'Keyboard shortcuts…'))
     : null;
+  const focusNote = () => {
+    if (!focusAction) return null;
+    const label = actionLabel(focusAction);
+    return h('p', { class: 'cl-focusnote small', role: 'status' }, icon('presentation'), clickerRowsFor(focusAction, bindings).length
+      ? `${label}: its buttons are highlighted below. Change how they are pressed or what they do, or Learn a button for it.`
+      : `No clicker button runs ${label} yet: Learn a button, press it on the clicker, and ${label} is already chosen.`);
+  };
   const padEl = padSettings();
   const sections = () => [
     h('section', { class: 'set-sec' },
       h('h3', {}, icon('presentation'), 'Clicker'),
       statusEl,
       h('p', { class: 'small muted cl-where' }, `Learn your presenter's buttons (for example a Norwii N9S over Bluetooth): press one, choose what it does, everywhere or only in review mode. ${clickerWhere() === 'staff' ? 'Saved for you: the same buttons in every agent and on the desktop app.' : 'Saved in this browser.'} Press a mapped button any time to see its row light up, or open the Playground to see what each press would do in Normal and Review mode.`),
+      focusNote(),
       learnEl,
       listEl,
       kbdRow(),
@@ -549,6 +560,16 @@ export function openSettings(o, tab = 'clicker') {
     dlg = null;
   });
   dlg.showModal();
+  if (tab === 'clicker' && focusAction) {
+    const first = listEl.querySelector('.cl-row--focus');
+    if (first) {
+      first.scrollIntoView({ block: 'center' });
+      first.querySelectorAll('select')[1]?.focus({ preventScroll: true });
+    } else {
+      learnEl.scrollIntoView({ block: 'center' });
+      learnEl.querySelector('button.primary')?.focus({ preventScroll: true });
+    }
+  }
   if (tab === 'display') body.querySelector('.seg button')?.focus();
   if (tab === 'gamepad') body.querySelector('[data-sec="gamepad"]')?.scrollIntoView({ block: 'start' });
   if (tab === 'voice') {

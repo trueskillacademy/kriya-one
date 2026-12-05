@@ -24,9 +24,9 @@ import { wake } from '/ui/app/wake.js';
 // Voice settings: how recordings upload and spoken replies download. Compressed (Opus) is about a tenth of WAV up
 // and half of MP3 down, for slow connections.
 export const $voiceOpts = document.getElementById('btn-voice-opts');
-export const settings = (tab) => openSettings({ tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)), wake: () => wake.state(), voiceOnly: (on) => setVoiceOnly(on), shortcuts: () => openKeyboardShortcuts() }, tab);
+export const settings = (tab, focusAction) => openSettings({ focusAction, tv: tvOn, setTv, toast, compact: () => compactBar, setCompact: setCompactBar, activity: () => activity, saveActivity: (patch) => api('/api/activity', patch, 'PUT').then((v) => (gotActivity(v), v)), wake: () => wake.state(), voiceOnly: (on) => setVoiceOnly(on), shortcuts: () => openKeyboardShortcuts() }, tab);
 /** ⋯ / the sliders menu / Settings → Clicker → Keyboard shortcuts (web/shortcutsui.js; KB6: its own place, for everyone). */
-export const openKeyboardShortcuts = () => void openShortcuts({ openClicker: () => settings('clicker') });
+export const openKeyboardShortcuts = () => void openShortcuts({ openClicker: (action) => settings('clicker', action) });
 let voMenu = null;
 function closeVoiceOpts() {
   voMenu?.remove();

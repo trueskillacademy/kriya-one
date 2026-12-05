@@ -37,12 +37,13 @@ api · dom · state
 | [cues.js](cues.js) | `sent()` and the cues after a send (`landed`, `turnStarted`), the bell button (`setBeeps`) | dom, timers |
 | [idle.js](idle.js) | input as activity (`markActive`, `watchFrame`), the focus taken back when idle (`focusSink`) | dom, timers |
 | [approvals.js](approvals.js) | `tapDecide()` (a decision on the panel's own card or bar), `pendingApprovals()` | api, cues, state |
-| [composer.js](composer.js) | the message box, Send (it also sends a take being recorded: Settings → Voice), attachments and their uploads, `tryPrompt` | api, cues, dom, layout, state |
+| [via.js](via.js) | what pressed a voice button (`viaOf`: mouse, touch, pen, keyboard), for the shortcut tip | – |
+| [composer.js](composer.js) | the message box, Send (it also sends a take being recorded: Settings → Voice), attachments and their uploads, `tryPrompt` | api, cues, dom, layout, state, via |
 | [read-aloud.js](read-aloud.js) | which new messages this tab speaks (`speakNew`), the early SAY line (`speakEarly`) | api, cues, dom, state |
 | [wake.js](wake.js) | keep the screen awake (Screen Wake Lock, `web/wakelock.js`) while a take, a reply or a voice turn runs, and a while after the last tap | state |
 | [updates.js](updates.js) | background updates: the pill, play / dismiss, auto-play, `reportActive` | api, cues, dom, render, state |
 | [status-dot.js](status-dot.js) | the status dot (`renderBlob`) | approvals, dom, state |
-| [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen; the shared voice actions (`toggleTalk`, `toggleAnswer`, `startTake`, `sendTake`, `cancelTake`, `onTalkStart`; `voiceActions` = start, send, cancel, toggle as their aliases, also `window.kriyaVoice`) the keyboard shortcuts, the composer's Send and voice-only mode call | api, composer, cues, dom, state |
+| [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen; the shared voice actions (`toggleTalk`, `toggleAnswer`, `startTake`, `sendTake`, `cancelTake`, `onTalkStart`, `onTalkSend`; `voiceActions` = start, send, cancel, toggle as their aliases, also `window.kriyaVoice`) the keyboard shortcuts, the composer's Send and voice-only mode call | api, composer, cues, dom, state, via |
 | [canvas.js](canvas.js) | the tabs, the item on screen (`frame`), its bar and approval bar, `focusItem`, `setView`, `step`, a page's `UPA.decide`, the splitter; the view registry (`registerView`) and review mode's hooks (`registerReviewUi`) | api, approvals, composer, cues, dom, idle, layout, render, state, status-dot |
 | [terminal.js](terminal.js) | the Terminal view; the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
 | [tools.js](tools.js) | the Tools view | canvas, dom, state |

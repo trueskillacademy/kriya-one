@@ -446,6 +446,48 @@ describe('⋯ → Keyboard shortcuts (KB1, KB2)', { skip }, () => {
     await close();
   });
 
+  test('0.4.12 KB2: a clicker cell opens Settings → Clicker at that action\'s buttons; one with none starts Learn with it chosen', { timeout: 60_000 }, async () => {
+    await open();
+    await page.locator('dialog.ks-dialog tr[data-action="prev"] button.ks-clk').click();
+    const set = page.locator('dialog.settings');
+    await set.waitFor();
+    assert.equal(await page.locator('dialog.ks-dialog').count(), 0, 'the table closed');
+    const hit = set.locator('.cl-row.cl-row--focus');
+    await hit.first().waitFor();
+    assert.deepEqual(await hit.evaluateAll((rows) => [...new Set(rows.map((r) => (r as HTMLElement).dataset.action))]), ['prev']);
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.cl-row--focus')), true, 'the focus is on its row');
+    if (SHOTS) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate((t) => (window as any).TSKit?.setMode?.(t), theme);
+        await sleep(200);
+        await set.screenshot({ path: path.join(SHOTS, `bindings-clicker-focus-${theme}.png`) });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.evaluate(() => (window as any).TSKit?.setMode?.('system'));
+    }
+    // Back to the one table from there (Settings → Clicker → Keyboard shortcuts…).
+    await set.locator('.cl-kbd button').click();
+    await page.locator('dialog.ks-dialog').waitFor();
+    // Review mode has no clicker button by default: its cell offers to add one.
+    const add = page.locator('dialog.ks-dialog tr[data-action="reviewmode"] button.ks-clk');
+    assert.match(await add.innerText(), /add/i);
+    await add.click();
+    await set.waitFor();
+    assert.match(await set.locator('.cl-focusnote').innerText(), /Review mode/);
+    await set.locator('.cl-learn button', { hasText: 'Learn a button' }).click();
+    await page.keyboard.press('F9');
+    const what = set.locator('.cl-got select[aria-label="What it does"]');
+    await what.waitFor();
+    assert.equal(await what.inputValue(), 'reviewmode', 'the action is already chosen');
+    await set.locator('.cl-learn button', { hasText: 'Cancel' }).click();
+    await page.keyboard.press('Escape');
+    await set.waitFor({ state: 'detached' });
+    // A press on the learn screen is a clicker's (this browser has "seen" one): forget it for the tests after this.
+    await page.evaluate(() => localStorage.removeItem('upa.clicker.seen'));
+    await reopen(page);
+  });
+
   test('the Norwii\'s ▼ hold (Kriya Host: review mode) shows under Review mode, not Cancel; unknown clicker: a note', { timeout: 60_000 }, async () => {
     const row = (a: string) => page.locator(`dialog.ks-dialog tr[data-action="${a}"] .ks-clicker`);
     const note = page.locator('dialog.ks-dialog .ks-holdnote');
@@ -530,6 +572,36 @@ describe('⋯ → Keyboard shortcuts (KB1, KB2)', { skip }, () => {
     await reopen(page);
   });
 
+  test('0.4.12 upgrade: a 0.4.11 browser (its shortcuts, clicker map, tip state) and a 0.4.11 synced copy load unchanged', { timeout: 60_000 }, async () => {
+    // As 0.4.11 wrote them: localStorage (web/shortcuts-map.js save, web/clicker-map.js saveBindings, the nudge) and
+    // $UPA_HOME/state/shortcuts.json (server/shortcuts.ts write).
+    const SHORTCUTS = '{"v":2,"overrides":{"talk":{"key":"F2"},"talk2":null,"reviewmode":{"key":"m","alt":true},"repeat":{"key":"F4"}}}';
+    const CLICKER = '{"v":3,"bindings":[{"input":{"type":"key","key":"PageUp"},"gesture":"press","action":"prev"},{"input":{"type":"key","key":"PageDown"},"gesture":"press","action":"next"},{"input":{"type":"key","key":"Tab"},"gesture":"press","action":"talk"},{"input":{"type":"key","key":"F8"},"gesture":"press","action":"talk","global":true}]}';
+    const NUDGE = '{"day":"2026-12-04","mouse":4,"shownDay":"2026-12-04","never":true}';
+    await page.evaluate(([a, b, c]) => (localStorage.setItem('upa.shortcuts.map', a), localStorage.setItem('upa.clicker.map', b), localStorage.setItem('upa.shortcuts.nudge', c)), [SHORTCUTS, CLICKER, NUDGE]);
+    await reopen(page);
+    const m = await page.evaluate(async () => (await import('/ui/shortcuts.js' as any)).getShortcuts());
+    assert.equal(m.talk.key, 'F2');
+    assert.equal(m.talk2, null);
+    assert.deepEqual(m.reviewmode, { key: 'm', alt: true });
+    assert.equal(m.repeat.key, 'F4');
+    await open();
+    const row = (a: string) => page.locator(`dialog.ks-dialog tr[data-action="${a}"]`);
+    assert.match(await row('talk').locator('.ks-key').innerText(), /F2/);
+    assert.match(await row('reviewmode').locator('.ks-key').innerText(), /Alt[\s\S]*M/);
+    assert.match(await row('next').locator('.ks-clicker').innerText(), /PageDown/);
+    await close();
+    assert.deepEqual(await page.evaluate(() => ['upa.shortcuts.map', 'upa.clicker.map', 'upa.shortcuts.nudge'].map((k) => localStorage.getItem(k))), [SHORTCUTS, CLICKER, NUDGE], 'nothing rewritten');
+    // A 0.4.11 synced copy on the server: every browser starts from it, as before.
+    fs.writeFileSync(path.join(HOME, 'state', 'shortcuts.json'), `${JSON.stringify({ v: 2, overrides: { repeat: { key: 'F6' } }, at: '2026-12-04T10:00:00.000Z' }, null, 2)}\n`);
+    await reopen(page);
+    await until('the synced copy', () => page.evaluate(async () => (await import('/ui/shortcuts.js' as any)).getShortcuts().repeat?.key === 'F6'));
+    assert.equal(await page.evaluate(async () => (await import('/ui/shortcuts.js' as any)).syncOn()), true);
+    fs.rmSync(path.join(HOME, 'state', 'shortcuts.json'));
+    await page.evaluate(() => ['upa.shortcuts.map', 'upa.clicker.map', 'upa.shortcuts.nudge'].forEach((k) => localStorage.removeItem(k)));
+    await reopen(page);
+  });
+
   test('the same shortcuts in every browser: synced to the server', { timeout: 60_000 }, async () => {
     await open();
     await page.locator('dialog.ks-dialog tr[data-action="repeat"] button.ks-rec').click();
@@ -584,6 +656,29 @@ describe('the nudge (KB3)', { skip }, () => {
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('upa.shortcuts.nudge') ?? '{}').never), true);
     await mouseTakes(page, 3);
     assert.equal(await page.locator('.ks-nudge:popover-open').count(), 0);
+  });
+
+  test('0.4.12 KB3: the mouse on Send counts too (a take started otherwise, sent with the mouse); a take counts once', { timeout: 90_000 }, async () => {
+    await page.evaluate(() => localStorage.removeItem('upa.shortcuts.nudge'));
+    const sendTakes = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        await page.evaluate(() => (window as any).kriyaVoice.start('other'));
+        await until('recording', async () => (await voiceState()) === 'rec');
+        await recorded();
+        await page.click('#send');
+        await until('sent', async () => (await voiceState()) !== 'rec');
+        await settle();
+      }
+    };
+    await sendTakes(2);
+    assert.equal(await page.locator('.ks-nudge:popover-open').count(), 0, 'not after two');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('upa.shortcuts.nudge') ?? '{}').mouse), 2, 'one per take');
+    await sendTakes(1);
+    const tip = page.locator('.ks-nudge:popover-open');
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /Tab/);
+    await tip.locator('.ks-nudge-x').click();
+    await tip.waitFor({ state: 'hidden' });
   });
 
   test('never on a phone (touch)', { timeout: 90_000 }, async () => {
