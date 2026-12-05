@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The assistant's web browser runs as its own user with no debugging port. The commands an assistant runs can't
+  read its cookies and sign-ins or take it over, and the vault's read-back gap is closed. Existing sign-ins move over
+  by themselves on the first start.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible
