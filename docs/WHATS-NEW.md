@@ -10,6 +10,16 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.13 (2026-12-05)
+
+> Hotfix: Kriya Host guard on bubblewrap. Jobs start again on Linux machines that use bubblewrap (Debian, Fedora, Arch, and Ubuntu with bubblewrap allowed), with or without Docker.
+
+### Security
+
+- **Kriya Host's guard works again on bubblewrap machines**: in 0.4.12 every job there stopped before it ran (with
+  Docker installed, with Allow everything and the "model" network, or in guarded mode). Docker's socket stays hidden
+  from a job unless you approved Docker for it.
+
 ## 0.4.12 (2026-12-05)
 
 > A secrets guard (commands jailed, the browser isolated, approvals that can't be forged), an assistant that searches its past conversations, auto-compaction that keeps up, pop-ups and payment frames in the browser, and Rumble-2-Flash from Hugging Face.

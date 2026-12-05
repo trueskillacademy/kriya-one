@@ -57,7 +57,7 @@ after(() => {
 
 test('/healthz names the agent', async () => {
   const r = await fetch(`${BASE}/healthz`);
-  assert.deepEqual(await r.json(), { ok: true, agent: AGENT, version: '0.4.12', master: 'stopped' });
+  assert.deepEqual(await r.json(), { ok: true, agent: AGENT, version: '0.4.13', master: 'stopped' });
 });
 
 test('the password comes from the secrets file and the cookie is per agent', async () => {

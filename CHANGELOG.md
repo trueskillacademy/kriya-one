@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.4.13 (2026-12-05)
+
+Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.
+
+### Kriya Host
+
+- **Jobs start again on Linux machines that use bubblewrap** (Debian, Fedora, Arch, openSUSE, and Ubuntu where
+  bubblewrap is allowed). In 0.4.12 the guard stopped every job before it ran on these machines:
+  - With Docker installed, the guard failed with "bwrap: Can't create file at /var/run/docker.sock". Blocked files
+    such as Docker's socket are now covered at their real path, so `/var/run/docker.sock` and `/run/docker.sock` are
+    both hidden from a job without a Docker approval, and both reach Docker with one.
+  - With **Allow everything** and the network set to "model", the guard's proxy socket couldn't be created in the
+    machine's `/run` ("Permission denied"). It is now in the job's own `/tmp`.
+  - In guarded mode, `/bin`, `/lib`, `/lib64` and `/sbin` (links into `/usr` on current distributions) were missing
+    in the sandbox, so no program could start. The links are now there.
+- Machines on Landlock (Ubuntu with its default AppArmor settings) and macOS were not affected.
+
 ## 0.4.12 (2026-12-05)
 
 A secrets guard: every command the assistant and its workers run is jailed away from your sign-ins, keys, vault and

@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.12](https://img.shields.io/badge/version-0.4.12-informational)](CHANGELOG.md)
+[![Version 0.4.13](https://img.shields.io/badge/version-0.4.13-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,13 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.12
+## What's new in 0.4.13
 
-- **The command jail**: every command the assistant and its workers run can't see your sign-ins, keys, vault or browser profile, can't change the assistant's settings, memory or approvals, and reaches only model APIs and package registries. Settings → Security & logins → **Command jail** shows it is on.
-- **The web browser runs as its own user**, with no debugging port: commands can't read its cookies or take it over. Your existing sign-ins move over by themselves.
-- **Approvals can't be forged**: the assistant's engines can no longer read or change Kriya's own state; their session keys are replaced once after the update.
-- Settings → Secrets: each secret has **Commands may use this**, off until you tick it (for example `GH_TOKEN` for `git push`).
-- **The assistant remembers past conversations**: chats are kept before a compaction, and the assistant searches them together with its memory, by words and by meaning. Your existing memory is indexed in the background, unchanged.
-- **Auto-compaction keeps up while the assistant is busy**, even with an approval waiting; the context % in the top bar says when it compacts and turns amber from that level.
-- **Pop-ups and new tabs** show in the browser's live view as they open, with a small tab strip; the view goes back to the page when a pop-up closes.
+- **Kriya Host's guard works again on bubblewrap machines**: in 0.4.12 every job there stopped before it ran (with Docker installed, with Allow everything and the "model" network, or in guarded mode). Docker's socket stays hidden from a job unless you approved Docker for it.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.12 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.12) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.13 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.13) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
