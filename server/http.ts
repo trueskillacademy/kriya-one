@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { aboutView } from './about.ts';
 import { ensureApp, proxy } from './apps.ts';
+import { userToolJail } from './jail.ts';
 import { brandRoute, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
 import * as help from './help.ts';
@@ -554,7 +555,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     res.setHeader('content-security-policy', canvasCsp({}, side === 'panel', v?.outside));
     if (!v) throw new HttpError(404, 'no such canvas version');
     if (v.backend) {
-      const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` });
+      const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` }, {}, { rw: [v.dir] });
       return proxy(req, res, port, m[3] + url.search);
     }
     const f = inside(v.dir, decodeURIComponent(m[3]));
@@ -575,7 +576,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // On the panel's own port (the canvas origin didn't answer the panel) it can't start: a page that says so.
     if (tool.slug === vscode.SLUG && tool.source === 'builtin') return side === 'panel' ? vscode.needsCanvasOrigin(res, url.searchParams.get('kriya-why')) : vscode.serve(req, res, m[2] + url.search);
     if (tool.app.start) {
-      const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` });
+      const port = await ensureApp(`tool-${tool.slug}`, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` }, {}, userToolJail(tool));
       return proxy(req, res, port, m[2] + url.search);
     }
     const f = inside(path.join(tool.dir, tool.app.static ?? 'app'), decodeURIComponent(m[2]));

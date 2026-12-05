@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { SessionView } from './bus.ts';
 import { configToml, followTurn, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
@@ -132,6 +133,8 @@ export class CodexSession {
           UPA_TOKEN: this.token,
           UPA_HOME: paths.home,
           CODEX_HOME: this.home,
+          // SEC1: Codex runs commands in the user's shell: the command jail (and agent's login shell in the image).
+          ...jailEnv(spec),
           // An open-source engine: its endpoint's key (never in config.toml).
           ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
         }, cmd, file('env'));

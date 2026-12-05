@@ -5,6 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { apiUrl, paths } from './config.ts';
+import { jailBin, jailStatus } from './jail.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
@@ -54,7 +55,17 @@ async function waitForPort(port: number, app: App, timeoutMs: number) {
 }
 
 /** Start (once) the backend for `key` and return its port. */
-export async function ensureApp(key: string, script: string, env: Record<string, string> = {}, hidden: Record<string, string> = {}): Promise<number> {
+/**
+ * SEC1: an app backend the assistant wrote (a canvas item's, a user tool's) runs in the command jail: `rw` its own
+ * folder, `own` its data folder under the hidden tool-data/; the env this server passes it on purpose (its secrets,
+ * services) kept. Its network stays open (it serves the panel and calls the APIs its manifest names).
+ */
+export interface AppJail {
+  rw: string[];
+  own?: string[];
+}
+
+export async function ensureApp(key: string, script: string, env: Record<string, string> = {}, hidden: Record<string, string> = {}, jail?: AppJail): Promise<number> {
   const running = apps.get(key);
   if (running && !running.exited) {
     running.lastUsed = Date.now();
@@ -68,7 +79,19 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   // It runs as the session user (safeenv.asSessionUser), like the code that wrote it.
   // `hidden` (settings a caller wants kept off the command line) is kept apart from UPA_TOOL_ENV only by name: it
   // reaches the backend the same way, in its environment through sudo, never a command line.
-  const c = asSessionUser('bash', [script], { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden });
+  const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
+  const jailed = jail && jailStatus().on;
+  for (const d of (jailed && jail.own) || []) fs.mkdirSync(d, { recursive: true });
+  const c = jailed
+    ? asSessionUser(jailBin(), ['run', '--', 'bash', script], {
+        ...base,
+        KRIYA_JAIL_RW: jail.rw.join(':'),
+        KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
+        KRIYA_JAIL_NET: 'full',
+        KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden)].join(','),
+        KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
+      })
+    : asSessionUser('bash', [script], base);
   const proc = spawn(c.file, c.args, {
     cwd: path.dirname(script),
     env: c.env,

@@ -66,6 +66,10 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
                        http://10.0.0.20:11434 (localhost: this machine; its port is opened in the firewall)
   --model NAME         that model's name, e.g. qwen3-coder:30b (default: the first it lists). The setup page opens
                        on Local model with them filled in; an API key, if it needs one, goes in there
+  --vault-key-dir DIR  keep the vault's key in DIR on this machine (mounted at /vault-key), apart from the data folder,
+                       so a copy or backup of ~/Kriya/NAME/data alone can't open the vault. An existing key moves there
+                       on the next start (saved: upgrades keep it; back DIR up separately). Default: the key stays in
+                       the data folder (data/.one/vault.key), as before
   --no-open            don't open the browser
   --no-shortcut        no shortcut on the desktop and in the app list (default: one, "Kriya One" or "Kriya One
                        (Therapist)", that opens it; it removes its desktop copy once the app is installed). Saved:
@@ -904,6 +908,7 @@ save_env() {
       echo "KRIYA_ONE_HTTPS=${HTTPS:-$HTTPS_SAVED}"
       echo "KRIYA_ONE_HTTPS_URL=$HTTPS_URL"
       echo "KRIYA_ONE_SHORTCUT=${SHORTCUT:-1}"
+      echo "KRIYA_ONE_VAULT_KEY_DIR=${VAULT_KEY_DIR:-}"
     } >"$ENVFILE.tmp"
   )
   chmod 600 "$ENVFILE.tmp"
@@ -937,6 +942,7 @@ load_env() {
       KRIYA_ONE_HTTPS) [ -n "$HTTPS_SAVED" ] || HTTPS_SAVED=$_v ;;
       KRIYA_ONE_HTTPS_URL) [ -n "$HTTPS_URL" ] || HTTPS_URL=$_v ;;
       KRIYA_ONE_SHORTCUT) [ -n "${SHORTCUT:-}" ] || SHORTCUT=$_v ;;
+      KRIYA_ONE_VAULT_KEY_DIR) [ -n "${VAULT_KEY_DIR:-}" ] || VAULT_KEY_DIR=$_v ;;
     esac
   done <"$ENVFILE"
   # Saved before 0.4.2 (no KRIYA_ONE_SHARED_DIR): /shared stays the common ~/Kriya/shared it always was, on the
@@ -1025,6 +1031,11 @@ create_container() {
     [ -z "$_mp" ] || [ "$NETWORK" = host ] || set -- "$@" -e UPA_HOST_PORTS="$_mp"
   fi
   set -- "$@" -v "$KDIR/$NAME/data:/agent" -v "$KDIR/$NAME/home:/home/agent" -v "$SHARED_DIR:/shared"
+  # SEC1: the vault's key apart from the data folder (server/onevault.ts moves an existing one there on start).
+  if [ -n "${VAULT_KEY_DIR:-}" ]; then
+    (umask 077; mkdir -p "$VAULT_KEY_DIR") || die "can't make $VAULT_KEY_DIR (--vault-key-dir)"
+    set -- "$@" -v "$VAULT_KEY_DIR:/vault-key" -e KRIYA_ONE_VAULT_KEY_FILE=/vault-key/vault.key
+  fi
   _roots=/shared
   _old_ifs=$IFS; IFS='|'
   for _e in $SHARES; do
@@ -2442,7 +2453,7 @@ main() {
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
-      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--model-url|--model|--display-name|--accent|--brand|--public-url)
+      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--model-url|--model|--display-name|--accent|--brand|--public-url|--vault-key-dir)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --display-name) DISPLAY_NAME=$(check_display "$2") || die "$DISPLAY_NAME"; DISPLAY_SET=1 ;;
@@ -2462,6 +2473,7 @@ main() {
           --network) NETWORK="$2" ;;
           --bind) BIND="$2" ;;
           --https) HTTPS="$2" ;;
+          --vault-key-dir) case "$2" in /*) VAULT_KEY_DIR="$2" ;; *) VAULT_KEY_DIR="$(pwd)/$2" ;; esac ;;
           --engine) case "$2" in colima|docker|apple) ENGINE_KIND="$2" ;; *) die "--engine: colima (default on macOS) or apple" ;; esac ;;
         esac
         shift 2 ;;

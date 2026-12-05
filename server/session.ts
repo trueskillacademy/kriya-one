@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
+import { claudeDenyRules, jailEnv, jailStatus } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -122,7 +123,7 @@ export function skillsPluginDir(): string | null {
 }
 
 /** The claude command line of a session (its settings and MCP config in `dir`). */
-export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null }): string[] {
+export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean }): string[] {
   return [
     config.claudeBin,
     '--model', spec.model,
@@ -131,6 +132,10 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
     '--settings', path.join(o.dir, 'settings.json'),
     '--mcp-config', path.join(o.dir, 'mcp.json'),
     '--strict-mcp-config',
+    // SEC1: with the command jail on, a work folder's own .claude/settings*.json (a cloned repo's hooks, or one a
+    // command planted: the jail can't protect a file that doesn't exist yet in a writable folder) is not loaded;
+    // Kriya's settings come from --settings, which this keeps.
+    ...(o.jailed ? ['--setting-sources', 'user'] : []),
     '--name', spec.label,
     ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
     // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
@@ -232,7 +237,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on ? claudeDenyRules() : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
@@ -274,7 +279,7 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir() });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on });
     const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
     await newSession(this.tmuxName, spec.cwd, {
       // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
@@ -290,6 +295,8 @@ export class Session {
       COLORTERM: 'truecolor',
       // Inline renderer: output scrolls into tmux history, so the Terminal view can show it.
       CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
+      // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
+      ...jailEnv(spec),
       ...extra,
     }, cmd, path.join(this.dir, 'env'));
     store.update(() => (rec.configHash = hash));

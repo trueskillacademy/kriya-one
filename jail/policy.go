@@ -166,7 +166,15 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 		}
 	}
 	pl.RW = uniq(rw)
-	for _, d := range expandAll(p.EngineScratch, env) {
+	// KRIYA_JAIL_OWN: a tool backend's own data folder (tool-data/<slug>), granted although tool-data is hidden;
+	// set by the server only (a nested jail can't widen what the outer one allows).
+	scratch := expandAll(p.EngineScratch, env)
+	for _, d := range strings.Split(env["KRIYA_JAIL_OWN"], ":") {
+		if d = strings.TrimSpace(d); d != "" && filepath.IsAbs(d) {
+			scratch = append(scratch, filepath.Clean(d))
+		}
+	}
+	for _, d := range scratch {
 		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
 			if r, err := filepath.EvalSymlinks(d); err == nil && r == d {
 				pl.Scratch = append(pl.Scratch, d)

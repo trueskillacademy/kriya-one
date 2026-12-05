@@ -1169,6 +1169,8 @@ async function view() {
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: await enginesView(), localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
     voice: { mode: s.voice.mode, effective: browserVoice() ? 'browser' : s.voice.mode === 'unset' ? 'servers' : s.voice.mode, fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) }, mirror: voiceModels.mirrorView(browserVoice()), revisions: voiceModels.REVISIONS },
     secrets: Object.keys(readSecrets()).sort(),
+    // SEC1: is the command jail on (Settings → Security & logins → Command jail).
+    jail: (await import('./jail.ts')).jailStatus(),
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),

@@ -62,6 +62,19 @@ if [ ! -e "$A/state/.group-shared" ]; then
   touch "$A/state/.group-shared"
 fi
 umask 002
+#    SEC1: the vault key kept apart (install.sh --vault-key-dir mounts a host folder at /vault-key and sets
+#    KRIYA_ONE_VAULT_KEY_FILE): that folder is the server's alone, so it can move an existing key there
+#    (server/onevault.ts moveKeyApart). A Docker secret (/run/secrets/…) is read-only: left as it is.
+if [ -n "${KRIYA_ONE_VAULT_KEY_FILE:-}" ]; then
+  kd=$(dirname "$KRIYA_ONE_VAULT_KEY_FILE")
+  case "$kd" in
+    /run/secrets|/run/secrets/*) ;;
+    *) if [ -d "$kd" ] && [ ! -L "$kd" ] && [ "$kd" != / ] && [ "$kd" != "$A" ]; then
+         own upa:agent "$kd" && chmod 0700 "$kd"
+         if [ -f "$KRIYA_ONE_VAULT_KEY_FILE" ] && [ ! -L "$KRIYA_ONE_VAULT_KEY_FILE" ]; then own upa:agent "$KRIYA_ONE_VAULT_KEY_FILE" && chmod 0600 "$KRIYA_ONE_VAULT_KEY_FILE"; fi
+       fi ;;
+  esac
+fi
 
 # 4. Which host ports this agent may reach.
 #    Kriya One (KRIYA_MODE=one, no launchpad): the host is closed unless UPA_HOST_PORTS says otherwise, the LAN open
@@ -148,6 +161,14 @@ done
 
 # 7. Skip Claude Code's first-run screens (onboarding, trusting the master's folder).
 as_agent node /opt/upa/docker/seed-claude.mjs "$A/master"
+#    SEC1: the canary credentials file (fake keys) the command jail leaves readable on purpose; the server watches it
+#    and any read is an alert. Only where there is no ~/.aws of the user's own (then that one stays hidden).
+if [ -x /opt/upa/jail/kriya-jail ] && [ ! -e /home/agent/.aws ]; then
+  as_agent sh -c 'umask 077; mkdir -p /home/agent/.aws && : > /home/agent/.aws/.kriya-canary &&
+    printf "[default]\naws_access_key_id = AKIA%s\naws_secret_access_key = %s\nregion = us-east-1\n" \
+      "$(head -c 8 /dev/urandom | od -An -tx1 | tr -d " \n" | tr a-f A-F)" "$(head -c 30 /dev/urandom | base64 | tr -d "/+=\n")" \
+      > /home/agent/.aws/credentials && chmod 0644 /home/agent/.aws/credentials' || log "canary: can't make ~/.aws/credentials"
+fi
 #    Modern Web Guidance (when the image has it: docker/one.Dockerfile): the browser-support target of web work, for
 #    its CLI, in the agent's ~/.mwgrc. Written once; the user's own file, and a project's own .mwgrc, win.
 if command -v modern-web-guidance >/dev/null && [ ! -e /home/agent/.mwgrc ]; then

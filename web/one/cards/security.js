@@ -1,5 +1,5 @@
 // Kriya One → Settings → Security & logins: the password, and the secrets for tools and the assistant's shell.
-import { confirm } from '../../kit/kit.js';
+import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, msg, pwEye, say } from '../ui.js';
@@ -41,10 +41,29 @@ export function secretsCard() {
     'form',
     { class: 'card', onsubmit: (e) => (e.preventDefault(), busy($add, async () => { try { const name = $n.value.trim(); await api('/api/one/secrets', { name, value: $v.value }, 'PUT'); $n.value = $v.value = ''; await reload(); render(); say($m, `Saved ${name}. Its value is never shown again.`, 'ok'); } catch (err) { say($m, err.message, 'err'); } })) },
     h('h2', {}, 'Secrets'),
-    h('p', { class: 'muted small' }, 'For tools and the assistant’s shell (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat.'),
+    h('p', { class: 'muted small' }, 'For tools (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat. With the command jail on, commands the assistant runs don’t get them either.'),
     S.secrets.length ? h('ul', { class: 'list' }, S.secrets.map((n) => h('li', { 'data-key': n }, h('code', {}, n), h('button', { type: 'button', class: 'danger', 'data-act': 'remove-secret', onclick: (e) => remove(n, e.currentTarget) }, 'Remove')))) : h('p', { class: 'muted small' }, 'No secrets yet.'),
     h('div', { class: 'grid2' }, $n, $v),
     h('div', { class: 'row' }, $add),
     $m,
+  );
+}
+
+/** SEC1: what the command jail says (server/jail.ts jailStatus): on (green), off on purpose or unavailable (red). */
+export function jailState(j) {
+  if (!j || !j.wanted) return { state: 'off', label: 'Command jail: off', tone: 'down', line: j?.reason ? `Off: ${j.reason}.` : 'Off.' };
+  if (!j.on) return { state: 'unavailable', label: 'Command jail: unavailable', tone: 'down', line: `Unavailable: ${j.reason || 'this kernel can’t jail commands'}. Commands the assistant runs can read the engines’ sign-ins.` };
+  return { state: 'on', label: j.network ? 'Command jail: on' : 'Command jail: on (network open)', tone: j.network ? 'ok' : 'warn', line: j.reason || `Landlock ABI ${j.abi}: sign-ins, Kriya’s state, keys and the browser profile hidden; settings, hooks and memory read-only; network through the allow-list.` };
+}
+
+export function jailCard() {
+  const s = jailState(S.jail);
+  return h(
+    'div',
+    { class: 'card', 'data-jail': s.state },
+    h('h2', {}, 'Command jail'),
+    h('p', {}, h('span', { 'data-jail-badge': s.state }, chip(s.label, s.tone, { dot: true }))),
+    h('p', { class: 'muted small' }, s.line),
+    h('p', { class: 'muted small' }, 'Every command the assistant and its workers run (npm install, scripts, builds) runs jailed: it can write only its job folder, /shared and temporary files. The engines themselves still sign in and refresh as before.'),
   );
 }

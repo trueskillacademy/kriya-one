@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureApp, stopApp } from './apps.ts';
 import { paths } from './config.ts';
 import { enqueue } from './inbox.ts';
+import { userToolJail } from './jail.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
 
@@ -245,7 +246,7 @@ async function checkApp(tool: Tool): Promise<string | null> {
   if (!tool.app?.start) return null;
   const key = `check-${tool.slug}`;
   try {
-    await ensureApp(key, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` });
+    await ensureApp(key, path.join(tool.dir, tool.app.start), { ...toolSecrets(tool), ...toolServices(tool), UPA_TOOL_DIR: tool.dir, UPA_BASE: `/tools/${tool.slug}/app/` }, {}, userToolJail(tool));
     return null;
   } catch (e) {
     return `its app backend: ${(e as Error).message}`;
