@@ -395,11 +395,16 @@ async function main() {
     ws.close();
     // 0.4.12: Settings → Security & logins: the Command jail card (on where the server finds a working kriya-jail:
     // KRIYA_JAIL=on KRIYA_JAIL_BIN=<a built jail/>) and Secrets with "Commands may use this", light and dark.
-    await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name: 'GH_TOKEN', value: 'demo-not-a-real-token' }) });
-    await post('/api/one/secrets/commands', { name: 'GH_TOKEN', on: true }).catch(() => {});
-    await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name: 'NEWSLETTER_API_KEY', value: 'demo' }) });
+    const putSecret = async (name, value) => {
+      const r = await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name, value }) });
+      if (!r.ok) throw new Error(`PUT /api/one/secrets ${name}: ${r.status} ${await r.text()}`);
+    };
+    await putSecret('GH_TOKEN', 'demo-not-a-real-token');
+    await post('/api/one/secrets/commands', { name: 'GH_TOKEN', on: true });
+    await putSecret('NEWSLETTER_API_KEY', 'demo-not-a-real-key');
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
       await q.goto(`${BASE}/setup#settings/security/jail`);
+      await q.reload(); // a hash-only goto keeps the page (and its settings snapshot, without the secrets just added)
       const card = q.locator('[data-setting=jail]');
       await card.waitFor({ timeout: 30_000 });
       await q.waitForTimeout(900);
