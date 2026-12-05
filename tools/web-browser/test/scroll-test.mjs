@@ -73,3 +73,13 @@ test('the result says what moved', () => {
   assert.equal(movedPhrase({ error: 'nothing on this page scrolls' }), 'nothing scrolled (nothing on this page scrolls)');
   assert.match(movedPhrase({ name: 'panel', moved: 90, top: 90, max: 400, via: 'script' }), /by script/);
 });
+
+// BR1: a point from a screenshot
+test('click at x,y parses to a point click, not a target', () => {
+  assert.deepEqual(parseStep('click at 412,230'), { op: 'clickAt', x: 412, y: 230, clicks: 1, button: 'left' });
+  assert.deepEqual(parseStep('click at (412, 230)'), { op: 'clickAt', x: 412, y: 230, clicks: 1, button: 'left' });
+  assert.deepEqual(parseStep('double-click at x=10 y=20'), { op: 'clickAt', x: 10, y: 20, clicks: 2, button: 'left' });
+  assert.equal(parseStep('right-click at 5,6').button, 'right');
+  assert.equal(parseStep('click at the top of the page').op, 'click');
+  assert.equal(parseStep('click on Settings').op, 'click');
+});

@@ -9,7 +9,7 @@ import { guard } from './lib/relogin.mjs';
 import { applyLocation, applyPermissions, describe as describePermissions, setRule } from './lib/permissions.mjs';
 import { extract, writeTable } from './lib/tables.mjs';
 import { clearStep, markStep, userScrollNote } from './lib/watchscroll.mjs';
-import { STATE, Tab, browserCdp, displayFor, dropSession, getSession, http, pages, saveSession, sessionName, sessions, statePath } from './lib/browser.mjs';
+import { STATE, VIEWPORT, Tab, browserCdp, displayFor, dropSession, getSession, http, pages, saveSession, sessionName, sessions, statePath } from './lib/browser.mjs';
 import { dropSink } from './lib/audio.mjs';
 import { closeContext, saveProfile } from './lib/private.mjs';
 import { refreshSettings } from './lib/settings.mjs';
@@ -22,6 +22,7 @@ import { registerNetworkTools } from './lib/netcapture.mjs';
 import { playbookNote } from './lib/playbooks.mjs';
 import { JS_SAFE_TEXT, checkUrl, readOnlyTools, wrapRead } from './lib/untrusted.mjs';
 import { seenPopups, tidy } from './lib/popups.mjs';
+import { frameRows } from './lib/frames.mjs';
 
 // The MCP SDK and zod: UPA_NODE_MODULES (set in the upa image), else the node_modules of the repo this copy ships in.
 const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
@@ -138,6 +139,7 @@ server.registerTool(
       'Scrolling is a mouse wheel, never a click: "scroll down" moves the topmost scroll container (an open cart drawer, modal or side panel before the page behind it); name another with "scroll down in the cart drawer", "scroll down 3 times inside [12]" (browser_read({elements: true}) lists scroll containers as "list (scrolls)"), "scroll the list near \'Subtotal\'"; amounts: "half a page", "a bit", "500px", "N times", "to the bottom of the drawer"; "scroll until \'X\' is visible" searches inner containers too. The line says what moved ("→ cart drawer \"Your cart\" scrolled 420 px down", "→ nothing scrolled (end of the list)"). ' +
       'Several steps can be joined with "and"/"then". Returns one line: what it did (and on what, with [the grounding that found it]), what the click changed (" → menu opened", " → nothing changed": then stop and look, don\'t retry blindly) + the new URL/title; a file it downloaded is saved and reported. ' +
       'Most accurate: browser_read({elements: true}) first, then act by index: "click [12]", "type \'x\' into [7]", "hover [3]" (that exact element; refused if the page changed since the list: read again). ' +
+      'A point from browser_screenshot (one image pixel per CSS pixel): "click at 412,230" ("double-click at …", "right-click at …"): for canvases, maps and anything without an element; the line says what was there (inside an iframe too). ' +
       'A quoted name is matched exactly against the elements\' accessible names first ("click the button named \'Actions for gpu-box\'"); a row can scope it ("click the ⋯ button in the gpu-box row"). A description that comes back as a whole panel for a named button/icon/link is refused, never clicked. ' +
       'Typing: everything inside the quotes is the text ("type \'…\' into the Message Body"); typed into a named field it is APPENDED after the field\'s content (the caret goes to the end, also in rich editors like Gmail\'s body), except a search box, which is replaced (a new query); "replace X with \'…\'", "clear X and type \'…\'", "set X to \'…\'", "fill X with \'…\'" or "…, replacing its content" replace it; "type \'…\'" with no field types at the cursor. For long text (emails, messages, forms) use browser_type({text, target}) instead of quoting it here. ' +
       'Pop-ups are handled first: a cookie banner is declined, a promo/newsletter/chat/app overlay closed (never its call-to-action), a covered click retried once, a pop-up window followed ("→ opened pop-up …", "→ pop-up closed, back on …"); the line says what was closed. To use a banner or overlay yourself, name it ("click Accept in the cookie banner"). ' +
@@ -221,7 +223,7 @@ server.registerTool(
   {
     description: 'The visible text of the viewport, one line per row (cheap). With `query`: only the rows anywhere on the page that contain it. ' +
       'With `elements: true`: the visible INTERACTIVE elements of the viewport instead, numbered, one row each: `[12] button "Actions for gpu-box" @1213,143 · in: row "gpu-box 100.64.0.7"` ' +
-      '(role, accessible name, state, a field\'s value (never a password\'s or a vault-filled one\'s), centre point, and the row/list item/dialog/section it is in, so identical icons in repeated rows can be told apart; open menus, dialogs, shadow DOM and same-origin iframes included; up to 150 rows), then the scroll containers on screen: `[14] cart drawer (scrolls) "Your cart" (at 0/2015px)` for "scroll down inside [14]". ' +
+      '(role, accessible name, state, a field\'s value (never a password\'s or a vault-filled one\'s), centre point, and the row/list item/dialog/section it is in, so identical icons in repeated rows can be told apart; open menus, dialogs, shadow DOM and iframes included, also those from other sites (their rows end `· in: frame "pay.example.com"`; their [n] clicks and types inside the frame); up to 150 rows), then the scroll containers on screen: `[14] cart drawer (scrolls) "Your cart" (at 0/2015px)` for "scroll down inside [14]". ' +
       'Then browser_act "click [12]" / "type \'x\' into [7]" / "hover [3]" acts on exactly that element. Read the elements first on any page with forms, tables or icons.' + S,
     inputSchema: { max_chars: z.number().int().min(100).max(20000).optional().describe('default 1500 (with elements: 12000)'), query: z.string().optional(), elements: z.boolean().optional().describe('list the visible interactive elements, numbered, for browser_act "click [n]"'), session: SESSION },
   },
@@ -230,6 +232,8 @@ server.registerTool(
     if (a.elements) {
       const cap = a.max_chars ?? 12000;
       const r = await tab.js(JS_ELEMENTS_SCROLLS, { max: 150 });
+      // BR1: the elements of cross-origin frames on screen (a card form, a sign-in widget, an embedded checkout)
+      for (const row of await frameRows(tab, { W: VIEWPORT.width, H: VIEWPORT.height }).catch(() => [])) r.rows.push(row);
       tab.elementList = { gen: r.gen, url: r.url, rows: r.rows, at: Date.now() };
       let body = formatElements(r);
       if (body.length > cap) { const cut = body.lastIndexOf('\n', cap); body = `${body.slice(0, cut > 0 ? cut : cap)}\n[… cut at max_chars ${cap}]`; }

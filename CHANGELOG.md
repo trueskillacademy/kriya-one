@@ -5,6 +5,11 @@
 - The assistant's web browser runs as its own user with no debugging port. The commands an assistant runs can't
   read its cookies and sign-ins or take it over, and the vault's read-back gap is closed. Existing sign-ins move over
   by themselves on the first start.
+- Pop-ups and new tabs no longer get lost. The browser's live view follows a sign-in or payment window as soon as
+  it opens, a small tab strip shows the page and its pop-ups (click one to show it, × to close a pop-up), and the
+  view goes back to the page when the pop-up closes. The assistant works on whatever page the view shows.
+- The assistant can see and use what is inside embedded frames from other sites, such as card forms and sign-in
+  boxes, and can click a point it picked from a screenshot ("click at 412,230").
 
 ## 0.4.11 (2026-12-04)
 

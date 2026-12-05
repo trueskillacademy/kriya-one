@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STATE, VIEWPORT } from './browser.mjs';
+import { resolveFrameRow } from './frames.mjs';
 import { JS_CONTAINER, JS_MATCH, JS_RESOLVE_SCROLLS, indexOf, namesControl, parseTarget } from './dom.mjs';
 
 const svcOf = (id, label, url, token, timeoutMs, isDefault) => ({
@@ -391,7 +392,7 @@ export async function resolveIndex(tab, n) {
   if (!list) throw new Error(`no element list yet for [${n}]: browser_read({elements: true}) first`);
   const row = list.rows[n - 1];
   if (!row) throw new Error(`there is no [${n}] in the last element list (it had ${list.rows.length}): browser_read({elements: true}) again`);
-  const r = await tab.js(JS_RESOLVE_SCROLLS, { n, gen: list.gen, role: row.role, name: row.name });
+  const r = row.frame ? await resolveFrameRow(tab, row) : await tab.js(JS_RESOLVE_SCROLLS, { n, gen: list.gen, role: row.role, name: row.name });
   if (!r || r.stale) throw new Error(`not done: ${r?.stale ?? 'the page changed'}; browser_read({elements: true}) again (nothing else was clicked)`);
   return { ...r, via: 'index', inView: true, exact: true };
 }
