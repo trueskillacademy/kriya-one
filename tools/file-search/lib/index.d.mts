@@ -31,7 +31,7 @@ export class FileIndex {
       keywordOnly?: boolean;
       docs?: (() => Doc[]) | null;
       skip?: ((path: string) => boolean) | null;
-      dates?: ((text: string, chunks: { text: string; line: number }[], doc: { path: string }) => (string | null)[]) | null;
+      dates?: ((text: string, chunks: { text: string; line: number }[], doc: { path: string; mtime: number }) => (string | null)[]) | null;
       mode?: number | null;
     },
   );
@@ -40,8 +40,8 @@ export class FileIndex {
   roots: string[];
   running: Promise<PassStats> | null;
   configure(o: Options): void;
-  pass(o?: { folder?: string | null }): Promise<PassStats>;
-  search(query: string, o?: { k?: number; folder?: string | null; kind?: string | null; filter?: ((path: string, kind: string, id: number) => boolean) | null; snippet?: number }): Promise<Hit[]>;
+  pass(o?: { folder?: string | null; embed?: boolean }): Promise<PassStats>;
+  search(query: string, o?: { k?: number; folder?: string | null; kind?: string | null; filter?: ((path: string, kind: string, ts: string | null) => boolean) | null; snippet?: number }): Promise<Hit[]>;
   status(): IndexStatus;
   close(): void;
 }

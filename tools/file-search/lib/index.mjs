@@ -196,13 +196,13 @@ export class FileIndex {
   }
 
   /** One incremental pass (only `folder` when given). Concurrent calls share the pass that is running. */
-  pass({ folder = null } = {}) {
+  pass({ folder = null, embed = true } = {}) {
     if (this.running) return this.running;
-    this.running = this.#pass(folder).finally(() => (this.running = null));
+    this.running = this.#pass(folder, embed).finally(() => (this.running = null));
     return this.running;
   }
 
-  async #pass(folder) {
+  async #pass(folder, embed = true) {
     if (!this.keywordOnly) this.need();
     const t0 = Date.now();
     await this.backfill();
@@ -277,7 +277,7 @@ export class FileIndex {
       this.cache = null;
     }
     // 2. The chunks with no vector yet, in batches: a service that stops leaves the rest for the next pass.
-    if (this.embedder) {
+    if (this.embedder && embed) {
       try {
         stats.vectors = await this.#embedPending();
       } catch (e) {
@@ -329,19 +329,21 @@ export class FileIndex {
   vectors() {
     if (this.cache) return this.cache;
     const dims = Number(this.meta('dims') ?? 0);
-    const rows = dims ? this.db.prepare('SELECT c.id AS id, c.path AS path, f.kind AS kind, c.vec AS vec FROM chunks c JOIN files f ON f.path = c.path WHERE c.vec IS NOT NULL').all() : [];
+    const rows = dims ? this.db.prepare('SELECT c.id AS id, c.path AS path, f.kind AS kind, c.ts AS ts, c.vec AS vec FROM chunks c JOIN files f ON f.path = c.path WHERE c.vec IS NOT NULL').all() : [];
     const mat = new Float32Array(rows.length * dims);
     const ids = new Array(rows.length);
     const paths = new Array(rows.length);
     const kinds = new Array(rows.length);
+    const tss = new Array(rows.length);
     rows.forEach((r, i) => {
+      tss[i] = r.ts;
       const v = new Float32Array(r.vec.buffer, r.vec.byteOffset, r.vec.byteLength / 4);
       mat.set(v.subarray(0, dims), i * dims);
       ids[i] = r.id;
       paths[i] = r.path;
       kinds[i] = r.kind;
     });
-    this.cache = { dims, mat, ids, paths, kinds, n: rows.length };
+    this.cache = { dims, mat, ids, paths, kinds, tss, n: rows.length };
     return this.cache;
   }
 
@@ -360,7 +362,7 @@ export class FileIndex {
     if (q.length !== V.dims) throw Object.assign(new Error(`the query has ${q.length} dimensions, the index ${V.dims}: reindex`), { status: 409 });
     const best = new Map();
     for (let i = 0; i < V.n; i++) {
-      if (!accept(V.paths[i], V.kinds[i], V.ids[i])) continue;
+      if (!accept(V.paths[i], V.kinds[i], V.tss[i])) continue;
       let s = 0;
       const o = i * V.dims;
       for (let j = 0; j < V.dims; j++) s += V.mat[o + j] * q[j];
@@ -376,13 +378,13 @@ export class FileIndex {
     if (!m) return new Map();
     let rows;
     try {
-      rows = this.db.prepare('SELECT f.rowid AS id, c.path AS path, fl.kind AS kind, bm25(chunks_fts) AS rank FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN files fl ON fl.path = c.path WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?').all(m, limit);
+      rows = this.db.prepare('SELECT f.rowid AS id, c.path AS path, fl.kind AS kind, c.ts AS ts, bm25(chunks_fts) AS rank FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN files fl ON fl.path = c.path WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?').all(m, limit);
     } catch {
       return new Map();
     }
     const best = new Map();
     for (const r of rows) {
-      if (!accept(r.path, r.kind, r.id)) continue;
+      if (!accept(r.path, r.kind, r.ts)) continue;
       const s = -r.rank;
       const b = best.get(r.path);
       if (!b || s > b.score) best.set(r.path, { score: s, id: r.id });
@@ -393,7 +395,7 @@ export class FileIndex {
   /**
    * The best chunk of each of the k best files: [{path, score, snippet, line, ts, match}]. Keyword (bm25) and meaning
    * (cosine) ranks merged by reciprocal rank fusion; `match` says which found it (keyword, meaning or both). `filter`
-   * (path, kind, chunk id) → false leaves a chunk out. The query is cut to MAX_QUERY characters.
+   * (path, kind, the chunk's date or null) → false leaves a chunk out. The query is cut to MAX_QUERY characters.
    */
   async search(query, { k = 8, folder = null, kind = null, filter = null, snippet = SNIPPET } = {}) {
     if (!this.keywordOnly) this.need();
@@ -403,7 +405,7 @@ export class FileIndex {
     const q = capQuery(query);
     if (!q) return [];
     const scope = folder ? path.resolve(folder) : null;
-    const accept = (p, kd, id) => (!kind || kd === kind) && (!scope || p === scope || p.startsWith(scope + path.sep)) && (!filter || filter(p, kd, id));
+    const accept = (p, kd, ts) => (!kind || kd === kind) && (!scope || p === scope || p.startsWith(scope + path.sep)) && (!filter || filter(p, kd, ts));
     const fresh = this.meta('signature') === this.signature();
     const meaning = fresh ? await this.#byMeaning(q, accept) : null;
     const words = this.#byKeyword(q, accept);

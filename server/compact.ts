@@ -18,6 +18,7 @@ approvals, don't start workers, don't message the user with say.
    conversation (with the memory index loaded and the last few messages quoted after the summary). Cover: what the
    user is working on, what was done and decided, open threads, pending approvals (ids and items), workers still
    running (ids), files and canvas items that matter (ids and paths), and anything promised but not done.
+   The whole chat is archived as it is and memory_search finds it later, so leave out details you can look up.
    Plain Markdown, at most 400 words. No preamble.`;
 
 /** The messages that stay in the chat: the last KEEP user/assistant messages, plus approval cards still pending. */
