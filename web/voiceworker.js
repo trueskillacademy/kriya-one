@@ -5,7 +5,7 @@
 //
 // Messages in: {id, op, ...}; out: {id, ok, ...} or {id, error}, and {op:'progress', what, file, loaded, total, net}
 // (net: a download, not this browser's cache).
-//   init   {device, mirror, revisions}            → {device, gpu}
+//   init   {device, mirror, revisions, upstream}  → {device, gpu}
 //   load   {what:'asr'|'tts'|'vad', model}        → {device, ms, cached}
 //   unload {what, model}                          → {}  (its sessions released; the next use loads it again)
 //   asr    {audio: Float32Array 16 kHz, model, prompt, language} → {text, ms, audioS, device}
@@ -14,7 +14,7 @@
 
 import { AutoModel, AutoProcessor, env, MoonshineForConditionalGeneration, ort, Tensor, WhisperForConditionalGeneration } from './vendor/voice/voicelibs.js';
 import { parakeetFeatures, parseVocabTxt, piecesText, slaneyMel, subsampled, tdtGreedy, tokenizerPieces, transpose } from './asrnets.js';
-import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, jspiHere, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, VAD_MODEL } from './browservoicelib.js';
+import { ASR_MODELS, cutPieces, gpuAdapter, dtypeKey, guessPhonemes, jspiHere, moonshineMaxTokens, pickDevice, pinUrl, promptEcho, serialQueue, speakable, TTS_MODELS, upstreamUrl, VAD_MODEL } from './browservoicelib.js';
 import { bpeDecoder, rumbleHear } from './rumbleasr.js';
 
 const vendor = (f) => new URL(`./vendor/voice/${f}`, import.meta.url).href;
@@ -38,6 +38,7 @@ const loaded = new Map(); // key → Promise<{device, run…}>
 const HF = 'https://huggingface.co/';
 let mirror = ''; // e.g. http://localhost:8810/voice-models/
 let revisions = {}; // repo → commit
+let upstream = {}; // Kriya's name of a repo → the Hugging Face repo that has it (the server's UPSTREAM_REPOS)
 const nativeFetch = self.fetch.bind(self);
 const CACHE = 'kriya-voice-models';
 async function modelFetch(input, init, { mirrorOnly = false } = {}) {
@@ -64,7 +65,7 @@ async function modelFetch(input, init, { mirrorOnly = false } = {}) {
   }
   // A model that isn't on Hugging Face (yet): only this server has it (its local model folder).
   if (!r && mirrorOnly) return new Response(null, { status: 404, statusText: 'not on this server' });
-  r ??= await nativeFetch(pinned);
+  r ??= await nativeFetch(upstreamUrl(pinned, upstream));
   if (!r.ok || !r.body) return r;
   const file = pinned.split('/resolve/')[1]?.split('/').slice(1).join('/') ?? pinned;
   const total = Number(r.headers.get('content-length')) || 0;
@@ -89,11 +90,12 @@ let currentWhat = 'asr';
 self.fetch = modelFetch;
 env.fetch = modelFetch;
 
-async function init({ device = 'auto', mirror: m = '', revisions: revs = {}, wasmModels = [] } = {}) {
+async function init({ device = 'auto', mirror: m = '', revisions: revs = {}, upstream: ups = {}, wasmModels = [] } = {}) {
   choice = device;
   wasmOnly = new Set(wasmModels);
   mirror = m ? m.replace(/\/?$/, '/') : '';
   revisions = revs;
+  upstream = ups;
   try {
     const a = await gpuAdapter(self.navigator.gpu);
     if (a) gpu = { vendor: a.info?.vendor ?? '', architecture: a.info?.architecture ?? '', description: a.info?.description ?? '', f16: a.features.has('shader-f16'), maxBufferSize: a.limits.maxBufferSize };
@@ -316,7 +318,7 @@ async function makeRumble(m, device) {
   });
   jspiOrt.catch(() => (jspiOrt = null));
   const jort = await jspiOrt;
-  // Not on Hugging Face yet (m.hosted === false): only from this server's local model folder (server/voicemodels.ts).
+  // Not on Hugging Face (m.hosted === false): only from this server's local model folder (server/voicemodels.ts).
   const get = async (f) => {
     const r = await modelFetch(hfFile(m, f), undefined, { mirrorOnly: m.hosted === false });
     if (!r.ok) throw new Error(`${m.label}: ${f} is not available (HTTP ${r.status}${m.hosted === false ? '; its files are not on this server' : ''})`);

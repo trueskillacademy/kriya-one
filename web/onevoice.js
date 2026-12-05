@@ -19,7 +19,7 @@ const gb = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(
 
 /** Point web/browservoice.js at the saved "In this browser" settings (/api/one/state), e.g. to warm them up. */
 export function configureBrowserVoice(S) {
-  bv.configure({ engine: 'browser', browser: { ...(S.voice.browser ?? {}) }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, mirror: S.voice.mirror?.on !== false });
+  bv.configure({ engine: 'browser', browser: { ...(S.voice.browser ?? {}) }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, upstream: S.voice.upstream ?? {}, mirror: S.voice.mirror?.on !== false });
 }
 
 let probed = null;
@@ -247,7 +247,7 @@ export function browserPanel({ S, h, flat = false }) {
   draw();
 
   // ---- Download now, and Test ----
-  const configure = () => bv.configure({ engine: 'browser', browser: { ...cur }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, mirror: S.voice.mirror?.on !== false });
+  const configure = () => bv.configure({ engine: 'browser', browser: { ...cur }, keywords: (S.vocab ?? []).map((t) => t.term), revisions: S.voice.revisions ?? {}, upstream: S.voice.upstream ?? {}, mirror: S.voice.mirror?.on !== false });
   const sizes = {};
   bv.onLoad((d) => {
     if (d.total) sizes[d.file] = { loaded: d.loaded ?? 0, total: d.total };

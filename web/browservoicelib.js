@@ -127,12 +127,11 @@ export const ASR_MODELS = {
   'rumble-2-flash': {
     label: 'Rumble-2-Flash',
     note: 'best for Indian English (names and numbers too), ~600 MB, needs a strong GPU',
-    // TODO(V6 hosting): kriya-local/rumble-2-flash-web is a placeholder id (no Hugging Face repo): the Kriya model
-    // repo is not published yet (hosting waits for the founder's approval). Until then a server serves it from its
-    // local model folder (server/voicemodels.ts LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web); put the real id
-    // here and pin its revision when it is up (test/brand.test.ts keeps organisation names out of web/).
+    // Kriya's name for the model repo (web/ names no organisation: test/brand.test.ts). The server maps it to the
+    // Hugging Face repo (server/voicemodels.ts UPSTREAM_REPOS) and pins its revision (REVISIONS); a server's own model
+    // folder (LOCAL_SOURCES: $KRIYA_MODEL_DIR/rumble-2-flash-web) still comes first when it has the files.
     repo: 'kriya-local/rumble-2-flash-web',
-    hosted: false, // TODO(V6 hosting): true once on Hugging Face (until then the worker asks only this server)
+    hosted: true, // on Hugging Face: the server's mirror downloads it, and the worker may fetch it from there directly
     licence: 'Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted and quantised for the browser by Kriya)',
     kind: 'rumble',
     languages: ['en'],
@@ -529,6 +528,15 @@ export const TTS_MODELS = {
 export const DEFAULT_TTS = 'supertonic-3';
 
 export const VAD_MODEL = { repo: 'onnx-community/silero-vad', kind: 'vad', dtype: { wasm: 'fp32' }, mb: { wasm: 2.2 } };
+
+/**
+ * A Hugging Face file URL of a repo the catalogue knows by a Kriya name → the same file in the Hugging Face repo that
+ * has it (ups: the server's voice status `upstream`, server/voicemodels.ts UPSTREAM_REPOS). Other URLs stay.
+ */
+export function upstreamUrl(url, ups) {
+  const m = String(url).match(/^https:\/\/huggingface\.co\/([\w.-]+\/[\w.-]+)\/(resolve\/.*)$/);
+  return m && ups?.[m[1]] ? `https://huggingface.co/${ups[m[1]]}/${m[2]}` : url;
+}
 
 /** A Hugging Face file URL at the pinned revision (libraries ask for "main" when they aren't told one). */
 export function pinUrl(url, revs) {

@@ -67,6 +67,7 @@ export const DEFAULT_TTS: string;
 export const WHISPER_LANGUAGES: Record<string, string>;
 export function modelFiles(model: VoiceModel, device: string): string[];
 export function pinUrl(url: string, revs: Record<string, string>): string;
+export function upstreamUrl(url: string, ups: Record<string, string>): string;
 export function pickDevice(choice: string, gpu: { architecture?: string; vendor?: string; description?: string } | null): 'webgpu' | 'wasm';
 export function recommend(o: { gpu: { f16?: boolean; maxBufferSize?: number; architecture?: string; vendor?: string } | null; deviceMemory: number | null; ramGb: number | null }): { tier: 'light' | 'standard' | 'high'; realGpu: boolean; ram: number | null };
 export function splitSentences(text: string, o?: { minChars?: number; maxChars?: number }): string[];

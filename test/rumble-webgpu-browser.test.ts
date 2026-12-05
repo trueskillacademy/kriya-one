@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { REVISIONS, route, setRoot } from '../server/voicemodels.ts';
+import { REVISIONS, route, setRoot, UPSTREAM_REPOS } from '../server/voicemodels.ts';
 import { tmpDir } from './harness.ts';
 
 // Rumble-2-Flash in the browser for real (0.4.10 V6): headless Chromium on a real GPU (WebGPU), the model (build A,
@@ -78,7 +78,7 @@ after(async () => {
 });
 
 const configure = (p: Page, asr: string) =>
-  p.evaluate(async ({ asr, revisions }) => (await import('/ui/browservoice.js' as any)).configure({ engine: 'browser', browser: { asr, tts: 'kitten-nano', device: 'auto', language: 'en' }, revisions, keywords: [], mirror: true }), { asr, revisions: REVISIONS });
+  p.evaluate(async ({ asr, revisions, upstream }) => (await import('/ui/browservoice.js' as any)).configure({ engine: 'browser', browser: { asr, tts: 'kitten-nano', device: 'auto', language: 'en' }, revisions, upstream, keywords: [], mirror: true }), { asr, revisions: REVISIONS, upstream: UPSTREAM_REPOS });
 
 // Word error rate after lower-casing and dropping punctuation (enough to compare with the V6 job's run of the same build).
 function wer(ref: string, hyp: string) {
@@ -174,12 +174,18 @@ test('too slow here: Parakeet 110M runs instead (the hint names it)', { skip, ti
   assert.match(r.hint, /switch to Parakeet 110M/);
 });
 
-test('without its files on this server: the take is heard by Parakeet 110M, and the failure is said in plain words', { skip, timeout: 600_000 }, async (t) => {
+test('without its files (not on this server, not on Hugging Face): the take is heard by Parakeet 110M, and the failure is said in plain words', { skip, timeout: 600_000 }, async (t) => {
   if (!gpu) return t.skip('no WebGPU adapter in this Chromium');
   const hf = await fetch('https://huggingface.co/api/models/mewse/parakeet-tdt_ctc-110m-onnx-int4', { signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false);
   if (!hf) return t.skip('needs Hugging Face for Parakeet 110M');
   process.env.KRIYA_MODEL_DIR = EMPTY;
+  // It is hosted (0.4.12): make Hugging Face not have it either, for the server (its upstream, a closed port: Parakeet
+  // then comes straight from Hugging Face) and for the browser's direct fallback (its real repo answers 404).
+  const upWas = process.env.UPA_VOICE_MODEL_UPSTREAM;
+  process.env.UPA_VOICE_MODEL_UPSTREAM = 'http://127.0.0.1:9';
   const c2 = await browser.newContext();
+  const asked: string[] = [];
+  for (const repo of Object.values(UPSTREAM_REPOS)) await c2.route(`https://huggingface.co/${repo}/**`, (r) => (asked.push(r.request().url()), r.fulfill({ status: 404, body: 'not here' })));
   try {
     const p = await c2.newPage();
     await p.goto(`${base}/`);
@@ -200,13 +206,16 @@ test('without its files on this server: the take is heard by Parakeet 110M, and 
     assert.equal(r.fellBack.to, 'parakeet-110m');
     assert.equal(r.fellBack.text, 'Rumble-2-Flash stopped working in this browser: Parakeet 110M hears your speech instead');
     assert.doesNotMatch(r.fellBack.text, /HTTP|404|json|onnx/i, 'plain words for people');
-    assert.match(r.fellBack.detail, /not on this server/, 'the engine’s words only as detail');
+    assert.match(r.fellBack.detail, /is not available \(HTTP 404\)/, 'the engine’s words only as detail');
+    assert.ok(asked.some((u) => u.includes(`/resolve/${REVISIONS['kriya-local/rumble-2-flash-web']}/`)), 'the browser asked the real repo at the pinned revision');
     assert.doesNotMatch(r.shown.text, /HTTP|404|onnx/i);
-    assert.match(r.shown.detail, /not on this server/);
+    assert.match(r.shown.detail, /is not available/);
     assert.ok(r.text.length > 10, r.text);
     assert.equal(r.after, 'parakeet-110m', 'for the rest of this page');
   } finally {
     await c2.close();
     process.env.KRIYA_MODEL_DIR = path.dirname(MODEL);
+    if (upWas === undefined) delete process.env.UPA_VOICE_MODEL_UPSTREAM;
+    else process.env.UPA_VOICE_MODEL_UPSTREAM = upWas;
   }
 });

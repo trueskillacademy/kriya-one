@@ -15,7 +15,7 @@ distributed by Kriya One at all.
 | `mewse/parakeet-tdt_ctc-110m-onnx-int4` | speech to text | **CC BY 4.0** (NVIDIA Parakeet TDT-CTC 110M; ONNX int4 build by mewse): attribution required |
 | `ryusei-46/parakeet-ultra-ONNX-WebGPU` | speech to text | **CC BY 4.0** (Moondream Parakeet Ultra, from NVIDIA Parakeet TDT 0.6B v3): attribution required |
 | `mosiah/fluid-speech-mini-onnx-webgpu` (or `FluidVoice-Labs/fluid-speech-mini-onnx`) | speech to text | **CC BY 4.0** (Fluid Speech Mini by FluidVoice, built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra): attribution required |
-| `kriya-local/rumble-2-flash-web` (**not published yet**: served from a server's own model folder, `LOCAL_SOURCES` in `server/voicemodels.ts`) | speech to text (opt-in) | Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted to ONNX and quantised by Kriya: the folder carries the LICENSE and a README saying so) |
+| `trueskillacademy/rumble-2-flash-web` (the browser's name for it: `kriya-local/rumble-2-flash-web`, `UPSTREAM_REPOS` in `server/voicemodels.ts`; a server's own model folder, `LOCAL_SOURCES`, comes first) | speech to text (opt-in) | Apache-2.0 (Reson8 Rumble-2-Flash, from Qwen3-ASR-0.6B; converted to ONNX and quantised by Kriya: the repo carries the LICENSE, a NOTICE and a README saying so) |
 | `KittenML/kitten-tts-2-nano` | text to speech | Apache-2.0 |
 | `Supertone/supertonic-3` | text to speech | **OpenRAIL-M**, with use restrictions (say that it is AI speech; no impersonation) |
 | `Zyphra/ZONOS3-Mini` | text to speech | Apache-2.0 (weights), MIT (web engine) |

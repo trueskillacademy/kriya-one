@@ -9,6 +9,7 @@ import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, 
 let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
 let keywords = [];
 let revisions = {};
+let upstream = {}; // Kriya's name of a model repo → the Hugging Face repo (the server's UPSTREAM_REPOS)
 let mirror = true;
 
 // The browser fallback (Kriya One 0.4.7, U11): voice on "Voice servers" with Settings → Voice → "When a voice server is
@@ -24,6 +25,7 @@ export function configure(st) {
   const f = !cfg && st?.engine === 'servers' && st.fallback && typeof st.fallback === 'object' ? st.fallback : null;
   keywords = Array.isArray((f ?? st)?.keywords) ? (f ?? st).keywords : [];
   revisions = (f ?? st)?.revisions ?? {};
+  upstream = (f ?? st)?.upstream ?? {};
   mirror = (f ?? st)?.mirror !== false;
   fb.cfg = f ? { asr: DEFAULT_ASR, tts: DEFAULT_TTS, device: 'auto', language: 'en', ...(f.browser ?? {}), autoStop: false, handsFree: false } : null;
   for (const k of ['asr', 'tts']) {
@@ -138,7 +140,7 @@ export function engine(over = {}) {
     waiting.clear();
     ready = null;
   };
-  ready = call('init', { device: over.device ?? use()?.device ?? 'auto', mirror: mirror ? `${location.origin}/voice-models/` : '', revisions, wasmModels: [...gpuLost] });
+  ready = call('init', { device: over.device ?? use()?.device ?? 'auto', mirror: mirror ? `${location.origin}/voice-models/` : '', revisions, upstream, wasmModels: [...gpuLost] });
   ready.catch(() => (ready = null));
   return ready;
 }
@@ -635,7 +637,7 @@ export function createVad({ onStart, onEnd, silenceMs, minDb = null } = {}) {
     if (what === 'start') onStart?.();
     if (what === 'end') onEnd?.();
   };
-  vw.postMessage({ id: ++n, op: 'init', device: 'wasm', mirror: mirror ? `${location.origin}/voice-models/` : '', revisions });
+  vw.postMessage({ id: ++n, op: 'init', device: 'wasm', mirror: mirror ? `${location.origin}/voice-models/` : '', revisions, upstream });
   return {
     feed(samples, rate) {
       if (closed) return;

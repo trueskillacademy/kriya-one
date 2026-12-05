@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Voice: Rumble-2-Flash from Hugging Face
+
+- Rumble-2-Flash (opt-in, WebGPU) is hosted: its files come from the Hugging Face repo
+  `trueskillacademy/rumble-2-flash-web` (the server's mirror downloads them at the pinned revision; a server's own
+  model folder, `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, still comes first). The browser keeps its Kriya name for the
+  repo (`kriya-local/rumble-2-flash-web`; web/ names no organisation, `test/brand.test.ts`): the server maps it
+  (`UPSTREAM_REPOS` in `server/voicemodels.ts`) and hands the map to browsers in the voice status (`upstream`) for
+  their direct fallback (`upstreamUrl` in `web/browservoicelib.js`). With the mirror off, a file the folder lacks is
+  still never downloaded. **Before release:** replace `REPLACE_WITH_HF_COMMIT_SHA` in `REVISIONS` with the model repo's
+  commit SHA.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible
