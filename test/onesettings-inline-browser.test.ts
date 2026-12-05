@@ -226,7 +226,7 @@ test('the left nav: every section, aria-current, the cards of the open section, 
   assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['security']);
   assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'H1', 'the focus lands on the new page’s heading');
   // The open section lists its cards; one of them: the page scrolls to it, the link is the current location.
-  assert.deepEqual(await p.$$eval('#s-nav .s-sub:not([hidden]) a', (as) => as.map((a) => a.textContent)), ['Password', 'Secrets', 'Vault', 'One-time codes']);
+  assert.deepEqual(await p.$$eval('#s-nav .s-sub:not([hidden]) a', (as) => as.map((a) => a.textContent)), ['Password', 'Command jail', 'Secrets', 'Vault', 'One-time codes']);
   await p.click('#s-nav a[data-nav-card=vault]');
   await p.waitForFunction(() => document.querySelector('#s-nav a[data-nav-card=vault]')?.getAttribute('aria-current') === 'location');
   assert.equal(new URL(p.url()).hash, '#settings/security/vault');

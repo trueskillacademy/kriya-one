@@ -50,7 +50,8 @@ const client = new Client({ name: 'tabstrip-test', version: '1' });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(DIR, 'mcp.mjs')], env, stderr: 'inherit' }));
 const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).content.map((x) => x.text).join('\n');
 
-const PORT = 8700 + Math.floor(Math.random() * 300);
+const { freePort } = await import('../../../test/harness.ts');
+const PORT = await freePort();
 const srv = spawn(process.execPath, [path.join(DIR, 'server.mjs')], { env: { ...env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((r) => srv.stdout.once('data', r));
 const app = `http://127.0.0.1:${PORT}`;

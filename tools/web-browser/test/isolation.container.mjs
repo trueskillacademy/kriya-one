@@ -201,6 +201,7 @@ try {
   // sudo as kriya-browser: only the broker
   r = sh(`setpriv --reuid agent --regid agent --init-groups sudo -n -u kriya-browser /bin/sh -c id 2>&1; echo "rc=$?"`);
   check(/rc=1/.test(r.stdout) && !/uid=991/.test(r.stdout), 'sudo -u kriya-browser /bin/sh: not allowed', r.stdout);
+  // parallel-safe: runs as root inside its own throwaway container (isolation.container.sh), never beside other tests
   fs.writeFileSync('/tmp/evil', '#!/bin/sh\ntouch /tmp/evil-ran\n');
   sh('chown agent:agent /tmp/evil && chmod 755 /tmp/evil');
   r = sh(`setpriv --reuid agent --regid agent --init-groups sudo -n -u kriya-browser ${TOOL}/bin/kriya-browserd '{"state":"/tmp/agent-state","exe":"/tmp/evil"}' 2>&1; echo "rc=$?"`);
