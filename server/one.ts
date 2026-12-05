@@ -1170,7 +1170,7 @@ async function view() {
     logo: brand.logo.mark,
     signedIn: claudeLogin.signedIn(),
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: await enginesView(), localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
-    voice: { mode: s.voice.mode, effective: browserVoice() ? 'browser' : s.voice.mode === 'unset' ? 'servers' : s.voice.mode, fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) }, mirror: voiceModels.mirrorView(browserVoice()), revisions: voiceModels.REVISIONS },
+    voice: { mode: s.voice.mode, effective: browserVoice() ? 'browser' : s.voice.mode === 'unset' ? 'servers' : s.voice.mode, fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) }, mirror: voiceModels.mirrorView(browserVoice()), revisions: voiceModels.REVISIONS, upstream: voiceModels.UPSTREAM_REPOS },
     secrets: Object.keys(readSecrets()).sort(),
     secretsForCommands: commandSecrets(),
     // SEC1: is the command jail on (Settings → Security & logins → Command jail).

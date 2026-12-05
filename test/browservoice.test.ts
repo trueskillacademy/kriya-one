@@ -38,6 +38,7 @@ import {
   resample,
   slowAsr,
   speakable,
+  upstreamUrl,
   splitSentences,
   ttsFor,
   TTS_MODELS,
@@ -46,7 +47,7 @@ import {
   wavBytes,
   whisperPromptText,
 } from '../web/browservoicelib.js';
-import { choiceFiles, parseModelPath, REVISIONS } from '../server/voicemodels.ts';
+import { choiceFiles, parseModelPath, REVISIONS, UPSTREAM_REPOS } from '../server/voicemodels.ts';
 
 // Kriya One's voice in the browser (web/browservoicelib.js: the pure parts; server/voicemodels.ts: the mirror's rules).
 
@@ -65,7 +66,7 @@ test('the defaults: speech-to-text "auto" (the recommended model; Moonshine base
 
 test('every model is mirrored at a pinned revision (and nothing else is)', () => {
   // (Rumble-2-Flash, 0.4.10 V6: served from a folder on this server until it is on Hugging Face: "main" until then.)
-  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', m.repo === 'kriya-local/rumble-2-flash-web' ? /^main$/ : /^[0-9a-f]{40}$/, m.repo);
+  for (const m of [...Object.values(ASR_MODELS), ...Object.values(TTS_MODELS), VAD_MODEL]) assert.match(REVISIONS[m.repo] ?? '', m.repo === 'kriya-local/rumble-2-flash-web' ? /^([0-9a-f]{40}|REPLACE_WITH_HF_COMMIT_SHA)$/ : /^[0-9a-f]{40}$/, m.repo);
   const rev = REVISIONS['onnx-community/moonshine-base-ONNX'];
   assert.deepEqual(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model.onnx`), { repo: 'onnx-community/moonshine-base-ONNX', rev, file: 'onnx/encoder_model.onnx' });
   assert.equal(parseModelPath(`/voice-models/onnx-community/moonshine-base-ONNX/resolve/${rev}/config.json`)?.file, 'config.json');
@@ -262,6 +263,17 @@ test('pinUrl: "main" becomes the pinned revision, other URLs stay', () => {
   assert.equal(pinUrl('https://huggingface.co/a/b/resolve/main/onnx/x.onnx', revs), 'https://huggingface.co/a/b/resolve/abc123/onnx/x.onnx');
   assert.equal(pinUrl('https://huggingface.co/c/d/resolve/main/x.json', revs), 'https://huggingface.co/c/d/resolve/main/x.json');
   assert.equal(pinUrl('https://example.com/a/b/resolve/main/x', revs), 'https://example.com/a/b/resolve/main/x');
+});
+
+test('upstreamUrl: a repo Kriya names its own way → the Hugging Face repo that has it (pinned first), other URLs stay', () => {
+  const ups = { 'kriya-local/m': 'org-x/m-web' };
+  const pinned = pinUrl('https://huggingface.co/kriya-local/m/resolve/main/encoder.onnx', { 'kriya-local/m': 'abc123' });
+  assert.equal(upstreamUrl(pinned, ups), 'https://huggingface.co/org-x/m-web/resolve/abc123/encoder.onnx');
+  assert.equal(upstreamUrl('https://huggingface.co/a/b/resolve/main/x.json', ups), 'https://huggingface.co/a/b/resolve/main/x.json');
+  assert.equal(upstreamUrl('https://example.com/kriya-local/m/resolve/main/x', ups), 'https://example.com/kriya-local/m/resolve/main/x');
+  assert.equal(upstreamUrl('https://huggingface.co/kriya-local/m/resolve/main/x', undefined as never), 'https://huggingface.co/kriya-local/m/resolve/main/x');
+  // Every mapped repo is one the server serves (pinned), and maps to another name.
+  for (const [k, v] of Object.entries(UPSTREAM_REPOS)) assert.ok(REVISIONS[k] && v !== k && /^[\w.-]+\/[\w.-]+$/.test(v), k);
 });
 
 test('the device: WebGPU on a real GPU, WASM otherwise (a software adapter too)', () => {

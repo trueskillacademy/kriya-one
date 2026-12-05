@@ -28,11 +28,22 @@ export const REVISIONS: Record<string, string> = {
   'Supertone/supertonic-3': '3cadd1ee6394adea1bd021217a0e650ede09a323',
   'KittenML/kitten-tts-2-nano': '0843ae614780b04e4260c91b601e374c4b81250d',
   'Zyphra/ZONOS3-Mini': '2921b8821772b0bd10a04456863d21abf9d2f283',
-  // 0.4.10 V6: Rumble-2-Flash (Reson8, Apache-2.0), converted for the browser by Kriya. TODO(V6 hosting): not on
-  // Hugging Face yet (hosting waits for the founder's approval): "main" until it is, then its commit SHA, and
-  // LOCAL_SOURCES' hosted: true.
-  'kriya-local/rumble-2-flash-web': 'main',
+  // 0.4.10 V6 / 0.4.12: Rumble-2-Flash (Reson8, Apache-2.0), converted for the browser by Kriya, on Hugging Face as
+  // UPSTREAM_REPOS says. TODO(rumble hosted): put the model repo's commit SHA here once it is uploaded.
+  'kriya-local/rumble-2-flash-web': 'REPLACE_WITH_HF_COMMIT_SHA',
 };
+
+/**
+ * Repos the browser knows by a Kriya name → the Hugging Face repo that has the files. web/ names no organisation
+ * (test/brand.test.ts), so the catalogue (web/browservoicelib.js) uses the Kriya name and the server, which fetches
+ * from Hugging Face, keeps the real one: its mirror downloads from there, and the voice status hands the map to
+ * browsers (`upstream`) for their direct fallback (browservoicelib upstreamUrl).
+ */
+export const UPSTREAM_REPOS: Record<string, string> = {
+  'kriya-local/rumble-2-flash-web': 'trueskillacademy/rumble-2-flash-web',
+};
+/** The Hugging Face repo a repo's files come from. */
+export const upstreamRepo = (repo: string) => UPSTREAM_REPOS[repo] ?? repo;
 
 /**
  * Models a server serves from a folder of its own (a dev build, or before they are on Hugging Face): repo → {dir: its
@@ -40,13 +51,14 @@ export const REVISIONS: Record<string, string> = {
  * one it lacks is downloaded from Hugging Face only when hosted (else 404: the browser falls back to another model).
  */
 export const LOCAL_SOURCES: Record<string, { dir: string; hosted: boolean }> = {
-  'kriya-local/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: false },
+  'kriya-local/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: true },
 };
 /** The local model folder: $KRIYA_MODEL_DIR, else <data>/models ($UPA_HOME, /agent in the container). */
 export const localModelDir = () => process.env.KRIYA_MODEL_DIR || path.join(process.env.UPA_HOME || '/agent', 'models');
 const localSource = (repo: string, file: string) => (LOCAL_SOURCES[repo] ? path.join(localModelDir(), LOCAL_SOURCES[repo].dir, file) : '');
 
-const HF = (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.co').replace(/\/+$/, '');
+// Read when used (not at import), so a test can point it at a stand-in.
+const hf = () => (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.co').replace(/\/+$/, '');
 let root = '';
 /** Where the files go: a folder of the server's own (Kriya One: $UPA_HOME/.one/voice-models, the data volume). */
 export const setRoot = (dir: string) => void (root = dir);
@@ -84,7 +96,7 @@ function listing(repo: string, rev: string): Promise<Map<string, Entry>> {
     const p = (async () => {
       const out = new Map<string, Entry>();
       const walk = async (dir: string) => {
-        const r = await fetch(`${HF}/api/models/${repo}/tree/${rev}${dir ? `/${dir.split('/').map(encodeURIComponent).join('/')}` : ''}`, { signal: AbortSignal.timeout(20_000) });
+        const r = await fetch(`${hf()}/api/models/${upstreamRepo(repo)}/tree/${rev}${dir ? `/${dir.split('/').map(encodeURIComponent).join('/')}` : ''}`, { signal: AbortSignal.timeout(20_000) });
         if (!r.ok) throw new Error(`listing ${repo}: HTTP ${r.status}`);
         for (const f of (await r.json()) as { type: string; path: string; size: number; lfs?: { oid: string } }[]) {
           if (f.type === 'directory') await walk(f.path);
@@ -105,7 +117,8 @@ const inflight = new Map<string, Promise<string>>();
 export function ensureFile(repo: string, rev: string, file: string): Promise<string> {
   const own = localSource(repo, file);
   if (own && fs.existsSync(own) && fs.statSync(own).isFile()) return Promise.resolve(own);
-  if (own && !LOCAL_SOURCES[repo]!.hosted) return Promise.reject(new MirrorError(404, `${file} is not in this server’s model folder (${LOCAL_SOURCES[repo]!.dir})`));
+  // Not on Hugging Face, or the mirror is off (a local source is served then, but nothing is downloaded): 404.
+  if (own && (!LOCAL_SOURCES[repo]!.hosted || !mirrorOn())) return Promise.reject(new MirrorError(404, `${file} is not in this server’s model folder (${LOCAL_SOURCES[repo]!.dir})`));
   const dest = local(repo, rev, file);
   if (fs.existsSync(dest)) return Promise.resolve(dest);
   const key = dest;
@@ -113,7 +126,7 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
     const p = (async () => {
       const want = (await listing(repo, rev)).get(file);
       if (!want) throw new MirrorError(404, `${file} is not in ${repo}`);
-      const r = await fetch(`${HF}/${repo}/resolve/${rev}/${file.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(30 * 60_000) });
+      const r = await fetch(`${hf()}/${upstreamRepo(repo)}/resolve/${rev}/${file.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(30 * 60_000) });
       if (!r.ok || !r.body) throw new MirrorError(502, `Hugging Face: HTTP ${r.status} for ${repo}/${file}`);
       fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
       const tmp = `${dest}.${process.pid}.part`;

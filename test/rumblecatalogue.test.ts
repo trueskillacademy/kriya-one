@@ -4,11 +4,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { ASR_CHOICES, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, asrOffered, betterAsr, fitsHere, gpuCapable, GPU_STRONG_OFFERS, gpuTier, jspiHere, modelFiles, recommendAsr, slowAsr } from '../web/browservoicelib.js';
-import { AUTO_ASR, choiceFiles, LOCAL_SOURCES, localModelDir, mirrorView, parseModelPath, REVISIONS, route, setRoot } from '../server/voicemodels.ts';
+import { AUTO_ASR, choiceFiles, LOCAL_SOURCES, localModelDir, mirrorView, parseModelPath, REVISIONS, route, setRoot, UPSTREAM_REPOS, upstreamRepo } from '../server/voicemodels.ts';
 import { tmpDir } from './harness.ts';
 
 // Rumble-2-Flash as an opt-in speech-to-text model in the browser (0.4.10 V6): the catalogue entry, who is offered it,
-// what runs instead when it can't, and the model served from a folder on this server (its files aren't hosted yet).
+// what runs instead when it can't, and where its files come from: a folder on this server first, else its Hugging Face
+// repo (0.4.12: hosted), which the browser knows by a Kriya name (web/ names no organisation: test/brand.test.ts).
 
 const RUMBLE = 'rumble-2-flash';
 const gb10 = { vendor: 'nvidia', architecture: '', f16: false, maxBufferSize: 2 ** 32 - 4 };
@@ -32,9 +33,13 @@ test('the catalogue entry: build A (4-bit encoder, 8-bit decoder), ~600 MB, WebG
   assert.deepEqual(modelFiles(m, 'webgpu'), ['prompt_config.json', 'mel_filters.json', 'tokenizer.json', 'embed_scales.f32.bin', 'embed_tokens.int8.bin', 'encoder.onnx', 'decoder.onnx', 'LICENSE', 'README.md']);
   assert.ok(m.mb.webgpu >= 600 && m.mb.webgpu <= 620);
   assert.ok(ASR_CHOICES.some(([id]) => id === RUMBLE), 'a card in Settings → Voice');
-  // The Kriya model repo it will be published as: a placeholder until the founder approves hosting.
+  // The browser's name for it; the server knows the Hugging Face repo, and pins its revision.
   assert.equal(m.repo, 'kriya-local/rumble-2-flash-web');
-  assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'browservoicelib.js'), 'utf8'), /TODO\(V6 hosting\)[^\n]*rumble-2-flash-web/);
+  assert.equal(m.hosted, true);
+  assert.equal(UPSTREAM_REPOS[m.repo], 'trueskillacademy/rumble-2-flash-web');
+  assert.equal(upstreamRepo(m.repo), 'trueskillacademy/rumble-2-flash-web');
+  assert.equal(upstreamRepo('onnx-community/silero-vad'), 'onnx-community/silero-vad', 'other repos: their own name');
+  assert.ok(!fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'browservoicelib.js'), 'utf8').includes(UPSTREAM_REPOS[m.repo]!), 'not named in web/');
   assert.match(fs.readFileSync(path.join(import.meta.dirname, '..', 'docs', 'MODEL-LICENSES.md'), 'utf8'), /rumble-2-flash-web.*Apache-2\.0/);
 });
 
@@ -141,6 +146,8 @@ const MODELS = path.join(DATA, 'models');
 const MIRROR = path.join(DATA, 'voice-models');
 let server: http.Server;
 let base = '';
+let hfServer: http.Server;
+const hfSeen: string[] = [];
 const was = process.env.KRIYA_MODEL_DIR;
 
 before(async () => {
@@ -150,6 +157,16 @@ before(async () => {
   fs.writeFileSync(path.join(MODELS, 'rumble-2-flash-web', 'prompt_config.json'), '{"eos":[1]}');
   fs.writeFileSync(path.join(MODELS, 'rumble-2-flash-web', 'encoder.onnx'), Buffer.alloc(1000, 7));
   fs.writeFileSync(path.join(DATA, 'secret.txt'), 'no');
+  // A stand-in for Hugging Face: the hosted repo has decoder.onnx (500 bytes) at the pinned revision.
+  hfServer = http.createServer((req, res) => {
+    hfSeen.push(req.url ?? '');
+    const rev = REVISIONS['kriya-local/rumble-2-flash-web'];
+    if (req.url === `/api/models/trueskillacademy/rumble-2-flash-web/tree/${rev}`) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ type: 'file', path: 'decoder.onnx', size: 500 }]));
+    if (req.url === `/trueskillacademy/rumble-2-flash-web/resolve/${rev}/decoder.onnx`) return res.writeHead(200).end(Buffer.alloc(500, 3));
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => hfServer.listen(0, '127.0.0.1', r));
+  process.env.UPA_VOICE_MODEL_UPSTREAM = `http://127.0.0.1:${(hfServer.address() as { port: number }).port}`;
   server = http.createServer(async (req, res) => {
     if (!(await route(req, res, decodeURIComponent((req.url ?? '/').split('?')[0]!)))) res.writeHead(404).end();
   });
@@ -158,12 +175,14 @@ before(async () => {
 });
 after(() => {
   server?.close();
+  hfServer?.close();
+  delete process.env.UPA_VOICE_MODEL_UPSTREAM;
   if (was === undefined) delete process.env.KRIYA_MODEL_DIR;
   else process.env.KRIYA_MODEL_DIR = was;
 });
 
-test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2-flash-web; no Hugging Face involved', async () => {
-  assert.deepEqual(LOCAL_SOURCES[ASR_MODELS[RUMBLE]!.repo], { dir: 'rumble-2-flash-web', hosted: false });
+test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2-flash-web, first; then its Hugging Face repo', async () => {
+  assert.deepEqual(LOCAL_SOURCES[ASR_MODELS[RUMBLE]!.repo], { dir: 'rumble-2-flash-web', hosted: true });
   assert.equal(localModelDir(), MODELS);
   delete process.env.KRIYA_MODEL_DIR;
   const home = process.env.UPA_HOME;
@@ -172,24 +191,32 @@ test('the local source: KRIYA_MODEL_DIR (default <data>/models), folder rumble-2
   if (home === undefined) delete process.env.UPA_HOME;
   else process.env.UPA_HOME = home;
   process.env.KRIYA_MODEL_DIR = MODELS;
-  // Not on Hugging Face yet: no revision to pin, "main" until it is.
-  assert.equal(REVISIONS[ASR_MODELS[RUMBLE]!.repo], 'main');
+  // Hosted: a commit SHA, or the placeholder until the repo is uploaded ("main" is no longer accepted as the pin).
+  assert.match(REVISIONS[ASR_MODELS[RUMBLE]!.repo]!, /^([0-9a-f]{40}|REPLACE_WITH_HF_COMMIT_SHA)$/);
   assert.equal(parseModelPath('/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx')?.file, 'encoder.onnx');
   const r = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('x-voice-mirror'), 'local');
   assert.equal((await r.arrayBuffer()).byteLength, 1000);
   assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/prompt_config.json`)).headers.get('content-type'), 'application/json');
-  // A file the folder doesn't have: 404 (the browser then falls back to Parakeet 110M), never a download.
-  const miss = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/decoder.onnx`);
-  assert.equal(miss.status, 404);
-  assert.match(await miss.text(), /not in this server’s model folder/);
-  assert.ok(!fs.existsSync(path.join(MIRROR, 'trueskillacademy')), 'nothing written to the mirror');
+  // The folder files came from the folder: Hugging Face wasn't asked.
+  assert.deepEqual(hfSeen, []);
+  // A file the folder doesn't have: from the Hugging Face repo, by its real name, at the pinned revision; kept in the
+  // mirror under the browser's name.
+  const rev = REVISIONS[ASR_MODELS[RUMBLE]!.repo]!;
+  const got = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/decoder.onnx`);
+  assert.equal(got.status, 200);
+  assert.equal((await got.arrayBuffer()).byteLength, 500);
+  assert.deepEqual(hfSeen, [`/api/models/trueskillacademy/rumble-2-flash-web/tree/${rev}`, `/trueskillacademy/rumble-2-flash-web/resolve/${rev}/decoder.onnx`]);
+  assert.ok(fs.existsSync(path.join(MIRROR, 'kriya-local', 'rumble-2-flash-web', rev, 'decoder.onnx')));
+  assert.ok(!fs.existsSync(path.join(MIRROR, 'trueskillacademy')), 'kept under the browser’s name');
+  // One the repo doesn't have either: 404 (the browser then falls back to Parakeet 110M).
+  assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/LICENSE`)).status, 404);
   // Nothing outside the folder.
   for (const p of ['../secret.txt', '..%2Fsecret.txt', '../../models/rumble-2-flash-web/encoder.onnx']) assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/${p}`)).status, 404, p);
   // Settings → Voice sees what the folder has.
   const v = mirrorView(null) as { models: Record<string, { have: number; files: number }> };
-  assert.equal(v.models[RUMBLE]!.have, 2);
+  assert.equal(v.models[RUMBLE]!.have, 3, '2 in the folder + decoder.onnx in the mirror');
   assert.equal(v.models[RUMBLE]!.files, modelFiles(ASR_MODELS[RUMBLE]!, 'webgpu').length);
 });
 
@@ -198,6 +225,12 @@ test('the local source is served even with the mirror turned off (it downloads n
   try {
     assert.equal((await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/encoder.onnx`)).status, 200);
     assert.equal((await fetch(`${base}/voice-models/onnx-community/moonshine-base-ONNX/resolve/main/config.json`)).status, 404);
+    // A file the folder lacks: not downloaded while the mirror is off, though the model is hosted.
+    const seen = hfSeen.length;
+    const miss = await fetch(`${base}/voice-models/kriya-local/rumble-2-flash-web/resolve/main/tokenizer.json`);
+    assert.equal(miss.status, 404);
+    assert.match(await miss.text(), /not in this server’s model folder/);
+    assert.equal(hfSeen.length, seen, 'Hugging Face not asked');
   } finally {
     delete process.env.UPA_VOICE_MIRROR;
   }

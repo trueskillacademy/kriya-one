@@ -11,7 +11,7 @@ import { authHeaders, service, type Endpoint } from './services.ts';
 import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import { fixTranscript, refreshVocab, vocabTerms } from './vocab.ts';
-import { mirrorOn, REVISIONS } from './voicemodels.ts';
+import { mirrorOn, REVISIONS, UPSTREAM_REPOS } from './voicemodels.ts';
 import { serverName, serverWhere } from './voicewarn.ts';
 
 // Speech: the browser records audio and posts it here; we forward it to the speech-to-text service (the `asr` service
@@ -65,7 +65,7 @@ export async function voiceStatus() {
   // expect (Whisper's prompt), the pinned model revisions and its mirror (voicemodels.ts).
   if (config.browserVoice) {
     await refreshVocab();
-    return { engine: 'browser', asr: true, tts: true, configured: { asr: true, tts: true }, browser: config.browserVoice, keywords: keywords(), revisions: REVISIONS, mirror: mirrorOn(), voices: [], voice: null, httpsUrl: config.httpsUrl || null, maxTakeS: config.voiceMaxTakeS };
+    return { engine: 'browser', asr: true, tts: true, configured: { asr: true, tts: true }, browser: config.browserVoice, keywords: keywords(), revisions: REVISIONS, upstream: UPSTREAM_REPOS, mirror: mirrorOn(), voices: [], voice: null, httpsUrl: config.httpsUrl || null, maxTakeS: config.voiceMaxTakeS };
   }
   const asrService = service('asr');
   const ttsService = service('tts');
@@ -87,7 +87,7 @@ export async function voiceStatus() {
   // goes back once a status says the server answers. A half with no server at all is off, not down.
   const fb = config.voiceFallback;
   const fallback = fb
-    ? { browser: fb, keywords: keywords(), revisions: REVISIONS, mirror: mirrorOn(), names: { asr: asrService ? serverName(asrService) : null, tts: ttsService ? serverName(ttsService) : null }, down: { asr: !!asrService && !asr, tts: !!ttsService && !tts } }
+    ? { browser: fb, keywords: keywords(), revisions: REVISIONS, upstream: UPSTREAM_REPOS, mirror: mirrorOn(), names: { asr: asrService ? serverName(asrService) : null, tts: ttsService ? serverName(ttsService) : null }, down: { asr: !!asrService && !asr, tts: !!ttsService && !tts } }
     : null;
   // servers: each voice server's name and machine (0.4.9 R10b), so a failure names them in plain words.
   const servers = { asr: serverWhere(asrService), tts: serverWhere(ttsService) };

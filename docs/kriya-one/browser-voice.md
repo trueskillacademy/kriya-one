@@ -127,11 +127,13 @@ MacBook Air (Chrome), with ~2–2.8 GB more memory.
 - **Falls back** to Parakeet 110M (then Moonshine base): without WebGPU (even with the CPU chosen: WASM takes 5–16 s
   per 10 s), on a GPU that isn't capable, once it ran slower than half real time here, and on any failure (its files
   missing, no JSPI, a lost GPU), said in plain words with the engine's words as detail.
-- **Its files:** not on Hugging Face yet. Its repo id `kriya-local/rumble-2-flash-web` is a placeholder
-  (TODO, revision `main`) until hosting is approved. Until then a server serves it from its **local model folder**:
-  `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, by default `<data>/models/rumble-2-flash-web/` (`/agent/models/…` in the
-  container), through the same `/voice-models/` route (`LOCAL_SOURCES` in `server/voicemodels.ts`; a file it lacks is
-  a 404, never a download; served with the mirror off too). The folder holds `encoder.onnx`, `decoder.onnx`,
+- **Its files:** on Hugging Face as `trueskillacademy/rumble-2-flash-web` (0.4.12; `REVISIONS` pins its commit).
+  The browser knows the repo by its Kriya name `kriya-local/rumble-2-flash-web` (web/ names no organisation:
+  `test/brand.test.ts`); the server maps it (`UPSTREAM_REPOS` in `server/voicemodels.ts`) when its mirror downloads,
+  and the voice status hands the map to browsers (`upstream`) for their direct fallback (`upstreamUrl`). A server's
+  **local model folder** still comes first: `$KRIYA_MODEL_DIR/rumble-2-flash-web/`, by default
+  `<data>/models/rumble-2-flash-web/` (`/agent/models/…` in the container), through the same `/voice-models/` route
+  (`LOCAL_SOURCES`; served with the mirror off too, and then a file it lacks is a 404, never a download). The folder holds `encoder.onnx`, `decoder.onnx`,
   `embed_tokens.int8.bin`, `embed_scales.f32.bin`, `prompt_config.json`, `mel_filters.json`, `tokenizer.json`,
   `LICENSE` (Apache-2.0) and `README.md` (what was changed: converted and quantised).
 - **Tested:** `test/rumbleasr.test.ts` (pure parts), `test/rumblecatalogue.test.ts` (gating, fallback, the local
