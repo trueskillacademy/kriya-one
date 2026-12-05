@@ -1,0 +1,346 @@
+package main
+
+// The jail's rules (SEC1): docker/jail/policy.json (root's, in the image) plus what the server sets per session in
+// the environment (KRIYA_JAIL_RW, KRIYA_JAIL_PASS_ENV). Everything here is plain data and path arithmetic, so it is
+// tested without Landlock (policy_test.go).
+
+import (
+	"encoding/json"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const defaultPolicyFile = "/opt/upa/jail/policy.json"
+
+// Policy: the file's shape. Paths may use ${HOME} and ${UPA_HOME}.
+type Policy struct {
+	// Folders (or files) the jail can't see at all, wherever they are (also inside a read-write folder).
+	Hide []string `json:"hide"`
+	// Read-only roots (normally "/": everything not hidden is readable).
+	ReadOnly []string `json:"readOnly"`
+	// Read-write roots for every session (tmp, package caches); the session's own come from KRIYA_JAIL_RW.
+	ReadWrite []string `json:"readWrite"`
+	// Folders an engine's shell writes for itself inside a hidden folder (Claude Code's shell snapshots, written and
+	// sourced by the jailed shell only): read-write although hidden around them; real folders only, never links.
+	EngineScratch []string `json:"engineScratch"`
+	Env           struct {
+		Drop        []string `json:"drop"`
+		DropPrefix  []string `json:"dropPrefix"`
+		DropPattern string   `json:"dropPattern"`
+		Keep        []string `json:"keep"`
+	} `json:"env"`
+	Net struct {
+		Mode  string   `json:"mode"` // allowlist (default) | full
+		Hosts []string `json:"hosts"`
+		// Loopback ports a jailed command may never reach through the proxy (the panel, its canvas, the API).
+		DenyLocalPorts []int `json:"denyLocalPorts"`
+	} `json:"net"`
+	// The canary credentials file; its folder is hidden unless the marker next to it says it's ours.
+	Canary       string `json:"canary"`
+	CanaryMarker string `json:"canaryMarker"`
+}
+
+// Plan: the policy resolved for this process (paths expanded, env applied).
+type Plan struct {
+	Hide     []string
+	RO       []string
+	RW       []string
+	Scratch  []string
+	Net      string // allowlist | full
+	Hosts    []string
+	DenyPort map[int]bool
+	Canary   string
+}
+
+func loadPolicy(env map[string]string) (*Policy, error) {
+	f := env["KRIYA_JAIL_POLICY"]
+	if f == "" {
+		f = defaultPolicyFile
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return nil, err
+	}
+	var p Policy
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// homes: the home folder as the environment says and as the passwd file says (hidden folders are hidden under both:
+// a command can't dodge a rule by running with another HOME).
+func homes(env map[string]string) []string {
+	var hs []string
+	if h := env["HOME"]; h != "" {
+		hs = append(hs, filepath.Clean(h))
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		hs = append(hs, filepath.Clean(u.HomeDir))
+	}
+	return uniq(hs)
+}
+
+func expand(p string, env map[string]string, home string) string {
+	uh := env["UPA_HOME"]
+	if uh == "" {
+		uh = "/agent"
+	}
+	p = strings.ReplaceAll(p, "${HOME}", home)
+	p = strings.ReplaceAll(p, "${UPA_HOME}", uh)
+	p = strings.ReplaceAll(p, "${UID}", strconv.Itoa(os.Getuid()))
+	return filepath.Clean(p)
+}
+
+func expandAll(ps []string, env map[string]string) []string {
+	var out []string
+	for _, h := range homes(env) {
+		for _, p := range ps {
+			if p == "" {
+				continue
+			}
+			out = append(out, expand(p, env, h))
+		}
+	}
+	return uniq(out)
+}
+
+// resolvePlan: the policy plus the session's environment.
+func resolvePlan(p *Policy, env map[string]string) *Plan {
+	pl := &Plan{Net: p.Net.Mode, Hosts: p.Net.Hosts, DenyPort: map[int]bool{}}
+	if pl.Net == "" {
+		pl.Net = "allowlist"
+	}
+	if v := env["KRIYA_JAIL_NET"]; v == "full" || v == "allowlist" {
+		pl.Net = v
+	}
+	if v := env["KRIYA_JAIL_HOSTS"]; v != "" {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				pl.Hosts = append(pl.Hosts, h)
+			}
+		}
+	}
+	for _, port := range p.Net.DenyLocalPorts {
+		pl.DenyPort[port] = true
+	}
+	for _, k := range []string{"UPA_PORT", "UPA_CANVAS_PORT"} {
+		if n, err := strconv.Atoi(env[k]); err == nil && n > 0 {
+			pl.DenyPort[n] = true
+		}
+	}
+	hide := expandAll(p.Hide, env)
+	if p.Canary != "" {
+		hs := homes(env)
+		if len(hs) > 0 {
+			pl.Canary = expand(p.Canary, env, hs[0])
+		}
+		// The canary's folder (~/.aws) is hidden like any credentials folder, unless our marker says it holds only
+		// the canary (made by the entrypoint where there was no ~/.aws).
+		marker := ""
+		if p.CanaryMarker != "" && len(hs) > 0 {
+			marker = expand(p.CanaryMarker, env, hs[0])
+		}
+		if marker == "" || !exists(marker) {
+			hide = append(hide, filepath.Dir(pl.Canary))
+		}
+	}
+	// Hidden folders through links: the real path too (Landlock grants what an open resolves to).
+	var real []string
+	for _, h := range hide {
+		if r, err := filepath.EvalSymlinks(h); err == nil && r != h {
+			real = append(real, r)
+		}
+	}
+	pl.Hide = uniq(append(hide, real...))
+	pl.RO = expandAll(p.ReadOnly, env)
+	rw := expandAll(p.ReadWrite, env)
+	for _, d := range strings.Split(env["KRIYA_JAIL_RW"], ":") {
+		if d = strings.TrimSpace(d); d != "" && filepath.IsAbs(d) {
+			rw = append(rw, filepath.Clean(d))
+		}
+	}
+	pl.RW = uniq(rw)
+	// KRIYA_JAIL_OWN: a tool backend's own data folder (tool-data/<slug>), granted although tool-data is hidden;
+	// set by the server only (a nested jail can't widen what the outer one allows).
+	scratch := expandAll(p.EngineScratch, env)
+	for _, d := range strings.Split(env["KRIYA_JAIL_OWN"], ":") {
+		if d = strings.TrimSpace(d); d != "" && filepath.IsAbs(d) {
+			scratch = append(scratch, filepath.Clean(d))
+		}
+	}
+	for _, d := range scratch {
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
+			if r, err := filepath.EvalSymlinks(d); err == nil && r == d {
+				pl.Scratch = append(pl.Scratch, d)
+			}
+		}
+	}
+	return pl
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+func uniq(xs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range xs {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// within: p is b or inside it.
+func within(p, b string) bool {
+	if b == "/" {
+		return true
+	}
+	return p == b || strings.HasPrefix(p, b+"/")
+}
+
+func isHidden(p string, hide []string) bool {
+	for _, h := range hide {
+		if within(p, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// carve: the paths to grant for "p, minus the hidden ones": p itself when nothing hidden is inside it, else each of
+// its children carved in turn (the folder that holds a hidden one gets no rule of its own, so it can't be listed).
+// Links are followed (a link to a hidden folder grants nothing); each real folder is visited once.
+func carve(p string, hide []string) []string {
+	return carveSeen(p, hide, map[string]bool{})
+}
+
+func carveSeen(p string, hide []string, seen map[string]bool) []string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil || isHidden(p, hide) || isHidden(r, hide) || seen[r] {
+		return nil
+	}
+	seen[r] = true
+	inner := false
+	for _, h := range hide {
+		if within(h, r) && h != r {
+			inner = true
+			break
+		}
+	}
+	if !inner {
+		return []string{r}
+	}
+	ents, err := os.ReadDir(r)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		out = append(out, carveSeen(filepath.Join(r, e.Name()), hide, seen)...)
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- env
+
+var defaultSecretName = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH|COOKIE|_KEY$|^KEY$)`)
+
+// scrubEnv: the environment a jailed command gets: secret-looking names and the policy's list dropped (unless the
+// server passes a name on with KRIYA_JAIL_PASS_ENV), the jail's own settings kept so a nested start resolves the same.
+func scrubEnv(environ []string, p *Policy) []string {
+	pattern := defaultSecretName
+	if p.Env.DropPattern != "" {
+		if re, err := regexp.Compile(p.Env.DropPattern); err == nil {
+			pattern = re
+		}
+	}
+	drop := map[string]bool{}
+	for _, k := range p.Env.Drop {
+		drop[k] = true
+	}
+	keep := map[string]bool{}
+	for _, k := range p.Env.Keep {
+		keep[k] = true
+	}
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "KRIYA_JAIL_PASS_ENV="); ok {
+			for _, k := range strings.Split(v, ",") {
+				if k = strings.TrimSpace(k); k != "" && !drop[k] {
+					keep[k] = true
+				}
+			}
+		}
+	}
+	var out []string
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if drop[k] {
+			continue
+		}
+		if !keep[k] {
+			pre := false
+			for _, x := range p.Env.DropPrefix {
+				if strings.HasPrefix(k, x) {
+					pre = true
+				}
+			}
+			if pre || pattern.MatchString(k) {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func envMap(environ []string) map[string]string {
+	m := map[string]string{}
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return m
+}
+
+// hostAllowed: "api.anthropic.com" exact, "*.npmjs.org" for the domain and anything under it; host:port with the
+// port 443 or 80 (anything else must be listed with its port).
+func hostAllowed(hostport string, hosts []string) bool {
+	h, port, ok := strings.Cut(strings.ToLower(hostport), ":")
+	if !ok {
+		port = "443"
+	}
+	if strings.Contains(h, "]") || strings.Count(hostport, ":") > 1 {
+		return false // IPv6 literals: never on the list
+	}
+	for _, a := range hosts {
+		a = strings.ToLower(strings.TrimSpace(a))
+		ah, ap, hasPort := strings.Cut(a, ":")
+		if hasPort {
+			if ap != port {
+				continue
+			}
+		} else if port != "443" && port != "80" {
+			continue
+		}
+		if d, ok := strings.CutPrefix(ah, "*."); ok {
+			if h == d || strings.HasSuffix(h, "."+d) {
+				return true
+			}
+		} else if h == ah {
+			return true
+		}
+	}
+	return false
+}

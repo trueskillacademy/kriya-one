@@ -44,7 +44,7 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
 const SECTIONS = ['assistant', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>
@@ -146,7 +146,7 @@ test('the home page: a tile per category with its status hint, then each categor
   assert.match((await p.textContent('[data-hint=assistant]'))!, /^Asha · Claude Code$/);
   await p.waitForFunction(() => /machines/.test(document.querySelector('[data-hint=devices]')?.textContent ?? ''));
   assert.match((await p.textContent('[data-hint=devices]'))!, /^0 phones · 0 machines · HTTPS off$/);
-  assert.match((await p.textContent('[data-hint=security]'))!, /^Password set · 0 secrets$/);
+  assert.match((await p.textContent('[data-hint=security]'))!, /^Password set · 0 secrets · Command jail: (on|off|unavailable)/);
 
   // Every card of before is in exactly one category, and nothing else is.
   const where: Record<string, string[]> = {};
@@ -157,7 +157,7 @@ test('the home page: a tile per category with its status hint, then each categor
   for (const [t, ids] of Object.entries(where)) assert.equal(ids.length, 1, `${t} in ${ids.join(', ')}`);
   assert.deepEqual(await cardsOf(p, 'voice'), ['Voice', 'Vocabulary']);
   assert.deepEqual(await cardsOf(p, 'models'), ['Services', 'Local models']);
-  assert.deepEqual(await cardsOf(p, 'security'), ['Password', 'Secrets', 'Vault', 'One-time codes']);
+  assert.deepEqual(await cardsOf(p, 'security'), ['Password', 'Command jail', 'Secrets', 'Vault', 'One-time codes']);
   assert.deepEqual(errors, []);
 });
 
@@ -253,8 +253,25 @@ test('a card that saves stays in its category (a secret saved in Security & logi
   await p.waitForSelector('code:has-text("GH_TOKEN")');
   assert.equal(await p.getAttribute('#app', 'data-view'), 'security');
   assert.ok(!(await p.content()).includes('ghp_settings_nav_not_real'));
+  // SEC1: "Commands may use this", off for a new secret; the user's switch, saved at once (server/secretpass.ts).
+  const sw = p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]');
+  assert.equal(await sw.isChecked(), false);
+  await sw.check();
+  await p.waitForSelector('text=Commands the assistant runs can now use GH_TOKEN');
+  const view = await (await p.request.get(`${BASE}/api/one`)).json().catch(() => null);
+  if (view && 'secretsForCommands' in view) assert.deepEqual(view.secretsForCommands, ['GH_TOKEN']);
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.reload();
+  await p.waitForSelector('li[data-key=GH_TOKEN]');
+  assert.equal(await p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]').isChecked(), true, 'kept after a reload');
+  for (const dark of SHOTS ? [false, true] : []) {
+    await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+    await p.waitForTimeout(300); // (after the reload: no toasts over it)
+    await p.locator('[data-setting=secrets]').screenshot({ path: path.join(SHOTS, `card-secrets-commands-${dark ? 'dark' : 'light'}.png`) });
+  }
+  await p.emulateMedia({ colorScheme: 'light' });
   await p.goto(`${BASE}/setup`);
-  assert.match((await p.textContent('[data-hint=security]'))!, /1 secret$/);
+  assert.match((await p.textContent('[data-hint=security]'))!, /· 1 secret · Command jail/);
   assert.deepEqual(errors, []);
 });
 
@@ -489,6 +506,9 @@ test('light, dark and phone width: the home page and two categories, no page err
       // Every new card on its own (Models & services, the voice card's server picker, the Local model engine).
       if (SHOTS && view === 'models') for (const k of ['services', 'local-models']) await p.locator(`[data-setting=${k}]`).screenshot({ path: path.join(SHOTS, `card-${k}-${tag}.png`) });
       if (SHOTS && view === 'voice') await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `card-voice-servers-${tag}.png`) });
+      // SEC1: the command jail's card (its badge also in the section's hint).
+      if (view === 'security') assert.match(await p.locator('[data-setting=jail]').innerText(), /Command jail: (on|off|unavailable)/);
+      if (SHOTS && view === 'security') await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-jail-${tag}.png`) });
       if (view === 'assistant') {
         // The engine card with the Local model picked (not saved): its service and model, no sign-in.
         await p.check('input[name=engine][value=local]');

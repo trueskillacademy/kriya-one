@@ -11,7 +11,7 @@ import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
 import { phoneCard } from './cards/phone.js';
-import { passwordChange, secretsCard } from './cards/security.js';
+import { jailCard, jailState, passwordChange, secretsCard } from './cards/security.js';
 import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
@@ -77,9 +77,10 @@ export const SECTIONS = [
   },
   {
     id: 'security', icon: 'shield-check', name: 'Security & logins', summary: 'Your password, secrets for tools, the vault and one-time codes.',
-    hint: () => `Password set · ${plural(S.secrets.length, 'secret')}`,
+    hint: () => `Password set · ${plural(S.secrets.length, 'secret')} · ${jailState(S.jail).label}`,
     cards: [
       { key: 'password', title: 'Password', words: 'sign in change password login', make: passwordChange },
+      { key: 'jail', title: 'Command jail', words: 'jail sandbox landlock commands npm install security credentials canary network allow-list', make: jailCard },
       { key: 'secrets', title: 'Secrets', words: 'token api key gh_token environment env shell', make: secretsCard },
       { key: 'vault', title: 'Vault', words: 'logins passwords browser fill confidential details recent uses', make: vaultCard },
       { key: 'codes', title: 'One-time codes', words: 'otp authenticator 2-step two-factor totp email sms verification link', make: otpCard },

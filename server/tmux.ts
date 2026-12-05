@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { config } from './config.ts';
+import { jailWanted } from './jail.ts';
 import { asSessionUser, inheritable, scrubbedEnv } from './safeenv.ts';
 
 // All agent sessions live on one tmux server with its own socket: `tmux -L upa attach -t upa-master`.
@@ -12,7 +14,9 @@ const execFileP = promisify(execFile);
 
 export async function tmux(args: string[], timeoutMs = 10_000): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const c = asSessionUser('tmux', ['-L', config.tmuxSocket, ...args], scrubbedEnv());
+    // SEC1: tmux runs a pane's command with SHELL: plain bash, never the jail's (agent's login shell in the image),
+    // so the engines themselves are not jailed; their own commands are (session env SHELL, jail.ts).
+    const c = asSessionUser('tmux', ['-L', config.tmuxSocket, ...args], { ...scrubbedEnv(), ...(jailWanted() ? { SHELL: '/bin/bash' } : {}) });
     const r = await execFileP(c.file, c.args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: c.env });
     return { code: 0, stdout: r.stdout, stderr: r.stderr };
   } catch (e: any) {
@@ -101,6 +105,16 @@ const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  * command line (`-e K=V`), which `ps` shows to every process in the container.
  */
 export async function newSession(name: string, cwd: string, env: Record<string, string>, cmd: string, envFile: string) {
+  // In run/ (group agent may delete in it), not beside it: a Claude session's folder is sticky (SEC1: session.ts
+  // writeClaudeConf), where the session's shell couldn't remove the server's file once it has read it.
+  const run = path.join(path.dirname(envFile), 'run');
+  fs.mkdirSync(run, { recursive: true });
+  try {
+    fs.chmodSync(run, 0o770);
+  } catch {
+    /* not ours (an older folder): it is group-writable already */
+  }
+  envFile = path.join(run, path.basename(envFile));
   const tmp = `${envFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, Object.entries(env).map(([k, v]) => `export ${k}=${shQuote(v)}\n`).join(''), { mode: 0o640 });
   fs.chmodSync(tmp, 0o640);

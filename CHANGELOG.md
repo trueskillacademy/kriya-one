@@ -42,6 +42,40 @@
 - The context % in the top bar says in its tooltip at what level the assistant compacts by itself, and turns amber
   from that level.
 
+### The command jail (Kriya One)
+
+- Every command the assistant and its workers run inside Kriya One (an `npm install`, a build, a script, a tool's
+  backend the assistant made) now runs in a **jail**: it can't see the engines' sign-ins (Claude Code, Codex,
+  Antigravity…), Kriya's own state and settings, the vault, keys or the browser profile; it can't change Claude
+  Code's settings and hooks, the assistant's instructions, memory and skills, or the approvals; it gets no secret
+  environment variables; it writes only its job folder, `/shared` and temporary files; and it reaches only model
+  APIs, Kriya and package registries (GitHub included). The engines themselves still sign in and refresh as before.
+- A **canary**: a fake credentials file (`~/.aws/credentials`) that nothing legitimate reads; if a command opens it,
+  you get a security alert in the chat and the assistant's inbox, and it is in the audit log.
+- Settings → Security & logins → **Command jail** says whether it is on. On a Linux kernel without Landlock (before
+  5.13) it is **unavailable**, said there in red and once in the inbox, and commands run as before; before 6.7 the
+  network is not limited.
+- Settings → Security & logins → Secrets: each secret has **Commands may use this**, off for every secret (also the
+  ones you saved before). Tick it for, say, `GH_TOKEN` so the assistant's `git push` works; only you can, there.
+- What else it changes for you: `sudo upa-install` and `npm install -g` don't work from a command (`npx` does); a work
+  folder's own `.claude/settings.json` (e.g. a cloned repository's hooks) is not loaded by Claude Code any more. Not
+  jailed (said on the card): VS Code's terminal (your own), VS Code's commands and Kriya's bundled tools, such as the
+  web browser.
+- The engines themselves (not only the commands they run) can no longer read or change Kriya's own state: the
+  approvals and the assistant's session keys are the server's alone, and a session's settings and hooks can't be
+  changed by it. Session keys that 0.4.11 left readable are replaced on the first start after the update.
+
+### The vault key apart
+
+- `install.sh --vault-key-dir DIR` keeps the vault's key in a folder of its own on your machine, so a copy or backup of
+  the data folder alone can't open the vault. An existing key moves there on the next start (the vault keeps working);
+  without the option nothing changes. Back the folder up separately.
+
+### Fixes
+
+- The image's `/home/agent/.npm` and `/home/agent/.codex` belonged to root, so npm failed in a container started without
+  a home volume (R23).
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible

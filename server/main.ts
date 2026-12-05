@@ -13,6 +13,8 @@ import * as memlog from './memlog.ts';
 import * as memsearch from './memsearch.ts';
 import { loadTools } from './tools.ts';
 import { guardTools } from './toolguard.ts';
+import { startJail } from './jailboot.ts';
+import { stopCanary } from './jail.ts';
 import { resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
@@ -47,6 +49,8 @@ startCanvasPrune();
 // Audio files being made (render_audio): a tab that stopped rendering one gives it back; one nobody takes fails.
 startAudioJobs();
 loadTools();
+// SEC1: the command jail's state (Settings badge, a notice when the kernel can't) and the canary watch.
+startJail();
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts).
 void guardTools('boot');
 writeMasterFiles();
@@ -91,6 +95,7 @@ function shutdown() {
   // Agent sessions keep running in tmux; the next start re-attaches to them.
   store.flush();
   stopAllApps();
+  stopCanary();
   server.close();
   canvasServer?.close();
   process.exit(0);

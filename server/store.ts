@@ -208,16 +208,54 @@ export function atomicWrite(file: string, data: string, mode?: number) {
   fs.renameSync(tmp, file);
 }
 
+/**
+ * SEC1: state.json 0600, and state/sessions sticky (the agent user, which may create files there, can't move a
+ * session's folder aside to put its own conf/ — hooks — in its place). Returns whether the file was open to others
+ * before (an install from 0.4.11).
+ */
+function secureStateFile(): boolean {
+  let exposed = false;
+  try {
+    const st = fs.lstatSync(paths.stateFile);
+    if (st.isFile() && st.uid === process.getuid?.() && (st.mode & 0o077) !== 0) {
+      fs.chmodSync(paths.stateFile, 0o600);
+      exposed = true;
+    }
+  } catch {
+    /* no state yet */
+  }
+  const sessions = paths.sessions;
+  try {
+    fs.mkdirSync(sessions, { recursive: true });
+    const st = fs.lstatSync(sessions);
+    if (st.isDirectory() && st.uid === process.getuid?.() && (st.mode & 0o7777) !== 0o1775) fs.chmodSync(sessions, 0o1775);
+  } catch {
+    /* not ours: said by the entrypoint's own fix */
+  }
+  return exposed;
+}
+
 class Store {
   state: State = empty();
   private chat: ChatMessage[] = [];
   private timer: NodeJS.Timeout | null = null;
 
   load() {
+    const exposed = secureStateFile();
     try {
       this.state = { ...empty(), ...JSON.parse(fs.readFileSync(paths.stateFile, 'utf8')) };
     } catch {
       this.state = empty();
+    }
+    // SEC1 (0.4.12): up to 0.4.11 state.json was group agent (0664), so every process of the agent user could read
+    // every session's bearer token. In the container, the first start on such a file replaces them (the sessions
+    // restart anyway: their config changed), so a token copied before the upgrade is worth nothing.
+    if (exposed && process.env.KRIYA_ONE_CONTAINER === '1') {
+      const n = Object.values(this.state.sessions).filter((r) => r && typeof r === 'object' && (r.token = crypto.randomBytes(24).toString('hex'))).length;
+      if (n) {
+        console.log(`kriya-one: state.json was readable by the agent user (0.4.11): ${n} session token(s) replaced`);
+        this.flush();
+      }
     }
     try {
       const lines = fs.readFileSync(paths.chatFile, 'utf8').split('\n').filter(Boolean);
@@ -257,7 +295,9 @@ class Store {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    atomicWrite(paths.stateFile, JSON.stringify(this.state, null, 2));
+    // 0600: the approvals and every session's bearer token are the server's alone (SEC1; the agent user, engines
+    // included, gets neither: its own session's token comes in its environment).
+    atomicWrite(paths.stateFile, JSON.stringify(this.state, null, 2), 0o600);
   }
 
   chatMessages(limit = 400) {

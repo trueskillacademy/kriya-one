@@ -7,6 +7,7 @@ import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import * as pi from './piproto.ts';
 import * as qwen from './qwenproto.ts';
+import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -172,6 +173,8 @@ export class HeadlessSession {
           UPA_API: apiUrl(),
           UPA_TOKEN: this.token,
           UPA_HOME: paths.home,
+          // SEC1: the engine's commands go through its shell, the command jail.
+          ...jailEnv(spec),
           ...w.env,
         }, cmd, file('env'));
       }

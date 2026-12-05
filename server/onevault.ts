@@ -58,6 +58,7 @@ let keyCache: { file: string; key: Buffer } | null = null;
 function key(): Buffer {
   const f = keyFile();
   if (keyCache?.file === f) return keyCache.key;
+  moveKeyApart();
   let k: Buffer;
   try {
     const s = fs.lstatSync(f);
@@ -72,6 +73,48 @@ function key(): Buffer {
   if (k.length !== 32) throw new VaultStoreError('the vault key file is damaged (not 32 bytes); restore it from a backup', 500);
   keyCache = { file: f, key: k };
   return k;
+}
+
+/**
+ * SEC1: the key kept apart from the vault (KRIYA_ONE_VAULT_KEY_FILE: a folder of its own on the host, mounted by
+ * install.sh --vault-key-dir, or a Docker secret). An install from before keeps its key in .one/vault.key: it is
+ * copied to the new file once (never over one that is there), read back, and only then removed from .one/, so a copy
+ * of the data folder alone no longer opens the vault. A read-only target (a Docker secret the user made from the old
+ * key) that matches: the old copy is removed too. Anything else is left as it is and said in the log.
+ */
+export function moveKeyApart(): 'none' | 'moved' | 'removed-copy' | 'kept' {
+  const target = process.env.KRIYA_ONE_VAULT_KEY_FILE;
+  const legacy = oneFile('vault.key');
+  if (!target || path.resolve(target) === path.resolve(legacy)) return 'none';
+  let old: Buffer;
+  try {
+    const s = fs.lstatSync(legacy);
+    if (!s.isFile() || !trustedOwner(s)) return 'none';
+    old = fs.readFileSync(legacy);
+  } catch {
+    return 'none';
+  }
+  if (old.length !== 32) return 'kept';
+  try {
+    if (!fs.existsSync(target)) {
+      fs.writeFileSync(target, old, { mode: 0o600, flag: 'wx' });
+      if (!fs.readFileSync(target).equals(old)) throw new Error('read back differs');
+      fs.rmSync(legacy);
+      audit({ action: 'key-moved', to: target });
+      console.log(`kriya-one: the vault key moved to ${target} (out of the data folder)`);
+      return 'moved';
+    }
+    if (fs.readFileSync(target).equals(old)) {
+      fs.rmSync(legacy);
+      audit({ action: 'key-copy-removed', to: target });
+      return 'removed-copy';
+    }
+    console.error(`kriya-one: two different vault keys: ${target} (used) and ${legacy} (left as it is: values sealed with it can't be opened)`);
+    return 'kept';
+  } catch (e) {
+    console.error(`kriya-one: the vault key stays in ${legacy} (${(e as Error).message})`);
+    return 'kept';
+  }
 }
 
 /** The entry id and field label are bound in (AAD), so a value can't be moved to another entry or field. */

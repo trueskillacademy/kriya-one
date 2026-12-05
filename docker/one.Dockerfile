@@ -18,6 +18,14 @@ ARG KRIYA_HOST_VERSION=dev
 ARG KRIYA_HOST_TARGETS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
 RUN KRIYA_HOST_VERSION=$KRIYA_HOST_VERSION KRIYA_HOST_TARGETS="$KRIYA_HOST_TARGETS" GOFLAGS=-buildvcs=false sh build.sh /out
 
+# SEC1 · the command jail (jail/, docker/jail/): kriya-jail, a static Go program (Landlock + seccomp, no root, no cgo),
+# cross-compiled for the image's platform.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS jailbuild
+WORKDIR /src
+COPY jail/ ./
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOFLAGS=-buildvcs=false go build -trimpath -ldflags="-s -w" -o /out/kriya-jail .
+
 FROM ${BASE}
 ARG KRIYA_VERSION=dev
 ARG KRIYA_REVISION=unknown
@@ -101,6 +109,25 @@ RUN set -e; \
 # The kriya-host binaries Kriya One serves at /host/bin/ (server/hosts/hostlink.ts; KRIYA_HOST_DIST).
 COPY --from=hostbuild /out /opt/upa/host-dist
 
+# SEC1 · the command jail: every command an engine runs goes through it (server/jail.ts). Root's, read-only: the
+# program, its rules (docker/jail/policy.json) and the links the engines get as their shell (/opt/upa/jail/bin/bash,
+# sh). agent's login shell is the jail's bash too, for engines that take the shell from the passwd entry (Codex);
+# the server, tmux and the entrypoint keep SHELL=/bin/bash (ENV below), so the engines themselves are not jailed.
+COPY --from=jailbuild /out/kriya-jail /opt/upa/jail/kriya-jail
+RUN set -e; \
+    install -d -o root -g root -m 755 /opt/upa/jail/bin; \
+    install -o root -g root -m 644 /opt/upa/docker/jail/policy.json /opt/upa/jail/policy.json; \
+    chown root:root /opt/upa/jail/kriya-jail; chmod 755 /opt/upa/jail/kriya-jail; \
+    ln -sfn ../kriya-jail /opt/upa/jail/bin/bash; ln -sfn ../kriya-jail /opt/upa/jail/bin/sh; \
+    grep -qx /opt/upa/jail/bin/bash /etc/shells || echo /opt/upa/jail/bin/bash >> /etc/shells; \
+    usermod -s /opt/upa/jail/bin/bash agent; \
+    /opt/upa/jail/kriya-jail status
+
+# R23: the steps above ran npm and codex as root with HOME=/home/agent, leaving root-owned ~/.npm and ~/.codex in the
+# image's home (npm then fails in a container started without a /home/agent volume). The home is agent's.
+RUN find /home/agent -mindepth 1 \! -user agent -exec chown -h agent:agent {} + && \
+    [ -z "$(find /home/agent \! -user agent -print -quit)" ]
+
 LABEL org.opencontainers.image.title="Kriya One" \
       org.opencontainers.image.description="One Kriya assistant in one container: chat, canvas, tools, workers, automations, approvals; on Claude Code, Codex or Antigravity" \
       org.opencontainers.image.source="https://github.com/trueskillacademy/kriya-one" \
@@ -124,5 +151,6 @@ ENV KRIYA_MODE=one \
     UPA_FILE_ROOTS=/shared \
     UPA_ADD_DIRS=/shared \
     UPA_CODEX_BIN=/usr/local/bin/codex \
-    AGY_CLI_DISABLE_AUTO_UPDATE=true
+    AGY_CLI_DISABLE_AUTO_UPDATE=true \
+    SHELL=/bin/bash
 VOLUME ["/agent", "/home/agent", "/shared"]

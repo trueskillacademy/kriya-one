@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
+import { claudeDenyRules, jailEnv, jailStatus } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -121,16 +122,46 @@ export function skillsPluginDir(): string | null {
   return fileExists(path.join(paths.skillsPlugin, '.claude-plugin', 'plugin.json')) ? paths.skillsPlugin : null;
 }
 
+/** A Claude session's settings (its hooks) and MCP config: a folder of the server's own inside the session's folder. */
+export const claudeConfDir = (dir: string) => path.join(dir, 'conf');
+
+/**
+ * SEC1 (0.4.12): conf/ is upa's, 0750 (group agent reads, can't add, change, replace or move anything: moving a
+ * folder needs write on it), its files 0640. Until 0.4.11 both sat in the session's folder, which agent may write
+ * (its hooks put their files there), settings.json 0664: the engine could add a hook that ran outside the jail.
+ * The MCP config names ${UPA_TOKEN} (Claude Code expands it from its environment) instead of holding the token.
+ */
+export function writeClaudeConf(dir: string, mcpServers: Record<string, unknown>, settings: unknown): { mcpJson: string; settingsJson: string } {
+  const mcp = { mcpServers: { upa: { type: 'http', url: `${apiUrl()}/mcp`, headers: { Authorization: 'Bearer ${UPA_TOKEN}' } }, ...mcpServers } };
+  const conf = claudeConfDir(dir);
+  // The session's folder sticky: agent (its hooks) still adds its own files there, but can't rename the server's
+  // conf/ aside (a rename in the same folder needs no write on the folder moved) and put its own in its place.
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.statSync(dir).uid === process.getuid?.()) fs.chmodSync(dir, 0o1775);
+  fs.mkdirSync(conf, { recursive: true, mode: 0o750 });
+  fs.chmodSync(conf, 0o750);
+  const mcpJson = JSON.stringify(mcp, null, 2);
+  const settingsJson = JSON.stringify(settings, null, 2);
+  atomicWrite(path.join(conf, 'mcp.json'), mcpJson, 0o640);
+  atomicWrite(path.join(conf, 'settings.json'), settingsJson, 0o640);
+  for (const f of ['mcp.json', 'settings.json']) fs.rmSync(path.join(dir, f), { force: true });
+  return { mcpJson, settingsJson };
+}
+
 /** The claude command line of a session (its settings and MCP config in `dir`). */
-export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null }): string[] {
+export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean }): string[] {
   return [
     config.claudeBin,
     '--model', spec.model,
     '--effort', spec.effort,
     '--permission-mode', 'dontAsk',
-    '--settings', path.join(o.dir, 'settings.json'),
-    '--mcp-config', path.join(o.dir, 'mcp.json'),
+    '--settings', path.join(claudeConfDir(o.dir), 'settings.json'),
+    '--mcp-config', path.join(claudeConfDir(o.dir), 'mcp.json'),
     '--strict-mcp-config',
+    // SEC1: with the command jail on, a work folder's own .claude/settings*.json (a cloned repo's hooks, or one a
+    // command planted: the jail can't protect a file that doesn't exist yet in a writable folder) is not loaded;
+    // Kriya's settings come from --settings, which this keeps.
+    ...(o.jailed ? ['--setting-sources', 'user'] : []),
     '--name', spec.label,
     ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
     // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
@@ -223,16 +254,10 @@ export class Session {
   }
 
   private writeConfig(spec: SessionSpec, extra: Record<string, string>) {
-    const mcp = {
-      mcpServers: {
-        upa: { type: 'http', url: `${apiUrl()}/mcp`, headers: { Authorization: `Bearer ${this.token}` } },
-        ...spec.mcpServers,
-      },
-    };
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on ? claudeDenyRules() : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
@@ -247,15 +272,13 @@ export class Session {
         PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: `node ${paths.guardHook}`, timeout: 5 }] }],
       },
     };
-    const mcpJson = JSON.stringify(mcp, null, 2);
-    const settingsJson = JSON.stringify(settings, null, 2);
-    // 0640: the server (user upa) writes it, the session (user agent, same group) reads it; no one else.
-    atomicWrite(path.join(this.dir, 'mcp.json'), mcpJson, 0o640);
-    atomicWrite(path.join(this.dir, 'settings.json'), settingsJson);
+    const { mcpJson, settingsJson } = writeClaudeConf(this.dir, spec.mcpServers, settings);
     return crypto
       .createHash('sha256')
       .update(mcpJson)
       .update(settingsJson)
+      // The token is in the session's environment, not the file: a new one (the upgrade's) restarts the session.
+      .update(crypto.createHash('sha256').update(this.token).digest('hex'))
       .update(JSON.stringify([spec.model, spec.effort, spec.cwd, spec.addDirs, spec.appendSystemPrompt ?? '', extra, skillsPluginDir()]))
       .digest('hex')
       .slice(0, 16);
@@ -274,7 +297,7 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir() });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on });
     const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
     await newSession(this.tmuxName, spec.cwd, {
       // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
@@ -290,6 +313,8 @@ export class Session {
       COLORTERM: 'truecolor',
       // Inline renderer: output scrolls into tmux history, so the Terminal view can show it.
       CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
+      // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
+      ...jailEnv(spec),
       ...extra,
     }, cmd, path.join(this.dir, 'env'));
     store.update(() => (rec.configHash = hash));

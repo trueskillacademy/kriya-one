@@ -1,0 +1,165 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { paths } from './config.ts';
+import { commandSecrets } from './secretpass.ts';
+
+// SEC1 · the command jail (jail/, docker/jail/, SEC1 DESIGN.md). Every command an engine runs inside Kriya One goes
+// through `kriya-jail` (Landlock + seccomp, secret env cleared, the network through an allow-list): the engine reaches
+// it as its shell (SHELL, CLAUDE_CODE_SHELL; agent's login shell in the image for engines that read passwd), app
+// backends through `kriya-jail run`. The engines themselves are not jailed: they sign in and refresh as before.
+// This module says which folders a session's commands may write, watches the canary, and reports the jail's state
+// (Settings → About badge, one inbox notice when the kernel can't jail).
+
+export const JAIL_DIR = '/opt/upa/jail';
+export const jailBin = () => process.env.KRIYA_JAIL_BIN || path.join(JAIL_DIR, 'kriya-jail');
+/** The jailed shell the engines get (a link to kriya-jail named bash). */
+export const jailShell = () => process.env.KRIYA_JAIL_SHELL || path.join(JAIL_DIR, 'bin', 'bash');
+
+export interface JailStatus {
+  /** The jail is meant to run here (Kriya One in its image, not turned off). */
+  wanted: boolean;
+  /** …and the kernel can do it: commands are jailed. */
+  on: boolean;
+  abi: number;
+  network: boolean;
+  reason: string;
+}
+
+let cached: JailStatus | null = null;
+
+/** Kriya One in its container, with the jail in the image, and not turned off with KRIYA_JAIL=off. */
+export function jailWanted(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.KRIYA_JAIL === 'off') return false;
+  if (env.KRIYA_JAIL === 'on') return true;
+  return env.KRIYA_MODE === 'one' && env.KRIYA_ONE_CONTAINER === '1' && fs.existsSync(jailBin());
+}
+
+export function jailStatus(refresh = false): JailStatus {
+  if (cached && !refresh) return cached;
+  const wanted = jailWanted();
+  let s: JailStatus = { wanted, on: false, abi: 0, network: false, reason: wanted ? '' : process.env.KRIYA_JAIL === 'off' ? 'turned off (KRIYA_JAIL=off)' : 'not in the Kriya One image' };
+  if (wanted) {
+    try {
+      const j = JSON.parse(execFileSync(jailBin(), ['status'], { encoding: 'utf8', timeout: 5000 }));
+      s = { wanted, on: !!j.available && j.policy === 'ok', abi: Number(j.abi) || 0, network: !!j.network, reason: j.policy !== 'ok' ? `policy: ${j.policy}` : (j.reason ?? '') };
+    } catch (e) {
+      s.reason = `kriya-jail status failed: ${(e as Error).message}`.slice(0, 300);
+    }
+  }
+  cached = s;
+  return s;
+}
+
+/**
+ * The folders a session's commands may write besides tmp, /shared and package caches: a worker its own job folder
+ * and the folders the brief added; the master its working folders (never `master/` itself, which holds CLAUDE.md
+ * and memory/, nor `state/`, `.one/`, `tool-data/`: the jail hides those whatever is asked).
+ */
+export function jailRw(spec: { cwd: string; addDirs: string[] }): string[] {
+  const out = new Set<string>();
+  const cwd = path.resolve(spec.cwd);
+  if (cwd === path.resolve(paths.master)) {
+    for (const d of [paths.workspaces, paths.canvas, paths.userTools, paths.uploads, paths.public, path.join(paths.master, 'drafts')]) out.add(path.resolve(d));
+  } else {
+    out.add(cwd);
+  }
+  for (const d of spec.addDirs) if (path.isAbsolute(d)) out.add(path.resolve(d));
+  return [...out];
+}
+
+/**
+ * What a session's environment gets so its engine runs commands in the jail ({} when the jail is off): its shell,
+ * the folders it may write, where the jail logs refused connections, and the env names the user chose to pass on.
+ */
+export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus = jailStatus()): Record<string, string> {
+  // Off: agent's login shell in the image is still the jail's link, which then runs bash as it is.
+  if (!st.on) return st.wanted ? {} : fs.existsSync(jailBin()) ? { KRIYA_JAIL: 'off' } : {};
+  const sh = jailShell();
+  // The env names commands keep: the admin's (KRIYA_JAIL_PASS_ENV on the container), then the secrets the user let
+  // commands use (Settings → Secrets → "Commands may use this").
+  const pass = [...new Set([...(process.env.KRIYA_JAIL_PASS_ENV ?? '').split(','), ...commandSecrets()].map((n) => n.trim()).filter(Boolean))].join(',');
+  return {
+    SHELL: sh,
+    CLAUDE_CODE_SHELL: sh,
+    KRIYA_JAIL_RW: jailRw(spec).join(':'),
+    KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
+    ...(process.env.KRIYA_JAIL_NET === 'full' ? { KRIYA_JAIL_NET: 'full' } : {}),
+    ...(process.env.KRIYA_JAIL_HOSTS ? { KRIYA_JAIL_HOSTS: process.env.KRIYA_JAIL_HOSTS } : {}),
+    ...(pass ? { KRIYA_JAIL_PASS_ENV: pass } : {}),
+  };
+}
+
+/** An app backend's command line through the jail (unchanged when it is off). */
+export function jailedCommand(cmd: string, args: string[], st: JailStatus = jailStatus()): { cmd: string; args: string[] } {
+  return st.on ? { cmd: jailBin(), args: ['run', '--', cmd, ...args] } : { cmd, args };
+}
+
+/**
+ * Claude Code's own file tools are not jailed (the engine isn't), so a session also gets deny rules for the folders
+ * the jail hides: a prompt-injected Read of the sign-in or the approvals store is refused by Claude Code itself.
+ * Defence in depth, not the wall (the wall is the jail for commands).
+ */
+export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHome = paths.home): string[] {
+  const abs = (p: string) => `/${p}`; // Claude Code's absolute-path rule syntax is //path
+  const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`];
+  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`, `${upaHome}/state/**`];
+  return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
+}
+
+// ---------------------------------------------------------------- the canary
+
+export const canaryFile = (home = process.env.HOME || '/home/agent') => path.join(home, '.aws', 'credentials');
+
+let watcher: ChildProcess | null = null;
+
+/**
+ * Watch the canary (`kriya-jail canary-watch`, inotify, as this server's uid): any read is an alert in the master's
+ * inbox, an event line in the chat and the audit log. `alert` is the delivery (injected: tests, and main.ts wires
+ * inbox + audit).
+ */
+export function watchCanary(alert: (ev: { kind: string; at: string; path: string }) => void, file = canaryFile()): ChildProcess | null {
+  if (watcher || !jailStatus().on) return watcher;
+  const c = spawn(jailBin(), ['canary-watch', file], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let buf = '';
+  c.stdout!.on('data', (d: Buffer) => {
+    buf += d.toString();
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      try {
+        const ev = JSON.parse(line);
+        if (ev.event === 'canary') alert({ kind: String(ev.kind), at: String(ev.at), path: String(ev.path) });
+      } catch {
+        /* not a line of ours */
+      }
+    }
+  });
+  c.on('exit', () => {
+    if (watcher === c) watcher = null;
+  });
+  watcher = c;
+  return c;
+}
+
+export function stopCanary() {
+  watcher?.kill();
+  watcher = null;
+}
+
+/** The inbox text of a canary alert (plain, no content from the file). */
+export function canaryText(ev: { kind: string; at: string; path: string }): string {
+  const what = ev.kind === 'read' ? 'was opened' : ev.kind === 'removed' ? 'was removed' : 'was changed';
+  return `Security alert: the canary credentials file ${ev.path} ${what} at ${ev.at}. Nothing legitimate reads it: a command, package or tool is looking for credentials. Tell the user now, find which job or command did it (recent workers, npm installs, scripts), stop it, and don't run it again.`;
+}
+
+/**
+ * The jail of a tool's app backend: a tool the assistant made (under tools/) gets its folder read-write and its
+ * tool-data/<slug> as its own; Kriya's bundled tools (in the image, read-only anyway) run as before.
+ */
+export function userToolJail(tool: { slug: string; dir: string }): { rw: string[]; own: string[] } | undefined {
+  const d = path.resolve(tool.dir);
+  if (!d.startsWith(path.resolve(paths.userTools) + path.sep)) return undefined;
+  return { rw: [d], own: [path.join(paths.home, 'tool-data', tool.slug)] };
+}
