@@ -7,7 +7,7 @@
 // as WebP (Chromium's own encoder: canvas.toDataURL('image/webp')). --extra DIR also saves the Help panel itself
 // (light, dark, phone, the first-run highlight before and after, the guide's contents, ⋯ → Keyboard shortcuts and Settings →
 // Code & files → VS Code, Settings → Devices with a joined machine and its dialog (Overview, Guard) and Settings →
-// Assistant → Engines → Open source, in light and dark) for a report.
+// Assistant → Engines → Open source, Settings → Security & logins (Command jail, Secrets), in light and dark) for a report.
 // Chromium: CHROMIUM_PATH, else the newest Playwright Chromium in ~/.cache/ms-playwright.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -393,6 +393,20 @@ async function main() {
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `engines-open-source-${theme}.webp`));
     }
     ws.close();
+    // 0.4.12: Settings → Security & logins: the Command jail card (on where the server finds a working kriya-jail:
+    // KRIYA_JAIL=on KRIYA_JAIL_BIN=<a built jail/>) and Secrets with "Commands may use this", light and dark.
+    await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name: 'GH_TOKEN', value: 'demo-not-a-real-token' }) });
+    await post('/api/one/secrets/commands', { name: 'GH_TOKEN', on: true }).catch(() => {});
+    await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name: 'NEWSLETTER_API_KEY', value: 'demo' }) });
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await q.goto(`${BASE}/setup#settings/security/jail`);
+      const card = q.locator('[data-setting=jail]');
+      await card.waitFor({ timeout: 30_000 });
+      await q.waitForTimeout(900);
+      await card.scrollIntoViewIfNeeded();
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-secrets-${theme}.webp`));
+    }
     // A phone.
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
     await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));

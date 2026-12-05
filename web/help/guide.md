@@ -11,7 +11,8 @@ answers and links the right section here.
 The chat page has four parts:
 
 - **The top bar**: your assistant's status (Ready, Working …), the engine chip (for example *Claude Code · opus*),
-  how much of the conversation's context is used (**ctx**), and the buttons: **Talk**, **Spoken replies** (speaker),
+  how much of the conversation's context is used (**ctx**; point at it to see at what level the assistant compacts by
+  itself: it turns amber from there), and the buttons: **Talk**, **Spoken replies** (speaker),
   **Beeps** (bell), the **Settings menu** (sliders), **Help** (?), **Interrupt**, **Restart**, **Theme** and
   **Full screen**.
 - **The chat** on the left: your messages, the assistant's replies, progress notes and approval cards, with the
@@ -47,8 +48,9 @@ what you want in plain words (“compact the conversation”, “switch to Sonne
 The two buttons above the chat:
 
 - **Compact**: the assistant saves what matters to memory, writes a summary, and keeps only the last 3 messages. It
-  continues from the summary. On the Claude Code engine it also compacts by itself when the context reaches 70 %,
-  between turns.
+  continues from the summary. On the Claude Code engine it also compacts by itself when the context reaches 70 %
+  (Settings → Assistant), at the end of a turn, even while it is busy: the next message waits for it. Before a
+  compaction the chat is kept, and the assistant can search it later together with its memory.
 - **Clear**: empties the chat and starts a fresh conversation **without** saving anything. Memory, skills, canvas
   items and workers stay.
 
@@ -173,6 +175,11 @@ when it needs one. An app can send a message to the assistant or ask you to deci
 confirmed by you in Kriya's own window, never by the page. Kriya's tools have apps too (for example the file
 downloader); the assistant opens them on the canvas when they help.
 
+The assistant's **web browser** shows a live view on the canvas. When a page opens a pop-up or a new tab (a sign-in
+or payment window), the view follows it, and a small tab strip shows the page and its pop-ups: click one to show it,
+× to close a pop-up; the view goes back to the page when the pop-up closes. The assistant also works inside forms
+embedded from other sites (card payment, sign-in boxes).
+
 Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
 
 ### VS Code
@@ -247,6 +254,13 @@ adds one (`memory/<name>.md`).
 
 The easiest way: just say it. “Remember that I prefer short answers.” “Forget my old address.” “What do you remember
 about the newsletter?”
+
+### Past conversations
+
+Before a compaction the chat is kept, and the assistant searches it together with its memory, by words and by
+meaning: “what did we decide about the lease last week?” finds it even after the conversation was compacted. A fact
+can say when it was true; the current one comes first and an old one is shown as history. Every change to memory is
+logged, and the assistant can undo one when you ask (“undo the last memory change”).
 
 ## Files and Outputs
 
@@ -371,8 +385,13 @@ a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This de
 ### Security and logins
 
 - **Password**: change your sign-in password.
+- **Command jail**: whether the commands the assistant and its workers run are jailed (green: on). Jailed commands
+  can't see your sign-ins, keys, vault or browser profile, can't change the assistant's settings, memory or approvals,
+  and reach only model APIs and package registries. Red: unavailable on this computer (and why); commands then run as
+  before.
 - **Secrets**: tokens and keys for tools and the assistant's shell (for example `GH_TOKEN`). Values are never shown
-  again and never reach the chat.
+  again and never reach the chat. **Commands may use this** (off for every secret until you tick it) lets the
+  assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
 - **Vault**: logins and other confidential details the assistant's browser types into a web page for you, without
   the assistant seeing them. The first use in a conversation asks you; every use is logged.
 - **One-time codes**: sign-in codes from email or an authenticator, so the assistant can finish a login.
@@ -519,8 +538,9 @@ keeps the old one). A key another action already has asks which one keeps it; ke
 (Ctrl+W, Ctrl+T, Alt+F4 …) are refused, and ones it uses (F5, F12, Ctrl+F …) come with a warning. **Default** and
 **Clear** per row, **Reset all** for everything. They are kept in this browser; tick **Same shortcuts in every
 browser** to keep them on this Kriya for every browser you sign in with. The same table shows the clicker's buttons
-for each action (press, twice, held, and what changes in Review mode); **Edit clicker buttons…** opens Settings →
-Clicker, where they are learned.
+for each action (press, twice, held, and what changes in Review mode): **change…** (or **add…**) in a row opens
+Settings → Clicker at that action's buttons, or with **Learn a button** set to that action; **Edit clicker buttons…**
+opens Settings → Clicker, where they are learned.
 
 | Key (default) | Does |
 |---|---|
