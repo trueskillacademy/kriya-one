@@ -388,7 +388,9 @@ a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This de
 - **Command jail**: whether the commands the assistant and its workers run are jailed (green: on). Jailed commands
   can't see your sign-ins, keys, vault or browser profile, can't change the assistant's settings, memory or approvals,
   and reach only model APIs and package registries. Red: unavailable on this computer (and why); commands then run as
-  before.
+  before. Below it, **File protection** says whether Kriya's own files (its state, settings and the browser profile)
+  are out of the assistant's reach. On a Mac or Windows with Docker Desktop the installer keeps them on Docker volumes
+  for that; **off** means this Docker doesn't enforce file permissions there: run `kriya-one update`.
 - **Secrets**: tokens and keys for tools and the assistant's shell (for example `GH_TOKEN`). Values are never shown
   again and never reach the chat. **Commands may use this** (off for every secret until you tick it) lets the
   assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
