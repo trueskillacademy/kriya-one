@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { tmpDir } from './harness.ts';
+import { startBroker, type Broker } from './browserbroker.ts';
 
 // Kriya One's vault (KRIYA_MODE=one, server/onevault.ts) end to end in-process, against a real headless Chromium as
 // the web-browser tool runs it, with NO launchpad: the entries saved through onevault (as Settings → Vault does), and
@@ -34,8 +35,7 @@ const site = http.createServer((req, res) => {
     <p>Your secure access message: <b id="msg">${MESSAGE.toUpperCase()}</b></p><p id="other">Something else</p>`);
 });
 
-let chrome: ChildProcess | null = null;
-let port = 0;
+let broker: Broker | null = null;
 let sitePort = 0;
 let verbs: typeof import('../server/verbs.ts');
 let canvas: typeof import('../server/canvas.ts');
@@ -44,20 +44,11 @@ let vault: typeof import('../server/onevault.ts');
 const logs: string[] = [];
 const master = { session: 'master', role: 'master' as const, workerId: null };
 
-async function onPage(id: string, method: string, params: Record<string, unknown> = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${id}`);
-  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
-  const out = await new Promise<any>((r) => {
-    ws.onmessage = (e) => r(JSON.parse(String(e.data)));
-    ws.send(JSON.stringify({ id: 1, method, params }));
-  });
-  ws.close();
-  return out.result;
-}
+const onPage = (id: string, method: string, params: Record<string, unknown> = {}) => broker!.onPage(id, method, params);
 const evalIn = async (id: string, expression: string) => (await onPage(id, 'Runtime.evaluate', { expression, returnByValue: true })).result.value;
 
 async function newTab(url: string) {
-  const t = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()) as { id: string };
+  const t = (await broker!.json('/json/new?about:blank')) as { id: string };
   await onPage(t.id, 'Page.navigate', { url });
   for (let i = 0; i < 50 && (await evalIn(t.id, 'document.readyState')) !== 'complete'; i++) await new Promise((x) => setTimeout(x, 100));
   await onPage(t.id, 'Page.bringToFront');
@@ -71,10 +62,8 @@ before(async () => {
   fs.mkdirSync(path.join(STATE, 'profile'), { recursive: true });
   // --password-store=basic: else Chromium asks the desktop's keyring over D-Bus on the first navigation, and where
   // a session bus is there but no keyring answers (a dev machine over ssh) that takes D-Bus's 25 s timeout.
-  chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--password-store=basic', `--user-data-dir=${path.join(STATE, 'profile')}`, '--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-first-run', '--no-default-browser-check', '--no-sandbox', 'about:blank'], { stdio: 'ignore' });
-  const f = path.join(STATE, 'profile', 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !fs.existsSync(f); i++) await new Promise((r) => setTimeout(r, 100));
-  port = Number(fs.readFileSync(f, 'utf8').split('\n')[0]);
+  // The tool's way since SEC1: Chromium behind its broker (--remote-debugging-pipe, no port).
+  broker = await startBroker(STATE, CHROME!, ['--host-resolver-rules=MAP *.example.test 127.0.0.1']);
   for (const k of ['UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete process.env[k];
   Object.assign(process.env, { KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_VAULT_APPROVAL_WAIT_MS: '5000' });
   for (const k of ['log', 'error', 'warn'] as const) {
@@ -99,7 +88,7 @@ before(async () => {
 });
 
 after(() => {
-  chrome?.kill('SIGKILL');
+  broker?.kill();
   site.close();
 });
 

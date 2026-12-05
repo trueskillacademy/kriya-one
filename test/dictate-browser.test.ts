@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { hashToken, newDeviceToken } from '../server/devices.ts';
 import { agentPorts, freePort, panelToken, tmpDir } from './harness.ts';
+import { startBroker, type Broker } from './browserbroker.ts';
 
 // Secure dictation end to end (server/dictate.ts): the real agent server (a child process, its stdout and stderr
 // captured), a real headless Chromium as the web-browser tool runs it, a fake speech-to-text service, a fake local LLM,
@@ -74,9 +75,8 @@ const site = http.createServer((req, res) => {
 
 // ---------------------------------------------------------------- the agent server and the browser
 
-let chrome: ChildProcess | null = null;
+let broker: Broker | null = null;
 let server: ChildProcess | null = null;
-let port = 0;
 let sitePort = 0;
 let BASE = '';
 let PANEL = '';
@@ -85,20 +85,11 @@ const events: string[] = [];
 const ac = new AbortController();
 const listen = (s: http.Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)));
 
-async function onPage(id: string, method: string, params: Record<string, unknown> = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${id}`);
-  await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
-  const out = await new Promise<any>((r) => {
-    ws.onmessage = (e) => r(JSON.parse(String(e.data)));
-    ws.send(JSON.stringify({ id: 1, method, params }));
-  });
-  ws.close();
-  return out.result;
-}
+const onPage = (id: string, method: string, params: Record<string, unknown> = {}) => broker!.onPage(id, method, params);
 const evalIn = async (id: string, expression: string) => (await onPage(id, 'Runtime.evaluate', { expression, returnByValue: true })).result.value;
 
 async function newTab(url: string, session: string) {
-  const t = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()) as { id: string };
+  const t = (await broker!.json('/json/new?about:blank')) as { id: string };
   await onPage(t.id, 'Page.navigate', { url });
   for (let i = 0; i < 50 && (await evalIn(t.id, 'location.href + document.readyState')) !== `${url}complete`; i++) await new Promise((x) => setTimeout(x, 100));
   await onPage(t.id, 'Page.bringToFront');
@@ -127,10 +118,8 @@ before(async () => {
   fs.mkdirSync(path.join(STATE, 'profile'), { recursive: true });
   // --password-store=basic: else Chromium asks the desktop's keyring over D-Bus on the first navigation, and where
   // a session bus is there but no keyring answers (a dev machine over ssh) that takes D-Bus's 25 s timeout.
-  chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', '--password-store=basic', `--user-data-dir=${path.join(STATE, 'profile')}`, '--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-first-run', '--no-default-browser-check', '--no-sandbox', 'about:blank'], { stdio: 'ignore' });
-  const f = path.join(STATE, 'profile', 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !fs.existsSync(f); i++) await new Promise((r) => setTimeout(r, 100));
-  port = Number(fs.readFileSync(f, 'utf8').split('\n')[0]);
+  // The tool's way since SEC1: Chromium behind its broker (--remote-debugging-pipe, no port).
+  broker = await startBroker(STATE, CHROME!, ['--host-resolver-rules=MAP *.example.test 127.0.0.1']);
 
   const services = path.join(HOME, 'services.json');
   fs.writeFileSync(services, JSON.stringify({ services: {
@@ -173,7 +162,7 @@ before(async () => {
 after(() => {
   ac.abort();
   server?.kill();
-  chrome?.kill('SIGKILL');
+  broker?.kill();
   for (const s of [asr, llm, tts, site]) s.close();
   if (server) spawnSync('tmux', ['-L', `upa-dictate-${BASE.split(':').pop()}`, 'kill-server']);
 });

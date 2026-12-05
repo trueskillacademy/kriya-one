@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { STATE, sleep } from './browser.mjs';
+import crypto from 'node:crypto';
+import { STATE, sleep, where } from './browser.mjs';
 import { DOWNLOAD_DIR, size } from './downloads.mjs';
 import { JS_AT, locate } from './ground.mjs';
 
@@ -53,6 +54,23 @@ const JS_FILE_INPUT = `(([x, y]) => { const e = document.elementFromPoint(x, y);
   return null; })`;
 const JS_FILES = `function () { return [...(this.files || [])].map((f) => f.name); }`;
 
+/** A copy Chromium can read, in the broker's transfer folder (group agent): with the browser isolated it runs as
+ *  kriya-browser and can't read the user's 0600 files; the broker copies it again into its own folder before
+ *  Chromium sees it (lib/browserd.mjs seal). The name stays, so the page sees the file's own name. */
+export function stage(real) {
+  const dir = path.join(where().run, 'transfer', 'uploads', crypto.randomBytes(8).toString('hex'));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+  const dest = path.join(dir, path.basename(real));
+  fs.copyFileSync(real, dest);
+  fs.chmodSync(dest, 0o640);
+  // ours from earlier uploads, older than an hour: the broker has its own copies by then
+  try {
+    const up = path.dirname(dir);
+    for (const d of fs.readdirSync(up)) { const p = path.join(up, d); try { if (fs.statSync(p).mtimeMs < Date.now() - 3600_000) fs.rmSync(p, { recursive: true, force: true }); } catch {} }
+  } catch {}
+  return dest;
+}
+
 /** Attach files to the file input `target` describes. One short line. */
 export async function upload(tab, target, files, mark) {
   const real = files.map((f) => checkFile(f));
@@ -78,12 +96,12 @@ export async function upload(tab, target, files, mark) {
     }
     if (!chooser) throw new Error(`${f.under || target} is not a file input and clicking it opened no file chooser`);
     if (chooser.mode === 'selectSingle' && real.length > 1) throw new Error('that input takes one file only');
-    await tab.cmd('DOM.setFileInputFiles', { files: real, backendNodeId: chooser.backendNodeId });
+    await tab.cmd('DOM.setFileInputFiles', { files: real.map(stage), backendNodeId: chooser.backendNodeId });
     const { object } = await tab.cmd('DOM.resolveNode', { backendNodeId: chooser.backendNodeId });
     objectId = object?.objectId;
     how = 'the file chooser it opened';
   } else {
-    await tab.cmd('DOM.setFileInputFiles', { files: real, objectId });
+    await tab.cmd('DOM.setFileInputFiles', { files: real.map(stage), objectId });
   }
   await tab.settle(300);
   const got = objectId ? (await tab.cmd('Runtime.callFunctionOn', { objectId, functionDeclaration: JS_FILES, returnByValue: true }).catch(() => null))?.result?.value : null;

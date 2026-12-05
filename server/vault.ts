@@ -5,6 +5,7 @@ import { WorkError, workApi } from './localwork.ts';
 import { paths } from './config.ts';
 import { store } from './store.ts';
 import type { Caller } from './verbs.ts';
+import { connectUrl, jsonRequest, placement } from '../tools/web-browser/lib/sockcdp.mjs';
 
 // The browser secrets vault, agent side (docs/VAULT-SECURITY.md). The web-browser tool asks this server to type a
 // vault value into the field focused in its tab (vault_fill, with the session's token); the session and the tool
@@ -26,7 +27,7 @@ import type { Caller } from './verbs.ts';
 
 export class VaultError extends WorkError {}
 
-/** Where the web-browser tool keeps its Chromium profile (its DevToolsActivePort): lib/browser.mjs STATE. */
+/** Where the web-browser tool keeps its state and Chromium profile: lib/browser.mjs STATE. */
 export const browserState = () => process.env.WEB_BROWSER_STATE || path.join(paths.home, 'tool-data', 'web-browser');
 const approvalWaitMs = () => Number(process.env.UPA_VAULT_APPROVAL_WAIT_MS ?? 60_000);
 
@@ -37,18 +38,22 @@ const keyOf = (c: Caller, entry: string) => `${c.session}\u0000${entry.toLowerCa
 const checks = new Map<string, number>();
 const CHECKS_PER_SESSION = 8;
 
-// ---------------------------------------------------------------- a small CDP client (Node's WebSocket)
+/** The browser broker's socket (tools/web-browser/lib/sockcdp.mjs): Chromium has no debugging port (SEC1). With the
+ *  browser isolated it is in kriya-browser's own folder, so the session user can't stand up a fake browser there. */
+export const browserSocket = () => placement(browserState()).socket;
+
+// ---------------------------------------------------------------- a small CDP client (the broker's socket)
 
 export type Cdp = { send: (method: string, params?: Record<string, unknown>) => Promise<any>; on: (method: string, fn: (p: any) => void) => void; close: () => void };
 
 export function cdp(url: string): Promise<Cdp> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws: any = url.startsWith('kriya-browser:') ? connectUrl(browserSocket(), url) : new WebSocket(url);
     let n = 0;
     const pending = new Map<number, { ok: (v: any) => void; bad: (e: Error) => void }>();
     const handlers = new Map<string, ((p: any) => void)[]>();
     const t = setTimeout(() => (ws.close(), reject(new VaultError('the browser did not answer', 502))), 5000);
-    ws.onmessage = (e) => {
+    ws.onmessage = (e: { data: any }) => {
       const m = JSON.parse(typeof e.data === 'string' ? e.data : Buffer.from(e.data as ArrayBuffer).toString());
       if (!m.id && m.method) for (const f of handlers.get(m.method) ?? []) f(m.params);
       const p = m.id ? pending.get(m.id) : null;
@@ -64,7 +69,7 @@ export function cdp(url: string): Promise<Cdp> {
     ws.onopen = () => {
       clearTimeout(t);
       resolve({
-        send: (method, params = {}) =>
+        send: (method: string, params: Record<string, unknown> = {}) =>
           new Promise((ok, bad) => {
             const id = ++n;
             // (The timer ends with the answer: left running, each command kept the process from exiting for 15 s.)
@@ -72,27 +77,20 @@ export function cdp(url: string): Promise<Cdp> {
             pending.set(id, { ok: (v) => (clearTimeout(t), ok(v)), bad: (e) => (clearTimeout(t), bad(e)) });
             ws.send(JSON.stringify({ id, method, params }));
           }),
-        on: (method, fn) => void handlers.set(method, [...(handlers.get(method) ?? []), fn]),
+        on: (method: string, fn: (p: any) => void) => void handlers.set(method, [...(handlers.get(method) ?? []), fn]),
         close: () => ws.close(),
       });
     };
   });
 }
 
-/** The tool's browser: its CDP port (DevToolsActivePort) and the target (tab) the session drives. */
+/** The tool's browser (through its broker's socket) and the target (tab) the session drives. */
 export async function page(targetId: string) {
-  let port: number;
-  try {
-    port = Number(fs.readFileSync(path.join(browserState(), 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-  } catch {
-    throw new VaultError('the web browser is not running: open the page first (browser_open)', 409);
-  }
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new VaultError('the web browser is not running', 409);
   let list: any[];
   try {
-    list = (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json()) as any[];
-  } catch {
-    throw new VaultError('the web browser is not reachable: open the page first (browser_open)', 409);
+    list = (await jsonRequest(browserSocket(), '/json/list', 3000)) as any[];
+  } catch (e) {
+    throw new VaultError(/not running/.test((e as Error).message) ? 'the web browser is not running: open the page first (browser_open)' : 'the web browser is not reachable: open the page first (browser_open)', 409);
   }
   const t = list.find((x) => x.id === targetId && x.type === 'page');
   if (!t) throw new VaultError('that browser tab is gone: open the page again', 409);
@@ -100,7 +98,7 @@ export async function page(targetId: string) {
   try {
     host = new URL(t.url).hostname;
   } catch {}
-  return { port, host, url: String(t.url), ws: `ws://127.0.0.1:${port}/devtools/page/${encodeURIComponent(targetId)}` };
+  return { host, url: String(t.url), ws: `kriya-browser:page/${encodeURIComponent(targetId)}` };
 }
 
 // In the page: the focused editable field (through same-origin frames), selected so the typing replaces it.

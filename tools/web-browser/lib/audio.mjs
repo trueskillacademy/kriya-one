@@ -30,9 +30,11 @@ const pactl = (state, args, timeout = 4000) => new Promise((resolve) => {
   execFile('pactl', args, { env: { ...process.env, ...pulseEnv(state) }, timeout }, (err, stdout) => resolve(err ? null : String(stdout)));
 });
 
-/** Start PulseAudio if it is installed and not running; true when it answers. */
-export async function ensurePulse(state) {
-  if ((await pactl(state, ['info'], 2000)) !== null) return true;
+/** Start PulseAudio if it is installed and not running; true when it answers. `shared`: Chromium runs as another user
+ *  (kriya-browser, group agent: lib/browserd.mjs), so the socket's folders are opened to the group (anonymous auth). */
+export async function ensurePulse(state, { shared = false } = {}) {
+  const open = () => { if (shared) for (const d of [path.join(state, 'run'), path.join(state, 'run', 'pulse')]) try { fs.chmodSync(d, 0o750); } catch {} };
+  if ((await pactl(state, ['info'], 2000)) !== null) return open(), true;
   const exe = pulseExe();
   if (!exe) return false;
   const env = { ...process.env, ...pulseEnv(state) };
@@ -47,6 +49,7 @@ export async function ensurePulse(state) {
     await new Promise((r) => setTimeout(r, 100));
     if ((await pactl(state, ['info'], 1000)) !== null) {
       await pactl(state, ['set-default-sink', sinkName('main')]);
+      open();
       return true;
     }
   }

@@ -1,6 +1,7 @@
 // One persistent Chromium for the tool: its own profile under
-// state/profile (logins survive restarts), a CDP port on 127.0.0.1 (Chrome writes it to DevToolsActivePort), and
-// detached from whoever started it, so both the MCP server and the canvas backend attach to the same browser and
+// state/profile (logins survive restarts), no debugging port: it is held over --remote-debugging-pipe by the broker
+// lib/browserd.mjs (as the user kriya-browser in the agent image, SEC1), detached from whoever started it, so the MCP
+// servers, the canvas backend and the guard reach the same browser through its socket (lib/sockcdp.mjs) and
 // whichever of them finds it gone starts it again. How it is launched (headless or on a virtual display, GPU or
 // software, the honest identity) is lib/engine.mjs; state/engine.json says how the running one was; lib/guard.mjs
 // applies the identity to every target.
@@ -10,9 +11,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensurePulse, pulseEnv } from './audio.mjs';
 import { ensureDisplay, xvfbPath } from './display.mjs';
-import { displayWanted, gpuWanted, identity, launchArgs, siteNeedsDisplay, softwareRenderer } from './engine.mjs';
+import { displayWanted, gpuWanted, identity, siteNeedsDisplay, softwareRenderer } from './engine.mjs';
 import { readSettings } from './settings.mjs';
 import { audioOn } from './sound.mjs';
+import { SCHEME, connectUrl, jsonRequest, placement } from './sockcdp.mjs';
 
 export const TOOL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Runtime data under UPA_HOME (the tool folder is read-only in the agent image), as file-downloader does.
@@ -41,7 +43,7 @@ export function chromePath() {
 export class CDP {
   static connect(url) {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
+      const ws = String(url).startsWith(SCHEME) ? connectUrl(where().socket, url) : new WebSocket(url);
       const c = new CDP(ws);
       const t = setTimeout(() => (ws.close(), reject(new Error('CDP connect timed out'))), 5000);
       ws.onopen = () => (clearTimeout(t), resolve(/\/devtools\/page\//.test(url) ? c.identify() : c));
@@ -102,16 +104,12 @@ export class CDP {
 }
 
 // ---------------------------------------------------------------- the browser process
-function port() {
-  try { return Number(fs.readFileSync(path.join(PROFILE, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null; } catch { return null; }
-}
+/** Where the broker's socket is and whether Chromium runs as its own user (lib/sockcdp.mjs placement). */
+export const where = () => placement(STATE);
 
+/** The DevTools JSON endpoints (/json/list, /json/new?url, /json/close/<id>, /json/version), through the broker. */
 export async function http(p, method = 'GET', timeout = 2000) {
-  const pt = port();
-  if (!pt) throw new Error('browser not running');
-  const r = await fetch(`http://127.0.0.1:${pt}${p}`, { method, signal: AbortSignal.timeout(timeout) });
-  if (!r.ok) throw new Error(`CDP ${p}: HTTP ${r.status}`);
-  return r.json();
+  return jsonRequest(where().socket, p, Math.max(timeout, 1000));
 }
 
 export async function running() {
@@ -195,36 +193,43 @@ function saveEngine(patch) {
   fs.writeFileSync(ENGINE, JSON.stringify({ ...(engineState() ?? {}), ...patch }));
 }
 
+/** The command that starts the broker: through sudo as kriya-browser when the browser is isolated, else node. */
+export function brokerCommand(opts, place = where(), env = process.env) {
+  const json = JSON.stringify(opts);
+  if (place.isolated) {
+    const wrapper = env.WEB_BROWSER_BROKER || path.join(TOOL_DIR, 'bin', 'kriya-browserd');
+    return [env.WEB_BROWSER_SUDO || 'sudo', ['-n', '-u', env.WEB_BROWSER_USER || 'kriya-browser', wrapper, json]];
+  }
+  return [process.execPath, [path.join(TOOL_DIR, 'lib', 'browserd.mjs'), json]];
+}
+
 async function launch(exe, { display, gpu, reason }, settings) {
-  fs.mkdirSync(path.join(PROFILE, 'Default'), { recursive: true });
-  const prefs = path.join(PROFILE, 'Default', 'Preferences');
-  if (!fs.existsSync(prefs)) fs.writeFileSync(prefs, JSON.stringify({ session: { restore_on_startup: 1 } })); // reopen the last tabs
-  fs.rmSync(path.join(PROFILE, 'DevToolsActivePort'), { force: true });
-  for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) fs.rmSync(path.join(PROFILE, f), { force: true }); // left by a crash
-  const env = { ...process.env };
-  // Software: Chromium's own SwiftShader, whatever Vulkan driver setting made the GPU attempt fail.
-  if (!gpu) for (const k of ['VK_ICD_FILENAMES', 'VK_DRIVER_FILES', 'VK_ADD_DRIVER_FILES']) delete env[k];
-  // An audio output like any desktop (PulseAudio, lib/audio.mjs), when it is installed.
-  if (await ensurePulse(STATE).catch(() => false)) Object.assign(env, pulseEnv(STATE));
+  const place = where();
+  // An audio output like any desktop (PulseAudio, lib/audio.mjs), when it is installed; Chromium (another user when
+  // isolated) reaches its socket through the group.
+  const pulse = (await ensurePulse(STATE, { shared: place.isolated }).catch(() => false)) ? pulseEnv(STATE).PULSE_SERVER : null;
+  let displayEnv = null;
   if (display === 'virtual') {
-    const d = await ensureDisplay(STATE).catch(() => null);
-    if (d) env.DISPLAY = d;
-    else display = 'headless';
+    displayEnv = await ensureDisplay(STATE).catch(() => null);
+    if (!displayEnv) display = 'headless';
   }
   // The honest identity (lib/engine.mjs): this machine's architecture in the user agent, platform and client hints.
   // The guard applies the client hints to every target; --user-agent covers what it does not reach.
   const id = identity({ version: chromeVersion(exe), arch: process.arch });
   const gpuMemMb = Number(process.env.KRIYA_GPU_MEM_MB) || settings.gpuMemMb || null;
-  const log = fs.openSync(path.join(STATE, 'chrome.log'), 'a');
-  const p = spawn(exe, launchArgs({ profile: PROFILE, viewport: VIEWPORT, userAgent: id.userAgent, display, gpu, gpuMemMb }), { detached: true, stdio: ['ignore', log, log], env });
+  const opts = { state: STATE, run: place.isolated ? undefined : place.run, exe, display, displayEnv, gpu, gpuMemMb, userAgent: id.userAgent, viewport: VIEWPORT, pulse };
+  const [cmd, args] = brokerCommand(opts, place);
+  const log = fs.openSync(path.join(STATE, 'browserd.log'), 'a');
+  const p = spawn(cmd, args, { detached: true, stdio: ['ignore', log, log], env: { ...process.env } });
   p.unref();
   fs.closeSync(log);
-  fs.writeFileSync(ENGINE, JSON.stringify({ display, gpu, reason, gpuMemMb, identity: id, pid: p.pid, at: Date.now() }));
+  fs.writeFileSync(ENGINE, JSON.stringify({ display, gpu, reason, gpuMemMb, identity: id, pid: p.pid, isolated: place.isolated, isolation: place.reason, at: Date.now() }));
   for (let i = 0; i < 80; i++) {
     await sleep(250);
     if (await running()) return void (await ensureGuard(true));
+    if (p.exitCode !== null && p.exitCode !== 0 && i > 2) break;
   }
-  throw new Error(`Chromium did not come up (see ${path.join(STATE, 'chrome.log')})`);
+  throw new Error(`Chromium did not come up (see ${path.join(STATE, 'browserd.log')} and ${path.join(place.run, 'chrome.log')})`);
 }
 
 /** Restart the browser on another display, keeping each (non-private) session on its page. */

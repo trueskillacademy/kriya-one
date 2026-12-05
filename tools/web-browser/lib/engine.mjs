@@ -88,7 +88,8 @@ export function displayWanted(settings = {}, env = process.env, haveXvfb = true)
 export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null }) {
   const args = [
     ...(display === 'headless' ? ['--headless=new'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
-    '--no-sandbox', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`,
+    // No debugging port (SEC1): lib/browserd.mjs drives it over fds 3/4, so no other local program can reach it.
+    '--no-sandbox', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     `--window-size=${viewport.width},${viewport.height}`, '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled', `--user-agent=${userAgent}`, '--lang=en-US', '--disable-dev-shm-usage', '--hide-scrollbars',
     '--password-store=basic',

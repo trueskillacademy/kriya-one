@@ -86,5 +86,7 @@ test('the command line: headless or X11, GPU flags only with the GPU, never --en
   assert.ok(g.includes('--use-angle=vulkan') && g.includes('--enable-features=Vulkan') && g.includes('--force-gpu-mem-available-mb=8192'));
   const v = launchArgs({ ...base, display: 'virtual' });
   assert.ok(!v.includes('--headless=new') && v.includes('--ozone-platform=x11'));
-  for (const a of [sw, g, v]) assert.ok(!a.some((x) => /enable-automation|remote-debugging-pipe/.test(x)));
+  for (const a of [sw, g, v]) assert.ok(!a.some((x) => /enable-automation/.test(x)));
+  // SEC1: no debugging port at all, only the pipe to lib/browserd.mjs (fds 3/4)
+  for (const a of [sw, g, v]) assert.ok(a.includes('--remote-debugging-pipe') && !a.some((x) => /remote-debugging-(port|address)/.test(x)));
 });

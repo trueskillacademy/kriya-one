@@ -38,8 +38,8 @@ const agent = http.createServer(async (req, res) => {
   calls.push({ verb, body });
   const send = (x, s = 200) => res.writeHead(s, { 'content-type': 'application/json' }).end(JSON.stringify(x));
   if (verb === 'vault_fill') { // types like the real one, over CDP, so the value never reaches the tool
-    const port = Number(fs.readFileSync(path.join(STATE, 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${body.target_id}`);
+    const { connectUrl, placement } = await import('../lib/sockcdp.mjs'); // the browser has no port: its broker's socket (SEC1)
+    const ws = connectUrl(placement(STATE).socket, `kriya-browser:page/${body.target_id}`);
     await new Promise((r) => (ws.onopen = r));
     await new Promise((r) => { ws.onmessage = r; ws.send(JSON.stringify({ id: 1, method: 'Input.insertText', params: { text: PASSWORD } })); });
     ws.close();
