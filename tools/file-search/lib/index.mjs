@@ -4,7 +4,8 @@
 // binaries and files over 5 MB. A model, dimension or prompt-style change empties the index (a full reindex).
 //
 // Search is hybrid (0.4.12, MEM1): SQLite FTS5 keyword ranking (bm25: names, ids, exact phrases) and brute-force cosine
-// over the vectors (kept in memory as one Float32Array between passes), merged by reciprocal rank fusion. A pass first
+// over the vectors (kept in memory as one Float32Array between passes), merged by reciprocal rank fusion (a keyword hit
+// weighted by how many of the query's words it has). A pass first
 // reads every changed file into chunks and the keyword index (a chunk whose text didn't change keeps its vector), then
 // embeds the chunks that have no vector yet: so a pass the embedding service stops half way resumes where it was, and
 // keyword search already finds what the vectors don't have yet. `keywordOnly: true` (the memory index) works with no
@@ -38,9 +39,12 @@ export function capQuery(q) {
 // Words too common to rank by (English; the vectors carry the meaning of a question).
 const STOP = new Set('a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it its me my no not of on or our she so than that the their them then there these they this to us was we were what when where which who why will with would you your'.split(' '));
 
+/** The words of a query that keyword search looks for. */
+const queryWords = (q) => [...new Set((String(q).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => (w.length > 1 || /\d/.test(w)) && !STOP.has(w)))].slice(0, 16);
+
 /** An FTS5 MATCH expression for a free-text query: its words, each quoted, any of them (bm25 ranks those with more). */
 export function ftsQuery(q) {
-  const words = [...new Set((String(q).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => (w.length > 1 || /\d/.test(w)) && !STOP.has(w)))].slice(0, 16);
+  const words = queryWords(q);
   return words.length ? words.map((w) => `"${w}"`).join(' OR ') : null;
 }
 
@@ -372,13 +376,17 @@ export class FileIndex {
     return best;
   }
 
-  /** The keyword side: path → {score (bm25, higher is better), id} of each file's best chunk (filtered). */
+  /**
+   * The keyword side: path → {score (bm25, higher is better), id, cov} of each file's best chunk (filtered); cov is
+   * the share of the query's words that chunk has (all of them: an exact hit, which counts more in the fusion).
+   */
   #byKeyword(query, accept, limit = 2000) {
     const m = ftsQuery(query);
     if (!m) return new Map();
+    const words = queryWords(query);
     let rows;
     try {
-      rows = this.db.prepare('SELECT f.rowid AS id, c.path AS path, fl.kind AS kind, c.ts AS ts, bm25(chunks_fts) AS rank FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN files fl ON fl.path = c.path WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?').all(m, limit);
+      rows = this.db.prepare('SELECT f.rowid AS id, c.path AS path, fl.kind AS kind, c.ts AS ts, c.text AS text, bm25(chunks_fts) AS rank FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN files fl ON fl.path = c.path WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?').all(m, limit);
     } catch {
       return new Map();
     }
@@ -387,7 +395,9 @@ export class FileIndex {
       if (!accept(r.path, r.kind, r.ts)) continue;
       const s = -r.rank;
       const b = best.get(r.path);
-      if (!b || s > b.score) best.set(r.path, { score: s, id: r.id });
+      if (b && s <= b.score) continue;
+      const lower = r.text.toLowerCase();
+      best.set(r.path, { score: s, id: r.id, cov: words.filter((w) => lower.includes(w)).length / words.length });
     }
     return best;
   }
@@ -416,7 +426,8 @@ export class FileIndex {
     for (const p of new Set([...rm.keys(), ...rw.keys()])) {
       const a = rm.get(p);
       const b = rw.get(p);
-      const score = (a ? 1 / (RRF_K + a) : 0) + (b ? 1 / (RRF_K + b) : 0);
+      // Meaning counts 1, a keyword hit 0.5 to 1.5 by how many of the query's words it has (all: an exact hit).
+      const score = (a ? 1 / (RRF_K + a) : 0) + (b ? (0.5 + words.get(p).cov) / (RRF_K + b) : 0);
       // The chunk shown: the closest by meaning when the vectors found the file, else the best keyword chunk.
       const id = (a ? meaning.get(p).id : words.get(p).id);
       fused.set(p, { score, id, match: a && b ? 'both' : a ? 'meaning' : 'keyword', cos: a ? meaning.get(p).score : null });
