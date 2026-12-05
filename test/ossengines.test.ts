@@ -164,26 +164,41 @@ test('the runtime a worker gets: the endpoint as each client wants it, the key o
   assert.equal(oss.hostEngine('nope·nothing'), null);
 });
 
-test("OpenCode's opencode.json: the endpoint, the model's settings, upa and gortex as MCP servers, no key in it", () => {
+test("OpenCode's opencode.json (V2 keys, 0.4.12): the endpoint, the model's settings, upa and gortex as MCP servers, no key in it", () => {
   const c = proto.opencodeConfig({ baseUrl: 'http://192.0.2.20:8888/v1', api: 'openai', modelId: 'Inkling-2-Mini', modelName: 'Inkling 2 Mini', context: 262144, temperature: 0.2, instructions: '/s/AGENTS.md', upaUrl: 'http://127.0.0.1:8080/mcp', tools: { 'code-graph': { type: 'stdio', command: 'sh', args: ['/t/run.sh'], env: { HOME: '/g' } }, 'bad name;': { command: 'x' } } }) as any;
-  const p = c.provider.kriya;
-  assert.equal(p.npm, '@ai-sdk/openai-compatible');
-  assert.deepEqual(p.options, { baseURL: 'http://192.0.2.20:8888/v1', apiKey: '{env:KRIYA_ENGINE_KEY}' });
-  assert.deepEqual(p.models['Inkling-2-Mini'].options, { temperature: 0.2 });
-  assert.deepEqual(p.models['Inkling-2-Mini'].variants.high, { reasoningEffort: 'high' });
-  assert.equal(p.models['Inkling-2-Mini'].limit.context, 262144);
-  assert.equal(c.model, 'kriya/Inkling-2-Mini');
+  // OpenCode 2 reads V1 keys (provider, npm, options, permission, small_model, autoupdate, mcp.<name>.enabled) by
+  // migrating them; Kriya writes the V2 ones it migrates them to (checked with 2.4.4 and 2.4.5's `debug config`).
+  for (const k of ['provider', 'permission', 'small_model', 'autoupdate']) assert.equal(c[k], undefined, k);
+  const p = c.providers.kriya;
+  assert.equal(p.package, 'aisdk:@ai-sdk/openai-compatible');
+  assert.deepEqual(p.settings, { baseURL: 'http://192.0.2.20:8888/v1', apiKey: '{env:KRIYA_ENGINE_KEY}' });
+  const m = p.models['Inkling-2-Mini'];
+  assert.equal(m.name, 'Inkling 2 Mini');
+  assert.deepEqual(m.body, { temperature: 0.2 });
+  assert.deepEqual(m.capabilities, { tools: true });
+  assert.deepEqual(m.variants.find((v: any) => v.id === 'high'), { id: 'high', settings: { reasoningEffort: 'high' } });
+  assert.deepEqual(m.variants.map((v: any) => v.id), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(m.limit, { context: 262144, output: 32768 });
+  assert.deepEqual(c.model, { providerID: 'kriya', model: 'Inkling-2-Mini' });
+  assert.deepEqual(c.agents, { title: { model: { providerID: 'kriya', model: 'Inkling-2-Mini' } } });
+  assert.equal(c.update, 'disable');
+  assert.equal(c.share, 'disabled');
+  assert.deepEqual(c.permissions, ['edit', 'shell', 'webfetch', 'external_directory'].map((action) => ({ action, resource: '*', effect: 'allow' })));
   assert.deepEqual(c.instructions, ['/s/AGENTS.md']);
-  assert.deepEqual(c.mcp.upa, { type: 'remote', url: 'http://127.0.0.1:8080/mcp', headers: { Authorization: 'Bearer {env:UPA_TOKEN}' }, enabled: true });
-  assert.deepEqual(c.mcp['code-graph'], { type: 'local', command: ['sh', '/t/run.sh'], environment: { HOME: '/g' }, enabled: true });
-  assert.equal(c.mcp['bad name;'], undefined);
-  assert.equal(proto.opencodeConfig({ baseUrl: 'http://x/v1', api: 'anthropic', modelId: 'm' }).provider && (proto.opencodeConfig({ baseUrl: 'http://x/v1', api: 'anthropic', modelId: 'm' }) as any).provider.kriya.npm, '@ai-sdk/anthropic');
-  // V2 (2.4.4): a private server per run, no prompts, the variant in --model.
+  assert.deepEqual(c.mcp.servers.upa, { type: 'remote', url: 'http://127.0.0.1:8080/mcp', headers: { Authorization: 'Bearer {env:UPA_TOKEN}' }, disabled: false });
+  assert.deepEqual(c.mcp.servers['code-graph'], { type: 'local', command: ['sh', '/t/run.sh'], environment: { HOME: '/g' }, disabled: false });
+  assert.equal(c.mcp.servers['bad name;'], undefined);
+  const a = proto.opencodeConfig({ baseUrl: 'http://x/v1', api: 'anthropic', modelId: 'm' }) as any;
+  assert.equal(a.providers.kriya.package, 'aisdk:@ai-sdk/anthropic');
+  assert.equal(a.providers.kriya.models.m.body, undefined, 'no temperature: none sent');
+  assert.equal(a.providers.kriya.models.m.limit.context, 131072);
+  assert.equal(a.mcp, undefined);
+  // V2 (2.4.5): a private server per run, no prompts, the variant in --model.
   assert.deepEqual(proto.runArgs({ modelId: 'Inkling-2-Mini', sessionId: 'ses_1', reasoning: 'high' }), ['run', '--standalone', '--auto', '--format', 'json', '--session', 'ses_1', '--model', 'kriya/Inkling-2-Mini#high']);
   assert.deepEqual(proto.runArgs({ modelId: 'm', reasoning: 'evil; rm' }), ['run', '--standalone', '--auto', '--format', 'json', '--model', 'kriya/m']);
   const t = proto.turnScript({ bin: 'opencode', dir: '/s/w', cwd: '/work', modelId: 'm', sessionId: null, reasoning: null });
   assert.match(t, /'opencode' 'run' '--standalone' '--auto' '--format' 'json' '--model' 'kriya\/m' -- "\$\(cat '\/s\/w'\/prompt\.txt\)" < \/dev\/null > '\/s\/w'\/turn\.jsonl/);
-  assert.equal(proto.OPENCODE_PACKAGE, '@opencode/cli@2.4.4');
+  assert.equal(proto.OPENCODE_PACKAGE, '@opencode/cli@2.4.5');
   // What V2 says to --version.
   assert.equal(parseVersion('opencode v2.4.4\n'), '2.4.4');
   assert.equal(parseVersion('2.1.302 (Claude Code)'), '2.1.302');

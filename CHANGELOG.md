@@ -71,6 +71,10 @@
   the data folder alone can't open the vault. An existing key moves there on the next start (the vault keeps working);
   without the option nothing changes. Back the folder up separately.
 
+### Engines
+
+- OpenCode is now 2.4.5 (Settings → Assistant → Engines → Open source installs it), and a worker's OpenCode settings are written in OpenCode 2's own format (they work the same).
+
 ### Fixes
 
 - The image's `/home/agent/.npm` and `/home/agent/.codex` belonged to root, so npm failed in a container started without

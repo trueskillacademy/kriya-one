@@ -14,7 +14,7 @@ import type { CodexEvent, Followed } from '../codexproto.ts';
 
 // OpenCode 2 (npm @opencode/cli; V1 was opencode-ai, last 1.19.6): the same pin as Kriya One's own (opencodeproto.ts on
 // feat/0411-en1-engines). Kriya Host runs `run --standalone --auto` for 2.x (host/engine.go) and reads either's events.
-export const OPENCODE_VERSION = '2.4.4';
+export const OPENCODE_VERSION = '2.4.5';
 export const OPENCODE_NPM = '@opencode/cli';
 
 export type Endpoint = { url: string; api: 'openai' | 'anthropic'; model: string; key?: string };

@@ -207,7 +207,7 @@ test('OpenCode 2 (@opencode/cli 2.4.4, a real run on Inkling): the same events, 
   assert.equal(p.completed, true);
   assert.equal(oc.turnOutcome({ reason: 'done', parser: p, code: 0, stderr: '' }).ok, true);
   assert.equal(HARNESS_PINS.opencode.npm, '@opencode/cli');
-  assert.equal(HARNESS_PINS.opencode.version, '2.4.4');
+  assert.equal(HARNESS_PINS.opencode.version, '2.4.5');
 });
 
 test('OpenCode 2 code mode: the upa calls inside `execute` read as such (a real host worker turn on gpu-box)', () => {

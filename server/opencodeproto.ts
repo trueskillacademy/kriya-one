@@ -7,7 +7,7 @@ import { type CodexEvent, type Followed } from './codexproto.ts';
 // turn (`--session <id>` from the second), on the model endpoint of an open-source engine (ossengines.ts), with its
 // state in the worker's own folder and none of the user's own OpenCode config, plugins or Claude Code files.
 // OpenCode V2 (npm @opencode/cli; V1 was opencode-ai, last 1.19.6 of 17 Nov 2026). Checked against 2.4.4 (4 Dec
-// 2026): `run --standalone` (a private server for the run, not V2's background service that would outlive the turn),
+// 2026) and 2.4.5 (5 Dec 2026): `run --standalone` (a private server for the run, not V2's background service that would outlive the turn),
 // `--auto` (no permission prompts; opencode.json allows all too), `--format json` (the same events as V1: step_start,
 // tool_use, text, step_finish with tokens, error), `--session <id>` to continue, `--model provider/model#variant` (V1's
 // `--variant` and `--pure` are gone). The model's temperature is a model option (`provider.<id>.models.<model>.options
@@ -17,7 +17,7 @@ import { type CodexEvent, type Followed } from './codexproto.ts';
 // `<server>_<tool>` tool each); both are read here.
 
 /** The pinned release (bump per Kriya One release; engineinstall.ts installs exactly this). */
-export const OPENCODE_VERSION = '2.4.4';
+export const OPENCODE_VERSION = '2.4.5';
 export const OPENCODE_NPM = '@opencode/cli';
 export const OPENCODE_PACKAGE = `${OPENCODE_NPM}@${OPENCODE_VERSION}`;
 /**
@@ -60,41 +60,48 @@ export interface OpenCodeConfig {
   tools?: Record<string, Record<string, unknown>>;
 }
 
-/** opencode.json for one worker or test (the key is never in it: `{env:KRIYA_ENGINE_KEY}`). */
+/**
+ * opencode.json for one worker or test (the key is never in it: `{env:KRIYA_ENGINE_KEY}`), in OpenCode 2's own keys
+ * (0.4.12): `providers.<id>` {package: "aisdk:<npm>", settings, models.<id> {body, capabilities, variants: [{id,
+ * settings}], limit}}, `model`/`agents.title.model` as {providerID, model}, `permissions` rules, `mcp.servers.<name>`
+ * {…, disabled}, `update`. 2.4.4 and 2.4.5 read it exactly as they read the V1 keys Kriya wrote before (provider, npm,
+ * options, small_model, permission, autoupdate, mcp.<name>.enabled), which they still migrate (`opencode debug config`).
+ */
 export function opencodeConfig(c: OpenCodeConfig): Record<string, unknown> {
+  const ref = { providerID: PROVIDER, model: c.modelId };
   const model: Record<string, unknown> = {
     name: c.modelName || c.modelId,
-    tool_call: true,
-    reasoning: true,
+    ...(typeof c.temperature === 'number' ? { body: { temperature: c.temperature } } : {}),
+    capabilities: { tools: true },
+    variants: REASONING.map((r) => ({ id: r, settings: { reasoningEffort: r } })),
     limit: { context: c.context && c.context > 0 ? c.context : 131072, output: 32768 },
-    variants: Object.fromEntries(REASONING.map((r) => [r, { reasoningEffort: r }])),
-    ...(typeof c.temperature === 'number' ? { options: { temperature: c.temperature } } : {}),
   };
-  const mcp: Record<string, unknown> = {};
-  if (c.upaUrl) mcp.upa = { type: 'remote', url: c.upaUrl, headers: { Authorization: 'Bearer {env:UPA_TOKEN}' }, enabled: true };
+  const servers: Record<string, unknown> = {};
+  if (c.upaUrl) servers.upa = { type: 'remote', url: c.upaUrl, headers: { Authorization: 'Bearer {env:UPA_TOKEN}' }, disabled: false };
   for (const [name, s] of Object.entries(c.tools ?? {})) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
-    if (s.type === 'http' || s.url) mcp[name] = { type: 'remote', url: String(s.url), ...(s.headers && typeof s.headers === 'object' ? { headers: s.headers } : {}), enabled: true };
-    else mcp[name] = { type: 'local', command: [String(s.command), ...(Array.isArray(s.args) ? s.args.map(String) : [])], ...(s.env && typeof s.env === 'object' ? { environment: s.env } : {}), enabled: true };
+    if (s.type === 'http' || s.url) servers[name] = { type: 'remote', url: String(s.url), ...(s.headers && typeof s.headers === 'object' ? { headers: s.headers } : {}), disabled: false };
+    else servers[name] = { type: 'local', command: [String(s.command), ...(Array.isArray(s.args) ? s.args.map(String) : [])], ...(s.env && typeof s.env === 'object' ? { environment: s.env } : {}), disabled: false };
   }
   return {
     $schema: 'https://opencode.ai/config.json',
-    autoupdate: false,
+    model: ref,
+    update: 'disable',
     share: 'disabled',
-    provider: {
+    // A worker: nobody answers a permission prompt (the container is the sandbox, as for Codex).
+    permissions: ['edit', 'shell', 'webfetch', 'external_directory'].map((action) => ({ action, resource: '*', effect: 'allow' })),
+    // Session titles on the same model (V1's small_model).
+    agents: { title: { model: ref } },
+    ...(Object.keys(servers).length ? { mcp: { servers } } : {}),
+    ...(c.instructions ? { instructions: [c.instructions] } : {}),
+    providers: {
       [PROVIDER]: {
-        npm: c.api === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible',
         name: c.modelName || c.modelId,
-        options: { baseURL: c.baseUrl, apiKey: `{env:${KEY_ENV}}` },
+        package: `aisdk:${c.api === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'}`,
+        settings: { apiKey: `{env:${KEY_ENV}}`, baseURL: c.baseUrl },
         models: { [c.modelId]: model },
       },
     },
-    model: `${PROVIDER}/${c.modelId}`,
-    small_model: `${PROVIDER}/${c.modelId}`,
-    ...(c.instructions ? { instructions: [c.instructions] } : {}),
-    // A worker: nobody answers a permission prompt (the container is the sandbox, as for Codex).
-    permission: { edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'allow' },
-    ...(Object.keys(mcp).length ? { mcp } : {}),
   };
 }
 
