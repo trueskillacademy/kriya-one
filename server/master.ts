@@ -32,7 +32,7 @@ import * as modelSwitch from './modelswitch.ts';
 import { onSkillsChanged, prepareSkills, skillsReference, skillsSection, webGuidanceLine } from './skills.ts';
 import { carryOverText, COMPACT_PROMPT, KEEP, keptMessages } from './compact.ts';
 import * as memlog from './memlog.ts';
-import { archiveChat } from './memsearch.ts';
+import { archiveChat, fullChat } from './memsearch.ts';
 import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReference, watchdogSection } from './watchdog.ts';
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
@@ -749,7 +749,7 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
   const kept = keptMessages(all);
   // The chat as it was, archived before it is replaced (memsearch.ts): memory_search finds it later.
   try {
-    archiveChat(all, auto ? 'auto-compaction' : 'compaction');
+    archiveChat(fullChat(), auto ? 'auto-compaction' : 'compaction');
   } catch (e) {
     console.error(`master: archiving the chat: ${(e as Error).message}`);
     store.postChat('event', `The chat could not be archived before compacting (${(e as Error).message}); the summary is kept.`, { error: true });

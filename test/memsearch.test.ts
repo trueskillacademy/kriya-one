@@ -153,3 +153,21 @@ test('the index is per instance, private, and outside the folders the sessions w
   assert.equal(fs.statSync(st.db).mode & 0o777, 0o600);
   assert.deepEqual(st.sources, { memory: paths.memory, archive: path.join(paths.state, 'chat-archive'), chat: 'the current conversation' });
 });
+
+test('the archive takes the whole chat file, not just the messages the store keeps in memory (its last 3,000)', () => {
+  const lines = Array.from({ length: 3500 }, (_, i) => JSON.stringify(msg(i % 2 ? 'assistant' : 'user', i === 0 ? 'The very first message: PLUTO-0001.' : `message ${i}`, new Date(Date.parse('2026-11-22T00:00:00Z') + i * 1000).toISOString())));
+  // An update of the first message (a later line, same id), as the store appends one.
+  const first = JSON.parse(lines[0]);
+  lines.push(JSON.stringify({ ...first, meta: { edited: true } }));
+  fs.writeFileSync(paths.chatFile, lines.join('\n') + '\n');
+  store.load();
+  assert.equal(store.chatMessages(Number.MAX_SAFE_INTEGER).length, 3000, 'the store has the tail');
+  const all = mem.fullChat();
+  assert.equal(all.length, 3500);
+  assert.equal(all[0].text, 'The very first message: PLUTO-0001.');
+  assert.deepEqual(all[0].meta, { edited: true });
+  const f = mem.archiveChat(all, 'compaction', new Date('2026-11-23T00:00:00Z'));
+  const text = fs.readFileSync(f!, 'utf8');
+  assert.match(text, /messages: 3500/);
+  assert.ok(text.includes('PLUTO-0001'));
+});

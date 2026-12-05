@@ -87,11 +87,40 @@ export function archiveChat(chat: ChatMessage[], reason: string, at = new Date()
   return file;
 }
 
+let chatCache: { key: string; msgs: ChatMessage[] } | null = null;
+
+/**
+ * The whole chat since the last compaction, from state/chat.jsonl (the store keeps only its last few thousand
+ * messages in memory): a later line with the same id is an update of the message. Read only; cached by size + mtime.
+ */
+export function fullChat(): ChatMessage[] {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(paths.chatFile);
+  } catch {
+    return store.chatMessages(Number.MAX_SAFE_INTEGER);
+  }
+  const key = `${st.size}:${st.mtimeMs}`;
+  if (chatCache?.key === key) return chatCache.msgs;
+  const byId = new Map<string, ChatMessage>();
+  for (const l of fs.readFileSync(paths.chatFile, 'utf8').split('\n')) {
+    if (!l) continue;
+    try {
+      const m = JSON.parse(l) as ChatMessage;
+      if (m?.id && typeof m.ts === 'string') byId.set(m.id, byId.has(m.id) ? { ...byId.get(m.id)!, ...m } : m);
+    } catch {
+      /* a torn line */
+    }
+  }
+  chatCache = { key, msgs: [...byId.values()] };
+  return chatCache.msgs;
+}
+
 /** The chat since the last archive, one document per day (not files: the index reads them from here). */
 function liveDocs() {
   const since = lastArchived();
   const byDay = new Map<string, ChatMessage[]>();
-  for (const m of store.chatMessages(Number.MAX_SAFE_INTEGER)) {
+  for (const m of fullChat()) {
     if (!keepable(m) || (since && m.ts <= since)) continue;
     const d = m.ts.slice(0, 10);
     byDay.set(d, [...(byDay.get(d) ?? []), m]);
