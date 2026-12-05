@@ -138,10 +138,26 @@ test('install.cmd: install.sh options become install.ps1 parameters (--foo-bar â
   assert.ok(params.has('noopen'));
   // The mapping install.cmd does: strip the leading --, drop every -, one - in front (case doesn't matter in PowerShell).
   const toPs = (o: string) => `-${o.slice(2).replace(/-/g, '')}`;
-  for (const o of ['--name', '--display-name', '--accent', '--port', '--memory', '--cpus', '--data', '--disk', '--share', '--network', '--bind', '--https', '--model-url', '--model', '--public-url', '--no-open', '--no-shortcut', '--yes', '--upgrade', '--rollback', '--uninstall', '--no-engine-setup']) {
+  for (const o of ['--check', '--with-admin', '--name', '--display-name', '--accent', '--port', '--memory', '--cpus', '--data', '--disk', '--share', '--network', '--bind', '--https', '--model-url', '--model', '--public-url', '--no-open', '--no-shortcut', '--yes', '--upgrade', '--rollback', '--uninstall', '--no-engine-setup']) {
     assert.ok(params.has(toPs(o).slice(1)), `${o} â†’ ${toPs(o)}: no such install.ps1 parameter`);
   }
   assert.match(text, /if "!T:~0,2!"=="--" \(set "P=!T:~2!" & set "P=-!P:-=!" & set "PSARGS=!PSARGS! !P!"\)/);
+});
+
+test('install.cmd --check: the requirements list only, on every route; nothing written, elevated or installed (WIN2)', () => {
+  assert.match(text, /if \/i "!T!"=="--check" set "CHECK=1"/);
+  // Docker Desktop: install.ps1 -check (its own list); WSL: install.sh --check (SHARGS keeps it); no WSL: the list here.
+  const at = (re: RegExp) => body.findIndex((l) => re.test(l));
+  const nowsl = at(/^:route_nowsl$/);
+  assert.equal(body[nowsl + 1], 'if "%CHECK%"=="1" goto check_nowsl', 'before anything is written or asked');
+  const c = at(/^:check_nowsl$/);
+  const end = body.findIndex((l, i) => i > c && /^exit \/b 0$/.test(l));
+  assert.ok(c > 0 && end > c);
+  const blk = body.slice(c, end + 1).join('\n');
+  assert.match(blk, /echo What Kriya One needs on this machine, and what is here:/);
+  assert.match(blk, /WSL \^\(Windows Subsystem for Linux\^\): off: turning it on is the one admin step/);
+  assert.match(blk, /Admin steps: +1: turn on WSL \^\(in a file you see first: %ADMIN%\^\)/);
+  assert.doesNotMatch(blk, /write_admin|state_set|RunAs|ShellExecute|--install|:fetch|goto (elevate|need_distro)/);
 });
 
 test('install.cmd parses under wine (when wine is installed)', { skip: spawnSync('sh', ['-c', 'command -v wine']).status !== 0 && 'no wine' }, () => {

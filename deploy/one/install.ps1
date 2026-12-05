@@ -7,7 +7,8 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Upgrade
 # Options: -Name -DisplayName -Accent -PublicUrl -Port -Image -Memory -Cpus -Data -Disk -Share (PATH[:NAME][:ro], ...)
 # -Network bridge|host (host: Linux only) -Bind -Https tailscale|local:ADDRESS -ModelUrl URL -Model NAME (a local
-# model, Anthropic-compatible) -NoOpen -NoShortcut -Yes -Upgrade -Rollback -Uninstall -NoEngineSetup -Help. Several on one machine. Under
+# model, Anthropic-compatible) -NoOpen -NoShortcut -Yes -Upgrade -Rollback -Uninstall -NoEngineSetup -Check -WithAdmin -Help
+# (install.sh's --spelling works too: --check, --with-admin, --memory 6g). Several on one machine. Under
 # `irm | iex` there are no options: KRIYA_ONE_YES=1, KRIYA_ONE_IMAGE, KRIYA_DIR and the other KRIYA_ONE_* variables
 # give them. Remembers the answers in %USERPROFILE%\Kriya\<name>\kriya-one.env (only you can read it).
 # Several instances on one machine (each a separate person's private assistant): without -Port the first free pair
@@ -16,7 +17,8 @@
 # when either is served for something else: an existing serve entry is never changed. The pair it makes is recorded
 # in %USERPROFILE%\.config\kriya-one\<name>.serve, and uninstall removes only that pair.
 # (-Desktop/-NoDesktop are ignored: Kriya One Desktop is retired, the web UI installs as an app.)
-# No Docker/Podman: it offers WSL2 + Ubuntu + Docker Engine (asks for administrator rights once, may need a restart).
+# It first lists what this machine needs and what is here (-Check: only that). No Docker/Podman: Docker Engine in WSL
+# Ubuntu; WSL off: %LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd, shown, for you/IT (or -WithAdmin: one UAC prompt).
 # It also installs itself as the kriya-one command (%LOCALAPPDATA%\Kriya\bin\kriya-one.cmd and kriya-one.ps1, that
 # folder added to your user PATH): kriya-one status [--json] | start | stop | restart | logs [-f] | open | update [--check] |
 # config [--memory 8g --cpus 4 --disk 60 --add-share PATH[:NAME][:ro] --remove-share NAME --shares --host-ports LIST] |
@@ -195,6 +197,54 @@ function Test-KriyaOneNewer([string]$a, [string]$b) {
   $false
 }
 # The kriya-one command's help (kriya-one help; h in kriya-one menu).
+# ---------------------------------------------------------------- the Windows administrator steps (WIN2)
+# kriya-admin-steps.cmd: word for word install.cmd's ::ADMIN: lines (a test compares them), so install.cmd and
+# install.ps1 write the same file to %LOCALAPPDATA%\Kriya. It turns on WSL and nothing else; its .result says whether
+# Windows needs a restart. No "!" in it (install.cmd copies it out with delayed expansion on).
+function Get-KriyaOneAdminSteps([string]$when) {
+  @('@echo off', "rem Written by the Kriya One installer (install.ps1) on $when.") + @'
+rem Kriya One: the Windows administrator steps for WSL (Windows Subsystem for Linux), free, from Microsoft.
+rem Run it as administrator: right-click it, Run as administrator (or give it to your IT). It is safe to run
+rem again: every step checks first and skips what is done. It changes nothing else and asks for no password.
+rem After it: restart Windows if it says so, then the user runs the Kriya One installer again, without admin.
+setlocal EnableExtensions
+set "REBOOT=0"
+rem 0. Administrator rights: "net session" only works as administrator.
+net session >nul 2>&1 || (echo This needs administrator rights: right-click it, Run as administrator. & exit /b 1)
+rem 1. WSL answers already (wsl --status): nothing to do.
+wsl.exe --status >nul 2>&1 && (echo WSL is ready already: nothing to do. & goto done)
+rem 2. The Windows feature "Virtual Machine Platform": the small virtual machine WSL 2 runs Linux in.
+dism.exe /online /English /get-featureinfo /featurename:VirtualMachinePlatform | find "State : Enabled" >nul || (dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart & set "REBOOT=1")
+rem 3. The Windows feature "Windows Subsystem for Linux" itself.
+dism.exe /online /English /get-featureinfo /featurename:Microsoft-Windows-Subsystem-Linux | find "State : Enabled" >nul || (dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart & set "REBOOT=1")
+rem 4. The current WSL from Microsoft (wsl --update), only when this one is the old built-in one (no wsl --version).
+wsl.exe --version >nul 2>&1 || wsl.exe --update
+rem The Linux distro (Ubuntu) is not installed here: the user's own rerun of the installer installs it for them.
+:done
+rem What happened, for the installer: reboot=1 when a feature was just turned on (Windows needs a restart).
+> "%~dp0kriya-admin-steps.result" echo reboot=%REBOOT%
+if "%REBOOT%"=="1" (echo Done. Restart Windows, then run the Kriya One installer again, without admin.) else (echo Done. Run the Kriya One installer again, without admin.)
+exit /b 0
+'@.Split("`n") | ForEach-Object { $_.TrimEnd("`r") }
+}
+# install.sh's spelling (--check, --with-admin, --memory 6g, --name=x) as Install-KriyaOne's parameters, for splatting:
+# --foo-bar is -FooBar (or its alias), case-insensitive; a switch takes no value; a list parameter collects repeats.
+function ConvertTo-KriyaOneInstallArgs([object[]]$a) {
+  $params = (Get-Command Install-KriyaOne).Parameters
+  $h = @{}
+  for ($i = 0; $i -lt $a.Count; $i++) {
+    $t = $a[$i]
+    if ($t -isnot [string] -or $t -notmatch '^--?([A-Za-z][A-Za-z-]*)(=(.*))?$') { throw "kriya-one: unexpected argument: $t (-Help lists the options)" }
+    $k = $Matches[1] -replace '-', ''; $v = if ($Matches[2]) { $Matches[3] } else { $null }
+    $p = $params.Values | Where-Object { $_.Name -eq $k -or $_.Aliases -contains $k } | Select-Object -First 1
+    if (-not $p) { throw "kriya-one: unknown option: $t (-Help lists them)" }
+    if ($p.SwitchParameter) { $h[$p.Name] = $true; continue }
+    if ($null -eq $v) { if ($i + 1 -ge $a.Count) { throw "kriya-one: $t needs a value" }; $v = $a[++$i] }
+    if ($p.ParameterType -eq [string[]]) { $h[$p.Name] = [string[]](@($h[$p.Name] | Where-Object { $_ }) + @($v)) } else { $h[$p.Name] = $v }
+  }
+  $h
+}
+
 function Get-KriyaOneUsage {
   @'
 kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME] [options]
@@ -259,6 +309,8 @@ function Install-KriyaOne {
     [string]$Name, [string]$DisplayName, [Alias('Brand')][string]$Accent, [string]$PublicUrl, [string]$Port, [string]$Image, [string]$Memory, [string]$Cpus, [string]$Data, [string]$Disk,
     [string[]]$Share, [string]$Network, [string]$Bind, [string]$Https, [string]$ModelUrl, [string]$Model,
     [switch]$Desktop, [switch]$NoDesktop, [switch]$NoOpen, [switch]$NoShortcut, [switch]$Yes, [switch]$Upgrade, [switch]$Rollback, [switch]$Uninstall, [switch]$NoEngineSetup, [switch]$Help,
+    # -WithAdmin (install.cmd --with-admin, install.sh --with-sudo): the admin steps file runs after one UAC prompt.
+    [Alias('WithSudo')][switch]$WithAdmin,
     # The kriya-one command (KriyaOne-Cli below parses its arguments into these).
     [string]$Cli, [switch]$Check, [switch]$Follow, [string]$Tail, [switch]$Purge, [string[]]$AddShare, [string[]]$RemoveShare, [switch]$ListShares, [switch]$NoShare,
     [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest,
@@ -281,7 +333,7 @@ function Install-KriyaOne {
   function Die([string]$t) { throw [System.Exception]::new("kriya-one: $t") }
 
   if ($Help) {
-    Get-Content -LiteralPath $PSCommandPath -TotalCount 19 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
+    Get-Content -LiteralPath $PSCommandPath -TotalCount 21 -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace '^# ?', '' }
     return
   }
 
@@ -435,10 +487,6 @@ function Install-KriyaOne {
   }
   function WslSh([string]$cmd) { & $WslExe @($WslRoot + @('sh', '-c', $cmd)) | Out-Host; $global:LASTEXITCODE }
   function HasUbuntu([string]$list) { @($list -split '\r?\n' | ForEach-Object { $_.Trim() }) -contains 'Ubuntu' }
-  function IsAdmin {
-    if (-not $OnWindows) { return $true }
-    try { ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { $false }
-  }
   # A Windows folder as WSL sees it: C:\Users\me\Docs -> /mnt/c/Users/me/Docs.
   function LxPath([string]$p) {
     if ($p -match '^([A-Za-z]):[\\/]?(.*)$') { return "/mnt/$($Matches[1].ToLower())/$($Matches[2] -replace '\\', '/')".TrimEnd('/') }
@@ -446,33 +494,139 @@ function Install-KriyaOne {
     Die "$p can't be shared with the WSL engine (a folder on a drive letter, like C:\Users\me\Documents)"
   }
 
+  # ---------------------------------------------------------------- the requirements (install.sh's req_report)
+  # A plain list, printed before an install changes anything (-Check: only the list). Windows: an engine that answers
+  # (Docker Desktop, Podman) is used as it is; else Docker Engine inside WSL Ubuntu. WSL off is the one admin step:
+  # %LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd (install.cmd's file), shown first, then (a) you/IT run it (the default;
+  # -Yes: stop with the path, exit 3) or (b) -WithAdmin (or b at the question): one UAC prompt for just that file.
+  $LocalDir = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path (Join-Path $HomeDir 'AppData') 'Local' }) 'Kriya'
+  $AdminFile = Join-Path $LocalDir 'kriya-admin-steps.cmd'
+  $AdminResult = Join-Path $LocalDir 'kriya-admin-steps.result'
+  $StateFile = Join-Path $LocalDir 'install-state.txt'
+  function ReqLine([string]$k, [string]$v) { Note ('  {0,-34} {1}' -f "${k}:", $v) }
+  # The engine that is here: docker (answers), podman, docker-down (installed, doesn't answer), or ''.
+  function EngineHere {
+    $ErrorActionPreference = 'Continue'
+    if (Get-Command docker -ErrorAction SilentlyContinue) { $null = & docker info 2>$null; if ($global:LASTEXITCODE -eq 0) { return 'docker' } }
+    if (Get-Command podman -ErrorAction SilentlyContinue) { return 'podman' }
+    if (Get-Command docker -ErrorAction SilentlyContinue) { return 'docker-down' }
+    ''
+  }
+  function WslState {
+    $w = [pscustomobject]@{ Exe = [bool](Get-Command $WslExe -ErrorAction SilentlyContinue); On = $false; Ubuntu = $false; Docker = $false }
+    if (-not $w.Exe) { return $w }
+    $st = Wsl @('--status'); $ls = Wsl @('-l', '-q')
+    $w.On = $st.Code -eq 0 -and $ls.Code -eq 0
+    $w.Ubuntu = $w.On -and (HasUbuntu $ls.Out)
+    $w.Docker = $w.Ubuntu -and ((WslSh 'command -v docker >/dev/null 2>&1') -eq 0)
+    $w
+  }
+  function ReqReport {
+    Say 'What Kriya One needs on this machine, and what is here:'
+    $e = EngineHere
+    if ($e -eq 'docker') { ReqLine 'Container engine' 'Docker, running: used as it is'; ReqLine 'Admin steps' 'none'; return }
+    if ($e -eq 'podman') { ReqLine 'Container engine' 'Podman: used as it is'; ReqLine 'Admin steps' 'none'; return }
+    if ($e -eq 'docker-down') { ReqLine 'Container engine' "Docker is installed but doesn't answer: start Docker Desktop (and wait until it says Running)"; ReqLine 'Admin steps' 'none'; return }
+    if (-not $ForWindows) { ReqLine 'Container engine' 'missing: install Docker or Podman (on Linux and macOS, install.sh sets one up)'; return }
+    if ($NoSetup) { ReqLine 'Container engine' 'missing (-NoEngineSetup: nothing is set up)'; ReqLine 'Admin steps' 'none (nothing is set up)'; return }
+    $w = WslState
+    ReqLine 'Container engine' $(if ($w.Docker) { 'Docker Engine in WSL Ubuntu: used as it is' } else { 'missing: Kriya One sets up Docker Engine inside WSL Ubuntu (free; not Docker Desktop)' })
+    ReqLine 'WSL (Windows Subsystem for Linux)' $(if (-not $w.Exe) { 'not here (wsl.exe: Windows 10 2004 or newer)' } elseif (-not $w.On) { 'off: turning it on is the one admin step' } elseif ($w.Ubuntu) { 'on, with Ubuntu' } else { 'on; Ubuntu is installed for you (no admin)' })
+    ReqLine 'Docker Desktop' 'not needed'
+    if ($w.Exe -and -not $w.On) { ReqLine 'Admin steps' "1: turn on WSL (in a file you see first: $AdminFile)" }
+    else { ReqLine 'Admin steps' 'none: everything runs as you' }
+  }
+  # install-state.txt: KEY=VALUE lines, shared with install.cmd (the other keys kept).
+  function StateGet([string]$k) {
+    if (-not (Test-Path -LiteralPath $StateFile)) { return '' }
+    foreach ($l in Get-Content -LiteralPath $StateFile) { if ($l -match '^([^=]+)=(.*)$' -and $Matches[1] -eq $k) { return $Matches[2].Trim() } }
+    ''
+  }
+  function StateSet([string]$k, [string]$v) {
+    $null = New-Item -ItemType Directory -Force -Path $LocalDir
+    $keep = @(if (Test-Path -LiteralPath $StateFile) { Get-Content -LiteralPath $StateFile | Where-Object { $_ -and $_ -notmatch "^$([regex]::Escape($k))=" } })
+    Set-Content -LiteralPath $StateFile -Value ($keep + "$k=$v") -Encoding ascii
+  }
+  function WriteAdminSteps {
+    $null = New-Item -ItemType Directory -Force -Path $LocalDir
+    $t = (Get-KriyaOneAdminSteps (Get-Date -Format 'yyyy-MM-dd HH:mm')) -join "`r`n"
+    [IO.File]::WriteAllText($AdminFile, $t + "`r`n", [Text.Encoding]::ASCII)
+  }
+  # (b): just that file, as administrator (one UAC prompt). 'ok' (WSL on, go on), 'stop' (restart first / unfinished), 'declined'.
+  function Elevate {
+    if (Test-Path -LiteralPath $AdminResult) { Remove-Item -LiteralPath $AdminResult -Force }
+    Say "Asking Windows for administrator rights for $AdminFile (a UAC prompt)..."
+    try {
+      if ($env:KRIYA_ONE_TEST_WINDOWS -eq '1' -and $env:KRIYA_ONE_TEST_ELEVATE) {
+        # Tests only: stands in for the UAC prompt (exit non-zero: declined).
+        & $env:KRIYA_ONE_TEST_ELEVATE $AdminFile | Out-Host
+        if ($global:LASTEXITCODE -ne 0) { throw 'declined' }
+      } else { $null = Start-Process -FilePath $AdminFile -Verb RunAs -Wait -PassThru }
+    } catch { Warn 'not elevated (the prompt was declined?)'; return 'declined' }
+    if (-not (Test-Path -LiteralPath $AdminResult)) {
+      Warn "the administrator steps didn't finish (no $AdminResult). Run $AdminFile as administrator yourself, then this again."
+      return 'stop'
+    }
+    if ((Get-Content -LiteralPath $AdminResult) -match '^\s*reboot=1') {
+      StateSet 'reboot-pending' '1'
+      Say 'Kriya One: WSL is turned on. Windows needs a restart: restart, then run this installer again (no admin).'
+      return 'stop'
+    }
+    'ok'
+  }
+  # WSL is off: the admin steps file, written and shown, then (a) or (b), as install.cmd. 'ok' or 'stop'.
+  function AdminSteps {
+    if ((StateGet 'reboot-pending') -eq '1') {
+      Say "Kriya One: the administrator steps ran and asked for a restart, and WSL doesn't answer yet."
+      Note '  Restart Windows, then run this again. If you did restart, the steps below show what is still missing.'
+      Note ''
+    }
+    WriteAdminSteps
+    Say 'Kriya One needs WSL (Windows Subsystem for Linux): free, from Microsoft. Turning it on is the one step that'
+    Note 'needs a Windows administrator. Everything it would run is in this file:'
+    Note "  $AdminFile"
+    Note '---------------------------------------------------------------- (begin)'
+    Get-Content -LiteralPath $AdminFile | ForEach-Object { Note $_ }
+    Note '---------------------------------------------------------------- (end)'
+    $pick = 'a'
+    if ($WithAdmin -or $env:KRIYA_ONE_WITH_ADMIN -eq '1') { $pick = 'b' }
+    elseif ($CanAsk) {
+      Note '  a. Run it yourself, or give it to your IT: right-click it, Run as administrator. Then run this installer again.'
+      Note '  b. Continue here: Windows asks for administrator rights (a UAC prompt) for just the file above, then this goes on.'
+      if ((Read-Host 'a or b [a]') -match '^\s*[bB]\s*$') { $pick = 'b' }
+    }
+    StateSet 'admin-steps-written' (Get-Date -Format 's')
+    if ($pick -eq 'b') { $r = Elevate; if ($r -ne 'declined') { return $r } }
+    Note ''
+    Note "Next: run $AdminFile as administrator (right-click, Run as administrator; or give it to your IT), restart Windows if"
+    Note 'it says so, then run this installer again (no admin): it checks again and continues from where it left off.'
+    'stop'
+  }
+
   # WSL2 + Ubuntu + Docker Engine, each step only when it is missing; then dockerd running. 'restart' when Windows
   # has to restart first (WSL itself was just turned on). -NoInstall (uninstall, rollback): only start what is there.
   function SetupWslEngine([switch]$NoInstall) {
     $needs = 'needs Docker: install Docker Desktop for Windows (https://www.docker.com/products/docker-desktop/, the WSL2 backend), start it, then run this again. Or Podman Desktop.'
     if (-not (Get-Command $WslExe -ErrorAction SilentlyContinue)) { Die "$needs (No wsl.exe here for WSL2: it needs Windows 10 2004 or later.)" }
-    $st = Wsl @('--status')
-    $ls = Wsl @('-l', '-q')
-    $wslOk = $st.Code -eq 0 -and $ls.Code -eq 0
-    $hasU = $wslOk -and (HasUbuntu $ls.Out)
-    $hasD = $hasU -and ((WslSh 'command -v docker >/dev/null 2>&1') -eq 0)
+    $w = WslState
+    if (-not $w.Docker -and $NoInstall) { Die 'no container engine here (Docker Desktop, Podman, or Docker Engine in WSL Ubuntu)' }
+    if (-not $w.On) {
+      # The one administrator step (WIN2): never wsl.exe elevated as a whole, only the shown file.
+      if ((AdminSteps) -ne 'ok') { return 'stop' }
+      $w = WslState
+      if (-not $w.On) { Say 'WSL still doesn''t answer after the administrator steps: restart Windows, then run this installer again (no admin).'; return 'stop' }
+    }
+    if ((StateGet 'reboot-pending') -eq '1') { StateSet 'reboot-pending' '0' }
+    $hasU = $w.Ubuntu; $hasD = $w.Docker
     if (-not $hasD) {
-      if ($NoInstall) { Die 'no container engine here (Docker Desktop, Podman, or Docker Engine in WSL Ubuntu)' }
-      Say 'Kriya One needs a container engine. It will turn on WSL2 with Ubuntu, then install Docker Engine inside it (not Docker Desktop). Windows asks for administrator permission once, and the first time needs one restart.'
+      Say $(if ($hasU) { 'Kriya One needs a container engine. It will install Docker Engine inside WSL Ubuntu (not Docker Desktop; no Windows admin).' } else { 'Kriya One needs a container engine. It will install Ubuntu in WSL, then Docker Engine inside it (not Docker Desktop; no Windows admin).' })
       $a = Ask 'Go ahead? (y/n)' 'y'
       if ($a -notmatch '^(y|yes)$') { Die $needs }
     }
     if (-not $hasU) {
-      $inst = @('--install', '-d', 'Ubuntu', '--no-launch')
-      if ($wslOk -or (IsAdmin)) {
-        Say 'Installing WSL2 Ubuntu...'
-        $r = Wsl $inst; $code = $r.Code; $out = $r.Out
-        if ($out) { Note $out }
-      } else {
-        Say 'Turning on WSL2 with Ubuntu (Windows asks for administrator permission)...'
-        try { $p = Start-Process -FilePath $WslExe -ArgumentList $inst -Verb RunAs -Wait -PassThru; $code = $p.ExitCode } catch { Die "WSL2 wasn't turned on (was the administrator permission declined?): $($_.Exception.Message)" }
-        $out = ''
-      }
+      Say 'Installing WSL2 Ubuntu...'
+      $r = Wsl @('--install', '-d', 'Ubuntu', '--no-launch'); $code = $r.Code; $out = $r.Out
+      if ($out) { Note $out }
       # 3010: ERROR_SUCCESS_REBOOT_REQUIRED. Or it says so, or WSL still doesn't answer: Windows restarts first.
       $restart = $code -eq 3010 -or $out -match 'restart|reboot'
       $ls = Wsl @('-l', '-q')
@@ -482,8 +636,8 @@ function Install-KriyaOne {
         $ls = Wsl @('-l', '-q')
       }
       if ($restart -or $ls.Code -ne 0) {
-        Say "WSL2 is turned on. Restart Windows, then run the same command again: irm $DownloadBase/install.ps1 | iex"
-        return 'restart'
+        Say "Restart Windows, then run the same command again: irm $DownloadBase/install.ps1 | iex"
+        return 'stop'
       }
       if (-not (HasUbuntu $ls.Out)) { Die "wsl --install -d Ubuntu didn't install Ubuntu (exit $code)$(if ($out) { ": $out" })" }
     }
@@ -512,6 +666,9 @@ function Install-KriyaOne {
   $EngineOptional = $QuietCli -or $Cli -in 'menu', 'panel'
   $script:EngineDown = $false
   $script:Engine = $null; $script:EnginePrefix = @(); $script:EngineShow = ''
+  # -Check (install.sh --check): the requirements list only, then exit 0; nothing is changed. An install shows it first.
+  if ($Check -and -not $Cli) { ReqReport; return }
+  if ($Action -eq 'install') { ReqReport }
   if ($Cli -ne 'help') {
     foreach ($e in 'docker', 'podman') {
       if (Get-Command $e -ErrorAction SilentlyContinue) {
@@ -532,7 +689,9 @@ function Install-KriyaOne {
     }
     elseif (-not $script:Engine) {
       if ($NoSetup -or -not $ForWindows) { Die 'needs Docker: install Docker Desktop for Windows (https://www.docker.com/products/docker-desktop/, the WSL2 backend), start it, then run this again. Or Podman Desktop.' }
-      if ((SetupWslEngine -NoInstall:($Action -ne 'install')) -eq 'restart') { return }
+      # 'stop': the admin steps or a restart come first; it said what to do. Exit 3, as install.cmd and install.sh
+      # (under irm | iex there is no exit: it would close the PowerShell window).
+      if ((SetupWslEngine -NoInstall:($Action -ne 'install')) -eq 'stop') { if ($PSCommandPath) { exit 3 }; return }
     }
     if ($script:EngineDown) { $script:Engine = $null; $script:EnginePrefix = @(); $script:EngineShow = '' }
     if (-not $EngineOptional) { Say "Kriya One: using $script:EngineShow" }
@@ -1961,4 +2120,4 @@ function KriyaOne-Cli([string[]]$a) {
   Install-KriyaOne @p
 }
 
-if ($true) { try { if ($args.Count -and $KriyaOneCommands -contains $args[0]) { KriyaOne-Cli ([string[]]$args) } else { Install-KriyaOne @args } } catch { [Console]::Error.WriteLine($_.Exception.Message); if ($PSCommandPath) { exit 1 } } }
+if ($true) { try { if ($args.Count -and $KriyaOneCommands -contains $args[0]) { KriyaOne-Cli ([string[]]$args) } elseif (@($args | Where-Object { $_ -is [string] -and $_.StartsWith('--') }).Count) { $kv = ConvertTo-KriyaOneInstallArgs $args; Install-KriyaOne @kv } else { Install-KriyaOne @args } } catch { [Console]::Error.WriteLine($_.Exception.Message); if ($PSCommandPath) { exit 1 } } }

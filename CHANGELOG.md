@@ -9,6 +9,23 @@
   voice message, not only clicking the mic; one voice message counts once. Still only on a computer with a mouse, at
   most once a day, with **Don't show again**.
 
+### Install
+
+- Windows PowerShell installer (`install.ps1`): it first lists what your computer needs and what is already there
+  (`-Check` or `--check`: only that list, nothing changed). When WSL is off, it writes the one administrator step to
+  `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` and shows it: you or your IT run it (the default), or `-WithAdmin`
+  asks Windows once, for just that file. The same file and the same words as `install.cmd`; it never asks for
+  administrator rights for anything else. It also takes install.sh's spelling (`--memory 6g`, `--with-admin`).
+- `install.cmd --check` prints only the requirements list, whichever way your Windows is set up.
+
+### Releases
+
+- Every release has its own source code as a download (`kriya-one-X.Y.Z-source.tar.gz`, checked by SHA256SUMS).
+- The release checks now include one real chat turn with the assistant (a local model started for the check and
+  stopped after), and say plainly when it was skipped and why.
+- Honest download numbers: the release report counts our own image pulls during the checks, so they can be taken
+  off the download count; checks before the release use a private test image.
+
 ## 0.4.11 (2026-12-04)
 
 Open-source engines: run a worker on any model you added (Inkling, a local model, any OpenAI- or Anthropic-compatible
