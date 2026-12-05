@@ -87,7 +87,7 @@ command that changes those and starts the jail again only narrows it (Landlock l
 `KRIYA_JAILED=1` makes a nested start a plain exec.
 
 **Degrade**: `kriya-jail status` (JSON: available, ABI, network, reason). No Landlock → commands run unjailed, the
-server logs a WARNING once, the inbox gets one notice, and Settings shows a red "Command jail: off" badge.
+server logs a WARNING once, the inbox gets one notice, and Settings shows a red "Command jail: unavailable" badge with the reason.
 `KRIYA_JAIL=off` in the server env turns it off on purpose (same badge).
 
 ## What it does not do (said plainly)
