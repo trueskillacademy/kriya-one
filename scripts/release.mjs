@@ -11,8 +11,9 @@
 //       builds the control app (deploy/one/panel/build.sh → dist/panel/) and Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/), the architecture map of this version (scripts/arch-map.mjs →
 //       dist/architecture/: the portal's /docs/architecture/, scripts/portal.sh arch), and assembles the GitHub Release's assets in dist/release/:
-//       install.sh, install.ps1, install.cmd, reach.sh, kriya-one-panel-*, CHANGELOG.md and SHA256SUMS. --git-tag adds the
-//       annotated tag v<version> here (not pushed). --sbom (optional; needs syft) adds the SBOMs (scripts/sbom.sh:
+//       install.sh, install.ps1, install.cmd, reach.sh, kriya-one-panel-*, CHANGELOG.md, the sources
+//       (kriya-one-<version>-source.tar.gz: git archive of the tag, scripts/release-source.mjs) and SHA256SUMS.
+//       --git-tag adds the annotated tag v<version> here first (not pushed). --sbom (optional; needs syft) adds the SBOMs (scripts/sbom.sh:
 //       CycloneDX + SPDX of the source and of the image built here, kriya-one-<version>-{source,image-<arch>}.{cdx,spdx}.json)
 //       to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run prints every step and changes nothing.
 import { spawnSync } from 'node:child_process';
@@ -22,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { sourceArchive } from './release-source.mjs';
 
 const REPO = process.env.KRIYA_RELEASE_REPO ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
@@ -149,7 +151,9 @@ run('sh', [file('deploy/one/panel/build.sh'), file('dist/panel')], { env: { ...p
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
 const assets = ['install.sh', 'install.ps1', 'install.cmd', 'reach.sh'];
-console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, SHA256SUMS`);
+// The tag first (--git-tag), so the sources asset is the git archive of the tag itself.
+if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
+console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md, kriya-one-${version}-source.tar.gz (git archive of v${version})${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, SHA256SUMS`);
 if (dry && o.sbom) run('bash', [file('scripts/sbom.sh'), '--out', file('dist/release'), '--version', version, '--image', `docker:${id.image}/kriya-one:${version}-${o.arch}`]);
 if (!dry) {
   const out = file('dist/release');
@@ -160,6 +164,13 @@ if (!dry) {
   if (panels.length !== 6) die(`dist/panel has ${panels.length} kriya-one-panel binaries, not 6`);
   for (const f of panels) fs.copyFileSync(file(`dist/panel/${f}`), path.join(out, f));
   fs.copyFileSync(file('CHANGELOG.md'), path.join(out, 'CHANGELOG.md'));
+  let source;
+  try {
+    source = sourceArchive({ repo: REPO, version, out });
+  } catch (e) {
+    die(e.message);
+  }
+  console.log(`release: ${source.name} = git archive ${source.ref}${source.note ? ` (${source.note})` : ''}`);
   const sboms = [];
   if (o.sbom) {
     // The image of this arch when it was built here (scripts/build-arch.sh tags it <image>/kriya-one:<version>-<arch>).
@@ -170,7 +181,7 @@ if (!dry) {
     sboms.push(...fs.readdirSync(out).filter((f) => /\.(cdx|spdx)\.json$/.test(f)).sort());
     fs.rmSync(path.join(out, 'SBOM-SHA256SUMS'), { force: true }); // listed in SHA256SUMS below
   }
-  const names = [...assets, ...panels.sort(), ...sboms];
+  const names = [...assets, ...panels.sort(), source.name, ...sboms];
   const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(out, f))).digest('hex');
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), names.map((n) => `${sha(n)}  ${n}\n`).join(''));
   process.stdout.write(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8'));
@@ -192,7 +203,6 @@ console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh releas
     fs.writeFileSync(path.join(notesOut, 'annotations.txt'), ann.stdout);
   }
 }
-if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
 console.log(`next (docs/RELEASING.md): the other arch (scripts/amd64-builder/remote-build.sh ${head}), scripts/layer-scan.sh on both,
   scripts/image-sources.sh IMAGE dist/sources-${version} --fetch, the throwaway checks; then, with approval only:
   push ${id.image}/kriya-one:${version} (+ :latest)${(id.mirrors ?? []).map((m) => ` and the mirror ${m}/kriya-one`).join('')}, the tag v${version}, the GitHub Release (dist/release/*), scripts/portal.sh stage|host|arch (arch: the architecture map
