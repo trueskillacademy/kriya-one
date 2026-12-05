@@ -89,6 +89,12 @@ const BASE = ['--yes', '--no-open'];
 // ---------------------------------------------------------------- the same checks for both installers
 
 const PWSH = process.env.PWSH || which('pwsh');
+/** The 0.4.11 installers, from git (tag v0.4.11), for the upgrade test; null when this checkout doesn't have it. */
+const gitShow = (f: string) => {
+  const r = spawnSync('git', ['-C', REPO, 'show', `v0.4.11:${f}`], { encoding: 'utf8', maxBuffer: 1 << 24 });
+  return r.status === 0 ? r.stdout : null;
+};
+const OLD_0411 = { sh: gitShow('deploy/one/install.sh'), pwsh: gitShow('deploy/one/install.ps1') };
 for (const shell of ['sh', 'pwsh'] as const) {
   const skip = shell === 'pwsh' && !PWSH ? 'no pwsh (PWSH or pwsh on PATH): install.ps1 not executed' : false;
   // install.ps1 takes the same options as -Name style parameters; the test passes the sh form to sh, this to pwsh.
@@ -267,6 +273,29 @@ for (const shell of ['sh', 'pwsh'] as const) {
     assert.ok(fs.existsSync(path.join(first.data, 'up', 'data')), 'the data stays');
     assert.ok(fs.existsSync(path.join(first.data, 'up', 'kriya-one.env')));
     assert.match(gone.out, /still in/);
+  });
+
+  // UPGRADE (0.4.12): a Kriya One installed by the 0.4.11 installer (its kriya-one.env, its container), then this
+  // installer's --upgrade: the same options, the same docker run, every 0.4.11 setting kept, the old container kept.
+  test(`${shell}: upgrade from 0.4.11: the 0.4.11 installer's kriya-one.env and container, then this installer's --upgrade`, { skip: skip || (!OLD_0411[shell] && 'no v0.4.11 in this git checkout') }, async () => {
+    const port = await installerPort();
+    const old = path.join(ROOT, `install-0411.${shell === 'sh' ? 'sh' : 'ps1'}`);
+    fs.writeFileSync(old, OLD_0411[shell]!);
+    const share = fs.mkdtempSync(path.join(ROOT, 'up0411-'));
+    const first = I([...BASE, '--name', 'old', '--port', String(port), '--memory', '4g', '--cpus', '2', '--share', `${share}:docs:ro`, '--display-name', 'Therapist', '--accent', '#2f9e44'], { script: old });
+    assert.equal(first.code, 0, first.out);
+    const envFile = path.join(first.data, 'old', 'kriya-one.env');
+    const parse = (t: string) => Object.fromEntries(t.split(/\r?\n/).filter((l) => /^KRIYA_/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    const was = parse(fs.readFileSync(envFile, 'utf8'));
+    assert.equal(was.KRIYA_ONE_MEMORY, '4g', JSON.stringify(was));
+    const up = I(['--upgrade', '--yes', '--no-open', '--name', 'old'], { home: first.home });
+    assert.equal(up.code, 0, up.out);
+    assert.match(up.out, /saved in .*kriya-one\.env/);
+    assert.doesNotMatch(up.out, /What Kriya One needs on this machine|setup-as-admin|kriya-admin-steps/, 'an upgrade: no requirements list, no admin steps');
+    assert.deepEqual(lastRun(up), lastRun(first), 'the same docker run as the 0.4.11 install');
+    assert.ok(up.calls.some((c) => c[0] === 'rename' && c[1] === 'kriya-one-old' && /^kriya-one-old-old-/.test(c[2]!)), 'the 0.4.11 container kept for rollback');
+    const now = parse(fs.readFileSync(envFile, 'utf8'));
+    for (const [k, v] of Object.entries(was)) assert.equal(now[k], v, `${k} kept`);
   });
 
   test(`${shell}: a failed upgrade puts the old container back`, { skip }, async () => {

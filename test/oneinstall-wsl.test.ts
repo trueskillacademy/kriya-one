@@ -119,15 +119,155 @@ const shIdx = (r: Run, re: RegExp) => r.wsl.findIndex((c) => isRoot(c) && c[5] =
 const hasPair = (a: string[], flag: string, value: string) => a.some((x, i) => x === flag && a[i + 1] === value);
 const BASE = ['-Yes', '-NoOpen'];
 
-test('wsl: WSL not turned on: wsl --install -d Ubuntu --no-launch, then the restart message, exit 0, no docker run', { skip }, async () => {
+// WIN2: WSL not turned on is the one administrator step, as install.cmd does it: the requirements list first, then
+// %LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd (the same steps as install.cmd's, word for word) is written and shown;
+// (a) the user/IT runs it and this stops with the path (exit 3), or (b) -WithAdmin: one UAC prompt for just that file.
+// KRIYA_ONE_TEST_ELEVATE (tests only, with KRIYA_ONE_TEST_WINDOWS=1) stands in for Start-Process -Verb RunAs: the
+// fake below "runs" the file as administrator: it turns WSL on (or leaves a restart pending) and writes the .result.
+const FAKE_ELEVATE = path.join(ROOT, 'fake-elevate.mjs');
+fs.writeFileSync(
+  FAKE_ELEVATE,
+  `import fs from 'node:fs';
+import path from 'node:path';
+const file = process.argv[2];
+fs.appendFileSync(process.env.FAKE_ELEVATE_LOG, JSON.stringify({ file, exists: fs.existsSync(file) }) + '\\n');
+const mode = process.env.FAKE_ELEVATE_MODE || 'on';
+if (mode === 'decline') process.exit(1);
+const sf = process.env.FAKE_WSL_STATE;
+let st; try { st = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch { st = { enabled: false, distros: [], docker: false, running: false, systemd: false }; }
+if (mode === 'nofinish') process.exit(0);
+if (mode === 'reboot') st.pending = true; else st.enabled = true;
+fs.writeFileSync(sf, JSON.stringify(st));
+fs.writeFileSync(path.join(path.dirname(file), 'kriya-admin-steps.result'), 'reboot=' + (mode === 'reboot' ? 1 : 0) + '\\r\\n');
+`,
+);
+const ELEVATE = path.join(WSLBIN, 'fake-elevate');
+fs.writeFileSync(ELEVATE, `#!/bin/sh\nexec '${process.execPath}' '${FAKE_ELEVATE}' "$@"\n`);
+fs.chmodSync(ELEVATE, 0o755);
+const kdir = (home: string) => path.join(home, 'AppData', 'Local', 'Kriya');
+const adminFile = (home: string) => path.join(kdir(home), 'kriya-admin-steps.cmd');
+const elevations = (home: string) => lines(path.join(home, 'elevate.log')) as unknown as { file: string; exists: boolean }[];
+const elevEnv = (home: string, mode: string) => ({ KRIYA_ONE_TEST_ELEVATE: ELEVATE, FAKE_ELEVATE_LOG: path.join(home, 'elevate.log'), FAKE_ELEVATE_MODE: mode });
+const freshHome = () => {
+  const h = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(h, { recursive: true });
+  return h;
+};
+/** install.cmd's administrator steps (its ::ADMIN: lines), as :write_admin copies them out. */
+const CMD_ADMIN = fs.readFileSync(path.join(REPO, 'deploy/one/install.cmd'), 'latin1').split('\r\n').filter((l) => l.startsWith('::ADMIN:')).map((l) => l.slice(8));
+
+test('wsl: WSL not turned on, -Yes: requirements first, then kriya-admin-steps.cmd (install.cmd\'s steps) shown, stop with the path, exit 3', { skip }, async () => {
   const r = install([...BASE, '-Name', 'a', '-Port', String(await installerPort())]);
-  assert.equal(r.code, 0, r.out);
-  assert.ok(r.wsl.some((c) => c.join(' ') === '--install -d Ubuntu --no-launch'), JSON.stringify(r.wsl));
-  assert.match(r.out, /needs a container engine\. It will turn on WSL2 with Ubuntu, then install Docker Engine inside it \(not Docker Desktop\)/);
-  assert.match(r.out, /Restart Windows, then run the same command again: irm https:\/\/getkriya\.in\/install\.ps1 \| iex/);
+  assert.equal(r.code, 3, r.out);
+  const req = r.out.indexOf('What Kriya One needs on this machine, and what is here:');
+  const shown = r.out.indexOf('(begin)');
+  assert.ok(req >= 0 && shown > req, r.out);
+  assert.match(r.out, /WSL \(Windows Subsystem for Linux\):\s+off: turning it on is the one admin step/);
+  assert.match(r.out, /Admin steps:\s+1: turn on WSL/);
+  assert.match(r.out, /Kriya One needs WSL \(Windows Subsystem for Linux\): free, from Microsoft\. Turning it on is the one step that\nneeds a Windows administrator\. Everything it would run is in this file:/);
+  const f = adminFile(r.home);
+  assert.ok(r.out.includes(`  ${f}\n`), r.out);
+  const raw = fs.readFileSync(f, 'latin1');
+  assert.ok(raw.includes('\r\n') && !/[^\r]\n/.test(raw), 'CRLF, as cmd.exe wants');
+  const got = raw.split('\r\n').filter((l, i, a) => l || i < a.length - 1);
+  assert.equal(got[0], '@echo off');
+  assert.match(got[1]!, /^rem Written by the Kriya One installer \(install\.ps1\) on .+\.$/);
+  assert.deepEqual(got.slice(2), CMD_ADMIN, 'the same administrator steps as install.cmd');
+  for (const l of CMD_ADMIN.slice(0, 3)) assert.ok(r.out.includes(l), `shown: ${l}`);
+  assert.match(r.out, /Next: run .*kriya-admin-steps\.cmd as administrator \(right-click, Run as administrator; or give it to your IT\), restart Windows if\nit says so, then run this installer again \(no admin\): it checks again and continues from where it left off\./);
+  assert.ok(!r.wsl.some((c) => c[0] === '--install'), 'no wsl --install as the user: that is the admin step');
+  assert.equal(elevations(r.home).length, 0, '--yes never elevates');
+  assert.equal(dockerRuns(r).length + r.inWsl.length + r.desktop.length, 0);
+  assert.match(fs.readFileSync(path.join(kdir(r.home), 'install-state.txt'), 'utf8'), /^admin-steps-written=.+$/m);
+});
+
+test('wsl: WSL not turned on, -WithAdmin: one UAC prompt for just that file; a restart is needed: says so, exit 3; after it, goes on', { skip }, async () => {
+  const port = String(await installerPort());
+  const home = freshHome();
+  const r = install([...BASE, '-WithAdmin', '-Name', 'w', '-Port', port], { home, env: elevEnv(home, 'reboot') });
+  assert.equal(r.code, 3, r.out);
+  const ev = elevations(home);
+  assert.equal(ev.length, 1, 'one elevation');
+  assert.deepEqual(ev[0], { file: adminFile(home), exists: true }, 'only the admin steps file, written before');
+  assert.ok(r.out.indexOf('(end)') < r.out.indexOf('Asking Windows for administrator rights for'), 'shown before the prompt');
+  assert.match(r.out, /Asking Windows for administrator rights for .*kriya-admin-steps\.cmd \(a UAC prompt\)\.\.\./);
+  assert.match(r.out, /Kriya One: WSL is turned on\. Windows needs a restart: restart, then run this installer again \(no admin\)\./);
+  assert.match(fs.readFileSync(path.join(kdir(home), 'install-state.txt'), 'utf8'), /^reboot-pending=1$/m);
   assert.equal(dockerRuns(r).length, 0);
-  assert.equal(shIdx(r, /get\.docker\.com/), -1, 'no Docker install before the restart');
-  assert.equal(r.inWsl.length + r.desktop.length, 0);
+
+  // Run again before the restart: it says the restart is still pending, and shows the steps again.
+  const again = install([...BASE, '-Name', 'w', '-Port', port], { home });
+  assert.equal(again.code, 3, again.out);
+  assert.match(again.out, /the administrator steps ran and asked for a restart, and WSL doesn't answer yet/);
+
+  // "Restart": WSL answers now. The same command (no admin): Ubuntu, Docker Engine, Kriya One.
+  const st = JSON.parse(fs.readFileSync(path.join(home, 'wsl.json'), 'utf8'));
+  fs.writeFileSync(path.join(home, 'wsl.json'), JSON.stringify({ ...st, enabled: true, pending: false }));
+  const after = install([...BASE, '-Name', 'w', '-Port', port], { home });
+  assert.equal(after.code, 0, after.out);
+  assert.ok(after.wsl.some((c) => c.join(' ') === '--install -d Ubuntu --no-launch'), JSON.stringify(after.wsl));
+  assert.equal(dockerRuns(after).length, 1);
+  assert.doesNotMatch(after.out, /\(begin\)/, 'no admin steps any more');
+  assert.match(fs.readFileSync(path.join(kdir(home), 'install-state.txt'), 'utf8'), /^reboot-pending=0$/m);
+});
+
+test('wsl: --with-admin (install.sh spelling) and no restart needed: goes on in the same run; declined or unfinished: (a), exit 3', { skip }, async () => {
+  const port = String(await installerPort());
+  const home = freshHome();
+  const r = install(['--yes', '--no-open', '--with-admin', '--name', 'x', '--port', port], { home, env: elevEnv(home, 'on') });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(elevations(home).length, 1);
+  const inst = r.wsl.findIndex((c) => c.join(' ') === '--install -d Ubuntu --no-launch');
+  assert.ok(inst >= 0 && dockerRuns(r).length === 1, JSON.stringify(r.wsl));
+
+  const h2 = freshHome();
+  const no = install([...BASE, '-WithAdmin', '-Name', 'y', '-Port', port], { home: h2, env: elevEnv(h2, 'decline') });
+  assert.equal(no.code, 3, no.out);
+  assert.match(no.out, /kriya-one: not elevated \(the prompt was declined\?\)/);
+  assert.match(no.out, /Next: run .*kriya-admin-steps\.cmd as administrator/);
+
+  const h3 = freshHome();
+  const half = install([...BASE, '-WithAdmin', '-Name', 'z', '-Port', port], { home: h3, env: elevEnv(h3, 'nofinish') });
+  assert.equal(half.code, 3, half.out);
+  assert.match(half.out, /kriya-one: the administrator steps didn't finish \(no .*kriya-admin-steps\.result\)\. Run .*kriya-admin-steps\.cmd as administrator yourself, then this again\./);
+});
+
+test('wsl: -Check / --check prints only the requirements list: nothing written, installed or run', { skip }, async () => {
+  const off = install(['-Check']);
+  assert.equal(off.code, 0, off.out);
+  assert.match(off.out, /^What Kriya One needs on this machine, and what is here:\n  Container engine:\s+missing: Kriya One sets up Docker Engine inside WSL Ubuntu/m);
+  assert.match(off.out, /Admin steps:\s+1: turn on WSL/);
+  assert.ok(!fs.existsSync(kdir(off.home)), 'nothing written');
+  assert.ok(!off.wsl.some((c) => c[0] === '--install' || c[0] === '--terminate'), JSON.stringify(off.wsl));
+  assert.doesNotMatch(off.out, /\(begin\)|using |Name/);
+
+  const on = install(['--check'], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', FAKE_WSL_DOCKER: '1' } });
+  assert.equal(on.code, 0, on.out);
+  assert.match(on.out, /Container engine:\s+Docker Engine in WSL Ubuntu: used as it is/);
+  assert.match(on.out, /WSL \(Windows Subsystem for Linux\):\s+on, with Ubuntu/);
+  assert.match(on.out, /Admin steps:\s+none: everything runs as you/);
+  assert.equal(on.inWsl.length, 0, 'no docker command at all');
+
+  const dd = install(['-Check'], { desktop: true });
+  assert.equal(dd.code, 0, dd.out);
+  assert.match(dd.out, /Container engine:\s+Docker, running: used as it is\n\s+Admin steps:\s+none/);
+  assert.equal(dd.wsl.length, 0, 'Docker Desktop answers: WSL is not even asked');
+  assert.ok(!dd.desktop.some((c) => c[0] !== 'info'), JSON.stringify(dd.desktop));
+});
+
+test('install.ps1: the administrator-steps wording is install.cmd\'s (static)', () => {
+  const ps1 = fs.readFileSync(PS1, 'utf8');
+  const cmd = fs.readFileSync(path.join(REPO, 'deploy/one/install.cmd'), 'latin1');
+  // cmd's echo lines, without echo and the ^ escapes; each must be in install.ps1 as it is.
+  const cmdSays = (re: RegExp) => cmd.split('\r\n').filter((l) => re.test(l)).map((l) => l.replace(/^\s*echo\s?/, '').replace(/\^(.)/g, '$1').replace(/%ADMIN%/g, '$AdminFile').replace(/%RESULT%/g, '$AdminResult').trim());
+  for (const l of cmdSays(/echo (Kriya One needs WSL|needs a Windows administrator|  a\. Run it yourself|  b\. Continue here|Next: run|it says so, then run|Kriya One: WSL is turned on|Kriya One: the administrator steps ran|  Restart Windows, then run this again)/)) {
+    assert.ok(ps1.includes(l), `install.ps1 says: ${l}`);
+  }
+  for (const l of CMD_ADMIN) assert.ok(ps1.includes(l), `install.ps1 has the admin step line: ${l}`);
+  // Never elevated before the file is written and shown; -Yes alone never picks (b).
+  const f = ps1.slice(ps1.indexOf('function AdminSteps'));
+  assert.ok(f.indexOf('WriteAdminSteps') < f.indexOf('(begin)') && f.indexOf('(end)') < f.indexOf('Elevate'), 'written, shown, then elevated');
+  assert.doesNotMatch(ps1, /Start-Process -FilePath \$WslExe[^\n]*-Verb RunAs/, 'wsl.exe itself is never elevated any more');
 });
 
 test('wsl: WSL on, no Ubuntu, no Docker: Ubuntu, get.docker.com, systemd, then docker run through wsl -d Ubuntu -u root', { skip }, async () => {

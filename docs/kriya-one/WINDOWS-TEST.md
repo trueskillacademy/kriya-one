@@ -131,6 +131,28 @@ your WSL <distro> ...` and run install.sh there.
 
 **Send back**: the output, and `docker ps --format "{{.Names}} {{.Status}}"`.
 
+## install.ps1 in PowerShell (0.4.12): the same admin steps (on a PC without WSL)
+
+The pwsh tests run install.ps1 on Linux against a fake `wsl.exe` and a stand-in for the UAC prompt
+(`KRIYA_ONE_TEST_ELEVATE`); this is the real-Windows part they can't do. In Windows PowerShell 5.1 (not as
+administrator), with the files served as above (`$env:KRIYA_ONE_DOWNLOAD = 'http://127.0.0.1:8000'`):
+
+1. `powershell -ExecutionPolicy Bypass -File install.ps1 -Check`. Expected: only "What Kriya One needs on this machine,
+   and what is here:" with Container engine (missing: … inside WSL Ubuntu), WSL (off: turning it on is the one admin
+   step), Docker Desktop (not needed) and Admin steps (1: turn on WSL …); exit 0; `%LOCALAPPDATA%\Kriya` not created.
+   `--check` (install.sh's spelling) gives the same.
+2. `… install.ps1 -Yes -NoOpen`. Expected: the list, then `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` shown between
+   "(begin)" and "(end)" (the same lines as install.cmd writes, CRLF: open it in Notepad), "Next: run … as administrator
+   …", exit code 3 (`$LASTEXITCODE`). No UAC prompt.
+3. `… install.ps1 -NoOpen` (a terminal): the a/b question. Answer `b`: one UAC prompt naming `cmd.exe` running that
+   file. **No**: "kriya-one: not elevated (the prompt was declined?)", then the (a) text, exit 3. **Yes**: the file
+   runs in its own window; then "Kriya One: WSL is turned on. Windows needs a restart: …" (exit 3), and
+   `install-state.txt` has `reboot-pending=1`.
+4. Before restarting, run it again: "the administrator steps ran and asked for a restart, and WSL doesn't answer yet".
+   Restart, run it again (no admin): Ubuntu for your user, Docker Engine inside it, Kriya One running.
+5. Under `irm … | iex` (`$env:KRIYA_ONE_WITH_ADMIN = '1'` for b): the same, and the PowerShell window stays open
+   (no `exit` there).
+
 ## Clean up
 
 ```bat
@@ -156,5 +178,6 @@ Stop the `python -m http.server` window.
 3. Route 3 (b): the UAC prompt screenshot, the Yes and No outputs, the `--yes` and `--yes --with-admin` outputs.
 4. Route 2: the output, `~/Kriya` inside Ubuntu, the setup page, the tamper refusal.
 5. Route 1: the output, with and without PowerShell.
-6. Anything that asked for a Windows administrator outside the UAC prompt of 3 (b) or IT's run in 3 (a). That would be
+6. install.ps1: the outputs of steps 1 to 5, the UAC prompt screenshot.
+7. Anything that asked for a Windows administrator outside the UAC prompt of 3 (b) or IT's run in 3 (a). That would be
    a bug.

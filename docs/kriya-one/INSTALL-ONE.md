@@ -139,8 +139,13 @@ Otherwise Kriya One sets up **its own, in `~/Kriya/engine`, running as you**. `-
 - **Linux and WSL** (0.4.11): see [Linux: rootless Docker, and the admin steps](#linux-rootless-docker-and-the-admin-steps)
   below. With nothing missing it needs no sudo at all. When the machine lacks something only root can add, the
   installer writes those steps to `~/Kriya/setup-as-admin.sh`, shows it, and you choose who runs it.
-- **Windows** (install.ps1): WSL2 with Ubuntu (`wsl --install -d Ubuntu`, one administrator prompt). The first time
-  Windows restarts once: run the same command again afterwards. Then Docker Engine inside Ubuntu (get.docker.com, systemd on), and
+- **Windows** (install.ps1, 0.4.12: as install.cmd): the requirements list first (`-Check` / `--check`: only the list:
+  container engine, WSL, Docker Desktop not needed, admin steps). WSL off is the one administrator step: it writes
+  `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` (install.cmd's file, word for word), shows it, then **a.** you or your IT
+  run it as administrator and run the installer again (the default; `-Yes`: stop with the path, exit 3), or **b.**
+  `-WithAdmin` (`--with-admin`; or `b` at the question): one UAC prompt for just that file; when Windows needs a
+  restart it says so (exit 3), else it goes on. With WSL on: Ubuntu for your user (`wsl --install -d Ubuntu
+  --no-launch`, no admin). Then Docker Engine inside Ubuntu (get.docker.com, systemd on), and
   Kriya One runs there as `wsl -d Ubuntu -u root docker`, its data in Ubuntu at `/root/Kriya/<name>`
   (`\\wsl$\Ubuntu\root\Kriya` from Windows); WSL forwards `localhost:8810` to Windows. Known gap: WSL may stop Ubuntu
   when no WSL window is open, so after a restart run the command again (or open Ubuntu) to start Kriya One.
@@ -249,8 +254,9 @@ never asks "Docker or WSL?":
 Downloads come from `KRIYA_ONE_DOWNLOAD` (default https://getkriya.in) with `curl.exe` (Windows 10 1803+), each checked
 with `certutil -hashfile … SHA256` against SHA256SUMS. It keeps `%LOCALAPPDATA%\Kriya\install-state.txt` (route,
 admin steps written, restart pending) but checks the machine again every run. Exit codes: 0 done, 3 a step is needed
-first (then run it again), 1 an error. A real-PC test plan: [WINDOWS-TEST.md](WINDOWS-TEST.md). install.ps1 itself
-doesn't have the admin-steps file yet (it still asks for the one UAC prompt of `wsl --install`): a follow-up.
+first (then run it again), 1 an error. `install.cmd --check` prints only the requirements list on every route (Docker
+Desktop: install.ps1 `-check`; WSL: install.sh `--check`). A real-PC test plan: [WINDOWS-TEST.md](WINDOWS-TEST.md).
+install.ps1 (0.4.12) writes the same admin-steps file, with the same (a)/(b) choice and wording.
 
 ### The kriya-one command
 
@@ -629,7 +635,8 @@ Docker Desktop (macOS, Windows) needs host networking turned on (Settings → Re
 ## Windows
 
 `install.ps1` does what `install.sh` does, natively in PowerShell with Docker Desktop (its WSL2 backend): the same
-questions and options (`-Name`, `-Memory`, `-Share 'C:\Users\me\Documents:docs:ro'`, `-Upgrade`, …), data in
+questions and options (`-Name`, `-Memory`, `-Share 'C:\Users\me\Documents:docs:ro'`, `-Upgrade`, `-Check`,
+`-WithAdmin`, …; install.sh's spelling works too: `--memory 6g --check --with-admin`), data in
 `%USERPROFILE%\Kriya`. No host network mode (Docker Desktop: the LAN works in the bridge already). `-Https tailscale`
 runs `tailscale serve` itself, with the same rules as install.sh (an existing entry is never changed; the pair it makes
 is recorded in `%USERPROFILE%\.config\kriya-one\<name>.serve` and is all that uninstall removes); `-Https local:ADDRESS`

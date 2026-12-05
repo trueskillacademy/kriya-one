@@ -2,6 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 rem Kriya One starter for Windows, for cmd.exe: no PowerShell needed (docs/kriya-one/INSTALL-ONE.md).
 rem   install.cmd [the install.sh options, e.g. --name NAME --memory 6g --yes]
+rem   install.cmd --check: only the requirements list (what this machine needs and what is here); nothing changes.
 rem It picks the route itself and says which and why; it never asks "Docker or WSL?":
 rem   1. Docker Desktop answers: install.ps1 with PowerShell (else install.sh in your WSL distro, through Docker
 rem      Desktop's WSL integration).
@@ -28,6 +29,7 @@ rem The options: passed on to install.sh as they are (--with-admin becomes --wit
 rem --foo-bar becomes -foobar (its parameters, case-insensitive). --yes and --with-admin/--with-sudo are read here.
 set "YES=0"
 set "WITHADMIN=0"
+set "CHECK=0"
 set "SHARGS="
 set "PSARGS="
 for %%A in (%*) do (
@@ -36,6 +38,7 @@ for %%A in (%*) do (
   if /i "!T!"=="-y" set "YES=1"
   if /i "!T!"=="--with-sudo" set "WITHADMIN=1"
   if /i "!T!"=="--with-admin" set "WITHADMIN=1"
+  if /i "!T!"=="--check" set "CHECK=1"
   if /i "!T!"=="--with-admin" (set "SHARGS=!SHARGS! --with-sudo") else (set "SHARGS=!SHARGS! %%A")
   if /i not "!T!"=="--with-admin" if /i not "!T!"=="--with-sudo" (
     if "!T:~0,2!"=="--" (set "P=!T:~2!" & set "P=-!P:-=!" & set "PSARGS=!PSARGS! !P!") else (set "PSARGS=!PSARGS! %%A")
@@ -83,6 +86,7 @@ exit /b %errorlevel%
 
 rem ---------------------------------------------------------------- 3. No WSL distro
 :route_nowsl
+if "%CHECK%"=="1" goto check_nowsl
 wsl.exe --status >nul 2>&1 && goto need_distro
 call :state_get reboot-pending
 if "%SV%"=="1" (
@@ -168,6 +172,19 @@ if not defined DISTRO (
   exit /b 3
 )
 goto detect
+
+rem --check with no WSL distro: the requirements list (install.ps1 -Check's words), nothing written or installed.
+:check_nowsl
+echo What Kriya One needs on this machine, and what is here:
+echo   Container engine:                   missing: Kriya One sets up Docker inside WSL ^(free; not Docker Desktop^)
+wsl.exe --status >nul 2>&1 && (
+  echo   WSL ^(Windows Subsystem for Linux^): on; Ubuntu is installed for you ^(no admin^)
+  echo   Admin steps:                        none: everything runs as you
+  exit /b 0
+)
+echo   WSL ^(Windows Subsystem for Linux^): off: turning it on is the one admin step
+echo   Admin steps:                        1: turn on WSL ^(in a file you see first: %ADMIN%^)
+exit /b 0
 
 rem ---------------------------------------------------------------- helpers
 
