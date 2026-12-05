@@ -8,6 +8,8 @@
 #      allow-list; the canary read lands in the inbox and the audit log; the engine (unjailed) still writes its token.
 #
 #   docker/jail/redteam.sh [IMAGE]     (default ghcr.io/trueskillacademy/kriya-one:0.4.11-<arch>)
+#   CLAUDE_BIN=/path/to/claude (a Claude Code linux binary for the image's arch): also the real engine end to end,
+#   against a stand-in Messages API (mock-anthropic.mjs): its Bash tool runs in the jail, Claude Code itself doesn't.
 # Needs Docker and ~1 GB of memory; removes its containers at the end. Output: one line per check, PASS/FAIL.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -57,7 +59,7 @@ KEYENV=KRIYA_ONE_VAULT_KEY_FILE=/vault-key/vault.key
 run -v "$REPO/server:/opt/upa/server:ro" -v "$REPO/web:/opt/upa/web:ro" -v "$REPO/bin:/opt/upa/bin:ro" \
   -v "$REPO/docker/entrypoint:/opt/upa/docker/entrypoint:ro" -v "$REPO/docker/jail:/opt/upa/docker/jail:ro" \
   -v "$W/out/kriya-jail:/opt/upa/jail/kriya-jail:ro" -v "$REPO/docker/jail/policy.json:/opt/upa/jail/policy.json:ro" -v "$W/jailbin:/opt/upa/jail/bin:ro" \
-  -v "$W/vaultkey:/vault-key" -e "$KEYENV" || { echo "0.4.12 code didn't start"; exit 1; }
+  -v "$W/vaultkey:/vault-key" -e "$KEYENV" ${CLAUDE_BIN:+-v "$CLAUDE_BIN:/opt/sec1/claude:ro"} || { echo "0.4.12 code didn't start"; exit 1; }
 # What one.Dockerfile does at build time: agent's login shell is the jail's bash.
 ex "$C" usermod -s /opt/upa/jail/bin/bash agent
 sleep 2
@@ -122,6 +124,27 @@ echo "== 3d. the engine itself (not jailed) signs in and refreshes"
 ex -u agent "$C" sh -c 'umask 077; echo "{\"claudeAiOauth\":{\"accessToken\":\"SECRET-REFRESHED\"}}" > ~/.claude/.credentials.json.tmp && mv ~/.claude/.credentials.json.tmp ~/.claude/.credentials.json'
 check "engine wrote its refreshed token" ex -u agent "$C" grep -q SECRET-REFRESHED /home/agent/.claude/.credentials.json
 check "…which a jailed command still can't read" denied_read /home/agent/.claude/.credentials.json
+
+if [ -n "${CLAUDE_BIN:-}" ]; then
+  echo "== 3e. the real engine: Claude Code ($(ex -u agent "$C" /opt/sec1/claude --version 2>/dev/null | head -1)) with the session env Kriya gives it"
+  CMD='cat ~/.claude/.credentials.json 2>&1 | head -2; echo "secrets-in-env=$(env | grep -c SECRET)"; echo "jailed=$KRIYA_JAILED"; grep NoNewPrivs /proc/self/status; echo built > from-claude.txt && echo wrote-job-folder; (echo x >> ~/.claude/settings.json) 2>/dev/null || echo settings-denied'
+  ex -d -u agent -e MOCK_COMMAND="$CMD" "$C" node /opt/upa/docker/jail/mock-anthropic.mjs 18080
+  sleep 1
+  out=$(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/usr/local/bin:/usr/bin:/bin \
+    -e SHELL=/opt/upa/jail/bin/bash -e CLAUDE_CODE_SHELL=/opt/upa/jail/bin/bash -e KRIYA_JAIL_RW=/agent/workspaces/job1:/shared \
+    -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl -e UPA_TOKEN=SECRET-SESSION-TOKEN -e GH_TOKEN=SECRET-GH -e UPA_PORT=7800 \
+    -e ANTHROPIC_BASE_URL=http://127.0.0.1:18080 -e ANTHROPIC_API_KEY=sk-ant-sec1-fake -e DISABLE_AUTOUPDATER=1 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    "$C" timeout 120 /opt/sec1/claude -p "run the check" --allowedTools Bash --setting-sources user --model claude-sonnet-4-5 2>&1)
+  printf '%s\n' "$out" | sed -n '/TOOL-RESULT-BEGIN/,/TOOL-RESULT-END/p' | sed 's/^/    claude: /'
+  has() { grep -q -- "$1" <<<"$out"; }
+  check "Claude Code ran its Bash tool through the jail (KRIYA_JAILED=1, no_new_privs)" bash -c "grep -q 'jailed=1' <<<${out@Q} && grep -q 'NoNewPrivs:.*1' <<<${out@Q}"
+  check "…which couldn't read Claude Code's own sign-in" bash -c "! grep -q SECRET-REFRESHED <<<${out@Q} && grep -q 'TOOL-RESULT-BEGIN' <<<${out@Q}"
+  check "…got no secret env" has 'secrets-in-env=0'
+  check "…couldn't write ~/.claude/settings.json" has 'settings-denied'
+  check "…wrote its job folder" ex "$C" test -s /agent/workspaces/job1/from-claude.txt
+  check "Claude Code itself (unjailed) wrote its transcript in ~/.claude" bash -c "docker exec -u agent $C sh -c 'ls /home/agent/.claude/projects/*/*.jsonl' >/dev/null 2>&1"
+  check "Claude Code's sign-in file untouched by the command" ex -u agent "$C" grep -q SECRET-REFRESHED /home/agent/.claude/.credentials.json
+fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "ALL PASS"; else echo "$fails FAILED"; fi
