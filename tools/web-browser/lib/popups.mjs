@@ -13,7 +13,7 @@
 // Settings: on by default; off with the browser setting `popups: false` (state/settings.json, KRIYA_BROWSER_POPUPS=0).
 import fs from 'node:fs';
 import path from 'node:path';
-import { STATE, browserCdp, sleep, writeState } from './browser.mjs';
+import { STATE, browserCdp, getSession, saveSession, sleep, writeState } from './browser.mjs';
 import { readSettings } from './settings.mjs';
 
 // ---------------------------------------------------------------- words (pure: unit-tested, and run in the page)
@@ -430,18 +430,63 @@ export async function openedBy(id) {
   return targetInfos.filter((t) => t.type === 'page' && t.openerId === id).map((t) => t.targetId);
 }
 
+// BR2: the session's record (state/sessions/<name>.json) keeps the pop-ups already followed or passed over (`seen`),
+// so the MCP servers and the canvas backend (which follows them for the live view as they open) agree on one tab.
+
+/** The newest pop-up the session's current tab opened that nobody followed yet: the record's patch to follow it
+ *  ({id, openers, seen}), or null. Pure: `targets` = Target.getTargets' pages. */
+export function adopt(rec, targets) {
+  if (!rec?.id) return null;
+  const seen = rec.seen ?? [];
+  const fresh = targets.filter((t) => t.type === 'page' && t.openerId === rec.id && !seen.includes(t.targetId)).map((t) => t.targetId);
+  if (!fresh.length) return null;
+  return { id: fresh[fresh.length - 1], openers: [...(rec.openers ?? []), rec.id], seen: [...seen, ...fresh].slice(-100) };
+}
+
+/** The session's tabs for the live view's strip: its own tab (the first opener) and every open page opened from it
+ *  (and from those), the pop-ups in the order they were followed; `active` is the session's tab. Pure. */
+export function family(rec, targets) {
+  if (!rec?.id) return [];
+  const pages = new Map(targets.filter((t) => t.type === 'page').map((t) => [t.targetId, t]));
+  const root = (rec.openers ?? []).find((id) => pages.has(id)) ?? rec.id;
+  const fromRoot = (id) => {
+    for (let i = 0, x = pages.get(id); x && i < 20; i++, x = pages.get(x.openerId)) if (x.targetId === root) return true;
+    return false;
+  };
+  const seen = rec.seen ?? [];
+  const order = (id) => (id === root ? -1 : seen.includes(id) ? seen.indexOf(id) : 1e6);
+  return [...pages.values()].filter((t) => fromRoot(t.targetId)).sort((a, b) => order(a.targetId) - order(b.targetId))
+    .map((t) => ({ id: t.targetId, title: String(t.title || t.url || '').slice(0, 80), url: String(t.url || '').slice(0, 300), active: t.targetId === rec.id, popup: t.targetId !== root }));
+}
+
+/** The openers of tab `id` up to the session's first tab (first first): the way back when it closes. Pure. */
+export function openersOf(rec, targets, id) {
+  const pages = new Map(targets.filter((t) => t.type === 'page').map((t) => [t.targetId, t]));
+  const out = [];
+  for (let i = 0, x = pages.get(pages.get(id)?.openerId); x && i < 20; i++, x = pages.get(x.openerId)) {
+    out.unshift(x.targetId);
+    if (x.targetId === ((rec.openers ?? [])[0] ?? rec.id)) break;
+  }
+  return out;
+}
+
 /** Follow a pop-up / new tab the session's tab opened since it was last looked at. Returns result phrases. */
 export async function followPopups(tab) {
   const notes = [];
+  // The live view got there first (server.mjs follows pop-ups as they open): name it as if followed here.
+  if (tab.popupArrived) {
+    tab.popupArrived = false;
+    await tab.settle(400);
+    const info = await tab.info();
+    notes.push(`→ opened pop-up "${String(info.title || info.url).slice(0, 80)}"`);
+  }
   for (let i = 0; i < 3; i++) {
-    const kids = await openedBy(tab.id).catch(() => []);
-    tab.knownKids ??= new Map();
-    const known = tab.knownKids.get(tab.id) ?? new Set();
-    const fresh = kids.filter((k) => !known.has(k));
-    for (const k of kids) known.add(k);
-    tab.knownKids.set(tab.id, known);
-    if (!fresh.length) break;
-    await tab.follow(fresh[fresh.length - 1], { popup: true });
+    const { targetInfos } = await (await browserCdp()).send('Target.getTargets').catch(() => ({ targetInfos: [] }));
+    const rec = { ...(getSession(tab.session) ?? {}), id: tab.id, openers: tab.popupStack };
+    const patch = adopt(rec, targetInfos);
+    if (!patch) break;
+    saveSession(tab.session, { seen: patch.seen });
+    await tab.follow(patch.id, { popup: true });
     await tab.settle(400);
     const info = await tab.info();
     notes.push(`→ opened pop-up "${String(info.title || info.url).slice(0, 80)}"`);
@@ -449,10 +494,15 @@ export async function followPopups(tab) {
   return notes;
 }
 
-/** Seed what a tab has opened so far (so only later pop-ups are followed). */
+/** Seed what a tab has opened so far (so only later pop-ups are followed): once per tab in this process. */
 export async function seenPopups(tab) {
-  tab.knownKids ??= new Map();
-  if (!tab.knownKids.has(tab.id)) tab.knownKids.set(tab.id, new Set(await openedBy(tab.id).catch(() => [])));
+  tab.knownKids ??= new Set();
+  if (tab.knownKids.has(tab.id)) return;
+  tab.knownKids.add(tab.id);
+  const kids = await openedBy(tab.id).catch(() => []);
+  const seen = getSession(tab.session)?.seen ?? [];
+  const add = kids.filter((k) => !seen.includes(k));
+  if (add.length) saveSession(tab.session, { seen: [...seen, ...add].slice(-100) });
 }
 
 /** The pop-up the session was on closed: back on its opener (Tab.attach does it). Returns result phrases. */

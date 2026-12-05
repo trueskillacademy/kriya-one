@@ -110,3 +110,21 @@ button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; 
 .taplater { border: 0; background: transparent; color: var(--ts-text-muted); font-size: 13px; text-decoration: underline; cursor: pointer; padding: 6px 10px; min-height: 32px; }
 @keyframes tappulse { 50% { box-shadow: var(--ts-shadow-3), 0 0 0 14px color-mix(in srgb, var(--ts-amber) 0%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .tapbtn { animation: none; } }
+
+/* BR2: the session's pages: its own tab and the pop-ups / new tabs it opened. One row; scrolls when they don't fit. */
+.tabs { flex: none; display: flex; gap: 2px; padding: 4px 10px 0; padding-right: calc(10px + var(--panel-reserve, 0px)); background: var(--ts-surface); border-bottom: 1px solid var(--ts-border); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 24px; }
+.tab { flex: none; position: relative; display: flex; align-items: center; gap: 4px; max-width: 260px; padding: 0 4px 0 10px; height: 32px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--ts-radius-sm) var(--ts-radius-sm) 0 0; color: var(--ts-text-muted); }
+.tab .go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 100%; border: 0; padding: 0 4px 0 0; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
+.tab .go .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .kind { flex: none; font: 600 10px var(--ts-font-sans); letter-spacing: .03em; text-transform: uppercase; padding: 1px 6px; border-radius: var(--ts-radius-full); background: var(--ts-surface-sunken); color: var(--ts-text-subtle); }
+.tab.popup .kind { background: rgba(245,165,36,.22); color: var(--ts-text); }
+.tab .x { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.tab .x:hover { background: var(--ts-surface-sunken); color: var(--ts-text); }
+.tab:hover { color: var(--ts-text); }
+/* The page shown: the stage's colour, the label's colour and an underline (never colour alone) */
+.tab:has([aria-current="page"]) { background: var(--ts-surface-sunken); border-color: var(--ts-border); color: var(--ts-text); }
+.tab:has([aria-current="page"])::after { content: ""; position: absolute; inset: auto 8px 0; border-bottom: 3px solid var(--ts-amber); }
+.tab .go:focus-visible, .tab .x:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: -2px; border-radius: var(--ts-radius-sm); }
+.tab.fresh { animation: tabin .5s var(--ts-ease-out); }
+@keyframes tabin { from { background: rgba(245,165,36,.35); } }
+@media (prefers-reduced-motion: reduce) { .tab.fresh { animation: none; } }

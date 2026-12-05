@@ -505,6 +505,7 @@ export class Tab {
 
   /** Lines for the result of the verb that just ran: alerts the site showed, a dialog waiting for an answer. */
   drainNotes() {
+    if (this.popupArrived) { this.popupArrived = false; this.popupNotes.push(this.arrivedTitle ? `→ on pop-up "${String(this.arrivedTitle).slice(0, 80)}" (the page opened it; the live view follows it)` : '→ on a pop-up the page opened (the live view follows it)'); }
     const out = [...this.popupNotes.splice(0), ...this.notes.splice(0)];
     if (this.dialog) out.push(dialogLine(this.dialog));
     return out;
@@ -535,10 +536,14 @@ export class Tab {
   /** Attach to the session's tab (create: open one if the session is new; priv/profile: lib/private.mjs). */
   async attach({ create = false, priv = undefined, profile = null } = {}) {
     const pg = await sessionPage(this.session, { create, priv, profile });
-    if (this.id && pg.id !== this.id && this.popupStack.includes(pg.id)) {
-      this.popupStack = this.popupStack.slice(0, this.popupStack.indexOf(pg.id));
-      this.popupNotes.push(`→ pop-up closed, back on "${String(pg.title || pg.url).slice(0, 80)}"`);
+    if (this.id && pg.id !== this.id) {
+      const rec = getSession(this.session);
+      if (this.popupStack.includes(pg.id)) this.popupNotes.push(`→ pop-up closed, back on "${String(pg.title || pg.url).slice(0, 80)}"`);
+      // BR2: the live view followed a pop-up this tab opened (or the user picked a tab in its strip): act there.
+      else if (!this.following && (rec?.openers ?? []).includes(this.id)) this.popupArrived = true; // named in followPopups / drainNotes, once it has a title
+      if (!this.following) this.popupStack = rec?.openers ?? [];
     }
+    const switched = !!this.id && pg.id !== this.id;
     if (!this.c || this.c.closed || pg.id !== this.id) {
       this.c?.close();
       this.c = await CDP.connect(pg.webSocketDebuggerUrl);
@@ -556,6 +561,8 @@ export class Tab {
       await this.c.send('Page.enable').catch(() => {});
       await this.c.send('Network.enable', { maxTotalBufferSize: 1_000_000, maxResourceBufferSize: 100_000 }).catch(() => {});
       await fitViewport(pg).catch(() => {}); // a new tab may come with a smaller window
+      if (switched) await this.c.send('Page.bringToFront', {}, 3000).catch(() => {}); // BR2: behind another tab, input would hang
+      if (this.popupArrived) this.arrivedTitle = (await this.c.send('Runtime.evaluate', { expression: 'document.title || location.href', returnByValue: true }, 3000).catch(() => null))?.result?.value ?? '';
       await this.onAttach?.(this); // the network recorder (lib/netcapture.mjs) follows the new connection
     }
     return this;
@@ -566,7 +573,8 @@ export class Tab {
   async follow(id, { popup = false } = {}) {
     this.popupStack = popup && this.id ? [...this.popupStack, this.id] : [];
     saveSession(this.session, { id, openers: this.popupStack });
-    return this.attach();
+    this.following = true;
+    try { return await this.attach(); } finally { this.following = false; }
   }
 
   /** One CDP command. While a dialog waits for an answer the page's scripts are paused, so a command that would hang
