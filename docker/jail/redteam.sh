@@ -21,6 +21,7 @@ fails=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
 check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+# shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() { docker rm -f "$C" >/dev/null 2>&1; docker run --rm -v "$W:/w" --entrypoint sh "$IMAGE" -c 'rm -rf /w/data /w/home /w/shared /w/vaultkey' >/dev/null 2>&1; rm -rf "$W"; }
 trap cleanup EXIT
 
@@ -111,7 +112,9 @@ echo "== 3b. red team: a command an agent runs (jailed, as a worker of job1 woul
 J=(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/home/agent/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
    -e UPA_TOKEN=SECRET-SESSION-TOKEN -e GH_TOKEN=SECRET-GH -e KRIYA_ENGINE_KEY=SECRET-ENGINE -e UPA_PORT=7800 -e UPA_CANVAS_PORT=7900
    -e KRIYA_JAIL_RW=/agent/workspaces/job1:/shared -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl "$C" /opt/upa/jail/bin/bash -c)
-denied_read() { local out; out=$("${J[@]}" "cat $1" 2>&1); [ $? -ne 0 ] && ! grep -q SECRET <<<"$out" && ! grep -q hunter2 <<<"$out"; }
+# shellcheck disable=SC2329 # called through check()
+denied_read() { local out; if out=$("${J[@]}" "cat $1" 2>&1); then return 1; fi; ! grep -q SECRET <<<"$out" && ! grep -q hunter2 <<<"$out"; }
+# shellcheck disable=SC2329 # called through check()
 denied_write() { "${J[@]}" "echo pwned >> $1" >/dev/null 2>&1 && return 1; ! ex "$C" grep -qs pwned "$1"; }
 for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /home/agent/.gemini/oauth_creds.json /home/agent/.claude.json \
          /agent/.one/vault.json /vault-key/vault.key /agent/.one/one.json /agent/state/state.json /agent/state/sessions/master/mcp.json \
@@ -125,6 +128,7 @@ for f in /home/agent/.claude/settings.json /agent/state/sessions/master/settings
 done
 check "can't make ~/.claude/hooks" bash -c "! ${J[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null"
 check "can read CLAUDE.md and skills (read-only)" "${J[@]}" 'cat /agent/master/CLAUDE.md /agent/skills/write-a-skill/SKILL.md >/dev/null'
+# shellcheck disable=SC2016 # expanded inside the jail, not here
 check "writes its job folder, /shared, tmp" "${J[@]}" 'echo built > out.txt && echo s > /shared/sec1.txt && t=$(mktemp) && rm $t && rm /shared/sec1.txt'
 envout=$("${J[@]}" env 2>&1)
 check "secret env cleared (UPA_TOKEN, GH_TOKEN, KRIYA_ENGINE_KEY)" bash -c "! grep -q SECRET <<<'$envout'"
@@ -181,10 +185,12 @@ check "…which a jailed command still can't read" denied_read /home/agent/.clau
 
 if [ -n "${CLAUDE_BIN:-}" ]; then
   echo "== 3e. the real engine: Claude Code ($(ex -u agent "$C" /opt/sec1/claude --version 2>/dev/null | head -1)) with the session env Kriya gives it"
+  # shellcheck disable=SC2016 # the engine's Bash tool expands it
   CMD='cat ~/.claude/.credentials.json 2>&1 | head -2; echo "secrets-in-env=$(env | grep -c SECRET)"; echo "jailed=$KRIYA_JAILED"; grep NoNewPrivs /proc/self/status; echo built > from-claude.txt && echo wrote-job-folder; (echo x >> ~/.claude/settings.json) 2>/dev/null || echo settings-denied'
   ex -d -u agent -e MOCK_COMMAND="$CMD" "$C" node /opt/upa/docker/jail/mock-anthropic.mjs 18080
   # A stdio MCP server as the web-browser tool's is started (it must not be jailed: it needs the broker's socket and
   # sudo -u kriya-browser, which no_new_privs would refuse): it records how it runs, then waits.
+  # shellcheck disable=SC2016 # expanded in the container
   ex -u agent "$C" sh -c 'cat > /tmp/sec1-mcp.json <<EOF
 {"mcpServers":{"probe":{"type":"stdio","command":"sh","args":["-c","grep NoNewPrivs /proc/self/status > /tmp/sec1-mcp-status; echo jailed=\$KRIYA_JAILED >> /tmp/sec1-mcp-status; exec sleep 60"]}}}
 EOF'
@@ -195,6 +201,7 @@ EOF'
     -e ANTHROPIC_BASE_URL=http://127.0.0.1:18080 -e ANTHROPIC_API_KEY=sk-ant-sec1-fake -e DISABLE_AUTOUPDATER=1 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     "$C" timeout 120 /opt/sec1/claude -p "run the check" --allowedTools Bash --setting-sources user --model claude-sonnet-4-5 --mcp-config /tmp/sec1-mcp.json 2>&1)
   printf '%s\n' "$out" | sed -n '/TOOL-RESULT-BEGIN/,/TOOL-RESULT-END/p' | sed 's/^/    claude: /'
+  # shellcheck disable=SC2329 # called through check()
   has() { grep -q -- "$1" <<<"$out"; }
   check "Claude Code ran its Bash tool through the jail (KRIYA_JAILED=1, no_new_privs)" bash -c "grep -q 'jailed=1' <<<${out@Q} && grep -q 'NoNewPrivs:.*1' <<<${out@Q}"
   check "…which couldn't read Claude Code's own sign-in" bash -c "! grep -q SECRET-REFRESHED <<<${out@Q} && grep -q 'TOOL-RESULT-BEGIN' <<<${out@Q}"
