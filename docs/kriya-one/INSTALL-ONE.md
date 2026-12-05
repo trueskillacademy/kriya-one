@@ -626,7 +626,7 @@ Docker Desktop (macOS, Windows) needs host networking turned on (Settings → Re
   hidden from it, settings/hooks/memory/skills read-only, secret env cleared, the network limited to model APIs,
   Kriya and package registries; a canary `~/.aws/credentials` raises an alert when read. Settings → Security & logins
   → Command jail shows it. Details and limits: [COMMAND-JAIL.md](COMMAND-JAIL.md). `KRIYA_JAIL=off` on the container
-  turns it off; `KRIYA_JAIL_PASS_ENV=GH_TOKEN,…` passes chosen secrets to commands; `KRIYA_JAIL_NET=full` opens their
+  turns it off; Settings → Secrets → "Commands may use this" passes a secret to commands (`KRIYA_JAIL_PASS_ENV=NAME,…` for env set on the container); `KRIYA_JAIL_NET=full` opens their
   network; `KRIYA_JAIL_HOSTS=host,*.domain,…` adds hosts to the allow-list.
 - **The vault key apart**: `install.sh --vault-key-dir DIR` (saved for upgrades) keeps the vault's key in `DIR` on
   your machine, mounted at `/vault-key`, so a copy of `~/Kriya/<name>/data` alone can't open the vault; an existing

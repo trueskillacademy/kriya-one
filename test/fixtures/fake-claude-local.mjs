@@ -13,7 +13,8 @@ const args = process.argv.slice(2);
 const arg = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : null);
 const sid = arg('--session-id') ?? arg('--resume');
 const state = process.env.UPA_STATE || process.env.HW_STATE;
-const mcp = JSON.parse(fs.readFileSync(arg('--mcp-config'), 'utf8')).mcpServers.upa;
+// ${VAR} in the file expanded from the environment, as Claude Code does (the session's token is in $UPA_TOKEN).
+const mcp = JSON.parse(fs.readFileSync(arg('--mcp-config'), 'utf8').replace(/\$\{(\w+)\}/g, (_, k) => process.env[k] ?? '')).mcpServers.upa;
 const cfg = process.env.CLAUDE_CONFIG_DIR ?? '';
 const pick = (k) => (k in process.env ? process.env[k] : null);
 fs.writeFileSync(

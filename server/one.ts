@@ -37,6 +37,7 @@ import * as ossEngines from './ossengines.ts';
 import { fromThisMachine, isLoopback, where } from './onethismachine.ts';
 import { accounts, disk, setOwnersKept, trustedOwner as ownTrusted } from './ownfile.ts';
 import { ASR_MODELS, BASE_ASR, DEFAULT_ASR, DEFAULT_TTS, TTS_MODELS, WHISPER_LANGUAGES } from '../web/browservoicelib.js';
+import { commandSecrets, setCommandSecret } from './secretpass.ts';
 
 // Kriya One (KRIYA_MODE=one, docs/kriya-one/): one agent in one container, no launchpad. What the launchpad gave the
 // agent at start (docs/kriya-one/DEPS.md) is set here, in a first-run setup the user walks in the browser (web/one.html
@@ -1141,6 +1142,8 @@ function setSecret(name: unknown, value: unknown) {
   writeOwn('secrets.json', { ...readSecrets(), [n]: v });
 }
 function deleteSecret(name: unknown) {
+  // Its "Commands may use this" goes with it (a secret saved again under the name starts off).
+  if (commandSecrets().includes(String(name ?? ''))) setCommandSecret(name, false);
   const s = readSecrets();
   delete s[String(name ?? '')];
   writeOwn('secrets.json', s);
@@ -1169,6 +1172,7 @@ async function view() {
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: await enginesView(), localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
     voice: { mode: s.voice.mode, effective: browserVoice() ? 'browser' : s.voice.mode === 'unset' ? 'servers' : s.voice.mode, fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) }, mirror: voiceModels.mirrorView(browserVoice()), revisions: voiceModels.REVISIONS },
     secrets: Object.keys(readSecrets()).sort(),
+    secretsForCommands: commandSecrets(),
     // SEC1: is the command jail on (Settings → Security & logins → Command jail).
     jail: (await import('./jail.ts')).jailStatus(),
     automations,
@@ -1487,6 +1491,15 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/secrets' && method === 'PUT') {
       const b = await ctx.readJson(req);
       return setSecret(b.name, b.value), ctx.json(res, 200, { ok: true }), true;
+    }
+    // "Commands may use this" (secretpass.ts): the user's switch, here only (no agent verb sets it).
+    if (p === '/api/one/secrets/commands' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      try {
+        return ctx.json(res, 200, { secretsForCommands: setCommandSecret(b.name, b.on === true) }), true;
+      } catch (e) {
+        throw new OneError((e as Error).message);
+      }
     }
     if (p === '/api/one/secrets' && method === 'DELETE') return deleteSecret((await ctx.readJson(req)).name), ctx.json(res, 200, { ok: true }), true;
     // The browser vault and one-time codes (onevault.ts): values go in, never come back out.

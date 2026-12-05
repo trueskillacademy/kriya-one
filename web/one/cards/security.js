@@ -37,12 +37,41 @@ export function secretsCard() {
       }
     });
   };
+  // SEC1: the command jail clears every secret for commands unless the user lets them use it (server/secretpass.ts).
+  const passToCommands = async (n, input) => {
+    const on = input.checked;
+    input.disabled = true;
+    try {
+      const r = await api('/api/one/secrets/commands', { name: n, on });
+      S.secretsForCommands = r.secretsForCommands;
+      say($m, on ? `Commands the assistant runs can now use ${n} (from their next start).` : `Commands no longer get ${n}.`, 'ok');
+    } catch (err) {
+      input.checked = !on;
+      say($m, err.message, 'err');
+    } finally {
+      input.disabled = false;
+    }
+  };
   return h(
     'form',
     { class: 'card', onsubmit: (e) => (e.preventDefault(), busy($add, async () => { try { const name = $n.value.trim(); await api('/api/one/secrets', { name, value: $v.value }, 'PUT'); $n.value = $v.value = ''; await reload(); render(); say($m, `Saved ${name}. Its value is never shown again.`, 'ok'); } catch (err) { say($m, err.message, 'err'); } })) },
     h('h2', {}, 'Secrets'),
-    h('p', { class: 'muted small' }, 'For tools (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat. With the command jail on, commands the assistant runs don’t get them either.'),
-    S.secrets.length ? h('ul', { class: 'list' }, S.secrets.map((n) => h('li', { 'data-key': n }, h('code', {}, n), h('button', { type: 'button', class: 'danger', 'data-act': 'remove-secret', onclick: (e) => remove(n, e.currentTarget) }, 'Remove')))) : h('p', { class: 'muted small' }, 'No secrets yet.'),
+    h('p', { class: 'muted small' }, 'For tools (e.g. GH_TOKEN for git and gh). Values are never shown again, and never reach the assistant’s chat. Commands the assistant runs (git push, npm publish…) get one only when you tick “Commands may use this” for it; only you can, here.'),
+    S.secrets.length
+      ? h(
+          'ul',
+          { class: 'list' },
+          S.secrets.map((n) =>
+            h(
+              'li',
+              { 'data-key': n },
+              h('code', {}, n),
+              h('label', { class: 'small', style: 'display:inline-flex;gap:6px;align-items:center;margin-inline-start:auto' }, h('input', { type: 'checkbox', 'data-act': 'secret-commands', checked: (S.secretsForCommands ?? []).includes(n), onchange: (e) => passToCommands(n, e.currentTarget) }), 'Commands may use this'),
+              h('button', { type: 'button', class: 'danger', 'data-act': 'remove-secret', onclick: (e) => remove(n, e.currentTarget) }, 'Remove'),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted small' }, 'No secrets yet.'),
     h('div', { class: 'grid2' }, $n, $v),
     h('div', { class: 'row' }, $add),
     $m,
@@ -65,5 +94,6 @@ export function jailCard() {
     h('p', {}, h('span', { 'data-jail-badge': s.state }, chip(s.label, s.tone, { dot: true }))),
     h('p', { class: 'muted small' }, s.line),
     h('p', { class: 'muted small' }, 'Every command the assistant and its workers run (npm install, scripts, builds) runs jailed: it can write only its job folder, /shared and temporary files. The engines themselves still sign in and refresh as before.'),
+    h('p', { class: 'muted small', 'data-jail-not': '' }, 'Not jailed: the VS Code terminal runs unjailed (it is your own terminal: the assistant can type into it only if you turn that on under VS Code), and neither are VS Code’s own commands (code_run) or Kriya’s bundled tools.'),
   );
 }

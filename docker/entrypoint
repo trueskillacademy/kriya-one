@@ -61,6 +61,15 @@ if [ ! -e "$A/state/.group-shared" ]; then
   find "$A" -xdev \( -path "$P" -o -path "$A/.one" \) -prune -o \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \) 2>/dev/null || true
   touch "$A/state/.group-shared"
 fi
+#    SEC1 (0.4.12): the agent user (the engines too, not only the commands the jail holds) can't read or change the
+#    server's state. state/ is upa's and sticky (agent still adds its own files, e.g. its hooks' in a session's folder,
+#    but can't remove, replace or move the server's), so are state/sessions and each session's folder's owner;
+#    state.json (approvals, every session's bearer token) is upa's: the server makes it 0600 on start and, finding it
+#    as 0.4.11 left it (0664), replaces the session tokens.
+own upa:agent "$A/state" && chmod 1775 "$A/state"
+mkdir -p "$A/state/sessions" && own upa:agent "$A/state/sessions" && chmod 1775 "$A/state/sessions"
+find "$A/state/sessions" -mindepth 1 -maxdepth 1 -type d ! -user upa -exec chown upa:agent {} + 2>/dev/null || true
+if [ -f "$A/state/state.json" ] && [ ! -L "$A/state/state.json" ]; then own upa:agent "$A/state/state.json"; fi
 umask 002
 #    SEC1: the vault key kept apart (install.sh --vault-key-dir mounts a host folder at /vault-key and sets
 #    KRIYA_ONE_VAULT_KEY_FILE): that folder is the server's alone, so it can move an existing key there

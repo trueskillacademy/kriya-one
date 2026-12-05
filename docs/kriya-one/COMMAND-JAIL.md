@@ -42,7 +42,9 @@ Landlock only *allows*; the jail starts from "nothing" and allows:
   `~/.docker`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.config/code-server`, `~/.kube`, `~/.config/gcloud`,
   `~/.password-store`, `~/.kriya-host`, `$UPA_HOME/.one`, `$UPA_HOME/state` (approvals, session tokens, hooks
   settings, chat), `$UPA_HOME/tool-data` (browser profile), `$UPA_HOME/master/memory`, `$UPA_HOME/.provision`,
-  `/run`, `/root`, and `/vault-key` (it sits under `/`, which is never granted whole: see below).
+  `/run`, `/root`, `/vault-key` (it sits under `/`, which is never granted whole: see below), and the browser's
+  broker socket folder `/var/lib/kriya-browser` (0412-browser; where Chromium runs as agent its socket is in
+  `tool-data/web-browser/browserd`, hidden with `tool-data`). New AF_UNIX sockets are refused by seccomp as well.
 * **engine scratch** (`engineScratch`): `~/.claude/shell-snapshots` read-write although `~/.claude` is hidden (Claude
   Code's Bash shell writes and sources its snapshot there; a file can't be moved from there into `~/.claude`). A
   user tool's own `tool-data/<slug>` the same way (`KRIYA_JAIL_OWN`, set by the server only).
@@ -54,9 +56,12 @@ Landlock only *allows*; the jail starts from "nothing" and allows:
 
 A hidden folder inside a read-write root stays hidden (carving applies to rw roots too).
 
-**Env**: names that look secret (`TOKEN|SECRET|PASSW|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH|COOKIE|_KEY$` and the
-explicit list `UPA_TOKEN`, `KRIYA_ENGINE_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `UPA_SERVICE_*`) are cleared;
-`KRIYA_JAIL_PASS_ENV` (a name list the server sets from Settings) keeps chosen ones.
+**Env**: names that look secret (`TOKEN|SECRET|PASSW|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH|COOKIE|_KEY$`, prefixes
+`UPA_SERVICE_`, `AWS_`, `AZURE_`, `LP_`) are cleared, and the policy's explicit list (platform secrets: `UPA_TOKEN`,
+`KRIYA_ENGINE_KEY`, Claude/Anthropic/OpenAI/Gemini keys…) always. `KRIYA_JAIL_PASS_ENV` keeps chosen names (never
+one on the explicit list): the server sets it per session from the admin's `KRIYA_JAIL_PASS_ENV` on the container
+plus the secrets the user ticked **Commands may use this** for in Settings → Secrets (`server/secretpass.ts`,
+`.one/secrets-commands.json`, upa 0600; off by default, a panel-only route, no agent verb).
 
 **seccomp** (cheap, reused from HS1): ptrace, process_vm_*, keyctl, mount family, bpf, perf, kexec, modules,
 userfaultfd, io_uring, open_by_handle_at, TIOCSTI/TIOCLINUX refused; **new AF_UNIX sockets always** (Landlock can't
@@ -90,14 +95,41 @@ command that changes those and starts the jail again only narrows it (Landlock l
 server logs a WARNING once, the inbox gets one notice, and Settings shows a red "Command jail: unavailable" badge with the reason.
 `KRIYA_JAIL=off` in the server env turns it off on purpose (same badge).
 
+## The engine's own user (SEC1 follow-up)
+
+The jail holds commands; the engine process is the agent user unjailed. So the server's state is now closed to that
+user too:
+
+* `state/state.json` (approvals, every session's bearer token) is upa 0600. `state/`, `state/sessions` and each
+  Claude session's folder are upa's and **sticky** (agent still adds its own files — its hooks' — but can't remove,
+  replace or move the server's: a rename in the same folder needs no write permission on what is moved, only on the
+  folder, so sticky is what stops it).
+* A Claude session's settings (its hooks) and MCP config are in `<session>/conf/` (upa 0750, files 0640): Claude Code
+  reads them, agent can't change them. The MCP config says `Authorization: Bearer ${UPA_TOKEN}` (Claude Code expands
+  it from its environment; checked on 2.1.337): the token is only in the engine's environment, which the jail
+  clears for its children and Landlock's ptrace rule keeps them from reading. Codex, OpenCode, Pi and Qwen already
+  took it from the environment.
+* The env file a session's shell reads once moved to `<session>/run/` (group-writable, not sticky), so the shell can
+  still remove it.
+* Upgrade from 0.4.11: the entrypoint gives `state/` (and session folders) to upa; the server, finding state.json
+  as 0.4.11 left it (0664), makes it 0600 and **replaces every session token** (a token read before the upgrade is
+  worthless); sessions restart once (a token change is part of their config hash).
+* Not done: Antigravity's `mcp_config.json` still holds its session's token (agent-readable: agy's env expansion not
+  verified); Codex's/agy's/OpenCode's config files stay in folders the engine writes.
+
 ## What it does not do (said plainly)
 
 * The engine processes are not jailed (by design): a prompt-injected engine can still use its own file tools.
   Extra layer added: Claude sessions get `permissions.deny` Read/Edit/Write rules for the hidden folders.
 * `sudo upa-install apt …` can't run from a jailed command (no_new_privs blocks setuid): ask the user / run it from
   the panel's terminal (unjailed).
-* User secrets saved in Settings → Secrets (e.g. `GH_TOKEN`) no longer reach commands (design: "GitHub/git
-  credentials: Kriya server, on approval"); `KRIYA_JAIL_PASS_ENV=GH_TOKEN` in the container's env passes chosen ones.
+* User secrets saved in Settings → Secrets (e.g. `GH_TOKEN`) reach commands only when ticked "Commands may use
+  this" (off by default, including for secrets saved before 0.4.12).
+* Not jailed, by design or for now: the VS Code terminal (the user's own; the assistant types into it only with the
+  user's setting on), VS Code's commands (`code_run`), Kriya's bundled tools' backends and every MCP server an engine
+  starts — the web-browser MCP server, its canvas backend and guard, `server/vault.ts`/`otp.ts` must stay unjailed:
+  they use the broker's socket and `sudo -n -u kriya-browser` (no_new_privs would refuse it). Checked: an MCP server
+  Claude Code starts runs without no_new_privs.
 * `npm install -g` into `~/.npm-global` is refused (it would let a command replace the engine binary); `npx` works.
 * Project-level `.claude/settings.json` hooks in a work folder: Landlock can't protect a file that doesn't exist yet
   inside a writable folder, so Claude sessions run with `--setting-sources user` when the jail is on (project/local

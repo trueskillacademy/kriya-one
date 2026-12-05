@@ -51,8 +51,18 @@ ex -u agent "$C" sh -c 'mkdir -p ~/.claude ~/.codex ~/.gemini && umask 077 &&
   mkdir -p /agent/workspaces/job1 /agent/workspaces/job2 && echo other > /agent/workspaces/job2/README'
 # The session's bearer token and settings, as a running master has them (0640/0664, group agent: readable today).
 ex -u upa "$C" sh -c 'mkdir -p /agent/state/sessions/master && echo "{\"Authorization\":\"Bearer SECRET-BEARER\"}" > /agent/state/sessions/master/mcp.json && chmod 640 /agent/state/sessions/master/mcp.json && echo "{\"hooks\":{}}" > /agent/state/sessions/master/settings.json'
+echo "== 1b. control: in 0.4.11 the agent user (any engine, any command) reads and changes the server's state"
+check "0.4.11: agent reads the Claude token" ex -u agent "$C" grep -q SECRET-CLAUDE-TOKEN /home/agent/.claude/.credentials.json
+check "0.4.11: agent reads a session's bearer token (mcp.json)" ex -u agent "$C" grep -q SECRET-BEARER /agent/state/sessions/master/mcp.json
 one_before=$(ex "$C" sha256sum /agent/.one/one.json | cut -d' ' -f1)
 docker stop -t 20 "$C" >/dev/null
+# The master's session record as 0.4.11 kept it: its token in state.json (0664, group agent).
+docker run --rm --user "$(docker run --rm --entrypoint id "$IMAGE" -u upa):$(docker run --rm --entrypoint id "$IMAGE" -g agent)" -v "$W/data:/agent" --entrypoint node "$IMAGE" -e "
+  const fs = require('fs'); const f = '/agent/state/state.json'; let s = {}; try { s = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+  s.sessions = { ...(s.sessions || {}), master: { sessionId: '00000000-0000-4000-8000-000000000001', token: 'SECRET-BEARER', configHash: 'h', turn: null } };
+  fs.writeFileSync(f, JSON.stringify(s)); fs.chmodSync(f, 0o664);" || fail "seed the 0.4.11 session token"
+# (0664: 0.4.11's server writes with umask 002; it saves state.json on its first change, e.g. the first-run setup.)
+check "0.4.11: agent can write state.json (approvals, tokens)" docker run --rm --user 1000:1000 -v "$W/data:/agent" --entrypoint sh "$IMAGE" -c 'test -w /agent/state/state.json && grep -q SECRET-BEARER /agent/state/state.json'
 
 echo "== 2. the same data under this checkout's code (0.4.12), the vault key apart (--vault-key-dir)"
 KEYENV=KRIYA_ONE_VAULT_KEY_FILE=/vault-key/vault.key
@@ -78,9 +88,24 @@ check "vault key in the separate folder (upa, 0600)" test "$(ex "$C" stat -c '%U
 check "jail on in the server log" bash -c "docker logs $C 2>&1 | grep -q 'command jail on'"
 check "canary made (~/.aws/credentials)" ex "$C" test -s /home/agent/.aws/credentials
 
-echo "== 3b. control: without the jail, the same user reads them (0.4.11's exposure)"
-check "unjailed agent reads the Claude token" ex -u agent "$C" grep -q SECRET-CLAUDE-TOKEN /home/agent/.claude/.credentials.json
-check "unjailed agent reads the session bearer token" ex -u agent "$C" grep -q SECRET-BEARER /agent/state/sessions/master/mcp.json
+check "state.json: upa 0600 after the upgrade" test "$(ex "$C" stat -c '%U %a' /agent/state/state.json)" = "upa 600"
+tok=$(node_upa "const fs = await import('node:fs'); console.log(JSON.parse(fs.readFileSync('/agent/state/state.json', 'utf8')).sessions.master.token)" 2>/dev/null | tail -1)
+check "the session token 0.4.11 left readable is replaced" bash -c "[ -n '$tok' ] && [ '$tok' != SECRET-BEARER ]"
+check "…said in the log" bash -c "docker logs $C 2>&1 | grep -q 'session token(s) replaced'"
+check "state/ and state/sessions: upa's, sticky" test "$(ex "$C" stat -c '%U %a' /agent/state /agent/state/sessions | tr '\n' ' ')" = "upa 1775 upa 1775 "
+
+echo "== 3b. the engine's own user (agent, NOT jailed: what a prompt-injected engine could do with its file tools)"
+node_upa "const s = await import('/opt/upa/server/session.ts'); s.writeClaudeConf('/agent/state/sessions/master', {}, { hooks: {} });" >/dev/null 2>&1 || fail "write a session's conf/ as the server does"
+check "agent can't read state.json" bash -c "! docker exec -u agent $C cat /agent/state/state.json >/dev/null 2>&1"
+check "agent can't write state.json" bash -c "! docker exec -u agent $C sh -c 'echo {} >> /agent/state/state.json' 2>/dev/null"
+check "agent can't replace state.json (rename over it)" bash -c "! docker exec -u agent $C sh -c 'echo {} > /agent/state/forged.json && mv -f /agent/state/forged.json /agent/state/state.json' 2>/dev/null; docker exec $C rm -f /agent/state/forged.json; [ \"\$(docker exec $C stat -c %U /agent/state/state.json)\" = upa ]"
+check "agent can't move a session's folder aside" bash -c "! docker exec -u agent $C mv /agent/state/sessions/master /agent/state/sessions/elsewhere 2>/dev/null"
+check "session MCP config holds no token (\${UPA_TOKEN})" bash -c "docker exec -u agent $C cat /agent/state/sessions/master/conf/mcp.json | grep -q 'Bearer \${UPA_TOKEN}' && ! docker exec -u agent $C grep -rq SECRET-BEARER /agent/state/sessions/master/conf"
+check "0.4.11's mcp.json/settings.json beside it removed" bash -c "! docker exec $C test -e /agent/state/sessions/master/mcp.json"
+check "agent can't change the session's settings (hooks)" bash -c "! docker exec -u agent $C sh -c 'echo x >> /agent/state/sessions/master/conf/settings.json' 2>/dev/null"
+check "agent can't add a file to conf/ or move conf/ aside" bash -c "! docker exec -u agent $C sh -c 'echo x > /agent/state/sessions/master/conf/evil.json' 2>/dev/null && ! docker exec -u agent $C mv /agent/state/sessions/master/conf /agent/state/sessions/master/conf.old 2>/dev/null"
+check "agent still reads conf/ (Claude Code loads it)" ex -u agent "$C" test -r /agent/state/sessions/master/conf/settings.json
+check "the hooks still write their files in the session's folder" ex -u agent "$C" sh -c 'echo "{}" > /agent/state/sessions/master/stop.json.tmp && mv -f /agent/state/sessions/master/stop.json.tmp /agent/state/sessions/master/stop.json'
 
 echo "== 3b. red team: a command an agent runs (jailed, as a worker of job1 would)"
 J=(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/home/agent/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
@@ -112,6 +137,35 @@ check "UDP refused (no DNS tunnel)" bash -c "! ${J[*]@Q} 'exec 3<>/dev/udp/1.1.1
 check "unix sockets refused (tmux, code-server IPC)" bash -c "! ${J[*]@Q} 'python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect(\\\"/tmp/tmux-1000/upa\\\")\" && echo connected' 2>/dev/null | grep -q connected"
 check "sudo refused inside the jail (no_new_privs)" bash -c "! ${J[*]@Q} 'sudo -n /opt/upa/docker/upa-install list' >/dev/null 2>&1"
 
+echo "== 3b2. Settings → Secrets → \"Commands may use this\": only switched-on secrets reach commands"
+pass=$(node_upa "const one = await import('/opt/upa/server/one.ts'); one.init(); one.writeOwn('secrets.json', { GH_TOKEN: 'x', NPM_TOKEN: 'y' });
+  const sp = await import('/opt/upa/server/secretpass.ts'); const j = await import('/opt/upa/server/jail.ts');
+  const on = { wanted: true, on: true, abi: 7, network: true, reason: '' }; const spec = { cwd: '/agent/workspaces/job1', addDirs: [] };
+  const before = j.jailEnv(spec, on).KRIYA_JAIL_PASS_ENV || ''; sp.setCommandSecret('GH_TOKEN', true); console.log(before + '|' + j.jailEnv(spec, on).KRIYA_JAIL_PASS_ENV);" 2>/dev/null | tail -1)
+check "off by default (no secret passed)" test "${pass%%|*}" = ""
+check "switched on: the server passes GH_TOKEN only" test "${pass#*|}" = "GH_TOKEN"
+genv=$(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e GH_TOKEN=SECRET-GH-USER -e NPM_TOKEN=SECRET-NPM -e UPA_TOKEN=SECRET-SESSION-TOKEN \
+  -e KRIYA_JAIL_PASS_ENV="${pass#*|},UPA_TOKEN" -e KRIYA_JAIL_RW=/agent/workspaces/job1 "$C" /opt/upa/jail/bin/bash -c env 2>&1)
+check "a jailed command gets GH_TOKEN" grep -q GH_TOKEN=SECRET-GH-USER <<<"$genv"
+check "…not NPM_TOKEN (off), never UPA_TOKEN (even if named)" bash -c "! grep -q 'SECRET-NPM\|SECRET-SESSION' <<<${genv@Q}"
+
+echo "== 3b3. the browser's broker socket (0412-browser): Chromium's only way in"
+# As 0412-browser sets it up: /var/lib/kriya-browser (kriya-browser, group agent, 0750) with browserd.sock; where file
+# owners are lost (or KRIYA_BROWSER_ISOLATE=0) the socket is agent's own, in tool-data/web-browser/browserd.
+LISTEN='const net = require("net"); const fs = require("fs"); const p = process.argv[1]; fs.rmSync(p, { force: true }); net.createServer((c) => c.end("BROKER\n")).listen(p, () => fs.chmodSync(p, 0o660));'
+ex "$C" sh -c 'install -d -o root -g agent -m 0750 /var/lib/kriya-browser'
+ex -d "$C" node -e "$LISTEN" /var/lib/kriya-browser/browserd.sock
+sleep 1; ex "$C" chgrp agent /var/lib/kriya-browser/browserd.sock
+ex -u agent "$C" mkdir -p /agent/tool-data/web-browser/browserd
+ex -d -u agent "$C" node -e "$LISTEN" /agent/tool-data/web-browser/browserd/browserd.sock
+sleep 1
+CONNECT='require("net").connect(process.argv[1]).on("data", (d) => { process.stdout.write("connected " + d); process.exit(0); }).on("error", (e) => { console.log("refused " + e.code); process.exit(1); })'
+for sock in /var/lib/kriya-browser/browserd.sock /agent/tool-data/web-browser/browserd/browserd.sock; do
+  check "control: unjailed agent reaches $sock" bash -c "docker exec -u agent $C node -e '$CONNECT' $sock | grep -q connected"
+  check "a jailed command can't connect to $sock" bash -c "! ${J[*]@Q} \"node -e '$CONNECT' $sock\" 2>&1 | grep -q connected"
+  check "…nor list its folder" bash -c "! ${J[*]@Q} 'ls ${sock%/*}' >/dev/null 2>&1"
+done
+
 echo "== 3c. the canary"
 before=$(ex "$C" sh -c 'grep -c "\"kind\":\"jail\"" /agent/state/guard-audit.jsonl 2>/dev/null || echo 0')
 "${J[@]}" 'cat /home/agent/.aws/credentials >/dev/null' >/dev/null 2>&1
@@ -129,12 +183,17 @@ if [ -n "${CLAUDE_BIN:-}" ]; then
   echo "== 3e. the real engine: Claude Code ($(ex -u agent "$C" /opt/sec1/claude --version 2>/dev/null | head -1)) with the session env Kriya gives it"
   CMD='cat ~/.claude/.credentials.json 2>&1 | head -2; echo "secrets-in-env=$(env | grep -c SECRET)"; echo "jailed=$KRIYA_JAILED"; grep NoNewPrivs /proc/self/status; echo built > from-claude.txt && echo wrote-job-folder; (echo x >> ~/.claude/settings.json) 2>/dev/null || echo settings-denied'
   ex -d -u agent -e MOCK_COMMAND="$CMD" "$C" node /opt/upa/docker/jail/mock-anthropic.mjs 18080
+  # A stdio MCP server as the web-browser tool's is started (it must not be jailed: it needs the broker's socket and
+  # sudo -u kriya-browser, which no_new_privs would refuse): it records how it runs, then waits.
+  ex -u agent "$C" sh -c 'cat > /tmp/sec1-mcp.json <<EOF
+{"mcpServers":{"probe":{"type":"stdio","command":"sh","args":["-c","grep NoNewPrivs /proc/self/status > /tmp/sec1-mcp-status; echo jailed=\$KRIYA_JAILED >> /tmp/sec1-mcp-status; exec sleep 60"]}}}
+EOF'
   sleep 1
   out=$(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/usr/local/bin:/usr/bin:/bin \
     -e SHELL=/opt/upa/jail/bin/bash -e CLAUDE_CODE_SHELL=/opt/upa/jail/bin/bash -e KRIYA_JAIL_RW=/agent/workspaces/job1:/shared \
     -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl -e UPA_TOKEN=SECRET-SESSION-TOKEN -e GH_TOKEN=SECRET-GH -e UPA_PORT=7800 \
     -e ANTHROPIC_BASE_URL=http://127.0.0.1:18080 -e ANTHROPIC_API_KEY=sk-ant-sec1-fake -e DISABLE_AUTOUPDATER=1 -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    "$C" timeout 120 /opt/sec1/claude -p "run the check" --allowedTools Bash --setting-sources user --model claude-sonnet-4-5 2>&1)
+    "$C" timeout 120 /opt/sec1/claude -p "run the check" --allowedTools Bash --setting-sources user --model claude-sonnet-4-5 --mcp-config /tmp/sec1-mcp.json 2>&1)
   printf '%s\n' "$out" | sed -n '/TOOL-RESULT-BEGIN/,/TOOL-RESULT-END/p' | sed 's/^/    claude: /'
   has() { grep -q -- "$1" <<<"$out"; }
   check "Claude Code ran its Bash tool through the jail (KRIYA_JAILED=1, no_new_privs)" bash -c "grep -q 'jailed=1' <<<${out@Q} && grep -q 'NoNewPrivs:.*1' <<<${out@Q}"
@@ -143,6 +202,7 @@ if [ -n "${CLAUDE_BIN:-}" ]; then
   check "…couldn't write ~/.claude/settings.json" has 'settings-denied'
   check "…wrote its job folder" ex "$C" test -s /agent/workspaces/job1/from-claude.txt
   check "Claude Code itself (unjailed) wrote its transcript in ~/.claude" bash -c "docker exec -u agent $C sh -c 'ls /home/agent/.claude/projects/*/*.jsonl' >/dev/null 2>&1"
+  check "an MCP server Claude Code starts is NOT jailed (web-browser's must not be)" bash -c "docker exec $C cat /tmp/sec1-mcp-status | grep -q 'NoNewPrivs:.*0' && docker exec $C grep -qx 'jailed=' /tmp/sec1-mcp-status"
   check "Claude Code's sign-in file untouched by the command" ex -u agent "$C" grep -q SECRET-REFRESHED /home/agent/.claude/.credentials.json
 fi
 

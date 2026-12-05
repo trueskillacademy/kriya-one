@@ -253,6 +253,23 @@ test('a card that saves stays in its category (a secret saved in Security & logi
   await p.waitForSelector('code:has-text("GH_TOKEN")');
   assert.equal(await p.getAttribute('#app', 'data-view'), 'security');
   assert.ok(!(await p.content()).includes('ghp_settings_nav_not_real'));
+  // SEC1: "Commands may use this", off for a new secret; the user's switch, saved at once (server/secretpass.ts).
+  const sw = p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]');
+  assert.equal(await sw.isChecked(), false);
+  await sw.check();
+  await p.waitForSelector('text=Commands the assistant runs can now use GH_TOKEN');
+  const view = await (await p.request.get(`${BASE}/api/one`)).json().catch(() => null);
+  if (view && 'secretsForCommands' in view) assert.deepEqual(view.secretsForCommands, ['GH_TOKEN']);
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.reload();
+  await p.waitForSelector('li[data-key=GH_TOKEN]');
+  assert.equal(await p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]').isChecked(), true, 'kept after a reload');
+  for (const dark of SHOTS ? [false, true] : []) {
+    await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+    await p.waitForTimeout(300); // (after the reload: no toasts over it)
+    await p.locator('[data-setting=secrets]').screenshot({ path: path.join(SHOTS, `card-secrets-commands-${dark ? 'dark' : 'light'}.png`) });
+  }
+  await p.emulateMedia({ colorScheme: 'light' });
   await p.goto(`${BASE}/setup`);
   assert.match((await p.textContent('[data-hint=security]'))!, /· 1 secret · Command jail/);
   assert.deepEqual(errors, []);

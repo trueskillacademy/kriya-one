@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { commandSecrets } from './secretpass.ts';
 
 // SEC1 · the command jail (jail/, docker/jail/, SEC1 DESIGN.md). Every command an engine runs inside Kriya One goes
 // through `kriya-jail` (Landlock + seccomp, secret env cleared, the network through an allow-list): the engine reaches
@@ -75,6 +76,9 @@ export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus
   // Off: agent's login shell in the image is still the jail's link, which then runs bash as it is.
   if (!st.on) return st.wanted ? {} : fs.existsSync(jailBin()) ? { KRIYA_JAIL: 'off' } : {};
   const sh = jailShell();
+  // The env names commands keep: the admin's (KRIYA_JAIL_PASS_ENV on the container), then the secrets the user let
+  // commands use (Settings → Secrets → "Commands may use this").
+  const pass = [...new Set([...(process.env.KRIYA_JAIL_PASS_ENV ?? '').split(','), ...commandSecrets()].map((n) => n.trim()).filter(Boolean))].join(',');
   return {
     SHELL: sh,
     CLAUDE_CODE_SHELL: sh,
@@ -82,7 +86,7 @@ export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus
     KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
     ...(process.env.KRIYA_JAIL_NET === 'full' ? { KRIYA_JAIL_NET: 'full' } : {}),
     ...(process.env.KRIYA_JAIL_HOSTS ? { KRIYA_JAIL_HOSTS: process.env.KRIYA_JAIL_HOSTS } : {}),
-    ...(process.env.KRIYA_JAIL_PASS_ENV ? { KRIYA_JAIL_PASS_ENV: process.env.KRIYA_JAIL_PASS_ENV } : {}),
+    ...(pass ? { KRIYA_JAIL_PASS_ENV: pass } : {}),
   };
 }
 

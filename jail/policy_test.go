@@ -21,7 +21,10 @@ func TestShippedPolicyHidesTheSecretFolders(t *testing.T) {
 	p := testPolicy(t)
 	pl := resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent"})
 	for _, want := range []string{"/home/agent/.claude", "/home/agent/.codex", "/home/agent/.gemini", "/home/agent/.ssh", "/home/agent/.claude.json",
-		"/agent/.one", "/agent/state", "/agent/tool-data", "/agent/master/memory", "/run", "/home/agent/.config/gh", "/home/agent/.docker"} {
+		"/agent/.one", "/agent/state", "/agent/tool-data", "/agent/master/memory", "/run", "/home/agent/.config/gh", "/home/agent/.docker",
+		// The browser (0412-browser): its broker's socket folder, the profile and the socket folder where Chromium
+		// runs as agent (owners lost, KRIYA_BROWSER_ISOLATE=0).
+		"/var/lib/kriya-browser/browserd.sock", "/agent/tool-data/web-browser/profile", "/agent/tool-data/web-browser/browserd/browserd.sock"} {
 		if !isHidden(want, pl.Hide) {
 			t.Errorf("%s is not hidden", want)
 		}
@@ -111,9 +114,10 @@ func TestScrubEnvClearsSecrets(t *testing.T) {
 		}
 	}
 	// The server can pass a chosen name on (Settings), never one on the policy's explicit list.
-	out = envMap(scrubEnv(append(in, "KRIYA_JAIL_PASS_ENV=NPM_TOKEN,UPA_TOKEN"), p))
-	if out["NPM_TOKEN"] != "n" || out["UPA_TOKEN"] != "" {
-		t.Fatalf("pass-env: NPM_TOKEN=%q UPA_TOKEN=%q", out["NPM_TOKEN"], out["UPA_TOKEN"])
+	// (GH_TOKEN: Settings → Secrets → "Commands may use this"; the shipped policy's list holds platform secrets only.)
+	out = envMap(scrubEnv(append(in, "KRIYA_JAIL_PASS_ENV=NPM_TOKEN,GH_TOKEN,UPA_TOKEN,KRIYA_ENGINE_KEY"), p))
+	if out["NPM_TOKEN"] != "n" || out["GH_TOKEN"] != "g" || out["UPA_TOKEN"] != "" || out["KRIYA_ENGINE_KEY"] != "" {
+		t.Fatalf("pass-env: NPM_TOKEN=%q GH_TOKEN=%q UPA_TOKEN=%q KRIYA_ENGINE_KEY=%q", out["NPM_TOKEN"], out["GH_TOKEN"], out["UPA_TOKEN"], out["KRIYA_ENGINE_KEY"])
 	}
 }
 

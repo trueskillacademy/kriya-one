@@ -15,9 +15,15 @@
 - Settings → Security & logins → **Command jail** says whether it is on. On a Linux kernel without Landlock (before
   5.13) it is **unavailable**, said there in red and once in the inbox, and commands run as before; before 6.7 the
   network is not limited.
-- What it changes for you: secrets you saved under Settings → Secrets (e.g. `GH_TOKEN`) still reach tools but no longer
-  commands the assistant runs; `sudo upa-install` and `npm install -g` don't work from a command (`npx` does); a work
-  folder's own `.claude/settings.json` (e.g. a cloned repository's hooks) is not loaded by Claude Code any more.
+- Settings → Security & logins → Secrets: each secret has **Commands may use this**, off for every secret (also the
+  ones you saved before). Tick it for, say, `GH_TOKEN` so the assistant's `git push` works; only you can, there.
+- What else it changes for you: `sudo upa-install` and `npm install -g` don't work from a command (`npx` does); a work
+  folder's own `.claude/settings.json` (e.g. a cloned repository's hooks) is not loaded by Claude Code any more. Not
+  jailed (said on the card): VS Code's terminal (your own), VS Code's commands and Kriya's bundled tools, such as the
+  web browser.
+- The engines themselves (not only the commands they run) can no longer read or change Kriya's own state: the
+  approvals and the assistant's session keys are the server's alone, and a session's settings and hooks can't be
+  changed by it. Session keys that 0.4.11 left readable are replaced on the first start after the update.
 
 ### The vault key apart
 
