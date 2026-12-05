@@ -81,13 +81,33 @@ the old one left as it is, with a line in the log. Upgrades from 0.4.11 without 
 
 ## What it does not protect against (residual risk)
 
-The browser is the tool's Chromium, which runs as the session user `agent`. A session that **deliberately** runs code
-to attack the vault can, after a fill it was allowed to make, read the field back from the page (attach to the
-browser's debugging port and evaluate `input.value`), or stand up a fake browser endpoint in place of Chromium's and
-report a matching site. Neither is possible without the user's approval for that entry in that session, and every
-release is in the audit log with the session and the site. Treat approving "Use <entry>" like handing the assistant
-that login for the rest of the conversation: approve only when you asked for the task. Moving Chromium out of the
-session's uid (a browser owned by the agent server, driven over a pipe) would close this; it is not done yet.
+**Since 0.4.12 the browser is not the session's.** Chromium runs as its own user, `kriya-browser`, with
+`--remote-debugging-pipe`: it has no debugging port at all. Its profile (cookies, logins, storage) belongs to
+`kriya-browser`, mode 0700. One small broker (`tools/web-browser/lib/browserd.mjs`, also `kriya-browser`) holds the
+pipe and serves the tool and the agent server on a socket in `/var/lib/kriya-browser`, which the session user can't
+write to. That closes the two holes 0.4.11 had:
+
+- **Reading a filled field back.** A command the session runs can't attach to a port, because there isn't one. It
+  can't read the profile's files either. The 0.4.12 command jail hides the broker's socket from every command a
+  session runs (SEC1). Through the tool's verbs, a session never sees a vault-filled or password field's value.
+- **A fake browser endpoint.** The agent server finds the browser at the broker's socket. Its folder is
+  `kriya-browser`'s, so the session user can't put a fake browser there to report a matching site.
+
+The broker also refuses, to every client: dumping cookies (`Network.getAllCookies`, `Network.getCookies`,
+`Storage.getCookies` of the profile), opening `file:`, `chrome:`, `devtools:` or `view-source:` pages, downloading
+into a folder other than its own transfer folder, and uploading the browser's own files. It copies each upload into
+a folder only it can read before Chromium sees it, so a link swapped in later can't point at the profile.
+`tools/web-browser/test/isolation.container.sh` proves each of these in a real container.
+
+What remains:
+- **Code running as `agent` outside the jail** (the engines themselves, the tool's MCP servers) can reach the
+  broker's socket. Anything that reaches it can drive the browser and run scripts in its pages, as the tool does.
+  So it can still read a field it filled, just not dump the profile. The jail keeps the commands a session runs
+  away from the socket. Approving "Use <entry>" still means handing the assistant that login for the rest of the
+  conversation: approve only when you asked for the task.
+- **A data folder that doesn't keep file owners** (Docker Desktop's file sharing on a Mac or Windows). There
+  `kriya-browser` can't own the profile, so Chromium runs as `agent`, still over the pipe with no port, and the
+  jail is the only guard (`docker/browser-user` says so in the container log).
 
 Also: a backup of the data folder (`backup.sh`) contains both `vault.json` and `vault.key`. Keep backups as private as
 the machine (INSTALL.md § Backup), or set `LP_VAULT_KEY_FILE` to a key kept outside the data folder (and back it up

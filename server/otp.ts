@@ -5,7 +5,8 @@ import { z } from 'zod';
 import * as canvas from './canvas.ts';
 import { WorkError, workApi, vaultEnabled } from './localwork.ts';
 import { paths } from './config.ts';
-import { cdp, JS_AFTER, JS_FOCUSED, page, vaultFill, waitApproval, type Cdp } from './vault.ts';
+import { browserSocket, cdp, JS_AFTER, JS_FOCUSED, page, vaultFill, waitApproval, type Cdp } from './vault.ts';
+import { jsonRequest } from '../tools/web-browser/lib/sockcdp.mjs';
 
 // One-time codes (docs/OTP.md), agent side: the web-browser tool's browser_fill_otp calls otp_fill here with its tab's
 // id. Like the vault's typing, the code goes from page to page through this server and never into the session: the
@@ -111,16 +112,6 @@ const JS_BODY = `(() => {
   return { text: b.innerText.slice(0, 20000), links: [...b.querySelectorAll('a[href]')].slice(0, 100).map((a) => ({ href: a.href, text: (a.innerText || '').slice(0, 200) })) };
 })()`;
 
-async function browserPort() {
-  let port: number;
-  try {
-    port = Number(fs.readFileSync(path.join(browserState(), 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-  } catch {
-    throw new OtpError('the web browser is not running: open the page first (browser_open)', 409);
-  }
-  return port;
-}
-
 const evaluate = async (c: Cdp, expression: string) => (await c.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
 
 type Found = { from: string; code?: string; link?: string } | { none: string };
@@ -156,15 +147,15 @@ async function lookOnce(c: Cdp, rule: { sender: string; kind: 'code' | 'link'; s
 }
 
 async function readMail(rule: { sender: string; kind: 'code' | 'link'; site: string }, host: string, waitMs: number, maxAgeMs: number): Promise<Found> {
-  const port = await browserPort();
+  const sock = browserSocket();
   const since = Date.now() - maxAgeMs;
   let t: { id: string };
   try {
-    t = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(5000) })).json()) as { id: string };
-  } catch {
-    throw new OtpError('the web browser is not reachable', 409);
+    t = (await jsonRequest(sock, '/json/new?about:blank', 5000)) as { id: string };
+  } catch (e) {
+    throw new OtpError(/not running/.test((e as Error).message) ? 'the web browser is not running: open the page first (browser_open)' : 'the web browser is not reachable', 409);
   }
-  const c = await cdp(`ws://127.0.0.1:${port}/devtools/page/${encodeURIComponent(t.id)}`);
+  const c = await cdp(`kriya-browser:page/${encodeURIComponent(t.id)}`);
   const until = Date.now() + waitMs;
   try {
     for (;;) {
@@ -174,7 +165,7 @@ async function readMail(rule: { sender: string; kind: 'code' | 'link'; site: str
     }
   } finally {
     c.close();
-    await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`, { signal: AbortSignal.timeout(3000) }).catch(() => {});
+    await jsonRequest(sock, `/json/close/${encodeURIComponent(t.id)}`, 3000).catch(() => {});
   }
 }
 

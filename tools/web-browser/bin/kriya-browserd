@@ -1,0 +1,5 @@
+#!/bin/sh
+# The one command the session user `agent` may run as `kriya-browser` (docker/agent.Dockerfile, sudoers):
+# lib/browserd.mjs, which holds Chromium over --remote-debugging-pipe. sudo resets the environment; browserd takes
+# nothing from the caller on trust (lib/browserd.mjs, strict mode).
+exec /usr/local/bin/node /opt/upa/tools/web-browser/lib/browserd.mjs "$@"

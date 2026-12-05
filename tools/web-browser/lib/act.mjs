@@ -9,6 +9,7 @@ import { JS_SNAP, changePhrase, indexOf, namesControl } from './dom.mjs';
 import { JS_AT, JS_EDITABLE_AT, containerAt, groundingLine, locate, locateDom } from './ground.mjs';
 import { coverCheck, followPopups, noteOwn, returnFromPopup, scan, seenPopups, tidy } from './popups.mjs';
 import { movedPhrase, scrollOnce } from './scroll.mjs';
+import { frameJs, underAt } from './frames.mjs';
 
 /** Tell the session's canvas view what just happened (it watches the file): the action line and where it clicked. */
 export function mark(tab, ev) {
@@ -262,6 +263,11 @@ export function parseStep(s) {
   if ((m = t.match(new RegExp(`^(?:select|choose|pick)\\s+(${Q}.*${Q}|.+?)\\s+(?:from|in)\\s+(.+)$`, 'i')))) return { op: 'select', option: unq(m[1]), target: m[2] };
   if ((m = t.match(/^(?:clear)\s+(.+)$/i))) return { op: 'clear', target: m[1] };
   if ((m = t.match(/^(?:hover(?:\s+over)?|mouse over|move (?:the mouse )?(?:to|over))\s+(.+)$/i))) return { op: 'hover', target: m[1] };
+  // BR1: a point from a screenshot (browser_screenshot is one image px per CSS px): "click at 412,230", "click at (412, 230)"
+  if ((m = t.match(/^(double[- ]?click|right[- ]?click|click|tap)\s+(?:at|on)\s+(?:the\s+point\s+)?\(?\s*(?:x\s*[=:]?\s*)?(\d{1,5}(?:\.\d+)?)\s*[, ]\s*(?:y\s*[=:]?\s*)?(\d{1,5}(?:\.\d+)?)\s*\)?$/i))) {
+    const v = m[1].toLowerCase();
+    return { op: 'clickAt', x: Number(m[2]), y: Number(m[3]), clicks: /double/.test(v) ? 2 : 1, button: /right/.test(v) ? 'right' : 'left' };
+  }
   if ((m = t.match(/^(double[- ]?click|right[- ]?click|click|tap|press|hit|select|choose|check|uncheck|open|focus|submit)\s+(?:on\s+)?(.+)$/i))) {
     const v = m[1].toLowerCase();
     return { op: 'click', target: m[2], clicks: /double/.test(v) ? 2 : 1, button: /right/.test(v) ? 'right' : 'left' };
@@ -278,7 +284,7 @@ async function find(tab, target, opts) {
   if (!f && note) throw new Error(`refused: "${clip(target, 60)}": ${note}, and nothing else fits; nothing clicked (browser_read({elements: true}) and use its [n], or describe it differently)`);
   if (!f) throw new Error(`not found on screen: "${clip(target, 80)}" (scroll, or browser_read({elements: true}) and use its [n])`);
   if (!f.inView) throw new Error(`"${clip(target, 80)}" is off screen; scroll first`);
-  if (opts.editable && f.via === 'index' && !(await tab.js(JS_EDITABLE_AT, [f.x, f.y]))) throw new Error(`not typed: ${clip(target, 20)} is ${f.under}, not a text field`);
+  if (opts.editable && f.via === 'index' && !(await (f.frame ? frameJs(tab, f.frame, JS_EDITABLE_AT, [f.x - f.frame.ox, f.y - f.frame.oy]) : tab.js(JS_EDITABLE_AT, [f.x, f.y])))) throw new Error(`not typed: ${clip(target, 20)} is ${f.under}, not a text field`);
   // A named button/icon/link that came back as a whole panel: refused, never clicked.
   if (!f.exact && namesControl(target)) {
     const c = await containerAt(tab, f);
@@ -592,6 +598,18 @@ async function step(tab, s) {
       await tab.hover(f.x, f.y);
       await sleep(400);
       return `hovered ${at(f)}${await changed(tab, before, f)}`;
+    }
+    case 'clickAt': {
+      if (s.x >= VIEWPORT.width || s.y >= VIEWPORT.height) throw new Error(`not clicked: (${s.x},${s.y}) is outside the viewport (${VIEWPORT.width}×${VIEWPORT.height}); take a browser_screenshot and use its pixel coordinates`);
+      const f = { x: s.x, y: s.y, box: null, via: 'point' };
+      mark(tab, { kind: 'click', text: `(${s.x},${s.y})`, x: f.x, y: f.y, box: null, via: 'point' });
+      const under = await underAt(tab, f.x, f.y, JS_AT).catch(() => '');
+      const before = await snap(tab, f);
+      const id0 = tab.id;
+      await tab.mouse(f.x, f.y, { clicks: s.clicks, button: s.button });
+      await tab.settle(500);
+      const what = tab.id === id0 ? await changed(tab, before, f) : '';
+      return `${s.clicks === 2 ? 'double-clicked' : s.button === 'right' ? 'right-clicked' : 'clicked'} ${under || 'the page'} at (${Math.round(s.x)},${Math.round(s.y)}) [point]${what}`;
     }
     case 'click': {
       const { f, notes } = await clearPath(tab, await find(tab, s.target, {}), s.target, {});

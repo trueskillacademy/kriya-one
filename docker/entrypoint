@@ -56,9 +56,10 @@ chown upa:root /run && chmod 0700 /run
 #    Both users share the group `agent` and umask 002, so each can change what the other wrote under /agent. Folders
 #    from before the split (written by `agent` with umask 022) are opened up once.
 if [ ! -e "$A/state/.group-shared" ]; then
-  # Kriya One's own folder (server/one.ts: the password hash, secrets, service tokens) stays the server's alone.
-  find "$A" -xdev \( -path "$P" -o -path "$A/.one" \) -prune -o \( ! -group agent -exec chgrp -h agent {} + \) 2>/dev/null || true
-  find "$A" -xdev \( -path "$P" -o -path "$A/.one" \) -prune -o \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \) 2>/dev/null || true
+  # Kriya One's own folder (server/one.ts: the password hash, secrets, service tokens) stays the server's alone, the
+  # browser profile kriya-browser's (docker/browser-user).
+  find "$A" -xdev \( -path "$P" -o -path "$A/.one" -o -path "$A/tool-data/web-browser/profile" \) -prune -o \( ! -group agent -exec chgrp -h agent {} + \) 2>/dev/null || true
+  find "$A" -xdev \( -path "$P" -o -path "$A/.one" -o -path "$A/tool-data/web-browser/profile" \) -prune -o \( -type d ! -perm -g=rwx -exec chmod g+rwx {} + \) -o \( -type f ! -perm -g=rw -exec chmod g+rw {} + \) 2>/dev/null || true
   touch "$A/state/.group-shared"
 fi
 #    SEC1 (0.4.12): the agent user (the engines too, not only the commands the jail holds) can't read or change the
@@ -84,6 +85,9 @@ if [ -n "${KRIYA_ONE_VAULT_KEY_FILE:-}" ]; then
        fi ;;
   esac
 fi
+# 3b. The web browser's own user (SEC1): Chromium and its profile belong to kriya-browser, out of the sessions' reach;
+#     a 0.4.11 profile is moved over in place (sign-ins kept). docker/browser-user says how and when it can't.
+/opt/upa/docker/browser-user "$A" || log "web browser: browser-user failed; Chromium runs as agent"
 
 # 4. Which host ports this agent may reach.
 #    Kriya One (KRIYA_MODE=one, no launchpad): the host is closed unless UPA_HOST_PORTS says otherwise, the LAN open

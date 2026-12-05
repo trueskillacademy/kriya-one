@@ -16,7 +16,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { CDP, STATE, TOOL_DIR, ensureBrowser, getSession, keyEvents, running, sessionName, sessionPage, statePath, stopBrowser } from './lib/browser.mjs';
+import { CDP, STATE, TOOL_DIR, browserCdp, ensureBrowser, getSession, keyEvents, running, saveSession, sessionName, sessionPage, statePath, stopBrowser } from './lib/browser.mjs';
+import { adopt, family, openersOf } from './lib/popups.mjs';
 import { normUrl } from './lib/act.mjs';
 import { movedPhrase, scrollOnce } from './lib/scroll.mjs';
 import { queue, recordUserScroll, scrollGate, stepBusy, waitForStep } from './lib/watchscroll.mjs';
@@ -88,6 +89,9 @@ async function attach(S, pg) {
   });
   c.on('close', () => { if (S.cdp === c) S.cdp = null; });
   await c.send('Page.enable');
+  // BR2: the tab shown may be behind another in its window (a new tab in front, picked back in the strip): a hidden
+  // page paints no frames and never answers input, so it comes to the front.
+  await c.send('Page.bringToFront', {}, 3000).catch(() => {});
   S.expectAt = Date.now();
   await c.send('Page.startScreencast', castParams(S.name));
   S.url = pg.url;
@@ -121,6 +125,43 @@ function reconnect(S, why) {
   return S.fixing;
 }
 
+// BR2: pop-ups and new tabs. The view follows a page the session's tab opens (window.open, target=_blank, an OAuth
+// or payment window) as soon as Chromium says it exists (Target.targetCreated), records it in the session (so the
+// assistant's next verb acts there too: lib/popups.mjs adopt), and sends the views the session's tabs for a strip:
+// its own tab + the pop-ups, the newest in front; when a pop-up closes the session is back on its opener.
+let discover = null;
+const poke = () => { for (const S of streams.values()) if (S.viewers.size) S.wake?.(); };
+async function discoverTabs() {
+  const b = await browserCdp();
+  if (discover === b) return b;
+  discover = b;
+  for (const ev of ['Target.targetCreated', 'Target.targetDestroyed', 'Target.targetInfoChanged']) b.on(ev, (p) => { if (!p?.targetInfo || p.targetInfo.type === 'page' || ev === 'Target.targetDestroyed') poke(); });
+  await b.send('Target.setDiscoverTargets', { discover: true }).catch(() => {});
+  return b;
+}
+async function pages() {
+  return ((await (await discoverTabs()).send('Target.getTargets', {}, 5000)).targetInfos ?? []).filter((t) => t.type === 'page');
+}
+/** Follow a new pop-up of the session's tab (the record's patch), before its tab is looked up. */
+async function followPopup(S) {
+  const rec = getSession(S.name);
+  if (!rec?.id) return;
+  const patch = adopt(rec, await pages());
+  if (!patch) return;
+  saveSession(S.name, patch);
+  console.log(`web-browser view ${S.name}: following pop-up ${patch.id}`);
+}
+/** The tab strip, sent when it changed. */
+async function sendTabs(S) {
+  const rec = getSession(S.name);
+  const tabs = rec ? family(rec, await pages()) : [];
+  const key = JSON.stringify(tabs);
+  if (key === S.tabsKey) return;
+  S.tabsKey = key;
+  S.tabs = tabs;
+  broadcast(S, 'tabs', { tabs });
+}
+
 // Follow the session's tab (it moves when a click opens a new tab), restart the browser if it died, report its state.
 async function watch(S) {
   if (S.watching) return;
@@ -135,6 +176,7 @@ async function watch(S) {
         S.cdp?.close();
         S.cdp = null;
       } else {
+        await followPopup(S).catch(() => {});
         const pg = await sessionPage(S.name);
         if (S.error) broadcast(S, 'state', { closed: false, error: (S.error = null) });
         if (!S.cdp || S.cdp.closed || pg.id !== S.page?.id) await attach(S, pg);
@@ -147,6 +189,7 @@ async function watch(S) {
           broadcast(S, 'page', { url: S.url, title: S.title });
         }
       }
+      await sendTabs(S).catch(() => {});
       await sendGrounding(S);
       broadcast(S, 'state', { private: !!getSession(S.name)?.private, audio: audioFor(S.name), sound: readSound(STATE, S.name) });
     } catch (e) {
@@ -154,7 +197,8 @@ async function watch(S) {
       S.cdp?.close();
       S.cdp = null;
     }
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => { S.wake = r; setTimeout(r, 1000); }); // or at once when a tab opens or closes (poke)
+    S.wake = null;
   }
   S.watching = false;
   await releaseInput(S); // nobody watching: nobody holds a button or has control
@@ -337,6 +381,7 @@ async function handle(req, res) {
       if (S.frame) sse(res, 'frame', S.frame);
       if (S.last) sse(res, 'mark', { ...S.last, replay: true });
       sse(res, 'downloads', dlState(name));
+      if (S.tabs) sse(res, 'tabs', { tabs: S.tabs });
       const ping = setInterval(() => res.write(': ping\n\n'), 15000);
       const view = /^[A-Za-z0-9]{6,32}$/.test(u.searchParams.get('view') ?? '') ? u.searchParams.get('view') : null;
       if (view) { S.views.set(view, { id: view, device: deviceName(req.headers['user-agent']), playing: false, waiting: false, req: 0, at: Date.now() }); saveViews(S); }
@@ -404,6 +449,20 @@ async function handle(req, res) {
       setControl(S, false);
       if (S.viewers.size) await reconnect(S, 'handed back').catch(() => {});
       return json(res, 200, { control: S.control });
+    }
+    if (p === '/api/tab' && req.method === 'POST') { // the strip: show another tab of the session, or close a pop-up
+      const b = await readBody(req);
+      const rec = getSession(name);
+      const list = await pages();
+      const tabs = rec ? family(rec, list) : [];
+      const t = tabs.find((x) => x.id === b.id);
+      if (!t) return json(res, 404, { error: 'not a tab of this session' });
+      if (b.close) {
+        if (!t.popup) return json(res, 400, { error: 'the session\'s own tab is not closed from here' });
+        await (await discoverTabs()).send('Target.closeTarget', { targetId: t.id });
+      } else saveSession(name, { id: t.id, openers: openersOf(rec, list, t.id) });
+      S.wake?.();
+      return json(res, 200, { ok: true });
     }
     if (p === '/api/restart' && req.method === 'POST') {
       for (const x of streams.values()) { x.cdp?.close(); x.cdp = null; }

@@ -53,12 +53,52 @@ function connect() {
   });
   es.addEventListener('mark', (e) => showMark(JSON.parse(e.data)));
   es.addEventListener('downloads', (e) => showDownloads(JSON.parse(e.data)));
+  es.addEventListener('tabs', (e) => showTabs(JSON.parse(e.data).tabs));
   es.onerror = () => { $('live').classList.remove('on'); over('Reconnecting…'); };
 }
 
 // ---------------------------------------------------------------- grounding dropdown
 // g = {choice, name, vision, reachable, options: [{id, name, title}]}. Green: a vision model answers; amber: DOM only,
 // or the chosen model is unreachable (actions then fall back to the page's text, and the tooltip says so).
+// BR2: the session's pages. The view follows a new pop-up by itself (server.mjs); a click here shows another page
+// (the assistant's next step acts on it too), × closes a pop-up (the view goes back to the page that opened it).
+const knownTabs = new Set();
+function showTabs(tabs = []) {
+  const nav = $('tabs');
+  nav.hidden = tabs.length < 2;
+  nav.replaceChildren(...tabs.map((t) => {
+    const li = document.createElement('div');
+    li.className = `tab${t.popup ? ' popup' : ''}${knownTabs.size && !knownTabs.has(t.id) ? ' fresh' : ''}`;
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'go';
+    go.title = t.url || t.title;
+    if (t.active) go.setAttribute('aria-current', 'page');
+    const kind = document.createElement('span');
+    kind.className = 'kind';
+    kind.textContent = t.popup ? 'pop-up' : 'page';
+    const label = document.createElement('span');
+    label.className = 't';
+    label.textContent = t.title || t.url || 'New tab';
+    go.append(kind, label);
+    go.addEventListener('click', () => tabCmd({ id: t.id }));
+    li.append(go);
+    if (t.popup) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'x';
+      x.textContent = '×';
+      x.setAttribute('aria-label', `Close pop-up ${t.title || t.url}`);
+      x.addEventListener('click', () => tabCmd({ id: t.id, close: true }));
+      li.append(x);
+    }
+    return li;
+  }));
+  for (const t of tabs) knownTabs.add(t.id);
+  nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+}
+const tabCmd = (b) => fetch(api('tab'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).catch(() => {});
+
 function showGrounding(g) {
   const sel = $('ground');
   if (document.activeElement === sel && sel.dataset.busy) return; // the user is choosing: don't pull the list away

@@ -196,7 +196,8 @@ Settings reach the tool through the agent's `browser_settings` verb; the MCP ser
 Every process that drives the browser sets `Browser.setDownloadBehavior({behavior: 'allowAndName', eventsEnabled})`
 (again before each verb: Chromium resets it when the connection that set it closes) and follows
 `Browser.downloadWillBegin` / `downloadProgress`. A download is attributed to the session whose tab started it
-(frameId = target id); when it completes it is moved from `<DOWNLOAD_DIR>/.incoming/<guid>` to
+(frameId = target id); when it completes it is moved (copied when Chromium is another user, so the file is the agent's)
+from the broker's `<run>/transfer/incoming/<guid>` to
 **`<DOWNLOAD_DIR>/<session>/<original name>`** (`name (2).ext` if taken; the first process to claim the file moves it)
 and logged in `state/downloads.jsonl`.
 
@@ -444,8 +445,29 @@ Standalone: `PORT=8231 node server.mjs`, open `http://127.0.0.1:8231/?session=ma
 
 `lib/browser.mjs`: Chromium (`$CHROMIUM_PATH`, `/usr/local/bin/chromium`, or Playwright's) runs detached (headless or on
 the virtual display, see *Engine*), with its profile in `state/profile` (logins and last tabs survive restarts), viewport
-1280×800, CDP on 127.0.0.1 (port in `state/profile/DevToolsActivePort`). The MCP server and the app backend share it;
-whichever finds it gone (crash, reboot) starts it again (a lock file prevents double starts). Log: `state/chrome.log`.
+1280×800. The MCP servers, the app backend and the guard share it; whichever finds it gone (crash, reboot) starts it
+again (a lock file prevents double starts).
+
+**No debugging port (SEC1, 0.4.12).** Chromium runs with `--remote-debugging-pipe`, held by one small broker,
+`lib/browserd.mjs`, which serves every client on a Unix socket (`lib/sockcdp.mjs`: NUL-framed JSON; the DevTools JSON
+endpoints `/json/list|new|close|version` plus one connection per page or the browser; a target's
+`webSocketDebuggerUrl` is `kriya-browser:page/<id>`, and `CDP.connect` takes it). Each client gets its own CDP
+sessions over the one pipe. A page client sees a plain page connection, and the frames it auto-attaches stay its own.
+
+- **In the agent image** Chromium and the broker run as the user `kriya-browser`, started through
+  `sudo -n -u kriya-browser bin/kriya-browserd` (the one sudoers rule). The profile is kriya-browser's (0700), and
+  the socket is `/var/lib/kriya-browser/browserd.sock` (group agent), where the session user can't put a fake browser.
+  `docker/browser-user` (entrypoint) moves a 0.4.11 profile over in place, so sign-ins are kept.
+- **Otherwise** (no such user, a data folder that doesn't keep file owners, `KRIYA_BROWSER_ISOLATE=0`) both run as the
+  caller, over the pipe all the same, with the socket in `state/browserd/`. `placement()` in `lib/sockcdp.mjs` decides
+  from the profile's owner. `state/engine.json` says which (`isolated`, `isolation`).
+- **What the broker refuses every client:** dumping cookies (except a private session's context), `file:`, `chrome:`,
+  `devtools:` and `view-source:` pages, downloads outside `<run>/transfer`, and uploads of its own files. Uploads are
+  staged in `<run>/transfer/uploads` (group agent) and copied again into `<run>/sealed` (its own) before Chromium sees
+  them.
+- Logs: `state/browserd.log` (the broker's start), `<run>/chrome.log` (Chromium).
+- Tests: `test/browserd-test.mjs` (unit), `test/isolation.container.sh` (a 0.4.11 container: upgrade, uid, no
+  port, refusals).
 
 ## Files
 

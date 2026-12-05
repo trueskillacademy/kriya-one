@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { agentPorts, freePort, killPidFile, tmpDir } from './harness.ts';
+import { connectUrl, placement } from '../tools/web-browser/lib/sockcdp.mjs';
 
 // Secure dictation in the panel (web/dictate.js) end to end: a real agent server with the web-browser tool (its MCP
 // server driven as the master would, its own headless Chromium), a fake speech-to-text service by explicit URL, and the
@@ -62,15 +63,14 @@ async function device(dark = false) {
 }
 const shot = async (page: Page, name: string) => SHOTS && page.screenshot({ path: path.join(SHOTS, name) });
 
-/** The value of a field in the tool's own Chromium (its CDP port and the session's tab). */
+/** The value of a field in the tool's own Chromium (through its broker's socket, SEC1, and the session's tab). */
 async function fieldValue(id: string) {
   const st = path.join(HOME, 'tool-data', 'web-browser');
-  const port = Number(fs.readFileSync(path.join(st, 'profile', 'DevToolsActivePort'), 'utf8').split('\n')[0]);
   const tab = JSON.parse(fs.readFileSync(path.join(st, 'sessions', 'main.json'), 'utf8')).id;
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${tab}`);
+  const ws: any = connectUrl(placement(st).socket, `kriya-browser:page/${tab}`);
   await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)));
   const out = await new Promise<any>((r) => {
-    ws.onmessage = (e) => r(JSON.parse(String(e.data)));
+    ws.onmessage = (e: { data: string }) => r(JSON.parse(String(e.data)));
     ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `document.getElementById(${JSON.stringify(id)}).value`, returnByValue: true } }));
   });
   ws.close();

@@ -1,12 +1,13 @@
-// Downloads: Chromium saves every download (Browser.setDownloadBehavior allowAndName, so under its GUID) into
-// <DOWNLOAD_DIR>/.incoming; on completion it is moved to <DOWNLOAD_DIR>/<session>/<original name> (" (2)" when taken)
+// Downloads: Chromium saves every download (Browser.setDownloadBehavior allowAndName, so under its GUID) into the
+// broker's transfer folder (<run>/transfer/incoming, lib/browserd.mjs: the only place it may write downloads; with the
+// browser isolated it is kriya-browser's, group agent); on completion it is moved to <DOWNLOAD_DIR>/<session>/<original name> (" (2)" when taken)
 // and logged to state/downloads.jsonl. Each process that drives the browser (the master's and the workers' MCP
 // servers, the canvas backend) holds a browser connection and handles the events; the first to claim a finished file
 // (an atomic rename) moves it. Chromium resets the behaviour when a connection that set it closes, so it is set again
 // before every verb (a reset in between only means the file lands in ~/Downloads first: it is moved all the same).
 import fs from 'node:fs';
 import path from 'node:path';
-import { STATE, TOOL_DIR, browserCdp, sessionOf } from './browser.mjs';
+import { STATE, TOOL_DIR, browserCdp, sessionOf, where } from './browser.mjs';
 import { privateContexts } from './private.mjs';
 
 function manifestEnv(name) {
@@ -15,7 +16,7 @@ function manifestEnv(name) {
 const conf = process.env.DOWNLOAD_DIR || manifestEnv('DOWNLOAD_DIR');
 // "state/…" means the tool's data folder (STATE), which is outside the read-only tool folder in the agent image.
 export const DOWNLOAD_DIR = !conf ? path.join(STATE, 'downloads') : /^state(\/|$)/.test(conf) ? path.join(STATE, conf.slice(6)) : path.resolve(TOOL_DIR, conf);
-const INCOMING = path.join(DOWNLOAD_DIR, '.incoming');
+const INCOMING = path.join(where().run, 'transfer', 'incoming');
 const LOG = path.join(STATE, 'downloads.jsonl');
 
 export const size = (n) => (n == null ? '?' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -38,6 +39,8 @@ function place(src, session, name) {
   for (let i = 1; i < 1000; i++) {
     const dest = path.join(dir, i === 1 ? name : `${stem} (${i})${ext}`);
     try {
+      // Chromium's own file (another user when isolated): a copy, so the result is ours, not kriya-browser's.
+      if (fs.statSync(claim).uid !== process.getuid()) throw Object.assign(new Error('not ours'), { code: 'EPERM' });
       fs.linkSync(claim, dest);
     } catch (e) {
       if (e.code === 'EEXIST') continue;
@@ -66,7 +69,7 @@ export class Downloads {
       b.on('Browser.downloadWillBegin', (p) => this.begin(p));
       b.on('Browser.downloadProgress', (p) => this.progress(p).catch(() => {}));
     }
-    fs.mkdirSync(INCOMING, { recursive: true });
+    try { fs.mkdirSync(INCOMING, { recursive: true }); } catch {} // the broker makes it (kriya-browser's when isolated)
     await b.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: INCOMING, eventsEnabled: true }, 5000);
     // Private sessions' contexts (lib/private.mjs) have their own behaviour; their files land in the session folder too.
     for (const browserContextId of privateContexts()) await b.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: INCOMING, eventsEnabled: true, browserContextId }, 5000).catch(() => {});

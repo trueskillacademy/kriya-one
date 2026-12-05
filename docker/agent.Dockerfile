@@ -114,10 +114,16 @@ RUN set -e; arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
 # environment it chose through sudo's own (--preserve-env, so SETENV; never on a command line: server/safeenv.ts). `agent` may sudo only `upa-install apt|list` (no root shell: root
 # could read the secrets).
 ARG SERVER_UID=990
+# `kriya-browser` (BROWSER_UID, primary group agent) runs the web browser's Chromium (SEC1 part 3,
+# tools/web-browser/lib/browserd.mjs): its profile (cookies, logins) is kriya-browser's 0700 and Chromium has no
+# debugging port, only a pipe held by the broker. `agent` may start exactly that broker as it (no environment, no
+# shell); docker/browser-user moves a 0.4.11 profile over on start.
+ARG BROWSER_UID=991
 RUN (userdel -r ubuntu 2>/dev/null || true) \
  && groupadd -g ${AGENT_GID} agent \
  && useradd -m -u ${AGENT_UID} -g ${AGENT_GID} -s /bin/bash agent \
  && useradd -r -M -d /home/agent -u ${SERVER_UID} -g ${AGENT_GID} -s /usr/sbin/nologin upa \
+ && useradd -r -M -d /var/lib/kriya-browser -u ${BROWSER_UID} -g ${AGENT_GID} -s /usr/sbin/nologin kriya-browser \
  && printf '%s\n' \
       'agent ALL=(root) NOPASSWD: /opt/upa/docker/upa-install apt *, /usr/local/bin/upa-install apt *, /opt/upa/docker/upa-install list, /usr/local/bin/upa-install list' \
       > /etc/sudoers.d/upa-install \
@@ -125,14 +131,19 @@ RUN (userdel -r ubuntu 2>/dev/null || true) \
       'Defaults:upa !use_pty, !lecture, !pam_session, !syslog, umask=0002, umask_override' \
       'upa ALL=(agent) NOPASSWD:SETENV: /usr/bin/env' \
       > /etc/sudoers.d/upa-server \
- && chmod 440 /etc/sudoers.d/upa-install /etc/sudoers.d/upa-server \
+ && printf '%s\n' \
+      'Defaults>kriya-browser !use_pty, !lecture, !pam_session, !syslog, env_reset' \
+      'agent ALL=(kriya-browser) NOPASSWD: /opt/upa/tools/web-browser/bin/kriya-browserd' \
+      > /etc/sudoers.d/kriya-browser \
+ && chmod 440 /etc/sudoers.d/upa-install /etc/sudoers.d/upa-server /etc/sudoers.d/kriya-browser \
  && visudo -c \
  && install -d -o upa -g root -m 0700 /run/upa \
+ && install -d -o kriya-browser -g ${AGENT_GID} -m 0750 /var/lib/kriya-browser \
  && chown upa:root /run && chmod 0700 /run
 
 COPY --from=deps /opt/upa/node_modules /opt/upa/node_modules
 COPY . /opt/upa
-RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/bin/* \
+RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/docker/browser-user /opt/upa/tools/web-browser/bin/kriya-browserd /opt/upa/bin/* \
  && ln -s /opt/upa/docker/upa-install /usr/local/bin/upa-install \
  && ln -s /opt/upa/bin/upa /usr/local/bin/upa
 
