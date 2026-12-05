@@ -25,7 +25,10 @@ type Policy struct {
 	ReadOnly []string `json:"readOnly"`
 	// Read-write roots for every session (tmp, package caches); the session's own come from KRIYA_JAIL_RW.
 	ReadWrite []string `json:"readWrite"`
-	Env       struct {
+	// Folders an engine's shell writes for itself inside a hidden folder (Claude Code's shell snapshots, written and
+	// sourced by the jailed shell only): read-write although hidden around them; real folders only, never links.
+	EngineScratch []string `json:"engineScratch"`
+	Env           struct {
 		Drop        []string `json:"drop"`
 		DropPrefix  []string `json:"dropPrefix"`
 		DropPattern string   `json:"dropPattern"`
@@ -47,6 +50,7 @@ type Plan struct {
 	Hide     []string
 	RO       []string
 	RW       []string
+	Scratch  []string
 	Net      string // allowlist | full
 	Hosts    []string
 	DenyPort map[int]bool
@@ -162,6 +166,13 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 		}
 	}
 	pl.RW = uniq(rw)
+	for _, d := range expandAll(p.EngineScratch, env) {
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
+			if r, err := filepath.EvalSymlinks(d); err == nil && r == d {
+				pl.Scratch = append(pl.Scratch, d)
+			}
+		}
+	}
 	return pl
 }
 

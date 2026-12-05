@@ -96,6 +96,9 @@ func rules(pl *Plan, abi int) []llRule {
 	for _, p := range pl.RW {
 		add(p, rw)
 	}
+	for _, p := range pl.Scratch {
+		out = append(out, llRule{p, rw})
+	}
 	add("/dev", ro|(llWriteFile&fsAll(abi))|(llIoctlDev&fsAll(abi)))
 	add("/proc", ro|(llWriteFile&fsAll(abi)))
 	return out

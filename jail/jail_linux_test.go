@@ -270,3 +270,25 @@ func TestCanaryReadRaisesAnAlert(t *testing.T) {
 		t.Fatalf("no alert: %q", l)
 	}
 }
+
+// Claude Code's shell snapshots: written and sourced by the jailed shell, inside the hidden ~/.claude.
+func TestEngineScratchInsideHiddenFolder(t *testing.T) {
+	w := newWorld(t, "full")
+	snap := w.home + "/.claude/shell-snapshots"
+	_ = os.MkdirAll(snap, 0o700)
+	b, _ := os.ReadFile(w.policy)
+	var pol map[string]any
+	_ = json.Unmarshal(b, &pol)
+	pol["engineScratch"] = []string{"${HOME}/.claude/shell-snapshots"}
+	nb, _ := json.Marshal(pol)
+	_ = os.WriteFile(w.policy, nb, 0o644)
+	if out, err := w.jailed(t, "echo 'f(){ :; }' > "+snap+"/snapshot-bash.sh && . "+snap+"/snapshot-bash.sh && echo ok"); err != nil || !strings.Contains(out, "ok") {
+		t.Fatalf("snapshot: %v %q", err, out)
+	}
+	if out, err := w.jailed(t, "cat "+w.home+"/.claude/.credentials.json"); err == nil {
+		t.Fatalf("credentials readable beside the snapshots: %q", out)
+	}
+	if out, err := w.jailed(t, "mv "+snap+"/snapshot-bash.sh "+w.home+"/.claude/settings.json"); err == nil {
+		t.Fatalf("moved a file into ~/.claude: %q", out)
+	}
+}

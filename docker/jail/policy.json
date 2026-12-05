@@ -15,6 +15,7 @@
   ],
   "readOnly": ["/"],
   "readWrite": ["/tmp", "/var/tmp", "/dev/shm", "${HOME}/.npm", "${HOME}/.cache"],
+  "engineScratch": ["${HOME}/.claude/shell-snapshots"],
   "env": {
     "drop": ["UPA_TOKEN", "KRIYA_ENGINE_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "UPA_PASSWORD", "UPA_SSO_KEY",
              "UPA_LAUNCHPAD_TOKEN", "UPA_INBOUND_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
