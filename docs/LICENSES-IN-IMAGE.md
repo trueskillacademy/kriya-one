@@ -504,7 +504,7 @@ it); the copyright file is authoritative.
 | `libzstd1` | 1.5.5+dfsg2-2build1.1 | `libzstd` | 1.5.5+dfsg2-2build1.1 | BSD-3-clause, GPL-2, zlib, Expat |
 | `libzvbi-common` | 0.2.42-2 | `zvbi` | 0.2.42-2 | GPL-2+, BSD-2-Clause, LGPL-2+, LGPL-2.1+, GPL-2, MIT, BSD-3-Clause |
 | `libzvbi0t64` | 0.2.42-2 | `zvbi` | 0.2.42-2 | GPL-2+, BSD-2-Clause, LGPL-2+, LGPL-2.1+, GPL-2, MIT, BSD-3-Clause |
-| `linux-libc-dev` | 6.8.0-151.151 | `linux` | 6.8.0-151.151 | GPL |
+| `linux-libc-dev` | 6.8.0-155.155 | `linux` | 6.8.0-155.155 | GPL |
 | `login` | 1:4.13+dfsg1-4ubuntu3.2 | `shadow` | 1:4.13+dfsg1-4ubuntu3.2 | BSD-3-clause, GPL-1, GPL-2+, public-domain |
 | `logsave` | 1.47.0-2.4~exp1ubuntu4.1 | `e2fsprogs` | 1.47.0-2.4~exp1ubuntu4.1 | GPL-2, LGPL-2, BSD-3-Clause, Apache-2, ISC, GPL, MIT-US-export, Kazlib, … (10) |
 | `lto-disabled-list` | 47 | `lto-disabled-list` | 47 | GPL-2+ |
