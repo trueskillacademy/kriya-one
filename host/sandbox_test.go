@@ -182,7 +182,7 @@ func TestGuardBwrapArgs(t *testing.T) {
 	for _, want := range []string{"--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind-try /usr /usr", "--tmpfs /tmp",
 		"--tmpfs " + f.home, "--ro-bind-try " + filepath.Join(f.home, "ref"), "--bind-try " + f.folder + " " + f.folder,
 		"--bind-try " + f.state + " " + f.state, "--remount-ro " + f.home, "--seccomp 3",
-		"--bind " + pl.Sock + " /run/kriya-guard.sock", "guard-bridge /run/kriya-guard.sock 3128 -- claude -p"} {
+		"--bind " + pl.Sock + " /tmp/.kriya-guard.sock", "guard-bridge /tmp/.kriya-guard.sock 3128 -- claude -p"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("bwrap args lack %q:\n%s", want, a)
 		}
