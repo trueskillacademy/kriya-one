@@ -1,0 +1,45 @@
+{
+  "_doc": "SEC1 command jail (jail/, kriya-jail): what a command an agent runs may touch. Folders, not file names. Read-only: everything not hidden. Read-write: these plus the session's own folders (KRIYA_JAIL_RW, set by the server). Hidden: no access at all, even inside a read-write folder. Root's file in the image (/opt/upa/jail/policy.json); the jail never reads one a command could write.",
+  "hide": [
+    "${HOME}/.claude", "${HOME}/.claude.json", "${HOME}/.claude.json.backup",
+    "${HOME}/.codex", "${HOME}/.gemini", "${HOME}/.antigravity", "${HOME}/.config/antigravity",
+    "${HOME}/.config/opencode", "${HOME}/.local/share/opencode", "${HOME}/.local/state/opencode",
+    "${HOME}/.pi", "${HOME}/.qwen",
+    "${HOME}/.ssh", "${HOME}/.gnupg", "${HOME}/.password-store", "${HOME}/.kriya-host", "${HOME}/.kriya-hosts",
+    "${HOME}/.config/gh", "${HOME}/.git-credentials", "${HOME}/.netrc", "${HOME}/.npmrc", "${HOME}/.yarnrc.yml",
+    "${HOME}/.docker", "${HOME}/.kube", "${HOME}/.config/gcloud", "${HOME}/.azure", "${HOME}/.config/code-server",
+    "${HOME}/.local/share/code-server/User/globalStorage", "${HOME}/.local/share/keyrings", "${HOME}/.pki",
+    "${HOME}/.mozilla", "${HOME}/.config/chromium", "${HOME}/.config/google-chrome",
+    "${UPA_HOME}/.one", "${UPA_HOME}/state", "${UPA_HOME}/tool-data", "${UPA_HOME}/.provision",
+    "${UPA_HOME}/master/memory", "/run", "/var/run", "/root"
+  ],
+  "readOnly": ["/"],
+  "readWrite": ["/tmp", "/var/tmp", "/dev/shm", "${HOME}/.npm", "${HOME}/.cache"],
+  "env": {
+    "drop": ["UPA_TOKEN", "KRIYA_ENGINE_KEY", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "UPA_PASSWORD", "UPA_SSO_KEY",
+             "UPA_LAUNCHPAD_TOKEN", "UPA_INBOUND_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+             "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "SSH_AUTH_SOCK", "TMUX", "TMUX_PANE", "VSCODE_IPC_HOOK_CLI", "UPA_SECRETS_FILE", "KRIYA_ONE_VAULT_KEY_FILE"],
+    "dropPrefix": ["UPA_SERVICE_", "AWS_", "AZURE_", "LP_"],
+    "dropPattern": "(?i)(TOKEN|SECRET|PASSW|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH|COOKIE|_KEY$|^KEY$)",
+    "keep": []
+  },
+  "net": {
+    "mode": "allowlist",
+    "hosts": [
+      "api.anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "*.claude.com",
+      "api.openai.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com",
+      "generativelanguage.googleapis.com", "*.googleapis.com", "accounts.google.com",
+      "getkriya.in", "*.getkriya.in",
+      "registry.npmjs.org", "*.npmjs.org", "*.npmjs.com", "registry.yarnpkg.com", "*.yarnpkg.com",
+      "pypi.org", "files.pythonhosted.org", "*.pythonhosted.org",
+      "proxy.golang.org", "sum.golang.org", "storage.googleapis.com",
+      "crates.io", "*.crates.io", "static.rust-lang.org",
+      "github.com", "*.github.com", "*.githubusercontent.com", "ghcr.io", "*.ghcr.io",
+      "deb.debian.org", "security.debian.org", "deb.nodesource.com",
+      "cdn.jsdelivr.net", "unpkg.com", "esm.sh"
+    ],
+    "denyLocalPorts": [7800, 7900]
+  },
+  "canary": "${HOME}/.aws/credentials",
+  "canaryMarker": "${HOME}/.aws/.kriya-canary"
+}
