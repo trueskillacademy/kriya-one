@@ -116,7 +116,7 @@ function toolLine(t: { slug: string; source: string; description: string; summar
 }
 
 function toolsSection(setup: Setup | null) {
-  const all = listTools().filter((t) => !t.error);
+  const all = listTools().filter((t) => !t.error && t.master !== false); // a worker-only tool (web-devtools) is not the master's to call
   const shown = all.filter((t) => toolApplies(t.slug, setup));
   const later = all.filter((t) => !toolApplies(t.slug, setup));
   return `## Tools

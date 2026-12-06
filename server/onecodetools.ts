@@ -12,7 +12,7 @@ import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { asSessionUser } from './safeenv.ts';
 import { beforeStartCheck } from './toolguard.ts';
-import { loadTools } from './tools.ts';
+import { loadTools, setOptIn } from './tools.ts';
 
 // Kriya One: code tools (item 3, docs/kriya-one/CODE-TOOLS.md), each a setting in Settings → Code & files.
 // - Graphviz: in the image (docker/one.Dockerfile); the setting only says whether the master's CLAUDE.md tells it to
@@ -36,6 +36,10 @@ import { loadTools } from './tools.ts';
 // - Nothing waits on gortex: code_graph_track answers at once (gortex indexes in the background), boot reconciles in
 //   the background, the card reads cached state, and the tool's MCP server is a proxy (gortexproxy.mjs) that answers
 //   "warming up / unavailable" at once when the daemon is down or slow.
+//
+// - Web DevTools (DT1, 0.4.14: tools/web-devtools, Google's chrome-devtools-mcp, Apache-2.0, in the image): a clean
+//   test Chromium with DevTools for the web apps workers build. Off by default; "workers" puts it in workers'
+//   sessions (never the master's: its ~30 tools' schemas cost every session tokens, and the master delegates web work).
 
 // The pinned release (update all three together; sha256 from the release's checksums.txt, cosign-signed).
 export const GORTEX_VERSION = '0.64.11';
@@ -61,6 +65,7 @@ const EXCLUDES_V = 1;
 /** The model whose prices turn the tokens gortex saved into dollars (gortex's own price table). */
 export const SAVINGS_MODEL = 'claude-opus-5';
 
+export type DevtoolsMode = 'off' | 'workers';
 const num = (v: string | undefined, d: number) => (Number(v) > 0 ? Number(v) : d);
 let maxFilesOverride: number | null = null;
 /** The daemon's memory: GOMEMLIMIT (Go's soft limit: it collects harder near it) and the hard limit (killed above). */
@@ -71,13 +76,16 @@ export const limits = () => ({
 });
 
 type Repo = { path: string; remote: string | null; addedAt: string; by: 'user' | 'upgrade' };
-type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; tracked: string[]; repos: Repo[]; dropped: string[]; excludesV: number };
+type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; devtools: DevtoolsMode; tracked: string[]; repos: Repo[]; dropped: string[]; excludesV: number };
 type Store = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 type Phase = 'idle' | 'downloading' | 'verifying' | 'unpacking' | 'starting' | 'ready' | 'error';
 type RepoRow = { path: string; name: string; indexed: boolean; stale: boolean; lastIndexed: string | null; by?: Repo['by']; error?: string | null };
 
 const FILE = 'codetools.json';
-const fresh = (): State => ({ graphviz: true, gortex: false, gortexEmbeddings: false, tracked: [], repos: [], dropped: [], excludesV: 0 });
+const fresh = (): State => ({ graphviz: true, gortex: false, gortexEmbeddings: false, devtools: 'off', tracked: [], repos: [], dropped: [], excludesV: 0 });
+export const DEVTOOLS_SLUG = 'web-devtools';
+/** = package.json's chrome-devtools-mcp and tools/web-devtools/lib/policy.mjs (test/webdevtools.test.ts checks). */
+export const DEVTOOLS_MCP_VERSION = '1.15.0';
 
 export class CodeToolsError extends Error {
   status: number;
@@ -121,6 +129,7 @@ export const _clearCaches = () => void ((reposCache = null), (savingsCache = nul
 /** Tests: back to the start. */
 export function _reset() {
   st = fresh();
+  setOptIn(DEVTOOLS_SLUG, false);
   store = null;
   install = { phase: 'idle', bytes: 0, total: null, error: null, running: null };
   reposCache = null;
@@ -746,6 +755,21 @@ export async function setGortex(on: unknown): Promise<{ note: string }> {
   return { note: 'gortex is off: new sessions don’t get its tool; its daemon stopped (the download is kept).' };
 }
 
+/** Web DevTools (tools/web-devtools): off, or in workers' sessions. */
+export function setDevtools(mode: unknown) {
+  const m = mode === true ? 'workers' : mode === false ? 'off' : mode;
+  if (m !== 'off' && m !== 'workers') throw new CodeToolsError('Web DevTools is off or workers');
+  st.devtools = m;
+  save();
+  setOptIn(DEVTOOLS_SLUG, m === 'workers');
+  return {
+    note:
+      m === 'workers'
+        ? 'Web DevTools is on for workers: new workers get a clean test browser with Chrome DevTools (traces, console, network) for the web apps they build.'
+        : 'Web DevTools is off: new workers don’t get it.',
+  };
+}
+
 export function setGraphviz(on: unknown) {
   if (typeof on !== 'boolean') throw new CodeToolsError('Graphviz is on or off (true or false)');
   st.graphviz = on;
@@ -996,6 +1020,10 @@ export function codeToolsSection(): string {
         : '- **Code knowledge graph (gortex)**: on, but no repo is selected yet: the user picks the repos it indexes in Settings → Code & files → Code tools → Repos gortex indexes.',
     );
   }
+  if (st.devtools === 'workers')
+    lines.push(
+      '- **Web DevTools (the `web-devtools` tool, workers only)**: a worker building or checking a web app gets a clean test Chromium with Chrome DevTools (performance traces with LCP/CLS, console errors, network requests, Lighthouse, slow CPU/network/phone emulation) on its localhost dev server. Tell workers on web apps, and release checks of one, to audit the page with it and report the numbers. It is not the user\'s browser: for the user\'s sites use web-browser.',
+    );
   return lines.length ? `## Code tools\n\n${lines.join('\n')}\n\n` : '';
 }
 
@@ -1004,6 +1032,7 @@ export function codeToolsSection(): string {
 const CAT = 'code';
 registerOneSetting({ key: 'codetools.graphviz', category: CAT, title: 'Diagrams with Graphviz', shape: 'on | off', approval: 'none', get: () => st.graphviz, set: (v) => setGraphviz(v === 'on' ? true : v === 'off' ? false : v) });
 registerOneSetting({ key: 'codetools.gortex', category: CAT, title: 'Code knowledge graph (gortex): downloads and runs a program', shape: 'on | off', approval: 'ask', get: () => st.gortex, set: (v) => setGortex(v === 'on' ? true : v === 'off' ? false : v) });
+registerOneSetting({ key: 'codetools.devtools', category: CAT, title: 'Web DevTools for workers (a clean test browser with Chrome DevTools)', shape: 'off | workers', approval: 'ask', get: () => st.devtools, set: (v) => setDevtools(v === 'on' ? 'workers' : v) });
 registerOneSetting({ key: 'codetools.gortexEmbeddings', category: CAT, title: 'gortex uses my embedding service for code search', shape: 'on | off', approval: 'ask', get: () => st.gortexEmbeddings, set: (v) => setGortexEmbeddings(v === 'on' ? true : v === 'off' ? false : v) });
 
 export function init(s: Store) {
@@ -1017,6 +1046,7 @@ export function init(s: Store) {
     gortexEmbeddings: saved.gortexEmbeddings === true,
     excludesV: typeof saved.excludesV === 'number' ? saved.excludesV : 0,
     dropped: Array.isArray(saved.dropped) ? saved.dropped.filter((x): x is string => typeof x === 'string') : [],
+    devtools: saved.devtools === 'workers' ? 'workers' : 'off',
   };
   if (Array.isArray(saved.repos)) {
     st.repos = saved.repos
@@ -1036,15 +1066,17 @@ export function init(s: Store) {
   st.tracked = st.repos.map((r) => r.path);
   // On at the last start: the tool and the daemon again (the download is there; a missing one is fetched again).
   if (st.gortex) void bringUp();
+  setOptIn(DEVTOOLS_SLUG, st.devtools === 'workers');
 }
 
 /** The summary for the settings page (one.ts view()). */
-export const view = () => ({ graphviz: st.graphviz, gortex: st.gortex, installed: installed(), phase: install.phase, tracked: st.repos.length });
+export const view = () => ({ graphviz: st.graphviz, devtools: st.devtools, gortex: st.gortex, installed: installed(), phase: install.phase, tracked: st.repos.length });
 
 export async function cardView() {
   const e = embedding();
   return {
     graphviz: { on: st.graphviz, ...(await dotVersion()) },
+    devtools: { mode: st.devtools, version: DEVTOOLS_MCP_VERSION },
     gortex: {
       on: st.gortex,
       version: release.version,
@@ -1075,6 +1107,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const b = await ctx.readJson(req);
       const notes: string[] = [];
       if (b.graphviz !== undefined) notes.push(setGraphviz(b.graphviz).note);
+      if (b.devtools !== undefined) notes.push(setDevtools(b.devtools).note);
       if (b.gortex !== undefined) notes.push((await setGortex(b.gortex)).note);
       if (b.gortexEmbeddings !== undefined) notes.push((await setGortexEmbeddings(b.gortexEmbeddings)).note);
       return ctx.json(res, 200, { notes, state: await cardView() }), true;

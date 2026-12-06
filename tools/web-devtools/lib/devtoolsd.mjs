@@ -1,0 +1,111 @@
+// devtoolsd: starts chrome-devtools-mcp for one session (DT1). In the image it runs as `kriya-devtools` inside the
+// jail (bin/kriya-devtoolsd, the one command `agent` may run as that user); stdin/stdout are the MCP channel the
+// relay (mcp.mjs) holds. Each session gets its own folder /var/lib/kriya-devtools/s-<key>: home and tmp (0700, the
+// throwaway Chromium profile is made in tmp by --isolated and deleted when the browser closes) and files (0755:
+// screenshots and traces the session asked to save, readable by the session; kept a day). Nothing is taken from the
+// caller but the session key. Without that user (a dev checkout) it runs as the caller, in its temp folder.
+//
+//   node lib/devtoolsd.mjs <session key>
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serverArgs, serverEnv } from './policy.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const ISOLATED_ROOT = '/var/lib/kriya-devtools';
+export const HEADLESS_SHELL = '/usr/local/bin/chromium-headless-shell';
+const KEEP_FILES_MS = 24 * 3600_000;
+
+/** A root-owned file nobody else can change, in root-owned folders (strict: no program of the caller's choice). */
+function trusted(exe) {
+  try {
+    let p = fs.realpathSync(exe);
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.uid !== 0 || st.mode & 0o022) return false;
+    for (p = path.dirname(p); ; p = path.dirname(p)) {
+      const d = fs.statSync(p);
+      if (d.uid !== 0 || d.mode & 0o022) return false;
+      if (p === '/') return true;
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** chrome-devtools-mcp's entry: the image's node_modules, else the checkout's. */
+export function serverEntry() {
+  const rel = 'chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js';
+  for (const nm of ['/opt/upa/node_modules', path.resolve(HERE, '../../../node_modules')]) {
+    const p = path.join(nm, rel);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+/** Session folders older than a day (their server long gone): removed, in the background. */
+async function sweep(root) {
+  const now = Date.now();
+  for (const d of await fs.promises.readdir(root).catch(() => [])) {
+    if (!d.startsWith('s-')) continue;
+    const p = path.join(root, d);
+    const st = await fs.promises.lstat(p).catch(() => null);
+    if (st?.isDirectory() && now - st.mtimeMs > KEEP_FILES_MS) await fs.promises.rm(p, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function main() {
+  const die = (m) => {
+    process.stderr.write(`web-devtools: ${m}\n`);
+    process.exit(2);
+  };
+  const key = String(process.argv[2] || '');
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) die('a session key ([a-z0-9-]) is the one argument');
+  const strict = process.env.WEB_DEVTOOLS_STRICT === '1';
+  const root = strict ? ISOLATED_ROOT : process.env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${process.getuid()}`);
+  if (strict) {
+    let st;
+    try {
+      st = fs.statSync(root);
+    } catch {
+      die(`no ${root} (the image makes it)`);
+    }
+    if (st.uid !== process.getuid()) die(`${root} is not this user's`);
+  } else fs.mkdirSync(root, { recursive: true, mode: 0o711 });
+  const dir = path.join(root, `s-${key}`);
+  try {
+    fs.mkdirSync(dir, { mode: 0o711 });
+  } catch (e) {
+    if (e.code !== 'EEXIST' || fs.lstatSync(dir).uid !== process.getuid() || !fs.lstatSync(dir).isDirectory()) die(`can't make ${dir}: ${e.message}`);
+  }
+  const home = path.join(dir, 'home'), tmp = path.join(dir, 'tmp'), files = path.join(dir, 'files');
+  for (const [d, m] of [[home, 0o700], [tmp, 0o700], [files, 0o755]]) {
+    fs.mkdirSync(d, { recursive: true });
+    fs.chmodSync(d, m);
+  }
+  // Playwright's headless shell (in the image beside Chromium): full Chromium's process-singleton needs a new unix
+  // socket, which the jail's seccomp filter refuses; the shell has none and renders and traces the same.
+  const cands = strict ? [HEADLESS_SHELL] : [process.env.WEB_DEVTOOLS_CHROMIUM, HEADLESS_SHELL, process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'].filter(Boolean);
+  const exe = cands.find((c) => fs.existsSync(c) && (!strict || trusted(c)));
+  if (!exe) die(`no Chromium${strict ? ' (a root-owned one)' : ''} among ${cands.join(', ')}`);
+  const entry = serverEntry();
+  if (!entry) die('chrome-devtools-mcp is not installed (npm ci)');
+  void sweep(root);
+  process.umask(0o022);
+  const child = spawn(process.execPath, serverArgs({ entry, exe, workspace: files }), {
+    stdio: 'inherit',
+    cwd: files,
+    env: serverEnv({ home, tmp, base: process.env }),
+  });
+  const done = (code) => {
+    // The throwaway profile goes with the browser (--isolated); what's left of tmp and home goes now, files stay a day.
+    for (const d of [tmp, home]) fs.rmSync(d, { recursive: true, force: true });
+    process.exit(code ?? 0);
+  };
+  child.on('exit', (code, sig) => done(code ?? (sig ? 1 : 0)));
+  child.on('error', (e) => die(e.message));
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill(s));
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

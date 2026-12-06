@@ -1,4 +1,4 @@
-// Kriya One settings → Code & files (workstream D): the Code tools card (Graphviz, gortex: server/onecodetools.ts,
+// Kriya One settings → Code & files (workstream D): the Code tools card (Graphviz, Web DevTools, gortex: server/onecodetools.ts,
 // /api/one/codetools*) and the File search card (server/onefilesearch.ts, /api/one/files*). Each card loads its own
 // data and refreshes itself while something runs (a download, an index pass).
 import { confirm } from '../../kit/kit.js';
@@ -149,6 +149,13 @@ export function codeToolsCard() {
           ? choice({ name: 'gortex-embeddings', checked: g.embeddings.on, disabled: !g.embeddings.service && !g.embeddings.on, title: 'Use my embedding service for code search', text: g.embeddings.service ? `gortex sends code snippets to ${g.embeddings.service.label} (${g.embeddings.service.model}) instead of its built-in word vectors.` : 'Needs an embedding service (Models & services).', onchange: set((on) => ({ gortexEmbeddings: on })) })
           : null,
         !g.on && g.installed ? h('div', { class: 'row' }, h('button', { type: 'button', name: 'remove-download', onclick: async (e) => (await confirm({ title: 'Remove the gortex download?', message: 'About 55 MB is freed. Turning gortex on again downloads it again.', ok: 'Remove', danger: true })) && act('/api/one/codetools/remove-download', {}, 'The gortex download is deleted.')(e) }, 'Remove download')) : null,
+        choice({
+          name: 'devtools',
+          checked: d.devtools?.mode === 'workers',
+          title: 'Web DevTools for workers',
+          text: `Workers building or checking a web app get Chrome DevTools on a clean test browser of its own: chrome-devtools-mcp ${d.devtools?.version ?? ''} (Google, Apache-2.0), in this image. Performance traces (LCP, CLS), console errors, network requests, Lighthouse, slow CPU, network and phone emulation, on pages of this machine only (their dev server). It has no logins, never sees your web browser, its profile or the vault, and runs as its own user in the command jail. Workers only, never the master (its ~30 tools would cost every chat tokens).`,
+          onchange: set((on) => ({ devtools: on ? 'workers' : 'off' })),
+        }),
         $m,
       ];
     },

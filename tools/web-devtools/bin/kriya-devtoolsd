@@ -1,0 +1,12 @@
+#!/bin/sh
+# The one command the session user `agent` may run as `kriya-devtools` (docker/agent.Dockerfile, sudoers): the
+# web-devtools test browser (DT1). sudo resets the environment; this sets the rest itself (env -i: nothing of the
+# caller's), and starts lib/devtoolsd.mjs in the command jail with the tool's own policy (jail-policy.json): the agent
+# folder, the homes, /shared, the vault key and the web browser's folder are hidden; it writes only
+# /var/lib/kriya-devtools. Its one argument is a session key ([a-z0-9-]); stdin/stdout are the MCP channel.
+exec env -i \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 TZ=UTC \
+  HOME=/var/lib/kriya-devtools UPA_HOME=/agent \
+  KRIYA_JAIL_POLICY=/opt/upa/tools/web-devtools/jail-policy.json KRIYA_JAIL_RW=/var/lib/kriya-devtools \
+  WEB_DEVTOOLS_STRICT=1 \
+  /opt/upa/jail/kriya-jail run -- /usr/local/bin/node /opt/upa/tools/web-devtools/lib/devtoolsd.mjs "$@"

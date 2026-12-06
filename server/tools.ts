@@ -21,6 +21,10 @@ export interface Manifest {
   /** Service kinds the tool uses (asr, tts, video, vision, other): it gets those endpoints and tokens, no others. */
   services?: string[];
   workers?: boolean;
+  /** false: never in the master's session (a worker-only tool, e.g. web-devtools). */
+  master?: boolean;
+  /** A built-in tool that loads only when a setting turns it on (setOptIn; e.g. Settings → Code & files → web-devtools). */
+  optIn?: boolean;
   /** Read-only: an untrusted worker (guard.ts) may keep it. */
   untrustedSafe?: boolean;
   /** Its canvas app's Content-Security-Policy additions (http.ts canvasCsp): origins for img-src / connect-src / media-src. */
@@ -40,6 +44,16 @@ export interface Tool extends Manifest {
 }
 
 let tools: Tool[] = [];
+/** The opt-in built-in tools that are turned on (their setting calls setOptIn). */
+const optedIn = new Set<string>();
+
+/** Turn an opt-in built-in tool on or off (and re-scan, so new sessions get it or not). */
+export function setOptIn(slug: string, on: boolean) {
+  if (on === optedIn.has(slug)) return;
+  if (on) optedIn.add(slug);
+  else optedIn.delete(slug);
+  loadTools();
+}
 
 function readTool(dir: string, source: Tool['source']): Tool | null {
   const file = path.join(dir, 'manifest.json');
@@ -66,6 +80,7 @@ export function loadTools(): Tool[] {
     for (const d of fs.readdirSync(root).sort()) {
       if (source === 'builtin' && config.tools !== 'all' && !config.tools.includes(d)) continue;
       const t = readTool(path.join(root, d), source);
+      if (t && source === 'builtin' && t.optIn && !optedIn.has(t.slug)) continue;
       if (t) found.set(t.slug, t);
     }
   }
@@ -134,6 +149,7 @@ export function mcpServersFor(token: string, which: 'all' | string[]): Record<st
   const out: Record<string, Record<string, unknown>> = {};
   for (const t of tools) {
     if (which !== 'all' && !which.includes(t.slug)) continue;
+    if (which === 'all' && t.master === false) continue;
     const e = stdioEntry(t, token, secrets);
     if (!e) continue;
     out[t.slug] = { type: 'stdio', ...e };

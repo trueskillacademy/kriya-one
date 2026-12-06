@@ -98,10 +98,10 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, gortex), searching your files by meaning, and what the assistant may do in VS Code.',
+    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, Web DevTools, gortex), searching your files by meaning, and what the assistant may do in VS Code.',
     hint: () => [`gortex ${S.codetools?.gortex ? 'on' : 'off'}`, `File search ${S.files?.on ? `on${S.files.files !== null && S.files.files !== undefined ? ` · ${plural(S.files.files, 'file')}` : ''}` : 'off'}`].join(' · '),
     cards: [
-      { key: 'codetools', title: 'Code tools', words: 'gortex graphviz dot diagram knowledge graph code intelligence mcp symbols callers repo track tokens', make: codeToolsCard },
+      { key: 'codetools', title: 'Code tools', words: 'gortex graphviz dot diagram knowledge graph code intelligence mcp symbols callers repo track tokens devtools chrome lighthouse performance trace lcp cls console network web app test browser', make: codeToolsCard },
       { key: 'filesearch', title: 'File search', words: 'semantic search files index embedding embeddinggemma gemma vector folders shared reindex pdf docx', make: fileSearchCard },
       { key: 'vscode', title: 'VS Code', words: 'vscode code-server editor debugger terminal type keystrokes commands code_run assistant', make: vscodeBridgeCard },
     ],
