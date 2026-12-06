@@ -87,7 +87,10 @@ fi
 kill $devsrv $panel 2>/dev/null
 
 # 4. The demo audit, as agent, through the real relay (sudo -n -u kriya-devtools bin/kriya-devtoolsd, the jail).
-( for _ in $(seq 1 240); do pgrep -a -f 'chrome-devtools-mcp|chrome-headless-shell ' | while read -r p rest; do echo "$(ps -o user:16= -p "$p") $p $rest"; done
+# A built image has no tools/*/test (.dockerignore): the audit script comes from the checkout at $SRC. It resolves the
+# tool from its own folder, so it goes next to the image's tool (the image's code is what runs).
+[ -f "$T/test/demo-audit.mjs" ] || { mkdir -p "$T/test" && cp "$SRC/tools/web-devtools/test/demo-audit.mjs" "$T/test/" && chmod -R a+rX "$T/test"; }
+( for _ in $(seq 1 240); do pgrep -a -f 'chrome-devtools-mcp|chrome-headless-shell ' | while read -r p rest; do u=$(ps -o user:16= -p "$p") && [ -n "$u" ] && echo "$u $p $rest"; done  # a process gone since pgrep has no user: skipped
     for p in $(pgrep -f 'chrome-headless-shell '); do echo "ST $p $(grep -E 'NoNewPrivs|Seccomp:' /proc/"$p"/status 2>/dev/null | tr -s '\t\n' '  ')"; done >> /tmp/st.log
     sleep 0.5; done ) > /tmp/ps.log 2>&1 & watcher=$!
 cd /tmp && runuser -u agent -- env UPA_NODE_MODULES=/opt/upa/node_modules DEMO_VAULT="$VAULT" DEMO_PROFILE="$COOKIES" DEMO_TITLE="web-devtools demo audit (in the agent image, as agent; server and Chromium as kriya-devtools in the jail)" \
