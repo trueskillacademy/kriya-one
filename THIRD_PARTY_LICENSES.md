@@ -19,6 +19,7 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `bytes` | 3.1.2 | MIT |
 | `call-bind-apply-helpers` | 1.0.2 | MIT |
 | `call-bound` | 1.0.4 | MIT |
+| `chrome-devtools-mcp` | 1.15.0 | Apache-2.0 (bundles its own dependencies: see below) |
 | `content-disposition` | 2.0.1 | MIT |
 | `content-type` | 1.0.5 | MIT |
 | `content-type` | 2.1.0 | MIT |
@@ -107,7 +108,17 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `zod` | 4.6.7 | MIT |
 | `zod-to-json-schema` | 3.25.2 | ISC |
 
-Summary: MIT × 83, ISC × 7, BSD-3-Clause × 2, BSD-2-Clause × 1, Apache-2.0 × 1. Dev-only: `typescript` (Apache-2.0), `@types/node` (MIT).
+Summary: MIT × 83, ISC × 7, BSD-3-Clause × 2, BSD-2-Clause × 1, Apache-2.0 × 2.
+
+**chrome-devtools-mcp** (Google, https://github.com/ChromeDevTools/chrome-devtools-mcp; the web-devtools tool,
+DT1) is one npm package with no dependencies of its own: it ships its dependencies bundled, unmodified, with their
+notices in `node_modules/chrome-devtools-mcp/out/Default/gen/src/third_party/THIRD_PARTY_NOTICES` (kept in the
+image) and its own `LICENSE` (Apache-2.0). Bundled: the MCP SDK, Puppeteer (`puppeteer-core`, `@puppeteer/browsers`),
+Chrome DevTools frontend code (`devtools-frontend`, `@paulirish/trace_engine`), Lighthouse and its parts, zod, yargs,
+ws and others: Apache-2.0, MIT, ISC, BSD-3-Clause, BSD-2-Clause, 0BSD, and **axe-core 4.14.0 under MPL-2.0**
+(file-level copyleft; shipped unmodified inside the Lighthouse bundle; its source: https://github.com/dequelabs/axe-core
+at v4.14.0). Installed only into the image's `node_modules` (about 11.6 MB); it runs only when the user turns Web
+DevTools on. Dev-only: `typescript` (Apache-2.0), `@types/node` (MIT).
 
 ## Bundled in this repository
 

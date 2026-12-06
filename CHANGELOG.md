@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Web DevTools for workers** (Settings → Code & files → Code tools, off by default): workers building or checking a
+  web app get Chrome DevTools on a clean test browser of their own (Google's chrome-devtools-mcp 1.15.0, Apache-2.0):
+  performance traces with LCP and CLS, console errors, network requests, Lighthouse, and slow CPU, network and phone
+  emulation, on their app's dev server. It has no logins, never sees your web browser, its profile or the vault, runs
+  as its own user in the command jail and reaches only this machine. The master doesn't get it (it would cost every
+  chat tokens); it gives web work to workers.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.
