@@ -7,7 +7,8 @@
 The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File
 search indexes only the folders you pick; gortex indexes only the repos you pick and can't use up the memory; Web
 DevTools for workers; Memory → Changes with Undo; themes that follow your system, with Light, Dark and two
-high-contrast themes; VS Code's terminal in the command jail; patched code-server and npm dependencies; no fixed limit
+high-contrast themes; VS Code's terminal in the command jail; commands reach the services you saved, plus extra hosts
+you list; an Effort per kind of worker; patched code-server and npm dependencies; no fixed limit
 on host workers; a Windows installer route without root Docker in WSL.
 
 ### The assistant stays responsive
