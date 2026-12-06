@@ -128,6 +128,11 @@ on host workers; a Windows installer route without root Docker in WSL.
   runs the Linux installer inside your WSL distro as your own Linux user, which uses rootless Docker there. Nothing
   runs as root in WSL. A Kriya One you installed this way before keeps working: updating, rolling back and
   uninstalling it use the engine it already has.
+- **The command jail's network settings survive an update.** `KRIYA_JAIL_HOSTS`, `KRIYA_JAIL_NET` and
+  `KRIYA_JAIL_PASS_ENV`, given in the environment when you run `install.sh` or `install.ps1` (or `kriya-one config` /
+  `update`), are now saved in `kriya-one.env` and passed to every new container, so an update, config or rollback
+  no longer drops them. Set one to empty to remove it. Nothing is copied from the old container itself, and
+  turning the jail off (`KRIYA_JAIL=off`) is never saved.
 
 ### Fixed
 

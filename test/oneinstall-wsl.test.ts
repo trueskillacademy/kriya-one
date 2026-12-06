@@ -58,10 +58,13 @@ if (args[0] === '--terminate') { st.running = false; done(0); }
 if (args[0] === '-e' && args[1] === 'sh' && args[3] === 'echo $WSL_DISTRO_NAME') done(st.enabled && st.distros.length ? 0 : 1, st.enabled ? st.distros[0] ?? '' : '');
 if (args[0] === '-d' && args[2] === '-e' && args[3] === 'true') done(st.enabled && st.distros.includes(args[1]) ? 0 : 1);
 if (args[0] === '-d' && args[2] === '-e' && args[3] === 'wslpath' && args[4] === '-a') done(st.distros.includes(args[1]) ? 0 : 1, '/mnt/c' + args[5]);
-if (args[0] === '-d' && args[2] === '-e' && args[3] === 'sh' && args[4] !== '-c') {
-  const f = args[4].startsWith('/mnt/c') ? args[4].slice(6) : args[4];
-  fs.appendFileSync(E.FAKE_WSL_SH_LOG, JSON.stringify({ distro: args[1], script: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null, args: args.slice(5) }) + '\\n');
-  console.log('fake install.sh in ' + args[1] + ': ' + args.slice(5).join(' '));
+// (-e env K=V ... sh SCRIPT: install.sh with KRIYA_JAIL_* in its environment, which wsl.exe doesn't carry across.)
+const envAt = args[0] === '-d' && args[2] === '-e' && args[3] === 'env' ? args.indexOf('sh', 4) : -1;
+const shArgs = envAt > 0 ? [...args.slice(0, 3), ...args.slice(envAt)] : args;
+if (shArgs[0] === '-d' && shArgs[2] === '-e' && shArgs[3] === 'sh' && shArgs[4] !== '-c') {
+  const f = shArgs[4].startsWith('/mnt/c') ? shArgs[4].slice(6) : shArgs[4];
+  fs.appendFileSync(E.FAKE_WSL_SH_LOG, JSON.stringify({ distro: shArgs[1], script: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null, args: shArgs.slice(5), env: envAt > 0 ? args.slice(4, envAt) : [] }) + '\\n');
+  console.log('fake install.sh in ' + shArgs[1] + ': ' + shArgs.slice(5).join(' '));
   done(Number(E.FAKE_INSTALL_SH_EXIT || 0));
 }
 const e = args.indexOf('-e');
@@ -113,7 +116,7 @@ after(() => {
   }
 });
 
-type Run = { code: number | null; out: string; wsl: string[][]; inWsl: string[][]; desktop: string[][]; home: string; sh: { distro: string; script: string | null; args: string[] }[] };
+type Run = { code: number | null; out: string; wsl: string[][]; inWsl: string[][]; desktop: string[][]; home: string; sh: { distro: string; script: string | null; args: string[]; env: string[] }[] };
 let n = 0;
 const lines = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
 /** One install.ps1 run "on Windows" in its own fake home and WSL. `desktop`: Docker Desktop's docker on PATH too. */
@@ -343,6 +346,12 @@ test('wsl (WIN4): WSL with a Linux distro, no Docker Desktop: install.sh inside 
   // install.sh keeps its options inside the distro: nothing on the Windows side but the route (install.cmd's state file).
   assert.ok(!fs.existsSync(path.join(r.home, 'Kriya', 'b', 'kriya-one.env')));
   assert.match(fs.readFileSync(path.join(kdir(r.home), 'install-state.txt'), 'utf8'), /^route=wsl$/m);
+  assert.deepEqual(run!.env, [], 'no KRIYA_JAIL_* given: none passed');
+  // JAIL-NET (0.4.14): KRIYA_JAIL_* given on Windows reach install.sh in the distro (it saves them there).
+  const j = install([...BASE, '-Name', 'bj', '-Port', String(port)], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', KRIYA_JAIL_HOSTS: '192.168.1.15:8197,*.example.org', KRIYA_JAIL_NET: '' } });
+  assert.equal(j.code, 0, j.out);
+  assert.deepEqual(j.sh[0]!.env, ['KRIYA_JAIL_NET=', 'KRIYA_JAIL_HOSTS=192.168.1.15:8197,*.example.org'], JSON.stringify(j.wsl));
+  assert.equal(j.sh[0]!.script, INSTALL_SH);
   // Its exit code is the installer's (install.sh's exit 3: admin steps first, inside Linux).
   const three = install([...BASE, '-Name', 'b3', '-Port', String(port)], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', FAKE_INSTALL_SH_EXIT: '3' } });
   assert.equal(three.code, 3, three.out);

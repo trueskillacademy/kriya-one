@@ -884,8 +884,29 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{
 
 # ---------------------------------------------------------------- the saved answers (~/Kriya/<name>/kriya-one.env)
 
+# The command jail's container settings (0.4.14): KRIYA_JAIL_NET (full or allowlist), KRIYA_JAIL_HOSTS (host[:port],
+# *.domain, comma separated) and KRIYA_JAIL_PASS_ENV (env names, comma separated). Given in a run's environment they
+# are saved in kriya-one.env and passed on every create; given empty, one is removed. Never read from the old
+# container: only what is saved. KRIYA_JAIL=off (the jail off) is deliberately not one of them: a one-off, not saved.
+jail_env_init() {
+  JAIL_NET="" JAIL_NET_SET="" JAIL_HOSTS="" JAIL_HOSTS_SET="" JAIL_PASS="" JAIL_PASS_SET=""
+  if [ -n "${KRIYA_JAIL_NET+x}" ]; then
+    case "$KRIYA_JAIL_NET" in ''|full|allowlist) ;; *) die "KRIYA_JAIL_NET must be full or allowlist (or empty to remove it)" ;; esac
+    JAIL_NET=$KRIYA_JAIL_NET JAIL_NET_SET=1
+  fi
+  if [ -n "${KRIYA_JAIL_HOSTS+x}" ]; then
+    case "$KRIYA_JAIL_HOSTS" in *[!A-Za-z0-9.:,*_\[\]-]*) die "KRIYA_JAIL_HOSTS: only host[:port] and *.domain, comma separated" ;; esac
+    JAIL_HOSTS=$KRIYA_JAIL_HOSTS JAIL_HOSTS_SET=1
+  fi
+  if [ -n "${KRIYA_JAIL_PASS_ENV+x}" ]; then
+    case "$KRIYA_JAIL_PASS_ENV" in *[!A-Za-z0-9_,]*|[0-9]*|*,[0-9]*) die "KRIYA_JAIL_PASS_ENV: only environment variable names, comma separated" ;; esac
+    JAIL_PASS=$KRIYA_JAIL_PASS_ENV JAIL_PASS_SET=1
+  fi
+  return 0
+}
+
 save_env() {
-  for _v in "$NAME" "$PORT" "$IMAGE" "$MEMORY" "$CPUS" "$KDIR" "$DISK" "$SHARES" "$NETWORK" "$BIND" "$DISPLAY_NAME" "$ACCENT" "$PUBLIC_URL" "$SHARED_DIR" "$DOCKER_NET" "$HTTPS" "$HTTPS_URL"; do
+  for _v in "$NAME" "$PORT" "$IMAGE" "$MEMORY" "$CPUS" "$KDIR" "$DISK" "$SHARES" "$NETWORK" "$BIND" "$DISPLAY_NAME" "$ACCENT" "$PUBLIC_URL" "$SHARED_DIR" "$DOCKER_NET" "$HTTPS" "$HTTPS_URL" "$JAIL_NET" "$JAIL_HOSTS" "$JAIL_PASS"; do
     case "$_v" in *'
 '*) die "a value has a line break" ;; esac
   done
@@ -916,6 +937,10 @@ save_env() {
       echo "KRIYA_ONE_VAULT_KEY_DIR=${VAULT_KEY_DIR:-}"
       # auto: tested on each recreate; yes: state, .one and the browser profile on Docker volumes; no: never.
       echo "KRIYA_ONE_VOLUMES=${VOLUMES:-auto}"
+      # The command jail's settings given by hand (only those set): see jail_env_init.
+      [ -z "$JAIL_NET" ] || echo "KRIYA_JAIL_NET=$JAIL_NET"
+      [ -z "$JAIL_HOSTS" ] || echo "KRIYA_JAIL_HOSTS=$JAIL_HOSTS"
+      [ -z "$JAIL_PASS" ] || echo "KRIYA_JAIL_PASS_ENV=$JAIL_PASS"
     } >"$ENVFILE.tmp"
   )
   chmod 600 "$ENVFILE.tmp"
@@ -951,6 +976,9 @@ load_env() {
       KRIYA_ONE_SHORTCUT) [ -n "${SHORTCUT:-}" ] || SHORTCUT=$_v ;;
       KRIYA_ONE_VAULT_KEY_DIR) [ -n "${VAULT_KEY_DIR:-}" ] || VAULT_KEY_DIR=$_v ;;
       KRIYA_ONE_VOLUMES) [ -n "${VOLUMES:-}" ] || VOLUMES=$_v ;;
+      KRIYA_JAIL_NET) [ -n "${JAIL_NET_SET:-}" ] || JAIL_NET=$_v ;;
+      KRIYA_JAIL_HOSTS) [ -n "${JAIL_HOSTS_SET:-}" ] || JAIL_HOSTS=$_v ;;
+      KRIYA_JAIL_PASS_ENV) [ -n "${JAIL_PASS_SET:-}" ] || JAIL_PASS=$_v ;;
     esac
   done <"$ENVFILE"
   # Saved before 0.4.2 (no KRIYA_ONE_SHARED_DIR): /shared stays the common ~/Kriya/shared it always was, on the
@@ -1147,6 +1175,9 @@ create_container() {
   [ -z "$DISPLAY_NAME" ] || set -- "$@" -e KRIYA_ONE_DISPLAY_NAME="$DISPLAY_NAME"
   [ -z "$ACCENT" ] || [ "$ACCENT" = none ] || set -- "$@" -e KRIYA_ONE_ACCENT="$ACCENT"
   [ -z "$PUBLIC_URL" ] || set -- "$@" -e KRIYA_ONE_PUBLIC_URL="$PUBLIC_URL"
+  [ -z "${JAIL_NET:-}" ] || set -- "$@" -e KRIYA_JAIL_NET="$JAIL_NET"
+  [ -z "${JAIL_HOSTS:-}" ] || set -- "$@" -e KRIYA_JAIL_HOSTS="$JAIL_HOSTS"
+  [ -z "${JAIL_PASS:-}" ] || set -- "$@" -e KRIYA_JAIL_PASS_ENV="$JAIL_PASS"
   if [ -n "$MEMORY" ] && [ "$MEMORY" != none ]; then
     if [ "$ENGINE" = podman ] && ! podman info --format '{{.Host.CgroupControllers}}' 2>/dev/null | grep -q memory; then
       warn "podman here can't limit memory (no cgroup memory controller delegated to you): --memory $MEMORY skipped"
@@ -2144,6 +2175,7 @@ cli() {
   [ "$_sub" != update ] || self_update "$@"
   NAME="" PORT="" IMAGE="" MEMORY="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND=""
   DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
+  jail_env_init
   if [ "$_sub" = use ]; then cli_use "$@"; return; fi
   case "$_sub" in services|voice|vocab|brand|join-code) cli_services "$_sub" "$@"; return ;; esac
   KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" OPEN=1 ACTION=cli ENGINE_SETUP=0 ENGINE_KIND="" TTY=0
@@ -2485,6 +2517,7 @@ cli_list() {
     NAME=$_n CNAME="kriya-one-$_n" KDIR=$(saved_dir "$_n") PORT="" HTTPS_URL="" PUBLIC_URL="" MEMORY="" DISPLAY_NAME="" DISPLAY_SET=""
     KDIR=$(expand "${KDIR:-$HOME/Kriya}") ENVFILE="$KDIR/$_n/kriya-one.env"
     IMAGE="" CPUS="" CPUS_SET="" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACCENT="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" VOLUMES=""
+    JAIL_NET="" JAIL_HOSTS="" JAIL_PASS=""
     load_env || true
     _fl=folder
     if [ "$VOLUMES" = yes ] || { exists "$CNAME" && uses_volumes "$CNAME"; }; then _fl=volumes; fi
@@ -2626,6 +2659,7 @@ main() {
   NAME="" PORT="" IMAGE="${KRIYA_ONE_IMAGE:-}" OPEN=1 MODEL_URL="" MODEL_NAME="" HTTPS="" YES="${KRIYA_ONE_YES:-0}" MEMORY="" CPUS="" CPUS_SET=""
   KDIR="${KRIYA_DIR:-}" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACTION=install DESKTOP="" _given=""
   DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
+  jail_env_init
   [ "${KRIYA_ONE_NO_SHORTCUT:-0}" != 1 ] || SHORTCUT=0
   ENGINE_SETUP=1 ENGINE_KIND="" WITH_SUDO=0; [ "${KRIYA_ONE_NO_ENGINE_SETUP:-0}" != 1 ] || ENGINE_SETUP=0
   while [ $# -gt 0 ]; do

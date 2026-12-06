@@ -375,6 +375,23 @@ function Install-KriyaOne {
   if (-not $Accent -and $env:KRIYA_ONE_ACCENT) { $Accent = $env:KRIYA_ONE_ACCENT }
   if (-not $PublicUrl -and $env:KRIYA_ONE_PUBLIC_URL) { $PublicUrl = $env:KRIYA_ONE_PUBLIC_URL }
   if (-not $Https -and $env:KRIYA_ONE_HTTPS) { $Https = $env:KRIYA_ONE_HTTPS }
+  # The command jail's container settings (0.4.14), as install.sh's jail_env_init: KRIYA_JAIL_NET (full or allowlist),
+  # KRIYA_JAIL_HOSTS (host[:port], *.domain) and KRIYA_JAIL_PASS_ENV (env names). Given in the environment they are saved
+  # in kriya-one.env and passed on every create; given empty, one is removed. Never read from the old container.
+  # KRIYA_JAIL=off is deliberately not one of them: a one-off, never saved.
+  $Jail = [ordered]@{}
+  foreach ($jk in 'KRIYA_JAIL_NET', 'KRIYA_JAIL_HOSTS', 'KRIYA_JAIL_PASS_ENV') {
+    $jv = [Environment]::GetEnvironmentVariable($jk)
+    if ($null -eq $jv) { continue }
+    $ok = switch ($jk) {
+      'KRIYA_JAIL_NET' { $jv -cmatch '^(|full|allowlist)$' }
+      'KRIYA_JAIL_HOSTS' { $jv -cmatch '^[A-Za-z0-9.:,*_\[\]-]*$' }
+      'KRIYA_JAIL_PASS_ENV' { $jv -cmatch '^([A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*)?$' }
+    }
+    if (-not $ok) { Die "${jk}: $(switch ($jk) { 'KRIYA_JAIL_NET' { 'must be full or allowlist (or empty to remove it)' } 'KRIYA_JAIL_HOSTS' { 'only host[:port] and *.domain, comma separated' } default { 'only environment variable names, comma separated' } })" }
+    $Jail[$jk] = $jv
+  }
+  $JailGiven = @($Jail.Keys)
   $CpusSet = [bool]$Cpus
   $SharesSet = [bool]$Share -or $NoShare
   if (-not $SharesSet -and $env:KRIYA_ONE_SHARE) { $Share = $env:KRIYA_ONE_SHARE -split ',' ; $SharesSet = $true }
@@ -764,7 +781,10 @@ function Install-KriyaOne {
     if ($NoOpen) { $a.Add('--no-open') }
     if ($NoShortcut) { $a.Add('--no-shortcut') }
     if ($WithAdmin -or $env:KRIYA_ONE_WITH_ADMIN -eq '1') { $a.Add('--with-sudo') }
-    & $WslExe @(@('-d', $Distro, '-e', 'sh', $lx) + $a.ToArray()) | Out-Host
+    # The KRIYA_JAIL_* given here (wsl.exe doesn't carry Windows' environment across): install.sh saves them there.
+    $je = @(foreach ($jk in $JailGiven) { "$jk=$($Jail[$jk])" })
+    $pre = if ($je.Count) { @('-d', $Distro, '-e', 'env') + $je + @('sh', $lx) } else { @('-d', $Distro, '-e', 'sh', $lx) }
+    & $WslExe @($pre + $a.ToArray()) | Out-Host
     $global:LASTEXITCODE
   }
   # install.cmd's :fetch: $DownloadBase/FILE into %LOCALAPPDATA%\Kriya, kept only when its SHA-256 is FILE's line in SHA256SUMS.
@@ -904,10 +924,11 @@ function Install-KriyaOne {
 
   # ---------------------------------------------------------------- the saved answers
   $Keys = 'KRIYA_ONE_NAME', 'KRIYA_ONE_PORT', 'KRIYA_ONE_IMAGE', 'KRIYA_ONE_MEMORY', 'KRIYA_ONE_CPUS', 'KRIYA_DIR', 'KRIYA_ONE_DISK_GB', 'KRIYA_ONE_SHARES', 'KRIYA_ONE_NETWORK', 'KRIYA_ONE_BIND', 'KRIYA_ONE_ENGINE',
-    'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT', 'KRIYA_ONE_PUBLIC_URL', 'KRIYA_ONE_SHARED_DIR', 'KRIYA_ONE_DOCKER_NET', 'KRIYA_ONE_HTTPS', 'KRIYA_ONE_HTTPS_URL', 'KRIYA_ONE_SHORTCUT', 'KRIYA_ONE_VOLUMES'
+    'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT', 'KRIYA_ONE_PUBLIC_URL', 'KRIYA_ONE_SHARED_DIR', 'KRIYA_ONE_DOCKER_NET', 'KRIYA_ONE_HTTPS', 'KRIYA_ONE_HTTPS_URL', 'KRIYA_ONE_SHORTCUT', 'KRIYA_ONE_VOLUMES',
+    'KRIYA_JAIL_NET', 'KRIYA_JAIL_HOSTS', 'KRIYA_JAIL_PASS_ENV'
   function SaveEnv([string]$file, [hashtable]$v) {
     $lines = @("# Kriya One `"$($v.KRIYA_ONE_NAME)`": the installer's answers (install.ps1 -Upgrade reuses them). Written $(Get-Date -Format 'yyyy-MM-dd HH:mm').")
-    foreach ($k in $Keys) { $x = [string]$v[$k]; if ($x -match '[\r\n]') { Die 'a value has a line break' }; $lines += "$k=$x" }
+    foreach ($k in $Keys) { $x = [string]$v[$k]; if ($x -match '[\r\n]') { Die 'a value has a line break' }; if ($k -like 'KRIYA_JAIL_*' -and -not $x) { continue }; $lines += "$k=$x" }
     $lines += "KRIYA_ONE_CANVAS_PORT=$([int]$v.KRIYA_ONE_PORT + 100)"
     $tmp = "$file.tmp"
     [IO.File]::WriteAllText($tmp, (($lines -join "`n") + "`n"))
@@ -2034,6 +2055,7 @@ id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-b
     if (-not $PublicUrl) { $PublicUrl = SavedVal $saved 'KRIYA_ONE_PUBLIC_URL' }
     if ((SavedVal $saved 'KRIYA_ONE_SHORTCUT') -eq '0') { $ShortcutOff = $true }
     if (-not $Volumes) { $Volumes = SavedVal $saved 'KRIYA_ONE_VOLUMES' }
+    foreach ($jk in 'KRIYA_JAIL_NET', 'KRIYA_JAIL_HOSTS', 'KRIYA_JAIL_PASS_ENV') { if ($jk -notin $JailGiven -and (SavedVal $saved $jk)) { $Jail[$jk] = SavedVal $saved $jk } }
     $OldVersion = ''
     if ($Reinstall) {
       if (Exists $CName) { $OldVersion = Label 'org.opencontainers.image.version' }
@@ -2157,6 +2179,7 @@ id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-b
     if ($DisplayName) { $a += @('-e', "KRIYA_ONE_DISPLAY_NAME=$DisplayName") }
     if ($Accent -and $Accent -ne 'none') { $a += @('-e', "KRIYA_ONE_ACCENT=$Accent") }
     if ($PublicUrl) { $a += @('-e', "KRIYA_ONE_PUBLIC_URL=$PublicUrl") }
+    foreach ($jk in @($Jail.Keys)) { if ($Jail[$jk]) { $a += @('-e', "$jk=$($Jail[$jk])") } }
     $a += @('--memory', $Memory, '--memory-swap', $Memory)
     if ($Cpus) { $a += @('--cpus', $Cpus) }
     # The setup page's Engine step opens on Local model with them; a model on this machine gets its port opened.
@@ -2191,7 +2214,8 @@ id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-b
   function SaveAll {
     SaveEnv $EnvFile @{ KRIYA_ONE_NAME = $Name; KRIYA_ONE_PORT = $PortN; KRIYA_ONE_IMAGE = $Image; KRIYA_ONE_MEMORY = $Memory; KRIYA_ONE_CPUS = $Cpus; KRIYA_DIR = $KDir; KRIYA_ONE_DISK_GB = $DiskGb; KRIYA_ONE_SHARES = ($Shares -join '|'); KRIYA_ONE_NETWORK = $Network; KRIYA_ONE_BIND = $Bind; KRIYA_ONE_ENGINE = $(if (InWsl) { 'wsl' } else { $script:Engine })
       KRIYA_ONE_DISPLAY_NAME = $DisplayName; KRIYA_ONE_ACCENT = $Accent; KRIYA_ONE_PUBLIC_URL = $PublicUrl; KRIYA_ONE_SHARED_DIR = $SharedDir; KRIYA_ONE_DOCKER_NET = $DockerNet; KRIYA_ONE_HTTPS = $HttpsMode; KRIYA_ONE_HTTPS_URL = $HttpsUrl
-      KRIYA_ONE_SHORTCUT = $(if ($ShortcutOff) { '0' } else { '1' }); KRIYA_ONE_VOLUMES = $(if ($script:VolMode) { $script:VolMode } elseif ($Volumes) { $Volumes } else { 'auto' }) }
+      KRIYA_ONE_SHORTCUT = $(if ($ShortcutOff) { '0' } else { '1' }); KRIYA_ONE_VOLUMES = $(if ($script:VolMode) { $script:VolMode } elseif ($Volumes) { $Volumes } else { 'auto' })
+      KRIYA_JAIL_NET = $Jail['KRIYA_JAIL_NET']; KRIYA_JAIL_HOSTS = $Jail['KRIYA_JAIL_HOSTS']; KRIYA_JAIL_PASS_ENV = $Jail['KRIYA_JAIL_PASS_ENV'] }
   }
   $Existing = $Action -eq 'install' -and (Exists $CName)
   if ($Existing) {
