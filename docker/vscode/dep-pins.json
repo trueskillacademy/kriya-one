@@ -3,18 +3,37 @@
     "min": "7.1.0",
     "version": "7.1.0",
     "sha512": "fcf1d4215d71fe164ba4937c2a6c95d9a6244fca65978463439f539a1c242fff41e0774eb65050da9a2cea207671f551ce91879371d79516bcb1d558acf8c863",
-    "why": "CVE-2026-137198 (High) and CVE-2026-137199 (Critical): code-server 4.146.0 bundles 7.0.6"
+    "why": "CVE-2026-137198 (High) and CVE-2026-137199 (Critical): code-server 4.146.0 bundles 7.0.6",
+    "in": [
+      "code-server"
+    ]
   },
   "undici": {
     "min": "7.30.1",
     "version": "7.30.1",
     "sha512": "d372ab31b8c814359047944d3eb4b0ddb775af5d89a7215097dff2c6351b26daa48e6965a82e65163661eae8deb8908aafc10e42f456f3bd8ecbf6b3fa72d8c6",
-    "why": "CVE-2026-109383, CVE-2026-109829, CVE-2026-109869, CVE-2026-87018 (High): code-server 4.146.0 bundles 7.29.1 in lib/vscode"
+    "why": "CVE-2026-109383, CVE-2026-109829, CVE-2026-109869, CVE-2026-87018 (High): code-server 4.146.0 bundles 7.29.1 in lib/vscode",
+    "in": [
+      "code-server"
+    ]
   },
   "ws": {
     "min": "8.23.0",
     "version": "8.23.0",
     "sha512": "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1",
-    "why": "CVE-2026-140009 (High): code-server 4.146.0 bundles 8.21.0 in lib/vscode"
+    "why": "CVE-2026-140009 (High): code-server 4.146.0 bundles 8.21.0 in lib/vscode",
+    "in": [
+      "code-server"
+    ]
+  },
+  "tar": {
+    "min": "7.5.24",
+    "version": "7.5.24",
+    "sha512": "b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db",
+    "why": "CVE-2026-140242 and the other tar advisories (19 High in the 0.4.13 image scan): code-server 4.146.0 (lib/vscode) and the image's npm 11.21.3 bundle 7.5.22; 7.5.24 is the newest 7.x (both declare ^7)",
+    "in": [
+      "code-server",
+      "npm"
+    ]
   }
 }

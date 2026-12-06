@@ -59,6 +59,7 @@ What to do with a finding:
 | Go standard library, reachable (govulncheck) | the newest patch of a supported Go in `GO_IMAGE`, host/build.sh, deploy/one/panel/build.sh, ci-local and the Windows workflow |
 | in the image: Ubuntu packages | rebuild with `FRESH=1` (Ubuntu's current updates); with no fixed package, accept with the reason |
 | in the image: an npm package bundled in code-server | its next release if it has the fix (bump `CODE_SERVER_VERSION` and its sha256); if none does, pin the fixed version of the package in `docker/vscode/dep-pins.json` (same major version, its sha512): the build replaces every older copy and stops if one is left (`docker/vscode/deps.mjs`, `test/sec2-codeserver-deps.test.ts`) |
+| in the image: an npm package bundled in the image's own npm (`/usr/local/lib/node_modules/npm`) | the same pin file: add `"npm"` to the pin's `in` list (default: code-server only). `docker/agent.Dockerfile` patches and checks npm's folder after the repo is copied in. Example: tar 7.5.22 → 7.5.24 (0.4.14) |
 | in the image: npm, uv, the Codex CLI | their next release (bump the pinned version); until then, accept with the reason |
 | reachable only on another OS (e.g. Windows-only), or a feature not used | accept with the reason |
 

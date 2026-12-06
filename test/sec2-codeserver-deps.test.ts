@@ -70,3 +70,45 @@ test('the Dockerfile patches code-server and then checks it, before the image is
   assert.ok(patch > 0 && chk > patch, 'patch, then check, in the code-server step');
   assert.ok(step.indexOf('tar -xzf /tmp/code-server.tgz') < patch, 'after unpacking the release');
 });
+
+// 0.4.14 (the master's decision of 6 Dec): tar 7.5.22 (19 High in the 0.4.13 image scan) in code-server's lib/vscode
+// AND in the image's own npm (/usr/local/lib/node_modules/npm) is replaced by the pinned 7.5.24 the same way. npm's
+// folder is accepted as a target too; the agent Dockerfile patches and checks it after the repo is copied in.
+const npmTree = (pkgs: Record<string, string>) => {
+  const dir = tree(pkgs);
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'npm', version: '11.21.3' }));
+  return dir;
+};
+
+test('the pins: tar at least 7.5.24, with a sha512', () => {
+  const p = PINS.tar;
+  assert.ok(p, 'tar is pinned');
+  assert.equal(p.min, '7.5.24');
+  assert.equal(p.version, '7.5.24');
+  assert.match(p.sha512, /^[0-9a-f]{128}$/);
+});
+
+test('check fails on tar 7.5.22 in code-server and in npm, and passes on 7.5.24', () => {
+  for (const mk of [tree, npmTree]) {
+    const bad = check(mk({ 'lib/vscode/node_modules/tar': '7.5.22', 'node_modules/tar': '7.5.22' }));
+    assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+    assert.match(bad.stderr, /tar 7\.5\.22 .*node_modules\/tar.*below 7\.5\.24/);
+    const ok = check(mk({ 'node_modules/tar': '7.5.24', 'node_modules/tar-fs': '2.1.4', 'node_modules/tar-stream': '3.1.7' }));
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  }
+});
+
+test('the agent Dockerfile patches the image\'s npm and then checks it', () => {
+  const df = fs.readFileSync(path.join(REPO, 'docker', 'agent.Dockerfile'), 'utf8');
+  const copy = df.indexOf('COPY . /opt/upa');
+  const patch = df.indexOf('node /opt/upa/docker/vscode/deps.mjs patch /usr/local/lib/node_modules/npm');
+  const chk = df.indexOf('node /opt/upa/docker/vscode/deps.mjs check /usr/local/lib/node_modules/npm');
+  assert.ok(copy > 0 && patch > copy && chk > patch, 'after the repo is copied: patch, then check');
+});
+
+test('a pin applies only where it is meant to: npm\'s own undici 6.x is left alone, code-server\'s is not', () => {
+  assert.deepEqual(PINS.tar.in, ['code-server', 'npm']);
+  const r = check(npmTree({ 'node_modules/tar': '7.5.24', 'node_modules/undici': '6.29.1', 'node_modules/cross-spawn': '7.0.6' }));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(check(tree({ 'node_modules/undici': '6.29.1' })).status, 1);
+});

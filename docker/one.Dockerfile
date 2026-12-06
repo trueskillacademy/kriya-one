@@ -86,7 +86,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz popple
 # the Copilot agent host loads it) and the Mermaid preview: about 194 MB stay. Extensions come from Open
 # VSX only, never Microsoft's marketplace (start.sh sets EXTENSIONS_GALLERY). Kriya's own extension, kriya-control
 # (docker/vscode/kriya-control: code_open / code_diff / code_run / code_state), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
-# SEC2: npm packages the release bundles with a known High/Critical CVE (cross-spawn 7.0.6, undici, ws) are replaced by
+# SEC2: npm packages the release bundles with a known High/Critical CVE (cross-spawn 7.0.6, undici, ws, tar) are replaced by
 # fixed, sha512-pinned versions (docker/vscode/dep-pins.json), and the build stops if an old copy is left
 # (docker/vscode/deps.mjs; test/sec2-codeserver-deps.test.ts).
 ARG CODE_SERVER_VERSION=4.146.0

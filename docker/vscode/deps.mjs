@@ -1,10 +1,13 @@
 // SEC2 (0.4.14): npm packages bundled inside the code-server release that the image replaces at build time, because
 // the newest code-server still ships a version with a High/Critical CVE (docs/SECURITY-SUPPLY-CHAIN.md). The pins are
-// in dep-pins.json next to this file: { "<name>": { min, version, sha512, why } }: every bundled copy of <name> below
+// in dep-pins.json next to this file: { "<name>": { min, version, sha512, why, in } }: every bundled copy of <name> below
 // `min` is replaced by the registry tarball of `version`, checked against `sha512` (the hex of the registry's
 // dist.integrity: `npm view <name>@<version> dist.integrity | cut -d- -f2 | base64 -d | xxd -p -c 256`).
 //   node deps.mjs patch <code-server dir>   replace the old copies (same major version only), then check
 //   node deps.mjs check <code-server dir>   exit 1 when a copy below its minimum is still there (the build stops)
+// The same works on the image's own npm (<dir> = /usr/local/lib/node_modules/npm, run by docker/agent.Dockerfile):
+// npm 11 bundles tar 7.5.22 too (0.4.14, the master's decision of 6 Dec). A pin's `in` lists the targets it applies to
+// ("code-server", "npm"; default code-server only): npm's own undici 6.x, for one, is not code-server's 7.x.
 // Run by docker/one.Dockerfile as root at build time, never by the server. When a code-server release bundles a
 // fixed version, `patch` leaves it alone; drop the pin once no release in use needs it.
 import { spawnSync } from 'node:child_process';
@@ -24,8 +27,18 @@ export function below(v, min) {
   return false;
 }
 
+/** What dir is: "code-server" or "npm" (the package.json name), else null. */
+function kindOf(dir) {
+  try {
+    const name = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name;
+    return ['code-server', 'npm'].includes(name) ? name : null;
+  } catch { return null; }
+}
+/** The pinned names that apply to dir (a pin's `in`, default code-server only). */
+const pinsFor = (dir) => Object.keys(PINS).filter((n) => (PINS[n].in ?? ['code-server']).includes(kindOf(dir) ?? 'code-server'));
+
 /** Every installed copy of a pinned package under dir: [{ name, version, dir }] (paths relative to dir). */
-export function copies(dir, names = Object.keys(PINS)) {
+export function copies(dir, names = pinsFor(dir)) {
   const out = [];
   const want = new Set(names);
   const walk = (d) => {
@@ -50,9 +63,8 @@ export function copies(dir, names = Object.keys(PINS)) {
   return out.sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
-function isCodeServer(dir) {
-  try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name === 'code-server'; } catch { return false; }
-}
+/** The folders it patches: a code-server release, or npm's own package folder. */
+const isTarget = (dir) => kindOf(dir) !== null;
 
 export function check(dir) {
   const bad = [];
@@ -99,8 +111,8 @@ export async function patch(dir) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, dir] = process.argv.slice(2);
-  if (!['check', 'patch'].includes(cmd) || !dir || !isCodeServer(dir)) {
-    console.error('usage: node deps.mjs check|patch <code-server dir>');
+  if (!['check', 'patch'].includes(cmd) || !dir || !isTarget(dir)) {
+    console.error('usage: node deps.mjs check|patch <code-server dir | npm dir>');
     process.exit(2);
   }
   try {

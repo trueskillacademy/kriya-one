@@ -34,6 +34,9 @@
   CVE-2026-137199). code-server 4.146.0, the newest release, still bundles it, so the image replaces it with
   cross-spawn 7.1.0, and also its bundled undici (7.30.1) and ws (8.23.0) with their fixed versions. Each replacement
   is checked against its published checksum, and the image build stops if an old copy is left.
+- **Security: tar 7.5.24** in VS Code in the browser and in the image's npm (both bundled tar 7.5.22, which has known
+  High advisories). It is replaced the same way, checked against its published checksum, and the build stops if an
+  old copy is left.
 - **Security: VS Code's terminal runs in the command jail**, like the assistant's own commands: it can't read your
   sign-ins, keys or the vault, and writes only the assistant's working folders and /shared. Tasks and debug consoles
   run there too, and the assistant can no longer open a terminal with another shell or change VS Code's settings. In
