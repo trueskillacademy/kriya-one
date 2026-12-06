@@ -272,3 +272,41 @@ test('light, dark and phone with Inkling and three engines: the Open source tab 
   }
   assert.deepEqual(errors, []);
 });
+
+test('0.4.14: Workers use by default has an Effort per kind: the engine\'s efforts, saved and shown again; an open-source engine\'s is its own', { skip, timeout: 90_000 }, async () => {
+  const p = await signedIn();
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
+  await p.click('#engines [role=tab][data-tab=defaults]');
+  await p.waitForSelector('select[name=default-coding-effort]', { state: 'attached' });
+  // No engine for the kind: no effort to pick.
+  await p.selectOption('select[name=default-coding-engine]', '');
+  assert.equal(await p.locator('select[name=default-coding-effort]').isDisabled(), true);
+  // Claude Code: the engine default and its efforts.
+  await p.selectOption('select[name=default-coding-engine]', 'claude');
+  const opts = await p.$$eval('select[name=default-coding-effort] option', (os) => os.map((o) => [(o as HTMLOptionElement).value, o.textContent]));
+  assert.deepEqual(opts, [['', 'Engine default'], ['low', 'low'], ['medium', 'medium'], ['high', 'high'], ['xhigh', 'xhigh'], ['max', 'max']]);
+  await p.selectOption('select[name=default-coding-effort]', 'high');
+  // An open-source engine: its effort is its own.
+  const ossId = await p.$eval('select[name=default-research-engine] optgroup[label="Open-source engines"] option:not([disabled])', (o) => (o as HTMLOptionElement).value);
+  await p.selectOption('select[name=default-research-engine]', ossId);
+  assert.equal(await p.locator('select[name=default-research-effort]').isDisabled(), true);
+  assert.match((await p.locator('select[name=default-research-effort]').textContent())!, /set by the engine/);
+  await p.click('#engines form:has(select[name=default-coding-effort]) button[type=submit]');
+  await p.waitForFunction(() => /Saved/.test(document.querySelector('#engines')?.textContent ?? ''));
+  const st = await (await fetch(`${BASE}/api/one/engines`, { headers: { cookie } })).json();
+  assert.deepEqual(st.settings.workerDefaults.coding, { engine: 'claude', model: '', effort: 'high' });
+  assert.deepEqual(st.settings.workerDefaults.research, { engine: ossId, model: '' });
+  // Opened again: the saved effort is shown.
+  const q = await signedIn();
+  await q.goto(`${BASE}/setup#settings/assistant/engines`);
+  await q.click('#engines [role=tab][data-tab=defaults]');
+  await q.waitForSelector('select[name=default-coding-effort]:not([disabled])');
+  assert.equal(await q.inputValue('select[name=default-coding-effort]'), 'high');
+  // Back to "Engine default": no effort saved.
+  await q.selectOption('select[name=default-coding-effort]', '');
+  await q.click('#engines form:has(select[name=default-coding-effort]) button[type=submit]');
+  await q.waitForFunction(() => /Saved/.test(document.querySelector('#engines')?.textContent ?? ''));
+  const st2 = await (await fetch(`${BASE}/api/one/engines`, { headers: { cookie } })).json();
+  assert.deepEqual(st2.settings.workerDefaults.coding, { engine: 'claude', model: '' });
+  assert.deepEqual(errors, []);
+});

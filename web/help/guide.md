@@ -365,7 +365,8 @@ You can also ask the assistant to change many settings for you; some changes wai
   **Default** and press **Use this engine**: Kriya One restarts onto it and the conversation is kept. Open an engine
   for its model and effort (for the default engine, the assistant's; for the others, what workers get there), its
   sign-in and sign-out. Sign-in happens with the engine itself; Kriya never sees your password or token. The
-  **Workers use by default** tab picks an engine and model per kind of task.
+  **Workers use by default** tab picks an engine, a model and an effort per kind of task (the effort list shows what
+  that engine supports; "Engine default" leaves it to the engine).
 
 The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
 **Quota** chip shows the tightest limit left.
