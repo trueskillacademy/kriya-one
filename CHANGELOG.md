@@ -6,6 +6,16 @@
   CVE-2026-137199). code-server 4.146.0, the newest release, still bundles it, so the image replaces it with
   cross-spawn 7.1.0, and also its bundled undici (7.30.1) and ws (8.23.0) with their fixed versions. Each replacement
   is checked against its published checksum, and the image build stops if an old copy is left.
+- **Security: VS Code's terminal runs in the command jail**, like the assistant's own commands: it can't read your
+  sign-ins, keys or the vault, and writes only the assistant's working folders and /shared. Tasks and debug consoles
+  run there too, and the assistant can no longer open a terminal with another shell or change VS Code's settings. In
+  0.4.13 the terminal could also slip out of the jail through a marker VS Code copied from it: the jail no longer
+  trusts that marker on its own.
+- **Security: Antigravity's MCP config holds no sign-in token any more.** Antigravity reaches Kriya through a small
+  bridge that takes the session's token from its environment.
+- **Security: the engines can't add MCP servers to their own config.** The folders that hold the config Kriya writes
+  for Codex, Antigravity, OpenCode, Pi and Qwen Code now keep the engine from replacing it (as Claude Code's already
+  did). After the update an Antigravity session's private home is set up again once; nothing in it is lost.
 
 ## 0.4.13 (2026-12-05)
 

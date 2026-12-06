@@ -27,6 +27,7 @@ import * as canvas from './canvas.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { apiUrl, config, paths } from './config.ts';
 import { audit } from './guard.ts';
+import { jailEnv, jailShell, jailStatus, type JailStatus } from './jail.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { atomicWrite, store, type CanvasItem } from './store.ts';
 import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts';
@@ -645,9 +646,25 @@ export async function ensure(): Promise<number> {
   const tool = getTool(SLUG);
   if (!tool || tool.source !== 'builtin' || !codeServerVersion()) throw new VsCodeError('VS Code is not in this installation', 404);
   stopWhenIdle(APP_KEY, Math.max(1, Number(process.env.UPA_VSCODE_IDLE_MIN) || 15) * 60_000);
-  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/` };
+  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/`, ...terminalJailEnv() };
   if (process.env.KRIYA_VSCODE_DATA) env.KRIYA_VSCODE_DATA = process.env.KRIYA_VSCODE_DATA;
   return ensureApp(APP_KEY, path.join(tool.dir, 'start.sh'), env, { KRIYA_VSCODE_KEY: KEY });
+}
+
+/**
+ * JAIL2 (0.4.14): VS Code's terminal under the command jail, like the assistant's own commands. code-server itself
+ * isn't jailed (it needs its own IPC sockets, which the jail refuses, and it is the user's IDE), but every shell it
+ * starts is: start.sh hands KRIYA_VSCODE_JAIL_SHELL to enforce-settings.mjs, which makes the jailed shell every
+ * terminal profile (the default, and the one tasks and debug consoles run in) and hides the shells VS Code finds in
+ * /etc/shells (VS Code doesn't take $SHELL: it runs the "bash" profile, /usr/bin/bash). The jail's folders are the
+ * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the allow-list,
+ * so a terminal can't reach code-server's own port (an unjailed listener) to drive VS Code from outside the jail.
+ * {} when the jail is off: the terminal as before.
+ */
+export function terminalJailEnv(st: JailStatus = jailStatus()): Record<string, string> {
+  if (!st.on) return {};
+  const { CLAUDE_CODE_SHELL: _c, ...env } = jailEnv({ cwd: paths.master, addDirs: [config.sharedDir, ...config.fileRoots].filter((d): d is string => !!d) }, st);
+  return { ...env, KRIYA_VSCODE_JAIL_SHELL: jailShell() };
 }
 
 /**

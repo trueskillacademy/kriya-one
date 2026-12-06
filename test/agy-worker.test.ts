@@ -116,7 +116,10 @@ test('an agy worker gets the brief and GEMINI.md in its own HOME, reports progre
   assert.match(c.geminiMd, /Nobody watches this terminal/);
   assert.doesNotMatch(c.geminiMd, /the user's own global rules/);
   assert.equal(c.projectRules, false, 'nothing written into the project folder');
-  assert.deepEqual(c.mcp.mcpServers.upa, { url: `${BASE}/mcp`, headers: { Authorization: `Bearer ${state().sessions[`w-${id}`].token}` } });
+  // JAIL2: upa is the stdio bridge (the token comes from agy's environment), never the token in the file.
+  assert.deepEqual(c.mcp.mcpServers.upa, { command: process.execPath, args: [path.join(REPO, 'bin', 'upa-mcp-stdio.mjs'), `${BASE}/mcp`] });
+  assert.ok(!fs.readFileSync(path.join(sess, 'agy', '.gemini', 'config', 'mcp_config.json'), 'utf8').includes(state().sessions[`w-${id}`].token), 'no token in mcp_config.json');
+  assert.equal(fs.statSync(path.join(sess, 'agy', '.gemini', 'config')).mode & 0o7777, 0o1775, 'its config folder sticky');
   assert.equal(fs.statSync(path.join(sess, 'agy', '.gemini', 'config', 'mcp_config.json')).mode & 0o777, 0o640);
   assert.equal(fs.readlinkSync(path.join(sess, 'agy', '.ssh')), path.join(AGY_HOME, '.ssh'), "the agent's own dotfiles reach its commands");
   assert.ok(!fs.existsSync(path.join(sess, 'prompt.jsonl')), 'the prompt file is gone after the turn');

@@ -7,6 +7,7 @@ import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import * as pi from './piproto.ts';
 import * as qwen from './qwenproto.ts';
+import { lockConfigDir } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
@@ -44,7 +45,8 @@ export const ADAPTERS: Record<HeadlessHarness, Adapter> = {
       const r = runtime(engine);
       const env = harnessEnv(engine, dir);
       const agentDir = env.PI_CODING_AGENT_DIR!;
-      fs.mkdirSync(agentDir, { recursive: true });
+      // JAIL2: sticky, so Pi (agent) can't replace the server's mcp.json and settings.json.
+      lockConfigDir(agentDir);
       const files = pi.piFiles({ baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, upa: upaOf(spec), tools: spec?.mcpServers });
       // 0640 like Claude's mcp.json: a tool's environment may name this session's token (as ${UPA_TOKEN}, not the value).
       for (const [n, c] of Object.entries(files)) atomicWrite(path.join(agentDir, n), JSON.stringify(c, null, 2) + '\n', 0o640);
@@ -64,7 +66,8 @@ export const ADAPTERS: Record<HeadlessHarness, Adapter> = {
       const r = runtime(engine);
       const env = harnessEnv(engine, dir);
       const home = env.QWEN_HOME!;
-      fs.mkdirSync(home, { recursive: true });
+      // JAIL2: sticky, so Qwen Code (agent) can't replace the server's settings.json (its mcpServers).
+      lockConfigDir(home);
       atomicWrite(path.join(home, 'settings.json'), JSON.stringify(qwen.qwenSettings({ upa: upaOf(spec), tools: spec?.mcpServers, temperature: r.engine.temperature ?? null }), null, 2) + '\n', 0o640);
       // Its global context file: the worker's rules (none for a Test).
       atomicWrite(path.join(home, 'QWEN.md'), spec?.appendSystemPrompt ?? '');

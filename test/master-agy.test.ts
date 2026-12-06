@@ -107,7 +107,9 @@ test('an Antigravity master: prompt → reply in the chat, say and canvas_show o
   assert.equal(c.resumed, false);
   assert.equal(c.cwd, paths.master);
   assert.deepEqual(c.argv.slice(5, 7), ['--model', 'Gemini 4 Hydrogen (High)']);
-  assert.equal(c.mcp.mcpServers.upa.headers.Authorization, `Bearer ${master.masterSession.token}`);
+  // JAIL2: the stdio bridge, no token in the file (it comes from agy's environment).
+  assert.equal(c.mcp.mcpServers.upa.command, process.execPath);
+  assert.ok(!JSON.stringify(c.mcp).includes(master.masterSession.token));
   assert.ok(c.appLinked && c.autoUpdateOff);
   // The master's instructions: GEMINI.md first, the rest in always-on rules/ files (agy reads 24 KB of a file).
   const all = c.geminiMd + c.rules.map((f: string) => fs.readFileSync(path.join(c.home, '.gemini', 'config', 'rules', f), 'utf8').replace(/^---\ntrigger: always_on\n---\n/, '')).join('');

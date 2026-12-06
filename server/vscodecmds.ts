@@ -12,6 +12,8 @@
 //     or quitting VS Code;
 //   - git push / publish / sync / clone (outward: the assistant does that from its own shell, where the guard asks);
 //   - running a task or an npm script (a shell command outside the assistant's shell and its guard);
+//   - opening VS Code's settings or keybindings, and a terminal with a shell of the caller's (JAIL2: terminals run the
+//     jailed shell, which the settings name);
 //   - opening an outside URL, VS Code's internal commands (`_…`) and `runCommands` (one command per code_run, so each
 //     is checked and logged).
 // File arguments ({"$uri": "/abs/path"}) must be in the folders the assistant may see (the caller checks them with the
@@ -54,6 +56,8 @@ export const DENY: { re: RegExp; why: string }[] = [
   // A task (.vscode/tasks.json) or an npm script is a shell command run by VS Code, outside the assistant's own shell
   // (its guard, its approvals): refused like terminal typing, whatever the setting (red team 0.4.11).
   { re: /^workbench\.action\.tasks\.(?!showTasks$|configureTaskRunner$|configureDefault(Build|Test)Task$|openUserTasks$|openWorkspaceFileTasks$)|^workbench\.action\.terminal\.runTask|^npm\.run/, why: 'tasks and npm scripts are shell commands: run them from your own shell, where the guard applies' },
+  // JAIL2: VS Code's settings and keybindings hold its terminal profiles (the jailed shell, enforce-settings.mjs).
+  { re: /^workbench\.action\.(open(Global|Application|User|Remote|Workspace|Folder|Raw|Default)?Settings(Json|File|2)?|openGlobalKeybindings(File)?|openDefaultKeybindingsFile|configureLanguageBasedSettings)$/, why: "VS Code's settings and keybindings are for the user" },
   { re: /^workbench\.action\.url\.openUrl$|^workbench\.action\.(openIssueReporter|reportIssue|installCommandLine|uninstallCommandLine|configureRuntimeArguments|configureLocale|configureLocalePlatform)$/, why: 'this reaches outside VS Code or changes how it starts: it is for the user' },
 ];
 
@@ -109,6 +113,9 @@ export function checkArgs(command: string, args: unknown): Verdict {
     if (v && typeof v === 'object') for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x, depth + 1);
   };
   walk(list, 0);
+  // JAIL2: a terminal is opened with its profile from the settings (the jailed shell), never one handed in the
+  // arguments (a profile object or creation options name any executable, which would run outside the jail).
+  if (!bad && /terminal/i.test(command) && /"(path|executable|shellPath|shellArgs|args|env|config|strictEnv)"\s*:/.test(json)) bad = "a terminal's shell, its arguments or environment can't be given: VS Code opens its own (the jailed shell)";
   if (bad) return { ok: false, reason: bad };
   if (command.startsWith('kriya.') && !(HELPERS as readonly string[]).includes(command)) return { ok: false, reason: `there is no helper ${command}: ${HELPERS.join(', ')}` };
   return { ok: true };

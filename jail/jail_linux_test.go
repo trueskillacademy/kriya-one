@@ -292,3 +292,21 @@ func TestEngineScratchInsideHiddenFolder(t *testing.T) {
 		t.Fatalf("moved a file into ~/.claude: %q", out)
 	}
 }
+
+// JAIL2 (0.4.14): KRIYA_JAILED=1 in the environment of a process that is NOT jailed (code-server resolved its shell
+// environment by running the jailed shell once and kept KRIYA_JAILED=1 from it, so every VS Code terminal had it) must
+// not turn the jail into a plain exec: only a process that really is under no_new_privs (as every jailed one is) skips
+// the second layer.
+func TestLeakedJailedMarkerStillJails(t *testing.T) {
+	w := newWorld(t, "full")
+	w.env = append(w.env, "KRIYA_JAILED=1")
+	out, err := w.jailed(t, "cat "+w.home+"/.ssh/id_ed25519; grep NoNewPrivs /proc/self/status")
+	if strings.Contains(out, "SECRET") || !strings.Contains(out, "NoNewPrivs:\t1") {
+		t.Fatalf("a leaked KRIYA_JAILED=1 ran the command unjailed: err=%v out=%q", err, out)
+	}
+	// Nested (a jailed command starting bash): still works, still jailed.
+	out, err = w.jailed(t, "bash -c 'echo nested; cat "+w.home+"/.ssh/id_ed25519' 2>&1; true")
+	if err != nil || !strings.Contains(out, "nested") || strings.Contains(out, "SECRET") {
+		t.Fatalf("nested: err=%v out=%q", err, out)
+	}
+}
