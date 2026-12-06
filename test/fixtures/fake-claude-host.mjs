@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for the host's `claude` in the host worker tests: draws an input box like the TUI, takes a bracketed
-// paste + Enter as a prompt, plays the scenario named in the brief ("scenario:finish|write|ask|silent|frozen|slow|long|deaf|
+// paste + Enter as a prompt, plays the scenario named in the brief ("scenario:finish|write|ask|silent|frozen|slow|long|deaf|selfwake|
 // apierror|apidead|finishwait|finishlate"),
 // calling the upa MCP tools from --mcp-config and the Stop hook from --settings, as Claude Code would. Like Claude Code,
 // it shows a spinner while it works, and what is typed meanwhile is queued: a turn may take it in (takeQueued, "the next
@@ -137,6 +137,24 @@ async function turn(prompt) {
       while (!(got = takeQueued())) await sleep(200);
       log(`mid-turn: ${got.replace(/\n/g, ' ')}`);
       await call('finish', { status: 'done', summary: `got mid-turn: ${got.replace(/\n/g, ' ')}`, verification: 'read it mid-turn' });
+    }
+    if (scenario === 'selfwake') {
+      // Asks, ends its turn, and a moment later works on its own (as Claude Code does when a background task it
+      // started finishes: a turn nobody sent), until `go`; then its Stop hook fires again.
+      await call('ask_master', { question: 'Which branch?' });
+      text = 'asked';
+      setTimeout(() => {
+        running = true;
+        draw(['● Background build finished; checking it'], true);
+        (async () => {
+          while (!fs.existsSync(path.join(state, 'go'))) await sleep(200);
+          fs.rmSync(path.join(state, 'go'));
+          draw(['● Background build finished; checking it', '● checked'], false);
+          stopHook('checked the background build');
+          running = false;
+          if (queued.length) submit(takeQueued());
+        })();
+      }, 1500);
     }
     if (scenario === 'deaf') {
       // A long turn that never looks at what is typed: it ends without finish, and the typed text is the next prompt.

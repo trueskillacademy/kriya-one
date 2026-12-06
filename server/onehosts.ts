@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { config, paths } from './config.ts';
 import * as computer from './onecomputer.ts';
+import { registerOneSetting } from './onesettingsreg.ts';
 import { setOneHostLink } from './onehostlink.ts';
 import type * as HostLinkMod from './hosts/hostlink.ts';
 import type * as HostWorkersMod from './hosts/hostworkers.ts';
@@ -44,14 +45,19 @@ export class OneHostsError extends Error {
   }
 }
 
-type Settings = { ask: boolean; autoAllow: boolean };
+// 0.4.14: maxHostWorkers, "Most host workers at once" (0 = no limit, the default, also for a settings.json from 0.4.13
+// that has no such key; over it a new one waits in a queue, never refused; task jobs never count), and lowMemoryGuard,
+// "Wait while a machine is low on memory" (off by default; it queues too).
+type Settings = { ask: boolean; autoAllow: boolean; maxHostWorkers: number; lowMemoryGuard: boolean };
 const settingsFile = () => path.join(hostsDir(), 'settings.json');
+const MAX_CAP = 1000;
+const capOf = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_CAP ? v : 0);
 export function settings(): Settings {
   try {
     const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    return { ask: j.ask === true, autoAllow: j.autoAllow === true };
+    return { ask: j.ask === true, autoAllow: j.autoAllow === true, maxHostWorkers: capOf(j.maxHostWorkers), lowMemoryGuard: j.lowMemoryGuard === true };
   } catch {
-    return { ask: false, autoAllow: false };
+    return { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false };
   }
 }
 
@@ -70,6 +76,7 @@ function writeAgent(s = settings()) {
     id: AGENT_ID, name, description: '', brand: 'kriya', port: config.port, image: '', models: {}, tools: 'all', mounts: [], addDirs: [], compatLinks: {}, hostPorts: [], allowLan: true, gpu: false,
     timezone: process.env.TZ || 'UTC', createdAt: new Date(0).toISOString(), imported: false,
     owner: USER_ID, sharedWith: [], hostWorkers: true, hostWorkersAsk: s.ask, hostWorkersAutoAllow: s.autoAllow,
+    hostWorkersMax: s.maxHostWorkers, hostWorkersLowMemory: s.lowMemoryGuard,
   });
 }
 
@@ -353,14 +360,48 @@ export async function rename(id: string, label: unknown) {
   }
 }
 
-export async function setSettings(b: { ask?: unknown; autoAllow?: unknown }) {
-  await need();
+export async function setSettings(b: { ask?: unknown; autoAllow?: unknown; maxHostWorkers?: unknown; lowMemoryGuard?: unknown }) {
+  const m = await need();
   const cur = settings();
-  const next = { ask: typeof b.ask === 'boolean' ? b.ask : cur.ask, autoAllow: typeof b.autoAllow === 'boolean' ? b.autoAllow : cur.autoAllow };
+  let max = cur.maxHostWorkers;
+  if (b.maxHostWorkers !== undefined) {
+    const n = typeof b.maxHostWorkers === 'string' && /^\d+$/.test(b.maxHostWorkers.trim()) ? Number(b.maxHostWorkers) : b.maxHostWorkers;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > MAX_CAP) throw new OneHostsError(`"Most host workers at once" is a whole number from 0 (no limit) to ${MAX_CAP}`);
+    max = n;
+  }
+  const bool = (v: unknown, was: boolean) => (typeof v === 'boolean' ? v : was);
+  const next: Settings = { ask: bool(b.ask, cur.ask), autoAllow: bool(b.autoAllow, cur.autoAllow), maxHostWorkers: max, lowMemoryGuard: bool(b.lowMemoryGuard, cur.lowMemoryGuard) };
   writeJson(settingsFile(), next);
   writeAgent(next);
+  // A higher limit, or the guard off: whatever waited for it may start now.
+  m.hostWorkers.releaseQueued();
   return next;
 }
+
+// settings_list / settings_change (approval none: the user's own limits on their own machines).
+registerOneSetting({
+  key: 'machines.maxHostWorkers',
+  category: 'devices',
+  title: 'Most host workers at once (0 = no limit; task jobs never count; over it a new one waits in a queue)',
+  shape: `a whole number, 0 (no limit) to ${MAX_CAP}`,
+  approval: 'none',
+  get: () => (enabled() ? settings().maxHostWorkers : undefined),
+  set: async (v) => (await setSettings({ maxHostWorkers: v }), {}),
+});
+registerOneSetting({
+  key: 'machines.lowMemoryGuard',
+  category: 'devices',
+  title: 'A new host worker waits while its machine is low on free memory',
+  shape: 'true | false',
+  approval: 'none',
+  get: () => (enabled() ? settings().lowMemoryGuard : undefined),
+  set: async (v) => {
+    const b = v === true || v === 'on' || v === 'true' ? true : v === false || v === 'off' || v === 'false' ? false : null;
+    if (b === null) throw new OneHostsError('the low-memory guard is true or false');
+    await setSettings({ lowMemoryGuard: b });
+    return {};
+  },
+});
 
 /** A user-side stop (the settings page): the master is told, as from the panel. */
 export async function stopFromSettings(id: string) {

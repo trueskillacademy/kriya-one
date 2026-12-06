@@ -686,3 +686,36 @@ test('Settings → Voice (0.4.10): "This computer: integrated Intel graphics —
   }
   assert.deepEqual(errors, []);
 });
+
+test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0 = no limit) and the low-memory guard; light and dark', { skip, timeout: 120_000 }, async () => {
+  for (const dark of [false, true]) {
+    const p = await signedIn({ dark });
+    await p.goto(`${BASE}/setup#settings/devices`);
+    await p.waitForSelector('#machines input[name=hw-max]');
+    if (!dark) {
+      assert.equal(await p.inputValue('#machines input[name=hw-max]'), '0', 'no limit by default');
+      assert.equal(await p.isChecked('#machines input[name=hw-low-memory]'), false, 'the guard off by default');
+    }
+    assert.match((await p.textContent('#machines'))!, /Most host workers at once0 = no limit\. Over it, a new one waits in a queue/);
+    if (!dark) {
+      await p.fill('#machines input[name=hw-max]', '3');
+      await p.press('#machines input[name=hw-max]', 'Enter');
+      await p.waitForSelector('#machines .msg:has-text("at most 3 at once")');
+      await p.check('#machines input[name=hw-low-memory]');
+      await p.waitForFunction(async () => (await (await fetch('/api/one/machines', { credentials: 'same-origin' })).json()).settings?.lowMemoryGuard === true).catch(() => null);
+    }
+    // After the "Saved" toasts are gone.
+    await p.waitForTimeout(dark ? 300 : 5000);
+    if (SHOTS) await p.locator('#machines').screenshot({ path: path.join(SHOTS, `machines-host-worker-limit-${dark ? 'dark' : 'light'}.png`) });
+    if (dark) {
+      assert.equal(await p.inputValue('#machines input[name=hw-max]'), '3', 'saved');
+      assert.equal(await p.isChecked('#machines input[name=hw-low-memory]'), true);
+      await p.fill('#machines input[name=hw-max]', '0');
+      await p.press('#machines input[name=hw-max]', 'Enter');
+      await p.waitForSelector('#machines .msg:has-text("no limit")');
+      await p.uncheck('#machines input[name=hw-low-memory]');
+    }
+    await p.context().close();
+  }
+  assert.deepEqual(errors, []);
+});

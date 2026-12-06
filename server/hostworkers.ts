@@ -140,10 +140,13 @@ const wantsApproval = (e: unknown) =>
 
 function started(r: Record<string, any>, name: string) {
   const where = r.machine && r.machine !== 'master' ? `on ${r.machine}` : 'on the host';
-  store.postChat('event', `Started host worker "${name}" ${where}`, { kind: 'host-worker', hostWorkerId: r.host_worker_id, folder: r.folder, machine: r.machine ?? 'master' });
+  // 0.4.14: over the user's "Most host workers at once" (or low on memory) it waits in a queue: said, not "Running".
+  const queued = r.status === 'queued';
+  store.postChat('event', `${queued ? 'Queued' : 'Started'} host worker "${name}" ${where}`, { kind: 'host-worker', hostWorkerId: r.host_worker_id, folder: r.folder, machine: r.machine ?? 'master' });
   // An open Workers view shows it now, not at the next poll.
   if (watchers) void refreshHostPanel();
-  return { ...r, note: `Running ${where}. End your turn; its result arrives in your inbox as [host worker …].` };
+  const mine = `${queued ? 'Queued' : 'Running'} ${where}. End your turn; its result arrives in your inbox as [host worker …].`;
+  return { ...r, note: r.note ? `${r.note} ${mine}` : mine };
 }
 
 /** No target named: master under the launchpad; in Kriya One the one joined machine (several: it must be named). */

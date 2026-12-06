@@ -31,6 +31,18 @@ export function machinesCard() {
     const now = JSON.stringify([M, joinShown]);
     if (now !== shown) draw();
   };
+  // 0.4.14: "Most host workers at once" (0 = no limit). Saved when the field is left or Enter is pressed.
+  const setMax = (e) => busy(e.target, async () => {
+    const v = e.target.value.trim() === '' ? 0 : Number(e.target.value);
+    if (v === M.settings.maxHostWorkers) return;
+    try {
+      M.settings = await api('/api/one/machines/settings', { maxHostWorkers: v });
+      say($m, v ? `Saved: at most ${v} at once; more wait in a queue.` : 'Saved: no limit.', 'ok');
+    } catch (err) {
+      e.target.value = String(M.settings.maxHostWorkers);
+      say($m, err.message, 'err');
+    }
+  });
   const toggle = (key) => (e) => busy(e.target, async () => {
     try {
       M.settings = await api('/api/one/machines/settings', { [key]: e.target.checked });
@@ -267,6 +279,13 @@ export function machinesCard() {
       h('h3', {}, 'Host workers'),
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'hw-ask', checked: M.settings.ask, onchange: toggle('ask') }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Ask me before each host worker'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'Otherwise one starts at once when the assistant asks for it, unless it would lift a guard rail.'))),
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'hw-auto-allow', checked: M.settings.autoAllow, onchange: toggle('autoAllow') }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Also without asking when it lifts a guard rail'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'sudo, restarting the service manager, deleting outside its folder. Off: those always ask you first.'))),
+      h(
+        'label',
+        { class: 'choice', style: 'align-items:center' },
+        h('input', { type: 'number', name: 'hw-max', min: '0', max: '1000', step: '1', inputmode: 'numeric', value: String(M.settings.maxHostWorkers ?? 0), class: 'k-input', style: 'width:5.5em;min-height:0;padding:4px 8px', 'aria-describedby': 'hw-max-help', onchange: setMax }),
+        h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Most host workers at once'), h('span', { id: 'hw-max-help', class: 'muted small', style: 'font-weight:400' }, '0 = no limit. Over it, a new one waits in a queue and starts when one ends; it is never refused. Task jobs don’t count.')),
+      ),
+      h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'hw-low-memory', checked: M.settings.lowMemoryGuard, onchange: toggle('lowMemoryGuard') }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Wait while a machine is low on memory'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'A new host worker waits in the queue while its machine has under 2 GB free, and starts when there is enough.'))),
       M.hostWorkers.length ? h('ul', { class: 'list' }, M.hostWorkers.slice(0, 8).map(hwRow)) : h('p', { class: 'muted small' }, 'None yet.'),
       $m,
     ]);

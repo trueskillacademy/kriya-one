@@ -29,6 +29,10 @@ export type Agent = {
   hostWorkers?: boolean;
   hostWorkersAsk?: boolean;
   hostWorkersAutoAllow?: boolean;
+  // 0.4.14: the most host workers at once (0 or absent: no limit; task jobs never count), and whether a new one waits
+  // while its machine is low on free memory (absent: no).
+  hostWorkersMax?: number;
+  hostWorkersLowMemory?: boolean;
   [k: string]: unknown;
 };
 

@@ -121,6 +121,8 @@ before(async () => {
     UPA_SHARED_DIR: SHARED,
     KRIYA_HOST_DIST: DIST,
     LP_STALE_BUSY_MS: '1000',
+    LP_READY_WAIT_MS: '6000',
+    LP_HOST_MIN_FREE_MB: '100000000',
   };
   for (const k of ['UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_BUSINESS_BRAND_DIR', 'UPA_AGENT_NAME', 'UPA_LAUNCHPAD_URL', 'UPA_HOST_WORKERS', 'LP_ROOT', 'KRIYA_DATA', 'LP_SHARED_DIR', 'LP_CLUSTER_JSON']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -160,7 +162,7 @@ describe('Kriya One: machines with Kriya Host', () => {
     const v = await api('/api/one/machines');
     assert.equal(v.status, 200);
     assert.deepEqual(v.body.machines, []);
-    assert.deepEqual(v.body.settings, { ask: false, autoAllow: false });
+    assert.deepEqual(v.body.settings, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
     assert.deepEqual(v.body.built, BIN ? [BIN_NAME] : []);
     assert.equal((await api('/api/one/machines/join-code', { label: 'probe' }, { panel: false })).status, 403);
     const anon = await fetch(`${BASE}/api/one/machines`);
@@ -283,6 +285,118 @@ describe('Kriya One: machines with Kriya Host', () => {
     assert.equal((await verb('get_host_worker', { host_worker_id: id })).body.status, 'done');
   });
 
+  // 0.4.14: a message to a busy host worker (5 Dec, hotfix-04121): between the launchpad's turns the session was
+  // working on its own (Claude Code starts a turn by itself when a background task it started ends); the message was
+  // queued, its turn waited for a ready screen for 90 s and reported "stalled: session not ready (working)" while the
+  // worker went on. Now it waits, quietly, while the session works, and the message goes in when its turn ends.
+  test('a message to a busy host worker waits for its turn to end: no false "stalled", its answer arrives', needBin, async () => {
+    const r = await verb('spawn_host_worker', { name: 'busy', task: 'scenario:selfwake', model: 'haiku', effort: 'low' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const id = r.body.host_worker_id;
+    const dir = path.join(MACHINE_BASE, 'jobs', id);
+    await inboxHas(/host worker "busy" .* asks/);
+    // It works on its own now (the fake's background turn, until `go`).
+    await until('busy on its own', async () => /Background build/.test((await verb('get_host_worker', { host_worker_id: id, screen: true })).body.screen ?? '') || null);
+    const m = await verb('message_host_worker', { host_worker_id: id, text: 'main' });
+    assert.equal(m.status, 200, JSON.stringify(m.body));
+    // Longer than the ready wait (LP_READY_WAIT_MS: 6 s in this test, 90 s for real).
+    const stalled = () => inbox().filter((i) => /host worker "busy" .* stalled/.test(i.from));
+    const end = Date.now() + 12_000;
+    while (Date.now() < end) {
+      assert.deepEqual(stalled(), [], 'no stalled alert while it works');
+      await sleep(500);
+    }
+    assert.notEqual((await verb('get_host_worker', { host_worker_id: id })).body.status, 'stalled');
+    // The master is told it waits for the turn that is running (not "now").
+    assert.equal(m.body.delivery, 'next-turn', JSON.stringify(m.body));
+    fs.writeFileSync(path.join(dir, 'go'), '');
+    const done = await inboxHas(/host worker "busy" .* finished: done/);
+    assert.match(done.text, /answer was: main/);
+    assert.deepEqual(stalled(), []);
+  });
+
+  // 0.4.14: no fixed cap on host workers (it was 6 per agent). Settings → Machines, "Most host workers at once": 0 = no
+  // limit, the default (and after an upgrade); over a cap the user set, a new one waits in a queue, never refused; task
+  // jobs never count. The low-memory guard (off by default) queues too.
+  test('settings: "Most host workers at once" 0 (no limit) and the low-memory guard off, by default', needBin, async () => {
+    const l = await verb('settings_list', { category: 'devices' });
+    const v = Object.fromEntries(l.body.settings.map((x: any) => [x.key, x]));
+    assert.equal(v['machines.maxHostWorkers'].value, 0);
+    assert.equal(v['machines.maxHostWorkers'].approval, 'none');
+    assert.equal(v['machines.lowMemoryGuard'].value, false);
+    assert.equal(v['machines.lowMemoryGuard'].approval, 'none');
+    let st = (await api('/api/one/machines')).body.settings;
+    assert.equal(st.maxHostWorkers, 0);
+    assert.equal(st.lowMemoryGuard, false);
+    // An upgrade from 0.4.13: its settings.json has only ask and autoAllow; it reads as no limit, the guard off.
+    const file = path.join(HOME, '.one', 'hosts', 'settings.json');
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    fs.writeFileSync(file, JSON.stringify({ ask: false, autoAllow: false }));
+    st = (await api('/api/one/machines')).body.settings;
+    assert.deepEqual(st, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
+    if (before !== null) fs.writeFileSync(file, before);
+    // A bad value is refused with a plain message; nothing changes.
+    const bad = await api('/api/one/machines/settings', { maxHostWorkers: 2.5 });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /whole number from 0 \(no limit\)/);
+    assert.ok(!fs.readFileSync(path.join(REPO, 'server', 'hosts', 'hostworkers.ts'), 'utf8').includes('MAX_ACTIVE_PER_AGENT'), 'the fixed cap is gone');
+  });
+
+  test('no limit: more than 6 host workers run at once', needBin, async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const r = await verb('spawn_host_worker', { name: `many${i}`, task: 'scenario:slow', model: 'haiku', effort: 'low' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.notEqual(r.body.status, 'queued', JSON.stringify(r.body));
+      ids.push(r.body.host_worker_id);
+    }
+    for (const id of ids) await until(`${id} works`, async () => (await verb('get_host_worker', { host_worker_id: id })).body.progress?.length > 0, 60_000);
+    for (const id of ids) await verb('stop_host_worker', { host_worker_id: id });
+  });
+
+  test('a cap the user set: the next one waits in the queue with a clear message, starts when one ends; task jobs never count', needBin, async () => {
+    const c = await verb('settings_change', { key: 'machines.maxHostWorkers', value: 1, reason: 'test' });
+    assert.equal(c.body.applied, true, JSON.stringify(c.body));
+    const a = await verb('spawn_host_worker', { name: 'capA', task: 'scenario:slow', model: 'haiku', effort: 'low' });
+    const aid = a.body.host_worker_id;
+    await until('A works', async () => (await verb('get_host_worker', { host_worker_id: aid })).body.progress?.length > 0);
+    const b = await verb('spawn_host_worker', { name: 'capB', task: 'scenario:finish', model: 'haiku', effort: 'low' });
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    assert.equal(b.body.status, 'queued', JSON.stringify(b.body));
+    assert.match(b.body.note, /waits.*1 host worker.*at once.*Settings → Machines.*starts when one ends/i);
+    const bid = b.body.host_worker_id;
+    const gb = (await verb('get_host_worker', { host_worker_id: bid })).body;
+    assert.equal(gb.status, 'queued');
+    assert.match(gb.queuedBecause, /at once/);
+    // A task job at the cap: not counted, it runs.
+    const t = await verb('spawn_host_worker', { kind: 'task', name: 'captask', script: 'echo task at the cap > out.txt' });
+    assert.equal(t.status, 200, JSON.stringify(t.body));
+    assert.notEqual(t.body.status, 'queued');
+    await inboxHas(/host worker "captask" .* finished: done/);
+    assert.equal((await verb('get_host_worker', { host_worker_id: bid })).body.status, 'queued', 'still waiting');
+    // A ends: B starts and finishes.
+    await verb('stop_host_worker', { host_worker_id: aid });
+    await inboxHas(/host worker "capB" .* finished: done/);
+    // Back to no limit.
+    assert.equal((await verb('settings_change', { key: 'machines.maxHostWorkers', value: 0, reason: 'test' })).body.applied, true);
+    assert.equal((await verb('settings_change', { key: 'machines.maxHostWorkers', value: -1, reason: 'test' })).body.ok, false);
+  });
+
+  test('the low-memory guard (on): a new host worker waits while the machine is low on memory, never refused; off again, it starts', needBin, async () => {
+    // LP_HOST_MIN_FREE_MB in this server's env is far above any machine's free memory.
+    assert.equal((await verb('settings_change', { key: 'machines.lowMemoryGuard', value: true, reason: 'test' })).body.applied, true);
+    const r = await verb('spawn_host_worker', { name: 'memq', task: 'scenario:finish', model: 'haiku', effort: 'low' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.status, 'queued', JSON.stringify(r.body));
+    assert.match(r.body.note, /free memory/i);
+    // A task job is not held by it either.
+    const t = await verb('spawn_host_worker', { kind: 'task', name: 'memtask', script: 'echo ok > out.txt' });
+    assert.notEqual(t.body.status, 'queued');
+    await inboxHas(/host worker "memtask" .* finished: done/);
+    assert.equal((await api('/api/one/machines/settings', { lowMemoryGuard: false })).body.lowMemoryGuard, false);
+    await inboxHas(/host worker "memq" .* finished: done/);
+  });
+
   test('stop: a running host worker ends; the panel’s Workers view lists host workers', needBin, async () => {
     const r = await verb('spawn_host_worker', { name: 'slowpoke', task: 'scenario:slow', model: 'haiku', effort: 'low' });
     const id = r.body.host_worker_id;
@@ -303,7 +417,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('"Ask me before each host worker": an approval, then exactly the approved brief runs', needBin, async () => {
-    assert.deepEqual((await api('/api/one/machines/settings', { ask: true })).body, { ask: true, autoAllow: false });
+    assert.deepEqual((await api('/api/one/machines/settings', { ask: true })).body, { ask: true, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
     const r = await verb('spawn_host_worker', { name: 'approved', task: 'scenario:finish', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(r.body.approval_id, JSON.stringify(r.body));
