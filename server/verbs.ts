@@ -58,7 +58,9 @@ export interface Verb {
   forTools?: boolean;
   // Listed in MCP only while this returns true (e.g. handoff needs the launchpad).
   enabled?: () => boolean;
-  run: (args: any, caller: Caller) => unknown | Promise<unknown>;
+  /** Its deadline (ms) when the default (VERB_TIMEOUT_MS) is too short; see verbDeadline. */
+  timeoutMs?: number;
+  run: (args: any, caller: Caller, ctx?: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
 const masterOnly: Caller['role'][] = ['master'];
@@ -903,6 +905,42 @@ export function callerForToken(token: string | undefined): Caller | null {
 /** Verbs listed in a role's MCP server. */
 export const verbsFor = (role: Caller['role']) => Object.entries(VERBS).filter(([, v]) => v.roles.includes(role) && (v.enabled?.() ?? true));
 
+/**
+ * 0.4.14 (responsiveness): every verb has a deadline, so no tool call waits forever (0.4.13 had none: a verb waiting on
+ * a frozen database or a dead link hung the session's tool call indefinitely). The default, and the verbs that wait
+ * longer by design (a reload that snapshots and checks every tool, a desk action with its own timeout_s, a worker or
+ * engine that starts, a code graph that indexes).
+ */
+export const VERB_TIMEOUT_MS = Number(process.env.UPA_VERB_TIMEOUT_MS || 120_000);
+const LONG_VERBS: Record<string, number | ((a: any) => number)> = {
+  reload_tools: 15 * 60_000,
+  code_graph_track: 10 * 60_000,
+  code_run: 10 * 60_000,
+  code_diff: 5 * 60_000,
+  desk: (a) => (Math.max(1, Number(a?.timeout_s) || 20) + 60) * 1000,
+  spawn_worker: 10 * 60_000,
+  spawn_host_worker: 10 * 60_000,
+  switch_model: 10 * 60_000,
+  restart_kriya: 10 * 60_000,
+  render_audio: 10 * 60_000,
+  request_approval: 10 * 60_000,
+  vault_fill: 5 * 60_000,
+  vault_http_auth: 5 * 60_000,
+  vault_unlock_pdf: 5 * 60_000,
+  service_test: 5 * 60_000,
+  service_add: 5 * 60_000,
+  settings_change: 5 * 60_000,
+};
+/** A Claude Code session's MCP tool timeout (MCP_TOOL_TIMEOUT): past the longest verb deadline, a backstop only. */
+export const TOOL_CALL_MS = 20 * 60_000;
+
+/** The deadline of one call of a verb (ms). */
+export function verbDeadline(name: string, args: unknown): number {
+  const v = VERBS[name];
+  const long = LONG_VERBS[name];
+  return v?.timeoutMs ?? (typeof long === 'function' ? long(args) : long) ?? VERB_TIMEOUT_MS;
+}
+
 export async function callVerb(name: string, args: unknown, caller: Caller, via: 'mcp' | 'rest') {
   const v = VERBS[name];
   if (!v) throw new VerbError(`unknown verb ${name}`, 404);
@@ -914,12 +952,26 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   }
   const parsed = z.object(v.input).safeParse(args ?? {});
   if (!parsed.success) throw new VerbError(parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; '));
+  const ms = verbDeadline(name, parsed.data);
+  const ac = new AbortController();
+  let timer: NodeJS.Timeout | null = null;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ac.abort();
+      console.error(`verbs: ${name} (${caller.session}) passed its deadline of ${Math.round(ms / 1000)} s`);
+      reject(new VerbError(`${name} did not finish within ${Math.round(ms / 1000)} s; it was given up (the server is fine: try again, or something smaller)`, 504));
+    }, ms);
+    timer.unref?.();
+  });
   try {
-    return await v.run(parsed.data, caller);
+    return await Promise.race([Promise.resolve().then(() => v.run(parsed.data, caller, { signal: ac.signal })), deadline]);
   } catch (e) {
+    if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
     if (e instanceof vscode.VsCodeError) throw new VerbError(e.message, e.status);
     if (e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError) throw new VerbError(e.message, e.status);
     throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

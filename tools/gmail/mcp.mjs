@@ -26,6 +26,8 @@ async function upa(verb, args) {
     method: 'POST',
     headers: { authorization: `Bearer ${process.env.UPA_TOKEN}`, 'content-type': 'application/json' },
     body: JSON.stringify(args),
+    // 0.4.14: never wait forever on the server (its verbs have their own deadlines; this is the backstop).
+    signal: AbortSignal.timeout(Number(process.env.UPA_TOOL_FETCH_MS) || 16 * 60_000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `${verb}: HTTP ${r.status}`);

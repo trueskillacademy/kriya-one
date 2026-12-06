@@ -1,11 +1,11 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { ensureApp, stopApp } from './apps.ts';
 import { paths } from './config.ts';
 import { enqueue } from './inbox.ts';
+import * as jobs from './jobs.ts';
 import { userToolJail } from './jail.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
@@ -31,6 +31,11 @@ import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool 
 // node:sqlite's VACUUM INTO, so a database written while it is copied is never torn; the files tier leaves those out).
 // A tier is snapshot(tool, dest) (writes under dest,
 // returns whether there was anything) and restore(tool, src), either may be async.
+//
+// 0.4.14 (responsiveness): every child (cp, rm, find, git) runs asynchronously with a deadline, and VACUUM INTO runs
+// in the server's jobs process (jobs.ts) with its own connection: 0.4.13 ran them with spawnSync and an in-process
+// DatabaseSync, which held the server's main thread for the whole copy (up to 300 s allowed per call) at boot and at
+// every reload_tools.
 
 export interface DataTier {
   /** Copy the tool's data of this tier under `dest`; false when the tool has none. */
@@ -41,94 +46,124 @@ export interface DataTier {
 
 const DATA_DIRS = ['state', 'data'];
 
+type Ran = { status: number | null; stdout: string; stderr: string; error?: Error };
+
+/** A child process, asynchronously, killed at its deadline (its output kept up to 1 MB). */
+export function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Ran> {
+  return new Promise((resolve) => {
+    let out = '';
+    let err = '';
+    let done = false;
+    let timedOut = false;
+    const p = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const end = (r: Ran) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        p.kill('SIGKILL');
+      } catch {}
+    }, timeoutMs);
+    p.stdout.on('data', (d) => out.length < 1e6 && (out += d));
+    p.stderr.on('data', (d) => err.length < 1e6 && (err += d));
+    p.on('error', (e) => end({ status: null, stdout: out, stderr: err, error: e }));
+    p.on('close', (code) => end({ status: timedOut ? null : code, stdout: out, stderr: timedOut ? `${err}\ntimed out after ${timeoutMs / 1000} s` : err }));
+  });
+}
+
 /** A shell script run as the session user (the owner of the tool folders): sh -c script with $1… = args. */
-function asAgent(script: string, ...args: string[]) {
+async function asAgent(script: string, ...args: string[]) {
   const c = asSessionUser('sh', ['-c', script, 'sh', ...args], scrubbedEnv());
-  const r = spawnSync(c.file, c.args, { env: c.env, encoding: 'utf8', timeout: 300_000 });
+  const r = await run(c.file, c.args, c.env, 300_000);
   if (r.status !== 0) throw new Error(`${script.split(' ')[0]}: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
   return r.stdout;
 }
 const DB_RE = /\.(db|sqlite3?)$/;
 
+/** Whether a path is a real folder or file (not a link), asynchronously. */
+const realEntry = async (p: string) => {
+  const st = await fs.promises.lstat(p).catch(() => null);
+  return !!st && !st.isSymbolicLink();
+};
+
 /** The SQLite databases in the tool's data folders, relative to the tool folder. */
-function databases(tool: Tool): string[] {
+async function databases(tool: Tool): Promise<string[]> {
   const out: string[] = [];
-  const walk = (rel: string) => {
-    for (const e of fs.readdirSync(path.join(tool.dir, rel), { withFileTypes: true })) {
+  const walk = async (rel: string) => {
+    for (const e of await fs.promises.readdir(path.join(tool.dir, rel), { withFileTypes: true })) {
       const r = path.join(rel, e.name);
-      if (e.isDirectory()) walk(r);
+      if (e.isDirectory()) await walk(r);
       else if (e.isFile() && DB_RE.test(e.name)) out.push(r);
     }
   };
-  for (const d of DATA_DIRS) if (fs.existsSync(path.join(tool.dir, d)) && !fs.lstatSync(path.join(tool.dir, d)).isSymbolicLink()) walk(d);
+  for (const d of DATA_DIRS) if (await realEntry(path.join(tool.dir, d))) await walk(d);
   return out;
 }
 
 export const TIERS: Record<string, DataTier> = {
   files: {
-    snapshot(tool, dest) {
+    async snapshot(tool, dest) {
       let any = false;
       for (const d of DATA_DIRS) {
         const src = path.join(tool.dir, d);
-        if (!fs.existsSync(src) || fs.lstatSync(src).isSymbolicLink()) continue;
-        asAgent('mkdir -p "$2" && cp -a "$1" "$2/"', src, dest);
+        if (!(await realEntry(src))) continue;
+        await asAgent('mkdir -p "$2" && cp -a "$1" "$2/"', src, dest);
         // A sqlite tool's databases are the sqlite tier's (a raw copy of a database in use can be torn).
-        if (tool.data === 'sqlite') asAgent(`find "$1" -type f \\( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' -o -name '*.sqlite3' -o -name '*.sqlite3-wal' -o -name '*.sqlite3-shm' -o -name '*.sqlite3-journal' \\) -delete`, path.join(dest, d));
+        if (tool.data === 'sqlite') await asAgent(`find "$1" -type f \\( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' -o -name '*.sqlite3' -o -name '*.sqlite3-wal' -o -name '*.sqlite3-shm' -o -name '*.sqlite3-journal' \\) -delete`, path.join(dest, d));
         any = true;
       }
       return any;
     },
-    restore(tool, src) {
+    async restore(tool, src) {
       for (const d of DATA_DIRS) {
         const from = path.join(src, d);
         const to = path.join(tool.dir, d);
-        if (!fs.existsSync(from)) continue;
-        asAgent('rm -rf "$2" && cp -a "$1" "$2"', from, to);
+        if (!(await fs.promises.lstat(from).catch(() => null))) continue;
+        await asAgent('rm -rf "$2" && cp -a "$1" "$2"', from, to);
       }
     },
   },
 };
 
 TIERS.sqlite = {
-  snapshot(tool, dest) {
-    const dbs = databases(tool);
+  async snapshot(tool, dest) {
+    const dbs = await databases(tool);
     for (const rel of dbs) {
       const to = path.join(dest, rel);
-      asAgent('mkdir -p "$1"', path.dirname(to));
-      // VACUUM INTO a file of the server's own, then the session user copies it in.
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-sqlite-'));
+      await asAgent('mkdir -p "$1"', path.dirname(to));
+      // VACUUM INTO a file of the server's own (in the jobs process), then the session user copies it in.
+      const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kriya-sqlite-'));
       try {
-        fs.chmodSync(tmp, 0o755);
+        await fs.promises.chmod(tmp, 0o755);
         const out = path.join(tmp, 'db');
-        const db = new DatabaseSync(path.join(tool.dir, rel), { readOnly: true });
-        try {
-          db.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
-        } finally {
-          db.close();
-        }
-        fs.chmodSync(out, 0o644);
-        asAgent('cp "$1" "$2"', out, to);
+        await jobs.call('vacuumInto', { src: path.join(tool.dir, rel), dest: out }, 300_000);
+        await fs.promises.chmod(out, 0o644);
+        await asAgent('cp "$1" "$2"', out, to);
       } catch {
         // Not readable as a database here (or locked): the file as it is, with its write-ahead log.
-        asAgent('cp "$1" "$2" && { [ ! -f "$1-wal" ] || cp "$1-wal" "$2-wal"; }', path.join(tool.dir, rel), to);
+        await asAgent('cp "$1" "$2" && { [ ! -f "$1-wal" ] || cp "$1-wal" "$2-wal"; }', path.join(tool.dir, rel), to);
       } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
+        await fs.promises.rm(tmp, { recursive: true, force: true });
       }
     }
     return dbs.length > 0;
   },
-  restore(tool, src) {
-    const walk = (rel: string) => {
-      for (const e of fs.readdirSync(path.join(src, rel), { withFileTypes: true })) {
+  async restore(tool, src) {
+    const walk = async (rel: string) => {
+      for (const e of await fs.promises.readdir(path.join(src, rel), { withFileTypes: true })) {
         const r = path.join(rel, e.name);
-        if (e.isDirectory()) walk(r);
+        if (e.isDirectory()) await walk(r);
         else if (DB_RE.test(e.name)) {
           const to = path.join(tool.dir, r);
-          asAgent('rm -f "$2-wal" "$2-shm" "$2-journal" && mkdir -p "$(dirname "$2")" && cp "$1" "$2" && { [ ! -f "$1-wal" ] || cp "$1-wal" "$2-wal"; }', path.join(src, r), to);
+          await asAgent('rm -f "$2-wal" "$2-shm" "$2-journal" && mkdir -p "$(dirname "$2")" && cp "$1" "$2" && { [ ! -f "$1-wal" ] || cp "$1-wal" "$2-wal"; }', path.join(src, r), to);
         }
       }
     };
-    if (fs.existsSync(src)) walk('');
+    if (await fs.promises.lstat(src).catch(() => null)) await walk('');
   },
 };
 
@@ -140,42 +175,42 @@ const IGNORED = ['state/', 'data/', 'node_modules/', '.venv/', 'venv/', '__pycac
 
 // ---------------------------------------------------------------- git
 
-function git(dir: string, args: string[]): { ok: boolean; out: string; err: string } {
+async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   const env = { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
   const ident = ['-c', 'user.name=Kriya', '-c', 'user.email=kriya@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'init.defaultBranch=main', '-c', 'safe.directory=*'];
   const c = asSessionUser('git', [...ident, '-C', dir, ...args], env);
-  const r = spawnSync(c.file, c.args, { env: c.env, encoding: 'utf8', timeout: 60_000 });
-  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? r.error?.message ?? '').trim() };
+  const r = await run(c.file, c.args, c.env, 60_000);
+  return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr || r.error?.message || '').trim() };
 }
 
-const head = (dir: string) => {
-  const r = git(dir, ['rev-parse', '--verify', '-q', 'HEAD']);
+const head = async (dir: string) => {
+  const r = await git(dir, ['rev-parse', '--verify', '-q', 'HEAD']);
   return r.ok ? r.out : null;
 };
 
 /** git init (with .gitignore) when the folder isn't a repo yet. True when it was made now. */
-export function ensureRepo(dir: string): boolean {
-  if (fs.existsSync(path.join(dir, '.git'))) return false;
+export async function ensureRepo(dir: string): Promise<boolean> {
+  if (await fs.promises.lstat(path.join(dir, '.git')).catch(() => null)) return false;
   // The tool's own .gitignore is kept; what Kriya keeps out is added to it.
   const file = path.join(dir, '.gitignore');
-  const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const had = await fs.promises.readFile(file, 'utf8').catch(() => '');
   const missing = IGNORED.filter((l) => !had.split('\n').some((x) => x.trim() === l));
-  if (missing.length) asAgent('printf %s "$2" >> "$1"', file, `${had && !had.endsWith('\n') ? '\n' : ''}# Kept out of git by Kriya: the tool's data (backed up separately), installs and logs.\n${missing.join('\n')}\n`);
-  const r = git(dir, ['init', '-q']);
+  if (missing.length) await asAgent('printf %s "$2" >> "$1"', file, `${had && !had.endsWith('\n') ? '\n' : ''}# Kept out of git by Kriya: the tool's data (backed up separately), installs and logs.\n${missing.join('\n')}\n`);
+  const r = await git(dir, ['init', '-q']);
   if (!r.ok) throw new Error(`git init: ${r.err}`);
   return true;
 }
 
 /** Commit everything that changed; the new commit, or null when nothing did. */
-export function commitAll(dir: string, message: string): string | null {
-  git(dir, ['add', '-A']);
-  if (git(dir, ['diff', '--cached', '--quiet']).ok && head(dir)) return null;
-  const r = git(dir, ['commit', '-q', '--allow-empty-message', '-m', message]);
+export async function commitAll(dir: string, message: string): Promise<string | null> {
+  await git(dir, ['add', '-A']);
+  if ((await git(dir, ['diff', '--cached', '--quiet'])).ok && (await head(dir))) return null;
+  const r = await git(dir, ['commit', '-q', '--allow-empty-message', '-m', message]);
   if (!r.ok) throw new Error(`git commit: ${r.err}`);
   return head(dir);
 }
 
-const dirty = (dir: string) => git(dir, ['status', '--porcelain']).out !== '';
+const dirty = async (dir: string) => (await git(dir, ['status', '--porcelain'])).out !== '';
 
 // ---------------------------------------------------------------- data snapshots
 
@@ -184,19 +219,19 @@ export async function snapshotData(tool: Tool, reason: string): Promise<string> 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const root = backupRoot(tool.slug);
   let dir = path.join(root, stamp);
-  for (let i = 1; fs.existsSync(dir); i++) dir = path.join(root, `${stamp}-${i}`);
-  asAgent('mkdir -p "$1"', dir);
+  for (let i = 1; await fs.promises.lstat(dir).catch(() => null); i++) dir = path.join(root, `${stamp}-${i}`);
+  await asAgent('mkdir -p "$1"', dir);
   const tiers: string[] = [];
   for (const t of tiersFor(tool)) if (await TIERS[t]?.snapshot(tool, path.join(dir, t))) tiers.push(t);
-  asAgent('printf %s "$2" > "$1"', path.join(dir, 'meta.json'), JSON.stringify({ tool: tool.slug, at: new Date().toISOString(), reason, commit: head(tool.dir), tiers }, null, 2));
-  const all = fs.readdirSync(root).sort();
+  await asAgent('printf %s "$2" > "$1"', path.join(dir, 'meta.json'), JSON.stringify({ tool: tool.slug, at: new Date().toISOString(), reason, commit: await head(tool.dir), tiers }, null, 2));
+  const all = (await fs.promises.readdir(root)).sort();
   const old = all.slice(0, Math.max(0, all.length - KEEP_SNAPSHOTS)).map((o) => path.join(root, o));
-  if (old.length) asAgent('rm -rf "$@"', ...old);
+  if (old.length) await asAgent('rm -rf "$@"', ...old);
   return dir;
 }
 
 export async function restoreData(tool: Tool, snapshot: string) {
-  const meta = JSON.parse(fs.readFileSync(path.join(snapshot, 'meta.json'), 'utf8')) as { tiers: string[] };
+  const meta = JSON.parse(await fs.promises.readFile(path.join(snapshot, 'meta.json'), 'utf8')) as { tiers: string[] };
   for (const t of meta.tiers) await TIERS[t]?.restore(tool, path.join(snapshot, t));
 }
 
@@ -302,17 +337,17 @@ async function guardOnce(why: string) {
 }
 
 async function guardOne(tool: Tool, why: string): Promise<string | null> {
-  if (ensureRepo(tool.dir)) {
-    commitAll(tool.dir, `Add ${tool.slug} (${why})`);
+  if (await ensureRepo(tool.dir)) {
+    await commitAll(tool.dir, `Add ${tool.slug} (${why})`);
     return 'repo created';
   }
-  if (!head(tool.dir)) {
-    commitAll(tool.dir, `Add ${tool.slug} (${why})`);
+  if (!(await head(tool.dir))) {
+    await commitAll(tool.dir, `Add ${tool.slug} (${why})`);
     return 'first commit';
   }
-  if (!dirty(tool.dir)) return null;
+  if (!(await dirty(tool.dir))) return null;
   const snapshot = await snapshotData(tool, `before the ${why} change`);
-  const commit = commitAll(tool.dir, `Update ${tool.slug} (${why})`);
+  const commit = await commitAll(tool.dir, `Update ${tool.slug} (${why})`);
   if (!commit) return null;
   stopApp(`tool-${tool.slug}`); // the next request starts the new code
   const failed = await startCheck(tool);
@@ -327,7 +362,7 @@ async function guardOne(tool: Tool, why: string): Promise<string | null> {
   } catch (e) {
     console.error(`tools: ${tool.slug}: restoring the data: ${(e as Error).message}`);
   }
-  const rev = git(tool.dir, ['revert', '--no-edit', 'HEAD']);
+  const rev = await git(tool.dir, ['revert', '--no-edit', 'HEAD']);
   const short = commit.slice(0, 8);
   const lines = [
     `The update of tool "${tool.slug}" (commit ${short}) failed its start-up check: ${failed}`,

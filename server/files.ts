@@ -1,4 +1,7 @@
 import fs from 'node:fs';
+import type http from 'node:http';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { newId, store } from './store.ts';
@@ -40,8 +43,20 @@ export function allowedFile(p: string) {
   return fileRoots().some((r) => real === r || real.startsWith(r + path.sep)) ? abs : null;
 }
 
-/** Store an upload as uploads/<id>, id = `u…-<sanitised name>`. `raw`: the URI-encoded x-filename header. */
-export function saveUpload(raw: string, data: Buffer) {
+export class UploadError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Store an upload as uploads/<id>, id = `u…-<sanitised name>`. `raw`: the URI-encoded x-filename header. `data`: the
+ * bytes, or the request itself, streamed to the file (0.4.14: never the whole body in memory; over `limit` bytes is
+ * refused from its Content-Length before it is read, or as soon as it gets there, and the partial file removed).
+ */
+export async function saveUpload(raw: string, data: Buffer | http.IncomingMessage, limit = 200 * 1024 * 1024) {
   let name = raw;
   try {
     name = decodeURIComponent(raw);
@@ -49,11 +64,34 @@ export function saveUpload(raw: string, data: Buffer) {
     /* not encoded */
   }
   name = path.basename(name).replace(/[^\w.() -]/g, '_') || 'file';
-  fs.mkdirSync(paths.uploads, { recursive: true });
+  await fs.promises.mkdir(paths.uploads, { recursive: true });
   const id = `${newId('u')}-${name}`;
   const file = path.join(paths.uploads, id);
-  fs.writeFileSync(file, data);
-  return { id, path: file, name, size: data.length };
+  if (Buffer.isBuffer(data)) {
+    if (data.length > limit) throw new UploadError('request too large', 413);
+    await fs.promises.writeFile(file, data);
+    return { id, path: file, name, size: data.length };
+  }
+  const said = Number(data.headers['content-length']);
+  if (Number.isFinite(said) && said > limit) {
+    data.resume();
+    throw new UploadError('request too large', 413);
+  }
+  let size = 0;
+  const count = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      cb(size > limit ? new UploadError('request too large', 413) : null, chunk);
+    },
+  });
+  try {
+    await pipeline(data, count, fs.createWriteStream(file, { flags: 'wx' }));
+  } catch (e) {
+    await fs.promises.rm(file, { force: true });
+    if (e instanceof UploadError) throw e;
+    throw new UploadError(`the upload stopped: ${(e as Error).message}`, 400);
+  }
+  return { id, path: file, name, size };
 }
 
 export type Attachment = { path: string; name: string };

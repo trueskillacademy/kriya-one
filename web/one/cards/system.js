@@ -12,6 +12,14 @@ function cmdRow(text, name) {
   return h('div', { class: 'row cmdrow', 'data-cmd': name, 'data-key': `cmd-${name}`, 'data-unit': '' }, h('code', { class: 'cmd' }, text), copyBtn(text));
 }
 
+/** The server's lag in the last minute and what its jobs process does, in one line. */
+function respLine(hz) {
+  const l = hz.lag ?? {};
+  const j = hz.jobs ?? {};
+  const jobs = j.paused ? `background jobs paused (${j.paused})` : j.running?.length ? `background: ${j.running.map((n) => (n === 'files' ? 'file search' : n === 'memory' ? 'memory index' : n)).join(', ')}` : 'no background jobs running';
+  return `${hz.degraded ? 'Slow' : 'Good'}: answers within ${Math.max(1, Math.round(l.p99Ms ?? 0))} ms (worst ${Math.round(l.maxMs ?? 0)} ms, last minute) · ${jobs}${hz.stateWrite === 'failing' ? ' · saving the state is failing: it is kept in memory and retried' : ''}`;
+}
+
 export function systemCard() {
   const $m = msg();
   const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
@@ -49,7 +57,9 @@ export function systemCard() {
     patch($body, [
       h('dl', { class: 'kv small' },
         h('dt', {}, 'Version'), h('dd', { 'data-version': v.version }, h('b', {}, v.version)),
-        h('dt', {}, 'Image'), h('dd', {}, h('code', {}, v.image))),
+        h('dt', {}, 'Image'), h('dd', {}, h('code', {}, v.image)),
+        // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
+        v.health ? [h('dt', {}, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok' }, respLine(v.health))] : null),
       $checkRow,
       result(),
       h('p', { class: 'small' }, 'Kriya One runs in a container, which can’t replace itself. To update, run this on the machine it runs on (the old version is kept: ', h('code', {}, 'kriya-one rollback'), ' goes back):'),
@@ -61,6 +71,7 @@ export function systemCard() {
   const refresh = async () => {
     try {
       const r = await api('/api/one/version');
+      r.health = await fetch('/healthz', { cache: 'no-store' }).then((x) => x.json(), () => null);
       if (JSON.stringify(r) === shown) return;
       v = r;
       draw();

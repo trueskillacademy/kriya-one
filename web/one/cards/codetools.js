@@ -126,19 +126,74 @@ export function codeToolsCard() {
   });
 }
 
+const fmtN = (n) => Number(n ?? 0).toLocaleString();
+const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(0.1, b / 1e6).toFixed(1)} MB`);
+const PASS_PHASE = { backfill: 'filling the keyword index', counting: 'counting', walking: 'looking for changes', reading: 'reading documents', removing: 'removing what left', embedding: 'embedding' };
+
+/**
+ * File search (0.4.14, FS1): nothing is indexed until the user picks folders, anywhere inside the folders this
+ * assistant can see; a folder can be left out inside a picked one (it stays out). A folder with many documents waits
+ * for an OK after a dry run says how many. The picker lists the subfolders of a folder (/api/one/files/browse).
+ */
 export function fileSearchCard() {
   const $m = msg();
   let reloadRef = () => {};
+  // The folder picker's own state (kept across redraws): where it is and what is in it.
+  const pick = { path: null, folders: [], roots: [], error: null, open: false };
   // Every control saves at once; its result shows right at it.
   const post = (el, body, okText = 'Saved.') => busy(el, async () => {
     try {
-      reloadRef(await api('/api/one/files', body));
-      say($m, okText, 'ok');
+      const r = await api('/api/one/files', body);
+      reloadRef(r);
+      say($m, r.saved || okText, 'ok');
     } catch (err) {
       say($m, err.message, 'err');
       reloadRef();
     }
   });
+  const browse = async (dir) => {
+    try {
+      const r = await api(`/api/one/files/browse${dir ? `?path=${encodeURIComponent(dir)}` : ''}`);
+      Object.assign(pick, { path: r.path, folders: r.folders, roots: r.roots, error: null, open: true });
+    } catch (err) {
+      pick.error = err.message;
+    }
+    reloadRef();
+  };
+  const name = (p) => p.split('/').filter(Boolean).pop() || p;
+  const folderRow = (f, d) => {
+    const unavailable = d.index.unavailable.includes(f.path);
+    const capped = d.index.capped.find((c) => c.root === f.path);
+    const state = f.pending ? 'waiting' : f.on ? 'indexed' : 'left out';
+    return h('li', { 'data-key': f.path, 'data-folder': f.path, 'data-state': state },
+      h('span', { style: 'display:grid;gap:2px;min-width:0' },
+        h('span', {}, h('b', {}, name(f.path)), ' ', h('span', { class: `pill${f.on && !f.pending ? ' ok' : ''}` }, f.pending ? 'waiting for your OK' : f.on ? 'indexed' : 'left out')),
+        h('code', { class: 'small', style: 'overflow-wrap:anywhere' }, f.path),
+        f.pending ? h('span', { class: 'small' }, f.pending.files === null ? 'Could not be counted.' : `${f.pending.capped ? 'More than ' : ''}${fmtN(f.pending.files)} documents (${gb(f.pending.bytes ?? 0)}). Indexing sends their text to your embedding service and may take a while.`) : null,
+        unavailable ? h('span', { class: 'small msg warn' }, 'Not there now (a disk or share not mounted?): its documents stay in the index until it is back.') : null,
+        capped ? h('span', { class: 'small msg warn' }, `Stopped at ${fmtN(capped.files)} documents (${gb(capped.bytes)}): the limit per folder. Pick smaller folders inside it.`) : null),
+      h('span', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' },
+        f.pending ? h('button', { type: 'button', name: 'confirm', class: 'primary', onclick: (e) => post(e.target, { confirm: f.path }, 'Indexing now.') }, 'Index them') : null,
+        !f.pending ? h('button', { type: 'button', name: f.on ? 'leave-out' : 'include', onclick: (e) => post(e.target, { folders: { [f.path]: !f.on } }) }, f.on ? 'Leave out' : 'Index') : null,
+        h('button', { type: 'button', name: 'forget', onclick: (e) => post(e.target, { folders: { [f.path]: null } }, 'Removed from the list.') }, f.pending ? 'Cancel' : 'Remove')));
+  };
+  const picker = (d) => {
+    if (!pick.open) return h('div', { class: 'row' }, h('button', { type: 'button', name: 'add-folder', onclick: () => browse(null) }, 'Add a folder…'));
+    const up = pick.path && !pick.roots.includes(pick.path) ? pick.path.split('/').slice(0, -1).join('/') || '/' : null;
+    const known = new Map(d.folders.map((f) => [f.path, f]));
+    return h('div', { class: 'card inset', 'data-files': 'picker', style: 'display:grid;gap:8px' },
+      h('p', { class: 'small' }, pick.path ? ['In ', h('code', {}, pick.path), ':'] : 'The folders this assistant can see:'),
+      pick.error ? h('p', { class: 'msg err small' }, pick.error) : null,
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' },
+        up || pick.path ? h('button', { type: 'button', name: 'up', onclick: () => browse(up) }, '↑ Up') : null,
+        pick.folders.length ? pick.folders.map((p) => h('button', { type: 'button', name: 'open-folder', 'data-key': p, title: p, onclick: () => browse(p) }, `${name(p)}${known.has(p) ? (known.get(p).on ? ' ✓' : ' ✕') : ''}`)) : h('span', { class: 'muted small' }, 'No folders in here.')),
+      pick.path
+        ? h('div', { class: 'row', style: 'gap:6px' },
+            h('button', { type: 'button', name: 'pick-folder', class: 'primary', onclick: (e) => post(e.target, { folders: { [pick.path]: true } }).then(() => (pick.open = false)) }, 'Index this folder'),
+            h('button', { type: 'button', name: 'exclude-folder', onclick: (e) => post(e.target, { folders: { [pick.path]: false } }).then(() => (pick.open = false)) }, 'Leave this folder out'),
+            h('button', { type: 'button', name: 'close-picker', onclick: () => ((pick.open = false), reloadRef()) }, 'Done'))
+        : h('div', { class: 'row' }, h('button', { type: 'button', name: 'close-picker', onclick: () => ((pick.open = false), reloadRef()) }, 'Done')));
+  };
   return liveCard({
     id: 'filesearch',
     title: 'File search',
@@ -149,22 +204,30 @@ export function fileSearchCard() {
       const ix = d.index;
       const last = ix.lastPass;
       const svc = d.service;
+      const picked = d.folders.filter((f) => f.on && !f.pending);
       return [
         h('h2', {}, 'File search'),
-        h('p', { class: 'muted small' }, 'Lets the assistant find your files by what they are about (“the invoice from March”), through your own embedding service, e.g. EmbeddingGemma 2. The models aren’t shipped: point Kriya at a service you run.'),
-        h('p', { class: 'note small', 'data-files': 'privacy' }, 'Privacy: the text of the files in the folders below goes to the embedding service you chose (on your network), and nowhere else. The index stays in this assistant’s folder.'),
-        choice({ name: 'files-on', checked: d.on, title: 'File search', text: d.on ? 'On: the folders are indexed now and every 30 minutes.' : svc ? 'Off.' : 'Off until there is an embedding service.', onchange: (e) => post(e.target, { on: e.target.checked }, e.target.checked ? 'File search is on: indexing starts now.' : 'File search is off.') }),
+        h('p', { class: 'muted small' }, 'Lets the assistant find your documents by what they are about (“the invoice from March”), through your own embedding service, e.g. EmbeddingGemma 2. The models aren’t shipped: point Kriya at a service you run.'),
+        h('p', { class: 'note small', 'data-files': 'privacy' }, 'Privacy: the text of the documents in the folders you pick goes to the embedding service you chose (on your network), and nowhere else. The index stays in this assistant’s folder.'),
+        d.note ? h('p', { class: 'msg warn small', 'data-files': 'note' }, d.note) : null,
+        choice({ name: 'files-on', checked: d.on, title: 'File search', text: d.on ? (picked.length ? 'On: the folders you picked are indexed now and every 30 minutes.' : 'On, but nothing is indexed until you pick folders below.') : svc ? 'Off.' : 'Off until there is an embedding service.', onchange: (e) => post(e.target, { on: e.target.checked }, e.target.checked ? 'File search is on.' : 'File search is off.') }),
         h('p', { class: 'small', 'data-files': 'service' }, svc ? ['Embedding service: ', h('b', {}, svc.label), ` (${svc.model}) · `, h('a', { href: MODELS_LINK }, 'Models & services')] : ['No embedding service yet: add one (an OpenAI-compatible /v1/embeddings, e.g. Ollama with embeddinggemma-2) in ', h('a', { href: MODELS_LINK }, 'Models & services'), '.']),
         h('h3', {}, 'Folders'),
-        d.folders.length
-          ? h('div', { style: 'display:grid;gap:6px' }, d.folders.map((f) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', name: 'folder', value: f.path, checked: f.on, onchange: (e) => post(e.target, { folders: { [f.path]: e.target.checked } }, e.target.checked ? 'This folder is indexed.' : 'This folder is left out.') }), h('code', { style: 'overflow-wrap:anywhere' }, f.path))))
-          : h('p', { class: 'muted small' }, 'No folders to index (UPA_FILE_ROOTS is empty).'),
+        h('p', { class: 'muted small' }, `Only the folders you pick are indexed, and only documents in them (${d.kinds.join(', ')}; no code). .gitignore and .kriyaignore are followed; build, dependency and hidden folders are skipped. A folder you leave out stays out, also inside a picked one. Over ${fmtN(d.limits.confirmAbove)} documents, Kriya counts first and asks.`),
+        d.roots.length
+          ? d.folders.length
+            ? h('ul', { class: 'list', 'aria-label': 'File search folders' }, d.folders.map((f) => folderRow(f, d)))
+            : h('p', { class: 'small', 'data-files': 'none' }, 'No folders picked: nothing is indexed.')
+          : h('p', { class: 'muted small' }, 'No folders to pick from (this assistant sees no shared folders).'),
+        d.roots.length ? picker(d) : null,
         h('h3', {}, 'Index'),
-        h('p', { class: 'small', 'data-files': 'status' }, ix.running ? h('span', { class: 'pill' }, 'indexing…') : null, ` ${ix.files} files · ${ix.chunks} chunks${ix.dims ? ` · ${ix.dims} dimensions` : ''} · last pass ${ago(last?.at)}${last && !last.error ? ` (${last.embedded} embedded, ${last.removed} removed, ${(last.ms / 1000).toFixed(1)} s)` : ''}`),
+        h('p', { class: 'small', 'data-files': 'status' }, ix.running ? h('span', { class: 'pill' }, `indexing${ix.phase ? `: ${PASS_PHASE[ix.phase] ?? ix.phase}` : ''}…`) : null, ` ${fmtN(ix.files)} documents · ${fmtN(ix.chunks)} chunks${ix.pendingVectors ? ` (${fmtN(ix.pendingVectors)} waiting for vectors)` : ''}${ix.dims ? ` · ${ix.dims} dimensions` : ''} · last pass ${ago(last?.at)}${last && !last.error ? ` (${fmtN(last.embedded)} read, ${fmtN(last.removed)} removed, ${(last.ms / 1000).toFixed(1)} s)` : ''}`),
+        d.waiting ? h('p', { class: 'muted small', 'data-files': 'waiting' }, `The next pass ${d.waiting}.`) : null,
+        h('p', { class: 'muted small' }, 'Indexing runs in a background process: the assistant stays responsive, and it pauses by itself while the assistant is busy.'),
         last?.error || d.lastError ? h('p', { class: 'msg err small' }, last?.error || d.lastError) : null,
         ix.errorCount ? h('details', {}, h('summary', { class: 'small' }, `${ix.errorCount} file${ix.errorCount === 1 ? '' : 's'} not indexed`), h('ul', { class: 'list small' }, ix.errors.map((e) => h('li', {}, h('code', { style: 'overflow-wrap:anywhere' }, e.path), h('span', { class: 'muted' }, e.error))))) : null,
         h('div', { class: 'row' },
-          h('button', { type: 'button', name: 'reindex', disabled: !d.on || !svc || ix.running, onclick: (e) => busy(e.target, async () => { try { reloadRef((await api('/api/one/files/reindex', {})).state); say($m, 'Indexing: only new and changed files are embedded.', 'ok'); } catch (err) { say($m, err.message, 'err'); } }) }, 'Reindex now')),
+          h('button', { type: 'button', name: 'reindex', disabled: !d.on || !svc || ix.running || !picked.length, onclick: (e) => busy(e.target, async () => { try { reloadRef((await api('/api/one/files/reindex', {})).state); say($m, 'Indexing: only new and changed documents are embedded.', 'ok'); } catch (err) { say($m, err.message, 'err'); } }) }, 'Reindex now')),
         h('details', {}, h('summary', { class: 'small' }, 'Advanced'),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('label', {}, 'Prompt style', h('select', { name: 'prompt-style', onchange: (e) => post(e.target, { promptStyle: e.target.value }, 'Saved: the index is rebuilt.') }, [['auto', 'Auto (EmbeddingGemma prefixes for an EmbeddingGemma model)'], ['embeddinggemma', 'EmbeddingGemma prefixes'], ['none', 'None']].map(([v, t]) => h('option', { value: v, selected: d.promptStyle === v }, t)))),
