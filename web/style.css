@@ -778,6 +778,47 @@ body.booting > * { visibility: hidden; }
   .wk-detail .copy, .wk-detail .kv dd.attach-cmd .copy { width: 44px; min-height: 44px; }
 }
 .mem-editor { width: 100%; flex: 1; min-height: 300px; font: 13px/1.6 var(--mono); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); padding: 14px; background: var(--ts-surface-sunken); color: var(--ts-text); resize: none; }
+/* MEM2 (0.4.14): Memory → Changes: the change log, a diff of the selected change, Undo per change. */
+.list .mem-changes-entry { margin-top: 4px; }
+.mem-changes { gap: 10px; }
+.mem-log { display: flex; flex-direction: column; gap: 6px; max-height: 44%; min-height: 120px; overflow: auto; padding-right: 2px; flex-shrink: 0; }
+.mem-change { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface); cursor: pointer; }
+.mem-change:hover { border-color: var(--ts-border-strong); }
+.mem-change:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+.mem-change.active { border-color: var(--ts-primary); background: var(--ts-primary-tint); box-shadow: inset 3px 0 0 var(--ts-primary); }
+.mem-change.flagged:not(.active) { box-shadow: inset 3px 0 0 var(--ts-warning); }
+.mem-change .mc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mem-change .mc-top, .mem-change .mc-sub { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.mem-change .file { font: 600 13.5px/1.4 var(--mono); color: var(--ts-text); overflow-wrap: anywhere; }
+.mem-change .op { font-size: 11.5px; padding: 1px 7px; border-radius: var(--ts-radius-full); border: 1px solid var(--ts-border); color: var(--ts-text-muted); }
+.mem-change .op-created { color: var(--ts-success); border-color: color-mix(in srgb, var(--ts-success) 40%, transparent); }
+.mem-change .op-deleted { color: var(--ts-danger); border-color: color-mix(in srgb, var(--ts-danger) 40%, transparent); }
+.mem-change .op-undo { color: var(--ts-link); border-color: color-mix(in srgb, var(--ts-link) 40%, transparent); }
+.mem-flag { font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: var(--ts-radius-full); background: var(--ts-warning-bg); color: var(--ts-text); border: 1px solid color-mix(in srgb, var(--ts-warning) 55%, transparent); }
+.mem-change .mc-sub { font-size: 12.5px; color: var(--ts-text-muted); gap: 6px; }
+.mem-change .who { font-weight: 600; color: var(--ts-text); }
+.mem-change .who-worker { color: var(--ts-link); }
+.mem-change .who-outside { color: var(--ts-text-muted); font-style: italic; }
+.mem-change .counts { font-family: var(--mono); }
+.mem-change .plus, .mem-diff-body .add .sign { color: var(--ts-success); }
+.mem-change .minus, .mem-diff-body .del .sign { color: var(--ts-danger); }
+.mem-change .mc-undo { flex-shrink: 0; }
+.mem-change .mc-undone { flex-shrink: 0; padding: 0 6px; }
+.mem-undo-error { padding: 8px 12px; border-radius: var(--ts-radius-sm); background: var(--ts-danger-bg); border: 1px solid color-mix(in srgb, var(--ts-danger) 40%, transparent); color: var(--ts-text); font-size: 13px; }
+.mem-diff { flex: 1; min-height: 160px; display: flex; flex-direction: column; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: var(--ts-surface-sunken); overflow: hidden; }
+.mem-diff > .small { padding: 12px 14px; }
+.mem-diff-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--ts-border); background: var(--ts-surface); }
+.mem-diff-head b { font-family: var(--mono); font-size: 13px; }
+.mem-diff-body { overflow: auto; flex: 1; padding: 6px 0; font: 13px/1.6 var(--mono); }
+.mem-diff-body > div { display: flex; gap: 10px; padding: 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-diff-body .sign { width: 1ch; flex-shrink: 0; user-select: none; font-weight: 700; }
+.mem-diff-body .txt { flex: 1; min-width: 0; min-height: 1.6em; }
+.mem-diff-body .add { background: color-mix(in srgb, var(--ts-success) 13%, transparent); }
+.mem-diff-body .del { background: color-mix(in srgb, var(--ts-danger) 12%, transparent); }
+.mem-diff-body .del .txt { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ts-danger) 45%, transparent); }
+.mem-diff-body .ctx { color: var(--ts-text-muted); }
+.mem-diff-body .gap { color: var(--ts-text-subtle); font-style: italic; font-family: var(--ts-font-sans, inherit); font-size: 12px; padding: 2px 14px; }
+.mem-diff-body > .small { padding: 8px 14px; }
 
 /* ---------- voice, toast, clicker ---------- */
 .voice-overlay {

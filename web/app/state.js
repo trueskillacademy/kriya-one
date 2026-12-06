@@ -15,6 +15,7 @@ export const S = {
   view: null, // null = canvas item (focus), or 'workers' | 'tools' | 'memory' | 'terminal'
   selectedWorker: null,
   memoryPath: null,
+  memoryChange: null, // MEM2: the change shown in Memory → Changes
   attachments: [], // the composer's files, see addFiles
   queued: false, // Send was pressed while files were still uploading
   note: null,

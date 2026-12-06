@@ -172,6 +172,57 @@ export function log(o: { limit?: number; file?: string } = {}): Entry[] {
   return all.reverse().filter((e) => !want || e.file === want).slice(0, Math.max(1, Math.min(500, o.limit ?? 50)));
 }
 
+/** Who made a change, as the panel groups it (MEM2): the assistant, a worker, you (the panel), or outside Kriya. */
+export type WhoKind = 'assistant' | 'worker' | 'you' | 'outside';
+export const kindOf = (who: string): WhoKind => (/^assistant\b/.test(who) ? 'assistant' : /^worker\b/.test(who) ? 'worker' : /^you\b/.test(who) ? 'you' : 'outside');
+
+/** The log for the panel, newest first, with kind: read asynchronously (the server stays responsive). */
+export async function logAsync(o: { limit?: number; file?: string } = {}): Promise<(Entry & { kind: WhoKind })[]> {
+  let text: string;
+  try {
+    text = await fs.promises.readFile(logFile(), 'utf8');
+  } catch {
+    return [];
+  }
+  const want = o.file ? (o.file.startsWith('memory/') ? o.file : `memory/${o.file}`) : null;
+  const limit = Math.max(1, Math.min(500, o.limit ?? 50));
+  const out: (Entry & { kind: WhoKind })[] = [];
+  const lines = text.split('\n');
+  // Newest last in the file: walk back and stop at the limit (no parse of the whole log).
+  for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+    if (!lines[i]) continue;
+    try {
+      const e = JSON.parse(lines[i]!) as Entry;
+      if (!want || e.file === want) out.push({ ...e, kind: kindOf(e.who) });
+    } catch {}
+  }
+  return out;
+}
+
+const SHOW_MAX = 256 * 1024;
+/** One change's content before and after (text; null: the file wasn't there), for the diff view. Large files are cut. */
+export async function change(id: string): Promise<{ entry: Entry & { kind: WhoKind }; before: string | null; after: string | null; cut: boolean }> {
+  const entry = (await logAsync({ limit: 500 })).find((x) => x.id === id);
+  if (!entry) throw new MemLogError(`no change ${id} in the memory log`, 404);
+  let cut = false;
+  const read = async (h: string | null) => {
+    if (!h || !/^[0-9a-f]{64}$/.test(h)) return null;
+    const fh = await fs.promises.open(blob(h), 'r').catch(() => null);
+    if (!fh) return null;
+    try {
+      const { size } = await fh.stat();
+      const buf = Buffer.alloc(Math.min(size, SHOW_MAX));
+      await fh.read(buf, 0, buf.length, 0);
+      if (size > SHOW_MAX) cut = true;
+      return buf.toString('utf8');
+    } finally {
+      await fh.close();
+    }
+  };
+  const [before, after] = await Promise.all([read(entry.before), read(entry.after)]);
+  return { entry, before, after, cut };
+}
+
 /**
  * Revert one change: the file back to its content before it (deleted again when the change created it). Only when the
  * file is still as that change left it; else 409 naming the later change. The undo is logged as a change of its own.
