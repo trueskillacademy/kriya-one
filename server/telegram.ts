@@ -8,6 +8,7 @@ import { refusal } from './filelinks.ts';
 import { wrapForInbox } from './guard.ts';
 import { enqueue, origin, registerOriginKind, turnClass, turnEvents, type TurnEnd } from './inbox.ts';
 import { setupChanged } from './setupevents.ts';
+import { ensureSharedDir } from './shareddirs.ts';
 import { store, type InboxItem } from './store.ts';
 import { splitSay } from './voice.ts';
 
@@ -529,7 +530,8 @@ async function download(ref: TgFileRef, name: string, at: Date): Promise<string>
     chunks.push(Buffer.from(c));
   }
   const dir = inboxDir();
-  fs.mkdirSync(dir, { recursive: true });
+  if (config.sharedDir) await ensureSharedDir(dir);
+  else fs.mkdirSync(dir, { recursive: true });
   const base = `${stamp(at)}-${safeName(name)}`;
   let file = path.join(dir, base);
   for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, base.replace(/(\.[^.]*)?$/, `-${i}$1`));

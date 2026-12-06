@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { bus } from './bus.ts';
 import { config, paths } from './config.ts';
 import { allowedFile } from './files.ts';
+import { ensureSharedDir } from './shareddirs.ts';
 import { enqueue } from './inbox.ts';
 import { newId, store } from './store.ts';
 import { pcmToWav, serverTtsOn, speakable, speakWav, wavPcm } from './voice.ts';
@@ -427,9 +428,9 @@ function encode(pcm: Buffer, format: Format, rate: number, out: string): Promise
   });
 }
 
-/** A name in Outputs that isn't taken: name.mp3, name-2.mp3… */
-function freeName(base: string, ext: string) {
-  fs.mkdirSync(outDir(), { recursive: true });
+/** A name in Outputs that isn't taken: name.mp3, name-2.mp3… Outputs is made, or opened, for the server (shareddirs.ts). */
+async function freeName(base: string, ext: string) {
+  await ensureSharedDir(outDir());
   for (let n = 1; ; n++) {
     const f = path.join(outDir(), `${base}${n > 1 ? `-${n}` : ''}.${ext}`);
     if (!fs.existsSync(f)) return f;
@@ -449,7 +450,7 @@ async function finish(j: Job) {
       format = 'wav';
       j.note = `ffmpeg isn't installed here, so it was saved as WAV instead of ${j.format.toUpperCase()}`;
     }
-    const out = freeName(j.name, format);
+    const out = await freeName(j.name, format);
     const tmp = `${out}.part`;
     if (format === 'wav') fs.writeFileSync(tmp, pcmToWav(pcm, rate));
     else await encode(pcm, format, rate, tmp);
