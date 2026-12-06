@@ -85,9 +85,9 @@ after(async () => {
 });
 
 test('remotes: one name for the https, ssh and scp forms', () => {
-  assert.equal(ct.normRemote('https://github.com/TrueSkillAcademy/kriya-one.git'), 'github.com/trueskillacademy/kriya-one');
-  assert.equal(ct.normRemote('git@github.com:trueskillacademy/kriya-one.git'), 'github.com/trueskillacademy/kriya-one');
-  assert.equal(ct.normRemote('ssh://git@github.com/trueskillacademy/kriya-one/'), 'github.com/trueskillacademy/kriya-one');
+  assert.equal(ct.normRemote('https://github.com/ExampleOrg/app.git'), 'github.com/exampleorg/app');
+  assert.equal(ct.normRemote('git@github.com:exampleorg/app.git'), 'github.com/exampleorg/app');
+  assert.equal(ct.normRemote('ssh://git@github.com/exampleorg/app/'), 'github.com/exampleorg/app');
   assert.equal(ct.normRemote('https://user:tok@github.com/a/b'), 'github.com/a/b', 'never a credential');
   assert.equal(ct.normRemote(''), null);
 });
@@ -142,7 +142,7 @@ test('turned on: excludes added once, the daemon under GOMEMLIMIT, the tool thro
 });
 
 test('Repos gortex indexes: add (a worktree adds its main checkout), refuse a non-repo or one over the file cap, remove', async () => {
-  const kriya = repo('kriya-one-public', 3, 'git@github.com:trueskillacademy/kriya-one.git');
+  const kriya = repo('kriya-one-public', 3, 'git@github.com:exampleorg/app.git');
   const r = await ct.addRepo(kriya);
   assert.equal(r.folder, kriya);
   assert.match(r.note, /indexing/);
@@ -168,7 +168,7 @@ test('selectedFor: the repo itself, a folder in it, its worktree, another clone 
   fs.mkdirSync(path.join(kriya, 'server'), { recursive: true });
   assert.equal(ct.selectedFor(path.join(kriya, 'server'))?.path, kriya);
   assert.equal(ct.selectedFor(path.join(ROOT, 'work', 'wts', 'kriya-0414'))?.path, kriya);
-  const clone = repo('other-clone', 1, 'https://github.com/TrueSkillAcademy/kriya-one');
+  const clone = repo('other-clone', 1, 'https://github.com/ExampleOrg/app');
   assert.equal(ct.selectedFor(clone)?.path, kriya, 'same origin');
   assert.equal(ct.selectedFor(repo('house-threejs', 1)), null);
   assert.equal(ct.selectedFor(path.join(ROOT, 'work')), null);

@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Code graph (gortex)
+
+- **gortex indexes only the repos you pick.** Settings → Code & files → Code tools → "Repos gortex indexes": add a
+  repo's folder or remove it. Its worktrees and other clones share the graph; no other folder is indexed, not a
+  worktree, a /tmp checkout or a worker's folder. After the update, the repos 0.4.13 tracked are kept when they are
+  real checkouts; the others are dropped and listed on the card.
+- **Dependencies and build output are never indexed**: besides gortex's own skips (node_modules, vendor, .venv,
+  dist, build…) and .gitignore, also _vendor, third_party, minified files, source maps, lockfiles and generated
+  code. A repo with more than 25,000 files is refused with the reason.
+- **gortex can't use up the memory any more.** It gets a soft memory limit (1.5 GB), is restarted when it goes above
+  3 GB, waits for free memory before starting, and goes first if the machine runs out. The card shows its memory and
+  restarts. On kriya-one-public it now peaks at 1.5 GB instead of 2.7 GB.
+- **Nothing waits on gortex.** While it starts or after it stopped, the code-graph tools answer "warming up" or
+  "unavailable" at once instead of hanging for 20 s; adding a repo answers at once and indexes in the background;
+  boot re-tracks the picked repos one at a time.
+- **Fixed: the code-graph tool was rolled back after a restart** ("gortex daemon is unavailable and embedded MCP mode
+  is disabled", 5 Dec): the start-up check now waits for gortex.
+- **Code graph savings** in Settings → Assistant: tokens and dollars saved, by repo, here and on joined machines.
+
+### Kriya Host
+
+- **Host workers get the code graph too.** Kriya Host installs gortex on the machine (pinned version, checksum
+  checked), keeps its memory in check like above, and gives Claude Code, OpenCode, Pi and Qwen Code workers the
+  code-graph tools for the job's repo when it is one of the repos you picked.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.

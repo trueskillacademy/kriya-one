@@ -67,6 +67,13 @@ own no-reply form for maintainer commits made on its behalf: `True Skill Academy
 | 10. **(publish)** Portal | in the portal checkout: `scripts/portal.sh fetch vX.Y.Z` (from the GitHub Release) or `scripts/portal.sh stage` (from this checkout), `scripts/portal.sh host` (Kriya Host's launchers and binaries) and `scripts/portal.sh arch` (the architecture map of this version → the portal's `site/docs/architecture/index.html`, committed in the portal with the release's docs) and `scripts/portal.sh notes` (docs/WHATS-NEW.md → the portal's `releases/WHATS-NEW.md`, committed there: `/releases/` and the home page's "New" strip are built from it and the staged CHANGELOG); then the portal's `./build.sh` (checks every checksum, and fails when the CHANGELOG has a version the notes don't) and `./deploy.sh` | `PORTAL_DIR` defaults to `../kriya-portal`. The map is made from this checkout (`scripts/arch-map.mjs`, its VERSION): run `arch` from the release commit, so `/docs/architecture/` says the version that is published. |
 | 11. Live checks | `scripts/release-live.sh --version X.Y.Z --previous <previous X.Y.Z> --out <dir> --steps MAB` (and `C` when step 7b didn't run it), on throwaways | **M** the public tags: the same index on the image and every mirror; **A** a fresh install from the portal (its install.sh checked against its SHA256SUMS, an anonymous pull, /healthz, setup without a code, sign-in); **B** an update from the previous version's Release installer (data, password and setup kept); **C** one real chat turn, below. The last line is `RESULT pass=N fail=N skip=N`; every throwaway is uninstalled with `--purge` at the end. Put `<dir>/pulls.txt` (below) in the release report. |
 
+### Code graph savings in the release report
+
+Since 0.4.14 the report says what the code graph saved during the release's work: save Settings → Assistant → Code
+graph savings as JSON (`GET /api/one/codetools/savings` while signed in) from the Kriya that did the work, then
+`node scripts/gortex-savings.mjs --since <previous release date> savings.json` (or gortex homes directly) and paste
+its table (repo, where, tokens saved, $, calls).
+
 ### The chat turn in the live checks (C)
 
 A release is not checked until the assistant has answered one message. Step C installs a throwaway with a model,

@@ -19,15 +19,63 @@ Turning it on (key `codetools.gortex`, approval **ask**: it downloads and runs a
    mismatch is refused and deleted. Never `curl | sh`.
 2. unpacks the static binary to `$UPA_HOME/opt/gortex/<version>/gortex` (0755, the server's: sessions can run it but
    not replace it).
-3. writes the user tool `$UPA_HOME/tools/code-graph/` (`manifest.json`, `run.sh` → `gortex mcp --tools nav,+explain_change_impact`,
-   `workers: true`) and rescans the tools: new sessions (master and workers) get it in their `mcp.json`.
+3. writes the user tool `$UPA_HOME/tools/code-graph/` (`manifest.json`, `run.sh`, `workers: true`) and rescans the
+   tools: new sessions (master and workers) get it in their `mcp.json`. Since 0.4.14 `run.sh` runs
+   `server/gortexproxy.mjs` in front of `gortex mcp --tools nav,+explain_change_impact` (below).
 4. starts the daemon as the sessions' user (`gortex daemon start --detach`), with `HOME=$UPA_HOME/state/gortex` (all
-   gortex state there: store, cache, socket) and `GORTEX_TELEMETRY=0 DO_NOT_TRACK=1`. `gortex mcp` also starts it
-   by itself if it isn't running.
+   gortex state there: store, cache, socket), `GORTEX_TELEMETRY=0 DO_NOT_TRACK=1` and `GOMEMLIMIT` (below).
 
-Repos: the assistant calls `code_graph_track({folder})` (a verb for master and workers) once per git repo before a
-coding task there (the CLAUDE.md line says so); the card lists tracked repos with their index state (`gortex repos
---json`) and an Untrack button.
+### Only the repos the user selects (0.4.14)
+
+gortex indexes only the GitHub repos listed in **Settings → Code & files → Code tools → Repos gortex indexes**
+(add a repo's folder, or Remove it). Their worktrees and other clones (same `origin`) use the same graph; any other
+folder gets Read/Grep. Kriya never tracks a worktree, a `/tmp` checkout or a worker's folder by itself:
+`code_graph_track({folder})` answers at once, and refuses ("not one of the repos the user picked…") when the folder
+isn't a selected repo's checkout. At boot only the selected repos are re-tracked, one at a time, 15 s apart, and only
+with free memory. A repo with more than `UPA_GORTEX_MAX_FILES` (25,000) files is refused with that reason.
+
+Never indexed: gortex's own skips (node_modules, vendor, .venv, venv, dist, build, target, .next, Pods…), what
+`.gitignore` leaves out, and Kriya's global excludes (added once, `excludesV`): `_vendor/`, `third_party/`,
+`*.min.js`, `*.min.css`, `*.map`, lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`,
+`go.sum`, `poetry.lock`, `Gemfile.lock`, `composer.lock`), `*.generated.*`, `*_pb2.py`, `*.pb.go`. Measured on
+kriya-one-public (1,449 git files): indexed by default 1,205 files / 56,917 nodes; with node_modules forced in, 4,630
+files / 144,658 nodes and 4.7 GB peak.
+
+Upgrade from 0.4.13: its tracked repos are kept as "carried over from 0.4.13" (a git checkout outside /tmp, not a
+worktree of one already listed); the rest are dropped and listed on the card. `tracked` stays in the state file so a
+rollback to 0.4.13 still works.
+
+### Memory and responsiveness (0.4.14)
+
+- The daemon gets `GOMEMLIMIT=1536MiB` (`UPA_GORTEX_GOMEMLIMIT_MB`). A supervisor in the server reads its RSS every
+  5 s (asynchronously, from /proc); above `UPA_GORTEX_MAX_MB` (3072) it is killed and restarted with backoff (5 s,
+  doubling to 5 min, reset after 10 min up); it starts only with enough free memory; `oom_score_adj` 900, so the
+  kernel takes gortex before Kriya. The card shows the memory now and at most, and the last kill.
+- No server path waits on gortex: the card's repo list has a 1.5 s budget, track never waits for the index, savings
+  are cached.
+- `gortexproxy.mjs` answers initialize and tools/list itself while the daemon is down, and a tool call with "warming
+  up" / "unavailable: … Kriya restarts it at …" at once (gortex's own `mcp` takes 20 s to notice a dead daemon). When
+  the daemon comes back it starts `gortex mcp`, replays initialize and tells the client its tools changed. A call
+  gortex doesn't answer in 20 s gets "slow".
+- The tools' start-up check (toolguard) waits up to 15 s for the daemon before checking the code-graph tool: the
+  5 Dec rollback ("gortex daemon is unavailable and embedded MCP mode is disabled") can't happen.
+
+Measured on kriya-one-public: no limit 2.7 GB peak RSS; with `GOMEMLIMIT=1GiB` 1.6 GB; 0.4.14's defaults 1.47 GB.
+
+### Savings
+
+**Settings → Assistant → Code graph savings**: the tokens (and dollars at claude-opus-5's input price) gortex saved,
+by repo, from its ledger (`.gortex/sidecar.sqlite`, read-only, as the sessions' user), here and on each joined
+machine. For a release report: `node scripts/gortex-savings.mjs <saved GET /api/one/codetools/savings JSON | gortex
+home>... [--since DATE]`.
+
+### Host workers on joined machines
+
+Kriya Host installs gortex there (`op gortex install`, the pinned version, its sha256 per OS/CPU in kriya-host) when
+a host worker starts and the code graph is on here; its own gortex home, its daemon under the same supervisor. Workers
+(Claude Code, OpenCode, Pi, Qwen Code) get `kriya-host gortex-mcp` (the same proxy) as `code-graph`, only while a repo
+is selected here. The job's checkout is tracked there only when its origin is a selected repo (at most 3 at once); a
+worker names another checkout with `code_graph_track` on its upa MCP server.
 
 **MCP only**: Kriya never runs `gortex init` / `gortex install` (their hooks redirect Read/Grep/Glob and would fight
 Kriya's own hooks). The tool surface is gortex's `nav` preset plus `explain_change_impact` (22 read-only tools, ~56 KB of tool schema; the `readonly` preset is 145 tools, ~222 KB, which would cost more context than gortex saves): no edit verbs that would bypass Kriya's guards.

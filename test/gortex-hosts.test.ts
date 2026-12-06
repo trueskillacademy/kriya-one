@@ -70,9 +70,9 @@ test('the code-graph server for a worker there: only with the code graph on here
   const repo = path.join(ROOT, 'kriya-one-public');
   fs.mkdirSync(repo, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: repo });
-  execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:TrueSkillAcademy/kriya-one.git'], { cwd: repo });
+  execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:ExampleOrg/app.git'], { cwd: repo });
   await ct.addRepo(repo);
-  assert.deepEqual(gh.selectedRemotes(), ['github.com/trueskillacademy/kriya-one']);
+  assert.deepEqual(gh.selectedRemotes(), ['github.com/exampleorg/app']);
   assert.deepEqual(gh.codeGraphServer(j, '/home/u/.kriya-host'), { command: '/home/u/.local/bin/kriya-host', args: ['gortex-mcp'], env: { KRIYA_HOST_HOME: '/home/u/.kriya-host' } });
   assert.equal(gh.codeGraphServer({ caps: { harnessSetup: { gortexSetup: { ...SETUP, mcp: null } } } } as any, null), null, 'the user\'s own gortex: not through Kriya');
   assert.equal(gh.codeGraphServer({ caps: { harnessSetup: { gortex: '/usr/bin/gortex' } } } as any, null), null, 'an older Kriya Host');
