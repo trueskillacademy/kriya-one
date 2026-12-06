@@ -473,6 +473,29 @@ Docker Engine in WSL) nothing changes, so the data folder stays the one thing to
 The server says what it found: Settings → Security & logins → Command jail shows **File protection: on** (and "on
 Docker volumes") or **off**, from the entrypoint's own probe (as the agent user, in each of the three folders).
 
+### The command jail's network settings (0.4.14)
+
+Commands the assistant runs go through the command jail, which only reaches the hosts it allows. The saved services
+in Models & services are allowed by themselves. Add others in Settings → Security & logins → Command jail → **Extra
+hosts commands may reach**. For a setting of the whole container, give these in the environment when you run the
+installer (or `kriya-one config` / `update`):
+
+| Variable | What |
+|---|---|
+| `KRIYA_JAIL_HOSTS` | more hosts commands may reach: `host[:port]` or `*.domain`, comma separated (an IP address works too: `192.168.1.15:8197`) |
+| `KRIYA_JAIL_NET` | `full`: commands reach any host (no allow-list). `allowlist` (the default) |
+| `KRIYA_JAIL_PASS_ENV` | names of environment variables passed into jailed commands, comma separated |
+
+```sh
+KRIYA_JAIL_HOSTS=192.168.1.15:8197,*.example.org kriya-one config --name NAME --yes
+```
+
+They are saved in `kriya-one.env` and passed again on every update, config and rollback. Set one to empty
+(`KRIYA_JAIL_NET= kriya-one update`) to remove it. A value with anything other than host names, ports, `*`, `,`, `[`
+and `]` (or variable names, for `KRIYA_JAIL_PASS_ENV`) is refused. They are never copied from the old container:
+something set on a container by hand, and not saved, goes away at the next update. `KRIYA_JAIL=off` (no jail) is
+never saved: give it again each time if you really want it.
+
 ### Upgrade, roll back, uninstall without the command
 
 ```sh
