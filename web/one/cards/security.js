@@ -97,6 +97,6 @@ export function jailCard() {
     h('p', { class: 'muted small' }, s.line),
     ...(f ? [h('p', { 'data-files': f.state }, chip(f.label, f.tone, { dot: true })), h('p', { class: 'muted small' }, f.line)] : []),
     h('p', { class: 'muted small' }, 'Every command the assistant and its workers run (npm install, scripts, builds) runs jailed: it can write only its job folder, /shared and temporary files. The engines themselves still sign in and refresh as before.'),
-    h('p', { class: 'muted small', 'data-jail-not': '' }, 'Not jailed: the VS Code terminal runs unjailed (it is your own terminal: the assistant can type into it only if you turn that on under VS Code), and neither are VS Code’s own commands (code_run) or Kriya’s bundled tools.'),
+    h('p', { class: 'muted small', 'data-jail-not': '' }, 'The VS Code terminal and its tasks run jailed too (0.4.14). Not jailed: VS Code itself and its extensions, programs you start under its debugger (only in a folder you trusted), and Kriya’s bundled tools.'),
   );
 }

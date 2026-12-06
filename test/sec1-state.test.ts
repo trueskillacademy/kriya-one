@@ -138,6 +138,9 @@ test('the jail: GH_TOKEN and the like pass when named; platform secrets never', 
   for (const k of ['UPA_TOKEN', 'KRIYA_ENGINE_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY']) assert.ok(pol.env.drop.includes(k), k);
 });
 
-test('the Command jail card says what is not jailed (VS Code terminal)', () => {
-  assert.match(fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'security.js'), 'utf8'), /VS Code terminal runs unjailed/);
+test('the Command jail card says what is not jailed (0.4.14: the VS Code terminal is, code-server and the debugger aren\'t)', () => {
+  const card = fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'security.js'), 'utf8');
+  assert.doesNotMatch(card, /VS Code terminal runs unjailed/, 'JAIL2 (0.4.14) jails the VS Code terminal');
+  assert.match(card, /VS Code terminal and its tasks run jailed/);
+  assert.match(card, /Not jailed: VS Code itself and its extensions, programs you start under its debugger/);
 });
