@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **See and undo what changed in your assistant's memory.** Memory → Changes lists every change to the memory files,
+  newest first: when, which file, and who made it (the assistant, a worker, you, or something outside Kriya). Click a
+  change to see exactly which lines were added and removed, and Undo puts the file back as it was before that change
+  (the undo is listed too; if the file changed again since, it says which change to undo first). A change the
+  assistant made soon after reading untrusted content (a web page, an email) is marked "After untrusted content".
+  Deleting a memory file can now be undone there as well.
+- **Pop-ups in their own canvas tabs (optional).** The web browser's live view has a ⚙ menu with "Each pop-up in its
+  own canvas tab". Turn it on and sign-in, payment and other pop-up windows open as canvas tabs of their own next to
+  the browser view, and close when the pop-up closes. Off by default: pop-ups keep showing in the view's tab strip.
+- **Windows without Docker Desktop: no more root Docker inside WSL.** install.ps1 now does what install.cmd does: it
+  runs the Linux installer inside your WSL distro as your own Linux user, which uses rootless Docker there. Nothing
+  runs as root in WSL. A Kriya One you installed this way before keeps working: updating, rolling back and
+  uninstalling it use the engine it already has.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.

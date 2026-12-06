@@ -144,11 +144,18 @@ Otherwise Kriya One sets up **its own, in `~/Kriya/engine`, running as you**. `-
   `%LOCALAPPDATA%\Kriya\kriya-admin-steps.cmd` (install.cmd's file, word for word), shows it, then **a.** you or your IT
   run it as administrator and run the installer again (the default; `-Yes`: stop with the path, exit 3), or **b.**
   `-WithAdmin` (`--with-admin`; or `b` at the question): one UAC prompt for just that file; when Windows needs a
-  restart it says so (exit 3), else it goes on. With WSL on: Ubuntu for your user (`wsl --install -d Ubuntu
-  --no-launch`, no admin). Then Docker Engine inside Ubuntu (get.docker.com, systemd on), and
-  Kriya One runs there as `wsl -d Ubuntu -u root docker`, its data in Ubuntu at `/root/Kriya/<name>`
-  (`\\wsl$\Ubuntu\root\Kriya` from Windows); WSL forwards `localhost:8810` to Windows. Known gap: WSL may stop Ubuntu
-  when no WSL window is open, so after a restart run the command again (or open Ubuntu) to start Kriya One.
+  restart it says so (exit 3), else it goes on. With WSL on and no Linux distro yet: Ubuntu for your Windows user
+  (`wsl.exe --install -d Ubuntu`, no admin; it asks you to choose a Linux user name and password, so `-Yes` stops with
+  that line, exit 3). **0.4.14 (WIN4):** with a distro, install.ps1 does what install.cmd does: it downloads
+  `install.sh` (checked against `SHA256SUMS`) and runs it inside your default WSL distro **as your own Linux user**, with
+  your options in install.sh's spelling (Windows folders as `/mnt/c/...`); install.sh uses the Docker there that you can
+  use, else sets up [rootless Docker](#linux-rootless-docker-and-the-admin-steps) in `~/Kriya/engine`. Nothing runs as
+  root in WSL, and get.docker.com is not used. Manage that install from inside the distro (`kriya-one ...`).
+  **Upgrade from 0.4.12/0.4.13:** an install made then with Docker Engine as root in WSL Ubuntu
+  (`KRIYA_ONE_ENGINE=wsl` in its options file; data in `\\wsl$\Ubuntu\root\Kriya\<name>`) keeps that engine:
+  `-Upgrade`, `-Rollback`, `-Uninstall` and the same install command again still use `wsl -d Ubuntu -u root docker`.
+  WSL forwards `localhost:8810` to Windows. Known gap: WSL may stop the distro when no WSL window is open, so after a
+  restart run the command again (or open the distro) to start Kriya One.
 
 ### Linux: rootless Docker, and the admin steps
 
