@@ -31,12 +31,17 @@ export function codexEndpointToml(e: Endpoint): string {
 }
 
 /** The files an engine turn writes on the machine (relative to the job's state folder there). */
-export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, gortex: string | null = null): { name: string; content: string }[] {
+/** gortex on the machine for a worker: its path (an older Kriya Host, the user's own gortex) or Kriya Host's proxy command. */
+export type GortexMcp = string | { command: string; args: string[]; env?: Record<string, string> } | null;
+const gortexCmd = (g: GortexMcp) => (!g ? null : typeof g === 'string' ? { command: g, args: ['mcp', '--tools', GORTEX_TOOLS], env: {} as Record<string, string> } : { command: g.command, args: g.args, env: g.env ?? {} });
+
+export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, gortex: GortexMcp = null): { name: string; content: string }[] {
+  const gx = gortexCmd(gortex);
   if (engine === 'agy') return agyFiles(w, reportUrl).map((f) => ({ name: `agy/.gemini/${f.name}`, content: f.content }));
   if (engine === 'opencode') {
     if (!w.endpoint) throw new Error('OpenCode runs on a model endpoint: the worker has none');
     const open = w.allow.includes('delete-outside-folder');
-    const cfg = opencodeConfig({ endpoint: w.endpoint, upaUrl: reportUrl, open, gortex: gortex ? { bin: gortex, tools: GORTEX_TOOLS } : null });
+    const cfg = opencodeConfig({ endpoint: w.endpoint, upaUrl: reportUrl, open, gortex: gx ? (typeof gortex === 'string' ? { bin: gortex, tools: GORTEX_TOOLS } : { command: [gx.command, ...gx.args], environment: gx.env }) : null });
     return [
       { name: 'opencode/opencode.json', content: JSON.stringify(cfg, null, 2) },
       { name: 'opencode/AGENTS.md', content: agentsMd(CODEX_RULES.replace('a Codex session', 'an OpenCode session'), PROTOCOL) },
@@ -47,7 +52,7 @@ export function engineFiles(engine: Engine, w: EngineWorker, reportUrl: string, 
   if (engine === 'pi' || engine === 'qwen') {
     const e = w.endpoint;
     if (!e) throw new Error(`${NAME[engine]} runs on a model endpoint: the worker has none`);
-    const tools: Record<string, Record<string, unknown>> = gortex ? { 'code-graph': { command: gortex, args: ['mcp', '--tools', GORTEX_TOOLS] } } : {};
+    const tools: Record<string, Record<string, unknown>> = gx ? { 'code-graph': { command: gx.command, args: gx.args, ...(Object.keys(gx.env).length ? { env: gx.env } : {}) } } : {};
     const upa = { url: reportUrl, tokenEnv: 'HW_TOKEN' };
     const rules = agentsMd(CODEX_RULES.replace('a Codex session', `a ${NAME[engine]} session`), PROTOCOL);
     if (engine === 'qwen') return [{ name: 'qwen/settings.json', content: JSON.stringify(qwen.qwenSettings({ upa, tools }), null, 2) }, { name: 'qwen/QWEN.md', content: rules }];
@@ -70,7 +75,7 @@ export interface JoinedEngineIO {
   label: string; // its name, for messages
   folder: string; // the job folder there
   reportUrl: string; // Kriya's /hw/mcp as the machine reaches it
-  gortex?: string | null; // gortex's path on the machine (an OpenCode worker gets its MCP server), or none
+  gortex?: GortexMcp; // gortex on the machine (its path, or Kriya Host's proxy command), or none
   call: <T = any>(op: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<T>;
   stopped: () => boolean;
   save: (fn: () => void) => void;

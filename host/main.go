@@ -12,6 +12,7 @@
 //	kriya-host uninstall        stop and remove the service and ~/.kriya-host (the machine key)
 //	kriya-host hook stop|statusline   Claude Code hooks of a job (internal)
 //	kriya-host jobd <job>       a job's supervisor, without tmux (internal; jobd.go)
+//	kriya-host gortex-mcp       the code graph's MCP server for a host worker (stdio; gortex_mcp.go)
 //	kriya-host phone-bridge install|run|status|uninstall   the user's Android phone over Wireless debugging (phonebridge.go)
 //	kriya-host launchpad status|heal|on|off   the autoheal of a launchpad that runs on this machine (lpheal.go)
 package main
@@ -162,6 +163,8 @@ func main() {
 		cmdHook(os.Args[2:])
 	case "jobd":
 		cmdJobd(os.Args[2:])
+	case "gortex-mcp": // gortex_mcp.go: the code graph's MCP proxy (a worker's MCP server)
+		cmdGortexMCP(os.Args[2:])
 	case "claude-exec":
 		cmdClaudeExec(os.Args[2:])
 	case "guard": // sandbox.go: run a job inside the guard (HS1)
@@ -462,6 +465,7 @@ func cmdRun() {
 		syncTmuxToken(c) // a tmux server that outlived this service gets the token too
 	}
 	go healLoop(c)
+	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
 	backoff := time.Second
 	for {
 		start := time.Now()

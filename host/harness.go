@@ -95,8 +95,10 @@ type HarnessSetup struct {
 	Prefix string `json:"prefix"`
 	Native bool   `json:"native"` // this OS/CPU has native packages
 	// gortex (a code graph as an MCP server) on this machine, its path: an OpenCode worker here gets it as a tool.
-	Gortex   string           `json:"gortex,omitempty"`
-	Installs []HarnessInstall `json:"installs"`
+	Gortex string `json:"gortex,omitempty"`
+	// gortex as Kriya installs and runs it here (gortex.go): the install, the daemon, the workers' MCP server.
+	GortexSetup *GortexSetup     `json:"gortexSetup,omitempty"`
+	Installs    []HarnessInstall `json:"installs"`
 }
 
 var hState struct {
@@ -141,6 +143,7 @@ func harnessSetupInfo() *HarnessSetup {
 	_, _, err := nativePkg("opencode", "1.0.0")
 	hs.Native = err == nil
 	hs.Gortex = findCLI("gortex")
+	hs.GortexSetup = gortexSetupInfo()
 	hState.Lock()
 	for _, id := range harnessIDs {
 		if i := hState.installs[id]; i != nil {

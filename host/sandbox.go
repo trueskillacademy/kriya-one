@@ -443,7 +443,13 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	if _, err := os.Stat(harnessPrefix()); err == nil {
 		pl.RuntimeRO = append(pl.RuntimeRO, harnessPrefix())
 	}
-	pl.Runtime = dedupe(append([]string{j.State}, j.RW...))
+	rt := append([]string{j.State}, j.RW...)
+	// The code graph's home (gortex.go), read-write: the worker's `kriya-host gortex-mcp` reaches the daemon's socket
+	// there and leaves its want / tool-list files.
+	if st, err := os.Stat(gortexHome()); err == nil && st.IsDir() {
+		rt = append(rt, gortexHome())
+	}
+	pl.Runtime = dedupe(rt)
 	pl.RW, pl.RO, pl.RuntimeRO = dedupe(pl.RW), dedupe(pl.RO), dedupe(pl.RuntimeRO)
 	if backend == "bwrap" && pol.Network == "model" {
 		pl.Sock = filepath.Join(stateRoot(), j.Job+".guard.sock")

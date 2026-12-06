@@ -703,7 +703,7 @@ export const VERBS: Record<string, Verb> = {
   },
   // ---- code tools and file search (workstream D): server/onecodetools.ts, server/onefilesearch.ts (Settings → Code & files)
   code_graph_track: {
-    description: 'Code knowledge graph (gortex, when it is on in Settings → Code & files): index a git repo (the top folder of a checkout you or a worker code in) so the code-graph tools can answer about it. Once per repo, before a coding task there; it waits up to 90 s for the first index.',
+    description: 'Code knowledge graph (gortex, when it is on in Settings → Code & files): say which repo you (or a worker) code in, before a coding task there. Only the repos the user selected in Settings → Code tools → Repos gortex indexes (or a worktree / clone of one); any other folder is refused (use Read/Grep there). Answers at once: gortex indexes in the background, and its tools say "warming up" until it is ready.',
     input: { folder: z.string().min(1).max(1000).describe('The absolute path of the git repo') },
     roles: everyone,
     enabled: () => config.mode === 'one',

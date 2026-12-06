@@ -324,6 +324,10 @@ with the service tokens and reaches only the harness's environment (`KRIYA_ENGIN
 - Codex and OpenCode engines get the code graph (gortex, `code-graph`) as an MCP server; the worker's folder is
   tracked first (one `gortex track` at a time) and the brief waits for it. gortex's `run.sh` unsets the XDG folders,
   which an OpenCode worker points at its own (else gortex sees no daemon: "repository not tracked").
+- 0.4.14: on a joined machine every engine (Claude Code included) gets `kriya-host gortex-mcp` as `code-graph` when
+  Kriya Host installed gortex (`harnessSetup.gortexSetup`) and a repo is selected for the code graph; a gortex the
+  user installed on PATH is no longer used. Only a checkout of a selected repo is tracked there
+  (docs/kriya-one/CODE-TOOLS.md).
 - Test (per engine) runs a tiny real prompt through the harness (`claude -p`, `codex exec --json`, `opencode run`) and
   learns whether the endpoint answers the Responses API.
 - Removing a model deletes its engines (the confirm names them) and the worker defaults on them.

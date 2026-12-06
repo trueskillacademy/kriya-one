@@ -26,8 +26,9 @@ export interface OpencodeConfig {
   // Everything allowed but outside the folder (external_directory) unless the brief lifts that guard rail.
   open: boolean;
   temperature?: number;
-  // gortex on that machine (its path): its MCP server with the read-only tool preset.
-  gortex?: { bin: string; tools: string } | null;
+  // gortex on that machine: its path (its MCP server with the read-only tool preset), or (0.4.14) the command Kriya
+  // Host gives for it (`kriya-host gortex-mcp`, the proxy that answers "warming up / unavailable" at once).
+  gortex?: { bin: string; tools: string } | { command: string[]; environment?: Record<string, string> } | null;
 }
 
 /** The worker's opencode.json (a JSON object; OpenCode substitutes {env:…} itself). */
@@ -37,7 +38,9 @@ export function opencodeConfig(c: OpencodeConfig): Record<string, unknown> {
   const mcp: Record<string, unknown> = {
     upa: { type: 'remote', url: c.upaUrl, enabled: true, headers: { Authorization: 'Bearer {env:HW_TOKEN}' } },
   };
-  if (c.gortex?.bin) mcp.gortex = { type: 'local', command: [c.gortex.bin, 'mcp', '--tools', c.gortex.tools], enabled: true };
+  const g = c.gortex;
+  if (g && 'command' in g && g.command.length) mcp.gortex = { type: 'local', command: g.command, ...(g.environment && Object.keys(g.environment).length ? { environment: g.environment } : {}), enabled: true };
+  else if (g && 'bin' in g && g.bin) mcp.gortex = { type: 'local', command: [g.bin, 'mcp', '--tools', g.tools], enabled: true };
   return {
     $schema: 'https://opencode.ai/config.json',
     autoupdate: false,

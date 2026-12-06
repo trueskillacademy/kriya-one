@@ -12,6 +12,7 @@ import { rateLimits } from '../usage.ts';
 import { emit } from './bus.ts';
 import * as users from './users.ts';
 import { config, HOME, paths } from './config.ts';
+import * as gortexhost from './gortexhost.ts';
 import * as hostlink from './hostlink.ts';
 import * as machines from './machines.ts';
 import { shQuote, type Machine } from './machines.ts';
@@ -583,7 +584,7 @@ export function settingsFor(w: HostWorker) {
   for (const p of off) deny.push(`Read(${p})`, `Edit(${p})`, `Write(${p})`);
   return {
     permissions: {
-      allow: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'mcp__upa__*'],
+      allow: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch', 'TodoWrite', 'NotebookEdit', 'Task', 'Agent', 'mcp__upa__*', ...(j && codeGraphOf(w) ? ['mcp__code-graph__*'] : [])],
       deny,
       defaultMode: 'dontAsk',
       additionalDirectories: w.extraDirs,
@@ -593,7 +594,22 @@ export function settingsFor(w: HostWorker) {
   };
 }
 
-const mcpConfig = (w: HostWorker, url: string) => ({ mcpServers: { upa: { type: 'http', url, headers: { Authorization: `Bearer ${w.token}` } } } });
+const mcpConfig = (w: HostWorker, url: string) => {
+  const g = codeGraphOf(w);
+  return { mcpServers: { upa: { type: 'http', url, headers: { Authorization: `Bearer ${w.token}` } }, ...(g ? { 'code-graph': { type: 'stdio', ...g } } : {}) } };
+};
+
+/**
+ * 0.4.14 GX: the code graph for a host worker on a joined machine: Kriya Host's `gortex-mcp` proxy there (gortex
+ * installed by Kriya Host, its daemon supervised), while the code graph is on here and some repo is selected. It
+ * answers for the job's checkout once that is tracked (a clone or worktree of a selected repo only). Null: none.
+ */
+function codeGraphOf(w: HostWorker) {
+  const j = joinedOf(w);
+  if (!j) return null;
+  const jm = hostlink.find(j.id);
+  return gortexhost.codeGraphServer(jm, joinedHostBase(j));
+}
 
 function writeConfig(w: HostWorker) {
   const dir = stateDir(w);
@@ -732,7 +748,10 @@ async function startJoined(w: HostWorker, j: Machine) {
     { name: 'mcp.json', mode: 0o600, content: JSON.stringify(mcpConfig(w, w.reportUrl ?? ''), null, 2) },
     { name: 'settings.json', mode: 0o600, content: JSON.stringify(settingsFor(w), null, 2) },
   ];
+  if (jm) gortexhost.ensureInstalled(jm);
   const r = await joinedCall<{ resume: boolean; folder: string }>(j, 'prepare', { job: w.id, folder: w.remoteFolder, sessionId: w.sessionId, files, ...(w.endpoint ? { endpoint: true } : {}) }, 30_000);
+  // The job folder, when it is a checkout of a selected repo (else the worker names its repo with code_graph_track).
+  if (jm && codeGraphOf(w)) void gortexhost.trackOn(jm, w.remoteFolder!).catch(() => {});
   if (!w.synced) {
     const s = await hostlink.syncIn(j.id, w.id, w.folder, w.remoteFolder!);
     update(() => (w.synced = true));
@@ -1170,6 +1189,8 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     const jm = hostlink.find(j.id);
     const why = !j.enabled || !jm ? `${j.id} was revoked` : hostlink.readiness(jm, engine, { endpoint: !!w.endpoint });
     if (why) return { ok: false, sent: false, text: '', reason: 'error', error: why };
+    gortexhost.ensureInstalled(jm!);
+    if (codeGraphOf(w)) void gortexhost.trackOn(jm!, w.remoteFolder!).catch(() => {});
     if (!w.synced) {
       try {
         const s = await hostlink.syncIn(j.id, w.id, w.folder, w.remoteFolder!);
@@ -1185,7 +1206,8 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     label: j.label,
     folder: w.remoteFolder!,
     reportUrl: w.reportUrl ?? '',
-    gortex: hostlink.find(j.id)?.caps?.harnessSetup?.gortex ?? null,
+    // 0.4.14: only Kriya Host's gortex (installed and supervised by it, only the selected repos), never one on PATH.
+    gortex: codeGraphOf(w),
     // HS1: each turn starts inside the machine's guard.
     call: (op, args, timeoutMs) => joinedCall(j, op, op === 'engine' ? { ...args, ...guardArg(w, j) } : args, timeoutMs),
     stopped: () => find(w.id)?.status === 'stopped',
@@ -1321,12 +1343,23 @@ ${rules.join('\n')}
 - Stay inside your working folder for your files. Never read, copy or print ~/.kriya-host (this machine's key for Kriya), other people's files, tokens or any credentials.${lifted}
 - A service you start on ${j.label} is not reachable from the agent's container. Say on which port it listens.
 
-## Protocol (upa MCP tools)
+${codeGraphBrief(w)}## Protocol (upa MCP tools)
 - \`progress(text)\`: one-line updates at milestones, so the master can see where you are.
 - \`ask_master(question)\`: only when you're blocked on a decision you can't make yourself. Then end your turn; the answer arrives as your next message.
 - \`finish({status, summary, verification, outputs})\`: exactly once, at the end. status is "done", "failed" (it can't be done) or "blocked" (you need something). summary says what you did and found; verification says what you checked, how, and the results; outputs lists the absolute paths of the files you produced.
 
 Do the verification yourself before calling finish. Don't stop with a question in plain text: nobody reads this terminal, only the master reads what you send through these tools.`;
+}
+
+/** 0.4.14 GX: the brief's code graph section, for a worker on a joined machine that has it. */
+function codeGraphBrief(w: HostWorker) {
+  if (!codeGraphOf(w)) return '';
+  const repos = gortexhost.selectedRemotes();
+  return `## Code graph (gortex)
+- The code-graph tools cover only the repos the user selected for it: ${repos.map((r) => `\`${r}\``).join(', ')}. When you work in a checkout of one of them on this machine (a clone or a worktree), call \`code_graph_track({folder})\` with its folder first: it answers at once and gortex indexes in the background. Then ask the code-graph tools (explore, search_symbols, get_callers, find_usages, explain_change_impact) how the code is organised before reading files one by one.
+- They say "warming up" until the index is ready, or "unavailable" when gortex is down: then use Read/Grep. Any other repo: Read/Grep.
+
+`;
 }
 
 /** The job folder as the agent sees it (/shared/…). */
@@ -1930,6 +1963,24 @@ const TOOLS = [
   },
 ];
 
+const TRACK_TOOL = {
+  name: 'code_graph_track',
+  description: 'The code graph (gortex): name the git checkout you work in on this machine (a clone or worktree of a repo the user selected for the code graph). Answers at once; gortex indexes it in the background and the code-graph tools then answer for it.',
+  inputSchema: { type: 'object', properties: { folder: { type: 'string', description: 'The absolute path of the checkout on this machine' } }, required: ['folder'] },
+};
+/** The tools a host worker gets: code_graph_track only on a joined machine whose worker has the code graph. */
+const toolsFor = (w: HostWorker) => (codeGraphOf(w) ? [...TOOLS, TRACK_TOOL] : TOOLS);
+
+async function codeGraphTrack(w: HostWorker, args: any) {
+  const j = joinedOf(w);
+  const jm = j ? hostlink.find(j.id) : null;
+  if (!jm || !codeGraphOf(w)) throw new Error('the code graph is not available to this worker');
+  const folder = String(args?.folder ?? '').trim();
+  if (!folder) throw new Error('folder is required');
+  const r = await gortexhost.trackOn(jm, folder);
+  return r.tracked ? { ok: true, folder, note: `${r.note}: the code-graph tools answer for it in a minute or two (they say "warming up" until then)` } : { ok: false, folder, note: `${r.note}. Use Read/Grep there.` };
+}
+
 function workerForToken(token: string | undefined) {
   if (!token) return null;
   const got = crypto.createHash('sha256').update(token).digest();
@@ -2009,7 +2060,7 @@ function reportFinish(w: HostWorker, status: string, text: string) {
   }
 }
 
-function rpc(w: HostWorker, msg: any) {
+async function rpc(w: HostWorker, msg: any) {
   const id = msg?.id;
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -2021,10 +2072,11 @@ function rpc(w: HostWorker, msg: any) {
     case 'ping':
       return ok({});
     case 'tools/list':
-      return ok({ tools: TOOLS });
+      return ok({ tools: toolsFor(w) });
     case 'tools/call':
       try {
-        const r = callTool(w, String(msg.params?.name ?? ''), msg.params?.arguments ?? {});
+        const name = String(msg.params?.name ?? '');
+        const r = name === TRACK_TOOL.name ? await codeGraphTrack(w, msg.params?.arguments ?? {}) : callTool(w, name, msg.params?.arguments ?? {});
         return ok({ content: [{ type: 'text', text: JSON.stringify(r, null, 2) }] });
       } catch (e) {
         return ok({ content: [{ type: 'text', text: `Error: ${(e as Error).message}` }], isError: true });
@@ -2043,7 +2095,7 @@ export async function handleMcp(req: http.IncomingMessage, res: http.ServerRespo
   const w = workerForToken(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
   if (!w) return send(401, { error: 'unknown host worker token' });
   if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
-  const replies = (Array.isArray(body) ? body : [body]).map((m) => rpc(w, m)).filter((r) => r !== null);
+  const replies = (await Promise.all((Array.isArray(body) ? body : [body]).map((m) => rpc(w, m)))).filter((r) => r !== null);
   if (!replies.length) return send(202);
   send(200, Array.isArray(body) ? replies : replies[0]);
 }
