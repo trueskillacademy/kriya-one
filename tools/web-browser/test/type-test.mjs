@@ -242,8 +242,8 @@ test('password and vault-filled fields are refused (browser_type and browser_act
   assert.equal(await value('s', 'pw'), SECRET);
 });
 
-test('the MCP server answers initialize as web-browser 1.12.0 and lists browser_type', { skip }, async () => {
-  assert.deepEqual(client.getServerVersion(), { name: 'web-browser', version: '1.12.0' });
+test('the MCP server answers initialize as web-browser 1.13.0 and lists browser_type', { skip }, async () => {
+  assert.deepEqual(client.getServerVersion(), { name: 'web-browser', version: '1.13.0' });
   const { tools } = await client.listTools();
   const t = tools.find((x) => x.name === 'browser_type');
   assert.ok(t, 'browser_type listed');

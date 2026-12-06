@@ -8,8 +8,8 @@ import { passes, scrollMode } from './watchscroll.js';
 
 const $ = (id) => document.getElementById(id);
 const img = $('img'), screen = $('screen'), stage = $('stage');
-const V = { w: 1280, h: 800, ctl: false, lastMove: 0, esc: 0, session: null, view: Math.random().toString(36).slice(2, 12).padEnd(10, '0') };
-const api = (p) => `api/${p}?session=${encodeURIComponent(V.session)}`;
+const V = { w: 1280, h: 800, ctl: false, lastMove: 0, esc: 0, session: null, pin: null, view: Math.random().toString(36).slice(2, 12).padEnd(10, '0') };
+const api = (p) => `api/${p}?session=${encodeURIComponent(V.session)}${V.pin ? `&tab=${encodeURIComponent(V.pin)}` : ''}`;
 
 // ---------------------------------------------------------------- stream
 function fit() {
@@ -26,7 +26,7 @@ function setUrl(url, title) {
   if (document.activeElement !== $('url')) $('url').value = url === 'about:blank' ? '' : url ?? '';
   $('url').title = title ?? '';
   $('lock').classList.toggle('http', !/^https:/.test(url ?? ''));
-  if (title) document.title = `${title} · Browser · ${V.session}`;
+  if (title) document.title = `${title} · ${V.pin ? 'Pop-up' : 'Browser'} · ${V.session}`;
 }
 
 function connect() {
@@ -43,7 +43,8 @@ function connect() {
   es.addEventListener('state', (e) => {
     const s = JSON.parse(e.data);
     if (s.browser === false) over(`Browser not running${s.error ? ` (${s.error})` : ''}: restarting…`);
-    if (s.closed === true) over(`Session "${V.session}" is closed (or not opened yet)`);
+    if (s.closed === true) over(s.popupClosed ? 'This pop-up closed. Its page is back in the session’s own view.' : `Session "${V.session}" is closed (or not opened yet)`);
+    if (s.popupTabs !== undefined && !V.ptBusy) $('popuptabs').checked = !!s.popupTabs;
     if (s.closed === false) over(null);
     if (s.grounding) showGrounding(s.grounding);
     if (s.control !== undefined && s.control !== V.ctl) setCtl(s.control, false);
@@ -65,6 +66,7 @@ function connect() {
 const knownTabs = new Set();
 function showTabs(tabs = []) {
   const nav = $('tabs');
+  if (!nav) return; // a pinned pop-up view (BR3) has no strip
   nav.hidden = tabs.length < 2;
   nav.replaceChildren(...tabs.map((t) => {
     const li = document.createElement('div');
@@ -397,19 +399,46 @@ addEventListener('message', (e) => {
   e.source?.postMessage({ upa: 'browser-handoff-taken', id: m.id }, '*');
 });
 
-// The session: ?session= in the URL, else the canvas item's state ({session}), else "main".
-function start(session) {
+// ---------------------------------------------------------------- settings (BR3)
+// ⚙: "Each pop-up in its own canvas tab" (POST api/popuptabs; the MCP servers open those tabs, lib/popuptabs.mjs).
+function optsOpen(open) {
+  $('optsmenu').hidden = !open;
+  $('opts').setAttribute('aria-expanded', String(open));
+  if (open) $('popuptabs').focus();
+}
+$('opts').addEventListener('click', () => optsOpen($('optsmenu').hidden));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('optsmenu').hidden) { optsOpen(false); $('opts').focus(); } });
+document.addEventListener('pointerdown', (e) => { if (!$('optsmenu').hidden && !e.target.closest('#optsmenu, #opts')) optsOpen(false); });
+$('popuptabs').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  V.ptBusy = true; // a state update sent before this change must not flip the switch back
+  const r = await fetch(api('popuptabs'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).then((x) => x.json()).catch(() => null);
+  V.ptBusy = false;
+  e.target.checked = r ? !!r.on : !on;
+});
+
+// The session: ?session= in the URL, else the canvas item's state ({session}), else "main". BR3: ?tab= / the state's
+// {tab}: this view is one pop-up of the session (its own canvas tab), pinned to that browser tab.
+function start(session, tab) {
   if (V.session) return;
   V.session = String(session || 'main').toLowerCase();
+  V.pin = /^[A-Fa-f0-9]{8,64}$/.test(tab ?? '') ? tab : null;
   $('sess').textContent = V.session;
   $('sess').title = `Browser session "${V.session}"`;
   document.title = `Browser · ${V.session}`;
+  if (V.pin) {
+    document.body.classList.add('pinned');
+    $('pinbar').hidden = false;
+    $('pinsess').textContent = V.session;
+    $('tabs').remove(); // the strip is the session's own view's
+    document.title = `Pop-up · ${V.session}`;
+  }
   connect();
 }
 over('Connecting to the browser…');
 const q = new URLSearchParams(location.search);
-if (q.get('session')) start(q.get('session'));
+if (q.get('session')) start(q.get('session'), q.get('tab'));
 if (window.UPA?.onState && q.get('item')) {
-  UPA.onState((state) => (start(state?.session), showHandoff(state?.handoff)));
+  UPA.onState((state) => (start(state?.session, state?.tab), showHandoff(state?.handoff)));
   setTimeout(() => start('main'), 2500); // no state: the master's session
 } else start('main');

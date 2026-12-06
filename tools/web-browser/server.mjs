@@ -16,7 +16,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { CDP, STATE, TOOL_DIR, browserCdp, ensureBrowser, getSession, keyEvents, running, saveSession, sessionName, sessionPage, statePath, stopBrowser } from './lib/browser.mjs';
+import { CDP, STATE, TOOL_DIR, browserCdp, ensureBrowser, getSession, keyEvents, pages as listPages, running, saveSession, sessionName, sessionPage, statePath, stopBrowser } from './lib/browser.mjs';
+import { popupTabsChoice, popupTabsOn, setPopupTabs } from './lib/popuptabs.mjs';
 import { adopt, family, openersOf } from './lib/popups.mjs';
 import { normUrl } from './lib/act.mjs';
 import { movedPhrase, scrollOnce } from './lib/scroll.mjs';
@@ -43,15 +44,21 @@ const readBody = (req) => new Promise((resolve, reject) => {
 
 // ---------------------------------------------------------------- one stream per session
 const streams = new Map();
-function stream(name) {
-  if (!streams.has(name)) {
+// BR3: a view pinned to one browser tab (?tab=<id>: a pop-up's own canvas tab, lib/popuptabs.mjs) is a stream of its
+// own (key session~tab): it shows that tab only, never follows, has no strip, and says so when the pop-up closes.
+const PIN = /^[A-F0-9]{8,64}$/i;
+function stream(name, pin = null) {
+  const key = pin ? `${name}~${pin}` : name;
+  if (!streams.has(key)) {
     let control = false;
     try { control = JSON.parse(fs.readFileSync(statePath('control', name), 'utf8')).on === true; } catch {}
-    streams.set(name, { name, viewers: new Set(), views: new Map(), cdp: null, page: null, dims: { w: 1280, h: 800 }, frame: null, url: '', title: '', up: null, last: null, control, watching: false, error: null, ground: null, frameAt: 0, expectAt: 0, stale: 0, held: new Map(), mouse: { x: 0, y: 0 }, fixing: null });
-    readEvent(name);
+    streams.set(key, { name, pin, viewers: new Set(), views: new Map(), cdp: null, page: null, dims: { w: 1280, h: 800 }, frame: null, url: '', title: '', up: null, last: null, control: pin ? false : control, watching: false, error: null, ground: null, frameAt: 0, expectAt: 0, stale: 0, held: new Map(), mouse: { x: 0, y: 0 }, fixing: null });
+    if (!pin) readEvent(name);
   }
-  return streams.get(name);
+  return streams.get(key);
 }
+/** The tab a view shows: the pinned one (null when it closed), else the session's. */
+const viewPage = async (S) => (S.pin ? (await listPages()).find((t) => t.id === S.pin) ?? null : sessionPage(S.name));
 const sse = (res, ev, data, max = 4e6) => { if (res.writableLength < max) res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`); };
 const broadcast = (S, ev, data) => { for (const r of S.viewers) sse(r, ev, data); };
 // Sound for the session's views: the install's setting, or the agent's browser_audio request.
@@ -115,7 +122,8 @@ function reconnect(S, why) {
   if (S.fixing) return S.fixing;
   S.fixing = (async () => {
     try {
-      const pg = await sessionPage(S.name);
+      const pg = await viewPage(S);
+      if (!pg) return;
       console.log(`web-browser view ${S.name}: reconnecting (${why})`);
       await attach(S, pg);
     } finally {
@@ -171,7 +179,26 @@ async function watch(S) {
       if (!(await running())) await ensureBrowser(); // crashed or never started: bring it back for the viewer
       if (S.up !== true) broadcast(S, 'state', { browser: (S.up = true) });
       await downloads.ensure().catch(() => {});
-      if (S.name !== 'main' && !getSession(S.name)) {
+      if (S.pin) {
+        // BR3: the pop-up this view is pinned to.
+        const pg = await viewPage(S);
+        if (!pg) {
+          if (S.error !== 'popup-closed') broadcast(S, 'state', { closed: true, popupClosed: true, error: (S.error = 'popup-closed') });
+          S.cdp?.close();
+          S.cdp = null;
+        } else {
+          if (S.error) broadcast(S, 'state', { closed: false, error: (S.error = null) });
+          if (!S.cdp || S.cdp.closed || pg.id !== S.page?.id) await attach(S, pg);
+          else if (stale(S)) {
+            S.stale++;
+            await reconnect(S, 'no frames since the page changed');
+          } else if (pg.title !== S.title || pg.url !== S.url) {
+            S.title = pg.title;
+            S.url = pg.url;
+            broadcast(S, 'page', { url: S.url, title: S.title });
+          }
+        }
+      } else if (S.name !== 'main' && !getSession(S.name)) {
         if (S.error !== 'closed') broadcast(S, 'state', { closed: true, error: (S.error = 'closed') });
         S.cdp?.close();
         S.cdp = null;
@@ -189,9 +216,11 @@ async function watch(S) {
           broadcast(S, 'page', { url: S.url, title: S.title });
         }
       }
-      await sendTabs(S).catch(() => {});
+      if (!S.pin) await sendTabs(S).catch(() => {});
       await sendGrounding(S);
       broadcast(S, 'state', { private: !!getSession(S.name)?.private, audio: audioFor(S.name), sound: readSound(STATE, S.name) });
+      const pt = popupTabsOn(); // BR3: only when it changed (the settings file, another view's switch)
+      if (pt !== S.popupTabs) broadcast(S, 'state', { popupTabs: (S.popupTabs = pt) });
     } catch (e) {
       if (S.up !== false) broadcast(S, 'state', { browser: (S.up = false), error: e.message });
       S.cdp?.close();
@@ -370,12 +399,22 @@ async function handle(req, res) {
   if (p.startsWith('/api/')) {
     let name;
     try { name = sessionName(u.searchParams.get('session')); } catch (e) { return json(res, 400, { error: e.message }); }
-    const S = stream(name);
+    const pin = u.searchParams.get('tab');
+    if (pin && !PIN.test(pin)) return json(res, 400, { error: 'tab: a browser tab id' });
+    const S = stream(name, pin || null);
+    // BR3: the switch "Each pop-up in its own canvas tab" (the ⚙ menu); off by default (lib/popuptabs.mjs).
+    if (p === '/api/popuptabs') {
+      if (req.method === 'POST') {
+        setPopupTabs((await readBody(req)).on === true);
+        for (const x of streams.values()) broadcast(x, 'state', { popupTabs: (x.popupTabs = popupTabsOn()) });
+      }
+      return json(res, 200, { on: popupTabsOn(), chosen: popupTabsChoice() !== null });
+    }
     if (p === '/api/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive' });
       res.write(': hi\n\n');
       S.viewers.add(res);
-      sse(res, 'state', { session: name, browser: S.up, control: S.control, private: !!getSession(name)?.private, audio: audioFor(name), sound: readSound(STATE, name) });
+      sse(res, 'state', { session: name, pin: S.pin, browser: S.up, control: S.control, private: !!getSession(name)?.private, audio: audioFor(name), sound: readSound(STATE, name), popupTabs: popupTabsOn() });
       groundingState(name).then((g) => sse(res, 'state', { grounding: g }), () => {});
       if (S.url) sse(res, 'page', { url: S.url, title: S.title });
       if (S.frame) sse(res, 'frame', S.frame);

@@ -695,7 +695,7 @@ export const VERBS: Record<string, Verb> = {
   },
   // For the web-browser tool: audio in the live view, its display, the GPU (browsersettings.ts).
   browser_settings: {
-    description: 'The browser settings: stream audio to the live view, headless or virtual display (and the sites that need it), the GPU and its memory cap.',
+    description: 'The browser settings: stream audio to the live view, headless or virtual display (and the sites that need it), the GPU and its memory cap, pop-up handling, and whether each pop-up gets its own canvas tab.',
     input: {},
     roles: [],
     forTools: true,

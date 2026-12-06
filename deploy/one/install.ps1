@@ -325,6 +325,8 @@ function Install-KriyaOne {
   )
   $ErrorActionPreference = 'Stop'
   Set-StrictMode -Version 2
+  # The options as given (the WSL route hands them to install.sh in your Linux distro).
+  $Bound = @{} + $PSBoundParameters
   $DefaultImage = 'ghcr.io/trueskillacademy/kriya-one:latest'
   $DownloadBase = if ($env:KRIYA_ONE_DOWNLOAD) { $env:KRIYA_ONE_DOWNLOAD.TrimEnd('/') } else { 'https://getkriya.in' }
   $CosignId = '^https://github\.com/trueskillacademy/kriya-one/\.github/workflows/release\.yml@refs/tags/v'
@@ -518,13 +520,26 @@ function Install-KriyaOne {
     if (Get-Command docker -ErrorAction SilentlyContinue) { return 'docker-down' }
     ''
   }
+  # install.cmd's :find_distro: the default WSL distro (its own name, from inside it), else the first listed one that
+  # answers; never Docker Desktop's own (docker-desktop, docker-desktop-data). As your own Linux user, never root.
+  function FindDistro {
+    $d = Wsl @('-e', 'sh', '-c', 'echo $WSL_DISTRO_NAME')
+    $n = if ($d.Code -eq 0 -and $d.Out) { ($d.Out -split '\r?\n')[0].Trim() } else { '' }
+    if ($n -like 'docker-desktop*') { $n = '' }
+    if ($n -and (Wsl @('-d', $n, '-e', 'true')).Code -eq 0) { return $n }
+    $ls = Wsl @('-l', '-q')
+    if ($ls.Code -ne 0) { return '' }
+    foreach ($c in @($ls.Out -split '\r?\n')) {
+      $c = $c.Trim()
+      if ($c -and $c -notlike 'docker-desktop*' -and (Wsl @('-d', $c, '-e', 'true')).Code -eq 0) { return $c }
+    }
+    ''
+  }
   function WslState {
-    $w = [pscustomobject]@{ Exe = [bool](Get-Command $WslExe -ErrorAction SilentlyContinue); On = $false; Ubuntu = $false; Docker = $false }
+    $w = [pscustomobject]@{ Exe = [bool](Get-Command $WslExe -ErrorAction SilentlyContinue); On = $false; Distro = '' }
     if (-not $w.Exe) { return $w }
-    $st = Wsl @('--status'); $ls = Wsl @('-l', '-q')
-    $w.On = $st.Code -eq 0 -and $ls.Code -eq 0
-    $w.Ubuntu = $w.On -and (HasUbuntu $ls.Out)
-    $w.Docker = $w.Ubuntu -and ((WslSh 'command -v docker >/dev/null 2>&1') -eq 0)
+    $w.On = (Wsl @('--status')).Code -eq 0
+    if ($w.On) { $w.Distro = FindDistro }
     $w
   }
   function ReqReport {
@@ -536,8 +551,16 @@ function Install-KriyaOne {
     if (-not $ForWindows) { ReqLine 'Container engine' 'missing: install Docker or Podman (on Linux and macOS, install.sh sets one up)'; return }
     if ($NoSetup) { ReqLine 'Container engine' 'missing (-NoEngineSetup: nothing is set up)'; ReqLine 'Admin steps' 'none (nothing is set up)'; return }
     $w = WslState
-    ReqLine 'Container engine' $(if ($w.Docker) { 'Docker Engine in WSL Ubuntu: used as it is' } else { 'missing: Kriya One sets up Docker Engine inside WSL Ubuntu (free; not Docker Desktop)' })
-    ReqLine 'WSL (Windows Subsystem for Linux)' $(if (-not $w.Exe) { 'not here (wsl.exe: Windows 10 2004 or newer)' } elseif (-not $w.On) { 'off: turning it on is the one admin step' } elseif ($w.Ubuntu) { 'on, with Ubuntu' } else { 'on; Ubuntu is installed for you (no admin)' })
+    if ($w.Distro) {
+      # WIN4: install.sh inside that distro, as install.cmd: it says there what that Linux needs.
+      ReqLine 'Container engine' "inside your WSL $($w.Distro): the Docker there you can use, else rootless Docker set up as you (free; not Docker Desktop)"
+      ReqLine 'WSL (Windows Subsystem for Linux)' "on, with $($w.Distro)"
+      ReqLine 'Docker Desktop' 'not needed'
+      ReqLine 'Admin steps' "none in Windows (install.sh in $($w.Distro) lists what that Linux needs)"
+      return
+    }
+    ReqLine 'Container engine' 'missing: Kriya One sets up Docker inside WSL (free; not Docker Desktop)'
+    ReqLine 'WSL (Windows Subsystem for Linux)' $(if (-not $w.Exe) { 'not here (wsl.exe: Windows 10 2004 or newer)' } elseif (-not $w.On) { 'off: turning it on is the one admin step' } else { 'on; Ubuntu is installed for you (no admin)' })
     ReqLine 'Docker Desktop' 'not needed'
     if ($w.Exe -and -not $w.On) { ReqLine 'Admin steps' "1: turn on WSL (in a file you see first: $AdminFile)" }
     else { ReqLine 'Admin steps' 'none: everything runs as you' }
@@ -609,54 +632,12 @@ function Install-KriyaOne {
     'stop'
   }
 
-  # WSL2 + Ubuntu + Docker Engine, each step only when it is missing; then dockerd running. 'restart' when Windows
-  # has to restart first (WSL itself was just turned on). -NoInstall (uninstall, rollback): only start what is there.
-  function SetupWslEngine([switch]$NoInstall) {
+  # Docker Engine as root in WSL Ubuntu: only for an install made before 0.4.14 (KRIYA_ONE_ENGINE=wsl), kept for its
+  # upgrade, rollback and uninstall. Nothing is installed any more: dockerd is started when it is there.
+  function SetupWslEngine {
     $needs = 'needs Docker: install Docker Desktop for Windows (https://www.docker.com/products/docker-desktop/, the WSL2 backend), start it, then run this again. Or Podman Desktop.'
     if (-not (Get-Command $WslExe -ErrorAction SilentlyContinue)) { Die "$needs (No wsl.exe here for WSL2: it needs Windows 10 2004 or later.)" }
-    $w = WslState
-    if (-not $w.Docker -and $NoInstall) { Die 'no container engine here (Docker Desktop, Podman, or Docker Engine in WSL Ubuntu)' }
-    if (-not $w.On) {
-      # The one administrator step (WIN2): never wsl.exe elevated as a whole, only the shown file.
-      if ((AdminSteps) -ne 'ok') { return 'stop' }
-      $w = WslState
-      if (-not $w.On) { Say 'WSL still doesn''t answer after the administrator steps: restart Windows, then run this installer again (no admin).'; return 'stop' }
-    }
-    if ((StateGet 'reboot-pending') -eq '1') { StateSet 'reboot-pending' '0' }
-    $hasU = $w.Ubuntu; $hasD = $w.Docker
-    if (-not $hasD) {
-      Say $(if ($hasU) { 'Kriya One needs a container engine. It will install Docker Engine inside WSL Ubuntu (not Docker Desktop; no Windows admin).' } else { 'Kriya One needs a container engine. It will install Ubuntu in WSL, then Docker Engine inside it (not Docker Desktop; no Windows admin).' })
-      $a = Ask 'Go ahead? (y/n)' 'y'
-      if ($a -notmatch '^(y|yes)$') { Die $needs }
-    }
-    if (-not $hasU) {
-      Say 'Installing WSL2 Ubuntu...'
-      $r = Wsl @('--install', '-d', 'Ubuntu', '--no-launch'); $code = $r.Code; $out = $r.Out
-      if ($out) { Note $out }
-      # 3010: ERROR_SUCCESS_REBOOT_REQUIRED. Or it says so, or WSL still doesn't answer: Windows restarts first.
-      $restart = $code -eq 3010 -or $out -match 'restart|reboot'
-      $ls = Wsl @('-l', '-q')
-      if (-not $restart -and $ls.Code -eq 0 -and -not (HasUbuntu $ls.Out) -and (Get-Command ubuntu.exe -ErrorAction SilentlyContinue)) {
-        # An older Store Ubuntu is registered on its first launch only: register it now, as root, without a user.
-        & ubuntu.exe install --root | Out-Host
-        $ls = Wsl @('-l', '-q')
-      }
-      if ($restart -or $ls.Code -ne 0) {
-        Say "Restart Windows, then run the same command again: irm $DownloadBase/install.ps1 | iex"
-        return 'stop'
-      }
-      if (-not (HasUbuntu $ls.Out)) { Die "wsl --install -d Ubuntu didn't install Ubuntu (exit $code)$(if ($out) { ": $out" })" }
-    }
-    if (-not $hasD) {
-      Say 'Installing Docker Engine in WSL Ubuntu (get.docker.com)...'
-      if ((WslSh 'command -v docker >/dev/null 2>&1 || (curl -fsSL https://get.docker.com | sh)') -ne 0) { Die "couldn't install Docker Engine in WSL Ubuntu (wsl -d Ubuntu -u root, then: curl -fsSL https://get.docker.com | sh)" }
-    }
-    # dockerd under systemd (it starts with Ubuntu): [boot] systemd=true in /etc/wsl.conf; exit 10 when it was
-    # just written, then Ubuntu restarts once to boot with systemd.
-    $conf = 'grep -qsE ''^[[:space:]]*systemd[[:space:]]*=[[:space:]]*true'' /etc/wsl.conf && exit 0; touch /etc/wsl.conf; sed -i ''/^[[:space:]]*systemd[[:space:]]*=/d'' /etc/wsl.conf; if grep -qs ''^\[boot\]'' /etc/wsl.conf; then sed -i ''/^\[boot\]/a systemd=true'' /etc/wsl.conf; else printf ''\n[boot]\nsystemd=true\n'' >> /etc/wsl.conf; fi; exit 10'
-    $c = WslSh $conf
-    if ($c -eq 10) { Note 'WSL Ubuntu: systemd turned on (restarting Ubuntu once)'; $null = Wsl @('--terminate', 'Ubuntu') }
-    elseif ($c -ne 0) { Warn "couldn't turn on systemd in WSL Ubuntu's /etc/wsl.conf (exit $c): starting Docker without it" }
+    if ((WslSh 'command -v docker >/dev/null 2>&1') -ne 0) { Die 'no container engine here (Docker Desktop, Podman, or Docker Engine in WSL Ubuntu)' }
     $null = WslSh 'if [ -d /run/systemd/system ]; then systemctl enable --now docker; else service docker start; fi'
     UseWsl
     for ($i = 0; -not (Quiet @('info')); $i++) {
@@ -666,12 +647,47 @@ function Install-KriyaOne {
     'ok'
   }
 
+  # WIN4 (0.4.14): a new install with no Docker Desktop / Podman takes install.cmd's WSL route: WSL on (the one admin
+  # step, WIN2), a Linux distro (Ubuntu for your Windows user, no admin), then install.sh inside it (WslInstallSh).
+  # 'ok' ($script:Distro set) or 'stop' (it said what to do; exit 3).
+  function WslRoute {
+    if (-not (Get-Command $WslExe -ErrorAction SilentlyContinue)) { Die 'needs Docker: install Docker Desktop for Windows (https://www.docker.com/products/docker-desktop/, the WSL2 backend), start it, then run this again. Or Podman Desktop. (No wsl.exe here for WSL2: it needs Windows 10 2004 or later.)' }
+    $w = WslState
+    if (-not $w.On) {
+      # The one administrator step (WIN2): never wsl.exe elevated as a whole, only the shown file.
+      if ((AdminSteps) -ne 'ok') { return 'stop' }
+      $w = WslState
+      if (-not $w.On) { Say 'WSL still doesn''t answer after the administrator steps: restart Windows, then run this installer again (no admin).'; return 'stop' }
+    }
+    if ((StateGet 'reboot-pending') -eq '1') { StateSet 'reboot-pending' '0' }
+    if (-not $w.Distro) {
+      StateSet 'reboot-pending' '0'
+      Say 'Kriya One: WSL is ready, with no Linux distro yet. Next: Ubuntu, free, for your Windows user (no admin):'
+      Note '  wsl.exe --install -d Ubuntu'
+      Note '  It opens Ubuntu once and asks you for a new Linux user name and password (your own, for that Linux only).'
+      Note '  Then type exit, and Kriya One continues.'
+      if (-not $CanAsk) {
+        Note '--yes: not done now (it needs you to choose that Linux user). Run the line above, then this installer again.'
+        return 'stop'
+      }
+      & $WslExe @('--install', '-d', 'Ubuntu')
+      if ($global:LASTEXITCODE -ne 0) { Die 'wsl --install -d Ubuntu failed (above)' }
+      $w = WslState
+      if (-not $w.Distro) {
+        Note 'Ubuntu is installed. Open Ubuntu from the Start menu once to finish it, then run this installer again.'
+        return 'stop'
+      }
+    }
+    $script:Distro = $w.Distro
+    'ok'
+  }
+
   # kriya-one help --short needs no engine; status --json and menu answer without one (the control app asks for the
   # status also when Docker isn't running: then it says so, with what starts it); panel starts the control app.
   $QuietCli = $Cli -eq 'help' -or ($Cli -eq 'status' -and $Json)
   $EngineOptional = $QuietCli -or $Cli -in 'menu', 'panel'
   $script:EngineDown = $false
-  $script:Engine = $null; $script:EnginePrefix = @(); $script:EngineShow = ''
+  $script:Engine = $null; $script:EnginePrefix = @(); $script:EngineShow = ''; $script:Distro = ''
   # -Check (install.sh --check): the requirements list only, then exit 0; nothing is changed. An install shows it first.
   if ($Check -and -not $Cli) { ReqReport; return }
   if ($Action -eq 'install') { ReqReport }
@@ -695,12 +711,16 @@ function Install-KriyaOne {
     }
     elseif (-not $script:Engine) {
       if ($NoSetup -or -not $ForWindows) { Die 'needs Docker: install Docker Desktop for Windows (https://www.docker.com/products/docker-desktop/, the WSL2 backend), start it, then run this again. Or Podman Desktop.' }
-      # 'stop': the admin steps or a restart come first; it said what to do. Exit 3, as install.cmd and install.sh
-      # (under irm | iex there is no exit: it would close the PowerShell window).
-      if ((SetupWslEngine -NoInstall:($Action -ne 'install')) -eq 'stop') { if ($PSCommandPath) { exit 3 }; return }
+      # A new install: install.cmd's WSL route (install.sh inside your distro, below, once the name is known). 'stop':
+      # the admin steps, a restart or the Linux distro come first; it said what to do. Exit 3, as install.cmd and
+      # install.sh (under irm | iex there is no exit: it would close the PowerShell window). Upgrade, rollback,
+      # uninstall: an install made before 0.4.14 with Docker Engine as root in WSL Ubuntu.
+      if ($Action -eq 'install') {
+        if ((WslRoute) -eq 'stop') { if ($PSCommandPath) { exit 3 }; return }
+      } else { $null = SetupWslEngine }
     }
     if ($script:EngineDown) { $script:Engine = $null; $script:EnginePrefix = @(); $script:EngineShow = '' }
-    if (-not $EngineOptional) { Say "Kriya One: using $script:EngineShow" }
+    if (-not $EngineOptional -and $script:Engine) { Say "Kriya One: using $script:EngineShow" }
   }
   # What starts the container engine here (status --json, menu).
   function DockerHint {
@@ -711,6 +731,53 @@ function Install-KriyaOne {
     if ((Get-Command docker -ErrorAction SilentlyContinue) -or (Get-Command podman -ErrorAction SilentlyContinue)) { return "Docker isn't running. Start Docker Desktop, wait for it to say it is running, then try again." }
     if (Get-Command $WslExe -ErrorAction SilentlyContinue) { return "Docker Engine in WSL Ubuntu isn't running. In PowerShell: wsl -d Ubuntu -u root -e service docker start (or run the Kriya One install command again)." }
     "Docker isn't installed. Run the Kriya One install command again: it sets Docker up."
+  }
+
+  # WIN4: install.cmd's :run_in_wsl. install.sh (from the portal, checked against SHA256SUMS, kept in
+  # %LOCALAPPDATA%\Kriya as install.cmd keeps it) runs inside your distro as your own Linux user, with these options
+  # in install.sh's spelling: it uses the Docker there you can use, else sets up rootless Docker in ~/Kriya/engine.
+  # Its exit code is the installer's. Windows folders (-Share, -Data) as WSL sees them (/mnt/c/...).
+  function WslInstallSh {
+    $Distro = $script:Distro
+    StateSet 'route' 'wsl'
+    Say "Kriya One: Using Docker inside your WSL ${Distro}: free, no Windows admin needed."
+    Note "  (The installer inside $Distro says what that Linux needs; if anything needs its root, it shows the commands first.)"
+    Note "  It runs as your own Linux user there: the Docker there that you can use, else rootless Docker in your Linux home."
+    $f = FetchChecked 'install.sh'
+    $wp = Wsl @('-d', $Distro, '-e', 'wslpath', '-a', $f)
+    $lx = if ($wp.Code -eq 0) { ($wp.Out -split '\r?\n')[0].Trim() } else { '' }
+    if (-not $lx) { Die "couldn't find $f from inside $Distro (wslpath)" }
+    $a = [Collections.Generic.List[string]]::new()
+    $a.AddRange([string[]]@('--name', $Name))
+    foreach ($k in 'Port', 'Image', 'Memory', 'Cpus', 'Data', 'Disk', 'Network', 'Bind', 'Https', 'ModelUrl', 'Model', 'DisplayName', 'Accent', 'PublicUrl', 'Volumes') {
+      if (-not $Bound.ContainsKey($k) -or "$($Bound[$k])" -eq '') { continue }
+      $v = [string]$Bound[$k]
+      if ($k -eq 'Data' -and $v -match '^[A-Za-z]:') { $v = LxPath $v }
+      $a.AddRange([string[]]@(('--' + ($k -creplace '(?<=[a-z])([A-Z])', '-$1').ToLower()), $v))
+    }
+    foreach ($sh in @(if ($Bound.ContainsKey('Share')) { $Bound['Share'] })) {
+      $v = [string]$sh
+      if ($v -match '^([A-Za-z]:[\\/][^:]*)(.*)$') { $v = (LxPath $Matches[1]) + $Matches[2] }
+      $a.AddRange([string[]]@('--share', $v))
+    }
+    if ($YesAll) { $a.Add('--yes') }
+    if ($NoOpen) { $a.Add('--no-open') }
+    if ($NoShortcut) { $a.Add('--no-shortcut') }
+    if ($WithAdmin -or $env:KRIYA_ONE_WITH_ADMIN -eq '1') { $a.Add('--with-sudo') }
+    & $WslExe @(@('-d', $Distro, '-e', 'sh', $lx) + $a.ToArray()) | Out-Host
+    $global:LASTEXITCODE
+  }
+  # install.cmd's :fetch: $DownloadBase/FILE into %LOCALAPPDATA%\Kriya, kept only when its SHA-256 is FILE's line in SHA256SUMS.
+  function FetchChecked([string]$file) {
+    $null = New-Item -ItemType Directory -Force -Path $LocalDir
+    $f = Join-Path $LocalDir $file
+    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri "$DownloadBase/$file" -OutFile $f } catch { Die "couldn't download $DownloadBase/$file" }
+    try { $sums = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri "$DownloadBase/SHA256SUMS").Content } catch { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue; Die "couldn't download $DownloadBase/SHA256SUMS" }
+    if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+    $want = $sums -split '\r?\n' | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?$([regex]::Escape($file))$" } | ForEach-Object { $Matches[1].ToLower() } | Select-Object -First 1
+    if (-not $want) { Remove-Item -LiteralPath $f -Force; Die "$file isn't in $DownloadBase/SHA256SUMS: not used" }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLower() -ne $want) { Remove-Item -LiteralPath $f -Force; Die "$DownloadBase/$file doesn't match its checksum in SHA256SUMS: not used" }
+    $f
   }
 
   function LinuxNative { -not (InWsl) -and $OnLinux -and ((EngineOut @('info', '--format', '{{.OperatingSystem}}')) -notmatch 'Docker Desktop') }
@@ -939,6 +1006,13 @@ function Install-KriyaOne {
     if ($re -eq 'update') { $Reinstall = $true; $Action = 'upgrade'; $Interactive = $false; $Data = $rk }
     elseif ($re -eq 'start') { Note "$CName is here, made by hand (no saved options in $(Join-Path $rk $Name)): it is started as it is. To manage it with the kriya-one command, adopt it: kriya-one adopt --name $Name (Linux and macOS; on Windows not yet: remove it and install again with -Data where its data is)." }
   }
+  # WIN4: no engine here for a new install (not one saved with KRIYA_ONE_ENGINE=wsl: that is updated in place below):
+  # install.sh inside your WSL distro does the rest, there.
+  if ($Action -eq 'install' -and $script:Distro -and -not $script:Engine) {
+    $code = WslInstallSh
+    if ($PSCommandPath) { exit $code }
+    return
+  }
   if ($Action -eq 'install' -and -not $Data) { $Data = Ask 'Where the data lives' (Join-Path $HomeDir 'Kriya') }
   $KDir = Full ($(if ($Data) { $Data } else { Join-Path $HomeDir 'Kriya' }))
   $EnvFile = Join-Path (Join-Path $KDir $Name) 'kriya-one.env'
@@ -951,7 +1025,7 @@ function Install-KriyaOne {
   }
   elseif ($pre -and $pre.KRIYA_ONE_ENGINE -eq 'wsl' -and -not (InWsl) -and $Cli -ne 'help') {
     if ($NoSetup) { Die "$CName runs in Docker Engine in WSL Ubuntu (KRIYA_ONE_ENGINE=wsl in $EnvFile)" }
-    if ((SetupWslEngine -NoInstall) -eq 'restart') { return }
+    $null = SetupWslEngine
     Say "Kriya One: using $script:EngineShow (as saved in $EnvFile)"
   }
   # " --name NAME" when NAME isn't what a bare kriya-one command picks now, else ''.

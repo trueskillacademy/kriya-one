@@ -21,7 +21,8 @@ import { registerHandoffTools } from './lib/handoff.mjs';
 import { registerNetworkTools } from './lib/netcapture.mjs';
 import { playbookNote } from './lib/playbooks.mjs';
 import { JS_SAFE_TEXT, checkUrl, readOnlyTools, wrapRead } from './lib/untrusted.mjs';
-import { seenPopups, tidy } from './lib/popups.mjs';
+import { popupHooks, seenPopups, tidy } from './lib/popups.mjs';
+import { closeGonePopupTabs, openPopupTab } from './lib/popuptabs.mjs';
 import { frameRows } from './lib/frames.mjs';
 
 // The MCP SDK and zod: UPA_NODE_MODULES (set in the upa image), else the node_modules of the repo this copy ships in.
@@ -41,6 +42,10 @@ async function upa(verb, args) {
   if (!r.ok) throw new Error(j.error || `upa ${verb}: HTTP ${r.status}`);
   return j;
 }
+
+// BR3: a followed pop-up as its own canvas tab when that option is on (lib/popuptabs.mjs); closed with the pop-up.
+popupHooks.opened = (tab, p) => openPopupTab(upa, tab.session, p);
+popupHooks.closed = async (tab) => closeGonePopupTabs(upa, tab.session, (await pages()).map((t) => t.id));
 
 const LIMIT = 600;
 const text = (s, n = LIMIT) => ({ content: [{ type: 'text', text: clip(String(s), n) }] });
@@ -92,7 +97,7 @@ const GROUNDING = z.enum(['dom', 'locateanything']).optional().describe('This ca
 const SESSION = z.string().optional().describe('Your browser session (its own tab; logins are shared). Default "main" = the master\'s. A worker must always pass its own name (e.g. its worker name), never "main".');
 const S = ' Optional `session`: workers must pass their own session name (e.g. their worker name), never "main".';
 
-const server = new McpServer({ name: 'web-browser', version: '1.12.0' });
+const server = new McpServer({ name: 'web-browser', version: '1.13.0' });
 readOnlyTools(server); // an untrusted worker's browser (UPA_UNTRUSTED=1): read only (lib/untrusted.mjs)
 // What a read showed, as data (lib/untrusted.mjs): the provenance line; a flagged page also on the live view's banner.
 const wrapped = async (tab, source, body, hidden = 0, hiddenText = '') => {
@@ -334,6 +339,8 @@ server.registerTool(
       view = await upa('canvas_close', { item_id: rec.item }).then(() => ' and its canvas view', () =>
         upa('canvas_set_state', { item_id: rec.item, state: { session: s, closed: true } }).then(() => ' (its canvas view shows it closed)', () => ''));
     }
+    // BR3: its pop-ups' own canvas tabs too.
+    await Promise.all(Object.values(rec.popupItems ?? {}).map((item) => upa('canvas_close', { item_id: item }).catch(() => {})));
     return text(`closed ${rec.private ? 'private ' : ''}session "${s}"${view}${rec.private ? (rec.profile ? ` (cookies kept in profile "${rec.profile}")` : ' (nothing kept)') : ''}`);
   }),
 );

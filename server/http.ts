@@ -868,7 +868,20 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // The memory write log and its undo (memlog.ts, 0.4.12).
   if (p === '/api/memory/log' && method === 'GET') {
     memlog.scan('outside Kriya');
-    return json(res, 200, { changes: memlog.log({ limit: Number(url.searchParams.get('limit')) || 50, file: url.searchParams.get('file') ?? undefined }).map(({ before: _b, after: _a, ...e }) => e) });
+    // MEM2: read asynchronously, with who as a kind (assistant, worker, you, outside) for the panel's change log.
+    return json(res, 200, { changes: (await memlog.logAsync({ limit: Number(url.searchParams.get('limit')) || 50, file: url.searchParams.get('file') ?? undefined })).map(({ before: _b, after: _a, ...e }) => e) });
+  }
+  // MEM2: one change, its text before and after (the panel's diff view).
+  m = p.match(/^\/api\/memory\/log\/(ml-[0-9a-f]{4,32})$/);
+  if (m && method === 'GET') {
+    try {
+      const c = await memlog.change(m[1]!);
+      const { before: _b, after: _a, ...entry } = c.entry;
+      return json(res, 200, { entry, before: c.before, after: c.after, cut: c.cut });
+    } catch (e) {
+      if (e instanceof memlog.MemLogError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
   }
   if (p === '/api/memory/undo' && method === 'POST') {
     try {

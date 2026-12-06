@@ -128,3 +128,23 @@ button:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; 
 .tab.fresh { animation: tabin .5s var(--ts-ease-out); }
 @keyframes tabin { from { background: rgba(245,165,36,.35); } }
 @media (prefers-reduced-motion: reduce) { .tab.fresh { animation: none; } }
+
+/* BR3: ⚙ the browser's settings for this view, and a pinned pop-up view (its own canvas tab). */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.opts { flex: none; width: 30px; height: 30px; border: 1px solid rgba(255,255,255,.35); border-radius: 50%; background: transparent; color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
+.opts:hover, .opts[aria-expanded="true"] { background: rgba(255,255,255,.14); }
+.opts:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.optsmenu { position: absolute; z-index: 30; top: 52px; right: calc(12px + var(--panel-reserve, 0px)); width: min(380px, calc(100vw - 24px)); padding: 12px 14px; border-radius: var(--ts-radius-md); background: var(--ts-surface-raised, var(--ts-surface)); color: var(--ts-text); border: 1px solid var(--ts-border); box-shadow: var(--ts-shadow-3, 0 8px 28px rgba(0,0,0,.25)); }
+.optsmenu .opt { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.optsmenu .otext { display: flex; flex-direction: column; gap: 3px; }
+.optsmenu .otext b { font-size: 13.5px; }
+.optsmenu .otext span { font-size: 12.5px; line-height: 1.45; color: var(--ts-text-muted); }
+.optsmenu input[type="checkbox"] { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 1px 0 0; border-radius: 999px; background: var(--ts-border-strong, #9aa0aa); cursor: pointer; transition: background var(--ts-dur-micro, .12s); }
+.optsmenu input[type="checkbox"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform var(--ts-dur-micro, .12s); }
+.optsmenu input[type="checkbox"]:checked { background: var(--ts-success, #1ea36b); }
+.optsmenu input[type="checkbox"]:checked::after { transform: translateX(16px); }
+.optsmenu input[type="checkbox"]:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.pinbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px; padding-right: calc(14px + var(--panel-reserve, 0px)); background: var(--ts-surface); border-bottom: 1px solid var(--ts-border); font-size: 12.5px; color: var(--ts-text-muted); }
+.pinbar b { color: var(--ts-text); }
+.pinbar .kind { font: 600 10px var(--ts-font-sans); letter-spacing: .03em; text-transform: uppercase; padding: 1px 6px; border-radius: var(--ts-radius-full); background: rgba(245,165,36,.22); color: var(--ts-text); }
+@media (prefers-reduced-motion: reduce) { .optsmenu input[type="checkbox"], .optsmenu input[type="checkbox"]::after { transition: none; } }
