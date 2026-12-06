@@ -1,7 +1,9 @@
 // Kriya One's Settings: the registry of categories and their cards (the home page's tiles, the search, the routes
 // #settings/<category>/<card>). The one module that imports every card.
 import { M, S } from './state.js';
+import { appearanceCard } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
+import { themeOf } from '../themeprefs.js';
 import { codeGraphSavingsCard, codeToolsCard, fileSearchCard } from './cards/codetools.js';
 import { vscodeBridgeCard } from './cards/vscodebridge.js';
 import { desktopCard, thisDeviceCard } from './cards/desktop.js';
@@ -38,6 +40,14 @@ export const SECTIONS = [
       { key: 'engines', title: 'Engines', words: 'engine engines default main model effort claude code codex openai chatgpt antigravity agy gemini google local model ollama sign in sign out usage quota left restart registry signed in account workers default delegate hand off nano banana machines stay free', make: enginesCard },
       // 0.4.14 GX: what the code graph (gortex) saved, by repo, here and on the joined machines.
       { key: 'gortex-savings', title: 'Code graph savings', words: 'gortex code graph savings tokens saved dollars cost repo repos machines engines', make: codeGraphSavingsCard },
+    ],
+  },
+  {
+    // 0.4.14 UI2: the theme (Follow my system, Light, Dark, High-contrast light and dark), kept for the user.
+    id: 'appearance', icon: 'palette', name: 'Appearance', summary: 'The theme: follow your system, light, dark or high contrast.',
+    hint: () => `Theme: ${themeOf(window.TSKit?.mode() ?? 'system').label}`,
+    cards: [
+      { key: 'theme', title: 'Theme', words: 'theme appearance look colours colors light dark mode night high contrast accessibility readable system follow os', make: appearanceCard },
     ],
   },
   {

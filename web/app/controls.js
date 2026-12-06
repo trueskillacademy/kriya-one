@@ -7,6 +7,7 @@ import { createMusicVolume } from '/ui/clickervolume.js';
 import { chime, cueSettings, stopThinking } from '/ui/cue.js';
 import { dictateAction, dictating, openDictation } from '/ui/dictate.js';
 import { initGamepad } from '/ui/gamepad.js';
+import { themeOf } from '/ui/themeprefs.js';
 import { installMenuItem } from '/ui/appinstall.js';
 import { initLaunchpad } from '/ui/launchpad.js';
 import { onScreen } from '/ui/onscreen.js';
@@ -57,11 +58,11 @@ const shortcutsItem = () => ({ id: 'shortcuts', icon: 'keyboard', label: 'Keyboa
 function oneAppControls() {
   refreshTelegram();
   const press = (id) => () => document.getElementById(id)?.click();
-  const mode = window.TSKit?.mode() ?? 'system';
+  const theme = themeOf(window.TSKit?.mode() ?? 'system');
   return [
     { id: 'speak', icon: S.speakOn ? 'volume-2' : 'volume-x', label: 'Spoken replies', sub: 'replies to what you say are read aloud', on: S.speakOn, run: press('btn-speak') },
     { id: 'beeps', icon: cueSettings.on ? 'bell' : 'bell-off', label: 'Beeps', sub: 'a beep when a take starts and when the assistant starts on it', on: cueSettings.on, run: press('btn-cue') },
-    { id: 'theme', icon: { system: 'monitor', light: 'sun', dark: 'moon' }[mode] ?? 'monitor', label: `Theme: ${{ system: 'System', light: 'Light', dark: 'Dark' }[mode] ?? 'System'}`, sub: 'click to switch: system, light, dark', keep: true, run: press('btn-theme') },
+    { id: 'theme', icon: theme.icon, label: `Theme: ${theme.short}`, sub: 'click to switch: system, light, dark, high contrast (all in Settings → Appearance)', keep: true, run: press('btn-theme') },
     { id: 'restart', icon: 'rotate-ccw', label: 'Restart the assistant', sub: 'the conversation is kept', run: press('btn-restart') },
     // VS Code on the canvas (web/vscodepicker.js, server/vscode.ts): a folder picker, then VS Code in front.
     { id: 'vscode', icon: 'code-xml', label: 'VS Code', sub: 'open a folder in VS Code on the canvas', run: () => openVsCodePicker({ api, toast, show: () => reveal('canvas') }) },

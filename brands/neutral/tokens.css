@@ -80,10 +80,10 @@
   --ts-surface-raised: #FFFFFF;
   --ts-surface-sunken: #F0F0F3;
   --ts-border: #E3E3E8;
-  --ts-border-strong: #B8B9C4;
+  --ts-border-strong: #8C8D95;
   --ts-text: #141416;
   --ts-text-muted: #5C5D6B;
-  --ts-text-subtle: #868797;
+  --ts-text-subtle: #6B6C79;
   --ts-text-on-brand: #FFFFFF;
 
   --ts-primary: #4F5BD5;
@@ -91,6 +91,7 @@
   --ts-primary-pressed: #3A45AE;
   --ts-primary-tint: #EFF0FC;
   --ts-link: #4652CC;
+  --ts-primary-text: #3A45AE;
   --ts-focus: #6571E2;
 
   --ts-accent: #F0883E;
@@ -102,7 +103,7 @@
   --ts-success-bg: #E8F5EE;
   --ts-warning: #A14A0C;
   --ts-warning-bg: #FDF0E5;
-  --ts-danger: #CD3546;
+  --ts-danger: #C73344;
   --ts-danger-bg: #FCEBED;
   --ts-info: #3366CC;
   --ts-info-bg: #EAF0FB;
@@ -128,7 +129,7 @@
   --bar-texture: radial-gradient(circle at 1px 1px, rgba(20, 20, 22, 0.10) 1px, transparent 0) 0 0 / 12px 12px;
   --ok-on-navy: #18794E;
   --bad-on-navy: #CD3546;
-  --you-from: rgba(255, 255, 255, 0.78);
+  --you-from: rgba(255, 255, 255, 0.9);
   --iso-line: rgba(79, 91, 213, 0.16);
   --canvas-pattern: radial-gradient(circle at 1px 1px, var(--iso-line) 1.2px, transparent 0) 0 0 / 22px 22px;
   --overlay-bg: rgba(24, 24, 28, 0.96);
@@ -153,10 +154,10 @@
     --ts-surface-raised: #222226;
     --ts-surface-sunken: #0F0F11;
     --ts-border: #2C2C32;
-    --ts-border-strong: #50505B;
+    --ts-border-strong: #676770;
     --ts-text: #ECECF1;
     --ts-text-muted: #A3A4B1;
-    --ts-text-subtle: #7C7D8B;
+    --ts-text-subtle: #888995;
     --ts-text-on-brand: #10111A;
 
     --ts-primary: #8C96F0;
@@ -164,6 +165,7 @@
     --ts-primary-pressed: #7781EA;
     --ts-primary-tint: #1F2036;
     --ts-link: #A3ABF4;
+    --ts-primary-text: #A3ABF4;
     --ts-focus: #8C96F0;
 
     --ts-accent: #F39A57;
@@ -211,10 +213,10 @@
   --ts-surface-raised: #222226;
   --ts-surface-sunken: #0F0F11;
   --ts-border: #2C2C32;
-  --ts-border-strong: #50505B;
+  --ts-border-strong: #676770;
   --ts-text: #ECECF1;
   --ts-text-muted: #A3A4B1;
-  --ts-text-subtle: #7C7D8B;
+  --ts-text-subtle: #888995;
   --ts-text-on-brand: #10111A;
 
   --ts-primary: #8C96F0;
@@ -222,6 +224,7 @@
   --ts-primary-pressed: #7781EA;
   --ts-primary-tint: #1F2036;
   --ts-link: #A3ABF4;
+  --ts-primary-text: #A3ABF4;
   --ts-focus: #8C96F0;
 
   --ts-accent: #F39A57;
@@ -259,6 +262,108 @@
   --ok-on-navy: #3DB57F;
   --bad-on-navy: #EC6E7B;
   --iso-line: rgba(140, 150, 240, 0.13);
+}
+
+/* ---------- High-contrast themes (0.4.14): data-contrast="more" on <html> with data-theme="light|dark".
+   Text meets WCAG AAA (7:1) on every surface; borders and focus rings meet 3:1. Picked in Settings → Appearance. ---------- */
+:root[data-theme="light"][data-contrast="more"] {
+  color-scheme: light;
+  --ts-bg: #FFFFFF;
+  --ts-surface: #FFFFFF;
+  --ts-surface-raised: #FFFFFF;
+  --ts-surface-sunken: #F2F2F5;
+  --ts-border: #5C5D6B;
+  --ts-border-strong: #2E2F38;
+  --ts-text: #000000;
+  --ts-text-muted: #2E2F38;
+  --ts-text-subtle: #3B3C47;
+  --ts-text-on-brand: #FFFFFF;
+
+  --ts-primary: #2A3290;
+  --ts-primary-hover: #323BA3;
+  --ts-primary-pressed: #1E2570;
+  --ts-primary-tint: #E6E8FB;
+  --ts-link: #2A3290;
+  --ts-primary-text: #2A3290;
+  --ts-focus: #4652CC;
+
+  --ts-accent: #F0883E;
+  --ts-accent-hover: #F3A169;
+  --ts-accent-text: #6B3005;
+  --ts-on-accent: #000000;
+
+  --ts-success: #0C4D30;
+  --ts-success-bg: #E8F5EE;
+  --ts-warning: #6B3005;
+  --ts-warning-bg: #FDF0E5;
+  --ts-danger: #8C1A27;
+  --ts-danger-bg: #FCEBED;
+  --ts-info: #173D85;
+  --ts-info-bg: #EAF0FB;
+
+  --bar-bg: #FFFFFF;
+  --bar-fg: #000000;
+  --bar-dim: #2E2F38;
+  --bar-k: #2A3290;
+  --bar-hi: #2A3290;
+  --bar-accent: #2A3290;
+  --bar-warn: #6B3005;
+  --bar-focus: #4652CC;
+  --bar-edge: #5C5D6B;
+  --ok-on-navy: #0C4D30;
+  --bad-on-navy: #8C1A27;
+  --you: #2A3290;
+  --you-from: #FFFFFF;
+}
+
+:root[data-theme="dark"][data-contrast="more"] {
+  color-scheme: dark;
+  --ts-bg: #000000;
+  --ts-surface: #0C0C0E;
+  --ts-surface-raised: #141417;
+  --ts-surface-sunken: #000000;
+  --ts-border: #6E6F7B;
+  --ts-border-strong: #A6A7B3;
+  --ts-text: #FFFFFF;
+  --ts-text-muted: #D6D7DF;
+  --ts-text-subtle: #C5C6D0;
+  --ts-text-on-brand: #000000;
+
+  --ts-primary: #B3B9F7;
+  --ts-primary-hover: #CBCFFA;
+  --ts-primary-pressed: #A3ABF4;
+  --ts-primary-tint: #1F2036;
+  --ts-link: #C0C5F8;
+  --ts-primary-text: #C0C5F8;
+  --ts-focus: #F39A57;
+
+  --ts-accent: #F39A57;
+  --ts-accent-hover: #F7B583;
+  --ts-accent-text: #F7B583;
+  --ts-on-accent: #000000;
+
+  --ts-success: #74D9A9;
+  --ts-success-bg: #10241A;
+  --ts-warning: #F7B583;
+  --ts-warning-bg: #2A1C10;
+  --ts-danger: #FFA8B1;
+  --ts-danger-bg: #2D1519;
+  --ts-info: #A8C4F7;
+  --ts-info-bg: #121C31;
+
+  --bar-bg: #0C0C0E;
+  --bar-fg: #FFFFFF;
+  --bar-dim: #D6D7DF;
+  --bar-k: #C0C5F8;
+  --bar-hi: #C0C5F8;
+  --bar-accent: #B3B9F7;
+  --bar-warn: #F7B583;
+  --bar-focus: #F39A57;
+  --bar-edge: #6E6F7B;
+  --ok-on-navy: #74D9A9;
+  --bad-on-navy: #FFA8B1;
+  --you: #2A3290;
+  --you-from: #FFFFFF;
 }
 
 /* ---------- Base (for pages that link this file on its own) ---------- */

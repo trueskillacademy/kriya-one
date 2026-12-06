@@ -105,6 +105,14 @@
   runs as root in WSL. A Kriya One you installed this way before keeps working: updating, rolling back and
   uninstalling it use the engine it already has.
 
+### Look and readability
+
+- Kriya One follows your computer's light or dark setting until you pick a theme, and changes with it at once. The installed app now opens on a light window on a light computer (it opened dark navy).
+- Five themes: Follow my system (the default), Light, Dark, High-contrast light and High-contrast dark. Pick one on the first setup page after the password, or any time in Settings → Appearance.
+- Your theme is kept for you, not just in one browser: every device you sign in on uses it, and an upgrade keeps it. If you had picked Light or Dark before, that stays.
+- Easier to read: the small labels in the chat (the time, "background update", "spoken reply") are full strength and a little bigger; links and buttons on dark pages (the canvas bar's Open and Reload) are brighter; field borders are clearer. Every theme meets the WCAG AA contrast level, the high-contrast ones AAA.
+- The ◐ button on the settings page flips light and dark, and going back to what your computer shows follows your computer again.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.

@@ -16,6 +16,7 @@ import * as oneServices from './oneservices.ts';
 import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { setThemeSource } from './brand.ts';
 import { config, paths } from './config.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
@@ -92,7 +93,16 @@ interface OneState {
   voiceFallback?: boolean;
   /** null: not chosen yet (the master runs on Claude Code). */
   engine: Engine | null;
+  /**
+   * The look the user picked (0.4.14, Settings → Appearance and the setup's first step): a UI_THEMES id. Missing:
+   * never picked, and the pages follow the OS (an install from before 0.4.14 has none; its browser's own pick, kept in
+   * that browser, is sent here once by the panel).
+   */
+  appearance?: { theme?: UiTheme };
 }
+/** The themes (web/kit/theme.js MODES): 'system' follows the OS light / dark. */
+export const UI_THEMES = ['system', 'light', 'dark', 'hc-light', 'hc-dark'] as const;
+export type UiTheme = (typeof UI_THEMES)[number];
 /** `service`: the llm service of a Local model engine (oneservices.ts). */
 type Engine = { id: engines.EngineId; model: string; effort: string; service?: string };
 /** Voice in the browser: the models (web/browservoicelib.js ids), where they run, and the turn-taking. */
@@ -894,6 +904,24 @@ function voiceFallbackCfg(): BrowserVoice | null {
   const v = state().voice;
   return v.mode === 'servers' && voiceFallbackOn() ? { ...BROWSER_DEFAULTS, ...(v.browser ?? {}) } : null;
 }
+/** The user's theme for the pages' first paint (server/brand.ts): a UI_THEMES id, '' when never picked, null before
+ *  the state is loaded. From memory: no disk read on a page load. */
+export function uiTheme(): UiTheme | '' | null {
+  return st ? (st.appearance?.theme ?? '') : null;
+}
+
+setThemeSource(uiTheme);
+
+export function setUiTheme(theme: unknown, by = 'the panel') {
+  if (typeof theme !== 'string' || !(UI_THEMES as readonly string[]).includes(theme)) throw new OneError(`the theme is one of ${UI_THEMES.join(', ')}`);
+  const s = state();
+  if (s.appearance?.theme === theme) return { theme };
+  s.appearance = { ...(s.appearance ?? {}), theme: theme as UiTheme };
+  save();
+  console.log(`kriya-one: theme ${theme} (${by})`);
+  return { theme };
+}
+
 function setVoiceFallback(on: unknown, by = 'the panel') {
   if (typeof on !== 'boolean') throw new OneError('the fallback is on (true) or off (false)');
   const s = state();
@@ -1245,6 +1273,15 @@ registerOneSetting({
   set: (v) => setVoice({ mode: v }, 'settings_change, approved by the user'),
 });
 registerOneSetting({
+  key: 'appearance.theme',
+  category: 'appearance',
+  title: 'Theme (colours)',
+  shape: '"system" (follow the computer\'s light / dark) | "light" | "dark" | "hc-light" | "hc-dark" (high contrast)',
+  approval: 'none',
+  get: () => (st ? (st.appearance?.theme ?? 'system') : undefined),
+  set: (v) => (setUiTheme(v, 'settings_change'), { note: 'the pages change when they are next opened' }),
+});
+registerOneSetting({
   key: 'voice.fallback',
   category: 'voice',
   title: 'When a voice server is down, use this browser’s voice',
@@ -1448,6 +1485,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/panel' && method === 'GET') return ctx.json(res, 200, { panel: panelAuth.fromPanel(req) }), true;
 
     if (p === '/api/one/state' && method === 'GET') return ctx.json(res, 200, await view()), true;
+    if (p === '/api/one/appearance' && method === 'GET') return ctx.json(res, 200, { theme: uiTheme() || 'system', chosen: !!uiTheme() }), true;
+    if (p === '/api/one/appearance' && method === 'POST') return ctx.json(res, 200, setUiTheme((await ctx.readJson(req))?.theme)), true;
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;

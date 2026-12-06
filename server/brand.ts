@@ -298,6 +298,15 @@ export function withInstance(title: string): string {
   return d && !title.split(' · ').includes(d) ? `${title} · ${d}` : title;
 }
 
+/** The pack's page colour (--ts-bg) in its light or dark theme, from its tokens.css: the first --ts-bg is the light
+ *  theme's, the one in [data-theme="dark"] the dark one's. A pack without one: the neutral page colours. */
+export function pageColor(b: Brand, scheme: 'light' | 'dark'): string {
+  const f = brandFile(b, b.tokens);
+  const css = f ? fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '') : '';
+  const block = scheme === 'light' ? css : (css.match(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? '');
+  return block.match(/--ts-bg:\s*(#[0-9a-fA-F]{6})\b/)?.[1] ?? (scheme === 'light' ? '#F7F7F8' : '#141416');
+}
+
 /** The web app manifest (Kriya One only): the brand's name and icons; it opens the panel in its own window. Several
  *  instances on one machine: each its own id, name and icon badge, so their apps install side by side. */
 export function webManifest(b: Brand = loadBrand()) {
@@ -319,14 +328,31 @@ export function webManifest(b: Brand = loadBrand()) {
     // Desktop Chrome/Edge: the title bar's space joins the app's own header (window-controls-overlay; the header keeps
     // clear of the window's buttons: env(titlebar-area-*), web/onechrome.css). Elsewhere: standalone.
     display_override: ['window-controls-overlay', 'standalone'],
-    background_color: b.themeColor.dark,
-    theme_color: b.themeColor.dark,
+    // The window an installed app opens with (its splash and first frame, before the page's CSS): the light page
+    // colour, as the app opens in the light theme on a light computer (0.4.14 UI3: it was the dark navy). A browser
+    // that knows user_preferences (Chrome) uses the dark page colour on a dark computer. The title bar stays the
+    // brand's (the app bar is navy in both themes).
+    background_color: pageColor(b, 'light'),
+    theme_color: b.themeColor.light,
+    user_preferences: { color_scheme_dark: { background_color: pageColor(b, 'dark'), theme_color: b.themeColor.dark } },
     icons: [
       { src: `/brand/icon/192${v}`, sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: `/brand/icon/512${v}`, sizes: '512x512', type: 'image/png', purpose: 'any' },
     ],
   };
 }
+
+/** The user's saved theme, for the pages' first paint (Kriya One: server/one.ts uiTheme, set at its import). A theme
+ *  id, '' when never picked, null where nothing keeps one (then the line is dropped and the browser's own pick holds). */
+let themeSource: () => string | null = () => null;
+export function setThemeSource(f: () => string | null) {
+  themeSource = f;
+}
+/** <meta name="ts-theme-saved"> (web/kit/theme.js reads it before first paint). */
+const savedTheme = (): Values[string] => {
+  const t = config.mode === 'one' ? themeSource() : null;
+  return { v: t === null ? null : `<meta name="ts-theme-saved" content="${esc(t)}">`, raw: true };
+};
 
 /** web/index.html with the brand filled in. */
 export function renderIndex(b: Brand = loadBrand()): string {
@@ -345,6 +371,7 @@ export function renderIndex(b: Brand = loadBrand()): string {
     logoHtml: { v: logoHtml(b), raw: true },
     pwa: pwaHead(),
     bootguard: { v: BOOTGUARD_SCRIPT, raw: true },
+    savedTheme: savedTheme(),
   };
   return fillTemplate('index.html', values);
 }
@@ -391,6 +418,7 @@ export function renderOne(b: Brand = loadBrand()): string {
     poweredBy: { v: null, raw: true },
     pwa: pwaHead(),
     bootguard: { v: BOOTGUARD_SCRIPT, raw: true },
+    savedTheme: savedTheme(),
   };
   return fillTemplate('one.html', values);
 }
@@ -408,6 +436,7 @@ export function renderHelp(b: Brand = loadBrand()): string {
     kitHref: { v: href(b.kitCss) },
     accentHref: { v: href(b.accentCss) },
     pwa: pwaHead(),
+    savedTheme: savedTheme(),
   };
   return fillTemplate('help/index.html', values);
 }

@@ -14,6 +14,9 @@
 <link rel="stylesheet" href="{{kitHref}}">
 <link rel="stylesheet" href="{{accentHref}}">
 <!-- Theme handling (System / Light / Dark), applied before first paint. -->
+<!-- Both schemes; web/kit/theme.js narrows it to the picked one (form controls, scrollbars, the first frame). -->
+<meta name="color-scheme" content="light dark">
+{{savedTheme}}
 <script src="/ui/kit/theme.js"></script>
 <!-- Reloads the page when its own scripts fail to load (a network change mid-load): web/kit/bootguard.js, put in
      here by the server (a file of its own would fail with the rest), allowed by its hash in the panel CSP. -->

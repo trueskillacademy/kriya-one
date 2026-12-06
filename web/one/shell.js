@@ -10,22 +10,25 @@ import { actingIn, onAction } from './feedback.js';
 import { carried, same, seed, swap } from '../kit/live.js';
 import { $app, appWindow, h } from './ui.js';
 import { cardAt, MOVED, OLD_IDS, SECTIONS } from './sections.js';
+import { keepTheme } from '../themeprefs.js';
 
-// Light / dark: the panel's own choice (localStorage ts-theme), else the OS.
-function applyTheme() {
-  const t = localStorage.getItem('ts-theme');
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
-  // The browser's own parts (form controls, scrollbars, the canvas before the CSS) follow the choice too.
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) meta.content = t === 'light' || t === 'dark' ? t : 'light dark';
+// The theme: web/kit/theme.js applies the user's pick (else the OS) before first paint; a pick is kept for the user
+// (server/one.ts appearance). The header's ◐ is a quick light / dark flip; every theme is in Settings → Appearance.
+document.getElementById('theme').addEventListener('click', () => flipTheme());
+keepTheme((theme) => api('/api/one/appearance', { theme }));
+/**
+ * The ◐ flip (0.4.14): the opposite of what shows. When that is what the OS shows anyway, the pick is cleared and the
+ * page follows the OS again (never a pinned copy of the OS's choice); high contrast flips to its other high contrast.
+ */
+export function flipTheme() {
+  const k = window.TSKit;
+  if (!k) return;
+  const m = k.mode();
+  const dark = k.isDark();
+  if (m.startsWith('hc-')) return k.setMode(dark ? 'hc-light' : 'hc-dark');
+  const osDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  k.setMode(!dark === osDark ? 'system' : dark ? 'light' : 'dark');
 }
-applyTheme();
-document.getElementById('theme').addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-  localStorage.setItem('ts-theme', dark ? 'light' : 'dark');
-  applyTheme();
-});
 
 // The header's full-screen button, and "Open full screen" (web/onechrome.js); the engine and quota chips once set up.
 document.getElementById('fs-slot')?.replaceWith(fullscreenButton('icon-btn'));
