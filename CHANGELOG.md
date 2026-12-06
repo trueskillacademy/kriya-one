@@ -16,6 +16,8 @@
 - **Security: the engines can't add MCP servers to their own config.** The folders that hold the config Kriya writes
   for Codex, Antigravity, OpenCode, Pi and Qwen Code now keep the engine from replacing it (as Claude Code's already
   did). After the update an Antigravity session's private home is set up again once; nothing in it is lost.
+- **docs/LICENSES-IN-IMAGE.md says the right version again** (it said 0.4.12 in 0.4.13; the package list was the same).
+  A release can no longer be tagged with that page from another version.
 
 ## 0.4.13 (2026-12-05)
 

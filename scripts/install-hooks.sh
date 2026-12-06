@@ -52,6 +52,12 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: $local_ref → $remote_ref: server/voicemodels.ts still pins REPLACE_WITH_… (put the published repo's commit SHA there)" >&2
     fail=1
   fi
+  # A release tag goes with docs/LICENSES-IN-IMAGE.md generated from that release's images (its header says VERSION).
+  case $remote_ref in
+    refs/tags/v*)
+      if ! node "$(git rev-parse --show-toplevel)/scripts/licenses-in-image.mjs" --check --ref "$sha" >&2; then fail=1; fi
+      ;;
+  esac
   : "$remote_sha"
 done
 if [ "$fail" = 1 ]; then
