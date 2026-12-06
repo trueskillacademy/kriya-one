@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-**0.4.14-dev.1** (dev build, 2026-12-06; not published). The assistant stays responsive: heavy work runs in a
-background process and every action has a time limit; File search indexes only the folders you pick; gortex indexes
-only the repos you pick and can't use up the memory; Web DevTools for workers; Memory → Changes with Undo; themes that
-follow your system, with Light, Dark and two high-contrast themes; VS Code's terminal in the command jail; patched
-code-server and npm dependencies; no fixed limit on host workers.
+## 0.4.14 (2026-12-07)
+
+The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File
+search indexes only the folders you pick; gortex indexes only the repos you pick and can't use up the memory; Web
+DevTools for workers; Memory → Changes with Undo; themes that follow your system, with Light, Dark and two
+high-contrast themes; VS Code's terminal in the command jail; patched code-server and npm dependencies; no fixed limit
+on host workers; a Windows installer route without root Docker in WSL.
 
 ### The assistant stays responsive
 
@@ -42,7 +44,11 @@ code-server and npm dependencies; no fixed limit on host workers.
   is checked against its published checksum, and the image build stops if an old copy is left.
 - **Security: tar 7.5.24** in VS Code in the browser and in the image's npm (both bundled tar 7.5.22, which has known
   High advisories). It is replaced the same way, checked against its published checksum, and the build stops if an
-  old copy is left.
+  old copy is left. **Not everything is fixed yet:** 7.5.24 fixes one of tar's advisories; 18 High and 1 Medium
+  (CVE-2026-140230 to CVE-2026-140252, about unpacking crafted archives) are fixed only in tar 8, a new major version
+  that neither code-server 4.146.0 nor npm (even its newest release) supports yet. Both copies stay on 7.5.24 until
+  they do. They unpack archives as the assistant's own user, never as root: npm when the assistant installs a
+  package (in the command jail), and VS Code in the browser when it installs an extension.
 - **Security: VS Code's terminal runs in the command jail**, like the assistant's own commands: it can't read your
   sign-ins, keys or the vault, and writes only the assistant's working folders and /shared. Tasks and debug consoles
   run there too, and the assistant can no longer open a terminal with another shell or change VS Code's settings. In
@@ -113,6 +119,13 @@ code-server and npm dependencies; no fixed limit on host workers.
   runs the Linux installer inside your WSL distro as your own Linux user, which uses rootless Docker there. Nothing
   runs as root in WSL. A Kriya One you installed this way before keeps working: updating, rolling back and
   uninstalling it use the engine it already has.
+
+### Fixed
+
+- **Audio files land in Outputs again.** "Make this an audio file" failed with "Permission denied" when the shared
+  Outputs folder had been made by someone else (another program, a worker, or you) without write access for Kriya's
+  server. Kriya now makes the shared folders it writes into (Outputs, Inbox/telegram) writable for itself and the
+  assistant, and opens an existing one up when it has to; if it can't, the message says what to change.
 
 ### Look and readability
 

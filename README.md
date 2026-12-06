@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.14-dev.1](https://img.shields.io/badge/version-0.4.14--dev.1-informational)](CHANGELOG.md)
+[![Version 0.4.14](https://img.shields.io/badge/version-0.4.14-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,13 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.13
+## What's new in 0.4.14
 
-- **Kriya Host's guard works again on bubblewrap machines**: in 0.4.12 every job there stopped before it ran (with Docker installed, with Allow everything and the "model" network, or in guarded mode). Docker's socket stays hidden from a job unless you approved Docker for it.
+- **The assistant stays responsive**: heavy work (File search's indexing and cleanup, the memory index) runs in a background process, nothing heavy starts in the first minutes after a restart, and every action has a time limit and ends with a clear message instead of hanging. Settings opens at once, even with a very big file index.
+- **File search indexes only the folders you pick**, and only documents. After the update its old index is cleared and Settings → Code & files → File search asks you to pick the folders.
+- **gortex (the code graph) indexes only the repos you pick**, keeps to a memory limit, and never makes the assistant wait. Settings → Assistant shows what it saved; workers on your other machines get it too (with Kriya Host 0.4.14).
+- **Web DevTools for workers** (Settings → Code & files → Code tools, off by default): workers that build a web app get Chrome DevTools on a clean test browser of their own, with no logins and no access to your browser or vault.
+- **Memory → Changes**: every change to the assistant's memory, who made it and what changed, with Undo.
+- **No fixed limit on host workers**: set one in Settings → Devices → Machines → "Most host workers at once" if you want; over it, new workers wait instead of being refused. A busy worker no longer raises a false "stalled".
+- **Themes**: Kriya One follows your computer's light or dark setting, or pick Light, Dark, High-contrast light or High-contrast dark in Settings → Appearance. Your pick is kept for you on every device, and the chat's small labels are easier to read.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.13 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.13) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.14 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.14) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

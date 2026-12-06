@@ -10,6 +10,48 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.14 (2026-12-07)
+
+> An assistant that stays responsive, File search and the code graph on only what you pick, themes that follow your computer, Web DevTools for workers, Memory → Changes with Undo, VS Code's terminal in the command jail, and security fixes.
+
+### Workers & engines
+
+- **The assistant stays responsive**: heavy work (File search's indexing and cleanup, the memory index) runs in a
+  background process, nothing heavy starts in the first minutes after a restart, and every action has a time limit
+  and ends with a clear message instead of hanging. Settings opens at once, even with a very big file index.
+- **File search indexes only the folders you pick**, and only documents. After the update its old index is cleared
+  and Settings → Code & files → File search asks you to pick the folders.
+- **gortex (the code graph) indexes only the repos you pick**, keeps to a memory limit, and never makes the assistant
+  wait. Settings → Assistant shows what it saved; workers on your other machines get it too (with Kriya Host 0.4.14).
+- **Web DevTools for workers** (Settings → Code & files → Code tools, off by default): workers that build a web app
+  get Chrome DevTools on a clean test browser of their own, with no logins and no access to your browser or vault.
+- **Memory → Changes**: every change to the assistant's memory, who made it and what changed, with Undo.
+- **No fixed limit on host workers**: set one in Settings → Devices → Machines → "Most host workers at once" if you
+  want; over it, new workers wait instead of being refused. A busy worker no longer raises a false "stalled".
+- Audio files made with "Make this an audio file" land in the Outputs folder again when that folder was made by
+  someone else.
+
+### Browser & devices
+
+- **Themes**: Kriya One follows your computer's light or dark setting, or pick Light, Dark, High-contrast light or
+  High-contrast dark in Settings → Appearance. Your pick is kept for you on every device, and the chat's small labels
+  are easier to read.
+- **Pop-ups as canvas tabs** (optional): the web browser's ⚙ menu has "Each pop-up in its own canvas tab".
+
+### Security
+
+- **VS Code's terminal runs in the command jail**: it can't read your sign-ins, keys or the vault.
+- **Patched dependencies** in VS Code in the browser and the image's npm: cross-spawn 7.1.0, undici 7.30.1, ws 8.23.0
+  and tar 7.5.24. tar still has 18 High advisories that only tar 8 fixes; neither VS Code in the browser nor npm
+  supports tar 8 yet (CHANGELOG.md has the details).
+- The engines can't add MCP servers to the config Kriya writes for them, and Antigravity's config holds no sign-in
+  token any more.
+
+### Install
+
+- **Windows without Docker Desktop**: install.ps1 runs the Linux installer inside WSL as your own user with rootless
+  Docker; nothing runs as root in WSL. Installs made the old way keep working.
+
 ## 0.4.13 (2026-12-05)
 
 > Hotfix: Kriya Host guard on bubblewrap. Jobs start again on Linux machines that use bubblewrap (Debian, Fedora, Arch, and Ubuntu with bubblewrap allowed), with or without Docker.

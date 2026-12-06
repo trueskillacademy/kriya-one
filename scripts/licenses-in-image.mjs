@@ -119,6 +119,27 @@ ${diff.map((p) => `| \`${p.name}\` | ${p.version} | \`${p.src}\` | ${p.srcVersio
 ${only.length ? `\nIn the linux/${a} image only: ${only.join(', ')}.\n` : ''}`;
 }
 
+// Known advisories in npm packages the image bundles that no fixed version of the same major exists for yet (the
+// release notes say the same: CHANGELOG.md, docs/WHATS-NEW.md). Each entry: the package, the copies (read from the
+// image), and what is still open. Remove an entry when the fix ships.
+const OPEN_ADVISORIES = [
+  { pkg: 'tar', major: 7, copies: { "the image's npm": '/usr/local/lib/node_modules/npm/node_modules/tar/package.json', 'VS Code in the browser (code-server)': '/opt/code-server/lib/vscode/node_modules/tar/package.json' },
+    open: '18 High and 1 Medium advisories about unpacking crafted archives (CVE-2026-140230 to CVE-2026-140252) are fixed only in tar 8.0.0/8.0.2, a new major version that neither code-server 4.146.0 nor npm (even its newest release) supports yet. 7.5.24 is the newest 7.x and fixes one of them; the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). Both copies unpack archives as the assistant\'s own user, never as root: npm when the assistant installs a package (in the command jail), VS Code in the browser when it installs an extension.' },
+];
+const advisories = OPEN_ADVISORIES.map((a) => {
+  const found = Object.entries(a.copies).map(([where, f]) => [where, inImage(`node -p "require('${f}').version" 2>/dev/null || true`).trim()]).filter(([, v]) => v);
+  if (!found.some(([, v]) => Number(v.split('.')[0]) === a.major)) return '';
+  return `- **\`${a.pkg}\`** (${found.map(([where, v]) => `${v} in ${where}`).join(', ')}): ${a.open}`;
+}).filter(Boolean);
+const advisoriesMd = advisories.length ? `
+## Known security advisories not fixed yet
+
+Found by the release's image scan (Trivy; docs/SECURITY-SUPPLY-CHAIN.md) in npm packages the image bundles, with no
+fixed version that the programs bundling them support yet:
+
+${advisories.join('\n')}
+` : '';
+
 const meta = inImage(`ffmpeg -hide_banner -version | head -3; echo; uname -m`).trim().split('\n');
 const ffConf = (meta.find((l) => l.startsWith('configuration:')) ?? '').replace('configuration: ', '');
 const label = execFileSync('docker', ['image', 'inspect', image, '--format', '{{index .Config.Labels "org.opencontainers.image.version"}}, linux/{{.Architecture}}'], { encoding: 'utf8' }).trim();
@@ -170,6 +191,7 @@ Build configuration: \`${esc(ffConf)}\`
 |---|---|---|---|---|
 ${ffRows.map((r) => `| \`${r.name}\` | ${r.version} | \`${r.src}\` | ${r.srcVersion} | ${esc(r.lic)} |`).join('\n')}
 
+${advisoriesMd}
 ## Every Debian package in the image
 
 ${rows.length} packages from ${srcs.size} source packages; ${copyleft.length} of them name the GPL, LGPL, AGPL or MPL in their
