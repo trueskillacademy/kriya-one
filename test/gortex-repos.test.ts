@@ -115,6 +115,7 @@ test('turned on: excludes added once, the daemon under GOMEMLIMIT, the tool thro
   // gortex already tracks stale things from 0.4.13 (auto-tracked worktrees, /tmp): boot untracks them.
   fs.mkdirSync(gh(), { recursive: true });
   const main = fs.realpathSync(path.join(ROOT, 'work', 'house'));
+  // parallel-safe: '/tmp/kriya-main' is only a string in gortex's fake repo list (a 0.4.13 /tmp checkout); nothing is made there
   fs.writeFileSync(path.join(gh(), 'repos'), ['/tmp/kriya-main', path.join(ROOT, 'work', 'wts', 'house-wt')].join('\n') + '\n');
   ct._setStagger(10);
   await ct.setGortex(true);

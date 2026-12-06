@@ -106,7 +106,7 @@ test('one card: Assistant has Name and brand and Engines; the older links and th
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/assistant`);
   await p.waitForSelector('#app[data-view=assistant] [data-setting=engines] h2');
-  assert.deepEqual(await p.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting)), ['brand', 'engines']);
+  assert.deepEqual(await p.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting)), ['brand', 'engines', 'gortex-savings'], '0.4.14 GX: Code graph savings after Engines');
   assert.equal(await p.locator('#app h2:text-is("Engine")').count(), 0, 'no second card');
   // #settings/assistant/engine (the top bar's link before 0.4.7, links in the chat) and #engine: the one card.
   for (const old of ['#settings/assistant/engine', '#engine']) {
