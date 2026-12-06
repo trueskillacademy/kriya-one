@@ -262,9 +262,26 @@ function tail(s: string) {
   return (errors.length ? errors.slice(-3) : lines.slice(-6)).join('\n').slice(-800);
 }
 
+/**
+ * What must be ready before a tool's start-up check, per tool slug (0.4.14 GX): the code-graph tool's gortex daemon,
+ * which warms up for a while after a restart (on 5 Dec the boot check ran before it was up, failed with "gortex daemon
+ * is unavailable and embedded MCP mode is disabled" and rolled the tool back). Each waits at most PREP_MS.
+ */
+const preps = new Map<string, () => Promise<unknown>>();
+const PREP_MS = 30_000;
+export function beforeStartCheck(slug: string, fn: () => Promise<unknown>) {
+  preps.set(slug, fn);
+}
+
 /** The start-up check of one tool: null when it passes, else what failed. */
 export async function startCheck(tool: Tool): Promise<string | null> {
   if (tool.error) return `its manifest: ${tool.error}`;
+  const prep = preps.get(tool.slug);
+  if (prep) {
+    let t: NodeJS.Timeout | undefined;
+    await Promise.race([prep().catch((e) => console.error(`tools: ${tool.slug}: before its check: ${(e as Error).message}`)), new Promise((r) => (t = setTimeout(r, PREP_MS)))]);
+    clearTimeout(t);
+  }
   return (await checkMcp(tool)) ?? (await checkApp(tool));
 }
 

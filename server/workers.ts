@@ -21,6 +21,7 @@ import type { SessionSpec } from './session.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, workerDefaultTools } from './tools.ts';
+import { selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
@@ -278,7 +279,7 @@ export function spawnWorker(a: SpawnArgs) {
     // Codex, Antigravity: their own default model unless one is named.
     model: model || (harness === 'claude' ? config.workerModel : ownModel || (harness === 'local' ? llm!.model : '')),
     effort: a.effort || config.workerEffort,
-    tools: a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools()),
+    tools: codeGraphOnlyInSelected(a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools()), folder),
     ...(a.untrusted ? { untrusted: true } : {}),
     ...(harness !== 'claude' ? { harness } : {}),
     ...(llm && llmService ? { llmService: llm.id } : {}),
@@ -302,6 +303,14 @@ export function spawnWorker(a: SpawnArgs) {
   return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}) };
 }
 
+/**
+ * gortex indexes only the repos the user selected (0.4.14, the founder's decision): a worker whose folder is not in one
+ * of them (or a worktree / clone of one) gets no code-graph tool, rather than the graph of some other repo.
+ */
+export function codeGraphOnlyInSelected(tools: string[], folder: string): string[] {
+  return tools.includes('code-graph') && !selectedFor(folder) ? tools.filter((t) => t !== 'code-graph') : tools;
+}
+
 /** The open-source engines a worker may run on now, for an error message. */
 const engineChoices = () => oss.list().filter(oss.usable).map((e) => e.id).join(', ') || 'none is ready: Settings → Assistant → Engines → Open source';
 
@@ -322,6 +331,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   // tracked when it is a git repo (the graph answers for it).
   let tools = a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools());
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
+  tools = codeGraphOnlyInSelected(tools, folder);
   const w: Worker = {
     id,
     name: a.name,
@@ -349,9 +359,15 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   };
   fs.mkdirSync(folder, { recursive: true });
   // The first turn waits for the first index (found on Inkling: a worker that asked the graph at once got
-  // "repository not tracked" while three folders were being indexed one after the other).
-  if (tools.includes('code-graph') && fs.existsSync(path.join(folder, '.git')))
-    indexing.set(id, import('./onecodetools.ts').then((c) => c.track(folder)).then(() => {}, (err) => console.error(`workers: gortex track ${folder}: ${(err as Error).message}`)));
+  // "repository not tracked" while three folders were being indexed one after the other). 0.4.14: only a selected repo
+  // (codeGraphOnlyInSelected); the track answers at once and the wait is for gortex's index, two minutes at most.
+  if (tools.includes('code-graph'))
+    indexing.set(
+      id,
+      codeGraphTrack(folder)
+        .then((r) => whenIndexed(r.folder, INDEX_WAIT_MS))
+        .then(() => {}, (err) => console.error(`workers: gortex ${folder}: ${(err as Error).message}`)),
+    );
   store.update((s) => s.workers.push(w));
   atomicWrite(path.join(paths.session(sessionName(w)), 'brief.md'), briefText(w));
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });

@@ -25,8 +25,8 @@ echo "$*" >> "$HOME/calls.log"
 case "$1" in
   daemon) case "$2" in
     status) [ -f "$HOME/running" ] && { echo '{"pid":1}'; exit 0; }; echo 'daemon not reachable' >&2; exit 1 ;;
-    start) [ -f "$HOME/running" ] && exit 1; if [ -f "$HOME/race" ]; then rm "$HOME/race"; (sleep 0.3; touch "$HOME/running") & echo 'daemon exited during startup' >&2; exit 1; fi; touch "$HOME/running"; echo '[gortex daemon] detached' ;;
-    stop) rm -f "$HOME/running"; echo '[gortex daemon] stopped' ;;
+    start) [ -f "$HOME/running" ] && exit 1; if [ -f "$HOME/race" ]; then rm "$HOME/race"; (sleep 0.3; touch "$HOME/running") & echo 'daemon exited during startup' >&2; exit 1; fi; touch "$HOME/running"; mkdir -p "$HOME/.gortex/cache"; sleep 300 >/dev/null 2>&1 & echo $! > "$HOME/.gortex/cache/daemon.pid"; echo '[gortex daemon] detached' ;;
+    stop) rm -f "$HOME/running"; [ -f "$HOME/.gortex/cache/daemon.pid" ] && kill "$(cat "$HOME/.gortex/cache/daemon.pid")" 2>/dev/null; rm -f "$HOME/.gortex/cache/daemon.pid"; echo '[gortex daemon] stopped' ;;
   esac ;;
   track) echo "start $2" >> "$HOME/order"; [ -f "$HOME/slow" ] && sleep 0.2; echo "$2" >> "$HOME/repos"; echo "end $2" >> "$HOME/order"; echo "[gortex] tracked $2" ;;
   untrack) grep -vx "$2" "$HOME/repos" > "$HOME/repos.new"; mv "$HOME/repos.new" "$HOME/repos" ;;
@@ -119,7 +119,9 @@ test('the right sha256: downloaded, verified, unpacked; the code-graph tool in t
   const sh = fs.readFileSync(path.join(paths.userTools, 'code-graph', 'run.sh'), 'utf8');
   assert.ok(sh.includes(`HOME='${ct.gortexHome()}'`));
   assert.match(sh, /GORTEX_TELEMETRY=0; DO_NOT_TRACK=1/);
-  assert.ok(sh.includes(`exec '${ct.gortexBin()}' mcp --tools 'nav,+explain_change_impact'`));
+  // 0.4.14: through the proxy (gortexproxy.mjs: "warming up / unavailable" at once), with gortex's memory limit.
+  assert.ok(sh.includes(`gortexproxy.mjs' '${ct.gortexBin()}' mcp --tools 'nav,+explain_change_impact'`), sh);
+  assert.match(sh, /GOMEMLIMIT=1536MiB; export GOMEMLIMIT/);
   assert.ok(!/ init| install/.test(sh), 'MCP only: never gortex init / install (no hooks)');
   // In the sessions' mcp.json: the master's and, by default, workers'.
   const all = tools.mcpServersFor('tok', 'all');
@@ -134,13 +136,17 @@ test('the right sha256: downloaded, verified, unpacked; the code-graph tool in t
   assert.equal(served, before);
 });
 
-test('code_graph_track: a git repo is tracked and listed; not a repo, or a missing folder, is refused; untrack', async () => {
+test('code_graph_track: a selected repo is tracked (in the background) and listed; another folder, or a missing one, is refused; remove', async () => {
   const repo = path.join(ROOT, 'work', 'kriya');
   fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  await assert.rejects(ct.track(repo), /not one of the repos the user picked/, '0.4.14: only the repos the user selected');
+  await ct.addRepo(repo);
   const r = await ct.track(repo);
   assert.equal(r.folder, fs.realpathSync(repo));
-  assert.ok(calls().includes(`track ${fs.realpathSync(repo)} --wait --wait-timeout 90s`));
-  await assert.rejects(ct.track(path.join(ROOT, 'work')), /not a git repo/);
+  await ct._trackIdle();
+  assert.ok(calls().includes(`track ${fs.realpathSync(repo)}`), 'no --wait: nobody waits for the index');
+  await assert.rejects(ct.addRepo(path.join(ROOT, 'work')), /not a git repo/);
+  await assert.rejects(ct.track(path.join(ROOT, 'work')), /not one of the repos/);
   await assert.rejects(ct.track(path.join(ROOT, 'nope')), /doesn't exist/);
   await assert.rejects(ct.track('relative/path'), /absolute path/);
   const v = await ct.cardView();
@@ -148,11 +154,13 @@ test('code_graph_track: a git repo is tracked and listed; not a repo, or a missi
   assert.match(ct.codeToolsSection(), /code_graph_track\(\{folder\}\)/);
   const sh = fs.readFileSync(path.join(paths.userTools, 'code-graph', 'run.sh'), 'utf8');
   assert.ok(sh.includes('unset XDG_CACHE_HOME XDG_RUNTIME_DIR'), 'an OpenCode worker\'s XDG folders don\'t hide the daemon');
-  assert.ok(sh.includes(`case "$PWD/" in '${fs.realpathSync(repo)}/'*) ;; *) cd '${fs.realpathSync(repo)}' 2>/dev/null ;; esac`), sh);
-  await ct.untrack(fs.realpathSync(repo));
-  assert.ok(calls().includes(`untrack ${fs.realpathSync(repo)} --confirm`));
+  const k = fs.realpathSync(repo);
+  assert.ok(sh.includes(`case "$PWD/" in '${k}/'*) ;; *) case "$main/" in '${k}/'*) cd "$main" ;; *) cd '${k}' 2>/dev/null ;; esac ;; esac`), sh);
+  await ct.untrack(k);
+  await ct._trackIdle();
+  assert.ok(calls().includes(`untrack ${k} --confirm`));
   assert.deepEqual((await ct.cardView()).gortex.repos, []);
-  await ct.track(repo);
+  await ct.addRepo(repo);
 });
 
 test('tracks run one at a time (three workers spawned together must not race gortex\'s index)', async () => {
@@ -161,14 +169,16 @@ test('tracks run one at a time (three workers spawned together must not race gor
   const home = ct.gortexHome();
   fs.writeFileSync(path.join(home, 'slow'), '');
   fs.rmSync(path.join(home, 'order'), { force: true });
-  await Promise.all(repos.map((r) => ct.track(r)));
+  await Promise.all(repos.map((r) => ct.addRepo(r)));
+  await ct._trackIdle();
   fs.rmSync(path.join(home, 'slow'));
   const order = fs.readFileSync(path.join(home, 'order'), 'utf8').trim().split('\n').map((l) => l.split(' ')[0]);
-  assert.deepEqual(order, ['start', 'end', 'start', 'end', 'start', 'end'], 'no two tracks overlap');
+  assert.ok(order.length >= 6 && order.every((x, i) => x === (i % 2 ? 'end' : 'start')), `no two tracks overlap: ${order.join(' ')}`);
   // A failed one doesn't stop the queue.
   await assert.rejects(ct.track(path.join(ROOT, 'nope')), /doesn't exist/);
   await ct.track(repos[0]!);
   for (const r of repos) await ct.untrack(fs.realpathSync(r));
+  await ct._trackIdle();
 });
 
 test('the routes: GET the card, POST graphviz off, a bad value is a 400', async () => {

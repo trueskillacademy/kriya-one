@@ -1,14 +1,17 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import { paths } from './config.ts';
 import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { asSessionUser } from './safeenv.ts';
+import { beforeStartCheck } from './toolguard.ts';
 import { loadTools } from './tools.ts';
 
 // Kriya One: code tools (item 3, docs/kriya-one/CODE-TOOLS.md), each a setting in Settings → Code & files.
@@ -16,10 +19,23 @@ import { loadTools } from './tools.ts';
 //   draw diagrams with `dot`.
 // - gortex (https://github.com/zzet/gortex, Apache-2.0): a code knowledge graph as an MCP server. Downloaded only when
 //   turned on: the release pinned below, its sha256 checked, unpacked to $UPA_HOME/opt/gortex/<version>/gortex. Then a
-//   user tool $UPA_HOME/tools/code-graph (an MCP stdio server through run.sh, read-only navigation tools, for the master and workers), its daemon
-//   as the sessions' user with its state (HOME) in $UPA_HOME/state/gortex and telemetry off. MCP only: never
-//   `gortex init`/`install` (their Read/Grep/Glob hooks would fight Kriya's own). Off: the tool goes and the daemon
-//   stops; the download stays until "Remove download".
+//   user tool $UPA_HOME/tools/code-graph (an MCP stdio server through run.sh, read-only navigation tools, for the master
+//   and workers), its daemon as the sessions' user with its state (HOME) in $UPA_HOME/state/gortex and telemetry off.
+//   MCP only: never `gortex init`/`install` (their Read/Grep/Glob hooks would fight Kriya's own). Off: the tool goes
+//   and the daemon stops; the download stays until "Remove download".
+//
+// 0.4.14 (GX, the founder's decisions of 6 Dec):
+// - gortex indexes ONLY the repos the user selected (Settings → Code tools → Repos gortex indexes): never a worktree, a
+//   /tmp checkout or a worker's folder by itself. A worktree or another clone of a selected repo (same origin) uses
+//   that repo's graph; a worker elsewhere gets no code-graph tool. The upgrade from 0.4.13 keeps the main checkouts it
+//   had tracked (marked "carried over") and drops the rest.
+// - Dependencies and build output are never indexed: gortex's own skips (node_modules, vendor, .venv, dist, build, …,
+//   and .gitignore) plus GORTEX_EXCLUDES; a repo over the file cap is refused with a warning.
+// - The daemon runs with GOMEMLIMIT under a supervisor (an RSS hard limit: killed and restarted with backoff; a start
+//   waits for free memory); it was OOM-killed at ~6 GB in the container on 4 Dec.
+// - Nothing waits on gortex: code_graph_track answers at once (gortex indexes in the background), boot reconciles in
+//   the background, the card reads cached state, and the tool's MCP server is a proxy (gortexproxy.mjs) that answers
+//   "warming up / unavailable" at once when the daemon is down or slow.
 
 // The pinned release (update all three together; sha256 from the release's checksums.txt, cosign-signed).
 export const GORTEX_VERSION = '0.64.11';
@@ -35,13 +51,33 @@ const gortexUrl = (version: string, arch: string) => `https://github.com/zzet/go
  */
 export const GORTEX_TOOLS = 'nav,+explain_change_impact';
 export const TOOL_SLUG = 'code-graph';
+/**
+ * Never indexed, on top of gortex's built-in skips (node_modules/, vendor/, .venv/, venv/, dist/, build/, target/,
+ * .next/, Pods/, … and the repo's .gitignore, measured on 0.64.11): vendored code under other names, minified and
+ * generated files, lockfiles. Added to gortex's global config once (EXCLUDES_V); same list on the machines (host/).
+ */
+export const GORTEX_EXCLUDES = ['_vendor/', 'third_party/', '*.min.js', '*.min.css', '*.map', '**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/Cargo.lock', '**/go.sum', '**/poetry.lock', '**/Gemfile.lock', '**/composer.lock', '*.generated.*', '*_pb2.py', '*.pb.go'];
+const EXCLUDES_V = 1;
+/** The model whose prices turn the tokens gortex saved into dollars (gortex's own price table). */
+export const SAVINGS_MODEL = 'claude-opus-5';
 
-type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; tracked: string[] };
+const num = (v: string | undefined, d: number) => (Number(v) > 0 ? Number(v) : d);
+let maxFilesOverride: number | null = null;
+/** The daemon's memory: GOMEMLIMIT (Go's soft limit: it collects harder near it) and the hard limit (killed above). */
+export const limits = () => ({
+  goMemLimitMB: num(process.env.UPA_GORTEX_GOMEMLIMIT_MB, 1536),
+  maxMB: num(process.env.UPA_GORTEX_MAX_MB, 3072),
+  maxFiles: maxFilesOverride ?? num(process.env.UPA_GORTEX_MAX_FILES, 25_000),
+});
+
+type Repo = { path: string; remote: string | null; addedAt: string; by: 'user' | 'upgrade' };
+type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; tracked: string[]; repos: Repo[]; dropped: string[]; excludesV: number };
 type Store = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 type Phase = 'idle' | 'downloading' | 'verifying' | 'unpacking' | 'starting' | 'ready' | 'error';
+type RepoRow = { path: string; name: string; indexed: boolean; stale: boolean; lastIndexed: string | null; by?: Repo['by']; error?: string | null };
 
 const FILE = 'codetools.json';
-const DEFAULTS: State = { graphviz: true, gortex: false, gortexEmbeddings: false, tracked: [] };
+const fresh = (): State => ({ graphviz: true, gortex: false, gortexEmbeddings: false, tracked: [], repos: [], dropped: [], excludesV: 0 });
 
 export class CodeToolsError extends Error {
   status: number;
@@ -52,13 +88,20 @@ export class CodeToolsError extends Error {
 }
 
 let store: Store | null = null;
-let st: State = { ...DEFAULTS, tracked: [] };
+let st: State = fresh();
 let release = { version: GORTEX_VERSION, sha256: GORTEX_SHA256, url: gortexUrl };
 let install: { phase: Phase; bytes: number; total: number | null; error: string | null; running: Promise<void> | null } = { phase: 'idle', bytes: 0, total: null, error: null, running: null };
 let dot: { ok: boolean; version: string | null } | null = null;
-let reposCache: { at: number; list: { path: string; name: string; indexed: boolean; stale: boolean; lastIndexed: string | null }[] | null; error: string | null } | null = null;
+let reposCache: { at: number; list: { name: string; path: string; indexed: boolean; stale: boolean; lastIndexed: string | null }[] | null; error: string | null } | null = null;
+let reposRun: Promise<void> | null = null;
+let reconciling: Promise<void> = Promise.resolve();
+const trackErrors = new Map<string, string>();
 
-const save = () => store?.write(FILE, st);
+/** Saved with `tracked` too (the selected repos' paths): a rollback to 0.4.13 reads that. */
+const save = () => {
+  st.tracked = st.repos.map((r) => r.path);
+  store?.write(FILE, st);
+};
 
 /** Tests: a local fake release (its URL per arch and sha256). */
 export function _setRelease(r: { version: string; sha256: Record<string, string>; url: (version: string, arch: string) => string } | null) {
@@ -66,13 +109,26 @@ export function _setRelease(r: { version: string; sha256: Record<string, string>
 }
 /** Tests: the install that is running (await it). */
 export const _installRun = () => install.running;
+/** Tests: the boot reconcile (await it). */
+export const _reconciled = () => reconciling;
+/** Tests: the track queue (await it). */
+export const _trackIdle = () => tracking;
+/** Tests: the file cap (null: back to the default). */
+export const _setMaxFiles = (n: number | null) => void (maxFilesOverride = n);
+/** Tests: the pause between the tracks at boot. */
+export const _setStagger = (ms: number) => void (stagger = ms);
+export const _clearCaches = () => void ((reposCache = null), (savingsCache = null));
 /** Tests: back to the start. */
 export function _reset() {
-  st = { ...DEFAULTS, tracked: [] };
+  st = fresh();
   store = null;
   install = { phase: 'idle', bytes: 0, total: null, error: null, running: null };
   reposCache = null;
+  savingsCache = null;
   dot = null;
+  _stopSupervisor();
+  sup = supFresh();
+  backoffMs = 0;
 }
 
 // ---------------------------------------------------------------- where things are
@@ -83,6 +139,8 @@ const optDir = () => path.join(optRoot(), release.version);
 export const gortexBin = () => path.join(optDir(), 'gortex');
 export const gortexHome = () => path.join(paths.home, 'state', 'gortex');
 const toolDir = () => path.join(paths.userTools, TOOL_SLUG);
+const cacheDir = () => path.join(gortexHome(), '.gortex', 'cache');
+const PROXY = fileURLToPath(new URL('./gortexproxy.mjs', import.meta.url));
 
 /** The pinned binary is there and is the one whose archive was verified (its sha256 stamp). */
 export function installed(): boolean {
@@ -95,14 +153,119 @@ export function installed(): boolean {
   }
 }
 
+// ---------------------------------------------------------------- repos: which one a folder belongs to
+
+/** A git remote as host/owner/name, lowercase, without scheme, user, credentials or .git; null when it isn't one. */
+export function normRemote(u: unknown): string | null {
+  const s = String(u ?? '').trim();
+  if (!s) return null;
+  let host = '';
+  let p = '';
+  if (/^[a-z][\w+.-]*:\/\//i.test(s)) {
+    try {
+      const x = new URL(s);
+      host = x.hostname;
+      p = x.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    const scp = /^(?:[\w.-]+@)?([\w.-]+):(.+)$/.exec(s);
+    if (!scp) return null;
+    host = scp[1]!;
+    p = scp[2]!;
+  }
+  p = p.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '');
+  return host && p ? `${host.toLowerCase()}/${p.toLowerCase()}` : null;
+}
+
+/**
+ * The git checkout a folder is in (a few small reads, no git process): its top folder, the main checkout (the top
+ * itself, or the repo a worktree belongs to) and the common git folder. Null outside any checkout.
+ */
+export function gitInfo(folder: string): { top: string; main: string; common: string } | null {
+  let d: string;
+  try {
+    d = fs.realpathSync(folder);
+  } catch {
+    return null;
+  }
+  for (let i = 0; i < 64; i++) {
+    const g = path.join(d, '.git');
+    let s: fs.Stats | null = null;
+    try {
+      s = fs.statSync(g);
+    } catch {}
+    if (s?.isDirectory()) return { top: d, main: d, common: g };
+    if (s?.isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(g, 'utf8'));
+      if (!m) return null;
+      const gd = path.resolve(d, m[1]!.trim());
+      let common = gd;
+      try {
+        common = path.resolve(gd, fs.readFileSync(path.join(gd, 'commondir'), 'utf8').trim());
+      } catch {}
+      return { top: d, main: path.basename(common) === '.git' ? path.dirname(common) : d, common };
+    }
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+  return null;
+}
+
+/** The origin remote in a git folder's config (normalized), or null. */
+function originOf(common: string): string | null {
+  try {
+    const cfg = fs.readFileSync(path.join(common, 'config'), 'utf8');
+    const sec = /\[remote "origin"\]([^[]*)/.exec(cfg)?.[1] ?? '';
+    return normRemote(/^\s*url\s*=\s*(.+)$/m.exec(sec)?.[1]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The selected repo a folder belongs to: the repo itself or a folder in it, a worktree of it, or another checkout with
+ * the same origin. Null: gortex has no graph for it (and must not index it).
+ */
+export function selectedFor(folder: string): Repo | null {
+  if (!st.repos.length) return null;
+  const info = gitInfo(folder);
+  if (!info) return null;
+  const hit = st.repos.find((r) => r.path === info.top || r.path === info.main);
+  if (hit) return hit;
+  const origin = originOf(info.common);
+  return origin ? (st.repos.find((r) => r.remote === origin) ?? null) : null;
+}
+
+/** The selected repos, for the workers and the host workers (their origins tell a machine's clone of one). */
+export const selectedRepos = () => st.repos.map((r) => ({ path: r.path, name: path.basename(r.path), remote: r.remote }));
+/** gortex is on and ready for sessions here. */
+export const gortexReady = () => st.gortex && installed();
+
+const tmpRoots = () => (process.env.UPA_GORTEX_TMP_ROOTS ?? '/tmp:/var/tmp').split(':').filter(Boolean);
+const isTemp = (p: string) => tmpRoots().some((t) => p === t || p.startsWith(t.replace(/\/+$/, '') + '/'));
+
+/** 0.4.13's tracked list → the selected repos: main checkouts that are still there; never /tmp, worktrees or gone. */
+function keepOnUpgrade(p: string) {
+  if (!path.isAbsolute(p) || isTemp(p)) return false;
+  try {
+    return fs.statSync(path.join(p, '.git')).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------- download, verify, unpack
 
-const run = (file: string, args: string[], o: { env?: Record<string, string>; timeout?: number; cwd?: string } = {}) =>
+const run = (file: string, args: string[], o: { env?: Record<string, string>; timeout?: number; cwd?: string; maxBuffer?: number } = {}) =>
   new Promise<{ code: number; out: string; err: string }>((resolve) =>
-    execFile(file, args, { env: o.env, timeout: o.timeout ?? 60_000, cwd: o.cwd, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, (e, out, err) =>
+    execFile(file, args, { env: o.env, timeout: o.timeout ?? 60_000, cwd: o.cwd, maxBuffer: o.maxBuffer ?? 8 * 1024 * 1024, encoding: 'utf8' }, (e, out, err) =>
       resolve({ code: e ? (typeof (e as { code?: unknown }).code === 'number' ? ((e as { code: number }).code) : 1) : 0, out: String(out ?? ''), err: String(err ?? (e ? e.message : '')) }),
     ),
   );
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Download the pinned release, check its sha256 (a mismatch is refused and deleted) and unpack the binary. */
 export async function download(): Promise<void> {
@@ -150,7 +313,7 @@ export async function download(): Promise<void> {
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** gortex's environment: its HOME (all its state) under $UPA_HOME/state/gortex, no telemetry. */
+/** gortex's environment: its HOME (all its state) under $UPA_HOME/state/gortex, no telemetry, its memory limit. */
 function gxEnv(): Record<string, string> {
   const e = embedding();
   return {
@@ -159,6 +322,7 @@ function gxEnv(): Record<string, string> {
     GORTEX_TELEMETRY: '0',
     DO_NOT_TRACK: '1',
     NO_COLOR: '1',
+    GOMEMLIMIT: `${limits().goMemLimitMB}MiB`,
     ...(st.gortexEmbeddings && e?.token ? { GORTEX_EMBEDDINGS_API_KEY: e.token } : {}),
   };
 }
@@ -177,22 +341,35 @@ function ensureHome() {
   } catch {}
 }
 
-/** The tool folder: manifest.json and run.sh (gortex mcp with its HOME and the read-only tool preset). */
+/**
+ * The tool folder: manifest.json and run.sh. run.sh: gortex's HOME and memory limit, the repo gortex answers for (the
+ * session's own when it is a selected repo or a worktree of one, else the repo selected last), then the proxy
+ * (gortexproxy.mjs) in front of `gortex mcp` with the read-only tool preset.
+ */
 export function writeTool() {
   const d = toolDir();
   fs.mkdirSync(d, { recursive: true });
+  const sel = st.repos.map((r) => r.path);
+  const pat = sel.map((t) => `${shq(t + '/')}*`).join('|');
   const sh = [
     '#!/bin/sh',
     '# Written by Kriya One (server/onecodetools.ts; Settings → Code & files → Code tools). Changes are overwritten.',
     `HOME=${shq(gortexHome())}; export HOME`,
     'GORTEX_TELEMETRY=0; DO_NOT_TRACK=1; export GORTEX_TELEMETRY DO_NOT_TRACK',
+    `GOMEMLIMIT=${limits().goMemLimitMB}MiB; export GOMEMLIMIT`,
     // gortex finds its daemon under XDG_CACHE_HOME / XDG_RUNTIME_DIR when they are set: an OpenCode worker sets the XDG
     // folders to its own (EN1), and its gortex then saw no daemon ("repository not tracked"). The daemon's HOME only.
     'unset XDG_CACHE_HOME XDG_RUNTIME_DIR XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME',
-    // gortex answers for the repo the session runs in (its cwd). A session outside every tracked repo (the master in
-    // its own folder) gets the repo tracked last; a worker started in a repo keeps its own.
-    ...(st.tracked.length ? [`case "$PWD/" in ${st.tracked.map((t) => `${shq(t + '/')}*`).join('|')}) ;; *) cd ${shq(st.tracked.at(-1)!)} 2>/dev/null ;; esac`] : []),
-    `exec ${shq(gortexBin())} mcp --tools ${shq(GORTEX_TOOLS)} "$@"`,
+    // gortex answers for the repo the session runs in (its cwd): a selected repo; a worktree of one gets the repo's
+    // main checkout (worktrees are never indexed by themselves); a session elsewhere (the master in its own folder)
+    // the repo selected last.
+    ...(sel.length
+      ? [
+          'main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); main=${main%/.git}',
+          `case "$PWD/" in ${pat}) ;; *) case "$main/" in ${pat}) cd "$main" ;; *) cd ${shq(sel.at(-1)!)} 2>/dev/null ;; esac ;; esac`,
+        ]
+      : []),
+    `exec ${shq(process.execPath)} ${shq(PROXY)} ${shq(gortexBin())} mcp --tools ${shq(GORTEX_TOOLS)} "$@"`,
     '',
   ].join('\n');
   fs.writeFileSync(path.join(d, 'run.sh'), sh, { mode: 0o755 });
@@ -201,7 +378,7 @@ export function writeTool() {
     name: 'Code graph (gortex)',
     version: release.version,
     description:
-      'A knowledge graph of the code in the git repos tracked with code_graph_track (gortex): use it for questions about how code is organised, to find symbols, their callers and callees, usages, dependencies and the impact of a change, and to explore a codebase before reading files one by one (it answers with the relevant symbols and their source, in far fewer tokens). Start with its explore / search tools; a repo must be tracked first (code_graph_track({folder}) once per repo). Read only: edit files with your own tools.',
+      'A knowledge graph of the code in the git repos the user selected for it (Settings → Code tools → Repos gortex indexes): use it for questions about how code is organised, to find symbols, their callers and callees, usages, dependencies and the impact of a change, and to explore a codebase before reading files one by one (it answers with the relevant symbols and their source, in far fewer tokens). Start with its explore / search tools. It answers for the selected repo the session works in (a worktree of it included); it says "warming up" or "unavailable" when gortex is not ready: then use Read/Grep. Read only: edit files with your own tools.',
     mcp: { command: 'sh', args: ['run.sh'] },
     workers: true,
     untrustedSafe: true,
@@ -227,7 +404,7 @@ export const _setDaemonWait = (ms: number) => void (daemonWaitMs = ms);
 
 /** gortex's daemon.pid from before the container was recreated (the data folder outlives it): when the pid in it isn't
  *  a gortex process here, gortex refuses to start ("daemon already running (pid N)", whatever has that pid now).
- *  Then the pid file and its state file go. True when it removed them. */
+ *  Then the pid file and its state file go. True when it removed them (or asked the sessions' user to). */
 export function clearStalePid(home = gortexHome(), procDir = '/proc'): boolean {
   const cache = path.join(home, '.gortex', 'cache');
   let pid: number;
@@ -247,9 +424,9 @@ export function clearStalePid(home = gortexHome(), procDir = '/proc'): boolean {
   try {
     for (const f of files) fs.rmSync(f, { force: true });
   } catch {
-    // The sessions' user made them (gortex runs as that user): it removes them.
+    // The sessions' user made them (gortex runs as that user): it removes them (a child process, not waited on here).
     const c = asSessionUser('rm', ['-f', ...files], { PATH: process.env.PATH || '/usr/bin:/bin' });
-    execFileSync(c.file, c.args, { env: c.env, stdio: 'ignore', timeout: 15_000 });
+    void run(c.file, c.args, { env: c.env, timeout: 15_000 });
   }
   console.log(`codetools: gortex: removed a stale daemon.pid (pid ${pid} is not gortex here: the container was recreated)`);
   return true;
@@ -271,17 +448,259 @@ export async function startDaemon(): Promise<void> {
   // and theirs comes up. Wait for whichever won before calling it a failure.
   for (let i = 0; i < 10; i++) {
     if (await daemonRunning()) return;
-    await new Promise((res) => setTimeout(res, daemonWaitMs));
+    await sleep(daemonWaitMs);
   }
   throw new CodeToolsError(`the gortex daemon didn't start: ${(r.err || r.out).trim().slice(0, 300)}`, 502);
 }
 
+/** Stopped on purpose (turned off, a new embedding setting): not a crash, so no backoff before the next start. */
 export async function stopDaemon(): Promise<void> {
   if (!installed()) return;
   await gx(['daemon', 'stop'], 60_000);
+  backoffMs = 0;
+  restartDue = false;
+  setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
 }
 
-/** Turned on: download (once), the tool, the daemon, the repos tracked before. Progress in view().install. */
+// ---------------------------------------------------------------- the supervisor (memory limit, restart with backoff)
+
+type SupState = 'off' | 'starting' | 'up' | 'backoff' | 'memory';
+type Sup = { state: SupState; pid: number | null; rssMB: number | null; peakMB: number; restarts: number; lastKill: string | null; lastKillAt: string | null; nextTryAt: number | null; since: number; note: string | null };
+const supFresh = (): Sup => ({ state: 'off', pid: null, rssMB: null, peakMB: 0, restarts: 0, lastKill: null, lastKillAt: null, nextTryAt: null, since: Date.now(), note: null });
+const SUP_DEFAULTS = { tickMs: 5000, backoffMs: 5000, maxBackoffMs: 5 * 60_000, healthyMs: 10 * 60_000 };
+let sup: Sup = supFresh();
+let supCfg = { ...SUP_DEFAULTS };
+let supTimer: NodeJS.Timeout | null = null;
+let supBusy: Promise<void> | null = null;
+let backoffMs = 0;
+let restartDue = false;
+let rssReader: ((pid: number) => number | null | Promise<number | null>) | null = null;
+let memReader: (() => number | null | Promise<number | null>) | null = null;
+
+export const supervisorState = () => ({ ...sup });
+/** Tests: faster ticks and backoff (null: the defaults). */
+export function _setSupervisor(c: Partial<typeof SUP_DEFAULTS> | null) {
+  supCfg = { ...SUP_DEFAULTS, ...(c ?? {}) };
+  backoffMs = 0;
+  if (supTimer) (_stopSupervisor(), ensureSupervisor());
+}
+export const _setRss = (f: typeof rssReader) => void (rssReader = f);
+export const _setMemAvailable = (f: typeof memReader) => void (memReader = f);
+export const _supervisorTick = () => supervisorTick();
+export function _stopSupervisor() {
+  if (supTimer) clearInterval(supTimer);
+  supTimer = null;
+}
+
+function ensureSupervisor() {
+  if (supTimer) return;
+  supTimer = setInterval(() => void supervisorTick(), supCfg.tickMs);
+  supTimer.unref();
+}
+
+async function readPid(): Promise<number | null> {
+  try {
+    const n = Number.parseInt((await fsp.readFile(path.join(cacheDir(), 'daemon.pid'), 'utf8')).trim(), 10);
+    return n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The process is there and not a zombie (another user's process: signal 0 says EPERM, which is alive too). */
+export async function _alive(pid: number): Promise<boolean> {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EPERM') return false;
+  }
+  try {
+    return !/^State:\s+Z/m.test(await fsp.readFile(`/proc/${pid}/status`, 'utf8'));
+  } catch {
+    return true; // no /proc (not Linux): signal 0 said it is there
+  }
+}
+
+async function rssOf(pid: number): Promise<number | null> {
+  if (rssReader) return rssReader(pid);
+  try {
+    const kb = /^VmRSS:\s+(\d+)\s+kB/m.exec(await fsp.readFile(`/proc/${pid}/status`, 'utf8'))?.[1];
+    return kb ? Math.round(Number(kb) / 1024) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Free memory for a start (MB): the container's cgroup room and the machine's MemAvailable, the smaller one. */
+async function memAvailable(): Promise<number | null> {
+  if (memReader) return memReader();
+  const read = (f: string) => fsp.readFile(f, 'utf8').then((s) => s.trim(), () => null);
+  const [max, cur, info] = await Promise.all([read('/sys/fs/cgroup/memory.max'), read('/sys/fs/cgroup/memory.current'), read('/proc/meminfo')]);
+  const out: number[] = [];
+  if (max && max !== 'max' && cur) out.push(Math.round((Number(max) - Number(cur)) / 2 ** 20));
+  const avail = info ? /^MemAvailable:\s+(\d+)\s+kB/m.exec(info)?.[1] : null;
+  if (avail) out.push(Math.round(Number(avail) / 1024));
+  return out.length ? Math.min(...out) : null;
+}
+
+/** As the sessions' user (the daemon is theirs): SIGKILL, and the OOM score that makes the kernel pick gortex first. */
+const asAgent = (script: string, ...args: string[]) => {
+  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  return run(c.file, c.args, { env: c.env, timeout: 10_000 });
+};
+const killPid = (pid: number) => asAgent('kill -9 "$1"', String(pid));
+const adjustOom = (pid: number | null) => {
+  if (pid) void asAgent('echo 900 > /proc/"$1"/oom_score_adj', String(pid)).catch(() => {});
+};
+
+function setSup(p: Partial<Sup>) {
+  sup = { ...sup, ...p };
+  // For the proxy: what to tell a session when gortex can't answer (gortexproxy.mjs statusText).
+  try {
+    ensureHome();
+    const f = path.join(gortexHome(), 'kriya-state.json');
+    fs.writeFileSync(f + '.tmp', JSON.stringify({ state: sup.state, note: sup.note, since: sup.since, nextTryAt: sup.nextTryAt }), { mode: 0o664 });
+    fs.renameSync(f + '.tmp', f);
+  } catch {}
+}
+
+function scheduleRestart(note: string) {
+  backoffMs = backoffMs ? Math.min(backoffMs * 2, supCfg.maxBackoffMs) : supCfg.backoffMs;
+  restartDue = true;
+  setSup({ state: 'backoff', note, pid: null, rssMB: null, nextTryAt: Date.now() + backoffMs, since: Date.now() });
+}
+
+/**
+ * One look at the daemon (every 5 s while gortex is on): over the hard limit it is killed; gone, it is started again
+ * after the backoff (5 s, doubling to 5 min; back to 5 s after 10 min up); a start waits while there is less free
+ * memory than the hard limit. Async reads of /proc only: never blocks the server.
+ */
+function supervisorTick(): Promise<void> {
+  if (supBusy) return supBusy;
+  supBusy = (async () => {
+    if (!st.gortex || !installed()) {
+      if (sup.state !== 'off') setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
+      return;
+    }
+    const { maxMB } = limits();
+    const pid = await readPid();
+    if (pid && (await _alive(pid))) {
+      const rss = await rssOf(pid);
+      sup.rssMB = rss;
+      if (rss !== null) sup.peakMB = Math.max(sup.peakMB, rss);
+      if (rss !== null && rss > maxMB) {
+        await killPid(pid);
+        const why = `it used ${rss} MB (limit ${maxMB} MB)`;
+        console.error(`codetools: gortex: daemon (pid ${pid}) killed: ${why}; restarting with backoff`);
+        sup.lastKill = why;
+        sup.lastKillAt = new Date().toISOString();
+        scheduleRestart(`it was stopped after ${why}`);
+        return;
+      }
+      if (sup.state !== 'up' || sup.pid !== pid) {
+        if (restartDue) sup.restarts++;
+        restartDue = false;
+        setSup({ state: 'up', pid, note: null, nextTryAt: null, since: Date.now() });
+        adjustOom(pid);
+      } else if (backoffMs && Date.now() - sup.since > supCfg.healthyMs) backoffMs = 0;
+      return;
+    }
+    // Started and still coming up (its pid file not there yet): give it a minute before calling it gone.
+    if (sup.state === 'starting' && Date.now() - sup.since < 60_000) return;
+    if (sup.state === 'up') scheduleRestart('it stopped');
+    if (sup.nextTryAt && Date.now() < sup.nextTryAt) return;
+    const avail = await memAvailable();
+    if (avail !== null && avail < maxMB) {
+      setSup({ state: 'memory', note: `${avail} MB free; it may use up to ${maxMB} MB`, nextTryAt: Date.now() + supCfg.backoffMs * 6, since: Date.now() });
+      return;
+    }
+    setSup({ state: 'starting', note: null, nextTryAt: null, since: Date.now() });
+    try {
+      await startDaemon();
+    } catch (e) {
+      scheduleRestart(`it didn't start: ${(e as Error).message.slice(0, 200)}`);
+      return;
+    }
+    const p2 = await readPid();
+    if (!p2 || !(await _alive(p2))) return; // still coming up: the next tick sees it
+    if (restartDue) sup.restarts++;
+    restartDue = false;
+    setSup({ state: 'up', pid: p2, since: Date.now() });
+    adjustOom(p2);
+  })()
+    .catch((e) => console.error(`codetools: gortex supervisor: ${(e as Error).message}`))
+    .finally(() => (supBusy = null));
+  return supBusy;
+}
+
+/** Wait (at most `ms`) for the daemon to be up; the supervisor starts it. True when it is. */
+export async function waitUp(ms: number): Promise<boolean> {
+  ensureSupervisor();
+  const until = Date.now() + ms;
+  for (;;) {
+    await supervisorTick();
+    if (sup.state === 'up') return true;
+    if (Date.now() >= until) return false;
+    await sleep(Math.min(500, Math.max(0, until - Date.now())));
+  }
+}
+
+// The tools' start-up check (toolguard.ts) runs right after boot, while gortex may still be warming up: it waits for
+// the daemon (15 s at most). The proxy answers `initialize` by itself anyway, so a slow daemon never rolls the tool back.
+export const _registerCheckWait = () =>
+  beforeStartCheck(TOOL_SLUG, async () => {
+    if (st.gortex && installed()) await waitUp(num(process.env.UPA_GORTEX_CHECK_WAIT_MS, 15_000));
+  });
+_registerCheckWait();
+
+// ---------------------------------------------------------------- turning it on and off, boot
+
+/** gortex's global excludes (GORTEX_EXCLUDES), added once; the repos indexed before are indexed again (reconcile). */
+async function ensureExcludes(): Promise<boolean> {
+  if (st.excludesV >= EXCLUDES_V) return false;
+  for (const p of GORTEX_EXCLUDES) {
+    const r = await gx(['config', 'exclude', 'add', '--global', p], 30_000);
+    if (r.code !== 0 && !/already/i.test(r.err + r.out)) console.error(`codetools: gortex: exclude ${p}: ${(r.err || r.out).trim().slice(0, 200)}`);
+  }
+  st.excludesV = EXCLUDES_V;
+  save();
+  return true;
+}
+
+/**
+ * At boot (and when turned on), in the background: what gortex tracks that wasn't selected goes (0.4.13 tracked
+ * workers' worktrees and /tmp checkouts by itself), a selected repo gortex lacks is tracked, one at a time, a pause
+ * between them; one indexed before the excludes changed is indexed again. The ones gortex has are not re-tracked: its
+ * store keeps them across restarts.
+ */
+async function reconcile(reindex: boolean): Promise<void> {
+  const r = await gx(['repos', '--json'], 20_000);
+  let have: { path: string }[];
+  try {
+    have = JSON.parse(r.out);
+  } catch {
+    console.error(`codetools: gortex: reconcile: ${(r.err || r.out).trim().slice(0, 200)}`);
+    return;
+  }
+  const sel = new Set(st.repos.map((x) => x.path));
+  for (const x of have) {
+    if (sel.has(x.path)) continue;
+    const u = await gx(['untrack', x.path, '--confirm'], 60_000);
+    console.log(`codetools: gortex: untracked ${x.path} (not a selected repo)${u.code ? `: ${(u.err || u.out).trim().slice(0, 120)}` : ''}`);
+  }
+  const known = new Set(have.map((x) => x.path));
+  let n = 0;
+  for (const p of sel) {
+    if (!fs.existsSync(p)) continue;
+    if (known.has(p) && !reindex) continue;
+    if (known.has(p)) await gx(['untrack', p, '--confirm'], 60_000);
+    void enqueueTrack(p, n++ ? stagger : 0);
+  }
+  await tracking;
+  reposCache = null;
+}
+
+/** Turned on: download (once), the tool, the excludes, the daemon (supervised), the selected repos. */
 function bringUp(): Promise<void> {
   if (install.running) return install.running;
   install.error = null;
@@ -291,9 +710,12 @@ function bringUp(): Promise<void> {
       if (!st.gortex) return; // turned off meanwhile
       install.phase = 'starting';
       writeTool();
+      const reindex = await ensureExcludes();
       await startDaemon();
-      for (const f of st.tracked) if (fs.existsSync(f)) await gx(['track', f], 120_000);
+      ensureSupervisor();
+      await supervisorTick();
       install.phase = 'ready';
+      reconciling = reconcile(reindex).catch((e) => console.error(`codetools: gortex: reconcile: ${(e as Error).message}`));
     } catch (e) {
       install.phase = 'error';
       install.error = (e as Error).message;
@@ -315,8 +737,10 @@ export async function setGortex(on: unknown): Promise<{ note: string }> {
     void bringUp();
     return { note: installed() ? 'gortex is on: its tool is in new sessions.' : `Downloading gortex ${release.version} (about 55 MB), then it is in new sessions.` };
   }
+  _stopSupervisor();
   removeTool();
   await stopDaemon().catch(() => {});
+  setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
   install.phase = 'idle';
   reposCache = null;
   return { note: 'gortex is off: new sessions don’t get its tool; its daemon stopped (the download is kept).' };
@@ -347,69 +771,205 @@ export async function removeDownload() {
   return { ok: true };
 }
 
-// ---------------------------------------------------------------- repos
+// ---------------------------------------------------------------- repos: the user's selection, tracking
 
-/** Track a git repo (the master's or a worker's folder): gortex indexes it; waits up to 90 s for the first index. */
 // One `gortex track` at a time: three at once (three workers spawned together, EN1 on Inkling) made gortex 0.64.11 log
 // "indexed repos missing per-repo counters — graph mutation cleared per-repo index?" and answer "repository not
-// tracked" for the last one until a later reconcile, a minute or two on.
+// tracked" for the last one until a later reconcile, a minute or two on. Without --wait: gortex indexes in its daemon
+// and nobody waits for it (the track verb used to hold the assistant's tool call for up to 90 s).
 let tracking: Promise<unknown> = Promise.resolve();
-export function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
-  const run = tracking.then(() => trackNow(folder));
-  tracking = run.catch(() => {});
-  return run;
+let stagger = 15_000;
+const queued = new Set<string>();
+function enqueueTrack(p: string, delayMs = 0): Promise<void> {
+  if (queued.has(p)) return tracking.then(() => {});
+  queued.add(p);
+  const job = tracking.then(async () => {
+    try {
+      if (delayMs) await sleep(delayMs);
+      if (!st.gortex || !installed() || !st.repos.some((r) => r.path === p)) return;
+      const avail = await memAvailable();
+      if (avail !== null && avail < limits().maxMB / 2) {
+        trackErrors.set(p, `not indexed yet: only ${avail} MB free`);
+        return;
+      }
+      const r = await gx(['track', p], 60_000);
+      if (r.code !== 0) trackErrors.set(p, (r.err || r.out).trim().slice(0, 300));
+      else trackErrors.delete(p);
+    } finally {
+      queued.delete(p);
+      reposCache = null;
+    }
+  });
+  tracking = job.catch(() => {});
+  return job;
 }
 
-async function trackNow(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
-  if (!st.gortex) throw new CodeToolsError('the code graph (gortex) is off: the user turns it on in Settings → Code & files → Code tools', 409);
-  if (!installed()) throw new CodeToolsError(install.running ? `gortex is still being set up (${install.phase}): try again in a minute` : `gortex isn't installed${install.error ? `: ${install.error}` : ''}`, 409);
-  const f = path.resolve(String(folder ?? ''));
+/** How many files gortex would look at (git's view: tracked plus untracked, not ignored); null when git can't say. */
+async function countFiles(dir: string): Promise<number | null> {
+  const r = await run('git', ['-c', 'safe.directory=*', '-C', dir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
+  if (r.code !== 0) return null;
+  let n = 0;
+  for (let i = 0; i < r.out.length; i++) if (r.out.charCodeAt(i) === 0) n++;
+  return n;
+}
+
+/** Settings → Code tools → Repos gortex indexes: add one (a worktree or a folder in a repo adds the repo). */
+export async function addRepo(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
   if (!folder || !path.isAbsolute(String(folder))) throw new CodeToolsError('folder: the absolute path of a git repo');
   let real: string;
   try {
-    real = fs.realpathSync(f);
+    real = fs.realpathSync(String(folder));
   } catch {
-    throw new CodeToolsError(`${f} doesn't exist`, 404);
+    throw new CodeToolsError(`${folder} doesn't exist`, 404);
   }
-  if (!fs.statSync(real).isDirectory() || !fs.existsSync(path.join(real, '.git'))) throw new CodeToolsError(`${f} is not a git repo (no .git): track the repo's top folder`);
-  if (real === '/' || real === paths.home) throw new CodeToolsError(`${f} is too wide to track: give a repo's folder`);
-  await startDaemon();
-  const r = await gx(['track', real, '--wait', '--wait-timeout', '90s'], 120_000);
-  if (r.code !== 0 && !/timed out|timeout|still/i.test(r.err + r.out)) throw new CodeToolsError(`gortex track failed: ${(r.err || r.out).trim().slice(0, 300)}`, 502);
-  st.tracked = [...st.tracked.filter((x) => x !== real), real];
-  save();
-  writeTool();
-  reposCache = null;
-  return { ok: true, folder: real, note: r.code === 0 ? 'indexed: ask the code-graph tools about it' : 'tracked; the first index is still running (try the code-graph tools in a minute)' };
-}
-
-export async function untrack(folder: unknown) {
-  const f = path.resolve(String(folder ?? ''));
-  if (!st.tracked.includes(f)) throw new CodeToolsError(`${f} is not tracked`, 404);
-  if (installed() && (await daemonRunning())) {
-    const r = await gx(['untrack', f, '--confirm'], 60_000);
-    if (r.code !== 0) throw new CodeToolsError(`gortex untrack failed: ${(r.err || r.out).trim().slice(0, 300)}`, 502);
-  }
-  st.tracked = st.tracked.filter((x) => x !== f);
+  const info = gitInfo(real);
+  if (!info) throw new CodeToolsError(`${real} is not a git repo (no .git): pick the repo's top folder`);
+  const main = info.main;
+  if (main === '/' || main === paths.home) throw new CodeToolsError(`${main} is too wide to index: pick a repo's folder`);
+  if (st.repos.some((r) => r.path === main)) return { ok: true, folder: main, note: 'already in the list' };
+  const n = await countFiles(main);
+  const { maxFiles } = limits();
+  if (n !== null && n > maxFiles) throw new CodeToolsError(`${main} has ${n} files, more than the ${maxFiles} gortex indexes per repo: it is left out (dependencies or generated files checked in? add them to its .gitignore)`, 409);
+  st.repos.push({ path: main, remote: originOf(info.common), addedAt: new Date().toISOString(), by: 'user' });
   save();
   if (st.gortex) writeTool();
+  if (st.gortex && installed()) void enqueueTrack(main);
+  reposCache = null;
+  return { ok: true, folder: main, note: st.gortex ? 'indexing in the background: the code-graph tools answer for it in a minute or two' : 'saved: gortex indexes it once it is on' };
+}
+
+/** Settings: take a repo out of the list; gortex forgets its graph. */
+export async function removeRepo(folder: unknown) {
+  const f = path.resolve(String(folder ?? ''));
+  const r = st.repos.find((x) => x.path === f);
+  if (!r) throw new CodeToolsError(`${f} is not one of the repos gortex indexes`, 404);
+  st.repos = st.repos.filter((x) => x !== r);
+  save();
+  if (st.gortex) writeTool();
+  trackErrors.delete(f);
+  if (installed()) {
+    const job = tracking.then(() => gx(['untrack', f, '--confirm'], 60_000));
+    tracking = job.catch(() => {});
+  }
   reposCache = null;
   return { ok: true };
 }
+/** The old name (0.4.13's Untrack button). */
+export const untrack = removeRepo;
 
-/** The tracked repos with their index state (gortex repos --json, cached 15 s). */
-async function repos() {
-  if (!st.gortex || !installed()) return st.tracked.map((p) => ({ path: p, name: path.basename(p), indexed: false, stale: false, lastIndexed: null }));
-  if (reposCache && Date.now() - reposCache.at < 15_000) return reposCache.list ?? [];
-  const r = await gx(['repos', '--json'], 20_000);
-  let list: NonNullable<NonNullable<typeof reposCache>['list']> | null = null;
+/**
+ * code_graph_track: which repo the assistant (or a worker) works in. Only a selected repo (or a worktree / clone of
+ * one): it is indexed in the background if gortex doesn't have it yet, and the answer comes at once.
+ */
+export async function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+  if (!st.gortex) throw new CodeToolsError('the code graph (gortex) is off: the user turns it on in Settings → Code & files → Code tools', 409);
+  if (!installed()) throw new CodeToolsError(install.running ? `gortex is still being set up (${install.phase}): try again in a minute` : `gortex isn't installed${install.error ? `: ${install.error}` : ''}`, 409);
+  if (!folder || !path.isAbsolute(String(folder))) throw new CodeToolsError('folder: the absolute path of a git repo');
+  if (!fs.existsSync(String(folder))) throw new CodeToolsError(`${folder} doesn't exist`, 404);
+  const sel = selectedFor(String(folder));
+  if (!sel)
+    throw new CodeToolsError(
+      `${folder} is not one of the repos the user picked for the code graph: gortex indexes only those. The user adds a repo in Settings → Code & files → Code tools → Repos gortex indexes. Use Read/Grep there.`,
+      409,
+    );
+  const known = reposCache?.list?.find((r) => r.path === sel.path && r.indexed);
+  if (!known) void enqueueTrack(sel.path);
+  return { ok: true, folder: sel.path, note: known ? 'indexed: ask the code-graph tools about it' : 'indexing in the background: the code-graph tools answer for it in a minute or two (until then they say "warming up")' };
+}
+
+/** Workers: wait (at most `ms`) until gortex has indexed the repo; false when it hasn't by then. */
+export async function whenIndexed(repo: string, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    reposCache = null;
+    if ((await reposFast(5000)).some((r) => r.path === repo && r.indexed)) return true;
+    if (Date.now() >= until) return false;
+    await sleep(3000);
+  }
+}
+
+/** gortex's tracked repos (gortex repos --json), refreshed in the background, at most every 15 s. */
+function refreshRepos(): Promise<void> {
+  if (reposRun) return reposRun;
+  reposRun = (async () => {
+    const r = await gx(['repos', '--json'], 20_000);
+    let list: NonNullable<NonNullable<typeof reposCache>['list']> | null = null;
+    try {
+      const j = JSON.parse(r.out) as { name: string; path: string; indexed?: boolean; stale?: boolean; last_indexed?: string }[];
+      list = j.map((x) => ({ name: x.name, path: x.path, indexed: !!x.indexed, stale: !!x.stale, lastIndexed: x.last_indexed ?? null }));
+    } catch {}
+    reposCache = { at: Date.now(), list, error: list ? null : (r.err || r.out).trim().slice(0, 200) };
+  })().finally(() => (reposRun = null));
+  return reposRun;
+}
+
+/** The selected repos with their index state; never waits on gortex longer than `ms` (the cached state then). */
+async function reposFast(ms = 1500): Promise<RepoRow[]> {
+  if (st.gortex && installed() && (!reposCache || Date.now() - reposCache.at > 15_000)) {
+    let t: NodeJS.Timeout | undefined;
+    await Promise.race([refreshRepos(), new Promise((r) => (t = setTimeout(r, ms)))]);
+    clearTimeout(t);
+  }
+  const by = new Map((reposCache?.list ?? []).map((x) => [x.path, x]));
+  return st.repos.map((r) => ({ path: r.path, name: by.get(r.path)?.name ?? path.basename(r.path), indexed: !!by.get(r.path)?.indexed, stale: !!by.get(r.path)?.stale, lastIndexed: by.get(r.path)?.lastIndexed ?? null, by: r.by, error: trackErrors.get(r.path) ?? null }));
+}
+
+// ---------------------------------------------------------------- savings (gortex's ledger, by repo)
+
+export type Savings = { model: string; total: { saved: number; returned: number; calls: number; usd: number }; byRepo: { repo: string; path: string | null; saved: number; returned: number; calls: number; usd: number }[]; error: string | null; at: string };
+let savingsCache: { at: number; v: Savings } | null = null;
+let savingsRun: Promise<Savings> | null = null;
+const empty = (error: string | null): Savings => ({ model: SAVINGS_MODEL, total: { saved: 0, returned: 0, calls: 0, usd: 0 }, byRepo: [], error, at: new Date().toISOString() });
+// Read in a child process as the sessions' user (the ledger is theirs; node:sqlite, read-only): never on this thread.
+const LEDGER_JS = `const{DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});process.stdout.write(JSON.stringify(d.prepare("SELECT repo, SUM(saved) AS saved, SUM(returned) AS returned, COUNT(*) AS calls FROM savings_events GROUP BY repo ORDER BY SUM(saved) DESC").all()))`;
+
+/** The tokens and dollars gortex saved, by repo (cached a minute; a refresh never holds the caller past the cache). */
+export async function savings(): Promise<Savings> {
+  if (!installed()) return empty(null);
+  if (savingsCache && Date.now() - savingsCache.at < 60_000) return savingsCache.v;
+  savingsRun ??= savingsNow()
+    .then((v) => ((savingsCache = { at: Date.now(), v }), v))
+    .finally(() => (savingsRun = null));
+  return savingsCache ? savingsCache.v : savingsRun;
+}
+
+async function savingsNow(): Promise<Savings> {
+  const db = path.join(gortexHome(), '.gortex', 'sidecar.sqlite');
+  const ledger = () => {
+    const c = asSessionUser(process.execPath, ['--no-warnings', '-e', LEDGER_JS, db], { PATH: process.env.PATH || '/usr/bin:/bin' });
+    return run(c.file, c.args, { env: c.env, timeout: 15_000 });
+  };
+  const [totals, rows] = await Promise.all([gx(['savings', '--json'], 15_000), fs.existsSync(db) ? ledger() : Promise.resolve({ code: 0, out: '[]', err: '' })]);
+  let t: { tokens_saved?: number; tokens_returned?: number; calls_counted?: number; cost_avoided_usd?: Record<string, number> };
   try {
-    const j = JSON.parse(r.out) as { name: string; path: string; indexed?: boolean; stale?: boolean; last_indexed?: string }[];
-    const by = new Map(j.map((x) => [x.path, x]));
-    list = [...new Set([...st.tracked, ...j.map((x) => x.path)])].map((p) => ({ path: p, name: by.get(p)?.name ?? path.basename(p), indexed: !!by.get(p)?.indexed, stale: !!by.get(p)?.stale, lastIndexed: by.get(p)?.last_indexed ?? null }));
+    t = JSON.parse(totals.out);
+  } catch {
+    return empty(`gortex savings: ${(totals.err || totals.out).trim().slice(0, 200)}`);
+  }
+  let by: { repo: string; saved: number; returned: number; calls: number }[] = [];
+  try {
+    by = JSON.parse(rows.out);
   } catch {}
-  reposCache = { at: Date.now(), list, error: list ? null : (r.err || r.out).trim().slice(0, 200) };
-  return list ?? st.tracked.map((p) => ({ path: p, name: path.basename(p), indexed: false, stale: false, lastIndexed: null }));
+  // gortex names a repo by its folder's name: the selected repos first, then whatever else gortex reported.
+  const pathOf = new Map([...(reposCache?.list ?? []).map((x) => [x.name, x.path] as const), ...st.repos.map((r) => [path.basename(r.path), r.path] as const)]);
+  const total = { saved: t.tokens_saved ?? 0, returned: t.tokens_returned ?? 0, calls: t.calls_counted ?? 0, usd: t.cost_avoided_usd?.[SAVINGS_MODEL] ?? 0 };
+  const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  return {
+    model: SAVINGS_MODEL,
+    total,
+    byRepo: by.map((x) => ({ repo: x.repo || '(no repo)', path: pathOf.get(x.repo) ?? null, saved: x.saved, returned: x.returned, calls: x.calls, usd: total.saved ? r4((total.usd * x.saved) / total.saved) : 0 })),
+    error: rows.code ? `the ledger: ${rows.err.trim().slice(0, 200)}` : null,
+    at: new Date().toISOString(),
+  };
+}
+
+/** The joined machines' savings (server/hosts/gortexhost.ts registers it): Settings → Engines shows both. */
+export type MachineSavings = { machine: string; label: string; savings: Savings | null; error: string | null };
+let machineSavings: (() => Promise<MachineSavings[]>) | null = null;
+export const setMachineSavings = (f: typeof machineSavings) => void (machineSavings = f);
+export async function allSavings() {
+  const [here, machines] = await Promise.all([savings(), machineSavings ? machineSavings().catch((e): MachineSavings[] => [{ machine: '', label: '', savings: null, error: (e as Error).message }]) : Promise.resolve([] as MachineSavings[])]);
+  return { here, machines };
 }
 
 // ---------------------------------------------------------------- Graphviz
@@ -428,10 +988,14 @@ export async function dotVersion() {
 export function codeToolsSection(): string {
   const lines: string[] = [];
   if (st.graphviz) lines.push('- **Diagrams with Graphviz**: for an architecture, flow, dependency or org diagram, write DOT and render it with `dot -Tsvg in.dot -o /shared/Outputs/<name>.svg` (or -Tpng), then show the SVG on the canvas or link the file. Prefer this to ASCII art.');
-  if (st.gortex && installed())
+  if (st.gortex && installed()) {
+    const names = st.repos.map((r) => `\`${r.path}\``).join(', ');
     lines.push(
-      '- **Code knowledge graph (gortex, the `code-graph` tool; workers get it too)**: before a coding task in a git repo, call `code_graph_track({folder})` once for that repo; then ask the code-graph tools (explore, search_symbols, get_callers, find_usages, explain_change_impact) how the code is organised before reading files one by one. They answer for the repo the session runs in: a worker whose folder is the repo gets that repo; your own session gets the repo tracked last (from your next start). Tell workers on code to use them.',
+      st.repos.length
+        ? `- **Code knowledge graph (gortex, the \`code-graph\` tool; workers in these repos get it too)**: it indexes only the repos the user selected: ${names}. Before a coding task in one of them (or a worktree of one), call \`code_graph_track({folder})\` (it answers at once), then ask the code-graph tools (explore, search_symbols, get_callers, find_usages, explain_change_impact) how the code is organised before reading files one by one. A worker whose folder is in one of them gets that repo; your own session gets the repo selected last. Other repos: Read/Grep (the user adds a repo in Settings → Code tools → Repos gortex indexes). When it says "warming up" or "unavailable", use Read/Grep.`
+        : '- **Code knowledge graph (gortex)**: on, but no repo is selected yet: the user picks the repos it indexes in Settings → Code & files → Code tools → Repos gortex indexes.',
     );
+  }
   return lines.length ? `## Code tools\n\n${lines.join('\n')}\n\n` : '';
 }
 
@@ -445,18 +1009,37 @@ registerOneSetting({ key: 'codetools.gortexEmbeddings', category: CAT, title: 'g
 export function init(s: Store) {
   store = s;
   const saved = s.read<Partial<State>>(FILE) ?? {};
+  const tracked = Array.isArray(saved.tracked) ? saved.tracked.filter((x): x is string => typeof x === 'string' && path.isAbsolute(x)) : [];
   st = {
+    ...fresh(),
     graphviz: typeof saved.graphviz === 'boolean' ? saved.graphviz : true,
     gortex: saved.gortex === true,
     gortexEmbeddings: saved.gortexEmbeddings === true,
-    tracked: Array.isArray(saved.tracked) ? saved.tracked.filter((x): x is string => typeof x === 'string' && path.isAbsolute(x)) : [],
+    excludesV: typeof saved.excludesV === 'number' ? saved.excludesV : 0,
+    dropped: Array.isArray(saved.dropped) ? saved.dropped.filter((x): x is string => typeof x === 'string') : [],
   };
+  if (Array.isArray(saved.repos)) {
+    st.repos = saved.repos
+      .filter((r): r is Repo => !!r && typeof r.path === 'string' && path.isAbsolute(r.path))
+      .map((r) => ({ path: r.path, remote: typeof r.remote === 'string' ? r.remote : null, addedAt: String(r.addedAt ?? ''), by: r.by === 'upgrade' ? 'upgrade' : 'user' }));
+  } else if (tracked.length) {
+    // From 0.4.13: its tracked list was whatever the assistant and its workers tracked. The main checkouts carry over
+    // (marked, for the user to review); worktrees, /tmp checkouts and folders that are gone don't.
+    const at = new Date().toISOString();
+    for (const p of tracked) {
+      if (keepOnUpgrade(p)) st.repos.push({ path: p, remote: originOf(path.join(p, '.git')), addedAt: at, by: 'upgrade' });
+      else st.dropped.push(p);
+    }
+    save();
+    if (st.dropped.length) console.log(`codetools: gortex: from 0.4.13, not carried over (not a selected repo): ${st.dropped.join(', ')}`);
+  }
+  st.tracked = st.repos.map((r) => r.path);
   // On at the last start: the tool and the daemon again (the download is there; a missing one is fetched again).
   if (st.gortex) void bringUp();
 }
 
 /** The summary for the settings page (one.ts view()). */
-export const view = () => ({ graphviz: st.graphviz, gortex: st.gortex, installed: installed(), phase: install.phase, tracked: st.tracked.length });
+export const view = () => ({ graphviz: st.graphviz, gortex: st.gortex, installed: installed(), phase: install.phase, tracked: st.repos.length });
 
 export async function cardView() {
   const e = embedding();
@@ -469,8 +1052,12 @@ export async function cardView() {
       supported: !!archName(),
       installed: installed(),
       install: { phase: install.phase, bytes: install.bytes, total: install.total, error: install.error },
-      daemon: st.gortex && installed() ? await daemonRunning() : false,
-      repos: await repos(),
+      daemon: sup.state === 'up',
+      supervisor: supervisorState(),
+      limits: limits(),
+      repos: await reposFast(),
+      dropped: st.dropped,
+      excludes: GORTEX_EXCLUDES,
       embeddings: { on: st.gortexEmbeddings, service: e ? { label: e.label, model: e.model } : null },
       tools: GORTEX_TOOLS,
     },
@@ -492,7 +1079,12 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (b.gortexEmbeddings !== undefined) notes.push((await setGortexEmbeddings(b.gortexEmbeddings)).note);
       return ctx.json(res, 200, { notes, state: await cardView() }), true;
     }
-    if (p === '/api/one/codetools/untrack' && method === 'POST') return await untrack((await ctx.readJson(req)).folder), ctx.json(res, 200, await cardView()), true;
+    if (p === '/api/one/codetools/repos' && method === 'POST') {
+      const r = await addRepo((await ctx.readJson(req)).folder);
+      return ctx.json(res, 200, { note: r.note, folder: r.folder, state: await cardView() }), true;
+    }
+    if (p === '/api/one/codetools/untrack' && method === 'POST') return await removeRepo((await ctx.readJson(req)).folder), ctx.json(res, 200, await cardView()), true;
+    if (p === '/api/one/codetools/savings' && method === 'GET') return ctx.json(res, 200, await allSavings()), true;
     if (p === '/api/one/codetools/remove-download' && method === 'POST') return await removeDownload(), ctx.json(res, 200, await cardView()), true;
     return false;
   } catch (e) {
