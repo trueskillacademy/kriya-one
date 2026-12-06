@@ -12,6 +12,7 @@ mkdir -p "$data/User" "$data/extensions"
 # The first start's settings: the theme follows the panel (light / dark), no telemetry, no update checks, no AI chat.
 [ -e "$data/User/settings.json" ] || cp "$(dirname "$0")/settings.json" "$data/User/settings.json"
 # Workspace trust on and no automatic tasks, on every start (red team 0.4.11 M2; an older install's file had trust off).
+# With the command jail on, the server sets KRIYA_VSCODE_JAIL_SHELL: every terminal profile becomes the jailed shell (JAIL2).
 node "$(dirname "$0")/enforce-settings.mjs" "$data/User/settings.json"
 # Every setting is on this command line: an empty config file, so code-server writes none (with a password) of its own.
 [ -e "$data/config.yaml" ] || : > "$data/config.yaml"

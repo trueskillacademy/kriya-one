@@ -242,7 +242,7 @@ async function openAt(file, lineNo, column) {
 
 const QUICK = {
   node: (program, folder, a) => ({ type: 'node', request: 'launch', name: `Kriya: node ${rel(program)}`, program, cwd: folder, args: a.args ?? [], stopOnEntry: !!a.stopOnEntry, skipFiles: ['<node_internals>/**'] }),
-  python: (program, folder, a) => ({ type: 'debugpy', request: 'launch', name: `Kriya: python ${rel(program)}`, program, cwd: folder, args: a.args ?? [], stopOnEntry: !!a.stopOnEntry, console: 'integratedTerminal' }),
+  python: (program, folder, a) => ({ type: 'debugpy', request: 'launch', name: `Kriya: python ${rel(program)}`, program, cwd: folder, args: a.args ?? [], stopOnEntry: !!a.stopOnEntry, console: 'internalConsole' }),
 };
 
 const helpers = {

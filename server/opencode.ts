@@ -6,6 +6,7 @@ import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import { opencodeConfig, OpenCodeParser, renderEvents, turnOutcome, turnScript } from './opencodeproto.ts';
+import { lockConfigDir } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
@@ -83,6 +84,8 @@ export class OpenCodeSession {
     const env = harnessEnv(this.engine, this.dir);
     const rules = path.join(this.dir, 'opencode', 'AGENTS.md');
     for (const k of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) fs.mkdirSync(env[k]!, { recursive: true });
+    // JAIL2: sticky, so OpenCode (agent) can't replace the server's opencode.json.
+    lockConfigDir(path.dirname(env.OPENCODE_CONFIG!));
     atomicWrite(rules, spec.appendSystemPrompt ?? '');
     const c = opencodeConfig({ baseUrl: r.api === 'anthropic' ? `${r.anthropicUrl}/v1` : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, instructions: rules, upaUrl: `${apiUrl()}/mcp`, tools: spec.mcpServers });
     // 0640 like Claude's mcp.json: a tool's environment may carry this session's token.

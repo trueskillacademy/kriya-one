@@ -4,7 +4,8 @@
 // Debian/Ubuntu package with its version, its source package and source version, and the licences its
 // /usr/share/doc/<package>/copyright names (DEP-5 "License:" fields, else the licence names found in the text).
 // OTHER_ARCH_IMAGE (the release's image for the other architecture): its packages that differ from IMAGE's are listed
-// too (read from its dpkg status file, nothing in it is run). Run it on the release images (docs/RELEASING.md, step 5).
+// too (read from its dpkg status file, nothing in it is run). Run it on the release images (docs/RELEASING.md, step 5):
+// their version label must be VERSION (--any-version for a test image). --check: the doc's header is VERSION (no Docker).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,12 +13,40 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
+
+// --check [--ref REF] [--doc FILE --version X.Y.Z]: the doc's "from the Kriya One <version>, linux/…" is VERSION
+// (at REF: both files as committed there). No Docker. The release's tag push runs it (scripts/install-hooks.sh).
+export const headerVersion = (md) => /from the Kriya One (\S+?), linux\//.exec(md)?.[1] ?? null;
+if (argv[0] === '--check') {
+  const opt = (k) => (argv.indexOf(k) > 0 ? argv[argv.indexOf(k) + 1] : undefined);
+  const ref = opt('--ref');
+  const show = (f) => (ref ? execFileSync('git', ['-C', REPO, 'show', `${ref}:${f}`], { encoding: 'utf8' }) : fs.readFileSync(path.join(REPO, f), 'utf8'));
+  const md = opt('--doc') ? fs.readFileSync(opt('--doc'), 'utf8') : show('docs/LICENSES-IN-IMAGE.md');
+  const want = (opt('--version') ?? show('VERSION')).trim();
+  const got = headerVersion(md);
+  if (got !== want) {
+    console.error(`docs/LICENSES-IN-IMAGE.md says it is from the Kriya One ${got ?? '(no version line)'} image, VERSION is ${want}: regenerate it from this release's images (docs/RELEASING.md step 5): node scripts/licenses-in-image.mjs <arm64 image> <amd64 image>`);
+    process.exit(1);
+  }
+  console.log(`licenses-in-image: docs/LICENSES-IN-IMAGE.md is from the ${got} image`);
+  process.exit(0);
+}
+const anyVersion = argv.includes('--any-version') && argv.splice(argv.indexOf('--any-version'), 1);
 const oi = argv.indexOf('--out');
 const out = oi >= 0 ? argv.splice(oi, 2)[1] : path.join(REPO, 'docs', 'LICENSES-IN-IMAGE.md');
 const [image, other] = argv;
 if (!image) {
   console.error('usage: node scripts/licenses-in-image.mjs IMAGE [OTHER_ARCH_IMAGE] [--out OUT]');
   process.exit(2);
+}
+// Generated from this version's image: the image's version label must be VERSION (--any-version: a test image).
+{
+  const v = execFileSync('docker', ['image', 'inspect', image, '--format', '{{index .Config.Labels "org.opencontainers.image.version"}}'], { encoding: 'utf8' }).trim();
+  const want = fs.readFileSync(path.join(REPO, 'VERSION'), 'utf8').trim();
+  if (v !== want && !anyVersion) {
+    console.error(`licenses-in-image: ${image} is Kriya One ${v || '(no version label)'}, which is not VERSION (${want}): use this release's images, or --any-version`);
+    process.exit(1);
+  }
 }
 const inImage = (script) => execFileSync('docker', ['run', '--rm', '--entrypoint', 'sh', image, '-c', script], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 

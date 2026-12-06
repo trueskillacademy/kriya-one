@@ -143,15 +143,21 @@ export const agyLabel = (model: string) => `Antigravity · ${model || 'default m
 
 export interface AgyMcp {
   upaUrl: string;
-  /** The session's upa bearer token: in the file (0640/0600, like Claude Code's mcp.json), never on a command line. */
+  /**
+   * The session's upa bearer token. Without `bridge` it goes in the file (Kriya Host's host workers), never on a
+   * command line. agy 1.5.16 doesn't expand ${VAR} in an MCP server's headers or env (checked), but its stdio servers
+   * inherit its environment: with `bridge` (Kriya One, JAIL2) upa is that command, a stdio bridge that takes the token
+   * from UPA_TOKEN in its environment (bin/upa-mcp-stdio.mjs), and the file holds no token.
+   */
   token: string;
+  bridge?: { command: string; args: string[] };
   // Other MCP servers (tools.ts mcpServersFor): stdio {command, args, env} or http {url, headers}.
   tools?: Record<string, Record<string, unknown>>;
 }
 
 /** ~/.gemini/config/mcp_config.json of the session's HOME: agy's own format (`url` + `headers`, or `command`/`args`/`env`). */
 export function mcpConfig(c: AgyMcp): string {
-  const servers: Record<string, Record<string, unknown>> = { upa: { url: c.upaUrl, headers: { Authorization: `Bearer ${c.token}` } } };
+  const servers: Record<string, Record<string, unknown>> = { upa: c.bridge ? { command: c.bridge.command, args: c.bridge.args } : { url: c.upaUrl, headers: { Authorization: `Bearer ${c.token}` } } };
   for (const [name, s] of Object.entries(c.tools ?? {})) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || name === 'upa') continue;
     if (s.type === 'http' || s.url) servers[name] = { url: String(s.url), ...(s.headers && typeof s.headers === 'object' ? { headers: s.headers } : {}) };

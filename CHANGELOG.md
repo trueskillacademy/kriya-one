@@ -28,6 +28,33 @@
 - **After the update**, File search doesn't index all your shared folders any more: its old index is cleared and
   Settings asks you to pick the folders to index.
 
+### Security and host workers
+
+- **Security: VS Code in the browser no longer carries the vulnerable cross-spawn 7.0.6** (CVE-2026-137198, High, and
+  CVE-2026-137199). code-server 4.146.0, the newest release, still bundles it, so the image replaces it with
+  cross-spawn 7.1.0, and also its bundled undici (7.30.1) and ws (8.23.0) with their fixed versions. Each replacement
+  is checked against its published checksum, and the image build stops if an old copy is left.
+- **Security: VS Code's terminal runs in the command jail**, like the assistant's own commands: it can't read your
+  sign-ins, keys or the vault, and writes only the assistant's working folders and /shared. Tasks and debug consoles
+  run there too, and the assistant can no longer open a terminal with another shell or change VS Code's settings. In
+  0.4.13 the terminal could also slip out of the jail through a marker VS Code copied from it: the jail no longer
+  trusts that marker on its own.
+- **Security: Antigravity's MCP config holds no sign-in token any more.** Antigravity reaches Kriya through a small
+  bridge that takes the session's token from its environment.
+- **Security: the engines can't add MCP servers to their own config.** The folders that hold the config Kriya writes
+  for Codex, Antigravity, OpenCode, Pi and Qwen Code now keep the engine from replacing it (as Claude Code's already
+  did). After the update an Antigravity session's private home is set up again once; nothing in it is lost.
+- **No limit on host workers at once.** Kriya used to refuse a seventh host worker. Now there is no limit unless you
+  set one in Settings → Devices → Machines → "Most host workers at once" (0 means no limit, which is the default and
+  where an update from 0.4.13 starts). Over a limit you set, a new host worker waits in a queue and starts when one ends,
+  instead of being refused. Task jobs never count. A new option, "Wait while a machine is low on memory" (off by
+  default), makes a new host worker wait while its machine has under 2 GB free. The assistant can change both.
+- **A message to a busy host worker no longer brings a false "stalled" alert.** When the worker was busy on work of its
+  own, the message waited, then the assistant was told the worker had stalled ("session not ready") while it went on
+  working. Now the message simply waits until the worker is ready.
+- **docs/LICENSES-IN-IMAGE.md says the right version again** (it said 0.4.12 in 0.4.13; the package list was the same).
+  A release can no longer be tagged with that page from another version.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.

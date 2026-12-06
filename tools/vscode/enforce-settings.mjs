@@ -24,5 +24,23 @@ try {
   console.error(`enforce-settings: ${file} was unreadable (${e.message}); kept beside it`);
   cur = {};
 }
-if (Object.entries(ENFORCED).every(([k, v]) => cur[k] === v)) process.exit(0);
-fs.writeFileSync(file, JSON.stringify({ ...cur, ...ENFORCED }, null, 2) + '\n');
+// JAIL2 (0.4.14, server/vscode.ts terminalJailEnv): with the command jail on, the server passes its jailed shell and
+// every terminal VS Code opens runs it: the default profile, the profile tasks and debug consoles use, and the shells
+// VS Code finds in /etc/shells (and any other profile in the settings) hidden. Without it (jail off, or an older
+// image) these keys go again when they are the jail's, so the terminal still opens; a user's own are left alone.
+const JAIL = process.env.KRIYA_VSCODE_JAIL_SHELL || '';
+const PROFILES = 'terminal.integrated.profiles.linux';
+const DEFAULT = 'terminal.integrated.defaultProfile.linux';
+const AUTOMATION = 'terminal.integrated.automationProfile.linux';
+const HIDDEN = ['sh', 'dash', 'rbash', 'zsh', 'fish', 'tmux', 'screen', 'pwsh', 'csh', 'tcsh', 'ksh', 'nu'];
+const ours = (p) => typeof p?.path === 'string' && p.path.startsWith('/opt/upa/jail/');
+let want = { ...cur, ...ENFORCED };
+if (JAIL) {
+  const hide = Object.fromEntries([...HIDDEN, ...Object.keys(cur[PROFILES] ?? {})].filter((n) => n !== 'bash').map((n) => [n, null]));
+  want = { ...want, [PROFILES]: { ...hide, bash: { path: JAIL, icon: 'lock', overrideName: true } }, [DEFAULT]: 'bash', [AUTOMATION]: { path: JAIL } };
+} else if (ours(cur[PROFILES]?.bash) || ours(cur[AUTOMATION])) {
+  for (const k of [PROFILES, AUTOMATION]) delete want[k];
+  if (want[DEFAULT] === 'bash') delete want[DEFAULT];
+}
+if (JSON.stringify(want) === JSON.stringify(cur)) process.exit(0);
+fs.writeFileSync(file, JSON.stringify(want, null, 2) + '\n');

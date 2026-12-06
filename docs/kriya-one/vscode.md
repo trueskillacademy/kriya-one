@@ -31,6 +31,16 @@ is copied into its built-in extensions. Extensions the user installs come from O
 - It runs in the canvas origin as a real origin (not the opaque sandbox: VS Code needs storage and workers), like the
   other tool apps there; it can't reach the panel (another port, another origin). What it can do is what the session
   user can do already: VS Code's terminal and extensions run as that user.
+- **The terminal runs in the command jail** (0.4.14 JAIL2) when the jail is on, like the assistant's own commands: every
+  terminal profile is the jailed shell (`tools/vscode/enforce-settings.mjs`, on every start; the shells VS Code finds
+  in /etc/shells are hidden, and so is any other profile in the settings), and so is the profile tasks and debug
+  consoles run in. It writes the assistant's working folders, /shared and the file roots, never `master/` itself or
+  Kriya's state; sign-ins, keys and the vault are hidden; the network is the jail's allow-list (so a terminal can't
+  reach code-server's own port). `code_run` can't hand VS Code another shell (a profile, an executable, its arguments
+  or environment) or open VS Code's settings or keybindings. Not jailed: code-server itself and its extensions (they
+  need their own IPC sockets, which the jail refuses), and a program started under the debugger (`kriya.debug`,
+  Run and Debug: only in a folder the user trusted in VS Code; the debugger talks to it over a socket the jail would
+  refuse).
 - When VS Code can't open there, the panel frames it on its own port, and the server answers a page that says which check
   failed (`server/vscode.ts needsCanvasOrigin`; the panel passes `kriya-why`, 0.4.11 VSC3):
   - **Kriya restarted** (`token`): the canvas token was refused (403) because the panel page is from before a restart

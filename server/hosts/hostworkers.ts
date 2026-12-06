@@ -60,7 +60,8 @@ const execFileP = promisify(execFile);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const now = () => new Date().toISOString();
 
-export type HostWorkerStatus = 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';
+// queued (0.4.14): waits to start, for the agent's "Most host workers at once" or its machine's free memory (queuedBecause).
+export type HostWorkerStatus = 'queued' | 'starting' | 'working' | 'idle' | 'done' | 'failed' | 'blocked' | 'stalled' | 'stopped';
 export const ALLOW_KEYS = ['sudo', 'restart-controlpanel', 'delete-outside-folder'] as const;
 type AllowKey = (typeof ALLOW_KEYS)[number];
 
@@ -117,6 +118,8 @@ export type HostWorker = {
   remoteFolder?: string;
   reportUrl?: string;
   status: HostWorkerStatus;
+  // While queued: why it waits, in words for people.
+  queuedBecause?: string;
   progress: { ts: string; text: string }[];
   result: { status: string; summary: string; verification: string; outputs: string[] } | null;
   pending: string[];
@@ -159,7 +162,6 @@ type Relay = { id: string; agent: string; worker: string; status: string; from: 
 type State = { workers: HostWorker[]; relays: Relay[]; usedApprovals: string[] };
 
 const TERMINAL: HostWorkerStatus[] = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
-const MAX_ACTIVE_PER_AGENT = 6;
 const NUDGES = 2;
 const TURN_TIMEOUT_MS = 4 * 60 * 60_000;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -210,6 +212,68 @@ function need(id: string, agent?: string) {
 
 const tmuxName = (w: HostWorker) => `upa-hw-${w.id}`;
 const isTask = (w: HostWorker) => w.kind === 'task';
+
+// ---------------------------------------------------------------- the queue (0.4.14)
+// No fixed cap on host workers (0.4.13 refused a 7th per agent). The user may set one ("Most host workers at once",
+// agent.hostWorkersMax; 0 or absent = no limit, the default) and turn on a per-machine low-memory guard
+// (agent.hostWorkersLowMemory, off by default). Either way a new host worker over it waits in a queue, with the reason
+// said, and starts by itself in order; it is never refused. Task jobs (no AI session) never count and never wait.
+
+const minFreeBytes = () => (Number(process.env.LP_HOST_MIN_FREE_MB) || 2048) * 1024 * 1024;
+
+/** The machine's free memory in bytes (MemAvailable), or null when unknown (then the guard doesn't hold it). */
+function freeMemory(machineId: string | undefined): number | null {
+  const j = hostlink.find(machineId ?? '');
+  if (j) return typeof j.caps?.memAvail === 'number' && j.caps.memAvail > 0 ? j.caps.memAvail : null;
+  if ((machineId ?? machines.MASTER) !== machines.MASTER) return null;
+  try {
+    const kb = Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))?.[1]);
+    if (kb > 0) return kb * 1024;
+  } catch {}
+  return os.freemem();
+}
+
+const mb = (b: number) => `${Math.round(b / 1024 / 1024).toLocaleString('en')} MB`;
+const machineName = (w: HostWorker) => hostlink.find(w.machine ?? '')?.label ?? machines.find(w.machine ?? machines.MASTER)?.label ?? w.machine ?? machines.MASTER;
+
+/** Why this host worker must wait to start now, or null. */
+function waitReason(w: HostWorker): string | null {
+  if (isTask(w)) return null;
+  const a = registry.load(w.agent);
+  const cap = Number(a?.hostWorkersMax);
+  if (Number.isInteger(cap) && cap > 0) {
+    const running = state.workers.filter((x) => x.agent === w.agent && x.id !== w.id && !isTask(x) && x.status !== 'queued' && !TERMINAL.includes(x.status)).length;
+    if (running >= cap) return `${a?.name ?? w.agent} runs at most ${cap} host worker${cap === 1 ? '' : 's'} at once (Settings → Machines → "Most host workers at once"), and ${running} ${running === 1 ? 'is' : 'are'} running; it starts when one ends`;
+  }
+  if (a?.hostWorkersLowMemory === true) {
+    const free = freeMemory(w.machine);
+    if (free !== null && free < minFreeBytes()) return `${machineName(w)} has ${mb(free)} of free memory, under ${mb(minFreeBytes())} (Settings → Machines → "Wait while a machine is low on memory"); it starts when there is enough, or when that is turned off`;
+  }
+  return null;
+}
+
+/** Start what waited and may start now, oldest first (each start counts for the next). */
+export function releaseQueued() {
+  const queued = state.workers.filter((w) => w.status === 'queued').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const held = new Set<string>();
+  for (const w of queued) {
+    // In order per agent: one that must wait keeps the later ones of its agent waiting too (except for memory, per machine).
+    const why = held.has(w.agent) ? w.queuedBecause ?? null : waitReason(w);
+    if (why) {
+      if (why !== w.queuedBecause) update(() => (w.queuedBecause = why));
+      if (!/free memory/.test(why)) held.add(w.agent);
+      continue;
+    }
+    update(() => {
+      w.status = 'starting';
+      delete w.queuedBecause;
+      w.progress.push({ ts: now(), text: 'Started: it waited in the queue until now.' });
+    });
+    relay(w, 'started', 'It waited in the queue and has started now.');
+    publish();
+    void pump(w.id);
+  }
+}
 /** A Codex or Antigravity worker: its turns are processes of their own, not a session typed into. */
 const isEngine = (w: HostWorker) => w.harness === 'codex' || w.harness === 'agy' || w.harness === 'opencode' || w.harness === 'pi' || w.harness === 'qwen';
 /** Paths on a joined machine, in its own OS's form (Windows: C:\\Users\\…). */
@@ -234,11 +298,15 @@ export const attachCommand = (w: HostWorker) => {
 };
 
 function setStatus(w: HostWorker, status: HostWorkerStatus) {
+  const was = w.status;
   update(() => {
     w.status = status;
     w.finishedAt = TERMINAL.includes(status) ? now() : null;
+    if (status !== 'queued') delete w.queuedBecause;
   });
   publish();
+  // One ended (or a queued one was stopped): one that waits may start.
+  if (TERMINAL.includes(status) && !TERMINAL.includes(was)) queueMicrotask(releaseQueued);
 }
 
 // ---------------------------------------------------------------- views
@@ -281,6 +349,7 @@ export function view(w: HostWorker, full = true) {
     result: w.result,
     awaitingAnswer: w.awaitingAnswer,
     queued: w.pending.length,
+    ...(w.status === 'queued' ? { queuedBecause: w.queuedBecause ?? null } : {}),
     apiError: apiErrorView(apiErrors.get(w.id)),
     question: w.awaitingAnswer ? (w.question ?? null) : null,
     // What the harness can't report (Codex: cost, context; local: Claude Code's estimates of them) is null: unknown.
@@ -678,7 +747,7 @@ async function startJoined(w: HostWorker, j: Machine) {
 const START_GRACE_MS = 15_000;
 
 /** Wait for an idle input box, accepting the folder trust prompt on the way (the brief names this folder). */
-async function waitReady(w: HostWorker, timeoutMs = 90_000) {
+async function waitReady(w: HostWorker, timeoutMs = Number(process.env.LP_READY_WAIT_MS) || 90_000) {
   const name = tmuxName(w);
   const started = Date.now();
   const until = started + timeoutMs;
@@ -778,8 +847,27 @@ async function loginExpired(w: HostWorker, isBrief: boolean, prompt: string | nu
 
 type TurnResult = { ok: boolean; sent: boolean; text: string; reason: 'done' | 'timeout' | 'stopped' | 'exited' | 'login-expired' | 'api-error' | 'error'; error?: string };
 
-/** One turn: paste the prompt, wait for the Stop hook. `prompt === null` re-attaches to the turn in flight. */
-async function runTurn(w: HostWorker, prompt: string | null): Promise<TurnResult> {
+/**
+ * The session is working on a turn the launchpad didn't send (0.4.14: Claude Code starts one by itself when a background
+ * task it started ends, or takes text typed in near a turn's end as its next prompt): wait for it to end, however long
+ * it works (up to the turn timeout), instead of reporting "session not ready (working)" as stalled while it goes on.
+ * The prompt waits meanwhile. The screen as it is at the end (idle, exited, …).
+ */
+async function waitWhileBusy(w: HostWorker, screen: Awaited<ReturnType<typeof readPane>>) {
+  const remote = !!remoteOf(w) || !!joinedOf(w);
+  const until = Date.now() + TURN_TIMEOUT_MS;
+  while (screen.status === 'working' && Date.now() < until && find(w.id)?.status !== 'stopped') {
+    await sleep(remote ? 2000 : 500);
+    screen = await waitReady(w);
+  }
+  return screen;
+}
+
+/**
+ * One turn: paste the prompt, wait for the Stop hook. `prompt === null` re-attaches to the turn in flight. `nudge`: the
+ * prompt is only the launchpad's reminder, dropped when the worker called finish while its session was busy.
+ */
+async function runTurn(w: HostWorker, prompt: string | null, nudge = false): Promise<TurnResult> {
   const name = tmuxName(w);
   const remote = !!remoteOf(w) || !!joinedOf(w);
   let sent = false;
@@ -791,8 +879,10 @@ async function runTurn(w: HostWorker, prompt: string | null): Promise<TurnResult
     } else {
       if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
       await startSession(w);
-      const screen = await waitReady(w);
+      const screen = await waitWhileBusy(w, await waitReady(w));
       if (find(w.id)?.status === 'stopped') return { ok: false, sent, text: '', reason: 'stopped' };
+      if (nudge && find(w.id)?.finishedThisTurn) return { ok: true, sent: false, text: '', reason: 'done' };
+      if (screen.status === 'working') return { ok: false, sent, text: '', reason: 'timeout', error: 'the session stayed busy for more than 4 hours' };
       if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
       await clearStop(w);
       sentAt = Date.now();
@@ -944,7 +1034,7 @@ async function pump(id: string, resume = false) {
       resume = false;
       update(() => (w.finishedThisTurn = false));
       if (w.status !== 'working') setStatus(w, 'working');
-      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt);
+      const r = w.harness === 'codex' ? await codexTurn(w, prompt) : w.harness === 'agy' ? await agyTurn(w, prompt) : hostlink.endpointOnly(w.harness ?? '') ? await opencodeTurn(w, prompt) : await runTurn(w, prompt, prompt === NUDGE);
       if (find(id)?.status === 'stopped') break;
       // Finished in this turn and nothing came meanwhile: the finish stands, however the turn ended (reported below).
       if (w.finishedThisTurn && !w.pending.length) break;
@@ -1547,8 +1637,6 @@ export async function spawn(a: Agent, body: any) {
     const h = await machines.check(spec.machine);
     if (!h.online) throw new HostError(`${spec.machine.label} is not reachable right now (${h.error ?? 'no answer'}); try again later`, 503);
   }
-  const active = state.workers.filter((w) => w.agent === a.id && !TERMINAL.includes(w.status)).length;
-  if (active >= MAX_ACTIVE_PER_AGENT) throw new HostError(`${a.name} already has ${active} host workers running; stop one first`, 429);
   if (key && state.usedApprovals.includes(key)) throw new HostError(`approval ${approvalId} was already used for a host worker; ask the user again`, 409);
   const w: HostWorker = {
     id: `hw${crypto.randomBytes(4).readUInt32BE().toString(36).padStart(6, '0').slice(-6)}`,
@@ -1586,6 +1674,14 @@ export async function spawn(a: Agent, body: any) {
     createdAt: now(),
     finishedAt: null,
   };
+  // Over the user's limit or low on memory (0.4.14): it waits in the queue, behind any that already wait.
+  const ahead = isTask(w) ? 0 : state.workers.filter((x) => x.agent === a.id && x.status === 'queued' && !/free memory/.test(x.queuedBecause ?? '')).length;
+  const why = waitReason(w) ?? (ahead ? `${ahead} host worker${ahead === 1 ? '' : 's'} of ${a.name} already wait${ahead === 1 ? 's' : ''} to start (Settings → Machines → "Most host workers at once"); it starts after them` : null);
+  if (why) {
+    w.status = 'queued';
+    w.queuedBecause = why;
+    w.progress.push({ ts: now(), text: `Waiting in the queue: ${why}.` });
+  }
   update(() => {
     state.workers.push(w);
     if (key) state.usedApprovals.push(key);
@@ -1599,8 +1695,9 @@ export async function spawn(a: Agent, body: any) {
   });
   audit(w, a, approvalId ? `approved ${approvalId}` : 'no approval (setting off)');
   publish();
-  void pump(w.id);
-  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(w.noSandbox ? { note: NO_SANDBOX_NOTE } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
+  if (!why) void pump(w.id);
+  const notes = [...(why ? [`It waits in the queue, not refused: ${why}. You get a message when it starts; message_host_worker meanwhile goes with its brief.`] : []), ...(w.noSandbox ? [NO_SANDBOX_NOTE] : [])];
+  return { ok: true, host_worker_id: w.id, name: w.name, machine: spec.machine.id, ...(w.harness ? { harness: w.harness } : {}), ...(notes.length ? { note: notes.join(' ') } : {}), ...(w.kind ? { kind: w.kind } : {}), status: w.status, folder: w.remoteFolder ?? w.folder, ...(w.remoteFolder ? { sharedFolder: containerFolder(w) } : {}), model: w.model, effort: w.effort, allow: w.allow, approved: !!approvalId, attach: attachCommand(w) };
 }
 
 /**
@@ -1657,6 +1754,10 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
     w.awaitingAnswer = false;
     w.nudges = 0;
   });
+  if (w.status === 'queued') {
+    const queued = update(() => w.pending.push(line));
+    return { ok: true, delivery: 'next-turn', queued, note: `It hasn't started yet (it waits in the queue: ${w.queuedBecause ?? 'its turn'}); the message goes in with its brief when it starts.` };
+  }
   const turn = w.status === 'stopped' ? null : await inTurn(w);
   // Counted before typing (synchronously with the check that the turn is still the same): a turn that ends meanwhile
   // then waits for the prompt Claude Code makes of it (followUp).
@@ -1668,13 +1769,18 @@ async function deliver(w: HostWorker, line: string): Promise<{ ok: true; deliver
       return { ok: true, delivered: true, delivery: 'typed-in', note: DELIVERY_NOTE['typed-in'] };
     }
   }
-  // What happens to it (item 93 b): the agent is told, not left with a bare queue count.
-  const delivery: Delivery = w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
+  // What happens to it (item 93 b): the agent is told, not left with a bare queue count. A session busy on a turn of
+  // its own (0.4.14: nothing sent by the launchpad) gets it when that turn ends.
+  const busyAlone = !turn && !pumping.has(w.id) && !w.limitWait && !TERMINAL.includes(w.status) && tuiHarness(w) && (await readPane(w).catch(() => null))?.status === 'working';
+  const delivery: Delivery = w.limitWait ? 'waiting-for-reset' : pumping.has(w.id) || busyAlone ? 'next-turn' : TERMINAL.includes(w.status) ? 'resumed' : 'now';
   if (delivery === 'resumed') apiErrors.ok(w.id);
   const queued = update(() => w.pending.push(line));
   void pump(w.id);
   return { ok: true, delivery, ...(delivery === 'next-turn' || delivery === 'waiting-for-reset' ? { queued } : {}), note: DELIVERY_NOTE[delivery] };
 }
+
+/** Claude Code in tmux (a turn is typed into its screen), not Codex exec, agy print mode or an endpoint engine. */
+const tuiHarness = (w: HostWorker) => !(w.harness === 'codex' || w.harness === 'agy' || hostlink.endpointOnly(w.harness ?? ''));
 
 /** A turn is in flight: sent, its Stop hook not fired yet, and the session working on it. */
 async function inTurn(w: HostWorker) {
@@ -1703,6 +1809,7 @@ async function typeIn(w: HostWorker, text: string) {
 
 export async function stop(id: string, by: { agent?: string; user?: boolean }) {
   const w = need(id, by.agent);
+  const wasQueued = w.status === 'queued';
   if (w.status !== 'stopped') {
     update(() => (w.limitWait = null));
     armWake(w);
@@ -1711,6 +1818,7 @@ export async function stop(id: string, by: { agent?: string; user?: boolean }) {
     // Told only when the user stopped it; the agent knows when it did it itself.
     if (by.user) relay(w, 'stopped', 'The user stopped this host worker from the launchpad.');
   }
+  if (wasQueued) return { ok: true, status: w.status };
   const j = joinedOf(w);
   if ((isTask(w) || isEngine(w)) && j) await joinedCall(j, 'jobkill', { job: w.id }).catch(() => null);
   else await tmux(w, ['kill-session', '-t', `=${tmuxName(w)}`]);
@@ -1970,7 +2078,7 @@ export function init() {
     },
   });
   for (const w of state.workers) {
-    if (w.status === 'stopped') continue;
+    if (w.status === 'stopped' || w.status === 'queued') continue;
     if (w.limitWait) {
       armWake(w);
       continue;
@@ -1985,7 +2093,12 @@ export function init() {
     void pump(w.id, true);
   }
   void flush();
-  timer = setInterval(() => void flush(), 5000);
+  releaseQueued();
+  // Free memory and the settings change by themselves: what waits is looked at again every 5 s.
+  timer = setInterval(() => {
+    void flush();
+    releaseQueued();
+  }, 5000);
   timer.unref();
 }
 

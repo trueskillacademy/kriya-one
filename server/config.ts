@@ -179,5 +179,7 @@ export const paths = {
   session: (name: string) => path.join(HOME, 'state', 'sessions', name),
   hook: path.join(REPO, 'bin', 'upa-hook'),
   guardHook: path.join(REPO, 'bin', 'upa-guard-hook.mjs'),
+  // JAIL2: the upa MCP server over stdio for Antigravity (its token from the environment, not a file).
+  mcpStdio: path.join(REPO, 'bin', 'upa-mcp-stdio.mjs'),
   web: path.join(REPO, 'web'),
 };

@@ -85,7 +85,9 @@ func jailExec(prog string, argv []string) {
 	env := envMap(environ)
 	// Already inside the jail (a jailed command starting bash): the outer jail applies, nothing to add. Clearing the
 	// marker only makes the jail apply again (Landlock layers narrow, never widen).
-	if env["KRIYA_JAILED"] == "1" || env["KRIYA_JAIL"] == "off" {
+	// The marker alone is not proof (JAIL2): an unjailed process can carry it (code-server kept it from resolving its
+	// shell environment through the jailed shell), so it counts only under no_new_privs, which every jailed process has.
+	if (env["KRIYA_JAILED"] == "1" && noNewPrivs()) || env["KRIYA_JAIL"] == "off" {
 		execOrFail(prog, argv, environ)
 	}
 	abi := landlockABI()
@@ -252,4 +254,10 @@ func cmdRules() {
 	out["rules"] = rs
 	b, _ := json.MarshalIndent(out, "", " ")
 	fmt.Println(string(b))
+}
+
+// noNewPrivs: is this process under no_new_privs (PR_GET_NO_NEW_PRIVS)? Every jailed process is (Landlock needs it).
+func noNewPrivs() bool {
+	r, _, e := syscall.Syscall(syscall.SYS_PRCTL, 39 /* PR_GET_NO_NEW_PRIVS */, 0, 0)
+	return e == 0 && r == 1
 }

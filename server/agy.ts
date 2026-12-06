@@ -5,6 +5,7 @@ import { AgyParser, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome,
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
+import { lockAgyHome } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
@@ -18,6 +19,9 @@ import type { TranscriptEvent } from './transcript.ts';
 // the end; the next turn passes `--conversation <id>`. agy runs with HOME = <state folder>/agy, whose
 // .gemini/config/mcp_config.json (the upa server with this session's token, the worker's tools) and .gemini/GEMINI.md
 // (the worker rules) are this session's; the rest of that HOME links to the real one (agyproto.ts turnScript).
+
+/** The upa MCP server as a stdio command for agy (JAIL2): this server's Node and the bridge in this checkout/image. */
+export const upaBridge = (url: string) => ({ command: process.execPath, args: [paths.mcpStdio, url] });
 
 function readJson<T>(file: string): T | null {
   try {
@@ -80,9 +84,12 @@ export class AgySession {
 
   private writeConfig(spec: SessionSpec) {
     const g = path.join(this.home, '.gemini');
-    fs.mkdirSync(path.join(g, 'config'), { recursive: true });
-    // 0640 like Claude's mcp.json: it carries this session's token (and a tool's http headers may too).
-    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, tools: spec.mcpServers }), 0o640);
+    // JAIL2: the session HOME, its .gemini and .gemini/config the server's and sticky (agy, as agent, adds its own
+    // files and links there but can't replace mcp_config.json: `agy mcp add` would), made again after an upgrade.
+    if (lockAgyHome(this.dir)) console.log(`agy ${this.name}: its session home from before 0.4.14 was moved aside (JAIL2)`);
+    // No token in it (JAIL2): upa is the stdio bridge, which takes UPA_TOKEN from agy's environment. 0640 all the same
+    // (a tool's http headers may carry a secret).
+    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: spec.mcpServers }), 0o640);
     // The instructions: GEMINI.md, and rules/ files when they are longer than agy reads from one file.
     fs.rmSync(path.join(g, 'config', 'rules'), { recursive: true, force: true });
     for (const r of ruleFiles(spec.appendSystemPrompt ?? '')) atomicWrite(path.join(g, r.file), r.content);

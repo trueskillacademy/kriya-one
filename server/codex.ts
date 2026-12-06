@@ -8,6 +8,7 @@ import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
+import { lockConfigDir } from './engineconf.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
 import type { TranscriptEvent } from './transcript.ts';
@@ -91,7 +92,8 @@ export class CodexSession {
   }
 
   private writeConfig(spec: SessionSpec) {
-    fs.mkdirSync(this.home, { recursive: true });
+    // JAIL2: sticky, so codex (agent) can't replace the server's config.toml (`codex mcp add` renames a new one over it).
+    lockConfigDir(this.home);
     const r = this.engine ? runtime(this.engine) : null;
     const toml = configToml({ model: r?.modelId || spec.model || undefined, effort: spec.effort, sandbox: 'danger-full-access', upaUrl: `${apiUrl()}/mcp`, tokenEnv: 'UPA_TOKEN', tools: spec.mcpServers, ...(r ? { provider: { name: r.name, baseUrl: r.openaiUrl, envKey: 'KRIYA_ENGINE_KEY', context: r.context } } : {}) });
     // 0640 like Claude's mcp.json: a tool's http headers may carry this session's token.

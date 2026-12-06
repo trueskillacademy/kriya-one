@@ -86,6 +86,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz popple
 # the Copilot agent host loads it) and the Mermaid preview: about 194 MB stay. Extensions come from Open
 # VSX only, never Microsoft's marketplace (start.sh sets EXTENSIONS_GALLERY). Kriya's own extension, kriya-control
 # (docker/vscode/kriya-control: code_open / code_diff / code_run / code_state), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
+# SEC2: npm packages the release bundles with a known High/Critical CVE (cross-spawn 7.0.6, undici, ws) are replaced by
+# fixed, sha512-pinned versions (docker/vscode/dep-pins.json), and the build stops if an old copy is left
+# (docker/vscode/deps.mjs; test/sec2-codeserver-deps.test.ts).
 ARG CODE_SERVER_VERSION=4.146.0
 ARG CODE_SERVER_SHA256_AMD64=cf7e82ca5fe1df664d43a43d900c3c9710f8f3403a5e8d0e18f6a12d10d7401b
 ARG CODE_SERVER_SHA256_ARM64=3df88f7f1feecce3583ab0109c5f6bf14f90ae3a44939b4257ccd9850ef37a6e
@@ -101,6 +104,8 @@ RUN set -e; \
     cd /opt/code-server; \
     rm -rf lib/node bin lib/vscode/extensions/copilot lib/vscode/extensions/mermaid-markdown-features lib/vscode/node_modules/@github/copilot-sdk-linux-* lib/vscode/node_modules/@vscode/copilot-api; \
     cp -r /opt/upa/docker/vscode/kriya-control lib/vscode/extensions/kriya-control; \
+    node /opt/upa/docker/vscode/deps.mjs patch /opt/code-server; \
+    node /opt/upa/docker/vscode/deps.mjs check /opt/code-server; \
     [ "$(node -p 'require("/opt/code-server/package.json").version')" = "${CODE_SERVER_VERSION}" ]; \
     HOME=/tmp/code-server-check node /opt/code-server --version | grep -q "^${CODE_SERVER_VERSION} "; \
     rm -rf /tmp/code-server-check; \

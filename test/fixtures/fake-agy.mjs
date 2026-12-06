@@ -139,8 +139,37 @@ if (!signedIn()) {
   process.exit(1);
 }
 
+// A stdio server (command/args, agy's own environment, as agy 1.5.16 starts one): newline-delimited JSON-RPC.
+async function callStdio(s, tool, args) {
+  const { spawn } = await import('node:child_process');
+  const c = spawn(s.command, s.args ?? [], { env: { ...process.env, ...(s.env ?? {}) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  let buf = '';
+  const answer = new Promise((resolve) => {
+    c.stdout.on('data', (d) => {
+      buf += d;
+      for (const l of buf.split('\n').slice(0, -1)) {
+        try {
+          const m = JSON.parse(l);
+          if (m.id === 2) resolve(m);
+        } catch {}
+      }
+      buf = buf.slice(buf.lastIndexOf('\n') + 1);
+    });
+    c.on('exit', () => resolve({ error: { message: 'the stdio server exited' } }));
+  });
+  const send = (m) => c.stdin.write(JSON.stringify(m) + '\n');
+  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'antigravity', version: '1.5.16' } } });
+  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: tool, arguments: args } });
+  const r = await answer;
+  c.stdin.end();
+  c.kill();
+  return r.result ?? { isError: true, content: [{ type: 'text', text: JSON.stringify(r.error) }] };
+}
+
 async function callTool(srv, tool, args) {
   const s = mcp.mcpServers?.[srv] ?? {};
+  if (s.command) return callStdio(s, tool, args);
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(s.headers ?? {}) };
   const rpc = async (body) => {
     const r = await fetch(s.url ?? s.serverUrl, { method: 'POST', headers, body: JSON.stringify(body) });

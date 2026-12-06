@@ -134,6 +134,23 @@ folder (`..`, absolute paths refused), never written through a symlink already i
 `extra_dirs` are refused on a joined machine. A machine that goes offline mid-turn: the turn keeps waiting (up to the
 usual 4 hours) and resumes when it is back; the job itself keeps running in tmux there.
 
+### How many at once (0.4.14)
+
+There is no fixed limit (0.4.13 refused a seventh host worker of an agent). In Kriya One, **Settings → Devices →
+Machines → "Most host workers at once"** (`machines.maxHostWorkers` in `settings_list` / `settings_change`, approval
+none) sets one: 0 is no limit, the default, also after an upgrade (a `settings.json` from 0.4.13 has no such key).
+Over a limit the user set, a new host worker is not refused: it gets status `queued`, the spawn's `note` and
+`get_host_worker`'s `queuedBecause` say why, and it starts by itself, oldest first, when one ends (the master gets a
+"started" message). Messages to it wait and go in with its brief; `stop_host_worker` takes it off the queue. Task jobs
+never count and never wait. **"Wait while a machine is low on memory"** (`machines.lowMemoryGuard`, off by default)
+also queues a new host worker while its machine reports under 2 GB available (`LP_HOST_MIN_FREE_MB`; a joined
+machine's heartbeat, `/proc/meminfo` for the host itself; unknown: it doesn't wait). What waits is looked at every 5 s
+and whenever one ends or a setting changes (`server/hosts/hostworkers.ts releaseQueued`).
+
+A message to a host worker whose session is busy on a turn the launchpad didn't send (Claude Code starts one by
+itself when a background task it started ends) waits for that turn to end (`delivery: next-turn`); the launchpad no
+longer reports such a worker as stalled with "session not ready (working)" (0.4.14).
+
 ### Codex and Antigravity host workers
 
 `spawn_host_worker` with `harness: "codex"` or `"agy"` and a joined machine as `target` (Kriya One 0.4.7, N10) runs
