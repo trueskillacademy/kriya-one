@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { stopAllApps } from './apps.ts';
 import { config, paths } from './config.ts';
 import { startSweep as startAudioJobs } from './audiorender.ts';
@@ -19,6 +21,8 @@ import { resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
 import * as oneHosts from './onehosts.ts';
+import * as jobs from './jobs.ts';
+import * as lag from './lag.ts';
 
 // upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
 
@@ -40,6 +44,19 @@ for (const bin of config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config
 }
 
 store.load();
+// 0.4.14 (responsiveness, docs/RESPONSIVE.md): the event-loop lag monitor knows what the jobs process runs, and a
+// blocked event loop (seen by the jobs process: its heartbeat stops) gets a Node diagnostic report on SIGUSR2, in
+// state/diagnostics/, with the stack where it is stuck.
+lag.setJobsProbe(jobs.running);
+try {
+  process.report.directory = path.join(paths.state, 'diagnostics');
+  process.report.signal = 'SIGUSR2';
+  process.report.reportOnSignal = true;
+  process.report.excludeEnv = true;
+  fs.mkdirSync(process.report.directory, { recursive: true, mode: 0o700 });
+} catch (e) {
+  console.error(`upa: no diagnostic reports (${(e as Error).message})`);
+}
 // Kriya One: machines joined with Kriya Host, and the host workers on them (the launchpad's modules, in process),
 // after the store: relays waiting since the last run land in the inbox.
 await oneHosts.init().catch((e) => console.error(`kriya-one: Kriya Host machines are off: ${(e as Error).message}`));
@@ -51,8 +68,9 @@ startAudioJobs();
 loadTools();
 // SEC1: the command jail's state (Settings badge, a notice when the kernel can't) and the canary watch.
 startJail();
-// The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts).
-void guardTools('boot');
+// The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts). After the
+// server listens (0.4.14): its children are asynchronous and never hold the first requests.
+setTimeout(() => void guardTools('boot'), 1000).unref();
 writeMasterFiles();
 // Long-term memory (0.4.12, MEM1): the memory write log (its snapshot on the first start) and the memory index, which
 // indexes memory/, the archived chats and the chat in the background (a 0.4.11 install's on its first start).
@@ -94,6 +112,7 @@ server.listen(config.port, config.host, () => {
 function shutdown() {
   // Agent sessions keep running in tmux; the next start re-attaches to them.
   store.flush();
+  jobs.stop();
   stopAllApps();
   stopCanary();
   server.close();

@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { capQuery, FileIndex } from '../tools/file-search/lib/index.mjs';
+import { capQuery } from '../tools/file-search/lib/index.mjs';
 import type { ChatMessage } from './bus.ts';
 import { paths } from './config.ts';
+import * as jobs from './jobs.ts';
+import { chatMarkdown as chatMd, factStatusOf, frontMatter as fm, keepable as keep } from './memsearchdocs.ts';
 import * as fileSearch from './onefilesearch.ts';
 import { store } from './store.ts';
 
@@ -19,6 +21,10 @@ import { store } from './store.ts';
 // Indexing runs in the background (first 20 s after start, then every 10 minutes, after a compaction and after a
 // change to memory/), keyword first and vectors after, resumable; a 0.4.11 install's memory/ and chat are indexed on
 // its first start this way, and nothing in them is rewritten.
+//
+// 0.4.14 (responsiveness): the index lives in the server's jobs process (jobs.ts, jobsworker.ts), with the chat read
+// there too (memsearchdocs.ts: from where the last read stopped, grouped per day in linear time). Here: what to index,
+// the search's request and the facts' frontmatter. The first pass waits for the boot gate (jobs.whenCalm).
 
 export const KINDS = ['fact', 'chat'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -41,17 +47,8 @@ const dbFile = () => path.join(paths.home, '.one', 'memory-search', 'index.sqlit
 
 // ---------------------------------------------------------------- the chat as Markdown
 
-const WHO: Record<ChatMessage['role'], string> = { user: 'you', assistant: 'assistant', event: 'event', activity: 'activity' };
-
-/** The messages worth keeping as text: what was said and what happened (not the tool-step lists). */
-const keepable = (m: ChatMessage) => m.role !== 'activity' && (m.text?.trim() || m.meta?.summary);
-
-function messageText(m: ChatMessage) {
-  const summary = m.meta?.kind === 'compact' && typeof m.meta.summary === 'string' ? `\n\nSummary written at that compaction:\n\n${m.meta.summary}` : '';
-  return `### ${WHO[m.role]} · ${m.ts}\n\n${(m.text ?? '').trim()}${summary}\n`;
-}
-
-export const chatMarkdown = (msgs: ChatMessage[]) => msgs.map(messageText).join('\n');
+const keepable = keep;
+export const chatMarkdown = chatMd;
 
 function lastArchived(): string {
   try {
@@ -116,65 +113,23 @@ export function fullChat(): ChatMessage[] {
   return chatCache.msgs;
 }
 
-/** The chat since the last archive, one document per day (not files: the index reads them from here). */
-function liveDocs() {
-  const since = lastArchived();
-  const byDay = new Map<string, ChatMessage[]>();
-  for (const m of fullChat()) {
-    if (!keepable(m) || (since && m.ts <= since)) continue;
-    const d = m.ts.slice(0, 10);
-    byDay.set(d, [...(byDay.get(d) ?? []), m]);
-  }
-  return [...byDay.entries()].map(([day, msgs]) => {
-    const text = chatMarkdown(msgs);
-    // mtime + size stand for "changed": the last message's time and the text's length.
-    return { path: `${LIVE}${day}`, root: 'chat', kind: 'markdown', mtime: Date.parse(msgs[msgs.length - 1].ts) || 0, size: text.length, text };
-  });
-}
-
 // ---------------------------------------------------------------- facts' frontmatter
 
 export type FrontMatter = Record<string, string>;
-
-export function frontMatter(text: string): FrontMatter {
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!m) return {};
-  const out: FrontMatter = {};
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
-    if (kv) out[kv[1].toLowerCase().replace(/-/g, '_')] = kv[2].trim().replace(/^["']|["']$/g, '');
-  }
-  return out;
-}
-
-const isoDay = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null);
-
-/** current / superseded, from superseded_by or a valid_until in the past. */
-export function factStatus(fm: FrontMatter, today = new Date().toISOString().slice(0, 10)) {
-  const until = isoDay(fm.valid_until ?? fm.superseded_on);
-  const superseded = !!fm.superseded_by || (!!until && until < today);
-  return { status: superseded ? ('superseded' as const) : ('current' as const), ...(fm.superseded_by ? { superseded_by: fm.superseded_by } : {}), ...(isoDay(fm.valid_from) ? { valid_from: isoDay(fm.valid_from)! } : {}), ...(until ? { valid_until: until } : {}) };
-}
-
-/** A date per chunk: a chat message's own time (the heading above it); a fact's valid_from, else when it was written. */
-function chunkDates(text: string, chunks: { line: number }[], doc: { path: string; mtime: number }): (string | null)[] {
-  if (doc.path.startsWith(paths.memory + path.sep)) {
-    const d = isoDay(frontMatter(text).valid_from) ?? new Date(doc.mtime).toISOString();
-    return chunks.map(() => d);
-  }
-  const heads: { line: number; ts: string }[] = [];
-  text.split('\n').forEach((l, i) => {
-    const m = l.match(/^### \S+ · (\d{4}-\d{2}-\d{2}T[\d:.]+Z)$/);
-    if (m) heads.push({ line: i + 1, ts: m[1] });
-  });
-  return chunks.map((c) => heads.findLast((h) => h.line <= c.line)?.ts ?? heads[0]?.ts ?? null);
-}
+export const frontMatter = fm;
+export const factStatus = factStatusOf;
 
 // ---------------------------------------------------------------- the index
 
-let index: FileIndex | null = null;
+const NAME = 'memory';
+type Snapshot = { files: number | null; chunks: number | null; pendingVectors: number | null; keywordIndex: string; running: boolean; lastPass: unknown };
+let inited = false;
+let snap: Snapshot | null = null;
+let running: Promise<any> | null = null;
 let timer: NodeJS.Timeout | null = null;
 let kickTimer: NodeJS.Timeout | null = null;
+let cancelBoot: (() => void) | null = null;
+let offStatus: (() => void) | null = null;
 let lastError: string | null = null;
 
 /** The embedding service, only while the user has File search on (it sends text to that service). */
@@ -183,41 +138,40 @@ function vectorService() {
   return svc ? { url: svc.url, model: svc.model, ...(svc.token ? { token: svc.token } : {}) } : null;
 }
 
-function ix(): FileIndex {
-  const roots = [paths.memory, archiveDir()];
-  if (!index) {
-    fs.mkdirSync(path.dirname(dbFile()), { recursive: true, mode: 0o700 });
-    index = new FileIndex({
-      db: dbFile(),
-      roots,
-      service: vectorService(),
-      keywordOnly: true,
-      docs: liveDocs,
-      skip: (p: string) => p === path.join(paths.memory, 'MEMORY.md') || !p.endsWith('.md'),
-      dates: chunkDates,
-      mode: 0o600,
-      log: (s: string) => console.log(s.replace('file-search', 'memory-search')),
-    });
-  } else index.configure({ roots, service: vectorService() });
-  return index;
+function opts() {
+  return { db: dbFile(), kind: 'memory', roots: [paths.memory, archiveDir()], service: vectorService(), mode: 0o600, memory: { memory: paths.memory, archive: archiveDir(), chatFile: paths.chatFile, lastFile: lastFile() } };
 }
 
-/** One pass (keyword, then vectors when there is a service); never two at once. */
-export function pass(o: { embed?: boolean } = {}) {
-  const run = ix().pass({ embed: o.embed ?? true });
-  return run.then(
-    (s) => ((lastError = s.error ?? null), s),
+function ensure() {
+  if (inited) return;
+  inited = true;
+  fs.mkdirSync(path.dirname(dbFile()), { recursive: true, mode: 0o700 });
+  offStatus = jobs.on('status', (m) => m.name === NAME && m.status && (snap = m.status));
+}
+
+/** One pass (keyword, then vectors when there is a service), in the jobs process; never two at once. */
+export function pass(o: { embed?: boolean } = {}): Promise<any> {
+  ensure();
+  if (running) return running;
+  const run = jobs.call<{ stats: any; status: Snapshot }>('pass', { name: NAME, opts: opts(), embed: o.embed ?? true }, 0).then(
+    (r) => {
+      snap = r.status;
+      lastError = r.stats?.error ?? null;
+      return r.stats;
+    },
     (e) => {
       lastError = (e as Error).message;
       console.error(`memory-search: ${lastError}`);
       return null;
     },
   );
+  running = run.finally(() => (running = null));
+  return running;
 }
 
 /** A pass soon (debounced): after a compaction, a change to memory/. */
 export function kick(ms = 2000) {
-  if (kickTimer || !index) return;
+  if (kickTimer || !inited) return;
   kickTimer = setTimeout(() => {
     kickTimer = null;
     void pass();
@@ -225,32 +179,41 @@ export function kick(ms = 2000) {
   kickTimer.unref?.();
 }
 
-/** At start: the first pass in the background (a 0.4.11 install's memory and chat are indexed then), then every 10 minutes. */
-export function init(o: { delayMs?: number } = {}) {
-  ix();
+/**
+ * At start: the first pass once the boot gate allows (jobs.whenCalm: not in the first 2 minutes, only while the server
+ * is calm; a 0.4.11 install's memory and chat are indexed then), then every 10 minutes (also only when calm).
+ */
+export function init() {
+  ensure();
   if (timer) clearInterval(timer);
-  timer = setInterval(() => void pass(), PASS_EVERY_MS);
+  timer = setInterval(() => void jobs.calm(NAME).then((c) => c.ok && void pass()), PASS_EVERY_MS);
   timer.unref();
-  setTimeout(() => void pass(), o.delayMs ?? Number(process.env.UPA_MEMSEARCH_DELAY_MS ?? 20_000)).unref();
+  cancelBoot?.();
+  cancelBoot = jobs.whenCalm(NAME, () => void pass());
 }
 
 /** Tests: close the index, stop the timers. */
 export function _reset() {
-  index?.close();
-  index = null;
+  if (inited) void jobs.call('close', { name: NAME }).catch(() => {});
   if (timer) clearInterval(timer);
   if (kickTimer) clearTimeout(kickTimer);
-  timer = kickTimer = null;
+  cancelBoot?.();
+  offStatus?.();
+  timer = kickTimer = cancelBoot = offStatus = null;
+  inited = false;
+  snap = null;
+  running = null;
   lastError = null;
 }
 
 export function status() {
-  const s = ix().status();
+  ensure();
+  const s = snap;
   return {
     db: dbFile(),
     sources: { memory: paths.memory, archive: archiveDir(), chat: 'the current conversation' },
     vectors: vectorService() ? ('on' as const) : ('off' as const),
-    index: { files: s.files, chunks: s.chunks, pendingVectors: s.pendingVectors, keywordIndex: s.keywordIndex, running: s.running, lastPass: s.lastPass },
+    index: { files: s?.files ?? 0, chunks: s?.chunks ?? 0, pendingVectors: s?.pendingVectors ?? 0, keywordIndex: s?.keywordIndex ?? 'ready', running: !!running, lastPass: s?.lastPass ?? null },
     lastError,
   };
 }
@@ -274,30 +237,34 @@ export async function search(a: { query: string; since?: string; kind?: string; 
   if (!raw) throw new MemorySearchError('query is empty');
   const query = capQuery(raw);
   const k = Math.max(1, Math.min(20, a.k ?? 8));
-  const idx = ix();
+  ensure();
   // What changed since the last pass, keyword only (fast); vectors follow in the background.
-  if (!idx.running) await pass({ embed: false });
-  const filter = (p: string, _kind: string, ts: string | null) => (!a.kind || kindOf(p) === a.kind) && (!since || (!!ts && ts >= since));
-  const hits = await idx.search(query, { k: Math.min(50, k * 3), filter, snippet: SNIPPET });
-  if (vectorService() && idx.status().pendingVectors) kick(0);
-  const results = hits.map((h) => {
+  if (!running) await pass({ embed: false });
+  type Hit = { path: string; score: number; snippet: string; line: number; ts: string | null; match: string };
+  let hits: Hit[];
+  try {
+    hits = await jobs.call<Hit[]>('search', { name: NAME, opts: opts(), query, k: Math.min(50, k * 3), filter: { kind: a.kind ?? null, since }, snippet: SNIPPET }, 15_000);
+  } catch (e) {
+    throw new MemorySearchError((e as Error).message, (e as { status?: number }).status ?? 502);
+  }
+  if (vectorService() && snap?.pendingVectors) kick(0);
+  const results = await Promise.all(hits.map(async (h) => {
     const kind = kindOf(h.path);
     let extra: ReturnType<typeof factStatus> | null = null;
     let date = h.ts ? h.ts.slice(0, 10) : null;
     if (kind === 'fact') {
       try {
-        const fm = frontMatter(fs.readFileSync(h.path, 'utf8'));
-        extra = factStatus(fm);
+        extra = factStatus(frontMatter(await fs.promises.readFile(h.path, 'utf8')));
         date = extra.valid_from ?? date;
       } catch {
         /* removed since the pass */
       }
     }
     return { file: label(h.path), kind, date, snippet: h.snippet, line: h.line, match: h.match, score: h.score, ...(extra ?? {}) };
-  });
+  }));
   // Current facts first: a superseded one counts half (it is history, still found).
   results.sort((x, y) => (y.score * ('status' in y && y.status === 'superseded' ? 0.5 : 1)) - (x.score * ('status' in x && x.status === 'superseded' ? 0.5 : 1)));
-  const s = idx.status();
+  const s = status().index;
   return {
     query,
     ...(query.length < raw.length ? { query_truncated: true } : {}),

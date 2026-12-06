@@ -71,7 +71,12 @@ test('the password protects the UI; health, public files and agent tokens bypass
   assert.equal(bad.headers.get('set-cookie'), null);
   const health = await fetch(`${BASE}/healthz`);
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: true, agent: null, version: '0.4.13', master: 'stopped' });
+  const hz = (await health.json()) as any;
+  assert.deepEqual({ ok: hz.ok, agent: hz.agent, version: hz.version, master: hz.master }, { ok: true, agent: null, version: '0.4.13', master: 'stopped' });
+  // 0.4.14: the event-loop lag, the jobs process and the state file's last write, from memory.
+  assert.equal(typeof hz.lag.p99Ms, 'number');
+  assert.equal(hz.stateWrite, 'ok');
+  assert.equal(typeof hz.jobs.up, 'boolean');
   assert.equal((await agent('canvas_list')).status, 200);
   // WebAssembly is served as application/wasm (0.4.7: octet-stream made the browser voice compile it without streaming).
   const wasm = await f(`${BASE}/ui/vendor/voice/ort-wasm/ort-wasm-simd-threaded.wasm`);

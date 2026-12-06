@@ -313,6 +313,8 @@ export class Session {
       COLORTERM: 'truecolor',
       // Inline renderer: output scrolls into tmux history, so the Terminal view can show it.
       CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
+      // 0.4.14: an MCP tool call ends at the latest after this (the server's own verb deadlines come first).
+      MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
       ...jailEnv(spec),
       ...extra,

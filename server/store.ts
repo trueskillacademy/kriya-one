@@ -7,6 +7,13 @@ import type { Review } from './review.ts';
 import type { WatchdogState } from './watchdog.ts';
 
 // All durable state: one JSON file (written atomically, debounced) plus the chat log as JSON lines.
+//
+// 0.4.14 (responsiveness): the state file is written asynchronously (a temp file, then a rename), compact, and a
+// failed write never takes the server down: the state stays in memory, the write is retried with back-off and
+// /healthz says `stateWrite: "failing"` (0.4.13 threw from a timer and the server exited). A canvas item's state over
+// SIDE_MIN is kept in its own file, state/canvas-state/<item>.json, written only when that state changes, and
+// state.json holds `{"$stateRef": "<item>.json"}` in its place: a change to one item no longer rewrites every
+// item's history (0.4.13: 69 MB pretty-printed per change, 242–325 ms of main thread each).
 
 export interface InboxItem {
   id: string;
@@ -201,6 +208,11 @@ export const hhmm = (t: number | string | Date) => {
 /** Short, sortable-enough ids: a prefix and 6 random base36 chars. */
 export const newId = (prefix: string) => `${prefix}${crypto.randomBytes(4).readUInt32BE().toString(36).padStart(6, '0').slice(-6)}`;
 
+/** A canvas item's state bigger than this (serialized) lives in its own file. */
+export const SIDE_MIN = 64 * 1024;
+const sideDir = () => path.join(path.dirname(paths.stateFile), 'canvas-state');
+const isItem = (o: any) => !!o && typeof o === 'object' && typeof o.id === 'string' && Array.isArray(o.versions) && typeof o.kind === 'string';
+
 export function atomicWrite(file: string, data: string, mode?: number) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -239,6 +251,19 @@ class Store {
   state: State = empty();
   private chat: ChatMessage[] = [];
   private timer: NodeJS.Timeout | null = null;
+  /** Big canvas states already in their own file (by object: a new state is a new object, canvas.ts). */
+  private side = new WeakMap<object, string>();
+  /** Small canvas states, by object: their size is known, they are not measured again. */
+  private small = new WeakSet<object>();
+  private writing: Promise<void> | null = null;
+  private dirty = false;
+  private gen = 0;
+  private committed = 0;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private retryMs = 1000;
+  private writeErr: { at: string; message: string; failures: number } | null = null;
+  private lastOk: string | null = null;
+  private flushes = 0;
 
   load() {
     const exposed = secureStateFile();
@@ -246,6 +271,18 @@ class Store {
       this.state = { ...empty(), ...JSON.parse(fs.readFileSync(paths.stateFile, 'utf8')) };
     } catch {
       this.state = empty();
+    }
+    // Big canvas states kept in their own files (boot only: sync, like the state file itself).
+    for (const item of this.state.canvas?.items ?? []) {
+      const ref = (item?.state as { $stateRef?: unknown } | undefined)?.$stateRef;
+      if (typeof ref !== 'string' || ref.includes('/') || ref.includes('..')) continue;
+      try {
+        item.state = JSON.parse(fs.readFileSync(path.join(sideDir(), ref), 'utf8'));
+        this.side.set(item.state, ref);
+      } catch (e) {
+        console.error(`upa: canvas item ${item.id}: its state file ${ref} can't be read (${(e as Error).message}); it starts empty`);
+        item.state = {};
+      }
     }
     // SEC1 (0.4.12): up to 0.4.11 state.json was group agent (0664), so every process of the agent user could read
     // every session's bearer token. In the container, the first start on such a file replaces them (the sessions
@@ -286,18 +323,138 @@ class Store {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.flush();
+      void this.flushAsync();
     }, 150);
   }
 
+  /**
+   * The state as JSON, with each big canvas state swapped for a reference to its own file; the side files that are
+   * new or changed come back to be written first.
+   */
+  private serialize(): { json: string; sides: { name: string; text: string }[]; refs: Set<string> } {
+    const sides: { name: string; text: string }[] = [];
+    const refs = new Set<string>();
+    const side = this.side;
+    const small = this.small;
+    const json = JSON.stringify(this.state, function (this: any, key, value) {
+      if (key !== 'state' || !isItem(this) || !value || typeof value !== 'object' || small.has(value)) return value;
+      let name = side.get(value);
+      if (!name) {
+        const text = JSON.stringify(value);
+        if (text.length <= SIDE_MIN) {
+          small.add(value);
+          return value;
+        }
+        name = `${String(this.id).replace(/[^\w-]/g, '_')}.json`;
+        sides.push({ name, text });
+        side.set(value, name);
+      }
+      refs.add(name);
+      return { $stateRef: name };
+    });
+    return { json, sides, refs };
+  }
+
+  private failed(e: unknown) {
+    const failures = (this.writeErr?.failures ?? 0) + 1;
+    this.writeErr = { at: now(), message: (e as Error)?.message ?? String(e), failures };
+    console.error(`upa: saving the state failed (${this.writeErr.message}); it is kept in memory and retried in ${this.retryMs / 1000} s`);
+    if (!this.retryTimer) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.flushAsync();
+      }, this.retryMs);
+      this.retryTimer.unref?.();
+    }
+    this.retryMs = Math.min(this.retryMs * 2, 60_000);
+  }
+
+  private ok() {
+    this.writeErr = null;
+    this.retryMs = 1000;
+    this.lastOk = now();
+  }
+
+  /** The side files no item refers to any more (now and then, after a write). */
+  private async sweepSides(refs: Set<string>) {
+    if (++this.flushes % 20 !== 1) return;
+    const names = await fs.promises.readdir(sideDir()).catch(() => [] as string[]);
+    for (const n of names) if (n.endsWith('.json') && !refs.has(n)) await fs.promises.rm(path.join(sideDir(), n), { force: true }).catch(() => {});
+  }
+
+  /** Save now, asynchronously (the debounced save); a write already running is followed by one more. */
+  flushAsync(): Promise<void> {
+    if (this.writing) {
+      this.dirty = true;
+      return this.writing;
+    }
+    this.writing = (async () => {
+      do {
+        this.dirty = false;
+        const gen = ++this.gen;
+        try {
+          const { json, sides, refs } = this.serialize();
+          if (sides.length) await fs.promises.mkdir(sideDir(), { recursive: true, mode: 0o700 });
+          for (const f of sides) {
+            const tmp = path.join(sideDir(), `.${f.name}.${process.pid}.${gen}.tmp`);
+            await fs.promises.writeFile(tmp, f.text, { mode: 0o600 });
+            await fs.promises.rename(tmp, path.join(sideDir(), f.name));
+          }
+          // 0600: the approvals and every session's bearer token are the server's alone (SEC1; the agent user,
+          // engines included, gets neither: its own session's token comes in its environment).
+          await fs.promises.mkdir(path.dirname(paths.stateFile), { recursive: true });
+          const tmp = `${paths.stateFile}.${process.pid}.${gen}.tmp`;
+          await fs.promises.writeFile(tmp, json, { mode: 0o600 });
+          // A sync flush() since this one started wrote newer state: this older one is dropped.
+          if (this.committed > gen) await fs.promises.rm(tmp, { force: true });
+          else {
+            await fs.promises.rename(tmp, paths.stateFile);
+            this.committed = gen;
+          }
+          this.ok();
+          void this.sweepSides(refs);
+        } catch (e) {
+          // The big states that were not written must be written by the next try.
+          this.side = new WeakMap();
+          this.failed(e);
+          return;
+        }
+      } while (this.dirty);
+    })().finally(() => (this.writing = null));
+    return this.writing;
+  }
+
+  /**
+   * Save now, synchronously (shutdown, and before a session starts on a new token). Never throws: a failure keeps the
+   * state in memory and retries in the background.
+   */
   flush() {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    // 0600: the approvals and every session's bearer token are the server's alone (SEC1; the agent user, engines
-    // included, gets neither: its own session's token comes in its environment).
-    atomicWrite(paths.stateFile, JSON.stringify(this.state, null, 2), 0o600);
+    const gen = ++this.gen;
+    try {
+      const { json, sides } = this.serialize();
+      if (sides.length) fs.mkdirSync(sideDir(), { recursive: true, mode: 0o700 });
+      for (const f of sides) atomicWrite(path.join(sideDir(), f.name), f.text, 0o600);
+      atomicWrite(paths.stateFile, json, 0o600);
+      this.committed = gen;
+      this.ok();
+    } catch (e) {
+      this.side = new WeakMap();
+      this.failed(e);
+    }
+  }
+
+  /** /healthz: whether the state file is being saved ("ok") or not ("failing", the state is in memory only). */
+  writeStatus(): 'ok' | 'failing' {
+    return this.writeErr ? 'failing' : 'ok';
+  }
+
+  /** Settings: the last failure, when saving fails. */
+  writeError() {
+    return this.writeErr ? { ...this.writeErr, lastOk: this.lastOk } : null;
   }
 
   chatMessages(limit = 400) {

@@ -110,13 +110,14 @@ test('index the 30 files; search ranks the right file first for three queries', 
   assert.ok((await idx.search('tomatoes', { folder: path.join(ROOT, 'docs', 'notes') })).every((h) => h.path.includes('/notes/')));
 });
 
-test('nested roots (UPA_FILE_ROOTS=/shared:/shared/docs, as install.sh shares folders): each file walked once', () => {
+test('nested roots (UPA_FILE_ROOTS=/shared:/shared/docs, as install.sh shares folders): each file walked once', async () => {
   const nested = new FileIndex({ db: path.join(TMP, 'state', 'nested.sqlite'), roots: [ROOT, path.join(ROOT, 'docs'), ROOT], service: null });
-  const files = nested.walk().map((f) => f.path);
+  const files = (await nested.walk()).map((f) => f.path);
   assert.equal(files.length, walked);
   assert.equal(new Set(files).size, files.length, 'no file twice');
   const only = new FileIndex({ db: path.join(TMP, 'state', 'nested2.sqlite'), roots: [path.join(ROOT, 'docs')], service: null });
-  assert.ok(only.walk().length > 0 && only.walk().every((f) => f.path.startsWith(path.join(ROOT, 'docs') + path.sep)), 'a root on its own is still walked');
+  const own = await only.walk();
+  assert.ok(own.length > 0 && own.every((f) => f.path.startsWith(path.join(ROOT, 'docs') + path.sep)), 'a root on its own is still walked');
 });
 
 test('EmbeddingGemma prefixes in auto for an embeddinggemma-2 model id', () => {

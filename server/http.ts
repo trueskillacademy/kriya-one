@@ -25,7 +25,9 @@ import { localWork } from './localwork.ts';
 import { refreshVocab, vocabTerms } from './vocab.ts';
 import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
-import { allowedFile, saveUpload, withFiles } from './files.ts';
+import { allowedFile, saveUpload, UploadError, withFiles } from './files.ts';
+import * as jobs from './jobs.ts';
+import * as lag from './lag.ts';
 import * as fileLinks from './filelinks.ts';
 import * as audioRender from './audiorender.ts';
 import * as automations from './automations.ts';
@@ -100,6 +102,21 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+// The master's status for /healthz: the last one read, refreshed in the background when older than 5 s (the very
+// first is waited for, at most 1 s).
+let masterStatus: unknown = null;
+let masterAt = 0;
+let masterReading: Promise<unknown> | null = null;
+async function cachedMaster() {
+  if (!masterReading && Date.now() - masterAt > 5000) {
+    masterReading = masterView()
+      .then((v) => (masterStatus = v.status), () => (masterStatus = null))
+      .finally(() => ((masterAt = Date.now()), (masterReading = null)));
+  }
+  if (!masterAt && masterReading) await Promise.race([masterReading, new Promise((r) => setTimeout(r, 1000))]);
+  return masterStatus;
 }
 
 function json(res: http.ServerResponse, status: number, body: unknown) {
@@ -416,10 +433,13 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
 
-  // Liveness for Docker's health check.
+  // Liveness for Docker's health check, answered from memory (0.4.14): the event-loop lag of the last 60 s, the jobs
+  // process and the state file's last write. The master's status is the last one read (refreshed in the background
+  // at most every 5 s: it costs tmux children, which /healthz no longer waits for). `ok` stays true while the lag is
+  // high (Docker must not flap); `degraded` says so.
   if (p === '/healthz') {
-    const master = await masterView().then((v) => v.status, () => null);
-    return json(res, 200, { ok: true, agent: config.agentId || null, version: config.version, master });
+    const l = lag.view();
+    return json(res, 200, { ok: true, agent: config.agentId || null, version: config.version, master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
   }
 
   // The android-device live view's phone video and input (phonelink.ts): its ticket, no cookie.
@@ -430,7 +450,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const token = req.headers.authorization?.match(/^Bearer\s+(\S+)/i)?.[1];
     if (token ? !deviceForToken(token) : !authed(req)) return json(res, 401, { error: token ? 'unknown or revoked device token' : 'a device token is required' });
     if (Number(req.headers['content-length'] ?? 0) > DEVICE_UPLOAD_LIMIT) throw new HttpError(413, 'file too large (25 MB at most)');
-    const u = saveUpload(String(req.headers['x-filename'] ?? 'file'), await readBody(req, DEVICE_UPLOAD_LIMIT));
+    const u = await saveUpload(String(req.headers['x-filename'] ?? 'file'), await readBody(req, DEVICE_UPLOAD_LIMIT));
     return json(res, 200, { id: u.id, path: u.path, name: u.name, size: u.size });
   }
 
@@ -659,8 +679,17 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     }
   }
   if (p === '/api/upload' && method === 'POST') {
-    const u = saveUpload(String(req.headers['x-filename'] ?? 'file'), await readBody(req, 200 * 1024 * 1024));
-    return json(res, 200, { id: u.id, path: u.path, name: u.name, url: `/files?path=${encodeURIComponent(u.path)}` });
+    // Streamed to the file (0.4.14): never the whole body in memory; over 200 MB is refused from its Content-Length.
+    try {
+      const u = await saveUpload(String(req.headers['x-filename'] ?? 'file'), req, 200 * 1024 * 1024);
+      return json(res, 200, { id: u.id, path: u.path, name: u.name, url: `/files?path=${encodeURIComponent(u.path)}` });
+    } catch (e) {
+      if (e instanceof UploadError) {
+        res.setHeader('connection', 'close');
+        return json(res, e.status, { error: e.message });
+      }
+      throw e;
+    }
   }
   // The watchdog (watchdog.ts): its settings, watches and log for the panel; POST {on, minutes} changes the settings.
   if (p === '/api/about' && method === 'GET') return json(res, 200, await aboutView());

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### The assistant stays responsive
+
+- **Turning off a File search folder no longer freezes the assistant.** The cleanup, the indexing and every search now
+  run in a background process, in small steps. Before, a folder of 25,000 files froze the panel and the assistant for
+  almost 5 minutes (about an hour on very large folders), and again after every restart.
+- **Settings opens at once, even with a very big file index.** It no longer counts through the index on every load,
+  and while File search is off the index isn't opened at all.
+- **Nothing heavy starts right after a restart.** Background indexing waits 2 minutes, and only runs while the
+  assistant isn't busy; it also pauses by itself when the assistant gets slow.
+- **No tool call can hang forever.** Every assistant action has a time limit and ends with a clear message.
+- **Big canvas apps and big uploads no longer slow the assistant down**, and a disk that is full or read-only no
+  longer stops the assistant: it keeps working and says that saving fails.
+- Settings → Version and updates shows how responsive the assistant is (its slowest moment in the last minute) and
+  what runs in the background.
+
+### File search: only the folders you pick
+
+- **File search indexes nothing until you pick folders.** Pick any folder you share with the assistant, for example
+  a Docs or Outputs folder, and leave out a folder inside it if you want: it stays out.
+- **Documents only**: Markdown, text, PDF, Word, CSV and HTML. Code, build and dependency folders are skipped, and
+  `.gitignore` and `.kriyaignore` files are followed.
+- **A big folder asks first**: over 20,000 documents, Kriya counts them and asks before it indexes.
+- A shared drive that isn't mounted is no longer taken out of the index; Settings says it isn't there.
+- **After the update**, File search doesn't index all your shared folders any more: its old index is cleared and
+  Settings asks you to pick the folders to index.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.

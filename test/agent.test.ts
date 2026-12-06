@@ -57,7 +57,12 @@ after(() => {
 
 test('/healthz names the agent', async () => {
   const r = await fetch(`${BASE}/healthz`);
-  assert.deepEqual(await r.json(), { ok: true, agent: AGENT, version: '0.4.13', master: 'stopped' });
+  const hz = (await r.json()) as any;
+  assert.deepEqual({ ok: hz.ok, agent: hz.agent, version: hz.version, master: hz.master }, { ok: true, agent: AGENT, version: '0.4.13', master: 'stopped' });
+  // 0.4.14: the event-loop lag, the jobs process and the state file's last write, from memory.
+  assert.equal(typeof hz.lag.p99Ms, 'number');
+  assert.equal(hz.stateWrite, 'ok');
+  assert.equal(typeof hz.jobs.up, 'boolean');
 });
 
 test('the password comes from the secrets file and the cookie is per agent', async () => {

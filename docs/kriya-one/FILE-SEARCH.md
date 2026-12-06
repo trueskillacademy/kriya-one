@@ -4,7 +4,11 @@ Settings → **Code & files** → **File search**. The assistant finds the user'
 invoice from March") through the user's **own** embedding service. No model ships with Kriya: point it at a service
 you run (Settings → Models & services, kind `embedding`).
 
-**Privacy**: the text of the files in the folders you turn on goes to the embedding service you chose (on your LAN),
+**Nothing is indexed by default (0.4.14).** You pick the folders: any folder inside the folders the assistant can see
+(`UPA_FILE_ROOTS`, `/shared` in the image), e.g. `/shared/company/Docs` or `/shared/Outputs`. Documents only. A
+folder you leave out stays out, also inside a picked one.
+
+**Privacy**: the text of the documents in the folders you pick goes to the embedding service you chose (on your LAN),
 and nowhere else. The index stays in the assistant's own folder (`$UPA_HOME/.one/file-search/index.sqlite`, the
 server's, which the sessions can't change).
 
@@ -24,7 +28,7 @@ Kriya asks for `embeddinggemma-2`.
 | key | values | approval |
 |---|---|---|
 | `files.search` | on / off. Default: off until an embedding service exists, then on | ask (sends file text) |
-| `files.folders` | `{ "<folder>": true/false }` over `UPA_FILE_ROOTS` (`/shared` in the image) | ask |
+| `files.folders` | `{ "<folder>": true / false / null }`: index it, leave it out, forget it. Any folder inside `UPA_FILE_ROOTS`. Default: none | ask |
 | `files.promptStyle` | `auto` (default) / `embeddinggemma` / `none` | none |
 | `files.dims` | `auto` (what the service returns) / 512 / 256 / 128 | none |
 
@@ -33,22 +37,49 @@ card (google/embeddinggemma-2, checked 29 Nov 2026) keeps them, like v1: queries
 documents `title: <file name> | text: …`. Other models get the text as is. Fewer dimensions truncate the vector and
 normalise it again. A change of model, URL, dimensions or prompt style rebuilds the index.
 
+## Folders (0.4.14, FS1)
+
+- **Picked folders only.** Settings → File search → **Add a folder…** browses the folders the assistant can see; *Index
+  this folder* picks one, *Leave this folder out* excludes one (inside a picked folder: it stays out, also when the
+  parent is picked again; the deepest choice around a file decides). *Remove* forgets a choice.
+- **Documents only**: `md markdown mdx txt text rst org pdf docx csv tsv html htm`. No code, no JSON.
+- **Skipped**: `.git`, `node_modules`, `dist`, `build`, `target`, `vendor`, `coverage`, `__pycache__`, virtualenvs,
+  IDE folders and every dot folder and dot file; whatever a `.gitignore` or `.kriyaignore` in the folder (or above it,
+  inside the picked folder) leaves out (the usual gitignore patterns: `*`, `**`, `/anchored`, `folder/`, `!again`).
+- **Caps**: 5 MB per text document, 25 MB per PDF or Word document; per picked folder 100,000 documents or 5 GB (the
+  walk stops there and Settings says so: pick smaller folders inside it).
+- **A big folder asks first.** Picking a folder counts its documents (a dry run in the jobs process, nothing sent
+  anywhere). Over 20,000 (`UPA_FILESEARCH_CONFIRM_ABOVE`) it waits: Settings shows how many and how big, with
+  *Index them* / *Cancel*.
+- **Upgrade from 0.4.13**, which indexed every mapped folder: after the upgrade no folder is picked, the old index is
+  cleared (in the jobs process), File search stays on or off as it was, and Settings says why. Nothing indexes until
+  you pick folders.
+- A picked folder that is not there (a disk or share not mounted), or empty while the index holds more than 1,000 of
+  its documents, is **not purged**: Settings says it is unavailable, and its documents stay until it is back.
+
 ## Index
 
-- One indexer in the server for every session (`server/onefilesearch.ts`, library `tools/file-search/lib/`): a pass
-  30 s after start, then every 30 minutes, and on `file_reindex` / **Reindex now**.
-- Incremental by path + mtime + size; a deleted file (or a folder turned off) leaves the index.
-- Reads text, markdown (chunked by heading), code, csv, json, html (tags, scripts, styles stripped), PDF (`pdftotext`,
+- One indexer for every session, in the server's **jobs process** (0.4.14, `server/jobs.ts` + `server/jobsworker.ts`,
+  library `tools/file-search/lib/`), never in the server's main thread: passes, purges, counts and searches. A pass
+  after the start once the server is calm (not in the first 2 minutes; then only while the event loop's p99 lag is
+  under 50 ms and memory is free), then every 30 minutes (also only when calm), and on `file_reindex` /
+  **Reindex now**. While the server's event loop lags more than 500 ms, background passes pause at their next batch.
+- Incremental by path + mtime + size; a deleted file (or a folder left out) leaves the index, 500 paths per
+  transaction.
+- Counts (documents, chunks, chunks without a vector, documents that failed) are kept in the index's `meta`, changed
+  in the same transaction as the rows: Settings never scans the index (an index from 0.4.13 is counted once, in
+  batches, by its next pass). While File search is off the index is not opened at all; Settings shows the last
+  counts.
+- Reads text, markdown (chunked by heading), csv, html (tags, scripts, styles stripped), PDF (`pdftotext`,
   poppler-utils, in the image) and docx (`word/document.xml`). Chunks of ~1,500 characters with 200 overlap.
-- Skips `.git`, `node_modules`, every dot folder and dot file, binaries, files over 5 MB. A symlink is read only when
-  it points at a file inside a root; symlinked folders are never followed.
+- A symlink is read only when it points at a file inside a picked folder; symlinked folders are never followed.
 - A pass first reads each changed file into chunks and the keyword index (SQLite FTS5); a chunk whose text didn't
   change keeps its vector. Then it embeds the chunks that have no vector yet, 32 inputs per `/v1/embeddings` call; a
   failed batch is retried 3 times with back-off (not on a 4xx other than 408/429). The service down: the pass stops
   and says so; the next one carries on with the chunks still without a vector (keyword search already finds them).
 - Search is hybrid (0.4.12): keyword ranking (FTS5 bm25: names, ids, exact phrases; common English words left out)
-  and brute-force cosine in JS over the vectors kept in memory (~19 ms for 20,000 chunks × 768 on a DGX Spark (GB10)
-  (arm64), so about 0.2 s at 200k chunks; then ~600 MB of vectors at 768 dims: use 256 dims for big folders), merged
+  and brute-force cosine in JS over the vectors (~19 ms for 20,000 chunks × 768 on a DGX Spark (GB10) (arm64)),
+  kept in memory up to 192 MB (`UPA_FILESEARCH_VEC_CACHE_MB`) and read page by page from disk above that, merged
   by reciprocal rank fusion (k = 60; a keyword hit counts 0.5–1.5 by the share of the query's words it has). The
   query is cut to 250 characters (a pasted prompt as a query wrecks recall). The score is that fused score.
 - An index made by 0.4.11 gets its keyword index in the background, 500 chunks at a time (resumable; no row of it is
