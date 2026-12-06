@@ -93,14 +93,42 @@ export function codeToolsCard() {
           : ph && ph !== 'idle' && ph !== 'ready'
             ? h('p', { class: `small ${ph === 'error' ? 'msg err' : ''}`, 'data-gortex': 'progress' }, ph === 'error' ? `gortex: ${g.install.error}` : `${PHASE[ph]}…`)
             : null;
+      // 0.4.14: gortex indexes only the repos picked here (never a worktree, a /tmp checkout or a worker's folder by
+      // itself; a worktree or clone of a picked repo uses its graph). Add: the repo's folder; Remove: its graph goes.
+      const addRepo = (e) => {
+        const form = e.target.closest('form');
+        const input = form.querySelector('input[name=repo-folder]');
+        e.preventDefault();
+        return busy(form.querySelector('button'), async () => {
+          try {
+            const r = await api('/api/one/codetools/repos', { folder: input.value.trim() });
+            input.value = '';
+            reloadRef(r.state);
+            say($m, `${r.folder}: ${r.note}.`, 'ok');
+          } catch (err) {
+            say($m, err.message, 'err');
+          }
+        });
+      };
+      const repoState = (r) => (r.error ? ['warn', r.error] : r.indexed ? (r.stale ? ['', 'indexed, behind HEAD'] : ['ok', 'indexed']) : g.installed ? ['', 'indexing'] : ['', 'waiting for gortex']);
       const repos = g.on
         ? [
-            h('h3', {}, 'Tracked repos'),
+            h('h3', {}, 'Repos gortex indexes'),
+            h('p', { class: 'muted small' }, `Only these: their worktrees and other clones use the same graph, any other folder gets Read/Grep. Never indexed: dependencies and build output (node_modules, vendor, third_party, .venv, dist, build), minified and generated files, lockfiles, what .gitignore leaves out. At most ${g.limits.maxFiles.toLocaleString()} files per repo.`),
             g.repos.length
-              ? h('ul', { class: 'list', 'aria-label': 'Tracked repos' }, g.repos.map((r) => h('li', { 'data-key': r.path }, h('span', { style: 'display:grid;gap:2px;min-width:0' }, h('span', {}, h('b', {}, r.name), ' ', h('span', { class: `pill${r.indexed && !r.stale ? ' ok' : ''}` }, r.indexed ? (r.stale ? 'indexed, behind HEAD' : 'indexed') : 'indexing')), h('code', { class: 'small', style: 'overflow-wrap:anywhere' }, r.path)), h('button', { type: 'button', name: 'untrack', onclick: act('/api/one/codetools/untrack', { folder: r.path }, `Untracked ${r.name}.`) }, 'Untrack'))))
-              : h('p', { class: 'muted small' }, 'None yet: the assistant tracks a repo (code_graph_track) before a coding task in it.'),
+              ? h('ul', { class: 'list', 'aria-label': 'Repos gortex indexes' }, g.repos.map((r) => {
+                  const [cls, text] = repoState(r);
+                  return h('li', { 'data-key': r.path }, h('span', { style: 'display:grid;gap:2px;min-width:0' }, h('span', {}, h('b', {}, r.name), ' ', h('span', { class: `pill${cls ? ` ${cls}` : ''}`, 'data-repo-state': '' }, text), r.by === 'upgrade' ? h('span', { class: 'muted small' }, ' · carried over from 0.4.13') : null), h('code', { class: 'small', style: 'overflow-wrap:anywhere' }, r.path)), h('button', { type: 'button', name: 'untrack', onclick: act('/api/one/codetools/untrack', { folder: r.path }, `${r.name} is no longer indexed.`) }, 'Remove'));
+                }))
+              : h('p', { class: 'muted small' }, 'None yet: add the repos you work on.'),
+            h('form', { class: 'row', onsubmit: addRepo, 'aria-label': 'Add a repo' }, h('input', { name: 'repo-folder', type: 'text', placeholder: '/path/to/repo', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'The repo\'s folder', style: 'flex:1;min-width:12rem' }), h('button', { type: 'submit' }, 'Add repo')),
+            g.dropped?.length ? h('details', {}, h('summary', { class: 'small' }, `${g.dropped.length} folder${g.dropped.length === 1 ? '' : 's'} 0.4.13 tracked by itself, no longer indexed`), h('ul', { class: 'list small' }, g.dropped.map((d) => h('li', {}, h('code', { style: 'overflow-wrap:anywhere' }, d))))) : null,
           ]
         : [];
+      const sv = g.supervisor;
+      const SUP = { up: ['ok', 'running'], starting: ['', 'starting'], backoff: ['warn', 'restarting'], memory: ['warn', 'waiting for memory'], off: ['', 'stopped'] };
+      const [supCls, supText] = SUP[sv?.state] ?? SUP.off;
+      const memLine = g.on && g.installed && sv ? h('p', { class: 'small', 'data-gortex': 'memory' }, `Memory: ${sv.rssMB !== null ? `${sv.rssMB} MB now, ` : ''}${sv.peakMB ? `${sv.peakMB} MB at most, ` : ''}soft limit ${g.limits.goMemLimitMB} MB, stopped and restarted above ${g.limits.maxMB} MB${sv.restarts ? ` · restarted ${sv.restarts}×` : ''}${sv.lastKill ? ` · last stop: ${sv.lastKill}` : ''}${sv.note && sv.state !== 'up' ? ` · ${sv.note}` : ''}.`) : null;
       return [
         h('h2', {}, 'Code tools'),
         h('p', { class: 'muted small' }, 'Tools the assistant and its workers use for code and diagrams. Each is a setting: on, Kriya installs it and the assistant uses it.'),
@@ -114,7 +142,8 @@ export function codeToolsCard() {
           onchange: set((on) => ({ gortex: on })),
         }),
         progress,
-        g.on && g.installed ? h('p', { class: 'small', 'data-gortex': 'status' }, h('span', { class: `pill${g.daemon ? ' ok' : ''}` }, g.daemon ? 'running' : 'stopped'), ` gortex ${g.version} · ${g.arch} · tools: ${g.tools}`) : null,
+        g.on && g.installed ? h('p', { class: 'small', 'data-gortex': 'status' }, h('span', { class: `pill${supCls ? ` ${supCls}` : ''}` }, supText), ` gortex ${g.version} · ${g.arch} · tools: ${g.tools}`) : null,
+        memLine,
         ...repos,
         g.on
           ? choice({ name: 'gortex-embeddings', checked: g.embeddings.on, disabled: !g.embeddings.service && !g.embeddings.on, title: 'Use my embedding service for code search', text: g.embeddings.service ? `gortex sends code snippets to ${g.embeddings.service.label} (${g.embeddings.service.model}) instead of its built-in word vectors.` : 'Needs an embedding service (Models & services).', onchange: set((on) => ({ gortexEmbeddings: on })) })
@@ -171,6 +200,41 @@ export function fileSearchCard() {
             h('label', {}, 'Dimensions', h('select', { name: 'dims', onchange: (e) => post(e.target, { dims: e.target.value === 'auto' ? 'auto' : Number(e.target.value) }, 'Saved: the index is rebuilt.') }, [['auto', 'Auto (what the service gives)'], ['512', '512'], ['256', '256'], ['128', '128']].map(([v, t]) => h('option', { value: v, selected: String(d.dims) === v }, t))))),
           h('p', { class: 'muted small' }, 'Fewer dimensions (Matryoshka) make the index smaller; EmbeddingGemma 2 is close to lossless down to 256. A change rebuilds the index.')),
         $m,
+      ];
+    },
+  });
+}
+
+const n0 = (n) => Math.round(n).toLocaleString();
+const usd = (n) => (n >= 100 ? `$${Math.round(n).toLocaleString()}` : `$${n.toFixed(2)}`);
+
+/**
+ * Settings → Assistant → Code graph savings (0.4.14 GX): what gortex saved, by repo, here and on each joined machine
+ * (its own ledger: GET /api/one/codetools/savings). Dollars at the input price of the model gortex prices against.
+ */
+export function codeGraphSavingsCard() {
+  return liveCard({
+    id: 'gortex-savings',
+    title: 'Code graph savings',
+    load: () => api('/api/one/codetools/savings'),
+    busy: () => false,
+    draw: (d) => {
+      const rows = [
+        ...d.here.byRepo.map((r) => ({ where: 'This Kriya', ...r })),
+        ...d.machines.flatMap((m) => (m.savings ? m.savings.byRepo.map((r) => ({ where: m.label, ...r })) : [])),
+      ].sort((a, b) => b.saved - a.saved);
+      const total = [d.here, ...d.machines.map((m) => m.savings).filter(Boolean)].reduce((t, s) => ({ saved: t.saved + s.total.saved, usd: t.usd + s.total.usd, calls: t.calls + s.total.calls }), { saved: 0, usd: 0, calls: 0 });
+      const errs = [d.here.error, ...d.machines.map((m) => m.error && `${m.label}: ${m.error}`)].filter(Boolean);
+      return [
+        h('h2', {}, 'Code graph savings'),
+        h('p', { class: 'muted small' }, `The tokens the code graph (gortex) saved the assistant and its workers: what it answered instead of whole files, by repo. Dollars at ${d.here.model}'s input price.`),
+        h('p', { 'data-savings': 'total' }, h('b', {}, `${n0(total.saved)} tokens`), ` saved · ${usd(total.usd)} · ${n0(total.calls)} calls`),
+        rows.length
+          ? h('table', { class: 'gx-savings', 'aria-label': 'Savings by repo' },
+              h('thead', {}, h('tr', {}, h('th', {}, 'Repo'), h('th', {}, 'Where'), h('th', { class: 'num' }, 'Tokens saved'), h('th', { class: 'num' }, 'Saved'), h('th', { class: 'num' }, 'Calls'))),
+              h('tbody', {}, rows.map((r) => h('tr', { 'data-key': `${r.where}:${r.repo}` }, h('td', {}, h('b', {}, r.repo), r.path ? h('div', { class: 'muted small', style: 'overflow-wrap:anywhere' }, r.path) : null), h('td', {}, r.where), h('td', { class: 'num' }, n0(r.saved)), h('td', { class: 'num' }, usd(r.usd)), h('td', { class: 'num' }, n0(r.calls))))))
+          : h('p', { class: 'muted small' }, 'Nothing yet: the numbers come once the assistant or a worker has used the code graph.'),
+        errs.length ? h('p', { class: 'small msg err' }, errs.join(' · ')) : null,
       ];
     },
   });

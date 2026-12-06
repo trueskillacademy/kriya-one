@@ -2,7 +2,7 @@
 // #settings/<category>/<card>). The one module that imports every card.
 import { M, S } from './state.js';
 import { brandCard } from './cards/brand.js';
-import { codeToolsCard, fileSearchCard } from './cards/codetools.js';
+import { codeGraphSavingsCard, codeToolsCard, fileSearchCard } from './cards/codetools.js';
 import { vscodeBridgeCard } from './cards/vscodebridge.js';
 import { desktopCard, thisDeviceCard } from './cards/desktop.js';
 import { engineOf } from './cards/engine.js';
@@ -36,6 +36,8 @@ export const SECTIONS = [
       { key: 'brand', title: 'Name and brand', words: 'assistant name business organisation org logo look', make: () => brandCard(null) },
       // 0.4.7: one card (it was Engine and Engines): the engines, the assistant's default among them, what workers use.
       { key: 'engines', title: 'Engines', words: 'engine engines default main model effort claude code codex openai chatgpt antigravity agy gemini google local model ollama sign in sign out usage quota left restart registry signed in account workers default delegate hand off nano banana machines stay free', make: enginesCard },
+      // 0.4.14 GX: what the code graph (gortex) saved, by repo, here and on the joined machines.
+      { key: 'gortex-savings', title: 'Code graph savings', words: 'gortex code graph savings tokens saved dollars cost repo repos machines engines', make: codeGraphSavingsCard },
     ],
   },
   {

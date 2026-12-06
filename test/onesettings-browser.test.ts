@@ -616,7 +616,7 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   // The search finds them.
   await p.goto(`${BASE}/setup`);
   await p.locator('input[name=settings-search]').fill('gortex');
-  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools']);
+  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['gortex-savings', 'codetools']);
   await p.locator('input[name=settings-search]').fill('embeddinggemma');
   assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['filesearch']);
   assert.deepEqual(errors, []);

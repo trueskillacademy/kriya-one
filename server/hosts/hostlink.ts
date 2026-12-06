@@ -75,7 +75,41 @@ export type Caps = {
 
 /** One install or uninstall on a machine (host/harness.go), as it reports it. */
 export type HarnessInstall = { harness: InstallableHarness; version: string | null; action: 'install' | 'uninstall'; state: 'running' | 'done' | 'failed'; method: 'npm' | 'native' | null; bytes: number | null; total: number | null; error: string | null; startedAt: string | null; endedAt: string | null };
-export type HarnessSetup = { node: string | null; npm: boolean; prefix: string; native: boolean; gortex: string | null; installs: HarnessInstall[] };
+export type HarnessSetup = { node: string | null; npm: boolean; prefix: string; native: boolean; gortex: string | null; installs: HarnessInstall[]; gortexSetup?: GortexSetup | null };
+/**
+ * gortex on the machine (host/gortex.go, 0.4.14 GX): installed by Kriya Host (pinned, checksum-checked) or the user's
+ * own; the MCP proxy's argv for the workers' config; its daemon under Kriya Host's supervisor. Absent from an older one.
+ */
+export type GortexSetup = {
+  path: string | null;
+  version: string | null;
+  by: 'kriya' | 'user' | null;
+  pinned: string | null;
+  supported: boolean;
+  install: { state: 'running' | 'done' | 'failed'; version: string | null; bytes: number | null; total: number | null; error: string | null } | null;
+  mcp: string[] | null;
+  daemon: { state: 'off' | 'starting' | 'up' | 'backoff' | 'memory'; pid: number | null; rssMB: number | null; peakMB: number | null; restarts: number; lastKill: string | null } | null;
+};
+
+/** What a machine says about its gortex, cleaned: short plain strings, known states, numbers. */
+export function cleanGortexSetup(raw: any): GortexSetup | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const line = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n) : '');
+  const ver = (v: unknown) => (typeof v === 'string' && /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v) ? v.replace(/^v/, '') : null);
+  const i = raw.install && typeof raw.install === 'object' ? raw.install : null;
+  const d = raw.daemon && typeof raw.daemon === 'object' ? raw.daemon : null;
+  const mcp = Array.isArray(raw.mcp) && raw.mcp.length && raw.mcp.length <= 6 && raw.mcp.every((x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 400 && !/[\u0000-\u001f]/.test(x)) ? (raw.mcp as string[]) : null;
+  return {
+    path: line(raw.path, 400) || null,
+    version: ver(raw.version),
+    by: raw.by === 'kriya' || raw.by === 'user' ? raw.by : null,
+    pinned: ver(raw.pinned),
+    supported: raw.supported === true,
+    install: i ? { state: ['running', 'done', 'failed'].includes(i.state) ? i.state : 'failed', version: ver(i.version), bytes: num(i.bytes), total: num(i.total), error: line(i.error, 400) || null } : null,
+    mcp,
+    daemon: d ? { state: ['off', 'starting', 'up', 'backoff', 'memory'].includes(d.state) ? d.state : 'off', pid: num(d.pid), rssMB: num(d.rssMB), peakMB: num(d.peakMB), restarts: num(d.restarts) ?? 0, lastKill: line(d.lastKill, 200) || null } : null,
+  };
+}
 
 /** One engine a machine reports: signedIn null is unknown (its check didn't answer). */
 export type HostEngine = { id: HostEngineId; label: string; found: boolean; version: string | null; signedIn: boolean | null; login: string | null; models: string[]; efforts: string[]; checkedAt: string | null; sandbox?: boolean; sandboxWhy?: string; by?: 'kriya' | 'user' };
@@ -148,6 +182,7 @@ export function cleanHarnessSetup(raw: any): HarnessSetup | undefined {
     native: raw.native === true,
     gortex: line(raw.gortex, 300) || null,
     installs,
+    ...(raw.gortexSetup ? { gortexSetup: cleanGortexSetup(raw.gortexSetup) } : {}),
   };
 }
 

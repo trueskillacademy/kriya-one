@@ -539,3 +539,9 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 @media (max-width: 560px) { .mc-danger-grid { grid-template-columns: minmax(0, 1fr); } }
 label.mc-g-danger b { color: var(--ts-danger); }
 @media (prefers-reduced-motion: reduce) { li.mc-row, button.guard-btn, button.guard-btn .guard-btn-chev, .mc-manage-cue .icon { transition: none; } button.guard-btn:hover, button.guard-btn:active { transform: none; } }
+/* Settings → Assistant → Code graph savings (cards/codetools.js, 0.4.14). */
+table.gx-savings { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-block: 8px; }
+table.gx-savings th, table.gx-savings td { text-align: start; padding: 6px 8px; border-block-end: 1px solid var(--ts-border); vertical-align: top; }
+table.gx-savings th { color: var(--ts-text-muted); font-weight: 600; }
+table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill.warn { border-color: var(--ts-warning); color: var(--ts-warning); }

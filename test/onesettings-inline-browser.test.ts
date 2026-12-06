@@ -285,7 +285,7 @@ test('the search filters: in the nav on a section’s page, on the home page, on
   await p.waitForSelector('#app[data-view=home]');
   assert.ok(await p.isHidden('input[name=settings-nav-search]'));
   await p.fill('input[name=settings-search]', 'gortex');
-  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools']);
+  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['gortex-savings', 'codetools']);
   assert.ok(await p.isHidden('nav.tiles'));
   // A phone: the search is on the section's page.
   const ph = await signedIn({ phone: true });
