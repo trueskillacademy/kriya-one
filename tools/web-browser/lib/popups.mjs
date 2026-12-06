@@ -470,6 +470,11 @@ export function openersOf(rec, targets, id) {
   return out;
 }
 
+// BR3: what the MCP server does when a pop-up is followed or closed (its own canvas tab, lib/popuptabs.mjs); set by
+// mcp.mjs, which has the agent's token. A failure there never fails the verb.
+export const popupHooks = { opened: null, closed: null };
+const hook = async (name, ...a) => { try { await popupHooks[name]?.(...a); } catch {} };
+
 /** Follow a pop-up / new tab the session's tab opened since it was last looked at. Returns result phrases. */
 export async function followPopups(tab) {
   const notes = [];
@@ -479,6 +484,7 @@ export async function followPopups(tab) {
     await tab.settle(400);
     const info = await tab.info();
     notes.push(`→ opened pop-up "${String(info.title || info.url).slice(0, 80)}"`);
+    await hook('opened', tab, { id: tab.id, title: info.title, url: info.url });
   }
   for (let i = 0; i < 3; i++) {
     const { targetInfos } = await (await browserCdp()).send('Target.getTargets').catch(() => ({ targetInfos: [] }));
@@ -490,6 +496,7 @@ export async function followPopups(tab) {
     await tab.settle(400);
     const info = await tab.info();
     notes.push(`→ opened pop-up "${String(info.title || info.url).slice(0, 80)}"`);
+    await hook('opened', tab, { id: tab.id, title: info.title, url: info.url });
   }
   return notes;
 }
@@ -507,6 +514,11 @@ export async function seenPopups(tab) {
 
 /** The pop-up the session was on closed: back on its opener (Tab.attach does it). Returns result phrases. */
 export async function returnFromPopup(tab) {
+  const back = await returnFrom(tab);
+  if (back.length) await hook('closed', tab);
+  return back;
+}
+async function returnFrom(tab) {
   if (tab.popupNotes.length) return tab.popupNotes.splice(0); // already back (a command found the pop-up gone)
   if (!tab.popupStack?.length) return [];
   const { targetInfos } = await (await browserCdp()).send('Target.getTargets').catch(() => ({ targetInfos: null }));

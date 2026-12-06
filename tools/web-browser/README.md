@@ -379,6 +379,19 @@ default; off with the browser setting `popups: false` (`KRIYA_BROWSER_POPUPS=0`;
   `browser_tabs` still lists and switches tabs (a switch forgets the way back). A pop-up a page opens on its own
   later is followed by the next call.
 
+
+### Each pop-up in its own canvas tab (`lib/popuptabs.mjs`, 1.13.0, BR3)
+
+Off by default. The live view's ⚙ menu has the switch **Each pop-up in its own canvas tab** (`POST /api/popuptabs
+{on}`, kept in `state/popuptabs.json`; it wins over the browser settings `popupTabs`: the org's `browserPopupTabs`,
+`KRIYA_BROWSER_POPUP_TABS=1`). On: a pop-up window or new tab the session follows gets a canvas tab of its own,
+"Pop-up · <title>" (`canvas_open_tool` with state `{session, tab, popup: true}`), a live view pinned to that browser
+tab (`?tab=<id>`: no strip, a "pop-up of session …" line), once per pop-up, and only while the session's own live view
+is on the canvas (browser_show). When the pop-up closes its canvas tab is closed too (`canvas_close`; a view still
+open on it says it closed); browser_close closes them all. The session's own view and the assistant behave as with
+the switch off (BR2: the assistant acts on the pop-up, the strip shows it). The MCP servers open the tabs (they have
+the agent's token).
+
 ## Grounding
 
 1. **A vision grounding service** such as LocateAnything-3B or Holo (GUI/visual grounding, the same LocateAnything-style

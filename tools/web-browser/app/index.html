@@ -24,7 +24,17 @@
   <label class="gsel" id="groundwrap" title="How actions find elements"><span class="glabel">grounding</span><select id="ground" aria-label="Grounding model"><option>…</option></select></label>
   <span id="audio" class="audio" hidden><button id="spk" type="button" class="spk" aria-pressed="false" title="Play the page's sound here">🔇</button><input id="vol" type="range" min="0" max="100" value="80" aria-label="Volume" title="Volume"><span id="audiomsg" class="audiomsg" role="status" hidden>No audio</span></span>
   <button id="ctl" class="ctl" type="button" title="Forward your clicks, scrolling and typing to the browser">Take control</button>
+  <button id="opts" class="opts" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="optsmenu" title="Browser settings">⚙<span class="vh">Browser settings</span></button>
 </header>
+
+<!-- BR3: the web browser's settings for this view: each pop-up / new tab as its own canvas tab (off by default). -->
+<section id="optsmenu" class="optsmenu" aria-label="Browser settings" hidden>
+  <label class="opt"><input id="popuptabs" type="checkbox" role="switch">
+    <span class="otext"><b>Each pop-up in its own canvas tab</b><span>Sign-in, payment and other pop-up windows and new tabs open next to this view as canvas tabs of their own, and close with the pop-up. Off: they show in this view, in its tab strip.</span></span></label>
+</section>
+
+<!-- BR3: this view is one pop-up of the session (its own canvas tab). -->
+<div id="pinbar" class="pinbar" hidden><span class="kind">pop-up</span><span id="pintext">A pop-up of session <b id="pinsess">main</b>: the assistant works here until it closes.</span></div>
 
 <!-- BR2: the session's pages (its own tab + pop-ups it opened), the newest pop-up shown; hidden with one page. -->
 <nav id="tabs" class="tabs" aria-label="Pages of this session" hidden></nav>

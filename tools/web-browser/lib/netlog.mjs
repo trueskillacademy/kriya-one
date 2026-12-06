@@ -219,7 +219,7 @@ export function toHar(entries, { page = '', raw = false } = {}) {
   return {
     log: {
       version: '1.2',
-      creator: { name: 'kriya web-browser', version: '1.12.0', comment: raw ? 'RAW: contains credentials' : 'redacted: cookies, authorization headers and tokens are [REDACTED]' },
+      creator: { name: 'kriya web-browser', version: '1.13.0', comment: raw ? 'RAW: contains credentials' : 'redacted: cookies, authorization headers and tokens are [REDACTED]' },
       pages: [{ startedDateTime: started, id: 'page_1', title: page, pageTimings: {} }],
       entries: entries.map((e) => {
         let q = [];
