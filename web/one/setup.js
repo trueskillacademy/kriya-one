@@ -8,6 +8,7 @@ import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { api } from './core.js';
 import { load, pending, render, S, setStep, step } from './state.js';
 import { $app, busy, h, msg, pwEye, restartNotice, say } from './ui.js';
+import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
 import { vocabCard } from './cards/vocab.js';
@@ -158,6 +159,6 @@ export function renderSetup() {
   }
   const go = (n) => () => (setStep(n), render());
   if (step !== 3) warming = false;
-  const body = [brandCard(go(2)), engineCard(go(3)), warming ? voiceWarmCard(go(4)) : [voiceCard(go(4), () => ((warming = true), render())), vocabCard()], [doneCard(), voiceBackgroundNote()]][Math.max(0, step - 1)];
+  const body = [[themePicker({ setup: true }), brandCard(go(2))], engineCard(go(3)), warming ? voiceWarmCard(go(4)) : [voiceCard(go(4), () => ((warming = true), render())), vocabCard()], [doneCard(), voiceBackgroundNote()]][Math.max(0, step - 1)];
   $app.replaceChildren(...[h('div', {}, h('h1', {}, 'Set up Kriya One'), steps()), ...[body].flat(), step > 1 ? h('div', { class: 'row' }, h('button', { class: 'link', type: 'button', onclick: warming ? () => ((warming = false), unWarm?.(), (unWarm = null), render()) : go(step - 1) }, '← Back')) : null].filter(Boolean));
 }

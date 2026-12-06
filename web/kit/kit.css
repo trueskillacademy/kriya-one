@@ -91,7 +91,7 @@ button.k-chip:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 .k-menu [role^="menuitem"][aria-disabled="true"] { opacity: .5; cursor: default; }
 .k-menu [role^="menuitem"].danger { color: var(--ts-danger); }
 .k-menu .k-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-menu .k-menu-check { width: 16px; flex: none; text-align: center; color: var(--ts-primary); }
+.k-menu .k-menu-check { width: 16px; flex: none; text-align: center; color: var(--ts-primary-text, var(--ts-primary)); }
 .k-menu .k-menu-h { padding: 8px 10px 3px; font: 500 10.5px/1.4 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ts-text-subtle); }
 .k-menu hr { border: 0; border-top: 1px solid var(--ts-border); margin: 4px 2px; }
 @media (pointer: coarse) { .k-menu [role^="menuitem"] { min-height: 44px; } }

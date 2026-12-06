@@ -42,9 +42,9 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 // (0.4.7: Engine is in Engines, the one card for the engines.)
 // (0.4.12, UI1: "Other devices (HTTPS)" is "Open Kriya from other devices".)
 const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
-const SECTIONS = ['assistant', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
+const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', Theme: 'appearance' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>

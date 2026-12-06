@@ -72,7 +72,7 @@ export async function openVsCodePicker({ api, toast, show }) {
  * setTheme). Said when the panel loads and whenever the theme changes; the panel changed last wins.
  */
 export function syncVsCodeTheme(api) {
-  const say = () => api('/api/vscode/theme', { mode: window.TSKit?.mode() ?? 'system' }).catch(() => {});
+  const say = () => api('/api/vscode/theme', { mode: window.TSKit?.scheme?.() ?? window.TSKit?.mode() ?? 'system' }).catch(() => {});
   window.addEventListener('ts-themechange', say);
   void say();
 }

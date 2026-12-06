@@ -2,6 +2,8 @@
 // (and its one-line latest reply), the theme button and the clock.
 import { bridgeTv } from '/ui/clicker.js';
 import { icon } from '/ui/icons.js';
+import { keepTheme, nextTheme, themeOf } from '/ui/themeprefs.js';
+import { api } from '/ui/app/api.js';
 import { $messages, gist, h, time, toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
 
@@ -117,18 +119,17 @@ export function renderTvLine() {
 
 const $theme = document.getElementById('btn-theme');
 function renderTheme() {
-  const m = window.TSKit?.mode() ?? 'system';
-  const label = { system: 'System', light: 'Light', dark: 'Dark' }[m];
-  $theme.replaceChildren(icon({ system: 'monitor', light: 'sun', dark: 'moon' }[m]));
-  $theme.title = `Theme: ${label} (click to switch)`;
-  $theme.setAttribute('aria-label', `Theme: ${label}. Switch theme`);
+  const t = themeOf(window.TSKit?.mode() ?? 'system');
+  $theme.replaceChildren(icon(t.icon));
+  $theme.title = `Theme: ${t.short} (click to switch)`;
+  $theme.setAttribute('aria-label', `Theme: ${t.short}. Switch theme`);
 }
-$theme.onclick = () => {
-  const modes = ['system', 'light', 'dark'];
-  window.TSKit?.setMode(modes[(modes.indexOf(window.TSKit.mode()) + 1) % modes.length]);
-};
+// System → Light → Dark → High-contrast light → High-contrast dark → System (all of them: Settings → Appearance).
+$theme.onclick = () => window.TSKit?.setMode(nextTheme(window.TSKit.mode()));
 window.addEventListener('ts-themechange', renderTheme);
 renderTheme();
+// Kriya One keeps the pick for the user (server/one.ts appearance), so every device and an upgrade keep it.
+keepTheme((theme) => api('/api/one/appearance', { theme }));
 
 const $clock = document.getElementById('clock');
 const tick = () => ($clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
