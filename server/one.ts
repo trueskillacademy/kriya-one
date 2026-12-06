@@ -13,6 +13,7 @@ import * as https from './onehttps.ts';
 import * as oneModels from './onemodels.ts';
 import { postTranscribe } from './asrclient.ts';
 import * as oneServices from './oneservices.ts';
+import * as jailnet from './jailnet.ts';
 import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
@@ -423,6 +424,9 @@ export function init() {
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
   oneServices.init({ read: readOwn, write: writeOwn, effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: fwRestart, closed: (u) => inContainer() && !covered(firewallFor([u]), bootFirewall()), oldVoice: () => state().voice, speechUnused: () => speechUnused() });
+  // JAIL-NET: the command jail lets commands reach the enabled services and the user's extra hosts (jailnet.ts).
+  jailnet.init({ read: readOwn, write: writeOwn, services: oneServices.list });
+  oneServices.onChange(() => jailnet.refresh());
   oneModels.init({ read: readOwn, write: writeOwn });
   // Settings → Engines (0.4.5): the engines signed in here, the machines' engines, workers' defaults per kind of task.
   engineRegistry.init({ read: readOwn, write: writeOwn, models: (id) => engineModels(id) });
@@ -1219,6 +1223,7 @@ async function view() {
     secretsForCommands: commandSecrets(),
     // SEC1: is the command jail on (Settings → Security & logins → Command jail).
     jail: (await import('./jail.ts')).jailStatus(),
+    jailNet: jailnet.view(),
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
@@ -1552,6 +1557,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const b = await ctx.readJson(req);
       try {
         return ctx.json(res, 200, { secretsForCommands: setCommandSecret(b.name, b.on === true) }), true;
+      } catch (e) {
+        throw new OneError((e as Error).message);
+      }
+    }
+    // JAIL-NET: Settings → Security & logins → Command jail → Extra hosts commands may reach (the user's own field).
+    if (p === '/api/one/jail/hosts' && method === 'POST') {
+      try {
+        return jailnet.setExtraHosts((await ctx.readJson(req)).hosts), ctx.json(res, 200, { jailNet: jailnet.view() }), true;
       } catch (e) {
         throw new OneError((e as Error).message);
       }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -148,6 +150,92 @@ func TestProxyRefusesLoopbackOfOthersAndLiterals(t *testing.T) {
 	} {
 		if got := p.allowed(hp); got != want {
 			t.Errorf("%s: %v, want %v", hp, got, want)
+		}
+	}
+}
+
+// JAIL-NET (0.4.14): the user's own saved services and the extra hosts from Settings reach commands through the
+// server's list (KRIYA_JAIL_NET_FILE, the server user's file, read at every command), exactly host:port, IP literals
+// included; everything else stays refused.
+func writeNetFile(t *testing.T, hosts ...string) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "jail-net.json")
+	b := `{"version":1,"hosts":["` + strings.Join(hosts, `","`) + `"]}`
+	if err := os.WriteFile(f, []byte(b), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestNetFileAddsTheSavedServices(t *testing.T) {
+	trustAll := netFileTrusted
+	netFileTrusted = func(os.FileInfo) bool { return true }
+	defer func() { netFileTrusted = trustAll }()
+	p := testPolicy(t)
+	f := writeNetFile(t, "192.168.1.15:8197", "host.docker.internal:8150", "10.10.1.2:8260")
+	pl := resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": f, "KRIYA_JAIL_HOSTS": "192.168.1.20:9000, ollama.lan:11434"})
+	for _, h := range []string{"192.168.1.15:8197", "host.docker.internal:8150", "10.10.1.2:8260", "192.168.1.20:9000", "ollama.lan:11434"} {
+		if !slices.Contains(pl.Hosts, h) {
+			t.Errorf("%s not on the plan's hosts", h)
+		}
+	}
+	// A missing or broken file: the shipped list only, no error.
+	pl = resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": filepath.Join(t.TempDir(), "none.json")})
+	if slices.Contains(pl.Hosts, "192.168.1.15:8197") || !slices.Contains(pl.Hosts, "registry.npmjs.org") {
+		t.Errorf("missing file: %v", pl.Hosts)
+	}
+}
+
+func TestNetFileOnlyTheServersOwn(t *testing.T) {
+	// The real check: a file this (the command's) user owns, or one others may write, is not the server's: ignored.
+	f := writeNetFile(t, "192.168.1.15:8197")
+	fi, _ := os.Stat(f)
+	if netFileTrusted(fi) {
+		t.Errorf("a file of the jailed user itself must not be trusted")
+	}
+	p := testPolicy(t)
+	pl := resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": f})
+	if slices.Contains(pl.Hosts, "192.168.1.15:8197") {
+		t.Errorf("the command's own file opened %v", pl.Hosts)
+	}
+}
+
+func TestProxyAllowsSavedServiceIPPortOnly(t *testing.T) {
+	pl := &Plan{Hosts: []string{"*.npmjs.org", "192.168.1.15:8197", "host.docker.internal:8150", "10.10.1.2", "127.0.0.1:7800", "127.0.0.1:9222"}, DenyPort: map[int]bool{7800: true, 7900: true}}
+	p, err := startProxy(pl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.ln.Close()
+	p.jailedListener = func(port int) bool { return port == 3000 }
+	for hp, want := range map[string]bool{
+		"192.168.1.15:8197": true, "host.docker.internal:8150": true, // the saved services, exactly
+		"192.168.1.15:8198": false, "192.168.1.15:443": false, "192.168.1.16:8197": false, "host.docker.internal:7800": false,
+		"10.10.1.2:443": true, "10.10.1.2:8260": false, // an IP without a port: 443/80 only, like a name
+		"169.254.169.254:80": false, "10.0.0.5:443": false, // not listed: still refused
+		"127.0.0.1:7800": false, "127.0.0.1:9222": false, "localhost:7900": false, // loopback: never from the list
+		"127.0.0.1:3000": true, "registry.npmjs.org:443": true,
+		"[fe80::1]:8197": false,
+	} {
+		if got := p.allowed(hp); got != want {
+			t.Errorf("%s: %v, want %v", hp, got, want)
+		}
+	}
+}
+
+func TestDenyMessageSaysWhereToAddAHost(t *testing.T) {
+	pl := &Plan{DenyPort: map[int]bool{}}
+	p, err := startProxy(pl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.ln.Close()
+	a, b := net.Pipe()
+	go func() { p.deny(b, "10.10.1.2:8260"); b.Close() }()
+	out, _ := io.ReadAll(a)
+	for _, want := range []string{"403", "10.10.1.2:8260", "Settings → Models & services", "are allowed", "Settings → Security & logins → Command jail → Extra hosts"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("deny text lacks %q: %s", want, out)
 		}
 	}
 }

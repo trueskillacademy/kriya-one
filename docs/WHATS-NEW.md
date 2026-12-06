@@ -40,6 +40,9 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Security
 
+- **Commands reach the services you saved** (speech, local models, any kind) at exactly their address and port, with
+  no restart. Settings → Security & logins → Command jail shows the allow-list and has "Extra hosts commands may
+  reach" for anything else.
 - **VS Code's terminal runs in the command jail**: it can't read your sign-ins, keys or the vault.
 - **Patched dependencies** in VS Code in the browser and the image's npm: cross-spawn 7.1.0, undici 7.30.1, ws 8.23.0
   and tar 7.5.24. tar still has 18 High advisories that only tar 8 fixes; neither VS Code in the browser nor npm

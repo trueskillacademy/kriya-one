@@ -443,6 +443,34 @@ async function main() {
       await q.waitForTimeout(400);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-secrets-${theme}.webp`));
     }
+    // 0.4.14 JAIL-NET: the Command jail's "Network for commands": a speech server saved at an address on the LAN (allowed
+    // by itself) and an extra host, light and dark.
+    await post('/api/one/services', { url: 'http://192.168.1.15:8197', kind: 'asr', label: 'Speech-to-text (GPU box)' }).catch((e) => console.log('service:', e.message));
+    await post('/api/one/jail/hosts', { hosts: 'nas.home.lan:5000' }).catch((e) => console.log('jail hosts:', e.message));
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await q.goto(`${BASE}/setup#settings/security/jail`);
+      await q.reload();
+      const net = q.locator('[data-setting=jail] [data-jail-net]');
+      await net.waitFor({ timeout: 30_000 });
+      await q.waitForTimeout(900);
+      await net.locator('h3').scrollIntoViewIfNeeded();
+      await q.evaluate(() => window.scrollBy(0, 160));
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-network-${theme}.webp`));
+    }
+    // 0.4.14: Assistant → Engines → Workers use by default, with an Effort per kind, light and dark.
+    await post('/api/one/engines/settings', { workerDefaults: { coding: { engine: 'claude', model: 'opus', effort: 'high' }, research: { engine: 'claude', model: 'sonnet', effort: 'medium' }, mechanical: { engine: 'claude', model: 'haiku', effort: 'low' } } }).catch((e) => console.log('worker defaults:', e.message));
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await q.goto(`${BASE}/setup#settings/assistant/engines`);
+      await q.reload();
+      const tab = q.locator('[data-setting=engines] [role=tab][data-tab=defaults]');
+      await tab.waitFor({ timeout: 30_000 });
+      await tab.click();
+      await q.waitForTimeout(1200);
+      await q.locator('[data-setting=engines]').scrollIntoViewIfNeeded();
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `engines-worker-effort-${theme}.webp`));
+    }
     // 0.4.14: Settings → Appearance (the theme picker), the chat in the high-contrast themes, Memory → Changes, Code
     // tools (gortex's repos, Web DevTools for workers), Machines with "Most host workers at once", File search with
     // its folder picker; light and dark.

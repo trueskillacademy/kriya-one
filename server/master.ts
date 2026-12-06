@@ -37,6 +37,7 @@ import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReferenc
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
 import { onSetupChanged, setupChanged } from './setupevents.ts';
+import { jailStatus } from './jail.ts';
 
 // The master assistant: one long-lived session in $UPA_HOME/master, on the agent's harness (item 46, harness.ts):
 // Claude Code by default, Claude Code on a local model (local), Codex, or Antigravity (agy). Its inbox is drained into one prompt per
@@ -102,6 +103,23 @@ replies; paperclip attachments reach you in the message itself.`
 reply). Never delete anything outside \`${d}/Trash\`: move it there instead. Other agents may change files here: before
 you overwrite one, check its mtime (\`stat -c %y\`) against when you read it (changed: re-read and merge, or write a new
 file); prefer new files over editing shared ones. Tell workers that write here the same rules.
+
+`;
+}
+
+/**
+ * JAIL-NET (0.4.14): where the command jail's network list is, so a refused connection is not guessed at. Kriya One only,
+ * when the jail runs.
+ */
+export function jailSection(on: boolean): string {
+  if (!on) return '';
+  return `## Network for commands
+
+Commands you and your workers run go through the command jail: they reach the model APIs, package registries and
+GitHub, plus every service saved and on in Settings → Models & services (exactly its host and port). When a command
+can't reach a service (a 403 from the jail), the list is in Settings → Security & logins → Command jail ("Extra hosts
+commands may reach", the setting \`security.jail.extraHosts\`): tell the user, or ask to add it with settings_change
+(they approve). Never invent other settings or ways around the jail.
 
 `;
 }
@@ -322,7 +340,7 @@ your inbox and wake you. When the user is waiting for that result, also \`watch\
 it. \`message_worker\` answers questions and sends corrections; \`stop_worker\` when no longer needed. Do small things
 (a quick answer, a short page) yourself.
 
-${enginesSection({ id: masterHarness, label: agentHarnessLabel(masterHarness, masterModel()), model: masterModel() })}${sharedFolderSection()}${hostWorkersSection(setup ? setup.machines : null)}${watchdogSection()}${workSection(setup)}${playbooksSection()}${automationsSection()}${guardSection()}
+${enginesSection({ id: masterHarness, label: agentHarnessLabel(masterHarness, masterModel()), model: masterModel() })}${sharedFolderSection()}${jailSection(config.mode === 'one' && jailStatus().on)}${hostWorkersSection(setup ? setup.machines : null)}${watchdogSection()}${workSection(setup)}${playbooksSection()}${automationsSection()}${guardSection()}
 ${localModelsSection()}${helpSection()}
 ${config.mode === 'one' ? codeToolsSection() : ''}
 ## Housekeeping

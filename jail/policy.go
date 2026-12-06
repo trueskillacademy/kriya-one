@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const defaultPolicyFile = "/opt/upa/jail/policy.json"
@@ -121,11 +122,14 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 	}
 	if v := env["KRIYA_JAIL_HOSTS"]; v != "" {
 		for _, h := range strings.Split(v, ",") {
-			if h = strings.TrimSpace(h); h != "" {
+			if h = cleanHost(h); h != "" {
 				pl.Hosts = append(pl.Hosts, h)
 			}
 		}
 	}
+	// JAIL-NET (0.4.14): the server's list (the enabled services of Settings → Models & services, Settings → Security
+	// & logins → Command jail → Extra hosts), read at every command, so a change applies to the next command.
+	pl.Hosts = append(pl.Hosts, readNetFile(netFilePath(env))...)
 	for _, port := range p.Net.DenyLocalPorts {
 		pl.DenyPort[port] = true
 	}
@@ -343,4 +347,62 @@ func hostAllowed(hostport string, hosts []string) bool {
 		}
 	}
 	return false
+}
+
+// netFilePath: the server's allow-list file (KRIYA_JAIL_NET_FILE, set by the server; else <UPA_HOME>/state/jail-net.json).
+func netFilePath(env map[string]string) string {
+	if f := env["KRIYA_JAIL_NET_FILE"]; f != "" {
+		return f
+	}
+	if h := env["UPA_HOME"]; h != "" {
+		return filepath.Join(h, "state", "jail-net.json")
+	}
+	return ""
+}
+
+// netFileTrusted: the server user's file, not the jailed user's own and not writable by others (a command, or the
+// engine around it, can't add a host by writing one). state/ is sticky, so the agent user can't replace it either.
+var netFileTrusted = func(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o022 == 0 && int(st.Uid) != os.Getuid()
+}
+
+// readNetFile: {"version":1,"hosts":["192.168.1.15:8197","host.docker.internal:8150","*.example.com"]}; nothing
+// when it is missing, broken, too big or not the server's.
+func readNetFile(f string) []string {
+	if f == "" {
+		return nil
+	}
+	h, err := os.Open(f)
+	if err != nil {
+		return nil
+	}
+	defer h.Close()
+	fi, err := h.Stat()
+	if err != nil || fi.Size() > 64<<10 || !netFileTrusted(fi) {
+		return nil
+	}
+	var nf struct {
+		Hosts []string `json:"hosts"`
+	}
+	if json.NewDecoder(h).Decode(&nf) != nil {
+		return nil
+	}
+	out := []string{}
+	for _, x := range nf.Hosts {
+		if x = cleanHost(x); x != "" && len(out) < 500 {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// cleanHost: a list entry as host, host:port, *.domain or an IPv4 address with or without its port; "" for anything
+// else (a URL, a path, spaces, IPv6).
+func cleanHost(x string) string {
+	x = strings.ToLower(strings.TrimSpace(x))
+	if x == "" || len(x) > 260 || strings.ContainsAny(x, "/[]@ \t?#") || strings.Count(x, ":") > 1 {
+		return ""
+	}
+	return x
 }

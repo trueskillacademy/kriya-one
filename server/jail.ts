@@ -106,6 +106,8 @@ export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus
     CLAUDE_CODE_SHELL: sh,
     KRIYA_JAIL_RW: jailRw(spec).join(':'),
     KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
+    // JAIL-NET: the server's list (saved services, extra hosts), read by kriya-jail at every command (jailnet.ts).
+    KRIYA_JAIL_NET_FILE: path.join(paths.state, 'jail-net.json'),
     ...(process.env.KRIYA_JAIL_NET === 'full' ? { KRIYA_JAIL_NET: 'full' } : {}),
     ...(process.env.KRIYA_JAIL_HOSTS ? { KRIYA_JAIL_HOSTS: process.env.KRIYA_JAIL_HOSTS } : {}),
     ...(pass ? { KRIYA_JAIL_PASS_ENV: pass } : {}),

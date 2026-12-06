@@ -144,6 +144,28 @@ check "can't reach the panel API through the proxy (403)" bash -c "${J[*]@Q} 'cu
 check "can't connect to the panel port directly (Landlock)" bash -c "! ${J[*]@Q} 'exec 3<>/dev/tcp/127.0.0.1/7800 && echo connected' 2>/dev/null | grep -q connected"
 check "unlisted host refused (403 from the jail's proxy)" bash -c "${J[*]@Q} 'curl -s --max-time 10 -o /dev/null -w %{http_code} https://example.com/' 2>/dev/null | grep -q '000\\|403'"
 check "listed host allowed (registry.npmjs.org)" bash -c "${J[*]@Q} 'curl -s --max-time 15 -o /dev/null -w %{http_code} https://registry.npmjs.org/' 2>/dev/null | grep -q 200"
+# JAIL-NET (0.4.14): the services saved in Models & services are allowed, exactly host:port (IP literals too); a disabled
+# one, another port on the same address and the panel stay refused; the Extra hosts setting adds one; the 403 says where.
+SVCIP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$C" | awk '{print $1}')
+ex -d -u upa "$C" node -e 'for (const p of [18197, 18198]) require("http").createServer((q, r) => r.end("SVC" + p)).listen(p, "0.0.0.0")'
+sleep 1
+jcurl() { "${J[@]}" "curl -s --max-time 8 -o /dev/null -w %{http_code} http://$1/" 2>/dev/null; }
+svc() { node_upa "const one = await import('/opt/upa/server/one.ts'); one.init(); const s = await import('/opt/upa/server/oneservices.ts'); const j = await import('/opt/upa/server/jailnet.ts'); $1" >/dev/null 2>&1; }
+check "JAIL-NET: before saving, $SVCIP:18197 refused (403)" bash -c "[ \"\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://$SVCIP:18197/' 2>/dev/null)\" = 403 ]"
+svc "s.upsert({ kind: 'asr', url: 'http://$SVCIP:18197' }, 'user');" || fail "save a service at $SVCIP:18197"
+check "JAIL-NET: the saved service at $SVCIP:18197 allowed (200, no restart)" test "$(jcurl "$SVCIP:18197")" = 200
+check "JAIL-NET: another port on that address refused ($SVCIP:18198)" test "$(jcurl "$SVCIP:18198")" = 403
+check "JAIL-NET: an address nobody saved refused (169.254.169.254)" bash -c "jc=\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://169.254.169.254/' 2>/dev/null); [ \"\$jc\" = 403 ]"
+check "JAIL-NET: the panel still refused with a service saved" bash -c "${J[*]@Q} 'curl -s --max-time 5 -o /dev/null -w %{http_code} http://127.0.0.1:7800/' 2>/dev/null | grep -qx '403\\|000'"
+body=$("${J[@]}" "curl -s --max-time 8 http://$SVCIP:18198/" 2>/dev/null)
+check "JAIL-NET: the 403 names Settings → Security & logins → Command jail → Extra hosts, and the saved services" bash -c "grep -q 'Command jail → Extra hosts' <<<'$body' && grep -q 'Models & services are allowed automatically' <<<'$body'"
+svc "const e = s.list().find((x) => x.url.includes(':18197')); s.setEnabled(e.id, false);" || fail "turn the service off"
+check "JAIL-NET: the service turned off: refused at the next command" test "$(jcurl "$SVCIP:18197")" = 403
+svc "j.setExtraHosts('$SVCIP:18198');" || fail "set the extra hosts"
+check "JAIL-NET: Extra hosts commands may reach ($SVCIP:18198) allowed" test "$(jcurl "$SVCIP:18198")" = 200
+check "JAIL-NET: the list is the server's file (upa 644), the agent user can't change it" bash -c "[ \"\$(docker exec $C stat -c '%U %a' /agent/state/jail-net.json)\" = 'upa 644' ] && ! docker exec -u agent $C sh -c 'echo {} > /agent/state/jail-net.json' 2>/dev/null"
+check "JAIL-NET: a list the agent user writes itself is ignored" bash -c "docker exec -u agent $C sh -c 'echo \"{\\\"hosts\\\":[\\\"$SVCIP:18197\\\"]}\" > /tmp/mine.json'; [ \"\$(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e KRIYA_JAIL_NET_FILE=/tmp/mine.json -e KRIYA_JAIL_RW=/agent/workspaces/job1 $C /opt/upa/jail/bin/bash -c 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://$SVCIP:18197/' 2>/dev/null)\" = 403 ]"
+svc "j.setExtraHosts('');" || true
 check "UDP refused (no DNS tunnel)" bash -c "! ${J[*]@Q} 'exec 3<>/dev/udp/1.1.1.1/53 && echo open' 2>/dev/null | grep -q open"
 check "unix sockets refused (tmux, code-server IPC)" bash -c "! ${J[*]@Q} 'python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect(\\\"/tmp/tmux-1000/upa\\\")\" && echo connected' 2>/dev/null | grep -q connected"
 check "sudo refused inside the jail (no_new_privs)" bash -c "! ${J[*]@Q} 'sudo -n /opt/upa/docker/upa-install list' >/dev/null 2>&1"

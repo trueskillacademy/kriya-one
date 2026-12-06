@@ -119,7 +119,13 @@ const d = (): Deps => {
   if (!deps) throw new Error('oneservices: init() first');
   return deps;
 };
-const save = () => d().write(FILE, reg);
+const listeners: (() => void)[] = [];
+/** Called after every change to the registry is saved (jailnet.ts: the command jail's list follows the services). */
+export const onChange = (fn: () => void) => void listeners.push(fn);
+const save = () => {
+  d().write(FILE, reg);
+  for (const fn of listeners) fn();
+};
 const now = () => new Date().toISOString();
 const eff = (typed: string) => (d().effectiveUrl ?? ((t: string) => new URL(t).toString().replace(/\/+$/, '')))(typed);
 

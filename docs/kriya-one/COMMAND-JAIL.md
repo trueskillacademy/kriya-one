@@ -69,7 +69,7 @@ hide a path socket, and tmux's server socket in /tmp or code-server's IPC socket
 jail; `socketpair` stays); with the network limited also every inet socket but plain TCP.
 
 **Network** (`policy.net.mode`: `allowlist` default, or `full`): the parent's proxy allows CONNECT/HTTP to the listed
-hosts only (model APIs, Kriya, package registries, GitHub; no IP literals), and loopback ports whose listener is a
+hosts only (model APIs, Kriya, package registries, GitHub; an IP literal only when it is listed, below), and loopback ports whose listener is a
 **jailed** process (its environment carries `KRIYA_JAILED=1`, found through /proc: a dev server a command started),
 never the panel's ports, Chromium's debugging port or an engine's own server. Landlock (ABI 4+) lets the
 jail connect by TCP to the proxy port only.
@@ -80,6 +80,19 @@ jail connect by TCP to the proxy port only.
   a jailed process that already holds a socket passed from outside could use it (none are passed); Landlock can't
   filter by destination address, so the proxy is the only way out. Engines (unjailed) keep full network.
 * Kernel without Landlock ABI 4 (< 6.7): network falls back to "full" with the warning.
+
+**The user's own services and extra hosts** (0.4.14): every **enabled** service in Settings → Models & services, of
+any kind (speech, language model, embeddings, image, vision, video, other), is allowed exactly as its `host:port`,
+IP addresses and `host.docker.internal` included: a command can call the speech server or local model the user saved,
+not other ports on that machine or the rest of the LAN. Settings → Security & logins → Command jail → **"Extra hosts
+commands may reach"** adds more (`host`, `host:port`, `*.domain`, an IPv4 address with its port; loopback never); the
+assistant changes it only with the user's approval (`settings_change security.jail.extraHosts`). The card shows the
+effective list: built in, `KRIYA_JAIL_HOSTS` from the container, the services, the extra hosts. The server writes the
+services and the extra hosts to `state/jail-net.json` (its own file, 0644, in the sticky `state/`); `kriya-jail` reads
+it at every command, before Landlock, and ignores it unless the server's user owns it and nobody else can write it, so
+a change applies to the next command and a command can't add a host by writing its own list. An IPv4 literal is
+allowed only when it is on the list; a listed name that resolves to loopback is refused when the proxy connects. A
+refused host gets a 403 that names the place to add it.
 
 **Canary**: `~/.aws/credentials` with fake keys, made by the entrypoint only where there is no `~/.aws` (a marker
 file `~/.aws/.kriya-canary` says so; a user's real `~/.aws` stays hidden), agent-owned, readable by the jail on

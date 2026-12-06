@@ -8,6 +8,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -76,9 +77,11 @@ func (p *proxy) allowed(hp string) bool {
 		}
 		return p.jailedListener(port)
 	}
-	if ip := net.ParseIP(h); ip != nil {
-		return false // literal addresses never (the LAN, metadata services): names on the list only
+	if ip := net.ParseIP(h); ip != nil && ip.To4() == nil {
+		return false // IPv6 literals never
 	}
+	// A name or an IPv4 address on the list (0.4.14: the user's saved services and extra hosts may be IP:port; any
+	// other address, the LAN or a metadata service, stays refused). Loopback never comes from the list (above).
 	return hostAllowed(net.JoinHostPort(h, ps), p.pl.Hosts)
 }
 
@@ -88,7 +91,9 @@ func (p *proxy) deny(c net.Conn, hp string) {
 	}
 	_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"+
 		"Kriya command jail: "+hp+" is not on the network allow-list for commands (model APIs, Kriya, package registries, GitHub). "+
-		"The user can add hosts in Settings, or the assistant can fetch the page with its own web tools.\n")
+		"The services saved in Settings → Models & services are allowed automatically (exactly their host and port). "+
+		"The user can add this host in Settings → Security & logins → Command jail → Extra hosts commands may reach, "+
+		"or the assistant can fetch the page with its own web tools.\n")
 }
 
 func (p *proxy) handle(c net.Conn) {
@@ -109,7 +114,7 @@ func (p *proxy) handle(c net.Conn) {
 			p.deny(c, hp)
 			return
 		}
-		up, err := net.DialTimeout("tcp", hp, 15*time.Second)
+		up, err := dialOut(hp)
 		if err != nil {
 			_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 			return
@@ -131,7 +136,7 @@ func (p *proxy) handle(c net.Conn) {
 		p.deny(c, hp)
 		return
 	}
-	up, err := net.DialTimeout("tcp", hp, 15*time.Second)
+	up, err := dialOut(hp)
 	if err != nil {
 		_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 		return
@@ -212,4 +217,26 @@ func loopbackJailedListener(port int) bool {
 		}
 	}
 	return false
+}
+
+// dialOut: connect to an allowed host:port, but never to this machine's loopback or an unspecified address by way of
+// a name (a listed name that resolves to 127.0.0.1 must not reach the panel's ports; loopback has its own rule).
+func dialOut(hp string) (net.Conn, error) {
+	h, port, err := net.SplitHostPort(hp)
+	if err != nil {
+		return nil, err
+	}
+	if isLoopbackHost(h) {
+		return net.DialTimeout("tcp", hp, 15*time.Second)
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(context.Background(), h)
+	if err != nil || len(ips) == 0 {
+		return nil, fmt.Errorf("no address for %s", h)
+	}
+	for _, ip := range ips {
+		if ip.IP.IsLoopback() || ip.IP.IsUnspecified() {
+			return nil, fmt.Errorf("%s resolves to %s", h, ip.IP)
+		}
+	}
+	return net.DialTimeout("tcp", net.JoinHostPort(ips[0].IP.String(), port), 15*time.Second)
 }

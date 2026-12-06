@@ -38,6 +38,12 @@ on host workers; a Windows installer route without root Docker in WSL.
 
 ### Security and host workers
 
+- **Commands reach the services you saved**: the command jail now allows every enabled service in Settings → Models &
+  services (any kind) at exactly its address and port, IP addresses and `host.docker.internal` included, with no
+  restart; a service you turn off is refused again at the next command. Settings → Security & logins → Command jail
+  has a new field, "Extra hosts commands may reach" (host, host:port, `*.domain` or IP:port; the assistant asks before
+  changing it), and shows the whole allow-list. A refused host's 403 says where to add it. `KRIYA_JAIL_HOSTS` keeps
+  working. Other addresses on your network, and Kriya's own ports, stay refused.
 - **Security: VS Code in the browser no longer carries the vulnerable cross-spawn 7.0.6** (CVE-2026-137198, High, and
   CVE-2026-137199). code-server 4.146.0, the newest release, still bundles it, so the image replaces it with
   cross-spawn 7.1.0, and also its bundled undici (7.30.1) and ws (8.23.0) with their fixed versions. Each replacement
