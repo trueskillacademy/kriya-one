@@ -82,6 +82,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opEngine(c, a)
 	case "harness": // harness.go: install or uninstall a harness (EN1)
 		return opHarness(c, a)
+	case "gortex": // gortex.go: the code graph: install, uninstall, status, track, savings (GX)
+		return opGortex(c, a)
 	case "enginestate":
 		return opEngineState(a)
 	case "guardlog": // sandbox.go: what the guard did for a job (HS1)
