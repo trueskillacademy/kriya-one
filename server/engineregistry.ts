@@ -25,7 +25,8 @@ export type EngineId = engines.EngineId;
 export const TASK_KINDS = ['coding', 'research', 'images', 'mechanical'] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 /** `engine`: claude, codex, agy, local, or (EN1) an open-source engine's id (ossengines.ts; its model is its own). */
-export type WorkerDefault = { engine: EngineId | string; model: string };
+/** effort (0.4.14): absent or "", the engine's default (its 0.4.7 per-engine effort, else the usual); a 0.4.13 file has none. */
+export type WorkerDefault = { engine: EngineId | string; model: string; effort?: string };
 /** Is this a worker default's engine: one of the four, or an open-source engine there is? */
 const workerEngine = (e: unknown): e is string => engines.isEngine(e) || (typeof e === 'string' && !!oss.get(e));
 /** What a worker on an engine runs with when the master names no model or effort (Settings → Engines, an engine opened). */
@@ -96,7 +97,10 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
   const d: Partial<Record<TaskKind, WorkerDefault>> = {};
   for (const k of TASK_KINDS) {
     const v = raw?.workerDefaults?.[k];
-    if (v && engines.isEngine(v.engine)) d[k] = { engine: v.engine, model: typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) ? v.model : '' };
+    if (v && engines.isEngine(v.engine)) {
+      const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : '';
+      d[k] = { engine: v.engine, model: typeof v.model === 'string' && (v.model === '' || MODEL_RE.test(v.model)) ? v.model : '', ...(effort ? { effort } : {}) };
+    }
     // An open-source engine's id is kept as saved (ossengines.ts may load after this: an unknown one is skipped at spawn).
     else if (v && typeof v.engine === 'string' && /^[a-z][a-z0-9-]*·[^\s]{1,120}$/.test(v.engine)) d[k] = { engine: v.engine, model: '' };
   }
@@ -151,7 +155,7 @@ export const nudgeAfter = () => (deps ? conf.nudgeAfter : 0);
 export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown; autoCompactPct?: unknown; autoCompactWorkerPct?: unknown }) {
   const next: Conf = { ...conf, workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults } };
   if (b.workerDefaults !== undefined) {
-    if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model } | null }');
+    if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model, effort? } | null }');
     for (const [k, v] of Object.entries(b.workerDefaults as Record<string, unknown>)) {
       if (!TASK_KINDS.includes(k as TaskKind)) throw new RegistryError(`the task kinds are ${TASK_KINDS.join(', ')}`);
       if (v === null || (v as any)?.engine === '' || (v as any)?.engine === 'own') {
@@ -163,7 +167,10 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
       // An open-source engine's model is its own.
       const model = engines.isEngine(e) ? String((v as any)?.model ?? '').trim() : '';
       if (model && !MODEL_RE.test(model)) throw new RegistryError('the model is a model id like gpt-6.1-sol or gemini-3.8-pro');
-      next.workerDefaults[k as TaskKind] = { engine: e, model };
+      // 0.4.14: the effort for this kind ("" or absent: the engine's default). An open-source engine's effort is its own.
+      const effort = engines.isEngine(e) ? String((v as any)?.effort ?? '').trim() : '';
+      if (effort && !EFFORTS.includes(effort)) throw new RegistryError(`effort is one of ${EFFORTS.join(', ')}, or "" for the engine's default`);
+      next.workerDefaults[k as TaskKind] = { engine: e, model, ...(effort ? { effort } : {}) };
     }
   }
   if (b.engineDefaults !== undefined) {
@@ -214,7 +221,7 @@ export function guessKind(text: string): TaskKind {
  * What a worker runs on when the master names no harness: the user's default for this kind of task, when that engine
  * is signed in here (a default on a signed-out engine is skipped, with why). null: no default for it.
  */
-export function workerDefault(kind: TaskKind | undefined, text: string): { engine: EngineId | string; model: string; kind: TaskKind; skipped?: string } | null {
+export function workerDefault(kind: TaskKind | undefined, text: string): { engine: EngineId | string; model: string; effort?: string; kind: TaskKind; skipped?: string } | null {
   if (!deps) return null;
   const k = kind && TASK_KINDS.includes(kind) ? kind : guessKind(text);
   const d = conf.workerDefaults[k];
@@ -431,7 +438,7 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
         .join('\n')
     : '- (not checked yet: the list fills in a few seconds after the start)';
   const defLabel = (e: string) => (engines.isEngine(e) ? engines.LABEL[e] : oss.get(e) ? `${oss.labelOf(oss.get(e)!)} (\`engine: "${e}"\`)` : e);
-  const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${defLabel(conf.workerDefaults[k]!.engine)}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}`);
+  const defaults = TASK_KINDS.filter((k) => conf.workerDefaults[k]).map((k) => `${KIND_TEXT[k]} → ${defLabel(conf.workerDefaults[k]!.engine)}${conf.workerDefaults[k]!.model ? ` \`${conf.workerDefaults[k]!.model}\`` : ''}${conf.workerDefaults[k]!.effort ? ` (effort ${conf.workerDefaults[k]!.effort})` : ''}`);
   const ossLines = oss.enabled() ? oss.section() : '';
   const perEngine = (Object.entries(conf.engineDefaults) as [EngineId, EngineDefault][]).filter(([id]) => id !== running.id).map(([id, d]) => `${engines.LABEL[id]} → ${[d.model ? `\`${d.model}\`` : null, d.effort ? `effort ${d.effort}` : null].filter(Boolean).join(', ')}`);
   const machines = machineEngines();
@@ -490,11 +497,11 @@ that reaches the limit says so); Claude's shows after a Claude turn (Pro/Max pla
 registerOneSetting({
   key: 'engines.workerDefaults',
   category: 'assistant',
-  title: 'Workers use by default (engine and model per kind of task)',
-  shape: '{ coding|research|images|mechanical: { engine: "claude"|"codex"|"agy"|"local"|"<open-source engine id>", model } | null }',
+  title: 'Workers use by default (engine, model and effort per kind of task)',
+  shape: '{ coding|research|images|mechanical: { engine: "claude"|"codex"|"agy"|"local"|"<open-source engine id>", model, effort?: "low"|"medium"|"high"|"xhigh"|"max"|"" } | null } (effort absent or "": the engine\'s default; an open-source engine: its own model and effort)',
   approval: 'ask',
   get: () => (deps ? conf.workerDefaults : undefined),
-  set: (v) => (setSettings({ workerDefaults: v }), { note: 'spawn_worker uses them when no harness is given' }),
+  set: (v) => (setSettings({ workerDefaults: v }), { note: 'spawn_worker uses them when no harness is given (an effort you pass still wins)' }),
 });
 registerOneSetting({
   key: 'engines.engineDefaults',

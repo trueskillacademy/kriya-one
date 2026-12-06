@@ -252,6 +252,8 @@ export function spawnWorker(a: SpawnArgs) {
   if (ossEngine) return spawnOn(id, folder, a, ossEngine, useDef);
   if (a.harness === 'opencode' || a.harness === 'pi' || a.harness === 'qwen') throw new WorkerError(`${a.harness === 'pi' ? 'Pi' : a.harness === 'qwen' ? 'Qwen Code' : 'OpenCode'} runs on an open-source engine: pass \`engine\` (${engineChoices()})`);
   if (useDef && !a.model && useDef.model) a = { ...a, model: useDef.model };
+  // 0.4.14: the kind's effort, when the master names none (before the engine's own default effort below).
+  if (useDef && !a.effort && useDef.effort) a = { ...a, effort: useDef.effort };
   const harness = (a.harness ?? useDef?.engine ?? workerHarness() ?? config.masterHarness) as HarnessName;
   if (!HARNESSES.includes(harness)) throw new WorkerError(`harness is one of ${HARNESSES.join(', ')}, or an open-source engine's id (${engineChoices()})`);
   // Kriya One 0.4.7: Settings → Engines, an engine opened → the model and effort its workers get when none is named

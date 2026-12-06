@@ -28,6 +28,8 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Memory → Changes**: every change to the assistant's memory, who made it and what changed, with Undo.
 - **No fixed limit on host workers**: set one in Settings → Devices → Machines → "Most host workers at once" if you
   want; over it, new workers wait instead of being refused. A busy worker no longer raises a false "stalled".
+- **An effort per kind of task**: Settings → Assistant → Engines → Workers use by default picks an effort next to the
+  model for coding, research, images and mechanical jobs.
 - Audio files made with "Make this an audio file" land in the Outputs folder again when that folder was made by
   someone else.
 

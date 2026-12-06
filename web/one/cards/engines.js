@@ -279,7 +279,7 @@ export function enginesCard() {
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 
   let form = { sig: '', el: null };
-  const formSig = () => JSON.stringify([oss.engines().map((e) => [e.id, e.label, e.workers, e.status.state]), data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models])]);
+  const formSig = () => JSON.stringify([oss.engines().map((e) => [e.id, e.label, e.workers, e.status.state]), data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models, e.efforts])]);
   const defaultsForm = () => {
     const picks = {};
     const rows = data.kinds.map((k) => {
@@ -289,21 +289,40 @@ export function enginesCard() {
         h('optgroup', { label: 'Signed-in engines' }, data.engines.filter((e) => e.available).map((e) => h('option', { value: e.id, selected: cur?.engine === e.id }, `${e.label}${e.id !== 'local' && e.signedIn === false ? ' (not signed in)' : ''}`))),
         h('optgroup', { label: 'Open-source engines' }, open.length ? open.map((e) => h('option', { value: e.id, selected: cur?.engine === e.id, disabled: !e.workers && cur?.engine !== e.id }, `${e.label}${e.status.state === 'ready' ? '' : ` (${e.status.text})`}`)) : h('option', { disabled: true }, 'none yet: create one in Open source')));
       const $model = h('select', { name: `default-${k}-model`, 'aria-label': `${KIND[k][0]}: model` });
+      // 0.4.14: the effort for this kind; the list is what the chosen engine supports ("": the engine's default).
+      const $effort = h('select', { name: `default-${k}-effort`, 'aria-label': `${KIND[k][0]}: effort` });
+      const fillEffort = () => {
+        const o = open.find((x) => x.id === $engine.value);
+        const e = data.engines.find((x) => x.id === $engine.value);
+        // An open-source engine's effort is its own; Antigravity's model ids may carry theirs (gemini-4-hydrogen-low).
+        const own = o ? 'set by the engine' : e?.id === 'agy' && ownEffort($model.value) ? `${ownEffort($model.value)} (set by the model)` : null;
+        if (own || !e) return void ($effort.replaceChildren(h('option', { value: '' }, own ?? '—')), ($effort.disabled = true));
+        const list = e.efforts?.length ? e.efforts : E.efforts;
+        const want = $effort.dataset.picked ?? (cur?.engine === e.id ? cur.effort ?? '' : '');
+        const opts = [h('option', { value: '' }, 'Engine default'), ...list.map((x) => h('option', { value: x, selected: want === x }, x))];
+        if (want && !list.includes(want)) opts.push(h('option', { value: want, selected: true }, `${want} (not offered by ${e.label})`));
+        $effort.replaceChildren(...opts);
+        $effort.disabled = false;
+      };
+      $effort.addEventListener('change', () => ($effort.dataset.picked = $effort.value));
       const fill = () => {
         const o = open.find((x) => x.id === $engine.value);
         // An open-source engine's model is its own.
-        if (o) return void ($model.replaceChildren(h('option', { value: '' }, `${o.modelId} (set by the engine)`)), ($model.disabled = true));
+        if (o) return void ($model.replaceChildren(h('option', { value: '' }, `${o.modelId} (set by the engine)`)), ($model.disabled = true), fillEffort());
         const e = data.engines.find((x) => x.id === $engine.value);
         const list = e ? e.models : [];
         const opts = [h('option', { value: '' }, e ? 'Its default model' : '—'), ...list.filter((x) => x.id).map((x) => h('option', { value: x.id, selected: cur?.engine === e?.id && cur?.model === x.id }, x.label || x.id))];
         if (cur?.engine === e?.id && cur?.model && !list.some((x) => x.id === cur.model)) opts.push(h('option', { value: cur.model, selected: true }, cur.model));
         $model.replaceChildren(...opts);
         $model.disabled = !e;
+        fillEffort();
       };
-      $engine.addEventListener('change', fill);
+      // Another engine: its own effort list, from "Engine default" again.
+      $engine.addEventListener('change', () => (delete $effort.dataset.picked, fill()));
+      $model.addEventListener('change', fillEffort);
       fill();
-      picks[k] = () => ($engine.value ? { engine: $engine.value, model: $model.value } : null);
-      return h('div', { class: 'grid2 align-start', 'data-default-kind': k }, h('label', {}, h('span', {}, KIND[k][0], ' ', h('span', { class: 'muted', style: 'font-weight:400' }, `(${KIND[k][1]})`)), $engine), h('label', {}, 'Model', $model));
+      picks[k] = () => ($engine.value ? { engine: $engine.value, model: $model.value, effort: $effort.disabled ? '' : $effort.value } : null);
+      return h('div', { class: 'grid2 align-start', 'data-default-kind': k }, h('label', {}, h('span', {}, KIND[k][0], ' ', h('span', { class: 'muted', style: 'font-weight:400' }, `(${KIND[k][1]})`)), $engine), h('div', { class: 'grid2 align-start' }, h('label', {}, 'Model', $model), h('label', {}, 'Effort', $effort)));
     });
     const on0 = data.settings.nudgeAfter > 0;
     const $nudge = h('input', { type: 'number', min: '1', max: '200', step: '1', name: 'nudge-after', value: String(on0 ? data.settings.nudgeAfter : data.nudgeDefault), style: 'max-width:8em', 'aria-label': 'Tool calls before the reminder', disabled: !on0 });
@@ -338,7 +357,7 @@ export function enginesCard() {
         },
       },
       h('h3', {}, 'Workers use by default'),
-      h('p', { class: 'muted small' }, 'What a worker runs on when the assistant doesn’t name an engine, per kind of task. “Hand this to Codex” still goes where you say. Open-source engines are listed with the signed-in ones; a default on an engine that isn’t signed in or ready is skipped (the worker runs on the assistant’s own engine). The model and effort a worker gets on an engine: open that engine in the Engines tab.'),
+      h('p', { class: 'muted small' }, 'What a worker runs on when the assistant doesn’t name an engine, per kind of task. “Hand this to Codex” still goes where you say. Open-source engines are listed with the signed-in ones; a default on an engine that isn’t signed in or ready is skipped (the worker runs on the assistant’s own engine). Effort “Engine default” is what that engine gives its workers: open the engine in the Engines tab to set it.'),
       ...rows,
       h('h3', {}, 'In the worker engine picker'),
       h('p', { class: 'muted small' }, 'What the assistant (spawn_worker, list_engines) can pick from: every signed-in engine and every open-source engine with “Use for workers” on. Not ready ones are listed with why.'),

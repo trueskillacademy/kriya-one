@@ -67,6 +67,9 @@ on host workers; a Windows installer route without root Docker in WSL.
 - **A message to a busy host worker no longer brings a false "stalled" alert.** When the worker was busy on work of its
   own, the message waited, then the assistant was told the worker had stalled ("session not ready") while it went on
   working. Now the message simply waits until the worker is ready.
+- **An effort per kind of task for workers.** Settings → Assistant → Engines → Workers use by default now has an
+  Effort next to Model for coding, research, images and mechanical jobs, listing only what that engine supports.
+  "Engine default" (what an update from 0.4.13 starts with) keeps the engine's own; an effort the assistant names wins.
 - **docs/LICENSES-IN-IMAGE.md says the right version again** (it said 0.4.12 in 0.4.13; the package list was the same).
   A release can no longer be tagged with that page from another version.
 

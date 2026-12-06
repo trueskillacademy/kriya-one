@@ -84,6 +84,37 @@ test('Workers use by default: validated, saved, and skipped on an engine that is
   assert.equal(reg.settings().workerDefaults.coding?.engine, 'codex');
 });
 
+test('0.4.14: an effort per kind of task: validated, saved, read back; a 0.4.13 file (no effort) reads as the engine default', async () => {
+  const { oneSetting } = await import('../server/onesettingsreg.ts');
+  const before = structuredClone(files.get('engines.json'));
+  assert.throws(() => reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: '', effort: 'huge' } } }), /effort is one of/);
+  reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, mechanical: { engine: 'local', model: '', effort: 'low' }, research: { engine: 'agy', model: '', effort: '' } } });
+  const saved = files.get('engines.json') as any;
+  assert.deepEqual(saved.workerDefaults.coding, { engine: 'codex', model: 'gpt-6.1-sol', effort: 'high' });
+  assert.deepEqual(saved.workerDefaults.mechanical, { engine: 'local', model: '', effort: 'low' });
+  assert.deepEqual(saved.workerDefaults.research, { engine: 'agy', model: '' }, 'no effort: the engine default, nothing saved for it');
+  assert.equal(reg.workerDefault('coding', '')?.effort, 'high');
+  // settings_change (the assistant, after the user's approval) takes the same shape, and its shape text says so.
+  const s = oneSetting('engines.workerDefaults')!;
+  assert.match(s.shape, /effort/);
+  await s.set!({ images: { engine: 'agy', model: '', effort: 'medium' } });
+  assert.deepEqual((s.get() as any).images, { engine: 'agy', model: '', effort: 'medium' });
+  assert.deepEqual((s.get() as any).coding, { engine: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, 'a partial change keeps the rest');
+  // After a restart.
+  reg.init({ read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n, d) => void files.set(n, d), models: () => [] });
+  assert.equal(reg.settings().workerDefaults.coding?.effort, 'high');
+  assert.equal(reg.settings().workerDefaults.images?.effort, 'medium');
+  // A 0.4.13 engines.json: { engine, model } only; and a hand-edited bad effort is dropped, not fatal.
+  files.set('engines.json', { workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol' }, research: { engine: 'agy', model: '', effort: 'turbo' } }, engineDefaults: {}, nudgeAfter: 12 });
+  reg.init({ read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n, d) => void files.set(n, d), models: () => [] });
+  assert.deepEqual(reg.settings().workerDefaults.coding, { engine: 'codex', model: 'gpt-6.1-sol' });
+  assert.deepEqual(reg.settings().workerDefaults.research, { engine: 'agy', model: '' });
+  assert.equal(reg.workerDefault('coding', '')?.effort, undefined);
+  // Back to what the tests after this one expect.
+  files.set('engines.json', before);
+  reg.init({ read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n, d) => void files.set(n, d), models: () => [] });
+});
+
 test('0.4.7: the model and effort per engine, validated and saved; a Local model keeps only its effort', () => {
   assert.throws(() => reg.setSettings({ engineDefaults: { gpt: { model: 'x' } } }), /engine is/);
   assert.throws(() => reg.setSettings({ engineDefaults: { codex: { model: 'bad model;' } } }), /model id/);

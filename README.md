@@ -36,7 +36,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 - **Web DevTools for workers** (Settings → Code & files → Code tools, off by default): workers that build a web app get Chrome DevTools on a clean test browser of their own, with no logins and no access to your browser or vault.
 - **Memory → Changes**: every change to the assistant's memory, who made it and what changed, with Undo.
 - **No fixed limit on host workers**: set one in Settings → Devices → Machines → "Most host workers at once" if you want; over it, new workers wait instead of being refused. A busy worker no longer raises a false "stalled".
-- **Themes**: Kriya One follows your computer's light or dark setting, or pick Light, Dark, High-contrast light or High-contrast dark in Settings → Appearance. Your pick is kept for you on every device, and the chat's small labels are easier to read.
+- **An effort per kind of task**: Settings → Assistant → Engines → Workers use by default picks an effort next to the model for coding, research, images and mechanical jobs.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 

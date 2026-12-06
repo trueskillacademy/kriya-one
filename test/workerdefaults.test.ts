@@ -78,6 +78,20 @@ test('0.4.7: the model and effort per engine (Settings → Engines, an engine op
   reg.setSettings({ engineDefaults: { codex: null, claude: null } });
 });
 
+test('0.4.14: the kind\'s effort when the assistant names none; an explicit effort wins; the kind\'s effort before the engine\'s', async () => {
+  reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh' }, research: { engine: 'codex', model: '' } }, engineDefaults: { codex: { model: '', effort: 'low' } } });
+  const a = workers.spawnWorker({ name: 'effort1', task: 'Build a racing game', kind: 'coding', folder: path.join(HOME, 'ws', 'effort1') }) as any;
+  assert.equal(a.harness, 'codex');
+  assert.equal(a.effort, 'xhigh', 'the kind\'s default effort');
+  const b = workers.spawnWorker({ name: 'effort2', task: 'Build a racing game', kind: 'coding', effort: 'medium', folder: path.join(HOME, 'ws', 'effort2') }) as any;
+  assert.equal(b.effort, 'medium', 'an explicit effort wins');
+  // A kind without an effort: the engine's default effort (0.4.7), as before.
+  const c = workers.spawnWorker({ name: 'effort3', task: 'Research e-bikes', kind: 'research', folder: path.join(HOME, 'ws', 'effort3') }) as any;
+  assert.equal(c.harness, 'codex');
+  assert.equal(c.effort, 'low');
+  reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol' }, research: null }, engineDefaults: { codex: null } });
+});
+
 test('a default on an engine that is not signed in here is skipped, with a note', async () => {
   fs.rmSync(path.join(CODEX, 'auth.json'));
   await reg.refresh('test');
