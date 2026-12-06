@@ -10,6 +10,26 @@
 #                   resolved once, here)
 set -euo pipefail
 PORTS="${UPA_HOST_PORTS:-8809}"
+
+# The web-devtools test browser (DT1: the user kriya-devtools, tools/web-devtools) reaches loopback only, whatever
+# the rest of this file allows: the dev server of the app under test, never another machine, the host, the internet,
+# nor Kriya's own panel and canvas ports. Chromium is told the same (tools/web-devtools/lib/policy.mjs); this is the
+# kernel's half. Set even with UPA_HOST_PORTS=all.
+devtools_rules() {
+  local t="$1" port
+  id kriya-devtools >/dev/null 2>&1 || return 0
+  command -v "$t" >/dev/null && "$t" -S OUTPUT >/dev/null 2>&1 || return 0
+  "$t" -N KRIYA_DEVTOOLS_OUT 2>/dev/null || "$t" -F KRIYA_DEVTOOLS_OUT
+  "$t" -C OUTPUT -m owner --uid-owner kriya-devtools -j KRIYA_DEVTOOLS_OUT 2>/dev/null \
+    || "$t" -I OUTPUT -m owner --uid-owner kriya-devtools -j KRIYA_DEVTOOLS_OUT
+  for port in "${UPA_PORT:-7800}" 7900; do "$t" -A KRIYA_DEVTOOLS_OUT -o lo -p tcp --dport "$port" -j REJECT; done
+  "$t" -A KRIYA_DEVTOOLS_OUT -o lo -j RETURN
+  "$t" -A KRIYA_DEVTOOLS_OUT -j REJECT
+}
+devtools_rules iptables && devtools_rules ip6tables \
+  && { id kriya-devtools >/dev/null 2>&1 && echo "[upa] firewall: the web-devtools test browser reaches loopback only" >&2; true; } \
+  || echo "[upa] firewall: couldn't limit the web-devtools test browser (Chromium still opens loopback pages only)" >&2
+
 [ "$PORTS" = all ] && { echo "[upa] firewall: off (UPA_HOST_PORTS=all)" >&2; exit 0; }
 if ! command -v iptables >/dev/null || ! iptables -S OUTPUT >/dev/null 2>&1; then
   echo "[upa] firewall: iptables unavailable (missing NET_ADMIN?); host access is NOT restricted" >&2

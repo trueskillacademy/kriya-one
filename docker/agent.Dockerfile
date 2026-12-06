@@ -84,11 +84,15 @@ RUN if [ "$WITH_AGY" = 1 ]; then \
       && rm /tmp/agy.tgz && agy --version; \
     fi
 
-# Chromium for the tools that drive or render pages (web-browser, file-downloader): $CHROMIUM_PATH. Playwright's folder
+# Chromium for the tools that drive or render pages (web-browser, file-downloader): $CHROMIUM_PATH. The same install
+# brings Playwright's headless shell (no process-singleton socket, so it runs in the command jail): the web-devtools
+# test browser's, /usr/local/bin/chromium-headless-shell. Playwright's folder
 # is chrome-linux-arm64 on arm64 and chrome-linux64 on amd64; code must use CHROMIUM_PATH, not the folder name.
 RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0 npx playwright@${PLAYWRIGHT_VERSION} install --with-deps chromium \
  && chrome="$(find /opt/ms-playwright -path '*/chromium-*/chrome-linux*/chrome' -type f | head -1)" \
  && test -x "$chrome" && ln -s "$chrome" /usr/local/bin/chromium \
+ && shell="$(find /opt/ms-playwright -path '*/chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell' -type f | head -1)" \
+ && test -x "$shell" && ln -s "$shell" /usr/local/bin/chromium-headless-shell \
  && chmod -R a+rX /opt/ms-playwright && rm -rf /var/lib/apt/lists/*
 ENV CHROMIUM_PATH=/usr/local/bin/chromium
 
@@ -119,11 +123,17 @@ ARG SERVER_UID=990
 # debugging port, only a pipe held by the broker. `agent` may start exactly that broker as it (no environment, no
 # shell); docker/browser-user moves a 0.4.11 profile over on start.
 ARG BROWSER_UID=991
+# `kriya-devtools` (DEVTOOLS_UID, a group of its own: NOT in group agent) runs the web-devtools test browser (DT1,
+# tools/web-devtools: Google's chrome-devtools-mcp and a throwaway Chromium) in the jail with its own policy, so it
+# reads none of the agent's files, the vault or the web browser's profile; docker/upa-firewall lets it reach loopback
+# only. `agent` may start exactly bin/kriya-devtoolsd as it (sudo resets the environment; the script sets the rest).
+ARG DEVTOOLS_UID=992
 RUN (userdel -r ubuntu 2>/dev/null || true) \
  && groupadd -g ${AGENT_GID} agent \
  && useradd -m -u ${AGENT_UID} -g ${AGENT_GID} -s /bin/bash agent \
  && useradd -r -M -d /home/agent -u ${SERVER_UID} -g ${AGENT_GID} -s /usr/sbin/nologin upa \
  && useradd -r -M -d /var/lib/kriya-browser -u ${BROWSER_UID} -g ${AGENT_GID} -s /usr/sbin/nologin kriya-browser \
+ && useradd -r -M -d /var/lib/kriya-devtools -u ${DEVTOOLS_UID} -U -s /usr/sbin/nologin kriya-devtools \
  && printf '%s\n' \
       'agent ALL=(root) NOPASSWD: /opt/upa/docker/upa-install apt *, /usr/local/bin/upa-install apt *, /opt/upa/docker/upa-install list, /usr/local/bin/upa-install list' \
       > /etc/sudoers.d/upa-install \
@@ -135,15 +145,20 @@ RUN (userdel -r ubuntu 2>/dev/null || true) \
       'Defaults>kriya-browser !use_pty, !lecture, !pam_session, !syslog, env_reset' \
       'agent ALL=(kriya-browser) NOPASSWD: /opt/upa/tools/web-browser/bin/kriya-browserd' \
       > /etc/sudoers.d/kriya-browser \
- && chmod 440 /etc/sudoers.d/upa-install /etc/sudoers.d/upa-server /etc/sudoers.d/kriya-browser \
+ && printf '%s\n' \
+      'Defaults>kriya-devtools !use_pty, !lecture, !pam_session, !syslog, env_reset' \
+      'agent ALL=(kriya-devtools) NOPASSWD: /opt/upa/tools/web-devtools/bin/kriya-devtoolsd' \
+      > /etc/sudoers.d/kriya-devtools \
+ && chmod 440 /etc/sudoers.d/upa-install /etc/sudoers.d/upa-server /etc/sudoers.d/kriya-browser /etc/sudoers.d/kriya-devtools \
  && visudo -c \
  && install -d -o upa -g root -m 0700 /run/upa \
  && install -d -o kriya-browser -g ${AGENT_GID} -m 0750 /var/lib/kriya-browser \
+ && install -d -o kriya-devtools -g kriya-devtools -m 0711 /var/lib/kriya-devtools \
  && chown upa:root /run && chmod 0700 /run
 
 COPY --from=deps /opt/upa/node_modules /opt/upa/node_modules
 COPY . /opt/upa
-RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/docker/browser-user /opt/upa/tools/web-browser/bin/kriya-browserd /opt/upa/bin/* \
+RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/docker/browser-user /opt/upa/tools/web-browser/bin/kriya-browserd /opt/upa/tools/web-devtools/bin/kriya-devtoolsd /opt/upa/bin/* \
  && ln -s /opt/upa/docker/upa-install /usr/local/bin/upa-install \
  && ln -s /opt/upa/bin/upa /usr/local/bin/upa
 

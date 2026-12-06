@@ -19,7 +19,7 @@
     "test:failed": "node scripts/test.mjs --failed",
     "coverage": "node scripts/coverage.mjs run",
     "ci:local": "node scripts/ci-local.mjs",
-    "test:image": "node --test test/image/session-uid.image.ts test/image/browser-engine.image.ts test/image/tools-start.image.ts",
+    "test:image": "node --test test/image/session-uid.image.ts test/image/browser-engine.image.ts test/image/tools-start.image.ts test/image/web-devtools.image.ts",
     "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/release-identity.mjs --check && node scripts/release-notes.mjs --check",
     "release-notes": "node scripts/release-notes.mjs",
     "check": "npm run lint",
@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "chrome-devtools-mcp": "1.15.0",
     "marked": "^18.1.1",
     "playwright-core": "^1.64.1",
     "zod": "^4.6.7"

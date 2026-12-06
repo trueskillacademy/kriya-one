@@ -606,6 +606,24 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   assert.equal(await p.locator('#codetools input[name=graphviz]').isChecked(), false, 'saved');
   await p.locator('#codetools input[name=graphviz]').check();
   await p.waitForSelector('#codetools .msg.ok');
+  // DT1: Web DevTools for workers, off by default (a 0.4.13 codetools.json has no devtools key), the user's switch.
+  const dt = p.locator('#codetools input[name=devtools]');
+  assert.equal(await dt.isChecked(), false, 'Web DevTools off by default');
+  const ct = (await p.textContent('#codetools'))!;
+  for (const re of [/chrome-devtools-mcp 1\.15\.0 \(Google, Apache-2\.0\)/, /clean test browser/, /never sees your web browser, its profile or the vault/, /never the master/]) assert.match(ct, re);
+  await dt.check();
+  await p.waitForSelector('#codetools .msg.ok:has-text("on for workers")');
+  await p.reload();
+  await p.locator('#codetools input[name=devtools]').waitFor();
+  assert.equal(await p.locator('#codetools input[name=devtools]').isChecked(), true, 'saved');
+  for (const dark of SHOTS ? [false, true] : []) {
+    await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+    await p.waitForTimeout(300);
+    await p.locator('#codetools').screenshot({ path: path.join(SHOTS, `card-codetools-devtools-${dark ? 'dark' : 'light'}.png`) });
+  }
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.locator('#codetools input[name=devtools]').uncheck();
+  await p.waitForSelector('#codetools .msg.ok:has-text("is off")');
   // File search: off, no service, the privacy line, Reindex disabled.
   await p.waitForSelector('#filesearch [data-files=privacy]');
   assert.equal(await p.locator('#filesearch input[name=files-on]').isChecked(), false);
@@ -616,6 +634,8 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   // The search finds them.
   await p.goto(`${BASE}/setup`);
   await p.locator('input[name=settings-search]').fill('gortex');
+  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools']);
+  await p.locator('input[name=settings-search]').fill('lighthouse');
   assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools']);
   await p.locator('input[name=settings-search]').fill('embeddinggemma');
   assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['filesearch']);

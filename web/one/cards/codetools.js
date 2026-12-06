@@ -1,4 +1,4 @@
-// Kriya One settings → Code & files (workstream D): the Code tools card (Graphviz, gortex: server/onecodetools.ts,
+// Kriya One settings → Code & files (workstream D): the Code tools card (Graphviz, Web DevTools, gortex: server/onecodetools.ts,
 // /api/one/codetools*) and the File search card (server/onefilesearch.ts, /api/one/files*). Each card loads its own
 // data and refreshes itself while something runs (a download, an index pass).
 import { confirm } from '../../kit/kit.js';
@@ -114,6 +114,13 @@ export function codeToolsCard() {
           onchange: set((on) => ({ gortex: on })),
         }),
         progress,
+        choice({
+          name: 'devtools',
+          checked: d.devtools?.mode === 'workers',
+          title: 'Web DevTools for workers',
+          text: `Workers building or checking a web app get Chrome DevTools on a clean test browser of its own: chrome-devtools-mcp ${d.devtools?.version ?? ''} (Google, Apache-2.0), in this image. Performance traces (LCP, CLS), console errors, network requests, Lighthouse, slow CPU, network and phone emulation, on pages of this machine only (their dev server). It has no logins, never sees your web browser, its profile or the vault, and runs as its own user in the command jail. Workers only, never the master (its ~30 tools would cost every chat tokens).`,
+          onchange: set((on) => ({ devtools: on ? 'workers' : 'off' })),
+        }),
         g.on && g.installed ? h('p', { class: 'small', 'data-gortex': 'status' }, h('span', { class: `pill${g.daemon ? ' ok' : ''}` }, g.daemon ? 'running' : 'stopped'), ` gortex ${g.version} · ${g.arch} · tools: ${g.tools}`) : null,
         ...repos,
         g.on
