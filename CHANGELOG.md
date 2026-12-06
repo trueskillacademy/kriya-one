@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**0.4.14-dev.1** (dev build, 2026-12-06; not published). The assistant stays responsive: heavy work runs in a
+background process and every action has a time limit; File search indexes only the folders you pick; gortex indexes
+only the repos you pick and can't use up the memory; Web DevTools for workers; Memory → Changes with Undo; themes that
+follow your system, with Light, Dark and two high-contrast themes; VS Code's terminal in the command jail; patched
+code-server and npm dependencies; no fixed limit on host workers.
+
 ### The assistant stays responsive
 
 - **Turning off a File search folder no longer freezes the assistant.** The cleanup, the indexing and every search now
