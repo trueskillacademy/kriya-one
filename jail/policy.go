@@ -367,7 +367,7 @@ var netFileTrusted = func(fi os.FileInfo) bool {
 	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o022 == 0 && int(st.Uid) != os.Getuid()
 }
 
-// readNetFile: {"version":1,"hosts":["192.168.1.15:8197","host.docker.internal:8150","*.example.com"]}; nothing
+// readNetFile: {"version":1,"hosts":["192.168.1.50:8000","host.docker.internal:8150","*.example.com"]}; nothing
 // when it is missing, broken, too big or not the server's.
 func readNetFile(f string) []string {
 	if f == "" {

@@ -50,7 +50,7 @@ export function serviceHosts(list: Svc[]): string[] {
 /** One extra host as people type it: host, host:port, *.domain, an IPv4 address with or without its port. */
 function checkHost(raw: string): string {
   const x = raw.trim().toLowerCase();
-  const bad = () => new Error(`not an extra host: "${raw.trim().slice(0, 80)}" (a host, host:port, *.domain or an IPv4 address, e.g. 192.168.1.15:8197; this machine’s own loopback is never allowed)`);
+  const bad = () => new Error(`not an extra host: "${raw.trim().slice(0, 80)}" (a host, host:port, *.domain or an IPv4 address, e.g. 192.168.1.50:8000; this machine’s own loopback is never allowed)`);
   const m = /^([^:]+)(?::(\d{1,5}))?$/.exec(x);
   if (!m) throw bad();
   const [, h, port] = m;
@@ -140,7 +140,7 @@ export function init(x: Deps) {
     key: 'security.jail.extraHosts',
     category: 'security',
     title: 'Command jail: extra hosts commands may reach (the services in Models & services are allowed already)',
-    shape: 'a list of host, host:port, *.domain or IPv4[:port], e.g. ["192.168.1.15:8197", "*.corp.example"] ([] for none)',
+    shape: 'a list of host, host:port, *.domain or IPv4[:port], e.g. ["192.168.1.50:8000", "*.corp.example"] ([] for none)',
     approval: 'ask',
     get: () => [...extra],
     set: (v) => (setExtraHosts(v), { note: 'applies to the next command' }),

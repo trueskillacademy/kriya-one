@@ -67,7 +67,7 @@ const envs = (a: string[]) => a.filter((_, i) => a[i - 1] === '-e');
 const jailEnvs = (a: string[]) => envs(a).filter((e) => e.startsWith('KRIYA_JAIL'));
 const saved = (r: Run, name: string) => fs.readFileSync(path.join(r.data, name, 'kriya-one.env'), 'utf8');
 
-const HOSTS = 'host.docker.internal:8150,192.168.1.15:8197,*.example.org';
+const HOSTS = 'host.docker.internal:8150,192.168.1.50:8000,*.example.org';
 
 for (const shell of ['sh', 'pwsh'] as const) {
   const skip = shell === 'pwsh' && !PWSH ? 'no pwsh (PWSH or pwsh on PATH): install.ps1 not executed' : false;

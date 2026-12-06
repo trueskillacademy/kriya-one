@@ -348,9 +348,9 @@ test('wsl (WIN4): WSL with a Linux distro, no Docker Desktop: install.sh inside 
   assert.match(fs.readFileSync(path.join(kdir(r.home), 'install-state.txt'), 'utf8'), /^route=wsl$/m);
   assert.deepEqual(run!.env, [], 'no KRIYA_JAIL_* given: none passed');
   // JAIL-NET (0.4.14): KRIYA_JAIL_* given on Windows reach install.sh in the distro (it saves them there).
-  const j = install([...BASE, '-Name', 'bj', '-Port', String(port)], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', KRIYA_JAIL_HOSTS: '192.168.1.15:8197,*.example.org', KRIYA_JAIL_NET: '' } });
+  const j = install([...BASE, '-Name', 'bj', '-Port', String(port)], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', KRIYA_JAIL_HOSTS: '192.168.1.50:8000,*.example.org', KRIYA_JAIL_NET: '' } });
   assert.equal(j.code, 0, j.out);
-  assert.deepEqual(j.sh[0]!.env, ['KRIYA_JAIL_NET=', 'KRIYA_JAIL_HOSTS=192.168.1.15:8197,*.example.org'], JSON.stringify(j.wsl));
+  assert.deepEqual(j.sh[0]!.env, ['KRIYA_JAIL_NET=', 'KRIYA_JAIL_HOSTS=192.168.1.50:8000,*.example.org'], JSON.stringify(j.wsl));
   assert.equal(j.sh[0]!.script, INSTALL_SH);
   // Its exit code is the installer's (install.sh's exit 3: admin steps first, inside Linux).
   const three = install([...BASE, '-Name', 'b3', '-Port', String(port)], { env: { FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1', FAKE_INSTALL_SH_EXIT: '3' } });

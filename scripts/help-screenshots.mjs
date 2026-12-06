@@ -445,7 +445,7 @@ async function main() {
     }
     // 0.4.14 JAIL-NET: the Command jail's "Network for commands": a speech server saved at an address on the LAN (allowed
     // by itself) and an extra host, light and dark.
-    await post('/api/one/services', { url: 'http://192.168.1.15:8197', kind: 'asr', label: 'Speech-to-text (GPU box)' }).catch((e) => console.log('service:', e.message));
+    await post('/api/one/services', { url: 'http://192.168.1.50:8000', kind: 'asr', label: 'Speech-to-text (GPU box)' }).catch((e) => console.log('service:', e.message));
     await post('/api/one/jail/hosts', { hosts: 'nas.home.lan:5000' }).catch((e) => console.log('jail hosts:', e.message));
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
       await q.goto(`${BASE}/setup#settings/security/jail`);

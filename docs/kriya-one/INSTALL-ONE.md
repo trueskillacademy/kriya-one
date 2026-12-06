@@ -482,12 +482,12 @@ installer (or `kriya-one config` / `update`):
 
 | Variable | What |
 |---|---|
-| `KRIYA_JAIL_HOSTS` | more hosts commands may reach: `host[:port]` or `*.domain`, comma separated (an IP address works too: `192.168.1.15:8197`) |
+| `KRIYA_JAIL_HOSTS` | more hosts commands may reach: `host[:port]` or `*.domain`, comma separated (an IP address works too: `192.168.1.50:8000`) |
 | `KRIYA_JAIL_NET` | `full`: commands reach any host (no allow-list). `allowlist` (the default) |
 | `KRIYA_JAIL_PASS_ENV` | names of environment variables passed into jailed commands, comma separated |
 
 ```sh
-KRIYA_JAIL_HOSTS=192.168.1.15:8197,*.example.org kriya-one config --name NAME --yes
+KRIYA_JAIL_HOSTS=192.168.1.50:8000,*.example.org kriya-one config --name NAME --yes
 ```
 
 They are saved in `kriya-one.env` and passed again on every update, config and rollback. Set one to empty

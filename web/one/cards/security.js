@@ -105,7 +105,7 @@ export function jailCard() {
 /** JAIL-NET (server/jailnet.ts): the hosts commands may reach, by where each comes from, and the user's extra hosts. */
 function jailNetPart(n, state) {
   if (!n) return null;
-  const $f = h('textarea', { 'data-act': 'jail-hosts', rows: '3', 'aria-label': 'Extra hosts commands may reach', placeholder: '192.168.1.15:8197\n*.corp.example', spellcheck: 'false', autocomplete: 'off' });
+  const $f = h('textarea', { 'data-act': 'jail-hosts', rows: '3', 'aria-label': 'Extra hosts commands may reach', placeholder: '192.168.1.50:8000\n*.corp.example', spellcheck: 'false', autocomplete: 'off' });
   $f.value = (n.extra ?? []).join('\n');
   const $m = msg();
   const $save = h('button', { type: 'button', 'data-act': 'jail-hosts-save' }, 'Save hosts');
@@ -131,7 +131,7 @@ function jailNetPart(n, state) {
     n.env.length ? h('p', { class: 'muted small', 'data-jail-env': '' }, 'From the container (KRIYA_JAIL_HOSTS): ', ...codes(n.env)) : null,
     h('p', { class: 'muted small', 'data-jail-extra': '' }, n.extra.length ? ['Extra hosts: ', ...codes(n.extra)] : 'No extra hosts.'),
     h('label', {}, 'Extra hosts commands may reach', $f),
-    h('p', { class: 'muted small' }, 'One per line or with commas: a host, host:port, *.domain or an IP address with its port (192.168.1.15:8197). Anything else gets a refusal that says to add it here. Kriya’s own ports are never reachable.'),
+    h('p', { class: 'muted small' }, 'One per line or with commas: a host, host:port, *.domain or an IP address with its port (192.168.1.50:8000). Anything else gets a refusal that says to add it here. Kriya’s own ports are never reachable.'),
     h('div', { class: 'row' }, $save),
     $m,
     h('details', { 'data-jail-builtin': '' }, h('summary', { class: 'small' }, `Built in (${n.builtIn.length}): model APIs, Kriya, package registries, GitHub`), h('p', { class: 'muted small' }, ...codes(n.builtIn))),

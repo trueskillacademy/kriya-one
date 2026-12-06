@@ -21,7 +21,7 @@ fs.mkdirSync(ONE, { recursive: true, mode: 0o700 });
 const entry = (id: string, kind: string, url: string, enabled = true) => ({ id, kind, label: kind, url, typed: url, default: true, enabled, health_path: '/health', addedBy: 'user', addedAt: '2026-11-20T10:00:00.000Z' });
 fs.writeFileSync(
   path.join(ONE, 'registry.json'),
-  JSON.stringify({ version: 1, migrated: true, services: [entry('asr', 'asr', 'http://host.docker.internal:8150'), entry('asr2', 'asr', 'http://192.168.1.15:8197'), entry('llm', 'llm', 'http://10.10.1.2:8260'), entry('img', 'image', 'https://gpu.example.org'), entry('old', 'tts', 'http://192.168.1.40:8000', false)] }),
+  JSON.stringify({ version: 1, migrated: true, services: [entry('asr', 'asr', 'http://host.docker.internal:8150'), entry('asr2', 'asr', 'http://192.168.1.50:8000'), entry('llm', 'llm', 'http://10.0.0.7:8080'), entry('img', 'image', 'https://gpu.example.org'), entry('old', 'tts', 'http://192.168.1.40:8000', false)] }),
   { mode: 0o600 },
 );
 
@@ -39,7 +39,7 @@ const written = () => JSON.parse(fs.readFileSync(netFile, 'utf8')) as { version:
 test('an upgrade from 0.4.13: the saved services are on the list at boot, with no action; a disabled one is not', () => {
   const w = written();
   assert.equal(w.version, 1);
-  for (const h of ['host.docker.internal:8150', '192.168.1.15:8197', '10.10.1.2:8260', 'gpu.example.org:443']) assert.ok(w.hosts.includes(h), `${h} in ${w.hosts}`);
+  for (const h of ['host.docker.internal:8150', '192.168.1.50:8000', '10.0.0.7:8080', 'gpu.example.org:443']) assert.ok(w.hosts.includes(h), `${h} in ${w.hosts}`);
   assert.ok(!w.hosts.includes('192.168.1.40:8000'), 'a disabled service stays refused');
   // The jail reads it as the agent user (state/ is 1775 upa:agent): readable by all, written by the server only.
   assert.equal(fs.statSync(netFile).mode & 0o777, 0o644);
@@ -47,14 +47,14 @@ test('an upgrade from 0.4.13: the saved services are on the list at boot, with n
 
 test('serviceHosts: exactly host:port, the scheme’s port when none is typed, enabled entries only, no IPv6 or loopback', () => {
   const e = (url: string, enabled = true) => ({ ...entry('x', 'other', url, enabled) }) as never;
-  assert.deepEqual(jailnet.serviceHosts([e('http://192.168.1.15:8197/v1'), e('https://api.example.com'), e('http://plain.lan'), e('http://Host.Docker.Internal:8150'), e('http://10.0.0.9:1', false), e('http://[fd00::1]:8000'), e('http://127.0.0.1:11434')]), ['192.168.1.15:8197', 'api.example.com:443', 'plain.lan:80', 'host.docker.internal:8150']);
+  assert.deepEqual(jailnet.serviceHosts([e('http://192.168.1.50:8000/v1'), e('https://api.example.com'), e('http://plain.lan'), e('http://Host.Docker.Internal:8150'), e('http://10.0.0.9:1', false), e('http://[fd00::1]:8000'), e('http://127.0.0.1:11434')]), ['192.168.1.50:8000', 'api.example.com:443', 'plain.lan:80', 'host.docker.internal:8150']);
 });
 
 test('the list follows Models & services live: turning a service off or on, adding one', async () => {
   svc.setEnabled('llm', false);
-  assert.ok(!written().hosts.includes('10.10.1.2:8260'), 'off: refused at the next command');
+  assert.ok(!written().hosts.includes('10.0.0.7:8080'), 'off: refused at the next command');
   svc.setEnabled('llm', true);
-  assert.ok(written().hosts.includes('10.10.1.2:8260'));
+  assert.ok(written().hosts.includes('10.0.0.7:8080'));
   svc.upsert({ kind: 'embedding', url: 'http://192.168.1.77:9001' }, 'user');
   assert.ok(written().hosts.includes('192.168.1.77:9001'));
 });
@@ -80,7 +80,7 @@ test('the effective list for the Command jail card: built in, the container’s 
   process.env.KRIYA_JAIL_HOSTS = 'pkg.corp.example:8443';
   jailnet.setExtraHosts('192.168.1.20:9000');
   const v = jailnet.view();
-  assert.ok(v.services.some((x) => x.host === '192.168.1.15:8197' && x.label), 'services with their names');
+  assert.ok(v.services.some((x) => x.host === '192.168.1.50:8000' && x.label), 'services with their names');
   assert.deepEqual(v.extra, ['192.168.1.20:9000']);
   assert.deepEqual(v.env, ['pkg.corp.example:8443']);
   assert.equal(v.full, false);
