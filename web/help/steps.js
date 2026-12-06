@@ -40,7 +40,7 @@ export const STEPS = [
   {
     id: 'memory',
     title: 'Memory: what it remembers',
-    text: 'It keeps facts and preferences as small notes. Open ⋯ → Memory on the canvas to read or edit them (Ctrl+S saves), or just tell it what to remember or forget.',
+    text: 'It keeps facts and preferences as small notes. Open ⋯ → Memory on the canvas to read or edit them (Ctrl+S saves); Changes shows who changed what, with Undo. Or just tell it what to remember or forget.',
     keys: ['⋯', 'Ctrl+S'],
     prompt: 'Remember that I prefer short answers with bullet points.',
     more: 'memory',
@@ -57,7 +57,7 @@ export const STEPS = [
   {
     id: 'settings',
     title: 'Settings: engine, models, voice',
-    text: 'Open ⋯ → Kriya One settings. Under Assistant → Engines, mark the engine it runs on (Claude Code, Codex, Antigravity or a local model) as Default; add your own model and speech servers, and set up voice.',
+    text: 'Open ⋯ → Kriya One settings. Under Assistant → Engines, mark the engine it runs on (Claude Code, Codex, Antigravity or a local model) as Default; add your own model and speech servers, and set up voice. Appearance picks the theme.',
     prompt: 'Which engine and model are you running on, and what else could I switch to?',
     more: 'settings',
     alt: 'The Kriya One settings page with its categories: Assistant, Models & services, Voice & speech, Devices and more.',

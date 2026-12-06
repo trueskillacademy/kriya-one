@@ -13,8 +13,8 @@ The chat page has four parts:
 - **The top bar**: your assistant's status (Ready, Working …), the engine chip (for example *Claude Code · opus*),
   how much of the conversation's context is used (**ctx**; point at it to see at what level the assistant compacts by
   itself: it turns amber from there), and the buttons: **Talk**, **Spoken replies** (speaker),
-  **Beeps** (bell), the **Settings menu** (sliders), **Help** (?), **Interrupt**, **Restart**, **Theme** and
-  **Full screen**.
+  **Beeps** (bell), the **Settings menu** (sliders), **Help** (?), **Interrupt**, **Restart**, **Theme** (each click
+  switches: your system's, light, dark, high contrast; see [Appearance](#appearance)) and **Full screen**.
 - **The chat** on the left: your messages, the assistant's replies, progress notes and approval cards, with the
   message box at the bottom.
 - **The canvas** on the right: what the assistant makes for you, one tab per item. Drag the bar between chat and
@@ -177,8 +177,10 @@ downloader); the assistant opens them on the canvas when they help.
 
 The assistant's **web browser** shows a live view on the canvas. When a page opens a pop-up or a new tab (a sign-in
 or payment window), the view follows it, and a small tab strip shows the page and its pop-ups: click one to show it,
-× to close a pop-up; the view goes back to the page when the pop-up closes. The assistant also works inside forms
-embedded from other sites (card payment, sign-in boxes).
+× to close a pop-up; the view goes back to the page when the pop-up closes. The view's ⚙ menu has **Each pop-up in
+its own canvas tab** (off by default): then sign-in, payment and other pop-ups open as canvas tabs of their own next
+to the browser view, and close when the pop-up closes. The assistant also works inside forms embedded from other
+sites (card payment, sign-in boxes).
 
 Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
 
@@ -188,7 +190,8 @@ VS Code runs right on the canvas, for reading and editing code and files. Open i
 a folder (your shared files, the assistant's drafts, its micro apps, canvas pages, workers' folders) and press
 **Open**. Its colours follow Kriya's light or dark theme. It starts when you first open it and stops by itself after
 15 minutes with no VS Code window open; it uses your Kriya sign-in, so there is no password of its own. Extensions come
-from Open VSX.
+from Open VSX. Its terminal, tasks and debug consoles run in the [command jail](#security-and-logins), like the
+assistant's own commands: they can't read your sign-ins, keys or the vault, and reach only the jail's network.
 
 Or ask the assistant:
 
@@ -243,6 +246,10 @@ them that it always reads. It saves things by itself as you work, and never save
 
 ⋯ → **Memory** opens the Memory view on the canvas:
 
+- **Changes**: every change to the memory files, newest first: when, which file, and who made it (the assistant, a
+  worker, you, or something outside Kriya). Click one to see the lines added and removed; **Undo** puts the file back
+  as it was before that change (the undo is listed too). A change made soon after the assistant read untrusted
+  content (a web page, an email) is marked **After untrusted content**.
 - **Memory**: the index (MEMORY.md) and one file per note. Click one to read it.
 - **Skills**: each skill's SKILL.md (see [Skills](#skills)).
 - **Platform → CLAUDE.md**: the assistant's own instructions (read only).
@@ -260,7 +267,7 @@ about the newsletter?”
 Before a compaction the chat is kept, and the assistant searches it together with its memory, by words and by
 meaning: “what did we decide about the lease last week?” finds it even after the conversation was compacted. A fact
 can say when it was true; the current one comes first and an old one is shown as history. Every change to memory is
-logged, and the assistant can undo one when you ask (“undo the last memory change”).
+logged (⋯ → Memory → **Changes**), and the assistant can undo one when you ask (“undo the last memory change”).
 
 ## Files and Outputs
 
@@ -286,9 +293,14 @@ restarts with it.
 
 ### File search
 
-Settings → **Code & files** → **File search** finds your files by meaning (“the invoice from March”). It needs your
-own embedding service (add one in Models & services) and you choose which folders are indexed. File text goes only to
-your own service.
+Settings → **Code & files** → **File search** finds your documents by meaning (“the invoice from March”). It needs
+your own embedding service (add one in Models & services). **Nothing is indexed until you pick folders**: press **Add
+a folder…**, open the folder you want and press **Index this folder**; **Leave this folder out** keeps a folder inside
+a picked one out. Only documents are indexed (Markdown, text, PDF, Word, CSV, HTML; no code), `.gitignore` and
+`.kriyaignore` are followed, and a folder of more than 20,000 documents is counted first and waits for your
+**Index them**. Indexing runs in a background process and pauses while the assistant is busy, so the chat stays
+responsive. Document text goes only to your own embedding service. After an update from 0.4.13 the old index is
+cleared and the card asks you to pick folders.
 
 ## Skills
 
@@ -371,6 +383,12 @@ The engine chip in the top bar shows the engine and model; click it to switch mo
 A local model is private and costs nothing per use, but plans and recovers from mistakes less well: give it bounded,
 routine jobs and keep careful work on a large model.
 
+### Appearance
+
+The theme: **Follow my system** (the default: light or dark as your computer or phone is set, and it changes when
+that does), **Light**, **Dark**, **High-contrast light** and **High-contrast dark**. Your pick is kept for you, on every
+device you sign in on. The **Theme** button in the top bar switches through them too.
+
 ### Voice and speech
 
 **Voice** (in this browser, your voice servers, or off), the **minimum mic level** for hands-free, and the
@@ -405,7 +423,15 @@ board](#automations-and-the-task-board) and [Skills](#skills).
 
 ### Code and files
 
-**Code tools** (Graphviz diagrams, gortex code intelligence) and **File search**.
+- **Code tools**: **Diagrams with Graphviz**; **Code knowledge graph (gortex)**, which gives the assistant and
+  workers a map of the code in the repos you list under **Repos gortex indexes** (add a repo's folder, **Remove** one;
+  its worktrees and clones share the graph, nothing else is indexed). The card shows gortex's memory (it is kept to a
+  limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
+  build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
+  errors, network, Lighthouse), with no logins and no access to your browser or the vault. Settings → Assistant →
+  **Code graph savings** shows what the code graph saved.
+- **File search**: see [File search](#file-search).
+- **VS Code**: what the assistant may do in VS Code (see [VS Code](#vs-code)).
 
 ### System
 
@@ -432,7 +458,9 @@ at the end; `kriya-one help --short` shows it again.
 Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, Docker,
 services and files) with **host workers**. To join one: **Add a machine**, give it a name, press **Get a join code**
 and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time.
-**Ask me before each host worker** makes it ask you first.
+**Ask me before each host worker** makes it ask you first. **Most host workers at once** (0, the default, means no
+limit): over it, a new host worker waits in a queue and starts when one ends, instead of being refused; task jobs don't
+count. **Wait while a machine is low on memory** makes a new one wait while its machine has under 2 GB free.
 
 Each machine is one row: online or offline, its name and system, how many harnesses it has, the host workers running
 there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
@@ -574,7 +602,8 @@ The installer opens the setup page. The steps:
 1. **Password**: choose one (8 characters or more). On the computer Kriya One runs on, that's all. Setting it up
    from another device (a phone, another computer)? Then the page also asks for the setup code: it is in the install
    output, or run `kriya-one open` on the computer Kriya One runs on.
-2. **Name and brand**: the assistant's name (default *Kriya*), optionally your business name and logo.
+2. **Theme, name and brand**: the theme (see [Appearance](#appearance)), the assistant's name (default *Kriya*),
+   optionally your business name and logo.
 3. **Engine**: choose one and sign in, or skip the sign-in for now (the chat says how to sign in later).
 4. **Voice**: in this browser, your servers, or off; and the vocabulary.
 5. **Done**: **Open the chat**.

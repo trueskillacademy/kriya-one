@@ -7,7 +7,9 @@
 // as WebP (Chromium's own encoder: canvas.toDataURL('image/webp')). --extra DIR also saves the Help panel itself
 // (light, dark, phone, the first-run highlight before and after, the guide's contents, ⋯ → Keyboard shortcuts and Settings →
 // Code & files → VS Code, Settings → Devices with a joined machine and its dialog (Overview, Guard) and Settings →
-// Assistant → Engines → Open source, Settings → Security & logins (Command jail, Secrets), in light and dark) for a report.
+// Assistant → Engines → Open source, Settings → Security & logins (Command jail, Secrets), and 0.4.14's Settings →
+// Appearance, high-contrast chats, Memory → Changes, Code tools (gortex repos: it downloads gortex; Web DevTools),
+// Machines' host-worker limit and File search's folder picker, in light and dark) for a report and the portal.
 // Chromium: CHROMIUM_PATH, else the newest Playwright Chromium in ~/.cache/ms-playwright.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -96,12 +98,13 @@ function seed() {
 let server = null;
 let log = '';
 async function start() {
+  for (const d of ['Docs', 'Outputs', 'Company/Invoices', 'Company/Contracts', 'projects']) fs.mkdirSync(path.join(ROOT, 'shared', d), { recursive: true });
   const fake = path.join(ROOT, 'fake-claude.mjs');
   fs.writeFileSync(fake, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
   const claudeDir = path.join(ROOT, 'claude');
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"fake":true}');
-  const env = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(CPORT), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: claudeDir, UPA_TMUX_SOCKET: SOCKET, UPA_SHARED_DIR: path.join(ROOT, 'shared'), TZ: 'Asia/Kolkata' };
+  const env = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(CPORT), UPA_NO_AGENTS: '1', UPA_STUB_MASTER: '1', UPA_STUB_DELAY_MS: '50', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: claudeDir, UPA_TMUX_SOCKET: SOCKET, UPA_SHARED_DIR: path.join(ROOT, 'shared'), UPA_FILE_ROOTS: path.join(ROOT, 'shared'), TZ: 'Asia/Kolkata' };
   for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN', 'KRIYA_ONE_NAME', 'KRIYA_ONE_DISPLAY_NAME', 'KRIYA_ONE_ACCENT']) delete env[k];
   server = spawn('node', [path.join(REPO, 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   server.stderr.on('data', (d) => (log += d));
@@ -134,6 +137,11 @@ async function post(p, body) {
   const set = r.headers.get('set-cookie');
   if (set) cookie = set.split(';')[0];
   if (r.status >= 300) throw new Error(`${p}: ${r.status} ${await r.text()}`);
+  return r.json().catch(() => ({}));
+}
+async function send(method, p, body) {
+  const r = await fetch(BASE + p, { method, headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  if (!r.ok) throw new Error(`${method} ${p}: ${r.status} ${await r.text()}`);
   return r.json().catch(() => ({}));
 }
 const verb = async (name, args) => {
@@ -239,6 +247,9 @@ async function main() {
   const code = log.match(/setup code: ([\w-]+)/)?.[1];
   await post('/api/one/setup/password', { code, password: PASSWORD });
   await post('/api/one/setup/finish', {});
+  // 0.4.14: the theme is kept for the user on the server and wins over a browser's copy: "Follow my system", so each
+  // browser context below shows its own colorScheme (light for the steps, dark for the dark shots).
+  await post('/api/one/appearance', { theme: 'system' });
   await seedCanvas();
 
   browser = await pw.launch({ executablePath: chromium() });
@@ -412,6 +423,69 @@ async function main() {
       await q.waitForTimeout(400);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-secrets-${theme}.webp`));
     }
+    // 0.4.14: Settings → Appearance (the theme picker), the chat in the high-contrast themes, Memory → Changes, Code
+    // tools (gortex's repos, Web DevTools for workers), Machines with "Most host workers at once", File search with
+    // its folder picker; light and dark.
+    await send('PUT', '/api/memory/file?path=memory/preferences.md', { text: `${fs.readFileSync(path.join(HOME, 'master', 'memory', 'preferences.md'), 'utf8')}- Newsletter drafts: short paragraphs, one link per item.\n` });
+    const tiny = path.join(ROOT, 'shared', 'projects', 'habit-tracker');
+    fs.mkdirSync(path.join(tiny, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(tiny, 'src', 'habits.js'), 'export function streak(days) {\n  let n = 0;\n  for (const d of days) n = d ? n + 1 : 0;\n  return n;\n}\nexport const today = () => new Date().toISOString().slice(0, 10);\n');
+    fs.writeFileSync(path.join(tiny, 'src', 'app.js'), "import { streak, today } from './habits.js';\nexport const view = (h) => `${h.name}: ${streak(h.days)} days (as of ${today()})`;\n");
+    spawnSync('git', ['init', '-q', tiny]);
+    spawnSync('git', ['-C', tiny, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid', 'commit', '-qm', 'Habit tracker', '--allow-empty']);
+    spawnSync('git', ['-C', tiny, 'add', '-A']);
+    spawnSync('git', ['-C', tiny, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid', 'commit', '-qm', 'Streaks']);
+    await post('/api/one/codetools', { gortex: true, devtools: 'workers' }).catch((e) => console.log('code tools:', e.message));
+    await post('/api/one/codetools/repos', { folder: tiny }).catch((e) => console.log('gortex repo:', e.message));
+    for (let i = 0; i < 120; i++) {
+      const g = (await send('GET', '/api/one/codetools').catch(() => null))?.gortex;
+      if (g?.repos?.some((r) => r.indexed)) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    await post('/api/one/machines/settings', { maxHostWorkers: 4 }).catch((e) => console.log('machines:', e.message));
+    await post('/api/one/files', { folders: { [path.join(ROOT, 'shared', 'Docs')]: true, [path.join(ROOT, 'shared', 'Company', 'Contracts')]: false } }).catch((e) => console.log('file search:', e.message));
+    const card = async (q, hash, sel, file, scrollTo) => {
+      await q.goto(`${BASE}/setup${hash}`);
+      await q.reload();
+      const c = q.locator(sel).first();
+      await c.waitFor({ timeout: 30_000 });
+      await q.waitForTimeout(900);
+      await q.locator(scrollTo ?? sel).first().scrollIntoViewIfNeeded();
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, file));
+    };
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      await card(q, '#settings/appearance', '[data-setting=theme]', `appearance-${theme}.webp`);
+      await card(q, '#settings/code/codetools', '[data-setting=codetools]', `codetools-gortex-${theme}.webp`, '[data-setting=codetools] h3');
+      await card(q, '#settings/code/codetools', '[data-setting=codetools]', `codetools-devtools-${theme}.webp`, '[data-setting=codetools] input[name=devtools]');
+      await card(q, '#settings/devices', '#machines li.mc-row', `machines-host-workers-${theme}.webp`, 'input[name=hw-low-memory]');
+      await card(q, '#settings/code/filesearch', '[data-setting=filesearch]', `filesearch-${theme}.webp`, '[data-setting=filesearch] h3');
+      await q.locator('[data-setting=filesearch] button[name=add-folder]').click();
+      await q.locator('[data-files=picker] button[name=open-folder]').first().waitFor({ timeout: 15_000 });
+      await q.locator('[data-files=picker] button[name=open-folder]').first().click(); // the shared folder
+      await q.locator('[data-files=picker] button[name=open-folder]', { hasText: 'Company' }).first().click();
+      await q.locator('[data-files=picker] button[name=pick-folder]').waitFor({ timeout: 15_000 });
+      await q.waitForTimeout(500);
+      await q.locator('[data-files=picker]').scrollIntoViewIfNeeded();
+      await q.waitForTimeout(300);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `filesearch-picker-${theme}.webp`));
+      await q.goto(`${BASE}/#memory=:changes`);
+      await q.waitForSelector('.mem-log [role=listitem], .mem-log > *', { timeout: 30_000 });
+      await q.locator('.mem-log > *').first().click().catch(() => {});
+      await q.waitForTimeout(1200);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `memory-changes-${theme}.webp`));
+    }
+    // The high-contrast themes (the user's pick wins over the browser's colour scheme), then back to the system.
+    for (const t of ['hc-light', 'hc-dark']) {
+      await post('/api/one/appearance', { theme: t });
+      await p.goto(`${BASE}/`);
+      await p.waitForSelector('#btn-help');
+      await p.waitForTimeout(900);
+      await p.locator('#item-tabs button', { hasText: 'Week plan' }).first().click().catch(() => {});
+      await p.waitForTimeout(900);
+      await webp(p, await p.screenshot({ type: 'png' }), path.join(EXTRA, `chat-${t}.webp`));
+    }
+    await post('/api/one/appearance', { theme: 'system' });
     // A phone.
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
     await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));
