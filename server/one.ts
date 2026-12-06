@@ -399,6 +399,8 @@ export function init() {
     ...(saved?.voiceFallback === false ? { voiceFallback: false } : {}),
     ...(Array.isArray(saved?.vocab) ? { vocab: saved.vocab } : {}),
     engine: saved?.engine && engines.isEngine(saved.engine.id) ? { id: saved.engine.id, model: String(saved.engine.model ?? ''), effort: String(saved.engine.effort ?? ''), ...(saved.engine.id === 'local' && typeof saved.engine.service === 'string' ? { service: saved.engine.service } : {}) } : null,
+    // The user's theme (0.4.14): kept across restarts; one that isn't a UI_THEMES id is dropped (Follow my system).
+    ...((UI_THEMES as readonly unknown[]).includes(saved?.appearance?.theme) ? { appearance: { theme: saved!.appearance!.theme as UiTheme } } : {}),
   };
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
