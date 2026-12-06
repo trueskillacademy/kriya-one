@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Security: VS Code in the browser no longer carries the vulnerable cross-spawn 7.0.6** (CVE-2026-137198, High, and
+  CVE-2026-137199). code-server 4.146.0, the newest release, still bundles it, so the image replaces it with
+  cross-spawn 7.1.0, and also its bundled undici (7.30.1) and ws (8.23.0) with their fixed versions. Each replacement
+  is checked against its published checksum, and the image build stops if an old copy is left.
+
 ## 0.4.13 (2026-12-05)
 
 Hotfix: Kriya Host guard on bubblewrap. Only Kriya Host changed.
