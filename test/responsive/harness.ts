@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { agentPorts, freePort, killTracked, spawnTracked, tmpDir } from '../harness.ts';
 
@@ -39,6 +40,12 @@ export function makeHome(prefix = 'kriya-resp-') {
 }
 
 /** Start the server on `home` (makeHome) with `env` on top; resolves once it listens. */
+// Every server a test file started is killed when the file ends, also when a test failed before its own stop().
+const started = new Set<ChildProcess>();
+after(async () => {
+  for (const p of started) if (p.exitCode === null && !p.signalCode) await killTracked(p);
+});
+
 export async function startServer(home: string, env: Record<string, string> = {}): Promise<Server> {
   const port = await freePort(2);
   const e: Record<string, string> = { ...(process.env as Record<string, string>), KRIYA_MODE: 'one', UPA_HOME: home, ...agentPorts(port), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', KRIYA_ONE_CLI: '0', UPA_TMUX_SOCKET: `resp-${port}`, ...env };
@@ -109,6 +116,7 @@ export async function startServer(home: string, env: Record<string, string> = {}
     await Promise.race([gone, new Promise((r) => setTimeout(r, 15_000))]);
     await killTracked(proc);
   };
+  started.add(proc);
   return { base, home, proc, log: () => out, api, verb, stop, authHeaders: () => ({ cookie, 'x-upa-panel': panelToken, origin: base, 'sec-fetch-site': 'same-origin' }) };
 }
 
