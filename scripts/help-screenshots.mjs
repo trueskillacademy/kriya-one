@@ -208,6 +208,24 @@ t.onchange=e=>{s[e.target.dataset.k]=e.target.checked?1:0;localStorage.setItem(k
 
 const { chromium: pw } = await import('playwright-core');
 let browser;
+// The pictures show the folders as a user sees them (/shared/...), not this run's temporary copy: every page of every
+// context rewrites the text that names ROOT/shared (shown only; what the pages send is untouched).
+async function realPaths(context) {
+  await context.addInitScript((from) => {
+    const fix = (n) => {
+      if (n.nodeType === 3) {
+        if (n.data.includes(from)) n.data = n.data.split(from).join('/shared');
+      } else if (n.nodeType === 1) {
+        for (const a of ['title', 'placeholder']) if (n.getAttribute?.(a)?.includes(from)) n.setAttribute(a, n.getAttribute(a).split(from).join('/shared'));
+        const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+        for (let t = w.nextNode(); t; t = w.nextNode()) if (t.data.includes(from)) t.data = t.data.split(from).join('/shared');
+      }
+    };
+    new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') fix(m.target); else m.addedNodes.forEach(fix); } })
+      .observe(document, { subtree: true, childList: true, characterData: true });
+  }, path.join(ROOT, 'shared'));
+}
+
 async function webp(page, png, file) {
   const url = await page.evaluate(async ({ b64, q }) => {
     const img = new Image();
@@ -254,6 +272,7 @@ async function main() {
 
   browser = await pw.launch({ executablePath: chromium() });
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'light', deviceScaleFactor: 1 });
+  await realPaths(ctx);
   await ctx.addInitScript(() => {
     try {
       localStorage.setItem('ts-theme', 'light');
@@ -347,6 +366,7 @@ async function main() {
     // Dark.
     await p.evaluate(() => localStorage.setItem('ts-theme', 'dark'));
     const dctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'dark', storageState: await ctx.storageState() });
+    await realPaths(dctx);
     await dctx.addInitScript(() => localStorage.setItem('ts-theme', 'dark'));
     const d = await dctx.newPage();
     await d.goto(`${BASE}/`);
@@ -488,6 +508,7 @@ async function main() {
     await post('/api/one/appearance', { theme: 'system' });
     // A phone.
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light', storageState: await ctx.storageState() });
+    await realPaths(mctx);
     await mctx.addInitScript(() => localStorage.setItem('ts-theme', 'light'));
     const m = await mctx.newPage();
     await m.goto(`${BASE}/`);
