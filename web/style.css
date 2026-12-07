@@ -1349,3 +1349,19 @@ body.review .review-dock {
 .trash-meta { font-size: 12.5px; color: var(--ts-text-muted); }
 .trash-row button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .trash-row button .icon { width: 14px; height: 14px; }
+
+/* WV1: a worker's brief, progress and result as Markdown (workers.js mdBlock), compact like the panel's sections. */
+.wk-md { overflow-wrap: anywhere; }
+.wk-md > :first-child { margin-top: 0; }
+.wk-md > :last-child { margin-bottom: 0; }
+.wk-md p { margin: 0 0 6px; }
+.wk-md ul, .wk-md ol { padding-left: 20px; margin: 0 0 6px; }
+.wk-md li::marker { color: var(--ts-text-subtle); }
+.wk-md h1, .wk-md h2, .wk-md h3, .wk-md h4 { font-size: var(--ts-text-body-sm); font-weight: 600; margin: 10px 0 4px; }
+.wk-md code { background: var(--ts-surface-sunken); border: 1px solid var(--ts-border); padding: 0.05em 0.35em; border-radius: var(--ts-radius-xs); font-size: 0.85em; }
+.wk-md pre { overflow-x: auto; background: var(--ts-surface-sunken); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-xs); padding: 8px; margin: 0 0 6px; }
+.wk-md pre code { background: none; border: 0; padding: 0; }
+.wk-md a { color: var(--ts-link); }
+.wk-timeline .what.wk-md p { margin: 0; }
+.wk-brief-body.folded { max-height: 16em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.wk-brief-more { margin-top: 6px; }
