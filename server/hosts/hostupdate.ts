@@ -309,6 +309,15 @@ export async function tick() {
   try {
     const s = load();
     const target = deps.version();
+    // A machine removed meanwhile: its update is forgotten (it neither blocks nor pauses the rest).
+    for (const id of Object.keys(s.machines)) {
+      const jm = hostlink.find(id);
+      if (!jm || jm.revokedAt) {
+        delete s.machines[id];
+        if (s.rollout?.paused?.machine === id) s.rollout.paused = null;
+        save();
+      }
+    }
     for (const [id, rec] of Object.entries(s.machines)) {
       if (rec.state === 'updating' && deps.now() > rec.deadline) failed(id, `${hostlink.find(id)?.label ?? id} did not come back with Kriya Host ${rec.target} within ${Math.round(UPDATE_TIMEOUT_MS / 60_000)} min`);
     }

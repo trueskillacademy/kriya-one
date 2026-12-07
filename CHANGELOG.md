@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Kriya Host updates itself
+
+- **Kriya Host on your machines now updates itself along with Kriya One.** Settings → Devices → Machines → **Keep
+  Kriya Host up to date automatically** is on by default, also after the update. A machine is updated only while it
+  runs no jobs, one machine at a time; if the first one fails, the others wait and the card says why, with **Resume
+  updates**. The new Kriya Host comes from the Kriya portal and is checked against its checksum before it runs; a
+  machine that doesn't reconnect within 3 minutes gets its previous version back and shows **Update failed** with the
+  reason. Offline machines are updated when they reconnect. The assistant is told about failures only.
+- Each machine shows its Kriya Host version, the latest, the update's status and **Update now**. Windows computers,
+  and a Kriya Host too old to update itself, show **Update by hand** with the command.
+- **A Kriya Host older than 0.4.13 shows a warning**, and on Linux machines that guard with bubblewrap its guarded
+  host workers are refused with a clear message until it is updated (0.4.12 stopped every job there).
+
 ## 0.4.14 (2026-12-07)
 
 The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File

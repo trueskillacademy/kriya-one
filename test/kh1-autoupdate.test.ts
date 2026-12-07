@@ -268,6 +268,22 @@ test('Windows: not automatic, but Update now runs the checked install.ps1 there 
   await assert.rejects(hu.updateNow('cli', 'oldbox'), /too old to update itself from here\. Run this on oldbox: curl -fsSL/);
 });
 
+test('a machine removed while it updates neither blocks nor pauses the rest', async () => {
+  hello('winbox', '0.4.14'); // the Windows update and newbie's came back
+  hello('newbie', '0.4.14');
+  addMachine(mk('gone', '0.4.12'));
+  online.add('gone');
+  await hu.tick();
+  assert.equal(view('gone').state, 'updating');
+  fs.writeFileSync(file, JSON.stringify({ machines: hostlink.all().filter((m) => m.id !== 'gone'), codes: [] }));
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 900_000));
+  clock += 11 * 60_000;
+  const n = inbox.length;
+  await hu.tick();
+  assert.equal(inbox.length, n, 'no failure reported for a removed machine');
+  assert.equal(hu.rolloutView().paused, null);
+});
+
 test('min host version: a 0.4.12 Kriya Host on bubblewrap is refused guarded jobs with a clear message', async () => {
   const g = await import('../server/hosts/guard.ts');
   const caps = { available: true, backend: 'bwrap', reason: '', hint: '', network: true, landlockAbi: null, bwrap: '0.11.0', wsl: false, blocked: [] };
