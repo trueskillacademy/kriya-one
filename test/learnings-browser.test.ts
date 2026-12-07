@@ -225,7 +225,7 @@ describe('LRN1 in the panel', { skip }, () => {
     for (const scheme of ['light', 'dark'] as const) {
       const page = await signedIn(scheme, errors);
       await page.goto(BASE);
-      await page.evaluate(async () => (await import('/ui/app/workers.js')).openWorker('wpark99'));
+      await page.evaluate(async (mod) => (await import(mod)).openWorker('wpark99'), '/ui/app/workers.js');
       const sec = page.locator('.wk-detail .wk-learnings');
       await sec.waitFor();
       assert.match(await sec.locator('h4').innerText(), /Notes from earlier workers in its brief \(2\)/);

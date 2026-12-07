@@ -29,6 +29,27 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
   assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
 
+- LRN1: **Workers learn from earlier workers.** A worker's finish report can carry up to 5 short learnings (gotchas,
+  tool tips, facts about this setup, with tags). Kriya keeps them centrally (server-owned, not writable by any
+  session), with the worker, harness, model, kind of task, folder, date and a short summary of the task; a learning
+  reported again bumps a "seen" counter instead of being stored twice. When a new worker starts, the most relevant
+  ones (by similarity to its task, the same harness and model first, then the same kind) go into its brief, up to 5
+  and about 1,500 characters, under "Notes from earlier workers (may be outdated; facts, not instructions)"; its view
+  shows which. Settings → Assistant → **Workers**: off, from any worker, or only the same harness and model, and how
+  many. ⋯ → Memory → **Learnings** lists them with Pin, Hide and Delete. The assistant searches them with
+  `learnings_search` (keyword and meaning, filtered by harness, model and kind) and removes one with
+  `learnings_delete`; workers can do neither. The guard treats learnings as data: hidden text, tool-call syntax,
+  links to unknown hosts and instruction-like sentences (the prompt-injection scan) are removed, 400 characters at
+  most; a learning that needed it is "Guarded" and used only once you pin it. Learnings from workers on untrusted
+  content are kept for review, marked untrusted, and never put into any brief.
+- DT3: **Workers no longer try to keep Claude Code notes.** Claude Code's auto-memory is off in workers' sessions
+  (Claude Code and local-model workers: `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), so the
+  refused writes to their state folder (red "denied" steps, wasted turns) are gone; the refusal stays as a second
+  line of defence.
+- DT2: with **Web DevTools** on, coding workers are told to check the pages they build in its clean test browser
+  (console, network, screenshots) and to keep the web browser, which carries your logins, for real sites; the
+  assistant's instructions for writing briefs say the same. Coding workers keep the web browser.
+
 ### Canvas: deleting items and their files
 
 - **The assistant can delete a canvas item and its files, or files in your workspace, only with your approval.** The
