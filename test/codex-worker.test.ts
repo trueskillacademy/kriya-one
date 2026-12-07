@@ -135,6 +135,30 @@ test('ask_master, then the answer resumes the same Codex thread; a message sent 
   assert.equal((await worker(id)).status, 'done');
 });
 
+test('WT3: How it was done and the Transcript from its own events, every turn kept with its times', { timeout: 60_000 }, async () => {
+  const id = await spawnCodex('cx-steps', 'Two turns.\nFAKE progress Looking at the data\nFAKE ask Which file?\nFAKE sleep 1200');
+  await until('the question', () => inbox(id).find((i) => /asks/.test(i.from)));
+  assert.equal((await agent('message_worker', { worker_id: id, text: 'data.csv\nFAKE finish done Read data.csv' })).status, 200);
+  await until('finished', () => inbox(id).find((i) => /finished: done/.test(i.from)));
+  const steps = path.join(HOME, 'state', 'sessions', `w-${id}`, 'steps.jsonl');
+  await until('both turns kept', () => fs.existsSync(steps) && fs.readFileSync(steps, 'utf8').split('\n').filter((l) => l.includes('"k":"end"')).length === 2);
+  assert.equal(fs.statSync(steps).mode & 0o777, 0o600);
+  const t = (await agent('worker_timeline', { worker_id: id })).body.timeline as string;
+  assert.match(t, /^Engine: Codex/m);
+  assert.doesNotMatch(t, /started not yet|keeps its own session log/);
+  assert.match(t, /^── Looking at the data$/m);
+  assert.match(t, /Asked the master: Which file\?/);
+  assert.match(t, /Message from the master: data\.csv/);
+  assert.match(t, /Reported: done/);
+  assert.match(t, /\+\d\d:\d\d {2}Reported: done/);
+  const x = (await agent('worker_transcript', { worker_id: id, limit: 100 })).body;
+  assert.ok(x.total >= 6, JSON.stringify(x));
+  assert.ok(x.entries.some((e: any) => e.kind === 'user' && /data\.csv/.test(e.text)), 'the second prompt');
+  assert.ok(x.entries.some((e: any) => e.kind === 'tool' && /progress/i.test(e.name)), 'its tool calls');
+  // Never a session token in it.
+  assert.ok(!JSON.stringify(x).includes(state().sessions[`w-${id}`].token));
+});
+
 test('stop ends the running codex turn', { timeout: 60_000 }, async () => {
   const id = await spawnCodex('cx-stop', 'Long job.\nFAKE progress started\nFAKE sleep 20000');
   await until('working', async () => (await worker(id)).progress.length > 0);

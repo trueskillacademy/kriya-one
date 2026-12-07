@@ -24,6 +24,7 @@ import { codexScreen, hostCodexSandbox, hostCodexSignedIn, NO_SANDBOX_NOTE, runC
 import { joinedEngineScreen, runJoinedEngineTurn, type Engine } from './enginehost.ts';
 import { AGY_MODEL_RE, HOST_NOT_SIGNED_IN as AGY_HOST_NOT_SIGNED_IN } from '../agyproto.ts';
 import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
+import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE, rawTurn, STEPS_FILE, turnRecorder, type EngineHarness } from '../enginesteps.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
 import type { Endpoint } from './opencodehost.ts';
@@ -1217,8 +1218,19 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     save: (fn) => update(fn),
     status: (st) => remoteStatus.set(w.id, st),
     timeoutMs: TURN_TIMEOUT_MS,
+    record: stepsRecorder(w),
   }).finally(() => w.turn && update(() => (w.turn = null)));
 }
+
+/**
+ * WT3: an engine worker's turns kept here as they are followed (Kriya's own copy, never on the machine: no Kriya Host
+ * call is needed), for its Transcript and "How it was done" (enginesteps.ts).
+ */
+const stepsFile = (w: HostWorker) => path.join(paths.hostWorkerDir(w.id), STEPS_FILE);
+const stepsRecorder = (w: HostWorker) => (sentAt: number, prompt: string | null) => {
+  fs.mkdirSync(paths.hostWorkerDir(w.id), { recursive: true, mode: 0o700 });
+  return turnRecorder(stepsFile(w), sentAt, prompt);
+};
 
 /** A Codex turn (codexhost.ts) in this worker's tmux session on the launchpad's host, or on its joined machine. */
 const codexTurn = (w: HostWorker, prompt: string | null) => {
@@ -1232,6 +1244,7 @@ const codexTurn = (w: HostWorker, prompt: string | null) => {
     stopped: () => find(w.id)?.status === 'stopped',
     save: (fn) => update(fn),
     timeoutMs: TURN_TIMEOUT_MS,
+    record: stepsRecorder(w),
   }).finally(() => w.turn && update(() => (w.turn = null)));
 };
 
@@ -1255,6 +1268,7 @@ const agyTurn = (w: HostWorker, prompt: string | null) => {
     stopped: () => find(w.id)?.status === 'stopped',
     save: (fn) => update(fn),
     timeoutMs: TURN_TIMEOUT_MS,
+    record: stepsRecorder(w),
   }).finally(() => w.turn && update(() => (w.turn = null)));
 };
 
@@ -1727,7 +1741,7 @@ export async function spawn(a: Agent, body: any) {
       const i = state.workers.findIndex((x) => TERMINAL.includes(x.status));
       if (i < 0) break;
       // Its kept transcript (0.4.15) goes with it.
-      for (const f of ['transcript.jsonl', 'transcript.json']) fs.rmSync(path.join(paths.hostWorkerDir(state.workers[i]!.id), f), { force: true });
+      for (const f of ['transcript.jsonl', 'transcript.json', STEPS_FILE]) fs.rmSync(path.join(paths.hostWorkerDir(state.workers[i]!.id), f), { force: true });
       state.workers.splice(i, 1);
     }
   });
@@ -2021,12 +2035,53 @@ async function fetchTranscript(w: HostWorker): Promise<TranscriptRead> {
   return { ...base, lines: linesOf(noTokens(raw)), source: 'live', ...(truncated ? { note: `Only its first ${Math.round(TRANSCRIPT_MAX / 1024 / 1024)} MB are shown.` } : {}) };
 }
 
+/**
+ * WT3: an engine worker's session (Codex, Antigravity, OpenCode, Pi, Qwen Code) as Claude Code lines
+ * (enginesteps.ts): the turns kept here as they were followed (stepsRecorder), else, for a worker from before 0.4.15,
+ * its last turn: turn.jsonl in its state folder on this host, or on its joined machine through the same `enginestate`
+ * call that follows its turns (no new Kriya Host call).
+ */
+async function engineRead(w: HostWorker, j: Machine | null): Promise<TranscriptRead> {
+  const machine = j?.label ?? machineName(w);
+  const h = w.harness as EngineHarness;
+  const engine = isEngineHarness(h) ? ENGINE_LABEL[h] : view(w, false).harnessLabel;
+  const base = { id: w.id, kind: 'claude' as const, machine };
+  if (!isEngineHarness(h)) return { ...base, kind: 'engine', lines: [], source: null, note: NO_STEPS_NOTE(engine) };
+  const anchor = Date.parse(w.createdAt) || Date.now();
+  let lines = engineSession(h, j || remoteOf(w) ? null : stateDir(w), anchor, stepsFile(w));
+  let source: TranscriptRead['source'] = lines.length ? 'local' : null;
+  if (!lines.length && j && hostlink.online(j.id)) {
+    // Its last turn, read from the machine (a worker from before Kriya kept its turns).
+    try {
+      let raw = '';
+      let off = 0;
+      for (let pages = 0; pages < 32; pages++) {
+        const st = await joinedCall<any>(j, 'enginestate', { job: w.id, offset: off }, 30_000);
+        const chunk = Buffer.from(String(st?.chunk ?? ''), 'base64');
+        if (!chunk.length) break;
+        raw += chunk.toString('utf8');
+        off = (Number(st.offset) || 0) + chunk.length;
+        if (raw.length >= TRANSCRIPT_MAX) break;
+      }
+      const turn = linesOf(raw);
+      if (turn.length) {
+        lines = claudeLines(h, [rawTurn(turn, anchor)]);
+        source = 'live';
+      }
+    } catch {}
+  }
+  if (lines.length) return { ...base, lines: linesOf(noTokens(lines.join('\n'))), source };
+  // Not started yet: the views say so; else there is nothing to read.
+  const started = !!w.turn || TERMINAL.includes(w.status) || w.status === 'idle';
+  return { ...base, lines: [], source: null, ...(started ? { note: NO_STEPS_NOTE(engine) } : {}) };
+}
+
 /** A host worker's session for the agent that owns it (agent API GET /agent-api/host-workers/<id>/transcript). */
 export async function transcript(id: string, agent?: string): Promise<TranscriptRead> {
   const w = need(id, agent);
   const j = joinedOf(w);
   if (isTask(w)) return taskRead(w, j);
-  if (isEngine(w) || w.harness === 'codex' || w.harness === 'agy') return { id: w.id, kind: 'engine', machine: j?.label ?? machineName(w), lines: [], source: null, note: `${view(w, false).harnessLabel} keeps its own session log: its Screen shows what it did.` };
+  if (isEngine(w)) return engineRead(w, j);
   let p = fetching.get(w.id);
   if (!p) {
     p = fetchTranscript(w).finally(() => fetching.delete(w.id));

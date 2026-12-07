@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configToml, followTurn, HOST_NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript } from '../codexproto.ts';
+import { configToml, followTurn, HOST_NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript, type TurnRecord } from '../codexproto.ts';
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
 import { config } from './config.ts';
 import { shQuote } from './machines.ts';
@@ -74,6 +74,8 @@ export interface CodexHostIO {
   stopped: () => boolean;
   save: (fn: () => void) => void;
   timeoutMs: number;
+  /** WT3: keeps the turn's events (enginesteps.ts turnRecorder): sentAt, and the prompt (null: a turn followed again). */
+  record?: (sentAt: number, prompt: string | null) => TurnRecord;
 }
 
 /** Is the host signed in to Codex? (The file's presence; never read.) */
@@ -149,7 +151,7 @@ export async function runCodexTurn(w: CodexHostWorker, prompt: string | null, io
       if (r.code !== 0) return { ok: false, sent: false, text: '', reason: 'error', error: `could not start tmux session ${io.tmuxName}: ${r.stderr.trim()}` };
       await io.tmux(['set-option', '-t', `=${io.tmuxName}`, 'history-limit', '20000']);
     }
-    const f = await followTurn({ dir: io.dir, alive, cancelled: io.stopped, deadline: sentAt + io.timeoutMs, kill, pollMs: 400 });
+    const f = await followTurn({ dir: io.dir, alive, cancelled: io.stopped, deadline: sentAt + io.timeoutMs, kill, pollMs: 400, record: io.record?.(sentAt, prompt) });
     if (f.parser.threadId && f.parser.threadId !== w.threadId) io.save(() => (w.threadId = f.parser.threadId));
     writeStatus(w, io.dir, f.parser.usage);
     if (io.stopped()) return { ok: false, sent, text: '', reason: 'stopped' };

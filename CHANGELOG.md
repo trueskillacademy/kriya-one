@@ -38,6 +38,12 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
   assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
 - WT1: **Copy as text** on the How it was done page copies the timeline as plain text, exactly as the assistant reads it.
+- WT3: **How it was done and the Transcript for every engine.** Workers on Codex, Antigravity, OpenCode, Pi and Qwen
+  Code (and host workers on them) now show their steps too, read from the engine's own events: the same rows, counts,
+  denied and failed steps with their reasons, and times. Kriya keeps every turn as it happens (before, each turn
+  replaced the last), with the time it saw each step. A worker that ran before this update shows its last turn. The
+  start time is the worker's start ("started not yet" was wrong for these workers). When there is nothing to read,
+  both views say "The step list isn't available for <engine> workers yet; the Screen tab shows what it did."
 - WT1b: clearer timeline rows, from what the founder saw on 0.4.15-dev.2: `git -c … commit` reads as the commit;
   `npm install three 2>&1 | tail -5` as "Installed three" (redirections and pipes are not packages); every part of a
   multi-part command that matters is named (a server started with `&`, an install, tests, `kriya-jail stop :8123` →

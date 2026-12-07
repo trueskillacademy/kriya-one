@@ -121,7 +121,7 @@ export async function runAgyTurn(w: CodexHostWorker, prompt: string | null, io: 
       if (r.code !== 0) return { ok: false, sent: false, text: '', reason: 'error', error: `could not start tmux session ${io.tmuxName}: ${r.stderr.trim()}` };
       await io.tmux(['set-option', '-t', `=${io.tmuxName}`, 'history-limit', '20000']);
     }
-    const f = await followTurn({ dir: io.dir, alive, cancelled: io.stopped, deadline: sentAt + io.timeoutMs, kill, pollMs: 400, parser: new AgyParser() });
+    const f = await followTurn({ dir: io.dir, alive, cancelled: io.stopped, deadline: sentAt + io.timeoutMs, kill, pollMs: 400, parser: new AgyParser(), record: io.record?.(sentAt, prompt) });
     if (f.parser.threadId && f.parser.threadId !== w.threadId) io.save(() => (w.threadId = f.parser.threadId));
     writeStatus(w, io.dir, f.parser.usage);
     if (io.stopped()) return { ok: false, sent, text: '', reason: 'stopped' };

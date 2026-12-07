@@ -49,7 +49,7 @@ export const SESSION_DONE = [
   user(61, [result('t7', '{"ok":true}')]),
 ].join('\n') + '\n';
 
-type Fake = { id: string; calls: { op: string; args: any }[]; sessions: Map<string, { sid: string; data: string }>; connect: () => Promise<void>; close: () => Promise<void>; online: () => boolean };
+type Fake = { id: string; calls: { op: string; args: any }[]; sessions: Map<string, { sid: string; data: string }>; turns: Map<string, string>; connect: () => Promise<void>; close: () => Promise<void>; online: () => boolean };
 
 export type Server = {
   base: string;
@@ -80,7 +80,11 @@ const hw = (o: Record<string, unknown>) => ({
 
 /** o.remoteRoot: the job root the workers' folders are under (a real Kriya Host's, for the end-to-end test); o.fakeBox:
  * false leaves "box" to a real kriya-host (its key is KEY_BOX). */
-export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } = {}): Promise<Server> {
+/** WT3: engine workers to add (own and host), and what to put in place before the server starts. */
+export type Extra = { workers?: Record<string, unknown>[]; sessions?: Record<string, unknown>; hostWorkers?: Record<string, unknown>[]; before?: (home: string, launchpad: string) => void };
+export { hw as hostWorker };
+
+export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean; extra?: Extra } = {}): Promise<Server> {
   const ROOT = tmpDir('kriya-host-timeline-');
   const HOME = path.join(ROOT, 'agent');
   const PORT = await freePort(2);
@@ -89,8 +93,8 @@ export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } 
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   fs.writeFileSync(path.join(HOME, 'state', 'secrets.env'), `MY_SECRET=${SECRET_VALUE}\n`);
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({
-    sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER, configHash: null, turn: null }, 'w-wk00helper': { sessionId: '00000000-0000-4000-8000-000000000001', token: WORKER, configHash: null, turn: null } },
-    workers: [{ id: 'wk00helper', name: 'helper', status: 'done', harness: 'claude', model: 'sonnet', effort: 'low', folder: path.join(HOME, 'helper'), tools: [], task: 'help', approach: '', verification: '', progress: [], result: { status: 'done', summary: 'ok', verification: '', outputs: [] }, pending: [], createdAt: ts(0), finishedAt: ts(1), costUsd: 0 }],
+    sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: MASTER, configHash: null, turn: null }, 'w-wk00helper': { sessionId: '00000000-0000-4000-8000-000000000001', token: WORKER, configHash: null, turn: null }, ...(o.extra?.sessions ?? {}) },
+    workers: [...(o.extra?.workers ?? []), { id: 'wk00helper', name: 'helper', status: 'done', harness: 'claude', model: 'sonnet', effort: 'low', folder: path.join(HOME, 'helper'), tools: [], task: 'help', approach: '', verification: '', progress: [], result: { status: 'done', summary: 'ok', verification: '', outputs: [] }, pending: [], createdAt: ts(0), finishedAt: ts(1), costUsd: 0 }],
   }));
   const lp = path.join(HOME, '.one', 'hosts', 'agents', '_launchpad');
   fs.mkdirSync(lp, { recursive: true, mode: 0o700 });
@@ -106,10 +110,12 @@ export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } 
         result: { status: 'failed', summary: 'Task job exit code 3. The end of its output:\nname\nNVIDIA GB10\nerror: driver mismatch', verification: 'kriya-host on box reported exit code 3', outputs: [] } }),
       hw({ id: 'hwold001', name: 'on-old-box', machine: 'oldbox', sessionId: crypto.randomUUID(), result: { status: 'done', summary: 'Done on oldbox', verification: '', outputs: [] } }),
       hw({ id: 'hwother1', name: 'not-mine', agent: 'someoneelse', sessionId: SX }),
+      ...(o.extra?.hostWorkers ?? []),
     ],
     relays: [], usedApprovals: [],
   }));
 
+  o.extra?.before?.(HOME, lp);
   let out = '';
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_') && !k.startsWith('LP_') && !k.startsWith('HOSTS_') && k !== 'KRIYA_DATA'));
   Object.assign(env, { KRIYA_MODE: 'one', KRIYA_ONE_VERSION: '0.4.15', KRIYA_PORTAL_URL: 'http://127.0.0.1:1', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_TMUX_SOCKET: SOCKET, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_SHARED_DIR: path.join(ROOT, 'shared'), KRIYA_HOST_DIST: path.join(ROOT, 'dist') });
@@ -152,6 +158,8 @@ export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } 
   function fake(id: string, key: string, proto: number | null): Fake {
     const calls: { op: string; args: any }[] = [];
     const sessions = new Map<string, { sid: string; data: string }>();
+    // WT3: an engine job's turn.jsonl, as `enginestate` answers it (a chunk from an offset, base64).
+    const turns = new Map<string, string>();
     let ws: WebSocket | null = null;
     let open = false;
     const answer = (m: any) => {
@@ -165,12 +173,18 @@ export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } 
         const data = end >= 0 ? chunk.slice(0, end + 1) : '';
         return { ok: true, result: { sessionId: s.sid, exists: true, size: s.data.length, offset: off, next: off + data.length, eof: off + data.length >= s.data.length, data, skipped: 0 } };
       }
+      if (m.op === 'enginestate') {
+        const data = Buffer.from(turns.get(m.args.job) ?? '');
+        const off = Math.min(Number(m.args.offset ?? 0), data.length);
+        const chunk = data.subarray(off, off + 4096);
+        return { ok: true, result: { exists: turns.has(m.args.job), running: false, size: data.length, offset: off, chunk: chunk.toString('base64'), exit: '0', stderr: '' } };
+      }
       if (m.op === 'jobstate') return { ok: true, result: { exists: true, running: false, output: '' } };
       if (m.op === 'pane') return { ok: true, result: { exists: true, running: true, text: '' } };
       return { ok: true, result: { ok: true, code: 0, stdout: '', stderr: '' } };
     };
     return {
-      id, calls, sessions,
+      id, calls, sessions, turns,
       online: () => open,
       connect: async () => {
         ws = new WebSocket(`ws://127.0.0.1:${PORT}/host/connect`, { headers: { authorization: `Bearer ${key}` } } as any);

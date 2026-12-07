@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn, type Followed } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
@@ -184,8 +185,11 @@ export class HeadlessSession {
         }, cmd, file('env'));
       }
 
+      // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).
+      const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
       const f = await followTurn({
         dir: this.dir,
+        record,
         alive: () => hasSession(this.tmuxName),
         cancelled: () => this.cancelled,
         deadline: sentAt + (opts.timeoutMs ?? 60 * 60_000),

@@ -1,5 +1,5 @@
 import { AgyParser, agyEffortArg, promptLine, renderEvents as agyRender, turnOutcome as agyOutcome } from '../agyproto.ts';
-import { followTurn, renderEvents as codexRender, turnOutcome as codexOutcome, type EventParser, type TurnSource } from '../codexproto.ts';
+import { followTurn, renderEvents as codexRender, turnOutcome as codexOutcome, type EventParser, type TurnRecord, type TurnSource } from '../codexproto.ts';
 import { agyFiles } from './agyhost.ts';
 import { PROTOCOL } from '../instructions.ts';
 import { agentsMd, OpencodeParser, opencodeConfig, renderEvents as opencodeRender, turnOutcome as opencodeOutcome, type Endpoint } from './opencodehost.ts';
@@ -83,6 +83,8 @@ export interface JoinedEngineIO {
   status: (s: Record<string, unknown>) => void;
   timeoutMs: number;
   pollMs?: number;
+  /** WT3: keeps the turn's events here, as they come from the machine (enginesteps.ts turnRecorder). */
+  record?: (sentAt: number, prompt: string | null) => TurnRecord;
 }
 
 const NAME: Record<Engine, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', pi: 'Pi', qwen: 'Qwen Code' };
@@ -150,6 +152,7 @@ export async function runJoinedEngineTurn(engine: Engine, w: EngineWorker, promp
       deadline: sentAt + io.timeoutMs,
       kill: () => io.call('jobkill', { job: w.id }).catch(() => null),
       pollMs: io.pollMs ?? 1500,
+      record: io.record?.(sentAt, prompt),
       ...(engine === 'agy' ? { parser: new AgyParser() } : engine === 'opencode' ? { parser: new OpencodeParser() } : engine === 'pi' ? { parser: new pi.PiParser() } : engine === 'qwen' ? { parser: new qwen.QwenParser() } : {}),
     });
     if (f.parser.threadId && f.parser.threadId !== w.threadId) io.save(() => (w.threadId = f.parser.threadId));

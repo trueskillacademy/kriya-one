@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import { AgyParser, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
@@ -135,8 +136,11 @@ export class AgySession {
         }, cmd, file('env'));
       }
 
+      // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).
+      const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
       const f = await followTurn({
         dir: this.dir,
+        record,
         alive: () => hasSession(this.tmuxName),
         cancelled: () => this.cancelled,
         deadline: sentAt + (opts.timeoutMs ?? 60 * 60_000),

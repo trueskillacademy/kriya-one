@@ -260,7 +260,13 @@ export const localTurnSource = (dir: string): TurnSource => async (offset) => {
 };
 
 /** Read the turn's events as they come until turn.exit appears (or it is cancelled, gone, or out of time). */
-export async function followTurn<P extends EventParser = CodexParser>(o: { dir: string; alive: () => Promise<boolean>; cancelled: () => boolean; deadline: number; kill: () => Promise<unknown>; onEvent?: (e: CodexEvent) => void; pollMs?: number; parser?: P; source?: TurnSource }): Promise<Followed<P>> {
+/**
+ * WT3: what keeps the turn's lines as they come (enginesteps.ts turnRecorder), with the time each was seen. Declared
+ * here, not imported, as this file imports no Kriya module.
+ */
+export type TurnRecord = { line(l: string, t?: number): void; end(code: number | null, t?: number): void };
+
+export async function followTurn<P extends EventParser = CodexParser>(o: { dir: string; alive: () => Promise<boolean>; cancelled: () => boolean; deadline: number; kill: () => Promise<unknown>; onEvent?: (e: CodexEvent) => void; pollMs?: number; parser?: P; source?: TurnSource; record?: TurnRecord | null }): Promise<Followed<P>> {
   const source = o.source ?? localTurnSource(o.dir);
   const parser = (o.parser ?? new CodexParser()) as P;
   let offset = 0;
@@ -275,7 +281,11 @@ export async function followTurn<P extends EventParser = CodexParser>(o: { dir: 
     const parts = (carry + r.chunk.toString('utf8')).split('\n');
     offset = r.offset + r.chunk.length;
     carry = parts.pop() ?? '';
-    for (const l of parts) if (l.trim()) for (const e of parser.feed(l)) o.onEvent?.(e);
+    for (const l of parts) {
+      if (!l.trim()) continue;
+      o.record?.line(l);
+      for (const e of parser.feed(l)) o.onEvent?.(e);
+    }
   };
   const ended = () => last !== null && last.exit !== null;
   let reason: Followed['reason'] = 'done';
@@ -308,9 +318,13 @@ export async function followTurn<P extends EventParser = CodexParser>(o: { dir: 
     await feed();
     if (offset === before) break;
   }
-  if (carry.trim()) for (const e of parser.feed(carry)) o.onEvent?.(e);
+  if (carry.trim()) {
+    o.record?.line(carry);
+    for (const e of parser.feed(carry)) o.onEvent?.(e);
+  }
   const fin = last as Awaited<ReturnType<TurnSource>>;
   const code = reason === 'done' && fin?.exit != null ? Number(fin.exit.trim()) : null;
+  o.record?.end(code !== null && Number.isFinite(code) ? code : null);
   return { reason, parser, code: code !== null && Number.isFinite(code) ? code : null, stderr: fin?.stderr ?? '' };
 }
 

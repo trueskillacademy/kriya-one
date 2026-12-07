@@ -380,7 +380,9 @@ assistant decides. When one finishes, its result arrives in the chat.
   pages, screenshots (with thumbnails), denials, failures and how long it took; at the bottom its result, cost and
   tokens. **Show only** narrows it to files, commands, the browser or the problems. While the worker runs the page
   refreshes by itself. **Copy as text** copies the whole timeline as plain text (what the assistant reads), to paste
-  into a message or a note. The assistant can tell you the same ("how did that worker do it?").
+  into a message or a note. The assistant can tell you the same ("how did that worker do it?"). It works for every
+  engine: Claude Code, Codex, Antigravity, OpenCode, Pi and Qwen Code (and the Transcript too). For a worker that
+  ran before Kriya One 0.4.15 on another engine you see only its last turn.
 - **Its own test servers.** Each worker (and the assistant) gets its own block of 20 localhost ports, from `$PORT`
   (`$KRIYA_PORT_BASE` to `+19`), and is told to start its test servers there, so two workers' servers never collide.
   With the command jail on, a worker's commands reach only the servers its own commands started: another worker's
