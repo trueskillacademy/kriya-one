@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**0.4.15-dev.4** (dev build, 2026-12-07; not published). On top of dev.3: the **Fleet map** in ⋯ → Workers, where
+every live worker runs, on Kriya One and the machines joined with Kriya Host (see "Workers: the Fleet map").
+
 **0.4.15-dev.3** (dev build, 2026-12-07; not published). On top of dev.2: workers learn from earlier workers
 (Memory → Learnings) and no longer keep Claude Code notes; coding workers check their pages in Web DevTools; each
 worker has its own localhost ports; clearer "How it was done" rows, **Copy as text**, and formatted briefs and
