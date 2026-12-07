@@ -86,6 +86,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opGortex(c, a)
 	case "enginestate":
 		return opEngineState(a)
+	case "worker.transcript": // transcript.go: a host worker's Claude Code session, paged (0.4.15, proto 2)
+		return opWorkerTranscript(c, a)
 	case "guardlog": // sandbox.go: what the guard did for a job (HS1)
 		return opGuardLog(a)
 	case "phonebridge":
@@ -443,6 +445,8 @@ func opPrepare(c *Config, a map[string]any) (any, error) {
 		// Claude Code on a model endpoint (EN1): its own config folder in the job's state (opStart).
 		tp = transcriptIn(filepath.Join(dir, "claude-local"), folder, sid)
 	}
+	// 0.4.15: the session worker.transcript may read (transcript.go), recorded before it exists.
+	recordSession(job, folder, sid, a["endpoint"] == true)
 	_, terr := os.Stat(tp)
 	return map[string]any{"resume": terr == nil, "folder": folder, "stateDir": dir}, nil
 }
