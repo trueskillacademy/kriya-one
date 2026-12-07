@@ -16,6 +16,8 @@
 - Two tests no longer depend on the time or the machine's load: the top bar's usage timers run on a fixed clock
   (they failed in the half hour after midnight India time), and the upload responsiveness check samples the server
   from a separate process (its own uploads delayed its samples).
+- The release checks' chat turn takes its model from a list (`LIVE_MODELS`, the first that answers, never started),
+  kept on the release machine (`~/.config/kriya-one/release-live.env`; `scripts/release-live.env.example`).
 
 ## 0.4.14 (2026-12-07)
 

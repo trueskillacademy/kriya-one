@@ -107,7 +107,7 @@ test('release-live.sh: the chat turn without a model is a SKIP with the reason, 
   const env: Record<string, string> = { PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: out };
   const r = spawnSync('bash', [path.join(REPO, 'scripts/release-live.sh'), '--steps', 'C', '--out', out, '--version', '0.4.12'], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^SKIP C chat turn: no model: set LIVE_MODEL_URL \(a local model, with LIVE_MODEL_START\/LIVE_MODEL_STOP to start it for the test and stop it after\) or LIVE_CLAUDE_CREDENTIALS \(a Claude test account\)$/m);
+  assert.match(r.stdout, /^SKIP C chat turn: no model: set LIVE_MODELS \(local models to try, the first that answers\), LIVE_MODEL_URL \(a local model, with LIVE_MODEL_START\/LIVE_MODEL_STOP to start it for the test and stop it after\) or LIVE_CLAUDE_CREDENTIALS \(a Claude test account\)$/m);
   assert.match(r.stdout, /^RESULT pass=0 fail=0 skip=1$/m);
   assert.ok(!fs.existsSync(path.join(out, 'calls')), fs.existsSync(path.join(out, 'calls')) ? fs.readFileSync(path.join(out, 'calls'), 'utf8') : '');
   assert.ok(fs.existsSync(path.join(out, 'pulls.tsv')), 'the ledger is there (empty)');
@@ -124,4 +124,75 @@ test('release-live.sh: a model that is already running is used and never stopped
   }
   const p = spawnSync('bash', ['-n', path.join(REPO, 'scripts/release-live.sh')], { encoding: 'utf8' });
   assert.equal(p.status, 0, p.stderr);
+});
+
+// E2E1 (0.4.15): the chat turn's model is configurable as a list, LIVE_MODELS="URL|MODEL URL|MODEL …": the first that
+// answers is used (none of them is ever started), and the list can come from an env file kept on the release machine
+// (LIVE_ENV, default ~/.config/kriya-one/release-live.env), so this public repo names no real address. Stubs: docker,
+// sh (the installer) and sleep log their calls; curl answers only for the URLs in $UP (a health or /v1/models GET).
+function liveC(models: string | null, up: string[], extra: Record<string, string> = {}, envFile?: string) {
+  const out = fs.mkdtempSync(path.join(ROOT, 'live-'));
+  const bin = fs.mkdtempSync(path.join(ROOT, 'bin-'));
+  for (const t of ['docker', 'sh']) {
+    fs.writeFileSync(path.join(bin, t), `#!/bin/bash\necho "${t} $*" >> '${out}/calls'\nexit 1\n`);
+    fs.chmodSync(path.join(bin, t), 0o755);
+  }
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/bash\nexit 0\n');
+  fs.chmodSync(path.join(bin, 'sleep'), 0o755);
+  // curl: the last argument is the URL; 0 when it is one of $UP, else 7 (nothing listens).
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\nfor a; do u=$a; done\necho "curl $u" >> '${out}/curls'\nfor x in $UP; do [ "$u" = "$x" ] && exit 0; done\nexit 7\n`);
+  fs.chmodSync(path.join(bin, 'curl'), 0o755);
+  const env: Record<string, string> = { PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: out, UP: up.join(' '), ...extra };
+  if (models !== null) env.LIVE_MODELS = models;
+  if (envFile !== undefined) {
+    env.LIVE_ENV = path.join(out, 'live.env');
+    fs.writeFileSync(env.LIVE_ENV, envFile);
+  }
+  const r = spawnSync('bash', [path.join(REPO, 'scripts/release-live.sh'), '--steps', 'C', '--out', out, '--version', '0.4.15', '--portal', 'http://portal.invalid'], { encoding: 'utf8', env, timeout: 60_000 });
+  const read = (f: string) => (fs.existsSync(path.join(out, f)) ? fs.readFileSync(path.join(out, f), 'utf8') : '');
+  return { ...r, calls: read('calls'), curls: read('curls') };
+}
+
+test('release-live.sh LIVE_MODELS: the first model that answers is the one the throwaway is installed with', () => {
+  const r = liveC('http://model-a.invalid:8310|model-a http://model-b.invalid:8888|model-b', ['http://model-b.invalid:8888/health']);
+  assert.match(r.stdout, /^C http:\/\/model-a\.invalid:8310 \(model-a\) doesn't answer$/m, r.stdout);
+  assert.match(r.stdout, /^C the model: http:\/\/model-b\.invalid:8888 \(model-b\), the first of LIVE_MODELS that answers \(used as it is, never started or stopped\)$/m, r.stdout);
+  assert.match(r.calls, /^sh \S+\/C\/install\.sh --name livechat .*--model-url http:\/\/model-b\.invalid:8888 --model model-b$/m, r.calls);
+  assert.doesNotMatch(r.stdout, /starting the model/);
+});
+
+test('release-live.sh LIVE_MODELS: the first one wins when both answer (/v1/models counts as answering)', () => {
+  const r = liveC('http://model-a.invalid:8310|model-a http://model-b.invalid:8888|model-b', ['http://model-a.invalid:8310/v1/models', 'http://model-b.invalid:8888/health']);
+  assert.match(r.stdout, /^C the model: http:\/\/model-a\.invalid:8310 \(model-a\)/m, r.stdout);
+  assert.match(r.calls, /--model-url http:\/\/model-a\.invalid:8310 --model model-a$/m);
+  assert.doesNotMatch(r.curls, /model-b/, 'the second is not even asked');
+});
+
+test('release-live.sh LIVE_MODELS: none answers → a SKIP that names them, and nothing is installed or started', () => {
+  const r = liveC('http://model-a.invalid:8310|model-a http://model-b.invalid:8888|model-b', [], { LIVE_MODEL_START: 'echo started > /dev/null' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^SKIP C chat turn: no model of LIVE_MODELS answers \(http:\/\/model-a\.invalid:8310 http:\/\/model-b\.invalid:8888\)$/m, r.stdout);
+  assert.match(r.stdout, /^RESULT pass=0 fail=0 skip=1$/m);
+  assert.equal(r.calls, '', 'no docker, no installer');
+});
+
+test('release-live.sh: LIVE_MODEL_URL given wins over LIVE_MODELS (as before)', () => {
+  const r = liveC('http://model-a.invalid:8310|model-a', ['http://model-a.invalid:8310/health', 'http://model-x.invalid:9000/models'], { LIVE_MODEL_URL: 'http://model-x.invalid:9000', LIVE_MODEL: 'model-x' });
+  assert.match(r.calls, /--model-url http:\/\/model-x\.invalid:9000 --model model-x$/m, r.stdout + r.calls);
+  assert.doesNotMatch(r.curls, /model-a/);
+});
+
+test('release-live.sh: LIVE_MODELS from the release machine\'s env file (LIVE_ENV); the environment still wins', () => {
+  const file = 'LIVE_MODELS=${LIVE_MODELS:-"http://model-a.invalid:8310|model-a http://model-b.invalid:8888|model-b"}\n';
+  const r = liveC(null, ['http://model-a.invalid:8310/health'], {}, file);
+  assert.match(r.stdout, /^release-live: settings from \S+live\.env$/m, r.stdout);
+  assert.match(r.calls, /--model-url http:\/\/model-a\.invalid:8310 --model model-a$/m, r.stdout);
+  const r2 = liveC('http://model-b.invalid:8888|model-b', ['http://model-a.invalid:8310/health', 'http://model-b.invalid:8888/health'], {}, file);
+  assert.match(r2.calls, /--model-url http:\/\/model-b\.invalid:8888 --model model-b$/m, r2.stdout);
+});
+
+test('release-live.sh: the env file example names no real address', () => {
+  const ex = fs.readFileSync(path.join(REPO, 'scripts/release-live.env.example'), 'utf8');
+  assert.match(ex, /^LIVE_MODELS=\$\{LIVE_MODELS:-"/m);
+  for (const ip of ex.match(/\b\d+\.\d+\.\d+\.\d+\b/g) ?? []) assert.ok(/^(192\.168\.1\.50|10\.0\.0\.7|127\.0\.0\.1)$/.test(ip), `a made-up address only: ${ip}`);
 });
