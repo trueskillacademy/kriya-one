@@ -393,7 +393,7 @@ export const VERBS: Record<string, Verb> = {
     description:
       '"How it was done" (WT1): a worker\'s session as a short, high-level timeline: one line per step (read / wrote / edited files, commands such as installs, servers, tests, commits, browser pages and screenshots, messages), runs of the same kind grouped, ' +
       'DENIED and FAILED steps with their reason, the time of each step from the start (+mm:ss) and long pauses, phases from its progress notes, the start (task, engine) and the end (result, duration, cost, tokens), plus counts. Secrets redacted. ' +
-      'Use it to tell the user how a worker got its work done, or where it went wrong; worker_transcript has the full detail. Claude Code and local-model workers, and host workers (a host worker\'s session is read from its machine through Kriya Host; a task job shows its script, exit and output).',
+      'Use it to tell the user how a worker got its work done, or where it went wrong; worker_transcript has the full detail. Every engine (Claude Code, local, Codex, Antigravity, OpenCode, Pi, Qwen Code), and host workers (a host worker\'s session is read from its machine through Kriya Host; a task job shows its script, exit and output).',
     input: { worker_id: z.string() },
     roles: masterOnly,
     run: async (a) => {
@@ -403,9 +403,9 @@ export const VERBS: Record<string, Verb> = {
   },
   worker_transcript: {
     description:
-      "A worker's Claude Code session, step by step (JAIL3): its prompts, text, tool calls with their input, results, and what was denied (Claude Code's permission rules, the jail) or failed; secrets redacted. " +
+      "A worker's session, step by step (JAIL3, WT3): its prompts, text, tool calls with their input, results, and what was denied (Claude Code's permission rules, the jail) or failed; secrets redacted. " +
       'Without offset: the last `limit` (default 40) steps; offset pages from the start (`next` is the next page). only: "problems" (denials and errors), "tools" (calls and results). full=true: each step up to 8000 characters (default 400). ' +
-      'Use it to see why a worker is stuck or what it was refused. Claude Code and local-model workers, and Claude Code host workers (read from their machine through Kriya Host); others: get_worker / get_host_worker screen.',
+      'Use it to see why a worker is stuck or what it was refused. Every engine (Claude Code, local, Codex, Antigravity, OpenCode, Pi, Qwen Code), and host workers (read from their machine through Kriya Host, or the turns Kriya kept as it followed them); if a step list isn\'t available: get_worker / get_host_worker screen.',
     input: {
       worker_id: z.string(),
       offset: z.number().int().min(0).optional(),
