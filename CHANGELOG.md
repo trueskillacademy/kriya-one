@@ -28,6 +28,22 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   the reason; the pauses, the phases from its progress notes, how long it took, its cost and tokens; "Show only"
   files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
   assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
+- WT1: **Copy as text** on the How it was done page copies the timeline as plain text, exactly as the assistant reads it.
+- WT1b: clearer timeline rows, from what the founder saw on 0.4.15-dev.2: `git -c … commit` reads as the commit;
+  `npm install three 2>&1 | tail -5` as "Installed three" (redirections and pipes are not packages); every part of a
+  multi-part command that matters is named (a server started with `&`, an install, tests, `kriya-jail stop :8123` →
+  "Stopped the server on port 8123"), and a failure is put on the part that failed, not the first one; the test
+  browser's (Web DevTools) screenshots and pages are counted and named ("Took a screenshot in the test browser");
+  the same failing lookup repeated is one row ("Looked up the code graph 7×, all: repository loading…"); sleeps and
+  no-ops read "Waited n s"; a tool call with a wrong argument says "wrong argument".
+- WV1: a worker's **task, approach, checks, progress and result** are shown formatted (bold, lists, `code`, links),
+  as the chat shows Markdown: raw HTML stays text, links open in a new tab, remote images aren't loaded. A long
+  brief is folded until **Show the whole brief**.
+- JAIL4: **each worker has its own localhost ports, and only its own.** A session gets 20 ports (`$PORT`,
+  `$KRIYA_PORT_BASE`…`+19`) and workers are told to start test servers there, so two workers' servers no longer
+  collide (the city-park bake-off: 8765/8766). With the command jail on, a worker's commands reach only the servers
+  its own commands started; another worker's answers 403 saying to use `$PORT`. App backends, Kriya's own ports and
+  the test browser keep their rules.
 
 ### Canvas: deleting items and their files
 
