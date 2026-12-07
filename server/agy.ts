@@ -9,6 +9,7 @@ import { lockAgyHome } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
 import type { TranscriptEvent } from './transcript.ts';
@@ -124,6 +125,7 @@ export class AgySession {
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
           UPA_SESSION: this.name,
+          ...portEnv(this.name), // JAIL4: its own localhost ports (sessionports.ts)
           UPA_LABEL: spec.label,
           UPA_API: apiUrl(),
           UPA_TOKEN: this.token,

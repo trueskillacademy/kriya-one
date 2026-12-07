@@ -138,7 +138,7 @@ func TestHostAllowList(t *testing.T) {
 
 func TestProxyRefusesLoopbackOfOthersAndLiterals(t *testing.T) {
 	pl := &Plan{Hosts: []string{"*.npmjs.org"}, DenyPort: map[int]bool{7800: true}}
-	p, err := startProxy(pl, nil)
+	p, err := startProxy(pl, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestNetFileOnlyTheServersOwn(t *testing.T) {
 
 func TestProxyAllowsSavedServiceIPPortOnly(t *testing.T) {
 	pl := &Plan{Hosts: []string{"*.npmjs.org", "192.168.1.50:8000", "host.docker.internal:8150", "10.0.0.7", "127.0.0.1:7800", "127.0.0.1:9222"}, DenyPort: map[int]bool{7800: true, 7900: true}}
-	p, err := startProxy(pl, nil)
+	p, err := startProxy(pl, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestProxyAllowsSavedServiceIPPortOnly(t *testing.T) {
 
 func TestDenyMessageSaysWhereToAddAHost(t *testing.T) {
 	pl := &Plan{DenyPort: map[int]bool{}}
-	p, err := startProxy(pl, nil)
+	p, err := startProxy(pl, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

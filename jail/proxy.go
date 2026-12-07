@@ -5,6 +5,9 @@ package main
 // forwards CONNECT (HTTPS) and absolute-URI HTTP to allowed hosts. Loopback targets: only ports whose listener is a
 // jailed process (a dev server a command started: its environment carries KRIYA_JAILED=1, which only the jail sets
 // and which nothing unjailed inherits), never the panel's ports, Chromium's debugging port, an engine's own server.
+// JAIL4: and of the same session (UPA_SESSION, as the JAIL3a stop broker checks it): one worker's command can't open
+// another worker's test server. A jailed listener of no session (an app backend's `kriya-jail run`) keeps the rule
+// before (any jailed command may reach it).
 
 import (
 	"bufio"
@@ -13,7 +16,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -23,16 +25,19 @@ type proxy struct {
 	ln    net.Listener
 	pl    *Plan
 	audit func(map[string]any)
-	// jailedListener: is the loopback port's listener a jailed process (tests replace it)?
+	// session: the command's session (UPA_SESSION of the jail's parent, set by the server; "" for an app backend).
+	session string
+	// jailedListener: may this session's command reach the loopback port's listener (tests replace it)?
 	jailedListener func(port int) bool
 }
 
-func startProxy(pl *Plan, audit func(map[string]any)) (*proxy, error) {
+func startProxy(pl *Plan, audit func(map[string]any), session string) (*proxy, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	p := &proxy{ln: ln, pl: pl, audit: audit, jailedListener: loopbackJailedListener}
+	p := &proxy{ln: ln, pl: pl, audit: audit, session: session}
+	p.jailedListener = func(port int) bool { return sessionListener(port, p.session) }
 	go p.serve()
 	return p, nil
 }
@@ -87,7 +92,15 @@ func (p *proxy) allowed(hp string) bool {
 
 func (p *proxy) deny(c net.Conn, hp string) {
 	if p.audit != nil {
-		p.audit(map[string]any{"event": "denied", "kind": "network", "host": hp})
+		p.audit(map[string]any{"event": "denied", "kind": "network", "host": hp, "session": p.session})
+	}
+	if h, _, err := net.SplitHostPort(hp); err == nil && isLoopbackHost(h) {
+		// JAIL4: a local port: Kriya's own, an unjailed program's, or another session's test server.
+		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"+
+			"Kriya command jail: "+hp+" is not a server this session's commands started. A command reaches only its own "+
+			"session's local servers (another worker's test server is not yours, nor Kriya's own ports). Start yours on $PORT "+
+			"(or $KRIYA_PORT_BASE+n): those ports are this session's alone.\n")
+		return
 	}
 	_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"+
 		"Kriya command jail: "+hp+" is not on the network allow-list for commands (model APIs, Kriya, package registries, GitHub). "+
@@ -168,55 +181,6 @@ func pipeBoth(c net.Conn, br *bufio.Reader, up net.Conn) {
 	}()
 	<-done
 	<-done
-}
-
-// loopbackJailedListener: the socket listening on loopback:port (state 0A in /proc/net/tcp*), the process holding it
-// (a scan of /proc/*/fd: only this uid's processes are readable, so another user's listener is never "jailed"), and
-// whether that process was started by the jail.
-func loopbackJailedListener(port int) bool {
-	want := fmt.Sprintf(":%04X", port)
-	inode := ""
-	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(b), "\n")[1:] {
-			x := strings.Fields(line)
-			if len(x) > 9 && x[3] == "0A" && strings.HasSuffix(x[1], want) {
-				inode = x[9]
-			}
-		}
-	}
-	if inode == "" || inode == "0" {
-		return false
-	}
-	target := "socket:[" + inode + "]"
-	procs, _ := os.ReadDir("/proc")
-	for _, d := range procs {
-		if _, err := strconv.Atoi(d.Name()); err != nil {
-			continue
-		}
-		fds, err := os.ReadDir("/proc/" + d.Name() + "/fd")
-		if err != nil {
-			continue
-		}
-		for _, fd := range fds {
-			if l, _ := os.Readlink("/proc/" + d.Name() + "/fd/" + fd.Name()); l == target {
-				env, err := os.ReadFile("/proc/" + d.Name() + "/environ")
-				if err != nil {
-					return false
-				}
-				for _, kv := range strings.Split(string(env), "\x00") {
-					if kv == "KRIYA_JAILED=1" {
-						return true
-					}
-				}
-				return false
-			}
-		}
-	}
-	return false
 }
 
 // dialOut: connect to an allowed host:port, but never to this machine's loopback or an unspecified address by way of

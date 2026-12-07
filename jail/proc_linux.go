@@ -185,6 +185,36 @@ func listenerPids(port int) []int {
 	return out
 }
 
+// JAIL4: loopbackVerdict: may a command of `session` reach a loopback listener held by these processes? Only a jailed
+// listener (as before), and only one of the same session or of none (an app backend's `kriya-jail run`): not another
+// worker's test server. Holders are read from /proc after the socket is found (listenerPids), as the stop broker does.
+func loopbackVerdict(holders []procInfo, session string) (bool, string) {
+	if len(holders) == 0 {
+		return false, "no listener of this user's"
+	}
+	for _, h := range holders {
+		if !h.Jailed {
+			return false, "not a jailed listener"
+		}
+		if h.Session != "" && h.Session != session {
+			return false, "another session's listener"
+		}
+	}
+	return true, ""
+}
+
+// sessionListener: the loopback port's listener, may this session's command reach it?
+func sessionListener(port int, session string) bool {
+	var hs []procInfo
+	for _, pid := range listenerPids(port) {
+		if p, ok := readProc(pid); ok {
+			hs = append(hs, p)
+		}
+	}
+	ok, _ := loopbackVerdict(hs, session)
+	return ok
+}
+
 var errNotOurs = errors.New("not a process this session's commands started")
 
 // signalIf: signal pid only if it (checked after pinning it with a pidfd) passes ok.

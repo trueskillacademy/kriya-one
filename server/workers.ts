@@ -19,6 +19,7 @@ import { workerHarness, workerService as oneWorkerService } from './onemodels.ts
 import { defaultWorkerTools, engineDefault, workerDefault, type TaskKind } from './engineregistry.ts';
 import * as oss from './ossengines.ts';
 import type { SessionSpec } from './session.ts';
+import { PORTS_LINE } from './sessionports.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
@@ -60,7 +61,7 @@ export function workerRules(tools: string[] = []): string {
   // N17: a tool's long notes left the instructions for reference/tools/<slug>.md (master.ts); a worker gets the paths
   // of its own tools' notes (written with the master's CLAUDE.md), so it knows them as the master does.
   const notes = tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
-  const lines = [WORKER_RULES, ...(web ? [web] : []), ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  const lines = [WORKER_RULES, PORTS_LINE, ...(web ? [web] : []), ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 

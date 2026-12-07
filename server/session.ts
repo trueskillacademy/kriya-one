@@ -8,6 +8,7 @@ import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
+import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, sendKeys } from './tmux.ts';
 import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
@@ -309,6 +310,7 @@ export class Session {
       ...userSecrets(readSecretsFile()),
       UPA_STATE: this.dir,
       UPA_SESSION: this.name,
+      ...portEnv(this.name), // JAIL4: its own localhost ports (sessionports.ts)
       UPA_LABEL: spec.label,
       UPA_API: apiUrl(),
       UPA_TOKEN: this.token,

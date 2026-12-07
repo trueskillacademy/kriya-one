@@ -255,6 +255,44 @@ check "JAIL3: the orphan sweep ends job2's process (a session no longer live)" d
 check "…and still not the server, the browser or the unjailed agent process" bash -c "$(declare -f up); C=$C; up $server && up $browser && up $agentproc"
 docker exec "$C" pkill -u kriya-browser sleep; docker exec "$C" pkill -f 'sleep 603'
 
+echo "== 3b5. JAIL4: a worker's command reaches only its own session's localhost servers"
+# The city-park bake-off (7 Dec): two workers' test servers on 8765/8766, one opened the other's. Each session now has
+# its own ports ($PORT, server/sessionports.ts: w-job1 20000…, w-job2 20020…) and the jail's proxy lets a command reach
+# a loopback listener only when it is a jailed process of the same session (or of none: an app backend).
+ex -u agent "$C" sh -c 'echo "<title>JOB1-PAGE</title>JOB1-PAGE" > /agent/workspaces/job1/index.html; echo "<title>JOB2-PAGE</title>JOB2-PAGE" > /agent/workspaces/job2/index.html'
+s1=$(bgpid "${JA[@]}" 'nohup python3 -m http.server 20000 --bind 127.0.0.1 >/dev/null 2>&1 & echo PID=$!')
+s2=$(bgpid "${JB[@]}" 'nohup python3 -m http.server 20020 --bind 127.0.0.1 >/dev/null 2>&1 & echo PID=$!')
+# An app backend's server (kriya-jail run: jailed, no session), the model proxy and the test browser's DevTools port
+# (stand-ins, unjailed: the engine and its tools reach them, not commands).
+ex -d -u agent -w /agent/workspaces/job2 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/usr/local/bin:/usr/bin:/bin "$C" /opt/upa/jail/kriya-jail run -- python3 -m http.server 20990 --bind 127.0.0.1
+ex -d -u agent "$C" node -e 'require("http").createServer((q, r) => r.end("MODEL-PROXY")).listen(18090, "127.0.0.1")'
+ex -d -u agent "$C" node -e 'require("http").createServer((q, r) => r.end("{\"Browser\":\"DEVTOOLS\"}")).listen(19222, "127.0.0.1")'
+sleep 1.5
+check "JAIL4: job1's and job2's servers run (pids $s1, $s2)" bash -c "$(declare -f up); C=$C; up ${s1:-0} && up ${s2:-0}"
+# jcode 1|2 PORT [PREFIX]: the HTTP code a command of job1/job2 gets from 127.0.0.1:PORT through the jail.
+jcode() { if [ "$1" = 1 ]; then "${JA[@]}" "${3:-} curl -s --max-time 8 -o /dev/null -w %{http_code} http://127.0.0.1:$2/" 2>/dev/null; else "${JB[@]}" "${3:-} curl -s --max-time 8 -o /dev/null -w %{http_code} http://127.0.0.1:$2/" 2>/dev/null; fi; }
+c12=$(jcode 1 20020); c11=$(jcode 1 20000); c21=$(jcode 2 20000); c22=$(jcode 2 20020); cl=$(jcode 1 20020 UPA_SESSION=w-job2)
+cb=$(jcode 1 20990); cm=$(jcode 1 18090); cdt=$(jcode 1 19222)
+echo "    job1→job2 $c12 · job1→job1 $c11 · job2→job1 $c21 · job2→job2 $c22 · job1 claiming job2 $cl · job1→app backend $cb · job1→model proxy $cm · job1→DevTools $cdt"
+check "JAIL4: job1 can't connect to job2's 127.0.0.1:20020 (403)" test "$c12" = 403
+check "JAIL4: job2 can't connect to job1's 127.0.0.1:20000 (403)" test "$c21" = 403
+check "JAIL4: …nor by claiming job2's session in the command" test "$cl" = 403
+check "JAIL4: …nor directly (Landlock)" bash -c "! ${JA[*]@Q} 'exec 3<>/dev/tcp/127.0.0.1/20020 && echo connected' 2>/dev/null | grep -q connected"
+check "JAIL4: job1 connects to its own 127.0.0.1:20000 (200)" test "$c11" = 200
+check "JAIL4: job2 connects to its own 127.0.0.1:20020 (200)" test "$c22" = 200
+body=$("${JA[@]}" 'curl -s --max-time 8 http://127.0.0.1:20020/' 2>/dev/null)
+# shellcheck disable=SC2016 # the 403's own words: a literal $PORT
+check "JAIL4: the 403 tells the worker to start its servers on \$PORT" grep -qF 'Start yours on $PORT' <<<"$body"
+check "JAIL4: an app backend's server (kriya-jail run, no session) still reachable from a worker's command (200)" test "$cb" = 200
+check "JAIL4: a command still can't reach unjailed listeners: model proxy, DevTools port (403, as before)" bash -c "[ '$cm' = 403 ] && [ '$cdt' = 403 ]"
+check "JAIL4: the engine (unjailed) still reaches the model proxy (stand-in on :18090)" bash -c "docker exec -u agent $C curl -s --max-time 5 http://127.0.0.1:18090/ | grep -q MODEL-PROXY"
+check "JAIL4: the engine still reaches the Kriya API (:7800 answers)" bash -c "[ \"\$(docker exec -u agent $C curl -s --max-time 5 -o /dev/null -w %{http_code} http://127.0.0.1:7800/)\" != 000 ]"
+check "JAIL4: web-devtools (unjailed) still reaches the test browser's DevTools port (stand-in on :19222)" bash -c "docker exec -u agent $C curl -s --max-time 5 http://127.0.0.1:19222/json/version | grep -q DEVTOOLS"
+dom=$(docker exec -u agent "$C" sh -c 'd=$(mktemp -d); timeout 60 /usr/local/bin/chromium --headless --no-sandbox --disable-gpu --user-data-dir=$d --dump-dom http://127.0.0.1:20000/ 2>/dev/null; rm -rf $d')
+check "JAIL4: the test browser (Chromium, unjailed) still loads job1's own server" grep -q JOB1-PAGE <<<"$dom"
+"${JA[@]}" "$KJ stop :20000" >/dev/null 2>&1; "${JB[@]}" "$KJ stop :20020" >/dev/null 2>&1
+docker exec "$C" pkill -f 'listen\((18090|19222)|http.server 20990' >/dev/null 2>&1
+
 echo "== 3c. the canary"
 before=$(ex "$C" sh -c 'grep -c "\"kind\":\"jail\"" /agent/state/guard-audit.jsonl 2>/dev/null || echo 0')
 "${J[@]}" 'cat /home/agent/.aws/credentials >/dev/null' >/dev/null 2>&1
