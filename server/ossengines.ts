@@ -504,7 +504,8 @@ async function testDir(id: string) {
 export function harnessEnv(id: string, dir: string): Record<string, string> {
   const r = runtime(id);
   const e = r.engine;
-  if (e.harness === 'claude') return localEnv({ url: r.anthropicUrl, model: r.modelId, ...(r.key ? { token: r.key } : {}) }, path.join(dir, 'claude-local'));
+  // DT3: a worker's (and a test run's) Claude Code keeps no auto-memory.
+  if (e.harness === 'claude') return { ...localEnv({ url: r.anthropicUrl, model: r.modelId, ...(r.key ? { token: r.key } : {}) }, path.join(dir, 'claude-local')), CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
   if (e.harness === 'codex') return { CODEX_HOME: path.join(dir, 'codex'), [KEY_ENV]: r.key || 'none' };
   if (e.harness === 'pi') return { ...piProto.PI_ENV, [KEY_ENV]: r.key || 'none', PI_CODING_AGENT_DIR: path.join(dir, 'pi') };
   if (e.harness === 'qwen') return { ...qwenProto.QWEN_ENV, [KEY_ENV]: r.key || 'none', QWEN_HOME: path.join(dir, 'qwen'), ...qwenProto.keyEnv({ api: r.api, baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, key: r.key }) };

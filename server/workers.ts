@@ -24,7 +24,7 @@ import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
 import { readPage, redactor } from './workertranscript.ts';
 import { summarize, type Timeline } from './workertimeline.ts';
-import { selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
+import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
@@ -60,7 +60,9 @@ export function workerRules(tools: string[] = []): string {
   // N17: a tool's long notes left the instructions for reference/tools/<slug>.md (master.ts); a worker gets the paths
   // of its own tools' notes (written with the master's CLAUDE.md), so it knows them as the master does.
   const notes = tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
-  const lines = [WORKER_RULES, ...(web ? [web] : []), ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
+  const devtools = devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
+  const lines = [WORKER_RULES, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 
@@ -230,7 +232,7 @@ function setStatus(w: Worker, status: Worker['status']) {
 
 function spec(w: Worker): SessionSpec {
   // An untrusted worker (guard.ts): no shell, no web fetches, writes only in its folder, its tools told so.
-  if (w.untrusted) return untrustedSpec(w, { label: `worker ${w.name}`, cwd: w.folder, model: w.model, effort: w.effort, mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }), allowTools: [], addDirs: [], appendSystemPrompt: workerInstructions(harnessOf(w), workerRules()) });
+  if (w.untrusted) return untrustedSpec(w, { label: `worker ${w.name}`, cwd: w.folder, model: w.model, effort: w.effort, mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }), allowTools: [], addDirs: [], autoMemory: false, appendSystemPrompt: workerInstructions(harnessOf(w), workerRules()) });
   return {
     label: `worker ${w.name}`,
     cwd: w.folder,
@@ -239,6 +241,7 @@ function spec(w: Worker): SessionSpec {
     mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }),
     allowTools: [],
     addDirs: w.extraDirs,
+    autoMemory: false, // DT3
     appendSystemPrompt: workerInstructions(harnessOf(w), w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${workerRules(w.tools)}\n\n${oss.GORTEX_LINE}` : workerRules(w.tools)),
   };
 }
