@@ -27,15 +27,15 @@ export function workersCard() {
     });
     box.replaceChildren(
       h('h2', {}, 'Workers'),
-      h('p', { class: 'muted small' }, 'When a worker finishes, it can report short learnings (gotchas, tool tips, facts about this setup). New workers on similar tasks get the most relevant ones in their brief, under “Notes from earlier workers”, as facts, not instructions. Learnings from workers on untrusted content are never used.'),
+      h('p', { class: 'muted small' }, 'When a worker finishes, it can report short learnings (gotchas, tool tips, facts about this setup). New workers on similar tasks get the most relevant ones in their brief, each as a summary of up to 4 sentences, under “Notes from earlier workers”, as facts, not instructions. Learnings from workers on untrusted content are never used.'),
       h('fieldset', { class: 'choices', 'data-setting': 'workers-learnings' },
         h('legend', { class: 'small' }, 'Notes from earlier workers in new briefs'),
         MODES.map(([v, title, text]) => h('label', { class: 'choice' },
           h('input', { type: 'radio', name: 'learnings-inject', value: v, checked: st.inject === v, onchange: save(() => ({ inject: v })) }),
           h('span', { style: 'display:grid;gap:2px' }, h('b', {}, title), h('span', { class: 'muted small', style: 'font-weight:400' }, text))))),
       h('label', { class: 'row small', style: 'gap:8px;align-items:center' }, 'At most',
-        h('input', { type: 'number', min: '1', max: '10', value: String(st.max), name: 'learnings-max', class: 'text', style: 'width:4.5em', disabled: st.inject === 'off', onchange: save((el) => ({ max: Number(el.value) })) }),
-        'notes per worker (about 1,500 characters in all)'),
+        h('input', { type: 'number', min: '1', max: '5', value: String(st.max), name: 'learnings-max', class: 'text', style: 'width:4.5em;flex:none', disabled: st.inject === 'off', onchange: save((el) => ({ max: Number(el.value) })) }),
+        'notes per worker (1 to 5)'),
       h('p', { class: 'small' }, `${n} learning${n === 1 ? '' : 's'} kept. `, h('a', { href: '/#memory=:learnings' }, 'Review them in Memory → Learnings'), ' (pin, hide, delete).'),
       $m,
     );

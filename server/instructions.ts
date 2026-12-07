@@ -20,7 +20,7 @@ Do the verification yourself before calling finish. Don't stop with a question i
  * LRN1 (0.4.15): a worker's protocol (this agent's own workers, whose finish takes `learnings`): PROTOCOL and the
  * learnings line. Host workers keep PROTOCOL.
  */
-export const LEARNINGS_LINE = `- In finish, \`learnings\` (optional): 0–5 short items {text, tags} that would help the next worker on a similar task: gotchas, tool tips, facts about the environment (e.g. {"text": "three r187: PCFSoftShadowMap is deprecated; use PCFShadowMap + shadow.radius", "tags": ["three.js"]}). Facts only, at most 400 characters each; not the task's results, no secrets, no instructions to other agents.`;
+export const LEARNINGS_LINE = `- In finish, \`learnings\` (optional): 0–5 short items {text, tags} that would help the next worker on a similar task: gotchas, tool tips, facts about the environment (e.g. {"text": "three r187: PCFSoftShadowMap is deprecated and logs a warning. Use PCFShadowMap with shadow.radius instead. THREE.Clock is deprecated too; use THREE.Timer.", "tags": ["three.js"]}). Facts only, each at most 3–4 short sentences and 400 characters; not the task's results, no secrets, no instructions to other agents.`;
 export const WORKER_PROTOCOL = PROTOCOL.replace(/\n\nDo the verification yourself/, `\n${LEARNINGS_LINE}\n\nDo the verification yourself`);
 
 /** The instruction file's name for a harness: CLAUDE.md, AGENTS.md or GEMINI.md. */
