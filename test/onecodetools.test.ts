@@ -155,7 +155,8 @@ test('code_graph_track: a selected repo is tracked (in the background) and liste
   const sh = fs.readFileSync(path.join(paths.userTools, 'code-graph', 'run.sh'), 'utf8');
   assert.ok(sh.includes('unset XDG_CACHE_HOME XDG_RUNTIME_DIR'), 'an OpenCode worker\'s XDG folders don\'t hide the daemon');
   const k = fs.realpathSync(repo);
-  assert.ok(sh.includes(`case "$PWD/" in '${k}/'*) ;; *) case "$main/" in '${k}/'*) cd "$main" ;; *) cd '${k}' 2>/dev/null ;; esac ;; esac`), sh);
+  // 0.4.15 GX4: a worktree of a selected repo stays in its own folder (gortex overlays it); elsewhere: the repo.
+  assert.ok(sh.includes(`case "$PWD/" in '${k}/'*) ;; *) case "$main/" in '${k}/'*) ;; *) cd '${k}' 2>/dev/null ;; esac ;; esac`), sh);
   await ct.untrack(k);
   await ct._trackIdle();
   assert.ok(calls().includes(`untrack ${k} --confirm`));

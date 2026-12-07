@@ -55,6 +55,26 @@ export function statusText(state, now = Date.now()) {
   }
 }
 
+/**
+ * 0.4.15 GX4: gortex says in each answer which view it served (a session in a worktree gets an automatic overlay):
+ * exact:false = not the session's own checkout (a fallback), fresh:false = the overlay hasn't caught up with the
+ * latest edits or commit yet. Then a note goes with the answer, so the model doesn't trust a stale graph.
+ */
+export function freshnessNote(result) {
+  let f = result?._meta?.freshness;
+  if (!f) {
+    try {
+      f = JSON.parse(result?.content?.[0]?.text ?? '')?.freshness;
+    } catch {}
+  }
+  if (!f || typeof f !== 'object') return null;
+  if (f.exact === false)
+    return `[code graph] This answer is not from your checkout: gortex served ${f.actual_view || 'another view'}${f.requested_view ? ` instead of ${f.requested_view}` : ''} (exact:false), so changes on your branch may be missing. Pass require_exact:true to refuse a substitute, or Read/Grep the files you changed.`;
+  if (f.fresh === false)
+    return '[code graph] Your checkout\'s overlay is still catching up with your latest edits or commit (fresh:false): retry with require_fresh:true (it waits for them), or Read/Grep the files you just changed.';
+  return null;
+}
+
 const readState = () => {
   try {
     return JSON.parse(fs.readFileSync(STATE, 'utf8'));
@@ -164,6 +184,10 @@ function fromChild(c, line) {
       try {
         fs.writeFileSync(TOOLS_CACHE, JSON.stringify(m.result));
       } catch {}
+    }
+    if (p.method === 'tools/call' && m.result && Array.isArray(m.result.content)) {
+      const note = freshnessNote(m.result);
+      if (note) m.result.content.push({ type: 'text', text: note });
     }
   }
   out(m);

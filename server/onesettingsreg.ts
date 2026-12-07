@@ -18,6 +18,11 @@ export interface OneSetting {
   get: () => unknown | Promise<unknown>;
   /** Validate and apply (throw an Error with a message for people on a bad value). */
   set?: (value: unknown) => SettingResult | Promise<SettingResult>;
+  /**
+   * 0.4.15 (GX2), optional: an 'ask' setting's approval card text for a value (what the user is asked to approve, e.g.
+   * a repo's path, size and file count). It throws on a value that must be refused before any card is shown.
+   */
+  preview?: (value: unknown) => { title?: string; details: string } | Promise<{ title?: string; details: string }>;
 }
 
 const registry = new Map<string, OneSetting>();

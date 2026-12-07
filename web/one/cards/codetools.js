@@ -16,6 +16,24 @@ const ago = (t) => {
   return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(t).toLocaleDateString();
 };
 const PHASE = { downloading: 'Downloading', verifying: 'Checking the download', unpacking: 'Unpacking', starting: 'Starting', ready: 'Ready', error: 'Failed', idle: '' };
+const fmtN0 = (n) => Number(n ?? 0).toLocaleString();
+// 0.4.15 GX3: the search vectors are built in the background (a second gortex on a copy of the graph): the progress.
+const BUILDING = ['memory', 'copying', 'building', 'swapping'];
+function vectorsLine(b) {
+  if (!b) return null;
+  const left = b.etaSec === null || b.etaSec === undefined ? '' : b.etaSec < 60 ? ', less than a minute left' : `, about ${Math.round(b.etaSec / 60)} min left`;
+  const slow = b.retries ? ` · the embedding service is slow (${fmtN0(b.retries)} retries)` : '';
+  if (b.state === 'error') return h('p', { class: 'small msg err', 'data-gortex': 'vectors' }, `Building the search vectors failed: ${b.error}. gortex keeps its built-in word vectors; turn the switch off and on to try again.`);
+  const text =
+    b.state === 'building'
+      ? `Building search vectors: ${b.total ? `${fmtN0(b.done)}/${fmtN0(b.total)}${left}` : `${fmtN0(b.done)} so far`}${slow}. The code graph answers meanwhile.`
+      : b.state === 'copying'
+        ? 'Building search vectors: copying the graph for the background build…'
+        : b.state === 'swapping'
+          ? 'Search vectors built: switching to them (a few seconds)…'
+          : `Building search vectors: waiting for free memory${b.note ? ` (${b.note})` : ''}.`;
+  return h('div', { class: 'small', 'data-gortex': 'vectors' }, b.state === 'building' ? h('progress', { max: b.total || 1, value: b.done, style: 'width:100%', 'aria-label': 'Search vectors built' }) : null, text);
+}
 
 /**
  * A self-refreshing card: load() → draw(data); faster while busy(data). Every draw goes through patch()
@@ -82,7 +100,7 @@ export function codeToolsCard() {
     id: 'codetools',
     title: 'Code tools',
     load: () => api('/api/one/codetools'),
-    busy: (d) => ['downloading', 'verifying', 'unpacking', 'starting'].includes(d.gortex.install.phase),
+    busy: (d) => ['downloading', 'verifying', 'unpacking', 'starting'].includes(d.gortex.install.phase) || BUILDING.includes(d.gortex.embeddings?.build?.state),
     draw: (d, reload) => {
       reloadRef = reload;
       const g = d.gortex;
@@ -114,7 +132,7 @@ export function codeToolsCard() {
       const repos = g.on
         ? [
             h('h3', {}, 'Repos gortex indexes'),
-            h('p', { class: 'muted small' }, `Only these: their worktrees and other clones use the same graph, any other folder gets Read/Grep. Never indexed: dependencies and build output (node_modules, vendor, third_party, .venv, dist, build), minified and generated files, lockfiles, what .gitignore leaves out. At most ${g.limits.maxFiles.toLocaleString()} files per repo.`),
+            h('p', { class: 'muted small' }, `Only these: their worktrees and other clones use the same graph (a worktree also gets its branch's own changes), any other folder gets Read/Grep. The assistant can ask to add one: you approve it on a card. Never indexed: dependencies and build output (node_modules, vendor, third_party, .venv, dist, build), minified, bundled and generated files, lockfiles, what .gitignore leaves out, and per repo copied-in libraries (three.js, jQuery, …) and files over 256 KB (Kriya lists them in the repo's .gortexignore). At most ${g.limits.maxFiles.toLocaleString()} files per repo.`),
             g.repos.length
               ? h('ul', { class: 'list', 'aria-label': 'Repos gortex indexes' }, g.repos.map((r) => {
                   const [cls, text] = repoState(r);
@@ -146,8 +164,9 @@ export function codeToolsCard() {
         memLine,
         ...repos,
         g.on
-          ? choice({ name: 'gortex-embeddings', checked: g.embeddings.on, disabled: !g.embeddings.service && !g.embeddings.on, title: 'Use my embedding service for code search', text: g.embeddings.service ? `gortex sends code snippets to ${g.embeddings.service.label} (${g.embeddings.service.model}) instead of its built-in word vectors.` : 'Needs an embedding service (Models & services).', onchange: set((on) => ({ gortexEmbeddings: on })) })
+          ? choice({ name: 'gortex-embeddings', checked: g.embeddings.on, disabled: !g.embeddings.service && !g.embeddings.on, title: 'Use my embedding service for code search', text: g.embeddings.service ? `gortex sends code snippets to ${g.embeddings.service.label} (${g.embeddings.service.model}) instead of its built-in word vectors. The first time (or with another model) Kriya builds the vectors in the background, about 10 minutes per 50,000 symbols; the code graph answers meanwhile.` : 'Needs an embedding service (Models & services).', onchange: set((on) => ({ gortexEmbeddings: on })) })
           : null,
+        g.on ? vectorsLine(g.embeddings.build) : null,
         !g.on && g.installed ? h('div', { class: 'row' }, h('button', { type: 'button', name: 'remove-download', onclick: async (e) => (await confirm({ title: 'Remove the gortex download?', message: 'About 55 MB is freed. Turning gortex on again downloads it again.', ok: 'Remove', danger: true })) && act('/api/one/codetools/remove-download', {}, 'The gortex download is deleted.')(e) }, 'Remove download')) : null,
         choice({
           name: 'devtools',
