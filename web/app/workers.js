@@ -14,6 +14,7 @@ import { registerPainter } from '/ui/app/render.js';
 import { S } from '/ui/app/state.js';
 import { termBox, termPoller } from '/ui/app/terminal.js';
 import { transcriptPanel } from '/ui/app/transcriptview.js';
+import { openTimeline } from '/ui/app/timelineview.js';
 
 // ---------------- workers ----------------
 
@@ -506,6 +507,19 @@ function messageForm(placeholder, url) {
     h('span', { class: 'wk-prompt', 'aria-hidden': 'true' }, '›'), msg, h('button', {}, 'Send'));
 }
 
+// WT1: "How it was done", the worker's session as a timeline on a whole page (timelineview.js). Finished: the main
+// button; while it runs: a quieter one (the page refreshes live).
+function howSection(id, w) {
+  const ended = ['done', 'failed', 'blocked', 'stopped', 'stalled'].includes(w.status);
+  return {
+    key: 'how',
+    sig: String(ended),
+    make: () => h('div', { class: 'section wk-how' },
+      h('button', { type: 'button', class: ended ? 'primary wk-how-btn' : 'ghost wk-how-btn', onclick: () => openTimeline(id, w.name) }, icon('logs'), ' How it was done'),
+      h('span', { class: 'small muted' }, ended ? 'The steps it took, as a timeline.' : 'The steps so far, as a live timeline.')),
+  };
+}
+
 // A worker's detail (this agent's own, or a host worker): the list has a host worker's short view; its full one
 // (brief, all progress) and the screen come from GET /api/host-workers/<id>, every 2 s while the detail shows.
 function workerPane(e0) {
@@ -536,6 +550,7 @@ function workerPane(e0) {
     el.dataset.state = bucket({ kind: e0.kind, w });
     sections(info, [
       headSection(e0, w),
+      !host && howSection(id, w),
       host && w.awaitingAnswer && { key: 'asks', sig: w.question ?? '', make: () => h('div', { class: 'section asks' }, h('h4', {}, 'Asks'), h('div', { class: 'pre' }, w.question || 'It is waiting for an answer.'), h('div', { class: 'small muted' }, 'Answer with the message box below.')) },
       w.result && { key: 'result', sig: JSON.stringify(w.result), make: () => resultSection(w.result, host) },
       w.task ? { key: 'brief', sig: JSON.stringify([w.task, w.approach, w.verification]), make: () => briefSection(w) }

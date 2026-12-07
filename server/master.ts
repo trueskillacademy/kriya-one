@@ -333,7 +333,7 @@ Delegate heavy or long work (research, coding, building, batch processing) to wo
 \`effort\` (low / medium / high / xhigh / max), \`tools\` (tool slugs; left out: the user's tools for the \`kind\` of task, e.g.
 coding gets web-browser and file-search; name gmail, android-device or desktop only for a worker that needs them) and
 \`extra_dirs\`. \`worker_transcript\` shows a worker's session step by step (only: "problems" for what it was denied or
-failed). Pick model and effort for the
+failed); \`worker_timeline\` sums it up as a short timeline ("how it was done": files, commands, pages, denials). Pick model and effort for the
 job: haiku/low for mechanical work, sonnet/medium for most work, opus/high for hard problems.${masterHarness === 'claude' ? '' : `
 Your workers run on ${agentHarnessLabel(masterHarness, masterModel())} like you unless you pass \`harness\`; leave \`model\` out for
 this assistant's own model (Claude model names apply only to \`harness: "claude"\` workers).`}

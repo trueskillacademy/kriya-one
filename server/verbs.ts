@@ -40,6 +40,7 @@ import * as workers from './workers.ts';
 import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as ossEngines from './ossengines.ts';
+import { timelineText } from './workertimeline.ts';
 
 // The verbs agents (and tool servers, with the agent's token) can call. Exposed as the `upa` MCP server and as
 // POST /api/agent/<verb>. Each verb says which roles may call it.
@@ -326,13 +327,25 @@ export const VERBS: Record<string, Verb> = {
     run: () => workers.workersView().map(({ task, approach, verification, ...w }) => ({ ...w, progress: w.progress.slice(-3) })),
   },
   get_worker: {
-    description: "One worker in full: brief, progress, result. screen=true adds the end of its terminal. transcript=true adds its session's last 20 steps (tool calls, results, denials; secrets redacted) and their counts: worker_transcript pages through all of it.",
-    input: { worker_id: z.string(), screen: z.boolean().optional(), transcript: z.boolean().optional() },
+    description: "One worker in full: brief, progress, result. screen=true adds the end of its terminal. transcript=true adds its session's last 20 steps (tool calls, results, denials; secrets redacted) and their counts: worker_transcript pages through all of it. timeline=true adds \"how it was done\": its session as a short high-level timeline (as worker_timeline).",
+    input: { worker_id: z.string(), screen: z.boolean().optional(), transcript: z.boolean().optional(), timeline: z.boolean().optional() },
     roles: masterOnly,
     run: async (a) => {
       const w = workers.workerView(workers.getWorker(a.worker_id));
       const t = a.transcript ? (({ worker, harness, ...p }) => p)(workers.workerTranscript(a.worker_id, { limit: 20 })) : null;
-      return { ...w, ...(a.screen ? { screen: (await workers.workerScreen(a.worker_id)).split('\n').slice(-60).join('\n') } : {}), ...(t ? { transcript: t } : {}) };
+      return { ...w, ...(a.screen ? { screen: (await workers.workerScreen(a.worker_id)).split('\n').slice(-60).join('\n') } : {}), ...(t ? { transcript: t } : {}), ...(a.timeline ? { timeline: timelineText(workers.workerTimeline(a.worker_id)) } : {}) };
+    },
+  },
+  worker_timeline: {
+    description:
+      '"How it was done" (WT1): a worker\'s session as a short, high-level timeline: one line per step (read / wrote / edited files, commands such as installs, servers, tests, commits, browser pages and screenshots, messages), runs of the same kind grouped, ' +
+      'DENIED and FAILED steps with their reason, the time of each step from the start (+mm:ss) and long pauses, phases from its progress notes, the start (task, engine) and the end (result, duration, cost, tokens), plus counts. Secrets redacted. ' +
+      'Use it to tell the user how a worker got its work done, or where it went wrong; worker_transcript has the full detail. Claude Code and local-model workers only.',
+    input: { worker_id: z.string() },
+    roles: masterOnly,
+    run: (a) => {
+      const t = workers.workerTimeline(a.worker_id);
+      return { worker: t.title, status: t.status, counts: t.counts, timeline: timelineText(t) };
     },
   },
   worker_transcript: {

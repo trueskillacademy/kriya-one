@@ -345,6 +345,15 @@ assistant decides. When one finishes, its result arrives in the chat.
   permissions or the command jail) are marked red, steps that **failed** amber; **Denied & failed** shows only those.
   Passwords, keys and tokens are shown as [REDACTED]. You can also ask the assistant (“why is that worker stuck?”):
   it reads the same transcript. Workers can't read each other's transcripts.
+- **How it was done**: a whole page with the steps the worker took, as a timeline you scroll from top to bottom
+  (worker started, read this file, wrote this file, started a web server, opened the page in the browser, took a
+  screenshot, …), not the files' contents. Runs of the same kind are one row ("Read 4 files: …"): click a row for
+  its items, the full command, the file and a short excerpt of the result. Denied steps are red and failed ones
+  amber, with the reason; a step that failed and then worked shows "1 failed try first". The headings are the
+  worker's own progress notes; "4 min later" marks a pause. At the top: how many files it read and wrote, commands,
+  pages, screenshots (with thumbnails), denials, failures and how long it took; at the bottom its result, cost and
+  tokens. **Show only** narrows it to files, commands, the browser or the problems. While the worker runs the page
+  refreshes by itself. The assistant can tell you the same ("how did that worker do it?").
 - its **result**: a summary, how it was checked, and links to its **Outputs**,
 - **Message …**: send it a note or an answer, and **Stop**.
 
