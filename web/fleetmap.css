@@ -120,6 +120,8 @@
 :root[data-contrast="more"] .fm-view { --fm-wire: var(--ts-text-muted); }
 :root[data-contrast="more"] .fm-node, :root[data-contrast="more"] .fm-hub, :root[data-contrast="more"] .fm-eb { border-color: var(--ts-text); }
 :root[data-contrast="more"] .fm-node.fm-offline { opacity: 1; }
+:root[data-contrast="more"] .fm-eb, :root[data-contrast="more"] .fm-w-ic { color: var(--ts-text); background: color-mix(in oklab, var(--c) 30%, var(--ts-surface)); }
+:root[data-contrast="more"] .fm-muted, :root[data-contrast="more"] .fm-n-ver, :root[data-contrast="more"] .fm-cnt { color: var(--ts-text); }
 @media (forced-colors: active) { .fm-flow { stroke: CanvasText; } .fm-wire { stroke: GrayText; } }
 
 /* A narrow canvas (a phone): two compact cards a row. */

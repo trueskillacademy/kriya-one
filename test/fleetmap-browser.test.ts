@@ -276,6 +276,7 @@ describe('the Fleet map', { skip }, () => {
       if (n === 8) {
         // High contrast (the panel's theme switch sets these on <html>, web/kit/theme.js).
         await p.evaluate(() => Object.assign(document.documentElement.dataset, { theme: 'dark', contrast: 'more' }));
+        await sleep(800); // the panel's theme change eases in
         await shot(p, 'fleet-8-desktop-hc-dark.png');
       }
       await p.context().close();
