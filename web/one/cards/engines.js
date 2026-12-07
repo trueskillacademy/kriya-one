@@ -279,7 +279,7 @@ export function enginesCard() {
   // ---------------------------------------------------------------- Workers use by default (the second tab)
 
   let form = { sig: '', el: null };
-  const formSig = () => JSON.stringify([oss.engines().map((e) => [e.id, e.label, e.workers, e.status.state]), data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models, e.efforts])]);
+  const formSig = () => JSON.stringify([oss.engines().map((e) => [e.id, e.label, e.workers, e.status.state]), data.kinds, data.settings.workerDefaults, data.settings.nudgeAfter, data.nudgeDefault, data.settings.autoCompactPct, data.settings.autoCompactWorkerPct, data.autoCompactDefault, data.workerTools, data.engines.map((e) => [e.id, e.label, e.available, e.signedIn, e.models, e.efforts])]);
   const defaultsForm = () => {
     const picks = {};
     const rows = data.kinds.map((k) => {
@@ -324,6 +324,40 @@ export function enginesCard() {
       picks[k] = () => ($engine.value ? { engine: $engine.value, model: $model.value, effort: $effort.disabled ? '' : $effort.value } : null);
       return h('div', { class: 'grid2 align-start', 'data-default-kind': k }, h('label', {}, h('span', {}, KIND[k][0], ' ', h('span', { class: 'muted', style: 'font-weight:400' }, `(${KIND[k][1]})`)), $engine), h('div', { class: 'grid2 align-start' }, h('label', {}, 'Model', $model), h('label', {}, 'Effort', $effort)));
     });
+    // JAIL3 (c): the tools a worker gets per kind when the assistant names none (least privilege). A kind never saved
+    // follows the built-in list; Built-in sends null. Tools in a saved list that aren't installed here are kept.
+    const wt = data.workerTools ?? { builtin: {}, saved: {}, available: [], byNameOnly: [] };
+    const toolPicks = {};
+    const toolSaved = {}; // per kind: after a save, its label and what it starts from
+    const toolRows = data.kinds.map((k) => {
+      const list = wt.saved?.[k] ?? wt.builtin?.[k] ?? [];
+      const boxes = (wt.available ?? []).map((t) => {
+        const $c = h('input', { type: 'checkbox', name: `tools-${k}-${t.slug}`, value: t.slug, checked: list.includes(t.slug) });
+        $c.addEventListener('change', () => (touched = true));
+        return { slug: t.slug, $c, el: h('label', { class: `wt-tool${t.byNameOnly ? ' by-name' : ''}`, title: t.byNameOnly ? 'Reaches your own accounts or devices: better named per worker by the assistant' : '' }, $c, h('span', {}, t.name), t.byNameOnly ? h('span', { class: 'muted small' }, ' (by name)') : null) };
+      });
+      let touched = false;
+      let reset = false;
+      let list0 = list;
+      const $state = h('span', { class: 'muted small', 'data-tools-state': k }, wt.saved?.[k] ? 'your choice' : 'built-in');
+      const $reset = h('button', { type: 'button', class: 'ghost small', onclick: () => {
+        const b = wt.builtin?.[k] ?? [];
+        for (const x of boxes) x.$c.checked = b.includes(x.slug);
+        reset = true;
+        touched = false;
+        $state.textContent = 'built-in (save to keep)';
+      } }, 'Built-in');
+      toolPicks[k] = () => (reset && !touched ? null : touched ? [...boxes.filter((x) => x.$c.checked).map((x) => x.slug), ...list0.filter((s) => !boxes.some((x) => x.slug === s))] : undefined);
+      toolSaved[k] = (saved) => {
+        list0 = saved ?? wt.builtin?.[k] ?? [];
+        touched = reset = false;
+        $state.textContent = saved ? 'your choice' : 'built-in';
+      };
+      return h('fieldset', { class: 'wt-kind', 'data-tools-kind': k },
+        h('legend', {}, KIND[k][0], ' ', $state),
+        h('div', { class: 'wt-tools' }, boxes.map((x) => x.el), boxes.length ? null : h('span', { class: 'muted small' }, 'No tools installed.')),
+        h('div', { class: 'row' }, $reset));
+    });
     const on0 = data.settings.nudgeAfter > 0;
     const $nudge = h('input', { type: 'number', min: '1', max: '200', step: '1', name: 'nudge-after', value: String(on0 ? data.settings.nudgeAfter : data.nudgeDefault), style: 'max-width:8em', 'aria-label': 'Tool calls before the reminder', disabled: !on0 });
     // The reminder on or off (off saves 0); the number is how many tool calls before it.
@@ -344,8 +378,11 @@ export function enginesCard() {
           ev.preventDefault();
           busy($save, async () => {
             try {
-              const r = await api('/api/one/engines/settings', { workerDefaults: Object.fromEntries(data.kinds.map((k) => [k, picks[k]()])), nudgeAfter: $remind.checked ? Number($nudge.value) : 0, autoCompactPct: acValue($acMaster, data.settings.autoCompactPct, acDef.master), autoCompactWorkerPct: acValue($acWorker, data.settings.autoCompactWorkerPct, acDef.worker) });
+              const workerTools = Object.fromEntries(data.kinds.map((k) => [k, toolPicks[k]()]).filter(([, v]) => v !== undefined));
+              const r = await api('/api/one/engines/settings', { workerDefaults: Object.fromEntries(data.kinds.map((k) => [k, picks[k]()])), workerTools, nudgeAfter: $remind.checked ? Number($nudge.value) : 0, autoCompactPct: acValue($acMaster, data.settings.autoCompactPct, acDef.master), autoCompactWorkerPct: acValue($acWorker, data.settings.autoCompactWorkerPct, acDef.worker) });
               data.settings = r.settings;
+              if (data.workerTools) data.workerTools = { ...data.workerTools, saved: r.settings.workerTools ?? {} };
+              for (const k of data.kinds) toolSaved[k]?.(r.settings.workerTools?.[k]);
               // The form shows what was saved: it stays as it is.
               form.sig = formSig();
               shown = JSON.stringify(data);
@@ -359,6 +396,10 @@ export function enginesCard() {
       h('h3', {}, 'Workers use by default'),
       h('p', { class: 'muted small' }, 'What a worker runs on when the assistant doesn’t name an engine, per kind of task. “Hand this to Codex” still goes where you say. Open-source engines are listed with the signed-in ones; a default on an engine that isn’t signed in or ready is skipped (the worker runs on the assistant’s own engine). Effort “Engine default” is what that engine gives its workers: open the engine in the Engines tab to set it.'),
       ...rows,
+      h('div', { 'data-worker-tools': '', style: 'display:grid;gap:10px' },
+        h('h3', {}, 'Tools workers get'),
+        h('p', { class: 'muted small' }, 'The tools a worker gets when the assistant doesn’t name them, per kind of task: only what the job needs. Gmail, the phone and the desktop are best left off: the assistant names them for the one worker that needs them. A list the assistant passes is used as it is.'),
+        h('div', { class: 'wt-grid' }, toolRows)),
       h('h3', {}, 'In the worker engine picker'),
       h('p', { class: 'muted small' }, 'What the assistant (spawn_worker, list_engines) can pick from: every signed-in engine and every open-source engine with “Use for workers” on. Not ready ones are listed with why.'),
       oss.pickerPreview(data.engines.filter((e) => e.available).map((e) => ({ label: e.label, ok: e.id === 'local' ? !!e.signedIn : e.signedIn === true, text: e.id === 'local' ? (e.signedIn ? 'ready' : 'no local model') : e.signedIn ? 'signed in' : 'not signed in' }))),

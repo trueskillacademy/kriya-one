@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- JAIL3 (from the guardrail audit of 7 Dec): a worker's browser screenshot comes back inline, with a copy in its own
+  folder (`.screenshots/`), since the browser's folder (the profile with your logins) stays closed to workers; a
+  worker gets only the tools its kind of job needs (coding: web browser and file search; research: web browser;
+  Gmail, the phone and the desktop only when named), editable in Settings → Assistant → Engines → Workers use by
+  default → Tools workers get; ⋯ → Workers → Transcript shows a worker's whole session read-only, with denials and
+  failures marked and secrets redacted, and the assistant reads it with `worker_transcript`.
+
 ## 0.4.14 (2026-12-07)
 
 The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File

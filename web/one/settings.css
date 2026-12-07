@@ -571,3 +571,11 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .th-card .th-a { width: 45%; background: var(--p-link); }
 .th-card .th-b { width: 34%; height: 10px; background: var(--p-primary); }
 @media (forced-colors: active) { .th-pic, .th-split { forced-color-adjust: none; } }
+
+/* JAIL3 (c): Engines → Workers use by default → Tools workers get: one box per kind of task, a check per tool. */
+.wt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 10px; }
+.wt-kind { margin: 0; padding: 8px 12px 10px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); display: grid; gap: 8px; min-width: 0; }
+.wt-kind legend { padding: 0 4px; font-weight: 600; }
+.wt-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.wt-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; }
+.wt-tool.by-name span:first-of-type { color: var(--ts-text-muted); }

@@ -295,7 +295,7 @@ export const VERBS: Record<string, Verb> = {
       folder: z.string().optional().describe('Absolute path of its working folder (default: workspaces/<name>)'),
       model: z.string().optional().describe('opus, fable, sonnet, haiku or a full model id (default sonnet)'),
       effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Default medium (Kriya One: the user\'s default effort for this kind of task, else the engine\'s)'),
-      tools: z.array(z.string()).optional().describe('Tool slugs to give it (default: tools marked for workers)'),
+      tools: z.array(z.string()).optional().describe('Tool slugs to give it, exactly these (default: the user\'s tools for this kind of task: coding web-browser + file-search (+ code-graph, web-devtools where on), research web-browser, images and mechanical none). gmail, android-device and desktop only when you name them, and only when the task needs them'),
       extra_dirs: z.array(z.string()).optional().describe('Other folders it may read and write'),
       harness: z.string().max(140).optional().describe('What it runs on: claude (Claude Code), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model as `agy models` names it, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm; model default its model; for bounded, mechanical jobs), or an open-source engine\'s id (as `engine`). Default: the user\'s "Workers use by default" for this kind of task (Kriya One), else the harness this assistant itself runs on'),
       engine: z.string().max(140).optional().describe('Kriya One: an open-source engine (a harness on the user\'s own model endpoint) by its id from list_engines, e.g. "opencode·inkling-2-mini", "pi·inkling-2-mini", "qwen·inkling-2-mini" or "codex·inkling-2-mini"; its harness, model and settings are the engine\'s (model/effort are ignored)'),
@@ -326,13 +326,29 @@ export const VERBS: Record<string, Verb> = {
     run: () => workers.workersView().map(({ task, approach, verification, ...w }) => ({ ...w, progress: w.progress.slice(-3) })),
   },
   get_worker: {
-    description: "One worker in full: brief, progress, result. screen=true adds the end of its terminal.",
-    input: { worker_id: z.string(), screen: z.boolean().optional() },
+    description: "One worker in full: brief, progress, result. screen=true adds the end of its terminal. transcript=true adds its session's last 20 steps (tool calls, results, denials; secrets redacted) and their counts: worker_transcript pages through all of it.",
+    input: { worker_id: z.string(), screen: z.boolean().optional(), transcript: z.boolean().optional() },
     roles: masterOnly,
     run: async (a) => {
       const w = workers.workerView(workers.getWorker(a.worker_id));
-      return a.screen ? { ...w, screen: (await workers.workerScreen(a.worker_id)).split('\n').slice(-60).join('\n') } : w;
+      const t = a.transcript ? (({ worker, harness, ...p }) => p)(workers.workerTranscript(a.worker_id, { limit: 20 })) : null;
+      return { ...w, ...(a.screen ? { screen: (await workers.workerScreen(a.worker_id)).split('\n').slice(-60).join('\n') } : {}), ...(t ? { transcript: t } : {}) };
     },
+  },
+  worker_transcript: {
+    description:
+      "A worker's Claude Code session, step by step (JAIL3): its prompts, text, tool calls with their input, results, and what was denied (Claude Code's permission rules, the jail) or failed; secrets redacted. " +
+      'Without offset: the last `limit` (default 40) steps; offset pages from the start (`next` is the next page). only: "problems" (denials and errors), "tools" (calls and results). full=true: each step up to 8000 characters (default 400). ' +
+      'Use it to see why a worker is stuck or what it was refused. Claude Code and local-model workers only (others: get_worker screen).',
+    input: {
+      worker_id: z.string(),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+      only: z.enum(['all', 'tools', 'problems']).optional(),
+      full: z.boolean().optional(),
+    },
+    roles: masterOnly,
+    run: (a) => workers.workerTranscript(a.worker_id, a),
   },
   message_worker: {
     description: "Send a worker an answer or a follow-up instruction. The result's `delivery` says what happens: now (a new turn starts with it), next-turn (it is in a turn: the message is its next prompt, and it won't report finished before handling it), resumed (it had ended: it picks the work up again and reports again) or waiting-for-reset.",

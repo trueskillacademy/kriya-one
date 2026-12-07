@@ -69,7 +69,7 @@ test('Workers use by default: validated, saved, and skipped on an engine that is
   assert.throws(() => reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: 'bad model;' } } }), /model id/);
   assert.throws(() => reg.setSettings({ nudgeAfter: -1 }), /0 \(off\)/);
   reg.setSettings({ workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol' }, images: { engine: 'agy', model: '' } }, nudgeAfter: 8 });
-  assert.deepEqual(files.get('engines.json'), { workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol' }, images: { engine: 'agy', model: '' } }, engineDefaults: {}, nudgeAfter: 8 });
+  assert.deepEqual(files.get('engines.json'), { workerDefaults: { coding: { engine: 'codex', model: 'gpt-6.1-sol' }, images: { engine: 'agy', model: '' } }, engineDefaults: {}, workerTools: {}, nudgeAfter: 8 });
   assert.equal(reg.nudgeAfter(), 8);
   // A partial change keeps the rest; null removes one.
   reg.setSettings({ workerDefaults: { images: null } });

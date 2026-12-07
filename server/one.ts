@@ -1536,7 +1536,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const fresh = url.searchParams.get('refresh') === '1' || !engineRegistry.list().length;
       const asked = url.searchParams.get('refresh') === '1';
       const list = fresh ? await engineRegistry.refresh(asked ? 'asked in Settings' : 'first look', { fresh: asked }) : engineRegistry.list();
-      return ctx.json(res, 200, { engines: list, machines: engineRegistry.machineEngines(), settings: engineRegistry.settings(), kinds: engineRegistry.TASK_KINDS, nudgeDefault: engineRegistry.NUDGE_DEFAULT, autoCompactDefault: (await import('./autocompact.ts')).envThresholds(), running: runningEngine().id }), true;
+      return ctx.json(res, 200, { engines: list, machines: engineRegistry.machineEngines(), settings: engineRegistry.settings(), workerTools: engineRegistry.workerToolsView(), kinds: engineRegistry.TASK_KINDS, nudgeDefault: engineRegistry.NUDGE_DEFAULT, autoCompactDefault: (await import('./autocompact.ts')).envThresholds(), running: runningEngine().id }), true;
     }
     if (p === '/api/one/engines/settings' && method === 'POST') return ctx.json(res, 200, { settings: engineRegistry.setSettings(await ctx.readJson(req)) }), true;
     if (p === '/api/one/desktop' && method === 'GET') return ctx.json(res, 200, oneDesktop.view()), true;

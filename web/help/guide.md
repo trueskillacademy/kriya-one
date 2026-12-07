@@ -339,7 +339,12 @@ assistant decides. When one finishes, its result arrives in the chat.
 
 - its status, the engine and model it runs on, and its cost,
 - its **task**, how it should work and how it must check its work,
-- its **progress** notes and a live view of its session,
+- its **progress** notes and a live view of its session (**Screen**),
+- its **Transcript** (the switch above the screen): the whole session step by step, read-only: what it was asked,
+  what it said, each tool it used with what it passed and got back. Steps that were **denied** (by the worker's
+  permissions or the command jail) are marked red, steps that **failed** amber; **Denied & failed** shows only those.
+  Passwords, keys and tokens are shown as [REDACTED]. You can also ask the assistant (“why is that worker stuck?”):
+  it reads the same transcript. Workers can't read each other's transcripts.
 - its **result**: a summary, how it was checked, and links to its **Outputs**,
 - **Message …**: send it a note or an answer, and **Stop**.
 
@@ -349,6 +354,10 @@ it, open the Settings menu (sliders) → **Clicker…**: the dialog has a **Watc
 
 Workers normally run on the assistant's engine. Ask for a worker on your local model for simple, mechanical jobs
 (see [Models and services](#models-and-services)).
+
+A worker gets only the tools its kind of job needs (Settings → Assistant → Engines → **Workers use by default** →
+**Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a copy in its own
+folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers.
 
 ## Settings
 
@@ -366,7 +375,11 @@ You can also ask the assistant to change many settings for you; some changes wai
   for its model and effort (for the default engine, the assistant's; for the others, what workers get there), its
   sign-in and sign-out. Sign-in happens with the engine itself; Kriya never sees your password or token. The
   **Workers use by default** tab picks an engine, a model and an effort per kind of task (the effort list shows what
-  that engine supports; "Engine default" leaves it to the engine).
+  that engine supports; "Engine default" leaves it to the engine), and **Tools workers get**: the tools a worker of
+  each kind gets when the assistant doesn't name them (built in: coding gets the web browser and file search, plus
+  the code graph and Web DevTools where they are on; research the web browser; images and mechanical jobs none).
+  Check or uncheck tools per kind, or **Built-in** to go back. Gmail, the phone and the desktop are in no list: the
+  assistant names them for the one worker that needs them.
 
 The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
 **Quota** chip shows the tightest limit left.
