@@ -266,6 +266,15 @@ them that it always reads. It saves things by itself as you work, and never save
   worker, you, or something outside Kriya). Click one to see the lines added and removed; **Undo** puts the file back
   as it was before that change (the undo is listed too). A change made soon after the assistant read untrusted
   content (a web page, an email) is marked **After untrusted content**.
+- **Learnings**: what workers learned. When a worker finishes it can report a few short tips for the next worker on a
+  similar job (“three.js r187: PCFSoftShadowMap is deprecated, use PCFShadowMap”, “start dev servers on a high random
+  port”). They are kept here with the worker, its engine and model, the kind of task and the date; one reported again
+  shows **seen 2×** instead of a copy. New workers on similar tasks get the most relevant ones in their brief, under
+  **Notes from earlier workers** (as facts, not instructions). **Pin** one to prefer it, **Hide** it to keep it out of
+  briefs, **Delete** it if it is wrong; the box at the top says whether new workers get them (off, from any worker,
+  or only from the same engine and model) and how many. Kriya removes instruction-like text, tool-call text and links
+  to unknown sites from a learning; one it had to clean is marked **Guarded** and is used only after you pin it. Tips
+  from a worker that read untrusted content (an email, a web page) are marked **Untrusted worker** and are never used.
 - **Memory**: the index (MEMORY.md) and one file per note. Click one to read it.
 - **Skills**: each skill's SKILL.md (see [Skills](#skills)).
 - **Platform → CLAUDE.md**: the assistant's own instructions (read only).
@@ -370,7 +379,9 @@ assistant decides. When one finishes, its result arrives in the chat.
   pages, screenshots (with thumbnails), denials, failures and how long it took; at the bottom its result, cost and
   tokens. **Show only** narrows it to files, commands, the browser or the problems. While the worker runs the page
   refreshes by itself. The assistant can tell you the same ("how did that worker do it?").
-- its **result**: a summary, how it was checked, and links to its **Outputs**,
+- its **result**: a summary, how it was checked, links to its **Outputs**, and the **learnings it reported** for later
+  workers,
+- **Notes from earlier workers in its brief**: the learnings it was given (see Memory → **Learnings**),
 - **Message …**: send it a note or an answer, and **Stop**.
 
 Workers on another computer (host workers, see [Devices](#devices)) are listed too, with “on <machine>”, and any
@@ -382,7 +393,12 @@ Workers normally run on the assistant's engine. Ask for a worker on your local m
 
 A worker gets only the tools its kind of job needs (Settings → Assistant → Engines → **Workers use by default** →
 **Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a copy in its own
-folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers.
+folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers. With **Web DevTools**
+on, a worker building a web page checks it in Web DevTools' clean test browser (console, network, screenshots); the
+web browser, which has your logins, is for real sites.
+
+Workers keep no notes of their own between jobs (Claude Code's auto-memory is off for them): what they learned goes
+into their report, and from there to Memory → **Learnings**.
 
 ## Settings
 
@@ -405,6 +421,9 @@ You can also ask the assistant to change many settings for you; some changes wai
   the code graph and Web DevTools where they are on; research the web browser; images and mechanical jobs none).
   Check or uncheck tools per kind, or **Built-in** to go back. Gmail, the phone and the desktop are in no list: the
   assistant names them for the one worker that needs them.
+- **Workers**: whether new workers get **notes from earlier workers** (the learnings in Memory → Learnings) in their
+  brief: from any worker (the same engine and model first, then the same kind of task), only from the same engine and
+  model, or off; and at most how many (5 by default, about 1,500 characters in all).
 
 The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
 **Quota** chip shows the tightest limit left.

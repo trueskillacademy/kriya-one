@@ -755,6 +755,15 @@ export async function setGortex(on: unknown): Promise<{ note: string }> {
   return { note: 'gortex is off: new sessions don’t get its tool; its daemon stopped (the download is kept).' };
 }
 
+/**
+ * DT2 (0.4.15): the one line a coding worker with Web DevTools gets (workers.ts workerRules), and the master puts in
+ * its briefs: pages it built are checked in the clean test browser, not in the user's (web-browser stays for real sites).
+ */
+export const DEVTOOLS_CHECK_LINE =
+  "to check a web page you built, use Web DevTools' clean test browser (console, network, screenshots); the web browser is for real sites and carries the user's logins";
+/** Web DevTools is on for workers (Settings → Code & files). */
+export const devtoolsForWorkers = () => st.devtools === 'workers';
+
 /** Web DevTools (tools/web-devtools): off, or in workers' sessions. */
 export function setDevtools(mode: unknown) {
   const m = mode === true ? 'workers' : mode === false ? 'off' : mode;
@@ -1022,7 +1031,8 @@ export function codeToolsSection(): string {
   }
   if (st.devtools === 'workers')
     lines.push(
-      '- **Web DevTools (the `web-devtools` tool, workers only)**: a worker building or checking a web app gets a clean test Chromium with Chrome DevTools (performance traces with LCP/CLS, console errors, network requests, Lighthouse, slow CPU/network/phone emulation) on its localhost dev server. Tell workers on web apps, and release checks of one, to audit the page with it and report the numbers. It is not the user\'s browser: for the user\'s sites use web-browser.',
+      '- **Web DevTools (the `web-devtools` tool, workers only)**: a worker building or checking a web app gets a clean test Chromium with Chrome DevTools (performance traces with LCP/CLS, console errors, network requests, Lighthouse, slow CPU/network/phone emulation) on its localhost dev server. Tell workers on web apps, and release checks of one, to audit the page with it and report the numbers. It is not the user\'s browser: for the user\'s sites use web-browser. ' +
+        `When you write a coding worker's brief, add (and keep web-browser in its tools): "${DEVTOOLS_CHECK_LINE}".`,
     );
   return lines.length ? `## Code tools\n\n${lines.join('\n')}\n\n` : '';
 }

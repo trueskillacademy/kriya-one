@@ -145,7 +145,8 @@ export interface Worker {
   extraDirs: string[];
   status: WorkerStatus;
   progress: { ts: string; text: string }[];
-  result: { status: string; summary: string; verification: string; outputs: string[] } | null;
+  // learnings (LRN1): what it reported for later workers, as it sent them (the store keeps the guarded copies).
+  result: { status: string; summary: string; verification: string; outputs: string[]; learnings?: { text: string; tags: string[] }[] } | null;
   // Messages waiting to be pasted into the worker's session (answers from the master, follow-ups).
   pending: string[];
   briefSent: boolean;
@@ -167,6 +168,9 @@ export interface Worker {
   engine?: string;
   // It handles untrusted content (guard.ts): it may only read and report.
   untrusted?: boolean;
+  // LRN1 (0.4.15): the kind of task (given, or guessed from the brief), and the learnings put into its brief.
+  kind?: 'coding' | 'research' | 'images' | 'mechanical';
+  learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];
 }
 
 export interface ReviewModeState {

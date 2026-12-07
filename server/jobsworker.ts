@@ -1,6 +1,6 @@
 // The server's jobs process (0.4.14, docs/RESPONSIVE.md): a child of the server (jobs.ts forks it) that owns the
 // heavy work whose cost grows with the user's data, so the server's main thread only routes:
-// - both file-search indexes (File search's and the memory index's FileIndex): the only connection to their SQLite
+// - the file-search indexes (File search's, the memory index's and the learnings' FileIndex): the only connection to their SQLite
 //   files, every pass, purge, count and search;
 // - the tool guard's VACUUM INTO (toolguard.ts).
 // Requests come as {id, op, ...} messages and are answered {id, ok, result | error}. Background work waits at
@@ -15,7 +15,7 @@ import { ChatTail, chunkDates, liveDocs, memoryFilter, memorySkip, type MemPaths
 
 type Opts = {
   db: string;
-  kind: 'files' | 'memory';
+  kind: 'files' | 'memory' | 'learnings';
   roots: string[];
   excludes?: string[];
   service: { url: string; model?: string; token?: string } | null;
@@ -105,6 +105,9 @@ function open(name: string, opts: Opts): Entry {
     tail = new ChatTail(m.chatFile);
     const t = tail;
     ix = new FileIndex({ db: opts.db, roots: opts.roots, service: opts.service, keywordOnly: true, docs: () => liveDocs(t, m.lastFile), skip: memorySkip(m.memory), dates: chunkDates(m.memory), mode: opts.mode ?? 0o600, gate: g, log: (s: string) => log(s.replace('file-search', 'memory-search')) });
+  } else if (opts.kind === 'learnings') {
+    // LRN1 (learnings.ts): one small Markdown file per learning, keyword ranking always (vectors when there is a service).
+    ix = new FileIndex({ db: opts.db, roots: opts.roots, service: opts.service, keywordOnly: true, exts: ['md'], mode: opts.mode ?? 0o600, gate: g, log: (s: string) => log(s.replace('file-search', 'learnings')) });
   } else {
     const big = opts.maxBytesBig;
     ix = new FileIndex({ db: opts.db, roots: opts.roots, excludes: opts.excludes ?? [], service: opts.service, promptStyle: opts.promptStyle, dims: opts.dims, exts: opts.exts ?? null, ignoreFiles: true, maxBytes: opts.maxBytes, maxBytesFor: big ? (k: string) => (k === 'pdf' || k === 'docx' ? big : opts.maxBytes!) : null, maxFiles: opts.maxFiles ?? Infinity, maxRootBytes: opts.maxRootBytes ?? Infinity, mode: opts.mode, gate: g, log });

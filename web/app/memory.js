@@ -1,13 +1,15 @@
-// The Memory view: the assistant's memory files and skills, with a plain editor; and Changes (MEM2, 0.4.14): the
-// memory change log (who changed which file, when), a diff of each change, and Undo.
+// The Memory view: the assistant's memory files and skills, with a plain editor; Changes (MEM2, 0.4.14): the
+// memory change log (who changed which file, when), a diff of each change, and Undo; and Learnings (LRN1, 0.4.15): what
+// workers reported learning (server/learnings.ts), with Pin, Hide and Delete, and whether new workers get them.
 import { confirm } from '/ui/kit/kit.js';
 import { api } from '/ui/app/api.js';
 import { registerView } from '/ui/app/canvas.js';
 import { $body, h, toast } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
 
-// ':changes' in the list is the change log (/#memory=:changes opens it).
+// ':changes' in the list is the change log (/#memory=:changes opens it); ':learnings' the workers' learnings.
 const CHANGES = ':changes';
+const LEARNINGS = ':learnings';
 
 // ---------------- memory ----------------
 
@@ -16,6 +18,7 @@ async function renderMemory() {
   const sel = S.memoryPath ?? files.find((f) => f.path === 'memory/MEMORY.md')?.path ?? files[0]?.path;
   S.memoryPath = sel;
   if (sel === CHANGES) return renderChanges(files);
+  if (sel === LEARNINGS) return renderLearnings(files);
   const editor = h('textarea', { class: 'mem-editor', spellcheck: 'false' });
   const readOnly = sel === 'CLAUDE.md' || sel?.startsWith('workflows/');
   const status = h('span', { class: 'small muted' });
@@ -58,6 +61,8 @@ function memList(files, sel) {
     h('button', { onclick: newFile }, '+ New file'),
     h('button', { class: `entry mem-changes-entry${sel === CHANGES ? ' active' : ''}`, onclick: pick(CHANGES) },
       h('b', {}, 'Changes'), h('div', { class: 'sub' }, 'who changed what · undo')),
+    h('button', { class: `entry mem-changes-entry mem-learnings-entry${sel === LEARNINGS ? ' active' : ''}`, onclick: pick(LEARNINGS) },
+      h('b', {}, 'Learnings'), h('div', { class: 'sub' }, 'what workers learned · pin, hide')),
     heading('Memory'),
     files.filter((f) => f.path.startsWith('memory/')).map((f) => entry(f, f.path.slice(7))),
     heading('Skills'),
@@ -162,6 +167,108 @@ async function renderChanges(files) {
     return row;
   }));
   select(S.memoryChange && rows.has(S.memoryChange) ? S.memoryChange : changes[0].id);
+}
+
+// ---------------- learnings (LRN1) ----------------
+
+const INJECT = [['all', 'Any harness and model'], ['same-model', 'Same harness and model only'], ['off', 'Off']];
+const FLAG = { url: 'link removed', 'tool-call': 'tool-call text removed', 'hidden-text': 'hidden text removed', truncated: 'shortened', fence: 'fence removed', 'after-untrusted-read': 'written after an untrusted read' };
+const flagText = (f) => FLAG[f] ?? `${f.replace(/-/g, ' ')} removed`;
+
+async function renderLearnings(files) {
+  if (S.view !== 'memory') return;
+  const errBox = h('div', { class: 'mem-undo-error', role: 'alert', hidden: true });
+  const listBox = h('div', { class: 'lrn-list', role: 'list', 'aria-label': 'Learnings, newest first' });
+  const filter = h('input', { type: 'search', class: 'text lrn-filter', placeholder: 'Filter by text, tag, worker or model', 'aria-label': 'Filter learnings' });
+  const inject = h('select', { class: 'lrn-inject', 'aria-label': 'Notes in new workers’ briefs' }, INJECT.map(([v, l]) => h('option', { value: v }, l)));
+  const max = h('input', { type: 'number', min: '1', max: '10', class: 'text lrn-max', 'aria-label': 'At most this many notes per worker' });
+  const saved = h('span', { class: 'small muted', 'aria-live': 'polite' });
+  const detail = h('div', { class: 'detail mem-changes lrn-view' },
+    h('div', { class: 'row head' }, h('h3', { style: 'flex:1;margin:0' }, 'Learnings'),
+      h('button', { class: 'ghost', onclick: () => renderLearnings(files) }, 'Refresh')),
+    h('p', { class: 'small muted', style: 'margin:0' }, 'Gotchas, tool tips and facts workers reported when they finished. New workers on similar tasks get the most relevant ones in their brief, as notes (facts, not instructions). Pin one to prefer it (or to pass one the guard flagged), Hide it to keep it out of briefs, Delete it if it is wrong.'),
+    h('div', { class: 'row lrn-settings' },
+      h('label', { class: 'small' }, 'In new workers’ briefs ', inject), h('label', { class: 'small' }, 'up to ', max, ' notes'), saved),
+    filter, errBox, listBox);
+  $body.replaceChildren(h('div', { class: 'view mem-view' }, h('div', { class: 'split' }, memList(files, LEARNINGS), detail)));
+
+  let data;
+  try {
+    data = await api('/api/learnings');
+  } catch (e) {
+    listBox.replaceChildren(h('div', { class: 'small muted' }, `Couldn’t read the learnings: ${e.message}`));
+    return;
+  }
+  inject.value = data.settings.inject;
+  max.value = String(data.settings.max);
+  max.disabled = data.settings.inject === 'off';
+  const saveSettings = async () => {
+    try {
+      const r = await api('/api/learnings/settings', { inject: inject.value, max: Number(max.value) });
+      max.disabled = r.settings.inject === 'off';
+      saved.textContent = 'Saved';
+    } catch (e) {
+      saved.textContent = e.message;
+    }
+  };
+  inject.addEventListener('change', saveSettings);
+  max.addEventListener('change', saveSettings);
+
+  const act = async (l, body, done) => {
+    errBox.hidden = true;
+    try {
+      await api(`/api/learnings/${encodeURIComponent(l.id)}`, body);
+      toast(done);
+      renderLearnings(files);
+    } catch (e) {
+      errBox.replaceChildren(h('b', {}, 'Not changed. '), e.message);
+      errBox.hidden = false;
+    }
+  };
+  const del = async (l) => {
+    if (!(await confirm({ title: 'Delete this learning?', message: `“${l.text.slice(0, 140)}${l.text.length > 140 ? '…' : ''}” is deleted: no new worker gets it, and the assistant no longer finds it.`, ok: 'Delete', danger: true }))) return;
+    try {
+      await api(`/api/learnings/${encodeURIComponent(l.id)}`, undefined, 'DELETE');
+      toast('Learning deleted');
+      renderLearnings(files);
+    } catch (e) {
+      errBox.replaceChildren(h('b', {}, 'Not deleted. '), e.message);
+      errBox.hidden = false;
+    }
+  };
+  const rowOf = (l) => {
+    const why = l.trust === 'untrusted' ? 'From a worker on untrusted content: kept for review, never put into a brief.'
+      : l.hidden ? 'Hidden: not put into briefs.'
+      : l.suspicious && !l.pinned ? 'The guard removed text from it: not put into briefs until you pin it.' : '';
+    return h('div', { class: `lrn-row${l.pinned ? ' pinned' : ''}${l.hidden ? ' hidden' : ''}${l.trust === 'untrusted' ? ' untrusted' : ''}${l.suspicious ? ' suspicious' : ''}`, role: 'listitem', 'data-id': l.id },
+      h('div', { class: 'lrn-main' },
+        h('div', { class: 'lrn-text' }, l.text),
+        h('div', { class: 'lrn-badges' },
+          l.pinned ? h('span', { class: 'lrn-badge pin' }, 'Pinned') : null,
+          l.hidden ? h('span', { class: 'lrn-badge hid' }, 'Hidden') : null,
+          l.trust === 'untrusted' ? h('span', { class: 'mem-flag lrn-untrusted', title: why }, '⚠ Untrusted worker') : null,
+          l.suspicious && l.trust !== 'untrusted' ? h('span', { class: 'mem-flag lrn-guard', title: (l.flags ?? []).map(flagText).join(', ') }, `⚠ Guarded: ${(l.flags ?? []).filter((f) => f !== 'truncated').map(flagText).join(', ') || 'flagged'}`) : null,
+          l.seen > 1 ? h('span', { class: 'lrn-badge seen', title: 'Reported again by later workers' }, `seen ${l.seen}×`) : null,
+          (l.tags ?? []).map((t) => h('span', { class: 'lrn-tag' }, t))),
+        h('div', { class: 'mc-sub lrn-meta' },
+          h('span', { class: 'who' }, l.workerName),
+          h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, [l.engine ?? l.harness, l.model].filter(Boolean).join(' · ')),
+          l.kind ? [h('span', { 'aria-hidden': 'true' }, '·'), h('span', {}, l.kind)] : null,
+          h('span', { 'aria-hidden': 'true' }, '·'), h('time', { datetime: l.date, title: new Date(l.date).toLocaleString() }, ago(l.lastSeen ?? l.date))),
+        l.task ? h('div', { class: 'small muted lrn-task', title: l.folder }, `Task: ${l.task}`) : null,
+        why ? h('div', { class: 'small lrn-why' }, why) : null),
+      h('div', { class: 'lrn-actions' },
+        h('button', { class: 'ghost lrn-pin', 'aria-pressed': String(!!l.pinned), onclick: () => act(l, { pinned: !l.pinned }, l.pinned ? 'Unpinned' : 'Pinned') }, l.pinned ? 'Unpin' : 'Pin'),
+        h('button', { class: 'ghost lrn-hide', 'aria-pressed': String(!!l.hidden), onclick: () => act(l, { hidden: !l.hidden }, l.hidden ? 'Shown in briefs again' : 'Hidden from briefs') }, l.hidden ? 'Show' : 'Hide'),
+        h('button', { class: 'danger lrn-del', onclick: () => del(l) }, 'Delete')));
+  };
+  const paint = () => {
+    const q = filter.value.trim().toLowerCase();
+    const shown = data.learnings.filter((l) => !q || [l.text, l.workerName, l.model, l.harness, l.kind, ...(l.tags ?? [])].join(' ').toLowerCase().includes(q));
+    listBox.replaceChildren(...(shown.length ? shown.map(rowOf) : [h('div', { class: 'mem-empty small muted' }, data.learnings.length ? 'Nothing matches.' : 'No learnings yet. When a worker finishes, the tips it reports for later workers show here.')]));
+  };
+  filter.addEventListener('input', paint);
+  paint();
 }
 
 let diffSeq = 0;

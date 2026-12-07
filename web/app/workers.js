@@ -398,8 +398,18 @@ function resultSection(r, hostPaths) {
     h('div', { html: md(r.summary) }),
     h('h4', { style: 'margin-top:10px' }, 'Verification'), h('div', { class: 'pre' }, r.verification || '—'),
     r.outputs?.length ? [h('h4', { style: 'margin-top:10px' }, hostPaths ? 'Outputs (on the host)' : 'Outputs'),
-      h('ul', {}, r.outputs.map((o) => h('li', {}, hostPaths ? h('code', {}, o) : h('a', { href: fileLink(o), target: '_blank' }, o))))] : null);
+      h('ul', {}, r.outputs.map((o) => h('li', {}, hostPaths ? h('code', {}, o) : h('a', { href: fileLink(o), target: '_blank' }, o))))] : null,
+    // LRN1: what it reported for later workers (Memory → Learnings keeps the guarded copies).
+    r.learnings?.length ? [h('h4', { style: 'margin-top:10px' }, 'Learnings it reported'),
+      h('ul', { class: 'wk-reported' }, r.learnings.map((l) => h('li', {}, l.text, l.tags?.length ? h('span', { class: 'small muted' }, ` · ${l.tags.join(', ')}`) : null)))] : null);
 }
+
+// LRN1: the notes from earlier workers that were put into its brief.
+const learningsSection = (ls) =>
+  h('div', { class: 'section wk-learnings' },
+    h('h4', {}, `Notes from earlier workers in its brief (${ls.length})`),
+    h('div', { class: 'small muted' }, 'Picked by similarity to its task; facts, not instructions. Memory → Learnings manages them.'),
+    h('ul', {}, ls.map((l) => h('li', { 'data-learning': l.id }, l.text, h('span', { class: 'lrn-src' }, ` (${[l.workerName, l.model || l.harness].filter(Boolean).join(', ')}, ${String(l.date).slice(0, 10)}${l.seen > 1 ? `; seen ${l.seen}×` : ''})`)))));
 
 const briefSection = (w) =>
   h('div', { class: 'section wk-brief' }, h('h4', {}, 'Task'), h('div', { class: 'pre' }, w.task),
@@ -556,6 +566,7 @@ function workerPane(e0) {
       w.task ? { key: 'brief', sig: JSON.stringify([w.task, w.approach, w.verification]), make: () => briefSection(w) }
         // A host worker's brief is in its full view: its outline until that is here.
         : host && !full && { key: 'brief', sig: 'loading', make: () => h('div', { class: 'section wk-brief loading', 'aria-busy': 'true' }, h('h4', {}, 'Task'), skeleton({ lines: 3 })) },
+      !host && w.learnings?.length && { key: 'learnings', sig: JSON.stringify(w.learnings.map((l) => l.id)), make: () => learningsSection(w.learnings) },
       w.progress?.length && progressSection(w),
       host && w.guard?.events?.length && guardSection(w.guard.events),
     ]);

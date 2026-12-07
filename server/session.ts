@@ -31,6 +31,10 @@ export interface SessionSpec {
   deny?: string[];
   // The master of Kriya One (delegateguard.ts): a PostToolUse hook on every tool asks whether a "stay free" reminder is due.
   nudgeHook?: boolean;
+  // DT3 (0.4.15): false for workers: Claude Code's auto-memory off (autoMemoryEnabled + CLAUDE_CODE_DISABLE_AUTO_MEMORY).
+  // A worker's notes would land in its state folder, which the deny rules refuse anyway (kept, defence in depth);
+  // what it learned goes to the master in its finish report (learnings, LRN1) instead.
+  autoMemory?: boolean;
 }
 
 export interface StatusFile {
@@ -121,6 +125,9 @@ const BUILTIN_ALLOW = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'WebFetc
 export function skillsPluginDir(): string | null {
   return fileExists(path.join(paths.skillsPlugin, '.claude-plugin', 'plugin.json')) ? paths.skillsPlugin : null;
 }
+
+/** DT3: the environment that turns Claude Code's auto-memory off (with the autoMemoryEnabled: false setting). */
+export const AUTO_MEMORY_OFF = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } as const;
 
 /** A Claude session's settings (its hooks) and MCP config: a folder of the server's own inside the session's folder. */
 export const claudeConfDir = (dir: string) => path.join(dir, 'conf');
@@ -266,6 +273,7 @@ export class Session {
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
+      ...(spec.autoMemory === false ? { autoMemoryEnabled: false } : {}),
       statusLine: { type: 'command', command: `${paths.hook} statusline`, padding: 0 },
       hooks: {
         Stop: [{ hooks: [{ type: 'command', command: `${paths.hook} stop`, timeout: 5 }] }],
@@ -322,6 +330,7 @@ export class Session {
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
       ...jailEnv(spec),
+      ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
       ...extra,
     }, cmd, path.join(this.dir, 'env'));
     store.update(() => (rec.configHash = hash));

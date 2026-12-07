@@ -932,6 +932,35 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     }
   }
 
+  // LRN1 (learnings.ts): Memory → Learnings and Settings → Assistant → Workers. The user's panel only (cookie): a
+  // session's token never reaches these, and the store itself is under .one (hidden from every session).
+  if (p === '/api/learnings' && method === 'GET') return json(res, 200, (await import('./learnings.ts')).panelView());
+  if (p === '/api/learnings/settings' && method === 'POST') {
+    const L = await import('./learnings.ts');
+    try {
+      const b = await readJson(req);
+      return json(res, 200, { ok: true, settings: L.setSettings({ ...(b.inject !== undefined ? { inject: b.inject } : {}), ...(b.max !== undefined ? { max: b.max } : {}) }) });
+    } catch (e) {
+      if (e instanceof L.LearningError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  }
+  m = p.match(/^\/api\/learnings\/(lrn[0-9a-z]{4,40})$/);
+  if (m) {
+    const L = await import('./learnings.ts');
+    try {
+      if (method === 'DELETE') return json(res, 200, L.remove(m[1]!));
+      if (method === 'POST') {
+        const b = await readJson(req);
+        return json(res, 200, { ok: true, learning: L.update(m[1]!, { ...(typeof b.pinned === 'boolean' ? { pinned: b.pinned } : {}), ...(typeof b.hidden === 'boolean' ? { hidden: b.hidden } : {}) }) });
+      }
+      throw new HttpError(405, 'POST or DELETE');
+    } catch (e) {
+      if (e instanceof L.LearningError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  }
+
   if (p === '/api/tools') return json(res, 200, { tools: listTools().map(toolSummary) });
 
   throw new HttpError(404, 'not found');

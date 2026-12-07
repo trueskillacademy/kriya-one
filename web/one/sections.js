@@ -22,6 +22,7 @@ import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 import { automationsCard, boardCard } from './cards/work.js';
+import { workersCard } from './cards/workers.js';
 
 // ---------------------------------------------------------------- the settings: categories
 
@@ -39,6 +40,8 @@ export const SECTIONS = [
       // 0.4.7: one card (it was Engine and Engines): the engines, the assistant's default among them, what workers use.
       { key: 'engines', title: 'Engines', words: 'engine engines default main model effort claude code codex openai chatgpt antigravity agy gemini google local model ollama sign in sign out usage quota left restart registry signed in account workers default delegate hand off nano banana machines stay free', make: enginesCard },
       // 0.4.14 GX: what the code graph (gortex) saved, by repo, here and on the joined machines.
+      // 0.4.15 LRN1: notes from earlier workers (learnings) in new workers' briefs.
+      { key: 'workers', title: 'Workers', words: 'workers learnings notes earlier workers brief inject tips gotchas same model harness memory', make: workersCard },
       { key: 'gortex-savings', title: 'Code graph savings', words: 'gortex code graph savings tokens saved dollars cost repo repos machines engines', make: codeGraphSavingsCard },
     ],
   },
