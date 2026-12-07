@@ -1,6 +1,6 @@
 import { audit } from './guard.ts';
 import { enqueue } from './inbox.ts';
-import { canaryText, jailStatus, watchCanary } from './jail.ts';
+import { canaryText, jailStatus, reapOrphans, watchCanary } from './jail.ts';
 import { moveKeyApart } from './onevault.ts';
 import { store } from './store.ts';
 
@@ -36,4 +36,19 @@ export function startJail() {
   console.log(`kriya-one: command jail on (Landlock ABI ${st.abi}, network ${st.network ? 'allow-list' : 'not limited'}${st.reason ? `: ${st.reason}` : ''})`);
   watchCanary(canaryAlert);
   return st;
+}
+
+let sweep: NodeJS.Timeout | null = null;
+
+/**
+ * JAIL3: every half hour (and once a minute after the start), end the jailed processes of sessions the server no
+ * longer runs (`live`: the master and the workers not ended), older than KRIYA_JAIL_ORPHAN_HOURS (default 6): what a
+ * worker left behind before a restart or a crash. A worker's own leftovers go when it finishes or is stopped.
+ */
+export function startOrphanReaper(live: () => string[], everyMs = 30 * 60_000) {
+  if (sweep || !jailStatus().on) return;
+  const run = () => void reapOrphans(live()).catch(() => {});
+  sweep = setInterval(run, everyMs);
+  sweep.unref();
+  setTimeout(run, 60_000).unref();
 }

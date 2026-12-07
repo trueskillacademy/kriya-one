@@ -104,6 +104,38 @@ folders (`KRIYA_JAIL_RW`, `KRIYA_JAIL_OWN`), env names to keep (`KRIYA_JAIL_PASS
 command that changes those and starts the jail again only narrows it (Landlock layers intersect), and
 `KRIYA_JAILED=1` makes a nested start a plain exec.
 
+**Processes a command leaves running (JAIL3, 0.4.15)**: every command gets its own Landlock domain, and with signal
+scoping (ABI 6+) a process can signal only its own domain or one nested in it. That is what keeps a command from
+signalling the engine, Kriya's processes, the browser or another worker's commands, but it also meant a server one
+command started (`nohup python3 -m http.server 8471 &`) could not be stopped by the next one (`kill: (27069) -
+Operation not permitted`, `pkill` the same) and lived until the container restarted. Domains can't be shared or
+widened, so a broker outside them does it:
+
+* **`kriya-jail stop PID|:PORT…`** (`-9`/`-KILL`/`-s SIG`, `--no-tree`), run as a command. The jail's parent (one per
+  command, unjailed, already the network proxy) stays outside for every command of a session (`UPA_SESSION`, which
+  the server sets in the engine's environment) and listens on a loopback control port with a random key
+  (`KRIYA_JAIL_CTL=127.0.0.1:PORT/KEY`, Landlock lets the command connect to it). It signals the target, after pinning
+  it with a pidfd, only when it is a **jailed** process (`KRIYA_JAILED=1` and no_new_privs) **of the parent's own
+  session**, then what that process started (a `:PORT` is the process listening on it); it waits up to 3 s and says
+  "stopped PID (command)". Refused: another worker's processes, the engine, Kriya's server and tools, the browser, an
+  app backend (`kriya-jail run`: no session), a forged key. A command can't change the parent's session (it is the
+  parent's environment); one that starts the jail again with the markers cleared gets a parent inside its own
+  domain, which can't signal anything the command couldn't. Commands with no session (app backends, VS Code's
+  terminal) run as before (no parent kept when the network isn't limited).
+* **The hint**: in the jailed bash, `kill`, `pkill` and `killall` are wrapped (bash functions exported through the
+  environment, so every bash in the command has them): same output and exit status, plus, when a process that exists
+  was refused, `each command runs in its own jail … Stop it with: /opt/upa/jail/kriya-jail stop PID (or … stop :PORT;
+  -9 to force)`.
+* **`kriya-jail reap`**, run by the server as the session user (unjailed, so it reaches every domain): `--session NAME`
+  when a worker finishes (when its report goes) or is stopped, and when the master starts a new conversation
+  (compaction, clear); `--orphans --live NAMES --older-than D` every 30 minutes for jailed processes of sessions the
+  server no longer runs (a restart, a crash), older than `KRIYA_JAIL_ORPHAN_HOURS` (default 6). TERM, 3 s, then KILL;
+  the server's log names what ended. Not touched: unjailed processes, processes with no session (app backends: the
+  server stops those itself), live sessions' processes.
+* Limits: a process that clears its own environment (`env -i`) and leaves its parent's tree carries no session, so
+  neither `stop` nor `reap` find it (it still can't signal anything outside its domain). A background process can't
+  use `kriya-jail stop` after the command that started it ended (its parent is gone): run it as a command of its own.
+
 **Degrade**: `kriya-jail status` (JSON: available, ABI, network, reason). No Landlock → commands run unjailed, the
 server logs a WARNING once, the inbox gets one notice, and Settings shows a red "Command jail: unavailable" badge with the reason.
 `KRIYA_JAIL=off` in the server env turns it off on purpose (same badge).

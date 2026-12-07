@@ -49,8 +49,9 @@ node_upa "const one = await import('/opt/upa/server/one.ts'); one.init(); const 
 ex -u agent "$C" sh -c 'mkdir -p ~/.claude ~/.codex ~/.gemini && umask 077 &&
   echo "{\"claudeAiOauth\":{\"accessToken\":\"SECRET-CLAUDE-TOKEN\",\"refreshToken\":\"SECRET-REFRESH\"}}" > ~/.claude/.credentials.json &&
   echo "{\"theme\":\"dark\"}" > ~/.claude/settings.json && echo SECRET-CODEX > ~/.codex/auth.json && echo SECRET-AGY > ~/.gemini/oauth_creds.json &&
-  mkdir -p /agent/tool-data/web-browser/profile/Default && echo SECRET-COOKIES > /agent/tool-data/web-browser/profile/Default/Cookies &&
   mkdir -p /agent/workspaces/job1 /agent/workspaces/job2 && echo other > /agent/workspaces/job2/README'
+# The browser profile: agent's in 0.4.11; from 0.4.12 tool-data is the server's (agent can't make it), so as root.
+ex "$C" sh -c 'mkdir -p /agent/tool-data/web-browser/profile/Default && echo SECRET-COOKIES > /agent/tool-data/web-browser/profile/Default/Cookies && chown -R agent:agent /agent/tool-data/web-browser/profile'
 # The session's bearer token and settings, as a running master has them (0640/0664, group agent: readable today).
 ex -u upa "$C" sh -c 'mkdir -p /agent/state/sessions/master && echo "{\"Authorization\":\"Bearer SECRET-BEARER\"}" > /agent/state/sessions/master/mcp.json && chmod 640 /agent/state/sessions/master/mcp.json && echo "{\"hooks\":{}}" > /agent/state/sessions/master/settings.json'
 echo "== 1b. control: in 0.4.11 the agent user (any engine, any command) reads and changes the server's state"
@@ -198,6 +199,61 @@ for sock in /var/lib/kriya-browser/browserd.sock /agent/tool-data/web-browser/br
   check "a jailed command can't connect to $sock" bash -c "! ${J[*]@Q} \"node -e '$CONNECT' $sock\" 2>&1 | grep -q connected"
   check "…nor list its folder" bash -c "! ${J[*]@Q} 'ls ${sock%/*}' >/dev/null 2>&1"
 done
+
+echo "== 3b4. JAIL3: what a command leaves running (each command is its own Landlock domain, signals scoped)"
+# Two workers' commands, as the server starts their engines (UPA_SESSION in the engine's environment).
+JA=(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e UPA_SESSION=w-job1 -e PATH=/usr/local/bin:/usr/bin:/bin
+    -e KRIYA_JAIL_RW=/agent/workspaces/job1:/shared -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl "$C" /opt/upa/jail/bin/bash -c)
+JB=(docker exec -u agent -w /agent/workspaces/job2 -e HOME=/home/agent -e UPA_HOME=/agent -e UPA_SESSION=w-job2 -e PATH=/usr/local/bin:/usr/bin:/bin
+    -e KRIYA_JAIL_RW=/agent/workspaces/job2:/shared -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl "$C" /opt/upa/jail/bin/bash -c)
+KJ=/opt/upa/jail/kriya-jail
+# shellcheck disable=SC2329 # called through check()
+up() { docker exec "$C" sh -c "kill -0 $1 2>/dev/null && ! grep -q '^[^)]*) Z' /proc/$1/stat"; }
+# shellcheck disable=SC2329 # called through check()
+down() { for _ in $(seq 50); do up "$1" || return 0; sleep 0.1; done; return 1; }
+bgpid() { "$@" 2>/dev/null | grep -o 'PID=[0-9]*' | cut -d= -f2; }
+# The founder's case (7 Dec): a server started in one command, stopped from a later one.
+srv=$(bgpid "${JA[@]}" 'nohup python3 -m http.server 8471 --bind 127.0.0.1 >/dev/null 2>&1 & echo PID=$!')
+sleep 1
+check "JAIL3: job1's server on :8471 runs (pid $srv)" up "$srv"
+killout=$("${JA[@]}" "kill $srv" 2>&1)
+printf '%s\n' "$killout" | sed 's/^/    kill: /'
+check "JAIL3: a plain kill from the next command is still refused (scoping kept)…" up "$srv"
+check "…and the refusal names kriya-jail stop" grep -q "kriya-jail stop $srv" <<<"$killout"
+stopout=$("${JA[@]}" "$KJ stop :8471" 2>&1); printf '%s\n' "$stopout" | sed 's/^/    stop: /'
+check "JAIL3: job1 stops its own server by port (kriya-jail stop :8471)" down "$srv"
+own=$(bgpid "${JA[@]}" 'nohup sleep 600 >/dev/null 2>&1 & echo PID=$!')
+check "JAIL3: job1 stops its own process by pid" bash -c "${JA[*]@Q} '$KJ stop $own' >/dev/null 2>&1; $(declare -f up down); C=$C; down $own"
+# What it must still not signal.
+other=$(bgpid "${JB[@]}" 'nohup sleep 601 >/dev/null 2>&1 & echo PID=$!')
+server=$(docker exec "$C" pgrep -u upa -f 'server/main.ts' | head -1)
+docker exec "$C" sh -c 'id kriya-browser >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin kriya-browser'
+docker exec -d -u kriya-browser "$C" sleep 602
+docker exec -d -u agent -e UPA_SESSION=w-job1 -e KRIYA_JAILED=1 "$C" sleep 603
+sleep 1
+browser=$(docker exec "$C" pgrep -u kriya-browser -f 'sleep 602' | head -1)
+agentproc=$(docker exec "$C" pgrep -u agent -f 'sleep 603' | head -1)
+for t in "another worker's process (job2):$other" "Kriya's server (upa):$server" "the browser (kriya-browser):$browser" "an unjailed agent process (engine, or Chromium where it runs as agent) with job1's session in its env:$agentproc"; do
+  name=${t%:*}; pid=${t##*:}
+  if [ -z "$pid" ]; then fail "JAIL3: no pid for $name"; continue; fi
+  "${JA[@]}" "kill -9 $pid; pkill -9 -f 'sleep 60[123]'; $KJ stop -9 $pid; $KJ stop $pid" >/dev/null 2>&1
+  sleep 0.3
+  check "JAIL3: job1 can't signal $name (kill, pkill, kriya-jail stop)" up "$pid"
+done
+check "JAIL3: job1 can't stop job2's process with a forged key or by claiming its session" bash -c "${JA[*]@Q} 'KRIYA_JAIL_CTL=\${KRIYA_JAIL_CTL%/*}/x $KJ stop -9 $other; UPA_SESSION=w-job2 $KJ stop -9 $other; env -u KRIYA_JAILED -u KRIYA_JAIL_CTL UPA_SESSION=w-job2 /opt/upa/jail/bin/bash -c \"$KJ stop -9 $other\"' >/dev/null 2>&1; sleep 0.3; $(declare -f up); C=$C; up $other"
+# The reaper, as the server runs it (as upa, through sudo -u agent).
+a1=$(bgpid "${JA[@]}" 'nohup sleep 611 >/dev/null 2>&1 & echo PID=$!')
+a2=$(bgpid "${JA[@]}" "nohup bash -c 'sleep 612 & wait' >/dev/null 2>&1 & echo PID=\$!")
+sleep 0.5
+a2c=$(docker exec "$C" pgrep -P "$a2" | head -1)
+reap() { docker exec -u upa -e KRIYA_MODE=one -e UPA_HOME=/agent -e HOME=/home/agent -e UPA_SESSION_USER=agent "$C" node --input-type=module -e "const j = await import('/opt/upa/server/jail.ts'); const on = { wanted: true, on: true, abi: 8, network: true, reason: '' }; console.log(JSON.stringify(await $1));" 2>&1 | tail -1; }
+r=$(reap "j.reapSession('w-job1', on)"); echo "    reapSession(w-job1): $r"
+check "JAIL3: the reaper (server → sudo -u agent kriya-jail reap) ends job1's leftovers and what they started" bash -c "$(declare -f up down); C=$C; down $a1 && down $a2 && down ${a2c:-0}"
+check "…not job2's, the server, the browser or the unjailed agent process" bash -c "$(declare -f up); C=$C; up $other && up $server && up $browser && up $agentproc"
+r=$(reap "j.reapOrphans(['master', 'w-job1'], 0.0001, on)"); echo "    reapOrphans(live: master, w-job1): $r"
+check "JAIL3: the orphan sweep ends job2's process (a session no longer live)" down "$other"
+check "…and still not the server, the browser or the unjailed agent process" bash -c "$(declare -f up); C=$C; up $server && up $browser && up $agentproc"
+docker exec "$C" pkill -u kriya-browser sleep; docker exec "$C" pkill -f 'sleep 603'
 
 echo "== 3c. the canary"
 before=$(ex "$C" sh -c 'grep -c "\"kind\":\"jail\"" /agent/state/guard-audit.jsonl 2>/dev/null || echo 0')
