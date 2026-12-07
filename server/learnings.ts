@@ -58,6 +58,8 @@ export interface Learning {
   date: string;
   lastSeen: string;
   seen: number;
+  /** The workers that reported it (the last 50): one finishing twice counts once. */
+  seenBy?: string[];
   task: string;
   trust: Trust;
   /** What the guard removed or noticed: url, tool-call, hidden-text, truncated, after-untrusted-read, the scan's hits. */
@@ -285,7 +287,12 @@ export function record(items: unknown, o: Origin, at = new Date()): { stored: nu
     // Near-identical (same trust): "seen again", not a copy.
     const dup = list.find((l) => l.trust === trust && (l.text.toLowerCase() === s.text.toLowerCase() || jaccard(setOf(l.text), ws) >= DUP_SIMILARITY));
     if (dup) {
-      dup.seen = (dup.seen ?? 1) + 1;
+      // A worker that reported it already (a resumed one finishing twice) is not a second sighting.
+      const by = dup.seenBy ?? [dup.workerId];
+      if (!by.includes(o.workerId)) {
+        dup.seen = (dup.seen ?? 1) + 1;
+        dup.seenBy = [...by, o.workerId].slice(-50);
+      }
       dup.lastSeen = when;
       dup.tags = cleanTags([...dup.tags, ...tags]);
       if (flags.length) dup.flags = [...new Set([...dup.flags, ...flags])];

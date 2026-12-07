@@ -149,6 +149,9 @@ test('a near-identical learning bumps "seen again" instead of a copy; at most 5 
   assert.equal(x.length, 1);
   assert.equal(x[0]!.seen, 2);
   assert.ok(x[0]!.tags.includes('three'), 'tags merged');
+  // The same worker finishing again (resumed): not a second sighting.
+  await finish(w.worker_id, [{ text: 'three r187: PCFSoftShadowMap and THREE.Clock are deprecated; use PCFShadowMap + shadow.radius and THREE.Timer', tags: [] }]);
+  assert.equal(L.list({ all: true }).find((l) => /PCFSoftShadowMap/.test(l.text))!.seen, 2);
 });
 
 // ---------------------------------------------------------------- inject
