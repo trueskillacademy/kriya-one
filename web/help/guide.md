@@ -384,6 +384,27 @@ A worker gets only the tools its kind of job needs (Settings → Assistant → E
 **Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a copy in its own
 folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers.
 
+### The Fleet map
+
+At the top of ⋯ → **Workers**, the **Fleet map** button (with a line like “10 workers live · 4/5 machines online”)
+opens a map of where every running worker is: **Kriya One** in the middle (its name, version and the machine its
+container runs on, how many workers are live and how many machines are online, and the workers in its own
+container), and each computer joined with Kriya Host above and below it. **Back** (or Esc) returns to the list.
+
+- A machine's card shows its Kriya Host version, how many workers run there and an **engine badge** per kind
+  (Claude, OpenAI/Codex, Gemini/Antigravity, a local model, a task job) with a count. An amber **↑ 0.4.14** means a
+  newer Kriya Host is out: Kriya One settings → **Machines** updates it.
+- Busy machines are drawn with **moving dots** on their line, in the engine's colour. A machine that serves a model
+  or a service (from Settings → **Models & services**) has a dashed card that says what it serves; a green dashed
+  line means it feeds the local-model workers. Offline machines are faded, with when they were last seen.
+- Click a card (or a badge) for its details: each live worker with its task, engine, model, effort and how long it
+  has been running, and **Open worker** to go to that worker.
+- With more than 8 machines, busy machines and model servers keep their own card; the other ones are folded into
+  **+N idle** and **N offline**: click one to see its machines.
+
+The map follows the workers as they start and finish. With reduced motion turned on in your system, the dots stay
+still and the busy lines are just drawn stronger.
+
 ## Settings
 
 Open the settings from ⋯ → **Kriya One settings** (or the address `/setup`). The page starts with a search box
