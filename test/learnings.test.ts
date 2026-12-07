@@ -156,15 +156,15 @@ test('a near-identical learning bumps "seen again" instead of a copy; at most 5 
 
 // ---------------------------------------------------------------- inject
 
-test('a similar new worker gets the top learnings under the fenced heading (≤ 5, ≤ 1,500 chars), shown in its view', () => {
+test('a similar new worker gets the top learnings under the fenced heading (≤ 5, ≤ 2,000 chars), shown in its view', () => {
   const w = spawn('park-fix', 'Fix the shadows in the three.js r187 park scene', { model: 'sonnet', kind: 'coding' });
   const b = brief(w.worker_id);
   assert.ok(b.includes(HEADING), b);
-  const sec = b.slice(b.indexOf(HEADING));
+  const sec = b.slice(b.indexOf(HEADING), b.indexOf('~~~\n', b.indexOf('~~~text') + 7) + 3);
   assert.match(sec, /PCFShadowMap \+ shadow\.radius/);
   const items = sec.split('\n').filter((l) => l.startsWith('- '));
   assert.ok(items.length >= 1 && items.length <= 5, String(items.length));
-  assert.ok(items.join('\n').length <= 1500);
+  assert.ok(items.join('\n').length <= 2500);
   // Before the protocol, after the task.
   assert.ok(b.indexOf(HEADING) > b.indexOf('## Task') && b.indexOf(HEADING) < b.indexOf('## Protocol'));
   const v = workers.workerView(workers.getWorker(w.worker_id)) as any;
@@ -267,4 +267,123 @@ test('learnings_search (master): by text, filtered by harness, model and kind; l
   const id = r.results[0].id;
   assert.deepEqual(await verbs.callVerb('learnings_delete', { id }, master, 'mcp'), { ok: true, deleted: id });
   assert.ok(!L.list({ all: true }).some((l) => l.id === id));
+});
+
+// ---------------------------------------------------------------- LRN2: at most 5, each a summary of up to 4 sentences
+
+const origin = (n: number) => ({ workerId: `wlrn2${n}`, workerName: `lrn2-w${n}`, harness: 'claude', model: 'sonnet', kind: 'coding' as const, folder: path.join(HOME, 'ws', `lrn2-${n}`), task: 'zebracorn LRN2 test task' });
+
+test('LRN2: at most 5 notes: Settings max is 1 to 5 (7 refused), an older saved 8 is read as 5', () => {
+  assert.throws(() => L.setSettings({ max: 7 }), (e: any) => e.status === 400 && /1 to 5/.test(e.message));
+  assert.throws(() => L.setSettings({ max: 6 }));
+  assert.equal(L.setSettings({ max: 5 }).max, 5);
+  // A settings.json saved by LRN1 (1–10) with 8: read as 5, no error.
+  fs.writeFileSync(path.join(L.dir(), 'settings.json'), JSON.stringify({ inject: 'all', max: 8 }));
+  L._reset();
+  assert.deepEqual(L.settings(), { inject: 'all', max: 5 });
+  assert.equal(L.MAX_INJECT, 5);
+});
+
+// Six sentences of 99 characters + ". " each: 600 characters.
+const SIX = ['Vite 7', 'The HMR socket', 'Playwright 1.50', 'The sqlite index', 'Node 22.12', 'The docker image'].map((w, i) => `${w} on this host behaves differently in case ${i + 1} and you should check it before relying on it here`.slice(0, 98).trimEnd().padEnd(98, 's') + '.');
+
+test('LRN2: a 600-character, 6-sentence learning goes into the brief as ≤ 400 characters, cut at a sentence end', () => {
+  const long = SIX.join(' ');
+  assert.equal(long.length, 599);
+  const sum = L.summary(long);
+  assert.ok(sum.length <= 400, `${sum.length}: ${sum}`);
+  assert.match(sum, /[.!?]$/, 'ends at a sentence boundary');
+  assert.equal(sum, SIX.slice(0, 4).join(' '), 'four sentences of 99 fit 400');
+  // At most 4 sentences, even when more would fit.
+  assert.equal(L.summary('One. Two. Three. Four. Five. Six.'), 'One. Two. Three. Four.');
+  // Dots inside words and common abbreviations are not sentence ends.
+  assert.equal(L.summary('three.js r187: use THREE.Timer, e.g. for the clock. A. B. C. D.'), 'three.js r187: use THREE.Timer, e.g. for the clock. A. B. C.');
+  // A stored text the guard cut mid-sentence ("…"): the cut-off tail is left out.
+  assert.equal(L.summary('Use port 41234 for the preview. The other ports on this host are taken by the pa…'), 'Use port 41234 for the preview.');
+  // A short note without a final period is kept whole.
+  assert.equal(L.summary('port collisions on 3000/5173: start dev servers on a high random port'), 'port collisions on 3000/5173: start dev servers on a high random port');
+  // One sentence longer than 400: cut at a word boundary with "…".
+  const one = `${'a fairly long word sequence without any sentence end '.repeat(9)}done`;
+  const cut = L.summary(one);
+  assert.ok(cut.length <= 400 && cut.endsWith('…'), cut);
+  assert.ok(one.startsWith(cut.slice(0, -1)) && one[cut.length - 1] === ' ', 'cut between words');
+  // Stored as the guard keeps it (≤ 400, its cut-off tail ends in "…"); the brief gets whole sentences only.
+  L.add(long, ['vite', 'zebrahmr'], origin(0));
+  const stored = L.list({ all: true }).find((l) => l.text.startsWith('Vite 7 on this host'))!;
+  assert.ok(stored.text.length === 400 && stored.text.endsWith('…') && stored.text.startsWith(SIX.slice(0, 4).join(' ')), stored.text);
+  assert.equal(L.summary(stored.text), SIX.slice(0, 4).join(' '), 'the cut-off tail is left out');
+  const seen3 = { ...stored, seen: 3 }; // the provenance is (worker, model, date): no "seen 3×"
+  const line = L.bullet(seen3);
+  assert.equal(line, `- ${SIX.slice(0, 4).join(' ')} (lrn2-w0, sonnet, ${stored.date.slice(0, 10)})`);
+  // learnings_search and Memory → Learnings keep the stored text (view / panelView), not the summary.
+  assert.equal(L.panelView().learnings.find((l) => l.id === stored.id)!.text, stored.text);
+});
+
+test('LRN2: workers are asked for 3–4 short sentences, at most 400 characters, per learning', async () => {
+  const { WORKER_PROTOCOL, LEARNINGS_LINE } = await import('../server/instructions.ts');
+  assert.ok(WORKER_PROTOCOL.includes(LEARNINGS_LINE));
+  assert.match(LEARNINGS_LINE, /at most 3–4 short sentences and 400 characters/);
+  const ex = JSON.parse(LEARNINGS_LINE.match(/\{"text".*?\]\}/)![0]);
+  assert.equal(L.summary(ex.text), ex.text, 'the example goes in whole');
+  // The finish tool's description of a learning's text (what an MCP client shows the worker).
+  const text = (verbs.VERBS.finish.input as any).learnings.unwrap().element.shape.text;
+  assert.match(text.description, /3–4 short sentences at most, at most 400 characters/);
+});
+
+const sectionOf = (b: string) => {
+  const start = b.indexOf(HEADING);
+  return start < 0 ? '' : b.slice(start, b.indexOf('~~~\n', b.indexOf('~~~text', start) + 7) + 3);
+};
+
+test('LRN2: 8 matching learnings: exactly 5 go into a new worker’s brief', () => {
+  const facts = [
+    'zebracorn builds need node 22; node 20 fails on the import attributes in config.mjs.',
+    'zebracorn tests: run them with --test-concurrency=1, the fixtures share one sqlite file.',
+    'zebracorn panel assets are served from web/dist, rebuild it after editing any css.',
+    'zebracorn lint wants single quotes; prettier in this repo is not used at all.',
+    'zebracorn docker image pins chromium 131, newer playwright versions refuse to start it.',
+    'zebracorn host port 8080 is taken by the panel; pick a port above 40000 instead.',
+    'zebracorn arch-map check fails when a new server file has no entry in content.mjs.',
+    'zebracorn release notes live in CHANGELOG under Unreleased, one bullet per change.',
+  ];
+  for (const [i, t] of facts.entries()) L.add(t, ['zebracorn'], origin(i + 1));
+  const ask = { harness: 'claude', model: 'sonnet', kind: 'coding' as const, text: 'zebracorn build tests lint docker port release notes panel' };
+  assert.equal(L.pickFor(ask).length, 5);
+  assert.equal(L.pickFor(ask, { max: 8 }).length, 5, 'even when asked for more');
+  const w = spawn('zebracorn-fix', 'Fix the zebracorn build, tests, lint, docker port and release notes', { model: 'sonnet', kind: 'coding' });
+  const sec = sectionOf(brief(w.worker_id));
+  const items = sec.split('\n').filter((l) => l.startsWith('- '));
+  assert.equal(items.length, 5, sec);
+  for (const it of items) assert.match(it, /^- .{8,400} \([\w-]+, sonnet, \d{4}-\d{2}-\d{2}\)$/, it);
+  assert.ok(items.filter((it) => /zebracorn/.test(it)).length >= 4, sec);
+  console.log(`LRN2 (c) section: ${sec.length} chars\n${sec}`);
+});
+
+test('LRN2: 5 learnings of 400 characters all fit in one brief, whole', () => {
+  // Five distinct 4-sentence learnings of exactly 400 characters (distinct words: not merged as the same one).
+  const topics = ['quokka', 'narwhal', 'axolotl', 'pangolin', 'okapi'];
+  const full = topics.map((t, i) => {
+    const parts = [0, 1, 2, 3].map((k) => `${t} ${['config', 'server', 'cache', 'deploy'][k]}${i}${k} note ${t}${k}a ${t}${k}b ${t}${k}c ${t}${k}d`);
+    let text = parts.map((p) => `${p}.`).join(' ');
+    text = text.slice(0, -1).padEnd(399, 'z') + '.';
+    return text;
+  });
+  for (const [i, t] of full.entries()) {
+    assert.equal(t.length, 400);
+    L.add(t, ['bestiary'], { ...origin(20 + i), workerName: `lrn2-long-worker-${i}` });
+  }
+  const stored = L.list({ all: true }).filter((l) => l.tags.includes('bestiary'));
+  assert.equal(stored.length, 5);
+  assert.ok(stored.every((l) => l.text.length === 400 && !l.flags.includes('truncated')));
+  const ask = { harness: 'claude', model: 'sonnet', kind: 'coding' as const, text: `bestiary ${topics.join(' ')}` };
+  const picked = L.pickFor(ask);
+  assert.equal(picked.length, 5, picked.map((l) => l.text.slice(0, 20)).join(' | '));
+  const sec = L.section(picked);
+  for (const t of full) assert.ok(sec.includes(`- ${t} (`), `whole: ${t.slice(0, 30)}`);
+  assert.ok(picked.reduce((n, l) => n + L.summary(l.text).length, 0) <= L.INJECT_CHARS);
+  assert.equal(L.INJECT_CHARS, 2000);
+  const w = spawn('bestiary-fix', `Fix the bestiary ${topics.join(' ')} pages`, { model: 'sonnet', kind: 'coding' });
+  const items = sectionOf(brief(w.worker_id)).split('\n').filter((l) => l.startsWith('- '));
+  assert.equal(items.length, 5);
+  console.log(`LRN2 (d) section: ${sec.length} chars, notes ${picked.reduce((n, l) => n + L.summary(l.text).length, 0)} chars`);
 });

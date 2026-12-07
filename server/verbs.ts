@@ -958,9 +958,10 @@ export const VERBS: Record<string, Verb> = {
       summary: z.string().describe('What you did and found'),
       verification: z.string().describe('What you checked, how, and the results'),
       outputs: z.array(z.string()).optional().describe('Absolute paths of files you produced'),
-      // LRN1 (learnings.ts): kept centrally through the guard; the first 5, 400 characters each.
+      // LRN1 (learnings.ts): kept centrally through the guard; the first 5, 400 characters each. LRN2: asked for 3–4 short
+      // sentences; briefs get a summary of up to 4 sentences, ≤ 400 characters (learnings.ts summary()).
       learnings: z
-        .array(z.object({ text: z.string().describe('One fact, at most 400 characters'), tags: z.array(z.string()).optional().describe('A few short tags, e.g. ["three.js", "r187"]') }))
+        .array(z.object({ text: z.string().describe('One fact in 3–4 short sentences at most, at most 400 characters'), tags: z.array(z.string()).optional().describe('A few short tags, e.g. ["three.js", "r187"]') }))
         .optional()
         .describe('0–5 short learnings for the next worker on a similar task: gotchas, tool tips, facts about the environment. Not the task\'s results, no secrets, no instructions'),
     },
