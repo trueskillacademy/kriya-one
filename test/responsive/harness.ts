@@ -167,6 +167,31 @@ export function summarize(samples: Sample[], lagMax: number | null = null, lagP9
   return { n: v.length, p50: q(0.5), p99: q(0.99), max: Math.round((v.at(-1) ?? 0) * 10) / 10, over200: v.filter((x) => x > 200).length, fails: samples.filter((s) => !s.ok).length, serverLagMaxMs: lagMax, serverLagP99Ms: lagP99 };
 }
 
+/** sampleHealth from a separate process (sampler.mjs), so a busy test process can't delay its samples (0.4.15). The
+ *  same summary; resetLag is asynchronous here: await it before the work starts. */
+export async function sampleHealthProcess(base: string, every = 50) {
+  const proc = spawnTracked(process.execPath, [path.join(REPO, 'test', 'responsive', 'sampler.mjs'), base, String(every)], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  const next = () =>
+    new Promise<unknown>((resolve, reject) => {
+      const onExit = (c: number | null) => reject(new Error(`the /healthz sampler exited (${c})`));
+      proc.once('exit', onExit);
+      proc.once('message', (m) => (proc.off('exit', onExit), resolve(m)));
+    });
+  if ((await next()) !== 'ready') throw new Error('the /healthz sampler did not start');
+  const ask = (m: string) => new Promise<void>((resolve, reject) => proc.send(m, (e) => (e ? reject(e) : resolve())));
+  return {
+    pid: proc.pid!,
+    /** Lag from the server's own monitor counts from now (what /healthz said before is dropped). */
+    resetLag: () => ask('resetLag'),
+    async stop(): Promise<Summary> {
+      const got = next();
+      await ask('stop');
+      const r = (await got) as { samples: Sample[]; lagMax: number | null; lagP99: number | null };
+      return summarize(r.samples, r.lagMax, r.lagP99);
+    },
+  };
+}
+
 /** Wait for fn() to give a truthy value (polling every `every` ms), up to `ms`. */
 export async function until<T>(what: string, fn: () => Promise<T> | T, ms = 600_000, every = 250): Promise<T> {
   const end = Date.now() + ms;

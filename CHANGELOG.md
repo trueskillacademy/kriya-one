@@ -11,6 +11,12 @@
   after they were written (the 0.4.14 GitHub release already named it). tar stays on 7.5.24, the newest 7.x, until
   code-server and npm support tar 8; both copies unpack archives as the assistant's own user, never as root.
 
+### Releases
+
+- Two tests no longer depend on the time or the machine's load: the top bar's usage timers run on a fixed clock
+  (they failed in the half hour after midnight India time), and the upload responsiveness check samples the server
+  from a separate process (its own uploads delayed its samples).
+
 ## 0.4.14 (2026-12-07)
 
 The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File

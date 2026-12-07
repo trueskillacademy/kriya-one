@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
+import { clockShift, currentShift, shiftClock } from './fixtures/fixed-clock.mjs';
 import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // The compact top bar and the usage timers (item 71), in headless Chromium against the real server (agents off, no
@@ -12,6 +13,9 @@ import { agentPorts, freePort, tmpDir } from './harness.ts';
 // The timers: "Today … · Now …", green / amber / red, the nudge, a break, and the panel's throttled heartbeats.
 // TOPBAR_SHOTS=<dir> saves screenshots of the bar (1440 and 390 px, light and dark, compact on/off, green/amber/red).
 // Skips when there is no Chromium.
+// A fixed clock: this file, the server and the page start at NOW (midday in Asia/Kolkata, whose day is "today") and
+// run on from there. On the wall clock the seeded sessions (up to 31 minutes back) crossed midnight in the half hour
+// after it and "Today" came out short (0.4.15 TEST1).
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const CHROME = [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'].find((p) => p && fs.existsSync(p));
@@ -24,10 +28,28 @@ const STATUS = path.join(HOME, 'state', 'sessions', 'master', 'status.json');
 const LEDGER = path.join(HOME, 'state', 'activity.json');
 const MIN = 60_000;
 const TOKEN = 'topbar-master-token';
+const NOW = '2026-06-15T12:00:00+05:30';
+shiftClock(clockShift(NOW));
+const CLOCK = path.join(REPO, 'test', 'fixtures', 'fixed-clock.mjs');
 
 let server: ChildProcess;
 let browser: Browser;
 let page: Page;
+
+/** shiftClock for the page (an init script: it runs before the panel's code). */
+function shiftInPage(ms: number) {
+  const Real = Date;
+  class Shifted extends Real {
+    constructor(...args: any[]) {
+      if (args.length === 0) super(Real.now() + ms);
+      else super(...(args as [any]));
+    }
+    static now() {
+      return Real.now() + ms;
+    }
+  }
+  (globalThis as any).Date = Shifted;
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(what: string, fn: () => T | Promise<T>, ms = 10_000): Promise<NonNullable<T>> {
@@ -105,8 +127,8 @@ before(async () => {
   // The master's verb token (the usage_today verb).
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({ sessions: { master: { sessionId: '00000000-0000-4000-8000-000000000000', token: TOKEN, configHash: null, turn: null } } }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('UPA_')));
-  server = spawn('node', [path.join(REPO, 'server', 'main.ts')], {
-    env: { ...env, TZ: 'Asia/Kolkata', UPA_HOME: HOME, ...agentPorts(PORT), UPA_NO_AGENTS: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-topbar-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none' },
+  server = spawn('node', ['--import', CLOCK, path.join(REPO, 'server', 'main.ts')], {
+    env: { ...env, KRIYA_TEST_CLOCK_SHIFT_MS: String(currentShift()), TZ: 'Asia/Kolkata', UPA_HOME: HOME, ...agentPorts(PORT), UPA_NO_AGENTS: '1', UPA_PASSWORD: '', UPA_TMUX_SOCKET: `upa-topbar-${PORT}`, UPA_ASR_URL: 'http://127.0.0.1:1', UPA_TTS_URL: 'http://127.0.0.1:1', UPA_TOOLS: 'none' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -115,7 +137,10 @@ before(async () => {
   });
   const { chromium } = await import('playwright-core');
   browser = await chromium.launch({ executablePath: CHROME });
-  page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Kolkata' });
+  // The page's Date on the same clock (its own timers run as usual).
+  await ctx.addInitScript(`(${shiftInPage})(${currentShift()})`);
+  page = await ctx.newPage();
   page.on('pageerror', (e) => console.error('page error:', e.message));
   await page.goto(BASE);
   await page.locator('#master .pill').waitFor();

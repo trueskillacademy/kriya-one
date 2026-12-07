@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { after, test } from 'node:test';
-import { makeHome, record, rssMb, sampleHealth, startServer, type Server } from './harness.ts';
+import { makeHome, record, rssMb, sampleHealthProcess, startServer, type Server } from './harness.ts';
 
 // "/healthz stays under 200 ms while the state is saved with a big canvas history, and while big files are
 // uploaded" (0.4.13 audit B1: each state.json flush blocked 242–325 ms at 69 MB; B4: a 190 MB upload was buffered,
 // concatenated and written synchronously, 147 ms lag and +160 MB RSS each). Sizes: KRIYA_RESP_CANVAS_ITEMS items ×
 // KRIYA_RESP_CANVAS_KB of state (default 80 × 400 KB), uploads of KRIYA_RESP_UPLOAD_MB (default 3 × 190 MB at once).
+// /healthz is sampled from a separate process (0.4.15): this process pushes the uploads, and its own timers ran late
+// while it did (0.4.14: one ~360 ms sample here while a separate sampler saw 6 ms max and the server's lag was 37 ms).
 
 const ITEMS = Number(process.env.KRIYA_RESP_CANVAS_ITEMS || 80);
 const KB = Number(process.env.KRIYA_RESP_CANVAS_KB || 400);
@@ -46,8 +48,8 @@ test(`state.json with ${ITEMS} canvas items × ${KB} KB of state: 20 canvas_set_
     assert.equal((await s.verb('canvas_set_state', { item_id: r.body.item_id, state: { rows } })).status, 200);
   }
   await new Promise((r) => setTimeout(r, 1500)); // the last flush
-  const hz = sampleHealth(s.base);
-  hz.resetLag();
+  const hz = await sampleHealthProcess(s.base);
+  await hz.resetLag();
   const calls: number[] = [];
   for (let k = 0; k < 20; k++) {
     const r = await s.verb('canvas_set_state', { item_id: ids[k % ids.length], state: { rows, k } });
@@ -81,16 +83,22 @@ test(`3 uploads of ${UPLOAD_MB} MB at once: /healthz max < 200 ms, the server's 
   const rss0 = rssMb(s.proc.pid!)!;
   let rssMax = rss0;
   const rssT = setInterval(() => (rssMax = Math.max(rssMax, rssMb(s.proc.pid!) ?? 0)), 50);
-  const hz = sampleHealth(s.base);
-  hz.resetLag();
+  const hz = await sampleHealthProcess(s.base);
+  assert.notEqual(hz.pid, process.pid);
+  await hz.resetLag();
+  const t0 = performance.now();
   const rs = await Promise.all([1, 2, 3].map((i) => s.api('POST', '/api/upload', undefined, buf, { 'x-filename': `big-${i}.bin` })));
   clearInterval(rssT);
   const sum = await hz.stop();
+  const pushMs = performance.now() - t0;
   for (const r of rs) assert.equal(r.status, 200, JSON.stringify(r.body));
   for (const r of rs) assert.equal(fs.statSync(r.body.path).size, buf.length, 'the whole file is there');
   // Too big: refused at once from its Content-Length, before any of the body is read.
   const big = await tooBig(s);
   record('upload-200mb', { mb: UPLOAD_MB, parallel: 3, ms: rs.map((r) => Math.round(r.ms)), rssStartMb: rss0, rssPeakMb: rssMax, health: sum });
+  // The sampler kept its pace (one every 50 ms, 70 % of that at least) while this process pushed the uploads: it was
+  // not held up by them (in this process it got about half: 10 samples in 950 ms).
+  assert.ok(sum.n >= Math.floor((pushMs / 50) * 0.7), `${sum.n} /healthz samples in ${Math.round(pushMs)} ms`);
   assert.ok(sum.max < 200, `healthz max ${sum.max} ms (${JSON.stringify(sum)})`);
   if (sum.serverLagMaxMs !== null) assert.ok(sum.serverLagMaxMs < 200, `server lag max ${sum.serverLagMaxMs} ms`);
   assert.ok(rssMax - rss0 < 150, `RSS grew ${rssMax - rss0} MB for 3 × ${UPLOAD_MB} MB`);

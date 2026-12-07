@@ -61,7 +61,8 @@ state.json holds `{"$stateRef": "<item>.json"}` in its place. Uploads stream to 
 
 ## Tests
 
-`test/responsive/` (a real server, /healthz sampled every 50 ms, the server's own lag read back): a purge of 25k
+`test/responsive/` (a real server, /healthz sampled every 50 ms, from a separate process in state-upload.test.ts so the
+test's own uploads can't delay the samples; the server's own lag read back): a purge of 25k
 files, a restart in the middle of it, a first pass over 50k files, Settings with a 300k-chunk index (on and off),
 state with 80 canvas items × 400 KB, 3 uploads of 190 MB at once. Run one with
 `node --test test/responsive/<name>.test.ts`; `KRIYA_RESP_OUT=<folder>` keeps the numbers as JSON. They are not in the
