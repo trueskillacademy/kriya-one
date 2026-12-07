@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths } from './config.ts';
+import { asSessionUser } from './safeenv.ts';
 import { commandSecrets } from './secretpass.ts';
 
 // SEC1 · the command jail (jail/, docker/jail/, SEC1 DESIGN.md). Every command an engine runs inside Kriya One goes
@@ -131,6 +132,81 @@ export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHom
   const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`, `${upaHome}/tool-data/web-browser/profile/**`, `${upaHome}/state/**`];
   const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`];
   return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
+}
+
+// ---------------------------------------------------------------- JAIL3: what a session's commands leave running
+
+/** A process `kriya-jail reap` ended. */
+export interface Reaped {
+  pid: number;
+  session: string;
+  cmd: string;
+  signal: string;
+}
+
+/** How old a jailed process of a session the server no longer runs may get before the sweep ends it (default 6 h). */
+export const orphanHours = (env: NodeJS.ProcessEnv = process.env) => {
+  const n = Number(env.KRIYA_JAIL_ORPHAN_HOURS);
+  return Number.isFinite(n) && n > 0 ? n : 6;
+};
+
+/**
+ * `kriya-jail reap …` as the session user (safeenv.asSessionUser: the commands are that user's; the server, upa,
+ * can't signal them), unjailed, so it reaches every Landlock domain. Never throws: what it ended, or [].
+ */
+function runReap(args: string[]): Promise<Reaped[]> {
+  return new Promise((resolve) => {
+    const c = asSessionUser(jailBin(), ['reap', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+    let out = '';
+    let err = '';
+    let p: ChildProcess;
+    try {
+      p = spawn(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      console.error(`kriya-one: command jail: reap: ${(e as Error).message}`);
+      return resolve([]);
+    }
+    const t = setTimeout(() => p.kill('SIGKILL'), 30_000);
+    p.stdout!.on('data', (d: Buffer) => (out += d.toString()));
+    p.stderr!.on('data', (d: Buffer) => (err += d.toString()));
+    p.on('error', (e) => {
+      clearTimeout(t);
+      console.error(`kriya-one: command jail: reap: ${e.message}`);
+      resolve([]);
+    });
+    p.on('close', (code) => {
+      clearTimeout(t);
+      try {
+        const j = JSON.parse(out.trim().split('\n').pop() || '{}');
+        resolve(Array.isArray(j.reaped) ? j.reaped : []);
+      } catch {
+        if (code) console.error(`kriya-one: command jail: reap ${args.join(' ')} failed (${code}): ${err.trim().slice(0, 300)}`);
+        resolve([]);
+      }
+    });
+  });
+}
+
+const reapedLine = (r: Reaped[]) => r.map((x) => `${x.pid} ${x.cmd}`.slice(0, 120)).join('; ').slice(0, 600);
+
+/**
+ * End every process a session's commands left running (a dev server started with `&`, and what it started): when a
+ * worker finishes or is stopped, and when the master starts a new conversation. The commands themselves can stop
+ * their own with `kriya-jail stop PID|:PORT` meanwhile.
+ */
+export async function reapSession(session: string, st: JailStatus = jailStatus()): Promise<Reaped[]> {
+  if (!st.on || !session) return [];
+  const r = await runReap(['--session', session]);
+  if (r.length) console.log(`kriya-one: command jail: ended ${r.length} process(es) the commands of ${session} left running: ${reapedLine(r)}`);
+  return r;
+}
+
+/** Orphans: jailed processes of a session the server no longer runs (`live`: those it does), older than the limit. */
+export async function reapOrphans(live: string[], hours = orphanHours(), st: JailStatus = jailStatus()): Promise<Reaped[]> {
+  if (!st.on) return [];
+  const r = await runReap(['--orphans', '--live', live.filter((s) => /^[\w.-]+$/.test(s)).join(','), '--older-than', `${Math.round(hours * 3600)}s`]);
+  if (r.length) console.log(`kriya-one: command jail: ended ${r.length} orphaned process(es) older than ${hours} h: ${reapedLine(r)}`);
+  return r;
 }
 
 // ---------------------------------------------------------------- the canary

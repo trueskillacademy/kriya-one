@@ -8,6 +8,7 @@ import { NOT_SIGNED_IN as CODEX_NOT_SIGNED_IN } from './codexproto.ts';
 import { config, paths } from './config.ts';
 import { DEFAULT_TZ, validTimeZone } from './cron.ts';
 import { harnessInfo, HARNESSES, newHarnessSession, type HarnessName, type HarnessSession } from './harness.ts';
+import { reapSession } from './jail.ts';
 import { untrustedSpec, untrustedTools, wrapForInbox } from './guard.ts';
 import { enqueue } from './inbox.ts';
 import { PROTOCOL, WORKER_RULES, workerInstructions } from './instructions.ts';
@@ -539,6 +540,8 @@ export function finish(id: string, a: { status: 'done' | 'failed' | 'blocked'; s
   });
   setStatus(w, a.status);
   const send = () => {
+    // JAIL3: what its commands left running (a dev server started with &) ends with the work.
+    void reapSession(sessionName(w));
     store.postChat('event', `Worker "${w.name}" ${a.status}`, { kind: 'worker', workerId: w.id, status: a.status });
     if (claimed(w, 'finished', a.summary)) return;
     const outputs = (a.outputs ?? []).length ? `\nOutputs:\n${a.outputs!.map((o) => `- ${o}`).join('\n')}` : '';
@@ -582,7 +585,13 @@ export async function stopWorker(idOrName: string) {
   armWake(w);
   setStatus(w, 'stopped');
   await session(w).kill();
+  void reapSession(sessionName(w)); // JAIL3: and what its commands left running
   return { ok: true };
+}
+
+/** The sessions whose commands may still be running on purpose (JAIL3, the orphan sweep): the master, workers not ended. */
+export function liveSessionNames(): string[] {
+  return ['master', ...store.state.workers.filter((w) => !TERMINAL.includes(w.status)).map(sessionName)];
 }
 
 export async function workerScreen(idOrName: string) {

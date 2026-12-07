@@ -37,7 +37,7 @@ import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReferenc
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
 import { onSetupChanged, setupChanged } from './setupevents.ts';
-import { jailStatus } from './jail.ts';
+import { jailStatus, reapSession } from './jail.ts';
 
 // The master assistant: one long-lived session in $UPA_HOME/master, on the agent's harness (item 46, harness.ts):
 // Claude Code by default, Claude Code on a local model (local), Codex, or Antigravity (agy). Its inbox is drained into one prompt per
@@ -774,6 +774,7 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
   }
   memlog.scan('assistant (compaction)');
   await masterSession.reset();
+  void reapSession('master'); // JAIL3: a new conversation; what the old one's commands left running ends
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
   store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
@@ -844,6 +845,7 @@ export function requestModelSwitch(a: { model?: unknown; effort?: unknown; mode?
 /** Clear: the chat is emptied and the master starts a new conversation (blind unless `saved` by a compaction first). */
 async function clear(saved = false) {
   await masterSession.reset();
+  void reapSession('master'); // JAIL3: a new conversation; what the old one's commands left running ends
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
   store.update((s) => (s.carryOver = null));

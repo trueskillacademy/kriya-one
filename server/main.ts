@@ -15,9 +15,9 @@ import * as memlog from './memlog.ts';
 import * as memsearch from './memsearch.ts';
 import { loadTools } from './tools.ts';
 import { guardTools } from './toolguard.ts';
-import { startJail } from './jailboot.ts';
+import { startJail, startOrphanReaper } from './jailboot.ts';
 import { stopCanary } from './jail.ts';
-import { resumeWorkers } from './workers.ts';
+import { liveSessionNames, resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
 import * as oneHosts from './onehosts.ts';
@@ -68,6 +68,7 @@ startAudioJobs();
 loadTools();
 // SEC1: the command jail's state (Settings badge, a notice when the kernel can't) and the canary watch.
 startJail();
+startOrphanReaper(liveSessionNames);
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts). After the
 // server listens (0.4.14): its children are asynchronous and never hold the first requests.
 setTimeout(() => void guardTools('boot'), 1000).unref();
