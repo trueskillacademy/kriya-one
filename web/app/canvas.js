@@ -41,6 +41,11 @@ let reviewUi = null; // { setMode(on), ctl(item), approvalBar(item), empty() }
 export function registerReviewUi(ui) {
   reviewUi = ui;
 }
+// CV1: the ⋯ menu at the end of an item bar (web/app/deletes.js registers it: Close, Delete…, Recently deleted).
+let itemMenu = null;
+export function registerItemMenu(fn) {
+  itemMenu = fn;
+}
 
 // What canvas content may use (the browser still asks the user for the microphone, camera, location…). Canvas pages
 // and tool apps are sandboxed into an opaque origin of their own (web/canvasframe.js). The launchpad's agent iframe
@@ -67,6 +72,8 @@ const VIEWS = [
   { id: 'tools', icon: 'wrench', label: 'Tools' },
   { id: 'memory', icon: 'database', label: 'Memory' },
   { id: 'terminal', icon: 'terminal', label: 'Terminal' },
+  // CV1: deleted canvas items and files, kept 7 days with Restore (web/app/deletes.js).
+  { id: 'trash', icon: 'trash-2', label: 'Recently deleted' },
 ];
 // A colleague the owner shared this assistant with (staff accounts) gets chat and canvas only: no views.
 export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).map((v) => ({
@@ -221,6 +228,7 @@ function renderItem(item) {
     blocked ? null : h('button', { class: 'ghost icon-btn', title: 'Reload', 'aria-label': 'Reload', onclick: () => loadFrame(frame.el, url) }, icon('refresh-cw')),
     item.kind === 'url' ? h('button', { class: 'ghost icon-btn', title: 'Show in the live browser (when the page stays blank or breaks here)', 'aria-label': 'Show in the live browser', onclick: () => askLiveView(item, url, blocked) }, icon('monitor')) : null,
     h('a', { href: frame.el.getAttribute('src') || url, target: '_blank', class: 'open small', title: 'Open in a new tab' }, icon('external-link'), 'Open'),
+    itemMenu ? itemMenu(item) : null,
   );
   const children = [bar, frame.el];
   const a = review ? null : item.approval;

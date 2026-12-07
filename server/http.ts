@@ -18,6 +18,7 @@ import { loginLocation, loginNotice } from './relogin.ts';
 import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
+import * as deletes from './deletes.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { canvasCsp } from './csp.ts';
 import { config, paths, REPO } from './config.ts';
@@ -802,6 +803,25 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const b = await readJson(req);
     if (typeof b.on !== 'boolean') throw new HttpError(400, 'on is true or false');
     return json(res, 200, canvas.setReviewMode(b.on, typeof b.item_id === 'string' ? b.item_id : null, 'user'));
+  }
+
+  // CV1: the panel's "Delete…" on a canvas item (the user's own click is the approval) and Recently deleted (deletes.ts).
+  // The panel itself only (panelauth.ts), never a canvas page, and not a colleague the assistant is shared with.
+  m = p.match(/^\/api\/canvas\/([\w-]+)\/delete$/);
+  if (m || p === '/api/trash' || /^\/api\/trash\/[\w-]+\/restore$/.test(p)) {
+    if (entered || !panelAuth.fromPanel(req) || who.role === 'shared') throw new HttpError(403, 'only the owner, in the panel itself');
+    try {
+      if (m && method === 'GET') return json(res, 200, deletes.canvasPlanView(m[1]));
+      if (m && method === 'POST') return json(res, 200, deletes.deleteFromPanel(m[1], (await readJson(req)).delete_files === true));
+      if (p === '/api/trash' && method === 'GET') return json(res, 200, { entries: deletes.trashList().map(({ dir: _d, ...e }) => e), days: deletes.TRASH_DAYS });
+      const r = p.match(/^\/api\/trash\/([\w-]+)\/restore$/);
+      if (r && method === 'POST') return json(res, 200, deletes.restore(r[1]));
+    } catch (e) {
+      if (e instanceof deletes.DeleteError) throw new HttpError(e.status, e.message);
+      if (e instanceof canvas.CanvasError) throw new HttpError(404, e.message);
+      throw e;
+    }
+    throw new HttpError(405, 'GET or POST');
   }
 
   m = p.match(/^\/api\/canvas\/([\w-]+)(?:\/(state|send|close|focus|version|review))?$/);

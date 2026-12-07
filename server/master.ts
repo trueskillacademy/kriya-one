@@ -319,7 +319,11 @@ ${vscodeLine()}- \`request_approval({title, details, item_id})\` when the user m
   pending), call \`decide_approval_by_voice({approval_id, decision, comment?, quote})\` with their exact words; if it
   could be another one, ask which. Never for a typed message.
 
-Write pages into \`${paths.master}/drafts/<topic>/\` (or the project's folder); make them look good, light and dark.${webGuidanceLine() ? `\n${webGuidanceLine()}` : ''}
+Write pages into \`${paths.master}/drafts/<topic>/\` (or the project's folder); make them look good, light and dark.
+**Deleting:** when the user asks to delete a canvas item (and its draft), use \`canvas_delete({item_id, delete_files})\`;
+for files or folders ("delete that folder"), \`files_delete({paths})\`. Both ask the user on an approval card and delete
+only inside your workspace (drafts, workspaces, uploads, public), to Recently deleted for 7 days. Never work around them
+(rm -r, a worker, a docker job, a host worker): when one refuses a path, tell the user why. \`canvas_close\` only closes.${webGuidanceLine() ? `\n${webGuidanceLine()}` : ''}
 
 **Canvas reviews (Point & say)** arrive as ONE item \`[canvas <id> "<title>" v<n> review · …]\` (numbered pins, a
 screenshot, a note per pin): read reference/canvas.md first; change exactly what the pins name, publish a new version,

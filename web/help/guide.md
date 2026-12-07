@@ -162,10 +162,26 @@ address or an app. Each item has its own tab:
 - A **vN** badge means it has several versions. The item bar above it has a version picker (“v2 · shorter intro”).
   Only the newest 5 versions are kept, plus any you reviewed or approved.
 - A **dot** on a tab means it waits for your approval.
-- **×** closes a tab.
+- **×** closes a tab (its files stay).
 - The item bar also has **Point** (see below), **Reload** and **Open** (in a new browser tab).
 
 When you ask for a change, the assistant publishes the next version of the same item; it shows by itself.
+
+### Deleting an item and its files
+
+To delete a canvas item for good, open the **⋯** at the end of its item bar and choose **Delete…**. The confirmation
+shows the item, the folder it was made from, how many files that holds, their size and the first few names. **Also
+delete its files** is ticked when that folder is in the assistant's workspace (its drafts, workspaces, uploads and
+public folders); untick it to keep the files. Your click on **Delete** is the approval.
+
+You can also just ask: “delete the landing page draft”, or “delete that folder”. The assistant then asks your
+approval on a card listing exactly what goes (you can untick some), and deletes only that once you approve.
+
+Only the assistant's workspace can be deleted this way: never its memory, settings, sign-ins, tool data, skills, a
+shared folder you haven't allowed, or anything a link points to outside the workspace.
+
+Deleted things go to **Recently deleted** (the canvas **⋯** menu) for 7 days: press **Restore** to put an item and its
+files back where they were. After 7 days they're removed for good.
 
 ### Canvas apps
 

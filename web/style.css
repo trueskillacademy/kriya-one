@@ -1317,3 +1317,35 @@ body.review .review-dock {
 .model-menu .mm-seg { display: flex; gap: 2px; margin: 2px 6px 4px; padding: 2px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface-sunken); }
 .model-menu .mm-seg-b { flex: 1; min-height: 28px; padding: 0 8px; justify-content: center; border-radius: var(--ts-radius-xs); color: var(--ts-text-muted); }
 .model-menu .mm-seg-b[aria-pressed="true"] { background: var(--ts-surface-raised); color: var(--ts-text); font-weight: 600; box-shadow: var(--ts-shadow-1); }
+
+/* CV1: a canvas item's ⋯ menu, the Delete… confirmation and Recently deleted (web/app/deletes.js). */
+.item-bar .item-more .icon { width: 16px; height: 16px; }
+.del-body { display: grid; gap: 10px; color: var(--ts-text); }
+.del-body p { margin: 0; }
+.del-folder { border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); padding: 10px 12px; background: var(--ts-surface-sunken); display: grid; gap: 4px; }
+.del-path { display: flex; align-items: center; gap: 6px; font: 500 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
+.del-path .icon { width: 14px; height: 14px; flex: none; color: var(--ts-text-muted); }
+.del-meta { font-size: 12.5px; color: var(--ts-text-muted); }
+.del-list { margin: 2px 0 0; padding-left: 20px; font: 12px/1.5 var(--mono); color: var(--ts-text-muted); max-height: 190px; overflow: auto; }
+.del-list .more { list-style: none; margin-left: -20px; }
+.del-kept { display: grid; gap: 4px; font-size: 12.5px; color: var(--ts-text-muted); }
+.del-kept > div { display: flex; gap: 6px; align-items: flex-start; overflow-wrap: anywhere; }
+.del-kept .icon { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--ts-success, var(--ts-link)); }
+.del-check { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.del-check input { width: 16px; height: 16px; accent-color: var(--ts-danger, #c62828); }
+.del-check.off { font-weight: 400; color: var(--ts-text-muted); cursor: default; }
+.del-note { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ts-text-muted); }
+.del-note .icon { width: 14px; height: 14px; }
+.trash-view { padding: 20px 24px; overflow: auto; display: grid; gap: 14px; align-content: start; }
+.trash-head h2 { margin: 0 0 4px; }
+.trash-head p { margin: 0; }
+.trash-list { display: grid; gap: 8px; }
+.trash-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface-raised); }
+.trash-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.trash-title { display: flex; align-items: center; gap: 8px; }
+.trash-title .icon { width: 15px; height: 15px; color: var(--ts-text-muted); }
+.trash-title .kind { font: 500 11px/1.6 var(--mono); color: var(--ts-text-muted); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-xs); padding: 0 6px; }
+.trash-paths { font: 12px/1.4 var(--mono); color: var(--ts-text-muted); overflow-wrap: anywhere; }
+.trash-meta { font-size: 12.5px; color: var(--ts-text-muted); }
+.trash-row button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.trash-row button .icon { width: 14px; height: 14px; }

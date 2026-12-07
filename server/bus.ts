@@ -5,6 +5,8 @@ import type { RateLimits } from './usage.ts';
 
 export type UpaEvent =
   | { type: 'chat'; message: ChatMessage }
+  // CV1: Recently deleted changed (deletes.ts): something deleted, restored or purged.
+  | { type: 'trash' }
   | { type: 'chat.update'; message: ChatMessage }
   | { type: 'chat.reset'; messages: ChatMessage[] }
   | { type: 'master'; status: SessionView }

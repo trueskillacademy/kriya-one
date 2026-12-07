@@ -130,7 +130,8 @@ export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHom
   // state/ too (state.json: approvals and every session's bearer token), and the browser profile by name (tool-data/**
   // covers it; named so a narrower tool-data rule later can't drop it).
   const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`, `${upaHome}/tool-data/web-browser/profile/**`, `${upaHome}/state/**`];
-  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`];
+  // CV1: the trash (server/deletes.ts) is the server's to move things in and out of: readable, never written.
+  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`, `${upaHome}/trash/**`];
   return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
 }
 
