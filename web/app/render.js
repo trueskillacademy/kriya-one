@@ -55,6 +55,8 @@ function flush() {
     if (d.has('workers') && S.view === 'workers') painters.workers();
     else if (d.has('watchdog') && S.view === 'workers') painters.watchdog();
   }
+  // FG1: the Fleet map (its own view) and its line in the Workers view follow the workers too.
+  if (d.has('workers')) painters.fleet?.();
   if (d.has('chat')) painters.chat();
   if (S.loaded) booted();
   catchingUp = false;

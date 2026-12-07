@@ -1,0 +1,185 @@
+/* FG1: the Fleet map (web/app/fleetmap.js), ported from the frozen mockup (7 Dec 2026) onto the panel's tokens
+   (var(--ts-*)). Light, dark and high contrast follow the panel's theme (light-dark() follows its color-scheme);
+   phones get two cards a row and a bottom sheet; reduced motion stops the dots. Every class starts with fm-. */
+
+.fm-view {
+  /* Engine colours: they tint the badges and the moving dots on the wires; the icons stay monochrome. */
+  --fm-claude: light-dark(#B9470F, #F2895A);
+  --fm-codex: light-dark(#0E7068, #34D1BE);
+  --fm-agy: light-dark(#3F5BD6, #8FA6FF);
+  --fm-local: light-dark(#177A3C, #4CD685);
+  --fm-task: light-dark(#5E6B80, #9AA6B8);
+  --fm-wire: light-dark(#B5BFD8, #3A4152);
+  --fm-card-w: 184px;
+  container: fm / inline-size;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 12px clamp(8px, 2vw, 20px) 24px;
+  overflow: auto;
+  height: 100%;
+  box-sizing: border-box;
+}
+.fm-view [data-eng="claude"] { --c: var(--fm-claude); }
+.fm-view [data-eng="codex"] { --c: var(--fm-codex); }
+.fm-view [data-eng="agy"] { --c: var(--fm-agy); }
+.fm-view [data-eng="local"] { --c: var(--fm-local); }
+.fm-view [data-eng="task"] { --c: var(--fm-task); }
+.fm-view *, .fm-pop * { box-sizing: border-box; }
+.fm-view .icon, .fm-pop .icon { width: 16px; height: 16px; flex: none; }
+.fm-muted { color: var(--ts-text-muted); }
+
+/* The Workers view's button: an icon, "Fleet map" and the one-line summary. */
+.fm-entry { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 12px; text-align: start; cursor: pointer;
+  border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: var(--ts-surface-raised); color: var(--ts-text); font: inherit; }
+.fm-entry:hover { border-color: var(--ts-border-strong); box-shadow: var(--ts-shadow-1); }
+.fm-entry:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.fm-entry .icon { width: 18px; height: 18px; color: var(--ts-primary-text); }
+.fm-entry-lbl { font-weight: 700; }
+.fm-entry-sum { margin-left: auto; font-size: var(--ts-text-caption); color: var(--ts-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* The map's bar: Back, the title, the summary. */
+.fm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.fm-bar h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: var(--ts-text-h5); }
+.fm-bar h2 .icon { color: var(--ts-primary-text); }
+.fm-sum { font-size: var(--ts-text-body-sm); color: var(--ts-text-muted); }
+.fm-card { background: var(--ts-surface); border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg); padding: clamp(14px, 3cqw, 32px) clamp(8px, 2cqw, 24px); box-shadow: var(--ts-shadow-1); }
+
+/* The graph: machines above, Kriya One in the centre, machines below; the wires behind the opaque cards. */
+.fm-graph { position: relative; display: grid; justify-items: center; gap: 64px; }
+.fm-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.fm-wire { fill: none; stroke: var(--fm-wire); stroke-width: 2; }
+.fm-wire.fm-live { stroke: color-mix(in oklab, var(--ts-primary) 45%, var(--fm-wire)); }
+.fm-wire.fm-off { stroke-dasharray: 2 6; stroke-linecap: round; }
+.fm-wire.fm-serving { stroke: color-mix(in oklab, var(--fm-local) 50%, var(--fm-wire)); stroke-dasharray: 6 5; }
+.fm-flow { fill: none; stroke: var(--c); stroke-width: 4.5; stroke-linecap: round; stroke-dasharray: 0.1 26; animation: fm-flow 1.8s linear infinite; }
+.fm-flow.fm-rev { animation-direction: reverse; }
+@keyframes fm-flow { to { stroke-dashoffset: -26.1; } }
+
+.fm-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; position: relative; z-index: 1; width: 100%; }
+.fm-row.fm-top { flex-wrap: wrap-reverse; } /* a half that wraps keeps its fuller line next to Kriya One */
+.fm-row[hidden] { display: none; }
+
+/* The card shell (Kriya One's and a machine's): a full-size button under the content, the badges above it. */
+.fm-node, .fm-hub { position: relative; z-index: 1; border: 1px solid var(--ts-border); background: var(--ts-surface-raised); border-radius: var(--ts-radius-md); color: var(--ts-text);
+  transition: border-color var(--ts-dur-standard), box-shadow var(--ts-dur-standard); }
+.fm-node:hover, .fm-hub:hover { box-shadow: var(--ts-shadow-2); border-color: var(--ts-border-strong); }
+.fm-node:has(.fm-n-hit:focus-visible), .fm-hub:has(.fm-n-hit:focus-visible) { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+.fm-n-hit { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: none; border-radius: inherit; cursor: pointer; z-index: 0; }
+.fm-n-hit:focus-visible { outline: none; }
+.fm-n-body { position: relative; display: grid; gap: 4px; pointer-events: none; min-width: 0; }
+.fm-n-body .fm-eb { pointer-events: auto; }
+
+.fm-hub { width: min(100%, 400px); padding: 16px 20px 14px; text-align: center;
+  border: 1.5px solid var(--ts-primary); background: linear-gradient(var(--ts-primary-tint), var(--ts-surface-raised) 70%); box-shadow: var(--ts-shadow-2); }
+.fm-hub:hover { border-color: var(--ts-primary); }
+.fm-hub .fm-n-body { justify-items: center; gap: 6px; }
+.fm-hub-head { display: inline-flex; align-items: center; gap: 10px; }
+.fm-logo { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: var(--ts-radius-sm); background: var(--ts-navy-700); color: var(--ts-amber); }
+.fm-logo .icon { width: 18px; height: 18px; stroke-width: 2.6; }
+.fm-hub-name { font-family: var(--ts-font-display); font-size: 1.3rem; font-weight: 700; }
+.fm-hub-name .fm-muted { font-weight: 400; }
+.fm-hub-sub { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ts-text-caption); color: var(--ts-text-muted); }
+.fm-hub-sub .icon { width: 13px; height: 13px; }
+.fm-hub-stats { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 6px 0 2px; padding: 8px 0; border-block: 1px solid var(--ts-border); }
+.fm-stat { display: grid; justify-items: center; }
+.fm-stat + .fm-stat { border-left: 1px solid var(--ts-border); }
+.fm-stat b { font-size: 1.9rem; line-height: 1.1; color: var(--ts-primary-text); }
+.fm-stat span { font-size: var(--ts-text-caption); color: var(--ts-text-muted); }
+.fm-hub-in { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; font-size: var(--ts-text-caption); }
+
+.fm-node { width: var(--fm-card-w); padding: 10px 12px; text-align: start; }
+.fm-n-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.fm-n-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.fm-sdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.fm-sdot.on { background: var(--ts-success); }
+.fm-sdot.off { border: 1.5px solid var(--ts-text-muted); }
+.fm-n-ver { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-family: var(--ts-font-mono); font-size: 11.5px; color: var(--ts-text-muted); min-height: 20px; }
+.fm-n-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.fm-cnt { font-size: var(--ts-text-caption); color: var(--ts-text-muted); white-space: nowrap; }
+.fm-cnt b { font-size: 1.5rem; line-height: 1; color: var(--ts-text); margin-right: 2px; }
+.fm-ebs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.fm-node.fm-server { border-style: dashed; border-color: color-mix(in oklab, var(--fm-local) 45%, var(--ts-border)); }
+.fm-node.fm-offline { opacity: .62; border-style: dotted; }
+.fm-node.fm-offline:hover { opacity: 1; }
+.fm-node.fm-group { border-style: dashed; background: var(--ts-surface-sunken); }
+.fm-serves, .fm-idle { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ts-text-caption); color: var(--ts-text-muted); }
+.fm-serves .icon { width: 13px; height: 13px; }
+.fm-serves.fm-llm { color: color-mix(in oklab, var(--fm-local) 80%, var(--ts-text)); font-weight: 600; }
+
+/* An engine badge: the monochrome mark and the count, tinted by the engine. */
+.fm-eb { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px 2px 6px; border-radius: var(--ts-radius-full); font: inherit; font-size: var(--ts-text-caption); font-weight: 700; cursor: pointer;
+  background: color-mix(in oklab, var(--c) 13%, transparent); color: color-mix(in oklab, var(--c) 78%, var(--ts-text)); border: 1px solid color-mix(in oklab, var(--c) 35%, transparent); }
+.fm-eb:hover { background: color-mix(in oklab, var(--c) 22%, transparent); }
+.fm-eb:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
+.fm-eb .icon { width: 14px; height: 14px; }
+.fm-upd { font-family: var(--ts-font-sans); font-size: 11px; font-weight: 700; color: var(--ts-warning); background: var(--ts-warning-bg); border-radius: var(--ts-radius-full); padding: 0 7px; white-space: nowrap; }
+.fm-ver { font-family: var(--ts-font-mono); font-size: var(--ts-text-caption); color: var(--ts-text-muted); }
+
+/* High contrast: the wires and borders as strong as the text. */
+:root[data-contrast="more"] .fm-view { --fm-wire: var(--ts-text-muted); }
+:root[data-contrast="more"] .fm-node, :root[data-contrast="more"] .fm-hub, :root[data-contrast="more"] .fm-eb { border-color: var(--ts-text); }
+:root[data-contrast="more"] .fm-node.fm-offline { opacity: 1; }
+:root[data-contrast="more"] .fm-eb, :root[data-contrast="more"] .fm-w-ic { color: var(--ts-text); background: color-mix(in oklab, var(--c) 30%, var(--ts-surface)); }
+:root[data-contrast="more"] .fm-muted, :root[data-contrast="more"] .fm-n-ver, :root[data-contrast="more"] .fm-cnt { color: var(--ts-text); }
+@media (forced-colors: active) { .fm-flow { stroke: CanvasText; } .fm-wire { stroke: GrayText; } }
+
+/* A narrow canvas (a phone): two compact cards a row. */
+@container fm (width < 560px) {
+  .fm-card { --fm-card-w: calc(50cqw - 32px); padding: 12px 8px; }
+  .fm-graph { gap: 40px; }
+  .fm-row { gap: 10px; }
+  .fm-node { padding: 8px 9px; }
+  .fm-hub { padding: 12px 12px 10px; }
+  .fm-hub-name { font-size: 1.1rem; }
+  .fm-n-ver .fm-upd { padding: 0 5px; }
+  .fm-entry-sum { display: none; }
+}
+
+/* The popover (inside .fm-view in the DOM, so it inherits the engine colours): anchored to its card where the browser can (CSS anchor positioning), centred elsewhere; a bottom sheet on a phone. */
+.fm-pop { width: min(440px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow: auto; padding: 14px 16px 16px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-lg);
+  background: var(--ts-surface-raised); color: var(--ts-text); box-shadow: var(--ts-shadow-3); font-size: var(--ts-text-body); }
+@supports (position-area: block-end) {
+  .fm-pop { inset: auto; margin: 8px; position-area: block-end; position-try-fallbacks: flip-block, block-end span-inline-end, block-end span-inline-start, flip-block span-inline-end, flip-block span-inline-start; }
+}
+@media (width < 560px) {
+  .fm-pop, .fm-pop:popover-open { position-area: none; position-try-fallbacks: none; inset: auto 0 0 0; margin: 0 auto; width: 100%; max-height: 75vh; border-radius: var(--ts-radius-lg) var(--ts-radius-lg) 0 0; }
+}
+.fm-p-head { display: flex; gap: 10px; align-items: start; }
+.fm-p-head .icon.fm-lg { width: 26px; height: 26px; color: var(--ts-primary-text); }
+.fm-p-title { flex: 1; min-width: 0; }
+.fm-p-head h2 { font-size: var(--ts-text-h5); font-family: var(--ts-font-sans); margin: 0 0 2px; overflow-wrap: anywhere; }
+.fm-p-line { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.fm-close { border: 0; background: none; padding: 4px; border-radius: var(--ts-radius-sm); cursor: pointer; color: var(--ts-text-muted); }
+.fm-close:hover { background: var(--ts-surface-sunken); }
+.fm-p-facts { margin: 8px 0 4px; font-size: var(--ts-text-body-sm); color: var(--ts-text-muted); }
+.fm-pop h3 { font-family: var(--ts-font-sans); font-size: var(--ts-text-body-sm); font-weight: 700; margin: 12px 0 6px; }
+.fm-status { display: inline-flex; align-items: center; gap: 5px; font-size: var(--ts-text-caption); font-weight: 600; }
+.fm-status i { width: 8px; height: 8px; border-radius: 50%; }
+.fm-status.on { color: var(--ts-success); }
+.fm-status.on i { background: var(--ts-success); }
+.fm-status.off { color: var(--ts-text-muted); }
+.fm-status.off i { border: 1.5px solid currentColor; }
+.fm-p-serves, .fm-wl, .fm-gl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--ts-text-body-sm); }
+.fm-p-serves li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fm-p-serves .icon { width: 13px; height: 13px; }
+.fm-w { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: start; padding: 8px 10px; border-radius: var(--ts-radius-md); background: var(--ts-surface-sunken); border: 1px solid transparent; }
+.fm-w.fm-hl { border-color: color-mix(in oklab, var(--c) 55%, transparent); }
+.fm-w-ic { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; margin-top: 2px; color: color-mix(in oklab, var(--c) 80%, var(--ts-text)); background: color-mix(in oklab, var(--c) 15%, transparent); }
+.fm-w-ic .icon { width: 14px; height: 14px; }
+.fm-w-main { display: grid; min-width: 0; }
+.fm-w-name { font-family: var(--ts-font-mono); font-weight: 600; overflow-wrap: anywhere; }
+.fm-w-task { font-size: var(--ts-text-body-sm); overflow-wrap: anywhere; }
+.fm-w-meta { font-size: var(--ts-text-caption); color: var(--ts-text-muted); }
+.fm-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 2px 4px; border: 0; background: none; font: inherit; font-size: var(--ts-text-caption); font-weight: 600; white-space: nowrap; color: var(--ts-primary-text); cursor: pointer; border-radius: var(--ts-radius-sm); }
+.fm-open:hover { text-decoration: underline; }
+.fm-open .icon { width: 13px; height: 13px; }
+.fm-gm { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; text-align: start; padding: 7px 10px; font: inherit; color: inherit; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md); background: var(--ts-surface); cursor: pointer; }
+.fm-gm:hover { border-color: var(--ts-border-strong); }
+.fm-gm .icon { width: 13px; height: 13px; }
+
+/* Calm motion: no moving dots when reduced motion is asked for; the live wires are just drawn stronger. */
+@media (prefers-reduced-motion: reduce) {
+  .fm-flow { animation: none; stroke-dasharray: none; stroke-width: 2.5; opacity: .55; }
+  .fm-node, .fm-hub { transition: none; }
+}

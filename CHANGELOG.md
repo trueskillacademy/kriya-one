@@ -74,6 +74,21 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   back), and its **Result** (summary and checks) is redacted the way its Transcript and timeline are, for workers on
   your machines too.
 
+### Workers: the Fleet map
+
+- FG1 (founder, 7 Dec): **⋯ → Workers → Fleet map.** A map of where every live worker runs: Kriya One in the centre
+  (instance, version, the machine its container runs on, workers live, machines online, the engines in its
+  container) and the machines joined with Kriya Host above and below, with curved lines that carry moving dots in
+  the engine's colour while work runs there. Each card has its Kriya Host version (an amber ↑ when a newer one is
+  out), its live count and engine badges (Claude, OpenAI/Codex, Gemini/Antigravity, local model, task job: icon ×
+  count); model servers are dashed and say what they serve. A card or badge opens a popover with each worker's
+  task line, harness, model, effort and running time, and **Open worker**. Past 8 machines, idle and offline ones
+  fold into "+N idle" and "N offline". Live from the panel's event stream, patched in place; light, dark, high
+  contrast and phone; reduced motion stops the dots. The Workers view shows the one-line summary on the button.
+- `GET /api/one/fleet` (Kriya One): the map's data, with each machine's `serves` (the saved services whose address
+  is that machine; the port only, never a token) and the latest Kriya Host. Workers and host workers carry
+  `taskLine`: the brief's first line, secrets redacted.
+
 ### Canvas: deleting items and their files
 
 - **The assistant can delete a canvas item and its files, or files in your workspace, only with your approval.** The

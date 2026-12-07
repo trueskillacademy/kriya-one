@@ -28,6 +28,7 @@ import { readPage, redactor, redactResult } from './workertranscript.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
 import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
+import { taskLine } from './taskline.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
 // Codex, or Antigravity, or Claude Code on a local model: harness.ts), model, effort, folder, brief (task / approach / verification) and tools. They report back
@@ -100,6 +101,8 @@ export function workerView(w: Worker, redact: (s: string) => string = knownRedac
     folder: w.folder,
     tools: w.tools,
     task: w.task,
+    // FG1: the task in one line, redacted (the Fleet map's popover).
+    taskLine: taskLine(w.task),
     approach: w.approach,
     verification: w.verification,
     ...(w.kind ? { kind: w.kind } : {}),

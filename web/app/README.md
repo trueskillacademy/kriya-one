@@ -15,6 +15,7 @@ app.js            the entry: load order, then the boot wiring
 boot              the state, the live stream
 chat · controls
 settings-menu · workers
+fleetmap
 master-status · review-mode · voice-ui · voice-only · tools · memory · terminal
 canvas
 status-dot · talk
@@ -52,7 +53,9 @@ api · dom · state
 | [review-mode.js](review-mode.js) | review mode: on / off, full screen, its keys, its controls and approval bar, `reviewScroll` | api, approvals, canvas, dom, render, state, status-dot, talk, updates |
 | [voice-ui.js](voice-ui.js) | the speaker button, desk pause, the listening pill, hands-free, the voice chip and check | api, canvas, dom, state, status-dot, talk, updates |
 | [voice-only.js](voice-only.js) | voice-only mode: one big button (start, send, cancel, Repeat, back to the full panel), `setVoiceOnly`; the bar's switch on a phone | dom, state, talk, wake |
-| [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, render, state, terminal |
+| [workers.js](workers.js) | the Workers view: the list (filters, older ones folded) and a worker's detail (timeline, result, message box, screen), host workers, the watchdog's line; `openWorker` | api, approvals, canvas, dom, fleetmap, render, state, terminal |
+| [fleetmodel.js](fleetmodel.js) | FG1: the Fleet map's data without the DOM: `buildFleet`, `nodesFor` (the > 8 rule), `engineCounts`, `needsUpdate`, `fleetSummary`, `taskOf` | – |
+| [fleetmap.js](fleetmap.js) | FG1: the Fleet map view (`fleet`, ⋯ → Workers → Fleet map) and its button in the Workers view (`fleetEntry`); `GET /api/one/fleet`; the `fleet` painter | canvas, dom, fleetmodel, render, state |
 | [settings-menu.js](settings-menu.js) | the sliders menu, `settings()` (opens the Settings dialog) | api, cues, dom, layout, master-status, state, timers, updates, voice-ui |
 | [chat.js](chat.js) | messages and cards (approval, audio, handoff), Play again, the patched message list that follows only at the bottom, `upsertMessage` | api, approvals, canvas, dom, layout, read-aloud, render, state, workers |
 | [controls.js](controls.js) | the panel's actions handed to the ⋯ menu (Keyboard shortcuts, Connect to Telegram), the keyboard shortcuts (`/ui/shortcuts.js`), the clicker, the gamepad, the scroll keys, Point & say, approvals by voice | most of the above |

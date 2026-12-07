@@ -9,6 +9,7 @@ import { keyed } from '/ui/kit/live.js';
 import { api } from '/ui/app/api.js';
 import { tapDecide } from '/ui/app/approvals.js';
 import { registerView, setView, setViewTimer } from '/ui/app/canvas.js';
+import { fleetEntry } from '/ui/app/fleetmap.js';
 import { $body, fileLink, h, md, time, toast } from '/ui/app/dom.js';
 import { registerPainter } from '/ui/app/render.js';
 import { S } from '/ui/app/state.js';
@@ -134,6 +135,8 @@ function mount() {
     e.preventDefault();
     back();
   });
+  // FG1: the Fleet map's button (web/app/fleetmap.js), under the watchdog's line.
+  wd.after(fleetEntry({ openWorker }));
   ui = { root, wk, wd, note, seg, counts, list, pane: paneEl, live };
   watchdogShown = null;
 }
