@@ -9,6 +9,8 @@ import { agyRunEffort } from './agyproto.ts';
 import { enqueue } from './inbox.ts';
 import { atomicWrite, store, type HostWorkerSpec } from './store.ts';
 import { extrasText } from './hosts/guard.ts';
+import { readSecrets } from './tools.ts';
+import { redactor, redactResult } from './workertranscript.ts';
 
 // Host workers (agent side): Claude Code (or Codex, Antigravity) sessions and task jobs run on machines joined to this
 // Kriya One with Kriya Host, e.g. to set up a GPU service. spawn_host_worker with a brief goes to the host subsystem
@@ -389,8 +391,20 @@ export function hostPanelView(): HostPanel {
   const approvals = store.state.approvals
     .filter((a) => a.status === 'pending' && a.hostWorker)
     .map((a) => ({ id: a.id, title: a.title, details: a.details, createdAt: a.createdAt, hostWorker: a.hostWorker! }));
-  return { ...listed, approvals };
+  const redact = panelRedactor();
+  return { ...listed, workers: listed.workers.map((w) => withResultRedacted(w, redact)), approvals };
 }
+
+// The Result section's summary and verification redacted, as the timeline's end card is (container workers: workerView):
+// the user's secret values, the session tokens and key shapes (workertranscript.ts).
+const panelRedactor = () => redactor([...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)]);
+function withResultRedacted<W>(w: W, redact = panelRedactor()): W {
+  const r = (w as { result?: unknown } | null)?.result;
+  return r && typeof r === 'object' ? { ...w, result: redactResult(r as { summary?: unknown }, redact) } : w;
+}
+
+/** A host worker's full view for the panel (GET /api/host-workers/<id>): its result redacted as in the list. */
+export const hostWorkerForPanel = async (id: string, screen = false) => withResultRedacted(await getHostWorker(id, screen));
 
 function offNote() {
   return null;

@@ -56,11 +56,15 @@ var gortexPins = map[string]map[string]string{
 // The tools the daemon and `gortex mcp` serve.
 const gortexTools = "nav,+explain_change_impact"
 
-// Global excludes added once before the first daemon start (gortex skips node_modules/, vendor/, .venv/, dist/,
-// build/ and what .gitignore lists by itself).
+// Global excludes added before the first daemon start (gortex skips node_modules/, vendor/, .venv/, dist/,
+// build/ and what .gitignore lists by itself). The same list as GORTEX_EXCLUDES in server/onecodetools.ts (a test
+// compares them). The marker file lists what was added, so a machine updated from the v1 list adds only the new ones.
 var gortexExcludes = []string{"_vendor/", "third_party/", "*.min.js", "*.min.css", "*.map", "**/package-lock.json",
 	"**/yarn.lock", "**/pnpm-lock.yaml", "**/Cargo.lock", "**/go.sum", "**/poetry.lock", "**/Gemfile.lock",
-	"**/composer.lock", "*.generated.*", "*_pb2.py", "*.pb.go"}
+	"**/composer.lock", "*.generated.*", "*_pb2.py", "*.pb.go",
+	// v2 (0.4.15 GX3): libraries copied in unminified under any folder, bundles, vendor folders under other names.
+	"**/three.core.js", "**/three.module.js", "**/three.cjs", "**/three.webgpu.js", "**/three.tsl.js", "**/jquery*.js",
+	"**/*.bundle.js", "**/*.umd.js", "**/*.min.mjs", "**/*.min.cjs", "**/*-min.js", "**/vendor*/"}
 
 const gortexMaxTracked = 3
 
@@ -900,6 +904,32 @@ func gortexStep() {
 	capsNow()
 }
 
+// gortexEnsureExcludes: the patterns of gortexExcludes not yet in the marker file (all of them the first time, the
+// v2 ones on a machine that had the v1 list) go into gortex's global config; the marker then lists them all.
+func gortexEnsureExcludes(home string) error {
+	marker := filepath.Join(home, "kriya-excludes")
+	have := map[string]bool{}
+	if b, err := os.ReadFile(marker); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			have[strings.TrimSpace(l)] = true
+		}
+	}
+	added := false
+	for _, p := range gortexExcludes {
+		if have[p] {
+			continue
+		}
+		if r := gortexRun(20*time.Second, "config", "exclude", "add", "--global", p); r.Code != 0 && !strings.Contains(strings.ToLower(r.Stderr+r.Stdout), "already") {
+			return fmt.Errorf("gortex config exclude add %s: %s", p, hLast(r.Stderr+"\n"+r.Stdout))
+		}
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	return os.WriteFile(marker, []byte(strings.Join(gortexExcludes, "\n")+"\n"), 0o600)
+}
+
 // gortexStart: the excludes (once), then `gortex daemon start --detach`; its output to a log file (no pipe that the
 // detached daemon would keep open).
 func gortexStart() error {
@@ -907,14 +937,8 @@ func gortexStart() error {
 	if err := os.MkdirAll(filepath.Join(home, ".gortex", "cache"), 0o700); err != nil {
 		return err
 	}
-	marker := filepath.Join(home, "kriya-excludes")
-	if _, err := os.Stat(marker); err != nil {
-		for _, p := range gortexExcludes {
-			if r := gortexRun(20*time.Second, "config", "exclude", "add", "--global", p); r.Code != 0 {
-				return fmt.Errorf("gortex config exclude add %s: %s", p, hLast(r.Stderr+"\n"+r.Stdout))
-			}
-		}
-		_ = os.WriteFile(marker, []byte(strings.Join(gortexExcludes, "\n")+"\n"), 0o600)
+	if err := gortexEnsureExcludes(home); err != nil {
+		return err
 	}
 	logf, err := os.OpenFile(filepath.Join(home, "kriya-daemon-start.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {

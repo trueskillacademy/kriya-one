@@ -497,8 +497,9 @@ function headSection(e, w) {
     setText(r.name, w.name);
     setClass(r.chip, `status-chip ${c.cls}`);
     setText(r.chip, c.text);
-    // (Stop is taken out, not hidden, once the worker is stopped.)
-    if (w.status === 'stopped') r.stop.remove();
+    // (Stop is taken out, not hidden, once the worker is stopped or has finished: done or failed. A message that
+    // resumes it brings Stop back.)
+    if (['stopped', 'done', 'failed'].includes(w.status)) r.stop.remove();
     else if (!r.stop.parentNode) r.chip.after(r.stop);
     keyed(r.kv, facts(), {
       key: (f) => f[0],

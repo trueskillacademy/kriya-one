@@ -24,7 +24,7 @@ import { PORTS_LINE } from './sessionports.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
-import { readPage, redactor } from './workertranscript.ts';
+import { readPage, redactor, redactResult } from './workertranscript.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
 import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
@@ -82,7 +82,10 @@ export function getWorker(idOrName: string): Worker {
   return w;
 }
 
-export function workerView(w: Worker) {
+/** The redaction the Transcript, the timeline and the Result use: the user's secret values and the session tokens. */
+export const knownRedactor = () => redactor([...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)]);
+
+export function workerView(w: Worker, redact: (s: string) => string = knownRedactor()) {
   const s = session(w);
   const caps = harnessInfo(w.harness).caps;
   return {
@@ -103,7 +106,7 @@ export function workerView(w: Worker) {
     // LRN1: the notes from earlier workers put into its brief.
     learnings: w.learnings ?? [],
     progress: w.progress.slice(-20),
-    result: w.result,
+    result: w.result ? redactResult(w.result, redact) : w.result,
     awaitingAnswer: awaitingAnswer.has(w.id),
     queued: w.pending.length,
     apiError: apiErrorView(apiErrors.get(w.id)),
@@ -144,7 +147,7 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
   const w = getWorker(idOrName);
   const s = session(w);
   const v = workerView(w);
-  const redact = redactor([...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)]);
+  const redact = knownRedactor();
   let raw = '';
   try {
     if (s.transcriptFile) raw = fs.readFileSync(s.transcriptFile(w.folder), 'utf8');
@@ -175,7 +178,10 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
   return { ...view, text: timelineText(view) };
 }
 
-export const workersView = () => store.state.workers.slice(-50).reverse().map(workerView);
+export const workersView = () => {
+  const redact = knownRedactor();
+  return store.state.workers.slice(-50).reverse().map((w) => workerView(w, redact));
+};
 const publish = () => bus.publish({ type: 'workers', workers: workersView() });
 
 // ---- the Claude plan's limits (limits.ts, item 44) ----

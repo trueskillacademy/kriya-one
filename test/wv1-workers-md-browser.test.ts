@@ -11,6 +11,8 @@ import { freePort, tmpDir } from './harness.ts';
 // bullet dashes, backticks). Task, Approach, Verify, Progress and Result are now drawn as the chat draws Markdown
 // (dom.js md(): marked, raw HTML as text, remote images not loaded); links open in a new tab with rel=noopener and
 // other schemes stay text; a long brief is folded with "Show the whole brief". Light and dark.
+// 0.4.15-dev.3 review: a finished worker has no Stop, and its Result (summary and verification) is redacted as the
+// timeline's end card is (key shapes here; the user's secret values and session tokens go the same way).
 // KRIYA_WV1_SHOTS=<folder>: the screenshots.
 
 const CHROME = process.env.CHROMIUM_PATH ?? '';
@@ -34,6 +36,7 @@ const TASK = `Build the **city park** page:
 - a night mode
 
 See [the park notes](https://example.test/park-notes) first. Not these: [bad](javascript:alert(1)) <img src=x onerror="window.__xss=1"> ![remote](https://evil.example/p.png)`;
+const KEY = 'sk-ant-api03-wv1ResultLeak0123456789';
 const LONG = Array.from({ length: 40 }, (_, i) => `- step **${i + 1}**: do the thing in \`file${i}.js\``).join('\n');
 
 const FAKE = path.join(ROOT, 'fake-claude.mjs');
@@ -83,7 +86,7 @@ before(async () => {
         approach: 'Use **three.js**; keep it in `index.html`.\n\n1. the paths\n2. the pond',
         verification: 'Take a screenshot with `take_screenshot` and check **no** console errors.',
         progress: [{ ts: at, text: 'Wrote **index.html** and `main.js`' }],
-        result: { status: 'done', summary: 'The park renders:\n\n- **paths**\n- a `pond`', verification: 'Six screenshots, **0** console errors.', outputs: [`${FOLDER}/index.html`] },
+        result: { status: 'done', summary: `The park renders:\n\n- **paths**\n- a \`pond\`\n\nUsed ${KEY} for the check.`, verification: `Six screenshots, **0** console errors. Bearer ${KEY.slice(7)}`, outputs: [`${FOLDER}/index.html`] },
       }),
       w(LID, 'long-brief', `A long brief:\n\n${LONG}`, {}),
     ],
@@ -165,6 +168,12 @@ test('a worker’s Task, Approach, Verify, Progress and Result are Markdown, san
     assert.equal(await d.locator('.wk-progress .what code', { hasText: 'main.js' }).count(), 1);
     assert.deepEqual(await d.locator('.wk-result .wk-md ul > li').allInnerTexts(), ['paths', 'a pond']);
     assert.equal(await d.locator('.wk-result .wk-md strong', { hasText: '0' }).count(), 1);
+    // Redacted: the key in the summary and the bearer token in the verification.
+    const result = await d.locator('.wk-result').innerText();
+    assert.ok(!result.includes('wv1ResultLeak'), `the Result shows a key: ${result}`);
+    assert.match(result, /Used .+ for the check/);
+    // Finished (done): no Stop.
+    assert.equal(await d.locator('.wk-head button', { hasText: 'Stop' }).count(), 0, 'a done worker has no Stop');
     // A short brief is not folded.
     assert.equal(await d.locator('.wk-brief-more').count(), 0);
     if (SHOTS) {

@@ -32,6 +32,19 @@ const PATTERNS: [RegExp, string][] = [
 ];
 
 /** A function that takes every secret out of a string: the known values first (longest first), then the patterns. */
+/**
+ * A worker's result (container or host) as the panel shows it: its summary and verification through redact, as the
+ * timeline's end card already is (0.4.15: the Result section showed them as written, secrets included).
+ */
+export function redactResult<R extends { summary?: unknown; verification?: unknown }>(r: R, redact: (s: string) => string): R {
+  if (!r || typeof r !== 'object') return r;
+  return {
+    ...r,
+    ...(typeof r.summary === 'string' ? { summary: redact(r.summary) } : {}),
+    ...(typeof r.verification === 'string' && r.verification ? { verification: redact(r.verification) } : {}),
+  };
+}
+
 export function redactor(known: Iterable<string>): (s: string) => string {
   const vals = [...new Set([...known].map((v) => String(v ?? '').trim()).filter((v) => v.length >= 6))];
   const sweep = sweeper(new Set(vals)) as (s: string) => string;

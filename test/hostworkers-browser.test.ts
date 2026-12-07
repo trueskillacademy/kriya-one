@@ -31,7 +31,7 @@ const hws: any[] = [
   },
   {
     id: 'hwbench2', name: 'gpu-bench', status: 'done', model: 'sonnet', effort: 'medium', folder: '/home/u/projects/bench', extraDirs: [], allow: [],
-    progress: [{ ts: ago(50), text: 'ran 3 benchmarks' }], result: { status: 'done', summary: 'Throughput **412 tok/s** on the GPU.', verification: 'ran each benchmark twice', outputs: ['/home/u/projects/bench/report.md'] },
+    progress: [{ ts: ago(50), text: 'ran 3 benchmarks' }], result: { status: 'done', summary: 'Throughput **412 tok/s** on the GPU. HF_TOKEN=hf_hwResultLeak0123456789', verification: 'ran each benchmark twice with sk-ant-api03-hwResultLeak0123456789', outputs: ['/home/u/projects/bench/report.md'] },
     awaitingAnswer: false, question: null, costUsd: 0.62, contextPct: 18, attach: 'tmux -L upa-host attach -t upa-hw-hwbench2', createdAt: ago(60), finishedAt: ago(41),
   },
 ];
@@ -199,6 +199,10 @@ describe('host workers in the Workers view', { skip }, () => {
       if (dark) await shot(d, 'host-worker-desktop-dark.png');
       await d.locator('.list .entry[data-id="hwbench2"]').click();
       await until('the result', async () => /412 tok\/s/.test(await d.locator('.detail').innerText()));
+      // 0.4.15-dev.3: a finished host worker has no Stop, and its Result is redacted (list and full view).
+      await sleep(2500);
+      assert.ok(!(await d.locator('.detail').innerText()).includes('hwResultLeak'), 'the Result shows a secret');
+      assert.equal(await d.locator('.detail .wk-head button', { hasText: 'Stop' }).count(), 0, 'a done host worker has no Stop');
       await shot(d, `host-worker-done-desktop-${dark ? 'dark' : 'light'}.png`);
       await d.context().close();
       const p = await openWorkers({ width: 390, height: 844, dark, phone: true });

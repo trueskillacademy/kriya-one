@@ -877,7 +877,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (m) {
     const [, id, action] = m;
     if (!hostWorkers.hostWorkersEnabled()) throw new HttpError(404, 'host workers are off for this agent');
-    if (!action && method === 'GET') return json(res, 200, await hostWorkers.getHostWorker(id, url.searchParams.get('screen') === '1'));
+    if (!action && method === 'GET') return json(res, 200, await hostWorkers.hostWorkerForPanel(id, url.searchParams.get('screen') === '1'));
     if (method !== 'POST') throw new HttpError(405, 'POST');
     if (action === 'message') {
       const text = String((await readJson(req)).text ?? '').trim();
