@@ -85,6 +85,49 @@ Upgrade from 0.4.13: its tracked repos are kept as "carried over from 0.4.13" (a
 worktree of one already listed); the rest are dropped and listed on the card. `tracked` stays in the state file so a
 rollback to 0.4.13 still works.
 
+### 0.4.15: embeddings without downtime, vendored bundles, worktrees, the assistant's ask (GX2-GX4)
+
+Evidence: `~/kriya-jobs/host-jobs/gortex-stuck-diagnose/REPORT.md` (7 Dec) and the 0415-gortex-fixes job folder
+(measured with the real gortex 0.64.11 in a temporary HOME).
+
+- **Embeddings (`codetools.gortexEmbeddings`)**: gortex 0.64.11 embeds a store that has no vectors inside its
+  warm-up (`reconcile` → `apply`, `census_noop`) and opens the graph only after it (`daemon: graph queryable`): 636 s
+  on 7 Dec. Kriya therefore never starts the live daemon with `--embeddings` until the store has vectors for that
+  service and model (`vectorsFor` in codetools.json: `url|model`; `legacy` = built inline by 0.4.14). Turning it on
+  without them starts a **shadow build**: the live store is copied (`VACUUM INTO`, a consistent copy with its WAL) to
+  `$UPA_HOME/state/gortex-shadow` with `config.yaml`; a second daemon with `HOME` there and the `--embeddings` flags
+  builds the vectors (its socket is under its own HOME: no session reaches it) while the live daemon (embeddings off)
+  answers; it waits for free memory for its own hard limit and is killed above it. Progress: N = the nodes of the
+  tracked repos (live `daemon status`), n from the shadow's `durable vector corpus published` log lines and the
+  rate (90 items/s until measured); timeouts are counted. When the shadow's `daemon status` says `ready`, it is
+  stopped, its store copied next to the live one, the live daemon stopped (and again, if a session's `gortex mcp`
+  started one), the copy renamed over the live store and the live daemon started with the embeddings: it restores the
+  vectors without embedding (measured: queryable 0.08 s after its start). Off during the build: the shadow is stopped
+  and removed, the live daemon untouched. A restart of Kriya mid-build starts the build again.
+- **Vendored bundles**: `GORTEX_EXCLUDES` v2 adds `**/three.core.js`, `**/three.module.js`, `**/three.cjs`,
+  `**/three.webgpu.js`, `**/three.tsl.js`, `**/jquery*.js`, `**/*.bundle.js`, `**/*.umd.js`, `**/*.min.mjs`,
+  `**/*.min.cjs`, `**/*-min.js`, `**/vendor*/` (`EXCLUDES_V` 2: added once, the repos indexed again). gortex's
+  `max_file_size` (bytes) works only under `index:` in a repo's own `.gortex.yaml`, not in the global config
+  (measured on 0.64.11), so Kriya lists per repo, before each track, the files over `UPA_GORTEX_MAX_FILE_KB` (256)
+  and code files of 16 KB+ whose first KB has `@license` (or `/*!`) and a known library's name, in a block of the
+  repo's `.gortexignore` (the user's own lines stay); an untracked `.gortexignore` goes into `.git/info/exclude`.
+  The machines (`host/gortex.go`) still have the v1 list.
+- **Worktrees**: `run.sh` leaves a session in a worktree of a selected repo in its own folder (it used to `cd` to the
+  main checkout, whose graph lacked the branch's commits: `find_files timelineview` → 0). gortex 0.64.11 serves a
+  session-discovered linked worktree as an automatic overlay on the repo's graph (measured: a symbol added in a
+  worktree commit is found with `freshness.exact:true`; a new commit is seen within ~3 s; `require_fresh:true` waits
+  for it). `code_graph_track` on a worktree answers with the repo and `worktree`, and never tracks the worktree.
+  `gortexproxy.mjs` adds a note to a tool result whose `_meta.freshness` says `exact:false` (another view was
+  served) or `fresh:false` (the overlay is catching up).
+- **The assistant asks to add a repo** (`codetools.gortexRepos`, approval **ask**, `{ "<repo folder>": true | false
+  }`, at most 5): settings_change shows an approval card with the path, origin, file count, size and what is left out
+  (OneSetting `preview`); refused before any card: not absolute, not a git repo, outside `repoRoots()` (the master's
+  folder, workers' folders, the shared folder and `UPA_FILE_ROOTS`; `UPA_GORTEX_REPO_ROOTS` replaces them; never
+  `$UPA_HOME/state` or `opt`; symlinks resolved, also for the repo a worktree belongs to). Checked again when the
+  approval applies. settings_change is the master's only (workers get 403); the approval is decided in the panel.
+  `code_graph_track` on an unpicked repo and a worker spawned in one (`code_graph` in the spawn result) say how to ask.
+- After Kriya's own `daemon stop` the leftover `daemon.pid` is removed without the "container was recreated" line.
+
 ### Memory and responsiveness (0.4.14)
 
 - The daemon gets `GOMEMLIMIT=1536MiB` (`UPA_GORTEX_GOMEMLIMIT_MB`). A supervisor in the server reads its RSS every
