@@ -10,6 +10,47 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.15 (2026-12-08)
+
+> See how each worker did its job ("How it was done" and the Transcript, for every engine), where every worker runs (the Fleet map), workers that learn from earlier workers, deletes only with your approval, and Kriya Host that updates itself.
+
+### Workers & engines
+
+- **How it was done**: ⋯ → Workers → a worker opens a timeline of the steps it took (files read and written,
+  commands, servers started, screenshots, commits), with denied and failed steps marked, the time and the cost. Copy
+  as text copies it. The **Transcript** shows its whole session read-only, with secrets redacted.
+- **For every engine and on your machines**: both work for workers on Claude Code, Codex, Antigravity, OpenCode, Pi,
+  Qwen Code and local models, and for host workers on the machines you joined with Kriya Host.
+- **The Fleet map** (⋯ → Workers → Fleet map): where every live worker runs, on Kriya One and on your machines, with
+  its engine, model and running time.
+- **Workers learn from earlier workers**: a worker can leave short notes (gotchas, tool tips) and a new worker gets
+  up to 5 that fit its task. ⋯ → Memory → Learnings lists them with Pin, Hide and Delete; Settings → Assistant →
+  Workers sets how many (1 to 5) or turns them off.
+- **A worker's task, checks and result are shown formatted**, a finished worker has no Stop, and its result is
+  redacted like its transcript.
+- **Each worker has its own localhost ports** (`$PORT`), so two workers' test servers no longer collide, and a
+  worker can stop the servers it started; what it leaves running is ended when it finishes.
+- **Workers get only the tools their kind of job needs** (Settings → Assistant → Engines → Workers use by default),
+  their browser screenshots come back inline, and coding workers check their pages in Web DevTools when it is on.
+- **The code graph keeps answering while it builds search vectors**, and leaves copied-in libraries (three.js,
+  jQuery, bundles) out; a worker in a worktree sees its own branch.
+
+### Browser & devices
+
+- **Delete with your approval**: the assistant can delete a canvas item and its files, or files in your workspace,
+  only after you approve a card that says what goes. ⋯ → Recently deleted keeps them for 7 days.
+- **Kriya Host updates itself** along with Kriya One (Settings → Devices → Machines: on by default), one idle machine
+  at a time, checked against its checksum, with the previous version back if it doesn't reconnect. Each machine
+  shows its version and Update now.
+
+### Security
+
+- **cross-spawn 7.1.1** in VS Code in the browser (CVE-2026-137197, Windows only, can't be reached in the Linux image).
+  tar stays on 7.5.24: 19 High advisories are fixed only in tar 8, which neither VS Code in the browser nor npm
+  supports yet (CHANGELOG.md has the details).
+- A Kriya Host older than 0.4.13 shows a warning, and its guarded host workers on bubblewrap machines are refused with
+  a clear message until it is updated.
+
 ## 0.4.14 (2026-12-07)
 
 > An assistant that stays responsive, File search and the code graph on only what you pick, themes that follow your computer, Web DevTools for workers, Memory → Changes with Undo, VS Code's terminal in the command jail, and security fixes.

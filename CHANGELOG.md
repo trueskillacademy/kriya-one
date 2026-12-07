@@ -2,24 +2,14 @@
 
 ## Unreleased
 
-**0.4.15-dev.5** (dev build, 2026-12-07; not published). On top of dev.4: a new worker gets **at most 5 notes**
-from earlier workers, each a short summary (LRN2), and **How it was done** and the **Transcript** work for every
-engine (Codex, Antigravity, OpenCode, Pi, Qwen Code, local), with a worker's duration from its first step (WT3).
+## 0.4.15 (2026-12-08)
 
-**0.4.15-dev.4** (dev build, 2026-12-07; not published). On top of dev.3: the **Fleet map** in ⋯ → Workers, where
-every live worker runs, on Kriya One and the machines joined with Kriya Host (see "Workers: the Fleet map").
-
-**0.4.15-dev.3** (dev build, 2026-12-07; not published). On top of dev.2: workers learn from earlier workers
-(Memory → Learnings) and no longer keep Claude Code notes; coding workers check their pages in Web DevTools; each
-worker has its own localhost ports; clearer "How it was done" rows, **Copy as text**, and formatted briefs and
-results; the code graph builds search vectors without stopping and leaves copied-in libraries out; host workers get
-the Transcript and How it was done; a finished worker has no Stop and its Result is redacted.
-
-**0.4.15-dev.2** (dev build, 2026-12-07; not published). Workers stop the servers they started (`kriya-jail stop`)
-and a reaper ends what they leave behind; a worker's screenshots come back inline, it gets only its kind's tools, and
-its whole session can be read as a transcript or as a "How it was done" timeline; the assistant deletes canvas items
-and files only with your approval, recoverable for 7 days; Kriya Host updates itself along with Kriya One;
-cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
+Workers you can follow and that learn: "How it was done" and the Transcript for every engine and for workers on your
+machines, a Fleet map of where every worker runs, notes from earlier workers (Memory → Learnings), formatted briefs
+and results, and each worker with its own localhost ports. Workers stop the servers they started and get only their
+kind's tools; the assistant deletes canvas items and files only with your approval (Recently deleted keeps them 7
+days); Kriya Host updates itself along with Kriya One; the code graph builds search vectors without stopping and
+leaves copied-in libraries out; cross-spawn 7.1.1.
 
 ### Workers
 
@@ -28,42 +18,42 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   `/opt/upa/jail/kriya-jail stop PID` (or `stop :PORT`), which stops only the jailed processes of the same session.
   A worker's background processes end when it finishes or is stopped, the assistant's own at compaction or clear,
   and a sweep every 30 minutes ends jailed processes left by sessions that are gone (after 6 hours).
-- JAIL3 (from the guardrail audit of 7 Dec): a worker's browser screenshot comes back inline, with a copy in its own
+- A worker's browser screenshot comes back inline, with a copy in its own
   folder (`.screenshots/`), since the browser's folder (the profile with your logins) stays closed to workers; a
   worker gets only the tools its kind of job needs (coding: web browser and file search; research: web browser;
   Gmail, the phone and the desktop only when named), editable in Settings → Assistant → Engines → Workers use by
   default → Tools workers get; ⋯ → Workers → Transcript shows a worker's whole session read-only, with denials and
   failures marked and secrets redacted, and the assistant reads it with `worker_transcript`.
-- WT1: **How it was done.** ⋯ → Workers → a worker → **How it was done** opens a whole page with the steps it took,
+- **How it was done.** ⋯ → Workers → a worker → **How it was done** opens a whole page with the steps it took,
   as a timeline you scroll top to bottom: read this file, wrote that one, installed three, started a web server on
   port 8471, opened the page and took a screenshot (with its thumbnail), committed… Runs of the same kind are one row
   ("Read 4 files: …") that opens to its items and the full commands; denied steps are red and failed ones amber, with
   the reason; the pauses, the phases from its progress notes, how long it took, its cost and tokens; "Show only"
   files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
   assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
-- WT1: **Copy as text** on the How it was done page copies the timeline as plain text, exactly as the assistant reads it.
-- WT3: **How it was done and the Transcript for every engine.** Workers on Codex, Antigravity, OpenCode, Pi and Qwen
+- **Copy as text** on the How it was done page copies the timeline as plain text, exactly as the assistant reads it.
+- **How it was done and the Transcript for every engine.** Workers on Codex, Antigravity, OpenCode, Pi and Qwen
   Code (and host workers on them) now show their steps too, read from the engine's own events: the same rows, counts,
   denied and failed steps with their reasons, and times. Kriya keeps every turn as it happens (before, each turn
   replaced the last), with the time it saw each step. A worker that ran before this update shows its last turn. The
   start time is the worker's start ("started not yet" was wrong for these workers). When there is nothing to read,
   both views say "The step list isn't available for <engine> workers yet; the Screen tab shows what it did."
-- WT1b: clearer timeline rows, from what the founder saw on 0.4.15-dev.2: `git -c … commit` reads as the commit;
+- Clearer timeline rows: `git -c … commit` reads as the commit;
   `npm install three 2>&1 | tail -5` as "Installed three" (redirections and pipes are not packages); every part of a
   multi-part command that matters is named (a server started with `&`, an install, tests, `kriya-jail stop :8123` →
   "Stopped the server on port 8123"), and a failure is put on the part that failed, not the first one; the test
   browser's (Web DevTools) screenshots and pages are counted and named ("Took a screenshot in the test browser");
   the same failing lookup repeated is one row ("Looked up the code graph 7×, all: repository loading…"); sleeps and
   no-ops read "Waited n s"; a tool call with a wrong argument says "wrong argument".
-- WV1: a worker's **task, approach, checks, progress and result** are shown formatted (bold, lists, `code`, links),
+- A worker's **task, approach, checks, progress and result** are shown formatted (bold, lists, `code`, links),
   as the chat shows Markdown: raw HTML stays text, links open in a new tab, remote images aren't loaded. A long
   brief is folded until **Show the whole brief**.
-- JAIL4: **each worker has its own localhost ports, and only its own.** A session gets 20 ports (`$PORT`,
+- **Each worker has its own localhost ports, and only its own.** A session gets 20 ports (`$PORT`,
   `$KRIYA_PORT_BASE`…`+19`) and workers are told to start test servers there, so two workers' servers no longer
-  collide (the city-park bake-off: 8765/8766). With the command jail on, a worker's commands reach only the servers
+  collide. With the command jail on, a worker's commands reach only the servers
   its own commands started; another worker's answers 403 saying to use `$PORT`. App backends, Kriya's own ports and
   the test browser keep their rules.
-- LRN1: **Workers learn from earlier workers.** A worker's finish report can carry up to 5 short learnings (gotchas,
+- **Workers learn from earlier workers.** A worker's finish report can carry up to 5 short learnings (gotchas,
   tool tips, facts about this setup, with tags). Kriya keeps them centrally (server-owned, not writable by any
   session), with the worker, harness, model, kind of task, folder, date and a short summary of the task; a learning
   reported again bumps a "seen" counter instead of being stored twice. When a new worker starts, the most relevant
@@ -76,15 +66,15 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   links to unknown hosts and instruction-like sentences (the prompt-injection scan) are removed, 400 characters at
   most; a learning that needed it is "Guarded" and used only once you pin it. Learnings from workers on untrusted
   content are kept for review, marked untrusted, and never put into any brief.
-- LRN2: **At most 5 notes from earlier workers, each a short summary.** A new worker gets at most 5 (Settings →
+- **At most 5 notes from earlier workers, each a short summary.** A new worker gets at most 5 (Settings →
   Assistant → Workers: 1 to 5; an older setting above 5 counts as 5), each as a summary of its first sentences (up to
   4, at most 400 characters, cut at a sentence end). Memory → Learnings and the assistant's search keep the full
   text. Workers are asked for 3–4 short sentences per learning.
-- DT3: **Workers no longer try to keep Claude Code notes.** Claude Code's auto-memory is off in workers' sessions
+- **Workers no longer try to keep Claude Code notes.** Claude Code's auto-memory is off in workers' sessions
   (Claude Code and local-model workers: `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), so the
   refused writes to their state folder (red "denied" steps, wasted turns) are gone; the refusal stays as a second
   line of defence.
-- DT2: with **Web DevTools** on, coding workers are told to check the pages they build in its clean test browser
+- With **Web DevTools** on, coding workers are told to check the pages they build in its clean test browser
   (console, network, screenshots) and to keep the web browser, which carries your logins, for real sites; the
   assistant's instructions for writing briefs say the same. Coding workers keep the web browser.
 - A finished worker (done or failed) no longer shows **Stop** in its detail (a message that resumes it brings Stop
@@ -93,7 +83,7 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
 
 ### Workers: the Fleet map
 
-- FG1 (founder, 7 Dec): **⋯ → Workers → Fleet map.** A map of where every live worker runs: Kriya One in the centre
+- **⋯ → Workers → Fleet map.** A map of where every live worker runs: Kriya One in the centre
   (instance, version, the machine its container runs on, workers live, machines online, the engines in its
   container) and the machines joined with Kriya Host above and below, with curved lines that carry moving dots in
   the engine's colour while work runs there. Each card has its Kriya Host version (an amber ↑ when a newer one is
@@ -150,7 +140,7 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   and a Kriya Host too old to update itself, show **Update by hand** with the command.
 - **A Kriya Host older than 0.4.13 shows a warning**, and on Linux machines that guard with bubblewrap its guarded
   host workers are refused with a clear message until it is updated (0.4.12 stopped every job there).
-- JAIL3e: **Transcript and How it was done for host workers too.** ⋯ → Workers → a worker on one of your machines now
+- **Transcript and How it was done for host workers too.** ⋯ → Workers → a worker on one of your machines now
   has the Transcript (beside its Screen) and **How it was done**, the same as the assistant's own workers, with the
   machine named; the assistant reads them with `worker_transcript` and `worker_timeline` for host worker ids. Kriya
   reads the worker's Claude Code session from the machine through Kriya Host (a new call, `worker.transcript`, that

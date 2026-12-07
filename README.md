@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.15-dev.5](https://img.shields.io/badge/version-0.4.15--dev.5-informational)](CHANGELOG.md)
+[![Version 0.4.15](https://img.shields.io/badge/version-0.4.15-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.14
+## What's new in 0.4.15
 
-- **The assistant stays responsive**: heavy work (File search's indexing and cleanup, the memory index) runs in a background process, nothing heavy starts in the first minutes after a restart, and every action has a time limit and ends with a clear message instead of hanging. Settings opens at once, even with a very big file index.
-- **File search indexes only the folders you pick**, and only documents. After the update its old index is cleared and Settings → Code & files → File search asks you to pick the folders.
-- **gortex (the code graph) indexes only the repos you pick**, keeps to a memory limit, and never makes the assistant wait. Settings → Assistant shows what it saved; workers on your other machines get it too (with Kriya Host 0.4.14).
-- **Web DevTools for workers** (Settings → Code & files → Code tools, off by default): workers that build a web app get Chrome DevTools on a clean test browser of their own, with no logins and no access to your browser or vault.
-- **Memory → Changes**: every change to the assistant's memory, who made it and what changed, with Undo.
-- **No fixed limit on host workers**: set one in Settings → Devices → Machines → "Most host workers at once" if you want; over it, new workers wait instead of being refused. A busy worker no longer raises a false "stalled".
-- **An effort per kind of task**: Settings → Assistant → Engines → Workers use by default picks an effort next to the model for coding, research, images and mechanical jobs.
+- **How it was done**: ⋯ → Workers → a worker opens a timeline of the steps it took (files read and written, commands, servers started, screenshots, commits), with denied and failed steps marked, the time and the cost. Copy as text copies it. The **Transcript** shows its whole session read-only, with secrets redacted.
+- **For every engine and on your machines**: both work for workers on Claude Code, Codex, Antigravity, OpenCode, Pi, Qwen Code and local models, and for host workers on the machines you joined with Kriya Host.
+- **The Fleet map** (⋯ → Workers → Fleet map): where every live worker runs, on Kriya One and on your machines, with its engine, model and running time.
+- **Workers learn from earlier workers**: a worker can leave short notes (gotchas, tool tips) and a new worker gets up to 5 that fit its task. ⋯ → Memory → Learnings lists them with Pin, Hide and Delete; Settings → Assistant → Workers sets how many (1 to 5) or turns them off.
+- **A worker's task, checks and result are shown formatted**, a finished worker has no Stop, and its result is redacted like its transcript.
+- **Each worker has its own localhost ports** (`$PORT`), so two workers' test servers no longer collide, and a worker can stop the servers it started; what it leaves running is ended when it finishes.
+- **Workers get only the tools their kind of job needs** (Settings → Assistant → Engines → Workers use by default), their browser screenshots come back inline, and coding workers check their pages in Web DevTools when it is on.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.14 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.14) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.15 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.15) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
