@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**0.4.15-dev.3** (dev build, 2026-12-07; not published). On top of dev.2: workers learn from earlier workers
+(Memory → Learnings) and no longer keep Claude Code notes; coding workers check their pages in Web DevTools; each
+worker has its own localhost ports; clearer "How it was done" rows, **Copy as text**, and formatted briefs and
+results; the code graph builds search vectors without stopping and leaves copied-in libraries out; host workers get
+the Transcript and How it was done; a finished worker has no Stop and its Result is redacted.
+
 **0.4.15-dev.2** (dev build, 2026-12-07; not published). Workers stop the servers they started (`kriya-jail stop`)
 and a reaper ends what they leave behind; a worker's screenshots come back inline, it gets only its kind's tools, and
 its whole session can be read as a transcript or as a "How it was done" timeline; the assistant deletes canvas items
@@ -44,7 +50,6 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   collide (the city-park bake-off: 8765/8766). With the command jail on, a worker's commands reach only the servers
   its own commands started; another worker's answers 403 saying to use `$PORT`. App backends, Kriya's own ports and
   the test browser keep their rules.
-
 - LRN1: **Workers learn from earlier workers.** A worker's finish report can carry up to 5 short learnings (gotchas,
   tool tips, facts about this setup, with tags). Kriya keeps them centrally (server-owned, not writable by any
   session), with the worker, harness, model, kind of task, folder, date and a short summary of the task; a learning
@@ -65,6 +70,9 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
 - DT2: with **Web DevTools** on, coding workers are told to check the pages they build in its clean test browser
   (console, network, screenshots) and to keep the web browser, which carries your logins, for real sites; the
   assistant's instructions for writing briefs say the same. Coding workers keep the web browser.
+- A finished worker (done or failed) no longer shows **Stop** in its detail (a message that resumes it brings Stop
+  back), and its **Result** (summary and checks) is redacted the way its Transcript and timeline are, for workers on
+  your machines too.
 
 ### Canvas: deleting items and their files
 
@@ -95,6 +103,8 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   the assistant itself (not a worker), only repos in its own, its workers' and the shared folders. A worker started
   in a repo nobody picked says that the assistant can ask.
 - The log no longer says "the container was recreated" after Kriya stopped the daemon itself.
+- Kriya Host on your machines leaves the same copied-in libraries out of its code graph (the version-2 excludes,
+  added once; a machine that had the first list adds only the new ones).
 
 ### Kriya Host updates itself
 
