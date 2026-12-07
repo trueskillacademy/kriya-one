@@ -6,6 +6,7 @@ import { config, paths } from './config.ts';
 import { startSweep as startAudioJobs } from './audiorender.ts';
 import { startAutomations } from './automations.ts';
 import { startCanvasPrune } from './canvasprune.ts';
+import { startTrashPurge } from './deletes.ts';
 import { cancelStaleApprovals } from './canvas.ts';
 import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer } from './http.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
@@ -63,6 +64,8 @@ await oneHosts.init().catch((e) => console.error(`kriya-one: Kriya Host machines
 // Item-less approvals a later request superseded before that was automatic (item 96): cancelled, so no panel offers them.
 cancelStaleApprovals();
 startCanvasPrune();
+// CV1: Recently deleted keeps what was deleted 7 days; purged now and hourly (deletes.ts).
+startTrashPurge();
 // Audio files being made (render_audio): a tab that stopped rendering one gives it back; one nobody takes fails.
 startAudioJobs();
 loadTools();

@@ -20,7 +20,7 @@ import { voiceWarnChip } from '/ui/voicechip.js';
 import { onUnheard } from '/ui/voicefocus.js';
 import { api, ORIGIN } from '/ui/app/api.js';
 import { pendingMap } from '/ui/app/approvals.js';
-import { focusItem, frame, postToFrame, setView } from '/ui/app/canvas.js';
+import { focusItem, frame, postToFrame, renderCanvas, setView } from '/ui/app/canvas.js';
 import { chatToBottomNext, upsertMessage } from '/ui/app/chat.js';
 import { tryPrompt } from '/ui/app/composer.js';
 import { turnStarted } from '/ui/app/cues.js';
@@ -198,6 +198,10 @@ function connect() {
       case 'help':
         // The assistant opens a help section (help_lookup with open: true): in the tab the user is looking at.
         if (S.mode === 'one' && document.visibilityState === 'visible') openHelp(e.link, { onPrompt: tryPrompt });
+        break;
+      case 'trash':
+        // CV1: deleted, restored or purged (web/app/deletes.js): Recently deleted follows.
+        if (S.view === 'trash') renderCanvas();
         break;
       case 'tools':
         api('/api/tools').then((j) => ((S.tools = j.tools), S.view === 'tools' && renderTools()));

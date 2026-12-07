@@ -51,6 +51,8 @@ export interface CanvasVersion {
   frameBlocked?: string;
   // Point & say reviews of this version (the last few), so their pins can be shown again on a later version.
   reviews?: Review[];
+  // CV1: the file or folder it was published from (canvas_show file / folder), for canvas_delete's "and its files".
+  source?: string;
 }
 
 export interface CanvasItem {

@@ -37,6 +37,7 @@ import * as vocab from './vocab.ts';
 import * as vscode from './vscode.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
+import * as deletes from './deletes.ts';
 import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as ossEngines from './ossengines.ts';
@@ -218,10 +219,35 @@ export const VERBS: Record<string, Verb> = {
     run: () => canvas.canvasView(),
   },
   canvas_close: {
-    description: 'Close a canvas item (its files stay).',
+    description: 'Close a canvas item (its files stay). To delete it, use canvas_delete.',
     input: { item_id: z.string() },
     roles: masterOnly,
     run: (a) => (canvas.closeItem(a.item_id), { ok: true }),
+  },
+  // CV1: deleting, always with the user's approval, only inside your workspace (server/deletes.ts).
+  canvas_delete: {
+    description:
+      'Delete a canvas item and all its stored versions; with delete_files, also the folder or file it was published from (canvas_show folder / file) when that is inside your workspace (drafts, workspaces, uploads, public). ' +
+      'It ALWAYS asks the user first: an approval card with the title, the folder, its file count, size and files. Nothing is deleted until they approve; then exactly that goes, by itself, to Recently deleted (restorable for 7 days). ' +
+      'End your turn after asking; when the approval arrives, call again with the same item_id, delete_files and approval_id for the result. Use it, never rm or a workaround, when the user asks to delete a canvas item or its draft.',
+    input: {
+      item_id: z.string().max(64),
+      delete_files: z.boolean().describe('true: also delete the files it was published from (only inside the workspace); false: only the canvas item'),
+      approval_id: z.string().max(64).optional().describe('Only on the second call: the approval it waited on'),
+    },
+    roles: masterOnly,
+    run: (a) => deletes.canvasDelete(a),
+  },
+  files_delete: {
+    description:
+      'Delete files or folders when the user asks ("delete that folder"): absolute paths inside your workspace only (drafts, workspaces, uploads, public). Refused, with nothing asked: anything outside it (memory, state, tool-data, settings, skills, the canvas store, shared folders the user did not allow), a workspace folder itself, a path with "..", and anything that resolves through a symlink to outside. ' +
+      'It ALWAYS asks the user first: an approval card listing each path with its file count and size (they may untick some). Approved, exactly those go to Recently deleted (restorable for 7 days). End your turn after asking; then call again with the same paths and approval_id for the result. Use it, never rm -r or a docker job or a host worker.',
+    input: {
+      paths: z.array(z.string().max(4096)).min(1).max(50),
+      approval_id: z.string().max(64).optional().describe('Only on the second call: the approval it waited on'),
+    },
+    roles: masterOnly,
+    run: (a) => deletes.filesDelete(a),
   },
   usage_today: {
     description:

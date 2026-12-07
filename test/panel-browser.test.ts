@@ -518,7 +518,7 @@ describe('panel in Chromium', { skip }, () => {
       // Keyboard: Enter opens the menu, ↓ moves, Enter picks; on a phone that shows the canvas.
       await p.focus('#btn-more');
       await p.keyboard.press('Enter');
-      assert.equal(await p.locator('.lp-menu [role=menuitemradio]').count(), 4);
+      assert.equal(await p.locator('.lp-menu [role=menuitemradio]').count(), 5, 'Workers, Tools, Memory, Terminal, Recently deleted (CV1)');
       await p.keyboard.press('ArrowDown');
       await p.keyboard.press('Enter');
       await p.locator('#view-chip', { hasText: 'Tools' }).waitFor();

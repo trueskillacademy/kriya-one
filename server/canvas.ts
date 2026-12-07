@@ -134,12 +134,14 @@ export function showPage(a: ShowArgs) {
       if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CanvasError(`no such file: ${src}`);
       fs.copyFileSync(src, path.join(dir, path.basename(src)));
       v.entry = path.basename(src);
+      v.source = src;
     } else if (a.folder) {
       const src = path.resolve(a.folder);
       if (!fs.existsSync(path.join(src, 'index.html')) && !fs.existsSync(path.join(src, 'start.sh')))
         throw new CanvasError(`${src} needs an index.html (or a start.sh that serves on $PORT)`);
       fs.cpSync(src, dir, { recursive: true, filter: (p) => !/(^|\/)(node_modules|\.git)(\/|$)/.test(path.relative(src, p)) });
       v.backend = fs.existsSync(path.join(dir, 'start.sh'));
+      v.source = src;
       v.entry = 'index.html';
     }
   }
