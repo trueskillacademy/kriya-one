@@ -7,9 +7,10 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // SEC2 (0.4.14): code-server 4.146.0 (the newest release) bundles cross-spawn 7.0.6 (CVE-2026-137198, High; fixed in
-// 7.1.0). The image build replaces it with the pinned, sha512-checked 7.1.0 (docker/vscode/deps.mjs patch) and then
-// refuses to go on if any bundled copy is still below its minimum (deps.mjs check). This file checks the checker on
-// fake code-server trees (7.0.6 fails, 7.1.0 passes, a nested old copy fails too) and that the Dockerfile runs both.
+// 7.1.0). The image build replaces it with the pinned, sha512-checked copy (docker/vscode/deps.mjs patch) and then
+// refuses to go on if any bundled copy is still below its minimum (deps.mjs check). SEC3 (0.4.15): the pin is 7.1.1
+// (7.1.0 has CVE-2026-137197, Windows only). This file checks the checker on fake code-server trees (7.0.6 and 7.1.0
+// fail, 7.1.1 passes, a nested old copy fails too) and that the Dockerfile runs both.
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEPS = path.join(REPO, 'docker', 'vscode', 'deps.mjs');
@@ -27,24 +28,33 @@ function tree(pkgs: Record<string, string>): string {
 }
 const check = (dir: string) => spawnSync(process.execPath, [DEPS, 'check', dir], { encoding: 'utf8' });
 
-test('the pins: cross-spawn at least 7.1.0, with a sha512 and the registry tarball', () => {
+test('the pins: cross-spawn at least 7.1.1, with a sha512 and the registry tarball', () => {
+  // 0.4.15 (SEC3): 7.1.0 has CVE-2026-137197 (Windows only, not reachable in the Linux image); 7.1.1 fixes it.
   const p = PINS['cross-spawn'];
   assert.ok(p, 'cross-spawn is pinned');
-  assert.equal(p.min, '7.1.0');
-  assert.equal(p.version, '7.1.0');
-  assert.match(p.sha512, /^[0-9a-f]{128}$/);
+  assert.equal(p.min, '7.1.1');
+  assert.equal(p.version, '7.1.1');
+  // npm's dist.integrity of cross-spawn-7.1.1.tgz (sha512-5C1f5EJP…), in hex
+  assert.equal(p.sha512, 'e42d5fe4424f93a319709411996adfbfc4f9568fbd1ff38865338976b4c06659900de31d999c4c403e881c9324be6176e7749a8db0ef27c507272df18e3f6dc8');
   assert.match(p.why, /CVE-2026-137198/);
+  assert.match(p.why, /CVE-2026-137197/);
+});
+
+test('check fails on code-server with cross-spawn 7.1.0 (CVE-2026-137197)', () => {
+  const r = check(tree({ 'node_modules/cross-spawn': '7.1.0' }));
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /cross-spawn 7\.1\.0 .*node_modules\/cross-spawn.*below 7\.1\.1/);
 });
 
 test('check fails on code-server with the vulnerable cross-spawn 7.0.6', () => {
   const dir = tree({ 'node_modules/cross-spawn': '7.0.6', 'node_modules/which': '2.0.2' });
   const r = check(dir);
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /cross-spawn 7\.0\.6 .*node_modules\/cross-spawn.*below 7\.1\.0/);
+  assert.match(r.stderr, /cross-spawn 7\.0\.6 .*node_modules\/cross-spawn.*below 7\.1\.1/);
 });
 
-test('check passes with cross-spawn 7.1.0 (and a newer one)', () => {
-  for (const v of ['7.1.0', '7.2.3', '8.0.0']) {
+test('check passes with cross-spawn 7.1.1 (and a newer one)', () => {
+  for (const v of ['7.1.1', '7.2.3', '8.0.0']) {
     const r = check(tree({ 'node_modules/cross-spawn': v }));
     assert.equal(r.status, 0, `${v}: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, new RegExp(`cross-spawn ${v.replace(/\./g, '\\.')}`));
@@ -52,7 +62,7 @@ test('check passes with cross-spawn 7.1.0 (and a newer one)', () => {
 });
 
 test('check finds an old copy nested anywhere (lib/vscode, a scoped package\'s own node_modules)', () => {
-  const r = check(tree({ 'node_modules/cross-spawn': '7.1.0', 'lib/vscode/node_modules/@x/y/node_modules/cross-spawn': '6.0.5' }));
+  const r = check(tree({ 'node_modules/cross-spawn': '7.1.1', 'lib/vscode/node_modules/@x/y/node_modules/cross-spawn': '6.0.5' }));
   assert.equal(r.status, 1);
   assert.match(r.stderr, /cross-spawn 6\.0\.5 .*lib\/vscode\/node_modules\/@x\/y\/node_modules\/cross-spawn/);
 });

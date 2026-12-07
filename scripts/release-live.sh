@@ -11,6 +11,8 @@
 #   B  an update: the previous version's install.sh (its GitHub Release asset) with :<previous>, set up, a marker
 #      file; then the portal's install.sh again: X.Y.Z, the marker, the password and the setup kept
 #   C  one real chat turn (optional): a throwaway with a model, a message, an answer. The model, one of:
+#        LIVE_MODELS: local models to try, "URL|MODEL URL|MODEL …" in order: the first that answers (URL/health,
+#          URL/v1/models or URL/models) is used as it is; none is ever started or stopped. None answering: a SKIP.
 #        LIVE_MODEL_URL (+ LIVE_MODEL): a local model (Anthropic- or OpenAI-compatible, as the installer's --model-url).
 #          Not answering (LIVE_MODEL_HEALTH, default LIVE_MODEL_URL/models): LIVE_MODEL_START is run to start it for
 #          the test (waits LIVE_MODEL_WAIT s, default 900) and LIVE_MODEL_STOP stops it after. A model that was
@@ -18,6 +20,8 @@
 #        LIVE_CLAUDE_CREDENTIALS: a Claude test account's .credentials.json, copied into the throwaway's
 #          /home/agent/.claude (never printed; removed with the throwaway).
 #      Neither: "SKIP C chat turn: no model: ..." (a skip, not a failure), so the report says why there was no chat.
+# LIVE_ENV (default ~/.config/kriya-one/release-live.env): settings kept on the release machine, not in this repo (e.g.
+#   its LIVE_MODELS; scripts/release-live.env.example), read when the file is there. The environment still wins.
 # --image: the image the installs use (default <image>/kriya-one:latest for A, the release's for C); a staging tag
 # for a pre-publish run (docs/RELEASING.md "Honest download numbers"), with LIVE_DOCKER_CONFIG: a docker config
 # folder signed in to read it (default: an empty one, so the public pulls are anonymous, as a user's).
@@ -39,7 +43,7 @@ while [ $# -gt 0 ]; do
     --image) IMAGE_ARG=$2; shift 2 ;;
     --index) INDEX=$2; shift 2 ;;
     --port) PORT=$2; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "release-live: unknown option $1 (--help)" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +53,9 @@ DCFG=${LIVE_DOCKER_CONFIG:-$OUT/anon}
 LEDGER="$OUT/pulls.tsv"
 [ -f "$LEDGER" ] || printf '# when\tkind\tref\tstep\n' > "$LEDGER"
 exec > >(tee -a "$OUT/live.log") 2>&1
+LIVE_ENV=${LIVE_ENV:-$HOME/.config/kriya-one/release-live.env}
+# shellcheck disable=SC1090 # the release machine's own settings (LIVE_X=${LIVE_X:-…} lines)
+if [ -f "$LIVE_ENV" ]; then echo "release-live: settings from $LIVE_ENV"; . "$LIVE_ENV"; fi
 
 idf() { node -e 'const j=require(process.argv[1]); const k=process.argv[2]; console.log(Array.isArray(j[k]) ? j[k].join(" ") : (j[k] ?? ""))' "$REPO/release-identity.json" "$1"; }
 OWNER=$(idf image) MIRRORS=$(idf mirrors) REPOURL=$(idf repo)
@@ -66,6 +73,8 @@ ienv() { env HOME="$1/home" KRIYA_DIR="$1/kriya" DOCKER_CONFIG="$DCFG" DISPLAY= 
 redact() { sed -E 's/(setup code[^:]*: )\S+/\1[redacted]/Ig; s/(code=)[A-Za-z0-9-]+/\1[redacted]/g'; }
 health() { for _ in $(seq 120); do curl -fs "http://localhost:$1/healthz" > "$2" 2>/dev/null && grep -q "\"version\":\"$3" "$2" && return 0; sleep 2; done; return 1; }
 trial() { node "$HERE/release-live-trial.mjs" "http://localhost:$1" "$2" "$3" "$4"; }
+# answers URL: the model server at URL answers (URL/health, URL/v1/models or URL/models); prints the one that did.
+answers() { for _p in /health /v1/models /models; do curl -fs -m 5 -o /dev/null "${1%/}$_p" && { echo "${1%/}$_p"; return 0; }; done; return 1; }
 
 # The throwaways made here, and a model started here: removed / stopped at the end, whatever happened.
 MADE=() STARTED_MODEL=0
@@ -149,8 +158,26 @@ fi
 
 if [[ $STEPS == *C* ]]; then
   echo "== C: one real chat turn"
-  if [ -z "${LIVE_MODEL_URL:-}" ] && [ -z "${LIVE_CLAUDE_CREDENTIALS:-}" ]; then
-    skipped "C chat turn: no model: set LIVE_MODEL_URL (a local model, with LIVE_MODEL_START/LIVE_MODEL_STOP to start it for the test and stop it after) or LIVE_CLAUDE_CREDENTIALS (a Claude test account)"
+  # LIVE_MODELS (when no LIVE_MODEL_URL is given): the first that answers; never started.
+  _none=""
+  if [ -z "${LIVE_MODEL_URL:-}" ] && [ -n "${LIVE_MODELS:-}" ]; then
+    _tried=()
+    for _c in $LIVE_MODELS; do
+      _u=${_c%%|*} _n=""; [ "$_u" = "$_c" ] || _n=${_c#*|}
+      _tried+=("$_u")
+      if _h=$(answers "$_u"); then
+        LIVE_MODEL_URL=$_u LIVE_MODEL=$_n LIVE_MODEL_HEALTH=$_h LIVE_MODEL_START=""
+        echo "C the model: $_u (${_n:-its default}), the first of LIVE_MODELS that answers (used as it is, never started or stopped)"
+        break
+      fi
+      echo "C $_u (${_n:-its default}) doesn't answer"
+    done
+    [ -n "${LIVE_MODEL_URL:-}" ] || _none="${_tried[*]}"
+  fi
+  if [ -n "$_none" ]; then
+    skipped "C chat turn: no model of LIVE_MODELS answers ($_none)"
+  elif [ -z "${LIVE_MODEL_URL:-}" ] && [ -z "${LIVE_CLAUDE_CREDENTIALS:-}" ]; then
+    skipped "C chat turn: no model: set LIVE_MODELS (local models to try, the first that answers), LIVE_MODEL_URL (a local model, with LIVE_MODEL_START/LIVE_MODEL_STOP to start it for the test and stop it after) or LIVE_CLAUDE_CREDENTIALS (a Claude test account)"
   else
     C_OK=1
     if [ -n "${LIVE_MODEL_URL:-}" ]; then

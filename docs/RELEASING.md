@@ -80,6 +80,11 @@ A release is not checked until the assistant has answered one message. Step C in
 sets it up, sends "Reply with exactly the words: release check ok" and waits for the assistant's answer
 (`scripts/release-live-trial.mjs`, over HTTP: `/api/chat`, then the chat in `/api/state`). The model, one of:
 
+- **Local models to try** (the default on the release machine): `LIVE_MODELS="URL|MODEL URL|MODEL …"`, in order; the
+  first that answers (`URL/health`, `URL/v1/models` or `URL/models`) is used as it is, and none of them is ever started
+  or stopped. None answering is a SKIP that names them. Keep the list in the release machine's
+  `~/.config/kriya-one/release-live.env` (or `LIVE_ENV=<file>`; `scripts/release-live.env.example`), not in this repo:
+  release-live.sh reads it, and a value given in the environment still wins. `LIVE_MODEL_URL` given wins over it.
 - **A local model** (no account): `LIVE_MODEL_URL` (and `LIVE_MODEL`), as the installer's `--model-url`. When it doesn't
   answer (`LIVE_MODEL_HEALTH`, default `<LIVE_MODEL_URL>/models`), `LIVE_MODEL_START` (a shell command) starts it for the
   test, the script waits up to `LIVE_MODEL_WAIT` seconds (900), and `LIVE_MODEL_STOP` stops it at the end, whatever
@@ -88,7 +93,7 @@ sets it up, sends "Reply with exactly the words: release check ok" and waits for
 - **A Claude test account**: `LIVE_CLAUDE_CREDENTIALS=<its .credentials.json>`, copied into the throwaway's
   `/home/agent/.claude` (removed with it). Never a maintainer's own login.
 
-With neither, C is a **SKIP** with the reason (`SKIP C chat turn: no model: …`), never a silent pass: say it in the
+With none of these, C is a **SKIP** with the reason (`SKIP C chat turn: no model: …`), never a silent pass: say it in the
 report.
 
 ### Honest download numbers

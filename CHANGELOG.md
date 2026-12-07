@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Security
+
+- **Security: VS Code in the browser gets cross-spawn 7.1.1** (CVE-2026-137197, fixed in 7.1.1). The advisory affects
+  Windows only and can't be reached in the Linux image; the image replaces code-server's copy with 7.1.1 the same way
+  as 7.1.0 before, checked against its published checksum, and the build stops if an older copy is left.
+- **tar: 19 High advisories are fixed only in tar 8**, one more than 0.4.14's notes said: CVE-2026-140229 was published
+  after they were written (the 0.4.14 GitHub release already named it). tar stays on 7.5.24, the newest 7.x, until
+  code-server and npm support tar 8; both copies unpack archives as the assistant's own user, never as root.
+
+### Releases
+
+- Two tests no longer depend on the time or the machine's load: the top bar's usage timers run on a fixed clock
+  (they failed in the half hour after midnight India time), and the upload responsiveness check samples the server
+  from a separate process (its own uploads delayed its samples).
+- The release checks' chat turn takes its model from a list (`LIVE_MODELS`, the first that answers, never started),
+  kept on the release machine (`~/.config/kriya-one/release-live.env`; `scripts/release-live.env.example`).
+
 ## 0.4.14 (2026-12-07)
 
 The assistant stays responsive: heavy work runs in a background process and every action has a time limit. File
@@ -51,11 +68,11 @@ on host workers; a Windows installer route without root Docker in WSL.
   is checked against its published checksum, and the image build stops if an old copy is left.
 - **Security: tar 7.5.24** in VS Code in the browser and in the image's npm (both bundled tar 7.5.22, which has known
   High advisories). It is replaced the same way, checked against its published checksum, and the build stops if an
-  old copy is left. **Not everything is fixed yet:** 7.5.24 fixes one of tar's advisories; 18 High and 1 Medium
-  (CVE-2026-140230 to CVE-2026-140252, about unpacking crafted archives) are fixed only in tar 8, a new major version
-  that neither code-server 4.146.0 nor npm (even its newest release) supports yet. Both copies stay on 7.5.24 until
-  they do. They unpack archives as the assistant's own user, never as root: npm when the assistant installs a
-  package (in the command jail), and VS Code in the browser when it installs an extension.
+  old copy is left. **Not everything is fixed yet:** 7.5.24 fixes one of tar's advisories; 19 High and 1 Medium
+  (CVE-2026-140229 and CVE-2026-140230 to CVE-2026-140252, about unpacking crafted archives) are fixed only in tar 8,
+  a new major version that neither code-server 4.146.0 nor npm (even its newest release) supports yet. Both copies
+  stay on 7.5.24 until they do. They unpack archives as the assistant's own user, never as root: npm when the
+  assistant installs a package (in the command jail), and VS Code in the browser when it installs an extension.
 - **Security: VS Code's terminal runs in the command jail**, like the assistant's own commands: it can't read your
   sign-ins, keys or the vault, and writes only the assistant's working folders and /shared. Tasks and debug consoles
   run there too, and the assistant can no longer open a terminal with another shell or change VS Code's settings. In
