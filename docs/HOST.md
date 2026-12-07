@@ -83,6 +83,11 @@ update failed after 10 minutes without the rejoin. A failed machine isn't retrie
 now retries it; a newer Kriya One starts a new rollout). Audit: `host.autoupdate.start`, `.ok`, `.failed`,
 `.resumed`; the master's inbox gets failures only. State: `host-updates.json` beside `host-machines.json`.
 
+The portal serves the last 3 Kriya Host versions (`scripts/portal-copy.sh` keeps the copied `host/<v>/` and the 2
+newest already there, each checked against its SHA256SUMS; `KRIYA_HOST_KEEP` changes the count), so a Kriya One up to
+two releases behind the newest can still update its machines. An older one's machines show "Waiting for the Kriya
+portal" (not a failure) until it is updated.
+
 Windows (`install.ps1 -Portal -Version -Sha256 -CheckToken -Wait`, the same checks with `Get-FileHash`) isn't
 updated automatically yet: the row shows "update by hand" with the command, and Update now runs it as a task job. A
 Kriya Host without task jobs (before 0.4.8) shows the command too.

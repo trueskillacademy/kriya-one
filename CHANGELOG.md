@@ -45,6 +45,8 @@
   from a separate process (its own uploads delayed its samples).
 - The release checks' chat turn takes its model from a list (`LIVE_MODELS`, the first that answers, never started),
   kept on the release machine (`~/.config/kriya-one/release-live.env`; `scripts/release-live.env.example`).
+- The Kriya portal keeps serving the last 3 Kriya Host versions, not only the newest, so a Kriya One that isn't
+  on the newest version can still update the Kriya Host on its machines to its own version.
 
 ## 0.4.14 (2026-12-07)
 
