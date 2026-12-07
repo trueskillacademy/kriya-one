@@ -63,11 +63,12 @@ What to do with a finding:
 | in the image: npm, uv, the Codex CLI | their next release (bump the pinned version); until then, accept with the reason |
 | reachable only on another OS (e.g. Windows-only), or a feature not used | accept with the reason |
 
-Accepted with the reason, as of 0.4.14:
+Accepted with the reason, as of 0.4.15:
 
-- **tar 7.5.24** in the image's npm and in code-server: 18 High and 1 Medium advisories (CVE-2026-140230 to
-  CVE-2026-140252, unpacking crafted archives) are fixed only in tar 8, and neither code-server 4.146.0 nor npm supports
-  tar 8 yet (both declare `^7`). 7.5.24 is the newest 7.x. Both copies run as the assistant's user, never as root.
+- **tar 7.5.24** in the image's npm and in code-server: 19 High and 1 Medium advisories (CVE-2026-140229 and
+  CVE-2026-140230 to CVE-2026-140252, unpacking crafted archives) are fixed only in tar 8, and neither code-server
+  4.146.0 nor npm supports tar 8 yet (both declare `^7`). 7.5.24 is the newest 7.x. Both copies run as the assistant's
+  user, never as root.
   docs/LICENSES-IN-IMAGE.md lists it under "Known security advisories not fixed yet"; move to tar 8 when code-server and
   npm do.
 - linux-libc-dev (kernel headers only; the container runs the host's kernel) and gh 2.45.0 (Ubuntu's package), as in

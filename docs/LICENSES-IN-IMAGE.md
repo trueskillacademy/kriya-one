@@ -64,7 +64,7 @@ Build configuration: `--prefix=/usr --extra-version=3ubuntu5 --toolchain=hardene
 Found by the release's image scan (Trivy; docs/SECURITY-SUPPLY-CHAIN.md) in npm packages the image bundles, with no
 fixed version that the programs bundling them support yet:
 
-- **`tar`** (7.5.24 in the image's npm, 7.5.24 in VS Code in the browser (code-server)): 18 High and 1 Medium advisories about unpacking crafted archives (CVE-2026-140230 to CVE-2026-140252) are fixed only in tar 8.0.0/8.0.2, a new major version that neither code-server 4.146.0 nor npm (even its newest release) supports yet. 7.5.24 is the newest 7.x and fixes one of them; the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). Both copies unpack archives as the assistant's own user, never as root: npm when the assistant installs a package (in the command jail), VS Code in the browser when it installs an extension.
+- **`tar`** (7.5.24 in the image's npm, 7.5.24 in VS Code in the browser (code-server)): 19 High and 1 Medium advisories about unpacking crafted archives (CVE-2026-140229 and CVE-2026-140230 to CVE-2026-140252) are fixed only in tar 8.0.0/8.0.2, a new major version that neither code-server 4.146.0 nor npm (even its newest release) supports yet. 7.5.24 is the newest 7.x and fixes one of them; the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). Both copies unpack archives as the assistant's own user, never as root: npm when the assistant installs a package (in the command jail), VS Code in the browser when it installs an extension.
 
 ## Every Debian package in the image
 

@@ -1,9 +1,9 @@
 {
   "cross-spawn": {
-    "min": "7.1.0",
-    "version": "7.1.0",
-    "sha512": "fcf1d4215d71fe164ba4937c2a6c95d9a6244fca65978463439f539a1c242fff41e0774eb65050da9a2cea207671f551ce91879371d79516bcb1d558acf8c863",
-    "why": "CVE-2026-137198 (High) and CVE-2026-137199 (Critical): code-server 4.146.0 bundles 7.0.6",
+    "min": "7.1.1",
+    "version": "7.1.1",
+    "sha512": "e42d5fe4424f93a319709411996adfbfc4f9568fbd1ff38865338976b4c06659900de31d999c4c403e881c9324be6176e7749a8db0ef27c507272df18e3f6dc8",
+    "why": "CVE-2026-137198 (High) and CVE-2026-137199 (Critical): code-server 4.146.0 bundles 7.0.6; CVE-2026-137197 (Windows only): 7.1.0, fixed in 7.1.1",
     "in": [
       "code-server"
     ]

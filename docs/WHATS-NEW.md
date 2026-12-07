@@ -47,8 +47,8 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
   reach" for anything else.
 - **VS Code's terminal runs in the command jail**: it can't read your sign-ins, keys or the vault.
 - **Patched dependencies** in VS Code in the browser and the image's npm: cross-spawn 7.1.0, undici 7.30.1, ws 8.23.0
-  and tar 7.5.24. tar still has 18 High advisories that only tar 8 fixes; neither VS Code in the browser nor npm
-  supports tar 8 yet (CHANGELOG.md has the details).
+  and tar 7.5.24. tar still has 19 High advisories that only tar 8 fixes (CVE-2026-140229 among them); neither VS Code
+  in the browser nor npm supports tar 8 yet (CHANGELOG.md has the details).
 - The engines can't add MCP servers to the config Kriya writes for them, and Antigravity's config holds no sign-in
   token any more.
 
