@@ -283,7 +283,7 @@ it); the copyright file is authoritative.
 | `libgts-0.7-5t64` | 0.7.6+darcs121130-5.2build1 | `gts` | 0.7.6+darcs121130-5.2build1 | LGPL-2+ |
 | `libgvc6` | 2.42.2-9ubuntu0.1 | `graphviz` | 2.42.2-9ubuntu0.1 | EPL-1.0, MIT, zlib-style, X/MIT |
 | `libgvpr2` | 2.42.2-9ubuntu0.1 | `graphviz` | 2.42.2-9ubuntu0.1 | EPL-1.0, MIT, zlib-style, X/MIT |
-| `libharfbuzz0b` | 8.3.0-2build2 | `harfbuzz` | 8.3.0-2build2 | MIT, Unicode, ISC, Apache-2.0, OFL-1.1, Monotype, CC0-1.0, GPL-3+, … (18) |
+| `libharfbuzz0b` | 8.3.0-2ubuntu0.1 | `harfbuzz` | 8.3.0-2ubuntu0.1 | MIT, Unicode, ISC, Apache-2.0, OFL-1.1, Monotype, CC0-1.0, GPL-3+, … (18) |
 | `libheif-plugin-aomdec` | 1.17.6-1ubuntu4.10 | `libheif` | 1.17.6-1ubuntu4.10 | LGPL-3+, GPL-3+, MIT, BSD-4-clause, BSD-3-clause, BOOST-1.0 |
 | `libheif1` | 1.17.6-1ubuntu4.10 | `libheif` | 1.17.6-1ubuntu4.10 | LGPL-3+, GPL-3+, MIT, BSD-4-clause, BSD-3-clause, BOOST-1.0 |
 | `libhogweed6t64` | 3.9.1-2.2build1.1 | `nettle` | 3.9.1-2.2build1.1 | LGPL-3+, GPL-2+, LGPL-2+, Expat, GPL-3+ with Autoconf exception, public-domain, GPL-2, GAP |
