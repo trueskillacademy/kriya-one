@@ -78,7 +78,9 @@ const hw = (o: Record<string, unknown>) => ({
   token: crypto.randomBytes(24).toString('base64url'), createdAt: ts(0), finishedAt: ts(62), ...o,
 });
 
-export async function startServer(): Promise<Server> {
+/** o.remoteRoot: the job root the workers' folders are under (a real Kriya Host's, for the end-to-end test); o.fakeBox:
+ * false leaves "box" to a real kriya-host (its key is KEY_BOX). */
+export async function startServer(o: { remoteRoot?: string; fakeBox?: boolean } = {}): Promise<Server> {
   const ROOT = tmpDir('kriya-host-timeline-');
   const HOME = path.join(ROOT, 'agent');
   const PORT = await freePort(2);
@@ -93,10 +95,13 @@ export async function startServer(): Promise<Server> {
   const lp = path.join(HOME, '.one', 'hosts', 'agents', '_launchpad');
   fs.mkdirSync(lp, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(lp, 'host-machines.json'), JSON.stringify({ machines: [mk('box', KEY_BOX), mk('oldbox', KEY_OLD)], codes: [] }));
+  // No Kriya Host updates here (KH1): a real kriya-host of this tree reports a test version.
+  fs.writeFileSync(path.join(HOME, '.one', 'hosts', 'settings.json'), JSON.stringify({ autoUpdateHost: false }));
+  const rf = (name: string) => path.posix.join(o.remoteRoot ?? '/home/u/kriya-jobs', name);
   fs.writeFileSync(path.join(lp, 'host-workers.json'), JSON.stringify({
     workers: [
-      hw({ id: 'hwdone01', name: 'vllm-setup', sessionId: S1, token: HW_TOKEN, result: { status: 'done', summary: `vLLM serves qwen on :8000 (key ${SECRET_VALUE})`, verification: 'curl', outputs: [] } }),
-      hw({ id: 'hwlive01', name: 'still-going', sessionId: S2, status: 'idle', finishedAt: null }),
+      hw({ id: 'hwdone01', name: 'vllm-setup', remoteFolder: rf('vllm-1'), sessionId: S1, token: HW_TOKEN, result: { status: 'done', summary: `vLLM serves qwen on :8000 (key ${SECRET_VALUE})`, verification: 'curl', outputs: [] } }),
+      hw({ id: 'hwlive01', name: 'still-going', remoteFolder: rf('live-1'), sessionId: S2, status: 'idle', finishedAt: null }),
       hw({ id: 'hwtask01', name: 'gpu-check', status: 'failed', kind: 'task', script: 'nvidia-smi --query-gpu=name --format=csv\necho done', timeoutS: 600, taskStarted: true, sessionId: crypto.randomUUID(), task: 'Task job: check the GPU', finishedAt: ts(9),
         result: { status: 'failed', summary: 'Task job exit code 3. The end of its output:\nname\nNVIDIA GB10\nerror: driver mismatch', verification: 'kriya-host on box reported exit code 3', outputs: [] } }),
       hw({ id: 'hwold001', name: 'on-old-box', machine: 'oldbox', sessionId: crypto.randomUUID(), result: { status: 'done', summary: 'Done on oldbox', verification: '', outputs: [] } }),
@@ -192,7 +197,7 @@ export async function startServer(): Promise<Server> {
   box.sessions.set('hwlive01', { sid: S2, data: SESSION_DONE.split('\n').slice(0, 5).join('\n') + '\n' });
   box.sessions.set('hwother1', { sid: SX, data: user(0, 'another agent’s session') + '\n' });
   const oldbox = fake('oldbox', KEY_OLD, null);
-  await box.connect();
+  if (o.fakeBox !== false) await box.connect();
   await oldbox.connect();
 
   return {
