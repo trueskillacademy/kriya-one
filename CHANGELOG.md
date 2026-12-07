@@ -27,6 +27,13 @@ its whole session can be read as a transcript; Kriya Host updates itself along w
   files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
   assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
 
+### Canvas: deleting items and their files
+
+- **The assistant can delete a canvas item and its files, or files in your workspace, only with your approval.** The
+  card says what goes (folder, file count, size, the first files) and what stays; you can untick files. Deleted
+  things go to **Recently deleted** (⋯ menu) for 7 days and can be restored. Memory, settings, the assistant's state,
+  tools and anything outside the workspace folders can't be deleted this way. In the panel: ⋯ on an item → Delete….
+
 ### Kriya Host updates itself
 
 - **Kriya Host on your machines now updates itself along with Kriya One.** Settings → Devices → Machines → **Keep
