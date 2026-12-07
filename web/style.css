@@ -1349,3 +1349,30 @@ body.review .review-dock {
 .trash-meta { font-size: 12.5px; color: var(--ts-text-muted); }
 .trash-row button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .trash-row button .icon { width: 14px; height: 14px; }
+
+/* LRN1 (0.4.15): Memory → Learnings (web/app/memory.js), and the notes a worker got (web/app/workers.js). */
+.lrn-view { gap: 10px; }
+.lrn-settings { gap: 12px; flex-wrap: wrap; align-items: center; }
+.lrn-settings label { display: inline-flex; align-items: center; gap: 6px; }
+.lrn-settings select, .lrn-max { min-height: 32px; padding: 0 8px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface); color: var(--ts-text); }
+.lrn-max { width: 4.5em; }
+.lrn-filter { width: 100%; }
+.lrn-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 120px; padding-right: 2px; }
+.lrn-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm); background: var(--ts-surface); }
+.lrn-row.pinned { border-color: var(--ts-primary); box-shadow: inset 3px 0 0 var(--ts-primary); }
+.lrn-row.untrusted, .lrn-row.suspicious:not(.pinned) { box-shadow: inset 3px 0 0 var(--ts-warning); }
+.lrn-row.hidden .lrn-text { color: var(--ts-text-muted); }
+.lrn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.lrn-text { font-size: 14px; line-height: 1.45; color: var(--ts-text); overflow-wrap: anywhere; }
+.lrn-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lrn-badge, .lrn-tag { font-size: 11.5px; padding: 1px 8px; border-radius: var(--ts-radius-full); border: 1px solid var(--ts-border); color: var(--ts-text-muted); }
+.lrn-badge.pin { color: var(--ts-primary); border-color: color-mix(in srgb, var(--ts-primary) 45%, transparent); font-weight: 600; }
+.lrn-tag { font-family: var(--mono); }
+.lrn-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; color: var(--ts-text-muted); }
+.lrn-meta .who { font-weight: 600; color: var(--ts-text); }
+.lrn-task { overflow-wrap: anywhere; }
+.lrn-why { color: var(--ts-text-muted); font-style: italic; }
+.lrn-actions { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+@media (max-width: 640px) { .lrn-row { flex-direction: column; } .lrn-actions { flex-direction: row; } }
+.wk-learnings ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.wk-learnings .lrn-src { color: var(--ts-text-muted); font-size: 12px; }
