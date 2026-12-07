@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Workers
+
+- **A worker can stop the servers it started.** In the command jail, `kill`, `pkill` and `killall` can't reach a
+  process started by an earlier command; when they are refused they now say to use
+  `/opt/upa/jail/kriya-jail stop PID` (or `stop :PORT`), which stops only the jailed processes of the same session.
+  A worker's background processes end when it finishes or is stopped, the assistant's own at compaction or clear,
+  and a sweep every 30 minutes ends jailed processes left by sessions that are gone (after 6 hours).
+- JAIL3 (from the guardrail audit of 7 Dec): a worker's browser screenshot comes back inline, with a copy in its own
+  folder (`.screenshots/`), since the browser's folder (the profile with your logins) stays closed to workers; a
+  worker gets only the tools its kind of job needs (coding: web browser and file search; research: web browser;
+  Gmail, the phone and the desktop only when named), editable in Settings → Assistant → Engines → Workers use by
+  default → Tools workers get; ⋯ → Workers → Transcript shows a worker's whole session read-only, with denials and
+  failures marked and secrets redacted, and the assistant reads it with `worker_transcript`.
+
 ### Security
 
 - **Security: VS Code in the browser gets cross-spawn 7.1.1** (CVE-2026-137197, fixed in 7.1.1). The advisory affects

@@ -16,12 +16,13 @@ import * as limits from './limits.ts';
 import { localLlm } from './local.ts';
 import { localLabel, NO_LLM } from './localproto.ts';
 import { workerHarness, workerService as oneWorkerService } from './onemodels.ts';
-import { engineDefault, workerDefault, type TaskKind } from './engineregistry.ts';
+import { defaultWorkerTools, engineDefault, workerDefault, type TaskKind } from './engineregistry.ts';
 import * as oss from './ossengines.ts';
 import type { SessionSpec } from './session.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
-import { listTools, mcpServersFor, workerDefaultTools } from './tools.ts';
+import { listTools, mcpServersFor, readSecrets } from './tools.ts';
+import { readPage, redactor } from './workertranscript.ts';
 import { selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
@@ -110,6 +111,22 @@ export function workerView(w: Worker) {
   };
 }
 
+/**
+ * JAIL3 (d): a page of a worker's transcript, redacted (workertranscript.ts): the values of the user's secrets and of
+ * every session's token, then the shapes of keys and passwords. Only the master and the user's panel read it.
+ */
+export function workerTranscript(idOrName: string, o: { offset?: number; limit?: number; only?: 'all' | 'tools' | 'problems'; full?: boolean } = {}) {
+  const w = getWorker(idOrName);
+  const s = session(w);
+  const known = [...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)];
+  const redact = redactor(known);
+  if (!s.transcriptFile) {
+    return { worker: w.name, harness: harnessOf(w), file: null, total: 0, offset: 0, next: null, counts: { tools: 0, results: 0, denied: 0, errors: 0 }, entries: [], note: `No transcript here: ${harnessInfo(w.harness).label} keeps its own session log; get_worker({screen: true}) shows its terminal.` };
+  }
+  const page = readPage(s.transcriptFile(w.folder), { ...o, redact });
+  return { worker: w.name, harness: harnessOf(w), ...page, file: page.file ? redact(page.file) : null };
+}
+
 export const workersView = () => store.state.workers.slice(-50).reverse().map(workerView);
 const publish = () => bus.publish({ type: 'workers', workers: workersView() });
 
@@ -175,13 +192,13 @@ function setStatus(w: Worker, status: Worker['status']) {
 
 function spec(w: Worker): SessionSpec {
   // An untrusted worker (guard.ts): no shell, no web fetches, writes only in its folder, its tools told so.
-  if (w.untrusted) return untrustedSpec(w, { label: `worker ${w.name}`, cwd: w.folder, model: w.model, effort: w.effort, mcpServers: mcpServersFor(session(w).token, w.tools), allowTools: [], addDirs: [], appendSystemPrompt: workerInstructions(harnessOf(w), workerRules()) });
+  if (w.untrusted) return untrustedSpec(w, { label: `worker ${w.name}`, cwd: w.folder, model: w.model, effort: w.effort, mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }), allowTools: [], addDirs: [], appendSystemPrompt: workerInstructions(harnessOf(w), workerRules()) });
   return {
     label: `worker ${w.name}`,
     cwd: w.folder,
     model: w.model,
     effort: w.effort,
-    mcpServers: mcpServersFor(session(w).token, w.tools),
+    mcpServers: mcpServersFor(session(w).token, w.tools, { workerFolder: w.folder }),
     allowTools: [],
     addDirs: w.extraDirs,
     appendSystemPrompt: workerInstructions(harnessOf(w), w.engine && w.tools.includes('code-graph') && w.harness !== 'local' ? `${workerRules(w.tools)}\n\n${oss.GORTEX_LINE}` : workerRules(w.tools)),
@@ -282,7 +299,7 @@ export function spawnWorker(a: SpawnArgs) {
     // Codex, Antigravity: their own default model unless one is named.
     model: model || (harness === 'claude' ? config.workerModel : ownModel || (harness === 'local' ? llm!.model : '')),
     effort: a.effort || config.workerEffort,
-    tools: codeGraphOnlyInSelected(a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools()), folder),
+    tools: codeGraphOnlyInSelected(a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a), folder),
     ...(a.untrusted ? { untrusted: true } : {}),
     ...(harness !== 'claude' ? { harness } : {}),
     ...(llm && llmService ? { llmService: llm.id } : {}),
@@ -305,6 +322,13 @@ export function spawnWorker(a: SpawnArgs) {
   void pump(w.id);
   return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}) };
 }
+
+/**
+ * JAIL3 (c), least privilege: the tools the master named (exactly those, as before), else the defaults for the kind of
+ * task (given, or guessed from the brief as the engine default is): engineregistry.ts kindTools, Settings → Assistant →
+ * Engines → Workers use by default. gmail, android-device and desktop only when named.
+ */
+const toolsFor = (a: SpawnArgs) => a.tools ?? defaultWorkerTools(a.kind, `${a.name} ${a.task}`);
 
 /**
  * gortex indexes only the repos the user selected (0.4.14, the founder's decision): a worker whose folder is not in one
@@ -332,7 +356,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   const harness: HarnessName = e.harness === 'claude' ? 'local' : e.harness;
   // gortex comes pre-configured on Codex, OpenCode, Pi and Qwen Code engines: the code graph is in their tools, and the folder is
   // tracked when it is a git repo (the graph answers for it).
-  let tools = a.untrusted ? untrustedTools(a.tools ?? workerDefaultTools()) : (a.tools ?? workerDefaultTools());
+  let tools = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
   tools = codeGraphOnlyInSelected(tools, folder);
   const w: Worker = {

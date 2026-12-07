@@ -29,6 +29,8 @@ export interface HarnessSession {
   runTurn(spec: SessionSpec, prompt: string | null, opts?: { onEvent?: (e: TranscriptEvent) => void; timeoutMs?: number }): Promise<TurnResult>;
   /** Context and usage as the harness reports them; a field it lacks is absent (unknown). */
   status(): StatusFile | null;
+  /** JAIL3 (d): its Claude Code transcript file (Claude Code and the local model only; other harnesses keep their own). */
+  transcriptFile?(cwd: string): string;
   view(): Promise<SessionView>;
   screen(lines?: number): Promise<string>;
   interrupt(): Promise<void>;

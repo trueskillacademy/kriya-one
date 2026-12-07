@@ -821,10 +821,17 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (action === 'version') return (canvas.setVersion(id, Number(b.n)), json(res, 200, { ok: true }));
   }
 
-  m = p.match(/^\/api\/workers\/([\w-]+)\/(screen|message|stop)$/);
+  m = p.match(/^\/api\/workers\/([\w-]+)\/(screen|transcript|message|stop)$/);
   if (m) {
     const [, id, action] = m;
     if (action === 'screen') return json(res, 200, { screen: await workers.workerScreen(id) });
+    // JAIL3 (d): the Workers view's Transcript, read-only (the user's panel; workers' tokens never reach /api/workers).
+    if (action === 'transcript') {
+      const q = url.searchParams;
+      const num = (k: string) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+      const only = q.get('only');
+      return json(res, 200, workers.workerTranscript(id, { offset: num('offset'), limit: num('limit'), only: only === 'tools' || only === 'problems' ? only : 'all', full: q.get('full') === '1' }));
+    }
     if (method !== 'POST') throw new HttpError(405, 'POST');
     if (action === 'message') return json(res, 200, workers.messageWorker(id, String((await readJson(req)).text ?? ''), 'user'));
     if (action === 'stop') return json(res, 200, await workers.stopWorker(id));

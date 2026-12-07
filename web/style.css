@@ -755,6 +755,35 @@ body.booting > * { visibility: hidden; }
 .wk-screen h4::before { content: '$ '; color: var(--ts-link); }
 /* Its own scroll box of a fixed height: new output never moves the page. */
 .wk-screen .term-box { height: clamp(240px, 44vh, 560px); }
+/* JAIL3 (d): Screen | Transcript (own workers), and the Transcript: one step per row, denials and failures stand out. */
+.wk-screen-head { justify-content: space-between; align-items: center; gap: 8px; }
+.wk-screen-box[hidden], .wk-tx-pane[hidden], .wk-tx-pane [hidden] { display: none !important; }
+.wk-tx-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.wk-tx-bar { flex-wrap: wrap; align-items: center; gap: 8px; }
+.wk-tx-counts { flex: 1; min-width: 12em; font-variant-numeric: tabular-nums; }
+.wk-tx {
+  list-style: none; margin: 0; padding: 0; height: clamp(240px, 52vh, 640px); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 8px); background: var(--ts-surface);
+  display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); align-content: start;
+}
+.wk-tx-step {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; column-gap: 10px; padding: 6px 10px;
+  border-bottom: 1px solid var(--ts-border); border-left: 3px solid transparent; font-size: 12.5px; line-height: 1.5;
+}
+.wk-tx-when { font: 400 11.5px/1.6 var(--ts-font-mono); color: var(--ts-text-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wk-tx-kind { font: 600 11px/1.7 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .03em; color: var(--ts-text-muted); white-space: nowrap; }
+.wk-tx-body { min-width: 0; display: grid; gap: 2px; }
+.wk-tx-name { justify-self: start; font-size: 12px; }
+.wk-tx-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/1.5 var(--ts-font-mono); color: var(--ts-text); max-height: 22em; overflow: auto; }
+.wk-tx-body details > summary { cursor: pointer; font: 400 12px/1.5 var(--ts-font-mono); color: var(--ts-text); overflow-wrap: anywhere; }
+.wk-tx-step[data-kind="tool"] { border-left-color: var(--ts-link); }
+.wk-tx-step[data-kind="tool"] .wk-tx-kind { color: var(--ts-link); }
+.wk-tx-step[data-kind="result"] .wk-tx-text { color: var(--ts-text-muted); }
+.wk-tx-step[data-kind="user"] { background: color-mix(in srgb, var(--ts-link) 6%, transparent); }
+.wk-tx-step[data-kind="denied"] { border-left-color: var(--ts-danger); background: var(--ts-danger-bg); }
+.wk-tx-step[data-kind="denied"] .wk-tx-kind { color: var(--ts-danger); }
+.wk-tx-step[data-kind="error"] { border-left-color: var(--ts-warning); background: var(--ts-warning-bg); }
+.wk-tx-step[data-kind="error"] .wk-tx-kind { color: var(--ts-warning); }
 @keyframes wk-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
 @keyframes wk-in { from { opacity: 0; transform: translateX(10px); } }
 @keyframes wk-out { from { opacity: 0; transform: translateX(-10px); } }

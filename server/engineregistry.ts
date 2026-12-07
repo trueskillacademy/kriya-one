@@ -8,6 +8,7 @@ import * as engineInstall from './engineinstall.ts';
 import { oneHostLink } from './onehostlink.ts';
 import * as oss from './ossengines.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { installedOf, listTools } from './tools.ts';
 import { rateLimits, type RateLimits } from './usage.ts';
 
 // Kriya One's engine registry (0.4.5, N2b/N2/N2c/N2d/N9): what is installed and signed in INSIDE the container (Claude
@@ -19,7 +20,8 @@ import { rateLimits, type RateLimits } from './usage.ts';
 // an engine's CLI, a sign-in or sign-out, or when asked; the state view never waits for a check.
 // Its settings live in $UPA_HOME/.one/engines.json: workerDefaults (per task kind), engineDefaults (0.4.7: the model and
 // effort a worker on an engine gets when the master names none) and nudgeAfter (the soft guard that keeps the main agent
-// free: delegateguard.ts).
+// free: delegateguard.ts), and (JAIL3 c) workerTools: the tools a worker gets by default per kind of task (absent: the
+// built-in KIND_TOOLS).
 
 export type EngineId = engines.EngineId;
 export const TASK_KINDS = ['coding', 'research', 'images', 'mechanical'] as const;
@@ -29,6 +31,21 @@ export type TaskKind = (typeof TASK_KINDS)[number];
 export type WorkerDefault = { engine: EngineId | string; model: string; effort?: string };
 /** Is this a worker default's engine: one of the four, or an open-source engine there is? */
 const workerEngine = (e: unknown): e is string => engines.isEngine(e) || (typeof e === 'string' && !!oss.get(e));
+/**
+ * JAIL3 (c), least privilege: the tools a worker gets when the master names none, per kind of task. The user edits them
+ * (Settings → Assistant → Engines → Workers use by default); a kind they never saved uses this. gmail, android-device
+ * and desktop are in no kind's list: a worker gets them only when the master names them (or the user adds them).
+ * code-graph and web-devtools count only where they are on (installed, a selected repo, the setting).
+ */
+export const KIND_TOOLS: Record<TaskKind, string[]> = {
+  coding: ['web-browser', 'file-search', 'code-graph', 'web-devtools'],
+  research: ['web-browser'],
+  images: [],
+  mechanical: [],
+};
+/** Tools that reach the user's own accounts and devices: never a default, only by name. */
+export const BY_NAME_ONLY = ['gmail', 'android-device', 'desktop'];
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** What a worker on an engine runs with when the master names no model or effort (Settings → Engines, an engine opened). */
 export type EngineDefault = { model: string; effort: string };
 export type Quota = { line: string; leftPct: number | null; resetsAt: string | null };
@@ -50,7 +67,7 @@ export type EngineRecord = {
   cli?: engineInstall.CliStatus;
 };
 /** autoCompactPct / autoCompactWorkerPct (0.4.9 R16): absent, the env var's (autocompact.ts); 0 off, else 30–95. */
-type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; nudgeAfter: number; autoCompactPct?: number; autoCompactWorkerPct?: number };
+type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; workerTools: Partial<Record<TaskKind, string[]>>; nudgeAfter: number; autoCompactPct?: number; autoCompactWorkerPct?: number };
 type Deps = {
   read: <T>(name: string) => T | null;
   write: (name: string, data: unknown) => void;
@@ -83,7 +100,7 @@ export const GOOD_FOR: Record<EngineId, string> = {
 const KIND_TEXT: Record<TaskKind, string> = { coding: 'coding (apps, games, scripts)', research: 'research and reports', images: 'images', mechanical: 'mechanical jobs' };
 
 let deps: Deps | null = null;
-let conf: Conf = { workerDefaults: {}, engineDefaults: {}, nudgeAfter: NUDGE_DEFAULT };
+let conf: Conf = { workerDefaults: {}, engineDefaults: {}, workerTools: {}, nudgeAfter: NUDGE_DEFAULT };
 let records: EngineRecord[] = [];
 /** Tests and the prompt-size fixtures (test/promptrender.ts): the engines as if checked. */
 export const _setRecords = (r: EngineRecord[]) => void (records = r);
@@ -111,10 +128,15 @@ function cleanConf(raw: Partial<Conf> | null): Conf {
     const effort = typeof v.effort === 'string' && EFFORTS.includes(v.effort) ? v.effort : '';
     if (model || effort) ed[id] = { model, effort };
   }
+  const wt: Partial<Record<TaskKind, string[]>> = {};
+  for (const k of TASK_KINDS) {
+    const v = raw?.workerTools?.[k];
+    if (Array.isArray(v)) wt[k] = [...new Set(v.filter((x): x is string => typeof x === 'string' && SLUG_RE.test(x)))];
+  }
   const n = Number(raw?.nudgeAfter);
   const m = compactPct(raw?.autoCompactPct);
   const w = compactPct(raw?.autoCompactWorkerPct);
-  return { workerDefaults: d, engineDefaults: ed, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT, ...(m !== null ? { autoCompactPct: m } : {}), ...(w !== null ? { autoCompactWorkerPct: w } : {}) };
+  return { workerDefaults: d, engineDefaults: ed, workerTools: wt, nudgeAfter: Number.isInteger(n) && n >= 0 && n <= 200 ? n : NUDGE_DEFAULT, ...(m !== null ? { autoCompactPct: m } : {}), ...(w !== null ? { autoCompactWorkerPct: w } : {}) };
 }
 
 /** An auto-compaction threshold: 0 (off) or a whole 30–95; anything else is null. */
@@ -152,8 +174,8 @@ export const nudgeAfter = () => (deps ? conf.nudgeAfter : 0);
  * effort} | null}, nudgeAfter? } (a partial change). A Local model's workers keep the model of Models & services: only
  * its effort is kept.
  */
-export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; nudgeAfter?: unknown; autoCompactPct?: unknown; autoCompactWorkerPct?: unknown }) {
-  const next: Conf = { ...conf, workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults } };
+export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unknown; workerTools?: unknown; nudgeAfter?: unknown; autoCompactPct?: unknown; autoCompactWorkerPct?: unknown }) {
+  const next: Conf = { ...conf, workerDefaults: { ...conf.workerDefaults }, engineDefaults: { ...conf.engineDefaults }, workerTools: { ...conf.workerTools } };
   if (b.workerDefaults !== undefined) {
     if (!b.workerDefaults || typeof b.workerDefaults !== 'object') throw new RegistryError('workerDefaults is { coding|research|images|mechanical: { engine, model, effort? } | null }');
     for (const [k, v] of Object.entries(b.workerDefaults as Record<string, unknown>)) {
@@ -183,6 +205,22 @@ export function setSettings(b: { workerDefaults?: unknown; engineDefaults?: unkn
       if (effort && !EFFORTS.includes(effort)) throw new RegistryError(`effort is one of ${EFFORTS.join(', ')}`);
       if (v === null || (!model && !effort)) delete next.engineDefaults[id];
       else next.engineDefaults[id] = { model, effort };
+    }
+  }
+  // JAIL3 (c): { kind: [tool slugs] | null } (null: back to the built-in list). A slug not installed is kept (it may be
+  // installed later) and skipped at spawn.
+  if (b.workerTools !== undefined) {
+    if (!b.workerTools || typeof b.workerTools !== 'object' || Array.isArray(b.workerTools)) throw new RegistryError('workerTools is { coding|research|images|mechanical: [tool slugs] | null }');
+    for (const [k, v] of Object.entries(b.workerTools as Record<string, unknown>)) {
+      if (!TASK_KINDS.includes(k as TaskKind)) throw new RegistryError(`the task kinds are ${TASK_KINDS.join(', ')}`);
+      if (v === null) {
+        delete next.workerTools[k as TaskKind];
+        continue;
+      }
+      if (!Array.isArray(v)) throw new RegistryError(`the tools for ${k} are a list of tool slugs, or null for the built-in ones`);
+      const bad = v.find((x) => typeof x !== 'string' || !SLUG_RE.test(x));
+      if (bad !== undefined) throw new RegistryError(`"${String(bad)}" is not a tool slug (lowercase letters, digits and dashes)`);
+      next.workerTools[k as TaskKind] = [...new Set(v as string[])];
     }
   }
   if (b.nudgeAfter !== undefined) {
@@ -230,6 +268,26 @@ export function workerDefault(kind: TaskKind | undefined, text: string): { engin
   // An open-source engine (EN1): spawn_worker checks it is ready (and skips it when not).
   if (r && (r.signedIn === false || !r.available)) return { ...d, kind: k, skipped: `the default for ${k} is ${r.label}, which is not signed in here` };
   return { ...d, kind: k };
+}
+
+/** JAIL3 (c): the tools a worker of this kind gets when the master names none (the user's list, else KIND_TOOLS). */
+export const kindTools = (kind: TaskKind): string[] => conf.workerTools[kind] ?? KIND_TOOLS[kind];
+
+/** A worker's default tools for its kind (given, or guessed from the brief): those of the list installed here. */
+export function defaultWorkerTools(kind: TaskKind | undefined, text: string): string[] {
+  const k = kind && TASK_KINDS.includes(kind) ? kind : guessKind(text);
+  return installedOf(kindTools(k));
+}
+
+/** What Settings shows: the built-in lists, the user's, what each kind gets now, and the tools a worker can have. */
+export function workerToolsView() {
+  return {
+    builtin: KIND_TOOLS,
+    saved: conf.workerTools,
+    effective: Object.fromEntries(TASK_KINDS.map((k) => [k, installedOf(kindTools(k))])) as Record<TaskKind, string[]>,
+    byNameOnly: BY_NAME_ONLY,
+    available: listTools().filter((t) => !t.error && t.mcp).map((t) => ({ slug: t.slug, name: t.name, workers: !!t.workers, byNameOnly: BY_NAME_ONLY.includes(t.slug) })),
+  };
 }
 
 /** The model and effort a worker on this engine gets when the master names none (Kriya One only). */
@@ -502,6 +560,15 @@ registerOneSetting({
   approval: 'ask',
   get: () => (deps ? conf.workerDefaults : undefined),
   set: (v) => (setSettings({ workerDefaults: v }), { note: 'spawn_worker uses them when no harness is given (an effort you pass still wins)' }),
+});
+registerOneSetting({
+  key: 'engines.workerTools',
+  category: 'assistant',
+  title: 'Tools workers get by default (per kind of task)',
+  shape: '{ coding|research|images|mechanical: [tool slugs] | null } (null: the built-in list: coding web-browser, file-search, code-graph, web-devtools; research web-browser; images and mechanical none). gmail, android-device and desktop are best named per worker instead',
+  approval: 'ask',
+  get: () => (deps ? conf.workerTools : undefined),
+  set: (v) => (setSettings({ workerTools: v }), { note: 'spawn_worker uses them when no tools are given (a tools list you pass still wins)' }),
 });
 registerOneSetting({
   key: 'engines.engineDefaults',

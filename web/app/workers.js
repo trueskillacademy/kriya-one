@@ -13,6 +13,7 @@ import { $body, fileLink, h, md, time, toast } from '/ui/app/dom.js';
 import { registerPainter } from '/ui/app/render.js';
 import { S } from '/ui/app/state.js';
 import { termBox, termPoller } from '/ui/app/terminal.js';
+import { transcriptPanel } from '/ui/app/transcriptview.js';
 
 // ---------------- workers ----------------
 
@@ -511,6 +512,9 @@ function workerPane(e0) {
   const host = e0.kind === 'host';
   const id = e0.id;
   let full = null; // a host worker's full view, once fetched
+  let tx = null; // the Transcript panel (own workers)
+  let showTx = false;
+  let txAt = 0;
   const info = h('div', { class: 'detail-info' });
   const box = termBox(`${e0.w.name}: its screen`);
   const backBtn = backButton();
@@ -518,7 +522,16 @@ function workerPane(e0) {
     h('div', { class: 'wk-back-bar' }, backBtn),
     info,
     messageForm(host ? `Message ${e0.w.name} on the host…` : `Message ${e0.w.name}…`, host ? `/api/host-workers/${id}/message` : `/api/workers/${id}/message`),
-    h('div', { class: 'wk-screen' }, h('h4', {}, 'Screen'), box.el));
+    host ? h('div', { class: 'wk-screen' }, h('h4', {}, 'Screen'), box.el) : screenOrTranscript());
+  // JAIL3 (d): this agent's own workers have a read-only Transcript beside the Screen (transcriptview.js).
+  function screenOrTranscript() {
+    tx = transcriptPanel(id, e0.w.name);
+    const screen = h('div', { class: 'wk-screen-box' }, box.el);
+    tx.el.hidden = true;
+    const seg = segmented({ label: 'Show', value: 'screen', size: 'sm', attrs: { class: 'wk-view-switch' }, options: [{ value: 'screen', label: 'Screen', icon: 'terminal' }, { value: 'transcript', label: 'Transcript', icon: 'logs' }],
+      onChange: (v) => { showTx = v === 'transcript'; screen.hidden = showTx; tx.el.hidden = !showTx; if (showTx) void tx.refresh(); } });
+    return h('div', { class: 'wk-screen' }, h('div', { class: 'row wk-screen-head' }, h('h4', {}, 'Session'), seg), screen, tx.el);
+  }
   const fill = (w) => {
     el.dataset.state = bucket({ kind: e0.kind, w });
     sections(info, [
@@ -542,7 +555,11 @@ function workerPane(e0) {
         fill(w);
         return screen ?? '';
       }
-    : async () => (await api(`/api/workers/${id}/screen`).catch(() => null))?.screen ?? null);
+    : async () => {
+        // The Transcript, while it shows: again every 6 s.
+        if (showTx && Date.now() - txAt > 6000) (txAt = Date.now()), void tx.refresh();
+        return (await api(`/api/workers/${id}/screen`).catch(() => null))?.screen ?? null;
+      });
   // The list's row is the short view of a host worker: laid over the full one, so the brief stays.
   return { el, poll, box, back: backBtn, update: (e) => fill(host && full ? { ...full, ...e.w } : e.w) };
 }

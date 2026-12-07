@@ -143,8 +143,10 @@ export function stdioEntry(t: Tool, token: string, secrets = readSecrets()): { c
 /**
  * MCP server entries for a session: each selected tool's stdio server, with the session's token so the tool can
  * drive the canvas, and the secrets it declares. `which` = 'all' for the master, a list of slugs for a worker.
+ * JAIL3 (b): a worker's tool servers are told so (UPA_CALLER=worker) and get its folder (UPA_WORKER_FOLDER): the web
+ * browser saves a worker's screenshot there, since the browser's own folder is private to workers.
  */
-export function mcpServersFor(token: string, which: 'all' | string[]): Record<string, Record<string, unknown>> {
+export function mcpServersFor(token: string, which: 'all' | string[], worker?: { workerFolder: string }): Record<string, Record<string, unknown>> {
   const secrets = readSecrets();
   const out: Record<string, Record<string, unknown>> = {};
   for (const t of tools) {
@@ -152,13 +154,21 @@ export function mcpServersFor(token: string, which: 'all' | string[]): Record<st
     if (which === 'all' && t.master === false) continue;
     const e = stdioEntry(t, token, secrets);
     if (!e) continue;
+    if (worker) e.env = { ...e.env, UPA_CALLER: 'worker', UPA_WORKER_FOLDER: worker.workerFolder };
     out[t.slug] = { type: 'stdio', ...e };
   }
   return out;
 }
 
-/** Tools workers get by default (manifest "workers": true). */
+/**
+ * Every tool marked for workers (manifest "workers": true). Until JAIL3 (c) every worker got all of them; now a worker's
+ * default is its kind of task's list (engineregistry.ts kindTools). Automations still use this when their brief
+ * names no tools (a mail triage set up before needs gmail).
+ */
 export const workerDefaultTools = () => tools.filter((t) => !t.error && t.workers && t.mcp).map((t) => t.slug);
+
+/** The slugs of a list that are installed here as a tool with an MCP server (others are skipped), in the list's order. */
+export const installedOf = (slugs: string[]) => slugs.filter((s, i) => slugs.indexOf(s) === i && tools.some((t) => t.slug === s && !t.error && t.mcp));
 
 export function toolSummary(t: Tool) {
   const secrets = readSecrets();

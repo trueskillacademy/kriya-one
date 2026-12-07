@@ -210,6 +210,11 @@ export class Session {
     return readJson<StatusFile>(path.join(this.dir, 'status.json'))?.data ?? null;
   }
 
+  /** JAIL3 (d): where this session's Claude Code transcript is (its own Claude Code home for a local one). */
+  transcriptFile(cwd: string): string {
+    return transcriptPath(cwd, this.record.sessionId, this.configDir);
+  }
+
   // Hooks for a variant on another model (local.ts): its env, its Claude Code home, a step before claude starts.
   protected harnessEnv(_spec: SessionSpec): Record<string, string> {
     return {};
