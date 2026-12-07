@@ -54,6 +54,7 @@ import * as phoneLink from './phonelink.ts';
 import { refuseUpgrade } from './ws.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
+import { shotFile } from './workertimeline.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
 import * as vscode from './vscode.ts';
 import * as shortcuts from './shortcuts.ts';
@@ -821,6 +822,17 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     if (action === 'version') return (canvas.setVersion(id, Number(b.n)), json(res, 200, { ok: true }));
   }
 
+  // WT1: "How it was done" (⋯ → Workers → a worker), the panel's: the timeline, and a screenshot's copy in the worker's
+  // folder (.screenshots/shot-*.png only, no links: workertimeline.ts shotFile) for its thumbnail.
+  m = p.match(/^\/api\/workers\/([\w-]+)\/(timeline|shot\/[\w.-]+)$/);
+  if (m && method === 'GET') {
+    const [, id, what] = m as unknown as [string, string, string];
+    if (what === 'timeline') return json(res, 200, workers.workerTimeline(id));
+    const f = shotFile(workers.getWorker(id).folder, what.slice(5));
+    if (!f) throw new HttpError(404, 'no such screenshot');
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff' });
+    return void res.end(fs.readFileSync(f));
+  }
   m = p.match(/^\/api\/workers\/([\w-]+)\/(screen|transcript|message|stop)$/);
   if (m) {
     const [, id, action] = m;

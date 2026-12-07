@@ -16,7 +16,7 @@ export type Counts = { tools: number; results: number; denied: number; errors: n
 const SUMMARY_CHARS = 400;
 const FULL_CHARS = 8000;
 // What Claude Code's permission rules, the jail (EACCES, EPERM) and the sandbox answer when they refuse.
-const DENIED = /denied by your permission settings|permission to use .* (has been|was) denied|permission denied|operation not permitted|EACCES|EPERM|not allowed|refused by the jail|kriya-jail: (blocked|refused)|blocked by (the )?(guard|jail)|isn't available to a worker/i;
+export const DENIED = /denied by your permission settings|permission to use .* (has been|was) denied|permission denied|operation not permitted|EACCES|EPERM|not allowed|refused by the jail|kriya-jail: (blocked|refused)|blocked by (the )?(guard|jail)|isn't available to a worker/i;
 
 // Secrets by their shape: API keys, tokens and private keys that need no context to be recognised, then a value after
 // a secret-named key (password=…, "token": "…", Authorization: Bearer …).

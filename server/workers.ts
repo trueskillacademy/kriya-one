@@ -22,6 +22,7 @@ import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
 import { readPage, redactor } from './workertranscript.ts';
+import { summarize, type Timeline } from './workertimeline.ts';
 import { selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
@@ -124,6 +125,43 @@ export function workerTranscript(idOrName: string, o: { offset?: number; limit?:
   }
   const page = readPage(s.transcriptFile(w.folder), { ...o, redact });
   return { worker: w.name, harness: harnessOf(w), ...page, file: page.file ? redact(page.file) : null };
+}
+
+/**
+ * WT1: "How it was done", a worker's session as a high-level timeline (workertimeline.ts), redacted as the Transcript
+ * is: its steps, phases, counts, and the start (task, engine/model) and end (result, duration, cost, tokens).
+ */
+export function workerTimeline(idOrName: string): Timeline & { id: string; folder: string } {
+  const w = getWorker(idOrName);
+  const s = session(w);
+  const v = workerView(w);
+  const redact = redactor([...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)]);
+  let raw = '';
+  try {
+    if (s.transcriptFile) raw = fs.readFileSync(s.transcriptFile(w.folder), 'utf8');
+  } catch {
+    raw = '';
+  }
+  const t = summarize(raw.split('\n').filter((l) => l.trim()), { folder: w.folder, redact });
+  const start = w.createdAt ?? t.first;
+  const end = w.finishedAt ?? (w.result ? t.last : new Date().toISOString());
+  const note = !s.transcriptFile
+    ? `No timeline here: ${harnessInfo(w.harness).label} keeps its own session log; its Screen shows what it did.`
+    : !raw ? 'No steps yet: the worker hasn’t started its first turn.' : undefined;
+  return {
+    ...t,
+    id: w.id,
+    folder: w.folder,
+    title: w.name,
+    task: redact(w.task),
+    engine: [v.harnessLabel, v.model && w.harness !== 'local' ? v.model : null, w.effort ? `effort ${w.effort}` : null].filter(Boolean).join(' · '),
+    status: w.status,
+    result: w.result ? { status: w.result.status, summary: redact(w.result.summary) } : null,
+    durationS: start && end ? Math.max(0, (Date.parse(end) - Date.parse(start)) / 1000) : null,
+    costUsd: v.costUsd ?? null,
+    ...(t.tokens ? {} : v.tokens ? { tokens: { input: v.tokens.input_tokens ?? 0, output: v.tokens.output_tokens ?? 0 } } : {}),
+    ...(note ? { note } : {}),
+  };
 }
 
 export const workersView = () => store.state.workers.slice(-50).reverse().map(workerView);

@@ -8,6 +8,13 @@
   Gmail, the phone and the desktop only when named), editable in Settings → Assistant → Engines → Workers use by
   default → Tools workers get; ⋯ → Workers → Transcript shows a worker's whole session read-only, with denials and
   failures marked and secrets redacted, and the assistant reads it with `worker_transcript`.
+- WT1: **How it was done.** ⋯ → Workers → a worker → **How it was done** opens a whole page with the steps it took,
+  as a timeline you scroll top to bottom: read this file, wrote that one, installed three, started a web server on
+  port 8471, opened the page and took a screenshot (with its thumbnail), committed… Runs of the same kind are one row
+  ("Read 4 files: …") that opens to its items and the full commands; denied steps are red and failed ones amber, with
+  the reason; the pauses, the phases from its progress notes, how long it took, its cost and tokens; "Show only"
+  files, commands, browser or problems. Live while the worker runs. Built from its session without a model; the
+  assistant reads the same summary with `worker_timeline` (or `get_worker` with `timeline`).
 
 ## 0.4.14 (2026-12-07)
 
