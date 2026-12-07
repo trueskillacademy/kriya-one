@@ -63,8 +63,10 @@ Scan a project: \`npx -y modern-web-guidance@latest legacy-scan <dir>\`.
 
 const skillMd = (name: string, description: string) => `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\nDo the thing.\n`;
 
+let PORTS_LINE = '';
 before(async () => {
   skills = await import('../server/skills.ts');
+  PORTS_LINE = (await import('../server/sessionports.ts')).PORTS_LINE;
   instructions = await import('../server/instructions.ts');
   workers = await import('../server/workers.ts');
   paths = (await import('../server/config.ts')).paths;
@@ -198,6 +200,6 @@ test('an install from an older image gets the skill on its first start with the 
   assert.ok(!skills.syncPlugin().includes('modern-web-guidance'));
   assert.ok(!skills.skillsSection().includes('modern-web-guidance'));
   assert.equal(skills.webGuidanceLine(), '');
-  assert.equal(workers.workerRules(), instructions.WORKER_RULES);
+  assert.equal(workers.workerRules(), `${instructions.WORKER_RULES}\n\n${PORTS_LINE}`, 'the rules and the ports line (JAIL4), no web line');
   fs.rmSync(tpl, { recursive: true, force: true });
 });

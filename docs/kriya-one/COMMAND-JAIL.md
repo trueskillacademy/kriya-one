@@ -74,6 +74,16 @@ hosts only (model APIs, Kriya, package registries, GitHub; an IP literal only wh
 never the panel's ports, Chromium's debugging port or an engine's own server. Landlock (ABI 4+) lets the
 jail connect by TCP to the proxy port only.
 
+**JAIL4 (0.4.15): a session's own loopback servers.** The jailed listener must also be of the **same session**
+(`UPA_SESSION` in its environment, read from /proc as the `kriya-jail stop` broker reads it; the proxy's session is its
+unjailed parent's, which the command can't change): one worker's command can't open another worker's test server
+(403: "not a server this session's commands started … start yours on $PORT"). A jailed listener of **no** session (an
+app backend's `kriya-jail run`) keeps the rule before. The server gives each session its own 20 ports
+(`server/sessionports.ts`: `$PORT` = `$KRIYA_PORT_BASE`, 20000–29999, kept in `state/session-ports.json`) and workers are
+told to start test servers there. Not covered: a process the engine starts outside the jail (an MCP server, the test
+browser) is not limited by it, and a command can choose to clear `UPA_SESSION` for its own server (making it reachable
+like an app backend's): that only exposes its own server, never another's.
+
 * Enforced: TCP connects (Landlock), UDP/raw/SCTP/MPTCP sockets (seccomp), new unix sockets (seccomp), host
   allow-list for anything that goes through the proxy.
 * Not enforceable inside the container without root/iptables per uid: DNS is not needed (the proxy resolves), but

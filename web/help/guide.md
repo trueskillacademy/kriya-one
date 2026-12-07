@@ -363,7 +363,8 @@ assistant decides. When one finishes, its result arrives in the chat.
 ⋯ → **Workers** (the badge counts the running ones) lists them, newest first. Open one to see:
 
 - its status, the engine and model it runs on, and its cost,
-- its **task**, how it should work and how it must check its work,
+- its **task**, how it should work and how it must check its work (formatted as written: bold, lists, code and
+  links, which open in a new tab; a long brief is folded until you click **Show the whole brief**),
 - its **progress** notes and a live view of its session (**Screen**),
 - its **Transcript** (the switch above the screen): the whole session step by step, read-only: what it was asked,
   what it said, each tool it used with what it passed and got back. Steps that were **denied** (by the worker's
@@ -378,7 +379,12 @@ assistant decides. When one finishes, its result arrives in the chat.
   worker's own progress notes; "4 min later" marks a pause. At the top: how many files it read and wrote, commands,
   pages, screenshots (with thumbnails), denials, failures and how long it took; at the bottom its result, cost and
   tokens. **Show only** narrows it to files, commands, the browser or the problems. While the worker runs the page
-  refreshes by itself. The assistant can tell you the same ("how did that worker do it?").
+  refreshes by itself. **Copy as text** copies the whole timeline as plain text (what the assistant reads), to paste
+  into a message or a note. The assistant can tell you the same ("how did that worker do it?").
+- **Its own test servers.** Each worker (and the assistant) gets its own block of 20 localhost ports, from `$PORT`
+  (`$KRIYA_PORT_BASE` to `+19`), and is told to start its test servers there, so two workers' servers never collide.
+  With the command jail on, a worker's commands reach only the servers its own commands started: another worker's
+  test server answers "not a server this session's commands started". The test browser still opens the worker's own.
 - its **result**: a summary, how it was checked, links to its **Outputs**, and the **learnings it reported** for later
   workers,
 - **Notes from earlier workers in its brief**: the learnings it was given (see Memory → **Learnings**),

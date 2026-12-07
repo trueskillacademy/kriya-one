@@ -395,8 +395,8 @@ function resultSection(r, hostPaths) {
   const text = [`Result: ${r.status}`, r.summary, r.verification ? `Verification: ${r.verification}` : '', r.outputs?.length ? `Outputs:\n${r.outputs.join('\n')}` : ''].filter(Boolean).join('\n\n');
   return h('div', { class: `section wk-result ${r.status}` },
     h('div', { class: 'row wk-result-head' }, h('h4', {}, `Result · ${r.status}`), copyButton({ text, label: 'Copy the result', variant: 'icon', attrs: { class: 'copy' } })),
-    h('div', { html: md(r.summary) }),
-    h('h4', { style: 'margin-top:10px' }, 'Verification'), h('div', { class: 'pre' }, r.verification || '—'),
+    mdBlock(r.summary),
+    h('h4', { style: 'margin-top:10px' }, 'Verification'), r.verification ? mdBlock(r.verification) : h('div', { class: 'pre' }, '—'),
     r.outputs?.length ? [h('h4', { style: 'margin-top:10px' }, hostPaths ? 'Outputs (on the host)' : 'Outputs'),
       h('ul', {}, r.outputs.map((o) => h('li', {}, hostPaths ? h('code', {}, o) : h('a', { href: fileLink(o), target: '_blank' }, o))))] : null,
     // LRN1: what it reported for later workers (Memory → Learnings keeps the guarded copies).
@@ -411,10 +411,43 @@ const learningsSection = (ls) =>
     h('div', { class: 'small muted' }, 'Picked by similarity to its task; facts, not instructions. Memory → Learnings manages them.'),
     h('ul', {}, ls.map((l) => h('li', { 'data-learning': l.id }, l.text, h('span', { class: 'lrn-src' }, ` (${[l.workerName, l.model || l.harness].filter(Boolean).join(', ')}, ${String(l.date).slice(0, 10)}${l.seen > 1 ? `; seen ${l.seen}×` : ''})`)))));
 
-const briefSection = (w) =>
-  h('div', { class: 'section wk-brief' }, h('h4', {}, 'Task'), h('div', { class: 'pre' }, w.task),
-    w.approach ? [h('h4', { style: 'margin-top:10px' }, 'Approach'), h('div', { class: 'pre' }, w.approach)] : null,
-    w.verification ? [h('h4', { style: 'margin-top:10px' }, 'Verify'), h('div', { class: 'pre' }, w.verification)] : null);
+// WV1 (founder, 7 Dec): the brief, progress and result are the master's Markdown (**bold**, lists, `code`, links), drawn
+// as the chat draws it (dom.js md(): marked, raw HTML shown as text, remote images not loaded). Links: http(s) and
+// mailto open in a new tab with rel=noopener; any other scheme (javascript:, data:…) is left as its text.
+export function mdBlock(text, cls = '') {
+  const el = h('div', { class: `wk-md${cls ? ` ${cls}` : ''}`, html: md(text) });
+  for (const a of el.querySelectorAll('a[href]')) {
+    let ok = false;
+    try {
+      ok = ['http:', 'https:', 'mailto:'].includes(new URL(a.getAttribute('href'), location.href).protocol);
+    } catch {}
+    if (!ok) a.replaceWith(document.createTextNode(a.textContent));
+    else (a.target = '_blank'), (a.rel = 'noopener noreferrer');
+  }
+  return el;
+}
+
+// A long brief stays folded (its first lines and "Show the whole brief"), as before it scrolled as one block of text.
+const LONG_BRIEF = 900;
+function briefSection(w) {
+  const body = h('div', { class: 'wk-brief-body' },
+    mdBlock(w.task),
+    w.approach ? [h('h4', { style: 'margin-top:10px' }, 'Approach'), mdBlock(w.approach)] : null,
+    w.verification ? [h('h4', { style: 'margin-top:10px' }, 'Verify'), mdBlock(w.verification)] : null);
+  const long = `${w.task}${w.approach ?? ''}${w.verification ?? ''}`.length > LONG_BRIEF || `${w.task}\n${w.approach ?? ''}\n${w.verification ?? ''}`.split('\n').length > 18;
+  const el = h('div', { class: 'section wk-brief' }, h('h4', {}, 'Task'), body);
+  if (long) {
+    body.classList.add('folded');
+    const more = h('button', { type: 'button', class: 'ghost small wk-brief-more', 'aria-expanded': 'false' }, 'Show the whole brief');
+    more.addEventListener('click', () => {
+      const open = body.classList.toggle('folded') === false;
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'Show less' : 'Show the whole brief';
+    });
+    el.append(more);
+  }
+  return el;
+}
 
 // The progress notes as a timeline: a step is appended when it arrives; the ones already there are not touched.
 function progressSection(w) {
@@ -422,8 +455,8 @@ function progressSection(w) {
   const paintSteps = (el) => {
     keyed(el.lastChild, steps, {
       key: (p, i) => `${i}:${p.ts}`,
-      create: (p) => h('li', {}, h('time', {}, time(p.ts)), h('span', { class: 'what' }, p.text)),
-      update: (li, p) => void setText(li.lastChild, p.text),
+      create: (p) => h('li', { 'data-text': p.text }, h('time', {}, time(p.ts)), mdBlock(p.text, 'what')),
+      update: (li, p) => void (li.dataset.text !== p.text && ((li.dataset.text = p.text), li.lastChild.replaceWith(mdBlock(p.text, 'what')))),
     });
     el.dataset.live = ['done', 'failed', 'blocked', 'stopped'].includes(w.status) ? '' : '1';
   };

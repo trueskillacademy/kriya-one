@@ -135,7 +135,7 @@ func jailExec(prog string, argv []string) {
 	}
 	if limited {
 		// A limited network: this process also stays outside as the allow-list proxy; the child enters the jail.
-		px, err := startProxy(pl, audit)
+		px, err := startProxy(pl, audit, session)
 		if err != nil {
 			fail("proxy: %v", err)
 		}

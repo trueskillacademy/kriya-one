@@ -20,11 +20,12 @@ import { workerHarness, workerService as oneWorkerService } from './onemodels.ts
 import { defaultWorkerTools, engineDefault, guessKind, TASK_KINDS, workerDefault, type TaskKind } from './engineregistry.ts';
 import * as oss from './ossengines.ts';
 import type { SessionSpec } from './session.ts';
+import { PORTS_LINE } from './sessionports.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
 import { readPage, redactor } from './workertranscript.ts';
-import { summarize, type Timeline } from './workertimeline.ts';
+import { summarize, timelineText, type Timeline } from './workertimeline.ts';
 import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
@@ -63,7 +64,7 @@ export function workerRules(tools: string[] = []): string {
   const notes = tools.map((t) => path.join(paths.master, 'reference', 'tools', `${t}.md`)).filter((f) => fs.existsSync(f));
   // DT2: a worker with Web DevTools (a coding one, while it is on) checks the pages it builds there, not in the user's browser.
   const devtools = devtoolsForWorkers() && tools.includes(DEVTOOLS_SLUG) ? [`Web pages: ${DEVTOOLS_CHECK_LINE}.`] : [];
-  const lines = [WORKER_RULES, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
+  const lines = [WORKER_RULES, PORTS_LINE, ...(web ? [web] : []), ...devtools, ...(notes.length ? [`Notes on your tools (read a tool's notes before you first use it): ${notes.map((f) => `\`${f}\``).join(', ')}.`] : [])];
   return lines.join('\n\n');
 }
 
@@ -136,9 +137,10 @@ export function workerTranscript(idOrName: string, o: { offset?: number; limit?:
 
 /**
  * WT1: "How it was done", a worker's session as a high-level timeline (workertimeline.ts), redacted as the Transcript
- * is: its steps, phases, counts, and the start (task, engine/model) and end (result, duration, cost, tokens).
+ * is: its steps, phases, counts, and the start (task, engine/model) and end (result, duration, cost, tokens). `text` is
+ * the compact form the master's verbs read (timelineText): the page's "Copy as text" copies it as it is.
  */
-export function workerTimeline(idOrName: string): Timeline & { id: string; folder: string } {
+export function workerTimeline(idOrName: string): Timeline & { id: string; folder: string; text: string } {
   const w = getWorker(idOrName);
   const s = session(w);
   const v = workerView(w);
@@ -155,7 +157,7 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
   const note = !s.transcriptFile
     ? `No timeline here: ${harnessInfo(w.harness).label} keeps its own session log; its Screen shows what it did.`
     : !raw ? 'No steps yet: the worker hasn’t started its first turn.' : undefined;
-  return {
+  const view: Timeline & { id: string; folder: string } = {
     ...t,
     id: w.id,
     folder: w.folder,
@@ -169,6 +171,8 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
     ...(t.tokens ? {} : v.tokens ? { tokens: { input: v.tokens.input_tokens ?? 0, output: v.tokens.output_tokens ?? 0 } } : {}),
     ...(note ? { note } : {}),
   };
+  // The panel's "Copy as text" copies exactly what the master reads: the same compact text, no second formatter.
+  return { ...view, text: timelineText(view) };
 }
 
 export const workersView = () => store.state.workers.slice(-50).reverse().map(workerView);

@@ -211,6 +211,20 @@ test('"How it was done": the farmhouse session as a timeline, on a whole page, i
       await shots(p, 'timeline-light-expanded');
       await p.locator('.tl-row[data-kind="install"] summary').click();
       await p.locator('.tl-row[data-kind="server"] summary').click();
+      // "Copy as text": the master's compact text, exactly as the route serves it, on the clipboard.
+      await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+      const copy = p.locator('.tl-top button', { hasText: 'Copy as text' });
+      assert.equal(await copy.isEnabled(), true, 'enabled once the timeline is there');
+      await copy.click();
+      await p.waitForFunction(() => [...document.querySelectorAll('.tl-top button')].some((b) => /Copied/.test(b.textContent ?? '')));
+      const clip = await p.evaluate(() => navigator.clipboard.readText());
+      const served = await p.evaluate((wid) => fetch(`/api/workers/${wid}/timeline`).then((r) => r.json()).then((j) => j.text), WID);
+      assert.equal(clip, served, 'the clipboard holds the route’s text, as it is');
+      assert.match(clip, /^How it was done: \S+ \(done\)\nTask: Build a three\.js farmhouse scene/);
+      assert.match(clip, /\+\d\d:\d\d  Started a web server on port 8471\n/);
+      assert.match(clip, /DENIED Stopped process 4242: bash: line 1: kill: \(4242\) - Operation not permitted/);
+      assert.match(clip, /\nEnd: done · 10 min 20 s · \$0\.37 · /);
+      assert.ok(!clip.includes(FARMHOUSE_SECRET), 'redacted');
     }
     await shots(p, `timeline-${look.name}`);
     if (look.name === 'light' || look.name === 'phone') {
