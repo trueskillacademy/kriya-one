@@ -286,3 +286,96 @@ test('the page’s “Copy as text”: the timeline route’s JSON carries the m
   assert.match(route.text, /End: done · 10 min 20 s · \$0\.37/);
   assert.ok(!route.text.includes(FARMHOUSE_SECRET));
 });
+
+// ---------------------------------------------------------------- WT1b (founder, 7 Dec): labels seen live on 0.4.15-dev.2
+
+const { farmhouseV2Lines, cityParkLines, FARMHOUSE_V2_COMMIT } = await import('./fixtures/wt1b-sessions.ts');
+const V2 = path.join(HOME, 'ws', 'farmhouse-v2');
+const PARK = path.join(HOME, 'ws', 'city-park');
+const labelsOf = (t: { steps: { kind: string; label: string; status: string }[] }) => rows(t as any).map((s: any) => `${s.status === 'ok' ? '' : `${s.status.toUpperCase()} `}${s.label}`);
+
+test('WT1b: git -c k=v … commit reads as the commit, not "Ran git safe.directory=$PWD"', () => {
+  assert.equal(tl.bashLabel('git -c safe.directory=$PWD -c user.name=Worker -c user.email=w@localhost commit -am "Add the pond"').label, 'Committed “Add the pond”');
+  assert.equal(tl.bashLabel('git -C site --no-pager log --oneline -3').label, 'Looked at git log');
+  const t = tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact });
+  assert.ok(labelsOf(t).includes(`Committed “${FARMHOUSE_V2_COMMIT}”`), labelsOf(t).join('\n'));
+  assert.ok(!labelsOf(t).some((l) => /safe\.directory/.test(l)));
+});
+
+test('WT1b: redirections and pipes are not packages ("npm install three 2>&1 | tail -5")', () => {
+  assert.equal(tl.bashLabel('npm install three 2>&1 | tail -5').label, 'Installed three (npm)');
+  assert.equal(tl.bashLabel('npm i -D vite &>/dev/null').label, 'Installed vite (npm)');
+  assert.equal(tl.bashLabel('pip install requests >/tmp/pip.log 2>&1').label, 'Installed requests (pip)');
+  const t = tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact });
+  assert.ok(labelsOf(t).includes('Installed three (npm)'), labelsOf(t).join('\n'));
+});
+
+test('WT1b: a multi-part command that worked is not FAILED; one that failed names the part that did', () => {
+  const t = tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact });
+  const r = rows(t);
+  const lib = r.find((s) => s.detail?.command?.startsWith('mkdir -p lib'))!;
+  assert.equal(lib.status, 'ok');
+  assert.equal(lib.label, 'Made the folder lib and copied three.module.js to lib/');
+  const vendor = r.find((s) => s.detail?.command?.startsWith('mkdir -p vendor'))!;
+  assert.equal(vendor.status, 'failed');
+  assert.equal(vendor.label, 'Copied OrbitControls.js to vendor/', 'the cp failed, not the mkdir');
+  assert.match(vendor.reason!, /^cp: cannot stat/);
+});
+
+test('WT1b: each part of a multi-part command is labelled (a server started with &, kriya-jail stop :8123)', () => {
+  assert.equal(tl.bashLabel('/opt/upa/jail/kriya-jail stop :8123').label, 'Stopped the server on port 8123');
+  assert.equal(tl.bashLabel('/opt/upa/jail/kriya-jail stop :8123').kind, 'stop');
+  const both = tl.bashLabel('python3 -m http.server 8123 --bind 127.0.0.1 >/tmp/s.log 2>&1 & sleep 2; npx playwright test; /opt/upa/jail/kriya-jail stop :8123');
+  assert.equal(both.label, 'Started a web server on port 8123, ran tests and stopped the server on port 8123');
+  // A here-document's body is data, not commands.
+  assert.equal(tl.bashLabel("cat > notes.md <<'EOF'\nnpm install left-pad\nEOF\nnode --check main.js").label, 'Wrote notes.md and checked JavaScript syntax (main.js)');
+  const v2 = labelsOf(tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact }));
+  assert.ok(v2.includes('Started a web server on port 8472'), v2.join('\n'));
+  const park = labelsOf(tl.summarize(cityParkLines(PARK, START), { folder: PARK, redact }));
+  assert.ok(park.includes('Installed the dependencies (npm) and started a web server on port 8123'), park.join('\n'));
+  assert.ok(park.includes('Ran tests and stopped the server on port 8123'), park.join('\n'));
+});
+
+test('WT1b: the test browser (Web DevTools) counts its screenshots and pages, with friendly rows', () => {
+  const t = tl.summarize(cityParkLines(PARK, START), { folder: PARK, redact });
+  assert.equal(t.counts.screenshots, 6);
+  assert.equal(t.counts.pages, 2);
+  const l = labelsOf(t);
+  assert.ok(l.includes('Opened http://127.0.0.1:8123/ in the test browser and took a screenshot'), l.join('\n'));
+  assert.ok(l.includes('Took a screenshot in the test browser (2×)'), l.join('\n'));
+  assert.ok(l.includes('Opened http://127.0.0.1:8123/night.html in the test browser and took a screenshot'), l.join('\n'));
+});
+
+test('WT1b: the same failing code-graph lookup, again and again, is one row: "Looked up the code graph 7×, all: …"', () => {
+  const t = tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact });
+  const g = rows(t).filter((s) => s.label.startsWith('Looked up the code graph'));
+  assert.equal(g.length, 1, g.map((s) => s.label).join('\n'));
+  assert.equal(g[0]!.label, 'Looked up the code graph 7×');
+  assert.equal(g[0]!.status, 'failed');
+  assert.equal(g[0]!.items!.length, 7);
+  const text = tl.timelineText({ ...t, title: 'farmhouse-v2', task: 'x', engine: 'qwen', status: 'done', result: null, durationS: 130, costUsd: 0 });
+  assert.match(text, /FAILED Looked up the code graph 7×, all: repository loading: farmhouse-v2 \(parallel_parse, 15%\)/);
+  assert.equal(t.counts.failed, 9, '7 lookups, the cp, the wrong argument');
+});
+
+test('WT1b: sleeps and no-ops read "Waited n s", not the model\'s own description', () => {
+  assert.equal(tl.bashLabel('echo idle-check', 'Placeholder while waiting for indexer').label, 'Waited');
+  assert.equal(tl.bashLabel('echo idle-check', 'Placeholder while waiting for indexer').kind, 'wait');
+  assert.equal(tl.bashLabel('sleep 30 && echo waited', 'Wait 30 seconds', true).label, 'Waited 30 s');
+  assert.equal(tl.bashLabel('echo "hi" > notes.txt').label, 'Wrote notes.txt', 'echo into a file is work');
+  const park = labelsOf(tl.summarize(cityParkLines(PARK, START), { folder: PARK, redact }));
+  assert.ok(park.includes('Waited 45 s'), park.join('\n'));
+  const v2 = labelsOf(tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact }));
+  assert.ok(!v2.some((l) => /Placeholder/.test(l)), v2.join('\n'));
+  assert.ok(v2.includes('Waited 30 s'), v2.join('\n'));
+});
+
+test('WT1b: an MCP call with a wrong argument reads "FAILED Read the browser network: wrong argument"', () => {
+  const t = tl.summarize(farmhouseV2Lines(V2, START), { folder: V2, redact });
+  const text = tl.timelineText({ ...t, title: 'farmhouse-v2', task: 'x', engine: 'qwen', status: 'done', result: null, durationS: 130, costUsd: 0 });
+  // Followed by a good try, it is one row with the failed try noted.
+  assert.match(text, /Read the browser network \(1 failed try before: wrong argument\)\n/);
+  const alone = tl.summarize(farmhouseV2Lines(V2, START).filter((l) => !l.includes('"action":"start"') && !l.includes('toolu_fv2_18"')), { folder: V2, redact });
+  const text2 = tl.timelineText({ ...alone, title: 'farmhouse-v2', task: 'x', engine: 'qwen', status: 'done', result: null, durationS: 130, costUsd: 0 });
+  assert.match(text2, /FAILED Read the browser network: wrong argument\n/);
+});

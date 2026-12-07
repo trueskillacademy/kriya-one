@@ -63,7 +63,126 @@ const pretty = (srv: string) => upper1(spaced(srv.replace(/^web-devtools$/, 'Web
 const words = (s: string) => [...s.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 const args = (t: string[]) => t.filter((x) => !x.startsWith('-'));
 const URL_RE = /^(https?:\/\/\S+|localhost:\d+\S*|127\.0\.0\.1:\d+\S*)$/;
-type Bash = { kind: Kind; label: string; pkgs?: string[]; mgr?: string; file?: string; url?: string; waitS?: number; rank: number };
+type Bash = { kind: Kind; label: string; pkgs?: string[]; mgr?: string; file?: string; url?: string; waitS?: number; rank: number; bin?: string; parts?: Bash[] };
+type Seg = { t: string[]; bg: boolean; out?: string };
+
+/**
+ * WT1b: a command line as its simple commands, quote-aware: split at &&, ||, ;, newlines and a lone & (that part runs
+ * in the background); only the first command of a pipeline (`… | tail -5` is not the work); redirections dropped
+ * (`2>&1`, `>/tmp/x.log`, `&>/dev/null`: the file a part writes is kept as `out`); here-documents skipped.
+ */
+export function shellSplit(cmd: string): Seg[] {
+  const segs: Seg[] = [];
+  let toks: string[] = [];
+  let cur = '';
+  let has = false;
+  let pipe = false; // in the rest of a pipeline
+  let target = false; // the next word is a redirection's target
+  let out: string | undefined;
+  let heredoc: string | null = null;
+  let wantDelim = false;
+  const word = () => {
+    if (has) {
+      if (wantDelim) (heredoc = cur), (wantDelim = false);
+      else if (target) {
+        target = false;
+        if (!pipe && cur !== '/dev/null') out = cur;
+      } else if (!pipe) toks.push(cur);
+    }
+    cur = '';
+    has = false;
+  };
+  const end = (bg: boolean) => {
+    word();
+    if (toks.length) segs.push({ t: toks, bg, ...(out ? { out } : {}) });
+    toks = [];
+    pipe = target = false;
+    out = undefined;
+  };
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!;
+    if (ch === "'") {
+      const j = cmd.indexOf("'", i + 1);
+      const e = j < 0 ? cmd.length : j;
+      cur += cmd.slice(i + 1, e);
+      has = true;
+      i = e;
+    } else if (ch === '"') {
+      let j = i + 1;
+      while (j < cmd.length && cmd[j] !== '"') {
+        if (cmd[j] === '\\' && j + 1 < cmd.length) (cur += cmd[j + 1]), (j += 2);
+        else cur += cmd[j++];
+      }
+      has = true;
+      i = j;
+    } else if (ch === '\\' && i + 1 < cmd.length) {
+      if (cmd[i + 1] !== '\n') (cur += cmd[i + 1]), (has = true);
+      i++;
+    } else if (ch === '\n' || ch === ';') {
+      end(false);
+      if (ch === '\n' && heredoc !== null) {
+        // The here-document's body, to the line that is its delimiter: data, not commands.
+        const delim = heredoc;
+        heredoc = null;
+        let j = i + 1;
+        for (;;) {
+          const nl = cmd.indexOf('\n', j);
+          const line = cmd.slice(j, nl < 0 ? cmd.length : nl);
+          if (line.trim() === delim || nl < 0) {
+            i = nl < 0 ? cmd.length : nl;
+            break;
+          }
+          j = nl + 1;
+        }
+      }
+    } else if (/\s/.test(ch) || ch === '(' || ch === ')' || ch === '{' && !has || ch === '}' && !has) {
+      word();
+    } else if ((ch === '&' || ch === '|') && cmd[i + 1] === ch) {
+      end(false);
+      i++;
+    } else if (ch === '|') {
+      word();
+      pipe = true;
+    } else if (ch === '&' && cmd[i + 1] === '>') {
+      word();
+      i += cmd[i + 2] === '>' ? 2 : 1;
+      target = true;
+    } else if (ch === '&') {
+      end(true);
+    } else if (ch === '>' || ch === '<') {
+      // A redirection: dropped with its target (and the fd number before it).
+      if (has && /^\d+$/.test(cur)) (cur = ''), (has = false);
+      else word();
+      if (ch === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
+        i += cmd[i + 2] === '-' ? 2 : 1;
+        wantDelim = true;
+        continue;
+      }
+      let j = i + 1;
+      if (cmd[j] === '>' || cmd[j] === '<') j++;
+      if (cmd[j] === '&') {
+        j++;
+        while (/[\d-]/.test(cmd[j] ?? '')) j++;
+        i = j - 1;
+        continue;
+      }
+      i = j - 1;
+      target = true;
+    } else {
+      cur += ch;
+      has = true;
+    }
+  }
+  end(false);
+  return segs;
+}
+
+/** git's own options before the subcommand: -c k=v, -C dir, --git-dir=…, --no-pager… */
+function gitSub(rest: string[]): string[] {
+  let i = 0;
+  while (i < rest.length && rest[i]!.startsWith('-')) i += ['-c', '-C', '--git-dir', '--work-tree', '--namespace'].includes(rest[i]!) ? 2 : 1;
+  return rest.slice(i);
+}
 
 /** One command (no &&, ;, |): its label, or null when no rule knows it. */
 function oneCommand(t: string[], bg: boolean): Bash | null {
@@ -130,19 +249,22 @@ function oneCommand(t: string[], bg: boolean): Bash | null {
     return { kind: 'network', label: `${dl ? 'Downloaded' : 'Checked'} ${url || 'an address'}`, url, rank: 2 };
   }
   if (bin === 'git') {
-    const sub = a[0] ?? '';
+    // WT1b: git -c safe.directory=… -c user.name=… commit: the subcommand after git's own options.
+    const gr = gitSub(rest);
+    const ga = args(gr);
+    const sub = ga[0] ?? '';
     if (sub === 'commit') {
       // -m "…", --message "…", or combined flags (-qm "…", -am "…").
-      const at = rest.findIndex((x) => /^-[a-zA-Z]*m$/.test(x) || x === '--message');
-      const m = at >= 0 ? rest[at + 1] : undefined;
+      const at = gr.findIndex((x) => /^-[a-zA-Z]*m$/.test(x) || x === '--message');
+      const m = at >= 0 ? gr[at + 1] : undefined;
       return { kind: 'git', label: m ? `Committed “${clip(m.split('\n')[0], 70)}”` : 'Committed the changes', rank: 5 };
     }
     if (sub === 'add') return { kind: 'git', label: 'Staged the changes', rank: 2 };
     if (sub === 'init') return { kind: 'git', label: 'Started a git repository', rank: 2 };
     if (/^(status|diff|log|show|branch)$/.test(sub)) return { kind: 'look', label: `Looked at git ${sub}`, rank: 1 };
     if (sub === 'push') return { kind: 'git', label: 'Pushed the commits', rank: 4 };
-    if (sub === 'clone') return { kind: 'git', label: `Cloned ${a[1] ?? 'a repository'}`, rank: 4 };
-    if (sub === 'checkout' || sub === 'switch') return { kind: 'git', label: `Switched to ${a.at(-1) ?? 'a branch'}`, rank: 2 };
+    if (sub === 'clone') return { kind: 'git', label: `Cloned ${ga[1] ?? 'a repository'}`, rank: 4 };
+    if (sub === 'checkout' || sub === 'switch') return { kind: 'git', label: `Switched to ${ga.at(-1) ?? 'a branch'}`, rank: 2 };
     return { kind: 'git', label: `Ran git ${sub}`.trim(), rank: 2 };
   }
   if (bin === 'kill' || bin === 'pkill' || bin === 'killall') {
@@ -163,22 +285,51 @@ function oneCommand(t: string[], bg: boolean): Bash | null {
   if (bin === 'rm') return { kind: 'run', label: `Deleted ${a.map(base).join(', ')}`, rank: 2 };
   if (bin === 'touch') return { kind: 'run', label: `Created ${a.map(base).join(', ')}`, rank: 1 };
   if (bin === 'docker' || bin === 'podman') return { kind: 'run', label: `Ran ${bin} ${a[0] ?? ''}`.trim(), rank: 2 };
+  // JAIL3a's stop broker: kriya-jail stop :8123 (or a pid).
+  if (bin === 'kriya-jail' && a[0] === 'stop') {
+    const port = (a[1] ?? '').match(/^:?(\d+)$/)?.[1];
+    return { kind: 'stop', label: port && a[1]!.startsWith(':') ? `Stopped the server on port ${port}` : `Stopped process ${a[1] ?? ''}`.trim(), rank: 3 };
+  }
   return null;
+}
+
+const PREFIX = ['sudo', 'nohup', 'exec', 'time', 'env', 'command', 'builtin'];
+const NOOP = ['true', ':', 'echo', 'printf'];
+const SKIP = ['cd', 'pushd', 'popd', 'export', 'set', 'source', '.', 'unset', ...NOOP];
+/** A part without the words that aren't the command: env assignments, sudo, nohup, timeout N, exec. */
+function bare(t: string[]): string[] {
+  while (t.length && (/^\w+=/.test(t[0]!) || PREFIX.includes(t[0]!))) t = t.slice(1);
+  if (t[0] === 'timeout') {
+    t = t.slice(1);
+    while (t.length && t[0]!.startsWith('-')) t = t.slice(1);
+    t = t.slice(1);
+  }
+  return t;
 }
 
 /** A Bash command's label: { kind, label, … }. desc: Claude Code's description (used when no rule knows the command). */
 export function bashLabel(command: string, desc?: string, background = false): Bash {
   const cmd = String(command ?? '').trim();
-  const bg = background || /&\s*$/.test(cmd);
-  const segs = cmd.replace(/&\s*$/, '').split(/\s*(?:&&|\|\||;|\n)\s*/).map((s) => s.split(/\s\|\s?/)[0]!.trim()).filter(Boolean);
-  const parsed = segs.map((s) => {
-    let t = words(s);
-    // Not the command itself: env assignments, sudo, nohup, timeout N, exec.
-    while (t.length && (/^\w+=/.test(t[0]!) || ['sudo', 'nohup', 'exec', 'time', 'env'].includes(t[0]!))) t = t.slice(1);
-    if (t[0] === 'timeout') t = t.slice(2);
-    return t;
-  }).filter((t) => t.length && !['cd', 'export', 'set', 'source', '.', 'true', 'echo', 'printf'].includes(t[0]!));
-  const known = parsed.map((t) => oneCommand(t, bg)).filter((x): x is Bash => !!x);
+  const segs = shellSplit(cmd).map((s) => ({ ...s, t: bare(s.t) })).filter((s) => s.t.length);
+  const lastBg = segs.at(-1)?.bg ?? false;
+  const bg = background || lastBg;
+  // A part that only writes a file (echo … > notes.txt, cat > f <<EOF) is work, not a no-op.
+  const writes = (s: Seg) => (['echo', 'printf', 'cat', 'tee'].includes(base(s.t[0])) && s.out ? s.out : null);
+  const parsed = segs.filter((s) => writes(s) || !SKIP.includes(s.t[0]!));
+  // WT1b: only waits and no-ops (sleep 30; echo idle-check, "Placeholder while waiting…"): "Waited n s". With no sleep in
+  // it, n is measured in summarize() (waitS 0).
+  if (parsed.every((s) => base(s.t[0]) === 'sleep')) {
+    const n = parsed.reduce((a, s) => a + (parseFloat(args(s.t.slice(1))[0] ?? '0') || 0), 0);
+    return { kind: 'wait', label: n ? `Waited ${n} s` : 'Waited', waitS: n, rank: 0 };
+  }
+  const known = parsed.map((s): Bash | null => {
+    const w = writes(s);
+    const k = w ? { kind: 'run' as const, label: `Wrote ${base(w)}`, rank: 1 } : oneCommand(s.t, bg || s.bg);
+    if (!k) return null;
+    // A part started with & in the middle of the line (python3 -m http.server 8123 & …): in the background.
+    const label = s.bg && !lastBg && !background && k.kind !== 'server' && k.kind !== 'wait' ? `${k.label} in the background` : k.label;
+    return { ...k, label, bin: base(s.t[0]) };
+  }).filter((x): x is Bash => !!x && x.kind !== 'wait');
   // All version checks: one line ("checked the node and npm versions").
   if (known.length > 1 && known.length === parsed.length && known.every((k) => /^Checked the \S+ version$/.test(k.label))) {
     const names = known.map((k) => k.label.split(' ')[2]);
@@ -187,16 +338,43 @@ export function bashLabel(command: string, desc?: string, background = false): B
   const pick = known.reduce<Bash | null>((b, k) => (!b || k.rank > b.rank ? k : b), null);
   if (!pick) {
     // No rule: Claude Code's description, else the command's first words; started in the background, a server.
-    const first = clip((parsed[0] ?? words(cmd)).join(' '), 60);
+    const first = clip((parsed[0]?.t ?? words(cmd)).join(' '), 60);
     if (bg) return { kind: 'server', label: desc ? `${upper1(clip(desc, 80))} (in the background)` : `Started ${first} in the background`, rank: 0 };
     return { kind: 'run', label: desc ? upper1(clip(desc, 80)) : `Ran ${first}`, rank: 0 };
   }
-  return bg && pick.kind !== 'server' ? { ...pick, label: `${pick.label} in the background` } : pick;
+  // WT1b: each part that matters is in the label (server, install, tests, commit, stop: rank 3+); with none of those,
+  // every part that does something (made a folder, copied a file), not the looks around them. A failure is put on
+  // the part that failed (summarize(): partFailed()).
+  const big = known.filter((k) => k.rank >= 3);
+  const small = known.filter((k) => k.rank >= 1 && k.kind !== 'look');
+  const shown = (big.length ? big : small.length ? small : [pick]).filter((k, i, xs) => xs.findIndex((x) => x.label === k.label) === i);
+  const label = shown.length > 1 ? upper1(joinAnd(shown.map((k, i) => (i ? lower1(k.label) : k.label)))) : pick.label;
+  const inst = known.find((k) => k.kind === 'install');
+  const out: Bash = { ...pick, label, ...(inst ? { pkgs: inst.pkgs, mgr: inst.mgr } : {}), ...(known.length > 1 ? { parts: known } : {}) };
+  if (!out.url) {
+    const u = known.find((k) => k.url)?.url;
+    if (u) out.url = u;
+  }
+  return bg && pick.kind !== 'server' && !/ in the background$/.test(out.label) ? { ...out, label: `${out.label} in the background` } : out;
+}
+
+/** WT1b: which part of a multi-part command failed, from the error ("cp: cannot stat …", "bash: line 1: kill: …"). */
+export function partFailed(parts: Bash[] | undefined, text: string): Bash | null {
+  if (!parts || parts.length < 2) return null;
+  const lines = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !/^Exit code \d+$/.test(l));
+  for (const l of lines) {
+    for (const p of parts) {
+      if (!p.bin) continue;
+      const b = p.bin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(^|: )${b}: `).test(l)) return p;
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- tools
 
-type Raw = Step & { key: string | null; file?: string; files?: string[]; pkgs?: string[]; mgr?: string; changes?: number; url?: string; waitS?: number; readPath?: string; extra: string[]; suffix?: string; shotPath?: string };
+type Raw = Step & { key: string | null; srv?: string; parts?: Bash[]; file?: string; files?: string[]; pkgs?: string[]; mgr?: string; changes?: number; url?: string; waitS?: number; readPath?: string; extra: string[]; suffix?: string; shotPath?: string };
 
 function toolStep(name: string, input: any): Omit<Raw, 'n' | 'ts' | 'end' | 'status' | 'phase' | 'gapS' | 'cat' | 'extra'> & { cat?: Cat } {
   const i = input && typeof input === 'object' ? input : {};
@@ -236,12 +414,28 @@ function toolStep(name: string, input: any): Omit<Raw, 'n' | 'ts' | 'end' | 'sta
       const key = ['look', 'install', 'network', 'plan'].includes(b.kind) ? b.kind : b.kind === 'wait' ? 'wait' : null;
       // A command that looks at files is in "files"; every other command (ps, a version check…) in "commands".
       const cat: Cat = b.kind === 'look' && /^(Listed|Looked at (?!the running|the open|git|\w+$)|Searched)/.test(b.label) ? 'files' : 'commands';
-      return { kind: b.kind, cat, key, label: b.label, pkgs: b.pkgs, mgr: b.mgr, file: b.file, url: b.url, waitS: b.waitS, detail: { command: String(i.command ?? ''), ...(i.description ? { description: String(i.description) } : {}) } };
+      return { kind: b.kind, cat, key, label: b.label, pkgs: b.pkgs, mgr: b.mgr, file: b.file, url: b.url, waitS: b.waitS, ...(b.parts ? { parts: b.parts } : {}), detail: { command: String(i.command ?? ''), ...(i.description ? { description: String(i.description) } : {}) } };
     }
   }
   const m = name.match(/^mcp__(.+?)__(.+)$/);
   if (!m) return { kind: 'tool', key: null, label: `Used ${name}` };
   const [, srv, tool] = m as unknown as [string, string, string];
+  return { ...mcpStep(srv, tool, i), srv };
+}
+
+function mcpStep(srv: string, tool: string, i: any): Omit<Raw, 'n' | 'ts' | 'end' | 'status' | 'phase' | 'gapS' | 'cat' | 'extra'> & { cat?: Cat } {
+  // WT1b: the test browser (Chrome DevTools MCP): its screenshots and pages count like the web browser's.
+  if (srv === 'web-devtools') {
+    const url = typeof i.url === 'string' ? i.url : '';
+    if (tool === 'take_screenshot') return { kind: 'screenshot', key: 'devtools-shot', label: 'Took a screenshot in the test browser' };
+    if ((tool === 'navigate_page' || tool === 'new_page') && url) return { kind: 'browser', key: null, label: `Opened ${clip(url, 120)} in the test browser`, url, detail: { url } };
+    if (tool === 'navigate_page') return { kind: 'browser', key: null, label: i.type === 'reload' ? 'Reloaded the page in the test browser' : i.type === 'back' ? 'Went back in the test browser' : 'Moved in the test browser' };
+    if (tool === 'take_snapshot') return { kind: 'browser', key: 'browser-look', label: 'Read the page in the test browser' };
+    if (tool === 'list_console_messages' || tool === 'get_console_message') return { kind: 'browser', key: 'browser-look', label: 'Read the test browser console' };
+    if (tool === 'list_network_requests' || tool === 'get_network_request') return { kind: 'browser', key: 'browser-look', label: 'Read the test browser network' };
+    if (tool === 'close_page') return { kind: 'browser', key: null, label: 'Closed the test browser tab' };
+    return { kind: 'browser', key: null, label: `In the test browser: ${spaced(tool)}` };
+  }
   if (srv === 'upa') {
     if (tool === 'progress') return { kind: 'milestone', key: null, label: clip(i.text, 160) };
     if (tool === 'finish') return { kind: 'finish', key: null, label: `Reported: ${i.status ?? 'done'}`, detail: { excerpt: clip(i.summary, 300) } };
@@ -268,6 +462,9 @@ function toolStep(name: string, input: any): Omit<Raw, 'n' | 'ts' | 'end' | 'sta
 
 const textOf = (c: unknown): string =>
   typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: any) => (typeof x === 'string' ? x : x?.type === 'text' ? x.text ?? '' : x?.type === 'image' ? '[image]' : '')).join('\n') : '';
+
+/** An MCP call's input refused: the server's schema check (-32602) or Claude Code's own (InputValidationError). */
+const WRONG_ARG = /-32602|Invalid arguments for tool|InputValidationError|invalid_enum_value|Invalid enum value|unknown action/i;
 
 /** The one line that says why: the first that isn't "Exit code N". */
 const reasonOf = (text: string) => clip(String(text).split('\n').map((l) => l.trim()).find((l) => l && !/^Exit code \d+$/.test(l) && !/^<\/?tool_use_error>$/.test(l))?.replace(/<\/?tool_use_error>/g, '') ?? 'failed', 200);
@@ -307,6 +504,11 @@ const uniq = <T>(xs: T[]) => [...new Set(xs)];
 /** A group's label from its members. */
 function groupLabel(g: Raw, members: Raw[]): string {
   if (members.length === 1) return g.label;
+  // The same failure again and again: "Looked up the code graph 7×" (timelineText adds ", all: <reason>").
+  if (g.srv && g.status === 'failed' && members.every((m) => m.srv === g.srv && m.status === 'failed' && m.reason === g.reason)) {
+    const verbs = uniq(members.map((m) => m.label.replace(/ \([^)]*\)$/, '')));
+    return `${verbs.length === 1 ? verbs[0] : `Used ${pretty(g.srv)}`} ${members.length}×`;
+  }
   if (g.kind === 'write') {
     const f = uniq(members.map((m) => m.file!));
     return f.length === 1 ? `Wrote ${f[0]}` : `Wrote ${f.length} files: ${f.join(', ')}`;
@@ -405,6 +607,11 @@ export function summarize(lines: string[], o: { folder: string; redact: (s: stri
         r.status = c.is_error ? (DENIED.test(text) ? 'denied' : 'failed') : 'ok';
         if (r.status !== 'ok') {
           r.reason = reasonOf(text);
+          // WT1b: an MCP call refused for its input (a wrong action, a missing field) says so, not the schema dump.
+          if (r.srv && WRONG_ARG.test(text)) r.reason = 'wrong argument';
+          // WT1b: a multi-part command's failure is the part that failed, not the part the label led with.
+          const p = r.status === 'failed' ? partFailed(r.parts, text) : null;
+          if (p) (r.label = p.label), (r.kind = p.kind), (r.cat = CAT[p.kind]);
           counts[r.status === 'denied' ? 'denied' : 'failed']++;
         } else {
           if (text.trim() && r.kind !== 'milestone') r.detail = { ...r.detail, excerpt: clip(text, 240) };
@@ -436,6 +643,11 @@ export function summarize(lines: string[], o: { folder: string; redact: (s: stri
       seq.push({ ...r, phase, status: 'ok' });
       continue;
     }
+    if (r.kind === 'wait' && !r.waitS) {
+      // A no-op the model ran to pass time: how long it took.
+      r.waitS = Math.round(secs(r.ts, r.end));
+      r.label = `Waited ${r.waitS} s`;
+    }
     if (r.kind === 'wait' && r.status === 'ok' && (r.waitS ?? 0) < 30) continue;
     seq.push({ ...r, phase });
   }
@@ -445,6 +657,22 @@ export function summarize(lines: string[], o: { folder: string; redact: (s: stri
   type G = Raw & { members: Raw[] };
   const out: G[] = [];
   for (const r of seq) {
+    // WT1b: the same MCP server failing the same way again (code-graph "repository loading…" seven times, between
+    // waits and notes): one row, until a call to that server works.
+    if (r.srv && r.status === 'failed' && r.reason) {
+      let into: G | undefined;
+      for (let k = out.length - 1; k >= 0; k--) {
+        const o = out[k]!;
+        if (o.srv !== r.srv) continue;
+        if (o.status === 'failed' && o.reason === r.reason && o.members.every((m) => m.srv === r.srv)) into = o;
+        break;
+      }
+      if (into) {
+        into.members.push(r);
+        into.end = r.end;
+        continue;
+      }
+    }
     const prev = out.at(-1);
     const lastM = prev?.members.at(-1);
     const sameRun = prev && prev.phase === r.phase;
@@ -563,7 +791,8 @@ export function timelineText(t: Timeline): string {
       out.push(`── ${s.label}`);
       continue;
     }
-    const why = s.reason ? `: ${s.reason}` : '';
+    const all = s.items && s.items.length > 1 && s.items.every((i) => i.status === s.status && i.reason === s.reason);
+    const why = s.reason ? `${all ? ', all' : ''}: ${s.reason}` : '';
     const retry = s.retried ? ` (${s.retried.count} failed ${s.retried.count === 1 ? 'try' : 'tries'} before: ${s.retried.reason})` : '';
     const gap = s.gapS >= 60 ? `  (after a ${pause(s.gapS)} pause)` : '';
     out.push(`${offset(t.first, s.ts)}  ${STATUS_TAG[s.status]}${s.label}${why}${retry}${s.shot ? ' [screenshot]' : ''}${gap}`);
