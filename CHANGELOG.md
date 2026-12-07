@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-**0.4.15-dev.1** (dev build, 2026-12-07; not published). Workers stop the servers they started (`kriya-jail stop`)
+**0.4.15-dev.2** (dev build, 2026-12-07; not published). Workers stop the servers they started (`kriya-jail stop`)
 and a reaper ends what they leave behind; a worker's screenshots come back inline, it gets only its kind's tools, and
-its whole session can be read as a transcript; Kriya Host updates itself along with Kriya One; cross-spawn 7.1.1.
+its whole session can be read as a transcript or as a "How it was done" timeline; the assistant deletes canvas items
+and files only with your approval, recoverable for 7 days; Kriya Host updates itself along with Kriya One;
+cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
 
 ### Workers
 
