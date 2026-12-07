@@ -90,8 +90,9 @@ export async function anyWorkerTimeline(id: string): Promise<Timeline & { id: st
   const { v, t } = await hostRead(id);
   const redact = redactNow();
   const s = t.kind === 'task' ? taskSummary(t, redact) : summarize(t.lines, { folder: v.folder, redact });
-  const start = v.createdAt ?? s.first;
-  const end = v.finishedAt ?? (v.result ? s.last : new Date().toISOString());
+  // WT3: from its first step (the turn's start) to when it finished, else its last step; "now" only while it runs.
+  const start = s.first ?? v.createdAt;
+  const end = v.finishedAt ?? (v.result || ['done', 'failed', 'blocked', 'stalled', 'stopped'].includes(v.status) ? s.last : new Date().toISOString());
   const note =
     t.kind === 'engine' ? redact(t.note ?? '')
     : t.note ? t.note

@@ -163,8 +163,9 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
     lines = [];
   }
   const t = summarize(lines, { folder: w.folder, redact });
-  const start = w.createdAt ?? t.first;
-  const end = w.finishedAt ?? (w.result ? t.last : new Date().toISOString());
+  // WT3: from its first step (the turn's start) to when it finished, else its last step; "now" only while it runs.
+  const start = t.first ?? w.createdAt;
+  const end = w.finishedAt ?? (w.result || TERMINAL.includes(w.status) ? t.last : new Date().toISOString());
   const note = lines.length ? undefined : (!s.transcriptFile && stepsNote(w)) || 'No steps yet: the worker hasn’t started its first turn.';
   const view: Timeline & { id: string; folder: string } = {
     ...t,

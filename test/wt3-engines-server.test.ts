@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { HW_TOKEN, MASTER, SECRET_VALUE, startServer, WORKER, type Server } from './fixtures/host-timeline-server.ts';
-import { AGY_START, wt3Box, wt3Extra } from './fixtures/wt3-engines.ts';
+import { AGY_START, CDX_START, wt3Box, wt3Extra } from './fixtures/wt3-engines.ts';
 
 // WT3 through the real server: ⋯ → Workers → How it was done and the Transcript (the panel's API), and the master's
 // worker_timeline / worker_transcript, for workers on Antigravity, Codex and Pi (the agent's own) and on Codex,
@@ -30,8 +30,11 @@ describe('the agent’s own engine workers', () => {
     assert.equal(t.counts.filesWritten, 2);
     assert.equal(t.counts.commands, 1);
     assert.equal(t.first, AGY_START);
-    assert.match(t.text, /Engine: Antigravity · effort medium · started 2026-12-07 09:18:58 UTC/);
+    assert.match(t.text, /Engine: Antigravity · effort medium · started 2026-12-07 09:18:53 UTC/);
     assert.doesNotMatch(t.text, /not yet|keeps its own session log/);
+    // Its real span: created 09:18:53, finished 09:19:24 (never a file's time or "now").
+    assert.equal(t.durationS, 31);
+    assert.match(t.text, /End: done · 31 s/);
     assert.ok(t.steps.some((x: any) => x.label === 'Wrote 2 files: numbers.txt, stats.py'));
     const x = await s.api('/api/workers/wagy0001/transcript?limit=200');
     assert.equal(x.status, 200);
@@ -45,6 +48,9 @@ describe('the agent’s own engine workers', () => {
     assert.equal(t.counts.commands, 5);
     assert.equal(t.counts.denied, 1);
     assert.equal(t.counts.failed, 4, 'two commands, two file writes');
+    // No finishedAt: from its first turn's start to the end of its last turn (10 min later, 7 lines, ended at +8 s).
+    assert.equal(t.durationS, (600_000 + 8_000) / 1000);
+    assert.equal(t.first, new Date(CDX_START).toISOString());
     assert.ok(t.steps.some((x: any) => x.label === 'Message from the master: Again, in the sandbox.'));
     const v = await s.verb('worker_timeline', { worker_id: 'wcdx0001' });
     assert.equal(v.status, 200, JSON.stringify(v.body));
@@ -95,7 +101,8 @@ describe('engine host workers on a joined machine', () => {
     assert.equal(t.counts.filesWritten, 2);
     assert.equal(t.counts.commands, 1);
     assert.equal(t.host.source, 'live');
-    assert.match(t.text, /started 2026-12-07 09:18:58 UTC/);
+    assert.equal(t.durationS, 31);
+    assert.match(t.text, /started 2026-12-07 09:18:53 UTC/);
     const x = (await s.api('/api/workers/hwagy001/transcript')).body;
     assert.ok(x.total > 0);
     assert.ok(s.box.calls.some((c) => c.op === 'enginestate' && c.args.job === 'hwagy001'));

@@ -82,6 +82,8 @@ for (const dark of [false, true]) {
     assert.match(a, /2 written/);
     assert.match(a, /1 command/);
     assert.match(a, /Wrote 2 files: numbers\.txt, stats\.py/);
+    assert.match(a, /took 31 s/);
+    assert.doesNotMatch(a, /21 min/);
     assert.doesNotMatch(a, /keeps its own session log|not yet/);
     await shot(p, `agy-how-it-was-done-${look}`);
     await p.locator('.tl-back').click();
@@ -90,6 +92,7 @@ for (const dark of [false, true]) {
     const c = await cdx.innerText();
     assert.match(c, /Codex/);
     assert.match(c, /5 commands/);
+    assert.match(c, /took 10 min 8 s/);
     assert.match(c, /1 denied/);
     assert.match(c, /Permission denied/);
     assert.match(c, /Message from the master: Again, in the sandbox\./);

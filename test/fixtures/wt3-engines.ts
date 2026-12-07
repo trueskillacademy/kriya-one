@@ -13,7 +13,9 @@ import { HW_TOKEN, hostWorker, SECRET_VALUE, type Extra, type Server } from './h
 const FX = path.join(import.meta.dirname, 'engines');
 export const fx = (f: string) => fs.readFileSync(path.join(FX, f), 'utf8');
 export const lines = (f: string) => fx(f).split('\n').filter((l) => l.trim());
-export const AGY_START = '2026-12-07T09:18:58.000Z';
+// The real agy-timeline-sample worker (professional, 7 Dec): created 09:18:53Z, finished 09:19:24Z (31 s).
+export const AGY_START = '2026-12-07T09:18:53.000Z';
+export const AGY_END = '2026-12-07T09:19:24.000Z';
 export const LOCAL_SID = '41111111-2222-4333-8444-555555555555';
 export const CDX_START = Date.parse('2026-12-07T09:31:44.000Z');
 const own = (o: Record<string, unknown>) => ({
@@ -35,14 +37,15 @@ export const wt3Extra = (): Extra => ({
     'w-wlocal01': { sessionId: LOCAL_SID, token: 'local-worker-session-token-01', configHash: null, turn: null },
   },
   workers: [
-    own({ id: 'wagy0001', name: 'agy-timeline-sample', harness: 'agy', folder: '/agent/master/workspaces/agy-timeline-sample', createdAt: AGY_START }),
-    own({ id: 'wcdx0001', name: 'codex-stats', harness: 'codex', folder: '/work/stats-demo', createdAt: new Date(CDX_START).toISOString() }),
+    own({ id: 'wagy0001', name: 'agy-timeline-sample', harness: 'agy', folder: '/agent/master/workspaces/agy-timeline-sample', createdAt: AGY_START, finishedAt: AGY_END }),
+    own({ id: 'wcdx0001', name: 'codex-stats', harness: 'codex', folder: '/work/stats-demo', createdAt: new Date(CDX_START - 30_000).toISOString(), finishedAt: null }),
+    // ↑ created 30 s before its brief went out: its span runs from its first turn, not from that.
     own({ id: 'wlocal01', name: 'local-farmhouse', harness: 'local', model: 'qwen3-coder', folder: '/work/farmhouse', createdAt: AGY_START }),
     own({ id: 'wpi00001', name: 'pi-nothing', harness: 'pi', engine: 'inkling-mini', folder: '/work/pi', createdAt: AGY_START }),
   ],
   hostWorkers: [
     hostWorker({ id: 'hwcdx001', name: 'codex-on-box', harness: 'codex', sessionId: crypto.randomUUID(), createdAt: new Date(CDX_START).toISOString(), result: { status: 'done', summary: 'stats done', verification: '', outputs: [] } }),
-    hostWorker({ id: 'hwagy001', name: 'agy-on-box', harness: 'agy', sessionId: crypto.randomUUID(), createdAt: AGY_START, result: { status: 'done', summary: 'agy done', verification: '', outputs: [] } }),
+    hostWorker({ id: 'hwagy001', name: 'agy-on-box', harness: 'agy', sessionId: crypto.randomUUID(), createdAt: AGY_START, finishedAt: AGY_END, result: { status: 'done', summary: 'agy done', verification: '', outputs: [] } }),
     hostWorker({ id: 'hwqwen01', name: 'qwen-on-box', harness: 'qwen', sessionId: crypto.randomUUID(), result: { status: 'done', summary: 'qwen done', verification: '', outputs: [] } }),
     hostWorker({ id: 'hwagyx01', name: 'agy-not-mine', harness: 'agy', agent: 'someoneelse', sessionId: crypto.randomUUID() }),
   ],

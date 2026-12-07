@@ -72,6 +72,14 @@ test('Antigravity: failed and denied steps with their reasons; a failed edit tri
   assert.equal(t.counts.failed, 3);
 });
 
+test('Antigravity: plan updates one after another are one row, "Updated its to-do list (3×)"', () => {
+  const step = (i: number, extra: object) => JSON.stringify({ event: 'step_update', step_update: { step_index: i, state: 'DONE', step_type: 'tool', tool_name: extra && (extra as any).name, tool_info: extra, duration_seconds: 1 } });
+  const plan = (i: number) => step(i, { name: 'update_steps', parameters: { steps: [{ status: 'in_progress', title: `Step ${i}` }] } });
+  const ls = [plan(1), plan(2), plan(3), step(4, { name: 'read_file', parameters: { Path: '/work/a.txt' }, output: 'a' }), plan(5)];
+  const r = rows(timeline('agy', [rawTurn(ls, Date.parse('2026-12-07T09:00:00Z'))]));
+  assert.deepEqual(r.map((s) => s.label), ['Updated its to-do list (3×)', 'Read a.txt', 'Updated its to-do list']);
+});
+
 test('Antigravity transcript: prompts, tool calls, results, errors and denials', () => {
   const e = parse(claudeLines('agy', [rawTurn(lines('engines/agy-failures.jsonl'), Date.parse('2026-12-07T06:09:00Z'))]));
   const c = countsOf(e);
