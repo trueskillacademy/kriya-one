@@ -4,9 +4,10 @@
 // /api/workers/<id>/timeline, redacted); this page draws it: a summary header, the start, phases from the worker's
 // progress notes, one compact row per step with an icon per kind (denied red, failed amber, with the reason), the
 // pauses, each row expandable to its items and details, a "Show only" filter, the end. While the worker runs it
-// refreshes every 5 s.
+// refreshes every 5 s. "Copy as text" (next to Refresh) copies the route's `text` — the compact form the master's
+// verbs read (timelineText) — with the kit's copyButton: the clipboard, a select-all textarea when that fails.
 import { icon } from '/ui/icons.js';
-import { segmented } from '/ui/kit/kit.js';
+import { copyButton, segmented } from '/ui/kit/kit.js';
 import { keyed } from '/ui/kit/live.js';
 import { panelFetch } from '/ui/panelauth.js';
 import { api } from '/ui/app/api.js';
@@ -70,12 +71,16 @@ export function openTimeline(id, name = '') {
 
 function mount(id, name) {
   let only = 'all';
+  let text = ''; // the last fetch's compact text (the master's timelineText in the route's JSON): what "Copy as text" copies
   const open = new Set(); // rows the reader expanded (kept across refreshes)
   const back = h('button', { type: 'button', class: 'ghost tl-back', title: 'Back to the worker', onclick: () => import('/ui/app/workers.js').then((m) => m.openWorker(id)) }, h('span', { 'aria-hidden': 'true' }, '‹'), ' Workers');
   const title = h('h2', { class: 'tl-title' }, 'How it was done');
   const who = h('span', { class: 'tl-who' }, name);
   const chip = h('span', { class: 'status-chip' });
   const live = h('span', { class: 'tl-live small muted', hidden: true }, 'Live · refreshes every 5 s');
+  // The kit's copy button: the clipboard API, a select-all textarea when that fails, "Copied" for 2 s.
+  const copyBtn = copyButton({ text: () => text, label: 'Copy as text', ms: 2000, attrs: { title: 'Copy the timeline as plain text, as the master reads it' } });
+  copyBtn.disabled = true; // until the first fetch brings the text
   const refreshBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => refresh() }, 'Refresh');
   const start = h('section', { class: 'tl-card tl-start', 'aria-label': 'Start' });
   const sum = h('ul', { class: 'tl-sum', 'aria-label': 'Summary', role: 'list' });
@@ -85,7 +90,7 @@ function mount(id, name) {
   const end = h('section', { class: 'tl-card tl-end', 'aria-label': 'End' });
   const status = h('div', { class: 'k-sr', role: 'status', 'aria-live': 'polite' });
   const root = h('div', { class: 'view tl-view', 'data-worker': id },
-    h('header', { class: 'tl-top' }, back, h('div', { class: 'tl-head' }, title, h('div', { class: 'tl-sub' }, who, chip, live)), refreshBtn),
+    h('header', { class: 'tl-top' }, back, h('div', { class: 'tl-head' }, title, h('div', { class: 'tl-sub' }, who, chip, live)), copyBtn, refreshBtn),
     start, sum,
     h('div', { class: 'tl-bar' }, h('span', { class: 'small muted' }, 'Show only'), seg),
     note, list, end, status);
@@ -160,6 +165,8 @@ function mount(id, name) {
       return;
     }
     if (S.view !== 'timeline' || ui?.root !== root) return;
+    text = t.text ?? '';
+    copyBtn.disabled = !text;
     who.textContent = t.title;
     chip.className = `status-chip ${t.status}`;
     chip.textContent = t.status;

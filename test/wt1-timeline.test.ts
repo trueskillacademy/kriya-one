@@ -261,3 +261,28 @@ test('worker_timeline and get_worker({timeline: true}) for the master; the panel
   assert.deepEqual(fresh.steps, []);
   assert.match(fresh.note!, /no steps yet|no transcript/i);
 });
+
+test('the page’s “Copy as text”: the timeline route’s JSON carries the master verb’s compact text, as it is', async () => {
+  // A finished worker seeded in the store (the browser test does the same): no process behind it, so the timeline —
+  // and its text — is the same on every call, with no “now” in it.
+  const id = 'w_copy0001';
+  const folder = path.join(HOME, 'ws', 'copytext');
+  const sid = '22222222-2222-4333-8444-666666666666';
+  store.update((s) => {
+    s.sessions[`w-${id}`] = { sessionId: sid, token: 'worker-token-copy-0123456789abcdef', configHash: null, turn: null };
+    s.workers.push({ id, name: 'copytext', task: 'Build a farmhouse scene', approach: '', verification: '', folder, model: 'sonnet', effort: 'medium', tools: [], extraDirs: [], status: 'done', progress: [], result: { status: 'done', summary: 'The farmhouse scene renders.', verification: '', outputs: [] }, pending: [], briefSent: true, nudges: 0, costUsd: 0.37, createdAt: new Date(START).toISOString(), finishedAt: '2026-12-07T10:10:20.000Z' });
+  });
+  const file = transcriptPath(folder, sid, process.env.CLAUDE_CONFIG_DIR);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, farmhouseLines(FOLDER, START).join('\n') + '\n');
+  // What GET /api/workers/<id>/timeline returns: http.ts serialises workerTimeline() as its JSON.
+  const route = workers.workerTimeline(id);
+  // The master verb’s compact form: the same text (timelineText over the same summary), no second formatter.
+  const v = await call('worker_timeline', { worker_id: id });
+  assert.equal(typeof route.text, 'string', 'the route’s JSON has a text field');
+  assert.equal(route.text, v.timeline);
+  assert.match(route.text, /^How it was done: copytext \(done\)\n/);
+  assert.match(route.text, /Started a web server on port 8471/);
+  assert.match(route.text, /End: done · 10 min 20 s · \$0\.37/);
+  assert.ok(!route.text.includes(FARMHOUSE_SECRET));
+});
