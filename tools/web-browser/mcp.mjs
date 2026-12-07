@@ -1,6 +1,7 @@
 // Web Browser MCP server: the master (and workers) drive one persistent headless Chromium step by step, each in its
 // own session (= its own tab of the same browser, so logins are shared); the canvas app streams each session live.
-// Every result is one short text (never images or DOM dumps): the caller's context matters.
+// Every result is one short text (never DOM dumps): the caller's context matters. The one image: a worker's
+// browser_screenshot, inline, since the browser's folder is private to it (lib/shots.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { act, clip, grounding, mark, normUrl, pageLine, typeText } from './lib/act.mjs';
@@ -24,6 +25,7 @@ import { JS_SAFE_TEXT, checkUrl, readOnlyTools, wrapRead } from './lib/untrusted
 import { popupHooks, seenPopups, tidy } from './lib/popups.mjs';
 import { closeGonePopupTabs, openPopupTab } from './lib/popuptabs.mjs';
 import { frameRows } from './lib/frames.mjs';
+import { saveShot, shotPlan, shotResult } from './lib/shots.mjs';
 
 // The MCP SDK and zod: UPA_NODE_MODULES (set in the upa image), else the node_modules of the repo this copy ships in.
 const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
@@ -79,7 +81,8 @@ const serial = (fn) => async (a) => {
       const extra = [...tab.drainNotes(), await downloads.report(s, since), scrolled].filter(Boolean);
       if (!extra.length) return r;
       const body = r.content[0].text.replace(/^Error: the page is waiting for an answer: .*$/s, '').trim();
-      return { ...r, content: [{ type: 'text', text: clip([body, ...extra].filter(Boolean).join('\n'), 900) }] };
+      // (an image after the text, browser_screenshot's for a worker, stays)
+      return { ...r, content: [{ type: 'text', text: clip([body, ...extra].filter(Boolean).join('\n'), 900) }, ...r.content.slice(1)] };
     } finally { downloads.acting.delete(s); clearStep(s); stepEnds.set(s, Date.now()); }
   });
   queues.set(s, run.catch(() => {}));
@@ -261,18 +264,21 @@ server.registerTool(
 
 server.registerTool(
   'browser_screenshot',
-  { description: 'Save a PNG of the viewport (or the full page) and return only its path; Read the file if you need to look.' + S, inputSchema: { full_page: z.boolean().optional(), session: SESSION } },
+  {
+    description: 'A PNG of the viewport (or the full page). The master gets its path (Read the file to look). A worker gets the image inline and a copy in its own folder (.screenshots/; the browser\'s own folder is private): inline=false for the path only, inline=true also for a full page.' + S,
+    inputSchema: { full_page: z.boolean().optional(), inline: z.boolean().optional(), session: SESSION },
+  },
   serial(async (a, tab, s) => {
     await tab.attach();
-    const dir = path.join(STATE, 'screenshots');
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `shot-${new Date().toISOString().replace(/[:.]/g, '-')}${s === 'main' ? '' : `-${s}`}.png`);
+    let png;
     if (a.full_page) {
       const r = await tab.cmd('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: await tab.js('({x:0,y:0,width:document.documentElement.scrollWidth,height:Math.min(document.documentElement.scrollHeight,16000),scale:1})') }, 30000);
-      fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
-    } else fs.writeFileSync(file, (await tab.screenshot('png')).data);
-    for (const f of fs.readdirSync(dir).sort().slice(0, -50)) fs.rmSync(path.join(dir, f), { force: true }); // keep the last 50
-    return text(file);
+      png = Buffer.from(r.data, 'base64');
+    } else png = (await tab.screenshot('png')).data;
+    // JAIL3 (b): lib/shots.mjs, where it goes (the worker's own folder) and whether it is inline.
+    const plan = shotPlan({ state: STATE, session: s, fullPage: !!a.full_page, inline: a.inline });
+    const file = saveShot(plan, png, STATE);
+    return shotResult(png, { ...plan, file });
   }),
 );
 
