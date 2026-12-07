@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**0.4.15-dev.1** (dev build, 2026-12-07; not published). Workers stop the servers they started (`kriya-jail stop`)
+and a reaper ends what they leave behind; a worker's screenshots come back inline, it gets only its kind's tools, and
+its whole session can be read as a transcript; Kriya Host updates itself along with Kriya One; cross-spawn 7.1.1.
+
 ### Workers
 
 - **A worker can stop the servers it started.** In the command jail, `kill`, `pkill` and `killall` can't reach a
