@@ -290,7 +290,7 @@ it); the copyright file is authoritative.
 | `libhwasan0` | 14.2.0-4ubuntu2~24.04.1 | `gcc-14` | 14.2.0-4ubuntu2~24.04.1 | LGPL, GPL, MIT, BSD, Zlib, public-domain, Artistic |
 | `libhwy1t64` | 1.0.7-8.1build1 | `highway` | 1.0.7-8.1build1 | Apache-2.0 |
 | `libice6` | 2:1.0.10-1build3 | `libice` | 2:1.0.10-1build3 | see the copyright file |
-| `libicu74` | 74.2-1ubuntu3.2 | `icu` | 74.2-1ubuntu3.2 | MIT, GPL-3 |
+| `libicu74` | 74.2-1ubuntu3.3 | `icu` | 74.2-1ubuntu3.3 | MIT, GPL-3 |
 | `libidn2-0` | 2.3.7-2build1.1 | `libidn2` | 2.3.7-2build1.1 | GPL-3+, LGPL-3+, GPL-2+, Unicode |
 | `libiec61883-0` | 1.2.0-6build1 | `libiec61883` | 1.2.0-6build1 | LGPL, GPL |
 | `libip4tc2` | 1.8.10-3ubuntu2 | `iptables` | 1.8.10-3ubuntu2 | GPL-2, Artistic, GPL-2+, custom |
