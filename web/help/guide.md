@@ -489,8 +489,12 @@ board](#automations-and-the-task-board) and [Skills](#skills).
 
 - **Code tools**: **Diagrams with Graphviz**; **Code knowledge graph (gortex)**, which gives the assistant and
   workers a map of the code in the repos you list under **Repos gortex indexes** (add a repo's folder, **Remove** one;
-  its worktrees and clones share the graph, nothing else is indexed). The card shows gortex's memory (it is kept to a
-  limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
+  its worktrees and clones share the graph, and a worker in a worktree also sees its branch's own changes; nothing
+  else is indexed). The assistant can ask to add a repo: you get an approval card with its path, size and file count.
+  Copied-in libraries (three.js, jQuery, bundles) and files over 256 KB are left out (listed in the repo's
+  `.gortexignore`). **Use my embedding service for code search** builds its search vectors in the background the
+  first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
+  answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
   errors, network, Lighthouse), with no logins and no access to your browser or the vault. Settings → Assistant →
   **Code graph savings** shows what the code graph saved.

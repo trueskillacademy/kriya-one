@@ -73,6 +73,29 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   things go to **Recently deleted** (⋯ menu) for 7 days and can be restored. Memory, settings, the assistant's state,
   tools and anything outside the workspace folders can't be deleted this way. In the panel: ⋯ on an item → Delete….
 
+### Code graph (gortex)
+
+- **Turning on "Use my embedding service for code search" no longer stops the code graph for ten minutes.** gortex
+  builds the search vectors inside its warm-up and answers nothing until it is done (636 s for 57k items on 7 Dec).
+  Kriya now builds them in the background, in a second gortex on a copy of the graph, while the code graph keeps
+  answering; then it switches over in a few seconds. The card shows "Building search vectors: n/N, about X min left";
+  turning the switch off meanwhile stops the build and leaves the graph as it was. The same happens after a restart
+  mid-build or with another embedding model.
+- **Copied-in libraries are left out of the graph**: three.js (`three.core.js`, `three.module.js`…), jQuery,
+  `*.bundle.js`, `*.umd.js`, `*-min.js`, folders named `vendor…` (gortex's excludes, version 2: the repos are indexed
+  again once). Per repo, files over 256 KB and files that start with a library's `@license` banner go into the repo's
+  `.gortexignore`, in a block Kriya keeps up to date, kept out of `git status`; adding a repo names them. On 7 Dec a
+  vendored three.js was 28% of the embedding work and caused every timeout.
+- **A worker in a worktree sees its branch.** A session in a worktree of a picked repo now gets gortex's overlay of
+  that worktree (its own commits and changes, refreshed by gortex after a commit or checkout) instead of the main
+  checkout's graph, which did not have the branch's new files. When an answer is not from the worker's own checkout
+  or not caught up yet, it says so (use `require_fresh`, or Read/Grep the changed files).
+- **The assistant can ask to add a repo to the code graph**: `settings_change codetools.gortexRepos` shows you an
+  approval card with the repo's path, file count, size and what is left out; nothing changes until you approve. Only
+  the assistant itself (not a worker), only repos in its own, its workers' and the shared folders. A worker started
+  in a repo nobody picked says that the assistant can ask.
+- The log no longer says "the container was recreated" after Kriya stopped the daemon itself.
+
 ### Kriya Host updates itself
 
 - **Kriya Host on your machines now updates itself along with Kriya One.** Settings → Devices → Machines → **Keep

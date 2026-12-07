@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { paths } from './config.ts';
+import { config, paths } from './config.ts';
 import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { asSessionUser } from './safeenv.ts';
@@ -37,6 +37,22 @@ import { loadTools, setOptIn } from './tools.ts';
 //   the background, the card reads cached state, and the tool's MCP server is a proxy (gortexproxy.mjs) that answers
 //   "warming up / unavailable" at once when the daemon is down or slow.
 //
+// 0.4.15 (GX2-GX4, the founder's GO of 7 Dec; ~/kriya-jobs/host-jobs/gortex-stuck-diagnose/REPORT.md):
+// - Embeddings without downtime (GX3): gortex 0.64.11 embeds a store without vectors inside its warm-up and answers no
+//   graph query until that is done (636 s for ~57k items on 7 Dec). Turning the switch on now builds the vectors in a
+//   shadow daemon (its own HOME, a copy of the store) while the live one, embeddings off, keeps answering; when the
+//   shadow is ready the store is swapped and the live daemon restarts with them (a few seconds). The card shows n/N
+//   and the minutes left. The vectors are kept per service and model (st.vectorsFor).
+// - Vendored bundles (GX3): GORTEX_EXCLUDES v2 (three.js, jQuery, *.bundle.js, *.umd.js, vendor*/ …) and, per repo,
+//   files over 256 KB or with a library's @license banner go into the repo's .gortexignore (Kriya's block; the file
+//   is kept out of git status through .git/info/exclude). gortex's own max_file_size works only in a repo's
+//   .gortex.yaml in 0.64.11 (not the global config: measured), so the size cap is this list.
+// - Worktrees (GX4): a session in a worktree of a selected repo stays in its folder: gortex serves the worktree as an
+//   automatic overlay (the branch's own commits and changes; refreshed by itself after a commit or checkout) and says
+//   in each answer whether it was exact and fresh; the proxy turns exact:false / fresh:false into a note.
+// - The assistant may ask to add a repo (GX2): settings_change codetools.gortexRepos, an approval card with the path,
+//   size and file count; only inside the folders the assistant works in (repoRoots); the master only.
+//
 // - Web DevTools (DT1, 0.4.14: tools/web-devtools, Google's chrome-devtools-mcp, Apache-2.0, in the image): a clean
 //   test Chromium with DevTools for the web apps workers build. Off by default; "workers" puts it in workers'
 //   sessions (never the master's: its ~30 tools' schemas cost every session tokens, and the master delegates web work).
@@ -60,8 +76,47 @@ export const TOOL_SLUG = 'code-graph';
  * .next/, Pods/, … and the repo's .gitignore, measured on 0.64.11): vendored code under other names, minified and
  * generated files, lockfiles. Added to gortex's global config once (EXCLUDES_V); same list on the machines (host/).
  */
-export const GORTEX_EXCLUDES = ['_vendor/', 'third_party/', '*.min.js', '*.min.css', '*.map', '**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/Cargo.lock', '**/go.sum', '**/poetry.lock', '**/Gemfile.lock', '**/composer.lock', '*.generated.*', '*_pb2.py', '*.pb.go'];
-const EXCLUDES_V = 1;
+export const GORTEX_EXCLUDES = [
+  '_vendor/', 'third_party/', '*.min.js', '*.min.css', '*.map', '**/package-lock.json', '**/yarn.lock', '**/pnpm-lock.yaml', '**/Cargo.lock', '**/go.sum', '**/poetry.lock', '**/Gemfile.lock', '**/composer.lock', '*.generated.*', '*_pb2.py', '*.pb.go',
+  // v2 (0.4.15 GX3): libraries copied in unminified, under any folder (lib/three.core.js was 28% of the embed tokens
+  // on 7 Dec and caused every timeout), bundles, and vendor folders under other names.
+  '**/three.core.js', '**/three.module.js', '**/three.cjs', '**/three.webgpu.js', '**/three.tsl.js', '**/jquery*.js', '**/*.bundle.js', '**/*.umd.js', '**/*.min.mjs', '**/*.min.cjs', '**/*-min.js', '**/vendor*/',
+];
+const EXCLUDES_V = 2;
+
+/** A gitignore-style pattern as a regular expression for one path (no slash: any depth). */
+function globRe(pat: string): RegExp {
+  let s = '';
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i]!;
+    if (c === '*' && pat[i + 1] === '*') {
+      i++;
+      if (pat[i + 1] === '/') {
+        i++;
+        s += '(?:.*/)?';
+      } else s += '.*';
+    } else if (c === '*') s += '[^/]*';
+    else if (c === '?') s += '[^/]';
+    else s += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${s}$`);
+}
+/** Whether GORTEX_EXCLUDES leaves this repo-relative path out (gitignore semantics, as gortex applies them). */
+export function _excluded(rel: string): boolean {
+  const segs = rel.split('/').filter(Boolean);
+  return GORTEX_EXCLUDES.some((p) => {
+    const dirOnly = p.endsWith('/');
+    const pat = dirOnly ? p.slice(0, -1) : p;
+    const re = globRe(pat);
+    const anchored = pat.includes('/');
+    const cands = dirOnly ? segs.slice(0, -1).map((_, i) => segs.slice(0, i + 1).join('/')) : [segs.join('/')];
+    return cands.some((c) => re.test(anchored ? c : c.split('/').pop()!));
+  });
+}
+/** A file bigger than this is left out of a repo's graph (.gortexignore): no hand-written source is (GX3). */
+const maxFileBytes = () => num(process.env.UPA_GORTEX_MAX_FILE_KB, 256) * 1024;
+/** The first lines of a copied-in library: a license banner and its name. */
+const LIB_BANNER = /\b(three\.js|three\.module|jquery|lodash|underscore|react(?:-dom)?|vue(?:\.js)?|d3(?:\.js)?|chart\.js|bootstrap|moment(?:\.js)?|backbone|angular(?:js)?|ember|pixi(?:\.js)?|babylon(?:\.js)?|leaflet|mapbox|plotly|highcharts|echarts|socket\.io|axios|codemirror|monaco|tensorflow|gsap|hammer\.js|popper|dompurify|marked|katex|mathjax|prism|highlight\.js)\b/i;
 /** The model whose prices turn the tokens gortex saved into dollars (gortex's own price table). */
 export const SAVINGS_MODEL = 'claude-opus-5';
 
@@ -76,7 +131,8 @@ export const limits = () => ({
 });
 
 type Repo = { path: string; remote: string | null; addedAt: string; by: 'user' | 'upgrade' };
-type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; devtools: DevtoolsMode; tracked: string[]; repos: Repo[]; dropped: string[]; excludesV: number };
+/** vectorsFor: the embedding service and model (embedKey) whose vectors the store has; 'legacy': built by 0.4.14. */
+type State = { graphviz: boolean; gortex: boolean; gortexEmbeddings: boolean; devtools: DevtoolsMode; tracked: string[]; repos: Repo[]; dropped: string[]; excludesV: number; vectorsFor?: string | null };
 type Store = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void };
 type Phase = 'idle' | 'downloading' | 'verifying' | 'unpacking' | 'starting' | 'ready' | 'error';
 type RepoRow = { path: string; name: string; indexed: boolean; stale: boolean; lastIndexed: string | null; by?: Repo['by']; error?: string | null };
@@ -138,6 +194,9 @@ export function _reset() {
   _stopSupervisor();
   sup = supFresh();
   backoffMs = 0;
+  build = buildFresh();
+  buildCancel = false;
+  liveEmbeds = false;
 }
 
 // ---------------------------------------------------------------- where things are
@@ -323,11 +382,11 @@ export async function download(): Promise<void> {
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** gortex's environment: its HOME (all its state) under $UPA_HOME/state/gortex, no telemetry, its memory limit. */
-function gxEnv(): Record<string, string> {
+function gxEnv(home = gortexHome()): Record<string, string> {
   const e = embedding();
   return {
     PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-    HOME: gortexHome(),
+    HOME: home,
     GORTEX_TELEMETRY: '0',
     DO_NOT_TRACK: '1',
     NO_COLOR: '1',
@@ -336,18 +395,43 @@ function gxEnv(): Record<string, string> {
   };
 }
 
-/** Run gortex as the sessions' user (asSessionUser), so the daemon and its files are theirs. */
-export async function gx(args: string[], timeout = 60_000) {
-  ensureHome();
-  const c = asSessionUser(gortexBin(), args, gxEnv());
-  return run(c.file, c.args, { env: c.env, timeout, cwd: gortexHome() });
+/** Run gortex as the sessions' user (asSessionUser), so the daemon and its files are theirs. `home`: the shadow's. */
+export async function gx(args: string[], timeout = 60_000, home = gortexHome()) {
+  ensureHome(home);
+  const c = asSessionUser(gortexBin(), args, gxEnv(home));
+  return run(c.file, c.args, { env: c.env, timeout, cwd: home });
 }
 
-function ensureHome() {
-  fs.mkdirSync(gortexHome(), { recursive: true, mode: 0o2775 });
+function ensureHome(home = gortexHome()) {
+  fs.mkdirSync(home, { recursive: true, mode: 0o2775 });
   try {
-    fs.chmodSync(gortexHome(), 0o2775); // the server (upa) makes it, the sessions' user (agent, same group) writes it
+    fs.chmodSync(home, 0o2775); // the server (upa) makes it, the sessions' user (agent, same group) writes it
   } catch {}
+}
+
+/** A small script run as the sessions' user (their files: gortex's store, the repos). */
+const asUser = (script: string, ...args: string[]) => {
+  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  return run(c.file, c.args, { env: c.env, timeout: 30 * 60_000 });
+};
+/** A consistent copy of a live SQLite store (its WAL included), in a child process as the sessions' user. */
+const COPY_DB_JS = `const fs=require('node:fs'),p=require('node:path');const{DatabaseSync}=require('node:sqlite');const[src,dst]=process.argv.slice(1);fs.mkdirSync(p.dirname(dst),{recursive:true});fs.rmSync(dst,{force:true});const d=new DatabaseSync(src,{readOnly:true});d.exec("VACUUM INTO '"+dst.replace(/'/g,"''")+"'");d.close()`;
+async function copyDb(src: string, dst: string) {
+  const c = asSessionUser(process.execPath, ['--no-warnings', '-e', COPY_DB_JS, src, dst], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  const r = await run(c.file, c.args, { env: c.env, timeout: 30 * 60_000 });
+  if (r.code !== 0) throw new CodeToolsError(`copying gortex's store failed: ${(r.err || r.out).trim().slice(0, 200)}`, 502);
+}
+/** A file in a folder of the sessions' user, written as them (through a temporary file in gortex's group folder). */
+async function writeAsUser(dest: string, text: string) {
+  ensureHome();
+  const tmp = path.join(gortexHome(), `.kriya-write-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  fs.writeFileSync(tmp, text, { mode: 0o664 });
+  try {
+    const r = await asUser('cat "$1" > "$2.kriya-tmp" && mv -f "$2.kriya-tmp" "$2"', tmp, dest);
+    if (r.code !== 0) throw new CodeToolsError(`writing ${dest} failed: ${(r.err || r.out).trim().slice(0, 200)}`, 502);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 }
 
 /**
@@ -369,13 +453,13 @@ export function writeTool() {
     // gortex finds its daemon under XDG_CACHE_HOME / XDG_RUNTIME_DIR when they are set: an OpenCode worker sets the XDG
     // folders to its own (EN1), and its gortex then saw no daemon ("repository not tracked"). The daemon's HOME only.
     'unset XDG_CACHE_HOME XDG_RUNTIME_DIR XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME',
-    // gortex answers for the repo the session runs in (its cwd): a selected repo; a worktree of one gets the repo's
-    // main checkout (worktrees are never indexed by themselves); a session elsewhere (the master in its own folder)
-    // the repo selected last.
+    // gortex answers for the repo the session runs in (its cwd): a selected repo; a worktree of one stays in its own
+    // folder (0.4.15 GX4: gortex serves it as an automatic overlay on the repo's graph, with the branch's own commits;
+    // it is never tracked by itself); a session elsewhere (the master in its own folder) gets the repo selected last.
     ...(sel.length
       ? [
           'main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); main=${main%/.git}',
-          `case "$PWD/" in ${pat}) ;; *) case "$main/" in ${pat}) cd "$main" ;; *) cd ${shq(sel.at(-1)!)} 2>/dev/null ;; esac ;; esac`,
+          `case "$PWD/" in ${pat}) ;; *) case "$main/" in ${pat}) ;; *) cd ${shq(sel.at(-1)!)} 2>/dev/null ;; esac ;; esac`,
         ]
       : []),
     `exec ${shq(process.execPath)} ${shq(PROXY)} ${shq(gortexBin())} mcp --tools ${shq(GORTEX_TOOLS)} "$@"`,
@@ -387,7 +471,7 @@ export function writeTool() {
     name: 'Code graph (gortex)',
     version: release.version,
     description:
-      'A knowledge graph of the code in the git repos the user selected for it (Settings → Code tools → Repos gortex indexes): use it for questions about how code is organised, to find symbols, their callers and callees, usages, dependencies and the impact of a change, and to explore a codebase before reading files one by one (it answers with the relevant symbols and their source, in far fewer tokens). Start with its explore / search tools. It answers for the selected repo the session works in (a worktree of it included); it says "warming up" or "unavailable" when gortex is not ready: then use Read/Grep. Read only: edit files with your own tools.',
+      'A knowledge graph of the code in the git repos the user selected for it (Settings → Code tools → Repos gortex indexes): use it for questions about how code is organised, to find symbols, their callers and callees, usages, dependencies and the impact of a change, and to explore a codebase before reading files one by one (it answers with the relevant symbols and their source, in far fewer tokens). Start with its explore / search tools. It answers for the selected repo the session works in; in a worktree of it, for that worktree (the branch\'s own commits and changes included, as an overlay: an answer marked "not from your checkout" or "catching up" may miss your latest changes). It says "warming up" or "unavailable" when gortex is not ready: then use Read/Grep. Read only: edit files with your own tools.',
     mcp: { command: 'sh', args: ['run.sh'] },
     workers: true,
     untrustedSafe: true,
@@ -410,6 +494,11 @@ export async function daemonRunning(): Promise<boolean> {
 let daemonWaitMs = 1500;
 /** Tests: how long startDaemon waits between checks after a start that exited. */
 export const _setDaemonWait = (ms: number) => void (daemonWaitMs = ms);
+
+/** The daemons Kriya stopped itself (their pid file may stay behind: not a recreated container). */
+const stoppedPids = new Set<number>();
+/** Whether the live daemon was started with the embedding service. */
+let liveEmbeds = false;
 
 /** gortex's daemon.pid from before the container was recreated (the data folder outlives it): when the pid in it isn't
  *  a gortex process here, gortex refuses to start ("daemon already running (pid N)", whatever has that pid now).
@@ -437,9 +526,14 @@ export function clearStalePid(home = gortexHome(), procDir = '/proc'): boolean {
     const c = asSessionUser('rm', ['-f', ...files], { PATH: process.env.PATH || '/usr/bin:/bin' });
     void run(c.file, c.args, { env: c.env, timeout: 15_000 });
   }
-  console.log(`codetools: gortex: removed a stale daemon.pid (pid ${pid} is not gortex here: the container was recreated)`);
+  // After Kriya's own `daemon stop` (an embedding setting, a swap) the pid is the daemon it just stopped: not news.
+  if (stoppedPids.has(pid)) console.log(`codetools: gortex: removed the daemon.pid of the daemon Kriya stopped (pid ${pid})`);
+  else console.log(`codetools: gortex: removed a stale daemon.pid (pid ${pid} is not gortex here: the container was recreated)`);
   return true;
 }
+
+/** gortex's flags for the embedding service. */
+const embedArgs = (e: NonNullable<ReturnType<typeof embedding>>) => ['--embeddings', '--embeddings-url', e.url.replace(/\/+$/, '') + (/\/v1$/.test(e.url) ? '' : '/v1'), '--embeddings-model', e.model];
 
 export async function startDaemon(): Promise<void> {
   ensureHome();
@@ -449,14 +543,20 @@ export async function startDaemon(): Promise<void> {
   } catch (e) {
     console.error(`codetools: gortex: ${(e as Error).message}`);
   }
-  const e = st.gortexEmbeddings ? embedding() : null;
-  const args = ['daemon', 'start', '--detach', '--tools', GORTEX_TOOLS, ...(e ? ['--embeddings', '--embeddings-url', e.url.replace(/\/+$/, '') + (/\/v1$/.test(e.url) ? '' : '/v1'), '--embeddings-model', e.model] : [])];
+  // GX3: with the embeddings only once their vectors are in the store (a shadow build makes them): gortex 0.64.11
+  // would otherwise embed everything inside its warm-up and answer nothing meanwhile.
+  const e = embedLive() ? embedding() : null;
+  if (e && st.vectorsFor === 'legacy') ((st.vectorsFor = embedKey()), save());
+  const args = ['daemon', 'start', '--detach', '--tools', GORTEX_TOOLS, ...(e ? embedArgs(e) : [])];
   const r = await gx(args, 60_000);
-  if (r.code === 0) return;
+  if (r.code === 0) {
+    liveEmbeds = !!e;
+    return;
+  }
   // A session's `gortex mcp` may have started one at the same moment (it does that by itself): then this start exits
   // and theirs comes up. Wait for whichever won before calling it a failure.
   for (let i = 0; i < 10; i++) {
-    if (await daemonRunning()) return;
+    if (await daemonRunning()) return void (liveEmbeds = !!e);
     await sleep(daemonWaitMs);
   }
   throw new CodeToolsError(`the gortex daemon didn't start: ${(r.err || r.out).trim().slice(0, 300)}`, 502);
@@ -465,7 +565,10 @@ export async function startDaemon(): Promise<void> {
 /** Stopped on purpose (turned off, a new embedding setting): not a crash, so no backoff before the next start. */
 export async function stopDaemon(): Promise<void> {
   if (!installed()) return;
+  const pid = await readPid();
+  if (pid) stoppedPids.add(pid);
   await gx(['daemon', 'stop'], 60_000);
+  liveEmbeds = false;
   backoffMs = 0;
   restartDue = false;
   setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
@@ -587,6 +690,7 @@ function scheduleRestart(note: string) {
 function supervisorTick(): Promise<void> {
   if (supBusy) return supBusy;
   supBusy = (async () => {
+    if (swapping) return; // GX3: the swap stops and starts the daemon itself
     if (!st.gortex || !installed()) {
       if (sup.state !== 'off') setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
       return;
@@ -662,6 +766,210 @@ export const _registerCheckWait = () =>
   });
 _registerCheckWait();
 
+// ---------------------------------------------------------------- embeddings without downtime (0.4.15 GX3)
+//
+// gortex 0.64.11 builds a missing vector corpus inside its warm-up and keeps the whole graph closed until it is done
+// (7 Dec: 636 s, ~90 items/s). So the vectors are built by a second daemon in a shadow HOME, on a copy of the store,
+// while the live daemon (embeddings off) answers; when the shadow says ready, both stop, the shadow's store replaces
+// the live one and the live daemon starts with the embeddings: its warm-up is then the quick "nothing changed" path.
+// The shadow's socket is under its own HOME (no XDG variables: gxEnv), so no session ever reaches it.
+
+type BuildState = 'idle' | 'memory' | 'copying' | 'building' | 'swapping' | 'error';
+type Build = { state: BuildState; key: string | null; total: number; done: number; etaSec: number | null; retries: number; startedAt: number | null; error: string | null; note: string | null };
+const buildFresh = (): Build => ({ state: 'idle', key: null, total: 0, done: 0, etaSec: null, retries: 0, startedAt: null, error: null, note: null });
+let build: Build = buildFresh();
+let buildRun: Promise<void> | null = null;
+let buildCancel = false;
+let swapping = false;
+let shadowPollMs = 5000;
+/** About this many items a second (7 Dec, a single-GPU EmbeddingGemma service): the estimate before a rate is measured. */
+const EMBED_RATE = 90;
+export const gortexShadowHome = () => path.join(paths.home, 'state', 'gortex-shadow');
+/** Tests: how often the shadow build looks at the shadow daemon. */
+export const _setShadowPoll = (ms: number) => void (shadowPollMs = ms);
+/** Tests: the shadow build (await it). */
+export const _shadowDone = () => buildRun ?? Promise.resolve();
+/** The embedding service and model the vectors are for (another model needs other vectors). */
+const embedKey = () => {
+  const e = embedding();
+  return e ? `${e.url.replace(/\/+$/, '')}|${e.model}` : null;
+};
+const vectorsReady = () => !!st.vectorsFor && (st.vectorsFor === 'legacy' || st.vectorsFor === embedKey());
+/** The live daemon runs with the embedding service: on, and its vectors are in the store. */
+const embedLive = () => st.gortexEmbeddings && !!embedding() && vectorsReady();
+export const buildState = () => ({ ...build });
+
+type DaemonStatus = { ready?: boolean; tracked_repos?: { path: string; nodes?: number }[]; search_backend?: { vector_count?: number } };
+async function daemonStatus(home = gortexHome()): Promise<DaemonStatus | null> {
+  const r = await gx(['daemon', 'status', '--format', 'json'], 15_000, home);
+  if (r.code !== 0) return null;
+  try {
+    return JSON.parse(r.out) as DaemonStatus;
+  } catch {
+    return null;
+  }
+}
+/** The items gortex embeds: the nodes of the tracked repos (the live daemon's count). */
+async function embedItems(): Promise<number> {
+  const s = await daemonStatus();
+  return (s?.tracked_repos ?? []).reduce((n, r) => n + (Number(r.nodes) || 0), 0);
+}
+const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
+
+/** The shadow daemon's progress from its log (gortex logs a repo's vectors when they are published, and timeouts). */
+async function readProgress(home: string) {
+  const log = path.join(home, '.gortex', 'cache', 'daemon.log');
+  const r = await asUser('grep -hE "durable vector corpus published|embedding vector index|embed chunk timed out" "$1" 2>/dev/null || true', log);
+  let published = 0;
+  let lastAt = 0;
+  let retries = 0;
+  for (const line of r.out.split('\n')) {
+    let j: { msg?: string; ts?: number; vectors?: number };
+    try {
+      j = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (j.msg === 'durable vector corpus published') {
+      published += Number(j.vectors) || 0;
+      lastAt = Math.max(lastAt, (Number(j.ts) || 0) * 1000);
+    } else if (j.msg?.startsWith('embed chunk timed out')) retries++;
+  }
+  const started = build.startedAt ?? Date.now();
+  const measured = published && lastAt > started ? (published / (lastAt - started)) * 1000 : 0;
+  const rate = measured > 1 ? measured : EMBED_RATE;
+  // Between two published repos: what the rate says, never all of it before gortex says so.
+  const since = (Date.now() - Math.max(lastAt, started)) / 1000;
+  const total = Math.max(build.total, published);
+  const done = Math.min(total, Math.round(published + Math.min(rate * since, Math.max(0, total - published - 1))));
+  build = { ...build, total, done, retries, etaSec: Math.round(Math.max(0, total - done) / rate) };
+}
+
+/** Wait, unless the build is cancelled meanwhile (true: cancelled). */
+async function waitOrCancel(ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (buildCancel) return true;
+    await sleep(Math.min(250, ms));
+  }
+  return buildCancel;
+}
+
+async function stopShadow(home: string) {
+  if (fs.existsSync(path.join(home, '.gortex'))) await gx(['daemon', 'stop'], 120_000, home).catch(() => null);
+}
+async function removeShadow(home: string) {
+  await asUser('rm -rf "$1"', home).catch(() => null);
+  fs.rmSync(home, { recursive: true, force: true });
+}
+
+function startShadowBuild(): void {
+  if (buildRun) return;
+  buildCancel = false;
+  const key = embedKey();
+  build = { ...buildFresh(), state: 'copying', key, startedAt: Date.now() };
+  buildRun = shadowBuild(key)
+    .catch(async (e) => {
+      const msg = (e as Error).message.slice(0, 300);
+      console.error(`codetools: gortex: building the vectors in the background failed: ${msg}`);
+      await stopShadow(gortexShadowHome());
+      await removeShadow(gortexShadowHome());
+      build = { ...buildFresh(), state: 'error', key, error: msg };
+      if (st.gortex && installed() && !(await daemonRunning())) await startDaemon().catch(() => {});
+    })
+    .finally(() => {
+      buildRun = null;
+      swapping = false;
+    });
+}
+
+async function shadowBuild(key: string | null): Promise<void> {
+  const home = gortexShadowHome();
+  const cancelled = async () => {
+    await stopShadow(home);
+    await removeShadow(home);
+    build = buildFresh();
+    console.log('codetools: gortex: the background vector build was stopped (the switch went off)');
+  };
+  // What a restart of Kriya left behind.
+  await stopShadow(home);
+  await removeShadow(home);
+  ensureHome(home);
+  // Two daemons for a while: the shadow waits for room for its hard limit too.
+  for (;;) {
+    const avail = await memAvailable();
+    if (avail === null || avail >= limits().maxMB) break;
+    build = { ...build, state: 'memory', note: `${avail} MB free; the background build may use up to ${limits().maxMB} MB` };
+    if (await waitOrCancel(Math.max(shadowPollMs, 30_000))) return cancelled();
+  }
+  build = { ...build, state: 'copying', note: null, total: await embedItems() };
+  const liveStore = path.join(gortexHome(), '.gortex', 'store', 'store.sqlite');
+  if (fs.existsSync(liveStore)) await copyDb(liveStore, path.join(home, '.gortex', 'store', 'store.sqlite'));
+  await asUser('[ -f "$1" ] && mkdir -p "$(dirname "$2")" && cp "$1" "$2"; true', path.join(gortexHome(), '.gortex', 'config.yaml'), path.join(home, '.gortex', 'config.yaml'));
+  if (buildCancel) return cancelled();
+  const e = embedding();
+  if (!e) throw new CodeToolsError('the embedding service is gone (Settings → Models & services)', 409);
+  build = { ...build, state: 'building', startedAt: Date.now() };
+  console.log(`codetools: gortex: building the code search vectors in the background (about ${build.total} items); the live graph keeps answering`);
+  const r = await gx(['daemon', 'start', '--detach', '--tools', GORTEX_TOOLS, ...embedArgs(e)], 60_000, home);
+  if (r.code !== 0) throw new CodeToolsError(`the background daemon didn't start: ${(r.err || r.out).trim().slice(0, 200)}`, 502);
+  let gone = 0;
+  for (;;) {
+    if (buildCancel) return cancelled();
+    const s = await daemonStatus(home);
+    await readProgress(home);
+    if (s?.ready) break;
+    gone = s ? 0 : gone + 1;
+    if (gone >= 12) throw new CodeToolsError('the background daemon stopped answering', 502);
+    const pid = Number.parseInt(await fsp.readFile(path.join(home, '.gortex', 'cache', 'daemon.pid'), 'utf8').catch(() => ''), 10);
+    const rss = pid > 0 ? await rssOf(pid) : null;
+    if (pid > 0 && rss !== null && rss > limits().maxMB) {
+      await killPid(pid);
+      throw new CodeToolsError(`the background build used ${rss} MB (limit ${limits().maxMB} MB)`, 507);
+    }
+    await sleep(shadowPollMs);
+  }
+  // Ready: swap. Nothing cancels it from here (a few seconds).
+  build = { ...build, state: 'swapping', done: build.total, etaSec: 0 };
+  await gx(['daemon', 'stop'], 120_000, home);
+  // The copy next to the live store first, while the live daemon still answers: the graph is down only for the
+  // stop, the rename and the start (7 Dec measure with 0.64.11: queryable again 0.08 s after its start).
+  await copyDb(path.join(home, '.gortex', 'store', 'store.sqlite'), liveStore + '.kriya-new');
+  swapping = true;
+  setSup({ state: 'starting', note: 'switching to the search vectors built in the background', since: Date.now() });
+  // A session's `gortex mcp` may start a daemon by itself in that moment: stopped again before the rename.
+  for (let i = 0; i < 3; i++) {
+    await stopDaemon();
+    setSup({ state: 'starting', note: 'switching to the search vectors built in the background', since: Date.now() });
+    if (!(await daemonRunning())) break;
+  }
+  const mv = await asUser('rm -f "$1-wal" "$1-shm" && mv -f "$1.kriya-new" "$1"', liveStore);
+  if (mv.code !== 0) throw new CodeToolsError(`swapping the store failed: ${(mv.err || mv.out).trim().slice(0, 200)}`, 502);
+  st.vectorsFor = key;
+  save();
+  swapping = false;
+  build = buildFresh();
+  if (st.gortex && installed()) {
+    await startDaemon();
+    ensureSupervisor();
+    await supervisorTick();
+  }
+  await removeShadow(home);
+  console.log('codetools: gortex: the code search vectors are built; gortex uses the embedding service now');
+  reconciling = reconcile(false).catch((err) => console.error(`codetools: gortex: reconcile: ${(err as Error).message}`));
+}
+
+/** Cancel a running build (the switch went off, gortex went off) and wait for it. True when one was running. */
+async function cancelBuild(): Promise<boolean> {
+  if (!buildRun) {
+    if (build.state === 'error') build = buildFresh();
+    return false;
+  }
+  buildCancel = true;
+  await buildRun;
+  return true;
+}
+
 // ---------------------------------------------------------------- turning it on and off, boot
 
 /** gortex's global excludes (GORTEX_EXCLUDES), added once; the repos indexed before are indexed again (reconcile). */
@@ -724,7 +1032,12 @@ function bringUp(): Promise<void> {
       ensureSupervisor();
       await supervisorTick();
       install.phase = 'ready';
-      reconciling = reconcile(reindex).catch((e) => console.error(`codetools: gortex: reconcile: ${(e as Error).message}`));
+      reconciling = reconcile(reindex)
+        .catch((e) => console.error(`codetools: gortex: reconcile: ${(e as Error).message}`))
+        // GX3: on, but no vectors for this service yet (a restart mid-build, another model): built in the background.
+        .then(() => {
+          if (st.gortex && st.gortexEmbeddings && embedding() && !vectorsReady()) startShadowBuild();
+        });
     } catch (e) {
       install.phase = 'error';
       install.error = (e as Error).message;
@@ -748,6 +1061,7 @@ export async function setGortex(on: unknown): Promise<{ note: string }> {
   }
   _stopSupervisor();
   removeTool();
+  await cancelBuild();
   await stopDaemon().catch(() => {});
   setSup({ state: 'off', pid: null, rssMB: null, nextTryAt: null, note: null });
   install.phase = 'idle';
@@ -786,16 +1100,37 @@ export function setGraphviz(on: unknown) {
   return { note: `Diagrams with Graphviz ${on ? 'on' : 'off'}: the assistant’s instructions say so from its next start.` };
 }
 
+/**
+ * GX3: on with no vectors for this service yet: built in the background (shadow daemon) while the graph answers, then
+ * swapped in. Off: a running build is stopped (the live daemon is untouched); a daemon using them restarts without.
+ */
 export async function setGortexEmbeddings(on: unknown) {
   if (typeof on !== 'boolean') throw new CodeToolsError('on or off (true or false)');
   if (on && !embedding()) throw new CodeToolsError('No embedding service: add one in Settings → Models & services first.', 409);
   st.gortexEmbeddings = on;
   save();
-  if (st.gortex && installed()) {
-    await stopDaemon().catch(() => {});
-    await startDaemon();
+  if (!st.gortex || !installed()) return { note: on ? 'Saved: gortex uses your embedding service once it is on (it builds the vectors in the background first).' : 'gortex uses its built-in word vectors.' };
+  if (!on) {
+    const stopped = await cancelBuild();
+    if (liveEmbeds) {
+      await stopDaemon().catch(() => {});
+      await startDaemon();
+    }
+    return { note: stopped ? 'Building the code search vectors stopped; gortex uses its built-in word vectors (the code graph kept answering).' : 'gortex uses its built-in word vectors.' };
   }
-  return { note: on ? 'gortex uses your embedding service for code search.' : 'gortex uses its built-in word vectors.' };
+  if (vectorsReady()) {
+    if (!liveEmbeds) {
+      await stopDaemon().catch(() => {});
+      await startDaemon();
+    }
+    return { note: 'gortex uses your embedding service for code search.' };
+  }
+  if (buildRun) return { note: 'The code search vectors are being built in the background; the code graph answers meanwhile.' };
+  const n = await embedItems();
+  startShadowBuild();
+  return {
+    note: `Building the code search vectors in the background${n ? ` (about ${n.toLocaleString('en-US')} items, about ${minutes(n / EMBED_RATE)} min at ~${EMBED_RATE} a second)` : ''}; the code graph answers meanwhile and switches to them when they are ready (Settings → Code tools shows the progress).`,
+  };
 }
 
 export async function removeDownload() {
@@ -825,6 +1160,12 @@ function enqueueTrack(p: string, delayMs = 0): Promise<void> {
         trackErrors.set(p, `not indexed yet: only ${avail} MB free`);
         return;
       }
+      // GX3: the vendored and large files out first (gortex reads .gortexignore when it indexes).
+      try {
+        await leaveOutVendored(p, (await repoFacts(p)).vendored);
+      } catch (e) {
+        console.error(`codetools: gortex: .gortexignore in ${p}: ${(e as Error).message}`);
+      }
       const r = await gx(['track', p], 60_000);
       if (r.code !== 0) trackErrors.set(p, (r.err || r.out).trim().slice(0, 300));
       else trackErrors.delete(p);
@@ -837,14 +1178,103 @@ function enqueueTrack(p: string, delayMs = 0): Promise<void> {
   return job;
 }
 
-/** How many files gortex would look at (git's view: tracked plus untracked, not ignored); null when git can't say. */
-async function countFiles(dir: string): Promise<number | null> {
+/** The files gortex would look at (git's view: tracked plus untracked, not ignored); null when git can't say. */
+async function listFiles(dir: string): Promise<string[] | null> {
   const r = await run('git', ['-c', 'safe.directory=*', '-C', dir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
   if (r.code !== 0) return null;
-  let n = 0;
-  for (let i = 0; i < r.out.length; i++) if (r.out.charCodeAt(i) === 0) n++;
-  return n;
+  return r.out.split('\0').filter(Boolean);
 }
+async function countFiles(dir: string): Promise<number | null> {
+  return (await listFiles(dir))?.length ?? null;
+}
+
+type Vendored = { path: string; bytes: number; why: string };
+const CODE_EXT = /\.(?:[cm]?js|jsx|ts|tsx|css)$/i;
+const kb = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+/**
+ * A repo's size and the files gortex should leave out (GX3): over maxFileBytes(), or a copied-in library (its first
+ * KB has a license banner and a known library's name; 16 KB and up). Never follows a symlink.
+ */
+export async function repoFacts(dir: string, cap = limits().maxFiles + 1): Promise<{ files: number | null; bytes: number; vendored: Vendored[] }> {
+  const list = await listFiles(dir);
+  if (!list) return { files: null, bytes: 0, vendored: [] };
+  let bytes = 0;
+  const vendored: Vendored[] = [];
+  const max = maxFileBytes();
+  for (const rel of list.slice(0, cap)) {
+    let st0: fs.Stats;
+    try {
+      st0 = await fsp.lstat(path.join(dir, rel));
+    } catch {
+      continue;
+    }
+    if (!st0.isFile()) continue;
+    bytes += st0.size;
+    if (rel === '.gortexignore') continue;
+    if (st0.size > max) {
+      vendored.push({ path: rel, bytes: st0.size, why: kb(st0.size) });
+      continue;
+    }
+    if (st0.size >= 16 * 1024 && CODE_EXT.test(rel)) {
+      const fd = await fsp.open(path.join(dir, rel), 'r').catch(() => null);
+      if (!fd) continue;
+      try {
+        const { bytesRead, buffer } = await fd.read(Buffer.alloc(1024), 0, 1024, 0);
+        const head = buffer.subarray(0, bytesRead).toString('utf8');
+        const lib = /@license|\/\*!/.test(head) ? LIB_BANNER.exec(head)?.[1] : null;
+        if (lib) vendored.push({ path: rel, bytes: st0.size, why: `${lib}, ${kb(st0.size)}` });
+      } finally {
+        await fd.close();
+      }
+    }
+  }
+  vendored.sort((a, b) => b.bytes - a.bytes);
+  return { files: list.length, bytes, vendored: vendored.slice(0, 500) };
+}
+
+const IGNORE_BEGIN = '# >>> Kriya: vendored and large files left out of the code graph (Settings → Code tools). Kriya keeps this block up to date.';
+const IGNORE_END = '# <<< Kriya';
+/**
+ * The repo's .gortexignore (gortex reads it; its global config has no max_file_size in 0.64.11): Kriya's block lists
+ * the vendored and large files, the user's own lines stay. A .gortexignore git doesn't track goes into
+ * .git/info/exclude, so it never shows up in git status (or a worker's commit).
+ */
+const ignoreWrites = new Map<string, Promise<void>>();
+function leaveOutVendored(dir: string, vendored: Vendored[]): Promise<void> {
+  // One at a time per repo (an add and its queued track may both get here).
+  const job = (ignoreWrites.get(dir) ?? Promise.resolve()).then(() => writeIgnore(dir, vendored));
+  const tail = job.catch(() => {});
+  ignoreWrites.set(dir, tail);
+  void tail.then(() => ignoreWrites.get(dir) === tail && ignoreWrites.delete(dir));
+  return job;
+}
+async function writeIgnore(dir: string, vendored: Vendored[]): Promise<void> {
+  const file = path.join(dir, '.gortexignore');
+  let old = '';
+  try {
+    old = fs.readFileSync(file, 'utf8');
+  } catch {}
+  // The user's own lines: all but Kriya's block.
+  const a = old.indexOf(IGNORE_BEGIN);
+  const b = a < 0 ? -1 : old.indexOf(IGNORE_END, a);
+  const mine = a < 0 || b < 0 ? old : old.slice(0, a) + old.slice(b + IGNORE_END.length).replace(/^\n/, '');
+  const block = vendored.length ? `${IGNORE_BEGIN}\n${vendored.map((v) => `/${v.path.replace(/([*?[\]!#\\])/g, '\\$1')}`).join('\n')}\n${IGNORE_END}\n` : '';
+  const next = mine.trim() ? `${mine.replace(/\n*$/, '\n')}${block}` : block;
+  if (next === old) return;
+  if (!next) await asUser('rm -f "$1"', file);
+  else await writeAsUser(file, next);
+  if (!next) return;
+  const info = gitInfo(dir);
+  const tracked = await run('git', ['-c', 'safe.directory=*', '-C', dir, 'ls-files', '--error-unmatch', '.gortexignore'], { timeout: 15_000 });
+  if (!info || tracked.code === 0) return;
+  const ex = path.join(info.common, 'info', 'exclude');
+  let cur = '';
+  try {
+    cur = fs.readFileSync(ex, 'utf8');
+  } catch {}
+  if (!cur.split('\n').includes('/.gortexignore')) await asUser('mkdir -p "$(dirname "$1")" && printf "%s\\n" "/.gortexignore" >> "$1"', ex);
+}
+const vendoredNote = (v: Vendored[]) => (v.length ? `${v.length} vendored or large file${v.length === 1 ? '' : 's'} left out: ${v.slice(0, 5).map((x) => `${x.path} (${x.why})`).join(', ')}${v.length > 5 ? ', …' : ''}` : '');
 
 /** Settings → Code tools → Repos gortex indexes: add one (a worktree or a folder in a repo adds the repo). */
 export async function addRepo(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
@@ -860,15 +1290,130 @@ export async function addRepo(folder: unknown): Promise<{ ok: true; folder: stri
   const main = info.main;
   if (main === '/' || main === paths.home) throw new CodeToolsError(`${main} is too wide to index: pick a repo's folder`);
   if (st.repos.some((r) => r.path === main)) return { ok: true, folder: main, note: 'already in the list' };
-  const n = await countFiles(main);
+  const facts = await repoFacts(main);
+  const n = facts.files;
   const { maxFiles } = limits();
   if (n !== null && n > maxFiles) throw new CodeToolsError(`${main} has ${n} files, more than the ${maxFiles} gortex indexes per repo: it is left out (dependencies or generated files checked in? add them to its .gitignore)`, 409);
+  // GX3: the vendored and large files go into its .gortexignore before gortex sees it.
+  await leaveOutVendored(main, facts.vendored).catch((e) => console.error(`codetools: gortex: .gortexignore in ${main}: ${(e as Error).message}`));
   st.repos.push({ path: main, remote: originOf(info.common), addedAt: new Date().toISOString(), by: 'user' });
   save();
   if (st.gortex) writeTool();
   if (st.gortex && installed()) void enqueueTrack(main);
   reposCache = null;
-  return { ok: true, folder: main, note: st.gortex ? 'indexing in the background: the code-graph tools answer for it in a minute or two' : 'saved: gortex indexes it once it is on' };
+  const left = vendoredNote(facts.vendored);
+  return { ok: true, folder: main, note: `${st.gortex ? 'indexing in the background: the code-graph tools answer for it in a minute or two' : 'saved: gortex indexes it once it is on'}${left ? `; ${left}` : ''}` };
+}
+
+// ---------------------------------------------------------------- the assistant asks to add a repo (0.4.15 GX2)
+
+const within = (p: string, dir: string) => p === dir || p.startsWith(dir.replace(/\/+$/, '') + '/');
+const realOr = (p: string) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+/**
+ * Where the assistant may ask to add a repo: the folders it and its workers work in (its drafts, the workers'
+ * folders, the shared folder, the mapped folders). UPA_GORTEX_REPO_ROOTS replaces them (colon-separated). Never
+ * Kriya's own state or programs. The user's own Add in Settings is not limited by this.
+ */
+export function repoRoots(): string[] {
+  const env = process.env.UPA_GORTEX_REPO_ROOTS;
+  const list = env ? env.split(':') : [paths.master, paths.workspaces, config.sharedDir || '/shared', ...(process.env.UPA_FILE_ROOTS ?? '').split(':')];
+  return [...new Set(list.filter(Boolean).map((p) => realOr(path.resolve(p))).filter((p): p is string => !!p && p !== '/'))];
+}
+/** A folder the assistant names: the repo it belongs to, when that is a git repo inside repoRoots() (else why not). */
+function assistantRepo(folder: string): { main: string; top: string; common: string } {
+  if (!path.isAbsolute(folder)) throw new CodeToolsError(`${folder}: a repo is an absolute path`);
+  const real = realOr(folder);
+  if (!real) throw new CodeToolsError(`${folder} doesn't exist`, 404);
+  const roots = repoRoots();
+  const ok = (p: string) => roots.some((r) => within(p, r)) && !within(p, paths.state) && !within(p, optRoot()) && p !== paths.home;
+  if (!ok(real)) throw new CodeToolsError(`${folder} is not inside the folders the assistant may add repos from (${roots.join(', ') || 'none'}): the user adds it in Settings → Code & files → Code tools → Repos gortex indexes`, 403);
+  const info = gitInfo(real);
+  if (!info) throw new CodeToolsError(`${real} is not a git repo (no .git)`);
+  const main = realOr(info.main) ?? info.main;
+  if (!ok(main)) throw new CodeToolsError(`${real} belongs to the repo ${main}, which is not inside the folders the assistant may add repos from (${roots.join(', ')})`, 403);
+  return { main, top: info.top, common: info.common };
+}
+
+const REPOS_SHAPE = '{ "<repo folder>": true (add) | false (remove) }';
+function reposValue(v: unknown): [string, boolean][] {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new CodeToolsError(`codetools.gortexRepos is ${REPOS_SHAPE}`);
+  const e = Object.entries(v as Record<string, unknown>);
+  if (!e.length || e.length > 5) throw new CodeToolsError(`codetools.gortexRepos: one to five repos at a time, ${REPOS_SHAPE}`);
+  for (const [k, on] of e) {
+    if (on !== true && on !== false) throw new CodeToolsError(`${k}: true (add it) or false (remove it); ${REPOS_SHAPE}`);
+    if (!path.isAbsolute(k)) throw new CodeToolsError(`${k}: a repo is an absolute path`);
+  }
+  return e as [string, boolean][];
+}
+
+/** The approval card's text: each repo's path, files, size and what is left out (settings_change, before asking). */
+async function previewRepos(v: unknown): Promise<{ title: string; details: string }> {
+  const lines: string[] = [];
+  const names: string[] = [];
+  for (const [k, on] of reposValue(v)) {
+    if (!on) {
+      const p = path.resolve(k);
+      if (!st.repos.some((r) => r.path === p)) throw new CodeToolsError(`${p} is not one of the repos gortex indexes`, 404);
+      names.push(`remove ${path.basename(p)}`);
+      lines.push(`Remove ${p} from the code graph (gortex forgets its graph; its files are untouched).`);
+      continue;
+    }
+    const { main, common } = assistantRepo(k);
+    names.push(path.basename(main));
+    if (st.repos.some((r) => r.path === main)) {
+      lines.push(`${main}: already indexed.`);
+      continue;
+    }
+    const f = await repoFacts(main);
+    const { maxFiles } = limits();
+    if (f.files !== null && f.files > maxFiles) throw new CodeToolsError(`${main} has ${f.files} files, more than the ${maxFiles} gortex indexes per repo`, 409);
+    const origin = originOf(common);
+    lines.push(
+      `Add the git repo ${main}${origin ? ` (origin ${origin})` : ''} to the code graph.`,
+      `Size: ${f.files === null ? 'unknown' : `${f.files.toLocaleString('en-US')} files`}, ${kb(f.bytes)} (git's view: tracked and untracked, not ignored).`,
+      f.vendored.length ? `Left out as vendored or large (.gortexignore): ${f.vendored.slice(0, 8).map((x) => `${x.path} (${x.why})`).join(', ')}${f.vendored.length > 8 ? `, and ${f.vendored.length - 8} more` : ''}.` : 'Nothing left out as vendored or large.',
+    );
+  }
+  lines.push('gortex indexes it in this container, in the background; the assistant and workers in it (and its worktrees) get the code-graph tools.');
+  return { title: `Code graph: ${names.join(', ')}`, details: lines.join('\n') };
+}
+
+/** Apply an approved change (checked again: the folder may have changed since the card). */
+async function setRepos(v: unknown): Promise<{ note: string }> {
+  const notes: string[] = [];
+  for (const [k, on] of reposValue(v)) {
+    if (on) {
+      const { main } = assistantRepo(k);
+      const r = await addRepo(main);
+      notes.push(`${r.folder}: ${r.note}`);
+    } else {
+      await removeRepo(k);
+      notes.push(`${path.resolve(k)}: removed from the code graph`);
+    }
+  }
+  return { note: notes.join('; ') };
+}
+
+/**
+ * A worker or session in a git repo nobody picked: what the master can do (null when there is nothing to say: not a
+ * git repo, a picked one, or gortex off).
+ */
+export function codeGraphHint(folder: string): string | null {
+  if (!st.gortex) return null;
+  const info = gitInfo(folder);
+  if (!info || selectedFor(folder)) return null;
+  try {
+    const { main } = assistantRepo(folder);
+    return `${main} is a git repo the user hasn't picked for the code graph. The master can ask the user to add it: settings_change({key: "codetools.gortexRepos", value: {"${main}": true}, reason}) shows them an approval card with its size; or they add it in Settings → Code & files → Code tools → Repos gortex indexes.`;
+  } catch {
+    return `${info.main} is a git repo the user hasn't picked for the code graph; only the user can add it (Settings → Code & files → Code tools → Repos gortex indexes).`;
+  }
 }
 
 /** Settings: take a repo out of the list; gortex forgets its graph. */
@@ -894,7 +1439,7 @@ export const untrack = removeRepo;
  * code_graph_track: which repo the assistant (or a worker) works in. Only a selected repo (or a worktree / clone of
  * one): it is indexed in the background if gortex doesn't have it yet, and the answer comes at once.
  */
-export async function track(folder: unknown): Promise<{ ok: true; folder: string; note: string }> {
+export async function track(folder: unknown): Promise<{ ok: true; folder: string; note: string; worktree?: string }> {
   if (!st.gortex) throw new CodeToolsError('the code graph (gortex) is off: the user turns it on in Settings → Code & files → Code tools', 409);
   if (!installed()) throw new CodeToolsError(install.running ? `gortex is still being set up (${install.phase}): try again in a minute` : `gortex isn't installed${install.error ? `: ${install.error}` : ''}`, 409);
   if (!folder || !path.isAbsolute(String(folder))) throw new CodeToolsError('folder: the absolute path of a git repo');
@@ -902,12 +1447,22 @@ export async function track(folder: unknown): Promise<{ ok: true; folder: string
   const sel = selectedFor(String(folder));
   if (!sel)
     throw new CodeToolsError(
-      `${folder} is not one of the repos the user picked for the code graph: gortex indexes only those. The user adds a repo in Settings → Code & files → Code tools → Repos gortex indexes. Use Read/Grep there.`,
+      `${folder} is not one of the repos the user picked for the code graph: gortex indexes only those. ${codeGraphHint(String(folder)) ?? 'The user adds a repo in Settings → Code & files → Code tools → Repos gortex indexes.'} Use Read/Grep there meanwhile.`,
       409,
     );
   const known = reposCache?.list?.find((r) => r.path === sel.path && r.indexed);
   if (!known) void enqueueTrack(sel.path);
-  return { ok: true, folder: sel.path, note: known ? 'indexed: ask the code-graph tools about it' : 'indexing in the background: the code-graph tools answer for it in a minute or two (until then they say "warming up")' };
+  const base = known ? 'indexed: ask the code-graph tools about it' : 'indexing in the background: the code-graph tools answer for it in a minute or two (until then they say "warming up")';
+  // GX4: a worktree is never tracked by itself; gortex overlays it on the repo's graph for sessions running in it.
+  const info = gitInfo(String(folder));
+  if (info && info.top !== sel.path && realOr(info.main) === sel.path)
+    return {
+      ok: true,
+      folder: sel.path,
+      worktree: info.top,
+      note: `${base}. ${info.top} is a worktree of it: sessions running there get it as an automatic overlay (its branch's own commits and uncommitted changes included; gortex refreshes it by itself after a commit or checkout). An answer marked "not from your checkout" or "catching up" may miss the newest changes: then pass require_fresh:true or Read/Grep the files changed.`,
+    };
+  return { ok: true, folder: sel.path, note: base };
 }
 
 /** Workers: wait (at most `ms`) until gortex has indexed the repo; false when it hasn't by then. */
@@ -1025,8 +1580,8 @@ export function codeToolsSection(): string {
     const names = st.repos.map((r) => `\`${r.path}\``).join(', ');
     lines.push(
       st.repos.length
-        ? `- **Code knowledge graph (gortex, the \`code-graph\` tool; workers in these repos get it too)**: it indexes only the repos the user selected: ${names}. Before a coding task in one of them (or a worktree of one), call \`code_graph_track({folder})\` (it answers at once), then ask the code-graph tools (explore, search_symbols, get_callers, find_usages, explain_change_impact) how the code is organised before reading files one by one. A worker whose folder is in one of them gets that repo; your own session gets the repo selected last. Other repos: Read/Grep (the user adds a repo in Settings → Code tools → Repos gortex indexes). When it says "warming up" or "unavailable", use Read/Grep.`
-        : '- **Code knowledge graph (gortex)**: on, but no repo is selected yet: the user picks the repos it indexes in Settings → Code & files → Code tools → Repos gortex indexes.',
+        ? `- **Code knowledge graph (gortex, the \`code-graph\` tool; workers in these repos get it too)**: it indexes only the repos the user selected: ${names}. Before a coding task in one of them (or a worktree of one), call \`code_graph_track({folder})\` (it answers at once), then ask the code-graph tools (explore, search_symbols, get_callers, find_usages, explain_change_impact) how the code is organised before reading files one by one. A worker whose folder is in one of them gets that repo; your own session gets the repo selected last. A worktree of one of them gets its own overlay (its branch's commits included) when the session runs in it. Other repos: Read/Grep; when the user wants one in the code graph (or a coding task there would gain from it), ask: \`settings_change({key: "codetools.gortexRepos", value: {"<repo folder>": true}, reason})\` (an approval card shows its size; the user can also add it in Settings → Code tools → Repos gortex indexes). When it says "warming up" or "unavailable", use Read/Grep.`
+        : '- **Code knowledge graph (gortex)**: on, but no repo is selected yet: the user picks the repos it indexes in Settings → Code & files → Code tools → Repos gortex indexes, or you ask with `settings_change({key: "codetools.gortexRepos", value: {"<repo folder>": true}, reason})` (an approval card).',
     );
   }
   if (st.devtools === 'workers')
@@ -1043,6 +1598,16 @@ const CAT = 'code';
 registerOneSetting({ key: 'codetools.graphviz', category: CAT, title: 'Diagrams with Graphviz', shape: 'on | off', approval: 'none', get: () => st.graphviz, set: (v) => setGraphviz(v === 'on' ? true : v === 'off' ? false : v) });
 registerOneSetting({ key: 'codetools.gortex', category: CAT, title: 'Code knowledge graph (gortex): downloads and runs a program', shape: 'on | off', approval: 'ask', get: () => st.gortex, set: (v) => setGortex(v === 'on' ? true : v === 'off' ? false : v) });
 registerOneSetting({ key: 'codetools.devtools', category: CAT, title: 'Web DevTools for workers (a clean test browser with Chrome DevTools)', shape: 'off | workers', approval: 'ask', get: () => st.devtools, set: (v) => setDevtools(v === 'on' ? 'workers' : v) });
+registerOneSetting({
+  key: 'codetools.gortexRepos',
+  category: CAT,
+  title: 'Repos gortex indexes (the code graph): add or remove a git repo',
+  shape: REPOS_SHAPE,
+  approval: 'ask',
+  get: () => Object.fromEntries(st.repos.map((r) => [r.path, true])),
+  preview: previewRepos,
+  set: setRepos,
+});
 registerOneSetting({ key: 'codetools.gortexEmbeddings', category: CAT, title: 'gortex uses my embedding service for code search', shape: 'on | off', approval: 'ask', get: () => st.gortexEmbeddings, set: (v) => setGortexEmbeddings(v === 'on' ? true : v === 'off' ? false : v) });
 
 export function init(s: Store) {
@@ -1055,6 +1620,8 @@ export function init(s: Store) {
     gortex: saved.gortex === true,
     gortexEmbeddings: saved.gortexEmbeddings === true,
     excludesV: typeof saved.excludesV === 'number' ? saved.excludesV : 0,
+    // 0.4.14 built the vectors inside gortex's warm-up: on there means they are in the store.
+    vectorsFor: typeof saved.vectorsFor === 'string' ? saved.vectorsFor : saved.gortexEmbeddings === true ? 'legacy' : null,
     dropped: Array.isArray(saved.dropped) ? saved.dropped.filter((x): x is string => typeof x === 'string') : [],
     devtools: saved.devtools === 'workers' ? 'workers' : 'off',
   };
@@ -1100,7 +1667,7 @@ export async function cardView() {
       repos: await reposFast(),
       dropped: st.dropped,
       excludes: GORTEX_EXCLUDES,
-      embeddings: { on: st.gortexEmbeddings, service: e ? { label: e.label, model: e.model } : null },
+      embeddings: { on: st.gortexEmbeddings, service: e ? { label: e.label, model: e.model } : null, active: liveEmbeds, build: build.state === 'idle' ? null : buildState() },
       tools: GORTEX_TOOLS,
     },
   };

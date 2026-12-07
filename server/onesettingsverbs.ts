@@ -154,7 +154,16 @@ export async function change(a: { key: string; value?: unknown; reason?: string;
   if ((await s.get()) === undefined) throw new SettingsError(`${a.key} is gone`, 404);
   if (s.approval === 'none') return applySetting(a.key, a.value);
   const old = await s.get();
-  return ask({ kind: 'setting', key: a.key, value: a.value }, `Change ${s.title.length > 80 ? `${s.title.slice(0, 80)}…` : s.title}`, [`${a.key}: ${fmt(scrub(old))} → ${fmt(scrub(a.value))}`, a.reason ? `Why: ${a.reason}` : ''].filter(Boolean).join('\n'));
+  // A setting that says what the card shows (and refuses a value before any card: GX2's repos).
+  let pv: { title?: string; details: string } | null = null;
+  if (s.preview) {
+    try {
+      pv = await s.preview(a.value);
+    } catch (e) {
+      throw new SettingsError((e as Error).message, (e as { status?: number }).status ?? 400);
+    }
+  }
+  return ask({ kind: 'setting', key: a.key, value: a.value }, pv?.title ?? `Change ${s.title.length > 80 ? `${s.title.slice(0, 80)}…` : s.title}`, [pv?.details ?? `${a.key}: ${fmt(scrub(old))} → ${fmt(scrub(a.value))}`, a.reason ? `Why: ${a.reason}` : ''].filter(Boolean).join('\n'));
 }
 
 export async function restartKriya(a: { reason: string; approval_id?: string }) {

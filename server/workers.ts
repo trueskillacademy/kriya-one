@@ -26,7 +26,7 @@ import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
 import { readPage, redactor } from './workertranscript.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
-import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
+import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
 
 // Worker agents: sessions the master starts for a piece of work, each with its own harness (Claude Code by default, or
@@ -355,6 +355,8 @@ export function spawnWorker(a: SpawnArgs) {
   const llm = harness === 'local' ? localLlm(llmService) : null;
   const ownModel = own ? config.masterHarnessModel : '';
   if (harness === 'local' && !(model || ownModel || llm?.model)) throw new WorkerError(llm ? `${NO_LLM} (the llm service names no model)` : NO_LLM);
+  const wanted = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
+  const cg = codeGraphNote(wanted, folder);
   const w: Worker = {
     id,
     name: a.name,
@@ -365,7 +367,7 @@ export function spawnWorker(a: SpawnArgs) {
     // Codex, Antigravity: their own default model unless one is named.
     model: model || (harness === 'claude' ? config.workerModel : ownModel || (harness === 'local' ? llm!.model : '')),
     effort: a.effort || config.workerEffort,
-    tools: codeGraphOnlyInSelected(a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a), folder),
+    tools: codeGraphOnlyInSelected(wanted, folder),
     ...(a.untrusted ? { untrusted: true } : {}),
     ...(harness !== 'claude' ? { harness } : {}),
     ...(llm && llmService ? { llmService: llm.id } : {}),
@@ -389,7 +391,7 @@ export function spawnWorker(a: SpawnArgs) {
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, ...(w.harness ? { harness: w.harness } : {}) });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}) };
+  return { worker_id: id, folder, model: w.model, effort: w.effort, tools: w.tools, ...(w.harness ? { harness: w.harness } : {}), ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(skipped ? { note: `${skipped}: it runs on ${harness} instead` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 /**
@@ -406,6 +408,9 @@ const toolsFor = (a: SpawnArgs) => a.tools ?? defaultWorkerTools(a.kind, `${a.na
 export function codeGraphOnlyInSelected(tools: string[], folder: string): string[] {
   return tools.includes('code-graph') && !selectedFor(folder) ? tools.filter((t) => t !== 'code-graph') : tools;
 }
+
+/** 0.4.15 GX2: the code-graph tool left out because the folder is a git repo nobody picked: what the master can do. */
+export const codeGraphNote = (wanted: string[], folder: string): string | null => (wanted.includes('code-graph') && !selectedFor(folder) ? codeGraphHint(folder) : null);
 
 /** The open-source engines a worker may run on now, for an error message. */
 const engineChoices = () => oss.list().filter(oss.usable).map((e) => e.id).join(', ') || 'none is ready: Settings → Assistant → Engines → Open source';
@@ -427,6 +432,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   // tracked when it is a git repo (the graph answers for it).
   let tools = a.untrusted ? untrustedTools(toolsFor(a)) : toolsFor(a);
   if (e.harness !== 'claude' && !a.untrusted && listTools().some((t) => t.slug === 'code-graph' && !t.error) && !tools.includes('code-graph')) tools = [...tools, 'code-graph'];
+  const cg = codeGraphNote(tools, folder);
   tools = codeGraphOnlyInSelected(tools, folder);
   const w: Worker = {
     id,
@@ -472,7 +478,7 @@ function spawnOn(id: string, folder: string, a: SpawnArgs, e: oss.OssEngine, use
   store.postChat('event', `Worker "${w.name}" started`, { kind: 'worker', workerId: w.id, model: w.model, effort: w.effort, folder, harness: w.harness, engine: e.id });
   publish();
   void pump(w.id);
-  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}) };
+  return { worker_id: id, folder, engine: e.id, label: oss.labelOf(e), model: w.model, effort: w.effort, tools: w.tools, harness: w.harness, ...(w.untrusted ? { untrusted: true } : {}), ...(useDef ? { default: `the user's default for ${useDef.kind}` } : {}), ...(cg ? { code_graph: cg } : {}) };
 }
 
 const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If the work is complete, verify it as the brief asks and call finish. If you're blocked, call ask_master or finish with status "blocked". Otherwise keep going.`;

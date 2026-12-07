@@ -784,7 +784,7 @@ export const VERBS: Record<string, Verb> = {
   },
   // ---- code tools and file search (workstream D): server/onecodetools.ts, server/onefilesearch.ts (Settings → Code & files)
   code_graph_track: {
-    description: 'Code knowledge graph (gortex, when it is on in Settings → Code & files): say which repo you (or a worker) code in, before a coding task there. Only the repos the user selected in Settings → Code tools → Repos gortex indexes (or a worktree / clone of one); any other folder is refused (use Read/Grep there). Answers at once: gortex indexes in the background, and its tools say "warming up" until it is ready.',
+    description: 'Code knowledge graph (gortex, when it is on in Settings → Code & files): say which repo you (or a worker) code in, before a coding task there. Only the repos the user selected in Settings → Code tools → Repos gortex indexes (or a worktree / clone of one: a worktree gets its own overlay, with its branch\'s commits, for sessions running in it); any other folder is refused (use Read/Grep there; the refusal says how to ask the user to add the repo: settings_change codetools.gortexRepos). Answers at once: gortex indexes in the background, and its tools say "warming up" until it is ready.',
     input: { folder: z.string().min(1).max(1000).describe('The absolute path of the git repo') },
     roles: everyone,
     enabled: () => config.mode === 'one',
