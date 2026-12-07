@@ -8,6 +8,7 @@ import * as computer from './onecomputer.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setOneHostLink } from './onehostlink.ts';
 import type * as HostLinkMod from './hosts/hostlink.ts';
+import type * as HostUpdateMod from './hosts/hostupdate.ts';
 import type * as HostWorkersMod from './hosts/hostworkers.ts';
 import type * as RegistryMod from './hosts/registry.ts';
 
@@ -26,7 +27,7 @@ export const AGENT_ID = 'one';
 const USER_ID = 'u_one_owner';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-type Mods = { hostlink: typeof HostLinkMod; hostWorkers: typeof HostWorkersMod; registry: typeof RegistryMod };
+type Mods = { hostlink: typeof HostLinkMod; hostWorkers: typeof HostWorkersMod; registry: typeof RegistryMod; hostUpdate: typeof HostUpdateMod };
 let mods: Mods | null = null;
 let loading: Promise<Mods | null> | null = null;
 
@@ -45,19 +46,21 @@ export class OneHostsError extends Error {
   }
 }
 
+// KH1 (0.4.15): autoUpdateHost, "Keep Kriya Host up to date automatically" (on by default, also for a settings.json
+// from before it, which has no such key; only an explicit false turns it off).
 // 0.4.14: maxHostWorkers, "Most host workers at once" (0 = no limit, the default, also for a settings.json from 0.4.13
 // that has no such key; over it a new one waits in a queue, never refused; task jobs never count), and lowMemoryGuard,
 // "Wait while a machine is low on memory" (off by default; it queues too).
-type Settings = { ask: boolean; autoAllow: boolean; maxHostWorkers: number; lowMemoryGuard: boolean };
+type Settings = { ask: boolean; autoAllow: boolean; maxHostWorkers: number; lowMemoryGuard: boolean; autoUpdateHost: boolean };
 const settingsFile = () => path.join(hostsDir(), 'settings.json');
 const MAX_CAP = 1000;
 const capOf = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_CAP ? v : 0);
 export function settings(): Settings {
   try {
     const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    return { ask: j.ask === true, autoAllow: j.autoAllow === true, maxHostWorkers: capOf(j.maxHostWorkers), lowMemoryGuard: j.lowMemoryGuard === true };
+    return { ask: j.ask === true, autoAllow: j.autoAllow === true, maxHostWorkers: capOf(j.maxHostWorkers), lowMemoryGuard: j.lowMemoryGuard === true, autoUpdateHost: j.autoUpdateHost !== false };
   } catch {
-    return { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false };
+    return { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false, autoUpdateHost: true };
   }
 }
 
@@ -108,8 +111,8 @@ export function load(): Promise<Mods | null> {
     delete process.env.HOSTS_CLUSTER_JSON;
     ensureUser();
     writeAgent();
-    const [hostlink, hostWorkers, registry] = await Promise.all([import('./hosts/hostlink.ts'), import('./hosts/hostworkers.ts'), import('./hosts/registry.ts')]);
-    mods = { hostlink, hostWorkers, registry };
+    const [hostlink, hostWorkers, registry, hostUpdate] = await Promise.all([import('./hosts/hostlink.ts'), import('./hosts/hostworkers.ts'), import('./hosts/registry.ts'), import('./hosts/hostupdate.ts')]);
+    mods = { hostlink, hostWorkers, registry, hostUpdate };
     return mods;
   })();
   return loading;
@@ -158,6 +161,17 @@ export async function init() {
   // A machine's presenter (Kriya Host --clicker): its buttons go to the panel on that machine, else the one the user is
   // at (oneclicker.ts, R20).
   (await import('./oneclicker.ts')).init(await import('./hosts/hostclicker.ts'), (id) => m.hostlink.find(id)?.label ?? id, (id) => m.hostlink.machineIp(id));
+  // KH1: Kriya Host updates itself along with Kriya One (hosts/hostupdate.ts): this Kriya One's version, the owner's
+  // switch, the machine's running jobs (host workers and task jobs), and the master's inbox for failures only.
+  const { version } = await import('./oneversion.ts');
+  const { enqueue } = await import('./inbox.ts');
+  m.hostUpdate.configure({
+    version,
+    enabled: () => settings().autoUpdateHost,
+    jobsOn: (id) => activeJobsOn(m, id),
+    notify: (text) => void enqueue('kriya host · update', text),
+  });
+  m.hostUpdate.init();
   const n = m.hostlink.all().filter((j) => !j.revokedAt).length;
   console.log(`kriya-one: Kriya Host machines on (${n} joined; state in ${hostsDir()})`);
 }
@@ -235,14 +249,19 @@ export function baseFor(req: http.IncomingMessage, typed?: unknown): string {
   return host ? `${proto}://${host}` : (process.env.KRIYA_ONE_URL || `http://localhost:${config.port}`).replace(/\/+$/, '');
 }
 
+/** The host workers and task jobs of this Kriya One still running on a machine. */
+const activeJobsOn = (m: Mods, id: string) => m.hostWorkers.list(AGENT_ID).filter((w: any) => w.machine === id && !['done', 'failed', 'blocked', 'stalled', 'stopped'].includes(w.status)).length;
+
 export async function machinesView(req: http.IncomingMessage) {
   const m = await need();
   const s = m.hostWorkers;
-  const jobsOn = (id: string) => s.list(AGENT_ID).filter((w: any) => w.machine === id && !['done', 'failed', 'blocked', 'stalled', 'stopped'].includes(w.status)).length;
+  const jobsOn = (id: string) => activeJobsOn(m, id);
   const st = readCodes(m);
   return {
     // computer: Kriya One's Computer control switch and what the machine says (server/onecomputer.ts, item B4)
-    machines: m.hostlink.views(jobsOn).filter((x) => !x.revokedAt).map((x) => ({ ...x, computer: computer.view(x) })),
+    // update (KH1): its Kriya Host version, the latest, and where its update stands (hosts/hostupdate.ts)
+    machines: m.hostlink.views(jobsOn).filter((x) => !x.revokedAt).map((x) => ({ ...x, computer: computer.view(x), update: m.hostUpdate.view(m.hostlink.find(x.id)!) })),
+    updates: m.hostUpdate.rolloutView(),
     codes: st,
     base: baseFor(req),
     built: m.hostlink.builtTargets(),
@@ -340,14 +359,23 @@ export async function guard(id: string, b: any) {
   }
 }
 
-/** HS1 rollout: update Kriya Host on a machine (a task job there runs the install command without --join). */
+/**
+ * Update now (Settings → Machines; HS1 rollout's one click): KH1's checked update there (hosts/hostupdate.ts: the
+ * portal's binary for this version, its SHA-256, the rejoin check and the rollback). Nothing from the request is used.
+ */
 export async function updateHost(id: string) {
   const m = await need();
   try {
-    return await m.hostlink.updateHost({ id: USER_ID, login: 'owner' } as any, id);
+    return await m.hostUpdate.updateNow({ id: USER_ID, login: 'owner' } as any, id);
   } catch (e) {
     apiError(e);
   }
+}
+
+/** KH1: resume the automatic updates after a failure paused them. */
+export async function resumeUpdates() {
+  const m = await need();
+  return m.hostUpdate.resume({ id: USER_ID, login: 'owner' } as any);
 }
 
 export async function rename(id: string, label: unknown) {
@@ -360,7 +388,7 @@ export async function rename(id: string, label: unknown) {
   }
 }
 
-export async function setSettings(b: { ask?: unknown; autoAllow?: unknown; maxHostWorkers?: unknown; lowMemoryGuard?: unknown }) {
+export async function setSettings(b: { ask?: unknown; autoAllow?: unknown; maxHostWorkers?: unknown; lowMemoryGuard?: unknown; autoUpdateHost?: unknown }) {
   const m = await need();
   const cur = settings();
   let max = cur.maxHostWorkers;
@@ -370,9 +398,11 @@ export async function setSettings(b: { ask?: unknown; autoAllow?: unknown; maxHo
     max = n;
   }
   const bool = (v: unknown, was: boolean) => (typeof v === 'boolean' ? v : was);
-  const next: Settings = { ask: bool(b.ask, cur.ask), autoAllow: bool(b.autoAllow, cur.autoAllow), maxHostWorkers: max, lowMemoryGuard: bool(b.lowMemoryGuard, cur.lowMemoryGuard) };
+  const next: Settings = { ask: bool(b.ask, cur.ask), autoAllow: bool(b.autoAllow, cur.autoAllow), maxHostWorkers: max, lowMemoryGuard: bool(b.lowMemoryGuard, cur.lowMemoryGuard), autoUpdateHost: bool(b.autoUpdateHost, cur.autoUpdateHost) };
   writeJson(settingsFile(), next);
   writeAgent(next);
+  // Turned on: the machines that are behind are looked at now, not at the next check.
+  if (next.autoUpdateHost && !cur.autoUpdateHost) void m.hostUpdate.tick();
   // A higher limit, or the guard off: whatever waited for it may start now.
   m.hostWorkers.releaseQueued();
   return next;
@@ -399,6 +429,21 @@ registerOneSetting({
     const b = v === true || v === 'on' || v === 'true' ? true : v === false || v === 'off' || v === 'false' ? false : null;
     if (b === null) throw new OneHostsError('the low-memory guard is true or false');
     await setSettings({ lowMemoryGuard: b });
+    return {};
+  },
+});
+
+registerOneSetting({
+  key: 'machines.autoUpdateHost',
+  category: 'devices',
+  title: 'Keep Kriya Host up to date automatically on joined machines (when idle, one at a time; a failure pauses the rest)',
+  shape: 'true | false',
+  approval: 'ask',
+  get: () => (enabled() ? settings().autoUpdateHost : undefined),
+  set: async (v) => {
+    const b = v === true || v === 'on' || v === 'true' ? true : v === false || v === 'off' || v === 'false' ? false : null;
+    if (b === null) throw new OneHostsError('automatic Kriya Host updates are true or false');
+    await setSettings({ autoUpdateHost: b });
     return {};
   },
 });

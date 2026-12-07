@@ -124,10 +124,29 @@ export function cleanGuardCaps(raw: any): GuardCaps | undefined {
   };
 }
 
+/**
+ * KH1: the oldest Kriya Host each risky feature is safe with. The guard on bubblewrap (Debian, Fedora, Arch, …) stopped
+ * every job before it ran in Kriya Host 0.4.12 (the 0.4.13 hotfix): an older Kriya Host there is refused guarded jobs
+ * with a clear message, and Settings → Machines warns about it, until it is updated.
+ */
+export const MIN_HOST_VERSION = { bwrapGuard: '0.4.13' } as const;
+/** The lowest of them: below it, a machine's row warns. */
+export const MIN_HOST = MIN_HOST_VERSION.bwrapGuard;
+
+/** -1, 0 or 1 for x.y.z versions (a -suffix is ignored); null when either isn't one (e.g. "dev"). */
+export function cmpVersion(a: string | null | undefined, b: string | null | undefined): -1 | 0 | 1 | null {
+  const p = (v: string | null | undefined) => (typeof v === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v) ? v.split('-')[0]!.split('.').map(Number) : null);
+  const x = p(a);
+  const y = p(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! > y[i]! ? 1 : -1;
+  return 0;
+}
+
 const BACKEND_LABEL = { bwrap: 'bubblewrap + seccomp', landlock: 'Landlock + seccomp', seatbelt: 'Seatbelt' } as const;
 
 /** The machine's guard as the Machines card and list_machines show it: state, badge, one line. */
-export function guardStatus(m: { label: string; caps?: { guard?: GuardCaps } | null; guard?: GuardSettings | null; info?: { os?: string } | null }) {
+export function guardStatus(m: { label: string; caps?: { guard?: GuardCaps } | null; guard?: GuardSettings | null; info?: { os?: string; version?: string } | null }) {
   const g = cleanGuard(m.guard);
   const caps = m.caps?.guard;
   const backend = caps?.available ? caps.backend : null;
@@ -141,6 +160,10 @@ export function guardStatus(m: { label: string; caps?: { guard?: GuardCaps } | n
     return { state: 'unavailable' as const, badge: 'amber' as const, label: 'Guard unavailable', line: `${why}. Host workers can’t start there until it can guard them, or you choose “Run unguarded”.`, backend: null, settings: g, caps: caps ?? null };
   }
   const how = BACKEND_LABEL[caps.backend!] ?? caps.backend;
+  if (caps.backend === 'bwrap' && cmpVersion(m.info?.version, MIN_HOST_VERSION.bwrapGuard) === -1) {
+    const why = `Kriya Host ${m.info!.version} on ${m.label} is too old for the guard on bubblewrap (it needs ${MIN_HOST_VERSION.bwrapGuard} or newer): update Kriya Host there (Settings → Devices → Machines → Update now)`;
+    return { state: 'outdated' as const, badge: 'amber' as const, label: 'Update Kriya Host', line: `${why}. Guarded host workers are refused there until then.`, backend, settings: g, caps };
+  }
   const net = { off: 'no network', model: 'network: model + Kriya only', full: 'full network' }[g.network];
   if (g.allowAll) return { state: 'allow-all' as const, badge: 'red' as const, label: 'Allow everything', line: `Guarded (${how}), every folder allowed except the always-blocked ones; ${net}.`, backend, settings: g, caps };
   const extra = g.rw.length + g.ro.length;
@@ -179,6 +202,7 @@ export function policyFor(m: Parameters<typeof guardStatus>[0], asks: FolderAsk[
   const st = guardStatus(m);
   if (st.state === 'unguarded' || st.state === 'pending') return { mode: 'unguarded' };
   if (st.state === 'unavailable') throw new Error(`the guard is unavailable on ${m.label}: ${st.line}`);
+  if (st.state === 'outdated') throw new Error(st.line);
   const g = st.settings;
   const network = extras.network ?? g.network;
   if (network !== 'full' && st.caps && !st.caps.network) throw new Error(`${m.label} can’t limit the network (${st.caps.reason}): set its network to “full” in Settings → Devices → Machines, or update its kernel`);

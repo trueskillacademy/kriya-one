@@ -30,7 +30,7 @@ const portal = http.createServer((req, res) => {
   portalHits.push(req.url!);
   if (portalDown) return res.writeHead(503).end('down');
   if (req.url === '/host/latest.json') return res.writeHead(200, { 'content-type': 'application/json' }).end('{"version":"0.4.14"}\n');
-  if (req.url === '/host/0.4.14/SHA256SUMS') return res.writeHead(200).end(`${SUM}  ${BIN}\n${'b'.repeat(64)}  kriya-host-darwin-arm64\n`);
+  if (req.url === '/host/0.4.14/SHA256SUMS') return res.writeHead(200).end(`${SUM}  ${BIN}\n${'b'.repeat(64)}  kriya-host-darwin-arm64\n${'d'.repeat(64)}  kriya-host-windows-arm64.exe\n`);
   res.writeHead(404).end('not found');
 });
 await new Promise<void>((r) => portal.listen(0, '127.0.0.1', () => r()));
@@ -63,9 +63,15 @@ hu.configure({
   call: async (id, op, args) => (calls.push({ id, op, args }), { ok: true }),
   notify: (text) => void inbox.push(text),
   now: () => clock,
+  schedule: () => {}, // the test drives the ticks
 });
 const auditOf = (action: string) => (fs.existsSync(audit) ? fs.readFileSync(audit, 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.action === action);
 const view = (id: string) => hu.view(hostlink.find(id)!);
+/** Another machine joined (written as the CLI would: the module re-reads the file). */
+const addMachine = (m: ReturnType<typeof mk>) => {
+  fs.writeFileSync(file, JSON.stringify({ machines: [...hostlink.all(), m], codes: [] }));
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 10_000 * (hostlink.all().length + 1)));
+};
 /** The machine came back (its Kriya Host said hello) with this version. */
 const hello = (id: string, version: string) => {
   const m = hostlink.find(id)!;
@@ -81,7 +87,9 @@ test('versions: newer, older, equal; unparseable ("dev") is never "older"', () =
   assert.equal(hu.cmpVersion('dev', '0.4.14'), null);
 });
 
-test('the panel before the rollout: version, latest, status per machine; Windows and a too-old host: update by hand', () => {
+test('the panel before the rollout: version, latest, status per machine; Windows and a too-old host: update by hand', async () => {
+  await hu.refreshPortal();
+  assert.equal(hu.rolloutView().portalLatest, '0.4.14');
   const a = view('alpha');
   assert.equal(a.version, '0.4.12');
   assert.equal(a.latest, '0.4.14');
@@ -90,7 +98,7 @@ test('the panel before the rollout: version, latest, status per machine; Windows
   const w = view('winbox');
   assert.equal(w.state, 'manual');
   assert.match(w.reason!, /Windows/);
-  assert.match(w.command!, /install\.ps1/);
+  assert.match(w.command!, /install\.ps1\)\)\) -Portal http:\/\/127\.0\.0\.1:\d+ -Version 0\.4\.14 -Sha256 d{64}$/);
   const o = view('oldbox');
   assert.equal(o.state, 'manual');
   assert.match(o.reason!, /too old to update itself/);
@@ -202,10 +210,7 @@ test('Update now (the owner): works while paused and on a failed machine; a succ
 
 test('offline machines update when they reconnect; the setting off: nothing automatic, Update now still works', async () => {
   // A machine that was offline comes back, older.
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  s.machines.push(mk('laptop', '0.4.12'));
-  fs.writeFileSync(file, JSON.stringify(s));
-  fs.utimesSync(file, new Date(), new Date(Date.now() + 10_000));
+  addMachine(mk('laptop', '0.4.12'));
   assert.equal(view('laptop').state, 'waiting-online');
   assert.match(view('laptop').reason!, /when it reconnects/);
   online.add('laptop');
@@ -223,10 +228,7 @@ test('offline machines update when they reconnect; the setting off: nothing auto
 
 test('the portal is down or lacks the version: waits (not a failure), nothing runs', async () => {
   hello('laptop', '0.4.14');
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  s.machines.push(mk('newbie', '0.4.12'));
-  fs.writeFileSync(file, JSON.stringify(s));
-  fs.utimesSync(file, new Date(), new Date(Date.now() + 20_000));
+  addMachine(mk('newbie', '0.4.12'));
   online.add('newbie');
   hu._resetPortalCache();
   portalDown = true;
@@ -242,10 +244,7 @@ test('the portal is down or lacks the version: waits (not a failure), nothing ru
 
 test('red team: a checksum the portal does not list is refused; Update now takes no URL; offline refused', async () => {
   // A machine on an arch the portal doesn't list: refused, nothing runs there.
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  s.machines.push({ ...mk('riscy', '0.4.12'), info: { ...mk('riscy', '0.4.12').info, arch: 'amd64' } });
-  fs.writeFileSync(file, JSON.stringify(s));
-  fs.utimesSync(file, new Date(), new Date(Date.now() + 30_000));
+  addMachine({ ...mk('riscy', '0.4.12'), info: { ...mk('riscy', '0.4.12').info, arch: 'amd64' } });
   online.add('riscy');
   const n = calls.length;
   await assert.rejects(hu.updateNow('cli', 'riscy'), /SHA256SUMS doesn.t list kriya-host-linux-amd64/);
@@ -255,6 +254,18 @@ test('red team: a checksum the portal does not list is refused; Update now takes
   assert.doesNotMatch(calls.at(-1)!.args.script, /evil|a{64}/);
   online.delete('riscy');
   await assert.rejects(hu.updateNow('cli', 'riscy'), /offline/);
+});
+
+test('Windows: not automatic, but Update now runs the checked install.ps1 there (the route it had)', async () => {
+  assert.equal(view('winbox').canUpdateNow, true);
+  assert.equal(view('oldbox').canUpdateNow, false);
+  await hu.updateNow('cli', 'winbox');
+  const c = calls.at(-1)!;
+  assert.equal(c.id, 'winbox');
+  assert.match(c.args.script, /install\.ps1\)\)\) -Portal http:\/\/127\.0\.0\.1:\d+ -Version 0\.4\.14 -Sha256 d{64} -CheckToken [0-9a-f]{32} -Wait 180$/);
+  assert.equal(c.args.folder, '/home/a/kriya-jobs\\.kriya-host-update');
+  // A Kriya Host without task jobs: Update now says what to run instead.
+  await assert.rejects(hu.updateNow('cli', 'oldbox'), /too old to update itself from here\. Run this on oldbox: curl -fsSL/);
 });
 
 test('min host version: a 0.4.12 Kriya Host on bubblewrap is refused guarded jobs with a clear message', async () => {

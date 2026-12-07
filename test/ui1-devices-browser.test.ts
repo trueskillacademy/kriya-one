@@ -62,7 +62,8 @@ const GUARD = { available: true, backend: 'bwrap', reason: '', hint: '', network
 async function fakeMachine(name: string) {
   const c = await api('/api/one/machines/join-code', { label: name, base: BASE });
   assert.equal(c.status, 201, JSON.stringify(c.body));
-  const info = { hostname: name, os: 'linux', arch: 'arm64', version: '0.4.11', url: BASE, root: '/home/u/.kriya-host/root' };
+  // 0.4.14: a current Kriya Host (KH1: older ones on bubblewrap are refused guarded jobs, and would be updated).
+  const info = { hostname: name, os: 'linux', arch: 'arm64', version: '0.4.14', url: BASE, root: '/home/u/.kriya-host/root' };
   const r = await fetch(`${BASE}/host/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: c.body.code, name, info }) });
   const j = (await r.json()) as any;
   assert.equal(r.status, 200, JSON.stringify(j));
@@ -221,7 +222,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.match(ov, /Network: Full \(default\)/);
     assert.match(ov, /3 of 5 installed/);
     assert.match(ov, /NVIDIA GB10/);
-    assert.match(ov, /v?0\.4\.11/);
+    assert.match(ov, /v?0\.4\.14/);
     assert.match(ov, /Docker\s*Available/i);
     assert.match(await dlg().locator('.k-dialog-acts').innerText(), /Changes apply immediately/);
     await shot('dialog-overview-light.png');

@@ -15,9 +15,10 @@ const UNGUARDED_WARNING =
   'Host workers on this machine will run with no guard at all: every folder, the SSH keys and credentials too, and the full network. Choose it only for a machine you would hand to the worker anyway.';
 
 // pending (HS1 rollout): joined before the guard, an older Kriya Host: running unguarded until it is updated (yellow).
-export const GUARD_STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'down', unavailable: 'warn', pending: 'warn' };
+// outdated (KH1): guarded on bubblewrap by a Kriya Host older than the 0.4.13 fix: refused until it is updated (amber).
+export const GUARD_STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'down', unavailable: 'warn', pending: 'warn', outdated: 'warn' };
 // The words on the row's button: short, the state only.
-const SHORT = { guarded: 'Guarded', 'allow-all': 'Allow everything', unguarded: 'Unguarded', unavailable: 'Unavailable', pending: 'Pending' };
+const SHORT = { guarded: 'Guarded', 'allow-all': 'Allow everything', unguarded: 'Unguarded', unavailable: 'Unavailable', pending: 'Pending', outdated: 'Update Kriya Host' };
 const iconOf = (state) => (state === 'guarded' ? 'shield-check' : 'triangle-alert');
 
 // The network choices, Full first: the default for a machine joined from 0.4.12 on (the founder's decision, 4 Dec).
@@ -124,14 +125,16 @@ export function guardPanel(mc, ctx) {
     await save({ unguarded: on }, on ? `${mc.label}: host workers run unguarded.` : `${mc.label}: host workers run inside the guard again.`)(e);
   };
   // HS1 rollout: a machine joined before the guard. One click updates Kriya Host there; or the guard can be required now.
+  // KH1: also a Kriya Host too old for the guard here (outdated): the same one click.
+  const updating = mc.update?.state === 'updating' || !!mc.hostUpdate;
   const pendingBox = () =>
     h(
       'div',
       { class: 'mc-g-pending-box', 'data-guard-pending': '', role: 'note' },
-      h('span', {}, mc.hostUpdate ? `Updating Kriya Host on ${mc.label} (started ${new Date(mc.hostUpdate.at).toLocaleTimeString()}). Its host workers run unguarded until it reports the guard.` : `${mc.label} was joined before the guard. Its host workers still run as before, without it. Update Kriya Host there and the guard turns on by itself.`),
+      h('span', {}, updating ? `Updating Kriya Host on ${mc.label}. ${g.state === 'outdated' ? 'Guarded host workers start there once it is back.' : 'Its host workers run unguarded until it reports the guard.'}` : g.state === 'outdated' ? g.line : `${mc.label} was joined before the guard. Its host workers still run as before, without it. Update Kriya Host there and the guard turns on by itself.`),
       h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
-        button({ label: mc.hostUpdate ? 'Update Kriya Host again' : 'Update Kriya Host', variant: 'primary', size: 'sm', icon: 'refresh-cw', attrs: { name: 'guard-update-host' }, disabled: !mc.online, onClick: ctx.updateHost }),
-        button({ label: 'Require the guard now', size: 'sm', attrs: { name: 'guard-require' }, onClick: save({ pending: false }, `${mc.label}: host workers need the guard now (refused until Kriya Host there has it).`) }),
+        button({ label: updating ? 'Updating…' : 'Update Kriya Host', variant: 'primary', size: 'sm', icon: 'refresh-cw', attrs: { name: 'guard-update-host' }, disabled: !mc.online || updating, onClick: ctx.updateHost }),
+        g.state === 'outdated' ? null : button({ label: 'Require the guard now', size: 'sm', attrs: { name: 'guard-require' }, onClick: save({ pending: false }, `${mc.label}: host workers need the guard now (refused until Kriya Host there has it).`) }),
       ),
       mc.online ? null : h('span', { class: 'muted small' }, `${mc.label} is offline: update it when it is back.`),
     );
@@ -147,7 +150,7 @@ export function guardPanel(mc, ctx) {
       h('p', { class: `small ${g.state === 'unavailable' ? 'note' : 'muted'}`, 'data-guard-reason': '' }, sandbox, caps?.hint ? hintOf(caps.hint) : null),
       g.state === 'allow-all' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, ALLOW_ALL_WARNING) : null,
       g.state === 'unguarded' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, UNGUARDED_WARNING) : null,
-      g.state === 'pending' ? pendingBox() : null,
+      g.state === 'pending' || g.state === 'outdated' ? pendingBox() : null,
       h('fieldset', { class: 'mc-g-sec' }, h('legend', {}, 'Network'), h('div', { class: 'mc-net-list' }, NETWORKS.map(net))),
       h(
         'div',

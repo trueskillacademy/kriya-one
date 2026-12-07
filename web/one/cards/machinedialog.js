@@ -8,6 +8,7 @@ import { button, chip, dialog, statusDot, tabs } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { h, msg, say } from '../ui.js';
 import { GUARD_STATUS, guardBadge, guardPanel, networkLabel } from './machineguard.js';
+import { updateCard, updateChip, versionLine } from './machineupdate.js';
 
 const TERMINAL_HW = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
 export const runningOn = (hostWorkers, id) => (hostWorkers ?? []).filter((w) => w.machine === id && !TERMINAL_HW.includes(w.status));
@@ -148,7 +149,7 @@ function draw() {
       { class: 'mc-kv-grid' },
       kv('Status', `${mc.online ? 'Online' : 'Offline'} · ${seenText(mc)}`),
       kv('Platform', osOf(mc) || 'Not reported', true),
-      kv('Kriya Host', mc.info?.version ? `v${mc.info.version}${mc.hostUpdate ? ' · updating' : ''}` : 'Not reported', true),
+      h('div', { class: 'mc-kv-item' }, h('dt', {}, 'Kriya Host'), h('dd', { class: 'mono', 'data-mc-host-version': '' }, versionLine(mc), ' ', updateChip(mc))),
       kv('GPU', gpu),
       kv('Docker', mc.caps?.docker ? 'Available' : 'Not detected'),
       kv('Machine ID', mc.id, true),
@@ -200,12 +201,8 @@ function draw() {
 
   // ---- Actions
   patch(panels.actions, [
-    h(
-      'div',
-      { class: 'mc-action-card' },
-      h('div', { class: 'mc-action-text' }, h('b', {}, 'Update Kriya Host'), h('span', { class: 'small muted' }, mc.hostUpdate ? `Updating (started ${new Date(mc.hostUpdate.at).toLocaleTimeString()}): it reconnects by itself in a minute or two.` : `${mc.info?.version ? `Running v${mc.info.version}. ` : ''}Installs the latest Kriya Host there and restarts it; its jobs keep running.`)),
-      button({ label: mc.hostUpdate ? 'Update again' : 'Update Kriya Host', size: 'sm', icon: 'refresh-cw', disabled: !mc.online, title: mc.online ? '' : `${mc.label} is offline`, attrs: { name: 'machine-update-host' }, onClick: ctx.updateHost(mc, sayHere) }),
-    ),
+    // KH1: the Kriya Host version, the latest, the update's status, Update now (machineupdate.js).
+    updateCard(mc, ctx.updateHost, sayHere),
     h(
       'div',
       { class: 'mc-action-card mc-action-card--danger' },

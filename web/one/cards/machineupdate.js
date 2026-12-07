@@ -1,0 +1,80 @@
+// KH1 (0.4.15): Kriya Host updates itself along with Kriya One (server/hosts/hostupdate.ts). Per machine (its row,
+// its dialog's Overview and Actions): the Kriya Host version, the latest, the status (up to date / updating / waiting
+// for idle / failed and why / update by hand with the command) and Update now. On the Machines card: the switch
+// "Keep Kriya Host up to date automatically" and, when a failure paused the rollout, why and Resume.
+import { button, chip } from '../../kit/kit.js';
+import { copyBtn, h } from '../ui.js';
+
+// state → [the chip's words, its tone]
+export const UPDATE_STATUS = {
+  'up-to-date': ['Up to date', 'ok'],
+  updating: ['Updating', 'info'],
+  queued: ['Update queued', 'neutral'],
+  'waiting-idle': ['Waiting for idle', 'neutral'],
+  'waiting-online': ['Updates when online', 'neutral'],
+  paused: ['Update paused', 'warn'],
+  failed: ['Update failed', 'down'],
+  manual: ['Update by hand', 'warn'],
+  off: ['Update available', 'warn'],
+  unknown: ['Version unknown', 'neutral'],
+};
+
+/** The update's status chip; with quiet, nothing while it is up to date (the row stays calm). */
+export function updateChip(mc, { quiet = false } = {}) {
+  const u = mc.update;
+  if (!u || (quiet && (u.state === 'up-to-date' || u.state === 'unknown'))) return null;
+  const [label, tone] = UPDATE_STATUS[u.state] ?? [u.state, 'neutral'];
+  return h('span', { 'data-update-badge': u.state }, chip(label, tone, { dot: true, icon: u.state === 'updating' ? 'refresh-cw' : u.state === 'failed' || u.state === 'manual' ? 'triangle-alert' : undefined, title: u.reason ?? '' }));
+}
+
+/** "v0.4.12 · latest v0.4.14" (the Overview's line). */
+export const versionLine = (mc) => {
+  const u = mc.update;
+  const v = mc.info?.version ? `v${mc.info.version}` : 'Not reported';
+  return u && u.state !== 'up-to-date' && u.latest ? `${v} · latest v${u.latest}` : v;
+};
+
+/** The Actions tab's Kriya Host card. updateHost(mc, say) is the card's Update now. */
+export function updateCard(mc, updateHost, say) {
+  const u = mc.update ?? { state: 'unknown', latest: null, reason: null, warning: null, command: null };
+  const can = !!u.canUpdateNow;
+  const why = !mc.online ? `${mc.label} is offline: it is updated when it reconnects` : u.state === 'updating' ? 'Being updated' : u.state === 'up-to-date' ? 'Already the latest Kriya Host' : u.state === 'manual' ? 'Run the command on the machine' : '';
+  return h(
+    'div',
+    { class: 'mc-action-card mc-update-card', 'data-host-update': mc.id, 'data-update-state': u.state },
+    h(
+      'div',
+      { class: 'mc-action-text' },
+      h('span', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, h('b', {}, 'Kriya Host'), updateChip(mc)),
+      h('span', { class: 'small', 'data-update-versions': '' }, `This machine: ${mc.info?.version ? `v${mc.info.version}` : 'not reported'} · Latest: ${u.latest ? `v${u.latest}` : '—'}${u.portalLatest && u.portalLatest !== u.latest ? ` (the Kriya portal has v${u.portalLatest})` : ''}`),
+      u.reason ? h('span', { class: `small ${u.state === 'failed' ? 'mc-update-failed' : 'muted'}`, 'data-update-reason': '' }, u.state === 'failed' ? `Update failed: ${u.reason}` : u.reason) : null,
+      u.warning ? h('span', { class: 'small note', role: 'note', 'data-update-warning': '' }, u.warning) : null,
+      u.command ? h('div', { class: 'row', style: 'gap:6px' }, h('div', { class: 'url', style: 'flex:1 1 240px', 'data-update-command': '' }, u.command), copyBtn(u.command)) : null,
+    ),
+    button({ label: u.state === 'failed' ? 'Try again' : 'Update now', size: 'sm', variant: u.state === 'up-to-date' ? undefined : 'primary', icon: 'refresh-cw', disabled: !can, title: can ? `Install Kriya Host ${u.latest ?? ''} on ${mc.label} now` : why, attrs: { name: 'machine-update-host', 'aria-label': `Update Kriya Host on ${mc.label} now` }, onClick: updateHost(mc, say) }),
+  );
+}
+
+/** The Machines card's section: the switch, and the paused rollout (why, Resume). */
+export function updatesSection(M, { toggle, resume }) {
+  const r = M.updates ?? {};
+  const behind = M.machines.filter((x) => x.update && !['up-to-date', 'unknown'].includes(x.update.state)).length;
+  return [
+    h('h3', {}, 'Kriya Host updates'),
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', { type: 'checkbox', name: 'host-auto-update', checked: M.settings.autoUpdateHost !== false, onchange: toggle('autoUpdateHost') }),
+      h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Keep Kriya Host up to date automatically'), h('span', { class: 'muted small', style: 'font-weight:400' }, `When this Kriya One is newer (now v${r.target ?? '?'}), each machine gets the same Kriya Host from the Kriya portal, checksum-checked: only while it runs no jobs, one machine at a time, and one that doesn’t come back is rolled back. Off: use Update now on a machine.`)),
+    ),
+    r.paused
+      ? h(
+          'div',
+          { class: 'note mc-updates-paused', role: 'alert', 'data-updates-paused': r.paused.machine },
+          h('span', {}, h('b', {}, 'Automatic updates are paused. '), `The update on ${r.paused.label} failed: ${r.paused.reason}`),
+          button({ label: 'Resume updates', size: 'sm', icon: 'play', attrs: { name: 'host-updates-resume' }, onClick: resume }),
+        )
+      : null,
+    r.portalError && behind ? h('p', { class: 'small muted', 'data-updates-portal': '' }, `Waiting for the Kriya portal: ${r.portalError}.`) : null,
+  ];
+}

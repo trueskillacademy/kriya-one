@@ -10,6 +10,7 @@ import { M, setM } from '../state.js';
 import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { guardButton } from './machineguard.js';
+import { updateChip, updatesSection } from './machineupdate.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
@@ -79,18 +80,29 @@ export function machinesCard() {
       }
     });
   };
-  // HS1 rollout and the Actions tab: update Kriya Host there (onehosts.ts updateHost: a task job on the machine).
+  // HS1 rollout, KH1's Update now and the Actions tab: update Kriya Host there (onehosts.ts updateHost →
+  // hosts/hostupdate.ts: the portal's binary for this version, checksum-checked, rolled back if it doesn't come back).
   const updateHost = (mc, tell = sayCard) => async (e) => {
     await busy(e.currentTarget ?? e.target, async () => {
       try {
         await api(`/api/one/machines/${mc.id}/update-host`, {});
         await refresh();
-        tell(`Updating Kriya Host on ${mc.label}: it reconnects by itself in a minute or two${mc.guard?.state === 'pending' ? ', and the guard turns on' : ''}.`, 'ok');
+        tell(`Updating Kriya Host on ${mc.label} to v${mc.update?.latest ?? 'latest'}: it reconnects by itself in a minute or two${mc.guard?.state === 'pending' ? ', and the guard turns on' : ''}. If it doesn’t come back, the previous version is put back.`, 'ok');
       } catch (err) {
         tell(err.message, 'err');
       }
     });
   };
+  // KH1: resume the automatic updates a failure paused.
+  const resumeUpdates = (e) => busy(e.currentTarget ?? e.target, async () => {
+    try {
+      await api('/api/one/machines/updates/resume', {});
+      await refresh();
+      say($m, 'Automatic Kriya Host updates resumed.', 'ok');
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  });
   // Computer control (server/onecomputer.ts, item B4): the assistant sees and uses this machine's screen when on.
   const setComputer = (mc, tell) => (e) => busy(e.target, async () => {
     const on = e.target.checked;
@@ -218,6 +230,8 @@ export function machinesCard() {
       inv.length ? h('span', {}, `${installed} of ${inv.length} harnesses`) : null,
       h('span', { class: running ? 'mc-meta-workers' : null }, running ? `${running} ${running === 1 ? 'worker' : 'workers'} running` : '0 workers'),
       h('span', {}, seenText(mc)),
+      // KH1: the Kriya Host version there (and the latest, when it is behind).
+      mc.info?.version ? h('span', { class: 'mc-meta-host', 'data-host-version': mc.info.version }, mc.update && !['up-to-date', 'unknown'].includes(mc.update.state) ? `Kriya Host v${mc.info.version} → v${mc.update.latest}` : `Kriya Host v${mc.info.version}`) : null,
     ].filter(Boolean).flatMap((x, i) => (i ? [sep(), x] : [x]));
     return h(
       'li',
@@ -232,6 +246,7 @@ export function machinesCard() {
         'span',
         { class: 'mc-row-right' },
         running ? chip(`${running} running`, 'info', { dot: true }) : null,
+        updateChip(mc, { quiet: true }),
         guardButton(mc, () => openMachineDialog(mc.id, 'guard', dctx, 'guard')),
         h('span', { class: 'mc-manage-cue', 'aria-hidden': 'true' }, 'Manage', icon('chevron-right')),
       ),
@@ -276,6 +291,7 @@ export function machinesCard() {
             M.built.length ? null : h('p', { class: 'note' }, 'This image has no Kriya Host downloads built in, so the install command can’t fetch the program: use the npx command (the program comes from the Kriya portal), or install kriya-host on the machine yourself and use “join by hand”.'),
           )
         : '', // replaceChildren prints a null as "null"
+      ...updatesSection(M, { toggle, resume: resumeUpdates }),
       h('h3', {}, 'Host workers'),
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'hw-ask', checked: M.settings.ask, onchange: toggle('ask') }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Ask me before each host worker'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'Otherwise one starts at once when the assistant asks for it, unless it would lift a guard rail.'))),
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'hw-auto-allow', checked: M.settings.autoAllow, onchange: toggle('autoAllow') }), h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Also without asking when it lifts a guard rail'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'sudo, restarting the service manager, deleting outside its folder. Off: those always ask you first.'))),

@@ -162,7 +162,7 @@ describe('Kriya One: machines with Kriya Host', () => {
     const v = await api('/api/one/machines');
     assert.equal(v.status, 200);
     assert.deepEqual(v.body.machines, []);
-    assert.deepEqual(v.body.settings, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
+    assert.deepEqual(v.body.settings, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false, autoUpdateHost: true });
     assert.deepEqual(v.body.built, BIN ? [BIN_NAME] : []);
     assert.equal((await api('/api/one/machines/join-code', { label: 'probe' }, { panel: false })).status, 403);
     const anon = await fetch(`${BASE}/api/one/machines`);
@@ -328,12 +328,13 @@ describe('Kriya One: machines with Kriya Host', () => {
     let st = (await api('/api/one/machines')).body.settings;
     assert.equal(st.maxHostWorkers, 0);
     assert.equal(st.lowMemoryGuard, false);
-    // An upgrade from 0.4.13: its settings.json has only ask and autoAllow; it reads as no limit, the guard off.
+    // An upgrade from 0.4.13: its settings.json has only ask and autoAllow; it reads as no limit, the guard off, and
+    // (KH1) Kriya Host kept up to date automatically.
     const file = path.join(HOME, '.one', 'hosts', 'settings.json');
     const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
     fs.writeFileSync(file, JSON.stringify({ ask: false, autoAllow: false }));
     st = (await api('/api/one/machines')).body.settings;
-    assert.deepEqual(st, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
+    assert.deepEqual(st, { ask: false, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false, autoUpdateHost: true });
     if (before !== null) fs.writeFileSync(file, before);
     // A bad value is refused with a plain message; nothing changes.
     const bad = await api('/api/one/machines/settings', { maxHostWorkers: 2.5 });
@@ -417,7 +418,7 @@ describe('Kriya One: machines with Kriya Host', () => {
   });
 
   test('"Ask me before each host worker": an approval, then exactly the approved brief runs', needBin, async () => {
-    assert.deepEqual((await api('/api/one/machines/settings', { ask: true })).body, { ask: true, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false });
+    assert.deepEqual((await api('/api/one/machines/settings', { ask: true })).body, { ask: true, autoAllow: false, maxHostWorkers: 0, lowMemoryGuard: false, autoUpdateHost: true });
     const r = await verb('spawn_host_worker', { name: 'approved', task: 'scenario:finish', model: 'haiku', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.ok(r.body.approval_id, JSON.stringify(r.body));

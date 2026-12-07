@@ -716,6 +716,13 @@ export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer)
       touch(m.id, { info: cleanInfo(msg.info), caps: cleanCaps(msg.caps) });
       const mh = active(m.id);
       if (mh) settleGuard(mh);
+      if (mh) {
+        try {
+          helloHook(mh);
+        } catch (e) {
+          console.error(`host ${m.id} update check:`, (e as Error).message);
+        }
+      }
       publish();
     } else if (msg.t === 'caps') {
       // Only what doesn't change all the time (load, free memory) is news for the UI.
@@ -903,6 +910,12 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     sendJson(res, 200, join(await readBody(req), ip));
     return true;
   }
+  m = p.match(/^\/host\/update-check\/([^/]{1,80})$/);
+  if (m && (method === 'GET' || method === 'POST')) {
+    const r = await updateCheckHook(m[1]!, method, method === 'POST' ? await readBody(req, 4096) : undefined);
+    sendJson(res, r.status, r.body);
+    return true;
+  }
   m = p.match(/^\/host\/files\/([\w-]{20,64})$/);
   if (m) return await filesRoute(req, res, m[1]!, method), true;
   if (p === '/host/connect') throw new HostError('this is a WebSocket endpoint', 426);
@@ -945,21 +958,37 @@ const hostUpdateOf = (id: string) => {
  * The command that updates Kriya Host on a machine in place (docs/HOST.md: the install command without --join updates
  * the binary and restarts the service; its jobs keep running), from this Kriya One's own address as the machine knows
  * it; for several Kriya Ones on one machine, this one's Kriya Host folder and service (onehosts.ts instanceCommands).
+ * KH1 `checked`: the binary comes from the Kriya portal for that version and is refused unless its SHA-256 is the one
+ * given (from the portal's SHA256SUMS); with a token, install.sh waits for the rejoin and rolls back without it
+ * (hostupdate.ts). Every value is checked here: nothing else reaches the shell line.
  */
-export function updateCommand(m: Joined, name = process.env.KRIYA_ONE_NAME ?? '') {
+export function updateCommand(m: Joined, name = process.env.KRIYA_ONE_NAME ?? '', checked?: { portal: string; version: string; sha256: string; token?: string; wait?: number }) {
   const b = (m.info?.url ?? '').replace(/\/+$/, '');
   if (!b) throw new HostError(`${m.label} hasn't said which Kriya address it uses: run the install command from Settings → Machines there`, 409);
+  if (!/^https?:\/\/[^\s'"`;|&$<>()\\]+$/.test(b)) throw new HostError(`${m.label}'s Kriya address isn't a plain http(s) address: run the install command from Settings → Machines there`, 409);
   const named = /^[a-z0-9][a-z0-9-]{0,30}$/.test(name) && name !== 'assistant';
   const env = named ? { KRIYA_HOST_HOME: `~/.kriya-host-${name}`, KRIYA_HOST_UNIT: `kriya-host-${name}`, KRIYA_HOST_LAUNCHPAD_HEAL: 'off' } : {};
   const win = m.info?.os === 'windows';
   const root = m.info?.root || '';
   const folder = root ? (win ? `${root.replace(/[\\/]+$/, '')}\\.kriya-host-update` : `${root.replace(/\/+$/, '')}/.kriya-host-update`) : '';
-  if (win) {
-    const ps = Object.entries(env).map(([k, v]) => `$env:${k}="${v.replace(/^~\//, '$HOME/')}"; `).join('');
-    return { shell: 'powershell' as const, folder, script: `${ps}& ([scriptblock]::Create((irm ${b}/host/install.ps1)))` };
+  let sh = '';
+  let ps = '';
+  if (checked) {
+    const { portal, version, sha256, token, wait } = checked;
+    if (!/^https?:\/\/[^\s'"`;|&$<>()\\]+$/.test(portal)) throw new HostError('the Kriya portal address is not a plain http(s) address', 500);
+    if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) throw new HostError(`not a version: ${version}`, 500);
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new HostError('not a SHA-256', 500);
+    if (token !== undefined && !/^[0-9a-f]{32}$/.test(token)) throw new HostError('not an update token', 500);
+    const w = Number.isInteger(wait) && wait! > 0 && wait! < 10_000 ? wait! : 180;
+    sh = ` -s -- --portal ${portal} --version ${version} --sha256 ${sha256}${token ? ` --check-token ${token} --wait ${w}` : ''}`;
+    ps = ` -Portal ${portal} -Version ${version} -Sha256 ${sha256}${token ? ` -CheckToken ${token} -Wait ${w}` : ''}`;
   }
-  const sh = Object.entries(env).map(([k, v]) => `${k}=${v} `).join('');
-  return { shell: 'sh' as const, folder, script: `curl -fsSL ${b}/host/install.sh | ${sh}sh` };
+  if (win) {
+    const pe = Object.entries(env).map(([k, v]) => `$env:${k}="${v.replace(/^~\//, '$HOME/')}"; `).join('');
+    return { shell: 'powershell' as const, folder, script: `${pe}& ([scriptblock]::Create((irm ${b}/host/install.ps1)))${ps}` };
+  }
+  const se = Object.entries(env).map(([k, v]) => `${k}=${v} `).join('');
+  return { shell: 'sh' as const, folder, script: `curl -fsSL ${b}/host/install.sh | ${se}sh${sh}` };
 }
 
 /** Update Kriya Host there now: the update command as a task job on the machine (every Kriya Host with task jobs). */
@@ -975,6 +1004,16 @@ export async function updateHost(actor: User | 'cli', id: string) {
   users.audit(actor, 'host.update-kriya-host', { machine: id, job, from: m.info?.version ?? null });
   publish();
   return { ok: true, job, command: u.script };
+}
+
+// KH1, supplied by hostupdate.ts (no import cycle): a machine said hello (joined, rejoined, reconnected), and the
+// update check install.sh polls (/host/update-check/<token>: the token is the only key; it reveals one update's state).
+type CheckAnswer = { status: number; body: unknown };
+let helloHook: (m: Joined) => void = () => {};
+let updateCheckHook: (token: string, method: string, body: any) => Promise<CheckAnswer> = async () => ({ status: 404, body: { error: 'not found' } });
+export function setUpdateHooks(fns: { hello: typeof helloHook; check: typeof updateCheckHook }) {
+  helloHook = fns.hello;
+  updateCheckHook = fns.check;
 }
 
 // Supplied by hostworkers.ts (no import cycle): stop the jobs of a revoked machine, count the active ones.
