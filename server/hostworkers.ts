@@ -253,6 +253,8 @@ export const listMachines = async () => (await workApi('GET', '/machines')).mach
 export const listHostWorkers = async () => (await workApi('GET', '/host-workers')).host_workers;
 export const getHostWorker = (id: string, screen = false) => workApi('GET', `/host-workers/${encodeURIComponent(id)}${screen ? '?screen=1' : ''}`);
 export const messageHostWorker = (id: string, text: string, from?: 'user') => workApi('POST', `/host-workers/${encodeURIComponent(id)}/message`, from ? { text, from } : { text });
+// 0.4.15: its session's lines, fetched from its machine (or kept here): hostworkertimeline.ts redacts and summarises them.
+export const hostWorkerTranscript = (id: string) => workApi('GET', `/host-workers/${encodeURIComponent(id)}/transcript`);
 export const stopHostWorker = (id: string) => workApi('POST', `/host-workers/${encodeURIComponent(id)}/stop`, {});
 
 /**

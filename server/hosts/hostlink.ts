@@ -247,6 +247,8 @@ export type Info = {
   stateRoot: string;
   // The launchpad's address as the machine reaches it (what it was installed from): workers report there.
   url: string;
+  // What it speaks beyond 0.4.14's calls (absent: 1). 2 (0.4.15): worker.transcript (host/transcript.go).
+  proto?: number;
 };
 
 export type Joined = {
@@ -435,6 +437,7 @@ function cleanInfo(raw: any): Info | null {
     root: str(raw.root, 400),
     stateRoot: str(raw.stateRoot, 400),
     url: /^https?:\/\/[\w.:[\]-]+\/?$/.test(str(raw.url, 300)) ? str(raw.url, 300) : '',
+    ...(Number.isInteger(raw.proto) && raw.proto > 1 && raw.proto < 1000 ? { proto: raw.proto } : {}),
   };
 }
 

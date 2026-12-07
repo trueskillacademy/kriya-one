@@ -589,5 +589,5 @@ func info(c *Config) map[string]any {
 	if user == "" {
 		user = os.Getenv("USERNAME")
 	}
-	return map[string]any{"version": version, "hostname": hn, "os": runtime.GOOS, "arch": runtime.GOARCH, "user": user, "home": home(), "exe": exe, "root": c.Root, "stateRoot": stateRoot(), "url": c.URL}
+	return map[string]any{"version": version, "hostname": hn, "os": runtime.GOOS, "arch": runtime.GOARCH, "user": user, "home": home(), "exe": exe, "root": c.Root, "stateRoot": stateRoot(), "url": c.URL, "proto": hostProto}
 }

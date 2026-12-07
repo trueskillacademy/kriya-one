@@ -391,7 +391,11 @@ assistant decides. When one finishes, its result arrives in the chat.
 - **Message …**: send it a note or an answer, and **Stop**.
 
 Workers on another computer (host workers, see [Devices](#devices)) are listed too, with “on <machine>”, and any
-approvals they need show at the top. While workers run, a watchdog checks on them every few minutes; to change
+approvals they need show at the top. Their **Transcript** and **How it was done** are read from that machine through
+Kriya Host (only that worker's own session, nothing else there) and kept once the worker has finished, so they still
+show when the machine is offline. A task job (a script, no AI) shows a short timeline: started, the script, its exit
+code and the end of its output. If the machine's Kriya Host is older than 0.4.15 you see “Update Kriya Host on
+<machine> to see this”. While workers run, a watchdog checks on them every few minutes; to change
 it, open the Settings menu (sliders) → **Clicker…**: the dialog has a **Watchdog** section.
 
 Workers normally run on the assistant's engine. Ask for a worker on your local model for simple, mechanical jobs

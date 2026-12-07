@@ -122,7 +122,8 @@ guard on bubblewrap needs 0.4.13 (the 0.4.12 bug stopped every job there). A mac
   send-keys with named keys, load-/paste-buffer, kill-session and set-option history-limit, each on the job's own
   session `upa-hw-<id>` and buffer), `pane`, `stopfile`, `clearstop`, `syncin`, `syncout`, and for task jobs `task`
   (the script, written to the job's state folder and run in the job folder, with a timeout), `jobstate` (running,
-  exit code, the end of its output), `jobkill`.
+  exit code, the end of its output), `jobkill`; and (0.4.15, proto 2) `worker.transcript`, a host worker's own
+  Claude Code session, paged (below).
 - **Claude login:** the machine owner's own `claude` + `/login`. kriya-host only checks that a login exists (the file
   `~/.claude/.credentials.json`, the macOS keychain item without reading it, a token in the service's environment, or a
   launcher given with `--claude`); it never reads or sends it. Not signed in → jobs are refused with "Claude Code on
@@ -243,6 +244,38 @@ messages are refused. The script runs as `sh <script>` (Linux, macOS) or
 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>.ps1` (Windows, the file UTF-8 with a BOM
 and output as UTF-8), with stdin closed, the job's clean environment plus `HW_ID`, `HW_STATE`, `KRIYA_JOB_FOLDER`.
 Its output is `~/.kriya-host/jobs/<id>/output.log` (at most 64 MB), its end `exit.json` (code, timedOut, killed).
+
+### Transcript and "How it was done" (0.4.15, JAIL3e)
+
+⋯ → Workers → a host worker has the Transcript and **How it was done** as the agent's own workers do, and the master's
+`worker_transcript` / `worker_timeline` / `get_worker({timeline})` take host worker ids. The session (.jsonl) is on the
+machine, so Kriya reads it through Kriya Host:
+
+- **Recording** (host/transcript.go): `prepare` records the job's session in `~/.kriya-host/sessions/<job>.json`
+  (0600): its session id, its folder, and whether Claude Code runs on a model endpoint (then its config folder is the
+  job's own `jobs/<job>/claude-local`, else `~/.claude`). The record is outside the job's state folder (which the job
+  can write), and a session is recorded only when its file doesn't exist yet (or it is the one already recorded): a
+  session the machine's owner already has is never adopted, whatever session id Kriya sends.
+- **`worker.transcript {job, offset, max}`** → `{sessionId, exists, size, offset, next, eof, data, skipped}`: whole
+  lines from byte `offset`, at most `max` (default 1 MiB, at most 2 MiB); a line longer than a page is skipped
+  (`skipped: 1`); a last line still being written waits for the next call. Only the job id is taken: the path is
+  rebuilt from the record and must be exactly `<config>/projects/<folder slug>/<session id>.jsonl`, with the folder
+  inside the job root (`..` and symlinks out refused, as for every folder), the session id a UUID, the file a plain
+  file with one link, no symlink below the config folder (an endpoint job's `claude-local` itself a link is refused),
+  and the file opened the one checked. A job without a record (another Kriya One's: it has its own Kriya Host and
+  home; a job of an older Kriya Host; made by hand) is refused. Only Kriya One calls it, over the machine's own
+  connection; no `kriya-host` command runs it, and workers' MCP servers (`/hw/mcp`) have no such tool.
+- **The server** (server/hosts/hostworkers.ts `transcript()`): pages through it from where its copy ends, checks the
+  session id is the worker's, takes the host workers' MCP tokens out, and keeps the copy in
+  `_launchpad/host-workers/<id>/transcript.jsonl` (0600, at most 32 MB; removed with the worker's record). A finished
+  worker's complete copy is served without asking the machine; an offline machine's last copy is served with a note.
+  The agent side (server/hostworkertimeline.ts) redacts it (workertranscript.ts) and summarises it (workertimeline.ts)
+  unchanged. Only the agent that owns the host worker gets it (another agent's id: 404).
+- **Task jobs** have no session: their timeline is what is recorded (started, the script, the exit and the end of its
+  output from the result, finished; while running, the end of `jobstate`'s output). Codex, Antigravity, OpenCode, Pi
+  and Qwen Code host workers say their Screen shows what they did.
+- **Older Kriya Host:** `hello`'s `info.proto` (absent before 0.4.15) is under 2, or the call answers "unknown call":
+  the views say "Update Kriya Host on <machine> to see this" (KH1 brings it up to date).
 
 ### Windows
 

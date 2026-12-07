@@ -56,6 +56,7 @@ import { refuseUpgrade } from './ws.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
 import { shotFile } from './workertimeline.ts';
+import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
 import * as vscode from './vscode.ts';
 import * as shortcuts from './shortcuts.ts';
@@ -847,7 +848,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   m = p.match(/^\/api\/workers\/([\w-]+)\/(timeline|shot\/[\w.-]+)$/);
   if (m && method === 'GET') {
     const [, id, what] = m as unknown as [string, string, string];
-    if (what === 'timeline') return json(res, 200, workers.workerTimeline(id));
+    // 0.4.15: a host worker's too (hostworkertimeline.ts: fetched from its machine through Kriya Host).
+    if (what === 'timeline') return json(res, 200, await anyWorkerTimeline(id));
     const f = shotFile(workers.getWorker(id).folder, what.slice(5));
     if (!f) throw new HttpError(404, 'no such screenshot');
     res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff' });
@@ -862,7 +864,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       const q = url.searchParams;
       const num = (k: string) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
       const only = q.get('only');
-      return json(res, 200, workers.workerTranscript(id, { offset: num('offset'), limit: num('limit'), only: only === 'tools' || only === 'problems' ? only : 'all', full: q.get('full') === '1' }));
+      return json(res, 200, await anyWorkerTranscript(id, { offset: num('offset'), limit: num('limit'), only: only === 'tools' || only === 'problems' ? only : 'all', full: q.get('full') === '1' }));
     }
     if (method !== 'POST') throw new HttpError(405, 'POST');
     if (action === 'message') return json(res, 200, workers.messageWorker(id, String((await readJson(req)).text ?? ''), 'user'));
