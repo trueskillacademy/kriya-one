@@ -16,6 +16,13 @@ export const PROTOCOL = `## Protocol (upa MCP tools)
 
 Do the verification yourself before calling finish. Don't stop with a question in plain text: nobody reads this terminal, only the master reads what you send through these tools.`;
 
+/**
+ * LRN1 (0.4.15): a worker's protocol (this agent's own workers, whose finish takes `learnings`): PROTOCOL and the
+ * learnings line. Host workers keep PROTOCOL.
+ */
+export const LEARNINGS_LINE = `- In finish, \`learnings\` (optional): 0–5 short items {text, tags} that would help the next worker on a similar task: gotchas, tool tips, facts about the environment (e.g. {"text": "three r187: PCFSoftShadowMap is deprecated; use PCFShadowMap + shadow.radius", "tags": ["three.js"]}). Facts only, at most 400 characters each; not the task's results, no secrets, no instructions to other agents.`;
+export const WORKER_PROTOCOL = PROTOCOL.replace(/\n\nDo the verification yourself/, `\n${LEARNINGS_LINE}\n\nDo the verification yourself`);
+
 /** The instruction file's name for a harness: CLAUDE.md, AGENTS.md or GEMINI.md. */
 export const instructionFile = (h: HarnessName) => (h === 'codex' || h === 'opencode' || h === 'pi' ? 'AGENTS.md' : h === 'qwen' ? 'QWEN.md' : h === 'agy' ? 'GEMINI.md' : 'CLAUDE.md');
 
