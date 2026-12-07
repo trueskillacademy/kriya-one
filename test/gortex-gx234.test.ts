@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { tmpDir } from './harness.ts';
 
 // Kriya One 0.4.15 GX2/GX3/GX4 (server/onecodetools.ts), with a fake gortex (the real one's behaviour, measured on
-// 0.64.11 in a temporary HOME: ~/kriya-jobs/host-jobs/0415-gortex-fixes/evidence):
+// 0.64.11 in a temporary HOME):
 // - GX3: turning on "gortex uses my embedding service" builds the vectors in a shadow daemon (its own HOME, a copy of
 //   the store) while the live daemon (embeddings off) keeps answering, then swaps; turned off meanwhile, the shadow
 //   goes and the live one is untouched; the card shows n/N and the minutes left. Vendored bundles (three.js & co.,

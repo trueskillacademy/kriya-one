@@ -13,20 +13,20 @@ const hw = (id: string, machine: string, harness = 'claude', o: Record<string, u
 const own = (id: string, harness = 'agy', o: Record<string, unknown> = {}) => ({ id, name: id, status: 'working', harness, model: 'gemini-4-hydrogen', effort: 'high', createdAt: ago(9), task: `Do ${id}\nmore lines`, ...o });
 
 const FOURTEEN = [
-  mach('spark-master'), mach('gpu-01', { arch: 'amd64' }), mach('build-01'), mach('studio-mini', { os: 'mac' }), mach('lab-01'),
-  mach('spark-c', { serves: [{ name: 'Qwen4-35B-A3B', kind: 'LLM', engine: 'local', for: 'local workers', endpoint: ':8310' }] }),
-  mach('spark-b', { serves: [{ name: 'speech', kind: 'speech', for: 'voice' }, { name: 'bge-m3', kind: 'embed', for: 'search' }] }),
+  mach('server-main'), mach('gpu-01', { arch: 'amd64' }), mach('build-01'), mach('studio-mini', { os: 'mac' }), mach('lab-01'),
+  mach('server-c', { serves: [{ name: 'Qwen4-35B-A3B', kind: 'LLM', engine: 'local', for: 'local workers', endpoint: ':8310' }] }),
+  mach('server-b', { serves: [{ name: 'speech', kind: 'speech', for: 'voice' }, { name: 'bge-m3', kind: 'embed', for: 'search' }] }),
   mach('desk', { hostVersion: '0.4.12' }), mach('lab-02'), mach('lab-03', { hostVersion: '0.4.13' }), mach('lab-04'), mach('nas-01', { hostVersion: '0.4.12' }),
   mach('mac-laptop', { os: 'mac', online: false, lastSeen: ago(300), hostVersion: '0.4.11' }), mach('pi-kiosk', { online: false, lastSeen: ago(2000), hostVersion: '0.4.10' }),
 ];
-const fleet = (machines: unknown[], o: Record<string, unknown> = {}) => ({ master: { instance: 'professional', version: '0.4.15-dev.2', runsOn: 'spark-master' }, latestHost: '0.4.14', machines, ...o });
-const HOST = [hw('a', 'spark-master'), hw('b', 'master'), hw('c', 'gpu-01', 'codex'), hw('d', 'gpu-01', 'codex'), hw('e', 'build-01', 'claude', { kind: 'task' }), hw('f', 'studio-mini'), hw('g', 'lab-01', 'local'), hw('x', 'lab-02', 'claude', { status: 'done' })];
+const fleet = (machines: unknown[], o: Record<string, unknown> = {}) => ({ master: { instance: 'professional', version: '0.4.15-dev.2', runsOn: 'server-main' }, latestHost: '0.4.14', machines, ...o });
+const HOST = [hw('a', 'server-main'), hw('b', 'master'), hw('c', 'gpu-01', 'codex'), hw('d', 'gpu-01', 'codex'), hw('e', 'build-01', 'claude', { kind: 'task' }), hw('f', 'studio-mini'), hw('g', 'lab-01', 'local'), hw('x', 'lab-02', 'claude', { status: 'done' })];
 
 test('more than 8 machines: busy ones and model servers keep their node, idle and offline fold into two groups (14 → 9 nodes)', () => {
   const f = buildFleet({ fleet: fleet(FOURTEEN), workers: [], hostWorkers: HOST });
   const nodes = nodesFor(f);
   assert.equal(nodes.length, 9);
-  assert.deepEqual(nodes.slice(0, 7).map((n: any) => n.m.id), ['spark-master', 'gpu-01', 'build-01', 'studio-mini', 'lab-01', 'spark-c', 'spark-b']);
+  assert.deepEqual(nodes.slice(0, 7).map((n: any) => n.m.id), ['server-main', 'gpu-01', 'build-01', 'studio-mini', 'lab-01', 'server-c', 'server-b']);
   const idle = nodes[7], off = nodes[8];
   assert.equal(idle.type, 'group');
   assert.equal(idle.label, '+5 idle');
@@ -37,18 +37,18 @@ test('more than 8 machines: busy ones and model servers keep their node, idle an
 });
 
 test('8 or fewer machines: one node each, busy first, then model servers, idle, offline', () => {
-  const eight = [mach('desk'), mach('off', { online: false }), mach('spark-c', { serves: [{ name: 'Qwen', kind: 'LLM', engine: 'local' }] }), mach('spark-master'), mach('a'), mach('b'), mach('c'), mach('gpu-01')];
-  const f = buildFleet({ fleet: fleet(eight), workers: [], hostWorkers: [hw('1', 'gpu-01'), hw('2', 'spark-master')] });
+  const eight = [mach('desk'), mach('off', { online: false }), mach('server-c', { serves: [{ name: 'Qwen', kind: 'LLM', engine: 'local' }] }), mach('server-main'), mach('a'), mach('b'), mach('c'), mach('gpu-01')];
+  const f = buildFleet({ fleet: fleet(eight), workers: [], hostWorkers: [hw('1', 'gpu-01'), hw('2', 'server-main')] });
   const nodes = nodesFor(f);
   assert.equal(nodes.length, 8);
   assert.ok(nodes.every((n: any) => n.type === 'machine'));
-  assert.deepEqual(nodes.map((n: any) => n.m.id), ['spark-master', 'gpu-01', 'spark-c', 'desk', 'a', 'b', 'c', 'off']);
+  assert.deepEqual(nodes.map((n: any) => n.m.id), ['server-main', 'gpu-01', 'server-c', 'desk', 'a', 'b', 'c', 'off']);
   assert.equal(nodesFor(buildFleet({ fleet: fleet([]), workers: [], hostWorkers: [] })).length, 0, 'no machine joined: no node (just Kriya One)');
 });
 
 test("host workers land on their machine; 'master' is the machine Kriya One runs on; unknown machines still show; finished ones don't count", () => {
   const f = buildFleet({ fleet: fleet(FOURTEEN), workers: [own('w1'), own('w2', 'claude', { status: 'done' })], hostWorkers: [...HOST, hw('z', 'ghost-box', 'claude', { machineLabel: 'Ghost box' })] });
-  assert.deepEqual(f.on('spark-master').map((w: any) => w.id), ['a', 'b']);
+  assert.deepEqual(f.on('server-main').map((w: any) => w.id), ['a', 'b']);
   assert.deepEqual(f.on(MASTER_ID).map((w: any) => w.id), ['w1']);
   assert.equal(f.workers.length, 9);
   const ghost = f.machines.find((m: any) => m.id === 'ghost-box');

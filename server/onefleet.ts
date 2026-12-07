@@ -24,7 +24,7 @@ const hostOf = (u: string | undefined) => {
     return '';
   }
 };
-// "spark-b.local" is spark-b; an IP address stays whole.
+// "server-b.local" is server-b; an IP address stays whole.
 const short = (h: string) => (/[a-z]/.test(h) && !h.includes(':') ? h.split('.')[0]! : h);
 const namesOf = (m: JoinedIn) => new Set([m.label, m.info?.hostname, m.id].filter(Boolean).flatMap((n) => [String(n).toLowerCase(), short(String(n).toLowerCase())]));
 

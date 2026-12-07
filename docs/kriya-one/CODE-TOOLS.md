@@ -87,8 +87,8 @@ rollback to 0.4.13 still works.
 
 ### 0.4.15: embeddings without downtime, vendored bundles, worktrees, the assistant's ask (GX2-GX4)
 
-Evidence: `~/kriya-jobs/host-jobs/gortex-stuck-diagnose/REPORT.md` (7 Dec) and the 0415-gortex-fixes job folder
-(measured with the real gortex 0.64.11 in a temporary HOME).
+Evidence: a diagnosis of a stuck code graph (7 Dec) and the measurements behind these fixes (the real gortex
+0.64.11 in a temporary HOME).
 
 - **Embeddings (`codetools.gortexEmbeddings`)**: gortex 0.64.11 embeds a store that has no vectors inside its
   warm-up (`reconcile` → `apply`, `census_noop`) and opens the graph only after it (`daemon: graph queryable`): 636 s

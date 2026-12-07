@@ -37,7 +37,7 @@ import { loadTools, setOptIn } from './tools.ts';
 //   the background, the card reads cached state, and the tool's MCP server is a proxy (gortexproxy.mjs) that answers
 //   "warming up / unavailable" at once when the daemon is down or slow.
 //
-// 0.4.15 (GX2-GX4, the founder's GO of 7 Dec; ~/kriya-jobs/host-jobs/gortex-stuck-diagnose/REPORT.md):
+// 0.4.15 (GX2-GX4, the founder's GO of 7 Dec, after a diagnosis of a stuck code graph):
 // - Embeddings without downtime (GX3): gortex 0.64.11 embeds a store without vectors inside its warm-up and answers no
 //   graph query until that is done (636 s for ~57k items on 7 Dec). Turning the switch on now builds the vectors in a
 //   shadow daemon (its own HOME, a copy of the store) while the live one, embeddings off, keeps answering; when the

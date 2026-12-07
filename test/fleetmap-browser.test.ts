@@ -27,11 +27,11 @@ const SHOTS = process.env.FLEETMAP_SHOTS ?? '';
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const mach = (id: string, o: Record<string, unknown> = {}) => ({ id, name: id, os: 'linux', arch: 'arm64', hw: 'GB10', online: true, lastSeen: ago(0), hostVersion: '0.4.14', serves: [], ...o });
 const MACHINES: Record<string, ReturnType<typeof mach>> = Object.fromEntries([
-  mach('spark-master', { hostVersion: '0.4.11' }),
-  mach('spark-c', { hostVersion: '0.4.11', serves: [{ name: 'Qwen4-35B-A3B', kind: 'LLM', engine: 'local', for: 'local workers', endpoint: ':8310' }] }),
-  mach('spark-b', { hostVersion: '0.4.11', serves: [{ name: 'parakeet', kind: 'speech', for: 'voice', endpoint: ':8171' }, { name: 'bge-m3', kind: 'embed', for: 'search', endpoint: ':8180' }] }),
+  mach('server-main', { hostVersion: '0.4.11' }),
+  mach('server-c', { hostVersion: '0.4.11', serves: [{ name: 'Qwen4-35B-A3B', kind: 'LLM', engine: 'local', for: 'local workers', endpoint: ':8310' }] }),
+  mach('server-b', { hostVersion: '0.4.11', serves: [{ name: 'parakeet', kind: 'speech', for: 'voice', endpoint: ':8171' }, { name: 'bge-m3', kind: 'embed', for: 'search', endpoint: ':8180' }] }),
   mach('desk', { arch: 'amd64', hw: null, hostVersion: '0.4.12' }),
-  mach('mac-laptop', { name: 'Abhi Mac Laptop', os: 'mac', hw: null, online: false, lastSeen: ago(400), hostVersion: '0.4.11' }),
+  mach('mac-laptop', { name: 'Mac Laptop', os: 'mac', hw: null, online: false, lastSeen: ago(400), hostVersion: '0.4.11' }),
   mach('gpu-01', { arch: 'amd64', hw: 'RTX 6000' }),
   mach('build-01', { arch: 'amd64', hw: null }),
   mach('studio-mini', { os: 'mac', hw: null, hostVersion: '0.4.13' }),
@@ -39,22 +39,22 @@ const MACHINES: Record<string, ReturnType<typeof mach>> = Object.fromEntries([
   mach('pi-kiosk', { online: false, lastSeen: ago(1500), hostVersion: '0.4.10' }),
 ].map((m) => [m.id, m]));
 const SCEN: Record<number, string[]> = {
-  1: ['spark-master'],
-  4: ['spark-master', 'spark-c', 'spark-b', 'desk'],
-  8: ['spark-master', 'gpu-01', 'build-01', 'studio-mini', 'spark-c', 'spark-b', 'desk', 'mac-laptop'],
-  14: ['spark-master', 'gpu-01', 'build-01', 'studio-mini', 'lab-01', 'spark-c', 'spark-b', 'desk', 'lab-02', 'lab-03', 'lab-04', 'nas-01', 'mac-laptop', 'pi-kiosk'],
+  1: ['server-main'],
+  4: ['server-main', 'server-c', 'server-b', 'desk'],
+  8: ['server-main', 'gpu-01', 'build-01', 'studio-mini', 'server-c', 'server-b', 'desk', 'mac-laptop'],
+  14: ['server-main', 'gpu-01', 'build-01', 'studio-mini', 'lab-01', 'server-c', 'server-b', 'desk', 'lab-02', 'lab-03', 'lab-04', 'nas-01', 'mac-laptop', 'pi-kiosk'],
 };
 const NODES: Record<number, number> = { 1: 1, 4: 4, 8: 8, 14: 9 };
 let scen = 4;
-const fleetJson = () => ({ master: { instance: 'professional', version: '0.4.15-dev.2', runsOn: 'spark-master', runsOnName: 'spark-master' }, latestHost: '0.4.14', machines: SCEN[scen]!.map((id) => MACHINES[id]) });
+const fleetJson = () => ({ master: { instance: 'professional', version: '0.4.15-dev.2', runsOn: 'server-main', runsOnName: 'server-main' }, latestHost: '0.4.14', machines: SCEN[scen]!.map((id) => MACHINES[id]) });
 
 const hw = (id: string, machine: string, harness: string, model: string, min: number, task: string, o: Record<string, unknown> = {}) => ({
   id, name: id, status: 'working', machine, machineLabel: machine, harness, kind: harness === 'task' ? 'task' : 'claude', model, effort: 'medium', folder: `/home/u/kriya-jobs/${id}`, extraDirs: [], allow: [],
   taskLine: task, progress: [{ ts: ago(1), text: `${id}: halfway` }], result: null, awaitingAnswer: false, question: null, costUsd: 0.4, contextPct: 20, attach: `tmux attach -t ${id}`, createdAt: ago(min), finishedAt: null, ...o,
 });
 const HOST_ALL = [
-  hw('0415-gortex-fixes', 'spark-master', 'claude', 'opus', 78, 'Kriya 0.4.15: gortex fixes'),
-  hw('0415-host-timeline', 'spark-master', 'claude', 'opus', 65, 'Kriya 0.4.15: host timeline view'),
+  hw('0415-gortex-fixes', 'server-main', 'claude', 'opus', 78, 'Kriya 0.4.15: gortex fixes'),
+  hw('0415-host-timeline', 'server-main', 'claude', 'opus', 65, 'Kriya 0.4.15: host timeline view'),
   hw('tsv-agy-engine', 'master', 'claude', 'opus', 47, 'tsv: add the Antigravity engine'),
   hw('api-tests-sweep', 'gpu-01', 'codex', 'gpt-5.5-codex', 33, 'Sweep flaky API tests'),
   hw('docs-linkcheck', 'gpu-01', 'codex', 'gpt-5.5-codex', 12, 'Fix broken links in the docs'),
@@ -165,28 +165,28 @@ describe('the Fleet map', { skip }, () => {
     const hub = p.locator('.fm-hub');
     assert.match(await hub.innerText(), /Kriya One/);
     assert.match(await hub.innerText(), /professional/);
-    assert.match(await hub.innerText(), /Container on spark-master · v0\.4\.15-dev\.2/);
+    assert.match(await hub.innerText(), /Container on server-main · v0\.4\.15-dev\.2/);
     assert.equal(await hub.locator('.fm-stat b').first().innerText(), '5');
     assert.equal(await hub.locator('.fm-stat b').nth(1).innerText(), '4/4');
     assert.equal(await hub.locator('.fm-eb[data-eng="agy"]').innerText(), '×2');
     // Two above, two below; the busy one first (the top row).
     assert.equal(await p.locator('.fm-row.fm-top .fm-node').count(), 2);
     assert.equal(await p.locator('.fm-row.fm-bottom .fm-node').count(), 2);
-    assert.equal(await p.locator('.fm-node').first().getAttribute('data-node'), 'spark-master');
-    const sm = p.locator('.fm-node[data-node="spark-master"]');
+    assert.equal(await p.locator('.fm-node').first().getAttribute('data-node'), 'server-main');
+    const sm = p.locator('.fm-node[data-node="server-main"]');
     assert.equal(await sm.locator('.fm-cnt b').innerText(), '3');
     assert.equal(await sm.locator('.fm-eb[data-eng="claude"]').innerText(), '×3');
     assert.match(await sm.locator('.fm-upd').innerText(), /↑ 0\.4\.14/);
     assert.equal(await p.locator('.fm-node[data-node="desk"] .fm-upd').count(), 1);
     assert.equal(await p.locator('.fm-node[data-node="desk"] .fm-idle').innerText(), 'idle');
-    // Model servers: dashed card, what they serve; spark-c feeds the local engine (a dashed green wire).
-    assert.match(await p.locator('.fm-node[data-node="spark-c"]').getAttribute('class') ?? '', /fm-server/);
-    assert.match(await p.locator('.fm-node[data-node="spark-c"]').innerText(), /serves LLM/);
-    assert.match(await p.locator('.fm-node[data-node="spark-b"]').innerText(), /speech · embed/);
+    // Model servers: dashed card, what they serve; server-c feeds the local engine (a dashed green wire).
+    assert.match(await p.locator('.fm-node[data-node="server-c"]').getAttribute('class') ?? '', /fm-server/);
+    assert.match(await p.locator('.fm-node[data-node="server-c"]').innerText(), /serves LLM/);
+    assert.match(await p.locator('.fm-node[data-node="server-b"]').innerText(), /speech · embed/);
     assert.equal(await p.locator('.fm-wires path.fm-wire.fm-serving').count(), 1);
     // Live wires carry dots in the engine's colour, one stream per engine on that machine.
     assert.equal(await p.locator('.fm-wires path.fm-flow[data-eng="claude"]').count(), 1);
-    assert.equal(await p.locator('.fm-node .fm-n-hit[aria-label="spark-master: 3 live workers"]').count(), 1);
+    assert.equal(await p.locator('.fm-node .fm-n-hit[aria-label="server-main: 3 live workers"]').count(), 1);
     assert.equal(await p.getByRole('button', { name: '3 Claude workers' }).count(), 1);
     await shot(p, 'fleet-4-desktop-light.png');
 
@@ -195,7 +195,7 @@ describe('the Fleet map', { skip }, () => {
     const pop = p.locator('.fm-pop:popover-open');
     await pop.waitFor();
     assert.equal(await pop.getAttribute('role'), 'dialog');
-    assert.equal(await pop.locator('h2').innerText(), 'spark-master');
+    assert.equal(await pop.locator('h2').innerText(), 'server-main');
     assert.equal(await pop.locator('.fm-w').count(), 3);
     assert.match(await pop.innerText(), /0415-gortex-fixes/);
     assert.match(await pop.innerText(), /Kriya 0\.4\.15: gortex fixes/);
@@ -213,7 +213,7 @@ describe('the Fleet map', { skip }, () => {
     assert.match(await pop.innerText(), /lesson 3/);
 
     // Open worker: that worker's detail in the Workers view, the popover closed.
-    await p.locator('.fm-node[data-node="spark-master"] .fm-n-hit').click();
+    await p.locator('.fm-node[data-node="server-main"] .fm-n-hit').click();
     await pop.locator('.fm-w', { hasText: '0415-host-timeline' }).locator('.fm-open').click();
     await until('the detail', async () => (await p.locator('.wk-detail[data-id="0415-host-timeline"]').count()) === 1);
     assert.equal(await p.locator('.fm-pop:popover-open').count(), 0);
@@ -298,7 +298,7 @@ describe('the Fleet map', { skip }, () => {
         assert.ok(w < 190 && w > 120, `a phone card is about half the width: ${w}`);
         await shot(p, `fleet-${n}-phone-${dark ? 'dark' : 'light'}.png`);
         if (n === 4 && dark) {
-          await p.locator('.fm-node[data-node="spark-master"] .fm-n-hit').click();
+          await p.locator('.fm-node[data-node="server-main"] .fm-n-hit').click();
           const pop = p.locator('.fm-pop:popover-open');
           await pop.waitFor();
           const r = await pop.evaluate((el) => el.getBoundingClientRect().bottom);

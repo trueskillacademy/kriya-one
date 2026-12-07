@@ -89,11 +89,11 @@ after(async () => {
 });
 
 test('GET /api/one/fleet: Kriya One, the latest Kriya Host, the machines with what they serve', { timeout: 60_000 }, async () => {
-  const master = await join('spark-master', { version: '0.4.11', url: `http://127.0.0.1:${PORT}`, gpus: [{ name: 'NVIDIA GB10' }] });
-  const c = await join('spark-c', { version: '0.4.14' });
+  const master = await join('server-main', { version: '0.4.11', url: `http://127.0.0.1:${PORT}`, gpus: [{ name: 'NVIDIA GB10' }] });
+  const c = await join('server-c', { version: '0.4.14' });
   const mac = await join('mac-laptop', { version: '0.4.11', os: 'darwin', connect: false });
   for (const s of [
-    { label: 'Qwen', kind: 'llm', url: 'http://spark-c:8310', model: 'Qwen4-35B-A3B', token: 'sk-fleet-secret-token-123456', probe: false },
+    { label: 'Qwen', kind: 'llm', url: 'http://server-c:8310', model: 'Qwen4-35B-A3B', token: 'sk-fleet-secret-token-123456', probe: false },
     { label: 'Flux', kind: 'image', url: 'http://localhost:7860', probe: false },
     { label: 'Elsewhere', kind: 'llm', url: 'http://10.0.0.99:8000', model: 'far', probe: false },
   ]) assert.equal((await api('/api/one/services', s)).status, 200);
@@ -105,11 +105,11 @@ test('GET /api/one/fleet: Kriya One, the latest Kriya Host, the machines with wh
     if (v?.machines?.filter((m: any) => m.online).length === 2) break;
     await sleep(100);
   }
-  assert.deepEqual(v.master, { instance: 'professional', version: '0.4.14', runsOn: master, runsOnName: 'spark-master' });
+  assert.deepEqual(v.master, { instance: 'professional', version: '0.4.14', runsOn: master, runsOnName: 'server-main' });
   assert.equal(v.latestHost, '0.4.14');
   const byId = Object.fromEntries(v.machines.map((m: any) => [m.id, m]));
   assert.deepEqual(Object.keys(byId).sort(), [master, c, mac].sort());
-  assert.deepEqual(byId[master], { id: master, name: 'spark-master', os: 'linux', arch: 'arm64', hw: 'GB10', online: true, lastSeen: byId[master].lastSeen, hostVersion: '0.4.11', serves: [{ name: 'Flux', kind: 'image', for: '', endpoint: ':7860' }] });
+  assert.deepEqual(byId[master], { id: master, name: 'server-main', os: 'linux', arch: 'arm64', hw: 'GB10', online: true, lastSeen: byId[master].lastSeen, hostVersion: '0.4.11', serves: [{ name: 'Flux', kind: 'image', for: '', endpoint: ':7860' }] });
   assert.deepEqual(byId[c].serves, [{ name: 'Qwen4-35B-A3B', kind: 'LLM', engine: 'local', for: 'local workers', endpoint: ':8310' }]);
   assert.equal(byId[mac].online, false);
   assert.equal(byId[mac].os, 'mac');
