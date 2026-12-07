@@ -22,6 +22,7 @@ import type { SessionSpec } from './session.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
+import { taskLine } from './taskline.ts';
 import { readPage, redactor } from './workertranscript.ts';
 import { summarize, type Timeline } from './workertimeline.ts';
 import { selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
@@ -93,6 +94,8 @@ export function workerView(w: Worker) {
     folder: w.folder,
     tools: w.tools,
     task: w.task,
+    // FG1: the task in one line, redacted (the Fleet map's popover).
+    taskLine: taskLine(w.task),
     approach: w.approach,
     verification: w.verification,
     progress: w.progress.slice(-20),

@@ -25,6 +25,7 @@ import { joinedEngineScreen, runJoinedEngineTurn, type Engine } from './engineho
 import { AGY_MODEL_RE, HOST_NOT_SIGNED_IN as AGY_HOST_NOT_SIGNED_IN } from '../agyproto.ts';
 import { HOST_NOT_SIGNED_IN } from '../codexproto.ts';
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
+import { taskLine } from '../taskline.ts';
 import type { Endpoint } from './opencodehost.ts';
 import { cleanFolderAsks, cleanGuardExtras, extraFolders, extrasNeeded, extrasText, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk, type GuardExtras } from './guard.ts';
 
@@ -345,6 +346,8 @@ export function view(w: HostWorker, full = true) {
     allow: w.allow,
     ...(w.noSandbox ? { noSandbox: true, sandboxNote: NO_SANDBOX_NOTE } : {}),
     ...(w.guardFolders?.length ? { guardFolders: w.guardFolders } : {}),
+    // FG1: the task in one line, redacted, also in the short view (the Fleet map's popover).
+    taskLine: taskLine(w.task),
     ...(full ? { task: w.task, approach: w.approach, verification: w.verification } : {}),
     progress: w.progress.slice(full ? -20 : -3),
     result: w.result,

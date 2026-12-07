@@ -1652,6 +1652,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     // Machines joined with Kriya Host (server/onehosts.ts): join codes, the list, remove; the host-worker settings.
     if (p === '/api/one/machines' && method === 'GET') return ctx.json(res, 200, await oneHosts.machinesView(req)), true;
+    // FG1: the Fleet map (⋯ → Workers → Fleet map): Kriya One, the machines and what each one serves (onefleet.ts).
+    if (p === '/api/one/fleet' && method === 'GET') return ctx.json(res, 200, await (await import('./onefleet.ts')).view()), true;
     if (p === '/api/one/machines/join-code' && method === 'POST') return ctx.json(res, 201, await oneHosts.joinCode(req, await ctx.readJson(req))), true;
     if (p === '/api/one/clicker' && method === 'GET') return ctx.json(res, 200, (await import('./oneclicker.ts')).status()), true;
     if (p === '/api/one/clicker/air-click' && method === 'POST') {

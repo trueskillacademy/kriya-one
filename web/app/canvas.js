@@ -103,7 +103,8 @@ function renderTabs() {
   // Keep the open tab in view when the row scrolls.
   const on = $tabs.querySelector('.active');
   if (on && (on.offsetLeft < $tabs.scrollLeft || on.offsetLeft + on.offsetWidth > $tabs.scrollLeft + $tabs.clientWidth)) $tabs.scrollLeft = on.offsetLeft - ($tabs.clientWidth - on.offsetWidth) / 2;
-  const v = VIEWS.find((x) => x.id === S.view);
+  // FG1: the Fleet map is a screen of the Workers view: its chip is Workers'.
+  const v = VIEWS.find((x) => x.id === (S.view === 'fleet' ? 'workers' : S.view));
   $viewChip.hidden = !v;
   const n = v?.id === 'workers' ? activeWorkers() : 0;
   keyed($viewChip, v ? [

@@ -271,6 +271,12 @@ export async function machinesView(req: http.IncomingMessage) {
   };
 }
 
+/** FG1: the joined machines and the latest Kriya Host (KH1's rollout target), for the Fleet map (onefleet.ts). */
+export async function fleetMachines() {
+  const m = await need();
+  return { machines: m.hostlink.views().filter((x) => !x.revokedAt), latestHost: m.hostUpdate.rolloutView().target ?? null };
+}
+
 function readCodes(_m: Mods) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(lpState(), 'host-machines.json'), 'utf8'));
