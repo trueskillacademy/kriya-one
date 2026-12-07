@@ -101,15 +101,20 @@ export type Page = { file: string | null; total: number; offset: number; next: n
  * 'problems' (denials and errors). full: each entry's text up to 8000 characters (else 400).
  */
 export function readPage(file: string | null, o: { offset?: number; limit?: number; only?: 'all' | 'tools' | 'problems'; full?: boolean; redact: (s: string) => string }): Page {
-  const limit = Math.max(1, Math.min(500, Math.floor(o.limit ?? 40)));
   let raw = '';
   try {
     if (file) raw = fs.readFileSync(file, 'utf8');
   } catch {
     raw = '';
   }
-  if (!raw) return { file, total: 0, offset: 0, next: null, counts: countsOf([]), entries: [], note: 'No transcript yet: the worker hasn’t started its first turn, or it ran on another session.' };
-  const all = parse(raw.split('\n').filter((l) => l.trim()));
+  return pageOfLines(raw.split('\n').filter((l) => l.trim()), file, o);
+}
+
+/** readPage over lines already read (0.4.15: a host worker's, fetched from its machine: hostworkertimeline.ts). */
+export function pageOfLines(lines: string[], file: string | null, o: { offset?: number; limit?: number; only?: 'all' | 'tools' | 'problems'; full?: boolean; redact: (s: string) => string }): Page {
+  const limit = Math.max(1, Math.min(500, Math.floor(o.limit ?? 40)));
+  if (!lines.length) return { file, total: 0, offset: 0, next: null, counts: countsOf([]), entries: [], note: 'No transcript yet: the worker hasn’t started its first turn, or it ran on another session.' };
+  const all = parse(lines);
   const pick = o.only === 'problems' ? all.filter((e) => e.kind === 'denied' || e.kind === 'error') : o.only === 'tools' ? all.filter((e) => e.kind !== 'text' && e.kind !== 'user') : all;
   const offset = o.offset === undefined ? Math.max(0, pick.length - limit) : Math.max(0, Math.floor(o.offset));
   const cap = o.full ? FULL_CHARS : SUMMARY_CHARS;

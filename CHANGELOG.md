@@ -48,6 +48,15 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   and a Kriya Host too old to update itself, show **Update by hand** with the command.
 - **A Kriya Host older than 0.4.13 shows a warning**, and on Linux machines that guard with bubblewrap its guarded
   host workers are refused with a clear message until it is updated (0.4.12 stopped every job there).
+- JAIL3e: **Transcript and How it was done for host workers too.** ⋯ → Workers → a worker on one of your machines now
+  has the Transcript (beside its Screen) and **How it was done**, the same as the assistant's own workers, with the
+  machine named; the assistant reads them with `worker_transcript` and `worker_timeline` for host worker ids. Kriya
+  reads the worker's Claude Code session from the machine through Kriya Host (a new call, `worker.transcript`, that
+  can read only that job's own session) and redacts and summarises it the same way. A finished worker's session is
+  kept, so it still shows when the machine is offline. A task job shows a short timeline: started, its script, its
+  exit code and the end of its output, finished. A machine whose Kriya Host is older than 0.4.15 says **Update Kriya
+  Host on <machine> to see this** (it updates itself unless that is turned off); a worker that started before the
+  update there has no recorded session to read.
 
 ### Security
 

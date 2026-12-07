@@ -42,6 +42,7 @@ import * as delegateGuard from './delegateguard.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as ossEngines from './ossengines.ts';
 import { timelineText } from './workertimeline.ts';
+import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts';
 
 // The verbs agents (and tool servers, with the agent's token) can call. Exposed as the `upa` MCP server and as
 // POST /api/agent/<verb>. Each verb says which roles may call it.
@@ -366,11 +367,11 @@ export const VERBS: Record<string, Verb> = {
     description:
       '"How it was done" (WT1): a worker\'s session as a short, high-level timeline: one line per step (read / wrote / edited files, commands such as installs, servers, tests, commits, browser pages and screenshots, messages), runs of the same kind grouped, ' +
       'DENIED and FAILED steps with their reason, the time of each step from the start (+mm:ss) and long pauses, phases from its progress notes, the start (task, engine) and the end (result, duration, cost, tokens), plus counts. Secrets redacted. ' +
-      'Use it to tell the user how a worker got its work done, or where it went wrong; worker_transcript has the full detail. Claude Code and local-model workers only.',
+      'Use it to tell the user how a worker got its work done, or where it went wrong; worker_transcript has the full detail. Claude Code and local-model workers, and host workers (a host worker\'s session is read from its machine through Kriya Host; a task job shows its script, exit and output).',
     input: { worker_id: z.string() },
     roles: masterOnly,
-    run: (a) => {
-      const t = workers.workerTimeline(a.worker_id);
+    run: async (a) => {
+      const t = await anyWorkerTimeline(a.worker_id);
       return { worker: t.title, status: t.status, counts: t.counts, timeline: timelineText(t) };
     },
   },
@@ -378,7 +379,7 @@ export const VERBS: Record<string, Verb> = {
     description:
       "A worker's Claude Code session, step by step (JAIL3): its prompts, text, tool calls with their input, results, and what was denied (Claude Code's permission rules, the jail) or failed; secrets redacted. " +
       'Without offset: the last `limit` (default 40) steps; offset pages from the start (`next` is the next page). only: "problems" (denials and errors), "tools" (calls and results). full=true: each step up to 8000 characters (default 400). ' +
-      'Use it to see why a worker is stuck or what it was refused. Claude Code and local-model workers only (others: get_worker screen).',
+      'Use it to see why a worker is stuck or what it was refused. Claude Code and local-model workers, and Claude Code host workers (read from their machine through Kriya Host); others: get_worker / get_host_worker screen.',
     input: {
       worker_id: z.string(),
       offset: z.number().int().min(0).optional(),
@@ -387,7 +388,7 @@ export const VERBS: Record<string, Verb> = {
       full: z.boolean().optional(),
     },
     roles: masterOnly,
-    run: (a) => workers.workerTranscript(a.worker_id, a),
+    run: (a) => anyWorkerTranscript(a.worker_id, a),
   },
   message_worker: {
     description: "Send a worker an answer or a follow-up instruction. The result's `delivery` says what happens: now (a new turn starts with it), next-turn (it is in a turn: the message is its next prompt, and it won't report finished before handling it), resumed (it had ended: it picks the work up again and reports again) or waiting-for-reset.",

@@ -509,14 +509,21 @@ function messageForm(placeholder, url) {
 
 // WT1: "How it was done", the worker's session as a timeline on a whole page (timelineview.js). Finished: the main
 // button; while it runs: a quieter one (the page refreshes live).
+// When it ends the same section is updated in place (0.4.15: a host worker's detail is refreshed every 2 s).
 function howSection(id, w) {
   const ended = ['done', 'failed', 'blocked', 'stopped', 'stalled'].includes(w.status);
+  const paint = (el) => {
+    el.firstChild.className = ended ? 'primary wk-how-btn' : 'ghost wk-how-btn';
+    el.lastChild.textContent = ended ? 'The steps it took, as a timeline.' : 'The steps so far, as a live timeline.';
+  };
   return {
     key: 'how',
-    sig: String(ended),
-    make: () => h('div', { class: 'section wk-how' },
-      h('button', { type: 'button', class: ended ? 'primary wk-how-btn' : 'ghost wk-how-btn', onclick: () => openTimeline(id, w.name) }, icon('logs'), ' How it was done'),
-      h('span', { class: 'small muted' }, ended ? 'The steps it took, as a timeline.' : 'The steps so far, as a live timeline.')),
+    create: () => {
+      const el = h('div', { class: 'section wk-how' }, h('button', { type: 'button', onclick: () => openTimeline(id, w.name) }, icon('logs'), ' How it was done'), h('span', { class: 'small muted' }));
+      paint(el);
+      return el;
+    },
+    update: paint,
   };
 }
 
@@ -526,7 +533,7 @@ function workerPane(e0) {
   const host = e0.kind === 'host';
   const id = e0.id;
   let full = null; // a host worker's full view, once fetched
-  let tx = null; // the Transcript panel (own workers)
+  let tx = null; // the Transcript panel
   let showTx = false;
   let txAt = 0;
   const info = h('div', { class: 'detail-info' });
@@ -536,8 +543,9 @@ function workerPane(e0) {
     h('div', { class: 'wk-back-bar' }, backBtn),
     info,
     messageForm(host ? `Message ${e0.w.name} on the host…` : `Message ${e0.w.name}…`, host ? `/api/host-workers/${id}/message` : `/api/workers/${id}/message`),
-    host ? h('div', { class: 'wk-screen' }, h('h4', {}, 'Screen'), box.el) : screenOrTranscript());
-  // JAIL3 (d): this agent's own workers have a read-only Transcript beside the Screen (transcriptview.js).
+    screenOrTranscript());
+  // JAIL3 (d): a read-only Transcript beside the Screen (transcriptview.js); 0.4.15: host workers' too, read from their
+  // machine through Kriya Host (server/hostworkertimeline.ts).
   function screenOrTranscript() {
     tx = transcriptPanel(id, e0.w.name);
     const screen = h('div', { class: 'wk-screen-box' }, box.el);
@@ -550,7 +558,7 @@ function workerPane(e0) {
     el.dataset.state = bucket({ kind: e0.kind, w });
     sections(info, [
       headSection(e0, w),
-      !host && howSection(id, w),
+      howSection(id, w),
       host && w.awaitingAnswer && { key: 'asks', sig: w.question ?? '', make: () => h('div', { class: 'section asks' }, h('h4', {}, 'Asks'), h('div', { class: 'pre' }, w.question || 'It is waiting for an answer.'), h('div', { class: 'small muted' }, 'Answer with the message box below.')) },
       w.result && { key: 'result', sig: JSON.stringify(w.result), make: () => resultSection(w.result, host) },
       w.task ? { key: 'brief', sig: JSON.stringify([w.task, w.approach, w.verification]), make: () => briefSection(w) }
@@ -563,6 +571,7 @@ function workerPane(e0) {
   fill(e0.w);
   const poll = termPoller(box, host
     ? async () => {
+        if (showTx && Date.now() - txAt > 6000) (txAt = Date.now()), void tx.refresh();
         const j = await api(`/api/host-workers/${id}?screen=1`).catch(() => null);
         if (!j) return '(the host machine isn’t reachable right now)';
         const { screen, ...w } = j;

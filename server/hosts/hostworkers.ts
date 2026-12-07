@@ -1723,6 +1723,8 @@ export async function spawn(a: Agent, body: any) {
     while (state.workers.length > 300) {
       const i = state.workers.findIndex((x) => TERMINAL.includes(x.status));
       if (i < 0) break;
+      // Its kept transcript (0.4.15) goes with it.
+      for (const f of ['transcript.jsonl', 'transcript.json']) fs.rmSync(path.join(paths.hostWorkerDir(state.workers[i]!.id), f), { force: true });
       state.workers.splice(i, 1);
     }
   });
@@ -1747,6 +1749,8 @@ export async function agentApi(caller: Agent, method: string, p: string, query: 
   }
   if (p === '/agent-api/host-workers' && method === 'POST') return spawn(caller, await body());
   if (p === '/agent-api/host-workers' && method === 'GET') return { host_workers: list(caller.id) };
+  const t = p.match(/^\/agent-api\/host-workers\/([\w.-]{1,64})\/transcript$/);
+  if (t && method === 'GET') return transcript(t[1]!, caller.id);
   const m = p.match(/^\/agent-api\/host-workers\/([\w.-]{1,64})(?:\/(message|stop))?$/);
   if (!m) return undefined;
   if (!m[2] && method === 'GET') return get(m[1]!, caller.id, query.get('screen') === '1');
@@ -1878,6 +1882,154 @@ export async function get(id: string, agent?: string, withScreen = false) {
   if (!withScreen) return view(w);
   const text = await screen(w.id, agent);
   return { ...view(w), screen: text, ...(await guardView(w, text)) };
+}
+
+// ---------------------------------------------------------------- the session's transcript (0.4.15, JAIL3e)
+// "How it was done" and the Transcript for host workers: the worker's Claude Code session (.jsonl) read from its joined
+// machine through Kriya Host's worker.transcript (host/transcript.go: that job's recorded session only), paged, and
+// kept here (paths.hostWorkerDir(id)/transcript.jsonl, 0600) so a finished worker's still shows when the machine is
+// offline. New lines are fetched from where the copy ends. The agent side (server/hostworkertimeline.ts) redacts and
+// summarises it exactly as for its own workers; the host workers' MCP tokens are taken out here first.
+
+const TRANSCRIPT_MAX = 32 * 1024 * 1024;
+export const UPDATE_HOST_NOTE = (machine: string) => `Update Kriya Host on ${machine} to see this (0.4.15 or newer; Kriya Host updates itself unless that is turned off in Settings → Devices → Machines).`;
+type TranscriptMeta = { size: number; complete: boolean; at: string; sessionId: string; truncated?: boolean };
+export type TranscriptRead = {
+  id: string;
+  kind: 'claude' | 'task' | 'engine';
+  machine: string;
+  lines: string[];
+  source: 'live' | 'cache' | 'local' | null;
+  note?: string;
+  outdated?: boolean;
+  task?: { script: string; createdAt: string; finishedAt: string | null; status: string; output: string | null; exit: string | null };
+};
+const txFile = (w: HostWorker) => path.join(paths.hostWorkerDir(w.id), 'transcript.jsonl');
+const txMetaFile = (w: HostWorker) => path.join(paths.hostWorkerDir(w.id), 'transcript.json');
+const fetching = new Map<string, Promise<TranscriptRead>>();
+
+function txMeta(w: HostWorker): TranscriptMeta | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(txMetaFile(w), 'utf8'));
+    return m.sessionId === w.sessionId && Number.isInteger(m.size) ? m : null;
+  } catch {
+    return null;
+  }
+}
+const txCached = (w: HostWorker, meta: TranscriptMeta | null) => {
+  if (!meta) return '';
+  try {
+    return fs.readFileSync(txFile(w), 'utf8');
+  } catch {
+    return '';
+  }
+};
+/** The host workers' MCP tokens out of a transcript (the agent side then redacts as for its own workers). */
+function noTokens(raw: string) {
+  let t = raw;
+  for (const x of state.workers) if (x.token && x.token.length >= 16) t = t.split(x.token).join('••••••');
+  return t;
+}
+const linesOf = (raw: string) => raw.split('\n').filter((l) => l.trim());
+
+/** A task job's timeline facts: what's recorded (its script, its times, its result) and, while it runs, its output. */
+async function taskRead(w: HostWorker, j: Machine | null): Promise<TranscriptRead> {
+  let output: string | null = null;
+  let exit: string | null = null;
+  const r = w.result;
+  if (r) {
+    const m = /^Task job (.+?)\. The end of its output:\n([\s\S]*)$/.exec(r.summary);
+    exit = m ? m[1]! : r.status;
+    output = m ? m[2]! : r.summary;
+  } else if (j && w.taskStarted && hostlink.online(j.id)) {
+    const st = await joinedCall<any>(j, 'jobstate', { job: w.id, lines: 60 }, 10_000).catch(() => null);
+    output = st ? String(st.output ?? '') : null;
+  }
+  return {
+    id: w.id, kind: 'task', machine: j?.label ?? machineName(w), lines: [], source: null,
+    task: { script: w.script ?? '', createdAt: w.createdAt, finishedAt: w.finishedAt, status: w.status, output: output === null ? null : noTokens(output.slice(-3000)), exit },
+  };
+}
+
+async function fetchTranscript(w: HostWorker): Promise<TranscriptRead> {
+  const j = joinedOf(w);
+  const machine = j?.label ?? machineName(w);
+  const base = { id: w.id, kind: 'claude' as const, machine };
+  if (!j) {
+    // The launchpad's own host: the file is here. Another machine of an ssh cluster: not fetched.
+    if (remoteOf(w)) return { ...base, lines: [], source: null, note: `Its session is on ${machine}; only machines joined with Kriya Host send it.` };
+    try {
+      return { ...base, lines: linesOf(noTokens(fs.readFileSync(transcriptPath(HOME, w.folder, w.sessionId, w.harness === 'local' ? localHome(w) : undefined), 'utf8'))), source: 'local' };
+    } catch {
+      return { ...base, lines: [], source: null };
+    }
+  }
+  const meta = txMeta(w);
+  let raw = txCached(w, meta);
+  const cached = (note?: string, outdated?: boolean): TranscriptRead => ({ ...base, lines: linesOf(noTokens(raw)), source: meta ? 'cache' : null, ...(note ? { note } : {}), ...(outdated ? { outdated } : {}) });
+  // Finished and all here (a worker messaged again after it finished is read on from where the copy ends).
+  if (meta?.complete && TERMINAL.includes(w.status)) return cached(meta.truncated ? `Only its first ${Math.round(TRANSCRIPT_MAX / 1024 / 1024)} MB are kept.` : undefined);
+  const jm = hostlink.find(j.id);
+  if (!hostlink.online(j.id)) return cached(meta ? `${machine} is offline: this is its session as of ${meta.at.replace('T', ' ').slice(0, 16)} UTC.` : `${machine} is offline: its session shows when it is back.`);
+  if ((jm?.info?.proto ?? 1) < 2) return cached(UPDATE_HOST_NOTE(machine), true);
+  let off = meta?.size ?? 0;
+  let add = '';
+  let eof = false;
+  let truncated = false;
+  let restarted = false;
+  try {
+    for (let pages = 0; pages < 64 && !eof; pages++) {
+      const r = await joinedCall<any>(j, 'worker.transcript', { job: w.id, offset: off }, 30_000);
+      if (r?.sessionId !== w.sessionId) throw new HostError(`${machine} answered with another session`, 502);
+      if (typeof r.size === 'number' && r.size < off) {
+        // The file is shorter than the copy (a new session in its place): start over.
+        raw = '';
+        add = '';
+        off = 0;
+        restarted = true;
+        continue;
+      }
+      add += String(r.data ?? '');
+      off = Number(r.next) || off;
+      eof = r.eof === true;
+      if (raw.length + add.length >= TRANSCRIPT_MAX) {
+        truncated = true;
+        break;
+      }
+    }
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (/unknown call/.test(msg)) return cached(UPDATE_HOST_NOTE(machine), true);
+    if (/no session recorded/.test(msg)) return cached(`${machine} has no session recorded for it: it started before Kriya Host there was updated to 0.4.15, so its steps can't be read.`);
+    if (!add) return cached(`Couldn't read its session from ${machine}: ${msg}`);
+  }
+  raw += add;
+  if (add || !meta || (TERMINAL.includes(w.status) && eof)) {
+    try {
+      fs.mkdirSync(paths.hostWorkerDir(w.id), { recursive: true, mode: 0o700 });
+      if (meta && !restarted) fs.appendFileSync(txFile(w), add, { mode: 0o600 });
+      else fs.writeFileSync(txFile(w), raw, { mode: 0o600 });
+      const next: TranscriptMeta = { size: off, complete: TERMINAL.includes(w.status) && (eof || truncated), at: now(), sessionId: w.sessionId, ...(truncated ? { truncated } : {}) };
+      fs.writeFileSync(txMetaFile(w), JSON.stringify(next), { mode: 0o600 });
+    } catch (e) {
+      console.error(`host worker ${w.id}: couldn't keep its transcript: ${(e as Error).message}`);
+    }
+  }
+  return { ...base, lines: linesOf(noTokens(raw)), source: 'live', ...(truncated ? { note: `Only its first ${Math.round(TRANSCRIPT_MAX / 1024 / 1024)} MB are shown.` } : {}) };
+}
+
+/** A host worker's session for the agent that owns it (agent API GET /agent-api/host-workers/<id>/transcript). */
+export async function transcript(id: string, agent?: string): Promise<TranscriptRead> {
+  const w = need(id, agent);
+  const j = joinedOf(w);
+  if (isTask(w)) return taskRead(w, j);
+  if (isEngine(w) || w.harness === 'codex' || w.harness === 'agy') return { id: w.id, kind: 'engine', machine: j?.label ?? machineName(w), lines: [], source: null, note: `${view(w, false).harnessLabel} keeps its own session log: its Screen shows what it did.` };
+  let p = fetching.get(w.id);
+  if (!p) {
+    p = fetchTranscript(w).finally(() => fetching.delete(w.id));
+    fetching.set(w.id, p);
+  }
+  return p;
 }
 
 /** HS1: what the guard did for a worker on a joined machine (its log there, denials in its output). */
