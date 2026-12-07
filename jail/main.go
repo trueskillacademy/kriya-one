@@ -8,11 +8,14 @@
 //	kriya-jail status                    (JSON: is Landlock there, which ABI, can it limit the network)
 //	kriya-jail canary-watch FILE         (the server, as upa: one JSON line per open of the canary file)
 //	kriya-jail rules                     (the resolved plan, for tests and support)
+//	kriya-jail stop [-SIG] PID|:PORT…    (inside a command: stop what this session's commands started, JAIL3)
+//	kriya-jail reap --session NAME | --orphans --live NAMES --older-than D   (the server, as the session user)
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -39,7 +42,7 @@ func main() {
 		jailExec(shellPath("KRIYA_JAIL_SH", "/bin/sh"), os.Args)
 	}
 	if len(os.Args) < 2 {
-		fail("usage: kriya-jail run [--] PROGRAM ARGS… | status | canary-watch FILE | rules")
+		fail("usage: kriya-jail run [--] PROGRAM ARGS… | status | canary-watch FILE | rules | stop PID|:PORT | reap …")
 	}
 	switch os.Args[1] {
 	case "run":
@@ -66,6 +69,10 @@ func main() {
 		cmdCanaryWatch(os.Args[2])
 	case "rules":
 		cmdRules()
+	case "stop":
+		cmdStop(os.Args[2:])
+	case "reap":
+		cmdReap(os.Args[2:])
 	default:
 		fail("unknown command %q", os.Args[1])
 	}
@@ -102,19 +109,38 @@ func jailExec(prog string, argv []string) {
 	}
 	pl := resolvePlan(pol, env)
 	clean := append(scrubEnv(environ, pol), "KRIYA_JAILED=1")
-	if !netLimited(pl, abi) {
-		enterAndExec(pl, abi, 0, prog, argv, clean)
-	}
-	// A limited network: this process stays outside as the allow-list proxy; the child enters the jail.
-	px, err := startProxy(pl, auditLogger(env["KRIYA_JAIL_LOG"]))
-	if err != nil {
-		fail("proxy: %v", err)
+	limited := netLimited(pl, abi)
+	// JAIL3: a session's command (UPA_SESSION, set by the server for the engine) keeps this process outside the jail
+	// as the broker for `kriya-jail stop` (proc_linux.go): with signal scoping (ABI 6+) the command can't signal what
+	// an earlier one started. Without a session (an app backend's `kriya-jail run`) nothing can ask it: exec in place.
+	session := env["UPA_SESSION"]
+	if !limited && session == "" {
+		enterAndExec(pl, abi, nil, prog, argv, clean)
 	}
 	self, err := os.Executable()
 	if err != nil {
 		fail("%v", err)
 	}
-	cenv := append(append(clean, px.Env()...), "KRIYA_JAIL_PROXY_PORT="+strconv.Itoa(px.Port()))
+	audit := auditLogger(env["KRIYA_JAIL_LOG"])
+	cenv := clean
+	if session != "" {
+		c, err := startCtl(session, audit)
+		if err != nil {
+			fail("control port: %v", err)
+		}
+		cenv = append(cenv, c.Env())
+		if abi >= 6 {
+			cenv = shellHints(cenv, self)
+		}
+	}
+	if limited {
+		// A limited network: this process also stays outside as the allow-list proxy; the child enters the jail.
+		px, err := startProxy(pl, audit)
+		if err != nil {
+			fail("proxy: %v", err)
+		}
+		cenv = append(append(cenv, px.Env()...), "KRIYA_JAIL_PROXY_PORT="+strconv.Itoa(px.Port()))
+	}
 	cmd := &exec.Cmd{Path: self, Args: append([]string{"kriya-jail", "inner", prog}, argv...), Env: cenv, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	os.Exit(runChild(cmd))
 }
@@ -126,9 +152,10 @@ func execOrFail(prog string, argv, env []string) {
 }
 
 // enterAndExec: Landlock + seccomp on this thread, then exec (the jail stays with the program and its children).
-func enterAndExec(pl *Plan, abi, port int, prog string, argv, env []string) {
+// ports: the loopback ports the jail may connect to when the network is limited (the parent's proxy and control port).
+func enterAndExec(pl *Plan, abi int, ports []int, prog string, argv, env []string) {
 	runtime.LockOSThread()
-	if err := applyLandlock(pl, abi, port); err != nil {
+	if err := applyLandlock(pl, abi, ports...); err != nil {
 		fail("%v", err)
 	}
 	f, err := seccompFilter(netLimited(pl, abi))
@@ -154,10 +181,18 @@ func cmdInner(args []string) {
 	}
 	pl := resolvePlan(pol, env)
 	port, _ := strconv.Atoi(env["KRIYA_JAIL_PROXY_PORT"])
-	if port == 0 {
+	if port == 0 && netLimited(pl, landlockABI()) {
 		fail("inner: no proxy port")
 	}
-	enterAndExec(pl, landlockABI(), port, args[0], args[1:], environ)
+	ports := []int{port}
+	if ctl := env["KRIYA_JAIL_CTL"]; ctl != "" {
+		addr, _, _ := strings.Cut(ctl, "/")
+		if _, p, err := net.SplitHostPort(addr); err == nil {
+			cp, _ := strconv.Atoi(p)
+			ports = append(ports, cp)
+		}
+	}
+	enterAndExec(pl, landlockABI(), ports, args[0], args[1:], environ)
 }
 
 // runChild: start, forward the usual signals, and exit the way the child did.
