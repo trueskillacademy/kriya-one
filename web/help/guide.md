@@ -491,9 +491,27 @@ row (or **Manage**) to open the machine's settings, in tabs:
   password stores) asks first and turns the machine red; **Run unguarded** is for a machine that can't guard.
   The Guard button on the row opens this tab directly.
 - **Engines**: the engines installed there and whether they are signed in, and **Computer control**.
-- **Actions**: **Update Kriya Host** there, and **Remove machine**.
+- **Actions**: the Kriya Host version there, the latest, its update status and **Update now**, and **Remove
+  machine**.
 
 Esc, **Done** or ✕ closes it; on a phone it fills the screen. Changes apply at once.
+
+**Kriya Host updates.** **Keep Kriya Host up to date automatically** (on by default) updates Kriya Host on your
+machines to the version of this Kriya One after Kriya One updates, and on a machine that joins or reconnects with an
+older one. It is safe to leave on:
+
+- A machine is updated only while it runs no host workers or task jobs (**Waiting for idle**), and one machine at a
+  time. The first one is a test: if it fails, the others wait (**Update paused**), and the card says why, with
+  **Resume updates**.
+- The new Kriya Host comes from the Kriya portal (getkriya.in) and is checked against its published checksum before it
+  runs. After it starts, the machine must reconnect within 3 minutes; if it doesn't, the previous version is put back
+  and the machine shows **Update failed** and the reason. The assistant is told about failures only.
+- A machine that is offline is updated when it reconnects (**Updates when online**).
+- **Update by hand**: a Windows computer, and a Kriya Host too old to update itself, show the command to run there
+  (Windows: **Update now** also runs it). Turned off, nothing updates by itself; **Update now** still works.
+
+A Kriya Host older than 0.4.13 shows a warning: on Linux machines that guard with bubblewrap (Debian, Fedora, Arch,
+openSUSE) it can't run guarded host workers, so they are refused there with a message until you update it.
 
 **Computer control** (Engines tab, Linux for now): switch it on and the assistant can use that computer itself:
 read what is on the screen, click, type and open apps, while you watch. **Stop now** takes control back at once, and

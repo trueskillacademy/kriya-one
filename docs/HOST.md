@@ -60,6 +60,37 @@ no SSH, no open port on the machine, nothing to configure on its firewall. It on
    a wrapper the owner set up works too), `--url` (Kriya's address; the script already has it).
    Run the same command without `--join` to update the binary and restart the service.
 
+### Updates (KH1, 0.4.15)
+
+Kriya One keeps Kriya Host on its machines at its own version (`server/hosts/hostupdate.ts`; Settings → Devices →
+Machines → "Keep Kriya Host up to date automatically", on by default, `machines.autoUpdateHost`). A machine whose
+Kriya Host is older than the server is updated when it is idle (no host worker or task job of this Kriya One running
+there), one machine at a time; the first one of a version is the canary, and any failure pauses the rest until the
+owner resumes them. The check runs at start, when a machine joins, rejoins or reconnects, and every 5 minutes.
+
+The update is a task job running the install command with:
+
+    … | sh -s -- --portal <portal> --version <v> --sha256 <hex> --check-token <t> --wait 180
+
+`<portal>` is `KRIYA_PORTAL_URL` (default https://getkriya.in), never anything from a request; `<hex>` is the
+binary's line in `<portal>/host/<v>/SHA256SUMS`, read by the server. install.sh downloads
+`<portal>/host/<v>/kriya-host-<os>-<arch>`, refuses it unless its SHA-256 is `<hex>` and `kriya-host version` says
+`<v>`, keeps the running binary as `kriya-host.prev`, swaps it in and restarts the service. It then polls
+`<kriya>/host/update-check/<t>` (202 waiting, 200 once the machine said hello with `<v>`); after `--wait` seconds
+without a 200 it puts `kriya-host.prev` back, restarts it, and POSTs `{"failed": "<reason>"}` there. The token is
+random (128 bits), kept only as its SHA-256, and only reveals or ends that one update. The server also marks an
+update failed after 10 minutes without the rejoin. A failed machine isn't retried by itself for that version (Update
+now retries it; a newer Kriya One starts a new rollout). Audit: `host.autoupdate.start`, `.ok`, `.failed`,
+`.resumed`; the master's inbox gets failures only. State: `host-updates.json` beside `host-machines.json`.
+
+Windows (`install.ps1 -Portal -Version -Sha256 -CheckToken -Wait`, the same checks with `Get-FileHash`) isn't
+updated automatically yet: the row shows "update by hand" with the command, and Update now runs it as a task job. A
+Kriya Host without task jobs (before 0.4.8) shows the command too.
+
+**Minimum Kriya Host.** `guard.ts` `MIN_HOST_VERSION` names the oldest Kriya Host a risky feature is safe with: the
+guard on bubblewrap needs 0.4.13 (the 0.4.12 bug stopped every job there). A machine below it gets guard state
+`outdated` and guarded host workers there are refused with a message naming the version; its row warns.
+
 3. The machine shows up in **Settings → Machines** as online, with: OS/arch, hostname, user, CPU cores and model, load,
    RAM, GPUs (nvidia-smi), Docker (`docker info` works), disk free in the job root, tmux, the job kinds it runs
    (`jobs: ["claude","task"]`, `pty: "tmux"|"conpty"`, `shell: "sh"|"powershell"`; an older kriya-host reports none of

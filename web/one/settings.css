@@ -504,6 +504,10 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .mc-worker-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 11px; border-radius: var(--ts-radius-sm, 6px); border: 1px solid color-mix(in srgb, var(--ts-info) 35%, var(--ts-border)); background: color-mix(in srgb, var(--ts-info-bg) 40%, var(--ts-surface)); }
 .mc-action-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); }
 .mc-action-card--danger { border-color: color-mix(in srgb, var(--ts-danger) 40%, var(--ts-border)); background: color-mix(in srgb, var(--ts-danger-bg) 35%, var(--ts-bg)); }
+.mc-update-card .mc-action-text { min-width: 0; flex: 1 1 320px; }
+.mc-update-card .url { overflow-wrap: anywhere; }
+.mc-update-failed { color: var(--ts-danger); }
+.mc-updates-paused { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .mc-action-text { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; }
 .mc-danger-text { color: var(--ts-danger); }
 .mc-subsec { display: grid; gap: 10px; min-width: 0; }
