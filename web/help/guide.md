@@ -454,7 +454,8 @@ You can also ask the assistant to change many settings for you; some changes wai
   assistant names them for the one worker that needs them.
 - **Workers**: whether new workers get **notes from earlier workers** (the learnings in Memory → Learnings) in their
   brief: from any worker (the same engine and model first, then the same kind of task), only from the same engine and
-  model, or off; and at most how many (5 by default, about 1,500 characters in all).
+  model, or off; and at most how many (1 to 5, 5 by default). Each note goes in as a summary: its first sentences, up
+  to 4 and at most 400 characters; Memory → Learnings keeps the full text.
 
 The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
 **Quota** chip shows the tightest limit left.

@@ -181,7 +181,7 @@ async function renderLearnings(files) {
   const listBox = h('div', { class: 'lrn-list', role: 'list', 'aria-label': 'Learnings, newest first' });
   const filter = h('input', { type: 'search', class: 'text lrn-filter', placeholder: 'Filter by text, tag, worker or model', 'aria-label': 'Filter learnings' });
   const inject = h('select', { class: 'lrn-inject', 'aria-label': 'Notes in new workers’ briefs' }, INJECT.map(([v, l]) => h('option', { value: v }, l)));
-  const max = h('input', { type: 'number', min: '1', max: '10', class: 'text lrn-max', 'aria-label': 'At most this many notes per worker' });
+  const max = h('input', { type: 'number', min: '1', max: '5', class: 'text lrn-max', 'aria-label': 'At most this many notes per worker' });
   const saved = h('span', { class: 'small muted', 'aria-live': 'polite' });
   const detail = h('div', { class: 'detail mem-changes lrn-view' },
     h('div', { class: 'row head' }, h('h3', { style: 'flex:1;margin:0' }, 'Learnings'),

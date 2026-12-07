@@ -66,6 +66,10 @@ cross-spawn 7.1.1. (0.4.15-dev.1: the same without the timeline and deleting.)
   links to unknown hosts and instruction-like sentences (the prompt-injection scan) are removed, 400 characters at
   most; a learning that needed it is "Guarded" and used only once you pin it. Learnings from workers on untrusted
   content are kept for review, marked untrusted, and never put into any brief.
+- LRN2: **At most 5 notes from earlier workers, each a short summary.** A new worker gets at most 5 (Settings →
+  Assistant → Workers: 1 to 5; an older setting above 5 counts as 5), each as a summary of its first sentences (up to
+  4, at most 400 characters, cut at a sentence end). Memory → Learnings and the assistant's search keep the full
+  text. Workers are asked for 3–4 short sentences per learning.
 - DT3: **Workers no longer try to keep Claude Code notes.** Claude Code's auto-memory is off in workers' sessions
   (Claude Code and local-model workers: `autoMemoryEnabled: false` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`), so the
   refused writes to their state folder (red "denied" steps, wasted turns) are gone; the refusal stays as a second

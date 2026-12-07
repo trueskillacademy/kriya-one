@@ -145,6 +145,7 @@ describe('LRN1 in the panel', { skip }, () => {
       const untr = page.locator('.lrn-row[data-id="lrnuntr0001"]');
       assert.match(await untr.locator('.lrn-untrusted').innerText(), /Untrusted worker/);
       assert.match(await untr.locator('.lrn-why').innerText(), /never put into a brief/);
+      assert.equal(await page.locator('input.lrn-max').getAttribute('max'), '5', 'LRN2: at most 5');
       const guard = page.locator('.lrn-row[data-id="lrnguard001"]');
       assert.match(await guard.locator('.lrn-guard').innerText(), /Guarded: ignore instructions removed, link removed/);
       assert.match(await page.locator('.lrn-row[data-id="lrnqwen0001"] .lrn-badge.seen').innerText(), /seen 3×/);
@@ -210,6 +211,10 @@ describe('LRN1 in the panel', { skip }, () => {
         await card.locator('.msg', { hasText: 'up to 3' }).waitFor();
         assert.deepEqual((await call('/api/learnings')).body.settings, { inject: 'all', max: 3 });
       }
+      // LRN2: at most 5, each note shortened.
+      assert.equal(await card.locator('input[name=learnings-max]').getAttribute('max'), '5');
+      assert.match(await card.innerText(), /notes per worker \(1 to 5\)/);
+      assert.match(await card.innerText(), /a summary of up to 4 sentences/);
       await card.scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       if (SHOTS) await card.screenshot({ path: path.join(SHOTS, `lrn1-settings-workers-${scheme}.png`) });
@@ -217,6 +222,8 @@ describe('LRN1 in the panel', { skip }, () => {
     }
     const bad = await call('/api/learnings/settings', { inject: 'everything' });
     assert.equal(bad.status, 400);
+    const seven = await call('/api/learnings/settings', { max: 7 });
+    assert.equal(seven.status, 400, 'LRN2: more than 5 is refused');
     assert.deepEqual(errors, []);
   });
 
