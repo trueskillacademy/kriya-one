@@ -98,6 +98,8 @@ export async function anyWorkerTimeline(id: string): Promise<Timeline & { id: st
     : t.kind === 'claude' && !t.lines.length ? 'No steps yet: the worker hasn’t started its first turn.' : undefined;
   const view: Timeline & { id: string; folder: string; host: HostInfo } = {
     ...s,
+    // WT3: started when the worker was, when its session doesn't say.
+    first: s.first ?? v.createdAt ?? null,
     id: v.id,
     folder: v.folder,
     title: v.name,

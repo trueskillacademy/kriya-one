@@ -24,7 +24,8 @@ import { PORTS_LINE } from './sessionports.ts';
 import { webGuidanceLine } from './skills.ts';
 import { atomicWrite, newId, now, store, type Worker } from './store.ts';
 import { listTools, mcpServersFor, readSecrets } from './tools.ts';
-import { readPage, redactor, redactResult } from './workertranscript.ts';
+import { pageOfLines, readPage, redactor, redactResult } from './workertranscript.ts';
+import { ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE } from './enginesteps.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
 import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
 import { rateLimits } from './usage.ts';
@@ -135,7 +136,11 @@ export function workerTranscript(idOrName: string, o: { offset?: number; limit?:
   const known = [...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)];
   const redact = redactor(known);
   if (!s.transcriptFile) {
-    return { worker: w.name, harness: harnessOf(w), file: null, total: 0, offset: 0, next: null, counts: { tools: 0, results: 0, denied: 0, errors: 0 }, entries: [], note: `No transcript here: ${harnessInfo(w.harness).label} keeps its own session log; get_worker({screen: true}) shows its terminal.` };
+    // WT3: another engine's session, kept by Kriya as Claude Code lines (enginesteps.ts).
+    const lines = engineLines(w);
+    const page = pageOfLines(lines, null, { ...o, redact });
+    const note = lines.length ? undefined : stepsNote(w) ?? page.note;
+    return { worker: w.name, harness: harnessOf(w), ...page, note };
   }
   const page = readPage(s.transcriptFile(w.folder), { ...o, redact });
   return { worker: w.name, harness: harnessOf(w), ...page, file: page.file ? redact(page.file) : null };
@@ -151,20 +156,20 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
   const s = session(w);
   const v = workerView(w);
   const redact = knownRedactor();
-  let raw = '';
+  let lines: string[] = [];
   try {
-    if (s.transcriptFile) raw = fs.readFileSync(s.transcriptFile(w.folder), 'utf8');
+    lines = s.transcriptFile ? fs.readFileSync(s.transcriptFile(w.folder), 'utf8').split('\n').filter((l) => l.trim()) : engineLines(w);
   } catch {
-    raw = '';
+    lines = [];
   }
-  const t = summarize(raw.split('\n').filter((l) => l.trim()), { folder: w.folder, redact });
+  const t = summarize(lines, { folder: w.folder, redact });
   const start = w.createdAt ?? t.first;
   const end = w.finishedAt ?? (w.result ? t.last : new Date().toISOString());
-  const note = !s.transcriptFile
-    ? `No timeline here: ${harnessInfo(w.harness).label} keeps its own session log; its Screen shows what it did.`
-    : !raw ? 'No steps yet: the worker hasn’t started its first turn.' : undefined;
+  const note = lines.length ? undefined : (!s.transcriptFile && stepsNote(w)) || 'No steps yet: the worker hasn’t started its first turn.';
   const view: Timeline & { id: string; folder: string } = {
     ...t,
+    // WT3: started when the worker was (an engine session may not say: "started not yet" was wrong).
+    first: t.first ?? w.createdAt ?? null,
     id: w.id,
     folder: w.folder,
     title: w.name,
@@ -179,6 +184,21 @@ export function workerTimeline(idOrName: string): Timeline & { id: string; folde
   };
   // The panel's "Copy as text" copies exactly what the master reads: the same compact text, no second formatter.
   return { ...view, text: timelineText(view) };
+}
+
+/** WT3: a worker on another engine (Codex, Antigravity, OpenCode, Pi, Qwen Code): its session as Claude Code lines. */
+function engineLines(w: Worker): string[] {
+  const h = harnessOf(w);
+  if (!isEngineHarness(h)) return [];
+  return engineSession(h, paths.session(sessionName(w)), Date.parse(w.createdAt ?? '') || Date.now());
+}
+
+/** WT3: why there are no steps: not started yet (null), or no step list for this engine (said in both views). */
+function stepsNote(w: Worker): string | null {
+  const started = TERMINAL.includes(w.status) || w.status === 'idle';
+  if (!started) return null;
+  const h = harnessOf(w);
+  return NO_STEPS_NOTE(isEngineHarness(h) ? ENGINE_LABEL[h] : harnessInfo(h).label);
 }
 
 export const workersView = () => {
