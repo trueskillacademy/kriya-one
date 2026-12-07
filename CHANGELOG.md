@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**0.4.15-dev.5** (dev build, 2026-12-07; not published). On top of dev.4: a new worker gets **at most 5 notes**
+from earlier workers, each a short summary (LRN2), and **How it was done** and the **Transcript** work for every
+engine (Codex, Antigravity, OpenCode, Pi, Qwen Code, local), with a worker's duration from its first step (WT3).
+
 **0.4.15-dev.4** (dev build, 2026-12-07; not published). On top of dev.3: the **Fleet map** in ⋯ → Workers, where
 every live worker runs, on Kriya One and the machines joined with Kriya Host (see "Workers: the Fleet map").
 
