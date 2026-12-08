@@ -406,7 +406,7 @@ it); the copyright file is authoritative.
 | `libsmartcols1` | 2.39.3-9ubuntu6.7 | `util-linux` | 2.39.3-9ubuntu6.7 | GPL-2+, GPL-2, GPL-3+, public-domain, BSD-4-clause, MIT, BSD-3-clause, BSLA, … (12) |
 | `libsnapd-glib-2-1` | 1.64-0ubuntu5 | `snapd-glib` | 1.64-0ubuntu5 | LGPL-2, LGPL-3, GPL-3+ |
 | `libsnappy1v5` | 1.1.10-1build1 | `snappy` | 1.1.10-1build1 | BSD-3-Clause, CC-BY-3.0, MIT, CC-BY-4.0, public-domain |
-| `libsndfile1` | 1.2.2-1ubuntu5.24.04.2 | `libsndfile` | 1.2.2-1ubuntu5.24.04.2 | LGPL-2.1+, gsm, Apache-2.0, sun, GPL-2+, LGPL-2+, BSD-3-clause, BSD-2-clause, … (11) |
+| `libsndfile1` | 1.2.2-1ubuntu5.24.04.3 | `libsndfile` | 1.2.2-1ubuntu5.24.04.3 | LGPL-2.1+, gsm, Apache-2.0, sun, GPL-2+, LGPL-2+, BSD-3-clause, BSD-2-clause, … (11) |
 | `libsndio7.0` | 1.9.0-0.3build3 | `sndio` | 1.9.0-0.3build3 | ISC, ISC-packaging |
 | `libsodium23` | 1.0.18-1ubuntu0.24.04.1 | `libsodium` | 1.0.18-1ubuntu0.24.04.1 | ISC, BSD-2-clause, public-domain, CC0, MIT, GPL-2+ |
 | `libsord-0-0` | 0.16.16-2build1 | `sord` | 0.16.16-2build1 | ISC |
