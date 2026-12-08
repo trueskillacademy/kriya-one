@@ -149,6 +149,12 @@ func TestSB1DenialMessagesInPlainWords(t *testing.T) {
 	if got := explainLine(`mkdir: cannot create directory '/agent/newdir': Permission denied`, pl); !strings.Contains(got, "/agent holds protected") {
 		t.Errorf("/agent/newdir: %q", got)
 	}
+	// Claude Code's own shell snapshot (its bash writes it into the session's hidden folder; it carries on without it):
+	// harmless, refused before 0.4.16 too, so no line and no audit event for it (live check, 8 Dec: a chat alert each session).
+	snap := `/opt/upa/jail/bin/bash: line 6: /agent/state/sessions/master/claude-local/shell-snapshots/snapshot-bash-1796742425928-dxzlu9.sh: Permission denied`
+	if got := explainLine(snap, pl); got != "" {
+		t.Errorf("shell snapshot explained as %q", got)
+	}
 	for _, l := range []string{"all good", "Permission denied", "ls: cannot access '/nope': No such file or directory"} {
 		if got := explainLine(l, pl); got != "" {
 			t.Errorf("%q explained as %q", l, got)

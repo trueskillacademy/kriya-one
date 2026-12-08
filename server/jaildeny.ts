@@ -65,11 +65,15 @@ function candidates(line: string): string[] {
 }
 
 /** kriya-jail's plain-words line for an error line that names a refused path (jail/explain.go explainLine), or ''. */
+/** Expected, harmless refusals (as jail/explain.go quiet): Claude Code's bash writing its shell snapshot into the
+ *  session's folder under Kriya's state, refused before 0.4.16 too; saying it would alert the user every session. */
+const quiet = (p: string) => p.includes('/shell-snapshots/');
+
 export function explainLine(line: string): string {
   if (!DENIED.test(line) || line.startsWith('kriya-jail: ')) return '';
   const ps = candidates(line);
   const p = ps.find((x) => whyProtected(x)) ?? ps.at(-1);
-  if (!p) return '';
+  if (!p || quiet(p)) return '';
   const verb = READING.test(line) ? 'reading' : 'writing to';
   const why = whyProtected(p);
   if (why) return `kriya-jail: ${verb} ${p} was blocked: it's protected (${why}). Commands may read and write anywhere else in the container: use your folder, /shared, $APP_DATA, /tmp or $HOME.`;
@@ -148,7 +152,7 @@ export function watchDenials(post: (text: string, d: Denial) => void, file = pat
     const r = readDenials(file, pos);
     pos = r.end;
     for (const d of r.denials) {
-      if (!d.why) continue;
+      if (!d.why || quiet(d.path)) continue;
       const now = Date.now();
       if ((last.get(d.path) ?? 0) > now - 10 * 60_000) continue;
       last.set(d.path, now);

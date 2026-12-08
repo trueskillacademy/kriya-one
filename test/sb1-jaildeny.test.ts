@@ -41,6 +41,8 @@ test('SB1: refusals in plain words; ordinary paths are not protected', () => {
   assert.match(explainLine("cat: /home/agent/.codex/auth.json: Permission denied"), /^kriya-jail: reading \/home\/agent\/\.codex\/auth\.json was blocked: it's protected \(Codex's sign-in\)/);
   assert.match(explainLine("touch: cannot touch '/etc/hosts': Permission denied"), /file permissions/);
   assert.equal(explainLine('all good'), '');
+  // Claude Code's own shell snapshot in the session's hidden folder: harmless (refused before 0.4.16 too), not said.
+  assert.equal(explainLine(`/opt/upa/jail/bin/bash: line 6: ${A}/state/sessions/master/claude-local/shell-snapshots/snapshot-bash-1-x.sh: Permission denied`), '');
   const t = explainText("a\nPermissionError: [Errno 13] Permission denied: '/home/agent/.claude/x'\nb");
   assert.equal(t.split('\n').length, 4);
 });
@@ -51,11 +53,11 @@ test('SB1: a refusal the jail logged is posted for the user (once per path), not
   const posted: string[] = [];
   const stop = watchDenials((text) => posted.push(text), f, 50);
   const ev = (p: string, why?: string) => JSON.stringify({ event: 'denied', kind: 'file', path: p, why, session: 'w-job1', message: 'm', at: 'now' }) + '\n';
-  fs.appendFileSync(f, ev('/home/agent/.codex/auth.json', "Codex's sign-in") + ev('/home/agent/.codex/auth.json', "Codex's sign-in") + ev('/etc/hosts') + '{"event":"denied","kind":"network","host":"x"}\n');
+  fs.appendFileSync(f, ev('/home/agent/.codex/auth.json', "Codex's sign-in") + ev('/home/agent/.codex/auth.json', "Codex's sign-in") + ev('/etc/hosts') + ev('/agent/state/sessions/master/claude-local/shell-snapshots/snapshot-bash-1-x.sh', "Kriya's state") + '{"event":"denied","kind":"network","host":"x"}\n');
   await new Promise((r) => setTimeout(r, 300));
   stop();
   assert.deepEqual(posted, ["Command jail: a command of w-job1 tried to use /home/agent/.codex/auth.json and was blocked: it's protected (Codex's sign-in)."]);
-  assert.equal(readDenials(f, 0).denials.length, 3);
+  assert.equal(readDenials(f, 0).denials.length, 4);
 });
 
 test('SB1: localhost canvas URLs are refused in Kriya One’s container, not on the user’s own machine', async () => {

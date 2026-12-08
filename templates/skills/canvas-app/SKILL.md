@@ -8,6 +8,11 @@ metadata:
 ---
 # A canvas app with a backend
 
+**First, before you write anything: a tool or a page?** "Build me an app" for something the user will keep using (a
+CRM, an expense tracker, anything with its own data they come back to) is a **Kriya tool**, not a canvas page: see
+section 0. A one-off view (a report, a chart, a preview, a mock-up) is a canvas page. Not sure: ask once. Files left
+from an earlier try don't decide it.
+
 Kriya serves canvas apps itself. You write a folder; `canvas_show({title, folder})` copies it as a version, starts
 its `start.sh`, serves it on the canvas through its proxy and **checks it before answering**. Never show a server you
 started yourself as a URL (`http://localhost:8000`, `127.0.0.1`, `0.0.0.0`): the user's browser can't reach this

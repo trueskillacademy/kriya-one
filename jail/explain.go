@@ -53,12 +53,17 @@ func deniedPath(line string, pl *Plan) string {
 }
 
 // explainLine: the plain-words line for an error line that names a refused path, or "".
+// quiet: refusals that are expected and harmless, so they are neither said nor logged. Claude Code's bash writes a
+// snapshot of the shell into the session's own folder under Kriya's state (hidden from commands): it was refused
+// before 0.4.16 too and Claude Code carries on without it; saying it would alert the user at every session start.
+func quiet(p string) bool { return strings.Contains(p, "/shell-snapshots/") }
+
 func explainLine(line string, pl *Plan) string {
 	if !reDeniedLine.MatchString(line) {
 		return ""
 	}
 	p := deniedPath(line, pl)
-	if p == "" {
+	if p == "" || quiet(p) {
 		return ""
 	}
 	verb := "writing to"

@@ -196,6 +196,7 @@ export const VERBS: Record<string, Verb> = {
   canvas_show: {
     description:
       'Show a page on the canvas: give exactly one of html, markdown, file, folder or url. Returns item_id, version and url. Pass item_id to publish a new version of the same item. ' +
+      "A page is for a one-off view (a report, a chart, a preview, a mock-up). An app the user will keep using (a CRM, a tracker: its own data they come back to) is a Kriya tool instead: /agent/tools/<slug>/manifest.json, reload_tools, canvas_open_tool (the canvas-app skill, section 0); unsure: ask once, \"Do you want this as a tool you'll keep using, or a one-time page?\" " +
       'An app with a backend: a folder with index.html and start.sh (its server on $PORT; data in $APP_DATA or /shared/<app>/; relative fetch paths): Kriya starts it, serves it through the canvas proxy and checks it first: the answer has app.ok, and when it is false the error and app.log (fix it and show it again; never tell the user it is done then). ' +
       'A url of a server in this container (http://localhost:…, 127.0.0.1) is refused: the user\'s browser can\'t reach it; use folder + start.sh. Skill: canvas-app.',
     input: show,
