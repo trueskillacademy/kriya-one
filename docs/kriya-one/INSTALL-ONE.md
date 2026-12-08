@@ -213,15 +213,27 @@ What the installer does on a Mac without a working Docker, all as you, in your o
    `node scripts/engine-pins.mjs` (docs/RELEASING.md). `KRIYA_ONE_COLIMA_URL`, `KRIYA_ONE_LIMA_URL` and
    `KRIYA_ONE_DOCKER_CLI_URL` point at a mirror; the pinned checksums still decide what is accepted.
 2. **Puts them in `~/Kriya/engine`**: `bin/` (colima, limactl, docker), `libexec/` and `share/` (Lima's), `colima/`
-   (Colima's home: its VM and the docker socket), `VERSIONS` and `env.sh`.
+   (Colima's home: its VM and the docker socket; made before Colima first starts, because Colima uses `COLIMA_HOME`
+   only when that folder exists and otherwise falls back to `~/.colima`), `colima.where` (where its Colima and
+   socket are), `VERSIONS` and `env.sh`.
 3. **Starts Colima** with Apple's Virtualization (`colima start --vm-type vz --runtime docker`; macOS 13 or newer, Apple
    silicon or Intel), sized from your answers: memory limit + 2 GB, the CPU limit (all: the Mac's), disk cap + 20 GB.
    Its first start downloads Colima's Linux image (a few minutes). On macOS 12 it uses QEMU only when QEMU is
    installed already; otherwise it stops and says to update macOS or install Docker Desktop / OrbStack.
-4. **Uses it for this run**: `~/Kriya/engine/bin` first on `PATH`, `COLIMA_HOME=~/Kriya/engine/colima` and
-   `DOCKER_HOST=unix://~/Kriya/engine/colima/default/docker.sock` (expanded). The `kriya-one` command and the
-   shortcuts' launchers do the same, so `start`, `stop`, `logs`, `update`, `config`, `--upgrade` and `uninstall` find
-   it; after the Mac restarts, `kriya-one start` (or the Kriya One shortcut) starts Colima again first.
+4. **Asks Colima where its Docker is** and uses that: `colima status --json` (`docker_socket`), else the text of
+   `colima status` ("docker socket: …", older Colima), else the usual places. It waits up to 120 s on the first start
+   (a line every 15 s); if Docker doesn't answer, the message names the socket Colima reports and the fix. The real
+   `COLIMA_HOME` and socket go into `~/Kriya/engine/colima.where` and `env.sh`; normally
+   `COLIMA_HOME=~/Kriya/engine/colima`, `DOCKER_HOST=unix://~/Kriya/engine/colima/default/docker.sock` (expanded).
+   The `kriya-one` command and the shortcuts' launchers do the same, so `start`, `stop`, `logs`, `update`, `config`,
+   `--upgrade` and `uninstall` find it; after the Mac restarts, `kriya-one start` (or the Kriya One shortcut) starts
+   Colima again first.
+
+   **Macs set up by 0.4.14**: 0.4.14 didn't make `~/Kriya/engine/colima`, so Colima put its VM and socket in
+   `~/.colima` (and the install stopped with "Colima is running but docker can't reach it"). 0.4.15 finds that VM
+   there and keeps using it (it makes no second one), with or without the hand-made
+   `~/Kriya/engine/colima/default/docker.sock` symlink. A `~/.colima` that was there before Kriya One's engine is never
+   deleted by `kriya-one uninstall`; one that 0.4.14 made can be.
 
 Your shell startup files are never changed. To use `docker` and `colima` in your own Terminal, the installer prints:
 `. ~/Kriya/engine/env.sh` (add that line to `~/.zshrc` yourself to keep it). Nothing on the Mac needs an
@@ -229,7 +241,7 @@ administrator: whatever would (e.g. `colima start --network-address`, which need
 fails it stops with a message rather than asking for a password. `kriya-one uninstall` offers, once no Kriya One
 container is left in it, to remove `~/Kriya/engine` (Colima's VM and everything in it; default no; with `--yes` or no
 terminal it stays and the command to remove it is printed: `. ~/Kriya/engine/env.sh && colima delete --force && rm -rf
-~/Kriya/engine`). `--name engine` is refused for a new install (that folder is the engine's).
+~/Kriya/engine`; when its Colima is a `~/.colima` the user had first, only `rm -rf ~/Kriya/engine`). `--name engine` is refused for a new install (that folder is the engine's).
 
 Gatekeeper: files downloaded with `curl` don't get the quarantine attribute, so macOS doesn't block them. Colima's and
 Lima's release binaries are not notarised by Apple; signed, notarised builds (or our own signed bundle) would be better

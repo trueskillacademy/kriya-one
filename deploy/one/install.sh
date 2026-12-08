@@ -149,6 +149,7 @@ DOCKER_LINUX_URL=${KRIYA_ONE_DOCKER_LINUX_URL:-https://download.docker.com/linux
 # socket); env.sh (for the user's own terminal) and VERSIONS. The admin steps a Linux machine may need are written
 # next to it, ~/Kriya/setup-as-admin.sh.
 KENG=${KRIYA_ONE_ENGINE_DIR:-$HOME/Kriya/engine}
+KCOL_HOME="" KCOL_OWNER="" KCOL_SOCK="" # macOS: where its Colima is (colima_where)
 COSIGN_ID='^https://github\.com/trueskillacademy/kriya-one/\.github/workflows/release\.yml@refs/tags/v'
 
 # ---------------------------------------------------------------- questions: from the terminal, not stdin (stdin is
@@ -272,6 +273,8 @@ find_engine() {
   # An install first says what this machine needs and what is here (the requirements), before it changes anything.
   [ "${ACTION:-}" != install ] || [ "${KRIYA_ONE_QUIET_ENGINE:-0}" = 1 ] || req_report
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then ENGINE=docker
+    # Kriya One's own Colima answering (a 0.4.14 Mac: in ~/.colima): written down, env.sh with the real socket.
+    if [ "${ACTION:-}" = install ] && [ -n "${KCOL_HOME:-}" ] && [ "${DOCKER_HOST:-}" = "unix://$KCOL_SOCK" ]; then colima_where_save; fi
   elif command -v podman >/dev/null 2>&1; then ENGINE=podman
   elif own_engine_ready; then own_engine_start
   elif mac_desktop_start; then ENGINE=docker
@@ -407,18 +410,91 @@ engine_wait() { _w=0; while ! docker info >/dev/null 2>&1; do [ "$_w" -lt "${1:-
 # startup files are never changed.
 engine_env() {
   case "$(uname -s)" in
-    Darwin) [ -x "$KENG/bin/colima" ] || return 0; COLIMA_HOME="$KENG/colima"; export COLIMA_HOME; _sock="$KENG/colima/default/docker.sock" ;;
+    Darwin) [ -x "$KENG/bin/colima" ] || return 0
+      colima_where
+      # Colima takes COLIMA_HOME only when the folder exists (else ~/.colima): it is made here, never left to chance.
+      [ "$KCOL_HOME" != "$KENG/colima" ] || mkdir -p "$KCOL_HOME" 2>/dev/null || true
+      COLIMA_HOME=$KCOL_HOME; export COLIMA_HOME; _sock=$KCOL_SOCK ;;
     Linux) [ -x "$KENG/bin/dockerd-rootless.sh" ] || return 0; _sock="$KENG/run/docker.sock" ;;
     *) return 0 ;;
   esac
   case ":$PATH:" in *":$KENG/bin:"*) ;; *) PATH="$KENG/bin:$PATH" ;; esac
-  DOCKER_HOST=${DOCKER_HOST:-unix://$_sock}
+  # A DOCKER_HOST of the user's own stays; one into $KENG is ours (an older env.sh may name a socket that isn't there).
+  case "${DOCKER_HOST:-}" in ""|"unix://$KENG/"*) DOCKER_HOST="unix://$_sock" ;; esac
   export PATH DOCKER_HOST
+}
+# ---- macOS: where Kriya One's Colima is. Colima uses $COLIMA_HOME only when that folder already exists, else
+# ~/.colima (colima config/files.go, configBaseDir, since 0.6.10); its profile (colima.yaml, docker.sock) is
+# <home>/default, its VM Lima's <home>/_lima/colima. 0.4.14 never made ~/Kriya/engine/colima, so on those Macs the VM
+# and socket are in ~/.colima. $KENG/colima.where (home=, owner=, socket=) says where it is once it has run.
+# colima_where: KCOL_HOME (Colima's home for Kriya One), KCOL_OWNER (kriya-one: Kriya One made it; pre-existing: the
+# user had it first, never deleted by Kriya One), KCOL_SOCK (the docker socket Colima last reported, else
+# <home>/default/docker.sock).
+colima_where() {
+  KCOL_HOME="" KCOL_OWNER="" KCOL_SOCK=""
+  if [ -f "$KENG/colima.where" ]; then
+    KCOL_HOME=$(sed -n 's/^home=//p' "$KENG/colima.where" | head -n 1)
+    KCOL_OWNER=$(sed -n 's/^owner=//p' "$KENG/colima.where" | head -n 1)
+    KCOL_SOCK=$(sed -n 's/^socket=//p' "$KENG/colima.where" | head -n 1)
+  fi
+  if [ -z "$KCOL_HOME" ]; then
+    if colima_has_vm "$KENG/colima" || ! colima_has_vm "$HOME/.colima"; then KCOL_HOME="$KENG/colima" KCOL_OWNER=kriya-one
+    else KCOL_HOME="$HOME/.colima" KCOL_OWNER=$(colima_home_owner "$HOME/.colima"); fi
+  fi
+  [ -n "$KCOL_OWNER" ] || KCOL_OWNER=pre-existing
+  [ -n "$KCOL_SOCK" ] || KCOL_SOCK="$KCOL_HOME/default/docker.sock"
+}
+colima_has_vm() { [ -d "$1/_lima/colima" ] || [ -f "$1/default/colima.yaml" ]; }
+# colima_home_owner DIR: kriya-one when DIR was made after $KENG (by 0.4.14's colima start), else pre-existing (also
+# when this disk can't say when they were made).
+colima_home_owner() {
+  _b1=$(file_birth "$1") _b2=$(file_birth "$KENG")
+  case "$_b1$_b2" in *[!0-9]*|"") echo pre-existing; return ;; esac
+  if [ "$_b1" -gt 0 ] && [ "$_b2" -gt 0 ] && [ "$_b1" -ge "$_b2" ]; then echo kriya-one; else echo pre-existing; fi
+}
+file_birth() { stat -c %W "$1" 2>/dev/null || stat -f %B "$1" 2>/dev/null; }
+# colima_where_save: $KENG/colima.where, and env.sh with the real COLIMA_HOME and socket.
+colima_where_save() {
+  printf 'home=%s\nowner=%s\nsocket=%s\n' "$KCOL_HOME" "$KCOL_OWNER" "$KCOL_SOCK" >"$KENG/colima.where" 2>/dev/null || true
+  engine_envfile "$(printf 'export PATH=%s:"$PATH" COLIMA_HOME=%s DOCKER_HOST=%s' "$(sq "$KENG/bin")" "$(sq "$KCOL_HOME")" "$(sq "unix://$KCOL_SOCK")")" 2>/dev/null || true
+}
+# colima_socket: the docker socket Colima reports (status --json, POSIX sh: no jq on a Mac), else its text status
+# ("docker socket: unix://…"; an older Colima has no --json), else the first that exists of the usual places.
+colima_socket() {
+  _cs=$(colima status --json 2>/dev/null | tr -d '\n' | sed -n 's|.*"docker_socket"[[:space:]]*:[[:space:]]*"unix://\([^"]*\)".*|\1|p')
+  [ -n "$_cs" ] || _cs=$(colima status 2>&1 | tr -d '\033' | sed -n 's|.*docker socket:[[:space:]]*unix://\([^[:space:]"]*\).*|\1|p' | head -n 1)
+  if [ -z "$_cs" ]; then
+    for _c in "$KCOL_HOME/default/docker.sock" "$KCOL_HOME/docker.sock" "$KENG/colima/default/docker.sock"; do
+      if [ -e "$_c" ]; then _cs=$_c; break; fi
+    done
+  fi
+  [ -n "$_cs" ] && printf '%s\n' "$_cs"
+}
+# colima_connect SECONDS: after colima start: Colima's socket as DOCKER_HOST (asked again every 5 s), docker waited for
+# (a line every 15 s), then written down (colima.where, env.sh). Fails with COLIMA_FAIL, the message to die with.
+colima_connect() {
+  _lim=${KRIYA_ONE_COLIMA_WAIT:-$1} _cw=0
+  _s=$(colima_socket) && KCOL_SOCK=$_s
+  DOCKER_HOST="unix://$KCOL_SOCK"; export DOCKER_HOST
+  printf '%s\n' "Waiting for Docker in Colima's VM at $KCOL_SOCK (up to $_lim s)…" >&2
+  while ! docker info >/dev/null 2>&1; do
+    if [ "$_cw" -ge "$_lim" ]; then
+      _rep=$(colima_socket) || _rep="none (colima status: $(colima status 2>&1 | tail -n 1))"
+      case "$_rep" in /*) _rep="unix://$_rep" ;; esac
+      COLIMA_FAIL="Colima started, but Docker didn't answer at $KCOL_SOCK within $_lim s (Colima says its docker socket is $_rep). In Terminal: . \"$KENG/env.sh\" && colima restart && docker info — once that prints Docker's details, run this again (it asks Colima where its socket is each time)."
+      colima_where_save
+      return 1
+    fi
+    sleep 1; _cw=$((_cw + 1))
+    if [ $((_cw % 5)) -eq 0 ] && _s=$(colima_socket) && [ "$_s" != "$KCOL_SOCK" ]; then KCOL_SOCK=$_s; DOCKER_HOST="unix://$_s"; fi
+    [ $((_cw % 15)) -ne 0 ] || printf '%s\n' "  … still waiting for Docker at $KCOL_SOCK ($_cw s)" >&2
+  done
+  colima_where_save
 }
 # own_engine_ready: Kriya One's own engine has been started here before (stopped now, or docker would have answered).
 own_engine_ready() {
   case "$(uname -s)" in
-    Darwin) [ -x "$KENG/bin/colima" ] && [ -d "$KENG/colima" ] ;;
+    Darwin) [ -x "$KENG/bin/colima" ] && { [ -n "${KCOL_HOME:-}" ] || colima_where; colima_has_vm "$KCOL_HOME"; } ;;
     Linux) [ -x "$KENG/bin/dockerd-rootless.sh" ] && [ -d "$KENG/docker" ] ;;
     *) return 1 ;;
   esac
@@ -429,7 +505,7 @@ own_engine_start() {
   case "$(uname -s)" in
     Darwin)
       colima start >&2 || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start"
-      engine_wait || die "Colima is running but docker can't reach it at $DOCKER_HOST: in Terminal, . \"$KENG/env.sh\" && colima status" ;;
+      colima_connect 60 || die "$COLIMA_FAIL" ;;
     Linux) linux_engine_start || die "Kriya One's engine didn't start: see $KENG/dockerd.log (or: journalctl --user -u kriya-one-docker)" ;;
   esac
   ENGINE=docker
@@ -439,7 +515,12 @@ own_engine_start() {
 engine_offer_remove() {
   case "$(uname -s)" in
     Darwin) [ -x "$KENG/bin/colima" ] || return 0
-      _rm=". \"$KENG/env.sh\" && colima delete --force && rm -rf \"$KENG\"" ;;
+      [ -n "${KCOL_HOME:-}" ] || colima_where
+      _rm=". \"$KENG/env.sh\" && colima delete --force && rm -rf \"$KENG\""
+      # A Colima home of the user's own (0.4.14 used ~/.colima when it was there first): never deleted by Kriya One.
+      case "$KCOL_HOME/" in "$KENG/"*) ;; *) [ "$KCOL_OWNER" = kriya-one ] || {
+        note "Colima's VM in $KCOL_HOME was there before Kriya One: it stays (it is yours; colima delete removes it)."
+        _rm="rm -rf \"$KENG\""; } ;; esac ;;
     Linux) [ -x "$KENG/bin/dockerd-rootless.sh" ] || return 0
       _rm="systemctl --user disable --now kriya-one-docker; \"$KENG/bin/rootlesskit\" rm -rf \"$KENG/docker\"; rm -rf \"$KENG\"" ;;
     *) return 0 ;;
@@ -449,7 +530,8 @@ engine_offer_remove() {
   if [ "$YES" != 1 ] && (: </dev/tty) 2>/dev/null; then
     TTY=1
     if yesno "Also remove Kriya One's container engine, $KENG (its VM or data and anything else in it)? (y/n)" n; then
-      if [ "$(uname -s)" = Darwin ]; then colima delete --force >/dev/null 2>&1 || colima stop >/dev/null 2>&1 || true
+      if [ "$(uname -s)" = Darwin ]; then
+        case "$_rm" in *"colima delete"*) colima delete --force >/dev/null 2>&1 || colima stop >/dev/null 2>&1 || true ;; esac
       else
         linux_engine_stop
         # Files the containers made belong to subordinate IDs: removed from inside the engine's user namespace.
@@ -511,12 +593,17 @@ setup_mac_engine() {
   say "Docker isn't installed, so Kriya One is installing Colima (a free Docker equivalent that runs as you, no admin password needed) into ${KENG}…"
   note "(its VM: $_vm GB of memory, $_vc CPUs, a $_vd GB disk)"
   mac_engine_install || die "the container engine isn't installed (above); nothing changed outside $KENG. Fix that, or install Docker Desktop or OrbStack yourself, then run this again."
+  # A new VM is always Kriya One's own, in $KENG/colima: the folder is made first (Colima ignores a COLIMA_HOME that
+  # doesn't exist and would use ~/.colima), and written down, so a ~/.colima of the user's is never taken.
+  mkdir -p "$KENG/colima" || die "can't make $KENG/colima"
+  KCOL_HOME="$KENG/colima" KCOL_OWNER=kriya-one KCOL_SOCK="$KENG/colima/default/docker.sock"
+  colima_where_save
+  DOCKER_HOST=""
   engine_env
-  DOCKER_HOST="unix://$KENG/colima/default/docker.sock"; export DOCKER_HOST
   note "Starting Colima ($_vt; its first start downloads its Linux image, a few minutes)…"
   colima start --vm-type "$_vt" --runtime docker --cpu "$_vc" --memory "$_vm" --disk "$_vd" \
     || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start --vm-type $_vt --cpu $_vc --memory $_vm --disk $_vd"
-  engine_wait || die "Colima is running but docker can't reach it at $DOCKER_HOST: in Terminal, . \"$KENG/env.sh\" && colima status"
+  colima_connect 120 || die "$COLIMA_FAIL"
   ENGINE=docker
   note "Colima is running, from $KENG (Kriya One starts it again when it needs it: kriya-one start)."
   note "To use docker and colima in your own Terminal: . \"$KENG/env.sh\" (add that line to ~/.zshrc to keep it)"
@@ -560,7 +647,6 @@ mac_engine_install() {
   done
   rm -rf "$_st"
   printf '%s\n' "$_pins" >"$KENG/VERSIONS"
-  engine_envfile "$(printf 'export PATH=%s:"$PATH" COLIMA_HOME=%s DOCKER_HOST=%s' "$(sq "$KENG/bin")" "$(sq "$KENG/colima")" "$(sq "unix://$KENG/colima/default/docker.sock")")"
   note "Installed in $KENG/bin: colima, limactl and docker."
 }
 

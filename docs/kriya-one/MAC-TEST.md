@@ -79,6 +79,8 @@ spctl --assess --type execute -vv ~/Kriya/engine/bin/colima 2>&1 | head -3   # f
 grep -n "Kriya/engine" ~/.zshrc ~/.zprofile ~/.bash_profile ~/.profile 2>/dev/null && echo "FAIL: a startup file was changed" || echo "ok: startup files untouched"
 ( . ~/Kriya/engine/env.sh && colima list && docker ps --format '{{.Names}} {{.Status}}' && docker info --format '{{.OperatingSystem}} {{.NCPU}} CPUs {{.MemTotal}}' )
 ls ~/.colima 2>/dev/null   # a Colima of your own (if any) is untouched: Kriya's lives in ~/Kriya/engine/colima
+cat ~/Kriya/engine/colima.where   # home=~/Kriya/engine/colima owner=kriya-one socket=…/Kriya/engine/colima/default/docker.sock
+( . ~/Kriya/engine/env.sh && colima status 2>&1 | grep 'docker socket' )   # the same socket as colima.where
 open http://localhost:8890/
 ```
 

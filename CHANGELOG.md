@@ -150,6 +150,19 @@ leaves copied-in libraries out; cross-spawn 7.1.1.
   Host on <machine> to see this** (it updates itself unless that is turned off); a worker that started before the
   update there has no recorded session to read.
 
+### Install
+
+- **Mac: the installer finds Colima's Docker wherever Colima puts it (Colima 0.10+).** On a Mac without Docker the
+  installer started Colima and then stopped with "Colima is running but docker can't reach it at
+  ~/Kriya/engine/colima/default/docker.sock" (reported on a MacBook Air, macOS 15.3.2, Colima 0.10.3): Colima uses
+  `COLIMA_HOME` only when that folder already exists, and the installer never made it, so Colima's VM and socket went
+  to `~/.colima`. Now the folder is made before Colima first starts; the installer asks Colima for its socket
+  (`colima status --json`, else its text, else the usual places) and writes the real one into `~/Kriya/engine/env.sh`
+  and `~/Kriya/engine/colima.where`; the first start waits up to 120 s with a progress line, and if Docker still
+  doesn't answer the message names the socket Colima reports and the fix. A Mac where 0.4.14 stopped there (its VM in
+  `~/.colima`, with or without a hand-made symlink) keeps that VM: `kriya-one start` after a restart starts it instead
+  of an empty new one. `kriya-one uninstall` never deletes a `~/.colima` that was there before Kriya One's engine.
+
 ### Security
 
 - **Security: VS Code in the browser gets cross-spawn 7.1.1** (CVE-2026-137197, fixed in 7.1.1). The advisory affects

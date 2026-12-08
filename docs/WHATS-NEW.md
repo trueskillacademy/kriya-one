@@ -51,6 +51,12 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - A Kriya Host older than 0.4.13 shows a warning, and its guarded host workers on bubblewrap machines are refused with
   a clear message until it is updated.
 
+### Install
+
+- **Mac: the installer finds Colima's Docker wherever Colima puts it (Colima 0.10+).** A Mac without Docker stopped
+  with "Colima is running but docker can't reach it"; the installer now asks Colima where its Docker is, and a Mac
+  where 0.4.14 stopped there keeps the Colima it already started (run the install command again).
+
 ## 0.4.14 (2026-12-07)
 
 > An assistant that stays responsive, File search and the code graph on only what you pick, themes that follow your computer, Web DevTools for workers, Memory → Changes with Undo, VS Code's terminal in the command jail, and security fixes.

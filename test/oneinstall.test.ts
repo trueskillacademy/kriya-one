@@ -550,14 +550,8 @@ const macUname = (m: string) => `case "$1" in -s) echo Darwin ;; -m) echo ${m} ;
 const macSysctl = 'case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo 17179869184 ;; esac';
 const ARCHES = { arm64: { colima: 'arm64', lima: 'arm64', docker: 'aarch64', pin: 'ARM64' }, x86_64: { colima: 'x86_64', lima: 'x86_64', docker: 'x86_64', pin: 'X86_64' } } as const;
 
-/** Fake Colima, Lima and docker CLI releases under DIR/releases (both arches), a pinned copy of install.sh, the env. */
-function macReleases(dir: string, calls: string) {
-  const rel = path.join(dir, 'releases');
-  const cv = PIN('COLIMA_VERSION'), lv = PIN('LIMA_VERSION'), dv = PIN('DOCKER_CLI_VERSION');
-  assert.ok(cv && lv && dv, 'the pins are in install.sh');
-  // colima: logs its arguments with what it was given (COLIMA_HOME, DOCKER_HOST, the first PATH entry); start makes
-  // the profile and "the socket" (a file), stop takes the socket away. limactl must be beside it (Lima's tarball).
-  const colima = `#!/bin/sh
+// colima, the way the tests faked it until MAC1: COLIMA_HOME is always its home (made if missing).
+const COLIMA_OLD = (calls: string) => `#!/bin/sh
 echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*}" >> ${JSON.stringify(calls)}
 case "$1" in
   start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
@@ -568,13 +562,50 @@ case "$1" in
   list) echo "PROFILE STATUS ARCH CPUS MEMORY DISK RUNTIME ADDRESS"; echo "default Running aarch64 4 8GiB 100GiB docker" ;;
 esac
 `;
+// colima as 0.10.3 really is (MAC1, a real MacBook Air): its home is $COLIMA_HOME only when that folder EXISTS, else
+// ~/.colima (config/files.go, configBaseDir, since 0.6.10); the profile (colima.yaml, docker.sock) is <home>/default,
+// the VM is Lima's <home>/_lima/colima. status says where the socket is: --json on stdout (docker_socket), the text
+// on stderr ("INFO[0000] docker socket: unix://…"). Knobs: FAKE_COLIMA_NOJSON (an older colima: no --json),
+// FAKE_COLIMA_SOCK (the socket somewhere else, as a later Colima could put it), FAKE_COLIMA_DEAD (docker never answers).
+const COLIMA_010 = (calls: string) => `#!/bin/sh
+home=\${COLIMA_HOME:-}
+[ -n "$home" ] && [ -d "$home" ] || home="$HOME/.colima"
+sock=\${FAKE_COLIMA_SOCK:-$home/default/docker.sock}
+echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*} USED=$home" >> ${JSON.stringify(calls)}
+case "$1" in
+  start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
+         mkdir -p "$home/default" "$home/_lima/colima" "$(dirname "$sock")" && touch "$home/default/colima.yaml"
+         [ -n "\${FAKE_COLIMA_DEAD:-}" ] || touch "$sock"; touch "$home/_lima/colima/running"
+         echo "INFO[0055] done" >&2 ;;
+  stop) rm -f "$sock" "$home/_lima/colima/running" ;;
+  status) [ -e "$home/_lima/colima/running" ] || { echo "FATA[0000] colima is not running" >&2; exit 1; }
+          case " $* " in
+            *" --json "*|*" -j "*) [ -z "\${FAKE_COLIMA_NOJSON:-}" ] || { echo "Error: unknown flag: --json" >&2; exit 1; }
+              printf '{"display_name":"colima","driver":"macOS Virtualization.Framework","arch":"aarch64","runtime":"docker","mount_type":"virtiofs","docker_socket":"unix://%s","containerd_socket":"unix://%s","kubernetes":false,"cpu":4,"memory":8589934592,"disk":107374182400}\\n' "$sock" "$home/default/containerd.sock" ;;
+            *) printf 'INFO[0000] colima is running using macOS Virtualization.Framework\\nINFO[0000] arch: aarch64\\nINFO[0000] runtime: docker\\nINFO[0000] docker socket: unix://%s\\nINFO[0000] containerd socket: unix://%s\\n' "$sock" "$home/default/containerd.sock" >&2 ;;
+          esac ;;
+  delete) rm -rf "$home/default" "$home/_lima/colima" ;;
+  list) echo "PROFILE STATUS ARCH CPUS MEMORY DISK RUNTIME ADDRESS"; echo "default Running aarch64 4 8GiB 100GiB docker" ;;
+esac
+`;
+
+/** Fake Colima, Lima and docker CLI releases under DIR/releases (both arches), a pinned copy of install.sh, the env. */
+function macReleases(dir: string, calls: string, o: { colima?: string; script?: string } = {}) {
+  const rel = path.join(dir, 'releases');
+  const cv = PIN('COLIMA_VERSION'), lv = PIN('LIMA_VERSION'), dv = PIN('DOCKER_CLI_VERSION');
+  assert.ok(cv && lv && dv, 'the pins are in install.sh');
+  // colima: logs its arguments with what it was given (COLIMA_HOME, DOCKER_HOST, the first PATH entry); start makes
+  // the profile and "the socket" (a file), stop takes the socket away. limactl must be beside it (Lima's tarball).
+  // o.colima: another fake colima (COLIMA_010); o.script: another installer to pin (0.4.14's, from git).
+  const colima = o.colima ?? COLIMA_OLD(calls);
   // docker: answers only through DOCKER_HOST's socket (there while "Colima" runs), then the usual fake docker.
   const docker = `#!/bin/sh
 case "\${DOCKER_HOST:-}" in unix://*) [ -e "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
 [ "$1" != info ] || echo "docker info | DOCKER_HOST=$DOCKER_HOST" >> ${JSON.stringify(calls)}
 exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
 `;
-  let script = fs.readFileSync(SH, 'utf8');
+  const script = o.script ?? fs.readFileSync(SH, 'utf8');
+  const pins: [RegExp, string][] = [];
   for (const a of Object.values(ARCHES)) {
     const c = path.join(rel, 'colima', `v${cv}`, `colima-Darwin-${a.colima}`);
     fs.mkdirSync(path.dirname(c), { recursive: true });
@@ -598,13 +629,18 @@ exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
     for (const [k, f] of [['COLIMA', c], ['LIMA', l], ['DOCKER_CLI', d]] as const) {
       const re = new RegExp(`^${k}_SHA256_${a.pin}=[0-9a-f]{64}$`, 'm');
       assert.match(script, re, `${k}_SHA256_${a.pin} pinned`);
-      script = script.replace(re, `${k}_SHA256_${a.pin}=${sha(f)}`);
+      pins.push([re, `${k}_SHA256_${a.pin}=${sha(f)}`]);
     }
   }
-  const pinned = path.join(dir, 'install.sh');
-  fs.writeFileSync(pinned, script);
+  /** SRC (an installer's text) pinned to these releases, written to DIR/NAME. */
+  const pin = (src: string, name: string) => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, pins.reduce((t, [re, v]) => t.replace(re, v), src));
+    return f;
+  };
+  const pinned = pin(script, 'install.sh');
   const env = { KRIYA_ONE_COLIMA_URL: `file://${rel}/colima`, KRIYA_ONE_LIMA_URL: `file://${rel}/lima`, KRIYA_ONE_DOCKER_CLI_URL: `file://${rel}/docker` };
-  return { rel, pinned, env, cv, lv, dv };
+  return { rel, pinned, pin, env, cv, lv, dv };
 }
 /** A Mac without Docker: no docker, podman, colima, brew or sudo on PATH (sudo and brew are traps that log a call). */
 function noEngineMac(arch: 'arm64' | 'x86_64', macos: string) {
@@ -676,6 +712,162 @@ test('sh: macOS without Docker: Colima, Lima and the docker CLI downloaded into 
   assert.match(un.out, /Kriya One's container engine stays in .*Kriya\/engine/);
   assert.ok(fs.existsSync(path.join(eng, 'bin/colima')));
   neverSudoOrBrew(ne.calls());
+});
+
+// ---------------------------------------------------------------- MAC1: Colima's Docker wherever Colima puts it
+// A real MacBook Air (macOS 15.3.2, the public 0.4.14 installer): `colima start` was "done", then "Colima is running
+// but docker can't reach it at unix://~/Kriya/engine/colima/default/docker.sock": Colima 0.10.3 uses COLIMA_HOME only
+// when that folder exists (config/files.go), 0.4.14 never made it, so the VM and its socket went to ~/.colima.
+// COLIMA_010 is that Colima. 0.4.14's own installer (from git, v0.4.14) reproduces the report; 0.4.15 must work for a
+// fresh Mac, for those half-done 0.4.14 Macs (with or without the reporter's symlink), and never take or delete a
+// Colima VM the user had in ~/.colima before Kriya One.
+const MAC = { skip: process.platform !== 'linux' && 'fakes uname on Linux' };
+const OLD_SH = (() => {
+  const r = spawnSync('git', ['show', 'v0.4.14:deploy/one/install.sh'], { cwd: REPO, encoding: 'utf8' });
+  return r.status === 0 ? r.stdout : '';
+})();
+const MAC_OLD = { skip: (process.platform !== 'linux' && 'fakes uname on Linux') || (!OLD_SH && 'needs git and the v0.4.14 tag') };
+const rx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A Mac without Docker whose colima is COLIMA_010; its own home folder. */
+function mac010(macos = '15.3.2') {
+  const ne = noEngineMac('arm64', macos);
+  const calls = path.join(ne.dir, 'calls');
+  const m = macReleases(ne.dir, calls, { colima: COLIMA_010(calls) });
+  const home = path.join(ROOT, `mac1-${++n}`);
+  fs.mkdirSync(home, { recursive: true });
+  const eng = path.join(home, 'Kriya', 'engine');
+  return { ne, m, home, eng, env: { PATH: ne.PATH, ...m.env } as Record<string, string>, cli: path.join(home, '.local/bin/kriya-one') };
+}
+/** The Mac restarted: Colima's VM is stopped wherever it is. */
+const macRestart = (home: string) => {
+  for (const h of [path.join(home, '.colima'), path.join(home, 'Kriya/engine/colima')]) {
+    fs.rmSync(path.join(h, '_lima/colima/running'), { force: true });
+    if (fs.existsSync(path.join(h, 'default/docker.sock')) && !fs.lstatSync(path.join(h, 'default/docker.sock')).isSymbolicLink()) fs.rmSync(path.join(h, 'default/docker.sock'));
+  }
+};
+const envSh = (eng: string) => fs.readFileSync(path.join(eng, 'env.sh'), 'utf8');
+const ARGS = async () => ['--no-open', '--name', 'mac', '--port', String(await installerPort()), '--memory', '6g', '--cpus', '4', '--disk', '80'];
+
+test('sh: MAC1: Colima 0.10.3 on a fresh Mac: its VM and socket stay in ~/Kriya/engine/colima (made before Colima starts), DOCKER_HOST and env.sh are the socket Colima reports, ~/.colima is never made; restart → kriya-one start; uninstall says how to delete only that', MAC, async () => {
+  const t = mac010();
+  const r = install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned });
+  assert.equal(r.code, 0, `${r.out}\n${t.ne.calls()}`);
+  const ch = path.join(t.eng, 'colima');
+  const sock = path.join(ch, 'default/docker.sock');
+  assert.ok(t.ne.calls().includes(`colima start --vm-type vz --runtime docker --cpu 4 --memory 8 --disk 100 | COLIMA_HOME=${ch} DOCKER_HOST=unix://${sock} PATH1=${t.eng}/bin USED=${ch}`), t.ne.calls());
+  assert.ok(fs.existsSync(path.join(ch, '_lima/colima')), "the VM is in Kriya One's engine folder");
+  assert.ok(!fs.existsSync(path.join(t.home, '.colima')), '~/.colima is never made');
+  assert.match(t.ne.calls(), /^colima status --json /m, 'it asks Colima where its socket is');
+  assert.ok(t.ne.calls().includes(`docker info | DOCKER_HOST=unix://${sock}`), t.ne.calls());
+  assert.ok(envSh(t.eng).includes(`COLIMA_HOME='${ch}'`) && envSh(t.eng).includes(`DOCKER_HOST='unix://${sock}'`), envSh(t.eng));
+  assert.match(r.out, /Waiting for Docker in Colima's VM at .*Kriya\/engine\/colima\/default\/docker\.sock \(up to 120 s\)/);
+  // The Mac restarted: kriya-one start (what the shortcuts run) starts that same VM.
+  macRestart(t.home);
+  const before = t.ne.calls().length;
+  const st = install(['start', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, st.out);
+  assert.match(t.ne.calls().slice(before), new RegExp(`^colima start \\| COLIMA_HOME=${rx(ch)} .* USED=${rx(ch)}$`, 'm'));
+  assert.doesNotMatch(t.ne.calls(), /USED=.*\/\.colima$/m);
+  const un = install(['uninstall', '--name', 'mac', '--yes'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force && rm -rf ".*\/Kriya\/engine"/);
+});
+
+test('sh: MAC1: an older Colima (no status --json) with its socket somewhere else: found from `colima status` text; Docker that never answers: a progress line, then the real socket and the fix', MAC, async () => {
+  const t = mac010();
+  const elsewhere = path.join(t.home, '.colima-run', 'default', 'docker.sock');
+  const r = install(await ARGS(), { env: { ...t.env, FAKE_COLIMA_NOJSON: '1', FAKE_COLIMA_SOCK: elsewhere }, home: t.home, script: t.m.pinned });
+  assert.equal(r.code, 0, `${r.out}\n${t.ne.calls()}`);
+  assert.ok(t.ne.calls().includes(`docker info | DOCKER_HOST=unix://${elsewhere}`), t.ne.calls());
+  assert.ok(envSh(t.eng).includes(`DOCKER_HOST='unix://${elsewhere}'`), envSh(t.eng));
+  // kriya-one start after a restart: the socket written down, Colima asked again.
+  macRestart(t.home);
+  fs.rmSync(elsewhere, { force: true });
+  const st = install(['start', '--name', 'mac'], { env: { ...t.env, FAKE_COLIMA_NOJSON: '1', FAKE_COLIMA_SOCK: elsewhere }, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, st.out);
+
+  const d = mac010();
+  const bad = install(await ARGS(), { env: { ...d.env, FAKE_COLIMA_DEAD: '1', KRIYA_ONE_COLIMA_WAIT: '3' }, home: d.home, script: d.m.pinned });
+  assert.notEqual(bad.code, 0, bad.out);
+  assert.match(bad.out, /Waiting for Docker in Colima's VM at .*\(up to 3 s\)/);
+  assert.match(bad.out, /Colima started, but Docker didn't answer at .*Kriya\/engine\/colima\/default\/docker\.sock within 3 s \(Colima says its docker socket is unix:\/\/.*Kriya\/engine\/colima\/default\/docker\.sock\)/);
+  assert.match(bad.out, /\. ".*\/Kriya\/engine\/env\.sh" && colima restart && docker info/);
+});
+
+test('sh: MAC1: a Mac where 0.4.14 failed (its VM went to ~/.colima): 0.4.15 uses that VM, makes no second one, writes the real socket into env.sh; restart → kriya-one start starts it; uninstall may delete it (Kriya One made it)', MAC_OLD, async () => {
+  const t = mac010();
+  const args = await ARGS();
+  const old = install(args, { env: t.env, home: t.home, script: t.m.pin(OLD_SH, 'install-0.4.14.sh') });
+  assert.notEqual(old.code, 0, 'MAC1 as reported');
+  assert.match(old.out, /Colima is running but docker can't reach it at unix:\/\/.*\/Kriya\/engine\/colima\/default\/docker\.sock/);
+  const dot = path.join(t.home, '.colima');
+  assert.ok(fs.existsSync(path.join(dot, 'default/docker.sock')) && !fs.existsSync(path.join(t.eng, 'colima')), 'its VM and socket are in ~/.colima');
+  const r = install(args, { env: t.env, home: t.home, script: t.m.pinned });
+  assert.equal(r.code, 0, `${r.out}\n${t.ne.calls()}`);
+  assert.ok(!fs.existsSync(path.join(t.eng, 'colima/_lima')), 'no second VM');
+  assert.ok(envSh(t.eng).includes(`COLIMA_HOME='${dot}'`) && envSh(t.eng).includes(`DOCKER_HOST='unix://${dot}/default/docker.sock'`), envSh(t.eng));
+  macRestart(t.home);
+  const before = t.ne.calls().length;
+  const st = install(['start', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, st.out);
+  assert.match(t.ne.calls().slice(before), new RegExp(`^colima start \\| COLIMA_HOME=${rx(dot)} .* USED=${rx(dot)}$`, 'm'));
+  assert.ok(!fs.existsSync(path.join(t.eng, 'colima/_lima')), 'still one VM');
+  const un = install(['uninstall', '--name', 'mac', '--yes'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force && rm -rf/);
+});
+
+test('sh: MAC1: the reporter\'s symlink workaround (0.4.14 then "used as it is"): --upgrade, then a restart: kriya-one start starts the VM in ~/.colima, never a new empty one in ~/Kriya/engine/colima', MAC_OLD, async () => {
+  const t = mac010();
+  const args = await ARGS();
+  const old = t.m.pin(OLD_SH, 'install-0.4.14.sh');
+  assert.notEqual(install(args, { env: t.env, home: t.home, script: old }).code, 0);
+  const dot = path.join(t.home, '.colima');
+  fs.mkdirSync(path.join(t.eng, 'colima/default'), { recursive: true });
+  fs.symlinkSync(path.join(dot, 'default/docker.sock'), path.join(t.eng, 'colima/default/docker.sock'));
+  const again = install(args, { env: t.env, home: t.home, script: old });
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /running: used as it is/);
+  const up = install(['--upgrade', '--yes', '--no-open', '--name', 'mac'], { env: t.env, home: t.home, script: t.m.pinned });
+  assert.equal(up.code, 0, up.out);
+  macRestart(t.home);
+  const before = t.ne.calls().length;
+  const st = install(['start', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, `${st.out}\n${t.ne.calls().slice(before)}`);
+  assert.match(t.ne.calls().slice(before), new RegExp(`^colima start \\| COLIMA_HOME=${rx(dot)} .* USED=${rx(dot)}$`, 'm'));
+  assert.ok(!fs.existsSync(path.join(t.eng, 'colima/_lima')), 'no new empty VM');
+  assert.ok(envSh(t.eng).includes(`DOCKER_HOST='unix://${dot}/default/docker.sock'`), envSh(t.eng));
+});
+
+test('sh: MAC1: the user\'s own Colima in ~/.colima from before: a fresh install never touches it (its own VM in ~/Kriya/engine/colima); after a 0.4.14 that used it, uninstall never deletes it', MAC_OLD, async () => {
+  const own = (home: string) => {
+    const dot = path.join(home, '.colima');
+    fs.mkdirSync(path.join(dot, '_lima/colima'), { recursive: true });
+    fs.mkdirSync(path.join(dot, 'default'), { recursive: true });
+    fs.writeFileSync(path.join(dot, 'default/colima.yaml'), 'cpu: 2 # mine\n');
+    return dot;
+  };
+  const t = mac010();
+  const dot = own(t.home);
+  await new Promise((res) => setTimeout(res, 1100));
+  const r = install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned });
+  assert.equal(r.code, 0, `${r.out}\n${t.ne.calls()}`);
+  assert.doesNotMatch(t.ne.calls(), /USED=.*\/\.colima$/m, 'the user\'s Colima is not used');
+  assert.equal(fs.readFileSync(path.join(dot, 'default/colima.yaml'), 'utf8'), 'cpu: 2 # mine\n');
+  assert.ok(fs.existsSync(path.join(t.eng, 'colima/_lima/colima')));
+
+  const o = mac010();
+  const odot = own(o.home);
+  await new Promise((res) => setTimeout(res, 1100));
+  const args = await ARGS();
+  assert.notEqual(install(args, { env: o.env, home: o.home, script: o.m.pin(OLD_SH, 'install-0.4.14.sh') }).code, 0);
+  const r2 = install(args, { env: o.env, home: o.home, script: o.m.pinned });
+  assert.equal(r2.code, 0, r2.out);
+  const un = install(['uninstall', '--name', 'mac', '--yes'], { env: o.env, home: o.home, script: o.cli });
+  assert.equal(un.code, 0, un.out);
+  assert.doesNotMatch(un.out, /colima delete --force/, "Kriya One never offers to delete it");
+  assert.match(un.out, /Colima's VM in .*\/\.colima was there before Kriya One: it stays/);
+  assert.ok(fs.existsSync(path.join(odot, 'default/colima.yaml')));
 });
 
 test('sh: macOS engine download: a checksum mismatch is refused and nothing is installed (Intel)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {
