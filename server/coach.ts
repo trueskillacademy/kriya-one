@@ -702,6 +702,16 @@ export function view() {
   };
 }
 
+/** Settings' home page line (one.ts state): how many Macs and packs. */
+export function summary() {
+  if (!io) return null;
+  try {
+    return { devices: load().devices.length, packs: packs.list().length };
+  } catch {
+    return null;
+  }
+}
+
 export function setRetention(days: unknown) {
   const n = Number(days);
   if (!Number.isInteger(n) || n < 1 || n > 3650) throw new CoachError('keep sessions for 1 to 3650 days');
@@ -752,7 +762,7 @@ export async function settingsRoute(req: http.IncomingMessage, res: http.ServerR
     m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})\/docs$/);
     if (m && method === 'POST') {
       if (Number(req.headers['content-length'] ?? 0) > packs.DOC_MAX_BYTES) throw new packs.PackError(`a document is ${Math.round(packs.DOC_MAX_BYTES / 1024 / 1024)} MB at most`, 413);
-      const name = decodeURIComponent(String(req.headers['x-filename'] ?? 'document'));
+      const name = new URL(req.url ?? '/', 'http://local').searchParams.get('name') ?? decodeURIComponent(String(req.headers['x-filename'] ?? 'document'));
       return ctx.json(res, 200, await packs.addDoc(m[1]!, name, await ctx.readBody(req, packs.DOC_MAX_BYTES + 1))), true;
     }
     m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})\/docs\/(d[a-f0-9]{8})$/);

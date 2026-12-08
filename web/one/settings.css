@@ -583,3 +583,21 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .wt-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .wt-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; }
 .wt-tool.by-name span:first-of-type { color: var(--ts-text-muted); }
+
+/* MC1, Settings → Meeting Coach (cards/coach.js): the pairing code, the sessions, the context packs. */
+#coach .coach-code { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 36px; font-weight: 600; letter-spacing: 0.18em; line-height: 1.1; color: var(--ts-text); }
+#coach .coach-code .gap { display: inline-block; width: 0.5em; }
+#coach .pairbox ol { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 4px; }
+#coach .coach-main { display: grid; gap: 2px; }
+#coach li.coach-open { display: block; background: var(--ts-bg); }
+#coach .coach-session h4 { margin: 4px 0 6px; font-size: 13px; }
+#coach .coach-note { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 0 0 8px; }
+#coach .coach-push { display: grid; gap: 3px; padding: 6px 0; border-top: 1px solid var(--ts-border); }
+#coach .coach-nudge { padding-inline-start: 10px; border-inline-start: 2px solid var(--ts-primary); }
+#coach-packs li.coach-pack { display: grid; gap: 8px; justify-content: stretch; }
+#coach-packs .coach-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#coach-packs .coach-docs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+#coach-packs .coach-docs li { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+#coach-packs .coach-packform { display: grid; gap: 10px; }
+#coach-packs .coach-packform label { display: grid; gap: 4px; }
+#coach-packs textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }

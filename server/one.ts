@@ -1230,6 +1230,7 @@ async function view() {
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
+    coach: coach.summary(),
     telegram: telegram.view(),
     https: https.view(),
     services: oneServices.view(),

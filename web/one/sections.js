@@ -3,6 +3,7 @@
 import { M, S } from './state.js';
 import { appearanceCard } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
+import { coachCard, coachPacksCard } from './cards/coach.js';
 import { themeOf } from '../themeprefs.js';
 import { codeGraphSavingsCard, codeToolsCard, fileSearchCard } from './cards/codetools.js';
 import { vscodeBridgeCard } from './cards/vscodebridge.js';
@@ -88,6 +89,15 @@ export const SECTIONS = [
       { key: 'phone', group: 'Your devices', title: 'Phone', words: 'android kriya app pair qr code mobile notifications bridge agent mode', make: phoneCard },
       { key: 'desktop', group: 'Your devices', title: 'Desktop and clicker', words: 'desktop app install pwa pc computer window clicker presenter kriya host kriya desktop pair', make: desktopCard },
       { key: 'this-device', group: 'Your devices', title: 'This device', words: 'full screen fullscreen open start window kiosk f11 display screen space', make: thisDeviceCard },
+    ],
+  },
+  {
+    // MC1: the Meeting Coach app on a Mac (server/coach.ts): pairing, sessions, context packs.
+    id: 'coach', icon: 'message-circle', name: 'Meeting Coach', summary: 'Short, in-the-moment nudges for a therapist in session, from the Meeting Coach app on a Mac.',
+    hint: () => S.coach ? [plural(S.coach.devices, 'Mac'), plural(S.coach.packs, 'context pack')].join(' · ') : 'Pair a Mac',
+    cards: [
+      { key: 'coach', title: 'Meeting Coach', words: 'meeting coach therapist therapy session nudges mac macbook pair pairing code sessions note retention transcript de-identified revoke', make: coachCard },
+      { key: 'coach-packs', title: 'Context packs', words: 'context pack techniques documents pdf markdown socratic questioning reflective listening grounding coach', make: coachPacksCard },
     ],
   },
   {

@@ -525,7 +525,7 @@ function tinyPdf(text: string) {
 
 test('context packs: name + techniques + MD/TXT/PDF documents (text extracted), caps; the worker gets them in its brief and folder', async () => {
   const api = async (p: string, method: string, body?: unknown, raw?: Buffer, filename?: string) => {
-    const r = await fetch(`${BASE}${p}`, { method, headers: raw ? { 'x-filename': encodeURIComponent(filename!) } : { 'content-type': 'application/json' }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+    const r = await fetch(`${BASE}${p}`, { method, headers: raw ? { 'x-filename': encodeURIComponent(filename!) } : { 'content-type': 'application/json' }, body: raw ? new Uint8Array(raw) : body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as any };
   };
   let r = await api('/api/one/coach/packs', 'POST', { name: 'Practice techniques', techniques: 'Socratic questioning\n- reflective listening\n\nScaling questions\nSocratic questioning' });
