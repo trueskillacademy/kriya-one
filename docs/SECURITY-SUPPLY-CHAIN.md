@@ -58,19 +58,23 @@ What to do with a finding:
 | package-lock.json, a production dependency (server/, tools/) | bump it (`npm update <pkg>` within the range, or the parent), with the tests that reach it; `test/supplychain.test.ts` keeps the lock file past the advisories already fixed |
 | Go standard library, reachable (govulncheck) | the newest patch of a supported Go in `GO_IMAGE`, host/build.sh, deploy/one/panel/build.sh, ci-local and the Windows workflow |
 | in the image: Ubuntu packages | rebuild with `FRESH=1` (Ubuntu's current updates); with no fixed package, accept with the reason |
-| in the image: an npm package bundled in code-server | its next release if it has the fix (bump `CODE_SERVER_VERSION` and its sha256); if none does, pin the fixed version of the package in `docker/vscode/dep-pins.json` (same major version, its sha512): the build replaces every older copy and stops if one is left (`docker/vscode/deps.mjs`, `test/sec2-codeserver-deps.test.ts`) |
-| in the image: an npm package bundled in the image's own npm (`/usr/local/lib/node_modules/npm`) | the same pin file: add `"npm"` to the pin's `in` list (default: code-server only). `docker/agent.Dockerfile` patches and checks npm's folder after the repo is copied in. Example: tar 7.5.22 → 7.5.24 (0.4.14) |
+| in the image: an npm package bundled in code-server | its next release if it has the fix (bump `CODE_SERVER_VERSION` and its sha256); if none does, pin the fixed version of the package in `docker/vscode/dep-pins.json` (its sha512; the same major version, unless the pin has `major`: the reason the new major works there, checked by a test): the build replaces every older copy and stops if one is left (`docker/vscode/deps.mjs`, `test/sec2-codeserver-deps.test.ts`) |
+| in the image: an npm package bundled in the image's own npm (`/usr/local/lib/node_modules/npm`) | the same pin file: add `"npm"` to the pin's `in` list (default: code-server only); a part `"npm": { min, version, sha512, why }` in the pin gives npm its own version. `docker/agent.Dockerfile` patches and checks npm's folder after the repo is copied in. Example: tar 7.5.22 → 7.5.24 (0.4.14); since 0.4.16 tar is 8.1.5 in code-server and 7.5.24 in npm |
 | in the image: npm, uv, the Codex CLI | their next release (bump the pinned version); until then, accept with the reason |
 | reachable only on another OS (e.g. Windows-only), or a feature not used | accept with the reason |
 
-Accepted with the reason, as of 0.4.15:
+Accepted with the reason, as of 0.4.16:
 
-- **tar 7.5.24** in the image's npm and in code-server: 19 High and 1 Medium advisories (CVE-2026-140229 and
-  CVE-2026-140230 to CVE-2026-140252, unpacking crafted archives) are fixed only in tar 8, and neither code-server
-  4.146.0 nor npm supports tar 8 yet (both declare `^7`). 7.5.24 is the newest 7.x. Both copies run as the assistant's
-  user, never as root.
-  docs/LICENSES-IN-IMAGE.md lists it under "Known security advisories not fixed yet"; move to tar 8 when code-server and
-  npm do.
+- **tar 7.5.24 in the image's npm only** (`/usr/local/lib/node_modules/npm`): CVE-2026-140118 and CVE-2026-140119
+  (High, 7 Dec 2026) and the other advisories fixed only in tar 8 (CVE-2026-140229 to CVE-2026-140252; 19 High and
+  1 Medium) are still listed for this copy. npm 11 (and 12, its newest) needs tar 7: pacote, node-gyp and libnpmdiff
+  use tar 7's stream API, and `npm install` fails with tar 8 (tested). npm unpacks only packages from the npm
+  registry, each checked against its published sha512, for example the engines (Claude Code, Codex, Antigravity) on
+  first use; it runs as the assistant's user, never as root. The advisories are about crashing tar (out of memory,
+  denial of service), not about running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550); the nightly
+  scan keeps watching it. docs/LICENSES-IN-IMAGE.md lists it under "Known security advisories not fixed yet".
+- code-server's copy is tar 8.1.5 (at least 8.0.2, for CVE-2026-140240) since 0.4.16: its one use, the agent host's
+  `tar.x({file, cwd})`, works the same on tar 8 (`test/image/tar-copies.image.ts`).
 - linux-libc-dev (kernel headers only; the container runs the host's kernel) and gh 2.45.0 (Ubuntu's package), as in
   0.4.13.
 

@@ -41,6 +41,16 @@ start is said in plain words, on the canvas and in the chat.
   files and git settings. `docs/kriya-one/COMMAND-JAIL.md` lists each path and why. A refusal is now said in plain
   words ("writing to … was blocked: it's protected (…)"), logged, and posted in the chat. `npm -g` and
   `pip install --user` go to `~/.packages`. Network rules and Kriya Host (your machines) are unchanged.
+- **Security: VS Code in the browser now uses tar 8.1.5.** It fixes CVE-2026-140118 and CVE-2026-140119 (High,
+  published 7 December: a crafted archive could make tar run out of memory and crash), the other advisories that only
+  tar 8 fixes (CVE-2026-140229 to CVE-2026-140252), and CVE-2026-140240 (fixed in 8.0.2). VS Code in the browser uses
+  tar only to unpack the agent kit it downloads, and that works the same with tar 8. The image replaces its bundled
+  7.5.22, checked against the published checksum, and the build stops if a copy older than 8.0.2 is left.
+- **Not fixed yet: the image's own npm keeps tar 7.5.24**, so these advisories are still listed for npm's copy. npm,
+  even its newest release, only works with tar 7 (with tar 8, installing a package fails). npm uses it only to unpack
+  packages from the npm registry after checking each one against its published checksum, for example when the
+  assistant installs Claude Code, Codex or Antigravity on first use. The advisories are about crashing tar
+  (out of memory), not about running code. It moves to tar 8 when npm ships it (pacote PRs #549 and #550).
 
 ## 0.4.15 (2026-12-08)
 

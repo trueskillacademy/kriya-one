@@ -29,6 +29,9 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Commands may work anywhere in the container except a protected set** (sign-ins, Kriya's secrets and settings,
   the vault, browser cookies, the assistant's instructions), and a refused file is now explained in plain words in
   the chat.
+- **VS Code in the browser uses tar 8**, which fixes two new High advisories (CVE-2026-140118, CVE-2026-140119: a
+  crafted archive could crash it) and the others that only tar 8 fixes. The image's own npm stays on tar 7.5.24 until
+  npm supports tar 8; it unpacks only checksum-checked packages from the npm registry (CHANGELOG.md has the details).
 
 ## 0.4.15 (2026-12-08)
 

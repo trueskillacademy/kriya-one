@@ -8,6 +8,9 @@
 // The same works on the image's own npm (<dir> = /usr/local/lib/node_modules/npm, run by docker/agent.Dockerfile):
 // npm 11 bundles tar 7.5.22 too (0.4.14, the master's decision of 6 Dec). A pin's `in` lists the targets it applies to
 // ("code-server", "npm"; default code-server only): npm's own undici 6.x, for one, is not code-server's 7.x.
+// A pin can have a part per target that overrides it there ("npm": { min, version, sha512, why }): tar is 8.x in
+// code-server but stays 7.x in npm, whose code needs tar 7's API (0.4.16). `patch` replaces a copy with the same major
+// version only, unless the pin has `major` (the reason the new major works where it is put).
 // Run by docker/one.Dockerfile as root at build time, never by the server. When a code-server release bundles a
 // fixed version, `patch` leaves it alone; drop the pin once no release in use needs it.
 import { spawnSync } from 'node:child_process';
@@ -33,6 +36,17 @@ function kindOf(dir) {
     const name = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name;
     return ['code-server', 'npm'].includes(name) ? name : null;
   } catch { return null; }
+}
+/** The pin of name for a target ("code-server" or "npm"): its own part, if it has one, over the shared fields. */
+export function pinFor(name, kind) {
+  const { [kind]: own, ...pin } = PINS[name];
+  return own ? { ...pin, ...own, major: own.major } : pin;
+}
+/** Whether patch replaces the copy at version v: below the minimum, and the same major version or `major` set. */
+export function replaceable(v, pin) {
+  if (!below(v, pin.min)) return false;
+  if (parse(v)[0] !== parse(pin.version)[0] && !pin.major) throw new Error(`${v}: not the major version of the pin (${pin.version}); pin that one separately`);
+  return true;
 }
 /** The pinned names that apply to dir (a pin's `in`, default code-server only). */
 const pinsFor = (dir) => Object.keys(PINS).filter((n) => (PINS[n].in ?? ['code-server']).includes(kindOf(dir) ?? 'code-server'));
@@ -68,9 +82,10 @@ const isTarget = (dir) => kindOf(dir) !== null;
 
 export function check(dir) {
   const bad = [];
+  const kind = kindOf(dir) ?? 'code-server';
   for (const c of copies(dir)) {
-    const min = PINS[c.name].min;
-    if (below(c.version, min)) bad.push(`${c.name} ${c.version} in ${c.dir} is below ${min} (${PINS[c.name].why})`);
+    const { min, why } = pinFor(c.name, kind);
+    if (below(c.version, min)) bad.push(`${c.name} ${c.version} in ${c.dir} is below ${min} (${why})`);
     else console.log(`ok: ${c.name} ${c.version} in ${c.dir} (at least ${min})`);
   }
   for (const b of bad) console.error(`vulnerable: ${b}`);
@@ -95,10 +110,10 @@ async function tarball(name, pin) {
 
 export async function patch(dir) {
   const fresh = {};
+  const kind = kindOf(dir) ?? 'code-server';
   for (const c of copies(dir)) {
-    const pin = PINS[c.name];
-    if (!below(c.version, pin.min)) continue;
-    if (parse(c.version)[0] !== parse(pin.version)[0]) throw new Error(`${c.name} ${c.version} in ${c.dir}: not the major version of the pin (${pin.version}); pin that one separately`);
+    const pin = pinFor(c.name, kind);
+    try { if (!replaceable(c.version, pin)) continue; } catch (e) { throw new Error(`${c.name} ${c.version} in ${c.dir}: ${e.message.replace(/^[^:]*: /, '')}`); }
     fresh[c.name] ??= await tarball(c.name, pin);
     const to = path.join(dir, c.dir);
     // The package's own files go; a nested node_modules (its private dependencies) stays.
