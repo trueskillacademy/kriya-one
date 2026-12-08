@@ -490,12 +490,12 @@ test('session.start validation: the model and effort against the engines; an unk
   assert.match((await c.next('error')).message, /unknown message type/);
   c.close();
   // The resolver itself.
-  const yes = { claudeSignedIn: () => true, localModels: () => [{ service: 'spark-c', model: 'qwen4' }] };
+  const yes = { claudeSignedIn: () => true, localModels: () => [{ service: 'gpu-box', model: 'qwen4' }] };
   const no = { claudeSignedIn: () => false, localModels: () => [] };
   assert.deepEqual(coach.resolveEngine('sonnet', 'low', yes), { harness: 'claude', model: 'sonnet', effort: 'low' });
   assert.deepEqual(coach.resolveEngine('claude-opus-5-5', 'high', yes), { harness: 'claude', model: 'claude-opus-5-5', effort: 'high' });
-  assert.deepEqual(coach.resolveEngine('qwen4', 'low', yes), { harness: 'local', model: 'qwen4', llmService: 'spark-c', effort: 'low' });
-  assert.deepEqual(coach.resolveEngine('sonnet', 'low', { ...yes, claudeSignedIn: () => false }), { harness: 'local', model: 'qwen4', llmService: 'spark-c', effort: 'low' }, 'no Claude: the local model');
+  assert.deepEqual(coach.resolveEngine('qwen4', 'low', yes), { harness: 'local', model: 'qwen4', llmService: 'gpu-box', effort: 'low' });
+  assert.deepEqual(coach.resolveEngine('sonnet', 'low', { ...yes, claudeSignedIn: () => false }), { harness: 'local', model: 'qwen4', llmService: 'gpu-box', effort: 'low' }, 'no Claude: the local model');
   assert.throws(() => coach.resolveEngine('sonnet', 'low', no), /not signed in/);
 });
 
