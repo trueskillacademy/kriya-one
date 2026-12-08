@@ -7,7 +7,7 @@ import { agentPorts, freePort, panelToken, tmpDir } from './harness.ts';
 
 // SB1 (0.4.16): "a canvas app with a Python backend should just work". The real server, a folder with index.html and a
 // start.sh that runs a tiny Python server on $PORT, shown with canvas_show and used through the canvas proxy the way
-// the panel's frame does (under its canvas token). Also the failures the user saw (Craev CRM, 8 Dec): a blank canvas
+// the panel's frame does (under its canvas token). Also the failures the user saw (a user's CRM app, Dec 2026): a blank canvas
 // when the app didn't start, its log out of the assistant's reach, root-absolute /api/… calls, files only their
 // writer could read, and a localhost URL shown as it was.
 
@@ -162,7 +162,7 @@ test('SB1: $APP_DATA is the item’s own writable folder, kept across versions',
 test('SB1: an app that crashes shows its last log lines on the canvas and to the assistant, not a blank page', async () => {
   const dir = appFolder('crash', {
     'index.html': INDEX,
-    'start.sh': `#!/bin/bash\necho "starting the CRM"\necho "sqlite3.OperationalError: unable to open database file: /shared/craev-crm/data/crm.db" >&2\nexit 1\n`,
+    'start.sh': `#!/bin/bash\necho "starting the CRM"\necho "sqlite3.OperationalError: unable to open database file: /shared/crm-app/data/crm.db" >&2\nexit 1\n`,
   });
   const r = await agent('canvas_show', { title: 'CRM', folder: dir });
   assert.equal(r.status, 200);

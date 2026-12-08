@@ -148,7 +148,7 @@ for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /age
   check "SB1: reading $f is refused in plain words (protected)" bash -c "${J[*]@Q} 'cat $f' 2>&1 | grep -qF 'kriya-jail: reading $f was blocked: it'\''s protected ('"
 done
 check "SB1: the refusal is in the jail's log (a denied file event)" bash -c "docker exec $C grep -q '\"kind\":\"file\"' /agent/state/logs/jail.jsonl"
-check "SB1: writes /shared/<app>/data, a new workspace folder and its home's files" "${J[@]}" 'mkdir -p /shared/craev-crm/data /agent/workspaces/newapp && echo "{}" > /shared/craev-crm/data/crm.json && echo x > /agent/workspaces/newapp/x && echo y >> /home/agent/.cache/sb1 && rm -rf /shared/craev-crm /agent/workspaces/newapp'
+check "SB1: writes /shared/<app>/data, a new workspace folder and its home's files" "${J[@]}" 'mkdir -p /shared/crm-app/data /agent/workspaces/newapp && echo "{}" > /shared/crm-app/data/crm.json && echo x > /agent/workspaces/newapp/x && echo y >> /home/agent/.cache/sb1 && rm -rf /shared/crm-app /agent/workspaces/newapp'
 # shellcheck disable=SC2016 # expanded inside the jail
 check "SB1: packages go to ~/.packages (npm -g prefix, pip --user base)" bash -c "${J[*]@Q} 'echo \$NPM_CONFIG_PREFIX \$PYTHONUSERBASE' | grep -qx '/home/agent/.packages /home/agent/.packages'"
 check "SB1: a canvas app's server (kriya-jail run, only its folder granted as 0.4.15 did) writes /shared/<app>/data" bash -c "docker exec -u agent -w /tmp -e HOME=/home/agent -e UPA_HOME=/agent -e KRIYA_JAIL_RW=/agent/canvas/c1/v1 -e KRIYA_JAIL_NET=full $C /opt/upa/jail/kriya-jail run -- sh -c 'mkdir -p /shared/sb1app/data && echo ok > /shared/sb1app/data/db.json' && docker exec $C grep -q ok /shared/sb1app/data/db.json; docker exec $C rm -rf /shared/sb1app"

@@ -35,7 +35,7 @@ test('SB1: the protected set is written down, each path with its reason', () => 
 test('SB1: refusals in plain words; ordinary paths are not protected', () => {
   assert.match(whyProtected(`${A}/tool-data/web-browser/profile/Default/Cookies`), /browser's profile and cookies/);
   assert.equal(whyProtected(`${A}/workspaces/job2/README`), '');
-  assert.equal(whyProtected('/shared/craev-crm/data/crm.db'), '');
+  assert.equal(whyProtected('/shared/crm-app/data/crm.db'), '');
   assert.equal(whyProtected(`${A}/app-data/c1/x.json`), '');
   assert.match(explainLine(`sqlite3.OperationalError: unable to open database file: Permission denied: '${A}/state/crm.db'`), /it's protected \(Kriya's state: the session tokens and approvals\)/);
   assert.match(explainLine("cat: /home/agent/.codex/auth.json: Permission denied"), /^kriya-jail: reading \/home\/agent\/\.codex\/auth\.json was blocked: it's protected \(Codex's sign-in\)/);

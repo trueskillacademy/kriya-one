@@ -6,7 +6,7 @@ import { getBrowser } from './review.ts';
 import { newId, store } from './store.ts';
 
 // SB1 (0.4.16): the assistant can't see its own canvas (it's behind the Kriya sign-in) and couldn't read a canvas
-// app's log, so every try needed the user to look and report back (the Craev CRM, 8 Dec). canvas_check loads an item
+// app's log, so every try needed the user to look and report back (a user's CRM app, Dec 2026). canvas_check loads an item
 // the way the user's panel does (this server's own browser, signed in), and says what is on it: its text, whether it
 // is blank, the script errors and failed requests, a screenshot, and for an app (start.sh) whether it runs and its log.
 
