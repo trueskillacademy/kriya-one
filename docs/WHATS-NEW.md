@@ -10,6 +10,25 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.16 (2026-12-08)
+
+> Canvas apps with a Python or Node backend work on the first try: they save where you ask, the assistant checks the canvas itself before saying it's done, and a failure shows its error on the canvas instead of a blank page.
+
+### Workers & engines
+
+- **Canvas apps with a backend work on the first try**: the assistant builds a folder with a web page and a small
+  server, checks it, and shows it; the app saves its data where you ask (for example a shared folder).
+- **The assistant sees its own canvas**: it checks an item as you see it (text, errors, a screenshot) before telling
+  you it is done.
+- **No more blank canvas**: an app that fails to start shows its error and its last log lines on the canvas, and the
+  assistant gets the same.
+
+### Security
+
+- **Commands may work anywhere in the container except a protected set** (sign-ins, Kriya's secrets and settings,
+  the vault, browser cookies, the assistant's instructions), and a refused file is now explained in plain words in
+  the chat.
+
 ## 0.4.15 (2026-12-08)
 
 > See how each worker did its job ("How it was done" and the Transcript, for every engine), where every worker runs (the Fleet map), workers that learn from earlier workers, deletes only with your approval, and Kriya Host that updates itself.

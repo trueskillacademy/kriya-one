@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.4.16 (2026-12-08)
+
+Canvas apps with a backend work on the first try and never fail silently: an app's server can save where you ask
+(for example /shared), the assistant checks its canvas itself before it says done, and a refused file or a failed
+start is said in plain words, on the canvas and in the chat.
+
+### Canvas
+
+- **An app with a backend** (a folder with `index.html` and `start.sh`): `canvas_show` starts it, asks it for its page
+  and answers whether it works, or the error and the last lines of its log. A broken app shows that error page on the
+  canvas (light and dark) instead of a blank one. Each app gets its own data folder (`$APP_DATA`, kept across
+  versions).
+- **The assistant can see its canvas**: the new `canvas_check` loads an item as you see it and reports its text,
+  whether it is blank, script errors, failed requests, screenshots (light and dark) and the app's log.
+- **A page's `/api/...` calls reach its own app** (they used to reach Kriya's server), and files the assistant wrote
+  only for itself (mode 600) no longer leave the page blank.
+- In the container, `canvas_show` of a `http://localhost…` address is refused with how to show a local app instead;
+  `https://` sites are shown as before.
+- The recipe is in the assistant's instructions and a new built-in skill, `canvas-app`.
+
+### Security
+
+- **The command jail inside the container**: commands and canvas apps may now read and write anywhere in the
+  container except a protected set: the engines' sign-ins and programs, Kriya's settings, secrets, session tokens
+  and state, the vault, the browser profile and cookies, the assistant's instructions, skills and memory, shell start
+  files and git settings. `docs/kriya-one/COMMAND-JAIL.md` lists each path and why. A refusal is now said in plain
+  words ("writing to … was blocked: it's protected (…)"), logged, and posted in the chat. `npm -g` and
+  `pip install --user` go to `~/.packages`. Network rules and Kriya Host (your machines) are unchanged.
+
 ## 0.4.15 (2026-12-08)
 
 Workers you can follow and that learn: "How it was done" and the Transcript for every engine and for workers on your

@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.15](https://img.shields.io/badge/version-0.4.15-informational)](CHANGELOG.md)
+[![Version 0.4.16](https://img.shields.io/badge/version-0.4.16-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,16 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.15
+## What's new in 0.4.16
 
-- **How it was done**: ⋯ → Workers → a worker opens a timeline of the steps it took (files read and written, commands, servers started, screenshots, commits), with denied and failed steps marked, the time and the cost. Copy as text copies it. The **Transcript** shows its whole session read-only, with secrets redacted.
-- **For every engine and on your machines**: both work for workers on Claude Code, Codex, Antigravity, OpenCode, Pi, Qwen Code and local models, and for host workers on the machines you joined with Kriya Host.
-- **The Fleet map** (⋯ → Workers → Fleet map): where every live worker runs, on Kriya One and on your machines, with its engine, model and running time.
-- **Workers learn from earlier workers**: a worker can leave short notes (gotchas, tool tips) and a new worker gets up to 5 that fit its task. ⋯ → Memory → Learnings lists them with Pin, Hide and Delete; Settings → Assistant → Workers sets how many (1 to 5) or turns them off.
-- **A worker's task, checks and result are shown formatted**, a finished worker has no Stop, and its result is redacted like its transcript.
-- **Each worker has its own localhost ports** (`$PORT`), so two workers' test servers no longer collide, and a worker can stop the servers it started; what it leaves running is ended when it finishes.
-- **Workers get only the tools their kind of job needs** (Settings → Assistant → Engines → Workers use by default), their browser screenshots come back inline, and coding workers check their pages in Web DevTools when it is on.
+- **Canvas apps with a backend work on the first try**: the assistant builds a folder with a web page and a small server, checks it, and shows it; the app saves its data where you ask (for example a shared folder).
+- **The assistant sees its own canvas**: it checks an item as you see it (text, errors, a screenshot) before telling you it is done.
+- **No more blank canvas**: an app that fails to start shows its error and its last log lines on the canvas, and the assistant gets the same.
+- **Commands may work anywhere in the container except a protected set** (sign-ins, Kriya's secrets and settings, the vault, browser cookies, the assistant's instructions), and a refused file is now explained in plain words in the chat.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.15 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.15) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.16 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.16) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
