@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**0.4.17-dev.1** (dev build, 2026-12-08; not published). 0.4.16 plus the **Meeting Coach** (MC1): a Mac app pairs
+with a 6-digit code (Settings → Meeting Coach → Pair a Mac) and gets a coach device token that opens only
+`/api/coach/ws`; during a session it sends de-identified lines and a long-running coach worker answers with up to 3
+short nudges (what to ask, which technique), grounded in a **context pack** (Settings → Context packs). Paired Macs
+can be revoked at once; repeated pushes are acknowledged and ignored. Details: docs/kriya-one/MEETING-COACH.md.
+
 ## 0.4.16 (2026-12-08)
 
 Canvas apps with a backend work on the first try and never fail silently: an app's server can save where you ask
