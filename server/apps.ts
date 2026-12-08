@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { apiUrl, paths } from './config.ts';
 import { jailBin, jailStatus } from './jail.ts';
+import { explainText } from './jaildeny.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
@@ -22,6 +23,7 @@ interface App {
   proc: ChildProcess;
   ready: Promise<void>;
   exited: boolean;
+  code?: number | null;
   /** Last request (ms), and requests still open through the proxy (a stream counts until it closes). */
   lastUsed: number;
   open: number;
@@ -41,6 +43,44 @@ function freePort(): Promise<number> {
   });
 }
 
+/** An app that didn't start: what happened and the last lines of its log (explained: jaildeny.ts). */
+export class AppError extends Error {
+  readonly log: string;
+  constructor(message: string, log: string) {
+    super(message);
+    this.log = log;
+  }
+}
+
+/** How long an app gets to listen on $PORT (UPA_APP_START_S, default 20 s). */
+const startMs = () => Math.max(1, Number(process.env.UPA_APP_START_S) || 20) * 1000;
+
+export const appLogFile = (key: string) => path.join(paths.logs, `${key.replace(/[^\w.-]/g, '_')}.log`);
+const START_MARK = '---- kriya: start.sh started';
+
+/**
+ * The last lines of an app's log since its latest start (SB1: shown on the canvas and to the assistant instead of a
+ * blank page), with kriya-jail's plain words after a refused path.
+ */
+export function appLogTail(key: string, lines = 40): string {
+  let text = '';
+  try {
+    const f = appLogFile(key);
+    const size = fs.statSync(f).size;
+    const fd = fs.openSync(f, 'r');
+    const len = Math.min(size, 64 * 1024);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    fs.closeSync(fd);
+    text = buf.toString('utf8');
+  } catch {
+    return '';
+  }
+  const i = text.lastIndexOf(START_MARK);
+  if (i >= 0) text = text.slice(text.indexOf('\n', i) + 1);
+  return explainText(text.trimEnd().split('\n').slice(-lines).join('\n'));
+}
+
 async function waitForPort(port: number, app: App, timeoutMs: number) {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until && !app.exited) {
@@ -51,7 +91,14 @@ async function waitForPort(port: number, app: App, timeoutMs: number) {
     if (ok) return;
     await sleep(200);
   }
-  throw new Error(app.exited ? `${app.key} exited on start (see state/logs/${app.key}.log)` : `${app.key} did not listen on $PORT within ${timeoutMs / 1000}s`);
+  const exited = app.exited;
+  if (!exited) stopApp(app.key);
+  // The log needs a moment after the exit to have the last lines.
+  await sleep(100);
+  throw new AppError(
+    exited ? `the app's start.sh exited on start${app.code != null ? ` (exit code ${app.code})` : ''} before listening on $PORT` : `the app did not listen on $PORT within ${timeoutMs / 1000}s (start.sh stopped)`,
+    appLogTail(app.key),
+  );
 }
 
 /** Start (once) the backend for `key` and return its port. */
@@ -74,7 +121,8 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   }
   const port = await freePort();
   fs.mkdirSync(paths.logs, { recursive: true });
-  const log = fs.openSync(path.join(paths.logs, `${key.replace(/[^\w.-]/g, '_')}.log`), 'a');
+  const log = fs.openSync(appLogFile(key), 'a');
+  fs.writeSync(log, `${START_MARK} ${new Date().toISOString()} (PORT=${port})\n`);
   // The scrubbed environment (no platform secrets) plus UPA_TOOL_ENV; a tool's backend also gets its own secrets.
   // It runs as the session user (safeenv.asSessionUser), like the code that wrote it.
   // `hidden` (settings a caller wants kept off the command line) is kept apart from UPA_TOOL_ENV only by name: it
@@ -100,15 +148,54 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     detached: true,
   });
   const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0 };
-  proc.on('exit', () => {
+  proc.on('exit', (code) => {
     app.exited = true;
+    app.code = code;
     fs.closeSync(log);
   });
-  app.ready = waitForPort(port, app, 20_000);
+  app.ready = waitForPort(port, app, startMs());
+  app.ready.catch(() => {});
   apps.set(key, app);
   idleSweep();
   await app.ready;
   return port;
+}
+
+export interface AppCheck {
+  ok: boolean;
+  /** The HTTP status of the probe (0: no answer). */
+  status: number;
+  error?: string;
+  /** The last lines of its log since this start. */
+  log: string;
+}
+
+/**
+ * SB1 "check before you show it": start the app (or use the running one) and ask it for `probe` (its page) as the
+ * canvas will: ok when it answers below 400 with something in the body. Otherwise why, with its log.
+ */
+export async function checkApp(key: string, start: () => Promise<number>, probe = '/'): Promise<AppCheck> {
+  let port: number;
+  try {
+    port = await start();
+  } catch (e) {
+    return { ok: false, status: 0, error: (e as Error).message, log: e instanceof AppError ? e.log : appLogTail(key) };
+  }
+  const r = await new Promise<{ status: number; body: string; error?: string }>((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: probe, headers: { accept: 'text/html,*/*', 'sec-fetch-dest': 'iframe' }, timeout: 10_000 }, (res) => {
+      let body = '';
+      res.on('data', (d: Buffer) => body.length < 65536 && (body += d.toString()));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on('timeout', () => req.destroy(new Error('no answer within 10 s')));
+    req.on('error', (e) => resolve({ status: 0, body: '', error: e.message }));
+  });
+  await sleep(50);
+  const log = appLogTail(key);
+  if (r.error) return { ok: false, status: 0, error: `the app listens on $PORT but didn't answer: ${r.error}`, log };
+  if (r.status >= 400) return { ok: false, status: r.status, error: `the app answered ${r.status} for ${probe}`, log };
+  if (!r.body.trim()) return { ok: false, status: r.status, error: `the app answered ${r.status} for ${probe} with an empty page`, log };
+  return { ok: true, status: r.status, log };
 }
 
 export function stopApp(key: string) {
@@ -171,18 +258,62 @@ function track(port: number, closed: { once(e: 'close', f: () => void): unknown 
  * Forward the request to the app at `port`, with `upstreamPath` as its path. `keepHost`: the Host header as the browser
  * sent it (an app that checks a WebSocket's Origin against it: code-server), else the app's own address.
  */
-export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port: number, upstreamPath: string, keepHost = false) {
+export interface ProxyOptions {
+  /** SB1: the app's own HTML pages, changed on the way (the canvas bridge, so root-relative URLs stay in its scope). */
+  html?: (html: string) => string;
+  /** SB1: a page the user sees instead of an app's error (a navigation answered 5xx or not at all): its log. */
+  errorPage?: (status: number, detail: string) => string;
+}
+
+/** A request for a page (the frame's navigation), not a fetch: the user sees what it gets. */
+export const isNavigation = (req: http.IncomingMessage) => {
+  const dest = String(req.headers['sec-fetch-dest'] ?? '');
+  return dest === 'document' || dest === 'iframe' || (!dest && /text\/html/.test(String(req.headers.accept ?? '')));
+};
+
+export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port: number, upstreamPath: string, keepHost = false, opts: ProxyOptions = {}) {
   track(port, res);
   const headers = keepHost ? { ...req.headers } : { ...req.headers, host: `127.0.0.1:${port}` };
+  const nav = isNavigation(req);
+  // Its HTML whole (to change it), so not compressed.
+  if (opts.html) delete headers['accept-encoding'];
   const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers }, (r) => {
     // A policy set by the route (http.ts: csp.ts) stays, whatever the app sends: both then apply.
     const ours = res.getHeader('content-security-policy');
     const theirs = r.headers['content-security-policy'];
     if (ours && theirs) r.headers['content-security-policy'] = [String(ours), ...[theirs].flat()] as unknown as string;
-    res.writeHead(r.statusCode ?? 502, r.headers);
+    const status = r.statusCode ?? 502;
+    const html = /^text\/html/i.test(String(r.headers['content-type'] ?? '')) && !r.headers['content-encoding'];
+    const failed = opts.errorPage && nav && status >= 500;
+    if ((opts.html && html && status < 300) || failed) {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      r.on('data', (d: Buffer) => {
+        size += d.length;
+        if (size <= 8 * 1024 * 1024) chunks.push(d);
+      });
+      r.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        if (failed) {
+          res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          return void res.end(opts.errorPage!(status, body.trim() ? body.slice(0, 2000) : `the app answered ${status} with an empty page`));
+        }
+        const out = Buffer.from(opts.html!(body));
+        const h = { ...r.headers, 'content-length': String(out.length) };
+        delete h['transfer-encoding'];
+        res.writeHead(status, h);
+        res.end(out);
+      });
+      return;
+    }
+    res.writeHead(status, r.headers);
     r.pipe(res);
   });
   up.on('error', (e) => {
+    if (opts.errorPage && nav && !res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return void res.end(opts.errorPage(502, `the app didn't answer: ${e.message}`));
+    }
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' });
     res.end(`app unavailable: ${e.message}`);
   });

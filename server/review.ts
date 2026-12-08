@@ -177,7 +177,7 @@ function chromiumPath(): string | undefined {
   return undefined; // playwright-core's own (PLAYWRIGHT_BROWSERS_PATH)
 }
 
-async function getBrowser(): Promise<Browser> {
+export async function getBrowser(): Promise<Browser> {
   if (idleT) clearTimeout(idleT);
   // Close it again after two quiet minutes: reviews come in bursts.
   idleT = setTimeout(() => closeReviewBrowser(), 120_000);

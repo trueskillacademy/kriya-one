@@ -67,7 +67,9 @@ test("app backends: a user tool's and a canvas item's run in the jail; Kriya's b
   assert.deepEqual(jail.jailedCommand('bash', ['start.sh'], ON), { cmd: '/opt/upa/jail/kriya-jail', args: ['run', '--', 'bash', 'start.sh'] });
   assert.deepEqual(jail.jailedCommand('bash', ['start.sh'], OFF), { cmd: 'bash', args: ['start.sh'] });
   const http = fs.readFileSync(path.join(REPO, 'server', 'http.ts'), 'utf8');
-  assert.match(http, /ensureApp\(`canvas-[^\n]*\{ rw: \[v\.dir\] \}\)/);
+  // SB1 (0.4.16): the canvas route starts the app through canvas.startCanvasApp, still jailed (its folder + $APP_DATA).
+  assert.match(http, /canvas\.startCanvasApp\(id, n\)/);
+  assert.match(fs.readFileSync(path.join(REPO, 'server', 'canvas.ts'), 'utf8'), /ensureApp\(appKey\(id, n\)[^\n]*\{ rw: \[v\.dir, data\] \}\)/);
   assert.match(http, /ensureApp\(`tool-[^\n]*userToolJail\(tool\)\)/);
 });
 

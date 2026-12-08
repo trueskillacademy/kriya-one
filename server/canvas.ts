@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { marked } from 'marked';
 import { bus } from './bus.ts';
@@ -11,6 +12,7 @@ import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type
 import { getTool } from './tools.ts';
 import { checkFrame } from './framecheck.ts';
 import { outsideOrigins } from './csp.ts';
+import { appLogFile, appLogTail, checkApp, ensureApp, type AppCheck } from './apps.ts';
 
 // The right pane: items (pages the master wrote, tool apps, URLs), each with versions, a shared JSON state and
 // at most one pending approval.
@@ -118,6 +120,8 @@ export function showPage(a: ShowArgs) {
   if (outside.length) v.outside = outside;
 
   if (a.url) {
+    const local = localUrlProblem(a.url);
+    if (local) throw new CanvasError(local);
     v.url = a.url;
   } else {
     fs.mkdirSync(dir, { recursive: true });
@@ -140,6 +144,9 @@ export function showPage(a: ShowArgs) {
       if (!fs.existsSync(path.join(src, 'index.html')) && !fs.existsSync(path.join(src, 'start.sh')))
         throw new CanvasError(`${src} needs an index.html (or a start.sh that serves on $PORT)`);
       fs.cpSync(src, dir, { recursive: true, filter: (p) => !/(^|\/)(node_modules|\.git)(\/|$)/.test(path.relative(src, p)) });
+      // SB1: files the assistant wrote for itself only (0600: the CRM's blank v2–v5) are readable by the app, which
+      // runs as the session user, and by the server: the copy is the group's (agent) to read and write.
+      shareTree(dir);
       v.backend = fs.existsSync(path.join(dir, 'start.sh'));
       v.source = src;
       v.entry = 'index.html';
@@ -168,6 +175,143 @@ export function showPage(a: ShowArgs) {
   // In review mode a focused item is what the user now reviews full screen.
   const reviewing = store.state.canvas.review?.on && store.state.canvas.focus === item.id;
   return { item_id: item.id, version: n, url: itemUrl(item), ...(reviewing ? { review_mode: true } : {}) };
+}
+
+/** The group (agent: the server and the session user) may read and write the copy; what its owner may run, too. */
+export function shareTree(root: string) {
+  const walk = (p: string) => {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    try {
+      if (st.isDirectory()) fs.chmodSync(p, (st.mode & 0o7777) | 0o2770);
+      else fs.chmodSync(p, (st.mode & 0o7777) | 0o660 | (st.mode & 0o100 ? 0o010 : 0));
+    } catch {
+      /* not ours to change: left as it is */
+    }
+    if (st.isDirectory()) for (const e of fs.readdirSync(p)) walk(path.join(p, e));
+  };
+  walk(root);
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '0.0.0.0', '[::1]', '[::]', '::1', 'ip6-localhost']);
+
+/**
+ * SB1: canvas_show with a URL of this container's own server (http://localhost:8000, 127.0.0.1, 0.0.0.0, its host
+ * name): the user's browser can't reach it (a blank canvas). Kriya serves such an app itself: a folder with start.sh.
+ * The refusal says how; null for any other URL (https sites, the panel's own paths).
+ */
+export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  // Only in Kriya One's container: Kriya on the user's own machine shares its localhost with their browser.
+  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (env.KRIYA_ONE_CONTAINER === '1' ? 'refuse' : 'allow');
+  if (mode !== 'refuse') return null;
+  let host = '';
+  try {
+    const u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `http://${url}`);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (url.startsWith('/')) return null;
+    host = u.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const own = [os.hostname().toLowerCase(), ...Object.values(os.networkInterfaces()).flat().map((i) => i?.address?.toLowerCase() ?? '')].filter(Boolean);
+  if (!(LOCAL_HOSTS.has(host) || host.endsWith('.localhost') || /^127\./.test(host) || /^\[?::ffff:127\./.test(host) || own.includes(host.replace(/^\[|\]$/g, '')))) return null;
+  return (
+    `canvas_show refused ${url}: that is a server inside Kriya's container, which the user's browser can't reach (the canvas would be blank). ` +
+    'Show it the Kriya way: a folder with index.html and a start.sh that starts your server on $PORT (for example `exec python3 server.py`, listening on 127.0.0.1:$PORT), ' +
+    'then canvas_show({title, folder: "/that/folder"}). Kriya starts it, serves it on the canvas through its proxy and checks it answers; keep its data in $APP_DATA or /shared/<app>/. ' +
+    'In the page, fetch with relative paths (fetch(\'api/items\')). Details: the canvas-app skill.'
+  );
+}
+
+// ---- canvas apps (a version with start.sh): its data folder, start, check, error page ----
+
+/** The item's own data folder ($APP_DATA): kept across versions, writable by the app. */
+export function appDataDir(id: string): string {
+  const d = path.join(paths.home, 'app-data', id);
+  if (!fs.existsSync(d)) {
+    fs.mkdirSync(d, { recursive: true });
+    try {
+      fs.chmodSync(path.dirname(d), 0o2775);
+      fs.chmodSync(d, 0o2775);
+    } catch {
+      /* best effort */
+    }
+  }
+  return d;
+}
+
+export const appKey = (id: string, n: number) => `canvas-${id}-v${n}`;
+
+/** Start (once) the backend of item `id` version `n` and return its port. */
+export function startCanvasApp(id: string, n: number): Promise<number> {
+  const v = versionDir(id, n);
+  if (!v?.backend) throw new CanvasError(`${id} v${n} has no start.sh`);
+  const data = appDataDir(id);
+  return ensureApp(appKey(id, n), path.join(v.dir, 'start.sh'), { UPA_ITEM: id, UPA_BASE: `/canvas/${id}/v${n}/`, APP_DATA: data }, {}, { rw: [v.dir, data] });
+}
+
+export interface CanvasAppStatus extends AppCheck {
+  app_data: string;
+  log_file: string;
+}
+
+/** Start and ask the app as the canvas will (apps.ts checkApp): ok, or why and its log. */
+export async function checkCanvasApp(id: string, n: number): Promise<CanvasAppStatus> {
+  const r = await checkApp(appKey(id, n), () => startCanvasApp(id, n));
+  return { ...r, app_data: appDataDir(id), log_file: appLogFile(appKey(id, n)) };
+}
+
+/** canvas_show for the agent: as showPage, and an app (start.sh) is started and checked before the answer. */
+export async function showPageChecked(a: ShowArgs) {
+  const r = showPage(a);
+  const item = getItem(r.item_id);
+  const v = item.versions.find((x) => x.n === r.version)!;
+  if (!v.backend) return r;
+  const app = await checkCanvasApp(item.id, v.n);
+  if (app.ok) return { ...r, app };
+  return {
+    ...r,
+    app,
+    warning:
+      `The app is NOT working yet, so the canvas shows its error and log instead of the page: ${app.error}. ` +
+      'Read the log above, fix the cause in your folder, then canvas_show again with item_id (a new version). Don\'t tell the user it is done until canvas_show (or canvas_check) says ok.',
+  };
+}
+
+/** The page the canvas shows for an app that isn't working: what happened and its log (light and dark). */
+export function appErrorPage(title: string, status: number, error: string, log: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}: not running</title>
+<style>:root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--mute:#6b6b70;--line:#e3e3e8;--code:#f4f4f6;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--mute:#9a9aa3;--line:#2c2c33;--code:#202027;--bad:#ff8a80}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:900px;margin:0 auto;padding:28px 22px}
+h1{font-size:1.25em;margin:0 0 6px;color:var(--bad)}p{margin:6px 0;color:var(--mute)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 ui-monospace,Menlo,monospace;color:var(--fg)}</style>
+</head><body><main><h1>${escapeHtml(title)} isn't running (${status})</h1><p>${escapeHtml(error)}</p>
+<p>The app's last log lines${log ? '' : ' (empty)'}:</p><pre>${escapeHtml(log || '(no output)')}</pre>
+<p>The assistant sees the same with canvas_check; ask it to fix the app.</p></main></body></html>`;
+}
+
+/** The error page of item `id` v`n` for this failure, with the log since its start. */
+export function canvasAppErrorPage(id: string, n: number, status: number, error: string, log?: string) {
+  const item = store.state.canvas.items.find((i) => i.id === id);
+  return appErrorPage(item?.title ?? id, status, error, log ?? appLogTail(appKey(id, n)));
+}
+
+/**
+ * SB1: a root-absolute path a canvas app's page asked for (fetch('/api/items'), the CRM's v1), outside its own
+ * /canvas/<id>/v<n>/: the same path of its current version's app, when that version has one. null otherwise.
+ */
+export function appRoute(id: string, p: string): string | null {
+  if (!p.startsWith('/') || p.startsWith('/_c/') || p.startsWith('/canvas/') || p.startsWith('/_upa/')) return null;
+  const item = store.state.canvas.items.find((i) => i.id === id);
+  const v = item?.versions.find((x) => x.n === item.current);
+  if (!item || !v?.backend || !v.dir) return null;
+  return `/canvas/${id}/v${v.n}${p}`;
 }
 
 /** A URL the site won't let be framed: kept on the version, so the panels show the fallback card (framecheck.ts). */

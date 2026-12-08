@@ -194,11 +194,35 @@ export const VERBS: Record<string, Verb> = {
     },
   },
   canvas_show: {
-    description: 'Show a page on the canvas: give exactly one of html, markdown, file, folder or url. Returns item_id, version and url. Pass item_id to publish a new version of the same item.',
+    description:
+      'Show a page on the canvas: give exactly one of html, markdown, file, folder or url. Returns item_id, version and url. Pass item_id to publish a new version of the same item. ' +
+      'An app with a backend: a folder with index.html and start.sh (its server on $PORT; data in $APP_DATA or /shared/<app>/; relative fetch paths): Kriya starts it, serves it through the canvas proxy and checks it first: the answer has app.ok, and when it is false the error and app.log (fix it and show it again; never tell the user it is done then). ' +
+      'A url of a server in this container (http://localhost:…, 127.0.0.1) is refused: the user\'s browser can\'t reach it; use folder + start.sh. Skill: canvas-app.',
     input: show,
     roles: masterOnly,
     forTools: true,
-    run: (a) => canvas.showPage(a),
+    run: async (a) => {
+      try {
+        return await canvas.showPageChecked(a);
+      } catch (e) {
+        throw e instanceof canvas.CanvasError ? new VerbError(e.message, 400) : e;
+      }
+    },
+  },
+  canvas_check: {
+    description:
+      'Look at a canvas item the way the user sees it (the server\'s own browser, signed in): ok, the page\'s text, blank or not, script errors, failed requests, a screenshot (a PNG path; dark: also a dark-mode one) and, for an app (start.sh), whether it runs and the last lines of its log (app.log). ' +
+      'Use it after canvas_show and before telling the user it is done, and whenever the user says the canvas is blank or broken. item_id: default the focused item.',
+    input: { item_id: z.string().optional(), screenshot: z.boolean().optional().describe('default true'), dark: z.boolean().optional().describe('also a dark-mode screenshot') },
+    roles: everyone,
+    run: async (a) => {
+      const { checkItem } = await import('./canvascheck.ts');
+      try {
+        return await checkItem(a);
+      } catch (e) {
+        throw e instanceof canvas.CanvasError ? new VerbError(e.message, 400) : e;
+      }
+    },
   },
   canvas_open_tool: {
     description: "Open a tool's app on the canvas with an initial JSON state (or replace the state of an existing tool item, in place: a tool item has one live version).",

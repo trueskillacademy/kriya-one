@@ -120,6 +120,10 @@ export function allows(scope: Scope, p: string, method: string): boolean {
   return (TOOL_ROUTES[scope.slug] ?? []).some((r) => r.test(p));
 }
 
+let appRoute: ((item: string, p: string) => string | null) | null = null;
+/** Where a canvas app's root-absolute request goes (canvas.ts appRoute; set by http.ts, canvas.ts isn't imported here). */
+export const setAppRoute = (f: typeof appRoute) => void (appRoute = f);
+
 export type Entered<V> = { token: string; grant: Grant<V>; rest: string } | { error: number; message: string } | null;
 
 /**
@@ -150,7 +154,12 @@ export async function enter<V>(req: http.IncomingMessage, res: http.ServerRespon
   } catch {
     return { error: 400, message: 'bad path' };
   }
-  if (!allows(grant.scope, m[2], req.method ?? 'GET')) return { error: 403, message: 'outside this page’s canvas scope' };
+  if (!allows(grant.scope, m[2], req.method ?? 'GET')) {
+    // SB1: a canvas app's page calling its server at the root (fetch('/api/items')): that app's same path, not Kriya's.
+    const alt = grant.scope.kind === 'canvas' && grant.scope.item ? appRoute?.(grant.scope.item, m[2]) : null;
+    if (alt) return { token: m[1], grant, rest: alt + url.search };
+    return { error: 403, message: 'outside this page’s canvas scope' };
+  }
   return { token: m[1], grant, rest };
 }
 

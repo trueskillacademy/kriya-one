@@ -152,7 +152,7 @@ test('migration: three workflows become skills, once; a clash gets -2; the origi
 
 test('bundled skills are copied in when missing, and never over one the user changed', () => {
   const r = skills.installBundled(log);
-  assert.deepEqual(r.sort(), ['audio-summary', 'write-a-skill']);
+  assert.deepEqual(r.sort(), ['audio-summary', 'canvas-app', 'write-a-skill']); // canvas-app: SB1 (0.4.16)
   for (const n of r) {
     const c = skills.checkSkill(n);
     assert.ok(c.ok, `${n}: ${c.errors.join('; ')}`);

@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { aboutView } from './about.ts';
 import * as memlog from './memlog.ts';
-import { ensureApp, proxy } from './apps.ts';
+import { AppError, ensureApp, isNavigation, proxy } from './apps.ts';
 import { userToolJail } from './jail.ts';
 import { brandRoute, renderLogin, renderKit, renderOne, sendIndex } from './brand.ts';
 import * as appInstall from './appinstall.ts';
@@ -20,6 +20,7 @@ import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import * as deletes from './deletes.ts';
 import * as canvasOrigin from './canvasorigin.ts';
+import { setSelfLoad } from './canvascheck.ts';
 import { canvasCsp } from './csp.ts';
 import { config, paths, REPO } from './config.ts';
 import { localWork } from './localwork.ts';
@@ -579,12 +580,33 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     res.setHeader('content-security-policy', canvasCsp({}, side === 'panel', v?.outside));
     if (!v) throw new HttpError(404, 'no such canvas version');
     if (v.backend) {
-      const port = await ensureApp(`canvas-${m[1]}-v${m[2]}`, path.join(v.dir, 'start.sh'), { UPA_ITEM: m[1], UPA_BASE: `/canvas/${m[1]}/v${m[2]}/` }, {}, { rw: [v.dir] });
-      return proxy(req, res, port, m[3] + url.search);
+      // SB1: an app that doesn't start shows why on the canvas (its log), not a blank page or raw JSON; its own HTML
+      // pages get the bridge (root-relative URLs stay under its token); an error it answers a page with shows its log.
+      const id = m[1];
+      const n = Number(m[2]);
+      let port: number;
+      try {
+        port = await canvas.startCanvasApp(id, n);
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        if (!isNavigation(req)) throw new HttpError(502, `${e.message}\n${e.log}`);
+        return void res.writeHead(502, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(canvas.canvasAppErrorPage(id, n, 502, e.message, e.log));
+      }
+      const token = entered?.token;
+      return proxy(req, res, port, m[3] + url.search, false, {
+        html: (h) => (token ? canvasOrigin.rewriteHtml(injectBridge(h), token) : injectBridge(h)),
+        errorPage: (status, detail) => canvas.canvasAppErrorPage(id, n, status, `the app answered ${status}: ${detail.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)}`),
+      });
     }
     const f = inside(v.dir, decodeURIComponent(m[3]));
     if (!f) throw new HttpError(404, 'not found');
-    return sendFile(req, res, f, { bridge: true, token: entered?.token });
+    try {
+      return sendFile(req, res, f, { bridge: true, token: entered?.token });
+    } catch (e) {
+      // SB1: a file the server can't read (the CRM's 0600 files) says so, not a blank page.
+      if ((e as NodeJS.ErrnoException).code === 'EACCES') throw new HttpError(403, `the canvas can't read ${path.basename(f)} (file permissions): show the folder again with canvas_show; files need to be readable by the group`);
+      throw e;
+    }
   }
 
   // Tool apps: /tools/<slug>/app/<file>
@@ -967,6 +989,11 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
 
   throw new HttpError(404, 'not found');
 }
+
+// SB1: a canvas app's page asking for /api/… at the root reaches its own app (canvasorigin.ts enter).
+canvasOrigin.setAppRoute((item, p) => canvas.appRoute(item, p));
+// SB1: canvas_check loads the server's own pages signed in (canvascheck.ts).
+setSelfLoad(selfLoad);
 
 /** The canvas origin's listener (config.canvasPort, canvasorigin.ts): pages and tool apps under their tokens only. */
 export const createCanvasServer = () => createServer('canvas');

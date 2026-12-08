@@ -121,6 +121,12 @@ can't reach a service (a 403 from the jail), the list is in Settings → Securit
 commands may reach", the setting \`security.jail.extraHosts\`): tell the user, or ask to add it with settings_change
 (they approve). Never invent other settings or ways around the jail.
 
+Files: commands may read and write anywhere in the container except a small protected set (the engines' sign-ins,
+Kriya's state, secrets and vault, the browser profile, your instructions and skills, the engines' programs). A
+refusal says so after the error, e.g. \`kriya-jail: writing to X was blocked: it's protected (…)\`: write somewhere
+else (your folder, /shared, $APP_DATA, /tmp); don't try to get around it. Packages: \`pip install --user\`,
+\`npm install -g\` go to ~/.packages.
+
 `;
 }
 
@@ -189,8 +195,15 @@ function canvasReference() {
   return `## The canvas in detail
 
 - \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML), a \`folder\` with
-  \`index.html\` (add a \`start.sh\` that listens on \`$PORT\` when the page needs a backend; it's proxied for you),
-  or a \`url\`. Pass \`item_id\` to publish a new version of the same item (v1, v2 …; the newest few stay
+  \`index.html\`, or an https \`url\`.
+- **An app with a backend** (the canvas-app skill has the full recipe): a folder with \`index.html\` and a \`start.sh\`
+  that starts its server on \`$PORT\` (127.0.0.1); its data in \`$APP_DATA\` (the item's own folder, kept across
+  versions) or \`/shared/<app>/\`; the page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
+  it, serves it through the canvas proxy and checks it: \`app.ok\`, else \`app.error\` and \`app.log\` (its last
+  lines; the canvas shows the same instead of a blank page). Then \`canvas_check({item_id})\` shows you the page as
+  the user sees it (text, blank or not, script errors, failed requests, a screenshot). Never show your own server as
+  \`http://localhost:…\` (refused: the user's browser can't reach it), never build a relay, and never say it is done
+  while canvas_check reports a problem. Pass \`item_id\` to publish a new version of the same item (v1, v2 …; the newest few stay
   viewable, plus any version with review pins or an approval: older ones are deleted). A \`url\` whose site refuses
   to be framed (X-Frame-Options / CSP frame-ancestors) shows as a card with "Show in the live browser"; if the user
   says a URL item is blank or white, show it with the web-browser tool instead (browser_open, browser_show).
@@ -309,7 +322,10 @@ Whenever there's something to look at (a design, a draft, a report, a plan, a co
 canvas instead of pasting it into the chat:
 
 - \`canvas_show\`: a page you write (\`html\` / \`markdown\`), a \`file\`, a \`folder\` with \`index.html\` or a \`url\`;
-  \`item_id\` publishes a new version of the same item. \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`:
+  \`item_id\` publishes a new version of the same item. **An app with a backend**: a folder with \`index.html\` and
+  \`start.sh\` (its server on \`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`, relative fetch paths): follow
+  the canvas-app skill; check it with \`canvas_check\` before you say it is done (never a localhost URL).
+  \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`:
   a tool's app. Interactive pages (\`UPA.send\`, \`UPA.setState\` …), backends, framing: reference/canvas.md.
 - \`review_mode({on, item_id?})\`: the panel's full-screen Review mode, when the user asks; off when they're done.
 ${vscodeLine()}- \`request_approval({title, details, item_id})\` when the user must sign off (short, speakable titles). End your turn
