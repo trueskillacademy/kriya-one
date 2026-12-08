@@ -240,7 +240,7 @@ it); the copyright file is authoritative.
 | `libelf1t64` | 0.190-1.1ubuntu0.2 | `elfutils` | 0.190-1.1ubuntu0.2 | GPL-3+, LGPL-3+, GPL-2+, BSD-2-clause, GFDL-NIV-1.3, LGPL-2.1+, GPL-3+ with Bison exception |
 | `liberror-perl` | 0.17029-2 | `liberror-perl` | 0.17029-2 | Artistic, GPL-1+, MIT/X11 |
 | `libevent-core-2.1-7t64` | 2.1.12-stable-9ubuntu2.3 | `libevent` | 2.1.12-stable-9ubuntu2.3 | BSD-3-clause, FSFULLR, FSFULLR-No-Warranty, Expat, BSD-2-clause, BSL, FSFUL, GPL-2+, … (11) |
-| `libexpat1` | 2.6.1-2ubuntu0.8 | `expat` | 2.6.1-2ubuntu0.8 | MIT |
+| `libexpat1` | 2.6.1-2ubuntu0.9 | `expat` | 2.6.1-2ubuntu0.9 | MIT |
 | `libext2fs2t64` | 1.47.0-2.4~exp1ubuntu4.1 | `e2fsprogs` | 1.47.0-2.4~exp1ubuntu4.1 | GPL-2, LGPL-2, BSD-3-Clause, Apache-2, ISC, GPL, MIT-US-export, Kazlib, … (10) |
 | `libfdisk1` | 2.39.3-9ubuntu6.7 | `util-linux` | 2.39.3-9ubuntu6.7 | GPL-2+, GPL-2, GPL-3+, public-domain, BSD-4-clause, MIT, BSD-3-clause, BSLA, … (12) |
 | `libffi8` | 3.4.6-1build1 | `libffi` | 3.4.6-1build1 | Expat, X11, GPL-2+, GPL-3+, MPL-1.1, LGPL-2.1+, public-domain, GPL |
@@ -347,7 +347,7 @@ it); the copyright file is authoritative.
 | `libonig5` | 6.9.9-1build1 | `libonig` | 6.9.9-1build1 | BSD-2-clause, GPL-2+ |
 | `libopenal-data` | 1:1.23.1-4build1 | `openal-soft` | 1:1.23.1-4build1 | LGPL-2+, Apache-2.0, Expat, GPL-3+, BSD-3-clause, GPL-2+ |
 | `libopenal1` | 1:1.23.1-4build1 | `openal-soft` | 1:1.23.1-4build1 | LGPL-2+, Apache-2.0, Expat, GPL-3+, BSD-3-clause, GPL-2+ |
-| `libopenjp2-7` | 2.5.0-2ubuntu0.5 | `openjpeg2` | 2.5.0-2ubuntu0.5 | BSD-2, MIT, BSD-3, public-domain, LIBPNG, ZLIB, LIBTIFF, LIBTIFF-PIXAR, … (9) |
+| `libopenjp2-7` | 2.5.0-2ubuntu0.6 | `openjpeg2` | 2.5.0-2ubuntu0.6 | BSD-2, MIT, BSD-3, public-domain, LIBPNG, ZLIB, LIBTIFF, LIBTIFF-PIXAR, … (9) |
 | `libopenmpt0t64` | 0.7.3-1.1build3 | `libopenmpt` | 0.7.3-1.1build3 | BSD-3-clause, GPL-2+ with Autoconf exception, GPL-3+ with AutoConf exception, X11, GPL-2+ with LibTool exception, GPL-3+ with Autoconf Macros exception, GNU-All-Permissive-License, GNU-All-Permissive-License-FSF, … (9) |
 | `libopus0` | 1.4-1build1 | `opus` | 1.4-1build1 | BSD-3-clause, BSD-2-clause |
 | `liborc-0.4-0t64` | 1:0.4.38-1ubuntu0.1 | `orc` | 1:0.4.38-1ubuntu0.1 | see the copyright file |
