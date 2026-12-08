@@ -152,6 +152,13 @@ func TestSB1DenialMessagesInPlainWords(t *testing.T) {
 	// Claude Code's own shell snapshot (its bash writes it into the session's hidden folder; it carries on without it):
 	// harmless, refused before 0.4.16 too, so no line and no audit event for it (live check, 8 Dec: a chat alert each session).
 	snap := `/opt/upa/jail/bin/bash: line 6: /agent/state/sessions/master/claude-local/shell-snapshots/snapshot-bash-1796742425928-dxzlu9.sh: Permission denied`
+	// A /proc or /dev path refused (another user's process, a device) is not the jail's file rules: nothing is said, and
+	// never the program's own path (live check, 8 Dec: "writing to /opt/upa/jail/bin/bash was refused").
+	for _, l := range []string{`/opt/upa/jail/bin/bash: line 1: /proc/3897/environ: Permission denied`, `bash: /dev/kmsg: Operation not permitted`} {
+		if got := explainLine(l, pl); got != "" {
+			t.Errorf("%q explained as %q", l, got)
+		}
+	}
 	if got := explainLine(snap, pl); got != "" {
 		t.Errorf("shell snapshot explained as %q", got)
 	}

@@ -72,7 +72,9 @@ const quiet = (p: string) => p.includes('/shell-snapshots/');
 export function explainLine(line: string): string {
   if (!DENIED.test(line) || line.startsWith('kriya-jail: ')) return '';
   const ps = candidates(line);
-  const p = ps.find((x) => whyProtected(x)) ?? ps.at(-1);
+  const all = [...line.matchAll(PATHS)].map((m) => m[1]!);
+  const kernelLast = /^\/(proc|dev)\//.test(all.at(-1) ?? ''); // another user's process, a device: not the jail (explain.go kernelLast)
+  const p = ps.find((x) => whyProtected(x)) ?? (kernelLast ? undefined : ps.at(-1));
   if (!p || quiet(p)) return '';
   const verb = READING.test(line) ? 'reading' : 'writing to';
   const why = whyProtected(p);

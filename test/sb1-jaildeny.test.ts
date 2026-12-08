@@ -41,6 +41,8 @@ test('SB1: refusals in plain words; ordinary paths are not protected', () => {
   assert.match(explainLine("cat: /home/agent/.codex/auth.json: Permission denied"), /^kriya-jail: reading \/home\/agent\/\.codex\/auth\.json was blocked: it's protected \(Codex's sign-in\)/);
   assert.match(explainLine("touch: cannot touch '/etc/hosts': Permission denied"), /file permissions/);
   assert.equal(explainLine('all good'), '');
+  // A /proc or /dev path refused is not the jail's file rules, and never the program's own path.
+  assert.equal(explainLine('/opt/upa/jail/bin/bash: line 1: /proc/3897/environ: Permission denied'), '');
   // Claude Code's own shell snapshot in the session's hidden folder: harmless (refused before 0.4.16 too), not said.
   assert.equal(explainLine(`/opt/upa/jail/bin/bash: line 6: ${A}/state/sessions/master/claude-local/shell-snapshots/snapshot-bash-1-x.sh: Permission denied`), '');
   const t = explainText("a\nPermissionError: [Errno 13] Permission denied: '/home/agent/.claude/x'\nb");

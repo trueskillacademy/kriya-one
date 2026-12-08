@@ -39,6 +39,17 @@ func candidates(line string) []string {
 
 // deniedPath: the path a refusal line is about: a protected one it names, else the last one ("bash: line 1: X: …",
 // "mv: cannot move 'a' to 'b': …" name the program or the source first). "" when it names none.
+// kernelLast: the last path a line names is in /proc or /dev (another user's process, a device): that refusal is not
+// the jail's file rules, so nothing is said (and never the program's own path that came first).
+func kernelLast(line string) bool {
+	ms := rePath.FindAllStringSubmatch(line, -1)
+	if len(ms) == 0 {
+		return false
+	}
+	last := ms[len(ms)-1][1]
+	return strings.HasPrefix(last, "/proc/") || strings.HasPrefix(last, "/dev/")
+}
+
 func deniedPath(line string, pl *Plan) string {
 	ps := candidates(line)
 	for _, p := range ps {
@@ -46,7 +57,7 @@ func deniedPath(line string, pl *Plan) string {
 			return p
 		}
 	}
-	if len(ps) == 0 {
+	if len(ps) == 0 || kernelLast(line) {
 		return ""
 	}
 	return ps[len(ps)-1]
