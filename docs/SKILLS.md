@@ -82,8 +82,9 @@ skill back in. The memory browser refuses links planted in a skill folder.
   is the file as it was, `kriya-source: workflow-migrated`. A name taken by an existing skill gets `-2` (`-3` …). The
   original moves to `master/workflows/.migrated/`, `workflows/README.md` says where they went, and the log has one
   line per workflow. Nothing new is written to `workflows/` (`paths.workflows` stays for the guard and old installs).
-- `templates/skills/` ships `write-a-skill` (the format, with an example) and `audio-summary` (content to an audio
-  file with `render_audio`). Each is copied in once when missing;
+- `templates/skills/` ships `write-a-skill` (the format, with an example), `audio-summary` (content to an audio
+  file with `render_audio`) and `canvas-app` (a canvas app with a backend: `start.sh` on `$PORT`, `$APP_DATA`,
+  relative fetches, `canvas_check` before saying it is done). Each is copied in once when missing;
   one the user deleted stays deleted (`state/skills-bundled.json`).
 - The Kriya One image also bundles `modern-web-guidance` ([Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance),
   Google Chrome's web-platform guides for coding agents; Apache-2.0). `docker/one.Dockerfile` installs its CLI in

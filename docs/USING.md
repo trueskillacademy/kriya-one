@@ -53,7 +53,8 @@ The assistant keeps how it does a recurring job as a **skill**: one folder per s
 a `SKILL.md` (a description of what it does and when to use it, then the steps) and any small scripts it needs, in the
 Claude Code Agent Skills format. Before a task it follows a matching skill; after a job that could come back, or when
 you say "remember how to do this", it writes or improves one. Two come with it: `write-a-skill` (the format, with an
-example) and `audio-summary` (turns a thread, a file or a page into an audio file). The old
+example), `audio-summary` (turns a thread, a file or a page into an audio file) and `canvas-app` (a canvas app
+with a backend that works on the first try). The old
 `master/workflows/*.md` became skills on the first start after the update (the originals are in
 `workflows/.migrated/`). Read or edit them in the canvas's Memory view (Skills); in Kriya One, Settings → Work →
 Skills turns each on or off, deletes one, and turns off learning new ones. More: [SKILLS.md](SKILLS.md).

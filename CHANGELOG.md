@@ -20,7 +20,9 @@ start is said in plain words, on the canvas and in the chat.
   only for itself (mode 600) no longer leave the page blank.
 - In the container, `canvas_show` of a `http://localhost…` address is refused with how to show a local app instead;
   `https://` sites are shown as before.
-- The recipe is in the assistant's instructions and a new built-in skill, `canvas-app`.
+- The recipe is in the assistant's instructions and a new built-in skill, `canvas-app`. An app you'll keep using (a
+  CRM, a tracker) is made as a Kriya tool (listed in Tools, its data kept and snapshotted), a one-off view as a canvas
+  page; when it isn't clear, the assistant asks once.
 
 ### Security
 

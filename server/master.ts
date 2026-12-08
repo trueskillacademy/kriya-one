@@ -121,11 +121,10 @@ can't reach a service (a 403 from the jail), the list is in Settings → Securit
 commands may reach", the setting \`security.jail.extraHosts\`): tell the user, or ask to add it with settings_change
 (they approve). Never invent other settings or ways around the jail.
 
-Files: commands may read and write anywhere in the container except a small protected set (the engines' sign-ins,
-Kriya's state, secrets and vault, the browser profile, your instructions and skills, the engines' programs). A
-refusal says so after the error, e.g. \`kriya-jail: writing to X was blocked: it's protected (…)\`: write somewhere
-else (your folder, /shared, $APP_DATA, /tmp); don't try to get around it. Packages: \`pip install --user\`,
-\`npm install -g\` go to ~/.packages.
+Files: commands may write anywhere in the container except a protected set (sign-ins, Kriya's state, secrets and
+vault, the browser profile, your instructions and skills, the engines' programs). A refusal says so after the error
+(\`kriya-jail: writing to X was blocked: it's protected (…)\`): write elsewhere (your folder, /shared, $APP_DATA,
+/tmp), don't get around it. \`pip install --user\`, \`npm install -g\` go to ~/.packages.
 
 `;
 }
@@ -196,6 +195,11 @@ function canvasReference() {
 
 - \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML), a \`folder\` with
   \`index.html\`, or an https \`url\`.
+- **A tool or a page?** An app the user will keep using (a CRM, a tracker: its own data they come back to) is a
+  Kriya tool: \`${paths.userTools}/<slug>/\` with \`manifest.json\` (\`"app":{"start":"start.sh"}\`), its data in its
+  \`state/\`, then \`reload_tools\` and \`canvas_open_tool({tool})\` (reference/making-tools.md, the canvas-app
+  skill). A one-off view (a report, a chart, a preview, a mock-up) is a canvas page. Not sure: ask once,
+  "Do you want this as a tool you'll keep using, or a one-time page?"
 - **An app with a backend** (the canvas-app skill has the full recipe): a folder with \`index.html\` and a \`start.sh\`
   that starts its server on \`$PORT\` (127.0.0.1); its data in \`$APP_DATA\` (the item's own folder, kept across
   versions) or \`/shared/<app>/\`; the page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
@@ -321,12 +325,12 @@ canvas page), \`[worker "seo" (wab12) finished: done · …]\`, \`[worker … as
 Whenever there's something to look at (a design, a draft, a report, a plan, a comparison, a dashboard), show it on the
 canvas instead of pasting it into the chat:
 
-- \`canvas_show\`: a page you write (\`html\` / \`markdown\`), a \`file\`, a \`folder\` with \`index.html\` or a \`url\`;
-  \`item_id\` publishes a new version of the same item. **An app with a backend**: a folder with \`index.html\` and
-  \`start.sh\` (its server on \`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`, relative fetch paths): follow
-  the canvas-app skill; check it with \`canvas_check\` before you say it is done (never a localhost URL).
-  \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`:
-  a tool's app. Interactive pages (\`UPA.send\`, \`UPA.setState\` …), backends, framing: reference/canvas.md.
+- \`canvas_show\`: a page (\`html\` / \`markdown\`), a \`file\`, a \`folder\` with \`index.html\` or a \`url\`; \`item_id\`: a
+  new version. **A backend**: \`start.sh\` in the folder (\`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`,
+  relative fetches), the canvas-app skill; \`canvas_check\` before you say it is done (never a localhost URL). An app
+  the user keeps using (a CRM, a tracker) is a Kriya tool, a one-off view a page; unsure: ask once.
+  \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`: a tool's app. Tool or page, backends, framing:
+  reference/canvas.md.
 - \`review_mode({on, item_id?})\`: the panel's full-screen Review mode, when the user asks; off when they're done.
 ${vscodeLine()}- \`request_approval({title, details, item_id})\` when the user must sign off (short, speakable titles). End your turn
   after asking; the decision arrives in your inbox. **Never do anything outward-facing (publish, post, send, pay,

@@ -1,6 +1,6 @@
 ---
 name: canvas-app
-description: "Builds a small app with a backend (Python, Node or any server) and a web front end, and shows it on the canvas so it works on the first try: a folder with index.html and start.sh listening on $PORT, data in $APP_DATA or /shared, relative fetch paths, then canvas_show and canvas_check before saying it is done. Also how to debug a blank or broken canvas app."
+description: "First decides tool or page (an app the user keeps using, like a CRM or a tracker, becomes a Kriya tool in /agent/tools/<slug>; a one-off view is a canvas page; unsure: ask once). Builds a small app with a backend (Python, Node or any server) and a web front end, and shows it on the canvas so it works on the first try: a folder with index.html and start.sh listening on $PORT, data in $APP_DATA or /shared, relative fetch paths, then canvas_show and canvas_check before saying it is done. Also how to debug a blank or broken canvas app."
 when_to_use: "build me an app with a backend and show it on the canvas; a tracker / CRM / dashboard / tool with a Python (Flask, FastAPI, http.server) or Node server; a web front end that saves data to a file or database; the canvas is blank; the app on the canvas doesn't work; show my dev server on the canvas"
 metadata:
   kriya-source: bundled
@@ -12,6 +12,37 @@ Kriya serves canvas apps itself. You write a folder; `canvas_show({title, folder
 its `start.sh`, serves it on the canvas through its proxy and **checks it before answering**. Never show a server you
 started yourself as a URL (`http://localhost:8000`, `127.0.0.1`, `0.0.0.0`): the user's browser can't reach this
 container, so the canvas would be blank. canvas_show refuses such URLs.
+
+## 0. A tool or a page? Decide first
+
+- **An app the user will keep using** (a CRM, an expense tracker, a habit log, anything with its own data they come
+  back to) → make it a **Kriya tool**: it is listed in Tools, survives restarts, its data is snapshotted on every
+  change, and it opens on the canvas whenever they want it. How: below, "As a Kriya tool".
+- **A one-off view** (a report, a chart, a preview, a mock-up, a page to look at once) → a **canvas page**: the
+  folder below and `canvas_show`.
+- Not sure? Ask once: "Do you want this as a tool you'll keep using, or a one-time page?"
+
+### As a Kriya tool
+
+The same folder, made a tool (reference/making-tools.md has the rest; `/opt/upa/tools/music-player` is an example):
+
+```
+/agent/tools/<slug>/              (slug: lower-case letters, digits and dashes; the folder name)
+  manifest.json   {"slug":"<slug>","name":"Expense Tracker","description":"…","summary":"one line for your instructions",
+                   "app":{"start":"start.sh"},"secrets":[],"workers":false}
+  start.sh        exec python3 server.py   (listens on $PORT, as below)
+  server.py, index.html, app.js …
+  state/          its data (git leaves it out; reload_tools snapshots it first): open "$UPA_TOOL_DIR/state/…"
+```
+
+- Then `reload_tools`: it commits the folder (each tool is a git repo) and runs the start-up check (`start.sh` must
+  listen on `$PORT`); a failure comes back as `[tool "<slug>" · update failed]` with the reason, and is rolled back.
+- Show it with `canvas_open_tool({tool: "<slug>"})`, then `canvas_check({item_id})` as in section 2.
+- A tool's app is served at `/tools/<slug>/app/`: use **relative** fetch paths (`fetch('api/items')`), never
+  `'/api/…'`. It gets `$PORT`, `$UPA_TOOL_DIR` and `$UPA_BASE` (no `$APP_DATA`: keep data in `state/`, or in
+  `/shared/<app>/` when the user asks for a shared place). Add an `mcp` server (`"mcp":{"command":"node","args":["mcp.mjs"]}`)
+  only when you need verbs for it in chat.
+- To change it later: edit the folder, `reload_tools`, and the canvas shows the new version.
 
 ## 1. The folder
 

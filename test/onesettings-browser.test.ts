@@ -543,7 +543,7 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/work/skills`);
   await p.waitForSelector('#skills li[data-skill=video-maker]');
-  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'video-maker', 'write-a-skill']);
+  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'canvas-app', 'video-maker', 'write-a-skill']);
   const row = '#skills li[data-skill=video-maker]';
   assert.match((await p.textContent(row))!, /video-maker\s*learned.*Bright Path Academy.*Updated (28 Nov|Nov 28), 2026|Updated 28 Nov 2026/s);
   assert.match((await p.textContent('#skills li[data-skill=write-a-skill]'))!, /built in/);

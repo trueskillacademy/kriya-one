@@ -30,7 +30,7 @@ by [True Skill Academy](https://trueskillacademy.com)
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
 ## What's new in 0.4.16
 
-- **Canvas apps with a backend work on the first try**: the assistant builds a folder with a web page and a small server, checks it, and shows it; the app saves its data where you ask (for example a shared folder).
+- **Canvas apps with a backend work on the first try**: the assistant builds a folder with a web page and a small server, checks it, and shows it; the app saves its data where you ask (for example a shared folder). An app you'll keep using becomes a tool in Tools; a one-off view stays a canvas page (it asks you when it isn't clear).
 - **The assistant sees its own canvas**: it checks an item as you see it (text, errors, a screenshot) before telling you it is done.
 - **No more blank canvas**: an app that fails to start shows its error and its last log lines on the canvas, and the assistant gets the same.
 - **Commands may work anywhere in the container except a protected set** (sign-ins, Kriya's secrets and settings, the vault, browser cookies, the assistant's instructions), and a refused file is now explained in plain words in the chat.
