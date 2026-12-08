@@ -130,7 +130,8 @@ cat /tmp/kriya-trap/log 2>/dev/null && echo "FAIL: sudo or brew was called" || e
 ```
 
 With `--yes` (or no terminal) the engine stays and the command prints how to remove it:
-`. ~/Kriya/engine/env.sh && colima delete --force && rm -rf ~/Kriya/engine`.
+`. ~/Kriya/engine/env.sh && colima delete --force --data && rm -rf ~/Kriya/engine` (plus `~/.colima`, before
+`~/Kriya/engine`, when 0.4.14 put Kriya One's VM there).
 
 ## What to send back
 

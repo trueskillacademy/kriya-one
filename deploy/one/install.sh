@@ -521,14 +521,22 @@ own_engine_start() {
 # engine_offer_remove: after an uninstall, once no Kriya One container is left in it, Kriya One's own engine is
 # offered for removal: in a terminal it asks (default no); else (--yes, no terminal) it stays and it says how.
 engine_offer_remove() {
+  _vmdir=""
   case "$(uname -s)" in
     Darwin) [ -x "$KENG/bin/colima" ] || return 0
       [ -n "${KCOL_HOME:-}" ] || colima_where
-      _rm=". \"$KENG/env.sh\" && colima delete --force && rm -rf \"$KENG\""
-      # A Colima home of the user's own (0.4.14 used ~/.colima when it was there first): never deleted by Kriya One.
-      case "$KCOL_HOME/" in "$KENG/"*) ;; *) [ "$KCOL_OWNER" = kriya-one ] || {
-        note "Colima's VM in $KCOL_HOME was there before Kriya One: it stays (it is yours; colima delete removes it)."
-        _rm="rm -rf \"$KENG\""; } ;; esac ;;
+      # --data: Colima 0.10 keeps the VM's container data (<home>/_lima/_disks) on a plain `colima delete` (MACF1).
+      _rm=". \"$KENG/env.sh\" && colima delete --force --data && rm -rf \"$KENG\""
+      case "$KCOL_HOME/" in "$KENG/"*) ;; *)
+        if [ "$KCOL_OWNER" = kriya-one ]; then
+          # Kriya One made it there (0.4.14 on a Mac without ~/.colima): the VM, its data, then that folder.
+          _vmdir=$KCOL_HOME
+          _rm=". \"$KENG/env.sh\" && colima delete --force --data && rm -rf \"$KCOL_HOME\" \"$KENG\""
+        else
+          # A Colima home of the user's own (0.4.14 used ~/.colima when it was there first): never deleted by Kriya One.
+          note "Colima's VM in $KCOL_HOME was there before Kriya One: it stays (it is yours; colima delete removes it)."
+          _rm="rm -rf \"$KENG\""
+        fi ;; esac ;;
     Linux) [ -x "$KENG/bin/dockerd-rootless.sh" ] || return 0
       _rm="systemctl --user disable --now kriya-one-docker; \"$KENG/bin/rootlesskit\" rm -rf \"$KENG/docker\"; rm -rf \"$KENG\"" ;;
     *) return 0 ;;
@@ -538,19 +546,39 @@ engine_offer_remove() {
   if [ "$YES" != 1 ] && (: </dev/tty) 2>/dev/null; then
     TTY=1
     if yesno "Also remove Kriya One's container engine, $KENG (its VM or data and anything else in it)? (y/n)" n; then
+      _sze=$(du_h "$KENG") _szv=""
+      [ -z "$_vmdir" ] || _szv=$(du_h "$_vmdir")
       if [ "$(uname -s)" = Darwin ]; then
-        case "$_rm" in *"colima delete"*) colima delete --force >/dev/null 2>&1 || colima stop >/dev/null 2>&1 || true ;; esac
+        # The VM first, with the engine's own colima: once $KENG is gone, nothing here could delete it (MACF1).
+        case "$_rm" in *"colima delete"*)
+          colima_delete || { warn "couldn't delete Colima's VM in $KCOL_HOME (above), so $KENG stays (its colima deletes it). In Terminal: $_rm"; return 0; } ;;
+        esac
+        if [ -n "$_vmdir" ]; then
+          if rm -rf "${_vmdir:?}" 2>/dev/null; then note "removed Colima's VM in $_vmdir (Kriya One made it), freeing $_szv"
+          else warn "couldn't remove all of $_vmdir: rm -rf \"$_vmdir\""; fi
+        fi
       else
         linux_engine_stop
         # Files the containers made belong to subordinate IDs: removed from inside the engine's user namespace.
         "$KENG/bin/rootlesskit" rm -rf "$KENG/docker" >/dev/null 2>&1 || true
       fi
-      if rm -rf "${KENG:?}" 2>/dev/null; then note "removed $KENG"; else warn "couldn't remove all of $KENG: $_rm"; fi
+      if rm -rf "${KENG:?}" 2>/dev/null; then note "removed $KENG, freeing $_sze"; else warn "couldn't remove all of $KENG: $_rm"; fi
       return 0
     fi
   fi
   note "Kriya One's container engine stays in $KENG. To remove it: $_rm"
 }
+# colima_delete: Kriya One's Colima VM (where colima.where says), stopped and deleted with its container data by the
+# engine's own colima; fails when the VM is still there afterwards.
+colima_delete() {
+  _ch=$KCOL_HOME
+  COLIMA_HOME=$_ch LIMA_HOME="$_ch/_lima" "$KENG/bin/colima" stop >/dev/null 2>&1 || true
+  COLIMA_HOME=$_ch LIMA_HOME="$_ch/_lima" "$KENG/bin/colima" delete --force --data >&2 \
+    || COLIMA_HOME=$_ch LIMA_HOME="$_ch/_lima" "$KENG/bin/colima" delete --force >&2 || return 1
+  [ ! -d "$_ch/_lima/colima" ]
+}
+# du_h DIR: how much DIR takes (before it is removed), as "7.8 GB".
+du_h() { du -sk "$1" 2>/dev/null | awk 'NR == 1 { k = $1; if (k >= 1048576) printf "%.1f GB", k / 1048576; else if (k >= 1024) printf "%.1f MB", k / 1024; else printf "%d KB", k }'; }
 
 # ---------------------------------------------------------------- macOS: Kriya One's own engine in ~/Kriya/engine
 # Colima runs a small Linux VM as the user (Apple's Virtualization on macOS 13+), Lima (limactl, and its guest agent
@@ -2365,6 +2393,18 @@ cli() {
     printf '{"name":%s,"display":%s,"docker":false,"dockerHint":%s,"saved":%s,"cli":%s,"cliRev":%s}\n' "$(jstr "$NAME")" "$(jstr "${DISPLAY_NAME:-}")" \
       "$(jstr "$(docker_hint)")" "$([ -f "$ENVFILE" ] && echo true || echo false)" "$(jstr "$0")" "$CLI_REV"
     return 0
+  fi
+  # Commands that only report never start an engine (MACF2, a real Mac: kriya-one status started Colima): with none
+  # answering, they say what starts it, exit 3 (a step is needed: kriya-one start).
+  _ro=0
+  case "$_sub" in
+    status|logs|version) _ro=1 ;;
+    config) [ -n "$_cfg" ] || [ "$_hpset" = 1 ] || _ro=1 ;;
+    update) [ "$_check" = 0 ] || _ro=1 ;;
+  esac
+  if [ "$_ro" = 1 ] && ! engine_up; then
+    docker_hint
+    exit 3
   fi
   find_engine
   cli_name

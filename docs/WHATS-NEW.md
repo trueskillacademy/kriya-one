@@ -60,6 +60,10 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
   of the admin step).** A Windows PC without Docker Desktop kept hearing "no Linux distro yet" with Ubuntu installed,
   and inside Ubuntu Kriya One's Docker didn't start without iptables. A Docker Desktop set to Windows containers is
   now named as such, with how to switch to Linux containers (or `--wsl`).
+- **Mac: removing Kriya One's engine also deletes its Colima VM, and `kriya-one status` only reports.** After an
+  upgrade from 0.4.14, removing the engine left Colima's VM (several GB) in `~/.colima`; now it is deleted with the
+  engine, and you see how much space that freed. `kriya-one status` with the engine stopped now says so (and that
+  `kriya-one start` starts it) instead of starting it.
 
 ## 0.4.14 (2026-12-07)
 

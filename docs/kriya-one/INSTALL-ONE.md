@@ -252,8 +252,13 @@ Your shell startup files are never changed. To use `docker` and `colima` in your
 administrator: whatever would (e.g. `colima start --network-address`, which needs socket_vmnet) is not used; if a step
 fails it stops with a message rather than asking for a password. `kriya-one uninstall` offers, once no Kriya One
 container is left in it, to remove `~/Kriya/engine` (Colima's VM and everything in it; default no; with `--yes` or no
-terminal it stays and the command to remove it is printed: `. ~/Kriya/engine/env.sh && colima delete --force && rm -rf
-~/Kriya/engine`; when its Colima is a `~/.colima` the user had first, only `rm -rf ~/Kriya/engine`). `--name engine` is refused for a new install (that folder is the engine's).
+terminal it stays and the command to remove it is printed: `. ~/Kriya/engine/env.sh && colima delete --force --data && rm -rf
+~/Kriya/engine`; when its Colima is a `~/.colima` the user had first, only `rm -rf ~/Kriya/engine`). **0.4.15
+(MACF1):** answered y, the engine's own colima deletes the VM **with its container data** (`--data`: Colima 0.10 keeps
+`_lima/_disks` without it) before `~/Kriya/engine` goes; a `~/.colima` that Kriya One made (0.4.14; `colima.where` says
+`owner=kriya-one`) goes too, and it says how much each freed. The printed command then also has `rm -rf ~/.colima`.
+`kriya-one uninstall --purge` asks before deleting the data folder; with no terminal, `--purge --yes` is the way (it
+deletes the data and leaves the engine, with the command above). `--name engine` is refused for a new install (that folder is the engine's).
 
 Gatekeeper: files downloaded with `curl` don't get the quarantine attribute, so macOS doesn't block them. Colima's and
 Lima's release binaries are not notarised by Apple; signed, notarised builds (or our own signed bundle) would be better
@@ -309,7 +314,7 @@ kriya-one config                      # the saved options
 kriya-one config --memory 8g --cpus 4 --disk 60 [--port P --bind A --network M --image I]   # change them, recreate (no pull)
 kriya-one config --add-share PATH[:NAME][:ro] | --remove-share NAME | --shares | --share … (replace) | --no-share
 kriya-one rollback                    # the container (and its options) from before the last update/config
-kriya-one uninstall [--purge]         # --purge: also the data (asks), and the command when no Kriya One is left
+kriya-one uninstall [--purge] [--yes] # --purge: also the data (asks; no terminal: add --yes), and the command when no Kriya One is left
 kriya-one version | list | help        # list: every instance, its version, health, URL, memory, HTTPS address
 kriya-one use NAME                    # the default instance for the commands without --name
 kriya-one adopt --name NAME           # take over a container made by hand (below)
@@ -324,6 +329,11 @@ kriya-one vocab import FILE|- [--replace]                   # lines WORD or WORD
 kriya-one brand [--assistant-name N] [--org B] [--logo FILE|-] [--no-logo] [--display-name T] [--accent C]
 kriya-one join-code [--label TEXT] [--url ADDRESS]          # a join code for Kriya Host, with the commands to run
 ```
+
+`status`, `logs`, `version`, `config` (showing the options) and `update --check` only report: when the container
+engine isn't running they never start it (0.4.15, MACF2), they print what starts it (e.g. "Kriya One's engine (Colima,
+in ~/Kriya/engine) isn't running. kriya-one start starts it") and exit 3. `status --json` (the control app) exits 0 with
+`"docker":false` and that hint. `start`, `restart` and the shortcuts start the engine.
 
 - `--name NAME` picks the instance (default: the one `kriya-one use` chose, else the only one installed, else
   `assistant`; `KRIYA_ONE_INSTANCE=NAME` works too); the data folder is found from

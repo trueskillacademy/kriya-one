@@ -47,7 +47,7 @@ const which = (cmd: string) => (process.env.PATH ?? '').split(':').map((d) => pa
 let n = 0;
 type Run = { code: number | null; out: string; calls: string[][]; home: string; data: string; log: string };
 /** One installer run in its own fake home and docker. `home`: reuse one (its docker state too). */
-function install(args: string[], o: { env?: Record<string, string>; home?: string; script?: string; shell?: 'sh' | 'pwsh'; tty?: boolean } = {}): Run {
+function install(args: string[], o: { env?: Record<string, string>; home?: string; script?: string; shell?: 'sh' | 'pwsh'; tty?: boolean; input?: string } = {}): Run {
   const home = o.home ?? path.join(ROOT, `home${++n}`);
   fs.mkdirSync(home, { recursive: true });
   const log = path.join(home, 'docker.log');
@@ -71,8 +71,8 @@ function install(args: string[], o: { env?: Record<string, string>; home?: strin
   };
   const r = o.shell === 'pwsh'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', o.script ?? PS1, ...args], { env, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
-    : o.tty // in a terminal (script(1)), as wsl.exe runs it; its input ends at once, so a question gets its default
-      ? spawnSync('script', ['-qec', ['sh', o.script ?? SH, ...args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' '), '/dev/null'], { env, encoding: 'utf8', timeout: 60_000, input: '' })
+    : o.tty // in a terminal (script(1)), as wsl.exe runs it; its input (o.input: the answers, a line each) then ends, so a question after that gets its default
+      ? spawnSync('script', ['-qec', ['sh', o.script ?? SH, ...args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' '), '/dev/null'], { env, encoding: 'utf8', timeout: 60_000, input: o.input ?? '' })
       : spawnSync('sh', [o.script ?? SH, ...args], { env, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] });
   const calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
   return { code: r.status, out: `${r.stdout}${r.stderr}`, calls, home, data, log };
@@ -576,7 +576,8 @@ sock=\${FAKE_COLIMA_SOCK:-$home/default/docker.sock}
 echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*} USED=$home" >> ${JSON.stringify(calls)}
 case "$1" in
   start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
-         mkdir -p "$home/default" "$home/_lima/colima" "$(dirname "$sock")" && touch "$home/default/colima.yaml"
+         mkdir -p "$home/default" "$home/_lima/colima" "$home/_lima/_disks/colima" "$(dirname "$sock")" && touch "$home/default/colima.yaml"
+         [ -f "$home/_lima/_disks/colima/datadisk" ] || head -c 65536 /dev/zero > "$home/_lima/_disks/colima/datadisk"
          [ -n "\${FAKE_COLIMA_DEAD:-}" ] || touch "$sock"; touch "$home/_lima/colima/running"
          echo "INFO[0055] done" >&2 ;;
   stop) rm -f "$sock" "$home/_lima/colima/running" ;;
@@ -586,7 +587,9 @@ case "$1" in
               printf '{"display_name":"colima","driver":"macOS Virtualization.Framework","arch":"aarch64","runtime":"docker","mount_type":"virtiofs","docker_socket":"unix://%s","containerd_socket":"unix://%s","kubernetes":false,"cpu":4,"memory":8589934592,"disk":107374182400}\\n' "$sock" "$home/default/containerd.sock" ;;
             *) printf 'INFO[0000] colima is running using macOS Virtualization.Framework\\nINFO[0000] arch: aarch64\\nINFO[0000] runtime: docker\\nINFO[0000] docker socket: unix://%s\\nINFO[0000] containerd socket: unix://%s\\n' "$sock" "$home/default/containerd.sock" >&2 ;;
           esac ;;
-  delete) rm -rf "$home/default" "$home/_lima/colima" ;;
+  delete) rm -rf "$home/default" "$home/_lima/colima"
+          # 0.10.3 (app.go Delete): the runtime disk (<home>/_lima/_disks/colima) goes only with --data (-d).
+          case " $* " in *" --data "*|*" -d "*) rm -rf "$home/_lima/_disks/colima" ;; esac ;;
   list) echo "PROFILE STATUS ARCH CPUS MEMORY DISK RUNTIME ADDRESS"; echo "default Running aarch64 4 8GiB 100GiB docker" ;;
 esac
 `;
@@ -772,7 +775,7 @@ test('sh: MAC1: Colima 0.10.3 on a fresh Mac: its VM and socket stay in ~/Kriya/
   assert.doesNotMatch(t.ne.calls(), /USED=.*\/\.colima$/m);
   const un = install(['uninstall', '--name', 'mac', '--yes'], { env: t.env, home: t.home, script: t.cli });
   assert.equal(un.code, 0, un.out);
-  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force && rm -rf ".*\/Kriya\/engine"/);
+  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force --data && rm -rf ".*\/Kriya\/engine"/);
 });
 
 test('sh: MAC1: an older Colima (no status --json) with its socket somewhere else: found from `colima status` text; Docker that never answers: a progress line, then the real socket and the fix', MAC, async () => {
@@ -816,7 +819,7 @@ test('sh: MAC1: a Mac where 0.4.14 failed (its VM went to ~/.colima): 0.4.15 use
   assert.ok(!fs.existsSync(path.join(t.eng, 'colima/_lima')), 'still one VM');
   const un = install(['uninstall', '--name', 'mac', '--yes'], { env: t.env, home: t.home, script: t.cli });
   assert.equal(un.code, 0, un.out);
-  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force && rm -rf/);
+  assert.match(un.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force --data && rm -rf ".*\/\.colima" ".*\/Kriya\/engine"/);
 });
 
 test('sh: MAC1: the reporter\'s symlink workaround (0.4.14 then "used as it is"): --upgrade, then a restart: kriya-one start starts the VM in ~/.colima, never a new empty one in ~/Kriya/engine/colima', MAC_OLD, async () => {
@@ -870,6 +873,113 @@ test('sh: MAC1: the user\'s own Colima in ~/.colima from before: a fresh install
   assert.doesNotMatch(un.out, /colima delete --force/, "Kriya One never offers to delete it");
   assert.match(un.out, /Colima's VM in .*\/\.colima was there before Kriya One: it stays/);
   assert.ok(fs.existsSync(path.join(odot, 'default/colima.yaml')));
+});
+
+// ---------------------------------------------------------------- MACF1, MACF2: the real-Mac test of ec7fdfc (8 Dec)
+// macOS 15.6.1, arm64, cell 2 of INSTALL-MATRIX. MACF1 (2d): after 0.4.14 had put the VM in ~/.colima, `kriya-one
+// uninstall --purge` answered y removed ~/Kriya/engine (the colima binary), and ~/.colima stayed: 7.8 GB in
+// _lima/_disks, which Colima 0.10.3 keeps on `colima delete --force` unless --data is given (app.go Delete), and
+// nothing left that could delete it. MACF2 (2b): `kriya-one status` with Colima stopped STARTED it.
+const vmGone = (h: string) => !fs.existsSync(path.join(h, '_lima/colima')) && !fs.existsSync(path.join(h, '_lima/_disks/colima'));
+/** The 0.4.14 Mac of 2c: 0.4.14 failed (its VM, with its data disk, in ~/.colima), then 0.4.15 used that VM. */
+async function macUpgraded() {
+  const t = mac010();
+  const args = await ARGS();
+  // 0.4.14 as it is, but its wait for docker (engine_wait, 30 s) cut to 2 s: the same failure, the same ~/.colima.
+  const old = OLD_SH.replace('[ "$_w" -lt "${1:-30}" ]', '[ "$_w" -lt "${1:-2}" ]');
+  assert.notEqual(old, OLD_SH, "0.4.14's engine_wait");
+  const o = install(args, { env: t.env, home: t.home, script: t.m.pin(old, 'install-0.4.14.sh') });
+  assert.notEqual(o.code, 0, 'MAC1 as reported');
+  assert.match(o.out, /Colima is running but docker can't reach it at unix:\/\/.*\/Kriya\/engine\/colima\/default\/docker\.sock/);
+  const r = install(args, { env: t.env, home: t.home, script: t.m.pinned });
+  assert.equal(r.code, 0, `${r.out}\n${t.ne.calls()}`);
+  const dot = path.join(t.home, '.colima');
+  assert.match(fs.readFileSync(path.join(t.eng, 'colima.where'), 'utf8'), new RegExp(`^home=${rx(dot)}\\nowner=kriya-one\\n`));
+  assert.ok(fs.existsSync(path.join(dot, '_lima/_disks/colima/datadisk')), "the VM's data disk is in ~/.colima");
+  return { ...t, dot };
+}
+
+test('sh (MACF1): uninstall --purge in a terminal, engine removal answered y, VM in ~/.colima made by 0.4.14: the engine\'s own colima deletes the VM and its data (--data) BEFORE ~/Kriya/engine goes, then ~/.colima goes, and it says how much was freed', { skip: MAC_OLD.skip || (!which('script') && 'no script(1)') }, async () => {
+  const t = await macUpgraded();
+  const before = t.ne.calls().length;
+  const un = install(['uninstall', '--name', 'mac', '--purge'], { env: t.env, home: t.home, script: t.cli, tty: true, input: 'y\ny\n' });
+  assert.equal(un.code, 0, un.out);
+  assert.match(un.out, /Also remove Kriya One's container engine/);
+  const calls = t.ne.calls().slice(before);
+  assert.match(calls, new RegExp(`^colima delete --force --data \\| COLIMA_HOME=${rx(t.dot)} .* USED=${rx(t.dot)}$`, 'm'), `the VM in ~/.colima, with its data, by the engine's colima:\n${calls}`);
+  assert.ok(vmGone(t.dot), 'the VM and its data disk are deleted');
+  assert.ok(!fs.existsSync(t.dot), '~/.colima (made by Kriya One) is removed');
+  assert.ok(!fs.existsSync(t.eng), '~/Kriya/engine is removed');
+  assert.match(un.out, new RegExp(`removed Colima's VM in ${rx(t.dot)} \\(Kriya One made it\\), freeing [0-9.]+ [KMG]B`));
+  assert.match(un.out, new RegExp(`removed ${rx(t.eng)}, freeing [0-9.]+ [KMG]B`));
+  assert.ok(un.out.indexOf("removed Colima's VM") < un.out.indexOf(`removed ${t.eng}`), 'the VM first, then the engine');
+  assert.match(un.out, /Deleted .*Kriya\/mac\./);
+});
+
+test('sh (MACF1): uninstall --purge --yes with no terminal (the documented non-interactive way): data deleted, the engine stays, and the printed line deletes the VM in ~/.colima, its data and that folder', MAC_OLD, async () => {
+  const t = await macUpgraded();
+  const un = install(['uninstall', '--name', 'mac', '--purge', '--yes'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(un.code, 0, un.out);
+  assert.doesNotMatch(un.out, /run it in a terminal/);
+  assert.match(un.out, /Deleted .*Kriya\/mac\./);
+  assert.ok(fs.existsSync(path.join(t.eng, 'bin/colima')), '--yes: the engine stays');
+  const line = un.out.match(/To remove it: (.*)$/m)?.[1] ?? '';
+  assert.equal(line, `. "${t.eng}/env.sh" && colima delete --force --data && rm -rf "${t.dot}" "${t.eng}"`, un.out);
+  // The printed line, run as a person would in Terminal (a new shell, nothing of Kriya One's on PATH).
+  const run = spawnSync('sh', ['-c', line], { env: { HOME: t.home, PATH: t.env.PATH }, encoding: 'utf8' });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.ok(!fs.existsSync(t.dot) && !fs.existsSync(t.eng), 'both gone');
+});
+
+test('sh (MACF1): a fresh 0.4.15 Mac (VM in ~/Kriya/engine/colima): engine removal answered y deletes the VM with its data; the --yes line has --data; a ~/.colima of the user\'s own is never touched, also when answered y', { skip: MAC_OLD.skip || (!which('script') && 'no script(1)') }, async () => {
+  const t = mac010();
+  const dot = path.join(t.home, '.colima');
+  fs.mkdirSync(path.join(dot, '_lima/_disks/colima'), { recursive: true });
+  fs.mkdirSync(path.join(dot, 'default'), { recursive: true });
+  fs.writeFileSync(path.join(dot, 'default/colima.yaml'), 'cpu: 2 # mine\n');
+  fs.writeFileSync(path.join(dot, '_lima/_disks/colima/datadisk'), 'mine');
+  await new Promise((res) => setTimeout(res, 1100));
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  const ch = path.join(t.eng, 'colima');
+  const y = install(['uninstall', '--name', 'mac', '--yes'], { env: t.env, home: t.home, script: t.cli });
+  assert.match(y.out, /To remove it: \. ".*\/Kriya\/engine\/env\.sh" && colima delete --force --data && rm -rf ".*\/Kriya\/engine"$/m);
+  assert.doesNotMatch(y.out, /rm -rf "[^"]*\/\.colima"/);
+  // Installed again, then removed in a terminal, answered y.
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  const before = t.ne.calls().length;
+  const un = install(['uninstall', '--name', 'mac', '--purge'], { env: t.env, home: t.home, script: t.cli, tty: true, input: 'y\ny\n' });
+  assert.equal(un.code, 0, un.out);
+  assert.match(t.ne.calls().slice(before), new RegExp(`^colima delete --force --data \\| COLIMA_HOME=${rx(ch)} .* USED=${rx(ch)}$`, 'm'));
+  assert.ok(!fs.existsSync(t.eng));
+  assert.doesNotMatch(t.ne.calls(), /USED=.*\/\.colima$/m, "the user's Colima is never used");
+  assert.equal(fs.readFileSync(path.join(dot, 'default/colima.yaml'), 'utf8'), 'cpu: 2 # mine\n');
+  assert.equal(fs.readFileSync(path.join(dot, '_lima/_disks/colima/datadisk'), 'utf8'), 'mine');
+});
+
+test('sh (MACF2): with Kriya One\'s Colima stopped, status, logs, version, config and update --check only report (the engine isn\'t running, kriya-one start starts it; exit 3) and never start it; status --json still exits 0; start starts it', MAC, async () => {
+  const t = mac010();
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  const ch = path.join(t.eng, 'colima');
+  macRestart(t.home);
+  const before = t.ne.calls().length;
+  for (const cmd of [['status'], ['logs'], ['version'], ['config'], ['update', '--check']]) {
+    const r = install([...cmd, '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+    const what = `kriya-one ${cmd.join(' ')}:\n${r.out}`;
+    assert.equal(r.code, 3, what);
+    assert.match(r.out, /Kriya One's engine \(Colima, in .*\/Kriya\/engine\) isn't running\. kriya-one start starts it/, what);
+    assert.doesNotMatch(r.out, /Starting Kriya One's container engine|Starting the instance|Waiting for Docker/, what);
+    assert.doesNotMatch(t.ne.calls().slice(before), /^colima start/m, what);
+    assert.ok(!fs.existsSync(path.join(ch, '_lima/colima/running')), `${what}\nthe VM is still stopped`);
+  }
+  const js = install(['status', '--json', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(js.code, 0, js.out);
+  assert.match(js.out, /"docker":false/);
+  const st = install(['start', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, st.out);
+  assert.match(st.out, /Starting Kriya One's container engine/);
+  assert.match(st.out, /Kriya One "mac" is running/);
+  const after = install(['status', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
+  assert.equal(after.code, 0, after.out);
 });
 
 test('sh: macOS engine download: a checksum mismatch is refused and nothing is installed (Intel)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {

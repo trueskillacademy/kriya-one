@@ -177,6 +177,17 @@ leaves copied-in libraries out; cross-spawn 7.1.1.
   and the download then failed with "no matching manifest for windows/amd64". install.ps1 and install.cmd now say so
   before downloading anything: switch Docker Desktop to Linux containers, or use `-Wsl` (`install.cmd --wsl`) for
   Kriya One's own Docker inside WSL.
+- **Mac: removing Kriya One's engine also deletes its Colima VM and the space it used.** After an upgrade from a
+  0.4.14 Mac without Docker, Colima's VM was in `~/.colima`. `kriya-one uninstall --purge`, answered yes to "Also
+  remove Kriya One's container engine", deleted `~/Kriya/engine` (which holds the `colima` command) and left that VM:
+  7.8 GB on a real Mac, with nothing left that could delete it (Colima 0.10 keeps a VM's container data unless
+  `colima delete --data` is used). Now the engine's own `colima` deletes the VM with its data first, then the
+  `~/.colima` folder that Kriya One made, then `~/Kriya/engine`, and it says how much each freed. With `--yes` (or no
+  terminal) the printed command does the same. A `~/.colima` that was there before Kriya One is still never touched.
+- **`kriya-one status` no longer starts the engine.** With the Mac's Colima stopped, `kriya-one status` started it
+  ("Starting Kriya One's container engine…") instead of reporting. Now `status`, `logs`, `version`, `config` and
+  `update --check` only report: "Kriya One's engine (Colima, in ~/Kriya/engine) isn't running. kriya-one start starts
+  it", exit code 3. `kriya-one start` (and the shortcuts) start it.
 
 ### Security
 
