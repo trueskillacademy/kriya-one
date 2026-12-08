@@ -27,13 +27,20 @@
     ]
   },
   "tar": {
-    "min": "7.5.24",
-    "version": "7.5.24",
-    "sha512": "b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db",
-    "why": "CVE-2026-140242 and the other tar advisories (19 High in the 0.4.13 image scan): code-server 4.146.0 (lib/vscode) and the image's npm 11.21.3 bundle 7.5.22; 7.5.24 is the newest 7.x (both declare ^7)",
+    "min": "8.0.2",
+    "version": "8.1.5",
+    "sha512": "e7d90934d6bc82a1b307f47ea858a3c59c7a1d8d08b43a04bad9041bd058d346f8bdb27d17741d3f88cb83d2e43fab06d1f3d204bf705520ab1211511c46e368",
+    "why": "CVE-2026-140118 and CVE-2026-140119 (High, 7 Dec 2026) and the other tar advisories below 8 (CVE-2026-140229 to CVE-2026-140252; CVE-2026-140240 is fixed in 8.0.2): code-server 4.146.0 bundles 7.5.22 in lib/vscode",
+    "major": "tar 8 is a new API; code-server's one use, the agent host's `await tar.x({file, cwd})` after it makes the folder, works the same on it (test/image/tar-copies.image.ts)",
     "in": [
       "code-server",
       "npm"
-    ]
+    ],
+    "npm": {
+      "min": "7.5.24",
+      "version": "7.5.24",
+      "sha512": "b68fcec6e0a4e4379538d7238ce0d3eda7a846ae4d20f3e57cf734b4d30bfb02e59dfeaee41709cfded4ba4bf7a53de3ce8ae416151ebf296402206bf99995db",
+      "why": "npm 11.21.3 bundles 7.5.22; 7.5.24 is the newest 7.x. npm's pacote, node-gyp and libnpmdiff use tar 7's stream API and npm install fails with tar 8, so the tar 8 fixes wait for an npm that ships tar 8 (npm/pacote PRs #549, #550)"
+    }
   }
 }

@@ -161,8 +161,9 @@ COPY . /opt/upa
 RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/docker/browser-user /opt/upa/tools/web-browser/bin/kriya-browserd /opt/upa/tools/web-devtools/bin/kriya-devtoolsd /opt/upa/bin/* \
  && ln -s /opt/upa/docker/upa-install /usr/local/bin/upa-install \
  && ln -s /opt/upa/bin/upa /usr/local/bin/upa
-# The image's npm bundles tar 7.5.22 (19 High): replaced by the sha512-pinned 7.5.24, and the build stops if an old
-# copy is left (docker/vscode/deps.mjs, dep-pins.json; the same as code-server's in docker/one.Dockerfile).
+# The image's npm bundles tar 7.5.22: replaced by the sha512-pinned 7.5.24 (npm's own pin: npm needs tar 7's API, so the
+# tar 8 fixes wait for an npm that ships it), and the build stops if an old copy is left (docker/vscode/deps.mjs,
+# dep-pins.json; the same as code-server's in docker/one.Dockerfile, where tar is 8.1.5).
 RUN node /opt/upa/docker/vscode/deps.mjs patch /usr/local/lib/node_modules/npm \
  && node /opt/upa/docker/vscode/deps.mjs check /usr/local/lib/node_modules/npm \
  && npm --version

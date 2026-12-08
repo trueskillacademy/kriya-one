@@ -87,8 +87,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends graphviz popple
 # VSX only, never Microsoft's marketplace (start.sh sets EXTENSIONS_GALLERY). Kriya's own extension, kriya-control
 # (docker/vscode/kriya-control: code_open / code_diff / code_run / code_state), is built in. Licences: docs/LICENSES-IN-IMAGE.md.
 # SEC2: npm packages the release bundles with a known High/Critical CVE (cross-spawn 7.0.6, undici, ws, tar) are replaced by
-# fixed, sha512-pinned versions (docker/vscode/dep-pins.json), and the build stops if an old copy is left
-# (docker/vscode/deps.mjs; test/sec2-codeserver-deps.test.ts).
+# fixed, sha512-pinned versions (docker/vscode/dep-pins.json; tar 8.1.5 since 0.4.16), and the build stops if an old copy
+# is left (docker/vscode/deps.mjs; test/sec2-codeserver-deps.test.ts, test/image/tar-copies.image.ts).
 ARG CODE_SERVER_VERSION=4.146.0
 ARG CODE_SERVER_SHA256_AMD64=cf7e82ca5fe1df664d43a43d900c3c9710f8f3403a5e8d0e18f6a12d10d7401b
 ARG CODE_SERVER_SHA256_ARM64=3df88f7f1feecce3583ab0109c5f6bf14f90ae3a44939b4257ccd9850ef37a6e
