@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 // (0.4.7: Engine is in Engines, the one card for the engines.)
 // (0.4.12, UI1: "Other devices (HTTPS)" is "Open Kriya from other devices".)
 const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
-const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
+const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'coach', 'security', 'work', 'code', 'system', 'later'];
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
 const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant' };
 
@@ -217,7 +217,7 @@ test('the left nav: every section, aria-current, the cards of the open section, 
   await p.goto(`${BASE}/setup`);
   await p.waitForSelector('#s-nav a[data-nav=assistant]');
   assert.equal(await p.getAttribute('#s-nav', 'aria-label'), 'Settings');
-  assert.deepEqual(await p.$$eval('#s-nav a[data-nav]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home', 'assistant', 'appearance', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later']);
+  assert.deepEqual(await p.$$eval('#s-nav a[data-nav]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home', 'assistant', 'appearance', 'models', 'voice', 'devices', 'coach', 'security', 'work', 'code', 'system', 'later']);
   assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home']);
   assert.match((await p.textContent('#s-nav [data-nav-hint=assistant]'))!, /^Asha · Claude Code$/);
   await p.click('#s-nav a[data-nav=security]');
