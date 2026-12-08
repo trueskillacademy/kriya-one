@@ -86,6 +86,11 @@ skill back in. The memory browser refuses links planted in a skill folder.
   file with `render_audio`) and `canvas-app` (a canvas app with a backend: `start.sh` on `$PORT`, `$APP_DATA`,
   relative fetches, `canvas_check` before saying it is done). Each is copied in once when missing;
   one the user deleted stays deleted (`state/skills-bundled.json`).
+- On an update (0.4.16+), a bundled skill whose copy is still exactly one Kriya shipped (its fingerprint, recorded in
+  `state/skills-bundled.json`; for older installs `SHIPPED_BUNDLED` in `server/skills.ts`) is replaced with the new
+  version. One the user changed is kept, and the new version is put beside it in `skills/.updates/<name>/` with a
+  notice in the chat (once per version). Changing a bundled skill: add its new fingerprint to `SHIPPED_BUNDLED`
+  (`test/skills.test.ts` fails until you do).
 - The Kriya One image also bundles `modern-web-guidance` ([Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance),
   Google Chrome's web-platform guides for coding agents; Apache-2.0). `docker/one.Dockerfile` installs its CLI in
   `/usr/local` (pinned: `MWG_VERSION` and the tarball's sha512) and `docker/mwg-skill.mjs` writes its SKILL.md into

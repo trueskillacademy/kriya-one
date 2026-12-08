@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths, REPO } from './config.ts';
-import { atomicWrite } from './store.ts';
+import { atomicWrite, store as chatStore } from './store.ts';
 
 // Skills: how Kriya does a recurring job, one folder per skill in $UPA_HOME/skills (/agent/skills in a container: the
 // data volume, backed up with the agent, writable by the sessions like memory), in the Claude Code Agent Skills format
@@ -487,28 +487,99 @@ function linkSkills(dir: string, want: string[]) {
 
 const BUNDLED_SEEN = () => path.join(paths.state, 'skills-bundled.json');
 
+/** A skill folder's fingerprint: sha256 over its files (path and content), so any change to any file shows. */
+export function skillFingerprint(dir: string): string | null {
+  let files: string[];
+  try {
+    files = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
+  } catch {
+    return null;
+  }
+  const h = crypto.createHash('sha256');
+  for (const f of files) h.update(`${f.split(path.sep).join('/')}\0${crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')}\n`);
+  return h.digest('hex');
+}
+
+/** The fingerprint of every version of a bundled skill Kriya ever shipped (templates/skills), for installs from before
+ *  skills-bundled.json recorded what it copied in (0.4.15 and the 0.4.16 pre-releases): one of these unchanged is
+ *  brought up to date. Changing a bundled skill: add its new fingerprint here (test/skills.test.ts checks). */
+export const SHIPPED_BUNDLED: Record<string, string[]> = {
+  'audio-summary': ['24bef4f4bc21e7a44534e85d9401cd41a7000b8554bb8b4173e7a44969033b3a'],
+  'write-a-skill': ['4c5a65661c2e3b28e89b34ce0b13a506469c525800add5d9635100ecfa7bdc71'],
+  'canvas-app': ['c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb'],
+};
+
+let notices: string[] = [];
+/** What installBundled had to tell the user (an edited bundled skill with a newer version beside it), once. */
+export function takeBundledNotices(): string[] {
+  const n = notices;
+  notices = [];
+  return n;
+}
+
 /** The starter skills (templates/skills; in the Kriya One image also modern-web-guidance, made at build time) copied in
  *  when missing; one the user deleted is not brought back. A skill bundled later (a new image) is copied in on the first
- *  start with it, since its name is not in skills-bundled.json yet. `from`: tests only. */
+ *  start with it, since its name is not in skills-bundled.json yet. 0.4.16: on an upgrade, a bundled skill whose copy
+ *  here is one Kriya shipped (the recorded fingerprint, or SHIPPED_BUNDLED) is replaced with the new version; one the
+ *  user changed stays, and the new version is put beside it in skills/.updates/<name>/ with a notice (once per
+ *  version). Returns the skills copied in or updated. `from`: tests only. */
 export function installBundled(log: (s: string) => void = console.log, from = BUNDLED()): string[] {
-  let seen: string[] = [];
+  let rec: { seen?: string[]; shipped?: Record<string, string>; offered?: Record<string, string> } = {};
   try {
-    seen = JSON.parse(fs.readFileSync(BUNDLED_SEEN(), 'utf8')).seen ?? [];
+    rec = JSON.parse(fs.readFileSync(BUNDLED_SEEN(), 'utf8'));
   } catch {}
+  const seen = rec.seen ?? [];
+  const shipped = rec.shipped ?? {};
+  const offered = rec.offered ?? {};
   const out: string[] = [];
   let names: string[] = [];
   try {
     names = fs.readdirSync(from).filter(validName).sort();
   } catch {}
+  let changed = false;
   for (const n of names) {
-    if (seen.includes(n)) continue;
-    seen.push(n);
-    if (fs.existsSync(skillDir(n))) continue;
-    fs.cpSync(path.join(from, n), skillDir(n), { recursive: true });
-    out.push(n);
-    log(`skills: bundled skill ${n} → skills/${n}/SKILL.md`);
+    const fresh = skillFingerprint(path.join(from, n));
+    const dir = skillDir(n);
+    if (!seen.includes(n)) {
+      seen.push(n);
+      changed = true;
+      if (fs.existsSync(dir)) continue;
+      fs.cpSync(path.join(from, n), dir, { recursive: true });
+      if (fresh) shipped[n] = fresh;
+      out.push(n);
+      log(`skills: bundled skill ${n} → skills/${n}/SKILL.md`);
+      continue;
+    }
+    if (!fresh || !fs.existsSync(dir)) continue; // deleted by the user: stays deleted
+    const have = skillFingerprint(dir);
+    if (have === fresh) {
+      if (shipped[n] !== fresh) (shipped[n] = fresh), (changed = true);
+      continue;
+    }
+    if (have && (have === shipped[n] || (SHIPPED_BUNDLED[n] ?? []).includes(have))) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.cpSync(path.join(from, n), dir, { recursive: true });
+      shipped[n] = fresh;
+      changed = true;
+      out.push(n);
+      log(`skills: bundled skill ${n} updated to the new version (the copy here was unchanged)`);
+      continue;
+    }
+    // Edited here. Offer the new version only when one came after what was copied in: the recorded fingerprint, or
+    // without a record (before 0.4.16) anything but the first version Kriya shipped. Either way, this is the baseline now.
+    const newer = shipped[n] ? shipped[n] !== fresh : (SHIPPED_BUNDLED[n]?.[0] ?? fresh) !== fresh;
+    if (shipped[n] !== fresh) (shipped[n] = fresh), (changed = true);
+    if (!newer || offered[n] === fresh) continue;
+    const beside = path.join(paths.skills, '.updates', n);
+    fs.rmSync(beside, { recursive: true, force: true });
+    fs.cpSync(path.join(from, n), beside, { recursive: true });
+    offered[n] = fresh;
+    changed = true;
+    const msg = `skills: ${n} was changed here, so yours is kept; the new version that came with this update is in skills/.updates/${n}/ to compare`;
+    log(msg);
+    notices.push(`The built-in skill “${n}” has a new version, but yours was changed, so yours is kept. The new one is in skills/.updates/${n}/: compare them, or delete yours to get the new one on the next start.`);
   }
-  if (names.length) atomicWrite(BUNDLED_SEEN(), JSON.stringify({ seen }) + '\n');
+  if (names.length && changed) atomicWrite(BUNDLED_SEEN(), JSON.stringify({ seen, shipped, offered }) + '\n');
   return out;
 }
 
@@ -620,6 +691,7 @@ export function prepareSkills() {
     try {
       pruneRetiredBundled();
       installBundled();
+      for (const t of takeBundledNotices()) chatStore.postChat('event', t, { kind: 'skill-update' });
       migrateWorkflows();
     } catch (e) {
       console.error(`skills: ${(e as Error).message}`);

@@ -23,6 +23,9 @@ start is said in plain words, on the canvas and in the chat.
 - The recipe is in the assistant's instructions and a new built-in skill, `canvas-app`. An app you'll keep using (a
   CRM, a tracker) is made as a Kriya tool (listed in Tools, its data kept and snapshotted), a one-off view as a canvas
   page; when it isn't clear, the assistant asks once.
+- **Built-in skills are brought up to date on an update**: a built-in skill you never changed is replaced with the
+  new version; one you changed is kept, and the new version is put beside it (`skills/.updates/<name>/`) with a
+  notice in the chat.
 
 ### Security
 

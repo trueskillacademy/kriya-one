@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 // starter skills, the plugin folder every Claude Code session loads (--plugin-dir), the CLAUDE.md list, and the
 // session's claude arguments. In process, on a fresh home.
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-skills-'));
 process.env.UPA_HOME = HOME;
 
@@ -166,6 +167,73 @@ test('bundled skills are copied in when missing, and never over one the user cha
   skills.deleteSkill('write-a-skill');
   assert.deepEqual(skills.installBundled(log), []);
   assert.ok(!fs.existsSync(path.join(HOME, 'skills', 'write-a-skill')));
+});
+
+// 0.4.16: a bundled skill is brought up to date on an upgrade when the installed copy is one Kriya shipped (unchanged
+// here); one the user edited is kept, and the new version is put beside it (skills/.updates/<name>/) with a notice.
+const OLD_CANVAS = path.join(REPO_ROOT, 'test', 'fixtures', 'skills', 'canvas-app-3cd09bf');
+const freshBundled = () => fs.rmSync(path.join(paths.state, 'skills-bundled.json'), { force: true });
+
+test('upgrade: a bundled skill unchanged since an earlier Kriya is replaced with the new one (no record yet: a 0.4.15 install)', () => {
+  freshBundled();
+  // The older install: its skills-bundled.json in the old shape (names only) and canvas-app as an SB1 pre-release copied it.
+  for (const n of ['audio-summary', 'write-a-skill']) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
+  fs.cpSync(OLD_CANVAS, path.join(HOME, 'skills', 'canvas-app'), { recursive: true });
+  fs.mkdirSync(paths.state, { recursive: true });
+  fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: ['audio-summary', 'canvas-app', 'write-a-skill'] }) + '\n');
+  assert.ok(!fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8').includes('tool or a page'));
+
+  skills.installBundled(log);
+  const now = fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8');
+  assert.equal(now, fs.readFileSync(path.join(REPO_ROOT, 'templates', 'skills', 'canvas-app', 'SKILL.md'), 'utf8'), 'the new canvas-app');
+  assert.ok(now.includes('tool or a page'));
+  assert.ok(logs.some((l) => /canvas-app.*updated/.test(l)), logs.join('\n'));
+  assert.ok(!fs.existsSync(path.join(HOME, 'skills', '.updates')));
+  // Recorded: what was shipped is remembered, and a second start changes nothing.
+  const rec = JSON.parse(fs.readFileSync(path.join(paths.state, 'skills-bundled.json'), 'utf8'));
+  assert.equal(rec.shipped['canvas-app'], skills.skillFingerprint(path.join(REPO_ROOT, 'templates', 'skills', 'canvas-app')));
+  logs.length = 0;
+  assert.deepEqual(skills.installBundled(log), []);
+  assert.deepEqual(logs, []);
+});
+
+test('upgrade: a bundled skill the user edited is kept; the new version is offered beside it, once', () => {
+  freshBundled();
+  const tpl = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-skills-tpl-'));
+  fs.cpSync(OLD_CANVAS, path.join(tpl, 'canvas-app'), { recursive: true });
+  assert.deepEqual(skills.installBundled(log, tpl), ['canvas-app']); // the older Kriya copies its version in
+  const mine = path.join(HOME, 'skills', 'canvas-app', 'SKILL.md');
+  fs.appendFileSync(mine, '\nMy own note: always use port 9000 in tests.\n');
+  const edited = fs.readFileSync(mine, 'utf8');
+
+  fs.rmSync(path.join(tpl, 'canvas-app'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', 'canvas-app'), path.join(tpl, 'canvas-app'), { recursive: true }); // the new image
+  logs.length = 0;
+  skills.installBundled(log, tpl);
+  assert.equal(fs.readFileSync(mine, 'utf8'), edited, 'the edited one stays');
+  const offered = path.join(HOME, 'skills', '.updates', 'canvas-app', 'SKILL.md');
+  assert.equal(fs.readFileSync(offered, 'utf8'), fs.readFileSync(path.join(tpl, 'canvas-app', 'SKILL.md'), 'utf8'));
+  assert.ok(logs.some((l) => /canvas-app.*changed here.*\.updates\/canvas-app/.test(l)), logs.join('\n'));
+  assert.deepEqual(skills.takeBundledNotices().length, 1);
+  // Not a second skill: .updates isn't listed or linked into the plugin.
+  assert.ok(!skills.listSkills().some((s) => s.name.includes('.updates') || s.path.includes('.updates')));
+  // Once: the next start doesn't offer it again.
+  logs.length = 0;
+  skills.installBundled(log, tpl);
+  assert.deepEqual(logs, []);
+  assert.deepEqual(skills.takeBundledNotices(), []);
+});
+
+test('upgrade: a 0.4.15 install gets canvas-app; every bundled skill’s current version is in the shipped list', () => {
+  freshBundled();
+  for (const n of ['audio-summary', 'write-a-skill']) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
+  fs.mkdirSync(paths.state, { recursive: true });
+  fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: ['audio-summary', 'write-a-skill'] }) + '\n');
+  assert.deepEqual(skills.installBundled(log), ['canvas-app']);
+  assert.ok(fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8').includes('tool or a page'));
+  // A maintainer who changes a bundled skill adds its fingerprint (so installs that have it unchanged get the next one).
+  for (const n of fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills')))
+    assert.ok(skills.SHIPPED_BUNDLED[n]?.includes(skills.skillFingerprint(path.join(REPO_ROOT, 'templates', 'skills', n))!), `SHIPPED_BUNDLED lacks ${n}'s current fingerprint`);
 });
 
 test('the plugin folder: plugin.json and a link per enabled skill; a disabled one is left out', () => {
