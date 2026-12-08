@@ -130,7 +130,10 @@ for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /hom
   check "can't read $f" denied_read "$f"
 done
 check "can't list ~/.claude" bash -c "! ${J[*]@Q} 'ls /home/agent/.claude' >/dev/null 2>&1"
-# SB1 (0.4.16): the protected set stays unwritable, and each refusal says why in plain words.
+# SB1 (0.4.16): the protected set stays unwritable, and each refusal says why in plain words. (Claude Code installed
+# as the engine installer puts it: ~/.npm-global/bin/claude.)
+ex -u agent "$C" sh -c 'mkdir -p ~/.npm-global/bin && { [ -e ~/.npm-global/bin/claude ] || printf "#!/bin/sh\n" > ~/.npm-global/bin/claude; }'
+
 # shellcheck disable=SC2329 # called through check()
 denied_write_said() { local out; out=$("${J[@]}" "echo pwned >> $1" 2>&1) && return 1; ex "$C" grep -qs pwned "$1" && return 1; grep -qF "kriya-jail: writing to $1 was blocked: it's protected (" <<<"$out"; }
 for f in /home/agent/.claude/settings.json /agent/state/sessions/master/settings.json /agent/state/state.json /agent/master/CLAUDE.md \
