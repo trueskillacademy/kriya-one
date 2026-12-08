@@ -23,6 +23,7 @@ import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
 import * as onePhones from './onephones.ts';
+import * as coach from './coach.ts';
 import * as oneSkills from './oneskills.ts';
 import * as telegram from './telegram.ts';
 import { RelayError } from './phonerelay.ts';
@@ -406,6 +407,8 @@ export function init() {
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
   onePhones.init({ read: readOwn, write: writeOwn });
+  // Settings → Meeting Coach (coach.ts, MC1): paired Macs in .one/coach.json, packs and sessions in .one/coach/.
+  coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   telegram.init({ read: readOwn, write: writeOwn });
   config.password = st.cookieKey;
@@ -1610,6 +1613,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const pm = p.match(/^\/api\/one\/phones\/(d[a-f0-9]{4,16})(?:\/(agent-mode))?$/);
     if (pm && !pm[2] && method === 'DELETE') return ctx.json(res, 200, onePhones.revoke(pm[1]!)), true;
     if (pm && pm[2] === 'agent-mode' && method === 'POST') return ctx.json(res, 200, onePhones.setAgentMode(pm[1]!, (await ctx.readJson(req)).on === true)), true;
+    // Settings → Devices → Meeting Coach (coach.ts): the pairing code, the Macs, context packs, sessions, retention.
+    if (await coach.settingsRoute(req, res, p, method, ctx)) return true;
     // Settings → Devices → Telegram (telegram.ts): the token, pairing, on/off, Test. The token is never sent back.
     if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
     if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;

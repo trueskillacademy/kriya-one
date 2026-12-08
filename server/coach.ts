@@ -1,0 +1,790 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import { bus } from './bus.ts';
+import * as claudeLogin from './claudelogin.ts';
+import { paths } from './config.ts';
+import * as packs from './coachpacks.ts';
+import { coachBrief, fallbackNudge, harnessEngine, NOTE_PROMPT, parseNudges, pushPrompt, RETRY_PROMPT, type CoachEngine, type EngineFactory, type Line, type Nudge } from './coachworker.ts';
+import type { HarnessName } from './harness.ts';
+import * as ws from './linkws.ts';
+import * as oneServices from './oneservices.ts';
+import { atomicWrite, now, newId, store, type Worker } from './store.ts';
+import { workersView } from './workers.ts';
+
+// Meeting Coach (MC1; the protocol is docs/kriya-one/MEETING-COACH.md, PROTOCOL.md v1 of the job): a Mac app pairs once
+// with a 6-digit code, then opens a WebSocket here and, every 1, 2 or 5 minutes, sends the new de-identified lines of a
+// therapy session; a long-running coach worker (coachworker.ts) answers with 0–3 short nudges.
+//
+// - Pairing: Settings → Meeting Coach → Pair a Mac makes a single-use code (10 min); POST /api/coach/pair {code,
+//   device} answers a device token `upac_…` (only its SHA-256 is kept, in .one/coach.json). 5 tries / 10 min / address.
+// - The token is a COACH token: it opens /api/coach/ws and nothing else. It is not a `upad_` device token, so
+//   devices.ts, the voice session, /api/device/*, uploads, MCP and the panel's cookie checks don't know it.
+// - One live session per device; a session's worker is mirrored in the Workers list ("Meeting Coach · …").
+// - An empty push and a ping never cost a turn (founder, 8 Dec 20:28); a paused session has no turns at all.
+// - Kept: the de-identified transcript, the nudges and the note draft (<coach dir>/sessions/), deleted after the
+//   retention (default 30 days). Never audio (the protocol has none).
+
+export class CoachError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const env = (k: string, d: number) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
+export const CODE_MS = () => env('KRIYA_COACH_CODE_MS', 10 * 60_000);
+export const IDLE_MS = () => env('KRIYA_COACH_IDLE_MS', 15 * 60_000);
+export const PAUSE_MAX_MS = () => env('KRIYA_COACH_PAUSE_MAX_MS', 3 * 60 * 60_000);
+export const AUTH_MS = () => env('KRIYA_COACH_AUTH_MS', 10_000);
+export const PAIR_TRIES = 5;
+export const PAIR_WINDOW_MS = 10 * 60_000;
+export const RETENTION_DEFAULT = 30;
+const SEEN_WRITE_MS = 60_000;
+const LINES_PER_PUSH = 2000;
+const LINE_CHARS = 4000;
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const CLAUDE_ALIASES = ['sonnet', 'opus', 'haiku', 'fable'];
+
+// ---------------------------------------------------------------- storage
+
+export interface CoachDevice {
+  id: string;
+  name: string;
+  hash: string; // sha256:<hex> of the token
+  createdAt: string;
+  lastSeen: string | null;
+}
+interface CoachFile {
+  devices: CoachDevice[];
+  retentionDays: number;
+}
+type Io = { read: <T>(name: string) => T | null; write: (name: string, data: unknown) => void; dir: () => string };
+export interface Deps {
+  /** The instance's display name, sent back to a newly paired Mac. */
+  displayName: () => string;
+  /** What the coach can run on (resolveEngine): Claude signed in, the local models (an Anthropic-API llm service). */
+  claudeSignedIn: () => boolean;
+  localModels: () => { service: string; model: string }[];
+}
+let io: Io | null = null;
+let deps: Deps = {
+  displayName: () => 'Kriya One',
+  claudeSignedIn: () => claudeLogin.signedIn(),
+  localModels: () => oneServices.anthropicLlms().flatMap((s) => [...new Set([s.model, ...(s.models ?? [])].filter((m): m is string => !!m))].map((m) => ({ service: s.id, model: m }))),
+};
+let file: CoachFile | null = null;
+let factory: EngineFactory = harnessEngine;
+let pruneTimer: NodeJS.Timeout | null = null;
+let tickTimer: NodeJS.Timeout | null = null;
+
+const load = (): CoachFile => {
+  if (!io) throw new Error('coach: init() first');
+  if (!file) {
+    const f = io.read<CoachFile>('coach.json');
+    file = {
+      devices: Array.isArray(f?.devices) ? f.devices.filter((d) => d && typeof d.id === 'string' && typeof d.hash === 'string' && d.hash.startsWith('sha256:')) : [],
+      retentionDays: Number.isInteger(f?.retentionDays) && f!.retentionDays >= 1 && f!.retentionDays <= 3650 ? f!.retentionDays : RETENTION_DEFAULT,
+    };
+  }
+  return file;
+};
+const save = () => io!.write('coach.json', load());
+const coachDir = () => path.join(io!.dir(), 'coach');
+const sessionsDir = () => path.join(coachDir(), 'sessions');
+
+export function init(o: Io, d: Partial<Deps> = {}) {
+  io = o;
+  deps = { ...deps, ...d };
+  file = null;
+  fs.mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
+  packs.setRoot(path.join(coachDir(), 'packs'));
+  load();
+  // A coach session never outlives the server: its Mac reconnects and starts a new one.
+  store.update((s) => {
+    for (const w of s.workers) if (w.coach && !['done', 'failed', 'stopped'].includes(w.status)) (w.status = 'stopped'), (w.finishedAt = now());
+  });
+  prune();
+  if (!pruneTimer) (pruneTimer = setInterval(() => prune(), 60 * 60_000)).unref();
+  if (!tickTimer) (tickTimer = setInterval(tick, 1000)).unref();
+}
+
+/** Tests: a fake worker engine (deterministic), or null for the real one. */
+export const setEngineFactory = (f: EngineFactory | null) => void (factory = f ?? harnessEngine);
+
+// ---------------------------------------------------------------- pairing and device tokens
+
+const hashToken = (t: string) => 'sha256:' + crypto.createHash('sha256').update(t).digest('hex');
+let code: { code: string; expiresAt: number; used: boolean } | null = null;
+const tries = new Map<string, number[]>();
+
+/** A new pairing code (the one before it stops working): 6 digits, single use, 10 minutes. */
+export function newCode(at = Date.now()) {
+  code = { code: String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: at + CODE_MS(), used: false };
+  return { code: code.code, expiresAt: new Date(code.expiresAt).toISOString() };
+}
+export function currentCode(at = Date.now()) {
+  return code && !code.used && code.expiresAt > at ? { code: code.code, expiresAt: new Date(code.expiresAt).toISOString() } : null;
+}
+export const cancelCode = () => void (code = null);
+
+/** POST /api/coach/pair: the code for a device token. Throws CoachError 400 (wrong), 410 (expired, used), 429. */
+export function pair(b: { code?: unknown; device?: unknown }, ip: string, at = Date.now()) {
+  const recent = (tries.get(ip) ?? []).filter((t) => at - t < PAIR_WINDOW_MS);
+  if (recent.length >= PAIR_TRIES) {
+    tries.set(ip, recent);
+    throw new CoachError(`Too many pairing tries from this address: wait ${Math.ceil((PAIR_WINDOW_MS - (at - recent[0]!)) / 60_000)} min and try again.`, 429);
+  }
+  recent.push(at);
+  tries.set(ip, recent);
+  if (tries.size > 10_000) for (const [k, v] of tries) if (!v.some((t) => at - t < PAIR_WINDOW_MS)) tries.delete(k);
+  const typed = String(b.code ?? '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(typed)) throw new CoachError('The pairing code is the 6 digits shown in Kriya (Settings → Meeting Coach → Pair a Mac).');
+  const same = !!code && crypto.timingSafeEqual(Buffer.from(typed), Buffer.from(code.code));
+  if (!same || !code) throw new CoachError('That pairing code is not right. Check the 6 digits in Kriya, or make a new code there.');
+  if (code.used) throw new CoachError('That pairing code was used already. Make a new one in Kriya (Settings → Meeting Coach → Pair a Mac).', 410);
+  if (code.expiresAt <= at) throw new CoachError('That pairing code has expired (codes last 10 minutes). Make a new one in Kriya.', 410);
+  code.used = true;
+  const name = String(b.device ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) || 'Mac';
+  const token = 'upac_' + crypto.randomBytes(32).toString('base64url');
+  const d: CoachDevice = { id: 'm' + crypto.randomBytes(5).toString('hex'), name, hash: hashToken(token), createdAt: now(), lastSeen: null };
+  load().devices.push(d);
+  save();
+  return { deviceId: d.id, token, name: deps.displayName() };
+}
+
+/** The coach device a token belongs to, or null. Only `upac_` tokens: never a phone's, a session's or the panel's. */
+export function deviceFor(token: string | null | undefined): CoachDevice | null {
+  if (!token || !token.startsWith('upac_') || token.length > 200 || !io) return null;
+  const want = Buffer.from(hashToken(token));
+  return load().devices.find((d) => {
+    const got = Buffer.from(d.hash);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }) ?? null;
+}
+
+function seen(d: CoachDevice) {
+  const t = Date.now();
+  if (d.lastSeen && t - Date.parse(d.lastSeen) < SEEN_WRITE_MS) return;
+  d.lastSeen = new Date(t).toISOString();
+  save();
+}
+
+/** Revoke: the token stops working at once, its connections close (4401) and its session stops. */
+export async function revoke(id: string) {
+  const f = load();
+  const d = f.devices.find((x) => x.id === id);
+  if (!d) throw new CoachError('no such device', 404);
+  f.devices = f.devices.filter((x) => x !== d);
+  save();
+  for (const c of [...conns]) if (c.device?.id === id) c.ws.close(4401, 'this Mac was revoked in Kriya');
+  await Promise.all([...live.values()].filter((s) => s.deviceId === id).map((s) => stopSession(s, 'revoked', false)));
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- engines
+
+export interface Resolved {
+  harness: HarnessName;
+  model: string;
+  llmService?: string;
+}
+/** The model and effort a session.start asks for, checked against what this instance can run. */
+export function resolveEngine(model: unknown, effort: unknown, d: Pick<Deps, 'claudeSignedIn' | 'localModels'> = deps): Resolved & { effort: string } {
+  const e = String(effort ?? 'low').trim().toLowerCase() || 'low';
+  if (!EFFORTS.includes(e)) throw new CoachError(`effort is one of ${EFFORTS.slice(0, 3).join(', ')}`);
+  const m = String(model ?? 'sonnet').trim() || 'sonnet';
+  if (CLAUDE_ALIASES.includes(m.toLowerCase()) || /^claude-[a-z0-9][a-z0-9.-]{0,60}$/.test(m)) {
+    if (!d.claudeSignedIn()) {
+      // No Claude here: the local model, when there is one (said in the ready message as the model it runs).
+      const l = d.localModels()[0];
+      if (l) return { harness: 'local', model: l.model, llmService: l.service, effort: e };
+      throw new CoachError('Claude is not signed in on this Kriya One (Settings → Engines), and there is no local model: the coach has nothing to run on.', 503);
+    }
+    return { harness: 'claude', model: m.toLowerCase().startsWith('claude-') ? m : m.toLowerCase(), effort: e };
+  }
+  const l = d.localModels().find((x) => x.model === m || (m === 'local' && x));
+  if (l) return { harness: 'local', model: l.model, llmService: l.service, effort: e };
+  throw new CoachError(`unknown model "${m.slice(0, 60)}": sonnet, opus, haiku, a claude-… model id, or one of this instance's local models`);
+}
+
+// ---------------------------------------------------------------- sessions
+
+interface PushRec {
+  seq: number;
+  fromSec?: number;
+  toSec?: number;
+  at: string;
+  lines: Line[];
+  paused?: boolean;
+  nudges?: Nudge[];
+  fallback?: boolean;
+}
+export interface SessionRec {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  title: string;
+  model: string;
+  effort: string;
+  harness: string;
+  intervalSec: number | null;
+  packId: string | null;
+  packName: string | null;
+  workerId: string;
+  startedAt: string;
+  endedAt: string | null;
+  endedBy: string | null;
+  pushes: PushRec[];
+  note: string | null;
+  transcriptFile: string | null;
+}
+type State = 'starting' | 'idle' | 'thinking' | 'paused' | 'stopping' | 'stopped';
+interface Live {
+  id: string;
+  deviceId: string;
+  conn: Conn | null;
+  rec: SessionRec;
+  engine: CoachEngine;
+  started: Promise<boolean>;
+  state: State;
+  queue: { seq: number; fromSec?: number; toSec?: number; lines: Line[] }[];
+  held: number;
+  lastActive: number;
+  pausedAt: number | null;
+  running: Promise<void> | null;
+  turns: number;
+  folder: string;
+}
+const live = new Map<string, Live>();
+/** Every worker turn the coach asked for (the tests count them: an empty push costs none). */
+export const stats = { turns: 0 };
+
+const recFile = (id: string) => path.join(sessionsDir(), `${id}.json`);
+const saveRec = (r: SessionRec) => atomicWrite(recFile(r.id), JSON.stringify(r), 0o600);
+const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+function worker(id: string): Worker | undefined {
+  return store.state.workers.find((w) => w.id === id);
+}
+function setWorker(id: string, f: (w: Worker) => void) {
+  const w = worker(id);
+  if (!w) return;
+  store.update(() => f(w));
+  bus.publish({ type: 'workers', workers: workersView() });
+}
+const workerProgress = (id: string, text: string) => setWorker(id, (w) => w.progress.push({ ts: now(), text }));
+
+function send(s: Live | Conn | null, msg: Record<string, unknown>) {
+  const c = s && 'ws' in s ? s : (s as Live | null)?.conn;
+  if (c && !c.ws.closed) c.ws.send(JSON.stringify(msg));
+}
+const status = (s: Live, state: 'thinking' | 'idle' | 'stopped' | 'paused') => send(s, { type: 'status', sessionId: s.id, state });
+
+async function startSession(c: Conn, m: any) {
+  const id = String(m.sessionId ?? '');
+  if (!SESSION_ID.test(id)) throw new CoachError('sessionId is a uuid');
+  const dev = c.device!;
+  const had = live.get(id);
+  if (had) {
+    if (had.deviceId !== dev.id) throw new CoachError('that sessionId belongs to another device', 403);
+    // The Mac connected again: this connection gets the session's messages from now on.
+    had.conn = c;
+    if (await had.started) send(c, { type: 'session.ready', sessionId: id, workerId: had.rec.workerId });
+    return;
+  }
+  // One live session per device: another one still connected is refused; one whose Mac went away is stopped.
+  for (const o of live.values()) {
+    if (o.deviceId !== dev.id || o.state === 'stopping' || o.state === 'stopped') continue;
+    if (o.conn && !o.conn.ws.closed) throw new CoachError(`a session is already running on this Mac (${o.id}): stop it first`, 409);
+    void stopSession(o, 'replaced', true);
+  }
+  if (fs.existsSync(recFile(id))) throw new CoachError('that session has ended: start a new one with a new sessionId', 409);
+  const eng = resolveEngine(m.model, m.effort);
+  const packId = m.packId === null || m.packId === undefined || m.packId === '' ? null : String(m.packId);
+  if (packId && !packs.exists(packId)) throw new CoachError('no such context pack (Settings → Meeting Coach → Context packs)', 404);
+  const pack = packId ? packs.packFor(packId) : null;
+  const title = String(m.title ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80);
+  const interval = [60, 120, 300].includes(Number(m.intervalSec)) ? Number(m.intervalSec) : null;
+
+  // The Workers list's record: a session in tmux named after it (w-<id>), so Stop and Terminal there work on it.
+  const workerId = newId('w');
+  const folder = path.join(paths.workspaces, 'meeting-coach', id);
+  fs.mkdirSync(folder, { recursive: true });
+  const docsInFolder: string[] = [];
+  for (const [i, d] of (pack?.docs ?? []).entries()) {
+    const n = `${String(i + 1).padStart(2, '0')}-${d.name.replace(/\.[a-z]+$/i, '')}.txt`;
+    fs.writeFileSync(path.join(folder, n), d.text);
+    docsInFolder.push(n);
+  }
+  const w: Worker = {
+    id: workerId,
+    name: `Meeting Coach · ${title || dev.name}`,
+    task: `Meeting Coach: nudges for a live session from ${dev.name}${pack ? ` (context pack "${pack.name}")` : ''}.`,
+    approach: '',
+    verification: '',
+    folder,
+    model: eng.model,
+    effort: eng.effort,
+    tools: [],
+    extraDirs: [],
+    status: 'starting',
+    progress: [],
+    result: null,
+    pending: [],
+    briefSent: true,
+    nudges: 0,
+    costUsd: 0,
+    createdAt: now(),
+    finishedAt: null,
+    coach: true,
+    ...(eng.harness !== 'claude' ? { harness: eng.harness as Worker['harness'] } : {}),
+    ...(eng.llmService ? { llmService: eng.llmService } : {}),
+  };
+  store.update((s) => s.workers.push(w));
+  const engine = factory({ sessionName: `w-${workerId}`, harness: eng.harness, llmService: eng.llmService, model: eng.model, effort: eng.effort, folder });
+  const rec: SessionRec = { id, deviceId: dev.id, deviceName: dev.name, title, model: eng.model, effort: eng.effort, harness: eng.harness, intervalSec: interval, packId, packName: pack?.name ?? null, workerId, startedAt: now(), endedAt: null, endedBy: null, pushes: [], note: null, transcriptFile: null };
+  saveRec(rec);
+  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder };
+  live.set(id, s);
+  s.started = (async () => {
+    try {
+      await engine.start(coachBrief({ title, pack, docsInFolder }));
+      try {
+        rec.transcriptFile = engine.transcriptFile?.() ?? null;
+        saveRec(rec);
+      } catch {}
+      if (s.state === 'stopping' || s.state === 'stopped') return false;
+      s.state = s.pausedAt ? 'paused' : 'idle';
+      setWorker(workerId, (x) => (x.status = 'idle'));
+      send(s, { type: 'session.ready', sessionId: id, workerId });
+      if (s.state === 'paused') status(s, 'paused');
+      else status(s, 'idle');
+      kick(s);
+      return true;
+    } catch (e) {
+      send(s, { type: 'error', sessionId: id, message: `The coach could not start: ${(e as Error).message}` });
+      await finishSession(s, 'failed', null);
+      return false;
+    }
+  })();
+}
+
+function cleanLines(raw: unknown): Line[] {
+  if (!Array.isArray(raw)) throw new CoachError('lines is a list');
+  if (raw.length > LINES_PER_PUSH) throw new CoachError(`at most ${LINES_PER_PUSH} lines in a push`);
+  const out: Line[] = [];
+  for (const l of raw) {
+    if (!l || typeof l !== 'object') throw new CoachError('a line is {t, speaker, text}');
+    const text = String((l as any).text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, LINE_CHARS);
+    if (!text) continue; // an empty line is no line
+    const sp = (l as any).speaker === 'me' ? 'me' : 'them';
+    const t = Number((l as any).t);
+    out.push({ t: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0, speaker: sp, text });
+  }
+  return out;
+}
+
+function push(c: Conn, m: any) {
+  const s = mine(c, m);
+  if (s.state === 'stopping' || s.state === 'stopped') throw new CoachError('that session has stopped', 409);
+  const seq = Number.isInteger(m.seq) ? m.seq : (s.rec.pushes.at(-1)?.seq ?? 0) + 1;
+  const lines = cleanLines(m.lines);
+  const span = { ...(Number.isFinite(m.fromSec) ? { fromSec: Number(m.fromSec) } : {}), ...(Number.isFinite(m.toSec) ? { toSec: Number(m.toSec) } : {}) };
+  // Founder, 8 Dec 20:28: an empty push never costs a worker turn. Acknowledged (nothing worth saying) and dropped.
+  if (!lines.length) return send(c, { type: 'nudges', sessionId: s.id, seq, items: [] });
+  const paused = s.state === 'paused' || (s.state === 'starting' && !!s.pausedAt);
+  s.rec.pushes.push({ seq, ...span, at: now(), lines, ...(paused ? { paused: true } : {}) });
+  saveRec(s.rec);
+  s.queue.push({ seq, ...span, lines });
+  if (paused) {
+    // Kept for the next turn after session.resume; no turn now.
+    s.held += lines.length;
+    return status(s, 'paused');
+  }
+  s.lastActive = Date.now();
+  kick(s);
+}
+
+/** Feed what is queued to the worker, one turn at a time, until nothing is left (or it is paused or stopping). */
+function kick(s: Live) {
+  if (s.running) return;
+  s.running = (async () => {
+    try {
+      if (!(await s.started)) return;
+      while (s.queue.length && s.state === 'idle') {
+        const batch = s.queue.splice(0);
+        const lines = batch.flatMap((b) => b.lines);
+        const last = batch.at(-1)!;
+        const held = s.held;
+        s.held = 0;
+        s.state = 'thinking';
+        status(s, 'thinking');
+        setWorker(s.rec.workerId, (w) => (w.status = 'working'));
+        const prompt = pushPrompt({ seq: last.seq, fromSec: batch[0]!.fromSec, toSec: last.toSec, lines, heldWhilePaused: held });
+        let items: Nudge[] | null = null;
+        let reply = '';
+        let fallback = false;
+        try {
+          reply = await turn(s, prompt);
+          items = parseNudges(reply);
+          if (!items) {
+            reply = await turn(s, RETRY_PROMPT);
+            items = parseNudges(reply);
+          }
+        } catch (e) {
+          reply = '';
+          console.error(`coach ${s.id}: ${(e as Error).message}`);
+          send(s, { type: 'error', sessionId: s.id, message: `The coach's turn failed: ${(e as Error).message}` });
+        }
+        if (!items) {
+          items = [fallbackNudge(reply)];
+          fallback = true;
+        }
+        const pr = s.rec.pushes.find((p) => p.seq === last.seq);
+        if (pr) Object.assign(pr, { nudges: items, ...(fallback ? { fallback: true } : {}) });
+        saveRec(s.rec);
+        send(s, { type: 'nudges', sessionId: s.id, seq: last.seq, items });
+        workerProgress(s.rec.workerId, `push ${last.seq}: ${items.length} nudge${items.length === 1 ? '' : 's'}${fallback ? ' (not JSON: one plain reflect item)' : ''}`);
+        if (s.state === 'thinking') {
+          s.state = s.pausedAt ? 'paused' : 'idle';
+          status(s, s.state === 'paused' ? 'paused' : 'idle');
+          setWorker(s.rec.workerId, (w) => (w.status = 'idle'));
+        }
+      }
+    } finally {
+      s.running = null;
+    }
+  })();
+}
+
+async function turn(s: Live, prompt: string) {
+  s.turns++;
+  stats.turns++;
+  return s.engine.turn(prompt);
+}
+
+function pause(c: Conn, m: any) {
+  const s = mine(c, m);
+  if (s.state === 'stopping' || s.state === 'stopped') throw new CoachError('that session has stopped', 409);
+  if (!s.pausedAt) s.pausedAt = Date.now();
+  if (s.state === 'idle') s.state = 'paused';
+  status(s, 'paused');
+}
+
+function resume(c: Conn, m: any) {
+  const s = mine(c, m);
+  if (s.state === 'stopping' || s.state === 'stopped') throw new CoachError('that session has stopped', 409);
+  s.pausedAt = null;
+  // The auto-stop counts again from now (a pause is not idleness).
+  s.lastActive = Date.now();
+  if (s.state === 'paused') s.state = 'idle';
+  status(s, s.state === 'thinking' ? 'thinking' : 'idle');
+  // Lines held while paused wait for the next push (founder: no turn without new lines).
+}
+
+function mine(c: Conn, m: any): Live {
+  const s = live.get(String(m.sessionId ?? ''));
+  if (!s || s.deviceId !== c.device!.id) throw new CoachError('no such session: send session.start first', 404);
+  s.conn = c;
+  return s;
+}
+
+/** Stop: the queue's last lines and a note draft (`note`), note.draft and status stopped to the Mac, the worker ended. */
+async function stopSession(s: Live, by: 'mac' | 'idle' | 'paused-too-long' | 'revoked' | 'replaced' | 'panel', note: boolean) {
+  if (s.state === 'stopping' || s.state === 'stopped') return;
+  const wasStarted = s.state !== 'starting';
+  s.state = 'stopping';
+  setWorker(s.rec.workerId, (w) => (w.status = 'working'));
+  await s.running?.catch(() => {});
+  let text: string | null = null;
+  if (note && wasStarted && (await s.started)) {
+    try {
+      const rest = s.queue.splice(0).flatMap((b) => b.lines);
+      const prompt = rest.length ? `${pushPrompt({ seq: s.rec.pushes.at(-1)?.seq ?? 0, lines: rest }).split('\n\nReply with ONLY')[0]}\n\n${NOTE_PROMPT}` : NOTE_PROMPT;
+      text = (await turn(s, prompt)).trim().replace(/^```[a-z]*\s*|\s*```$/g, '').slice(0, 6000) || null;
+    } catch (e) {
+      send(s, { type: 'error', sessionId: s.id, message: `The note draft failed: ${(e as Error).message}` });
+    }
+  }
+  if (text) send(s, { type: 'note.draft', sessionId: s.id, text });
+  await finishSession(s, by, text);
+}
+
+async function finishSession(s: Live, by: string, note: string | null) {
+  s.state = 'stopped';
+  s.rec.endedAt = now();
+  s.rec.endedBy = by;
+  s.rec.note = note;
+  saveRec(s.rec);
+  status(s, 'stopped');
+  live.delete(s.id);
+  try {
+    await s.engine.stop();
+  } catch {}
+  // Its folder held only the context pack's text.
+  fs.rmSync(s.folder, { recursive: true, force: true });
+  const pushes = s.rec.pushes.length;
+  setWorker(s.rec.workerId, (w) => {
+    if (w.status !== 'stopped') w.status = by === 'failed' ? 'failed' : 'done';
+    w.finishedAt = now();
+    w.result = { status: by === 'failed' ? 'failed' : 'done', summary: `Meeting Coach session ended (${by}): ${pushes} push${pushes === 1 ? '' : 'es'}, ${s.turns} turn${s.turns === 1 ? '' : 's'}${note ? ', a note draft' : ''}.`, verification: '', outputs: [] };
+  });
+}
+
+/** Every second: the auto-stop (15 min without a non-empty push; a pause up to 3 h), and a Stop from the Workers list. */
+function tick() {
+  const t = Date.now();
+  for (const s of live.values()) {
+    if (s.state === 'stopping' || s.state === 'stopped') continue;
+    if (worker(s.rec.workerId)?.status === 'stopped') {
+      send(s, { type: 'error', sessionId: s.id, message: 'The coach was stopped in Kriya (Workers).' });
+      void stopSession(s, 'panel', false);
+    } else if (s.pausedAt) {
+      if (t - s.pausedAt > PAUSE_MAX_MS()) void stopSession(s, 'paused-too-long', true);
+    } else if (s.state !== 'starting' && t - s.lastActive > IDLE_MS()) void stopSession(s, 'idle', true);
+  }
+}
+
+// ---------------------------------------------------------------- the WebSocket
+
+interface Conn {
+  ws: ws.WsConn;
+  device: CoachDevice | null;
+}
+const conns = new Set<Conn>();
+
+const bearer = (req: http.IncomingMessage) => req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? null;
+
+/** GET /api/coach/ws (an upgrade): true when it was that path. */
+export function upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): boolean {
+  if (new URL(req.url ?? '/', 'http://local').pathname !== '/api/coach/ws') return false;
+  if (!io) return ws.refuse(socket, 404, 'the Meeting Coach is not on here'), true;
+  const t = bearer(req);
+  const dev = t ? deviceFor(t) : null;
+  if (t && !dev) return ws.refuse(socket, 401, 'unknown or revoked Meeting Coach token: pair this Mac again'), true;
+  const w = ws.accept(req, socket, head, { maxText: 2 * 1024 * 1024, maxBinary: 1024 });
+  if (!w) return true;
+  const c: Conn = { ws: w, device: dev };
+  conns.add(c);
+  if (dev) seen(dev);
+  const authTimer = dev ? null : setTimeout(() => c.device || w.close(4401, 'authenticate first: {"type":"auth","token":"…"}'), AUTH_MS());
+  authTimer?.unref();
+  const keep = setInterval(() => w.ping(), 25_000);
+  keep.unref();
+  w.on('close', () => {
+    clearInterval(keep);
+    if (authTimer) clearTimeout(authTimer);
+    conns.delete(c);
+    for (const s of live.values()) if (s.conn === c) s.conn = null;
+  });
+  w.on('binary', () => send(c, { type: 'error', message: 'messages are JSON text' }));
+  w.on('text', (text: string) => {
+    let m: any;
+    try {
+      m = JSON.parse(text);
+    } catch {
+      return send(c, { type: 'error', message: 'a message is one JSON object' });
+    }
+    if (!m || typeof m !== 'object') return send(c, { type: 'error', message: 'a message is one JSON object' });
+    if (!c.device) {
+      const d = m.type === 'auth' ? deviceFor(String(m.token ?? '')) : null;
+      if (!d) {
+        send(c, { type: 'error', message: m.type === 'auth' ? 'unknown or revoked Meeting Coach token: pair this Mac again' : 'authenticate first: {"type":"auth","token":"…"}' });
+        return w.close(4401, 'not authenticated');
+      }
+      c.device = d;
+      if (authTimer) clearTimeout(authTimer);
+      seen(d);
+      return send(c, { type: 'auth.ok', deviceId: d.id });
+    }
+    // Revoked since this connection opened: closed by revoke(); this is belt and braces.
+    if (!load().devices.includes(c.device)) return w.close(4401, 'this Mac was revoked in Kriya');
+    seen(c.device);
+    void handle(c, m).catch((e) => send(c, { type: 'error', ...(m.sessionId ? { sessionId: String(m.sessionId).slice(0, 64) } : {}), message: (e as Error).message }));
+  });
+  return true;
+}
+
+async function handle(c: Conn, m: any) {
+  switch (m.type) {
+    case 'ping':
+      return send(c, { type: 'pong' }); // never reaches the worker
+    case 'auth':
+      return send(c, { type: 'auth.ok', deviceId: c.device!.id });
+    case 'session.start':
+      return startSession(c, m);
+    case 'transcript.push':
+      return push(c, m);
+    case 'session.pause':
+      return pause(c, m);
+    case 'session.resume':
+      return resume(c, m);
+    case 'session.stop': {
+      const s = mine(c, m);
+      return stopSession(s, 'mac', true);
+    }
+    default:
+      throw new CoachError(`unknown message type "${String(m.type).slice(0, 40)}"`);
+  }
+}
+
+// ---------------------------------------------------------------- HTTP: the Mac's pairing, the settings
+
+type Json = (res: http.ServerResponse, status: number, body: unknown) => void;
+const clientIp = (req: http.IncomingMessage) => {
+  const peer = req.socket.remoteAddress ?? '';
+  const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+  return /^(127\.|::1$|::ffff:127\.)/.test(peer) && fwd ? fwd : peer;
+};
+
+/** POST /api/coach/pair: no cookie, the code. True when it was a coach path (the WebSocket is upgrade()). */
+export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (req: http.IncomingMessage, limit?: number) => Promise<any>): Promise<boolean> {
+  const p = url.pathname;
+  if (!p.startsWith('/api/coach/')) return false;
+  if (!io) return json(res, 404, { error: 'not found' }), true;
+  if (p === '/api/coach/pair') {
+    if (req.method !== 'POST') return res.writeHead(405, { allow: 'POST' }).end(), true;
+    try {
+      return json(res, 200, pair(await readJson(req, 4096), clientIp(req))), true;
+    } catch (e) {
+      return json(res, e instanceof CoachError ? e.status : 400, { error: (e as Error).message }), true;
+    }
+  }
+  if (p === '/api/coach/ws') return json(res, 426, { error: 'a WebSocket upgrade is required' }), true;
+  return json(res, 404, { error: 'not found' }), true;
+}
+
+const deviceView = (d: CoachDevice) => ({ id: d.id, name: d.name, pairedAt: d.createdAt, lastSeen: d.lastSeen, connected: [...conns].some((c) => c.device?.id === d.id && !c.ws.closed), live: [...live.values()].some((s) => s.deviceId === d.id) });
+
+function readRec(id: string): SessionRec | null {
+  try {
+    return JSON.parse(fs.readFileSync(recFile(id), 'utf8')) as SessionRec;
+  } catch {
+    return null;
+  }
+}
+function recs(): SessionRec[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(sessionsDir()).filter((f) => f.endsWith('.json'));
+  } catch {}
+  return names.map((f) => readRec(f.slice(0, -5))).filter((r): r is SessionRec => !!r).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+const recSummary = (r: SessionRec) => ({
+  id: r.id,
+  title: r.title,
+  device: r.deviceName,
+  startedAt: r.startedAt,
+  endedAt: r.endedAt,
+  endedBy: r.endedBy,
+  state: live.get(r.id)?.state ?? 'stopped',
+  pushes: r.pushes.length,
+  nudges: r.pushes.reduce((n, p) => n + (p.nudges?.length ?? 0), 0),
+  note: !!r.note,
+  pack: r.packName,
+  model: r.model,
+  workerId: r.workerId,
+});
+
+export function view() {
+  const f = load();
+  return {
+    devices: f.devices.map(deviceView),
+    code: currentCode(),
+    retentionDays: f.retentionDays,
+    packs: packs.list(),
+    sessions: recs().slice(0, 50).map(recSummary),
+    limits: { docBytes: packs.DOC_MAX_BYTES, docsPerPack: packs.DOCS_PER_PACK },
+  };
+}
+
+export function setRetention(days: unknown) {
+  const n = Number(days);
+  if (!Number.isInteger(n) || n < 1 || n > 3650) throw new CoachError('keep sessions for 1 to 3650 days');
+  load().retentionDays = n;
+  save();
+  prune();
+  return view();
+}
+
+/** Sessions past the retention go, with the worker's own transcript of them. */
+export function prune(at = Date.now()) {
+  if (!io) return 0;
+  const keepMs = load().retentionDays * 86_400_000;
+  let n = 0;
+  for (const r of recs()) {
+    if (live.has(r.id)) continue;
+    if (at - Date.parse(r.endedAt ?? r.startedAt) <= keepMs) continue;
+    deleteRec(r);
+    n++;
+  }
+  return n;
+}
+function deleteRec(r: SessionRec) {
+  fs.rmSync(recFile(r.id), { force: true });
+  if (r.transcriptFile && path.isAbsolute(r.transcriptFile) && r.transcriptFile.endsWith('.jsonl')) fs.rmSync(r.transcriptFile, { force: true });
+  fs.rmSync(paths.session(`w-${r.workerId}`), { recursive: true, force: true });
+}
+
+export interface SettingsCtx {
+  json: Json;
+  readJson: (req: http.IncomingMessage, limit?: number) => Promise<any>;
+  readBody: (req: http.IncomingMessage, limit?: number) => Promise<Buffer>;
+}
+/** Settings → Meeting Coach (/api/one/coach…): the panel, signed in, its panel token for changes (one.ts checks both). */
+export async function settingsRoute(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, ctx: SettingsCtx): Promise<boolean> {
+  if (p !== '/api/one/coach' && !p.startsWith('/api/one/coach/')) return false;
+  try {
+    if (p === '/api/one/coach' && method === 'GET') return ctx.json(res, 200, view()), true;
+    if (p === '/api/one/coach/code' && method === 'POST') return ctx.json(res, 200, newCode()), true;
+    if (p === '/api/one/coach/code' && method === 'DELETE') return cancelCode(), ctx.json(res, 200, { ok: true }), true;
+    if (p === '/api/one/coach/retention' && method === 'POST') return ctx.json(res, 200, setRetention((await ctx.readJson(req)).days)), true;
+    let m = p.match(/^\/api\/one\/coach\/devices\/(m[a-f0-9]{10})$/);
+    if (m && method === 'DELETE') return ctx.json(res, 200, await revoke(m[1]!)), true;
+    if (p === '/api/one/coach/packs' && method === 'POST') return ctx.json(res, 200, packs.create(await ctx.readJson(req, 64 * 1024))), true;
+    m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})$/);
+    if (m && (method === 'PUT' || method === 'POST')) return ctx.json(res, 200, packs.update(m[1]!, await ctx.readJson(req, 64 * 1024))), true;
+    if (m && method === 'DELETE') return ctx.json(res, 200, packs.remove(m[1]!)), true;
+    m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})\/docs$/);
+    if (m && method === 'POST') {
+      if (Number(req.headers['content-length'] ?? 0) > packs.DOC_MAX_BYTES) throw new packs.PackError(`a document is ${Math.round(packs.DOC_MAX_BYTES / 1024 / 1024)} MB at most`, 413);
+      const name = decodeURIComponent(String(req.headers['x-filename'] ?? 'document'));
+      return ctx.json(res, 200, await packs.addDoc(m[1]!, name, await ctx.readBody(req, packs.DOC_MAX_BYTES + 1))), true;
+    }
+    m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})\/docs\/(d[a-f0-9]{8})$/);
+    if (m && method === 'DELETE') return ctx.json(res, 200, packs.removeDoc(m[1]!, m[2]!)), true;
+    m = p.match(/^\/api\/one\/coach\/sessions\/([A-Za-z0-9-]{1,64})$/);
+    if (m && method === 'GET') {
+      const r = readRec(m[1]!);
+      if (!r) throw new CoachError('no such session', 404);
+      return ctx.json(res, 200, { ...recSummary(r), pushes: r.pushes, note: r.note }), true;
+    }
+    if (m && method === 'DELETE') {
+      const s = live.get(m[1]!);
+      if (s) await stopSession(s, 'panel', false);
+      const r = readRec(m[1]!);
+      if (!r) throw new CoachError('no such session', 404);
+      deleteRec(r);
+      return ctx.json(res, 200, { ok: true }), true;
+    }
+    return ctx.json(res, 404, { error: 'not found' }), true;
+  } catch (e) {
+    const st = e instanceof CoachError || e instanceof packs.PackError ? e.status : (e as { status?: number }).status ?? 500;
+    if (st === 500) console.error(`coach ${method} ${p}:`, e);
+    return ctx.json(res, st, { error: (e as Error).message }), true;
+  }
+}
+
+/** Tests: forget the in-memory state (live sessions are stopped without a note). */
+export async function _reset() {
+  for (const s of [...live.values()]) await stopSession(s, 'panel', false);
+  for (const c of [...conns]) c.ws.close(1001, 'reset');
+  code = null;
+  tries.clear();
+  stats.turns = 0;
+}
+export const _live = () => live;

@@ -27,6 +27,7 @@ import { localWork } from './localwork.ts';
 import { refreshVocab, vocabTerms } from './vocab.ts';
 import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
+import * as coach from './coach.ts';
 import { allowedFile, saveUpload, UploadError, withFiles } from './files.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -433,6 +434,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // Kriya One: machines joined with Kriya Host (their key, a join code or a one-time ticket) and their host workers'
   // reports (each worker's own token), on the panel's port only, no cookie (server/onehosts.ts).
   if (side === 'panel' && !entered && (await oneHosts.publicRoute(req, res, url, json, readJson))) return;
+  // Kriya One, Meeting Coach (coach.ts): a Mac pairs with a code (no cookie); its WebSocket is in attachUpgrades.
+  if (side === 'panel' && !entered && one.isOne() && (await coach.publicRoute(req, res, url, json, readJson))) return;
 
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
@@ -1035,6 +1038,7 @@ export function attachUpgrades(server: http.Server) {
       // VS Code framed on this port (the canvas origin didn't answer: canvasframe.js), under its canvas token.
       if (vscode.upgrade(req, socket, head)) return;
       if (oneHosts.upgrade(req, socket, head)) return; // Kriya One: a joined machine's connection (/host/connect)
+      if (one.isOne() && coach.upgrade(req, socket, head)) return; // Kriya One: the Meeting Coach's Mac (/api/coach/ws)
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
       // Kriya One: a phone bridge (or the app in agent mode) links here, as it does to the launchpad (onephones.ts).
       if (one.isOne() && onePhones.upgrade(req, socket, head)) return;

@@ -171,6 +171,8 @@ export interface Worker {
   // LRN1 (0.4.15): the kind of task (given, or guessed from the brief), and the learnings put into its brief.
   kind?: 'coding' | 'research' | 'images' | 'mechanical';
   learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];
+  // MC1: a Meeting Coach session's worker (coach.ts drives it, one turn per transcript push; never pumped here).
+  coach?: boolean;
 }
 
 export interface ReviewModeState {
