@@ -319,6 +319,35 @@ test('founder rule: 5 empty pushes (no lines, or only whitespace) and pings cost
   c.close();
 });
 
+test('a repeated (sessionId, seq) is acknowledged (push.ack duplicate) and ignored: no second turn; a reconnect resumes the same worker', async () => {
+  const d = await paired();
+  const c = client(d.token);
+  await c.open;
+  const id = '12121212-1212-4121-8121-121212121212';
+  c.send(START(id));
+  const ready = await c.next('session.ready');
+  const eng = engines.at(-1)!;
+  c.send(PUSH(id, 1, [L(1, 'them', 'first')]));
+  assert.deepEqual((await c.next('push.ack', (m) => m.seq === 1)), { type: 'push.ack', sessionId: id, seq: 1, __taken: true });
+  await c.next('nudges', (m) => m.seq === 1);
+  c.send(PUSH(id, 1, [L(1, 'them', 'first')]));
+  assert.equal((await c.next('push.ack', (m) => m.seq === 1)).duplicate, true);
+  // The Mac reconnects and re-announces the session: the same worker, and seq 1 is still known.
+  c.close();
+  const c2 = client(d.token);
+  await c2.open;
+  c2.send(START(id));
+  assert.equal((await c2.next('session.ready')).workerId, ready.workerId);
+  c2.send(PUSH(id, 1, [L(1, 'them', 'first')]));
+  assert.equal((await c2.next('push.ack', (m) => m.seq === 1)).duplicate, true);
+  c2.send(PUSH(id, 2, [L(130, 'me', 'second')]));
+  await c2.next('nudges', (m) => m.seq === 2);
+  await sleep(50);
+  assert.equal(eng.prompts.length, 2, 'two distinct seqs, two turns');
+  assert.equal(engines.at(-1), eng, 'no new engine on the reconnect');
+  c2.close();
+});
+
 test('pause: no turns at all while paused (lines are held), resume, and the held lines go with the next push', async () => {
   const d = await paired();
   const c = client(d.token);

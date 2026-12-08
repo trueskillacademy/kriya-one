@@ -258,6 +258,8 @@ interface Live {
   running: Promise<void> | null;
   turns: number;
   folder: string;
+  /** The seqs received (empty pushes too): a repeated one is acknowledged and ignored (the Mac resends after a reconnect). */
+  seen: Set<number>;
 }
 const live = new Map<string, Live>();
 /** Every worker turn the coach asked for (the tests count them: an empty push costs none). */
@@ -348,7 +350,7 @@ async function startSession(c: Conn, m: any) {
   const engine = factory({ sessionName: `w-${workerId}`, harness: eng.harness, llmService: eng.llmService, model: eng.model, effort: eng.effort, folder });
   const rec: SessionRec = { id, deviceId: dev.id, deviceName: dev.name, title, model: eng.model, effort: eng.effort, harness: eng.harness, intervalSec: interval, packId, packName: pack?.name ?? null, workerId, startedAt: now(), endedAt: null, endedBy: null, pushes: [], note: null, transcriptFile: null };
   saveRec(rec);
-  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder };
+  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder, seen: new Set() };
   live.set(id, s);
   s.started = (async () => {
     try {
@@ -394,6 +396,11 @@ function push(c: Conn, m: any) {
   const seq = Number.isInteger(m.seq) ? m.seq : (s.rec.pushes.at(-1)?.seq ?? 0) + 1;
   const lines = cleanLines(m.lines);
   const span = { ...(Number.isFinite(m.fromSec) ? { fromSec: Number(m.fromSec) } : {}), ...(Number.isFinite(m.toSec) ? { toSec: Number(m.toSec) } : {}) };
+  // (sessionId, seq) once: a push the Mac sends again (it can't tell what arrived before a reconnect) is acknowledged
+  // and ignored, so never a second worker turn. push.ack is additive to protocol v1 (docs/kriya-one/MEETING-COACH.md).
+  if (s.seen.has(seq)) return send(c, { type: 'push.ack', sessionId: s.id, seq, duplicate: true });
+  s.seen.add(seq);
+  send(c, { type: 'push.ack', sessionId: s.id, seq });
   // Founder, 8 Dec 20:28: an empty push never costs a worker turn. Acknowledged (nothing worth saying) and dropped.
   if (!lines.length) return send(c, { type: 'nudges', sessionId: s.id, seq, items: [] });
   const paused = s.state === 'paused' || (s.state === 'starting' && !!s.pausedAt);
