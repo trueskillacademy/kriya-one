@@ -73,6 +73,8 @@ func main() {
 		cmdStop(os.Args[2:])
 	case "reap":
 		cmdReap(os.Args[2:])
+	case "drain":
+		cmdDrain()
 	default:
 		fail("unknown command %q", os.Args[1])
 	}
@@ -108,7 +110,7 @@ func jailExec(prog string, argv []string) {
 		fail("no jail policy (%v): refusing to run the command unjailed; set KRIYA_JAIL=off in the server's environment to turn the jail off", err)
 	}
 	pl := resolvePlan(pol, env)
-	clean := append(scrubEnv(environ, pol), "KRIYA_JAILED=1")
+	clean := append(packageEnv(scrubEnv(environ, pol), pol), "KRIYA_JAILED=1")
 	limited := netLimited(pl, abi)
 	// JAIL3: a session's command (UPA_SESSION, set by the server for the engine) keeps this process outside the jail
 	// as the broker for `kriya-jail stop` (proc_linux.go): with signal scoping (ABI 6+) the command can't signal what
@@ -142,7 +144,15 @@ func jailExec(prog string, argv []string) {
 		cenv = append(append(cenv, px.Env()...), "KRIYA_JAIL_PROXY_PORT="+strconv.Itoa(px.Port()))
 	}
 	cmd := &exec.Cmd{Path: self, Args: append([]string{"kriya-jail", "inner", prog}, argv...), Env: cenv, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	os.Exit(runChild(cmd))
+	// SB1: a refused file is said in plain words after the error line, and logged (explain.go). Not for a terminal.
+	finish := func() {}
+	if env["KRIYA_JAIL_EXPLAIN"] != "0" && !isTTY(os.Stderr) {
+		if f, err := scanStderr(cmd, pl, audit, session); err == nil {
+			finish = f
+		}
+	}
+	code := runChild(cmd, finish)
+	os.Exit(code)
 }
 
 func execOrFail(prog string, argv, env []string) {
@@ -196,7 +206,7 @@ func cmdInner(args []string) {
 }
 
 // runChild: start, forward the usual signals, and exit the way the child did.
-func runChild(cmd *exec.Cmd) int {
+func runChild(cmd *exec.Cmd, afterExit func()) int {
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGWINCH, syscall.SIGCONT, syscall.SIGTSTP)
 	if err := cmd.Start(); err != nil {
@@ -209,6 +219,7 @@ func runChild(cmd *exec.Cmd) int {
 	}()
 	err := cmd.Wait()
 	signal.Stop(sigs)
+	afterExit()
 	if err == nil {
 		return 0
 	}

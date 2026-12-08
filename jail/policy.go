@@ -24,8 +24,17 @@ type Policy struct {
 	Hide []string `json:"hide"`
 	// Read-only roots (normally "/": everything not hidden is readable).
 	ReadOnly []string `json:"readOnly"`
-	// Read-write roots for every session (tmp, package caches); the session's own come from KRIYA_JAIL_RW.
+	// Read-write roots for every session; the session's own come from KRIYA_JAIL_RW. SB1 (0.4.16): "/", the whole
+	// container (file permissions still apply), minus the hidden and the write-protected paths.
 	ReadWrite []string `json:"readWrite"`
+	// SB1: readable, never written, even inside a read-write folder: what runs outside the jail (the engines'
+	// programs, shell start files), the assistant's own instructions and skills, Kriya's trash.
+	Protect []string `json:"protect"`
+	// SB1: why each hidden or protected path is (the policy's own spelling of the path → plain words), for the
+	// line a refusal gets ("writing to X was blocked: it's protected (<why>)").
+	Why map[string]string `json:"why"`
+	// SB1: where packages go for a jailed command (npm -g, pip --user): its own folder, as the engines' are protected.
+	Packages string `json:"packages"`
 	// Folders an engine's shell writes for itself inside a hidden folder (Claude Code's shell snapshots, written and
 	// sourced by the jailed shell only): read-write although hidden around them; real folders only, never links.
 	EngineScratch []string `json:"engineScratch"`
@@ -49,6 +58,8 @@ type Policy struct {
 // Plan: the policy resolved for this process (paths expanded, env applied).
 type Plan struct {
 	Hide     []string
+	Protect  []string
+	Whys     []whyRule
 	RO       []string
 	RW       []string
 	Scratch  []string
@@ -162,6 +173,20 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 		}
 	}
 	pl.Hide = uniq(append(hide, real...))
+	prot := expandAll(p.Protect, env)
+	for _, h := range prot {
+		if r, err := filepath.EvalSymlinks(h); err == nil && r != h {
+			prot = append(prot, r)
+		}
+	}
+	pl.Protect = uniq(prot)
+	for k, why := range p.Why {
+		for _, x := range expandAll([]string{k}, env) {
+			pl.Whys = append(pl.Whys, whyRule{x, why})
+		}
+	}
+	// Longest first: the most specific reason wins (~/.claude/shell-snapshots before ~/.claude).
+	sort.SliceStable(pl.Whys, func(i, j int) bool { return len(pl.Whys[i].path) > len(pl.Whys[j].path) })
 	pl.RO = expandAll(p.ReadOnly, env)
 	rw := expandAll(p.ReadWrite, env)
 	for _, d := range strings.Split(env["KRIYA_JAIL_RW"], ":") {
@@ -186,6 +211,22 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 		}
 	}
 	return pl
+}
+
+type whyRule struct{ path, why string }
+
+// why: the plain-words reason a path is hidden or protected ("" when it isn't, or the policy gives none).
+func (pl *Plan) why(p string) string {
+	p = filepath.Clean(p)
+	if !isHidden(p, pl.Hide) && !isHidden(p, pl.Protect) {
+		return ""
+	}
+	for _, w := range pl.Whys {
+		if within(p, w.path) {
+			return w.why
+		}
+	}
+	return "Kriya keeps it from commands"
 }
 
 func exists(p string) bool {

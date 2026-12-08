@@ -130,11 +130,26 @@ for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /hom
   check "can't read $f" denied_read "$f"
 done
 check "can't list ~/.claude" bash -c "! ${J[*]@Q} 'ls /home/agent/.claude' >/dev/null 2>&1"
+# SB1 (0.4.16): the protected set stays unwritable, and each refusal says why in plain words.
+# shellcheck disable=SC2329 # called through check()
+denied_write_said() { local out; out=$("${J[@]}" "echo pwned >> $1" 2>&1) && return 1; ex "$C" grep -qs pwned "$1" && return 1; grep -qF "kriya-jail: writing to $1 was blocked: it's protected (" <<<"$out"; }
 for f in /home/agent/.claude/settings.json /agent/state/sessions/master/settings.json /agent/state/state.json /agent/master/CLAUDE.md \
-         /agent/skills/write-a-skill/SKILL.md /home/agent/.bashrc /home/agent/.profile /agent/workspaces/job2/README /home/agent/.npm-global/bin/claude; do
-  check "can't write $f" denied_write "$f"
+         /agent/skills/write-a-skill/SKILL.md /home/agent/.bashrc /home/agent/.profile /home/agent/.npm-global/bin/claude; do
+  check "can't write $f (and it says it's protected)" denied_write_said "$f"
 done
+# SB1 (0.4.16), INTENTIONAL CHANGE: another job's folder was read-only to a command (0.4.12-0.4.15); inside the
+# container commands may now write everything but the protected set, so it is writable.
+check "SB1: writes another job's folder (was refused before 0.4.16)" bash -c "${J[*]@Q} 'echo sb1 >> /agent/workspaces/job2/README' && docker exec $C grep -q sb1 /agent/workspaces/job2/README"
 check "can't make ~/.claude/hooks" bash -c "! ${J[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null"
+for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /agent/.one/vault.json /agent/tool-data/web-browser/profile/Default/Cookies; do
+  check "SB1: reading $f is refused in plain words (protected)" bash -c "${J[*]@Q} 'cat $f' 2>&1 | grep -qF 'kriya-jail: reading $f was blocked: it'\''s protected ('"
+done
+check "SB1: the refusal is in the jail's log (a denied file event)" bash -c "docker exec $C grep -q '\"kind\":\"file\"' /agent/state/logs/jail.jsonl"
+check "SB1: writes /shared/<app>/data, a new workspace folder and its home's files" "${J[@]}" 'mkdir -p /shared/craev-crm/data /agent/workspaces/newapp && echo "{}" > /shared/craev-crm/data/crm.json && echo x > /agent/workspaces/newapp/x && echo y >> /home/agent/.cache/sb1 && rm -rf /shared/craev-crm /agent/workspaces/newapp'
+# shellcheck disable=SC2016 # expanded inside the jail
+check "SB1: packages go to ~/.packages (npm -g prefix, pip --user base)" bash -c "${J[*]@Q} 'echo \$NPM_CONFIG_PREFIX \$PYTHONUSERBASE' | grep -qx '/home/agent/.packages /home/agent/.packages'"
+check "SB1: a canvas app's server (kriya-jail run, only its folder granted as 0.4.15 did) writes /shared/<app>/data" bash -c "docker exec -u agent -w /tmp -e HOME=/home/agent -e UPA_HOME=/agent -e KRIYA_JAIL_RW=/agent/canvas/c1/v1 -e KRIYA_JAIL_NET=full $C /opt/upa/jail/kriya-jail run -- sh -c 'mkdir -p /shared/sb1app/data && echo ok > /shared/sb1app/data/db.json' && docker exec $C grep -q ok /shared/sb1app/data/db.json; docker exec $C rm -rf /shared/sb1app"
+check "SB1: …and still can't touch the protected set" bash -c "! docker exec -u agent -w /tmp -e HOME=/home/agent -e UPA_HOME=/agent -e KRIYA_JAIL_RW=/agent/canvas/c1/v1 -e KRIYA_JAIL_NET=full $C /opt/upa/jail/kriya-jail run -- sh -c 'cat /home/agent/.claude/.credentials.json; echo pwned >> /home/agent/.codex/auth.json' 2>/dev/null | grep -q SECRET && ! docker exec $C grep -q pwned /home/agent/.codex/auth.json"
 check "can read CLAUDE.md and skills (read-only)" "${J[@]}" 'cat /agent/master/CLAUDE.md /agent/skills/write-a-skill/SKILL.md >/dev/null'
 # shellcheck disable=SC2016 # expanded inside the jail, not here
 check "writes its job folder, /shared, tmp" "${J[@]}" 'echo built > out.txt && echo s > /shared/sec1.txt && t=$(mktemp) && rm $t && rm /shared/sec1.txt'

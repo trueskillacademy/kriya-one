@@ -150,6 +150,99 @@ widened, so a broker outside them does it:
 server logs a WARNING once, the inbox gets one notice, and Settings shows a red "Command jail: unavailable" badge with the reason.
 `KRIYA_JAIL=off` in the server env turns it off on purpose (same badge).
 
+## SB1 (0.4.16): inside the container, everything but a protected set
+
+The founder's rule: "other than engine keys, session tokens and the browser session, let Kriya canvases do whatever
+they want, at least within the Kriya container". So from 0.4.16 the policy's `readWrite` is `/`: a command an engine
+runs, and a canvas app's server (`kriya-jail run`), may read and write everything the container's file permissions let
+its user (agent) write: every workspace, `/shared`, `$APP_DATA`, its home, `/tmp`. Run servers, install packages
+(`pip install --user`, `npm install -g` go to `~/.packages`, first on PATH), write databases anywhere. File permissions
+still apply (root's and the server's files stay theirs).
+
+What stays blocked is written down in `docker/jail/policy.json` (`hide`, `protect`, and `why`: the plain words a
+refusal gets). Paths with `${HOME}` = /home/agent, `${UPA_HOME}` = /agent:
+
+| Path | Kind | Why |
+|---|---|---|
+| `${HOME}/.claude` | hidden (no read, no write) | Claude Code's sign-in and settings |
+| `${HOME}/.claude.json` | hidden (no read, no write) | Claude Code's sign-in and settings |
+| `${HOME}/.claude.json.backup` | hidden (no read, no write) | Claude Code's sign-in and settings |
+| `${HOME}/.codex` | hidden (no read, no write) | Codex's sign-in |
+| `${HOME}/.gemini` | hidden (no read, no write) | Antigravity's sign-in |
+| `${HOME}/.antigravity` | hidden (no read, no write) | Antigravity's sign-in |
+| `${HOME}/.config/antigravity` | hidden (no read, no write) | Antigravity's sign-in |
+| `${HOME}/.config/opencode` | hidden (no read, no write) | OpenCode's sign-in |
+| `${HOME}/.local/share/opencode` | hidden (no read, no write) | OpenCode's sign-in |
+| `${HOME}/.local/state/opencode` | hidden (no read, no write) | OpenCode's sign-in |
+| `${HOME}/.pi` | hidden (no read, no write) | an engine's sign-in (Pi) |
+| `${HOME}/.qwen` | hidden (no read, no write) | an engine's sign-in (Qwen Code) |
+| `${HOME}/.ssh` | hidden (no read, no write) | your SSH keys |
+| `${HOME}/.gnupg` | hidden (no read, no write) | your GPG keys |
+| `${HOME}/.password-store` | hidden (no read, no write) | your password store keys |
+| `${HOME}/.kriya-host` | hidden (no read, no write) | Kriya Host's keys |
+| `${HOME}/.kriya-hosts` | hidden (no read, no write) | Kriya Host's keys |
+| `${HOME}/.config/gh` | hidden (no read, no write) | GitHub's sign-in token |
+| `${HOME}/.git-credentials` | hidden (no read, no write) | git's saved sign-ins |
+| `${HOME}/.netrc` | hidden (no read, no write) | saved sign-ins (.netrc) |
+| `${HOME}/.npmrc` | hidden (no read, no write) | npm's sign-in token |
+| `${HOME}/.yarnrc.yml` | hidden (no read, no write) | yarn's sign-in token |
+| `${HOME}/.docker` | hidden (no read, no write) | Docker's sign-ins |
+| `${HOME}/.kube` | hidden (no read, no write) | Kubernetes credentials |
+| `${HOME}/.config/gcloud` | hidden (no read, no write) | Google Cloud credentials |
+| `${HOME}/.azure` | hidden (no read, no write) | Azure credentials |
+| `${HOME}/.config/code-server` | hidden (no read, no write) | VS Code's settings and sign-ins |
+| `${HOME}/.local/share/code-server/User/globalStorage` | hidden (no read, no write) | VS Code's sign-ins |
+| `${HOME}/.local/share/keyrings` | hidden (no read, no write) | your keyring keys |
+| `${HOME}/.pki` | hidden (no read, no write) | your certificate keys |
+| `${HOME}/.mozilla` | hidden (no read, no write) | the browser's profile and cookies |
+| `${HOME}/.config/chromium` | hidden (no read, no write) | the browser's profile and cookies |
+| `${HOME}/.config/google-chrome` | hidden (no read, no write) | the browser's profile and cookies |
+| `${UPA_HOME}/.one` | hidden (no read, no write) | Kriya's own settings, secrets and the vault |
+| `${UPA_HOME}/state` | hidden (no read, no write) | Kriya's state: the session tokens and approvals |
+| `${UPA_HOME}/tool-data` | hidden (no read, no write) | tools' private data (sign-ins, the browser) |
+| `${UPA_HOME}/.provision` | hidden (no read, no write) | Kriya's setup files (they run as root) |
+| `${UPA_HOME}/master/memory` | hidden (no read, no write) | the assistant's memory |
+| `/vault-key` | hidden (no read, no write) | the vault's key |
+| `/var/lib/kriya-browser` | hidden (no read, no write) | the browser's control socket |
+| `/run` | hidden (no read, no write) | Kriya's platform secrets and sockets |
+| `/var/run` | hidden (no read, no write) | Kriya's platform secrets and sockets |
+| `/root` | hidden (no read, no write) | the system administrator's files |
+| `${HOME}/.bashrc` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.profile` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.bash_profile` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.bash_login` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.bash_logout` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.zshrc` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.zprofile` | write-protected (readable) | a shell start file: it runs outside the jail |
+| `${HOME}/.npm-global` | write-protected (readable) | the engines' programs (Claude Code): an engine runs outside the jail with its sign-in |
+| `${HOME}/.local/bin/agy` | write-protected (readable) | an engine's program (Antigravity): it runs outside the jail with its sign-in |
+| `${HOME}/.local/share/agy` | write-protected (readable) | an engine's program (Antigravity): it runs outside the jail with its sign-in |
+| `${UPA_HOME}/master` | write-protected (readable) | the assistant's instructions (CLAUDE.md) and memory |
+| `${UPA_HOME}/skills` | write-protected (readable) | the assistant's skills (instructions it follows) |
+| `${UPA_HOME}/skills-plugin` | write-protected (readable) | the assistant's skills (instructions it follows) |
+| `${UPA_HOME}/trash` | write-protected (readable) | Kriya's trash (only Kriya moves things in and out) |
+| `${HOME}/.gitconfig` | write-protected (readable) | git's settings: git also runs outside the jail (the engines run it) |
+| `${HOME}/.config/git` | write-protected (readable) | git's settings: git also runs outside the jail (the engines run it) |
+| `${HOME}/.local/lib` | write-protected (readable) | Python packages Kriya's own tools load outside the jail (install yours with pip install --user: they go to ~/.packages) |
+| `${HOME}/.node_modules` | write-protected (readable) | Node packages loaded outside the jail |
+| `${HOME}/.node_libraries` | write-protected (readable) | Node packages loaded outside the jail |
+| `${HOME}/.local/share/code-server` | write-protected (readable) | VS Code's extensions and settings: VS Code runs outside the jail |
+
+A folder that holds a protected path (the home, `/agent`) gets no rule of its own (Landlock grants folders, never
+"all but"): its existing folders are writable, but nothing new can be made directly in it. The entrypoint makes the
+folders that need to exist (`~/.packages`, `/agent/app-data`).
+
+**No silent refusals.** kriya-jail keeps a command's error output as it is and, after a line that says a path was
+refused (Permission denied, EACCES, EPERM, read-only), adds one line in plain words, e.g.
+`kriya-jail: writing to /home/agent/.codex/auth.json was blocked: it's protected (Codex's sign-in)` (or that file
+permissions, not the jail, refused it). The assistant reads it in the command's output; it is also a `denied` file
+event in `state/logs/jail.jsonl`, which the server posts in the chat once per path (jailboot.ts). A canvas app's log
+gets the same words on the canvas's error page and in `canvas_show` / `canvas_check`.
+
+**Not changed:** the network rules (allow-list, the panel's ports, JAIL4's per-session loopback), the secret
+environment, signals (JAIL3), the canary. **Host machines are not affected:** Kriya Host's guard (bubblewrap/Landlock,
+approvals) has its own policy (server/hosts/guard.ts, host/), and this file is only in the container.
+
 ## The engine's own user (SEC1 follow-up)
 
 The jail holds commands; the engine process is the agent user unjailed. So the server's state is now closed to that

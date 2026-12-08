@@ -40,9 +40,13 @@ for d in master canvas tools workspaces uploads public brand; do
   [ -d "$A/$d" ] || install -d -o agent -g agent "$A/$d"
 done
 [ "$(stat -c %u /home/agent)" = "$(id -u agent)" ] || own agent:agent /home/agent
-for d in .local/bin .npm-global .cache; do
+for d in .local/bin .npm-global .cache .packages/bin .packages/lib; do
   [ -d "/home/agent/$d" ] || as_agent mkdir -p "/home/agent/$d"
 done
+# SB1 (0.4.16): canvas apps' own data folders ($APP_DATA, server/canvas.ts), made by the server (upa) per item, used
+# by the app (agent). The jail lets commands write the whole container but the protected set (docker/jail/policy.json),
+# and a folder that holds protected ones (/agent, the home) gets nothing new directly in it: these exist beforehand.
+[ -d "$A/app-data" ] || install -d -o agent -g agent -m 2775 "$A/app-data"
 # Provisioning is root's: the agent can't plant packages or scripts that run as root on the next start.
 install -d -o root -g root -m 755 "$P" "$P/apt-cache" "$P/apt-cache/partial" "$P/root.d"
 

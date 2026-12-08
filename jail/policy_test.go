@@ -31,9 +31,10 @@ func TestShippedPolicyHidesTheSecretFolders(t *testing.T) {
 			t.Errorf("%s is not hidden", want)
 		}
 	}
-	for _, rw := range pl.RW {
-		if rw == "/home/agent/.npm-global" || within("/home/agent/.local/bin", rw) {
-			t.Errorf("an engine binary folder is writable: %s", rw)
+	// SB1: the engines' programs are write-protected (readWrite is the whole container now).
+	for _, p := range []string{"/home/agent/.npm-global/bin/claude", "/home/agent/.local/bin/agy"} {
+		if !isHidden(p, pl.Protect) {
+			t.Errorf("an engine program is writable: %s", p)
 		}
 	}
 	if pl.Net != "allowlist" {

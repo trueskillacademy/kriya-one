@@ -1,6 +1,7 @@
 import { audit } from './guard.ts';
 import { enqueue } from './inbox.ts';
 import { canaryText, jailStatus, reapOrphans, watchCanary } from './jail.ts';
+import { watchDenials } from './jaildeny.ts';
 import { moveKeyApart } from './onevault.ts';
 import { store } from './store.ts';
 
@@ -35,6 +36,11 @@ export function startJail() {
   }
   console.log(`kriya-one: command jail on (Landlock ABI ${st.abi}, network ${st.network ? 'allow-list' : 'not limited'}${st.reason ? `: ${st.reason}` : ''})`);
   watchCanary(canaryAlert);
+  // SB1: a protected path a command was refused is a chat line the user sees (the assistant read it in the output).
+  watchDenials((text, d) => {
+    store.postChat('event', text, { kind: 'jail-denied', path: d.path });
+    audit({ kind: 'jail', result: 'refused', action: 'protected path', path: d.path, session: d.session ?? 'unknown', reason: d.why ?? 'protected', untrusted: [] });
+  });
   return st;
 }
 

@@ -93,8 +93,19 @@ func rules(pl *Plan, abi int) []llRule {
 	for _, p := range pl.RO {
 		add(p, ro)
 	}
+	// SB1: a read-write root is carved around the hidden paths, the write-protected ones and the kernel's own file
+	// systems (they keep their rules below), each unless the root itself is inside it: a folder the server grants
+	// inside a protected one (the master's drafts in master/) stays granted.
 	for _, p := range pl.RW {
-		add(p, rw)
+		excl := append([]string{}, pl.Hide...)
+		for _, q := range append(append([]string{}, pl.Protect...), kernelFS...) {
+			if !within(p, q) {
+				excl = append(excl, q)
+			}
+		}
+		for _, q := range carve(p, excl) {
+			out = append(out, llRule{q, rw})
+		}
 	}
 	for _, p := range pl.Scratch {
 		out = append(out, llRule{p, rw})
@@ -103,6 +114,9 @@ func rules(pl *Plan, abi int) []llRule {
 	add("/proc", ro|(llWriteFile&fsAll(abi)))
 	return out
 }
+
+// kernelFS: never read-write as a whole (their own rules: /dev's devices, /proc's files of this process).
+var kernelFS = []string{"/proc", "/sys", "/dev"}
 
 func netLimited(pl *Plan, abi int) bool { return pl.Net != "full" && abi >= 4 }
 
