@@ -21,6 +21,7 @@ import { stopCanary } from './jail.ts';
 import { liveSessionNames, resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
+import * as coach from './coach.ts';
 import * as oneHosts from './onehosts.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -45,6 +46,8 @@ for (const bin of config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config
 }
 
 store.load();
+// MC1: coach workers left running by the last server are stopped (after the load: coach.ts endStaleSessions).
+if (one.isOne()) coach.endStaleSessions();
 // 0.4.14 (responsiveness, docs/RESPONSIVE.md): the event-loop lag monitor knows what the jobs process runs, and a
 // blocked event loop (seen by the jobs process: its heartbeat stops) gets a Node diagnostic report on SIGUSR2, in
 // state/diagnostics/, with the stack where it is stuck.

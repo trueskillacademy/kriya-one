@@ -103,13 +103,20 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   fs.mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   packs.setRoot(path.join(coachDir(), 'packs'));
   load();
-  // A coach session never outlives the server: its Mac reconnects and starts a new one.
-  store.update((s) => {
-    for (const w of s.workers) if (w.coach && !['done', 'failed', 'stopped'].includes(w.status)) (w.status = 'stopped'), (w.finishedAt = now());
-  });
   prune();
   if (!pruneTimer) (pruneTimer = setInterval(() => prune(), 60 * 60_000)).unref();
   if (!tickTimer) (tickTimer = setInterval(tick, 1000)).unref();
+}
+
+/**
+ * A coach session never outlives the server: its Mac reconnects and starts a new one. Called by main.ts after
+ * store.load(), not from init(): one.init() runs before the store is loaded (and in helper processes that never load
+ * it), where a store.update would schedule a save of the empty state over state.json.
+ */
+export function endStaleSessions() {
+  store.update((s) => {
+    for (const w of s.workers) if (w.coach && !['done', 'failed', 'stopped'].includes(w.status)) (w.status = 'stopped'), (w.finishedAt = now());
+  });
 }
 
 /** Tests: a fake worker engine (deterministic), or null for the real one. */

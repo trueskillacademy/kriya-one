@@ -618,3 +618,17 @@ test('retention: 30 days by default; older sessions are deleted (record, worker 
   assert.equal((await fetch(`${BASE}/api/one/coach/sessions/new-1`, { method: 'DELETE' })).status, 200);
   coach.setRetention(30);
 });
+
+test('init leaves the store alone (one.init runs before store.load); main.ts stops leftover coach workers after the load', () => {
+  const w = { id: 'w-stale-coach', name: 'Coach (stale)', coach: true, status: 'working', pending: [] } as unknown as (typeof store.state.workers)[number];
+  store.state.workers.push(w);
+  try {
+    coach.init(io, { displayName: () => 'Kriya One · Test', claudeSignedIn: () => true, localModels: () => [] });
+    assert.equal(w.status, 'working', 'init must not change the store');
+    coach.endStaleSessions();
+    assert.equal(w.status, 'stopped');
+    assert.ok(w.finishedAt);
+  } finally {
+    store.state.workers.splice(store.state.workers.indexOf(w), 1);
+  }
+});
