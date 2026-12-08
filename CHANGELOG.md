@@ -162,6 +162,21 @@ leaves copied-in libraries out; cross-spawn 7.1.1.
   doesn't answer the message names the socket Colima reports and the fix. A Mac where 0.4.14 stopped there (its VM in
   `~/.colima`, with or without a hand-made symlink) keeps that VM: `kriya-one start` after a restart starts it instead
   of an empty new one. `kriya-one uninstall` never deletes a `~/.colima` that was there before Kriya One's engine.
+- **Windows: the installer finds your WSL Linux, and Kriya One's own Docker starts there (it needs iptables, now part
+  of the admin step).** On a Windows PC without Docker Desktop, install.cmd kept saying "WSL is ready, with no Linux
+  distro yet" with Ubuntu installed: newer WSL (3.0.5) reads `wsl.exe -d "Ubuntu"`'s quotes as part of the name. The
+  name now goes unquoted, after a check that it has only a distro name's characters; the distro is found from inside
+  it, else in the registry, else `wsl -l -q`. Inside WSL's default Ubuntu (26.04) Kriya One's rootless Docker then
+  stopped with "failed to create NAT chain DOCKER: iptables not found": iptables isn't installed there, and Docker's
+  network needs it. The requirements list now has an `iptables` line, and `~/Kriya/setup-as-admin.sh` (the admin
+  step you see first) installs the distribution's package, as Docker's own rootless setup tool asks. If the engine
+  still doesn't start, the installer quotes the daemon's reason, names a log file that exists
+  (`~/Kriya/engine/dockerd.log`) and prints the line that removes what it set up. `kriya-one uninstall --yes` now
+  passes `--yes` on: in a terminal (WSL has one) it no longer stops to ask whether to remove Kriya One's engine.
+- **Windows: a Docker with Windows containers isn't used.** Docker Desktop switched to Windows containers answered,
+  and the download then failed with "no matching manifest for windows/amd64". install.ps1 and install.cmd now say so
+  before downloading anything: switch Docker Desktop to Linux containers, or use `-Wsl` (`install.cmd --wsl`) for
+  Kriya One's own Docker inside WSL.
 
 ### Security
 

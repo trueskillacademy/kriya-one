@@ -314,6 +314,7 @@ req_report() {
       engine_works && { req_line "Admin steps" "none"; return 0; }
       linux_req_check
       req_line "newuidmap, newgidmap (uidmap)" "$REQ_UIDMAP"
+      req_line "iptables (container networking)" "$REQ_IPTABLES"
       req_line "subordinate IDs (/etc/subuid)" "$REQ_SUBID"
       req_line "user namespaces" "$REQ_USERNS"
       [ -z "$REQ_GROUP" ] || req_line "Docker group" "$REQ_GROUP"
@@ -342,12 +343,19 @@ engine_state() {
   elif [ "$(uname -s)" = Darwin ]; then echo "$_how: Kriya One installs Colima into $KENG (runs as you)"
   else echo "$_how: Kriya One sets up rootless Docker in $KENG (runs as you)"; fi
 }
-# linux_req_check: REQ_UIDMAP, REQ_SUBID, REQ_USERNS, REQ_GROUP, REQ_CGROUP, REQ_SYSTEMD (the words) and REQ_ADMIN (the
-# admin steps still needed: uidmap subid userns-clone max-userns apparmor).
+# linux_req_check: REQ_UIDMAP, REQ_IPTABLES, REQ_SUBID, REQ_USERNS, REQ_GROUP, REQ_CGROUP, REQ_SYSTEMD (the words) and
+# REQ_ADMIN (the admin steps still needed: uidmap iptables subid userns-clone max-userns apparmor).
+# iptables (WIN6): Docker's bridge network needs it, rootless too; without it dockerd stops with "failed to create NAT
+# chain DOCKER: iptables not found". WSL's default Ubuntu (26.04) doesn't have it. Docker's own rootless setup tool
+# (dockerd-rootless-setuptool.sh) counts it as a requirement too ("apt-get install -y iptables"); its --skip-iptables
+# (dockerd --iptables=false) would leave containers without outbound NAT, so Kriya One doesn't use that.
+# Looked for as Docker's tool does: on PATH, then in /usr/sbin and /sbin (often not on a user's PATH).
 linux_req_check() {
   REQ_ADMIN="" REQ_GROUP="" _u=$(id -un) _id=$(id -u)
   if command -v newuidmap >/dev/null 2>&1 && command -v newgidmap >/dev/null 2>&1; then REQ_UIDMAP="here"
   else REQ_UIDMAP="missing (admin step: install uidmap)"; REQ_ADMIN="$REQ_ADMIN uidmap"; fi
+  if PATH="$PATH:$SYSROOT/usr/sbin:$SYSROOT/sbin" command -v iptables >/dev/null 2>&1; then REQ_IPTABLES="here"
+  else REQ_IPTABLES="missing (admin step: install iptables)"; REQ_ADMIN="$REQ_ADMIN iptables"; fi
   if grep -qs -e "^$_u:" -e "^$_id:" "$SYSROOT/etc/subuid" && grep -qs -e "^$_u:" -e "^$_id:" "$SYSROOT/etc/subgid"; then REQ_SUBID="here for $_u"
   else REQ_SUBID="missing for $_u (admin step: add 65536 of each)"; REQ_ADMIN="$REQ_ADMIN subid"; fi
   REQ_USERNS="allowed"
@@ -506,7 +514,7 @@ own_engine_start() {
     Darwin)
       colima start >&2 || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start"
       colima_connect 60 || die "$COLIMA_FAIL" ;;
-    Linux) linux_engine_start || die "Kriya One's engine didn't start: see $KENG/dockerd.log (or: journalctl --user -u kriya-one-docker)" ;;
+    Linux) linux_engine_start || linux_engine_failed ;;
   esac
   ENGINE=docker
 }
@@ -661,7 +669,7 @@ setup_linux_engine() {
   linux_engine_install || die "the container engine isn't installed (above); nothing changed outside $KENG. Fix that, or install Docker yourself, then run this again."
   engine_env
   DOCKER_HOST="unix://$KENG/run/docker.sock"; export DOCKER_HOST
-  linux_engine_start || die "Kriya One's engine didn't start (above; its log: $KENG/dockerd.log or journalctl --user -u kriya-one-docker)"
+  linux_engine_start || linux_engine_failed
   ENGINE=docker
   note "Kriya One's engine is running, from $KENG (kriya-one start starts it again when it needs it)."
   note "To use docker in your own terminal: . \"$KENG/env.sh\""
@@ -704,13 +712,32 @@ linux_engine_start() {
     linux_engine_unit >"$_ud/kriya-one-docker.service.tmp" && mv -f "$_ud/kriya-one-docker.service.tmp" "$_ud/kriya-one-docker.service" || return 1
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     systemctl --user enable kriya-one-docker.service >/dev/null 2>&1 || true
-    systemctl --user restart kriya-one-docker.service || return 1
+    systemctl --user restart kriya-one-docker.service || { linux_engine_journal; return 1; }
   else
-    nohup env PATH="$KENG/bin:$PATH" XDG_RUNTIME_DIR="$KENG/run" "$KENG/bin/dockerd-rootless.sh" --data-root "$KENG/docker" \
+    nohup env PATH="$KENG/bin:$PATH:/usr/sbin:/sbin" XDG_RUNTIME_DIR="$KENG/run" "$KENG/bin/dockerd-rootless.sh" --data-root "$KENG/docker" \
       >"$KENG/dockerd.log" 2>&1 </dev/null &
     echo $! >"$KENG/run/dockerd.pid"
   fi
-  engine_wait 60 || { warn "the engine didn't answer at $DOCKER_HOST"; tail -n 15 "$KENG/dockerd.log" 2>/dev/null >&2 || true; return 1; }
+  engine_wait 60 || { warn "the engine didn't answer at $DOCKER_HOST"; linux_engine_journal; tail -n 15 "$KENG/dockerd.log" 2>/dev/null >&2 || true; return 1; }
+}
+# linux_engine_journal: with the user service, the daemon logs to the journal: its last lines go into $KENG/dockerd.log,
+# so the file the failure message names exists (without systemd, dockerd writes it itself).
+linux_engine_journal() {
+  systemctl --user show-environment >/dev/null 2>&1 || return 0
+  journalctl --user -u kriya-one-docker.service --no-pager -n 300 >"$KENG/dockerd.log" 2>&1 || true
+}
+# linux_engine_failed: the engine didn't start. The daemon's own reason (its "failed to start daemon" line), the log,
+# what to do for a reason it knows, and how to remove what was set up (a failed first install has no kriya-one command
+# yet to uninstall it with). Then it stops.
+linux_engine_failed() {
+  _why=$(grep -o 'failed to start daemon: .*' "$KENG/dockerd.log" 2>/dev/null | tail -n 1 | sed 's/\\"/"/g; s/"$//')
+  [ -n "$_why" ] || _why=$(grep -E 'level=(fatal|error)' "$KENG/dockerd.log" 2>/dev/null | tail -n 1 | sed 's/^.*msg=//')
+  [ -n "$_why" ] || _why="(no reason in its log)"
+  warn "Kriya One's engine didn't start: $_why"
+  note "  Its log: $KENG/dockerd.log$(systemctl --user show-environment >/dev/null 2>&1 && printf ' (also: journalctl --user -u kriya-one-docker)')"
+  case "$_why" in *iptables*) note "  iptables is missing: the admin step installs it (sudo apt-get install iptables, or your distribution's package), then run this again." ;; esac
+  note "  To remove what it set up: systemctl --user disable --now kriya-one-docker; rm -f \"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kriya-one-docker.service\"; \"$KENG/bin/rootlesskit\" rm -rf \"$KENG/docker\"; rm -rf \"$KENG\""
+  exit 1
 }
 linux_engine_stop() {
   systemctl --user disable --now kriya-one-docker.service >/dev/null 2>&1 || true
@@ -823,6 +850,16 @@ EOF
           elif command -v pacman >/dev/null 2>&1; then echo 'command -v newuidmap >/dev/null 2>&1 || pacman -S --noconfirm shadow'
           elif command -v apk >/dev/null 2>&1; then echo 'command -v newuidmap >/dev/null 2>&1 || apk add shadow-uidmap'
           else echo 'command -v newuidmap >/dev/null 2>&1 || { echo "install newuidmap/newgidmap (often the package uidmap or shadow) with your package manager" >&2; exit 1; }'; fi ;;
+        iptables)
+          echo "# $_n. iptables: Docker's network (the engine's NAT for its containers) needs it, rootless too; Docker's own rootless"
+          echo "#    setup tool asks for it the same way. (Root's PATH has /usr/sbin, where it goes.)"
+          if command -v apt-get >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || apt-get install -y iptables || { apt-get update && apt-get install -y iptables; }'
+          elif command -v dnf >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || dnf install -y iptables'
+          elif command -v yum >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || yum install -y iptables'
+          elif command -v zypper >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || zypper --non-interactive install iptables'
+          elif command -v pacman >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || pacman -S --noconfirm iptables'
+          elif command -v apk >/dev/null 2>&1; then echo 'command -v iptables >/dev/null 2>&1 || apk add iptables'
+          else echo 'command -v iptables >/dev/null 2>&1 || { echo "install iptables with your package manager" >&2; exit 1; }'; fi ;;
         subid)
           _s=$(cat "$SYSROOT/etc/subuid" "$SYSROOT/etc/subgid" 2>/dev/null | awk -F: 'NF >= 3 && $2 ~ /^[0-9]+$/ { e = $2 + $3; if (e > m) m = e } END { print (m > 100000) ? m : 100000 }')
           echo "# $_n. Subordinate user and group IDs for $_u: 65536 of each, from $_s (after every range already given out)."
@@ -2437,7 +2474,10 @@ cli() {
     rollback) KRIYA_ONE_QUIET_ENGINE=1 main --rollback --no-open --name "$NAME" --data "$KDIR" ;;
     uninstall)
       _yes=$YES
-      KRIYA_ONE_PURGE=$_purge KRIYA_ONE_QUIET_ENGINE=1 main --uninstall --name "$NAME" --data "$KDIR"
+      # --yes goes on (0.4.15): without it, where there is a terminal (WSL has one), the uninstall asked whether to
+      # remove Kriya One's engine and waited.
+      if [ "$_yes" = 1 ]; then set -- --yes; else set --; fi
+      KRIYA_ONE_PURGE=$_purge KRIYA_ONE_QUIET_ENGINE=1 main --uninstall --name "$NAME" --data "$KDIR" "$@"
       YES=$_yes
       if [ "$_purge" = 1 ]; then
         if [ "$YES" != 1 ]; then

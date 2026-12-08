@@ -7,7 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Upgrade
 # Options: -Name -DisplayName -Accent -PublicUrl -Port -Image -Memory -Cpus -Data -Disk -Share (PATH[:NAME][:ro], ...)
 # -Network bridge|host (host: Linux only) -Bind -Https tailscale|local:ADDRESS -ModelUrl URL -Model NAME (a local
-# model, Anthropic-compatible) -NoOpen -NoShortcut -Yes -Upgrade -Rollback -Uninstall -NoEngineSetup -Check -WithAdmin -Help
+# model, Anthropic-compatible) -NoOpen -NoShortcut -Yes -Upgrade -Rollback -Uninstall -NoEngineSetup -Check -WithAdmin -Wsl -Help
 # (install.sh's --spelling works too: --check, --with-admin, --memory 6g). Several on one machine. Under
 # `irm | iex` there are no options: KRIYA_ONE_YES=1, KRIYA_ONE_IMAGE, KRIYA_DIR and the other KRIYA_ONE_* variables
 # give them. Remembers the answers in %USERPROFILE%\Kriya\<name>\kriya-one.env (only you can read it).
@@ -313,6 +313,9 @@ function Install-KriyaOne {
     [switch]$Desktop, [switch]$NoDesktop, [switch]$NoOpen, [switch]$NoShortcut, [switch]$Yes, [switch]$Upgrade, [switch]$Rollback, [switch]$Uninstall, [switch]$NoEngineSetup, [switch]$Help,
     # -WithAdmin (install.cmd --with-admin, install.sh --with-sudo): the admin steps file runs after one UAC prompt.
     [Alias('WithSudo')][switch]$WithAdmin,
+    # -Wsl (install.cmd --wsl): a new install takes the WSL route (Kriya One's own Docker inside your WSL Linux) even
+    # when a Docker answers here, e.g. Docker Desktop with Windows containers, which can't run Kriya One (WIN7).
+    [switch]$Wsl,
     # The kriya-one command (KriyaOne-Cli below parses its arguments into these).
     [string]$Cli, [switch]$Check, [switch]$Follow, [string]$Tail, [switch]$Purge, [string[]]$AddShare, [string[]]$RemoveShare, [switch]$ListShares, [switch]$NoShare,
     [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest,
@@ -529,14 +532,23 @@ function Install-KriyaOne {
   $AdminResult = Join-Path $LocalDir 'kriya-admin-steps.result'
   $StateFile = Join-Path $LocalDir 'install-state.txt'
   function ReqLine([string]$k, [string]$v) { Note ('  {0,-34} {1}' -f "${k}:", $v) }
-  # The engine that is here: docker (answers), podman, docker-down (installed, doesn't answer), or ''.
+  # The engine that is here: docker (answers), docker-windows (answers, with Windows containers: WIN7), podman,
+  # docker-down (installed, doesn't answer), or ''.
   function EngineHere {
     $ErrorActionPreference = 'Continue'
-    if (Get-Command docker -ErrorAction SilentlyContinue) { $null = & docker info 2>$null; if ($global:LASTEXITCODE -eq 0) { return 'docker' } }
+    if (Get-Command docker -ErrorAction SilentlyContinue) { $null = & docker info 2>$null; if ($global:LASTEXITCODE -eq 0) { if (DockerWindows) { return 'docker-windows' }; return 'docker' } }
     if (Get-Command podman -ErrorAction SilentlyContinue) { return 'podman' }
     if (Get-Command docker -ErrorAction SilentlyContinue) { return 'docker-down' }
     ''
   }
+  # WIN7: Docker Desktop switched to Windows containers (or Windows Server's Docker Engine) answers docker info, but
+  # Kriya One is a Linux container: its pull fails ("no matching manifest for windows/amd64"). docker info's OSType says.
+  function DockerWindows {
+    $ErrorActionPreference = 'Continue'
+    ((& docker info --format '{{.OSType}}' 2>$null) | Out-String).Trim() -eq 'windows'
+  }
+  $WinContainers = 'the Docker here runs Windows containers, and Kriya One is a Linux container (its download would fail: "no matching manifest for windows/amd64"). Either: Docker Desktop: right-click its icon in the taskbar, "Switch to Linux containers...", wait until it runs, then run this again; or run this again with -Wsl (install.cmd: --wsl): Kriya One''s own Docker inside your WSL Linux (free; Docker Desktop stays as it is).'
+  $WslWanted = $Wsl -and $ForWindows -and $Action -eq 'install'
   # install.cmd's :find_distro: the default WSL distro (its own name, from inside it), else the first listed one that
   # answers; never Docker Desktop's own (docker-desktop, docker-desktop-data). As your own Linux user, never root.
   function FindDistro {
@@ -562,6 +574,8 @@ function Install-KriyaOne {
   function ReqReport {
     Say 'What Kriya One needs on this machine, and what is here:'
     $e = EngineHere
+    if ($WslWanted -and $e -in 'docker', 'docker-windows', 'docker-down') { $e = '' }
+    if ($e -eq 'docker-windows') { ReqLine 'Container engine' 'Docker, with Windows containers: Kriya One needs Linux containers (Docker Desktop: Switch to Linux containers; or -Wsl: its own Docker inside WSL)'; ReqLine 'Admin steps' 'none'; return }
     if ($e -eq 'docker') { ReqLine 'Container engine' 'Docker, running: used as it is'; ReqLine 'Admin steps' 'none'; return }
     if ($e -eq 'podman') { ReqLine 'Container engine' 'Podman: used as it is'; ReqLine 'Admin steps' 'none'; return }
     if ($e -eq 'docker-down') { ReqLine 'Container engine' "Docker is installed but doesn't answer: start Docker Desktop (and wait until it says Running)"; ReqLine 'Admin steps' 'none'; return }
@@ -709,10 +723,17 @@ function Install-KriyaOne {
   if ($Check -and -not $Cli) { ReqReport; return }
   if ($Action -eq 'install') { ReqReport }
   if ($Cli -ne 'help') {
-    foreach ($e in 'docker', 'podman') {
+    foreach ($e in @(if (-not $WslWanted) { 'docker', 'podman' })) {
       if (Get-Command $e -ErrorAction SilentlyContinue) {
         $script:Engine = $e; $script:EngineShow = $e
-        if (Quiet @('info')) { break }
+        if (Quiet @('info')) {
+          if ($e -eq 'docker' -and (DockerWindows)) {
+            if (Get-Command podman -ErrorAction SilentlyContinue) { continue }
+            if ($EngineOptional) { $script:EngineDown = $true; break }
+            Die $WinContainers
+          }
+          break
+        }
         if ($e -eq 'docker') {
           if (Get-Command podman -ErrorAction SilentlyContinue) { continue }
           if ($EngineOptional) { $script:EngineDown = $true; break }

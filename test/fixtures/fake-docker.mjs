@@ -5,6 +5,7 @@
 //   FAKE_DOCKER_STATUS  a file whose JSON /api/one/status answers (default: setup pending)
 //   FAKE_DOCKER_MEM  MemTotal in bytes (default 16 GiB)   FAKE_DOCKER_OS  OperatingSystem (default Ubuntu 24.04 LTS)
 //   FAKE_DOCKER_DOWN=1  `info` fails (Docker isn't running)
+//   FAKE_DOCKER_OSTYPE  `info --format {{.OSType}}` (default linux; windows: Docker Desktop with Windows containers)
 //   FAKE_DOCKER_RUN_FAIL=1  `run` fails (exit 125)   FAKE_DOCKER_CLI_OUT / FAKE_DOCKER_CLI_RC  `exec … onecli-run.ts` (FAKE_DOCKER_NO_CLI=1: an image without it)
 //   FAKE_DOCKER_OLD_CLI=1  an image from before 0.4.9 (its onecli-run.ts has no vocab/brand/join-code)
 //   FAKE_DOCKER_CLI_STDIN  a file where `exec -i … onecli-run.ts` keeps what it got on stdin (a file the kriya-one command sends in)
@@ -62,6 +63,7 @@ switch (cmd) {
     const f = fmt();
     if (f?.includes('MemTotal')) out(process.env.FAKE_DOCKER_MEM ?? String(16 * 1024 ** 3));
     else if (f?.includes('OperatingSystem')) out(process.env.FAKE_DOCKER_OS ?? 'Ubuntu 24.04 LTS');
+    else if (f?.includes('OSType')) out(process.env.FAKE_DOCKER_OSTYPE ?? 'linux');
     else out('fake docker');
     break;
   }

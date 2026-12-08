@@ -119,6 +119,7 @@ here (`install.sh --check` prints only this list and exits, changing nothing), e
 What Kriya One needs on this machine, and what is here:
   Container engine:              Docker is installed, but you can't use it (you're not in the docker group): Kriya One sets up rootless Docker in /home/you/Kriya/engine (runs as you)
   newuidmap, newgidmap (uidmap): missing (admin step: install uidmap)
+  iptables (container networking): here
   subordinate IDs (/etc/subuid): here for you
   user namespaces:               blocked by AppArmor (admin step: allow them for Kriya One's rootlesskit only)
   Docker group:                  you're not in it (not needed: Kriya One runs its own engine as you)
@@ -151,6 +152,12 @@ Otherwise Kriya One sets up **its own, in `~/Kriya/engine`, running as you**. `-
   your options in install.sh's spelling (Windows folders as `/mnt/c/...`); install.sh uses the Docker there that you can
   use, else sets up [rootless Docker](#linux-rootless-docker-and-the-admin-steps) in `~/Kriya/engine`. Nothing runs as
   root in WSL, and get.docker.com is not used. Manage that install from inside the distro (`kriya-one ...`).
+  **0.4.15:** install.cmd passes the distro's name to `wsl.exe -d` without quotes (WSL 3.0.5 took `-d "Ubuntu"`'s
+  quotes as part of the name and found no distro), after checking it has only a distro name's characters; it finds
+  the distro from inside it, else in the registry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`), else
+  `wsl -l -q`. **A Docker with Windows containers** (Docker Desktop switched to them, or Windows Server's Docker
+  Engine) can't run Kriya One (a Linux container): install.ps1 and install.cmd say so and how to switch Docker Desktop
+  to Linux containers, or `-Wsl` (`install.cmd --wsl`): Kriya One's own Docker inside your WSL Linux instead.
   **Upgrade from 0.4.12/0.4.13:** an install made then with Docker Engine as root in WSL Ubuntu
   (`KRIYA_ONE_ENGINE=wsl` in its options file; data in `\\wsl$\Ubuntu\root\Kriya\<name>`) keeps that engine:
   `-Upgrade`, `-Rollback`, `-Uninstall` and the same install command again still use `wsl -d Ubuntu -u root docker`.
@@ -169,12 +176,13 @@ a systemd user service, `kriya-one-docker`, when you have a user session (`syste
 process; either way `kriya-one start` starts it again after a restart. (A user service stops when you log out unless
 you turn on lingering yourself: `loginctl enable-linger`.)
 
-Rootless Docker needs three things from the machine, which only root can add. The requirements list says which are
+Rootless Docker needs four things from the machine, which only root can add. The requirements list says which are
 missing; with none missing, nothing needs sudo:
 
 | Needed | What the admin step does (only when missing) |
 |---|---|
 | `newuidmap`, `newgidmap` | installs the distribution's package (`uidmap` on Debian/Ubuntu, `shadow-utils` on Fedora/RHEL, `shadow` elsewhere) |
+| `iptables` (0.4.15) | installs the distribution's `iptables` package. Docker's bridge network needs it, rootless too: without it the daemon stops with *"failed to create NAT chain DOCKER: iptables not found"*. WSL's default Ubuntu (26.04) doesn't have it. Docker's own rootless setup tool (`dockerd-rootless-setuptool.sh`) asks for it the same way (`apt-get install -y iptables`); its `--skip-iptables` (dockerd `--iptables=false`) would leave containers without outbound NAT, so Kriya One doesn't use that |
 | 65536 subordinate user and group IDs for you | appends `you:<start>:65536` to `/etc/subuid` and `/etc/subgid`, after every range already given out |
 | unprivileged user namespaces | Debian's `kernel.unprivileged_userns_clone=1` or `user.max_user_namespaces`, now and in `/etc/sysctl.d/90-kriya-one.conf`; Ubuntu 23.10+'s AppArmor restriction: a profile `/etc/apparmor.d/kriya-one-rootlesskit` that allows them for Kriya One's own `~/Kriya/engine/bin/rootlesskit` only (Docker's rootless guide does the same for its own) |
 
@@ -192,7 +200,11 @@ The installer never runs sudo for anything else, and never without showing it fi
 v2 delegation for a rootless engine; where it isn't on, the container runs without them (the list says so; turning it
 on is an admin's choice: Docker's rootless guide, "Limiting resources"). `--network host` with this engine is
 rootlesskit's network, not the machine's. `kriya-one uninstall` offers to remove the engine (`rootlesskit rm -rf` for
-the files its containers made). A real-machine test plan: [LINUX-TEST.md](LINUX-TEST.md).
+the files its containers made). When the engine doesn't start, the installer quotes the daemon's own reason (its
+"failed to start daemon" line), names its log, `~/Kriya/engine/dockerd.log` (with the user service: the journal's last
+lines, copied there), and prints the line that removes what it set up (a failed first install has no `kriya-one`
+command yet): `systemctl --user disable --now kriya-one-docker; rm -f ~/.config/systemd/user/kriya-one-docker.service;
+~/Kriya/engine/bin/rootlesskit rm -rf ~/Kriya/engine/docker; rm -rf ~/Kriya/engine`. A real-machine test plan: [LINUX-TEST.md](LINUX-TEST.md).
 
 ### macOS: Kriya One's own engine (no Homebrew, no sudo)
 

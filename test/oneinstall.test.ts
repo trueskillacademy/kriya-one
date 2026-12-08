@@ -47,7 +47,7 @@ const which = (cmd: string) => (process.env.PATH ?? '').split(':').map((d) => pa
 let n = 0;
 type Run = { code: number | null; out: string; calls: string[][]; home: string; data: string; log: string };
 /** One installer run in its own fake home and docker. `home`: reuse one (its docker state too). */
-function install(args: string[], o: { env?: Record<string, string>; home?: string; script?: string; shell?: 'sh' | 'pwsh' } = {}): Run {
+function install(args: string[], o: { env?: Record<string, string>; home?: string; script?: string; shell?: 'sh' | 'pwsh'; tty?: boolean } = {}): Run {
   const home = o.home ?? path.join(ROOT, `home${++n}`);
   fs.mkdirSync(home, { recursive: true });
   const log = path.join(home, 'docker.log');
@@ -71,7 +71,9 @@ function install(args: string[], o: { env?: Record<string, string>; home?: strin
   };
   const r = o.shell === 'pwsh'
     ? spawnSync(PWSH, ['-NoProfile', '-NonInteractive', '-File', o.script ?? PS1, ...args], { env, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawnSync('sh', [o.script ?? SH, ...args], { env, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    : o.tty // in a terminal (script(1)), as wsl.exe runs it; its input ends at once, so a question gets its default
+      ? spawnSync('script', ['-qec', ['sh', o.script ?? SH, ...args].map((a) => `'${a.replace(/'/g, `'\\''`)}'`).join(' '), '/dev/null'], { env, encoding: 'utf8', timeout: 60_000, input: '' })
+      : spawnSync('sh', [o.script ?? SH, ...args], { env, encoding: 'utf8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] });
   const calls = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
   return { code: r.status, out: `${r.stdout}${r.stderr}`, calls, home, data, log };
 }
@@ -970,10 +972,13 @@ function noEngineLinux(extra: Record<string, string> = {}) {
 const uidmap = (fake: string) => {
   for (const f of ['newuidmap', 'newgidmap']) fs.writeFileSync(path.join(fake, f), '#!/bin/sh\n', { mode: 0o755 });
 };
+/** iptables (WIN6): Docker's bridge network needs it; the tests before WIN6 have it, as a machine with Docker would. */
+const iptables = (fake: string) => fs.writeFileSync(path.join(fake, 'iptables'), '#!/bin/sh\n', { mode: 0o755 });
 
 test('sh: Linux without a usable Docker: the requirements, then rootless Docker in ~/Kriya/engine with no sudo; kriya-one finds it', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
   const ne = noEngineLinux();
   uidmap(ne.fake);
+  iptables(ne.fake);
   const calls = path.join(ne.dir, 'calls');
   const l = linuxReleases(ne.dir, calls);
   const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: true, apparmor: false }) };
@@ -1015,6 +1020,7 @@ test('sh: Linux without a usable Docker: the requirements, then rootless Docker 
 
 test('sh: Linux needing admin steps, (a) the default: it writes ~/Kriya/setup-as-admin.sh, shows where, never runs sudo, installs nothing', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
   const ne = noEngineLinux();
+  iptables(ne.fake);
   const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
   const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: false, apparmor: true }) };
   const r = install(['--yes', '--no-open', '--name', 'adm', '--port', String(await installerPort())], { env, script: l.pinned });
@@ -1053,6 +1059,7 @@ test('sh: Linux needing admin steps, (b) --with-sudo: the commands are shown, th
     apparmor_parser: 'exit 0',
   });
   const calls = path.join(ne.dir, 'calls');
+  iptables(ne.fake);
   const l = linuxReleases(ne.dir, calls);
   const sys = sysroot(ne.dir, { subids: false, apparmor: true });
   const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sys };
@@ -1082,6 +1089,97 @@ test('sh: Linux needing admin steps, (b) --with-sudo: the commands are shown, th
   const user = spawnSync('sh', [as], { env: { ...process.env, PATH: ne.PATH }, encoding: 'utf8' });
   assert.notEqual(user.status, 0);
   assert.match(user.stderr, /run it as root/);
+});
+
+// WIN6 (0.4.15): in WSL's default Ubuntu (26.04) there is no iptables, and Docker's bridge network needs it: rootless
+// dockerd stopped with "failed to start daemon: Error initializing network controller: … failed to create NAT chain
+// DOCKER: iptables not found" (seen on a GitHub windows-2025 runner). Docker's own rootless setup tool
+// (dockerd-rootless-setuptool.sh) treats a missing iptables as a missing requirement ("apt-get install -y iptables"),
+// so the requirements list names it and setup-as-admin.sh installs it. When the engine doesn't start anyway, the
+// message quotes the daemon's own reason, names a log file that exists, and says how to remove ~/Kriya/engine.
+const NAT_FATAL = 'failed to start daemon: Error initializing network controller: error obtaining controller instance: failed to register "bridge" driver: failed to create NAT chain DOCKER: iptables not found';
+
+test('sh (WIN6): Linux without iptables: the requirements list says so, setup-as-admin.sh installs it (shown first), then the engine starts', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const realId = which('id');
+  const ne = noEngineLinux({
+    sudo: 'FAKE_ROOT=1 exec "$@"',
+    id: `if [ "$1" = -u ] && [ -n "\${FAKE_ROOT:-}" ]; then echo 0; else exec ${realId} "$@"; fi`,
+    'apt-get': `for p in "$@"; do [ "$p" != iptables ] || { printf '#!/bin/sh\\n' > "$(dirname "$0")/iptables"; chmod 755 "$(dirname "$0")/iptables"; }; done`,
+  });
+  uidmap(ne.fake);
+  const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: true, apparmor: false }) };
+  const chk = install(['--check'], { env, script: l.pinned });
+  assert.equal(chk.code, 0, chk.out);
+  assert.match(chk.out, /iptables \(container networking\):\s+missing \(admin step: install iptables\)/);
+  assert.match(chk.out, /Admin steps:\s+1 /);
+  // (a) --yes: it stops with the script, which installs iptables, guarded, with what and why.
+  const a = install(['--yes', '--no-open', '--name', 'ipt', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(a.code, 3, a.out);
+  assert.ok(!fs.existsSync(path.join(a.home, 'Kriya/engine/bin')), 'nothing downloaded before the admin step');
+  const text = fs.readFileSync(path.join(a.home, 'Kriya', 'setup-as-admin.sh'), 'utf8');
+  assert.match(text, /^# 1\. iptables: .*Docker's network/m);
+  assert.match(text, /^command -v iptables >\/dev\/null 2>&1 \|\| apt-get install -y iptables \|\| \{ apt-get update && apt-get install -y iptables; \}$/m);
+  neverSudoOrBrew(ne.calls());
+  // (b) --with-sudo: shown, run once with sudo, then the engine is set up and Kriya One runs on it.
+  const b = install(['--yes', '--no-open', '--with-sudo', '--name', 'ipt2', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(b.code, 0, b.out);
+  assert.ok(b.out.indexOf('    command -v iptables') >= 0 && b.out.indexOf('    command -v iptables') < b.out.indexOf('Downloading Docker'), b.out);
+  assert.deepEqual(ne.calls().split('\n').filter((x) => x.startsWith('sudo ')), [`sudo sh ${path.join(b.home, 'Kriya', 'setup-as-admin.sh')}`]);
+  assert.ok(fs.existsSync(path.join(ne.fake, 'iptables')), 'iptables installed by the admin step');
+  assert.ok(runArgs(b).length > 0, 'Kriya One runs on its rootless engine');
+  // With iptables here: no admin step for it.
+  const c = install(['--check'], { env, script: l.pinned });
+  assert.match(c.out, /iptables \(container networking\):\s+here/);
+  assert.match(c.out, /Admin steps:\s+none: everything runs as you/);
+});
+
+test('sh (WIN6): the engine doesn\'t start (a systemd user service): the daemon\'s own reason, a log file that exists, and how to remove ~/Kriya/engine', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
+  const ne = noEngineLinux({
+    systemctl: `case "$*" in *show-environment*|*daemon-reload*|*enable*|*disable*|*stop*) exit 0 ;; *restart*) echo 'Job for kriya-one-docker.service failed because the control process exited with error code.' >&2; exit 1 ;; esac; exit 0`,
+    journalctl: `echo 'Dec 08 08:46:50 box dockerd-rootless.sh[707]: time="2026-12-08T08:46:50Z" level=warning msg="failed to find iptables" error="exec: iptables: executable file not found in $PATH"'
+echo 'Dec 08 08:46:51 box dockerd-rootless.sh[707]: ${NAT_FATAL.replace(/"/g, '\\"')}'
+echo 'Dec 08 08:46:51 box systemd[347]: Failed to start kriya-one-docker.service.'`,
+  });
+  uidmap(ne.fake);
+  iptables(ne.fake);
+  const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: true, apparmor: false }), XDG_CONFIG_HOME: path.join(ne.dir, 'xdg') };
+  const r = install(['--yes', '--no-open', '--name', 'nostart', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(r.code, 1, r.out);
+  const eng = path.join(r.home, 'Kriya', 'engine');
+  const log = path.join(eng, 'dockerd.log');
+  assert.ok(r.out.includes(`Kriya One's engine didn't start: ${NAT_FATAL}`), r.out);
+  assert.ok(r.out.includes(`Its log: ${log}`), r.out);
+  assert.ok(fs.existsSync(log), 'the log it names exists');
+  assert.ok(fs.readFileSync(log, 'utf8').includes('failed to create NAT chain DOCKER'));
+  assert.match(r.out, /iptables is missing: the admin step installs it \(sudo apt-get install iptables/);
+  const rm = r.out.match(/To remove what it set up: (.*)$/m)?.[1];
+  assert.ok(rm && rm.includes('systemctl --user disable --now kriya-one-docker') && rm.includes(`rm -rf "${eng}"`), r.out);
+  assert.equal(spawnSync('sh', ['-c', rm], { env: { ...process.env, PATH: ne.PATH, XDG_CONFIG_HOME: env.XDG_CONFIG_HOME } }).status, 0);
+  assert.ok(!fs.existsSync(eng), 'the removal line removes ~/Kriya/engine');
+  assert.ok(!fs.existsSync(path.join(env.XDG_CONFIG_HOME, 'systemd/user/kriya-one-docker.service')), 'and its user service');
+  neverSudoOrBrew(ne.calls());
+});
+
+// WIN6 (0.4.15), seen in WSL on a GitHub runner: `kriya-one uninstall --purge --yes` ran the uninstall without --yes,
+// so where a terminal is there (wsl.exe gives one) it asked "Also remove Kriya One's container engine?" and waited.
+// --yes is no questions: the engine stays and it says how to remove it.
+test('sh (WIN6): kriya-one uninstall --yes in a terminal asks nothing about the engine: it stays, with the line that removes it', { skip: (process.platform !== 'linux' && 'Linux') || (!which('script') && 'no script(1)') }, async () => {
+  const ne = noEngineLinux();
+  uidmap(ne.fake);
+  iptables(ne.fake);
+  const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
+  const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: true, apparmor: false }) };
+  const r = install(['--yes', '--no-open', '--name', 'tty', '--port', String(await installerPort())], { env, script: l.pinned });
+  assert.equal(r.code, 0, r.out);
+  const cli = path.join(r.home, '.local/bin/kriya-one');
+  const u = install(['uninstall', '--name', 'tty', '--purge', '--yes'], { env, home: r.home, script: cli, tty: true });
+  const out = u.out;
+  assert.equal(u.code, 0, out);
+  assert.doesNotMatch(out, /Also remove Kriya One's container engine/, 'asked despite --yes');
+  assert.match(out, /Kriya One's container engine stays in .*Kriya\/engine\. To remove it: systemctl --user disable --now kriya-one-docker/);
+  assert.match(out, /Deleted .*Kriya\/tty\./);
 });
 
 // ---------------------------------------------------------------- 0.4.11 smoke-test fixes (a real Mac, the desk)
@@ -1210,6 +1308,7 @@ test('sh: the same install command again with a saved LOCAL image (no registry) 
 
 test('sh: Linux needing admin steps with --no-engine-setup: the list says they are not written (and nothing is)', { skip: process.platform !== 'linux' && 'Linux' }, async () => {
   const ne = noEngineLinux();
+  iptables(ne.fake);
   const l = linuxReleases(ne.dir, path.join(ne.dir, 'calls'));
   const env = { PATH: ne.PATH, ...l.env, KRIYA_ONE_SYSROOT: sysroot(ne.dir, { subids: false, apparmor: true }) };
   const r = install(['--yes', '--no-open', '--no-engine-setup', '--name', 'adm0', '--port', String(await installerPort())], { env, script: l.pinned });

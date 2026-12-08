@@ -3,6 +3,8 @@ setlocal EnableExtensions EnableDelayedExpansion
 rem Kriya One starter for Windows, for cmd.exe: no PowerShell needed (docs/kriya-one/INSTALL-ONE.md).
 rem   install.cmd [the install.sh options, e.g. --name NAME --memory 6g --yes]
 rem   install.cmd --check: only the requirements list (what this machine needs and what is here); nothing changes.
+rem   install.cmd --wsl: Kriya One's own Docker inside your WSL Linux, even when a Docker answers here (say, Docker
+rem      Desktop with Windows containers, which Kriya One can't use: it is a Linux container).
 rem It picks the route itself and says which and why; it never asks "Docker or WSL?":
 rem   1. Docker Desktop answers: install.ps1 with PowerShell (else install.sh in your WSL distro, through Docker
 rem      Desktop's WSL integration).
@@ -30,6 +32,7 @@ rem --foo-bar becomes -foobar (its parameters, case-insensitive). --yes and --wi
 set "YES=0"
 set "WITHADMIN=0"
 set "CHECK=0"
+set "WSLROUTE=0"
 set "SHARGS="
 set "PSARGS="
 for %%A in (%*) do (
@@ -39,18 +42,28 @@ for %%A in (%*) do (
   if /i "!T!"=="--with-sudo" set "WITHADMIN=1"
   if /i "!T!"=="--with-admin" set "WITHADMIN=1"
   if /i "!T!"=="--check" set "CHECK=1"
-  if /i "!T!"=="--with-admin" (set "SHARGS=!SHARGS! --with-sudo") else (set "SHARGS=!SHARGS! %%A")
-  if /i not "!T!"=="--with-admin" if /i not "!T!"=="--with-sudo" (
-    if "!T:~0,2!"=="--" (set "P=!T:~2!" & set "P=-!P:-=!" & set "PSARGS=!PSARGS! !P!") else (set "PSARGS=!PSARGS! %%A")
+  if /i "!T!"=="--wsl" set "WSLROUTE=1"
+  if /i not "!T!"=="--wsl" (
+    if /i "!T!"=="--with-admin" (set "SHARGS=!SHARGS! --with-sudo") else (set "SHARGS=!SHARGS! %%A")
+    if /i not "!T!"=="--with-admin" if /i not "!T!"=="--with-sudo" (
+      if "!T:~0,2!"=="--" (set "P=!T:~2!" & set "P=-!P:-=!" & set "PSARGS=!PSARGS! !P!") else (set "PSARGS=!PSARGS! %%A")
+    )
   )
 )
 if "%KRIYA_ONE_YES%"=="1" set "YES=1"
 
 :detect
 rem ---------------------------------------------------------------- 1. Docker Desktop
+rem A Docker that answers with Windows containers (Docker Desktop switched to them; Docker Engine on Windows Server)
+rem can't run Kriya One, a Linux container: its pull fails with "no matching manifest for windows/amd64" (WIN7).
 set "DESKTOP=0"
+set "WINCONT=0"
 where docker.exe >nul 2>&1 && docker.exe info >nul 2>&1 && set "DESKTOP=1"
+if "%DESKTOP%"=="1" for /f "usebackq delims=" %%O in (`docker.exe info --format "{{.OSType}}" 2^>nul`) do if /i "%%O"=="windows" set "WINCONT=1"
+if "%WINCONT%"=="1" set "DESKTOP=0"
+if "%WSLROUTE%"=="1" set "DESKTOP=0" & set "WINCONT=0"
 call :find_distro
+if "%WINCONT%"=="1" goto windows_containers
 if "%DESKTOP%"=="1" goto route_desktop
 if defined DISTRO goto route_wsl
 goto route_nowsl
@@ -71,6 +84,21 @@ if not defined DISTRO (
 echo Kriya One: Docker Desktop found, using it through your WSL %DISTRO% (its WSL integration; there is no PowerShell here).
 goto run_in_wsl
 
+rem A Windows-containers Docker: how to switch Docker Desktop to Linux containers, or --wsl. Never the WSL route unasked.
+:windows_containers
+if "%CHECK%"=="1" (
+  echo What Kriya One needs on this machine, and what is here:
+  echo   Container engine:                   Docker, with Windows containers: Kriya One needs Linux containers ^(switch, or --wsl^)
+  exit /b 0
+)
+echo kriya-one: the Docker here runs Windows containers, and Kriya One is a Linux container ^(its download would fail:
+echo   "no matching manifest for windows/amd64"^). Either:
+echo   - Docker Desktop: right-click its icon in the taskbar, "Switch to Linux containers...", wait until it runs, then
+echo     run this installer again; or
+if defined DISTRO echo   - run this installer again with --wsl: Kriya One's own Docker inside your WSL %DISTRO% ^(free; Docker Desktop stays as it is^).
+if not defined DISTRO echo   - run this installer again with --wsl: Kriya One's own Docker inside WSL ^(it sets WSL up first; Docker Desktop stays as it is^).
+exit /b 1
+
 rem ---------------------------------------------------------------- 2. WSL, no Docker Desktop
 :route_wsl
 call :state_set route wsl
@@ -79,9 +107,11 @@ echo   (The installer inside %DISTRO% says what that Linux needs; if anything ne
 :run_in_wsl
 call :fetch install.sh || exit /b 1
 set "WP="
-for /f "usebackq delims=" %%P in (`wsl.exe -d "%DISTRO%" -e wslpath -a "%KDIR%\install.sh"`) do set "WP=%%P"
+rem The distro name unquoted (WIN5): WSL 3.0.5's wsl.exe takes -d "NAME"'s quotes as part of the name ("There is no
+rem distribution with the supplied name"). :try_distro let only a distro name's characters through.
+for /f "usebackq delims=" %%P in (`wsl.exe -d %DISTRO% -e wslpath -a "%KDIR%\install.sh"`) do set "WP=%%P"
 if not defined WP (echo kriya-one: couldn't find %KDIR%\install.sh from inside %DISTRO% ^(wslpath^) & exit /b 1)
-wsl.exe -d "%DISTRO%" -e sh "%WP%" %SHARGS%
+wsl.exe -d %DISTRO% -e sh "%WP%" %SHARGS%
 exit /b %errorlevel%
 
 rem ---------------------------------------------------------------- 3. No WSL distro
@@ -189,21 +219,30 @@ exit /b 0
 rem ---------------------------------------------------------------- helpers
 
 :find_distro
-rem DISTRO: the default WSL distro (its own name, from inside it: plain text, not wsl -l's UTF-16), else the first
-rem listed one; never Docker Desktop's own (docker-desktop, docker-desktop-data). Each one checked by running it.
+rem DISTRO: the default WSL distro (its own name, from inside it), else the first registered one that runs (the
+rem registry's plain-text names), else the first in wsl -l -q (UTF-16 on older WSL; WSL_UTF8=1 asks for UTF-8, and
+rem :try_distro drops whatever isn't a clean name). Never Docker Desktop's own (docker-desktop, docker-desktop-data).
 set "DISTRO="
 where wsl.exe >nul 2>&1 || exit /b 0
-for /f "usebackq delims=" %%D in (`wsl.exe -e sh -c "echo $WSL_DISTRO_NAME" 2^>nul`) do if not defined DISTRO set "DISTRO=%%D"
-if defined DISTRO if /i "!DISTRO:~0,14!"=="docker-desktop" set "DISTRO="
-if defined DISTRO wsl.exe -d "!DISTRO!" -e true >nul 2>&1 || set "DISTRO="
-if defined DISTRO exit /b 0
 set "WSL_UTF8=1"
-for /f "usebackq delims=" %%D in (`wsl.exe --list --quiet 2^>nul`) do (
-  set "C=%%D"
-  if not defined DISTRO if not "!C!"=="" if /i not "!C:~0,14!"=="docker-desktop" (
-    wsl.exe -d "!C!" -e true >nul 2>&1 && set "DISTRO=!C!"
-  )
-)
+set "C="
+for /f "usebackq delims=" %%D in (`wsl.exe -e sh -c "echo $WSL_DISTRO_NAME" 2^>nul`) do if not defined C set "C=%%D"
+call :try_distro
+for /f "tokens=1,2,*" %%a in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss" /s /v DistributionName 2^>nul') do if /i "%%a"=="DistributionName" (set "C=%%c" & call :try_distro)
+for /f "usebackq delims=" %%D in (`wsl.exe --list --quiet 2^>nul`) do (set "C=%%D" & call :try_distro)
+exit /b 0
+
+:try_distro
+rem DISTRO=C when none is picked yet, C is a WSL distro name (letters, digits, . _ - only: WSL allows nothing else, and
+rem it goes to wsl.exe unquoted), not Docker Desktop's own, and it runs. for /f gives a token only when C holds any
+rem other character (the x in front: a ; at the start would make the line a comment).
+if defined DISTRO exit /b 0
+if not defined C exit /b 0
+set "BAD="
+for /f "delims=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" %%x in ("x!C!") do set "BAD=1"
+if defined BAD exit /b 0
+if /i "!C:~0,14!"=="docker-desktop" exit /b 0
+wsl.exe -d !C! -e true >nul 2>&1 && set "DISTRO=!C!"
 exit /b 0
 
 :fetch

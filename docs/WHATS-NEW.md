@@ -56,6 +56,10 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Mac: the installer finds Colima's Docker wherever Colima puts it (Colima 0.10+).** A Mac without Docker stopped
   with "Colima is running but docker can't reach it"; the installer now asks Colima where its Docker is, and a Mac
   where 0.4.14 stopped there keeps the Colima it already started (run the install command again).
+- **Windows: the installer finds your WSL Linux, and Kriya One's own Docker starts there (it needs iptables, now part
+  of the admin step).** A Windows PC without Docker Desktop kept hearing "no Linux distro yet" with Ubuntu installed,
+  and inside Ubuntu Kriya One's Docker didn't start without iptables. A Docker Desktop set to Windows containers is
+  now named as such, with how to switch to Linux containers (or `--wsl`).
 
 ## 0.4.14 (2026-12-07)
 

@@ -445,3 +445,38 @@ test('wsl: Docker Desktop running: no wsl call at all', { skip }, async () => {
   assert.ok(run && hasPair(run, '-p', `127.0.0.1:${port}:7800`));
   assert.match(fs.readFileSync(path.join(r.home, 'Kriya', 'd', 'kriya-one.env'), 'utf8'), /^KRIYA_ONE_ENGINE=docker$/m);
 });
+
+// WIN7 (0.4.15): Docker Desktop switched to Windows containers (or Windows Server's Docker Engine, as on a GitHub
+// windows-2025 runner) answers docker info, and install.ps1 took it ("used as it is"); the pull then failed with "no
+// matching manifest for windows/amd64". Now: the requirements list says so, an install stops before any pull with how
+// to switch Docker Desktop to Linux containers, or -Wsl (install.cmd --wsl): Kriya One's own Docker inside WSL.
+test('wsl (WIN7): a Docker with Windows containers is not used: the list says so; an install stops before any pull, saying how to switch or -Wsl', { skip }, async () => {
+  const port = await installerPort();
+  const env = { FAKE_DOCKER_OS: 'Docker Desktop', FAKE_DOCKER_OSTYPE: 'windows', FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1' };
+  const chk = install(['-Check'], { desktop: true, env });
+  assert.equal(chk.code, 0, chk.out);
+  assert.match(chk.out, /Container engine:\s+Docker, with Windows containers: Kriya One needs Linux containers/);
+  assert.doesNotMatch(chk.out, /used as it is/);
+  const r = install([...BASE, '-Name', 'wc', '-Port', String(port)], { desktop: true, env });
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /the Docker here runs Windows containers, and Kriya One is a Linux container/);
+  assert.match(r.out, /Switch to Linux containers/);
+  assert.match(r.out, /-Wsl/);
+  assert.ok(!r.desktop.some((c) => ['pull', 'run', 'create'].includes(c[0]!)), JSON.stringify(r.desktop));
+  assert.equal(r.sh.length, 0, 'not the WSL route unasked');
+});
+
+test('wsl (WIN7): -Wsl (install.cmd --wsl): Kriya One\'s own Docker inside the WSL distro, with Docker Desktop (Windows containers) left alone', { skip }, async () => {
+  const port = await installerPort();
+  const env = { FAKE_DOCKER_OS: 'Docker Desktop', FAKE_DOCKER_OSTYPE: 'windows', FAKE_WSL_ENABLED: '1', FAKE_WSL_UBUNTU: '1' };
+  const r = install([...BASE, '-Wsl', '-Name', 'ws', '-Port', String(port)], { desktop: true, env });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.sh.length, 1, r.out);
+  assert.equal(r.sh[0]!.distro, 'Ubuntu');
+  assert.ok(hasPair(r.sh[0]!.args, '--name', 'ws') && !r.sh[0]!.args.some((a) => /wsl/i.test(a)), JSON.stringify(r.sh[0]!.args));
+  assert.ok(!r.desktop.some((c) => ['pull', 'run', 'create'].includes(c[0]!)), JSON.stringify(r.desktop));
+  // install.sh's spelling too (install.cmd passes --wsl on to install.ps1 as -wsl).
+  const s = install([...BASE, '--wsl', '--name', 'ws2', '--port', String(await installerPort())], { desktop: true, env });
+  assert.equal(s.code, 0, s.out);
+  assert.equal(s.sh.length, 1, s.out);
+});

@@ -165,3 +165,75 @@ test('install.cmd parses under wine (when wine is installed)', { skip: spawnSync
   const r = spawnSync('wine', ['cmd', '/c', CMD, '--yes'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, KRIYA_ONE_DOWNLOAD: 'http://127.0.0.1:1' } });
   assert.doesNotMatch(`${r.stdout}${r.stderr}`, /was unexpected at this time|The syntax of the command is incorrect/);
 });
+
+// WIN5 (0.4.15): on WSL 3.0.5 (a GitHub windows-2025 runner) `wsl.exe -d "Ubuntu"` answers "There is no distribution
+// with the supplied name" while `wsl.exe -d Ubuntu` works: wsl.exe takes the quotes as part of the name. install.cmd
+// quoted the name everywhere, so it said "WSL is ready, with no Linux distro yet" with Ubuntu installed and running.
+// The name goes unquoted, so it is checked first: only a WSL distro name's characters (letters, digits, . _ -; WSL
+// allows nothing else), never Docker Desktop's own. The candidates, in order: the default distro's own name (from
+// inside it), the registry (HKCU\...\Lxss DistributionName: plain text), wsl -l -q (UTF-16 on older WSL: WSL_UTF8=1
+// asks for UTF-8; whatever isn't a clean name is dropped by the check).
+test('install.cmd (WIN5): the distro name goes to wsl.exe unquoted, checked first; found from inside it, the registry, then wsl -l -q', () => {
+  const code = body.filter((l) => !isRem(l));
+  const wslD = code.filter((l) => /wsl\.exe\b.*\s(-d|--distribution)\s/i.test(l));
+  assert.ok(wslD.length >= 3, wslD.join('\n'));
+  for (const l of wslD) {
+    assert.doesNotMatch(l, /\s(-d|--distribution)\s+"/i, `quoted distro name: ${l}`);
+    assert.match(l, /\s-d (!DISTRO!|!C!|%DISTRO%) |--install -d Ubuntu\b/, `the distro is DISTRO (or C in :try_distro; or wsl --install's Ubuntu): ${l}`);
+  }
+  assert.doesNotMatch(code.join('\n'), /-u\s+"/, 'no quoted Linux user either');
+  // Every candidate goes through :try_distro, which checks the characters before wsl.exe sees the name.
+  const at = (re: RegExp) => body.findIndex((l) => re.test(l));
+  const fd = at(/^:find_distro$/);
+  const fdEnd = body.findIndex((l, i) => i > fd && /^exit \/b 0$/.test(l));
+  const find = body.slice(fd, fdEnd + 1);
+  const firstWsl = find.findIndex((l) => /wsl\.exe -/.test(l) && !isRem(l));
+  assert.ok(find.findIndex((l) => l === 'set "WSL_UTF8=1"') < firstWsl, 'WSL_UTF8=1 before its first wsl.exe call');
+  assert.match(find.join('\n'), /echo \$WSL_DISTRO_NAME[\s\S]*call :try_distro/);
+  assert.match(find.join('\n'), /reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss" \/s \/v DistributionName[^\n]*call :try_distro/);
+  assert.match(find.join('\n'), /wsl\.exe --list --quiet[\s\S]*call :try_distro/);
+  for (const l of find.filter((x) => /set "DISTRO=/.test(x))) assert.equal(l.trim(), 'set "DISTRO="', `DISTRO set outside :try_distro: ${l}`);
+  const td = at(/^:try_distro$/);
+  assert.ok(td > 0, ':try_distro');
+  const tdEnd = body.findIndex((l, i) => i > td && /^:[A-Za-z]/.test(l));
+  const tryBlk = body.slice(td, tdEnd);
+  const check = tryBlk.findIndex((l) => /for \/f "delims=([^"]+)" %%x in \("x!C!"\) do set "BAD=1"/.test(l));
+  const run = tryBlk.findIndex((l) => /wsl\.exe -d !C! -e true/.test(l));
+  assert.ok(check > 0 && run > check, tryBlk.join('\n'));
+  const delims = tryBlk[check]!.match(/delims=([^"]+)"/)![1]!;
+  assert.deepEqual([...delims].sort().join(''), [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'].sort().join(''), 'exactly a distro name\'s characters');
+  assert.match(tryBlk.join('\n'), /if \/i "!C:~0,14!"=="docker-desktop" exit \/b 0/);
+  // What the check does (cmd's for /f: a token appears only when a character outside delims is there; the leading x
+  // keeps a ; at the start from making the line a comment): the names WSL allows pass, nothing else does.
+  const passes = (name: string) => [...`x${name}`].every((c) => delims.includes(c)) && name !== '';
+  for (const ok of ['Ubuntu', 'Ubuntu-24.04', 'kali-linux', 'my_distro.2']) assert.ok(passes(ok), ok);
+  for (const bad of ['"Ubuntu"', 'Ub untu', 'a&b', 'x|y', 'U\0b\0u\0n\0t\0u', 'Ubuntu\r', ';calc', '']) assert.ok(!passes(bad), JSON.stringify(bad));
+});
+
+// WIN7 (0.4.15): a Docker that answers but runs Windows containers (Docker Desktop switched to Windows containers; a
+// windows-2025 runner's Docker Engine) was taken as Docker Desktop; the pull then failed with "no matching manifest
+// for windows/amd64". install.cmd asks docker info for the OSType: windows → it says how to switch Docker Desktop to
+// Linux containers, or --wsl: Kriya One's own Docker inside the WSL Linux instead (never chosen without asking).
+test('install.cmd (WIN7): a Windows-containers Docker is not used: it says how to switch to Linux containers, or --wsl', () => {
+  const code = body.filter((l) => !isRem(l));
+  const s = code.join('\n');
+  assert.match(s, /for \/f "usebackq delims=" %%O in \(`docker\.exe info --format "\{\{\.OSType\}\}" 2\^>nul`\) do if \/i "%%O"=="windows" set "WINCONT=1"/);
+  const at = (re: RegExp) => body.findIndex((l) => re.test(l));
+  const det = at(/^:detect$/);
+  const toDesk = body.findIndex((l, i) => i > det && l === 'if "%DESKTOP%"=="1" goto route_desktop');
+  const toWin = body.findIndex((l, i) => i > det && l === 'if "%WINCONT%"=="1" goto windows_containers');
+  assert.ok(toWin > det && toWin < toDesk, 'checked before the Docker Desktop route');
+  const w = at(/^:windows_containers$/);
+  const wEnd = body.findIndex((l, i) => i > w && /^exit \/b 1$/.test(l));
+  const blk = body.slice(w, wEnd + 1).join('\n');
+  assert.match(blk, /runs Windows containers/);
+  assert.match(blk, /Switch to Linux containers/);
+  assert.match(blk, /--wsl/);
+  assert.doesNotMatch(blk, /goto route_wsl|goto run_in_wsl|:fetch/, 'never the WSL route without --wsl');
+  // --wsl: read here (WSLROUTE), never passed on to install.sh; with it, Docker on Windows is not used.
+  assert.match(s, /if \/i "!T!"=="--wsl" set "WSLROUTE=1"/);
+  assert.match(s, /if "%WSLROUTE%"=="1" set "DESKTOP=0" & set "WINCONT=0"/);
+  assert.match(s, /if \/i not "!T!"=="--wsl" \(/);
+  // --check with a Windows-containers Docker: the requirements list says so (nothing else happens).
+  assert.match(blk, /if "%CHECK%"=="1"/);
+});
