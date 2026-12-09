@@ -944,7 +944,7 @@ export function update(actor: User | 'cli', id: string, b: any) {
     fields.push('guard');
   }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, network: m.guard!.network, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
 }

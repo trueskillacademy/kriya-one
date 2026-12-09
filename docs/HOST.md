@@ -92,6 +92,23 @@ Windows (`install.ps1 -Portal -Version -Sha256 -CheckToken -Wait`, the same chec
 updated automatically yet: the row shows "update by hand" with the command, and Update now runs it as a task job. A
 Kriya Host without task jobs (before 0.4.8) shows the command too.
 
+**The guard (HS1): files only.** Since 0.4.17-dev.4 (the founder's decisions of 9 Dec 2026, "open by default, hide
+only real secrets") a guarded host worker runs any command, with the full network and Docker, with no approval. The
+guard limits what it sees of the files: its job folder, the folders the owner gave the machine (Settings → Machines →
+Guard; `~` is the whole home) or the brief asked for (`machine_folders`, one approval), the harness's runtime and the
+read-only system paths. The **key files** are hidden even inside a folder given (`host/sandbox.go` `keyFiles`):
+SSH and GPG keys and their agents' sockets, Claude Code's credentials (`~/.claude/.credentials.json`, the token file),
+git's sign-ins (`~/.git-credentials`, credential stores, `gh`'s hosts, `~/.netrc`), Kriya's own keys and tokens
+(`~/.kriya-host*`, each Kriya One's `kriya-one.env` and state), browser profiles, cloud credentials and password
+stores. Shell start files, npm/yarn tokens and other engines' sign-ins are not key files.
+**With Docker, workers can reach everything on this machine, including the hidden key files** (Docker can do what
+root can; the founder chose it open, with no switch). On Linux the seccomp filter keeps only what the file view needs:
+no mount family, `open_by_handle_at`, keyrings, `io_uring`, `TIOCSTI`/`TIOCLINUX`, other architectures' numbers, and
+under Landlock no new Unix sockets (agents, the session bus, `systemd --user`, Kriya Host's tmux server; Docker goes
+through a bridge). Landlock can only allow, so in a granted folder that holds a key file (the home, `~/.config`) a
+worker can change what is there but not create a new entry directly in that folder; bubblewrap has no such limit.
+Kriya One still sends `network: "full"` and `docker: true` for a Kriya Host older than 0.4.17-dev.4.
+
 **Minimum Kriya Host.** `guard.ts` `MIN_HOST_VERSION` names the oldest Kriya Host a risky feature is safe with: the
 guard on bubblewrap needs 0.4.13 (the 0.4.12 bug stopped every job there). A machine below it gets guard state
 `outdated` and guarded host workers there are refused with a message naming the version; its row warns.

@@ -11,7 +11,7 @@ import { freePort, tmpDir } from './harness.ts';
 // Open Kriya from other devices, Network, Telegram, Phone, Desktop and clicker, This device. Machines are compact
 // rows; a row opens a large native <dialog> (Overview, Harnesses, Guard, Engines, Actions; Esc closes, the focus goes
 // back to what opened it; a full-screen sheet on a phone); the row's Guard button opens it on the Guard tab. A newly
-// joined machine's network is Full. A Kriya One server (KRIYA_MODE=one) and a machine joined over the real
+// joined machine has no network setting (9 Dec 2026). A Kriya One server (KRIYA_MODE=one) and a machine joined over the real
 // /host/connect WebSocket speaking kriya-host's protocol (guard caps, engines, harness installs), Chromium.
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -56,7 +56,7 @@ const api = async (p: string, body?: unknown) => {
 };
 const machineOf = async (id: string) => (await api('/api/one/machines')).body.machines.find((m: any) => m.id === id);
 
-const GUARD = { available: true, backend: 'bwrap', reason: '', hint: '', network: true, landlockAbi: 7, bwrap: '0.11.0', blocked: ['~/.ssh', '~/.gnupg', '~/.aws', '~/.kriya-host'] };
+const GUARD = { available: true, backend: 'bwrap', reason: '', hint: '', landlockAbi: 7, bwrap: '0.11.0', blocked: ['~/.ssh', '~/.gnupg', '~/.aws', '~/.kriya-host'] };
 
 /** A joined machine speaking kriya-host's protocol: the guard, its engines, and Install (host/harness.go). */
 async function fakeMachine(name: string) {
@@ -181,11 +181,11 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(await https.locator('input[name=https][value=off]').isChecked(), true);
   });
 
-  test('a newly joined machine: guard on with Full network; a compact row with an actionable Guard button', { timeout: 60_000 }, async () => {
+  test('a newly joined machine: guard on, the job folder only (no network setting since 9 Dec 2026); a compact row with an actionable Guard button', { timeout: 60_000 }, async () => {
     mc = await fakeMachine('studio-pc');
     await until('online', async () => (await machineOf(mc.id))?.online);
     const m = await machineOf(mc.id);
-    assert.equal(m.guard.settings.network, 'full', 'founder 4 Dec 12:16: Full is the default for new machines');
+    assert.equal('network' in m.guard.settings, false, 'founder 9 Dec 2026: no network setting');
     assert.equal(m.guard.state, 'guarded');
 
     const row = page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
@@ -200,7 +200,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.match(text, /Manage/);
     const guard = row.locator('button.guard-btn');
     assert.equal(await guard.innerText(), 'Guard: Guarded');
-    assert.equal(await guard.getAttribute('title'), 'Change folders and network');
+    assert.equal(await guard.getAttribute('title'), 'Change the folders workers get');
     assert.equal(await guard.getAttribute('data-guard-tone'), 'guarded');
     assert.equal(await guard.locator('svg').count(), 2, 'its icon and the chevron');
     // compact: no harness list, guard settings or engines inline any more
@@ -218,8 +218,8 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.deepEqual(tabs.map((t) => t.replace(/\s+/g, ' ').trim()), ['Overview', 'Harnesses 3/5', 'Guard', 'Engines 3', 'Actions']);
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Overview');
     const ov = await dlg().locator('[role=tabpanel]:not([hidden])').innerText();
-    assert.match(ov, /Guard & network/);
-    assert.match(ov, /Network: Full \(default\)/);
+    assert.match(ov, /Guard/);
+    assert.match(ov, /Job folder only · key files hidden · full network and Docker/);
     assert.match(ov, /3 of 5 installed/);
     assert.match(ov, /NVIDIA GB10/);
     assert.match(ov, /v?0\.4\.14/);
@@ -236,7 +236,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Actions');
     await page.keyboard.press('Home');
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Overview');
-    // "Edit guard & network" goes to the Guard tab
+    // "Edit the guard" goes to the Guard tab
     await dlg().locator('button[name=dlg-to-guard]').click();
     assert.match(await dlg().locator('[role=tab][aria-selected=true]').innerText(), /^Guard/);
 
@@ -245,23 +245,24 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(await trigger.evaluate((b) => b === document.activeElement), true, 'focus back on the row');
   });
 
-  test('the Guard button opens the dialog on the Guard tab: network Full / Model + Kriya only / Off, saved; Allow everything asks, then goes red', { timeout: 90_000 }, async () => {
+  test('the Guard button opens the dialog on the Guard tab: always open (with Docker’s trade-off), the home folder, the key files; folders saved; Allow everything asks, then goes red', { timeout: 90_000 }, async () => {
     const guardBtn = page.locator(`#machines li.mc-row[data-machine="${mc.id}"] button.guard-btn`);
     await guardBtn.click();
     await dlg().waitFor();
     assert.match(await dlg().locator('[role=tab][aria-selected=true]').innerText(), /^Guard/);
     const panel = dlg().locator('[role=tabpanel]:not([hidden])');
-    const nets = await panel.locator('.mc-g-net').allInnerTexts();
-    assert.equal(nets.length, 3);
-    assert.match(nets[0]!, /^Full\s*default\s*Workers can reach anywhere on the internet and your local network\.$/);
-    assert.match(nets[1]!, /^Model \+ Kriya only\s*Only the model endpoint and this Kriya One \(its MCP\); everything else is blocked\.$/);
-    assert.match(nets[2]!, /^Off\s*No network access at all \(offline scripts and local file jobs only\)\.$/);
-    assert.equal(await panel.locator('input[value=full]').isChecked(), true);
-    assert.match(await panel.innerText(), /Always blocked/);
+    // 9 Dec 2026: no network choice; Docker's trade-off in the founder's words; the key files named.
+    assert.equal(await panel.locator('.mc-g-net, input[type=radio]').count(), 0);
+    assert.equal(await panel.locator('[data-guard-docker]').innerText(), 'With Docker, workers can reach everything on this machine, including the hidden key files.');
+    assert.match(await panel.innerText(), /Always open · any command, the full network, Docker \(no approval\)/);
+    assert.match(await panel.innerText(), /Key files, always hidden.*SSH and GPG keys, Claude Code’s sign-in, git’s sign-ins/s);
     await shot('dialog-guard-light.png');
 
-    await panel.locator('input[value=model]').check();
-    await until('saved: model', async () => (await machineOf(mc.id)).guard.settings.network === 'model');
+    // the home folder: one box, "~" read-write
+    await panel.locator('input[name=guard-home]').check();
+    await until('saved: home', async () => (await machineOf(mc.id)).guard.settings.rw.includes('~'));
+    await panel.locator('input[name=guard-home]').uncheck();
+    await until('saved: no home', async () => !(await machineOf(mc.id)).guard.settings.rw.includes('~'));
     // a folder: Enter in the path adds it (and doesn't close the dialog)
     await panel.locator('input[name^=guard-path]').fill('/data/models');
     await panel.locator('select[name^=guard-access]').selectOption('ro');
@@ -290,7 +291,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     await dlg().locator('button[name=dlg-close]').click();
     await until('closed', async () => (await page.locator('dialog.mc-dialog').count()) === 0);
     assert.equal(await guardBtn.evaluate((b) => b === document.activeElement), true, 'focus back on the Guard button');
-    assert.equal((await api(`/api/one/machines/${mc.id}/guard`, { allowAll: false, ro: [], network: 'full' })).status, 200);
+    assert.equal((await api(`/api/one/machines/${mc.id}/guard`, { allowAll: false, ro: [] })).status, 200);
   });
 
   test('Harnesses: Install runs on the machine with its progress; Engines: signed in and Computer control', { timeout: 60_000 }, async () => {

@@ -531,7 +531,7 @@ function headSection(e, w) {
 }
 
 // HS1: what the guard on a joined machine did for a host worker: how it ran, and each access it blocked (the guard's
-// log there: network refusals, denials in the output; best effort).
+// log there: denials in the output; network refusals only from a Kriya Host older than 0.4.17-dev.4; best effort).
 function guardSection(events) {
   const blocked = events.filter((x) => x.kind === 'file' || x.kind === 'network');
   const head = events.filter((x) => x.kind === 'start' || x.kind === 'unguarded' || x.kind === 'error').at(-1);

@@ -1,30 +1,36 @@
 package main
 
 // HS1 · the guard: every host worker (Claude Code, Codex, OpenCode, agy, a task script) runs inside an OS sandbox
-// limited to the folders its machine's owner allowed in Settings → Devices → Machines.
+// that limits the FILES it sees, and nothing else (the founder's decisions of 9 Dec 2026: "open by default, hide only
+// real secrets"):
+//   - commands: not limited. Any program, the full network (there is no network setting any more), Docker (no
+//     approval), debuggers. Only the seccomp rules that keep the file view whole stay (sandbox_linux.go).
+//   - files: the job folder, the folders granted (the machine's owner's list, the brief's machine_folders; "~" is the
+//     whole home), the harness and its runtime, read-only system folders, a private tmp; "Allow everything" is the
+//     whole machine. The rest of the home is not there.
+//   - key files (alwaysBlocked): hidden everywhere, even inside a granted folder or with "Allow everything": SSH and
+//     GPG keys and their agents, Claude Code's sign-in, git's sign-ins, Kriya's own keys and tokens, browser
+//     profiles, cloud credentials, password stores.
 //
-// The server sends a policy with each start ("guard" in start / task / engine). Kriya Host resolves it into a plan
-// (the job folder read-write, the harness and its runtime read-only, a private tmp, the rest hidden; the always-
-// blocked credentials never reachable, even with "Allow everything"), writes it beside the job's state where the
-// job can't change it (jobs/<job>.guard.json), and runs the job as `kriya-host guard <plan> -- <argv…>`. That
-// process stays outside the sandbox: it runs the network allow-list proxy when the network is "model only", starts
-// the sandboxed child (sandbox_linux.go: bubblewrap + seccomp, or Landlock + seccomp; sandbox_darwin.go: Seatbelt),
-// and logs what it denied to jobs/<job>.guard.log (JSON lines), which the server shows on the worker's page.
+// The server sends a policy with each start ("guard" in start / task / engine). Kriya Host resolves it into a plan,
+// writes it beside the job's state where the job can't change it (jobs/<job>.guard.json), and runs the job as
+// `kriya-host guard <plan> -- <argv…>`. That process stays outside the sandbox: it starts the sandboxed child
+// (sandbox_linux.go: bubblewrap + seccomp, or Landlock + seccomp; sandbox_darwin.go: Seatbelt), bridges the Docker
+// daemon in for Landlock, and logs what it denied to jobs/<job>.guard.log (JSON lines), which the server shows on the
+// worker's page.
 
 import (
 	"bufio"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -42,12 +48,11 @@ type GuardPolicy struct {
 	RW       []string `json:"rw,omitempty"`
 	RO       []string `json:"ro,omitempty"`
 	Blocked  []string `json:"blocked,omitempty"`
-	// "off", "model" (the model endpoint and the Kriya server only) or "full".
-	Network string `json:"network,omitempty"`
-	// More host:port the network may reach when "model" (the model endpoint is added from the job's endpoint).
-	Hosts []string `json:"hosts,omitempty"`
-	// HS1b: the brief asked for Docker and the user approved it: ~/.docker readable and the daemon's socket reachable.
-	Docker bool `json:"docker,omitempty"`
+	// Ignored (9 Dec 2026): what an older server still sends. The network is never limited and Docker is always
+	// reachable; they are read only so such a policy is not refused.
+	Network string   `json:"network,omitempty"`
+	Hosts   []string `json:"hosts,omitempty"`
+	Docker  bool     `json:"docker,omitempty"`
 }
 
 // guardPlan: the resolved policy for one job, read by `kriya-host guard`.
@@ -65,24 +70,16 @@ type guardPlan struct {
 	Blocked   []string `json:"blocked"`
 	// Allowed paths given through a symlink: the path asked for → the real path the plan grants (bubblewrap puts the
 	// link back inside the sandbox so the path asked for still works).
-	Links   map[string]string `json:"links,omitempty"`
-	Network string            `json:"network"`
-	// HS1b: Docker approved; the daemon's socket (real path) the job reaches (Landlock: through the guard's bridge).
-	Docker     bool     `json:"docker,omitempty"`
-	DockerSock string   `json:"dockerSock,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Tmp        string   `json:"tmp"`
-	Log        string   `json:"log"`
-	Sock       string   `json:"sock,omitempty"`
-	Exe        string   `json:"exe"`
+	Links map[string]string `json:"links,omitempty"`
+	// Docker: always open (no approval since 9 Dec 2026) when the machine has a daemon: its socket (real path) the job
+	// reaches (Landlock: through the guard's bridge).
+	Docker     bool   `json:"docker,omitempty"`
+	DockerSock string `json:"dockerSock,omitempty"`
+	Tmp        string `json:"tmp"`
+	Log        string `json:"log"`
+	Exe        string `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
-	// A local server the harness talks to on loopback (OpenCode 2), started inside the sandbox on a port the guard
-	// picks ("{port}" in it and in the job's argv) when Landlock limits the network: its own loopback port can't be
-	// told from another host's, so only that one port is opened (beside the proxy's).
-	LocalServer []string `json:"localServer,omitempty"`
-	// The variable that carries the local server's password to it and to the job (a random one per run).
-	LocalSecretEnv string `json:"localSecretEnv,omitempty"`
 	// Where this plan was read from (the inner process reads it again; not in the file).
 	path string
 }
@@ -98,29 +95,107 @@ func (pl *guardPlan) link(p, r string) {
 	pl.Links[p] = r
 }
 
-// alwaysBlocked: never reachable from a guarded job, whatever the owner allowed ("~/" is the user's home).
+// The key files (the founder's decisions of 9 Dec 2026): never reachable from a guarded job, whatever the owner or the
+// brief allowed, by kind ("~/" is the user's home). Not key files, so open wherever the job's folders reach: shell
+// start files, npm/yarn tokens, other engines' sign-ins, ~/.docker and the Docker socket.
+var keyFiles = map[string][]string{
+	"ssh-gpg": {"~/.ssh", "~/.gnupg"},
+	// Claude Code's sign-in (the rest of ~/.claude is open: its sessions and settings); the owner's token file (item
+	// 82) is added from the config (resolveGuard).
+	"claude": {"~/.claude/.credentials.json", "~/.config/claude-token.env"},
+	// git's sign-ins: the credential store (both places), the cache daemon's socket, Git Credential Manager's plain
+	// store, GitHub's CLI (hosts.yml), .netrc.
+	"git": {"~/.git-credentials", "~/.config/git/credentials", "~/.cache/git/credential", "~/.git-credential-cache", "~/.gcm", "~/.config/gh", "~/.netrc"},
+	// Kriya's own: every Kriya Host home (and this one, wherever it lives: baseDir), the phone helper's token, the
+	// release signing keys; each Kriya One on this machine: its saved settings, secrets, vault, state (sessions,
+	// approvals), tools' sign-ins, backups (kriyaInstances).
+	"kriya": {"~/.kriya-host", "~/.config/kriya-android-helper", "~/.config/kriya-release", "~/Kriya/backup"},
+	"browser": {"~/.config/google-chrome", "~/.config/chromium", "~/.config/BraveSoftware", "~/.config/microsoft-edge",
+		"~/.mozilla", "~/snap/firefox", "~/snap/chromium"},
+	// Kept as before (not part of the decisions): cloud credentials, password stores and keyrings, PyPI's token.
+	"cloud":     {"~/.aws", "~/.config/gcloud", "~/.azure", "~/.kube", "~/.pypirc"},
+	"passwords": {"~/.password-store", "~/.local/share/keyrings", "~/.config/1Password", "~/.config/Bitwarden"},
+}
+
+var keyFilesDarwin = []string{"~/Library/Keychains", "/Library/Keychains", "~/Library/Cookies", "~/Library/Safari",
+	"~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
+	"~/Library/Application Support/BraveSoftware", "~/Library/Application Support/Microsoft Edge",
+	"~/Library/Application Support/1Password", "~/Library/Group Containers/2BUA8C4S2C.com.1password",
+	"~/Library/Application Support/Bitwarden"}
+
+// alwaysBlocked: the key files on this machine (keyFiles, every Kriya Host and Kriya One here, and the sockets that
+// lead to keys or out of the guard: sessionDoors).
 func alwaysBlocked() []string {
-	b := []string{"~/.ssh", "~/.gnupg", "~/.aws", "~/.config/gcloud", "~/.azure", "~/.kube", "~/.docker", "~/.netrc",
-		"~/.git-credentials", "~/.config/gh", "~/.pypirc", "~/.password-store", "~/.local/share/keyrings",
-		"~/.config/google-chrome", "~/.config/chromium", "~/.config/BraveSoftware", "~/.config/microsoft-edge",
-		"~/.mozilla", "~/snap/firefox", "~/snap/chromium", "~/.config/1Password", "~/.config/Bitwarden",
-		"~/.kriya-host", "/var/run/docker.sock", "/run/docker.sock"}
+	var b []string
+	for _, k := range []string{"ssh-gpg", "claude", "git", "kriya", "browser", "cloud", "passwords"} {
+		b = append(b, keyFiles[k]...)
+	}
 	if runtime.GOOS == "darwin" {
-		b = append(b, "~/Library/Keychains", "/Library/Keychains", "~/Library/Cookies", "~/Library/Safari",
-			"~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
-			"~/Library/Application Support/BraveSoftware", "~/Library/Application Support/Microsoft Edge",
-			"~/Library/Application Support/1Password", "~/Library/Group Containers/2BUA8C4S2C.com.1password",
-			"~/Library/Application Support/Bitwarden")
+		b = append(b, keyFilesDarwin...)
+	}
+	if p := os.Getenv("KRIYA_HOST_CLAUDE_TOKEN_FILE"); p != "" {
+		b = append(b, expand(p))
 	}
 	// Every Kriya Host on this machine (~/.kriya-host-professional, a test one), and this one wherever it lives.
 	h := home()
 	if m, _ := filepath.Glob(filepath.Join(h, ".kriya-host*")); len(m) > 0 {
-		for _, p := range m {
-			b = append(b, p)
-		}
+		b = append(b, m...)
 	}
 	b = append(b, baseDir())
+	b = append(b, kriyaInstances()...)
+	b = append(b, sessionDoors()...)
 	return dedupe(expandAll(b))
+}
+
+// kriyaInstances: the secret parts of each Kriya One on this machine (~/Kriya/<name>, or the folder its
+// ~/.config/kriya-one/<name>.dir names): kriya-one.env (its saved settings), and in data/ (the container's /agent)
+// what the in-container jail hides too: .one (settings, secrets, the vault), state (sessions, approvals), tool-data
+// (tools' sign-ins, the browser), .provision. Its workspaces, shared files and the rest stay as they are.
+func kriyaInstances() []string {
+	h := home()
+	dirs, _ := filepath.Glob(filepath.Join(h, "Kriya", "*"))
+	if m, _ := filepath.Glob(filepath.Join(h, ".config", "kriya-one", "*.dir")); len(m) > 0 {
+		for _, f := range m {
+			if b, err := os.ReadFile(f); err == nil {
+				if d := strings.TrimSpace(string(b)); filepath.IsAbs(d) && len(d) < 400 {
+					dirs = append(dirs, d)
+				}
+			}
+		}
+	}
+	var out []string
+	for _, d := range dirs {
+		if st, err := os.Stat(filepath.Join(d, "kriya-one.env")); err != nil || st.IsDir() {
+			if _, err := os.Stat(filepath.Join(d, "data", "state")); err != nil {
+				continue // not a Kriya One
+			}
+		}
+		out = append(out, filepath.Join(d, "kriya-one.env"))
+		for _, s := range []string{".one", "state", "tool-data", ".provision"} {
+			out = append(out, filepath.Join(d, "data", s))
+		}
+	}
+	return out
+}
+
+// sessionDoors: the user session's sockets that lead to keys (the SSH agent, gpg-agent, GNOME Keyring and its SSH
+// agent) or out of the guard (the session bus: Secret Service, systemd-run; systemd --user's own socket). Landlock
+// refuses every new unix socket anyway (seccomp); bubblewrap with "Allow everything" and Seatbelt need them hidden.
+func sessionDoors() []string {
+	var out []string
+	if s := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(s) {
+		out = append(out, s)
+	}
+	if x := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(x) {
+		for _, d := range []string{"gnupg", "keyring", "gcr", "bus", "systemd", "ssh-agent.socket", "openssh_agent"} {
+			out = append(out, filepath.Join(x, d))
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		// Kriya Host's own tmux server (ops.go: -L kriya-host…): a command sent to it runs outside the guard.
+		out = append(out, filepath.Join(firstNonEmpty(os.Getenv("TMUX_TMPDIR"), "/private/tmp"), "tmux-"+strconv.Itoa(os.Getuid())))
+	}
+	return out
 }
 
 func expandAll(ps []string) []string {
@@ -261,49 +336,12 @@ func policyArg(a map[string]any) (*GuardPolicy, error) {
 	default:
 		return nil, fmt.Errorf("guard mode is guard or unguarded, not %q", p.Mode)
 	}
-	switch p.Network {
-	case "":
-		p.Network = "model"
-	case "off", "model", "full":
-	default:
-		return nil, fmt.Errorf("guard network is off, model or full, not %q", p.Network)
-	}
-	if len(p.RW)+len(p.RO)+len(p.Blocked)+len(p.Hosts) > 200 {
+	// An older server's network ("model", "off") and hosts, its docker flag: ignored (the network is open, Docker too).
+	p.Network, p.Hosts, p.Docker = "", nil, false
+	if len(p.RW)+len(p.RO)+len(p.Blocked) > 200 {
 		return nil, errors.New("too many guard entries")
 	}
-	for _, h := range p.Hosts {
-		if !reHostPort.MatchString(h) {
-			return nil, fmt.Errorf("guard host %q is not host:port", h)
-		}
-	}
 	return &p, nil
-}
-
-// hostPort: a URL's host:port (the scheme's port when none is given); "" when it isn't a URL.
-func hostPort(u string) string {
-	x, err := url.Parse(strings.TrimSpace(u))
-	if err != nil || x.Hostname() == "" {
-		return ""
-	}
-	port := x.Port()
-	if port == "" {
-		port = map[string]string{"http": "80", "https": "443", "ws": "80", "wss": "443"}[x.Scheme]
-	}
-	if port == "" {
-		return ""
-	}
-	return strings.ToLower(x.Hostname()) + ":" + port
-}
-
-// harnessHosts: where a harness on its own account talks to (no endpoint): its vendor's API and sign-in.
-var harnessHosts = map[string][]string{
-	"claude":   {"api.anthropic.com:443", "statsig.anthropic.com:443", "console.anthropic.com:443", "claude.ai:443"},
-	"codex":    {"api.openai.com:443", "chatgpt.com:443", "auth.openai.com:443"},
-	"agy":      {"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443"},
-	"opencode": {},
-	"pi":       {}, // Pi and Qwen Code run on a model endpoint only (harness_piqwen.go): the endpoint is allowed
-	"qwen":     {},
-	"task":     {},
 }
 
 // runtimeRoots: where a program lives, to be readable and runnable in the sandbox: the folder of the file it
@@ -363,27 +401,23 @@ var guardSystemRO func() []string
 
 // guardJob: what one job needs inside the guard, beside the owner's folders.
 type guardJob struct {
-	Job      string
-	Folder   string   // the job folder (read-write)
-	State    string   // the job's state folder (read-write: hooks, the harness's own config there)
-	Harness  string   // claude | codex | opencode | pi | qwen | agy | task
-	Progs    []string // the programs it runs (argv[0], node): their install read-only
-	RW       []string // more read-write (the harness's own config on the user's account, the OpenCode cache)
-	Endpoint string   // the model endpoint's URL, if any
-	// LocalServer and LocalArgv: when the guard limits the network with Landlock, the harness's own loopback server
-	// (argv with "{port}") and the job's argv that uses it instead of argv (OpenCode 2: serve + run --server).
-	LocalServer    []string
-	LocalArgv      []string
-	LocalSecretEnv string
+	Job     string
+	Folder  string   // the job folder (read-write)
+	State   string   // the job's state folder (read-write: hooks, the harness's own config there)
+	Harness string   // claude | codex | opencode | pi | qwen | agy | task
+	Progs   []string // the programs it runs (argv[0], node): their install read-only
+	RW      []string // more read-write (the harness's own config on the user's account, the OpenCode cache)
 }
 
 // resolveGuard: the plan for one job, from the owner's policy and the job's needs.
 func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*guardPlan, error) {
-	blocked := withReal(dedupe(append(alwaysBlocked(), expandAll(pol.Blocked)...)))
-	if pol.Docker {
-		blocked = withoutDocker(blocked)
+	own := expandAll(pol.Blocked)
+	// The owner's Claude token file (item 82), wherever it is: Kriya Host reads it outside the guard (claude-exec).
+	if f := claudeTokenFile(c); f != "" {
+		own = append(own, f)
 	}
-	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Network: pol.Network, Blocked: blocked,
+	blocked := withReal(dedupe(append(alwaysBlocked(), own...)))
+	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Blocked: blocked,
 		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp")}
 	if err := os.MkdirAll(pl.Tmp, 0o700); err != nil {
 		return nil, err
@@ -421,11 +455,13 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 		return nil, fmt.Errorf("the job folder %s is a blocked folder", j.Folder)
 	}
 	pl.RW = append(pl.RW, folder)
-	if pol.Docker {
-		pl.Docker, pl.DockerSock = true, dockerSocket()
-		if r, err := filepath.EvalSymlinks(filepath.Join(home(), ".docker")); err == nil && !isBlocked(r, blocked) {
-			pl.RO = append(pl.RO, r)
-		}
+	// Docker: open (no approval): the daemon's socket, and the CLI's ~/.docker read-write (its logins, contexts,
+	// buildx). Docker can do what root can on the machine: a container can mount any folder, key files too.
+	if s := dockerSocket(); s != "" && !isBlocked(s, blocked) {
+		pl.Docker, pl.DockerSock = true, s
+	}
+	if r, err := filepath.EvalSymlinks(filepath.Join(home(), ".docker")); err == nil && !isBlocked(r, blocked) {
+		pl.RW = append(pl.RW, r)
 	}
 	pl.RO = append(pl.RO, systemRO()...)
 	h := home()
@@ -451,52 +487,12 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	}
 	pl.Runtime = dedupe(rt)
 	pl.RW, pl.RO, pl.RuntimeRO = dedupe(pl.RW), dedupe(pl.RO), dedupe(pl.RuntimeRO)
-	if backend == "bwrap" && pol.Network == "model" {
-		pl.Sock = filepath.Join(stateRoot(), j.Job+".guard.sock")
-	}
-	// The network allow-list: the model endpoint, the Kriya server (its MCP), the harness's own vendor when it runs on
-	// its own account, what the owner added.
-	if pol.Network == "model" {
-		hosts := append([]string{}, pol.Hosts...)
-		if hp := hostPort(c.URL); hp != "" {
-			hosts = append(hosts, hp)
-		}
-		if j.Endpoint != "" {
-			if hp := hostPort(j.Endpoint); hp != "" {
-				hosts = append(hosts, hp)
-			}
-		} else {
-			hosts = append(hosts, harnessHosts[j.Harness]...)
-		}
-		pl.Hosts = dedupe(hosts)
-	}
 	pl.ABI = landlockABI()
 	return pl, nil
 }
 
-// dockerPaths: what a Docker approval opens (HS1b): the CLI's ~/.docker and the daemon's usual sockets.
-func dockerPaths() []string {
-	ps := expandAll([]string{"~/.docker", "/var/run/docker.sock", "/run/docker.sock"})
-	if s := dockerSocket(); s != "" {
-		ps = append(ps, s)
-	}
-	return withReal(ps)
-}
-
-// withoutDocker: the blocked list without what a Docker approval opens.
-func withoutDocker(blocked []string) []string {
-	open := dockerPaths()
-	var out []string
-	for _, b := range blocked {
-		if !isBlocked(b, open) {
-			out = append(out, b)
-		}
-	}
-	return out
-}
-
 // dockerSocket: the Docker daemon's socket on this machine (its real path), or "": DOCKER_HOST's unix socket, else
-// the usual places (the system daemon, rootless, Docker Desktop, Colima, OrbStack).
+// the usual places (dockerSockets).
 func dockerSocket() string {
 	var cand []string
 	if v, ok := strings.CutPrefix(os.Getenv("DOCKER_HOST"), "unix://"); ok {
@@ -506,7 +502,7 @@ func dockerSocket() string {
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
 		cand = append(cand, filepath.Join(x, "docker.sock"))
 	}
-	cand = append(cand, expandAll([]string{"~/.docker/run/docker.sock", "~/.colima/default/docker.sock", "~/.orbstack/run/docker.sock"})...)
+	cand = append(cand, expandAll(dockerSockets)...)
 	for _, c := range cand {
 		if r, err := filepath.EvalSymlinks(c); err == nil {
 			if st, err := os.Stat(r); err == nil && !st.IsDir() {
@@ -516,6 +512,10 @@ func dockerSocket() string {
 	}
 	return ""
 }
+
+// dockerSockets: where a Docker daemon's socket usually is in the home: Docker Desktop, Colima (Kriya's own Colima on
+// a Mac: ~/Kriya/engine), OrbStack.
+var dockerSockets = []string{"~/.docker/run/docker.sock", "~/.colima/default/docker.sock", "~/Kriya/engine/colima/default/docker.sock", "~/.orbstack/run/docker.sock"}
 
 // startDockerBridge: for Landlock (which can't hide other path sockets from a job allowed unix sockets), the
 // daemon's socket as a TCP port on 127.0.0.1, outside the sandbox; only this user's connections are passed on.
@@ -571,9 +571,6 @@ func guardWrap(c *Config, pol *GuardPolicy, j guardJob, argv, env []string) ([]s
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(j.LocalServer) > 0 && len(j.LocalArgv) > 0 && (pl.Backend == "landlock" || pl.Backend == "seatbelt") && pl.Network != "full" {
-		pl.LocalServer, pl.LocalSecretEnv, argv = j.LocalServer, j.LocalSecretEnv, j.LocalArgv
-	}
 	if err := writeJSONFile(plan, pl); err != nil {
 		return nil, nil, err
 	}
@@ -583,6 +580,9 @@ func guardWrap(c *Config, pol *GuardPolicy, j guardJob, argv, env []string) ([]s
 // ---------------------------------------------------------------- the guard process
 
 var guardLogMu sync.Mutex
+
+// reDenied: a line of the job's output that says the guard (or file permissions) refused a file.
+var reDenied = regexp.MustCompile(`(?i)(permission denied|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b|\bEROFS\b|sandbox.*deny)`)
 
 // guardLog appends one event (JSON) to the job's guard log; at most ~1 MB is kept.
 func guardLog(p string, ev map[string]any) {
@@ -627,19 +627,9 @@ func cmdGuard(args []string) {
 	os.Exit(code)
 }
 
-// runGuarded: the proxy (network "model"), the sandboxed child, its exit code.
+// runGuarded: the Docker bridge (Landlock), the sandboxed child, its exit code.
 func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 	env = append(withoutEnv(withoutEnv(env, "TMPDIR"), "TMP"), "TMPDIR="+pl.Tmp, "TMP="+pl.Tmp, "KRIYA_GUARD="+pl.Backend)
-	if pl.Network == "model" {
-		px, err := startGuardProxy(pl)
-		if err != nil {
-			return 0, err
-		}
-		defer px.Close()
-		env = append(proxyFree(env), px.Env()...)
-	} else {
-		env = proxyFree(env)
-	}
 	if pl.Docker && pl.DockerSock != "" {
 		env = withoutEnv(withoutEnv(env, "DOCKER_HOST"), "KRIYA_GUARD_DOCKER_PORT")
 		if pl.Backend == "landlock" {
@@ -652,19 +642,6 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 			env = append(env, "DOCKER_HOST=tcp://127.0.0.1:"+p, "KRIYA_GUARD_DOCKER_PORT="+p)
 		} else {
 			env = append(env, "DOCKER_HOST=unix://"+pl.DockerSock)
-		}
-	}
-	if len(pl.LocalServer) > 0 {
-		port, err := guardFreePort()
-		if err != nil {
-			return 0, err
-		}
-		argv = withPort(argv, port)
-		env = append(env, "KRIYA_GUARD_LOCAL_PORT="+strconv.Itoa(port))
-		if pl.LocalSecretEnv != "" {
-			b := make([]byte, 24)
-			_, _ = rand.Read(b)
-			env = append(withoutEnv(env, pl.LocalSecretEnv), pl.LocalSecretEnv+"="+hex.EncodeToString(b))
 		}
 	}
 	cmd, err := guardCommand(pl, argv, env)
@@ -693,7 +670,7 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 			}
 		}
 	}()
-	guardLog(pl.Log, map[string]any{"event": "start", "backend": pl.Backend, "network": pl.Network, "allowAll": pl.AllowAll, "rw": pl.RW, "hosts": pl.Hosts})
+	guardLog(pl.Log, map[string]any{"event": "start", "backend": pl.Backend, "allowAll": pl.AllowAll, "rw": pl.RW, "docker": pl.Docker})
 	if err := cmd.Start(); err != nil {
 		pw.Close()
 		return 0, err
@@ -733,84 +710,6 @@ func mentionsBlocked(line string, blocked []string) bool {
 	return false
 }
 
-// runWithLocalServer (inside the sandbox, on the locked thread): the harness's server on 127.0.0.1:port, then the
-// job once it answers; the server is stopped when the job ends. The job's exit code.
-func runWithLocalServer(server []string, port int, argv []string) int {
-	srv := exec.Command(server[0], server[1:]...)
-	srv.Stdout, srv.Stderr = os.Stderr, os.Stderr
-	setPdeathsig(srv)
-	if err := srv.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "kriya-host guard: local server:", err)
-		return 126
-	}
-	defer func() { _ = srv.Process.Signal(syscall.SIGTERM); _ = srv.Wait() }()
-	for i := 0; i < 300; i++ {
-		c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond)
-		if err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "kriya-host guard:", err)
-		return 126
-	}
-	go func() {
-		for s := range sig {
-			_ = cmd.Process.Signal(s)
-		}
-	}()
-	if err := cmd.Wait(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return ee.ExitCode()
-		}
-		return 126
-	}
-	return 0
-}
-
-// cmdGuardLocal: kriya-host guard-local PORT -- PROGRAM ARGS… (inside a Seatbelt sandbox): the plan's local server on
-// PORT, then PROGRAM (sandbox_darwin.go; on Linux guard-inner does this itself).
-func cmdGuardLocal(args []string) {
-	if len(args) < 4 || args[2] != "--" {
-		fail("guard-local <plan> <port> -- <program> [args…]")
-	}
-	b, err := os.ReadFile(args[0])
-	if err != nil {
-		fail("guard-local: %v", err)
-	}
-	var pl guardPlan
-	if err := json.Unmarshal(b, &pl); err != nil {
-		fail("guard-local: %v", err)
-	}
-	port, _ := strconv.Atoi(args[1])
-	os.Exit(runWithLocalServer(withPort(pl.LocalServer, port), port, args[3:]))
-}
-
-// guardFreePort: a loopback port free right now (for the harness's local server).
-func guardFreePort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port, nil
-}
-
-func withPort(argv []string, port int) []string {
-	out := make([]string, len(argv))
-	for i, a := range argv {
-		out[i] = strings.ReplaceAll(a, "{port}", strconv.Itoa(port))
-	}
-	return out
-}
-
 func trimLine(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 300 {
@@ -819,24 +718,19 @@ func trimLine(s string) string {
 	return s
 }
 
-func proxyFree(env []string) []string {
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
-		env = withoutEnv(env, k)
-	}
-	return env
-}
-
 // GuardInfo: whether this machine can guard its host workers and how (in its caps).
 type GuardInfo struct {
-	Available bool     `json:"available"`
-	Backend   string   `json:"backend,omitempty"` // bwrap | landlock | seatbelt
-	Reason    string   `json:"reason,omitempty"`  // why not (or why the fallback)
-	Hint      string   `json:"hint,omitempty"`    // how to get the better backend (install guidance)
-	Network   bool     `json:"network"`           // network limits can be enforced
-	ABI       int      `json:"landlockAbi,omitempty"`
-	Bwrap     string   `json:"bwrap,omitempty"` // found | usable | blocked | missing
-	WSL       bool     `json:"wsl,omitempty"`
-	Blocked   []string `json:"blocked,omitempty"` // the always-blocked list here
+	Available bool   `json:"available"`
+	Backend   string `json:"backend,omitempty"` // bwrap | landlock | seatbelt
+	Reason    string `json:"reason,omitempty"`  // why not (or why the fallback)
+	Hint      string `json:"hint,omitempty"`    // how to get the better backend (install guidance)
+	// Always true: the guard no longer limits the network (9 Dec 2026); an older server reads false as "can't limit
+	// it" and refused a machine set to the model-only network.
+	Network bool     `json:"network"`
+	ABI     int      `json:"landlockAbi,omitempty"`
+	Bwrap   string   `json:"bwrap,omitempty"` // found | usable | blocked | missing
+	WSL     bool     `json:"wsl,omitempty"`
+	Blocked []string `json:"blocked,omitempty"` // the always-blocked list here
 }
 
 var guardInfoCache struct {
@@ -853,6 +747,7 @@ func guardInfo() GuardInfo {
 		return guardInfoCache.g
 	}
 	g := probeGuard()
+	g.Network = true
 	h := home()
 	for _, b := range alwaysBlocked() {
 		if within(b, h) && b != h {

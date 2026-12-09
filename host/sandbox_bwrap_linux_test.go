@@ -3,9 +3,9 @@
 package main
 
 // HS1 live under bubblewrap, on a machine with Docker's socket at /run/docker.sock and /var/run a symlink to /run (every
-// current Debian, Ubuntu, Fedora, Arch): a task job starts, allow-all or guarded, network "model"; without a Docker
-// approval the socket can't be reached (by either name), with one it can. 0.4.12 failed every such job before its
-// script ran ("bwrap: Can't create file at /var/run/docker.sock: No such file or directory").
+// current Debian, Ubuntu, Fedora, Arch): a task job starts, allow-all or guarded, and reaches the daemon (Docker is
+// open since 9 Dec 2026; until then only with an approval). 0.4.12 failed every such job before its script ran
+// ("bwrap: Can't create file at /var/run/docker.sock: No such file or directory").
 //
 // It needs the bubblewrap backend and a socket at /run/docker.sock that answers (any reply), so it only runs where
 // KRIYA_GUARD_LIVE_BWRAP=1 says the machine was set up for it (repro/run.sh in the fix's job folder: a container).
@@ -61,12 +61,11 @@ func TestGuardBwrapDockerSock(t *testing.T) {
 		name string
 		pol  GuardPolicy
 	}{
-		{"allowall", GuardPolicy{Mode: "guard", AllowAll: true, Network: "model"}},
-		{"allowall-docker", GuardPolicy{Mode: "guard", AllowAll: true, Network: "model", Docker: true}},
-		{"guarded", GuardPolicy{Mode: "guard", Network: "model"}},
-		{"guarded-docker", GuardPolicy{Mode: "guard", Network: "model", Docker: true}},
-		{"allowall-netfull", GuardPolicy{Mode: "guard", AllowAll: true, Network: "full"}},
-		{"guarded-varrun", GuardPolicy{Mode: "guard", Network: "off", RO: []string{"/var", "/run"}}},
+		{"allowall", GuardPolicy{Mode: "guard", AllowAll: true}},
+		// An older server's docker: true and network "model": ignored, the same.
+		{"allowall-old-server", GuardPolicy{Mode: "guard", AllowAll: true, Network: "model", Docker: true}},
+		{"guarded", GuardPolicy{Mode: "guard"}},
+		{"guarded-varrun", GuardPolicy{Mode: "guard", RO: []string{"/var", "/run"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGuardFixture(t)
@@ -82,13 +81,8 @@ func TestGuardBwrapDockerSock(t *testing.T) {
 			if !strings.Contains(out, "SCRIPT-RAN") {
 				t.Fatalf("the job didn't run:\n%s", out)
 			}
-			reached := strings.Contains(out, "REPLY PONG")
-			if pol.Docker {
-				if !strings.Contains(out, "/run/docker.sock REPLY PONG") || !strings.Contains(out, "DOCKER_HOST=unix:///run/docker.sock") {
-					t.Errorf("Docker approved, the job can't reach the daemon:\n%s", out)
-				}
-			} else if reached {
-				t.Errorf("the job reached the Docker socket without a Docker approval:\n%s", out)
+			if !strings.Contains(out, "/run/docker.sock REPLY PONG") || !strings.Contains(out, "DOCKER_HOST=unix:///run/docker.sock") {
+				t.Errorf("the job can't reach the Docker daemon:\n%s", out)
 			}
 		})
 	}

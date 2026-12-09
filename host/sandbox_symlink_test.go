@@ -80,7 +80,7 @@ func TestGuardResolveSymlinks(t *testing.T) {
 	if strings.Contains(a, filepath.Join(f.home, "work", "link")) || strings.Contains(a, "--ro-bind-try "+filepath.Join(f.home, ".ssh")) {
 		t.Errorf("bwrap binds the link to ~/.ssh:\n%s", a)
 	}
-	if p := seatbeltProfile(pl, 0); strings.Contains(p, `(allow file-read* (subpath "`+filepath.Join(f.home, "work", "link")) || strings.Contains(p, `(allow file-read* (subpath "`+filepath.Join(f.home, ".ssh")) {
+	if p := seatbeltProfile(pl); strings.Contains(p, `(allow file-read* (subpath "`+filepath.Join(f.home, "work", "link")) || strings.Contains(p, `(allow file-read* (subpath "`+filepath.Join(f.home, ".ssh")) {
 		t.Errorf("seatbelt allows the link to ~/.ssh:\n%s", p)
 	}
 }

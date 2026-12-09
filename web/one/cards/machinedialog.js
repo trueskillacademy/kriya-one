@@ -7,7 +7,7 @@
 import { button, chip, dialog, statusDot, tabs } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { h, msg, say } from '../ui.js';
-import { GUARD_STATUS, guardBadge, guardPanel, networkLabel } from './machineguard.js';
+import { GUARD_STATUS, guardBadge, guardPanel } from './machineguard.js';
 import { updateCard, updateChip, versionLine } from './machineupdate.js';
 
 const TERMINAL_HW = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -132,9 +132,9 @@ function draw() {
       h(
         'div',
         { class: 'mc-ov-card' },
-        h('div', { class: 'mc-ov-card-head' }, h('span', { class: 'mc-ov-card-title' }, 'Guard & network'), guardBadge(mc)),
-        g ? h('p', { class: 'small muted' }, 'Network: ', h('b', {}, `${networkLabel(s.network)}${s.network === 'full' ? ' (default)' : ''}`), ` · ${extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}` : 'Job folder only'}`) : h('p', { class: 'small muted' }, 'No guard reported.'),
-        h('div', {}, button({ label: 'Edit guard & network', size: 'sm', icon: 'sliders-horizontal', attrs: { name: 'dlg-to-guard' }, onClick: () => t.select('guard', { focus: true }) })),
+        h('div', { class: 'mc-ov-card-head' }, h('span', { class: 'mc-ov-card-title' }, 'Guard'), guardBadge(mc)),
+        g ? h('p', { class: 'small muted' }, `${s.allowAll ? 'Every folder' : extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}${s.rw.includes('~') ? ' (the home folder among them)' : ''}` : 'Job folder only'} · key files hidden · full network and Docker`) : h('p', { class: 'small muted' }, 'No guard reported.'),
+        h('div', {}, button({ label: 'Edit the guard', size: 'sm', icon: 'sliders-horizontal', attrs: { name: 'dlg-to-guard' }, onClick: () => t.select('guard', { focus: true }) })),
       ),
       h(
         'div',
@@ -184,7 +184,7 @@ function draw() {
 
   // ---- Guard
   patch(panels.guard, [
-    h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Guard & network'), guardBadge(mc)),
+    h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Guard'), guardBadge(mc)),
     ...guardPanel(mc, { refresh: ctx.refresh, say: sayHere, updateHost: ctx.updateHost(mc, sayHere), now: () => ctx.mc(mc.id)?.guard?.settings }),
   ]);
 
