@@ -380,7 +380,7 @@ async function ghToken(): Promise<string> {
 
 /** Is there a `gh auth login` in the Developer terminal (its hosts.yml for github.com)? Only the account name is read. */
 export async function probeTerminal(force = false): Promise<{ login: string } | null> {
-  if (!force && Date.now() - terminalAt < 10_000) return terminalSeen;
+  if (!force && Date.now() - terminalAt < 3_000) return terminalSeen;
   terminalAt = Date.now();
   terminalSeen = null;
   try {

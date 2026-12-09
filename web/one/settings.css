@@ -269,6 +269,8 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #github .gh-how { margin-block: 4px 10px; }
 #github .gh-perms { border: 1px solid var(--ts-border, currentColor); border-radius: 8px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 6px; }
 #github .gh-perms legend { padding: 0 4px; font-weight: 600; }
+#github .gh-perm { display: flex; align-items: baseline; gap: 8px; font-weight: normal; margin: 0; }
+#github .gh-perm input { width: auto; flex: none; margin: 0; }
 #github .gh-import { margin-block: 10px; }
 #github .gh-org { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 14px; margin-block: 8px; }
 #github .gh-org label { display: grid; gap: 4px; }

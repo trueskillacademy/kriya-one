@@ -70,8 +70,8 @@ export function githubCard() {
   const permissions = () =>
     h('fieldset', { class: 'gh-perms small', 'data-key': 'perms' },
       h('legend', {}, 'What Kriya may do on GitHub'),
-      h('label', {}, h('input', { type: 'radio', name: 'gh-perms', value: 'push', checked: !workflow, onchange: () => (workflow = false) }), ' ', h('b', {}, 'Fewer permissions'), ': only what pushing needs (your repositories; GitHub CLI also always asks to see your organisations and gists)'),
-      h('label', {}, h('input', { type: 'radio', name: 'gh-perms', value: 'workflow', checked: workflow, onchange: () => (workflow = true) }), ' Also change GitHub Actions workflows (.github/workflows)'));
+      h('label', { class: 'gh-perm' }, h('input', { type: 'radio', name: 'gh-perms', value: 'push', checked: !workflow, onchange: () => (workflow = false) }), h('span', {}, h('b', {}, 'Fewer permissions'), ': only what pushing needs (your repositories; GitHub CLI also always asks to see your organisations and gists)')),
+      h('label', { class: 'gh-perm' }, h('input', { type: 'radio', name: 'gh-perms', value: 'workflow', checked: workflow, onchange: () => (workflow = true) }), h('span', {}, 'Also change GitHub Actions workflows (.github/workflows)')));
 
   const importOffer = (G) =>
     h('div', { class: 'pairbox gh-import', 'data-key': 'import' },
