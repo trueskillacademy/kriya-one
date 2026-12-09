@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { bus } from './bus.ts';
@@ -112,6 +113,9 @@ interface PendingApproval {
   approvalId: string;
   kind: 'deploy' | 'rollback';
   appId: string;
+  /** Rollback: the site and project the card named (dev.6 review, P7); the rollback runs only on those. */
+  siteId?: string;
+  projectId?: string;
   planId?: string;
   fingerprint?: string;
   target?: 'firebase' | 'emulator';
@@ -309,71 +313,54 @@ function writeState(s: PublishState) {
   bus.publish({ type: 'publish' });
 }
 
-// ---------------------------------------------------------------- encrypted server-only secrets (.one/publish.key + publish-secrets.json)
+// ---------------------------------------------------------------- encrypted server-only secrets (.one/publish-secrets.json)
 
 const publishDir = () => path.join(files().dir(), 'publish');
 const firebaseHomeDir = () => path.join(publishDir(), 'firebase-home');
-const keyPath = () => path.join(files().dir(), 'publish.key');
 const secretsPath = () => path.join(files().dir(), 'publish-secrets.json');
+/** The key of the first PUB1 builds (dev branch only, never released): removed wherever it is found. */
+const legacyKeyPath = () => path.join(files().dir(), 'publish.key');
+const SEAL_ENTRY = 'publish';
+const SEAL_LABEL = 'firebase-gcp';
 
-function sealKey(): Buffer {
-  const f = keyPath();
+// dev.6 review (P5): sealed with the vault's key (onevault.ts seal/open: AES-256-GCM, entry and label bound in as AAD),
+// which SEC1 keeps apart from the data folder (install.sh --vault-key-dir: KRIYA_ONE_VAULT_KEY_FILE), not with a key of
+// its own lying next to the sealed file in .one/ (a copy of the data folder opened it). Imported when used: onevault.ts
+// imports one.ts, which imports this file.
+const vault = () => import('./onevault.ts');
+
+async function writeSecret(secret: StoredSecret) {
+  const field = (await vault()).seal(SEAL_ENTRY, SEAL_LABEL, JSON.stringify(secret));
+  files().write('publish-secrets.json', { schema: 2, field });
   try {
-    const st = fs.lstatSync(f);
-    if (!st.isFile() || !trustedOwner(st)) {
-      throw new PublishError('The publishing encryption key is not owned by this server: refused.', 500);
-    }
-    const buf = fs.readFileSync(f);
-    if (buf.length !== 32) throw new PublishError('The publishing encryption key is damaged.', 500);
-    return buf;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-    const k = crypto.randomBytes(32);
-    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(f, k, { mode: 0o600, flag: 'wx' });
-    return k;
-  }
+    fs.rmSync(legacyKeyPath(), { force: true });
+  } catch {}
 }
 
-function writeSecret(secret: StoredSecret) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', sealKey(), iv);
-  cipher.setAAD(Buffer.from('kriya-publish-secret:v1'));
-  const ct = Buffer.concat([cipher.update(JSON.stringify(secret), 'utf8'), cipher.final()]);
-  const blob: SealedBlob = {
-    iv: iv.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64'),
-    ct: ct.toString('base64'),
-  };
-  files().write('publish-secrets.json', { schema: 1, blob });
-}
-
-function readSecret(): StoredSecret | null {
-  const raw = files().read<{ schema?: number; blob?: SealedBlob }>('publish-secrets.json');
-  if (!raw?.blob) return null;
+async function readSecret(): Promise<StoredSecret | null> {
+  const raw = files().read<{ schema?: number; field?: { label: string; iv: string; tag: string; ct: string } }>('publish-secrets.json');
+  if (!raw?.field || raw.field.label !== SEAL_LABEL) return null;
   try {
-    const dec = crypto.createDecipheriv('aes-256-gcm', sealKey(), Buffer.from(raw.blob.iv, 'base64'));
-    dec.setAAD(Buffer.from('kriya-publish-secret:v1'));
-    dec.setAuthTag(Buffer.from(raw.blob.tag, 'base64'));
-    const plain = Buffer.concat([dec.update(Buffer.from(raw.blob.ct, 'base64')), dec.final()]).toString('utf8');
-    return JSON.parse(plain) as StoredSecret;
+    return JSON.parse((await vault()).open(SEAL_ENTRY, raw.field)) as StoredSecret;
   } catch {
-    throw new PublishError('Saved Firebase credentials could not be decrypted. Sign in again in Settings → Accounts → Firebase / Google Cloud.', 500);
+    throw new PublishError('Saved Firebase credentials could not be opened (the vault key changed?). Sign in again in Settings → Accounts → Firebase / Google Cloud.', 500);
   }
 }
 
 function clearSecrets() {
   tokenCache = null;
-  try {
-    fs.rmSync(secretsPath(), { force: true });
-  } catch {}
+  for (const f of [secretsPath(), legacyKeyPath()]) {
+    try {
+      fs.rmSync(f, { force: true });
+    } catch {}
+  }
   try {
     fs.rmSync(firebaseHomeDir(), { recursive: true, force: true });
   } catch {}
 }
 
 async function getAccessToken(): Promise<string> {
-  const secret = readSecret();
+  const secret = await readSecret();
   if (!secret) {
     throw new PublishError('Not signed in to Firebase yet. Sign in under Settings → Accounts → Firebase / Google Cloud.', 401);
   }
@@ -382,7 +369,7 @@ async function getAccessToken(): Promise<string> {
     return tokenCache.token;
   }
   if (secret.kind === 'service-account') {
-    const minted = await fb.mintServiceAccountToken(secret.sa, { oauthUrl: apiBases().oauth || secret.sa.token_uri });
+    const minted = await fb.mintServiceAccountToken(secret.sa, { oauthUrl: apiBases().oauth });
     tokenCache = { key: cacheKey, token: minted.accessToken, expiresAt: minted.expiresAt };
     return minted.accessToken;
   }
@@ -390,15 +377,19 @@ async function getAccessToken(): Promise<string> {
     tokenCache = { key: cacheKey, token: secret.accessToken, expiresAt: secret.expiresAt };
     return secret.accessToken;
   }
-  const cfg = fb.readFirebaseConfigStore(firebaseHomeDir());
-  if (cfg?.tokens?.access_token && (!cfg.tokens.expires_at || cfg.tokens.expires_at - Date.now() > 60_000)) {
-    const exp = typeof cfg.tokens.expires_at === 'number' ? cfg.tokens.expires_at : Date.now() + 3000_000;
-    writeSecret({ kind: 'oauth', account: secret.account, accessToken: cfg.tokens.access_token, refreshToken: cfg.tokens.refresh_token ?? secret.refreshToken, expiresAt: exp });
-    tokenCache = { key: cacheKey, token: cfg.tokens.access_token, expiresAt: exp };
-    return cfg.tokens.access_token;
+  // dev.6 review (P6): an hour after the sign-in its access token is spent; the sealed refresh token gets a new one
+  // (before, "sign in again" every hour).
+  if (secret.refreshToken) {
+    const r = await fb.refreshOAuthToken(secret.refreshToken, { oauthUrl: apiBases().oauth });
+    await writeSecret({ kind: 'oauth', account: secret.account, accessToken: r.accessToken, refreshToken: r.refreshToken ?? secret.refreshToken, expiresAt: r.expiresAt });
+    tokenCache = { key: cacheKey, token: r.accessToken, expiresAt: r.expiresAt };
+    return r.accessToken;
   }
   throw new PublishError('Your Firebase sign-in expired. Sign in again under Settings → Accounts → Firebase / Google Cloud.', 401);
 }
+
+/** Tests: the access token the next Firebase call would use. */
+export const _accessToken = () => getAccessToken();
 
 // ---------------------------------------------------------------- safe deploy folder scanner
 
@@ -419,6 +410,75 @@ const realOr = (p: string) => {
     return path.resolve(p);
   }
 };
+
+/** Where an open descriptor really is (Linux), or null where that can't be asked. */
+function fdPath(fd: number): string | null {
+  try {
+    return fs.readlinkSync(`/proc/self/fd/${fd}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * dev.6 review (P2, P4): read a file of the agent's folder as the server without following a link at its last step,
+ * and only if what was opened really is inside `root` (its descriptor's own path), so a file or a folder above it
+ * swapped for a link between the listing and the read is refused, never read (the server can read every secret).
+ */
+function readInside(abs: string, root: string): Buffer {
+  const rel = path.relative(root, abs) || path.basename(abs);
+  let fd: number;
+  try {
+    fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch (e) {
+    throw new PublishError(`Refused: "${rel}" could not be read safely (${(e as NodeJS.ErrnoException).code ?? 'error'}: a symlink?).`, 403);
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new PublishError(`Refused: "${rel}" is not a regular file.`, 403);
+    const where = fdPath(fd) ?? realOr(abs);
+    if (!inside(where, root)) throw new PublishError(`Refused: "${rel}" is outside the app folder.`, 403);
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** A JSON file of the agent's folder, read as readInside does; null when it isn't there or isn't JSON. */
+function readJsonInside(folder: string, name: string): any {
+  const f = path.join(folder, name);
+  try {
+    if (!fs.lstatSync(f).isFile()) return null;
+    return JSON.parse(readInside(f, folder).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * dev.6 review (P4): write <folder>/<name> as the server through a fresh temp file of a random name (O_EXCL, no
+ * link followed, checked to be in that very folder), then rename. Before: `<name>.<pid>.tmp`, a name the agent could
+ * plant a link at, and writeFileSync followed it onto any file of the server's.
+ */
+function writeInFolder(folder: string, name: string, text: string): boolean {
+  const real = realOr(folder);
+  if (!isAllowedFolder(real)) return false;
+  const tmp = path.join(real, `.${name}.${crypto.randomBytes(8).toString('hex')}.tmp`);
+  const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
+  let ok = false;
+  try {
+    const where = fdPath(fd);
+    if (where !== null && path.dirname(where) !== real) throw new PublishError('The app folder moved while Kriya wrote to it: refused.', 409);
+    fs.writeSync(fd, text);
+    ok = true;
+  } finally {
+    fs.closeSync(fd);
+    if (!ok) fs.rmSync(tmp, { force: true });
+  }
+  fs.renameSync(tmp, path.join(real, name));
+  return true;
+}
+
+const httpUrl = (v: unknown): string | null => (typeof v === 'string' && /^https?:\/\/[^\s]+$/i.test(v) ? v : null);
 
 function allowedRoots(): string[] {
   return [
@@ -552,14 +612,19 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
       if (entries.length >= MAX_FILES) {
         throw new PublishError(`Too many files to publish (limit is ${MAX_FILES} files).`);
       }
-      totalBytes += cst.size;
+      if (totalBytes + cst.size > MAX_TOTAL_BYTES) {
+        throw new PublishError(`App folder is larger than ${fmtBytes(MAX_TOTAL_BYTES)}. Remove large unused assets first.`);
+      }
+      // Read once, without following a link, and kept: the deploy uploads these very bytes (dev.6 review, P2).
+      const data = readInside(childAbs, real);
+      totalBytes += data.length;
       if (totalBytes > MAX_TOTAL_BYTES) {
         throw new PublishError(`App folder is larger than ${fmtBytes(MAX_TOTAL_BYTES)}. Remove large unused assets first.`);
       }
       const webPath = `/${childRel.split(path.sep).join('/')}`;
-      const fileHash = crypto.createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+      const fileHash = crypto.createHash('sha256').update(data).digest('hex');
       hash.update(`${webPath}:${fileHash}\n`);
-      entries.push({ webPath, absPath: childAbs });
+      entries.push({ webPath, absPath: childAbs, data });
     }
   }
 
@@ -577,12 +642,12 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
     if (!inside(rReal, real)) throw new PublishError('rules_file must live inside the app folder.', 403);
     if (!fs.existsSync(rReal)) throw new PublishError(`Rules file not found: ${rulesOverride}`, 404);
     rulesPath = rReal;
-    rulesSource = fs.readFileSync(rReal, 'utf8');
+    rulesSource = readInside(rReal, real).toString('utf8');
   } else {
     const candidate = path.join(real, 'firestore.rules');
     if (fs.existsSync(candidate) && fs.lstatSync(candidate).isFile()) {
       rulesPath = candidate;
-      rulesSource = fs.readFileSync(candidate, 'utf8');
+      rulesSource = readInside(candidate, real).toString('utf8');
     }
   }
   if (rulesSource !== null) {
@@ -608,35 +673,28 @@ export function scanDeployFolder(rawFolder: string, rulesOverride?: string): Sca
 function persistAppToFolder(app: AppRecord) {
   if (!app.folder || !isAllowedFolder(app.folder)) return;
   try {
-    if (!fs.existsSync(app.folder) || !fs.statSync(app.folder).isDirectory()) return;
-    const manifestPath = path.join(app.folder, 'manifest.json');
-    if (fs.existsSync(manifestPath) && fs.lstatSync(manifestPath).isFile()) {
+    const real = realOr(app.folder);
+    if (!fs.statSync(real).isDirectory()) return;
+    const m = readJsonInside(real, 'manifest.json');
+    if (m && typeof m === 'object' && !Array.isArray(m)) {
       // Kriya tool: store choices/publish state cleanly inside manifest.json under "publish"
-      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      if (m && typeof m === 'object') {
-        m.publish = {
-          id: app.id,
-          stack: app.stack,
-          tier: app.tier,
-          publishable: app.publishable,
-          provider: app.provider,
-          wizard: app.wizard,
-          projectId: app.projectId || undefined,
-          siteId: app.siteId || undefined,
-          liveUrl: app.liveUrl || undefined,
-          lastDeployAt: app.lastDeployAt || undefined,
-          updatedAt: app.updatedAt,
-        };
-        const tmp = `${manifestPath}.${process.pid}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(m, null, 2) + '\n');
-        fs.renameSync(tmp, manifestPath);
-      }
+      m.publish = {
+        id: app.id,
+        stack: app.stack,
+        tier: app.tier,
+        publishable: app.publishable,
+        provider: app.provider,
+        wizard: app.wizard,
+        projectId: app.projectId || undefined,
+        siteId: app.siteId || undefined,
+        liveUrl: app.liveUrl || undefined,
+        lastDeployAt: app.lastDeployAt || undefined,
+        updatedAt: app.updatedAt,
+      };
+      writeInFolder(real, 'manifest.json', JSON.stringify(m, null, 2) + '\n');
       return;
     }
-    const metaPath = path.join(app.folder, 'app.json');
-    const tmp = `${metaPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(app, null, 2) + '\n');
-    fs.renameSync(tmp, metaPath);
+    writeInFolder(real, 'app.json', JSON.stringify(app, null, 2) + '\n');
   } catch {
     // Non-fatal when the app folder is read-only to the server user (still mirrored in .one/publish.json)
   }
@@ -646,15 +704,13 @@ function readAppFromFolder(folder: string): AppRecord | null {
   if (!folder || !isAllowedFolder(folder)) return null;
   try {
     const real = realOr(folder);
-    const metaPath = path.join(real, 'app.json');
-    if (fs.existsSync(metaPath) && fs.lstatSync(metaPath).isFile()) {
-      const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-      if (raw && typeof raw === 'object' && typeof raw.id === 'string' && typeof raw.stack === 'string') {
+    const raw = readJsonInside(real, 'app.json');
+    if (raw && typeof raw === 'object' && typeof raw.id === 'string' && APP_ID_RE.test(raw.id) && typeof raw.stack === 'string') {
         const stack = rules.stackById(raw.stack);
         return {
           schema: 1,
           id: raw.id,
-          title: String(raw.title || raw.id),
+          title: String(raw.title || raw.id).slice(0, 80),
           folder: real,
           toolSlug: typeof raw.toolSlug === 'string' ? raw.toolSlug : null,
           itemId: typeof raw.itemId === 'string' ? raw.itemId : null,
@@ -665,8 +721,8 @@ function readAppFromFolder(folder: string): AppRecord | null {
           provider: raw.provider ?? stack?.provider ?? null,
           projectId: String(raw.projectId ?? ''),
           siteId: String(raw.siteId ?? ''),
-          liveUrl: typeof raw.liveUrl === 'string' ? raw.liveUrl : null,
-          previewUrl: typeof raw.previewUrl === 'string' ? raw.previewUrl : null,
+          liveUrl: httpUrl(raw.liveUrl),
+          previewUrl: httpUrl(raw.previewUrl),
           lastDeployAt: typeof raw.lastDeployAt === 'string' ? raw.lastDeployAt : null,
           currentVersion: typeof raw.currentVersion === 'string' ? raw.currentVersion : null,
           fileCount: Number(raw.fileCount ?? 0),
@@ -679,18 +735,16 @@ function readAppFromFolder(folder: string): AppRecord | null {
           createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now(),
           updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now(),
         };
-      }
     }
-    const manifestPath = path.join(real, 'manifest.json');
-    if (fs.existsSync(manifestPath) && fs.lstatSync(manifestPath).isFile()) {
-      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const m = readJsonInside(real, 'manifest.json');
+    {
       const p = m?.publish;
       if (p && typeof p === 'object' && typeof p.stack === 'string') {
         const stack = rules.stackById(p.stack);
         return {
           schema: 1,
           id: String(p.id || m.slug || path.basename(real)),
-          title: String(m.name || m.slug || path.basename(real)),
+          title: String(m.name || m.slug || path.basename(real)).slice(0, 80),
           folder: real,
           toolSlug: String(m.slug || path.basename(real)),
           itemId: null,
@@ -701,7 +755,7 @@ function readAppFromFolder(folder: string): AppRecord | null {
           provider: p.provider ?? stack?.provider ?? 'kriya-one',
           projectId: String(p.projectId ?? ''),
           siteId: String(p.siteId ?? ''),
-          liveUrl: typeof p.liveUrl === 'string' ? p.liveUrl : null,
+          liveUrl: httpUrl(p.liveUrl),
           previewUrl: null,
           lastDeployAt: typeof p.lastDeployAt === 'string' ? p.lastDeployAt : null,
           currentVersion: null,
@@ -732,6 +786,7 @@ function saveApp(s: PublishState, app: AppRecord) {
 export function getApp(appId: string): AppRecord | null {
   const s = readState();
   const id = String(appId ?? '').trim().toLowerCase();
+  if (!APP_ID_RE.test(id)) return null;
   const indexed = s.apps[id] ?? null;
   if (indexed) {
     if (indexed.folder) {
@@ -790,6 +845,9 @@ export function openAppWizard(a: {
 }) {
   const title = String(a.title ?? '').trim().slice(0, 80);
   if (!title) throw new PublishError('Give a short title for the new app (for example "Daily Calorie Counter").');
+  if (a.folder && !isAllowedFolder(a.folder)) {
+    throw new PublishError(`${a.folder}: an app folder must be inside the assistant workspace (workspaces/, drafts/, public/ or tools/).`, 403);
+  }
   const appId = a.app_id ? cleanAppId(a.app_id) : slugifyAppId(title);
   const s = readState();
 
@@ -855,6 +913,10 @@ export function acceptAppWizard(a: {
     throw new PublishError(`${chosen.name} is coming soon. Pick one of the ready options (e.g. Web app + Firestore + Google sign-in, Browser-only web app, or Kriya tool) to start building today.`);
   }
 
+  // dev.6 review: an app's folder is one the assistant may publish from (workspaces, drafts, tools…), never .one/ or /.
+  if (a.folder && !isAllowedFolder(a.folder)) {
+    throw new PublishError(`${a.folder}: an app folder must be inside the assistant workspace (workspaces/, drafts/, public/ or tools/), never a protected folder.`, 403);
+  }
   const s = readState();
   const existing = s.apps[id];
   const folder = a.folder ? realOr(a.folder) : existing?.folder || (chosen.id === 'kriya-tool' ? path.join(paths.userTools, id) : path.join(paths.workspaces, id));
@@ -957,7 +1019,7 @@ export async function finishAuth(code: string, opts: { firebaseBin?: string } = 
   const s = readState();
   try {
     const res = await fb.finishFirebaseLogin(code, { firebaseHome: firebaseHomeDir(), firebaseBin: opts.firebaseBin });
-    writeSecret({
+    await writeSecret({
       kind: 'oauth',
       account: res.account,
       accessToken: res.accessToken,
@@ -994,11 +1056,11 @@ export async function saveServiceAccount(rawJson: string): Promise<AccountView> 
   }
   let minted: { accessToken: string; expiresAt: number };
   try {
-    minted = await fb.mintServiceAccountToken(sa, { oauthUrl: apiBases().oauth || sa.token_uri });
+    minted = await fb.mintServiceAccountToken(sa, { oauthUrl: apiBases().oauth });
   } catch (e) {
     throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 401);
   }
-  writeSecret({ kind: 'service-account', sa });
+  await writeSecret({ kind: 'service-account', sa });
   tokenCache = { key: `sa:${sa.client_email}`, token: minted.accessToken, expiresAt: minted.expiresAt };
   const s = readState();
   s.provider.connected = true;
@@ -1203,7 +1265,7 @@ export async function runPreview(a: {
 
   if (a.dry_run || plan.target === 'emulator') {
     const port = a.emulator_port || 18995;
-    const emu = await fb.dryRunHostingEmulator({ folder: plan.folder, projectId: plan.projectId, port });
+    const emu = await fb.dryRunHostingEmulator({ files: scanned.files, projectId: plan.projectId, port });
     if (!emu.ok) throw new PublishError(`Local Hosting emulator dry-run failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
     plan.preview = {
       channelId: 'emulator-dry-run',
@@ -1431,7 +1493,7 @@ async function executePending(approval: { id: string; status: string }): Promise
 
     if (pend.kind === 'rollback') {
       try {
-        const res = await performRollback(pend.appId, pend.targetVersion);
+        const res = await performRollback(pend.appId, pend.targetVersion, pend.siteId !== undefined ? { siteId: pend.siteId, projectId: pend.projectId ?? '' } : undefined);
         const done: RollbackExecResult = {
           ok: true,
           status: 'rolled-back',
@@ -1477,11 +1539,13 @@ async function executePending(approval: { id: string; status: string }): Promise
 
       if (target === 'emulator') {
         const port = pend.emulatorPort || 18996;
-        const emu = await fb.dryRunHostingEmulator({ folder: plan.folder, projectId: plan.projectId, port });
+        const emu = await fb.dryRunHostingEmulator({ files: scanned.files, projectId: plan.projectId, port });
         if (!emu.ok) throw new PublishError(`Hosting emulator deploy failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
 
         const releaseTime = now();
         const verTag = `emu-${Date.now().toString(36)}`;
+        // Kept (server-only, .one/publish/emulator/) so a rollback can serve this very version again.
+        saveEmulatorSnapshot(plan.siteId, verTag, scanned.files);
         const versionName = `sites/${plan.siteId}/versions/${verTag}`;
         const releaseName = `sites/${plan.siteId}/channels/live/releases/${verTag}`;
         const relEntry: fb.HostingReleaseSummary = {
@@ -1663,16 +1727,18 @@ bus.on('event', (e: any) => {
   // 2. New App Wizard accepted on the canvas (via UPA.setState)
   if (e?.type === 'canvas.state' && e.from === 'ui' && e.state?.kind === 'app-wizard' && e.state?.phase === 'accepted') {
     const s = readState();
+    // dev.6 review (P9): only a wizard Kriya opened (app_wizard), for the app it was opened for; any other canvas page
+    // saying "accepted" is not the user's click on that wizard.
     const wiz = s.wizards[e.itemId];
-    const appId = typeof e.state.appId === 'string' ? e.state.appId : wiz?.appId;
-    if (!appId) return;
+    if (!wiz || (typeof e.state.appId === 'string' && e.state.appId !== wiz.appId)) return;
+    const appId = wiz.appId;
     try {
       acceptAppWizard({
         app_id: appId,
-        title: typeof e.state.title === 'string' ? e.state.title : wiz?.title,
+        title: typeof e.state.title === 'string' ? e.state.title : wiz.title,
         answers: e.state.answers ?? {},
         chosen_stack: e.state.chosenStack,
-        folder: wiz?.folder || undefined,
+        folder: wiz.folder || undefined,
         project_id: typeof e.state.projectId === 'string' ? e.state.projectId : undefined,
         site_id: typeof e.state.siteId === 'string' ? e.state.siteId : undefined,
       });
@@ -1691,10 +1757,107 @@ function findAppByIdOrSite(s: PublishState, idOrSite: string): AppRecord | null 
   return Object.values(s.apps).find((a) => a.siteId === key || `${a.projectId}/${a.siteId}` === key) ?? null;
 }
 
-async function performRollback(appIdOrSite: string, requestedVersion?: string): Promise<{ app: AppRecord; siteId: string; versionName: string; releaseName: string }> {
+// ---------------------------------------------------------------- Hosting emulator versions (local only, for rollback)
+
+const EMU_TAG_RE = /^emu-[a-z0-9]+$/;
+const emulatorDir = (siteId: string) => path.join(publishDir(), 'emulator', siteId);
+
+function saveEmulatorSnapshot(siteId: string, verTag: string, entries: fb.DeployFileEntry[]) {
+  if (!fb.validSiteId(siteId) || !EMU_TAG_RE.test(verTag)) return;
+  const d = path.join(emulatorDir(siteId), verTag);
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  const list = entries.map((f) => {
+    const sha = crypto.createHash('sha256').update(f.data!).digest('hex');
+    try {
+      fs.writeFileSync(path.join(d, sha), f.data!, { mode: 0o600, flag: 'wx' });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    return { webPath: f.webPath, sha };
+  });
+  fs.writeFileSync(path.join(d, 'files.json'), JSON.stringify(list), { mode: 0o600 });
+  // The five newest versions of a site are kept.
+  const all = fs.readdirSync(emulatorDir(siteId)).filter((n) => EMU_TAG_RE.test(n)).sort((a, b) => parseInt(b.slice(4), 36) - parseInt(a.slice(4), 36));
+  for (const old of all.slice(5)) fs.rmSync(path.join(emulatorDir(siteId), old), { recursive: true, force: true });
+}
+
+function loadEmulatorSnapshot(siteId: string, verTag: string): fb.DeployFileEntry[] | null {
+  if (!fb.validSiteId(siteId) || !EMU_TAG_RE.test(verTag)) return null;
+  const d = path.join(emulatorDir(siteId), verTag);
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(d, 'files.json'), 'utf8')) as { webPath: string; sha: string }[];
+    return list.map((f) => {
+      if (!/^[a-f0-9]{64}$/.test(f.sha)) throw new Error('bad entry');
+      return { webPath: f.webPath, absPath: path.join(d, f.sha), data: fs.readFileSync(path.join(d, f.sha)) };
+    });
+  } catch {
+    return null;
+  }
+}
+
+function freeLocalPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const port = (srv.address() as net.AddressInfo).port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+/** A version name of this site's (sites/<site>/versions/<id>), or a refusal naming why. */
+function checkVersionOfSite(versionName: string, siteId: string) {
+  if (!new RegExp(`^sites/${siteId}/versions/[A-Za-z0-9_-]{1,80}$`).test(versionName)) {
+    throw new PublishError(`"${versionName}" is not a version of this app's site (${siteId}): it does not belong to it. Use a version from publish_status.`, 400);
+  }
+}
+
+async function performRollback(
+  appIdOrSite: string,
+  requestedVersion?: string,
+  approved?: { siteId: string; projectId: string },
+): Promise<{ app: AppRecord; siteId: string; versionName: string; releaseName: string }> {
   const s = readState();
   const app = findAppByIdOrSite(s, appIdOrSite);
   if (!app || !app.siteId) throw new PublishError(`No deployed app matching "${appIdOrSite}".`, 404);
+  // dev.6 review (P7): what the approval card named is what is rolled back, or nothing.
+  if (approved && (app.siteId !== approved.siteId || app.projectId !== approved.projectId)) {
+    throw new PublishError(
+      `App "${app.id}" now points at ${app.projectId}/${app.siteId}, not ${approved.projectId}/${approved.siteId} that the rollback was approved for: it changed after the approval, so nothing was rolled back. Ask again.`,
+      409,
+    );
+  }
+  if (requestedVersion) checkVersionOfSite(requestedVersion, app.siteId);
+
+  if (app.deployTarget === 'emulator') {
+    // The local Hosting emulator has no release history of its own: Kriya kept each version it served there.
+    const target = requestedVersion || app.releases.find((r) => r.versionName && r.versionName !== app.currentVersion)?.versionName;
+    if (!target) throw new PublishError(`App "${app.id}" (${app.siteId}) has no earlier emulator version to roll back to yet.`, 409);
+    checkVersionOfSite(target, app.siteId);
+    const snap = loadEmulatorSnapshot(app.siteId, target.split('/').pop()!);
+    if (!snap) throw new PublishError(`The emulator version ${target.split('/').pop()} is no longer kept (the five newest are).`, 409);
+    const emu = await fb.dryRunHostingEmulator({ files: snap, projectId: app.projectId, port: await freeLocalPort() });
+    if (!emu.ok) throw new PublishError(`Hosting emulator rollback failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
+    const releaseTime = now();
+    const rel: fb.HostingReleaseSummary = {
+      releaseName: `sites/${app.siteId}/channels/live/releases/emu-rb-${Date.now().toString(36)}`,
+      versionName: target,
+      type: 'ROLLBACK',
+      message: `Rollback ${app.title} to ${target.split('/').pop()} (Hosting emulator)`,
+      releaseTime,
+      fileCount: snap.length,
+    };
+    const s2 = readState();
+    const cur = s2.apps[app.id] ?? app;
+    cur.currentVersion = target;
+    cur.lastDeployAt = releaseTime;
+    cur.liveUrl = emu.url;
+    cur.fileCount = snap.length;
+    cur.releases = [rel, ...(cur.releases ?? [])].slice(0, 10);
+    saveApp(s2, cur);
+    return { app: cur, siteId: cur.siteId, versionName: target, releaseName: rel.releaseName };
+  }
 
   const token = await getAccessToken();
   const releases = await fb.listHostingReleases({ token, siteId: app.siteId, channelId: 'live', pageSize: 15, bases: apiBases() });
@@ -1769,6 +1932,7 @@ export async function requestRollback(a: { app_id?: string; site_id?: string; ve
 
   const target = a.version_name || app.releases.find((r) => r.versionName && r.versionName !== app.currentVersion)?.versionName;
   if (!target) throw new PublishError(`No previous version found in release history for "${app.id}" (${app.siteId}).`, 409);
+  checkVersionOfSite(target, app.siteId);
 
   const title = `Roll back “${app.title.slice(0, 44)}” (${app.siteId}.web.app) to ${target.split('/').pop()}`;
   const details = [
@@ -1787,6 +1951,8 @@ export async function requestRollback(a: { app_id?: string; site_id?: string; ve
     approvalId: req.approval_id,
     kind: 'rollback',
     appId: app.id,
+    siteId: app.siteId,
+    projectId: app.projectId,
     targetVersion: target,
     at: now(),
   });

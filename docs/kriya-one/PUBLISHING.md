@@ -38,10 +38,15 @@ When the user describes an app in chat, the assistant starts with the unified fl
 Settings keeps **only** provider sign-ins (`web/one/cards/firebase.js`, under **Settings → Accounts** next to GitHub):
 
 - **Sign in with Google (link + code):** two-step stateless PKCE flow (`firebase login --no-localhost`) inside an
-  isolated server-only `$UPA_HOME/.one/publish/firebase-home/` (`0700`).
-- **Least-privilege service account JSON key:** validated and sealed at rest with AES-256-GCM
-  (`.one/publish.key` + `.one/publish-secrets.json`, `0600`, `trustedOwner` verified); mints short-lived OAuth2 Bearer
-  tokens via RS256 JWT in-process (`server/publishfirebase.ts`).
+  isolated server-only `$UPA_HOME/.one/publish/firebase-home/` (`0700`). The tokens leave the CLI's file at once (sealed,
+  below); the refresh token renews the access token when it runs out. In the container the server (`upa`, which reads
+  every secret) runs **only a firebase-tools root installed** (a system folder, root-owned all the way up, the system
+  PATH for its child), never one on the agent's PATH (`~/.local/bin`, `~/.npm-global/bin`): without one the card says
+  the CLI is not installed and offers the service account.
+- **Least-privilege service account JSON key:** validated and sealed at rest with AES-256-GCM **with the vault's key**
+  (`server/onevault.ts` seal/open, kept apart from the data folder by `install.sh --vault-key-dir`), in
+  `.one/publish-secrets.json` (`0600`); mints short-lived OAuth2 Bearer tokens via RS256 JWT in-process
+  (`server/publishfirebase.ts`), always at Google's token endpoint (never the key file's `token_uri`).
   - Minimal IAM roles: `roles/firebasehosting.admin`, `roles/serviceusage.apiKeysViewer`, `roles/firebase.viewer` (plus
     `roles/firebaserules.admin` for T2). Never `roles/owner`, `roles/editor`, or `roles/datastore.owner`.
 - **Sign out** deletes the sealed credentials and isolated configstore; already-published apps stay online. Tokens are
@@ -65,10 +70,17 @@ All verbs take `app_id` (`server/publishverbs.ts`):
    files like `.env` / `*.pem` / `*.key` / service-account JSON; excluding `app.json`), checks `index.html`, and runs the
    static `firestore.rules` analyzer (`checkFirestoreRules`) for T2 to block open read/write and test-mode expiry traps.
 2. `publish_preview({ app_id, plan_id })` — deploys to a temporary Firebase Hosting preview channel (default 7-day expiry)
-   or runs a local Firebase Hosting emulator dry-run (`dry_run: true`).
+   or runs a local Firebase Hosting emulator dry-run (`dry_run: true`). The emulator gets a copy of exactly the scanned
+   bytes (no `app.json`, rules or links) and runs as the session user (`agent`), never as the server; a port something
+   else listens on is refused.
 3. `publish_deploy({ app_id, plan_id })` — opens an **Approval needed** card in chat naming the **app (`title` + `app_id`),
    project, site, tier, preview URL, exact files, rules check, and Spark cost note**. Nothing deploys until the user
-   clicks **Approve**; file tampering after approval aborts the deploy. Supports `target: "emulator"` for local Hosting
+   clicks **Approve**; file tampering after approval aborts the deploy. The scan reads every file once, without
+   following links, and the deploy uploads **those bytes** (the ones the approval's fingerprint names), never the files
+   again. Supports `target: "emulator"` for local Hosting
    emulator verification.
 4. `publish_status({ app_id })` and `publish_rollback({ app_id })` — inspect status and roll back to an earlier finalized
-   Hosting version (via approval card from chat, or one click in the app's Publish / Status panel).
+   Hosting version (via approval card from chat, or one click in the app's Publish / Status panel). The version must be
+   one of the app's own site; an approved rollback runs only if the app still points at the project and site the card
+   named. Emulator deploys keep their five newest versions (server-only, `.one/publish/emulator/`) so a rollback there
+   serves the kept version again.

@@ -1,10 +1,12 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { checkFirestoreRules } from './publishrules.ts';
+import { asSessionUser } from './safeenv.ts';
 
 // PUB1 "Put it online" — Firebase & Google Cloud provider client.
 // Runs ONLY inside the Kriya One server process (`upa`), never as the agent user (`agent`).
@@ -60,7 +62,61 @@ export interface ParsedLoginPrompt {
 
 const LOGIN_URL_RE = /https:\/\/(?:auth\.firebase\.tools\/login|accounts\.google\.com\/o\/oauth2\/\S+)\S*/;
 const SESSION_ID_RE = /session ID:\s*\n+\s*([A-Z0-9]{4,12})\b/i;
-const AUTH_CODE_RE = /^[A-Za-z0-9/_\-.~=+]{6,512}$/;
+// dev.6 review (P1): never a leading "-" (the code is an argument of `firebase login`: no option can be slipped in).
+const AUTH_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9/_\-.~=+]{5,511}$/;
+
+// ---------------------------------------------------------------- which `firebase` the server may run (dev.6 review, P1)
+// In the container the server runs as `upa` with CAP_DAC_READ_SEARCH (it reads every secret) and its PATH starts with
+// the agent's own ~/.local/bin and ~/.npm-global/bin. A `firebase` found there (or any file the agent can change, or a
+// `#!/usr/bin/env node` finding the agent's node) would run as the server and see the user's Google sign-in. So, with
+// the server and the sessions split (UPA_SESSION_USER), the sign-in runs only a firebase-tools that root installed:
+// in a system folder, owned by root all the way up, no one else can write; its child gets the system PATH only.
+// Everything else the CLI does here (the Hosting emulator) runs as the session user, like the code the agent wrote.
+// Not split (a dev server, the tests): the user's own firebase, as before.
+const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin';
+const TRUSTED_BIN_DIRS = ['/usr/local/bin', '/usr/bin', '/bin', '/opt/upa/bin'];
+
+/** The session user when the server and the sessions run as different users (the container), else ''. */
+export function splitUser(): string {
+  const u = process.env.UPA_SESSION_USER || '';
+  let me = '';
+  try {
+    me = os.userInfo().username;
+  } catch {}
+  return u && u !== me ? u : '';
+}
+
+/** Owned by root and writable by no one else, the file and every folder above it (its real path). */
+function rootOwnedChain(file: string): boolean {
+  try {
+    let p = fs.realpathSync(file);
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.uid !== 0 || st.mode & 0o022) return false;
+    while (p !== path.dirname(p)) {
+      p = path.dirname(p);
+      const d = fs.statSync(p);
+      if (d.uid !== 0 || (d.mode & 0o022 && !(d.mode & 0o1000))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The firebase the server itself may run for the sign-in, or null (then: "not installed" and the service account). */
+export function loginFirebaseBin(explicit?: string): string | null {
+  const wanted = explicit || process.env.UPA_FIREBASE_BIN || '';
+  if (!splitUser()) return wanted || 'firebase';
+  if (wanted) return path.isAbsolute(wanted) && rootOwnedChain(wanted) ? wanted : null;
+  for (const d of TRUSTED_BIN_DIRS) {
+    const f = path.join(d, 'firebase');
+    if (fs.existsSync(f) && rootOwnedChain(f)) return f;
+  }
+  return null;
+}
+
+const NOT_INSTALLED =
+  'The Firebase CLI (`firebase`) is not installed on this machine where only the system can change it. Use a least-privilege service account key below, or install firebase-tools system-wide (as root).';
 
 /** Parse `firebase login --no-localhost` output (v15 two-step PKCE session ID + URL, or wrapped URL). */
 export function parseFirebaseLoginOutput(raw: string): ParsedLoginPrompt {
@@ -86,11 +142,12 @@ function runFirebaseCli(
   args: string[],
   opts: { firebaseHome: string; firebaseBin?: string; timeoutMs?: number },
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  const bin = opts.firebaseBin || process.env.UPA_FIREBASE_BIN || 'firebase';
+  const bin = loginFirebaseBin(opts.firebaseBin);
+  if (!bin) return Promise.resolve({ code: 127, stdout: '', stderr: NOT_INSTALLED });
   const cfgDir = path.join(opts.firebaseHome, '.config');
   fs.mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH,
     HOME: opts.firebaseHome,
     XDG_CONFIG_HOME: cfgDir,
     XDG_CACHE_HOME: path.join(opts.firebaseHome, '.cache'),
@@ -109,9 +166,10 @@ function runFirebaseCli(
 }
 
 export function checkFirebaseCli(firebaseBin?: string): Promise<{ available: boolean; version: string | null }> {
-  const bin = firebaseBin || process.env.UPA_FIREBASE_BIN || 'firebase';
+  const bin = loginFirebaseBin(firebaseBin);
+  if (!bin) return Promise.resolve({ available: false, version: null });
   return new Promise((resolve) => {
-    const p = execFile(bin, ['--version'], { env: { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }, timeout: 5000 }, (err, stdout) => {
+    const p = execFile(bin, ['--version'], { env: { PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH }, timeout: 5000 }, (err, stdout) => {
       if (err) return resolve({ available: false, version: null });
       const v = String(stdout ?? '').trim().split('\n')[0]?.trim() || null;
       resolve({ available: !!v, version: v });
@@ -144,9 +202,7 @@ export function readFirebaseConfigStore(firebaseHome: string): FirebaseConfigSto
 export async function startFirebaseLogin(opts: { firebaseHome: string; firebaseBin?: string }): Promise<{ sessionId: string | null; url: string }> {
   fs.mkdirSync(opts.firebaseHome, { recursive: true, mode: 0o700 });
   const r = await runFirebaseCli(['login', '--no-localhost'], opts);
-  if (r.code === 127) {
-    throw new PublishFirebaseError('The Firebase CLI (`firebase`) is not installed on this machine. Use a least-privilege service account key below, or install firebase-tools.', 503);
-  }
+  if (r.code === 127) throw new PublishFirebaseError(NOT_INSTALLED, 503);
   const parsed = parseFirebaseLoginOutput(`${r.stdout}\n${r.stderr}`);
   if (!parsed.url) {
     const snippet = (r.stderr || r.stdout).trim().split('\n').slice(-4).join(' ').slice(0, 220);
@@ -169,11 +225,11 @@ export async function finishFirebaseLogin(
     throw new PublishFirebaseError('That does not look like the authorization code Firebase showed. Copy the full code and paste it again.');
   }
   const r = await runFirebaseCli(['login', '--no-localhost', code], { ...opts, timeoutMs: 45_000 });
+  if (r.code === 127) throw new PublishFirebaseError(NOT_INSTALLED, 503);
   const cfg = readFirebaseConfigStore(opts.firebaseHome);
-  try {
-    const f = firebaseConfigFile(opts.firebaseHome);
-    if (fs.existsSync(f)) fs.chmodSync(f, 0o600);
-  } catch {}
+  // dev.6 review (P6): the tokens leave the CLI's own file at once (the caller seals them with the vault key); nothing
+  // of the sign-in stays in plain text under .one/publish/.
+  scrubFirebaseHome(opts.firebaseHome);
   if (r.code !== 0 || !cfg?.tokens?.access_token) {
     // Scrub the code from any CLI error output before returning
     const rawErr = (r.stderr || r.stdout).split(code).join('[code]').trim().split('\n').slice(-3).join(' ').slice(0, 220);
@@ -185,6 +241,42 @@ export async function finishFirebaseLogin(
     refreshToken: cfg.tokens.refresh_token ?? null,
     expiresAt: typeof cfg.tokens.expires_at === 'number' ? cfg.tokens.expires_at : Date.now() + 3000_000,
   };
+}
+
+/** Remove the CLI's configstore (tokens, the PKCE verifier) and caches from its isolated home. */
+export function scrubFirebaseHome(firebaseHome: string) {
+  for (const d of ['.config', '.cache']) {
+    try {
+      fs.rmSync(path.join(firebaseHome, d), { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+// firebase-tools' own OAuth client (an installed app's public client, in its lib/api.js): a refresh token from
+// `firebase login` is redeemed with it, the way the CLI itself does (auth.js refreshTokens).
+const FIREBASE_CLI_CLIENT_ID = '563584335869-fgrhgmd47bqnekij5i8b5pr03ho849e6.apps.googleusercontent.com';
+const FIREBASE_CLI_CLIENT_SECRET = 'j9iVZfS8kkCEFUPaAeJV0sAi';
+
+/** A new access token for a `firebase login` refresh token (dev.6 review, P6: the sign-in lasted an hour). */
+export async function refreshOAuthToken(refreshToken: string, opts: { oauthUrl?: string; fetchImpl?: typeof fetch } = {}): Promise<{ accessToken: string; expiresAt: number; refreshToken: string | null }> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  let res: Response;
+  try {
+    res = await doFetch(opts.oauthUrl || DEFAULT_API_BASES.oauth, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: FIREBASE_CLI_CLIENT_ID, client_secret: FIREBASE_CLI_CLIENT_SECRET }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    throw new PublishFirebaseError(`Could not reach Google's sign-in server: ${(e as Error).message}`, 502);
+  }
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok || !j?.access_token) {
+    throw new PublishFirebaseError('Your Firebase sign-in expired. Sign in again under Settings → Accounts → Firebase / Google Cloud.', 401);
+  }
+  const expiresIn = typeof j.expires_in === 'number' ? j.expires_in : 3600;
+  return { accessToken: String(j.access_token), expiresAt: Date.now() + expiresIn * 1000, refreshToken: typeof j.refresh_token === 'string' ? j.refresh_token : null };
 }
 
 // ---------------------------------------------------------------- Service Account JWT OAuth2 (zero external deps)
@@ -254,7 +346,8 @@ export async function mintServiceAccountToken(
   opts: { oauthUrl?: string; fetchImpl?: typeof fetch; scopes?: string } = {},
 ): Promise<{ accessToken: string; expiresAt: number }> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const tokenEndpoint = opts.oauthUrl || sa.token_uri || DEFAULT_API_BASES.oauth;
+  // dev.6 review: never sa.token_uri (a pasted key file names it: a signed assertion goes to Google's endpoint only).
+  const tokenEndpoint = opts.oauthUrl || DEFAULT_API_BASES.oauth;
   const header = { alg: 'RS256', typ: 'JWT', ...(sa.private_key_id ? { kid: sa.private_key_id } : {}) };
   const claim = {
     iss: sa.client_email,
@@ -361,6 +454,11 @@ export interface DeployFileEntry {
   webPath: string;
   /** Absolute file path on disk */
   absPath: string;
+  /**
+   * The bytes read (once, without following links) and hashed by the scan (publish.ts scanDeployFolder). A deploy
+   * uploads these, never the file again: what goes live is exactly what the approval's fingerprint names (dev.6 P2).
+   */
+  data?: Buffer;
 }
 
 export interface HostingDeployResult {
@@ -457,8 +555,8 @@ export async function deployHosting(opts: {
   const fileMap: Record<string, string> = {};
   const blobsByHash = new Map<string, Buffer>();
   for (const f of files) {
-    const raw = fs.readFileSync(f.absPath);
-    const gz = zlib.gzipSync(raw, { level: 9 });
+    if (!f.data) throw new PublishFirebaseError(`Internal: ${f.webPath} was not read by the scan; re-run publish_plan.`, 500);
+    const gz = zlib.gzipSync(f.data, { level: 9 });
     const hash = crypto.createHash('sha256').update(gz).digest('hex');
     fileMap[f.webPath] = hash;
     blobsByHash.set(hash, gz);
@@ -637,12 +735,26 @@ export interface EmulatorDryRunResult {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Is 127.0.0.1:port free (nothing listens there)? */
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
+  });
+}
+
 /**
- * Dry-run a static app folder against the local Firebase Hosting emulator (`firebase emulators:start --only hosting`)
- * with completely isolated HOME/XDG_CONFIG_HOME. Probes `/` and top web assets, then shuts the emulator down cleanly.
+ * Dry-run the scanned files (exactly the bytes the plan hashed: no app.json, rules or links, nothing changed later)
+ * against the local Firebase Hosting emulator (`firebase emulators:start --only hosting`) with an isolated
+ * HOME/XDG_CONFIG_HOME. Probes `/` and top web assets, then shuts the emulator down cleanly.
+ * dev.6 review (P3): the emulator is the CLI the agent may have installed itself, so with the server and the sessions
+ * split it runs as the session user (asSessionUser), never as the server; it gets a copy of the public bytes only. A
+ * port something else already listens on is refused (never probed: its answer would come back to the assistant), and
+ * the answer at `/` must be the approved index.html.
  */
 export async function dryRunHostingEmulator(opts: {
-  folder: string;
+  files: DeployFileEntry[];
   projectId?: string;
   port: number;
   firebaseBin?: string;
@@ -650,43 +762,54 @@ export async function dryRunHostingEmulator(opts: {
 }): Promise<EmulatorDryRunResult> {
   const bin = opts.firebaseBin || process.env.UPA_FIREBASE_BIN || 'firebase';
   const projectId = opts.projectId && opts.projectId.startsWith('demo-') ? opts.projectId : `demo-${(opts.projectId || 'kriya-dryrun').replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'kriya-dryrun'}`;
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-hosting-emu-'));
-  const cfgDir = path.join(tmp, 'cfg');
-  const pubDir = path.join(tmp, 'public');
-  fs.mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
-  fs.cpSync(path.resolve(opts.folder), pubDir, { recursive: true });
+  const url = `http://127.0.0.1:${opts.port}`;
+  const fail = (error: string): EmulatorDryRunResult => ({ ok: false, url, status: 0, contentType: '', bytes: 0, bodySnippet: '', checks: [], error });
+  const index = opts.files.find((f) => f.webPath === '/index.html');
+  if (!index?.data || opts.files.some((f) => !f.data)) return fail('Internal: the files were not read by the scan; re-run publish_plan.');
+  if (!(await portFree(opts.port))) return fail(`Port ${opts.port} is in use by something else on this machine: pick another emulator_port.`);
 
+  const user = splitUser();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-hosting-emu-'));
+  // The session user reads the public copy and writes only in its own home there (group `agent`, the server's group).
+  const home = path.join(tmp, 'home');
+  const pubDir = path.join(tmp, 'public');
+  fs.mkdirSync(home, { mode: 0o770 });
+  fs.mkdirSync(pubDir, { mode: 0o750 });
+  for (const f of opts.files) {
+    const dest = path.join(pubDir, ...f.webPath.split('/').filter(Boolean));
+    if (!dest.startsWith(pubDir + path.sep)) return fail(`Refused: ${f.webPath}`);
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o750 });
+    fs.writeFileSync(dest, f.data!, { mode: 0o640, flag: 'wx' });
+  }
   const firebaseJson = path.join(tmp, 'firebase.json');
   fs.writeFileSync(
     firebaseJson,
     JSON.stringify({
       hosting: { public: 'public', ignore: ['firebase.json', '**/.*', '**/node_modules/**'] },
-      emulators: {
-        hosting: { host: '127.0.0.1', port: opts.port },
-        ui: { enabled: false },
-      },
+      emulators: { hosting: { host: '127.0.0.1', port: opts.port }, ui: { enabled: false } },
     }),
+    { mode: 0o640 },
   );
+  if (user) {
+    for (const d of [tmp, home, pubDir]) fs.chmodSync(d, d === home ? 0o770 : 0o750);
+  }
 
-  const url = `http://127.0.0.1:${opts.port}`;
   let child: ChildProcess | null = null;
   let logs = '';
-
   try {
-    child = spawn(bin, ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], {
-      cwd: tmp,
-      env: {
-        PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-        HOME: tmp,
-        XDG_CONFIG_HOME: cfgDir,
-        XDG_CACHE_HOME: path.join(tmp, 'cache'),
-        BROWSER: '/bin/false',
-        NO_COLOR: '1',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const env: Record<string, string> = {
+      PATH: process.env.PATH || SYSTEM_PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: path.join(home, '.config'),
+      XDG_CACHE_HOME: path.join(home, '.cache'),
+      BROWSER: '/bin/false',
+      NO_COLOR: '1',
+    };
+    const cmd = asSessionUser(bin, ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], env, user);
+    child = spawn(cmd.file, cmd.args, { cwd: tmp, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout?.on('data', (d) => (logs += String(d)));
     child.stderr?.on('data', (d) => (logs += String(d)));
+    child.once('error', (e) => (logs += `\n${e.message}`));
 
     let exited: number | null = null;
     child.once('exit', (c) => (exited = c ?? 1));
@@ -696,7 +819,7 @@ export async function dryRunHostingEmulator(opts: {
     while (Date.now() < deadline && exited === null) {
       try {
         const r = await fetch(`${url}/`, { signal: AbortSignal.timeout(1500) });
-        if (r.status > 0) {
+        if (r.status > 0 && exited === null) {
           rootRes = r;
           break;
         }
@@ -705,26 +828,19 @@ export async function dryRunHostingEmulator(opts: {
     }
 
     if (!rootRes) {
-      return {
-        ok: false,
-        url,
-        status: 0,
-        contentType: '',
-        bytes: 0,
-        bodySnippet: '',
-        checks: [],
-        error: `Hosting emulator did not answer on ${url}${exited !== null ? ` (exit ${exited})` : ''}: ${logs.slice(-300).trim()}`,
-      };
+      return fail(`Hosting emulator did not answer on ${url}${exited !== null ? ` (exit ${exited})` : ''}: ${logs.slice(-300).trim()}`);
     }
 
     const rootBuf = Buffer.from(await rootRes.arrayBuffer());
     const rootCt = rootRes.headers.get('content-type') || '';
+    if (rootRes.status === 200 && !rootBuf.equals(index.data)) {
+      return fail(`The answer on ${url}/ is not this app's index.html (another server on that port?).`);
+    }
 
-    // Probe up to 5 top-level static files in the folder
-    const probeNames = fs
-      .readdirSync(opts.folder, { withFileTypes: true })
-      .filter((e) => e.isFile() && /\.(html|css|js|mjs|json|svg)$/i.test(e.name))
-      .map((e) => `/${e.name}`)
+    // Probe up to 5 top-level static files of the plan
+    const probeNames = opts.files
+      .map((f) => f.webPath)
+      .filter((p) => /^\/[^/]+\.(html|css|js|mjs|json|svg)$/i.test(p))
       .sort()
       .slice(0, 5);
     const checks: EmulatorDryRunResult['checks'] = [];
@@ -744,16 +860,7 @@ export async function dryRunHostingEmulator(opts: {
       checks,
     };
   } catch (e) {
-    return {
-      ok: false,
-      url,
-      status: 0,
-      contentType: '',
-      bytes: 0,
-      bodySnippet: '',
-      checks: [],
-      error: (e as Error).message,
-    };
+    return fail((e as Error).message);
   } finally {
     if (child && child.exitCode === null) {
       child.kill('SIGTERM');
@@ -763,6 +870,13 @@ export async function dryRunHostingEmulator(opts: {
           if (child && child.exitCode === null) child.kill('SIGKILL');
         }),
       ]);
+    }
+    // What the session user wrote in its home there is its own: it removes that, the server the rest.
+    if (user) {
+      try {
+        const rm = asSessionUser('rm', ['-rf', '--', home], { PATH: SYSTEM_PATH }, user);
+        execFileSync(rm.file, rm.args, { env: rm.env, stdio: 'ignore', timeout: 15_000 });
+      } catch {}
     }
     fs.rmSync(tmp, { recursive: true, force: true });
   }

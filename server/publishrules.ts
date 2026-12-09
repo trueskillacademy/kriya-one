@@ -836,6 +836,87 @@ function stripCommentsPreserveLines(src: string): string {
   return out;
 }
 
+/** Split at a top-level operator (outside parentheses, brackets and strings). */
+function splitTop(expr: string, op: '||' | '&&'): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let cur = '';
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === '\\') {
+        cur += expr[++i] ?? '';
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && expr.startsWith(op, i)) {
+      parts.push(cur.trim());
+      cur = '';
+      i += op.length - 1;
+      continue;
+    }
+    cur += ch;
+  }
+  parts.push(cur.trim());
+  return parts.filter(Boolean);
+}
+
+/** The return expressions of the rules' helper functions, by name (one name may be defined more than once). */
+function helperBodies(clean: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const m of clean.matchAll(/function\s+([A-Za-z_]\w*)\s*\([^)]*\)\s*\{([^{}]*)\}/g)) {
+    const ret = [...m[2]!.matchAll(/return\s+([^;]+);?/g)].map((r) => r[1]!.trim());
+    out.set(m[1]!, [...(out.get(m[1]!) ?? []), ret.length === 1 ? ret[0]! : 'false && __unclear__']);
+  }
+  return out;
+}
+
+/**
+ * dev.6 review (P8): does every way through this condition require a signed-in user? Each top-level "||" branch must
+ * have, among its top-level "&&" parts, one that does: `request.auth != null`, a use of `request.auth.<field>` (it
+ * fails, so denies, when signed out), a parenthesised part that does, or a helper whose every definition does.
+ * Conservative: anything it can't tell counts as open (the deploy is refused and the reason shown).
+ */
+function conditionRequiresAuth(cond: string, helpers: Map<string, string[]>, depth: number): boolean {
+  if (depth > 6) return false;
+  const branches = splitTop(cond, '||');
+  return branches.length > 0 && branches.every((b) => {
+    if (/^\(?\s*false\s*\)?$/.test(b)) return true;
+    return splitTop(b, '&&').some((part) => partRequiresAuth(part, helpers, depth));
+  });
+}
+
+function partRequiresAuth(part: string, helpers: Map<string, string[]>, depth: number): boolean {
+  const p = part.trim();
+  if (/^\(.*\)$/s.test(p) && splitTop(p.slice(1, -1), '||').length >= 1 && balanced(p.slice(1, -1))) return conditionRequiresAuth(p.slice(1, -1), helpers, depth + 1);
+  if (/==\s*null\b|\bnull\s*==/.test(p) && /\brequest\.auth\b/.test(p)) return false;
+  if (/^request\.auth\s*!=\s*null$|^null\s*!=\s*request\.auth$/.test(p)) return true;
+  if (/^!/.test(p)) return false;
+  if (/\brequest\.auth\.[A-Za-z_]/.test(p)) return true;
+  const call = p.match(/^([A-Za-z_]\w*)\s*\(.*\)$/s);
+  if (call) {
+    const defs = helpers.get(call[1]!);
+    return !!defs?.length && defs.every((d) => conditionRequiresAuth(d, helpers, depth + 1));
+  }
+  return false;
+}
+
+function balanced(s: string): boolean {
+  let d = 0;
+  for (const ch of s) {
+    if (ch === '(') d++;
+    else if (ch === ')' && --d < 0) return false;
+  }
+  return d === 0;
+}
+
 const lineAt = (s: string, idx: number) => s.slice(0, idx).split('\n').length;
 
 /**
@@ -866,8 +947,11 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
   }
 
   const scopeStack: Array<{ matchPath: string | null }> = [];
-  const tokens = clean.matchAll(/match\s+((?:[^\s{}\n]|\{[^{}\n]+\})+)\s*\{|allow\s+([^;{}]+?)(?::\s*if\s+([^;{}]+?))?;|\{|\}/g);
+  // dev.6 review (P8): an allow ends at its ";" or, as the rules language allows, at the "}" of its match or where the
+  // next allow begins (before, a missing ";" hid the rule, or the next allow inside this one's condition).
+  const tokens = clean.matchAll(/match\s+((?:[^\s{}\n]|\{[^{}\n]+\})+)\s*\{|\ballow\s+((?:(?!\ballow\b)[^;{}:])+?)(?::\s*if\s+((?:(?!\ballow\b)[^;{}])+?))?\s*(?:;|(?=\})|(?=\ballow\b))|\{|\}/g);
   let sawAnyAllow = false;
+  const helpers = helperBodies(clean);
 
   for (const m of tokens) {
     const full = m[0];
@@ -890,7 +974,11 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
       const verbs = m[2].split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
       const condRaw = m[3];
       const cond = condRaw ? condRaw.replace(/\s+/g, ' ').trim() : null;
-      const inWildcard = scopeStack.some((s) => s.matchPath && /=\*\*\}/.test(s.matchPath));
+      const paths = scopeStack.map((s) => s.matchPath).filter((x): x is string => !!x);
+      const inWildcard = paths.some((mp) => /=\*\*\}/.test(mp));
+      // Every collection: the match under /databases/{database}/documents begins with a variable ("/{collection}/…").
+      const docPaths = paths.filter((mp) => !/^\/databases\//.test(mp));
+      const anyCollection = docPaths.length > 0 && /^\/\{/.test(docPaths[0]!);
       const hasWrite = verbs.some((v) => ['write', 'create', 'update', 'delete'].includes(v));
       const hasRead = verbs.some((v) => ['read', 'get', 'list'].includes(v));
 
@@ -904,12 +992,19 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
         continue;
       }
 
-      const isAlwaysFalse = /^(?:false|!\s*true)$/.test(cond);
+      const isAlwaysFalse = /^(?:false|!\s*true|\(\s*false\s*\))$/.test(cond);
       if (isAlwaysFalse) continue;
 
       const isAlwaysTrue =
         /^(?:true|!\s*false|\(?\s*1\s*==\s*1\s*\)?)$/.test(cond) ||
         /(?:^|\|\|)\s*true\s*(?:\|\||$)/.test(cond);
+      // Some way through the condition that never asks for a signed-in user (each "||" branch must, alone).
+      const openBranch = !conditionRequiresAuth(cond, helpers, 0);
+
+      if (/\brequest\.auth\s*==\s*null\b|\bnull\s*==\s*request\.auth\b/.test(cond)) {
+        errors.push({ line, severity: 'error', code: 'signed-out-allowed', message: `\`allow ${m[2].trim()}: if ${cond}\` lets signed-out visitors in (request.auth == null). Require \`request.auth != null\`.` });
+        continue;
+      }
 
       if (isAlwaysTrue && hasWrite) {
         errors.push({
@@ -920,21 +1015,21 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
         });
         continue;
       }
-      if (isAlwaysTrue && hasRead && inWildcard) {
+      if (openBranch && hasRead && (inWildcard || anyCollection)) {
         errors.push({
           line,
           severity: 'error',
           code: 'open-wildcard-read',
-          message: `Open wildcard read (\`allow ${m[2].trim()}: if ${cond}\` inside a \`=**\` match) exposes every document in Firestore to anyone on the internet.`,
+          message: `Open read (\`allow ${m[2].trim()}: if ${cond}\` on ${inWildcard ? 'a `=**` match' : 'every collection'}) exposes documents to anyone on the internet. Require \`request.auth != null\` on every branch.`,
         });
         continue;
       }
-      if (isAlwaysTrue && hasRead) {
+      if (openBranch && hasRead) {
         warnings.push({
           line,
           severity: 'warning',
           code: 'public-read-collection',
-          message: `Public read rule on a specific collection (\`allow ${m[2].trim()}: if true\`). Confirm this collection is intentionally public.`,
+          message: `Public read rule on a specific collection (\`allow ${m[2].trim()}: if ${cond}\`). Confirm this collection is intentionally public.`,
         });
       }
 
@@ -948,20 +1043,13 @@ export function checkFirestoreRules(rawSource: string): RulesCheckResult {
         continue;
       }
 
-      if (hasWrite && !/\brequest\.auth\b/.test(cond)) {
-        const fnCalls = [...cond.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].map((x) => x[1]!);
-        const helperUsesAuth = fnCalls.some((fn) => {
-          const def = clean.match(new RegExp(`function\\s+${fn}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*?)\\}`));
-          return !!def && /\brequest\.auth\b/.test(def[1]!);
+      if (hasWrite && openBranch) {
+        errors.push({
+          line,
+          severity: 'error',
+          code: 'unauthenticated-write',
+          message: `Write rule (\`allow ${m[2].trim()}: if ${cond}\`) does not check \`request.auth\` on every branch. Require Google sign-in before writing data.`,
         });
-        if (!helperUsesAuth) {
-          errors.push({
-            line,
-            severity: 'error',
-            code: 'unauthenticated-write',
-            message: `Write rule (\`allow ${m[2].trim()}: if ${cond}\`) does not check \`request.auth\`. Require Google sign-in before writing data.`,
-          });
-        }
       }
     }
   }
