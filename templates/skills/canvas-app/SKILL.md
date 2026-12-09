@@ -13,6 +13,12 @@ A user builds many different apps — some stay private as a personal Kriya tool
 
 ## 0. Analyse the description & run the New App Wizard (one flow)
 
+**A tool or a page, first.** A one-off view (a report, a chart, a preview, a mock-up, a page to look at once) is a
+**canvas page**: the folder in section 1 and `canvas_show`, no wizard. An app the user will keep using (a CRM, an
+expense tracker, a habit log, anything with its own data they come back to) goes through the wizard below, which
+offers keeping it as a **Kriya tool** (Build path B) or putting it online. Not sure which of the two they mean? Ask
+once: "Do you want this as a tool you'll keep using, or a one-time page?" Files left from an earlier try don't decide it.
+
 Whenever the user asks to build an app, tracker, calculator, form, list, dashboard, or tool (unless they explicitly asked for a quick one-off chart/report/preview to look at once):
 
 1. **Analyse the description first to decide the data layer** (and always show a short plain-English **"why"** to the user):
