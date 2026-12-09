@@ -33,7 +33,7 @@ case "$1 $2" in
   scopes="'gist', 'read:org', 'repo'"
   prev=""
   for a in "$@"; do [ "$prev" = --scopes ] && scopes="'gist', 'read:org', 'repo', '$a'"; prev="$a"; done
-  trap 'echo "killed" >>"$ctl/calls.log"; exit 143' TERM INT
+  trap 'echo "killed" >>"$ctl/calls.log"; exit 143' TERM INT HUP
   printf '\n! First copy your one-time code: %s\n' "WDJB-MJHT" >&2
   if [ "$(cat "$ctl/mode" 2>/dev/null)" = enter ]; then
     printf 'Press Enter to open github.com in your browser... ' >&2

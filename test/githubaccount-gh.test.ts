@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
-import { fakeGithub } from './fake-github.ts';
+import { CLIENT_ID, fakeGithub } from './fake-github.ts';
 import { tmpDir } from './harness.ts';
 
 // GH2 · Settings → Accounts → GitHub signs in with GitHub CLI's own login (server/githubaccount.ts), not an app of
@@ -251,14 +251,14 @@ test('the agent never sees it: not a session secret, not in its environment, beh
 
 test('an organisation’s own GitHub App (its Client ID in Settings) instead of GitHub CLI; removing it goes back', async () => {
   await assert.rejects(async () => acct.setOrgApp({ clientId: 'not a client id!' }), (e: any) => e.status === 400);
-  const v = acct.setOrgApp({ clientId: 'Iv23liAcmeOrgApp01', app: 'acme-kriya' });
+  const v = acct.setOrgApp({ clientId: CLIENT_ID, app: 'acme-kriya' });
   assert.equal(v.method, 'app');
-  assert.deepEqual(v.org, { clientId: 'Iv23liAcmeOrgApp01', app: 'acme-kriya' });
+  assert.deepEqual(v.org, { clientId: CLIENT_ID, app: 'acme-kriya' });
   assert.equal(v.manageUrl, 'https://github.com/apps/acme-kriya/installations/new');
   github.polls.push('token');
   const w = await acct.start();
   assert.equal(w.state, 'waiting');
-  assert.equal(github.calls.find((c) => c.path === '/login/device/code')?.body.client_id, 'Iv23liAcmeOrgApp01');
+  assert.equal(github.calls.find((c) => c.path === '/login/device/code')?.body.client_id, CLIENT_ID);
   await until(() => acct.view().state === 'signed-in', 'signed in with the org app');
   assert.equal(acct.view().account?.kind, 'app');
   assert.throws(() => acct.setOrgApp({ clientId: '' }), (e: any) => e.status === 409, 'sign out first');
