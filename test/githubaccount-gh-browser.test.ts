@@ -134,7 +134,7 @@ test('GitHub CLI by default: signed out, the code with Copy, Open GitHub and a Q
   const dark = await page(true);
   const text = (await card(p).textContent())!;
   assert.match(text, /Not signed in/);
-  assert.match(text, /Signs in with GitHub CLI \(GitHub’s own app\)\. Kriya keeps the sign-in on this server; the assistant never sees it\./);
+  assert.match(text, /Signs in with GitHub CLI \(GitHub’s own app\)\. Kriya keeps the sign-in on this server\. The assistant can use git and gh with it; it never sees the token\./);
   assert.match(text, /Fewer permissions/);
   assert.doesNotMatch(text, /isn’t set up/, 'no “not set up yet” state');
   await shot(p, 'gh2-1-signed-out-light');
