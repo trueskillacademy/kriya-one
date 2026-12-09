@@ -53,6 +53,8 @@ type GuardPolicy struct {
 	Network string   `json:"network,omitempty"`
 	Hosts   []string `json:"hosts,omitempty"`
 	Docker  bool     `json:"docker,omitempty"`
+	// GH2: Kriya's GitHub sign-in for the job's git and gh, and the machine's switch for its own gh login (gitcred.go).
+	Github *GuardGithub `json:"github,omitempty"`
 }
 
 // guardPlan: the resolved policy for one job, read by `kriya-host guard`.
@@ -80,6 +82,10 @@ type guardPlan struct {
 	Exe        string `json:"exe"`
 	// Landlock's ABI on this kernel (0: none).
 	ABI int `json:"abi,omitempty"`
+	// GH2 (gitcred.go): the GitHub sign-in's settings, and Kriya Host's config file (the guard reads this machine's
+	// link from it to ask Kriya One; the path only, never the key).
+	Github *GuardGithub `json:"github,omitempty"`
+	Config string       `json:"config,omitempty"`
 	// Where this plan was read from (the inner process reads it again; not in the file).
 	path string
 }
@@ -416,9 +422,14 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	if f := claudeTokenFile(c); f != "" {
 		own = append(own, f)
 	}
-	blocked := withReal(dedupe(append(alwaysBlocked(), own...)))
+	all := alwaysBlocked()
+	// GH2: "Let host workers use this machine's own GitHub login" (off by default): gh's sign-in folder only.
+	if pol.Github != nil && pol.Github.OwnLogin {
+		all = without(all, expandAll([]string{"~/.config/gh"})...)
+	}
+	blocked := withReal(dedupe(append(all, own...)))
 	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Blocked: blocked,
-		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp")}
+		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp"), Github: pol.Github, Config: cfgPath()}
 	if err := os.MkdirAll(pl.Tmp, 0o700); err != nil {
 		return nil, err
 	}
@@ -642,6 +653,22 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 			env = append(env, "DOCKER_HOST=tcp://127.0.0.1:"+p, "KRIYA_GUARD_DOCKER_PORT="+p)
 		} else {
 			env = append(env, "DOCKER_HOST=unix://"+pl.DockerSock)
+		}
+	}
+	// GH2: the GitHub sign-in's helper, gh wrapper and broker (gitcred.go); nothing when the server didn't ask.
+	if pl.Github != nil && (pl.Github.Kriya || pl.Github.OwnLogin) {
+		bin := filepath.Join(filepath.Dir(pl.Tmp), "kriya-bin")
+		addr, key := "", ""
+		if pl.Github.Kriya {
+			if b, err := startGitCredBroker(pl); err == nil {
+				defer b.Close()
+				addr, key = b.addr(), b.key
+			} else {
+				guardLog(pl.Log, map[string]any{"event": "github.credential", "ok": false, "why": err.Error()})
+			}
+		}
+		if err := ghWrapperDir(bin, pl.Exe); err == nil {
+			env = gitCredJobEnv(env, pl.Exe, addr, key, bin, pl.Github.OwnLogin, realGhPath(envMap(env)["PATH"], pl.Exe))
 		}
 	}
 	cmd, err := guardCommand(pl, argv, env)
