@@ -694,11 +694,19 @@ For services on the internet, pick a **Webhook address**:
 ## Open Kriya from other devices (HTTPS)
 
 On this machine `http://localhost:8810` is all you need: browsers treat localhost as secure, so the microphone works.
-A phone or another computer needs HTTPS. ⋯ → Kriya One settings → Devices → **Open Kriya from other devices** picks
-one (**Only this computer**, **My devices, through Tailscale**, **My home or office network (own certificate)**,
-**Anywhere, with my own domain**), then on the host
-`sh deploy/one/reach.sh --name <name> https on` does it (or at install: `install.sh --https tailscale` or
-`--https local[:<address>]`):
+A phone or another computer needs HTTPS. In **Settings → Devices → Open Kriya from other devices**, click **Turn on
+phone access** (when Kriya Host is joined on this computer, no Terminal is needed: it checks Tailscale, guides you
+through the one-time **MagicDNS** + **Enable HTTPS** switch in Tailscale DNS settings, and shows the HTTPS address and
+a QR code). You can also click **Turn on phone access** in the **Kriya One Server** control app, or run one command on
+the host (keeps your settings, sign-in and chats):
+
+```sh
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <name> --https tailscale
+```
+
+Other modes on the card (**Only this computer**, **My home or office network (own certificate)**, **Anywhere, with my
+own domain**) also apply through `--https local[:<address>]`, `--https domain`, or `--https off` (or `kriya-one https
+on|off`):
 
 | | Address | Devices |
 |---|---|---|

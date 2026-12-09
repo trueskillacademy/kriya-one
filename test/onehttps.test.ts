@@ -43,6 +43,7 @@ async function start() {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KRIYA_MODE: 'one',
+    KRIYA_ONE_NAME: 'secure',
     KRIYA_ONE_SETUP_CODE: CODE,
     KRIYA_ONE_URL: `http://localhost:${PORT}`,
     KRIYA_ONE_CLOUDFLARE_API: CF,
@@ -248,4 +249,93 @@ test('reach.sh https on (tailscale): tailscale serve for the panel and its canva
   assert.deepEqual(web(), { 15185: 'http://127.0.0.1:5185', 17777: `http://127.0.0.1:${PORT}` });
   assert.ok(!fs.existsSync(path.join(ROOT, 'config', 'kriya-one', 'secure.serve')));
   assert.equal((await api('/api/one/state')).body.https.url, null);
+});
+
+test('OD1: view() and /trust give the real install.sh command with this instance name (never deploy/one/reach.sh)', async () => {
+  assert.equal((await api('/api/one/https', { mode: 'tailscale' })).status, 200);
+  const v = (await api('/api/one/state')).body.https;
+  assert.equal(v.instanceName, 'secure');
+  assert.equal(v.command, 'curl -fsSL https://getkriya.in/install.sh | sh -s -- --name secure --https tailscale');
+  assert.equal(v.tailscaleCommand, 'curl -fsSL https://getkriya.in/install.sh | sh -s -- --name secure --https tailscale');
+  assert.doesNotMatch(v.command, /deploy\/one\/reach\.sh/);
+  assert.equal((await api('/api/one/https', { mode: 'local', host: 'kriya.test' })).status, 200);
+  const vLocal = (await api('/api/one/state')).body.https;
+  assert.equal(vLocal.command, 'curl -fsSL https://getkriya.in/install.sh | sh -s -- --name secure --https local:kriya.test');
+  const trustHtml = await (await fetch(`${BASE}/trust`)).text();
+  assert.doesNotMatch(trustHtml, /deploy\/one\/reach\.sh/);
+});
+
+test('OD1: POST /api/one/https/phone turns phone access on/off via Kriya Host (tsserve) and guides through Tailscale DNS', async () => {
+  assert.equal((await api('/api/one/https', { mode: 'off' })).status, 200);
+  // No machine joined yet → structured no_host response with the real command (instance's own name).
+  let r = await api('/api/one/https/phone', { action: 'on' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, false);
+  assert.equal(r.body.result.state, 'no_host');
+  assert.equal(r.body.result.command, 'curl -fsSL https://getkriya.in/install.sh | sh -s -- --name secure --https tailscale');
+
+  // Join a fake Kriya Host on this machine over the real /host/connect WebSocket.
+  const jc = await api('/api/one/machines/join-code', { label: 'my-mac', base: BASE });
+  assert.equal(jc.status, 201, JSON.stringify(jc.body));
+  const info = { hostname: 'my-mac', os: 'darwin', arch: 'arm64', version: '0.4.17', url: BASE, root: path.join(ROOT, 'host-root') };
+  const joined = (await (await fetch(`${BASE}/host/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: jc.body.code, name: 'my-mac', info }) })).json()) as any;
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/host/connect`, { headers: { authorization: `Bearer ${joined.key}` } } as any);
+  await new Promise<void>((resolve, reject) => ((ws.onopen = () => resolve()), (ws.onerror = () => reject(new Error('ws refused')))));
+  ws.send(JSON.stringify({ t: 'hello', info, caps: { cpus: 8, docker: true, gpus: [], jobs: ['claude'], tmux: true } }));
+  let mode: 'needs_https_certs' | 'ready' | 'on' = 'needs_https_certs';
+  const calls: { op: string; args: any }[] = [];
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(String(ev.data));
+    if (m.t !== 'call') return;
+    calls.push({ op: m.op, args: m.args });
+    let result: any = { ok: false, state: 'error' };
+    if (m.op === 'tsserve') {
+      if (m.args.action === 'phone_on') {
+        if (mode === 'needs_https_certs') {
+          result = { ok: false, state: 'needs_https_certs', dnsName: 'my-mac.tail1234.ts.net', magicDns: false, certDomains: [], adminUrl: 'https://login.tailscale.com/admin/dns' };
+        } else {
+          mode = 'on';
+          result = { ok: true, state: 'on', dnsName: 'my-mac.tail1234.ts.net', httpsPort: PORT + 10000, canvasHttpsPort: PORT + 10100, url: `https://my-mac.tail1234.ts.net:${PORT + 10000}` };
+        }
+      } else if (m.args.action === 'phone_off') {
+        mode = 'ready';
+        result = { ok: true, state: 'off' };
+      }
+    }
+    ws.send(JSON.stringify({ t: 'result', id: m.id, ok: true, result }));
+  };
+  // Wait for machine to register as online.
+  for (let i = 0; i < 30; i++) {
+    const st = await api('/api/one/state');
+    if (st.body.https.canTurnOn) break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+
+  // First click: Tailscale needs MagicDNS + HTTPS Certificates switch.
+  r = await api('/api/one/https/phone', { action: 'on' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, false);
+  assert.equal(r.body.result.state, 'needs_https_certs');
+  assert.equal(r.body.result.adminUrl, 'https://login.tailscale.com/admin/dns');
+  assert.equal(r.body.state.https.mode, 'off', 'mode stays off until serve succeeds');
+
+  // User flips the switch and tries again: succeeds, saves mode=tailscale and reach-host.json!
+  mode = 'ready';
+  r = await api('/api/one/https/phone', { action: 'on' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, true);
+  assert.equal(r.body.result.state, 'on');
+  assert.equal(r.body.result.url, `https://my-mac.tail1234.ts.net:${PORT + 10000}`);
+  assert.equal(r.body.state.https.mode, 'tailscale');
+  assert.equal(r.body.state.https.url, `https://my-mac.tail1234.ts.net:${PORT + 10000}`);
+  assert.equal(calls.some((c) => c.op === 'tsserve' && c.args.action === 'phone_on' && c.args.port === PORT), true);
+
+  // Turn off: removes serve entry and switches mode back to off.
+  r = await api('/api/one/https/phone', { action: 'off' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.ok, true);
+  assert.equal(r.body.result.state, 'off');
+  assert.equal(r.body.state.https.mode, 'off');
+  assert.equal(r.body.state.https.url, null);
+  ws.close();
 });

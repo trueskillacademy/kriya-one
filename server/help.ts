@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import { config, paths } from './config.ts';
-import { renderHelp } from './brand.ts';
+import { instance, renderHelp } from './brand.ts';
 import { pageCsp } from './panelauth.ts';
 import { atomicWrite } from './store.ts';
 import { excerpt, helpEntries, helpHighlighted, markHelpSeen, parseGuide, searchHelp } from '../web/help/helplib.js';
@@ -63,13 +63,14 @@ export function lookup(query: string | undefined, limit = 3) {
       hint: 'Link the section in your reply as a Markdown link, e.g. [Memory](/help#memory): the panel opens it in Help.',
     };
   }
+  const instName = instance().name;
   const hits = searchHelp(helpEntries(STEPS, secs), query, limit);
   return {
     results: hits.map((h) => ({
       kind: h.kind === 'step' ? `Getting started, step ${h.n}` : 'All features guide',
       title: h.title,
       link: link(h.id),
-      excerpt: excerpt(h.kind === 'step' ? h.text : (secs.find((s) => s.id === h.id)?.body ?? h.text), query),
+      excerpt: excerpt(h.kind === 'step' ? h.text : (secs.find((s) => s.id === h.id)?.body ?? h.text), query).replaceAll('<instance>', instName),
     })),
     hint: hits.length ? 'Answer in a line or two and link the best section as a Markdown link, e.g. [Memory](/help#memory): the panel opens it in Help.' : 'Nothing in the help matches: answer from what you know, and link /help (Getting started) if it helps.',
   };
@@ -78,12 +79,11 @@ export function lookup(query: string | undefined, limit = 3) {
 /** Kriya One: the master's lines about the in-app Help (master.ts, its CLAUDE.md). */
 export function helpSection(): string {
   if (config.mode !== 'one') return '';
+  const name = instance().name;
   return `
 ## Help (Kriya One)
 
-When the user asks how to do something in Kriya itself ("where is my memory?", "how do I add a skill?"), call
-\`help_lookup({query})\`, answer in a line or two and link the best section, e.g. [Memory](/help#memory) (the panel opens
-it in Help; \`open: true\` opens it on their screen now).
+Instance \`${name}\`: pass \`--name ${name}\` (not display name; no repo paths). Phone: Settings → Devices → Open Kriya from other devices, or \`curl -fsSL https://getkriya.in/install.sh | sh -s -- --name ${name} --https tailscale\`. How-tos: \`help_lookup\`, link [Topic](/help#id).
 `;
 }
 

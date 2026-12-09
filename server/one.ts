@@ -1644,6 +1644,18 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw e;
       }
     }
+    if (p === '/api/one/https/phone' && method === 'POST') {
+      try {
+        const b = await ctx.readJson(req);
+        const action = b?.action === 'off' ? 'off' : b?.action === 'check' ? 'check' : 'on';
+        const result = await https.phoneAccess(action, { machineId: typeof b?.machineId === 'string' ? b.machineId : undefined });
+        applyHttps();
+        return ctx.json(res, 200, { result, state: await view() }), true;
+      } catch (e) {
+        if (e instanceof https.HttpsError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
     if (p === '/api/one/hooks' && method === 'POST') {
       try {
         return hooks.setConf(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
