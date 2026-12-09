@@ -37,7 +37,8 @@ A module imports only from modules to its **left** (and from the shared modules 
 | [`cards/voice.js`](cards/voice.js) | `voiceCard`; inside: `voiceServers` (the speech servers' picker). The browser's choices are `web/onevoice.js` | core, state, live, ui |
 | [`cards/vocab.js`](cards/vocab.js) | `vocabCard` | core, state, live, ui |
 | [`cards/services.js`](cards/services.js) | `servicesCard`, `localModelsCard`; the `<style id="one-services-css">` block | core, state, live, ui |
-| [`cards/phone.js`](cards/phone.js) | `phoneCard` (the pairing state, the QR code: `qrSvg`, `when`) | core, state, live, ui |
+| [`cards/phone.js`](cards/phone.js) | `phoneCard` (the pairing state, the QR code: `qrSvg`, `qrLib`, also used by Accounts → GitHub; `when`) | core, state, live, ui |
+| [`cards/accounts.js`](cards/accounts.js) | `githubCard` (Accounts → GitHub, GH1: Sign in to GitHub with a code and github.com/login/device, the account, its repositories, Sign out) | core, state, live, ui, cards/phone |
 | [`cards/telegram.js`](cards/telegram.js) | `telegramCard` (the BotFather steps and the token form, the pairing link, the bot's state, on/off, Test, Unpair, Remove) | core, state, live, ui |
 | [`cards/desktop.js`](cards/desktop.js) | `desktopCard` (the install prompt; an installed app reports in through `../appinstall.js`), `legacyDesktopPairing`, `thisDeviceCard` | core, live, ui |
 | [`cards/machines.js`](cards/machines.js) | `machinesCard` (fills `M`) | core, state, live, ui |

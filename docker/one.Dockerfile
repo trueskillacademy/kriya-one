@@ -127,6 +127,19 @@ RUN set -e; \
     grep -qx /opt/upa/jail/bin/bash /etc/shells || echo /opt/upa/jail/bin/bash >> /etc/shells; \
     usermod -s /opt/upa/jail/bin/bash agent; \
     /opt/upa/jail/kriya-jail status
+# GH1 · Settings → Accounts → GitHub (jail/gitcred.go, docs/kriya-one/GITHUB.md): git asks Kriya's sign-in first for
+# https://github.com (git-credential-kriya: the jail's parent checks it is git's https transport asking, then asks the
+# server), then gh's helper as before (a GH_TOKEN the user passed to commands). /usr/local/bin/gh (before /usr/bin in
+# PATH) gives gh's API commands the same sign-in; outside a session's command it is the real gh, untouched.
+RUN set -e; \
+    ln -sfn ../kriya-jail /opt/upa/jail/bin/git-credential-kriya; \
+    ln -sfn /opt/upa/jail/kriya-jail /usr/local/bin/gh; \
+    git config --system --unset-all credential.https://github.com.helper || true; \
+    git config --system credential.https://github.com.helper ''; \
+    git config --system --add credential.https://github.com.helper /opt/upa/jail/bin/git-credential-kriya; \
+    git config --system --add credential.https://github.com.helper '!/usr/bin/gh auth git-credential'; \
+    test -x /usr/lib/git-core/git-remote-http; \
+    [ "$(git config --system --get-all credential.https://github.com.helper | sed -n 2p)" = /opt/upa/jail/bin/git-credential-kriya ]
 
 # R23: the steps above ran npm and codex as root with HOME=/home/agent, leaving root-owned ~/.npm and ~/.codex in the
 # image's home (npm then fails in a container started without a /home/agent volume). The home is agent's.

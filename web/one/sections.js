@@ -2,6 +2,7 @@
 // #settings/<category>/<card>). The one module that imports every card.
 import { M, S } from './state.js';
 import { appearanceCard } from './cards/appearance.js';
+import { githubCard } from './cards/accounts.js';
 import { brandCard } from './cards/brand.js';
 import { coachCard, coachPacksCard } from './cards/coach.js';
 import { themeOf } from '../themeprefs.js';
@@ -98,6 +99,15 @@ export const SECTIONS = [
     cards: [
       { key: 'coach', title: 'Meeting Coach', words: 'meeting coach therapist therapy session nudges mac macbook pair pairing code sessions note retention transcript de-identified revoke', make: coachCard },
       { key: 'coach-packs', title: 'Context packs', words: 'context pack techniques documents pdf markdown socratic questioning reflective listening grounding coach', make: coachPacksCard },
+    ],
+  },
+  {
+    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code. GitHub now; the engines per machine join
+    // it later (EN3 / b5-en23-engines), one card each.
+    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub so the assistant can put your projects there.',
+    hint: () => (S.github?.account ? `GitHub: @${S.github.account.login}${S.github.state === 'expired' ? ' (sign in again)' : ''}` : 'GitHub: not signed in'),
+    cards: [
+      { key: 'github', title: 'GitHub', words: 'github git push gh pull request repository repositories repo sign in login device code link account token oauth app accounts', make: githubCard },
     ],
   },
   {
