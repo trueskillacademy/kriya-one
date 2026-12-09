@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**0.4.17-dev.2** (dev build, 2026-12-09; not published). 0.4.17-dev.1 plus the re-cut 0.4.16's security fix: VS Code in
+the browser carries **tar 8.1.5** (CVE-2026-140118, CVE-2026-140119; npm's own copy stays 7.5.24, see 0.4.16), and the
+LICENSES-IN-IMAGE rows for the Ubuntu updates of that build.
+
 **0.4.17-dev.1** (dev build, 2026-12-08; not published). 0.4.16 plus the **Meeting Coach** (MC1): a Mac app pairs
 with a 6-digit code (Settings → Meeting Coach → Pair a Mac) and gets a coach device token that opens only
 `/api/coach/ws`; during a session it sends de-identified lines and a long-running coach worker answers with up to 3
