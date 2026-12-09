@@ -301,6 +301,8 @@ export type Joined = {
   // HS1: the guard's settings for host workers there (guard.ts). Written at join; a record from before the guard has
   // none and is migrated to "guard pending" when loaded (migrateGuard).
   guard?: GuardSettings;
+  /** GH2: "Let host workers use this machine's own GitHub login" (off by default): the guard shows them ~/.config/gh. */
+  githubOwnLogin?: boolean;
 };
 
 type Code = { hash: string; label: string; owner: string; users: string[]; createdAt: string; expiresAt: string; usedAt: string | null; machine: string | null };
@@ -551,6 +553,7 @@ export function view(m: Joined, jobs = 0) {
     info: m.info,
     caps: m.caps,
     sudo: m.sudo,
+    githubOwnLogin: m.githubOwnLogin === true,
     jobs,
     ready: readiness(m),
     claudeCode: claudeCodeView(m.caps),
@@ -953,6 +956,15 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     sendJson(res, r.status, r.body);
     return true;
   }
+  // GH2: a host worker's git or gh asks for Kriya's GitHub sign-in (host/gitcred.go: the job's guard, with this
+  // machine's key, after its own checks of who is asking). The answer is for that one git process; never kept there.
+  if (p === '/host/git-credential' && method === 'POST') {
+    const mk = machineForKey(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+    if (!mk) throw new HostError('unknown or revoked machine key', 401);
+    const r = await gitCredentialHook(mk, await readBody(req, 4096));
+    sendJson(res, r.status, r.body);
+    return true;
+  }
   m = p.match(/^\/host\/files\/([\w-]{20,64})$/);
   if (m) return await filesRoute(req, res, m[1]!, method), true;
   if (p === '/host/connect') throw new HostError('this is a WebSocket endpoint', 426);
@@ -969,6 +981,7 @@ export function update(actor: User | 'cli', id: string, b: any) {
   if (Array.isArray(b.users)) (m.users = b.users.map(String).filter((u: string) => !!users.byId(u)).slice(0, 200)), fields.push('users');
   if (typeof b.sudo === 'boolean') (m.sudo = b.sudo), fields.push('sudo');
   // HS1: the guard's settings (checked by guard.ts; throws on a bad folder).
+  if (typeof b.githubOwnLogin === 'boolean') (m.githubOwnLogin = b.githubOwnLogin), fields.push('githubOwnLogin');
   if (b.guard && typeof b.guard === 'object') {
     try {
       m.guard = applyGuard(cleanGuard(m.guard), b.guard);
@@ -978,7 +991,7 @@ export function update(actor: User | 'cli', id: string, b: any) {
     fields.push('guard');
   }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('githubOwnLogin') ? { githubOwnLogin: m.githubOwnLogin } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
 }
@@ -1047,6 +1060,13 @@ export async function updateHost(actor: User | 'cli', id: string) {
 // update check install.sh polls (/host/update-check/<token>: the token is the only key; it reveals one update's state).
 type CheckAnswer = { status: number; body: unknown };
 let helloHook: (m: Joined) => void = () => {};
+/** GH2: Kriya One's GitHub sign-in for a host worker (onehosts.ts sets it); none: "not signed in". */
+type CredAnswer = { status: number; body: { username?: string; password?: string; error?: string } };
+let gitCredentialHook: (m: Joined, body: any) => Promise<CredAnswer> = async () => ({ status: 404, body: { error: 'not signed in (no GitHub sign-in here)' } });
+export function setGitCredentialHook(fn: typeof gitCredentialHook) {
+  gitCredentialHook = fn;
+}
+
 let updateCheckHook: (token: string, method: string, body: any) => Promise<CheckAnswer> = async () => ({ status: 404, body: { error: 'not found' } });
 export function setUpdateHooks(fns: { hello: typeof helloHook; check: typeof updateCheckHook }) {
   helloHook = fns.hello;
