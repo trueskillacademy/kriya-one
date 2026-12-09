@@ -502,6 +502,10 @@ your approvals as before. The sign-in stays on this machine and the assistant ne
 and cancels it on GitHub. A `GH_TOKEN` you let commands use (Secrets, below) comes first; a `gh auth login` you run
 yourself in the Developer terminal stays that terminal's own.
 
+**AI engines on your machines**: for each machine joined with Kriya Host, whether Claude Code, Codex and Antigravity
+are signed in. **Sign in** shows the engine's own sign-in link and a QR code (Codex: a code to type there; Claude Code
+and Antigravity: a code to paste back). The sign-in stays on that machine; install an engine in Devices → Machines.
+
 ### Security and logins
 
 - **Password**: change your sign-in password.

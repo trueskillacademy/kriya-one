@@ -46,7 +46,7 @@ const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'coac
 // (0.4.14 GX: Code graph savings, in Assistant after Engines.)
 // (0.4.17 DEVTERM: Developer terminal, in Code & files after VS Code.)
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts', 'AI engines on your machines': 'accounts' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>
@@ -544,7 +544,7 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/work/skills`);
   await p.waitForSelector('#skills li[data-skill=video-maker]');
-  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'canvas-app', 'video-maker', 'write-a-skill']);
+  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'video-maker', 'write-a-skill']);
   const row = '#skills li[data-skill=video-maker]';
   assert.match((await p.textContent(row))!, /video-maker\s*learned.*Bright Path Academy.*Updated (28 Nov|Nov 28), 2026|Updated 28 Nov 2026/s);
   assert.match((await p.textContent('#skills li[data-skill=write-a-skill]'))!, /built in/);

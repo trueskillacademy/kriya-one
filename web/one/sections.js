@@ -2,7 +2,7 @@
 // #settings/<category>/<card>). The one module that imports every card.
 import { M, S } from './state.js';
 import { appearanceCard } from './cards/appearance.js';
-import { githubCard } from './cards/accounts.js';
+import { engineAccountsCard, githubCard } from './cards/accounts.js';
 import { brandCard } from './cards/brand.js';
 import { coachCard, coachPacksCard } from './cards/coach.js';
 import { themeOf } from '../themeprefs.js';
@@ -103,12 +103,13 @@ export const SECTIONS = [
     ],
   },
   {
-    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code. GitHub now; the engines per machine join
-    // it later (EN3 / b5-en23-engines), one card each.
-    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub so the assistant can put your projects there.',
+    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code: GitHub, and (dev.5, EN3) the AI engines
+    // on each joined machine.
+    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub, and to the AI engines on your machines.',
     hint: () => (S.github?.account ? `GitHub: @${S.github.account.login}${S.github.state === 'expired' ? ' (sign in again)' : ''}` : 'GitHub: not signed in'),
     cards: [
       { key: 'github', title: 'GitHub', words: 'github git push gh pull request repository repositories repo sign in login device code link account token oauth app accounts', make: githubCard },
+      { key: 'engine-accounts', title: 'AI engines on your machines', words: 'engine engines claude code codex antigravity agy sign in login account accounts machine machines kriya host oauth device code', make: engineAccountsCard },
     ],
   },
   {

@@ -266,6 +266,7 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #github .gh-steps li > .row { margin-block: 6px; align-items: center; }
 #github .gh-open .qr { width: 132px; height: 132px; }
 #github .devcode { margin: 0; }
+#engine-accounts .eng-acc-machine h3 { display: flex; align-items: center; gap: 8px; font-size: 1rem; margin: 14px 0 8px; }
 
 /* EN1 · Engines → Open source (cards/ossengines.js): open-source engines = a harness × a model endpoint. From the
    clickable mockup (job en1-engines/mockup), brand tokens only. */

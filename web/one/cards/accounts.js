@@ -1,16 +1,17 @@
 // Kriya One → Settings → Accounts → GitHub (GH1, server/githubaccount.ts, docs/kriya-one/GITHUB.md).
-import { confirm } from '../../kit/kit.js';
+import { button, chip, confirm, statusDot } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { S } from '../state.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { qrLib, qrSvg } from './phone.js';
+import { canHostSignIn, openMachineSignin, signinPanelEl, SIGNIN_ENGINES } from './machinesignin.js';
 
 // "Sign in to GitHub" with a link and a code (GitHub's device flow): the card shows GitHub's page and a short code;
 // the user types the code there, picks the repositories, and the card sees the sign-in finish by itself (it asks every
 // 2 s while a code waits). Signed in: the account, the repositories or scopes, when it renews, when it was last used,
 // Choose repositories, Sign out (revoked at GitHub). The token never reaches this page. Patched in place
-// (web/kit/live.js). The Accounts page will also list the engines per machine (b5-en23-engines): one card each.
+// (web/kit/live.js). The engines per machine (EN3) are the card after it, engineAccountsCard.
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -126,4 +127,81 @@ export function githubCard() {
   let round = 0;
   every($card, 2000, () => (S.github?.state === 'waiting' || ++round % 15 === 0 ? refresh() : null));
   return live($card, () => JSON.stringify(S.github) !== shown && draw());
+}
+
+// dev.5: Settings → Accounts → AI engines on your machines (EN3 joined to GH1). For each machine joined with Kriya
+// Host: Claude Code, Codex and Antigravity, signed in or not, and the same inline "Sign in" (a link and a code,
+// machinesignin.js) as Devices → Machines → the machine → Harnesses. The sign-in stays in the engine's own store on
+// that machine. Installing an engine stays in Devices → Machines.
+export function engineAccountsCard() {
+  const $card = h('div', { class: 'card', id: 'engine-accounts' });
+  const $m = msg();
+  let M = null;
+  let shown = '';
+  const tell = (text, kind) => say($m, text, kind);
+  const refresh = async () => {
+    try {
+      M = await api('/api/one/machines');
+    } catch (err) {
+      say($m, err.message, 'err');
+      return;
+    }
+    const now = JSON.stringify(M?.machines ?? []);
+    if (now !== shown) draw();
+  };
+  const engineRow = (mc, x) => {
+    const signBtn = x?.installed && x.signedIn !== true
+      ? button({
+          label: 'Sign in',
+          size: 'sm',
+          variant: 'primary',
+          icon: 'external-link',
+          disabled: !mc.online,
+          title: mc.online ? `Sign in to ${x.label} on ${mc.label}` : `${mc.label} is offline`,
+          attrs: { name: 'account-signin', 'data-signin-engine': x.id, 'aria-label': `Sign in to ${x.label} on ${mc.label}` },
+          onClick: () => {
+            openMachineSignin(mc, x, { refresh, tell });
+            draw();
+          },
+        })
+      : null;
+    const state = !x?.installed
+      ? h('span', { class: 'muted small' }, 'Not installed (Devices → Machines)')
+      : x.signedIn === true
+        ? chip('Signed in', 'ok', { dot: true })
+        : x.signedIn === false
+          ? chip('Not signed in', 'warn')
+          : chip('Unknown', 'neutral');
+    return h(
+      'li',
+      { class: 'mc-harness', 'data-key': `acc-${mc.id}-${x.id}`, 'data-engine-account': x.id, 'data-state': x.installed ? 'installed' : 'missing', 'data-signed-in': x.signedIn === true ? '1' : x.signedIn === false ? '0' : '' },
+      h('div', { class: 'mc-h-main' }, h('div', { class: 'mc-h-left' }, h('b', { class: 'mc-h-name' }, x.label)), h('div', { class: 'mc-h-right' }, state, signBtn)),
+      x.installed ? signinPanelEl(mc, x, { refresh, tell }) : null,
+    );
+  };
+  const draw = () => {
+    const list = (M?.machines ?? []).filter((mc) => !mc.revokedAt);
+    shown = JSON.stringify(M?.machines ?? []);
+    const body = !M
+      ? [h('p', { class: 'muted small', 'data-key': 'loading' }, 'Looking for your machines…')]
+      : !list.length
+        ? [h('p', { class: 'muted', 'data-key': 'none' }, 'No machine is joined yet. Join one in Devices → Machines; its AI engines then sign in here.')]
+        : list.map((mc) => {
+            const inv = (mc.harnessInventory ?? []).filter((x) => canHostSignIn(x.id));
+            const rows = SIGNIN_ENGINES.map((id) => inv.find((x) => x.id === id) ?? { id, label: { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }[id], installed: false });
+            return h('section', { class: 'eng-acc-machine', 'data-key': `acc-${mc.id}`, 'data-machine': mc.id },
+              h('h3', {}, statusDot(mc.online ? 'ok' : 'neutral'), mc.label, mc.online ? null : h('span', { class: 'muted small' }, 'offline')),
+              h('ul', { class: 'harness-list' }, ...rows.map((x) => engineRow(mc, x))));
+          });
+    patch($card, [
+      h('h2', {}, 'AI engines on your machines'),
+      h('p', { class: 'muted small' }, 'Claude Code, Codex and Antigravity on the machines you joined with Kriya Host sign in to your own accounts here, with a link and a code. The sign-in stays on that machine, in the engine’s own store: Kriya never sees it. Install an engine in Devices → Machines.'),
+      ...body,
+      $m,
+    ]);
+  };
+  draw();
+  void refresh();
+  every($card, 5000, refresh);
+  return $card;
 }
