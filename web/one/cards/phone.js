@@ -9,10 +9,10 @@ import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 // QR code with a new phone's device token (kriya://setup?server=…&token=…, the link the app already takes), shown
 // once and good for 15 minutes until the phone connects, and the phones paired so far, each revocable.
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const qrLib = () => import('/ui/qrcode.mjs').then((m) => m.default);
+export const qrLib = () => import('/ui/qrcode.mjs').then((m) => m.default);
 
 /** A QR code as SVG: dark modules on white (scanners want that, also in the dark theme), a 4-module quiet zone. */
-function qrSvg(qrcode, text) {
+export function qrSvg(qrcode, text) {
   const q = qrcode(0, 'M');
   q.addData(text);
   q.make();

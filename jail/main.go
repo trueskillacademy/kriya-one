@@ -10,6 +10,8 @@
 //	kriya-jail rules                     (the resolved plan, for tests and support)
 //	kriya-jail stop [-SIG] PID|:PORT…    (inside a command: stop what this session's commands started, JAIL3)
 //	kriya-jail reap --session NAME | --orphans --live NAMES --older-than D   (the server, as the session user)
+//	git-credential-kriya get             (a link: git's credential helper for github.com, GH1 gitcred.go)
+//	gh ARGS…                             (a link at /usr/local/bin/gh: the real gh with the GitHub sign-in, GH1)
 package main
 
 import (
@@ -36,6 +38,12 @@ func fail(format string, a ...any) {
 func main() {
 	a0 := filepath.Base(os.Args[0])
 	switch strings.TrimPrefix(a0, "-") {
+	case credHelperName: // GH1: git's credential helper for github.com (gitcred.go)
+		cmdGitCredential(os.Args[1:])
+		return
+	case ghWrapperName: // GH1: /usr/local/bin/gh
+		cmdGhWrapper(os.Args[1:])
+		return
 	case "bash":
 		jailExec(shellPath("KRIYA_JAIL_BASH", "/bin/bash"), os.Args)
 	case "sh":
@@ -125,11 +133,13 @@ func jailExec(prog string, argv []string) {
 	}
 	audit := auditLogger(env["KRIYA_JAIL_LOG"])
 	cenv := clean
+	var ctl *ctlServer
 	if session != "" {
 		c, err := startCtl(session, audit)
 		if err != nil {
 			fail("control port: %v", err)
 		}
+		ctl = c
 		cenv = append(cenv, c.Env())
 		if abi >= 6 {
 			cenv = shellHints(cenv, self)
@@ -142,6 +152,9 @@ func jailExec(prog string, argv []string) {
 			fail("proxy: %v", err)
 		}
 		cenv = append(append(cenv, px.Env()...), "KRIYA_JAIL_PROXY_PORT="+strconv.Itoa(px.Port()))
+		if ctl != nil {
+			ctl.proxyURL = "http://" + px.ln.Addr().String() // GH1: git must reach GitHub through this proxy only
+		}
 	}
 	cmd := &exec.Cmd{Path: self, Args: append([]string{"kriya-jail", "inner", prog}, argv...), Env: cenv, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	// SB1: a refused file is said in plain words after the error line, and logged (explain.go). Not for a terminal.

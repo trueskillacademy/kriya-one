@@ -26,6 +26,7 @@ import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as oneSkills from './oneskills.ts';
 import * as telegram from './telegram.ts';
+import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
 import { NEVER_PASSED } from './safeenv.ts';
@@ -411,6 +412,8 @@ export function init() {
   coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   telegram.init({ read: readOwn, write: writeOwn });
+  // Settings → Accounts → GitHub (githubaccount.ts, GH1): the sign-in's tokens in .one/github.json, never in a view.
+  githubAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }) });
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
@@ -1232,6 +1235,7 @@ async function view() {
     phones: onePhones.list(),
     coach: coach.summary(),
     telegram: telegram.view(),
+    github: githubAccount.view(),
     https: https.view(),
     services: oneServices.view(),
     models: oneModels.view(),
@@ -1617,6 +1621,11 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Settings → Devices → Meeting Coach (coach.ts): the pairing code, the Macs, context packs, sessions, retention.
     if (await coach.settingsRoute(req, res, p, method, ctx)) return true;
     // Settings → Devices → Telegram (telegram.ts): the token, pairing, on/off, Test. The token is never sent back.
+    // Settings → Accounts → GitHub (githubaccount.ts, GH1): sign in with a link and a code, Cancel, Sign out. No token is
+    // ever sent back: the view has the account, its repositories and when it runs out.
+    if (p === '/api/one/accounts/github' && method === 'GET') return ctx.json(res, 200, githubAccount.view()), true;
+    const ghm = p.match(/^\/api\/one\/accounts\/github\/(start|cancel|signout)$/);
+    if (ghm && method === 'POST') return ctx.json(res, 200, ghm[1] === 'start' ? await githubAccount.start() : ghm[1] === 'cancel' ? githubAccount.cancel() : await githubAccount.signOut()), true;
     if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
     if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;
     if (p === '/api/one/telegram/token' && method === 'POST') return ctx.json(res, 200, await telegram.connect((await ctx.readJson(req)).token)), true;
@@ -1717,7 +1726,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }

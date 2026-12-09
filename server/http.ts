@@ -57,6 +57,8 @@ import * as phoneLink from './phonelink.ts';
 import { refuseUpgrade } from './ws.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
+import * as githubAccount from './githubaccount.ts';
+import { audit as guardAudit } from './guard.ts';
 import { shotFile } from './workertimeline.ts';
 import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
@@ -429,6 +431,29 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     const verb = p.slice('/api/agent/'.length);
     const args = method === 'GET' ? Object.fromEntries(url.searchParams) : await readJson(req);
     return json(res, 200, await callVerb(verb, args, caller, 'rest'));
+  }
+
+  // GH1 · the GitHub sign-in for git and gh in a jailed command (githubaccount.ts): asked by the command jail's broker
+  // (jail/gitcred.go, outside the jail, with the session's token from the engine's environment) after it checked the
+  // asking process is git's https transport or Kriya's gh wrapper. Not a verb: it is in no MCP tool list. A session
+  // token only, on the panel's port; never the cookie; never an untrusted worker. Every answer is in the guard's audit
+  // (never the token).
+  if (p === '/api/jail/credential' && side === 'panel' && !entered) {
+    if (method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
+    const caller = callerForToken(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+    if (!caller) return json(res, 401, { error: 'unknown session token' });
+    const b = await readJson(req, 4096);
+    const purpose = b?.purpose === 'gh' ? 'gh' : 'git';
+    const w = caller.workerId ? workers.workerForSession(caller.session) : null;
+    try {
+      const c = await githubAccount.credential(b ?? {}, { session: caller.session, role: caller.role, untrusted: !!w?.untrusted });
+      guardAudit({ kind: 'jail', result: 'allowed', action: `github.credential.${purpose}`, target: c.login, session: caller.session, untrusted: [] });
+      return json(res, 200, c);
+    } catch (e) {
+      const err = e as githubAccount.GithubError;
+      guardAudit({ kind: 'jail', result: 'refused', action: `github.credential.${purpose}`, session: caller.session, reason: err.message, untrusted: [] });
+      return json(res, err.status ?? 500, { error: err.message });
+    }
   }
 
   // Kriya One: machines joined with Kriya Host (their key, a join code or a one-time ticket) and their host workers'

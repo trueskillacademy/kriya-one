@@ -258,6 +258,15 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #telegram .pairbox li > .row { margin-block: 6px; }
 #telegram input[type='checkbox'][switch]:focus-visible { outline: 3px solid var(--ts-primary); outline-offset: 3px; }
 
+/* Accounts → GitHub (cards/accounts.js, GH1): the account's facts as a two-column list; the code steps with the QR. */
+#github .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+#github .facts dt { color: var(--ts-text-muted); }
+#github .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#github .gh-steps { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 10px; }
+#github .gh-steps li > .row { margin-block: 6px; align-items: center; }
+#github .gh-open .qr { width: 132px; height: 132px; }
+#github .devcode { margin: 0; }
+
 /* EN1 · Engines → Open source (cards/ossengines.js): open-source engines = a harness × a model endpoint. From the
    clickable mockup (job en1-engines/mockup), brand tokens only. */
 /* The Engines card's three tabs (the kit draws them); a pane is the same grid as today's. */

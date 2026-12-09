@@ -492,6 +492,16 @@ One column, in this order: **Machines**, **Open Kriya from other devices**, **Ne
 a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This device** (open full screen). See
 [Devices](#devices).
 
+### Accounts
+
+**GitHub**: press **Sign in to GitHub**, open github.com/login/device (the button, or the QR code on your phone),
+type the short code the card shows, press **Authorize** and choose the repositories Kriya may use. The card sees the
+sign-in finish by itself and shows your account, the repositories, and when it was last used. The assistant and its
+workers can then push to those repositories with git and use `gh` (pull requests, issues); pushes still go through
+your approvals as before. The sign-in stays on this machine and the assistant never sees it. **Sign out** forgets it
+and cancels it on GitHub. A `GH_TOKEN` you let commands use (Secrets, below) comes first; a `gh auth login` you run
+yourself in the Developer terminal stays that terminal's own.
+
 ### Security and logins
 
 - **Password**: change your sign-in password.
