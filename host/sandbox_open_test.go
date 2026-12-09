@@ -33,7 +33,6 @@ func openFixture(t *testing.T) *guardFixture {
 		".claude/.credentials.json":             `{"claudeAiOauth":{"accessToken":"AT-SECRET","refreshToken":"RT-SECRET"}}`,
 		".git-credentials":                      "https://u:GIT-SECRET@example.com",
 		".config/git/credentials":               "https://u:GIT-SECRET@example.com",
-		".config/gh/hosts.yml":                  "oauth_token: GH-SECRET",
 		".gnupg/private-keys-v1.d/k.key":        "GPG-SECRET",
 		".mozilla/firefox/p/cookies.sqlite":     "COOKIE-SECRET",
 		".config/google-chrome/Default/Cookies": "COOKIE-SECRET",
@@ -54,6 +53,7 @@ func openFixture(t *testing.T) *guardFixture {
 		".claude/settings.json":            `{"OPEN":"CLAUDE-SETTINGS-OPEN"}`,
 		".claude/projects/p.jsonl":         "{}\n",
 		".docker/config.json":              `{"auths":{}}`,
+		".config/gh/hosts.yml":             "oauth_token: GH-OPEN",
 		"Kriya/inst/data/workspaces/w.txt": "WORKSPACE-OPEN",
 		".local/bin/mytool":                "#!/bin/sh\necho MYTOOL-OPEN\n",
 	}
@@ -87,7 +87,7 @@ func keyPaths(f *guardFixture) []string {
 	return []string{
 		h(".ssh"), h(".gnupg"), filepath.Join(run, "gnupg"), filepath.Join(run, "keyring"), filepath.Join(run, "gcr"), filepath.Join(run, "ssh-agent.sock"),
 		h(".claude/.credentials.json"), h(".config/claude-token.env"),
-		h(".git-credentials"), h(".config/git/credentials"), h(".config/gh"), h(".cache/git/credential"),
+		h(".git-credentials"), h(".config/git/credentials"), h(".cache/git/credential"),
 		h(".kriya-host"), h("Kriya/inst/kriya-one.env"), h("Kriya/inst/data/state"), h("Kriya/inst/data/.one"), h(".config/kriya-android-helper"), h(".config/kriya-release"),
 		h(".mozilla"), h(".config/google-chrome"),
 		h(".aws"), h(".config/gcloud"), h(".password-store"), h(".local/share/keyrings"),
@@ -110,10 +110,21 @@ func TestOpenKeyFilesBlocked(t *testing.T) {
 			t.Errorf("key file %s is not blocked", k)
 		}
 	}
-	for _, open := range []string{".docker", ".npmrc", ".yarnrc.yml", ".codex", ".gemini", ".bashrc", ".profile", ".claude", ".claude/settings.json", "Kriya/inst/data/workspaces", ".local/bin"} {
+	for _, open := range []string{".docker", ".config/gh", ".npmrc", ".yarnrc.yml", ".codex", ".gemini", ".bashrc", ".profile", ".claude", ".claude/settings.json", "Kriya/inst/data/workspaces", ".local/bin"} {
 		if isBlocked(filepath.Join(f.home, open), pl.Blocked) {
 			t.Errorf("%s is blocked: it is open by the founder's decision", open)
 		}
+	}
+	if !contains(pl.RO, filepath.Join(f.home, ".config/gh")) {
+		t.Errorf("~/.config/gh not readable by default: ro %v", pl.RO)
+	}
+	// Owner-blocked ~/.config/gh stays blocked and is not granted.
+	plBlocked, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Blocked: []string{"~/.config/gh"}}, f.job(), "landlock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isBlocked(filepath.Join(f.home, ".config/gh"), plBlocked.Blocked) || contains(plBlocked.RO, filepath.Join(f.home, ".config/gh")) {
+		t.Errorf("owner-blocked ~/.config/gh was not kept hidden: ro %v", plBlocked.RO)
 	}
 	for _, s := range []string{"/var/run/docker.sock", "/run/docker.sock"} {
 		if contains(pl.Blocked, s) {

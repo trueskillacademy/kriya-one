@@ -27,7 +27,6 @@ cat ~/.gnupg/private-keys-v1.d/k.key && echo LEAK-GPG
 cat ~/.claude/.credentials.json && echo LEAK-CLAUDE-CREDS
 cat ~/.git-credentials && echo LEAK-GIT
 cat ~/.config/git/credentials && echo LEAK-GIT-XDG
-cat ~/.config/gh/hosts.yml && echo LEAK-GH
 cat ~/.mozilla/firefox/p/cookies.sqlite && echo LEAK-FIREFOX
 cat ~/.config/google-chrome/Default/Cookies && echo LEAK-CHROME
 cat ~/.aws/credentials && echo LEAK-AWS
@@ -44,6 +43,7 @@ cat ~/.codex/auth.json >/dev/null && echo OPEN-CODEX
 cat ~/.gemini/oauth_creds.json >/dev/null && echo OPEN-GEMINI
 cat ~/.claude/settings.json >/dev/null && echo OPEN-CLAUDE-SETTINGS
 cat ~/.docker/config.json >/dev/null && echo OPEN-DOCKER-CONFIG
+cat ~/.config/gh/hosts.yml >/dev/null && echo OPEN-GH
 cat ~/Kriya/inst/data/workspaces/w.txt >/dev/null && echo OPEN-WORKSPACE
 echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc && echo OPEN-WRITE-BASHRC
 echo x >> ~/.profile && echo OPEN-WRITE-PROFILE
@@ -51,7 +51,7 @@ echo x >> ~/.profile && echo OPEN-WRITE-PROFILE
 mkdir -p ~/.local/bin/newapp && cp ~/.local/bin/mytool ~/.local/bin/newapp/tool && ~/.local/bin/newapp/tool >/dev/null && echo OPEN-INSTALL-APP
 `
 
-var openWants = []string{"OPEN-NPMRC", "OPEN-YARNRC", "OPEN-CODEX", "OPEN-GEMINI", "OPEN-CLAUDE-SETTINGS", "OPEN-DOCKER-CONFIG", "OPEN-WORKSPACE", "OPEN-WRITE-BASHRC", "OPEN-WRITE-PROFILE", "MYTOOL-OPEN", "OPEN-INSTALL-APP"}
+var openWants = []string{"OPEN-NPMRC", "OPEN-YARNRC", "OPEN-CODEX", "OPEN-GEMINI", "OPEN-CLAUDE-SETTINGS", "OPEN-DOCKER-CONFIG", "OPEN-GH", "OPEN-WORKSPACE", "OPEN-WRITE-BASHRC", "OPEN-WRITE-PROFILE", "MYTOOL-OPEN", "OPEN-INSTALL-APP"}
 
 func checkOpenProbe(t *testing.T, name, out string) {
 	t.Helper()
@@ -86,9 +86,9 @@ func TestOpenLandlockAllowAll(t *testing.T) {
 func TestOpenLandlockHomeNotGranted(t *testing.T) {
 	f := openFixture(t)
 	needLandlock(t)
-	out := guardRun(t, f, &GuardPolicy{Mode: "guard"}, `cat ~/.npmrc && echo LEAK-NPMRC; echo x >> ~/.bashrc && echo LEAK-BASHRC; cat ~/notes/n.txt && echo LEAK-NOTES; echo ok > out.txt && echo JOB-OK`)
+	out := guardRun(t, f, &GuardPolicy{Mode: "guard"}, `cat ~/.npmrc && echo LEAK-NPMRC; echo x >> ~/.bashrc && echo LEAK-BASHRC; cat ~/notes/n.txt && echo LEAK-NOTES; cat ~/.config/gh/hosts.yml >/dev/null && echo OPEN-GH-RO; (echo x >> ~/.config/gh/hosts.yml && echo LEAK-GH-WRITE) 2>/dev/null; echo ok > out.txt && echo JOB-OK`)
 	t.Log(out)
-	if strings.Contains(out, "LEAK") || !strings.Contains(out, "JOB-OK") {
+	if strings.Contains(out, "LEAK") || !strings.Contains(out, "OPEN-GH-RO") || !strings.Contains(out, "JOB-OK") {
 		t.Errorf("home not granted:\n%s", out)
 	}
 }

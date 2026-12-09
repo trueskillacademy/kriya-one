@@ -128,7 +128,7 @@ test('Accounts → GitHub: signed out, the code and github.com/login/device, sig
   const card = p.locator('#github');
   await card.waitFor();
   assert.match((await card.textContent())!, /Not signed in/);
-  assert.match((await card.textContent())!, /never sees it/);
+  assert.match((await card.textContent())!, /never sees the token/);
   await shot(p, 'gh1-1-signed-out-light');
   await shot(dark, 'gh1-1-signed-out-dark');
 

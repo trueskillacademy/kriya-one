@@ -53,7 +53,7 @@ type GuardPolicy struct {
 	Network string   `json:"network,omitempty"`
 	Hosts   []string `json:"hosts,omitempty"`
 	Docker  bool     `json:"docker,omitempty"`
-	// GH2: Kriya's GitHub sign-in for the job's git and gh, and the machine's switch for its own gh login (gitcred.go).
+	// GH2: Kriya's GitHub sign-in for the job's git and gh (gitcred.go; GH2b: machine's own gh login comes first).
 	Github *GuardGithub `json:"github,omitempty"`
 }
 
@@ -470,6 +470,14 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 	}
 	if r, err := filepath.EvalSymlinks(filepath.Join(home(), ".docker")); err == nil && !isBlocked(r, blocked) {
 		pl.RW = append(pl.RW, r)
+	}
+	// GH2b: the machine's own gh login (~/.config/gh), read-only when present and not owner-blocked,
+	// so host workers use the machine's own GitHub login first even when ~ is not granted.
+	if ghCfg := filepath.Join(home(), ".config", "gh"); !isBlocked(ghCfg, blocked) {
+		if r, err := filepath.EvalSymlinks(ghCfg); err == nil && !isBlocked(r, blocked) {
+			pl.link(ghCfg, r)
+			pl.RO = append(pl.RO, r)
+		}
 	}
 	pl.RO = append(pl.RO, systemRO()...)
 	h := home()

@@ -11,7 +11,7 @@ jailed commands), `host/gitcred.go`, `host/gitcred_linux.go` (host workers on yo
 
 ## What the card shows
 
-- "Signs in with GitHub CLI (GitHub's own app). Kriya keeps the sign-in on this server; the assistant never sees it."
+- "Signs in with GitHub CLI (GitHub's own app). Kriya keeps the sign-in on this server. The assistant can use git and gh with it; it never sees the token."
 - **What Kriya may do on GitHub**: **Fewer permissions** (the default) is GitHub CLI's minimum: your repositories (read
   and push); GitHub CLI also always asks to see your organisations and gists, and can't ask for less. **Also change
   GitHub Actions workflows** adds the `workflow` permission (pushing changes to `.github/workflows` needs it).
@@ -109,7 +109,7 @@ when installing it). For a narrower reach, use a separate GitHub account or your
 | Where | 1st | 2nd | 3rd |
 |---|---|---|---|
 | The assistant's and workers' commands (jailed) | a `GH_TOKEN` / `GITHUB_TOKEN` you let commands use (Settings → Secrets → *Commands may use this*) | this sign-in (Accounts → GitHub) | none: the jail hides `~/.config/gh` |
-| Host workers on a joined machine | a `GH_TOKEN` / `GITHUB_TOKEN` in the job's environment | this sign-in, through Kriya Host | the machine's own `gh auth login`, only with the machine's switch on |
+| Host workers on a joined machine | a `GH_TOKEN` / `GITHUB_TOKEN` in the job's environment | the machine's own `gh auth login` (`~/.config/gh`) | this sign-in, through Kriya Host |
 | The Developer terminal (yours, not jailed) | `GH_TOKEN` if you set one there | your own `gh auth login` | none: Kriya's helper answers only inside a session's command |
 
 Signing out here doesn't touch the Developer terminal's own `gh` login (nor the other way round), even after you
