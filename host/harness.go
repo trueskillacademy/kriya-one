@@ -44,6 +44,8 @@ type harnessPkg struct {
 var harnessPkgs = map[string]harnessPkg{
 	"claude":   {Label: "Claude Code", NPM: "@anthropic-ai/claude-code", Bin: "claude"},
 	"codex":    {Label: "Codex", NPM: "@openai/codex", Bin: "codex"},
+	// EN2: Antigravity CLI (harness_agy.go: Google's pinned native tar.gz + sha512, no npm package).
+	"agy":      {Label: "Antigravity", NPM: "", Bin: "agy"},
 	"opencode": {Label: "OpenCode", NPM: "opencode-ai", Bin: "opencode"},
 	// EN1: Pi and Qwen Code (harness_piqwen.go: their native method is their GitHub release's standalone build).
 	"pi":   {Label: "Pi", NPM: "@earendil-works/pi-coding-agent", Bin: "pi"},
@@ -51,7 +53,7 @@ var harnessPkgs = map[string]harnessPkg{
 }
 
 // harnessIDs: the harnesses in the order the caps list them.
-var harnessIDs = []string{"claude", "codex", "opencode", "pi", "qwen"}
+var harnessIDs = []string{"claude", "codex", "agy", "opencode", "pi", "qwen"}
 
 // OpenCode 2 moved to @opencode/cli (opencode-ai ended at 1.19.6): the package for the version Kriya asks for.
 func harnessNPM(id, version string) string {
@@ -187,6 +189,11 @@ func nativePkg(id, version string) (string, string, error) {
 		return "@openai/codex", version + "-" + win + "-" + arch, nil
 	case "claude":
 		return "@anthropic-ai/claude-code-" + win + "-" + arch, version, nil
+	case "agy":
+		if _, err := agySpecFor(goos, runtime.GOARCH, version); err != nil {
+			return "", "", err
+		}
+		return "agy", version, nil
 	case "pi", "qwen":
 		if _, err := ghReleaseOf(id, version); err != nil {
 			return "", "", err
@@ -201,7 +208,7 @@ func opHarness(c *Config, a map[string]any) (any, error) {
 	id, action, version := sArg(a, "harness"), sArg(a, "action"), sArg(a, "version")
 	pkg, ok := harnessPkgs[id]
 	if !ok {
-		return nil, fmt.Errorf("harness is claude, codex, opencode, pi or qwen, not %q", id)
+		return nil, fmt.Errorf("harness is claude, codex, agy, opencode, pi or qwen, not %q", id)
 	}
 	if action != "install" && action != "uninstall" {
 		return nil, errors.New("action is install or uninstall")
@@ -212,6 +219,9 @@ func opHarness(c *Config, a map[string]any) (any, error) {
 	method := sArg(a, "method")
 	if method != "" && method != "npm" && method != "native" {
 		return nil, errors.New("method is npm or native")
+	}
+	if action == "install" && pkg.NPM == "" && method == "npm" {
+		return nil, fmt.Errorf("%s is installed from its native download, not npm", pkg.Label)
 	}
 	hState.Lock()
 	if hState.installs == nil {
@@ -227,13 +237,17 @@ func opHarness(c *Config, a map[string]any) (any, error) {
 	if action == "install" {
 		if method == "" {
 			method = "native"
-			if nodeVersion() != "" && findCLI("npm") != "" {
+			if pkg.NPM != "" && nodeVersion() != "" && findCLI("npm") != "" {
 				method = "npm"
 			}
 		}
 		if method == "native" {
 			if _, _, err := nativePkg(id, version); err != nil {
-				harnessEnd(c, in, fmt.Errorf("Node.js is not installed on this machine and %s has no native package for it (%v): install Node.js (with npm) there, then Install again", pkg.Label, err))
+				if pkg.NPM == "" {
+					harnessEnd(c, in, err)
+				} else {
+					harnessEnd(c, in, fmt.Errorf("Node.js is not installed on this machine and %s has no native package for it (%v): install Node.js (with npm) there, then Install again", pkg.Label, err))
+				}
 				return map[string]any{"ok": false, "state": "failed", "error": in.Error}, nil
 			}
 		}
@@ -324,6 +338,12 @@ func harnessInstall(c *Config, id, version, method string, in *HarnessInstall) e
 		if runtime.GOOS == "windows" {
 			target += ".cmd"
 		}
+	} else if id == "agy" {
+		t, err := agyInstall(version, filepath.Join(harnessPrefix(), id, version), in)
+		if err != nil {
+			return err
+		}
+		target = t
 	} else if id == "pi" || id == "qwen" {
 		t, err := ghInstall(id, version, filepath.Join(harnessPrefix(), id, version), in)
 		if err != nil {
@@ -409,6 +429,9 @@ func harnessUninstall(id string) error {
 	if err1 != nil && err2 != nil {
 		return fmt.Errorf("%s was not installed by Kriya on this machine (an install of its own is left alone)", pkg.Label)
 	}
+	if id == "agy" {
+		agyUninstallLocal()
+	}
 	_ = os.Remove(link)
 	if err := os.RemoveAll(filepath.Join(harnessPrefix(), id)); err != nil {
 		return err
@@ -416,7 +439,9 @@ func harnessUninstall(id string) error {
 	if id == "opencode" {
 		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "opencode-cache")) // the providers it downloaded (engine.go)
 	}
-	_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", filepath.FromSlash(pkg.NPM)))
+	if pkg.NPM != "" {
+		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", filepath.FromSlash(pkg.NPM)))
+	}
 	if id == "opencode" {
 		_ = os.RemoveAll(filepath.Join(harnessPrefix(), "npm", "node_modules", "@opencode"))
 	}

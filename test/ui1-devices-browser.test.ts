@@ -189,12 +189,12 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(m.guard.state, 'guarded');
 
     const row = page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
-    await until('the row', async () => /4 of 5 harnesses|3 of 5 harnesses/.test(await row.innerText()));
+    await until('the row', async () => /4 of 6 harnesses|3 of 6 harnesses/.test(await row.innerText()));
     const text = await row.innerText();
     assert.match(text, /studio-pc/);
     assert.match(text, /linux\/arm64/);
     assert.match(text, /Online/);
-    assert.match(text, /3 of 5 harnesses/);
+    assert.match(text, /3 of 6 harnesses/);
     assert.match(text, /0 workers/);
     assert.match(text, /Active now/);
     assert.match(text, /Manage/);
@@ -215,12 +215,12 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     assert.equal(await dlg().evaluate((d) => (d as HTMLDialogElement).matches(':modal')), true, 'showModal');
     assert.equal(await dlg().locator('.mc-dlg-head h2').innerText(), 'studio-pc');
     const tabs = await dlg().locator('[role=tab]').allInnerTexts();
-    assert.deepEqual(tabs.map((t) => t.replace(/\s+/g, ' ').trim()), ['Overview', 'Harnesses 3/5', 'Guard', 'Engines 3', 'Actions']);
+    assert.deepEqual(tabs.map((t) => t.replace(/\s+/g, ' ').trim()), ['Overview', 'Harnesses 3/6', 'Guard', 'Engines 3', 'Actions']);
     assert.equal(await dlg().locator('[role=tab][aria-selected=true]').innerText(), 'Overview');
     const ov = await dlg().locator('[role=tabpanel]:not([hidden])').innerText();
     assert.match(ov, /Guard/);
     assert.match(ov, /Job folder only · key files hidden · full network and Docker/);
-    assert.match(ov, /3 of 5 installed/);
+    assert.match(ov, /3 of 6 installed/);
     assert.match(ov, /NVIDIA GB10/);
     assert.match(ov, /v?0\.4\.14/);
     assert.match(ov, /Docker\s*Available/i);

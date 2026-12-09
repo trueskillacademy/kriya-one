@@ -346,6 +346,20 @@ li.mc-harness[data-state="installed"] { background: var(--ts-surface); border-co
 .mc-h-name { font: 600 13.5px/1.3 var(--ts-font-sans); color: var(--ts-text); }
 .mc-h-left > .small { font-size: 12px; overflow-wrap: anywhere; }
 .mc-h-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+/* EN3: inline headless engine sign-in panel inside a machine harness row (URL + Copy + QR + code input). */
+.mc-signin-box { display: grid; gap: 10px; margin-top: 6px; padding: 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface-sunken, var(--ts-bg)); min-width: 0; }
+.mc-signin-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mc-signin-grid { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 12px 14px; align-items: start; }
+@media (max-width: 560px) { .mc-signin-grid { grid-template-columns: 1fr; } }
+.mc-signin-qr { width: 148px; height: 148px; border-radius: 8px; overflow: hidden; background: #fff; border: 1px solid var(--ts-border); flex: none; }
+.mc-signin-steps { display: grid; gap: 8px; min-width: 0; }
+.mc-signin-steps p { margin: 0; }
+.mc-signin-open { text-decoration: none; }
+.mc-signin-url { font-size: 11.5px; word-break: break-all; max-height: 4.5em; overflow-y: auto; }
+.mc-signin-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mc-signin-form input { flex: 1 1 200px; width: auto; min-width: 0; height: 36px; }
+.mc-signin-foot { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.mc-eng-item { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The download's progress: a native <progress>, custom-styled. */
 progress.dl {
   appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 8px;

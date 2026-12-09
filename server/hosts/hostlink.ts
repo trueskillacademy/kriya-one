@@ -120,9 +120,13 @@ const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code',
 export const ENDPOINT_ONLY = ['opencode', 'pi', 'qwen'] as const;
 export type EndpointOnly = (typeof ENDPOINT_ONLY)[number];
 export const endpointOnly = (id: string): id is EndpointOnly => (ENDPOINT_ONLY as readonly string[]).includes(id);
-/** The harnesses Kriya installs on a machine on request (EN1): Settings → Devices → Machines, Install. */
+/** The harnesses Kriya installs on a machine on request (EN1, EN2): Settings → Devices → Machines, Install. */
 export type InstallableHarness = keyof typeof HARNESS_PINS;
 export const INSTALLABLE: InstallableHarness[] = Object.keys(HARNESS_PINS) as InstallableHarness[];
+/** The engines Kriya Host can sign in headlessly from Settings (EN3). */
+export const SIGNIN_ENGINES = ['claude', 'codex', 'agy'] as const;
+export type SigninEngineId = (typeof SIGNIN_ENGINES)[number];
+export const isSigninEngine = (v: string): v is SigninEngineId => (SIGNIN_ENGINES as readonly string[]).includes(v);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
 
 /** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */
@@ -194,11 +198,22 @@ export function harnessInventory(m: Pick<Joined, 'id' | 'label' | 'info' | 'caps
   const hs = m.caps?.harnessSetup;
   const engines = enginesOf(m.caps);
   const why = m.revokedAt ? `${m.label} was revoked` : !conns.has(m.id) ? `${m.label} is offline` : !hs ? `${m.label} runs an older Kriya Host without Install; update Kriya Host there (run the install command from Settings → Machines again)` : null;
-  const method: HarnessRow['method'] = hs ? (hs.node && hs.npm ? 'npm' : hs.native ? 'native' : null) : null;
+  const defaultMethod: HarnessRow['method'] = hs ? (hs.node && hs.npm ? 'npm' : hs.native ? 'native' : null) : null;
+  const agySupported = m.info ? (m.info.os === 'linux' || m.info.os === 'darwin') && (m.info.arch === 'arm64' || m.info.arch === 'amd64' || m.info.arch === 'x64') : hs?.native === true;
   return INSTALLABLE.map((id) => {
     const e = engines.find((x) => x.id === id);
     const install = hs?.installs.find((i) => i.harness === id) ?? null;
-    const noWay = hs && !method ? `Node.js is not installed on ${m.label} and its system (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}) has no native package: install Node.js (with npm) there, then Install` : null;
+    const isNativeOnly = HARNESS_PINS[id].npm === null;
+    const method: HarnessRow['method'] = !hs ? null : isNativeOnly ? (agySupported ? 'native' : null) : defaultMethod;
+    const noWay = !hs
+      ? null
+      : isNativeOnly
+        ? agySupported
+          ? null
+          : `${HARNESS_PINS[id].label} has no native download for ${m.label} (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}): Linux and macOS (arm64/x64) only`
+        : !method
+          ? `Node.js is not installed on ${m.label} and its system (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}) has no native package: install Node.js (with npm) there, then Install`
+          : null;
     return {
       id,
       label: HARNESS_PINS[id].label,
@@ -208,7 +223,7 @@ export function harnessInventory(m: Pick<Joined, 'id' | 'label' | 'info' | 'caps
       pinned: HARNESS_PINS[id].version,
       signedIn: endpointOnly(id) ? null : (e?.signedIn ?? null),
       canInstall: !why && !noWay && install?.state !== 'running',
-      why: why ?? noWay,
+      why: m.revokedAt ? why : isNativeOnly && noWay ? noWay : (why ?? noWay),
       method,
       install,
     };
@@ -586,9 +601,9 @@ function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'code
   if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
   if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
   const e = m.caps.engines.find((x) => x.id === kind);
-  if (!e?.found) return `${name} is not installed on ${m.label}: its owner installs the ${name} CLI there and signs in, then tries again`;
+  if (!e?.found) return `${name} is not installed on ${m.label}: Install it in Settings → Devices → Machines (${m.label}), then sign in`;
   if (o.endpoint) return kind === 'codex' && m.caps.harnessSetup ? null : `${name} doesn't run on a model endpoint on ${m.label} (an older Kriya Host, or Antigravity)`;
-  if (e.signedIn === false) return kind === 'codex' ? `Codex on ${m.label} is not signed in: its owner runs \`codex login\` there, then tries again` : `Antigravity on ${m.label} is not signed in: its owner runs \`agy\` there and signs in, then tries again`;
+  if (e.signedIn === false) return `${name} on ${m.label} is not signed in: sign in from Settings → Devices → Machines (${m.label}), then try again`;
   return null;
 }
 
@@ -1045,6 +1060,12 @@ export async function revoke(actor: User | 'cli', id: string) {
   users.audit(actor, 'host.revoke', { machine: id });
   publish();
   return { ok: true, id, revokedAt: m.revokedAt };
+}
+
+/** EN3: record a headless engine sign-in action on a machine (never logs codes or tokens). */
+export function auditSignin(actor: User | 'cli', machine: string, details: { engine: SigninEngineId; step: string; status?: string; method?: string; signedIn?: boolean }) {
+  users.audit(actor, 'host.engine-signin', { machine, ...details });
+  if (details.signedIn) publish();
 }
 
 export function forget(actor: User | 'cli', id: string) {
