@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 const defaultPolicyFile = "/opt/upa/jail/policy.json"
@@ -46,8 +45,7 @@ type Policy struct {
 		Keep        []string `json:"keep"`
 	} `json:"env"`
 	Net struct {
-		Mode  string   `json:"mode"` // allowlist (default) | full
-		Hosts []string `json:"hosts"`
+		Mode string `json:"mode"` // proxy (default) | full
 		// Loopback ports a jailed command may never reach through the proxy (the panel, its canvas, the API).
 		DenyLocalPorts []int `json:"denyLocalPorts"`
 	} `json:"net"`
@@ -67,8 +65,7 @@ type Plan struct {
 	// 0.4.17: the Claude Code homes the server granted (KRIYA_JAIL_ENGINE_HOME): read-write minus the ${CLAUDE_HOME}
 	// entries of the hidden and protected lists, although hidden as a whole (or inside a hidden folder) otherwise.
 	Homes    []string
-	Net      string // allowlist | full
-	Hosts    []string
+	Net      string // proxy | full
 	DenyPort map[int]bool
 	Canary   string
 }
@@ -178,23 +175,17 @@ func engineHomes(env map[string]string) []string {
 
 // resolvePlan: the policy plus the session's environment.
 func resolvePlan(p *Policy, env map[string]string) *Plan {
-	pl := &Plan{Net: p.Net.Mode, Hosts: p.Net.Hosts, DenyPort: map[int]bool{}}
-	if pl.Net == "" {
-		pl.Net = "allowlist"
+	pl := &Plan{Net: p.Net.Mode, DenyPort: map[int]bool{}}
+	// NETOPEN (0.4.17): "proxy" (default; the old "allowlist" is an alias): commands connect only to the jail's proxy,
+	// which reaches any internet host; "full": no limit at all (no per-session loopback rule either).
+	if pl.Net == "" || pl.Net == "allowlist" {
+		pl.Net = "proxy"
 	}
-	if v := env["KRIYA_JAIL_NET"]; v == "full" || v == "allowlist" {
-		pl.Net = v
+	if v := env["KRIYA_JAIL_NET"]; v == "full" {
+		pl.Net = "full"
+	} else if v == "allowlist" || v == "proxy" {
+		pl.Net = "proxy"
 	}
-	if v := env["KRIYA_JAIL_HOSTS"]; v != "" {
-		for _, h := range strings.Split(v, ",") {
-			if h = cleanHost(h); h != "" {
-				pl.Hosts = append(pl.Hosts, h)
-			}
-		}
-	}
-	// JAIL-NET (0.4.14): the server's list (the enabled services of Settings → Models & services, Settings → Security
-	// & logins → Command jail → Extra hosts), read at every command, so a change applies to the next command.
-	pl.Hosts = append(pl.Hosts, readNetFile(netFilePath(env))...)
 	for _, port := range p.Net.DenyLocalPorts {
 		pl.DenyPort[port] = true
 	}
@@ -422,91 +413,4 @@ func envMap(environ []string) map[string]string {
 	return m
 }
 
-// hostAllowed: "api.anthropic.com" exact, "*.npmjs.org" for the domain and anything under it; host:port with the
-// port 443 or 80 (anything else must be listed with its port).
-func hostAllowed(hostport string, hosts []string) bool {
-	h, port, ok := strings.Cut(strings.ToLower(hostport), ":")
-	if !ok {
-		port = "443"
-	}
-	if strings.Contains(h, "]") || strings.Count(hostport, ":") > 1 {
-		return false // IPv6 literals: never on the list
-	}
-	for _, a := range hosts {
-		a = strings.ToLower(strings.TrimSpace(a))
-		ah, ap, hasPort := strings.Cut(a, ":")
-		if hasPort {
-			if ap != port {
-				continue
-			}
-		} else if port != "443" && port != "80" {
-			continue
-		}
-		if d, ok := strings.CutPrefix(ah, "*."); ok {
-			if h == d || strings.HasSuffix(h, "."+d) {
-				return true
-			}
-		} else if h == ah {
-			return true
-		}
-	}
-	return false
-}
 
-// netFilePath: the server's allow-list file (KRIYA_JAIL_NET_FILE, set by the server; else <UPA_HOME>/state/jail-net.json).
-func netFilePath(env map[string]string) string {
-	if f := env["KRIYA_JAIL_NET_FILE"]; f != "" {
-		return f
-	}
-	if h := env["UPA_HOME"]; h != "" {
-		return filepath.Join(h, "state", "jail-net.json")
-	}
-	return ""
-}
-
-// netFileTrusted: the server user's file, not the jailed user's own and not writable by others (a command, or the
-// engine around it, can't add a host by writing one). state/ is sticky, so the agent user can't replace it either.
-var netFileTrusted = func(fi os.FileInfo) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o022 == 0 && int(st.Uid) != os.Getuid()
-}
-
-// readNetFile: {"version":1,"hosts":["192.168.1.50:8000","host.docker.internal:8150","*.example.com"]}; nothing
-// when it is missing, broken, too big or not the server's.
-func readNetFile(f string) []string {
-	if f == "" {
-		return nil
-	}
-	h, err := os.Open(f)
-	if err != nil {
-		return nil
-	}
-	defer h.Close()
-	fi, err := h.Stat()
-	if err != nil || fi.Size() > 64<<10 || !netFileTrusted(fi) {
-		return nil
-	}
-	var nf struct {
-		Hosts []string `json:"hosts"`
-	}
-	if json.NewDecoder(h).Decode(&nf) != nil {
-		return nil
-	}
-	out := []string{}
-	for _, x := range nf.Hosts {
-		if x = cleanHost(x); x != "" && len(out) < 500 {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-// cleanHost: a list entry as host, host:port, *.domain or an IPv4 address with or without its port; "" for anything
-// else (a URL, a path, spaces, IPv6).
-func cleanHost(x string) string {
-	x = strings.ToLower(strings.TrimSpace(x))
-	if x == "" || len(x) > 260 || strings.ContainsAny(x, "/[]@ \t?#") || strings.Count(x, ":") > 1 {
-		return ""
-	}
-	return x
-}

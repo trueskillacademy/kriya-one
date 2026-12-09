@@ -108,18 +108,17 @@ file); prefer new files over editing shared ones. Tell workers that write here t
 }
 
 /**
- * JAIL-NET (0.4.14): where the command jail's network list is, so a refused connection is not guessed at. Kriya One only,
- * when the jail runs.
+ * NETOPEN (0.4.17): the network commands have. Kriya One only, when the jail runs.
  */
 export function jailSection(on: boolean): string {
   if (!on) return '';
   return `## Network for commands
 
-Commands you and your workers run go through the command jail: they reach the model APIs, package registries and
-GitHub, plus every service saved and on in Settings → Models & services (exactly its host and port). When a command
-can't reach a service (a 403 from the jail), the list is in Settings → Security & logins → Command jail ("Extra hosts
-commands may reach", the setting \`security.jail.extraHosts\`): tell the user, or ask to add it with settings_change
-(they approve). Never invent other settings or ways around the jail.
+Commands you and your workers run go through the command jail, and they can reach any website: curl, git, npm, pip,
+APIs, downloads, any host, any port. There is no allow-list and no setting to change. The only addresses refused are the
+cloud providers' metadata services (169.254.169.254 and the like), other link-local addresses, and Kriya's own ports
+(a command reaches only the local servers its own session started). If a command can't reach something else, it is the
+other side or the network, not Kriya: don't suggest settings, and never invent ways around the jail.
 
 Files: commands may write anywhere in the container except a protected set (sign-ins, Kriya's state, secrets and
 vault, the browser profile, your instructions and skills, the engines' programs). A refusal says so after the error

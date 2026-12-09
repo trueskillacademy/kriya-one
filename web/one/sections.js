@@ -122,7 +122,7 @@ export const SECTIONS = [
     hint: () => `Password set · ${plural(S.secrets.length, 'secret')} · ${jailState(S.jail).label}`,
     cards: [
       { key: 'password', title: 'Password', words: 'sign in change password login', make: passwordChange },
-      { key: 'jail', title: 'Command jail', words: 'jail sandbox landlock commands npm install security credentials canary network allow-list', make: jailCard },
+      { key: 'jail', title: 'Command jail', words: 'jail sandbox landlock commands npm install security credentials canary network website internet', make: jailCard },
       { key: 'secrets', title: 'Secrets', words: 'token api key gh_token environment env shell', make: secretsCard },
       { key: 'vault', title: 'Vault', words: 'logins passwords browser fill confidential details recent uses', make: vaultCard },
       { key: 'codes', title: 'One-time codes', words: 'otp authenticator 2-step two-factor totp email sms verification link', make: otpCard },

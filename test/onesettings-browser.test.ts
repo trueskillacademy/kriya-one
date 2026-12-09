@@ -742,27 +742,16 @@ test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0
   assert.deepEqual(errors, []);
 });
 
-test('Security & logins → Command jail (0.4.14): the effective allow-list for commands, and "Extra hosts commands may reach" saved; light and dark', { skip, timeout: 90_000 }, async () => {
+test('Security & logins → Command jail (NETOPEN): "Commands can reach any website.", no allow-list and no extra-hosts field; light and dark', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/security`);
   const card = p.locator('[data-setting=jail]');
   await card.locator('[data-jail-net]').waitFor();
-  // The saved services (here only on 127.0.0.1: loopback is never on the list) and the built-in list, by where they come from.
-  assert.match(await card.innerText(), /Allowed automatically: the services on in Models & services/);
-  assert.match((await card.locator('[data-jail-builtin]').textContent())!, /registry\.npmjs\.org/);
-  const field = card.locator('textarea[data-act=jail-hosts]');
-  await field.fill('ftp.example.com/x');
-  await card.locator('button[data-act=jail-hosts-save]').click();
-  await card.locator('.msg', { hasText: 'not an extra host' }).waitFor();
-  await field.fill('192.168.1.20:9000\n*.corp.example');
-  await card.locator('button[data-act=jail-hosts-save]').click();
-  await card.locator('.msg', { hasText: 'Saved. The next command can reach' }).waitFor();
+  assert.match((await card.locator('[data-jail-open]').textContent())!, /Commands can reach any website\./);
+  assert.doesNotMatch(await card.innerText(), /Extra hosts|allow-list|Allowed automatically/);
+  assert.equal(await card.locator('textarea[data-act=jail-hosts]').count(), 0);
   const v = await (await p.request.get(`${BASE}/api/one/state`)).json();
-  assert.deepEqual(v.jailNet.extra, ['192.168.1.20:9000', '*.corp.example']);
-  await p.reload();
-  await p.locator('[data-setting=jail] textarea[data-act=jail-hosts]').waitFor();
-  assert.equal(await p.locator('[data-setting=jail] textarea[data-act=jail-hosts]').inputValue(), '192.168.1.20:9000\n*.corp.example', 'kept after a reload');
-  assert.match(await p.locator('[data-setting=jail] [data-jail-extra]').innerText(), /192\.168\.1\.20:9000/);
+  assert.equal(v.jailNet.open, true);
   for (const dark of SHOTS ? [false, true] : []) {
     await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
     await p.waitForTimeout(300);

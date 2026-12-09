@@ -6,7 +6,7 @@ import { asSessionUser } from './safeenv.ts';
 import { commandSecrets } from './secretpass.ts';
 
 // SEC1 · the command jail (jail/, docker/jail/, SEC1 DESIGN.md). Every command an engine runs inside Kriya One goes
-// through `kriya-jail` (Landlock + seccomp, secret env cleared, the network through an allow-list): the engine reaches
+// through `kriya-jail` (Landlock + seccomp, secret env cleared, the network through a proxy that reaches any website): the engine reaches
 // it as its shell (SHELL, CLAUDE_CODE_SHELL; agent's login shell in the image for engines that read passwd), app
 // backends through `kriya-jail run`. The engines themselves are not jailed: they sign in and refresh as before.
 // This module says which folders a session's commands may write, watches the canary, and reports the jail's state
@@ -107,10 +107,7 @@ export function jailEnv(spec: JailSpec, st: JailStatus = jailStatus()): Record<s
     CLAUDE_CODE_SHELL: sh,
     KRIYA_JAIL_RW: jailRw(spec).join(':'),
     KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
-    // JAIL-NET: the server's list (saved services, extra hosts), read by kriya-jail at every command (jailnet.ts).
-    KRIYA_JAIL_NET_FILE: path.join(paths.state, 'jail-net.json'),
     ...(process.env.KRIYA_JAIL_NET === 'full' ? { KRIYA_JAIL_NET: 'full' } : {}),
-    ...(process.env.KRIYA_JAIL_HOSTS ? { KRIYA_JAIL_HOSTS: process.env.KRIYA_JAIL_HOSTS } : {}),
     ...(pass ? { KRIYA_JAIL_PASS_ENV: pass } : {}),
     // 0.4.17: the session's Claude Code home, whose plain data (memory, transcripts, todos, plans) its commands may use
     // (kriya-jail still hides the sign-in, account file, settings, hooks, plugins). Only for a session that keeps

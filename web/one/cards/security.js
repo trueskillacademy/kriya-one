@@ -83,7 +83,7 @@ export function secretsCard() {
 export function jailState(j) {
   if (!j || !j.wanted) return { state: 'off', label: 'Command jail: off', tone: 'down', line: j?.reason ? `Off: ${j.reason}.` : 'Off.' };
   if (!j.on) return { state: 'unavailable', label: 'Command jail: unavailable', tone: 'down', line: `Unavailable: ${j.reason || 'this kernel can’t jail commands'}. Commands the assistant runs can read the engines’ sign-ins.` };
-  return { state: 'on', label: j.network ? 'Command jail: on' : 'Command jail: on (network open)', tone: j.network ? 'ok' : 'warn', line: j.reason || `Landlock ABI ${j.abi}: sign-ins, Kriya’s state, keys and the browser profile hidden; settings, hooks and memory read-only; network through the allow-list.` };
+  return { state: 'on', label: j.network ? 'Command jail: on' : 'Command jail: on (network open)', tone: j.network ? 'ok' : 'warn', line: j.reason || `Landlock ABI ${j.abi}: sign-ins, Kriya’s state, keys and the browser profile hidden; settings, hooks and memory read-only; commands can reach any website.` };
 }
 
 export function jailCard() {
@@ -102,38 +102,16 @@ export function jailCard() {
   );
 }
 
-/** JAIL-NET (server/jailnet.ts): the hosts commands may reach, by where each comes from, and the user's extra hosts. */
+/** NETOPEN (server/jailnet.ts): commands can reach any website; the few refused addresses are named. */
 function jailNetPart(n, state) {
   if (!n) return null;
-  const $f = h('textarea', { 'data-act': 'jail-hosts', rows: '3', 'aria-label': 'Extra hosts commands may reach', placeholder: '192.168.1.50:8000\n*.corp.example', spellcheck: 'false', autocomplete: 'off' });
-  $f.value = (n.extra ?? []).join('\n');
-  const $m = msg();
-  const $save = h('button', { type: 'button', 'data-act': 'jail-hosts-save' }, 'Save hosts');
-  $save.onclick = () =>
-    busy($save, async () => {
-      try {
-        const r = await api('/api/one/jail/hosts', { hosts: $f.value });
-        S.jailNet = r.jailNet;
-        $f.value = r.jailNet.extra.join('\n');
-        say($m, r.jailNet.extra.length ? `Saved. The next command can reach ${r.jailNet.extra.join(', ')}.` : 'Saved. No extra hosts.', 'ok');
-      } catch (err) {
-        say($m, err.message, 'err');
-      }
-    });
-  const codes = (list) => list.map((x, i) => [i ? ', ' : '', h('code', {}, x)]).flat();
   return h(
     'div',
     { 'data-jail-net': '' },
     h('h3', {}, 'Network for commands'),
     n.full ? h('p', {}, chip('Full network: KRIYA_JAIL_NET=full on the container', 'warn', { dot: true })) : null,
+    h('p', { 'data-jail-open': '' }, 'Commands can reach any website.'),
+    h('p', { class: 'muted small' }, 'curl, git, npm, pip and the assistant’s workers can connect to any host and port. Nothing to set up. Kept out of reach: cloud metadata services, link-local addresses and Kriya’s own ports.'),
     state !== 'on' ? h('p', { class: 'muted small' }, 'Applies while the jail is on.') : null,
-    h('p', { class: 'muted small', 'data-jail-services': '' }, 'Allowed automatically: the services on in Models & services, exactly their address and port. ', n.services.length ? h('span', {}, ...n.services.map((x, i) => [i ? ', ' : '', h('code', {}, x.host), ` (${x.label})`]).flat()) : 'None saved yet (this machine’s own loopback never counts).'),
-    n.env.length ? h('p', { class: 'muted small', 'data-jail-env': '' }, 'From the container (KRIYA_JAIL_HOSTS): ', ...codes(n.env)) : null,
-    h('p', { class: 'muted small', 'data-jail-extra': '' }, n.extra.length ? ['Extra hosts: ', ...codes(n.extra)] : 'No extra hosts.'),
-    h('label', {}, 'Extra hosts commands may reach', $f),
-    h('p', { class: 'muted small' }, 'One per line or with commas: a host, host:port, *.domain or an IP address with its port (192.168.1.50:8000). Anything else gets a refusal that says to add it here. Kriya’s own ports are never reachable.'),
-    h('div', { class: 'row' }, $save),
-    $m,
-    h('details', { 'data-jail-builtin': '' }, h('summary', { class: 'small' }, `Built in (${n.builtIn.length}): model APIs, Kriya, package registries, GitHub`), h('p', { class: 'muted small' }, ...codes(n.builtIn))),
   );
 }

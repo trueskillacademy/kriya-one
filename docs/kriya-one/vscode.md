@@ -35,7 +35,7 @@ is copied into its built-in extensions. Extensions the user installs come from O
   terminal profile is the jailed shell (`tools/vscode/enforce-settings.mjs`, on every start; the shells VS Code finds
   in /etc/shells are hidden, and so is any other profile in the settings), and so is the profile tasks and debug
   consoles run in. It writes the assistant's working folders, /shared and the file roots, never `master/` itself or
-  Kriya's state; sign-ins, keys and the vault are hidden; the network is the jail's allow-list (so a terminal can't
+  Kriya's state; sign-ins, keys and the vault are hidden; the network is the jail's proxy (any website, so a terminal can't
   reach code-server's own port). `code_run` can't hand VS Code another shell (a profile, an executable, its arguments
   or environment) or open VS Code's settings or keybindings. Not jailed: code-server itself and its extensions (they
   need their own IPC sockets, which the jail refuses), and a program started under the debugger (`kriya.debug`,

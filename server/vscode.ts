@@ -660,7 +660,7 @@ export async function ensure(): Promise<number> {
  * starts is: start.sh hands KRIYA_VSCODE_JAIL_SHELL to enforce-settings.mjs, which makes the jailed shell every
  * terminal profile (the default, and the one tasks and debug consoles run in) and hides the shells VS Code finds in
  * /etc/shells (VS Code doesn't take $SHELL: it runs the "bash" profile, /usr/bin/bash). The jail's folders are the
- * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the allow-list,
+ * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the jail's proxy,
  * so a terminal can't reach code-server's own port (an unjailed listener) to drive VS Code from outside the jail.
  * {} when the jail is off: the terminal as before.
  */

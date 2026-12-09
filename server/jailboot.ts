@@ -36,7 +36,7 @@ export function startJail() {
     }
     return st;
   }
-  console.log(`kriya-one: command jail on (Landlock ABI ${st.abi}, network ${st.network ? 'allow-list' : 'not limited'}${st.reason ? `: ${st.reason}` : ''})`);
+  console.log(`kriya-one: command jail on (Landlock ABI ${st.abi}, network ${st.network ? 'any website, through the proxy' : 'not limited'}${st.reason ? `: ${st.reason}` : ''})`);
   watchCanary(canaryAlert);
   // SB1: the jail's log (state/logs/jail.jsonl) must have its folder: a refusal is logged there by the command's user.
   try {
