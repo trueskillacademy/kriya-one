@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**0.4.17-dev.3** (dev build, 2026-12-09; not published). 0.4.17-dev.2 plus a Meeting Coach fix: the Mac could only
+start a session with a context pack's internal id, which Kriya showed nowhere, so typing the pack's name failed with
+"context pack not found". Now the paired Mac can list the packs (`GET /api/coach/packs`, its coach device token only:
+ids, names and counts, never the documents), a session starts with the pack's name too (any case, when no other pack
+has it), a pack that isn't found is answered with the names of the packs there are, and Settings → Meeting Coach →
+Context packs shows each pack's id with a Copy button.
+
 **0.4.17-dev.2** (dev build, 2026-12-09; not published). 0.4.17-dev.1 plus the re-cut 0.4.16's security fix: VS Code in
 the browser carries **tar 8.1.5** (CVE-2026-140118, CVE-2026-140119; npm's own copy stays 7.5.24, see 0.4.16), and the
 LICENSES-IN-IMAGE rows for the Ubuntu updates of that build.
