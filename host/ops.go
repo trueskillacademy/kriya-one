@@ -80,8 +80,10 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opJobKill(a)
 	case "engine": // engine.go: a turn of Codex or agy
 		return opEngine(c, a)
-	case "harness": // harness.go: install or uninstall a harness (EN1)
+	case "harness": // harness.go: install or uninstall a harness (EN1, EN2)
 		return opHarness(c, a)
+	case "signin": // signin.go: headless engine sign-in on this machine (EN3)
+		return opSignin(c, a)
 	case "gortex": // gortex.go: the code graph: install, uninstall, status, track, savings (GX)
 		return opGortex(c, a)
 	case "enginestate":

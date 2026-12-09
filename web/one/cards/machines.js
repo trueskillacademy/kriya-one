@@ -11,6 +11,7 @@ import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { guardButton } from './machineguard.js';
 import { updateChip, updatesSection } from './machineupdate.js';
+import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
 
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
@@ -171,36 +172,64 @@ export function machinesCard() {
     });
   };
   const mb = (n) => `${Math.round(n / 1e6)} MB`;
-  // One harness on the machine: installed (version, whose), being installed (progress), or Not installed · Install.
+  // One harness on the machine: installed (version, whose, sign-in state + Sign in), being installed (progress), or Not installed · Install / Retry.
   const harnessRow = (mc, x, tell = sayCard) => {
     const i = x.install;
     const running = i?.state === 'running';
     const failed = i?.state === 'failed' && !x.installed === (i.action === 'install');
     const pct = running && i.total ? Math.min(100, Math.round(((i.bytes ?? 0) / i.total) * 100)) : null;
+    const accountEngine = canHostSignIn(x.id);
     const state = running
       ? chip(i.action === 'install' ? 'Installing' : 'Uninstalling', 'info', { dot: true })
       : x.installed
         ? chip(`Installed · ${x.version ?? 'unknown version'}`, 'ok', { dot: true, title: x.by === 'kriya' ? 'Installed by Kriya' : 'The machine’s own install' })
         : chip('Not installed', 'neutral');
+    const authChip =
+      !running && x.installed && accountEngine
+        ? x.signedIn === true
+          ? chip('Signed in', 'ok', { dot: true })
+          : x.signedIn === false
+            ? chip('Not signed in', 'warn')
+            : null
+        : null;
+    const whereInstalled = x.id === 'agy' ? '~/.local/bin' : 'Kriya Host’s own folder';
     const note = running
       ? h('span', { class: 'muted small', role: 'status', 'data-harness-progress': x.id }, i.action === 'install' ? (i.total ? `${mb(i.bytes ?? 0)} of ${mb(i.total)} · ${pct}% · ${x.label} ${i.version}` : i.method === 'npm' ? `npm install ${x.label} ${i.version}…` : `Downloading ${x.label} ${i.version}…`) : 'Removing…')
       : failed
         ? h('span', { class: 'small', style: 'color:var(--ts-danger)', 'data-harness-error': x.id }, i.error || `${i.action === 'install' ? 'Install' : 'Uninstall'} failed`)
         : x.installed
-          ? h('span', { class: 'muted small' }, x.by === 'kriya' ? `Installed by Kriya${x.version !== x.pinned ? ` (Kriya pins ${x.pinned})` : ''}` : ['opencode', 'pi', 'qwen'].includes(x.id) ? 'The machine’s own install' : x.signedIn === false ? 'The machine’s own install · not signed in there (fine on a model endpoint)' : 'The machine’s own install')
-          : h('span', { class: 'muted small' }, x.canInstall ? `${x.pinned}, ${x.method === 'npm' ? 'with npm (Node.js is there)' : 'its native package (no Node.js needed)'}, into Kriya Host’s own folder` : x.why ?? '');
+          ? h('span', { class: 'muted small' }, x.by === 'kriya' ? `Installed by Kriya${x.id === 'agy' ? ' (~/.local/bin/agy)' : ''}${x.version !== x.pinned ? ` (Kriya pins ${x.pinned})` : ''}` : ['opencode', 'pi', 'qwen'].includes(x.id) ? 'The machine’s own install' : x.signedIn === false ? 'The machine’s own install · sign in to run host workers on its account' : 'The machine’s own install')
+          : h('span', { class: 'muted small' }, x.canInstall ? `${x.pinned}, ${x.method === 'npm' ? 'with npm (Node.js is there)' : x.id === 'agy' ? 'Google’s native download (no Node.js needed)' : 'its native package (no Node.js needed)'}, into ${whereInstalled}` : x.why ?? '');
+    const signBtn =
+      !running && x.installed && accountEngine && x.signedIn !== true
+        ? button({
+            label: 'Sign in',
+            size: 'sm',
+            variant: 'primary',
+            icon: 'external-link',
+            disabled: !mc.online,
+            title: mc.online ? `Sign in to ${x.label} on ${mc.label}` : `${mc.label} is offline`,
+            attrs: { name: 'harness-signin', 'data-signin-engine': x.id, 'aria-label': `Sign in to ${x.label} on ${mc.label}` },
+            onClick: () => {
+              openMachineSignin(mc, x, { refresh, tell });
+              drawMachineDialog();
+            },
+          })
+        : null;
     const act = running
       ? null
       : !x.installed
-        ? button({ label: 'Install', size: 'sm', variant: 'primary', icon: 'download', disabled: !x.canInstall, title: x.canInstall ? `Install ${x.label} ${x.pinned} on ${mc.label}` : x.why ?? '', attrs: { name: 'harness-install', 'data-harness': x.id, 'aria-label': `Install ${x.label} on ${mc.label}` }, onClick: harnessAct(mc, x, 'install', tell) })
+        ? button({ label: failed ? 'Retry' : 'Install', size: 'sm', variant: 'primary', icon: failed ? 'refresh-cw' : 'download', disabled: !x.canInstall, title: x.canInstall ? `${failed ? 'Retry installing' : 'Install'} ${x.label} ${x.pinned} on ${mc.label}` : x.why ?? '', attrs: { name: 'harness-install', 'data-harness': x.id, 'aria-label': `${failed ? 'Retry installing' : 'Install'} ${x.label} on ${mc.label}` }, onClick: harnessAct(mc, x, 'install', tell) })
         : x.by === 'kriya'
           ? button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', disabled: !mc.online, attrs: { name: 'harness-uninstall', 'data-harness': x.id, 'aria-label': `Uninstall ${x.label} from ${mc.label}` }, onClick: harnessAct(mc, x, 'uninstall', tell) })
           : null;
+    const $signin = !running && x.installed && accountEngine ? signinPanelEl(mc, x, { refresh, tell }) : null;
     return h(
       'li',
-      { class: 'mc-harness', 'data-key': `${mc.id}-h-${x.id}`, 'data-machine-harness-row': x.id, 'data-state': running ? 'running' : x.installed ? 'installed' : 'missing' },
-      h('div', { class: 'mc-h-main' }, h('div', { class: 'mc-h-left' }, h('b', { class: 'mc-h-name' }, x.label), note), h('div', { class: 'mc-h-right' }, state, act)),
+      { class: 'mc-harness', 'data-key': `${mc.id}-h-${x.id}`, 'data-machine-harness-row': x.id, 'data-state': running ? 'running' : x.installed ? 'installed' : 'missing', 'data-signed-in': x.signedIn === true ? '1' : x.signedIn === false ? '0' : '' },
+      h('div', { class: 'mc-h-main' }, h('div', { class: 'mc-h-left' }, h('b', { class: 'mc-h-name' }, x.label), note), h('div', { class: 'mc-h-right' }, state, authChip, signBtn, act)),
       running && pct !== null ? h('progress', { class: 'dl', max: '100', value: String(pct), 'aria-label': `${x.label} download on ${mc.label}` }) : null,
+      $signin,
     );
   };
   const copy = (text) => copyBtn(text);

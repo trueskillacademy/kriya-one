@@ -21,6 +21,13 @@ export const AGY_DOWNLOADS = {
   x86_64: { url: `${BASE}/linux-x64/cli_linux_x64.tar.gz`, sha512: '3dee9f26e298156db673f6ce2a0f5dfed5b30006e04ceb9809c68070e7b717587b33a3da0f8bc2eda45af81a50bc8b14c82b28ae5832bcfe3e7fd49397117b31' },
   aarch64: { url: `${BASE}/linux-arm/cli_linux_arm64.tar.gz`, sha512: '23c193151499a4986fd5fa0d8132665cc8ffbad6cc0b3ff4fd53a2cb68abb76b149a992b836d53063443cd89add335f14d8134fb02abdcecbf6e1eaef6c53d33' },
 };
+/** Pinned native downloads for Kriya Host (EN2, Linux + macOS arm64/x64; mirrored in host/harness_agy.go). */
+export const AGY_HOST_DOWNLOADS = {
+  'linux/amd64': AGY_DOWNLOADS.x86_64,
+  'linux/arm64': AGY_DOWNLOADS.aarch64,
+  'darwin/amd64': { url: `${BASE}/darwin-x64/cli_mac_x64.tar.gz`, sha512: 'b3eae073ee633032e9d473cdc7725c30bdfe2e09436bc36cfb3422e7e5fa3733de9591a7f78d02362294e7bf87e345d70e5d839689e526129a6f3fc041857a05' },
+  'darwin/arm64': { url: `${BASE}/darwin-arm/cli_mac_arm64.tar.gz`, sha512: '33f5617dc74fea606d47b2483c6d271c850c9f3c9c55b724c664c3c0d4b82100d819fbcf55714f851765f6628d4296883ac8939b4fdeb55d5e6b9ce923135d18' },
+} as const;
 
 // Kriya One (KRIYA_MODE=one) signs in on its own settings page (server/one.ts); env, not config: the launchpad imports this file.
 export const NOT_SIGNED_IN = process.env.KRIYA_MODE === 'one' ? 'Antigravity is not signed in: sign in (⋯ → Kriya One settings → Engine → Sign in to Antigravity)' : 'Antigravity is not signed in for this agent: sign in to Antigravity in Settings → Providers';

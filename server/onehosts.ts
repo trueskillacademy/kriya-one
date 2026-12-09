@@ -352,6 +352,104 @@ export async function harness(id: string, b: { harness?: unknown; action?: unkno
   }
 }
 
+/**
+ * EN3: Headless engine sign-in on a joined machine (Claude Code, Codex, Antigravity).
+ * Kriya Host runs the engine's own login flow on that machine; credentials stay in the engine's own config there.
+ * Kriya never stores or logs codes or tokens, and writes a clean audit line for each action.
+ */
+export type HostSigninFlow = {
+  engine: 'claude' | 'codex' | 'agy';
+  status: 'signed-in' | 'idle' | 'starting' | 'waiting-code' | 'waiting-user' | 'checking' | 'timed-out' | 'finished';
+  url: string | null;
+  code: string | null;
+  signedIn: boolean;
+  expiresAt?: string | null;
+  error?: string | null;
+  screen: string;
+};
+
+function cleanSigninFlow(engine: 'claude' | 'codex' | 'agy', raw: any): HostSigninFlow {
+  const statuses = ['signed-in', 'idle', 'starting', 'waiting-code', 'waiting-user', 'checking', 'timed-out', 'finished'] as const;
+  const status = statuses.includes(raw?.status) ? raw.status : 'idle';
+  const url = typeof raw?.url === 'string' && /^https:\/\/\S+$/.test(raw.url) ? raw.url.slice(0, 2000) : null;
+  const code = typeof raw?.code === 'string' && /^[A-Z0-9-]{4,32}$/.test(raw.code) ? raw.code : null;
+  return {
+    engine,
+    status,
+    url,
+    code,
+    signedIn: raw?.signedIn === true,
+    expiresAt: typeof raw?.expiresAt === 'string' ? raw.expiresAt.slice(0, 40) : null,
+    error: typeof raw?.error === 'string' && raw.error ? raw.error.slice(0, 400) : null,
+    screen: typeof raw?.screen === 'string' ? raw.screen.slice(0, 2000) : '',
+  };
+}
+
+const signinCompleted = new Set<string>();
+
+export async function signinStatus(id: string, engineRaw: string): Promise<HostSigninFlow> {
+  const m = await need();
+  if (!m.hostlink.isSigninEngine(engineRaw)) throw new OneHostsError(`engine is ${m.hostlink.SIGNIN_ENGINES.join(', ')}, not “${engineRaw}”`, 400);
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (!m.hostlink.online(id)) throw new OneHostsError(`${j.label} is offline`, 503);
+  try {
+    const raw = await m.hostlink.call(id, 'signin', { engine: engineRaw, action: 'status' }, 30_000);
+    const flow = cleanSigninFlow(engineRaw, raw);
+    const key = `${id}:${engineRaw}`;
+    if (flow.signedIn && signinCompleted.delete(key)) {
+      m.hostlink.auditSignin({ id: USER_ID, login: 'owner' } as any, id, { engine: engineRaw, step: 'complete', status: flow.status, signedIn: true });
+    }
+    return flow;
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
+}
+
+export async function signinAct(id: string, engineRaw: string, action: 'start' | 'code' | 'cancel', b: { method?: unknown; code?: unknown } = {}): Promise<HostSigninFlow> {
+  const m = await need();
+  if (!m.hostlink.isSigninEngine(engineRaw)) throw new OneHostsError(`engine is ${m.hostlink.SIGNIN_ENGINES.join(', ')}, not “${engineRaw}”`, 400);
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (!m.hostlink.online(id)) throw new OneHostsError(`${j.label} is offline`, 503);
+  const row = m.hostlink.harnessInventory(j).find((r) => r.id === engineRaw);
+  if (action !== 'cancel' && !row?.installed) throw new OneHostsError(`${row?.label ?? engineRaw} is not installed on ${j.label}: install it first`, 409);
+
+  const payload: Record<string, unknown> = { engine: engineRaw, action };
+  let method: string | undefined;
+  if (action === 'start' && b.method !== undefined && b.method !== '') {
+    if (b.method !== 'claudeai' && b.method !== 'console') throw new OneHostsError('method is claudeai or console', 400);
+    method = b.method;
+    payload.method = method;
+  }
+  if (action === 'code') {
+    const code = String(b.code ?? '').trim();
+    if (!code) throw new OneHostsError('paste the code shown after signing in', 400);
+    payload.code = code;
+  }
+
+  try {
+    const raw = await m.hostlink.call(id, 'signin', payload, 35_000);
+    const flow = cleanSigninFlow(engineRaw, raw);
+    const key = `${id}:${engineRaw}`;
+    if (action === 'start' && !flow.signedIn) signinCompleted.add(key);
+    else if (action === 'cancel' || flow.signedIn) signinCompleted.delete(key);
+    // Audit every sign-in action without ever recording the submitted code or any token.
+    m.hostlink.auditSignin({ id: USER_ID, login: 'owner' } as any, id, {
+      engine: engineRaw,
+      step: action,
+      status: flow.status,
+      ...(method ? { method } : {}),
+      ...(flow.signedIn ? { signedIn: true } : {}),
+    });
+    return flow;
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
+}
+
 /** HS1: a machine's guard settings (Settings → Devices → Machines → Guard). */
 export async function guard(id: string, b: any) {
   const m = await need();

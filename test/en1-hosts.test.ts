@@ -151,6 +151,7 @@ test('a machine reports OpenCode, who installed each harness, and its installs; 
     [
       ['claude', true, '2.1.322', 'user', HARNESS_PINS.claude.version, false, 'native', null],
       ['codex', false, null, null, HARNESS_PINS.codex.version, false, 'native', 'running'],
+      ['agy', false, null, null, HARNESS_PINS.agy.version, false, 'native', null],
       ['opencode', true, '1.19.6', 'kriya', HARNESS_PINS.opencode.version, false, 'native', null],
       ['pi', false, null, null, HARNESS_PINS.pi.version, false, 'native', null],
       ['qwen', false, null, null, HARNESS_PINS.qwen.version, false, 'native', null],

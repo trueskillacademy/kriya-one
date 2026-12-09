@@ -22,7 +22,7 @@ const W = { id: 'hw1', allow: [], token: 't', model: '', effort: 'medium', endpo
 
 test('the pins kriya-host is asked for: Pi 1.8.0, Qwen Code 0.29.4 (the same as Kriya One’s)', () => {
   assert.deepEqual([HARNESS_PINS.pi.npm, HARNESS_PINS.pi.version, HARNESS_PINS.qwen.npm, HARNESS_PINS.qwen.version], ['@earendil-works/pi-coding-agent', '1.8.0', '@qwen-code/qwen-code', '0.29.4']);
-  assert.deepEqual(hostlink.INSTALLABLE, ['claude', 'codex', 'opencode', 'pi', 'qwen']);
+  assert.deepEqual(hostlink.INSTALLABLE, ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen']);
 });
 
 test("a Pi turn's files: models.json on the endpoint, mcp.json with upa ($HW_TOKEN) and gortex, rules; no key", () => {
