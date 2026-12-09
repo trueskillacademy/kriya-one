@@ -1,6 +1,6 @@
 {
   "name": "kriya-clicker",
-  "version": "0.4.17-dev.6",
+  "version": "0.4.17-dev.7",
   "description": "Kriya Clicker: join this computer to Kriya as a clicker only (npx -y https://getkriya.in/kriya-clicker.tgz join URL CODE); runs Kriya Host in clicker-only mode",
   "keywords": [
     "kriya",

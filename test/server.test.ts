@@ -72,7 +72,7 @@ test('the password protects the UI; health, public files and agent tokens bypass
   const health = await fetch(`${BASE}/healthz`);
   assert.equal(health.status, 200);
   const hz = (await health.json()) as any;
-  assert.deepEqual({ ok: hz.ok, agent: hz.agent, version: hz.version, master: hz.master }, { ok: true, agent: null, version: '0.4.17-dev.6', master: 'stopped' });
+  assert.deepEqual({ ok: hz.ok, agent: hz.agent, version: hz.version, master: hz.master }, { ok: true, agent: null, version: '0.4.17-dev.7', master: 'stopped' });
   // 0.4.14: the event-loop lag, the jobs process and the state file's last write, from memory.
   assert.equal(typeof hz.lag.p99Ms, 'number');
   assert.equal(hz.stateWrite, 'ok');

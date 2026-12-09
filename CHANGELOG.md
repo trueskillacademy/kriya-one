@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**0.4.17-dev.7** (dev build, 2026-12-09; not published). 0.4.17-dev.6 plus:
+**Security: nothing the assistant puts in its own folders runs as Kriya or as root** (SEC-PATH, there since 0.4.16).
+The image's PATH started with the assistant's `~/.local/bin` and `~/.npm-global/bin`, so a program it put there ran as
+root when the container started (the start script's own commands, the health check, `docker exec`) and as Kriya's
+server at the next start (`which`, `sudo`, even `node`). Now the image, the start script and the server look programs
+up in the system's folders only; the assistant's sessions keep their PATH, their own folders first. Git in the
+assistant's repositories (VS Code's diff, the code graph's file list) and Claude Code's version check run as the
+assistant, never as the server.
+**Sign in to GitHub with GitHub CLI** (GH2): nothing to set up: a code and **Open GitHub** (with a QR code), fewer
+permissions by default; **use the Developer terminal's `gh auth login`** for Kriya's workers too; and **host workers on
+your machines** get the sign-in through Kriya Host, asked for each push, never written there (needs the new Kriya Host).
+Its review made the sign-in refuse a git that has a credential helper of the command's own after Kriya's (git hands
+every helper the token after a push), give the token only to the system's own `gh`, and read the terminal's sign-in as
+the terminal's user.
+**The Terminal, the Agent console and VS Code get every key** (DEVTERM keys): Enter, Tab completion, Esc, F8 and the
+clicker no longer start the voice or switch tabs while you type there; an **Exit terminal keys** pill (or
+Ctrl+Shift+Esc, or a click outside) gives the keys back to Kriya.
+
 **0.4.17-dev.6** (dev build, 2026-12-09; not published). 0.4.17-dev.5 plus:
 **Put it online, per app** (PUB1): describe the app you want and the **New App Wizard** opens on the canvas: it reads
 the description, picks the data layer (browser storage; Firestore with Google sign-in, serverless; or Postgres), asks
