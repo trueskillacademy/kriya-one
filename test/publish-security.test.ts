@@ -132,6 +132,10 @@ const fs = require('node:fs'); const path = require('node:path'); const http = r
 const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log('15.31.0'); process.exit(0); }
 if (a[0] !== 'emulators:start') process.exit(3);
+// Like the real CLI (logger.js): it writes firebase-debug.log in its working folder first, and dies if it can't. Run as
+// the session user (the pretend sudo sets KRIYA_FAKE_AS_SESSION), it has only the group's rights on the server's folders.
+if (process.env.KRIYA_FAKE_AS_SESSION === '1' && !(fs.statSync(process.cwd()).mode & 0o020)) { console.error('Error: Unable to obtain permissions for firebase-debug.log'); process.exit(1); }
+fs.writeFileSync(path.join(process.cwd(), 'firebase-debug.log'), 'debug');
 const cfg = JSON.parse(fs.readFileSync(a[a.indexOf('--config') + 1], 'utf8'));
 const pub = path.resolve(path.dirname(a[a.indexOf('--config') + 1]), cfg.hosting.public);
 const seen = [];
@@ -181,7 +185,8 @@ describe('P3: the Hosting emulator', () => {
     const bin = fakeEmulator(bindir, log);
     // A pretend sudo that writes down how it was asked, then runs the command after `--` as us.
     const sudoLog = path.join(bindir, 'sudo.log');
-    fs.writeFileSync(path.join(bindir, 'sudo'), `#!/bin/sh\necho "$@" >> ${sudoLog}\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n`, { mode: 0o755 });
+    // dev.6 e2e: the real firebase writes firebase-debug.log in its working folder: one the session user can write.
+    fs.writeFileSync(path.join(bindir, 'sudo'), `#!/bin/sh\necho "$@" >> ${sudoLog}\nwhile [ "$1" != "--" ]; do shift; done; shift\nexport KRIYA_FAKE_AS_SESSION=1\nexec "$@"\n`, { mode: 0o755 });
     const dir = site('emu-app', { 'app.json': '{"id":"emu-app","stack":"static-hosting"}', 'firestore.rules': "rules_version = '2';" });
     fs.symlinkSync(path.join(dir, 'index.html'), path.join(dir, 'alias.html'));
     const scanned = publish.scanDeployFolder(dir);

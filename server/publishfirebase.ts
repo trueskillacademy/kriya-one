@@ -806,7 +806,9 @@ export async function dryRunHostingEmulator(opts: {
       NO_COLOR: '1',
     };
     const cmd = asSessionUser(bin, ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], env, user);
-    child = spawn(cmd.file, cmd.args, { cwd: tmp, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Its working folder is its own home: the CLI writes firebase-debug.log there first (and dies if it can't); the
+    // session user may write only there (dev.6 e2e). `public` is found next to the --config file, not in the cwd.
+    child = spawn(cmd.file, cmd.args, { cwd: home, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout?.on('data', (d) => (logs += String(d)));
     child.stderr?.on('data', (d) => (logs += String(d)));
     child.once('error', (e) => (logs += `\n${e.message}`));
