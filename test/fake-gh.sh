@@ -34,6 +34,14 @@ case "$1 $2" in
   prev=""
   for a in "$@"; do [ "$prev" = --scopes ] && scopes="'gist', 'read:org', 'repo', '$a'"; prev="$a"; done
   trap 'echo "killed" >>"$ctl/calls.log"; exit 143' TERM INT HUP
+  # gh 2.45 in a terminal on a machine whose git doesn't name gh yet: the "Authenticate Git" prompt, after asking the
+  # terminal for the cursor (it waits for ESC[row;colR), as captured on spark-master.
+  if [ "$(cat "$ctl/mode" 2>/dev/null)" = gitprompt ]; then
+    printf '\033[6n' >&2
+    IFS= read -r -d R _ && echo "cursor answered" >>"$ctl/calls.log"
+    printf '\033[0;1;92m? \033[0m\033[0;1;99mAuthenticate Git with your GitHub credentials? \033[0m\033[0;39m(Y/n) \033[0m' >&2
+    read -r ans && echo "git prompt answered: $ans" >>"$ctl/calls.log"
+  fi
   printf '\n! First copy your one-time code: %s\n' "WDJB-MJHT" >&2
   if [ "$(cat "$ctl/mode" 2>/dev/null)" = enter ]; then
     printf 'Press Enter to open github.com in your browser... ' >&2

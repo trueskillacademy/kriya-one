@@ -108,9 +108,9 @@ const REAL_PIPE = '\n! First copy your one-time code: 3F2A-9C1B\nOpen this URL t
 const REAL_TTY = '\x1b[0;33m!\x1b[0m First copy your one-time code: \x1b[0;1;39m3F2A-9C1B\x1b[0m\r\nPress Enter to open github.com in your browser... ';
 
 test('the parser reads gh 2.45’s code and link, to a pipe and in a terminal', () => {
-  assert.deepEqual(acct.parseGhLogin(REAL_PIPE), { code: '3F2A-9C1B', url: 'https://github.com/login/device', pressEnter: false });
-  assert.deepEqual(acct.parseGhLogin(REAL_TTY), { code: '3F2A-9C1B', url: null, pressEnter: true });
-  assert.deepEqual(acct.parseGhLogin('! First copy your one-time code: 3F2A'), { code: null, url: null, pressEnter: false }, 'half a code is no code');
+  assert.deepEqual(acct.parseGhLogin(REAL_PIPE), { code: '3F2A-9C1B', url: 'https://github.com/login/device', pressEnter: false, askGit: false });
+  assert.deepEqual(acct.parseGhLogin(REAL_TTY), { code: '3F2A-9C1B', url: null, pressEnter: true, askGit: false });
+  assert.deepEqual(acct.parseGhLogin('! First copy your one-time code: 3F2A'), { code: null, url: null, pressEnter: false, askGit: false }, 'half a code is no code');
   assert.equal(acct.parseGhLogin('Open this URL: https://github.com.evil.example/login/device').url, null, 'only github.com’s own page');
 });
 
@@ -157,6 +157,20 @@ test('gh asks for Enter (as in a terminal): the server presses it', async () => 
   assert.equal(v.pending?.userCode, 'WDJB-MJHT');
   assert.equal(v.pending?.verificationUri, 'https://github.com/login/device', 'the device page even when gh didn’t print it');
   await until(() => calls().includes('enter pressed'), 'Enter pressed');
+  fs.writeFileSync(path.join(CTL, 'approve'), '');
+  await until(() => acct.view().state === 'signed-in', 'signed in');
+});
+
+// gh 2.45's real first screen on spark-master (git not set up for gh): a cursor query, then the Authenticate Git prompt.
+const REAL_GITPROMPT = '\x1b[0G\x1b[2K\x1b[0;1;92m? \x1b[0m\x1b[0;1;99mAuthenticate Git with your GitHub credentials? \x1b[0m\x1b[0;39m(Y/n) \x1b[0m\x1b[?25l\x1b7\x1b[999;999f\x1b[6n';
+
+test('gh asks “Authenticate Git with your GitHub credentials?” (and where the cursor is): the server answers both', async () => {
+  assert.equal(acct.parseGhLogin(REAL_GITPROMPT).askGit, true);
+  fs.writeFileSync(path.join(CTL, 'mode'), 'gitprompt');
+  const v = await acct.start();
+  assert.equal(v.pending?.userCode, 'WDJB-MJHT');
+  assert.match(calls(), /cursor answered/);
+  assert.match(calls(), /git prompt answered: n$/m, 'no: Kriya hands git the sign-in itself');
   fs.writeFileSync(path.join(CTL, 'approve'), '');
   await until(() => acct.view().state === 'signed-in', 'signed in');
 });

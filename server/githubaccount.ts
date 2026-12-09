@@ -235,13 +235,15 @@ function gh(args: string[], o: { home: string; configDir: string | null; input?:
  * What gh prints for its device flow: the one-time code, GitHub's page (github.com's own only), whether it waits for
  * Enter. gh 2.45 to a pipe: "! First copy your one-time code: XXXX-XXXX\nOpen this URL to continue in your web
  * browser: https://github.com/login/device"; on a terminal, coloured, "Press Enter to open github.com in your
- * browser..." instead of the URL.
+ * browser..." instead of the URL. On a machine whose git doesn't name gh as its credential helper yet, gh first asks
+ * "Authenticate Git with your GitHub credentials? (Y/n)" (askGit; the server answers no: Kriya hands git the sign-in
+ * itself), its prompt asking the terminal where the cursor is (ESC[6n) first.
  */
-export function parseGhLogin(raw: string): { code: string | null; url: string | null; pressEnter: boolean } {
+export function parseGhLogin(raw: string): { code: string | null; url: string | null; pressEnter: boolean; askGit: boolean } {
   const t = String(raw ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
   const code = t.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Z0-9-])/)?.[1] ?? null;
   const url = t.match(/(https:\/\/github\.com\/login\/device)(?![\w.-])/)?.[1] ?? null;
-  return { code, url, pressEnter: /Press Enter to open/i.test(t) };
+  return { code, url, pressEnter: /Press Enter to open/i.test(t), askGit: /Authenticate Git with your GitHub credentials\?/i.test(t) };
 }
 
 /** A pty frame for bin/kriya-devterm-pty (kind "d": keystrokes). */
@@ -272,6 +274,8 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
   const my = ++gen;
   let out = '';
   let entered = false;
+  let answeredGit = false;
+  let tail = '';
   return new Promise<AccountView>((resolve, reject) => {
     let settled = false;
     const fail = (e: GithubError) => {
@@ -284,8 +288,18 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
       kill(child);
     }, 30_000);
     const onData = (d: Buffer) => {
-      out = (out + d.toString('utf8')).slice(-16_384);
+      const chunk = d.toString('utf8');
+      // gh's prompts ask the terminal where the cursor is (ESC[6n) and wait for the answer: a terminal's own reply.
+      const asks = (tail + chunk).split('\x1b[6n').length - 1;
+      for (let i = 0; i < asks; i++) child.stdin?.write(frame('\x1b[1;1R'));
+      tail = asks ? '' : (tail + chunk).slice(-3);
+      out = (out + chunk).slice(-16_384);
       const p = parseGhLogin(out);
+      if (p.askGit && !answeredGit && !p.code) {
+        answeredGit = true;
+        child.stdin?.write(frame('n'));
+        setTimeout(() => child.stdin?.write(frame('\r')), 50).unref?.();
+      }
       if (p.pressEnter && !entered) {
         entered = true;
         child.stdin?.write(frame('\r'));
