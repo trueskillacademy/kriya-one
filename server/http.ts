@@ -19,6 +19,7 @@ import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import * as deletes from './deletes.ts';
+import * as publish from './publish.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { setSelfLoad } from './canvascheck.ts';
 import { canvasCsp } from './csp.ts';
@@ -1023,6 +1024,14 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   }
 
   if (p === '/api/tools') return json(res, 200, { tools: listTools().map(toolSummary) });
+
+  // PUB1: per-app publish records, config, release refresh and one-click rollback (owner panel only; mutations require panel token).
+  if (p.startsWith('/api/publish/apps')) {
+    if (who.role === 'shared') throw new HttpError(403, 'only the owner can manage publishing');
+    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
+    const handled = await publish.panelRoute(req, res, p, method, { json, readJson });
+    if (handled) return;
+  }
 
   throw new HttpError(404, 'not found');
 }

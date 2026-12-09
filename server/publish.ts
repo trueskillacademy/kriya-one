@@ -1,0 +1,1920 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { bus } from './bus.ts';
+import * as canvas from './canvas.ts';
+import { paths, REPO } from './config.ts';
+import * as guard from './guard.ts';
+import { enqueue } from './inbox.ts';
+import { trustedOwner } from './ownfile.ts';
+import * as fb from './publishfirebase.ts';
+import * as rules from './publishrules.ts';
+import { renderAppWizardHtml } from './publishwizard.ts';
+import { setupChanged } from './setupevents.ts';
+import { newId, now, store, type CanvasItem } from './store.ts';
+import { getTool } from './tools.ts';
+
+// PUB1 "Put it online" (per-app rework):
+// - Settings → Accounts → Firebase / Google Cloud holds ONLY the server-side provider sign-in
+//   (AES-256-GCM sealed in $UPA_HOME/.one/publish-secrets.json + isolated .one/publish/firebase-home/).
+//   No token, private key, or refresh token is EVER returned by views, verbs, or HTTP routes.
+// - Each app/tool keeps its own wizard choices + publish state in its own `app.json` (workspace web apps)
+//   or `manifest.json` `"publish"` field (Kriya tools), indexed in `.one/publish.json` for fast lookup.
+// - Personal Kriya tools (`publishable: false`) have NO Publish / Status panel and refuse publish_plan.
+// - Publishable apps (`T1`/`T2`) expose a per-app Publish / Status panel on the app itself and go through:
+//   app_wizard (on canvas) → publish_plan(app_id) → publish_preview(app_id) → publish_deploy(app_id, APPROVAL card)
+//   → live Firebase Hosting (or local Hosting emulator) → publish_status(app_id) / publish_rollback(app_id).
+
+export class PublishError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type JsonFn = (res: http.ServerResponse, status: number, body: unknown) => void;
+type RouteCtx = { json: JsonFn; readJson: (req: http.IncomingMessage, limit?: number) => Promise<any> };
+export interface PublishFiles {
+  read: <T>(name: string) => T | null;
+  write: (name: string, data: unknown) => void;
+  dir: () => string;
+}
+
+export interface AppWizardRecord {
+  answers: rules.AppWizardAnswers;
+  proposedStack: rules.StackId;
+  chosenStack: rules.StackId;
+  acceptedAt: string;
+}
+
+export interface AppRecord {
+  schema: 1;
+  id: string;
+  title: string;
+  folder: string;
+  toolSlug: string | null;
+  itemId: string | null;
+  wizard: AppWizardRecord | null;
+  stack: rules.StackId;
+  tier: rules.TierId | null;
+  publishable: boolean;
+  provider: 'firebase-gcp' | 'kriya-one' | 'kriya-host' | null;
+  projectId: string;
+  siteId: string;
+  liveUrl: string | null;
+  previewUrl: string | null;
+  lastDeployAt: string | null;
+  currentVersion: string | null;
+  fileCount: number;
+  totalBytes: number;
+  rulesChecked: boolean;
+  rulesSummary: string | null;
+  rulesRelease: { rulesetName: string; releaseName: string } | null;
+  releases: fb.HostingReleaseSummary[];
+  deployTarget: 'firebase' | 'emulator' | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublishPlan {
+  id: string;
+  appId: string;
+  title: string;
+  folder: string;
+  stack: rules.StackId;
+  tier: 'T1' | 'T2';
+  target: 'firebase' | 'emulator';
+  projectId: string;
+  siteId: string;
+  itemId: string | null;
+  fingerprint: string;
+  fileCount: number;
+  totalBytes: number;
+  sampleFiles: string[];
+  moreFiles: boolean;
+  rulesPath: string | null;
+  rulesCheck: rules.RulesCheckResult | null;
+  preview: {
+    channelId: string;
+    url: string;
+    versionName: string | null;
+    expiresAt: string | null;
+    dryRun: boolean;
+    at: string;
+  } | null;
+  createdAt: string;
+}
+
+interface PendingApproval {
+  approvalId: string;
+  kind: 'deploy' | 'rollback';
+  appId: string;
+  planId?: string;
+  fingerprint?: string;
+  target?: 'firebase' | 'emulator';
+  emulatorPort?: number;
+  targetVersion?: string;
+  at: string;
+  done?: DeployExecResult | RollbackExecResult;
+}
+
+export interface DeployExecResult {
+  ok: boolean;
+  status: 'deployed' | 'failed' | 'changes' | 'cancelled' | 'running';
+  app_id?: string;
+  deploy_target?: 'firebase' | 'emulator';
+  site_id?: string;
+  project_id?: string;
+  live_url?: string;
+  version_name?: string;
+  release_name?: string;
+  rules_release?: { rulesetName: string; releaseName: string } | null;
+  checks?: fb.EmulatorDryRunResult['checks'];
+  error?: string;
+}
+
+export interface RollbackExecResult {
+  ok: boolean;
+  status: 'rolled-back' | 'failed' | 'changes' | 'cancelled' | 'running';
+  app_id?: string;
+  site_id?: string;
+  version_name?: string;
+  release_name?: string;
+  error?: string;
+}
+
+export interface AccountView {
+  id: 'firebase-gcp';
+  connected: boolean;
+  mode: 'oauth' | 'service-account' | null;
+  account: string | null;
+  defaultProjectId: string;
+  connectedAt: string | null;
+  loginFlow: {
+    status: 'waiting-code';
+    sessionId: string | null;
+    url: string;
+    startedAt: string;
+  } | null;
+}
+
+interface WizardSession {
+  appId: string;
+  title: string;
+  folder: string;
+  createdAt: string;
+}
+
+interface PublishState {
+  version: 2;
+  provider: AccountView;
+  apps: Record<string, AppRecord>;
+  wizards: Record<string, WizardSession>;
+  plans: PublishPlan[];
+  pending: PendingApproval[];
+}
+
+interface SealedBlob {
+  iv: string;
+  tag: string;
+  ct: string;
+}
+
+type StoredSecret =
+  | { kind: 'service-account'; sa: fb.ServiceAccountJson }
+  | { kind: 'oauth'; account: string; accessToken: string; refreshToken: string | null; expiresAt: number };
+
+const DEFAULT_STATE = (): PublishState => ({
+  version: 2,
+  provider: {
+    id: 'firebase-gcp',
+    connected: false,
+    mode: null,
+    account: null,
+    defaultProjectId: '',
+    connectedAt: null,
+    loginFlow: null,
+  },
+  apps: {},
+  wizards: {},
+  plans: [],
+  pending: [],
+});
+
+let storeFiles: PublishFiles | null = null;
+let apiBasesOverride: Partial<fb.ApiBases> | null = null;
+let tokenCache: { key: string; token: string; expiresAt: number } | null = null;
+const inFlight = new Map<string, Promise<unknown>>();
+
+function fallbackDir() {
+  const d = path.join(paths.home, '.one');
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  return d;
+}
+
+function files(): PublishFiles {
+  if (storeFiles) return storeFiles;
+  return {
+    read: <T>(name: string): T | null => {
+      try {
+        const p = path.join(fallbackDir(), name);
+        const s = fs.lstatSync(p);
+        if (!s.isFile() || !trustedOwner(s)) return null;
+        return JSON.parse(fs.readFileSync(p, 'utf8')) as T;
+      } catch {
+        return null;
+      }
+    },
+    write: (name: string, data: unknown) => {
+      const d = fallbackDir();
+      const p = path.join(d, name);
+      const tmp = `${p}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, p);
+    },
+    dir: fallbackDir,
+  };
+}
+
+export function init(f: PublishFiles, opts: { bases?: Partial<fb.ApiBases> } = {}) {
+  storeFiles = f;
+  apiBasesOverride = opts.bases ?? null;
+  tokenCache = null;
+}
+
+function apiBases(): Partial<fb.ApiBases> {
+  if (apiBasesOverride) return apiBasesOverride;
+  if (process.env.UPA_PUBLISH_MOCK_API) {
+    try {
+      return JSON.parse(process.env.UPA_PUBLISH_MOCK_API) as Partial<fb.ApiBases>;
+    } catch {}
+  }
+  return {};
+}
+
+export function slugifyAppId(raw: string): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return s || 'my-app';
+}
+
+const APP_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+function cleanAppId(raw: string): string {
+  const id = String(raw ?? '').trim().toLowerCase();
+  if (!APP_ID_RE.test(id)) {
+    throw new PublishError(`Invalid app_id "${raw}": use lowercase letters, digits, and hyphens.`);
+  }
+  return id;
+}
+
+function readState(): PublishState {
+  const raw = files().read<any>('publish.json');
+  const d = DEFAULT_STATE();
+  if (!raw || typeof raw !== 'object') return d;
+  const prov = raw.provider ?? {};
+  return {
+    version: 2,
+    provider: {
+      id: 'firebase-gcp',
+      connected: Boolean(prov.connected),
+      mode: prov.mode === 'oauth' || prov.mode === 'service-account' ? prov.mode : null,
+      account: typeof prov.account === 'string' ? prov.account : null,
+      defaultProjectId: typeof prov.defaultProjectId === 'string' ? prov.defaultProjectId : typeof prov.projectId === 'string' ? prov.projectId : '',
+      connectedAt: typeof prov.connectedAt === 'string' ? prov.connectedAt : null,
+      loginFlow: prov.loginFlow?.status === 'waiting-code' ? prov.loginFlow : null,
+    },
+    apps: raw.apps && typeof raw.apps === 'object' ? raw.apps : {},
+    wizards: raw.wizards && typeof raw.wizards === 'object' ? raw.wizards : {},
+    plans: Array.isArray(raw.plans) ? raw.plans : [],
+    pending: Array.isArray(raw.pending) ? raw.pending : [],
+  };
+}
+
+function writeState(s: PublishState) {
+  s.plans = s.plans.slice(-40);
+  s.pending = s.pending.slice(-100);
+  const wizKeys = Object.keys(s.wizards);
+  if (wizKeys.length > 40) {
+    for (const k of wizKeys.slice(0, wizKeys.length - 40)) delete s.wizards[k];
+  }
+  files().write('publish.json', s);
+  setupChanged('publish');
+  bus.publish({ type: 'publish' });
+}
+
+// ---------------------------------------------------------------- encrypted server-only secrets (.one/publish.key + publish-secrets.json)
+
+const publishDir = () => path.join(files().dir(), 'publish');
+const firebaseHomeDir = () => path.join(publishDir(), 'firebase-home');
+const keyPath = () => path.join(files().dir(), 'publish.key');
+const secretsPath = () => path.join(files().dir(), 'publish-secrets.json');
+
+function sealKey(): Buffer {
+  const f = keyPath();
+  try {
+    const st = fs.lstatSync(f);
+    if (!st.isFile() || !trustedOwner(st)) {
+      throw new PublishError('The publishing encryption key is not owned by this server: refused.', 500);
+    }
+    const buf = fs.readFileSync(f);
+    if (buf.length !== 32) throw new PublishError('The publishing encryption key is damaged.', 500);
+    return buf;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    const k = crypto.randomBytes(32);
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f, k, { mode: 0o600, flag: 'wx' });
+    return k;
+  }
+}
+
+function writeSecret(secret: StoredSecret) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', sealKey(), iv);
+  cipher.setAAD(Buffer.from('kriya-publish-secret:v1'));
+  const ct = Buffer.concat([cipher.update(JSON.stringify(secret), 'utf8'), cipher.final()]);
+  const blob: SealedBlob = {
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    ct: ct.toString('base64'),
+  };
+  files().write('publish-secrets.json', { schema: 1, blob });
+}
+
+function readSecret(): StoredSecret | null {
+  const raw = files().read<{ schema?: number; blob?: SealedBlob }>('publish-secrets.json');
+  if (!raw?.blob) return null;
+  try {
+    const dec = crypto.createDecipheriv('aes-256-gcm', sealKey(), Buffer.from(raw.blob.iv, 'base64'));
+    dec.setAAD(Buffer.from('kriya-publish-secret:v1'));
+    dec.setAuthTag(Buffer.from(raw.blob.tag, 'base64'));
+    const plain = Buffer.concat([dec.update(Buffer.from(raw.blob.ct, 'base64')), dec.final()]).toString('utf8');
+    return JSON.parse(plain) as StoredSecret;
+  } catch {
+    throw new PublishError('Saved Firebase credentials could not be decrypted. Sign in again in Settings → Accounts → Firebase / Google Cloud.', 500);
+  }
+}
+
+function clearSecrets() {
+  tokenCache = null;
+  try {
+    fs.rmSync(secretsPath(), { force: true });
+  } catch {}
+  try {
+    fs.rmSync(firebaseHomeDir(), { recursive: true, force: true });
+  } catch {}
+}
+
+async function getAccessToken(): Promise<string> {
+  const secret = readSecret();
+  if (!secret) {
+    throw new PublishError('Not signed in to Firebase yet. Sign in under Settings → Accounts → Firebase / Google Cloud.', 401);
+  }
+  const cacheKey = secret.kind === 'service-account' ? `sa:${secret.sa.client_email}` : `oauth:${secret.account}`;
+  if (tokenCache && tokenCache.key === cacheKey && tokenCache.expiresAt - Date.now() > 60_000) {
+    return tokenCache.token;
+  }
+  if (secret.kind === 'service-account') {
+    const minted = await fb.mintServiceAccountToken(secret.sa, { oauthUrl: apiBases().oauth || secret.sa.token_uri });
+    tokenCache = { key: cacheKey, token: minted.accessToken, expiresAt: minted.expiresAt };
+    return minted.accessToken;
+  }
+  if (secret.accessToken && secret.expiresAt - Date.now() > 60_000) {
+    tokenCache = { key: cacheKey, token: secret.accessToken, expiresAt: secret.expiresAt };
+    return secret.accessToken;
+  }
+  const cfg = fb.readFirebaseConfigStore(firebaseHomeDir());
+  if (cfg?.tokens?.access_token && (!cfg.tokens.expires_at || cfg.tokens.expires_at - Date.now() > 60_000)) {
+    const exp = typeof cfg.tokens.expires_at === 'number' ? cfg.tokens.expires_at : Date.now() + 3000_000;
+    writeSecret({ kind: 'oauth', account: secret.account, accessToken: cfg.tokens.access_token, refreshToken: cfg.tokens.refresh_token ?? secret.refreshToken, expiresAt: exp });
+    tokenCache = { key: cacheKey, token: cfg.tokens.access_token, expiresAt: exp };
+    return cfg.tokens.access_token;
+  }
+  throw new PublishError('Your Firebase sign-in expired. Sign in again under Settings → Accounts → Firebase / Google Cloud.', 401);
+}
+
+// ---------------------------------------------------------------- safe deploy folder scanner
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.firebase', '__pycache__', '.venv', 'venv', 'dist-tmp']);
+const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db', 'firebase-debug.log', 'firestore-debug.log', 'ui-debug.log']);
+const CONFIG_NOT_HOSTED = new Set(['app.json', 'manifest.json', 'firestore.rules', 'firestore.indexes.json', 'firebase.json', '.firebaserc']);
+const SECRET_FILE_RE = /(?:^\.env(?:\..+)?$|\.(?:pem|key|p12|pfx)$|service[-_]?account.*\.json$|credentials.*\.json$|^id_(?:rsa|ed25519)$)/i;
+const MAX_FILES = 2000;
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+
+const inside = (child: string, parent: string) =>
+  child !== parent && child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+
+const realOr = (p: string) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+function allowedRoots(): string[] {
+  return [
+    path.join(paths.master, 'drafts'),
+    paths.workspaces,
+    paths.uploads,
+    paths.public,
+    paths.userTools,
+    paths.canvas,
+  ].map((p) => path.resolve(p));
+}
+
+function protectedRoots(): string[] {
+  const home = os.homedir();
+  return [
+    path.join(paths.home, '.one'),
+    paths.state,
+    paths.memory,
+    paths.skills,
+    paths.skillsPlugin,
+    path.join(paths.home, 'tool-data'),
+    REPO,
+    path.join(home, '.ssh'),
+    path.join(home, '.claude'),
+    path.join(home, '.codex'),
+    path.join(home, '.gemini'),
+    path.join(home, '.kriya-host'),
+    path.join(home, '.config'),
+    '/',
+  ].map((p) => path.resolve(p));
+}
+
+function isAllowedFolder(dir: string): boolean {
+  if (!dir || !path.isAbsolute(dir) || dir.split(/[\\/]+/).includes('..')) return false;
+  const real = realOr(dir);
+  if (real === '/') return false;
+  for (const pr of protectedRoots()) {
+    if (pr === '/') continue;
+    const prReal = realOr(pr);
+    if (real === prReal || inside(real, prReal) || inside(prReal, real)) return false;
+  }
+  return allowedRoots().some((r) => {
+    const rReal = realOr(r);
+    return inside(real, rReal) || real === rReal;
+  });
+}
+
+export interface ScannedFolder {
+  folder: string;
+  files: fb.DeployFileEntry[];
+  fileCount: number;
+  totalBytes: number;
+  sampleFiles: string[];
+  moreFiles: boolean;
+  fingerprint: string;
+  rulesPath: string | null;
+  rulesSource: string | null;
+}
+
+export const fmtBytes = (b: number) =>
+  b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 ** 2).toFixed(2)} MB`;
+
+/** Validate and scan an app folder before planning or deploying. Refuses traversal, protected paths, symlinks out, secret files, and excludes app.json metadata. */
+export function scanDeployFolder(rawFolder: string, rulesOverride?: string): ScannedFolder {
+  if (typeof rawFolder !== 'string' || !rawFolder.trim() || rawFolder.includes('\0')) {
+    throw new PublishError('Give the absolute path of the app folder to publish.');
+  }
+  if (!path.isAbsolute(rawFolder)) throw new PublishError(`${rawFolder}: give an absolute path.`);
+  if (rawFolder.split(/[\\/]+/).includes('..')) {
+    throw new PublishError(`${rawFolder}: paths with ".." are refused.`);
+  }
+  const lex = path.resolve(rawFolder);
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(lex);
+  } catch {
+    throw new PublishError(`${rawFolder}: folder not found.`, 404);
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new PublishError(`${rawFolder}: must be a real folder (not a symlink or file).`);
+  }
+  const real = realOr(lex);
+  if (real === '/') throw new PublishError(`${rawFolder}: root folder is refused.`, 403);
+  for (const pr of protectedRoots()) {
+    if (pr === '/') continue;
+    const prReal = realOr(pr);
+    if (real === prReal || inside(real, prReal) || inside(prReal, real)) {
+      throw new PublishError(`${rawFolder}: protected folder is refused (secrets, state, memory, skills, and system folders are never published).`, 403);
+    }
+  }
+  const inAllowed = allowedRoots().some((r) => {
+    const rReal = realOr(r);
+    return inside(real, rReal) || real === rReal;
+  });
+  if (!inAllowed) {
+    throw new PublishError(`${rawFolder}: outside the assistant workspace (publish from workspaces/, drafts/, public/, or tools/).`, 403);
+  }
+
+  const entries: fb.DeployFileEntry[] = [];
+  let totalBytes = 0;
+  const hash = crypto.createHash('sha256');
+  const queue = [''];
+
+  while (queue.length) {
+    const rel = queue.shift()!;
+    const cur = rel ? path.join(real, rel) : real;
+    const dirents = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of dirents) {
+      const childRel = rel ? `${rel}/${d.name}` : d.name;
+      const childAbs = path.join(real, childRel);
+      const cst = fs.lstatSync(childAbs);
+      if (cst.isSymbolicLink()) {
+        const dest = realOr(childAbs);
+        if (!inside(dest, real)) {
+          throw new PublishError(`Refused: "${childRel}" is a symlink pointing outside the app folder.`, 403);
+        }
+        continue;
+      }
+      if (cst.isDirectory()) {
+        if (SKIP_DIRS.has(d.name)) continue;
+        queue.push(childRel);
+        continue;
+      }
+      if (!cst.isFile()) continue;
+      if (SKIP_FILES.has(d.name)) continue;
+      if (SECRET_FILE_RE.test(d.name)) {
+        throw new PublishError(`Refused: "${childRel}" looks like a secret or private key file. Remove it from the publish folder before deploying.`, 400);
+      }
+      if (CONFIG_NOT_HOSTED.has(childRel)) continue;
+
+      if (entries.length >= MAX_FILES) {
+        throw new PublishError(`Too many files to publish (limit is ${MAX_FILES} files).`);
+      }
+      totalBytes += cst.size;
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        throw new PublishError(`App folder is larger than ${fmtBytes(MAX_TOTAL_BYTES)}. Remove large unused assets first.`);
+      }
+      const webPath = `/${childRel.split(path.sep).join('/')}`;
+      const fileHash = crypto.createHash('sha256').update(fs.readFileSync(childAbs)).digest('hex');
+      hash.update(`${webPath}:${fileHash}\n`);
+      entries.push({ webPath, absPath: childAbs });
+    }
+  }
+
+  if (!entries.some((e) => e.webPath === '/index.html')) {
+    throw new PublishError(`No index.html found in ${real}. Firebase Hosting needs an index.html at the root of the publish folder.`);
+  }
+
+  let rulesPath: string | null = null;
+  let rulesSource: string | null = null;
+  if (rulesOverride) {
+    if (!path.isAbsolute(rulesOverride) || rulesOverride.split(/[\\/]+/).includes('..')) {
+      throw new PublishError('rules_file must be a clean absolute path inside the app folder.');
+    }
+    const rReal = realOr(rulesOverride);
+    if (!inside(rReal, real)) throw new PublishError('rules_file must live inside the app folder.', 403);
+    if (!fs.existsSync(rReal)) throw new PublishError(`Rules file not found: ${rulesOverride}`, 404);
+    rulesPath = rReal;
+    rulesSource = fs.readFileSync(rReal, 'utf8');
+  } else {
+    const candidate = path.join(real, 'firestore.rules');
+    if (fs.existsSync(candidate) && fs.lstatSync(candidate).isFile()) {
+      rulesPath = candidate;
+      rulesSource = fs.readFileSync(candidate, 'utf8');
+    }
+  }
+  if (rulesSource !== null) {
+    hash.update(`__firestore_rules__:${crypto.createHash('sha256').update(rulesSource).digest('hex')}\n`);
+  }
+
+  const sampleFiles = entries.slice(0, 12).map((e) => e.webPath.replace(/^\//, ''));
+  return {
+    folder: real,
+    files: entries,
+    fileCount: entries.length,
+    totalBytes,
+    sampleFiles,
+    moreFiles: entries.length > sampleFiles.length,
+    fingerprint: hash.digest('hex'),
+    rulesPath,
+    rulesSource,
+  };
+}
+
+// ---------------------------------------------------------------- per-app record storage (app.json / tool manifest.json)
+
+function persistAppToFolder(app: AppRecord) {
+  if (!app.folder || !isAllowedFolder(app.folder)) return;
+  try {
+    if (!fs.existsSync(app.folder) || !fs.statSync(app.folder).isDirectory()) return;
+    const manifestPath = path.join(app.folder, 'manifest.json');
+    if (fs.existsSync(manifestPath) && fs.lstatSync(manifestPath).isFile()) {
+      // Kriya tool: store choices/publish state cleanly inside manifest.json under "publish"
+      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (m && typeof m === 'object') {
+        m.publish = {
+          id: app.id,
+          stack: app.stack,
+          tier: app.tier,
+          publishable: app.publishable,
+          provider: app.provider,
+          wizard: app.wizard,
+          projectId: app.projectId || undefined,
+          siteId: app.siteId || undefined,
+          liveUrl: app.liveUrl || undefined,
+          lastDeployAt: app.lastDeployAt || undefined,
+          updatedAt: app.updatedAt,
+        };
+        const tmp = `${manifestPath}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(m, null, 2) + '\n');
+        fs.renameSync(tmp, manifestPath);
+      }
+      return;
+    }
+    const metaPath = path.join(app.folder, 'app.json');
+    const tmp = `${metaPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(app, null, 2) + '\n');
+    fs.renameSync(tmp, metaPath);
+  } catch {
+    // Non-fatal when the app folder is read-only to the server user (still mirrored in .one/publish.json)
+  }
+}
+
+function readAppFromFolder(folder: string): AppRecord | null {
+  if (!folder || !isAllowedFolder(folder)) return null;
+  try {
+    const real = realOr(folder);
+    const metaPath = path.join(real, 'app.json');
+    if (fs.existsSync(metaPath) && fs.lstatSync(metaPath).isFile()) {
+      const raw = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (raw && typeof raw === 'object' && typeof raw.id === 'string' && typeof raw.stack === 'string') {
+        const stack = rules.stackById(raw.stack);
+        return {
+          schema: 1,
+          id: raw.id,
+          title: String(raw.title || raw.id),
+          folder: real,
+          toolSlug: typeof raw.toolSlug === 'string' ? raw.toolSlug : null,
+          itemId: typeof raw.itemId === 'string' ? raw.itemId : null,
+          wizard: raw.wizard ?? null,
+          stack: stack?.id ?? 'static-hosting',
+          tier: raw.tier ?? stack?.tier ?? null,
+          publishable: typeof raw.publishable === 'boolean' ? raw.publishable : Boolean(stack?.publishable),
+          provider: raw.provider ?? stack?.provider ?? null,
+          projectId: String(raw.projectId ?? ''),
+          siteId: String(raw.siteId ?? ''),
+          liveUrl: typeof raw.liveUrl === 'string' ? raw.liveUrl : null,
+          previewUrl: typeof raw.previewUrl === 'string' ? raw.previewUrl : null,
+          lastDeployAt: typeof raw.lastDeployAt === 'string' ? raw.lastDeployAt : null,
+          currentVersion: typeof raw.currentVersion === 'string' ? raw.currentVersion : null,
+          fileCount: Number(raw.fileCount ?? 0),
+          totalBytes: Number(raw.totalBytes ?? 0),
+          rulesChecked: Boolean(raw.rulesChecked),
+          rulesSummary: typeof raw.rulesSummary === 'string' ? raw.rulesSummary : null,
+          rulesRelease: raw.rulesRelease ?? null,
+          releases: Array.isArray(raw.releases) ? raw.releases : [],
+          deployTarget: raw.deployTarget === 'firebase' || raw.deployTarget === 'emulator' ? raw.deployTarget : null,
+          createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now(),
+          updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : now(),
+        };
+      }
+    }
+    const manifestPath = path.join(real, 'manifest.json');
+    if (fs.existsSync(manifestPath) && fs.lstatSync(manifestPath).isFile()) {
+      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const p = m?.publish;
+      if (p && typeof p === 'object' && typeof p.stack === 'string') {
+        const stack = rules.stackById(p.stack);
+        return {
+          schema: 1,
+          id: String(p.id || m.slug || path.basename(real)),
+          title: String(m.name || m.slug || path.basename(real)),
+          folder: real,
+          toolSlug: String(m.slug || path.basename(real)),
+          itemId: null,
+          wizard: p.wizard ?? null,
+          stack: stack?.id ?? 'kriya-tool',
+          tier: p.tier ?? stack?.tier ?? 'T3',
+          publishable: typeof p.publishable === 'boolean' ? p.publishable : Boolean(stack?.publishable),
+          provider: p.provider ?? stack?.provider ?? 'kriya-one',
+          projectId: String(p.projectId ?? ''),
+          siteId: String(p.siteId ?? ''),
+          liveUrl: typeof p.liveUrl === 'string' ? p.liveUrl : null,
+          previewUrl: null,
+          lastDeployAt: typeof p.lastDeployAt === 'string' ? p.lastDeployAt : null,
+          currentVersion: null,
+          fileCount: 0,
+          totalBytes: 0,
+          rulesChecked: false,
+          rulesSummary: null,
+          rulesRelease: null,
+          releases: [],
+          deployTarget: null,
+          createdAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
+          updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : now(),
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function saveApp(s: PublishState, app: AppRecord) {
+  app.updatedAt = now();
+  s.apps[app.id] = app;
+  persistAppToFolder(app);
+  writeState(s);
+}
+
+/** Find an app record by app_id (reading live app.json/manifest.json if newer or not yet indexed). */
+export function getApp(appId: string): AppRecord | null {
+  const s = readState();
+  const id = String(appId ?? '').trim().toLowerCase();
+  const indexed = s.apps[id] ?? null;
+  if (indexed) {
+    if (indexed.folder) {
+      const disk = readAppFromFolder(indexed.folder);
+      if (disk && disk.updatedAt > indexed.updatedAt) return { ...indexed, ...disk };
+    }
+    return indexed;
+  }
+  // Check if a workspace folder or user tool matches by slug
+  for (const cand of [path.join(paths.workspaces, id), path.join(paths.master, 'drafts', id), path.join(paths.userTools, id)]) {
+    const disk = readAppFromFolder(cand);
+    if (disk && disk.id === id) return disk;
+  }
+  return null;
+}
+
+/** Resolve the per-app record belonging to a canvas item (returns null for wizard pages or unrelated canvas pages). */
+export function appForCanvasItem(item: CanvasItem): AppRecord | null {
+  const s = readState();
+  if (s.wizards[item.id] || item.state?.kind === 'app-wizard') return null;
+
+  if (item.kind === 'tool' && item.tool) {
+    const byTool = Object.values(s.apps).find((a) => a.toolSlug === item.tool || a.id === item.tool);
+    if (byTool) return byTool;
+    const t = getTool(item.tool);
+    if (t) {
+      const fromDisk = readAppFromFolder(t.dir);
+      if (fromDisk) return fromDisk;
+    }
+    return null;
+  }
+
+  // Match canvas page by linked itemId or current version source folder
+  const byItem = Object.values(s.apps).find((a) => a.itemId === item.id);
+  if (byItem) return byItem;
+
+  const ver = item.versions.find((v) => v.n === item.current) ?? item.versions.at(-1);
+  if (ver?.source) {
+    const srcReal = realOr(ver.source);
+    const byFolder = Object.values(s.apps).find((a) => a.folder && realOr(a.folder) === srcReal);
+    if (byFolder) return byFolder;
+    const fromDisk = readAppFromFolder(srcReal);
+    if (fromDisk) return fromDisk;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- New App Wizard (on the canvas)
+
+export function openAppWizard(a: {
+  title: string;
+  app_id?: string;
+  description?: string;
+  folder?: string;
+  defaults?: Partial<rules.AppWizardAnswers>;
+}) {
+  const title = String(a.title ?? '').trim().slice(0, 80);
+  if (!title) throw new PublishError('Give a short title for the new app (for example "Daily Calorie Counter").');
+  const appId = a.app_id ? cleanAppId(a.app_id) : slugifyAppId(title);
+  const s = readState();
+
+  const desc = String(a.description ?? '').trim();
+  const analysis = rules.analyzeAppDescription(desc || title);
+  const mergedDefaults: Partial<rules.AppWizardAnswers> = { ...analysis.inferred, ...(a.defaults ?? {}) };
+  const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title });
+
+  const html = renderAppWizardHtml({
+    appId,
+    title,
+    description: desc || undefined,
+    defaults: mergedDefaults,
+    analysis,
+    providerConnected: s.provider.connected,
+    providerAccount: s.provider.account,
+    defaultProjectId: s.provider.defaultProjectId,
+  });
+
+  const shown = canvas.showPage({ title: `New app: ${title}`, html, focus: true });
+  canvas.setState(shown.item_id, { kind: 'app-wizard', phase: 'questions', appId, title }, 'agent', false);
+
+  s.wizards[shown.item_id] = {
+    appId,
+    title,
+    folder: a.folder ? path.resolve(a.folder) : '',
+    createdAt: now(),
+  };
+  writeState(s);
+
+  return {
+    ok: true,
+    app_id: appId,
+    item_id: shown.item_id,
+    url: shown.url,
+    title,
+    analysis,
+    proposal,
+    note:
+      analysis.remainingQuestions.length > 0
+        ? `The New App Wizard is open on the canvas. Kriya inferred ${Object.keys(analysis.inferred).length} answer(s) from the description and asks only the remaining ${analysis.remainingQuestions.length} (${analysis.remainingQuestions.join(', ')}). End your turn and let the user accept or adjust the proposal.`
+        : 'The New App Wizard is open on the canvas with all choices inferred from the description and the proposal ready to accept or adjust. End your turn and wait for their click.',
+  };
+}
+
+export function acceptAppWizard(a: {
+  app_id: string;
+  title?: string;
+  answers: Partial<rules.AppWizardAnswers>;
+  chosen_stack?: rules.StackId;
+  folder?: string;
+  project_id?: string;
+  site_id?: string;
+  item_id?: string;
+  tool_slug?: string;
+}): AppRecord {
+  const id = cleanAppId(a.app_id);
+  const proposal = rules.recommendAppStack(a.answers);
+  const chosenId = a.chosen_stack || proposal.recommended.id;
+  const chosen = rules.stackById(chosenId);
+  if (!chosen) throw new PublishError(`Unknown stack "${chosenId}".`);
+  if (chosen.status !== 'ready') {
+    throw new PublishError(`${chosen.name} is coming soon. Pick one of the ready options (e.g. Web app + Firestore + Google sign-in, Browser-only web app, or Kriya tool) to start building today.`);
+  }
+
+  const s = readState();
+  const existing = s.apps[id];
+  const folder = a.folder ? realOr(a.folder) : existing?.folder || (chosen.id === 'kriya-tool' ? path.join(paths.userTools, id) : path.join(paths.workspaces, id));
+  const projectId = chosen.publishable ? String(a.project_id ?? existing?.projectId ?? s.provider.defaultProjectId ?? '').trim() : '';
+  const siteId = chosen.publishable ? String(a.site_id ?? existing?.siteId ?? (projectId || id)).trim() : '';
+  if (projectId && !fb.validProjectId(projectId)) {
+    throw new PublishError(`Invalid Firebase project_id "${projectId}".`);
+  }
+  if (siteId && !fb.validSiteId(siteId)) {
+    throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`);
+  }
+
+  const ts = now();
+  const app: AppRecord = {
+    schema: 1,
+    id,
+    title: String(a.title || existing?.title || id).trim().slice(0, 80),
+    folder,
+    toolSlug: a.tool_slug ?? existing?.toolSlug ?? (chosen.id === 'kriya-tool' ? id : null),
+    itemId: a.item_id ?? existing?.itemId ?? null,
+    wizard: {
+      answers: proposal.answers,
+      proposedStack: proposal.recommended.id,
+      chosenStack: chosen.id,
+      acceptedAt: ts,
+    },
+    stack: chosen.id,
+    tier: chosen.tier,
+    publishable: chosen.publishable,
+    provider: chosen.provider,
+    projectId,
+    siteId,
+    liveUrl: existing?.liveUrl ?? null,
+    previewUrl: existing?.previewUrl ?? null,
+    lastDeployAt: existing?.lastDeployAt ?? null,
+    currentVersion: existing?.currentVersion ?? null,
+    fileCount: existing?.fileCount ?? 0,
+    totalBytes: existing?.totalBytes ?? 0,
+    rulesChecked: existing?.rulesChecked ?? false,
+    rulesSummary: existing?.rulesSummary ?? null,
+    rulesRelease: existing?.rulesRelease ?? null,
+    releases: existing?.releases ?? [],
+    deployTarget: existing?.deployTarget ?? null,
+    createdAt: existing?.createdAt ?? ts,
+    updatedAt: ts,
+  };
+
+  saveApp(s, app);
+  return app;
+}
+
+export function updateAppConfig(appId: string, b: { projectId?: unknown; siteId?: unknown; title?: unknown; folder?: unknown }): AppRecord {
+  const s = readState();
+  const id = cleanAppId(appId);
+  const app = s.apps[id] ?? getApp(id);
+  if (!app) throw new PublishError(`Unknown app "${appId}".`, 404);
+
+  const projectId = b.projectId !== undefined ? String(b.projectId).trim() : app.projectId;
+  const siteId = b.siteId !== undefined ? String(b.siteId).trim() || projectId : app.siteId;
+  if (projectId && !fb.validProjectId(projectId)) {
+    throw new PublishError('Project ID must be 5–31 lowercase letters, digits, or hyphens, starting with a letter.');
+  }
+  if (siteId && !fb.validSiteId(siteId)) {
+    throw new PublishError('Site ID must be lowercase letters, digits, or hyphens.');
+  }
+  app.projectId = projectId;
+  app.siteId = siteId;
+  if (typeof b.title === 'string' && b.title.trim()) app.title = b.title.trim().slice(0, 80);
+  if (typeof b.folder === 'string' && b.folder.trim() && isAllowedFolder(b.folder)) app.folder = realOr(b.folder);
+  saveApp(s, app);
+  return app;
+}
+
+// ---------------------------------------------------------------- Settings → Accounts → Firebase / Google Cloud auth
+
+export function accountView(): AccountView {
+  const s = readState();
+  return { ...s.provider };
+}
+
+export async function startAuth(opts: { firebaseBin?: string } = {}): Promise<AccountView> {
+  const s = readState();
+  try {
+    const started = await fb.startFirebaseLogin({ firebaseHome: firebaseHomeDir(), firebaseBin: opts.firebaseBin });
+    s.provider.loginFlow = {
+      status: 'waiting-code',
+      sessionId: started.sessionId,
+      url: started.url,
+      startedAt: now(),
+    };
+    writeState(s);
+    return accountView();
+  } catch (e) {
+    if (e instanceof fb.PublishFirebaseError) throw new PublishError(e.message, e.status);
+    throw e;
+  }
+}
+
+export async function finishAuth(code: string, opts: { firebaseBin?: string } = {}): Promise<AccountView> {
+  const s = readState();
+  try {
+    const res = await fb.finishFirebaseLogin(code, { firebaseHome: firebaseHomeDir(), firebaseBin: opts.firebaseBin });
+    writeSecret({
+      kind: 'oauth',
+      account: res.account,
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      expiresAt: res.expiresAt,
+    });
+    tokenCache = { key: `oauth:${res.account}`, token: res.accessToken, expiresAt: res.expiresAt };
+    s.provider.connected = true;
+    s.provider.mode = 'oauth';
+    s.provider.account = res.account;
+    s.provider.connectedAt = now();
+    s.provider.loginFlow = null;
+    writeState(s);
+    return accountView();
+  } catch (e) {
+    if (e instanceof fb.PublishFirebaseError) throw new PublishError(e.message, e.status);
+    throw e;
+  }
+}
+
+export function cancelAuth(): AccountView {
+  const s = readState();
+  s.provider.loginFlow = null;
+  writeState(s);
+  return accountView();
+}
+
+export async function saveServiceAccount(rawJson: string): Promise<AccountView> {
+  let sa: fb.ServiceAccountJson;
+  try {
+    sa = fb.validateServiceAccount(rawJson);
+  } catch (e) {
+    throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 400);
+  }
+  let minted: { accessToken: string; expiresAt: number };
+  try {
+    minted = await fb.mintServiceAccountToken(sa, { oauthUrl: apiBases().oauth || sa.token_uri });
+  } catch (e) {
+    throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 401);
+  }
+  writeSecret({ kind: 'service-account', sa });
+  tokenCache = { key: `sa:${sa.client_email}`, token: minted.accessToken, expiresAt: minted.expiresAt };
+  const s = readState();
+  s.provider.connected = true;
+  s.provider.mode = 'service-account';
+  s.provider.account = sa.client_email;
+  s.provider.defaultProjectId = sa.project_id;
+  s.provider.connectedAt = now();
+  s.provider.loginFlow = null;
+  writeState(s);
+  return accountView();
+}
+
+export function disconnectAuth(): AccountView {
+  clearSecrets();
+  const s = readState();
+  s.provider.connected = false;
+  s.provider.mode = null;
+  s.provider.account = null;
+  s.provider.defaultProjectId = '';
+  s.provider.connectedAt = null;
+  s.provider.loginFlow = null;
+  writeState(s);
+  return accountView();
+}
+
+// ---------------------------------------------------------------- per-app plan → preview → approval → live/emulator → rollback
+
+export function createPlan(a: {
+  app_id?: string;
+  folder?: string;
+  tier?: string;
+  project_id?: string;
+  site_id?: string;
+  title?: string;
+  rules_file?: string;
+  item_id?: string;
+  target?: 'firebase' | 'emulator';
+}) {
+  const s = readState();
+  let app: AppRecord | null = null;
+  if (a.app_id) {
+    app = getApp(cleanAppId(a.app_id));
+  } else if (a.folder) {
+    const fReal = realOr(a.folder);
+    app = Object.values(s.apps).find((x) => x.folder && realOr(x.folder) === fReal) ?? readAppFromFolder(fReal);
+  }
+
+  if (app && !app.publishable) {
+    const stackName = rules.stackById(app.stack)?.name || app.stack;
+    throw new PublishError(
+      `App "${app.id}" is set up as ${stackName} and is not publishable. Run app_wizard if you want to switch it to a Firebase Hosting web app.`,
+      400,
+    );
+  }
+
+  const folder = a.folder || app?.folder || '';
+  if (!folder) {
+    throw new PublishError('Give either app_id (for an app configured with app_wizard) or the absolute folder path.');
+  }
+
+  const tierId = (a.tier || app?.tier || 'T1').toUpperCase();
+  const tierSpec = rules.tierById(tierId);
+  if (!tierSpec) throw new PublishError(`Unknown tier "${a.tier}". Supported right now: T1 (Firebase Hosting) and T2 (Hosting + Firestore + Google sign-in).`);
+  if (tierSpec.status !== 'ready') {
+    throw new PublishError(`${tierSpec.short} is coming in a future update. Right now you can publish with T1 (Firebase Hosting) or T2 (Hosting + Firestore + Google sign-in).`, 400);
+  }
+
+  const target: 'firebase' | 'emulator' = a.target === 'emulator' ? 'emulator' : 'firebase';
+  const appId = app?.id ?? (a.app_id ? cleanAppId(a.app_id) : slugifyAppId(a.title || path.basename(folder)));
+  const projectId = (a.project_id || app?.projectId || s.provider.defaultProjectId || (target === 'emulator' ? `demo-${appId}` : '')).trim();
+  const siteId = (a.site_id || app?.siteId || (target === 'emulator' ? appId : projectId)).trim();
+
+  if (!projectId) {
+    throw new PublishError(`No Firebase project ID set for "${appId}". Set it in this app’s Publish / Status panel (or pass project_id).`);
+  }
+  if (!fb.validProjectId(projectId)) throw new PublishError(`Invalid Firebase project_id "${projectId}".`);
+  if (!fb.validSiteId(siteId)) throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`);
+
+  const scanned = scanDeployFolder(folder, a.rules_file);
+  let rulesCheck: rules.RulesCheckResult | null = null;
+  if (tierId === 'T2') {
+    if (!scanned.rulesSource) {
+      throw new PublishError(
+        'T2 (Hosting + Firestore + Google sign-in) requires a firestore.rules file in the app folder so Kriya can verify there is no open read/write before deploy. ' +
+          "Generate safe Google sign-in rules (rules_version = '2'; require request.auth != null) and re-run publish_plan.",
+      );
+    }
+    rulesCheck = rules.checkFirestoreRules(scanned.rulesSource);
+    if (!rulesCheck.ok) {
+      throw new PublishError(`Firestore security rules check failed — deploy blocked:\n${rulesCheck.errors.map((e) => `  · line ${e.line}: ${e.message}`).join('\n')}`);
+    }
+  }
+
+  const title = String(a.title || app?.title || path.basename(scanned.folder)).trim().slice(0, 80);
+  const stack: rules.StackId = app?.stack ?? (tierId === 'T2' ? 'web-firestore-auth' : 'static-hosting');
+  const ts = now();
+
+  // Ensure a per-app record exists & is persisted in <folder>/app.json
+  const record: AppRecord = {
+    schema: 1,
+    id: appId,
+    title,
+    folder: scanned.folder,
+    toolSlug: app?.toolSlug ?? null,
+    itemId: a.item_id ?? app?.itemId ?? null,
+    wizard: app?.wizard ?? null,
+    stack,
+    tier: tierId as 'T1' | 'T2',
+    publishable: true,
+    provider: 'firebase-gcp',
+    projectId,
+    siteId,
+    liveUrl: app?.liveUrl ?? null,
+    previewUrl: app?.previewUrl ?? null,
+    lastDeployAt: app?.lastDeployAt ?? null,
+    currentVersion: app?.currentVersion ?? null,
+    fileCount: scanned.fileCount,
+    totalBytes: scanned.totalBytes,
+    rulesChecked: tierId === 'T2',
+    rulesSummary: rulesCheck?.summary ?? app?.rulesSummary ?? null,
+    rulesRelease: app?.rulesRelease ?? null,
+    releases: app?.releases ?? [],
+    deployTarget: app?.deployTarget ?? null,
+    createdAt: app?.createdAt ?? ts,
+    updatedAt: ts,
+  };
+
+  const plan: PublishPlan = {
+    id: newId('pub'),
+    appId,
+    title,
+    folder: scanned.folder,
+    stack,
+    tier: tierId as 'T1' | 'T2',
+    target,
+    projectId,
+    siteId,
+    itemId: record.itemId,
+    fingerprint: scanned.fingerprint,
+    fileCount: scanned.fileCount,
+    totalBytes: scanned.totalBytes,
+    sampleFiles: scanned.sampleFiles,
+    moreFiles: scanned.moreFiles,
+    rulesPath: scanned.rulesPath,
+    rulesCheck,
+    preview: null,
+    createdAt: ts,
+  };
+
+  s.apps[appId] = record;
+  s.plans.push(plan);
+  persistAppToFolder(record);
+  writeState(s);
+
+  return {
+    ok: true,
+    app_id: appId,
+    plan_id: plan.id,
+    title: plan.title,
+    stack: plan.stack,
+    tier: plan.tier,
+    target: plan.target,
+    provider: 'firebase-gcp',
+    project_id: plan.projectId,
+    site_id: plan.siteId,
+    live_url: target === 'emulator' ? '(local Firebase Hosting emulator)' : `https://${plan.siteId}.web.app`,
+    file_count: plan.fileCount,
+    total_bytes: plan.totalBytes,
+    size: fmtBytes(plan.totalBytes),
+    files: plan.sampleFiles,
+    more_files: plan.moreFiles,
+    rules_check: plan.rulesCheck,
+    cost_note: tierSpec.costNote,
+    blaze_warning: rules.BLAZE_NOTE,
+    next_step: `Run publish_preview({ app_id: "${appId}", plan_id: "${plan.id}"${target === 'emulator' ? ', dry_run: true' : ''} }) to preview first, then publish_deploy({ app_id: "${appId}", plan_id: "${plan.id}" }) to open the approval card.`,
+  };
+}
+
+export async function runPreview(a: {
+  plan_id: string;
+  app_id?: string;
+  channel_id?: string;
+  expires?: string;
+  dry_run?: boolean;
+  emulator_port?: number;
+}) {
+  const s = readState();
+  const plan = s.plans.find((p) => p.id === a.plan_id);
+  if (!plan) throw new PublishError(`Unknown publish plan "${a.plan_id}". Run publish_plan first.`, 404);
+  if (a.app_id && cleanAppId(a.app_id) !== plan.appId) {
+    throw new PublishError(`Plan "${plan.id}" belongs to app "${plan.appId}", not "${a.app_id}".`, 409);
+  }
+
+  const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+  if (scanned.fingerprint !== plan.fingerprint) {
+    throw new PublishError('Files in the app folder changed after publish_plan. Run publish_plan again before previewing.', 409);
+  }
+  if (plan.tier === 'T2') {
+    const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+    if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
+  }
+
+  if (a.dry_run || plan.target === 'emulator') {
+    const port = a.emulator_port || 18995;
+    const emu = await fb.dryRunHostingEmulator({ folder: plan.folder, projectId: plan.projectId, port });
+    if (!emu.ok) throw new PublishError(`Local Hosting emulator dry-run failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
+    plan.preview = {
+      channelId: 'emulator-dry-run',
+      url: emu.url,
+      versionName: null,
+      expiresAt: null,
+      dryRun: true,
+      at: now(),
+    };
+    const app = s.apps[plan.appId];
+    if (app) {
+      app.previewUrl = emu.url;
+      app.updatedAt = now();
+      persistAppToFolder(app);
+    }
+    writeState(s);
+    return {
+      ok: true,
+      dry_run: true,
+      app_id: plan.appId,
+      plan_id: plan.id,
+      preview_url: emu.url,
+      status: emu.status,
+      checks: emu.checks,
+      note: 'Verified locally against the Firebase Hosting emulator (nothing was uploaded to the cloud).',
+    };
+  }
+
+  const channelId = (a.channel_id || `preview-${plan.id.slice(-6)}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+  if (!fb.validChannelId(channelId)) throw new PublishError(`Invalid preview channel_id "${channelId}".`);
+
+  let expiresTtl = '604800s';
+  if (a.expires) {
+    const m = String(a.expires).trim().match(/^(\d+)([mhd])$/i);
+    if (!m) throw new PublishError('expires must look like "12h", "7d", or "30d" (max 30d).');
+    const n = Number(m[1]);
+    const mult = m[2]!.toLowerCase() === 'm' ? 60 : m[2]!.toLowerCase() === 'h' ? 3600 : 86400;
+    const sec = Math.min(30 * 86400, Math.max(300, n * mult));
+    expiresTtl = `${sec}s`;
+  }
+
+  const token = await getAccessToken();
+  let res: fb.HostingDeployResult;
+  try {
+    res = await fb.deployHosting({
+      token,
+      siteId: plan.siteId,
+      channelId,
+      files: scanned.files,
+      expiresTtl,
+      message: `Preview: ${plan.title}`,
+      bases: apiBases(),
+    });
+  } catch (e) {
+    throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 502);
+  }
+
+  plan.preview = {
+    channelId,
+    url: res.url,
+    versionName: res.versionName,
+    expiresAt: res.expireTime,
+    dryRun: false,
+    at: now(),
+  };
+  const app = s.apps[plan.appId];
+  if (app) {
+    app.previewUrl = res.url;
+    app.updatedAt = now();
+    persistAppToFolder(app);
+  }
+  writeState(s);
+
+  return {
+    ok: true,
+    app_id: plan.appId,
+    plan_id: plan.id,
+    project_id: plan.projectId,
+    site_id: plan.siteId,
+    channel_id: channelId,
+    preview_url: res.url,
+    version_name: res.versionName,
+    expires_at: res.expireTime,
+    uploaded_files: res.uploadedCount,
+    total_files: res.totalFiles,
+    next_step: `Share the preview link (${res.url}) with the user. When they are happy, call publish_deploy({ app_id: "${plan.appId}", plan_id: "${plan.id}" }) to open the live-publish approval card.`,
+  };
+}
+
+const ASKED_DEPLOY =
+  'Nothing goes live until the user clicks Approve on the card. Tell the user the preview link and what the approval card asks, then end your turn; once approved, call publish_deploy again with the same plan_id and approval_id (or check publish_status).';
+
+export async function requestLiveDeploy(
+  a: { plan_id: string; app_id?: string; target?: 'firebase' | 'emulator'; emulator_port?: number; approval_id?: string },
+  callerSession = 'master',
+) {
+  const s = readState();
+  const plan = s.plans.find((p) => p.id === a.plan_id);
+  if (!plan) throw new PublishError(`Unknown publish plan "${a.plan_id}". Run publish_plan first.`, 404);
+  if (a.app_id && cleanAppId(a.app_id) !== plan.appId) {
+    throw new PublishError(`Plan "${plan.id}" belongs to app "${plan.appId}", not "${a.app_id}".`, 409);
+  }
+
+  if (a.approval_id) {
+    return followUpDeploy(a.approval_id, plan.id);
+  }
+
+  if (!plan.preview) {
+    throw new PublishError(
+      `Deploy a preview first with publish_preview({ app_id: "${plan.appId}", plan_id: "${plan.id}" }) so the user can check the app before going live.`,
+    );
+  }
+
+  const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+  if (scanned.fingerprint !== plan.fingerprint) {
+    throw new PublishError('Files changed after publish_plan. Re-run publish_plan and publish_preview so the user approves the exact files going live.', 409);
+  }
+  if (plan.tier === 'T2') {
+    const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+    if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
+  }
+
+  const target: 'firebase' | 'emulator' = a.target === 'emulator' || plan.target === 'emulator' ? 'emulator' : 'firebase';
+  const tierSpec = rules.tierById(plan.tier)!;
+  const stackSpec = rules.stackById(plan.stack);
+  const liveUrl = target === 'emulator' ? `http://127.0.0.1:${a.emulator_port || 18996}` : `https://${plan.siteId}.web.app`;
+  const fileLines = [
+    ...plan.sampleFiles.slice(0, 10).map((f) => `  · ${f}`),
+    ...(plan.fileCount > 10 ? [`  · … and ${plan.fileCount - 10} more file${plan.fileCount - 10 === 1 ? '' : 's'}`] : []),
+  ];
+  const details = [
+    `Publish “${plan.title}” (${stackSpec?.name ?? tierSpec.short})${target === 'emulator' ? ' to the local Firebase Hosting emulator' : ' live on Firebase Hosting'}.`,
+    '',
+    `App:      ${plan.title} (${plan.appId})`,
+    `Project:  ${plan.projectId}`,
+    `Site:     ${plan.siteId} (${target === 'emulator' ? 'Firebase Hosting emulator' : liveUrl})`,
+    `Preview:  ${plan.preview.url}${plan.preview.dryRun ? ' (local emulator dry-run)' : ''}`,
+    `Files:    ${plan.fileCount} file${plan.fileCount === 1 ? '' : 's'} (${fmtBytes(plan.totalBytes)})`,
+    ...fileLines,
+    ...(plan.tier === 'T2'
+      ? ['', `Firestore rules: ${plan.rulesCheck?.summary || 'Checked — no open read/write'}`]
+      : []),
+    '',
+    `Cost: ${tierSpec.costNote}`,
+    'Rollback: open Publish / Status on this app to view release history or roll back in one click.',
+  ].join('\n');
+
+  const title =
+    target === 'emulator'
+      ? `Publish “${plan.title.slice(0, 44)}” to Hosting emulator (${plan.siteId})`
+      : `Publish “${plan.title.slice(0, 48)}” to ${plan.siteId}.web.app`;
+  const extras = guard.approvalExtras(callerSession, { action: 'publish', target: `${plan.appId}:${plan.projectId}/${plan.siteId}` });
+  const req = canvas.requestApproval({
+    title,
+    details,
+    ...(plan.itemId ? { item_id: plan.itemId } : {}),
+    ...extras,
+  });
+
+  const s2 = readState();
+  s2.pending.push({
+    approvalId: req.approval_id,
+    kind: 'deploy',
+    appId: plan.appId,
+    planId: plan.id,
+    fingerprint: plan.fingerprint,
+    target,
+    emulatorPort: a.emulator_port,
+    at: now(),
+  });
+  writeState(s2);
+
+  return {
+    ok: true,
+    status: 'pending',
+    approval_id: req.approval_id,
+    app_id: plan.appId,
+    plan_id: plan.id,
+    project_id: plan.projectId,
+    site_id: plan.siteId,
+    live_url: liveUrl,
+    preview_url: plan.preview.url,
+    file_count: plan.fileCount,
+    files: plan.sampleFiles,
+    note: ASKED_DEPLOY,
+  };
+}
+
+async function followUpDeploy(approvalId: string, planId: string) {
+  const running = inFlight.get(approvalId);
+  if (running) await running;
+
+  const s = readState();
+  const pend = s.pending.find((x) => x.approvalId === approvalId && x.kind === 'deploy');
+  if (!pend) throw new PublishError(`No live publish waits on approval ${approvalId}. Call publish_deploy without approval_id to ask the user.`, 404);
+  if (pend.planId !== planId) throw new PublishError(`Approval ${approvalId} is for another publish plan.`, 409);
+  if (pend.done && pend.done.status !== 'running') return pend.done;
+
+  const ap = canvas.getApproval(approvalId);
+  if (ap.status === 'pending') return { ok: false, status: 'pending', note: 'The user has not approved yet. End your turn and wait for their click.' };
+  return executePending(ap);
+}
+
+async function executePending(approval: { id: string; status: string }): Promise<DeployExecResult | RollbackExecResult> {
+  const existing = inFlight.get(approval.id);
+  if (existing) return existing as Promise<DeployExecResult | RollbackExecResult>;
+
+  const s = readState();
+  const pend = s.pending.find((x) => x.approvalId === approval.id);
+  if (!pend) return { ok: false, status: 'failed', error: 'no pending action' };
+  if (pend.done && pend.done.status !== 'running') return pend.done;
+
+  const task = (async (): Promise<DeployExecResult | RollbackExecResult> => {
+    pend.done = { ok: false, status: 'running' };
+    writeState(s);
+
+    if (approval.status !== 'approved') {
+      const done: DeployExecResult = { ok: false, status: approval.status === 'cancelled' ? 'cancelled' : 'changes', app_id: pend.appId };
+      const s2 = readState();
+      const p2 = s2.pending.find((x) => x.approvalId === approval.id);
+      if (p2) p2.done = done;
+      writeState(s2);
+      return done;
+    }
+
+    if (pend.kind === 'rollback') {
+      try {
+        const res = await performRollback(pend.appId, pend.targetVersion);
+        const done: RollbackExecResult = {
+          ok: true,
+          status: 'rolled-back',
+          app_id: pend.appId,
+          site_id: res.siteId,
+          version_name: res.versionName,
+          release_name: res.releaseName,
+        };
+        const s2 = readState();
+        const p2 = s2.pending.find((x) => x.approvalId === approval.id);
+        if (p2) p2.done = done;
+        writeState(s2);
+        enqueue('publish', `Rollback complete for app "${pend.appId}" after approval ${approval.id}: ${res.siteId}.web.app is back on ${res.versionName.split('/').pop()}.`);
+        return done;
+      } catch (e) {
+        const done: RollbackExecResult = { ok: false, status: 'failed', app_id: pend.appId, error: (e as Error).message };
+        const s2 = readState();
+        const p2 = s2.pending.find((x) => x.approvalId === approval.id);
+        if (p2) p2.done = done;
+        writeState(s2);
+        return done;
+      }
+    }
+
+    // Live (or local Hosting emulator) deploy execution
+    const sCur = readState();
+    const plan = sCur.plans.find((p) => p.id === pend.planId);
+    if (!plan) {
+      const done: DeployExecResult = { ok: false, status: 'failed', app_id: pend.appId, error: 'publish plan no longer exists' };
+      const p2 = sCur.pending.find((x) => x.approvalId === approval.id);
+      if (p2) p2.done = done;
+      writeState(sCur);
+      return done;
+    }
+
+    try {
+      const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+      if (scanned.fingerprint !== pend.fingerprint) {
+        throw new PublishError('Files changed after the approval card was shown — aborted for safety. Re-plan and ask again.');
+      }
+
+      const target = pend.target === 'emulator' || plan.target === 'emulator' ? 'emulator' : 'firebase';
+
+      if (target === 'emulator') {
+        const port = pend.emulatorPort || 18996;
+        const emu = await fb.dryRunHostingEmulator({ folder: plan.folder, projectId: plan.projectId, port });
+        if (!emu.ok) throw new PublishError(`Hosting emulator deploy failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
+
+        const releaseTime = now();
+        const verTag = `emu-${Date.now().toString(36)}`;
+        const versionName = `sites/${plan.siteId}/versions/${verTag}`;
+        const releaseName = `sites/${plan.siteId}/channels/live/releases/${verTag}`;
+        const relEntry: fb.HostingReleaseSummary = {
+          releaseName,
+          versionName,
+          type: 'DEPLOY',
+          message: `${plan.title} (${plan.tier}, Hosting emulator)`,
+          releaseTime,
+          fileCount: scanned.fileCount,
+        };
+
+        const sDone = readState();
+        const prevApp = sDone.apps[plan.appId];
+        const record: AppRecord = {
+          schema: 1,
+          id: plan.appId,
+          title: plan.title,
+          folder: plan.folder,
+          toolSlug: prevApp?.toolSlug ?? null,
+          itemId: plan.itemId ?? prevApp?.itemId ?? null,
+          wizard: prevApp?.wizard ?? null,
+          stack: plan.stack,
+          tier: plan.tier,
+          publishable: true,
+          provider: 'firebase-gcp',
+          projectId: plan.projectId,
+          siteId: plan.siteId,
+          liveUrl: emu.url,
+          previewUrl: plan.preview?.url ?? prevApp?.previewUrl ?? null,
+          lastDeployAt: releaseTime,
+          currentVersion: versionName,
+          fileCount: scanned.fileCount,
+          totalBytes: scanned.totalBytes,
+          rulesChecked: plan.tier === 'T2',
+          rulesSummary: plan.rulesCheck?.summary ?? prevApp?.rulesSummary ?? null,
+          rulesRelease: null,
+          releases: [relEntry, ...(prevApp?.releases ?? [])].slice(0, 10),
+          deployTarget: 'emulator',
+          createdAt: prevApp?.createdAt ?? releaseTime,
+          updatedAt: releaseTime,
+        };
+        sDone.apps[plan.appId] = record;
+        persistAppToFolder(record);
+
+        const done: DeployExecResult = {
+          ok: true,
+          status: 'deployed',
+          app_id: plan.appId,
+          deploy_target: 'emulator',
+          site_id: plan.siteId,
+          project_id: plan.projectId,
+          live_url: emu.url,
+          version_name: versionName,
+          release_name: releaseName,
+          checks: emu.checks,
+        };
+        const pDone = sDone.pending.find((x) => x.approvalId === approval.id);
+        if (pDone) pDone.done = done;
+        writeState(sDone);
+
+        store.postChat('event', `Published “${plan.title}” to the Firebase Hosting emulator at ${emu.url} (${plan.tier}, ${scanned.fileCount} files verified).`, { kind: 'publish', appId: plan.appId, url: emu.url, siteId: plan.siteId });
+        enqueue('publish', `Hosting emulator deploy succeeded for "${plan.appId}" after approval ${approval.id}: ${emu.url} (${scanned.fileCount} files verified).`);
+        return done;
+      }
+
+      const token = await getAccessToken();
+
+      let rulesRelease: { rulesetName: string; releaseName: string } | null = null;
+      if (plan.tier === 'T2') {
+        const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+        if (!check.ok) throw new PublishError(`Firestore rules check failed: ${check.summary}`);
+        rulesRelease = await fb.deployFirestoreRules({
+          token,
+          projectId: plan.projectId,
+          rulesSource: scanned.rulesSource!,
+          bases: apiBases(),
+        });
+      }
+
+      const deployed = await fb.deployHosting({
+        token,
+        siteId: plan.siteId,
+        channelId: 'live',
+        files: scanned.files,
+        message: `${plan.title} (${plan.tier})`,
+        bases: apiBases(),
+      });
+      const releases = await fb.listHostingReleases({ token, siteId: plan.siteId, channelId: 'live', pageSize: 10, bases: apiBases() }).catch(() => [
+        {
+          releaseName: deployed.releaseName,
+          versionName: deployed.versionName,
+          type: 'DEPLOY',
+          message: `${plan.title} (${plan.tier})`,
+          releaseTime: deployed.releaseTime,
+          fileCount: deployed.totalFiles,
+        },
+      ]);
+
+      const sDone = readState();
+      const prevApp = sDone.apps[plan.appId];
+      const record: AppRecord = {
+        schema: 1,
+        id: plan.appId,
+        title: plan.title,
+        folder: plan.folder,
+        toolSlug: prevApp?.toolSlug ?? null,
+        itemId: plan.itemId ?? prevApp?.itemId ?? null,
+        wizard: prevApp?.wizard ?? null,
+        stack: plan.stack,
+        tier: plan.tier,
+        publishable: true,
+        provider: 'firebase-gcp',
+        projectId: plan.projectId,
+        siteId: plan.siteId,
+        liveUrl: deployed.url,
+        previewUrl: plan.preview?.url ?? prevApp?.previewUrl ?? null,
+        lastDeployAt: deployed.releaseTime,
+        currentVersion: deployed.versionName,
+        fileCount: deployed.totalFiles,
+        totalBytes: scanned.totalBytes,
+        rulesChecked: plan.tier === 'T2',
+        rulesSummary: plan.rulesCheck?.summary ?? prevApp?.rulesSummary ?? null,
+        rulesRelease,
+        releases,
+        deployTarget: 'firebase',
+        createdAt: prevApp?.createdAt ?? deployed.releaseTime,
+        updatedAt: now(),
+      };
+      sDone.apps[plan.appId] = record;
+      persistAppToFolder(record);
+
+      const done: DeployExecResult = {
+        ok: true,
+        status: 'deployed',
+        app_id: plan.appId,
+        deploy_target: 'firebase',
+        site_id: plan.siteId,
+        project_id: plan.projectId,
+        live_url: deployed.url,
+        version_name: deployed.versionName,
+        release_name: deployed.releaseName,
+        rules_release: rulesRelease,
+      };
+      const pDone = sDone.pending.find((x) => x.approvalId === approval.id);
+      if (pDone) pDone.done = done;
+      writeState(sDone);
+
+      store.postChat('event', `Published “${plan.title}” live at ${deployed.url} (${plan.tier}, ${deployed.totalFiles} files).`, { kind: 'publish', appId: plan.appId, url: deployed.url, siteId: plan.siteId });
+      enqueue('publish', `Live deploy succeeded for "${plan.appId}" after approval ${approval.id}: ${deployed.url} (version ${deployed.versionName.split('/').pop()}).`);
+      return done;
+    } catch (e) {
+      const done: DeployExecResult = { ok: false, status: 'failed', app_id: plan.appId, error: (e as Error).message };
+      const sErr = readState();
+      const pErr = sErr.pending.find((x) => x.approvalId === approval.id);
+      if (pErr) pErr.done = done;
+      writeState(sErr);
+      enqueue('publish', `Live deploy failed for "${plan.appId}" after approval ${approval.id}: ${(e as Error).message}`);
+      return done;
+    }
+  })();
+
+  inFlight.set(approval.id, task);
+  try {
+    return await task;
+  } finally {
+    inFlight.delete(approval.id);
+  }
+}
+
+bus.on('event', (e: any) => {
+  // 1. Live deploy / rollback approvals
+  if (e?.type === 'approval' && e.approval && e.approval.status !== 'pending') {
+    const s = readState();
+    if (s.pending.some((x) => x.approvalId === e.approval.id && !x.done)) {
+      void executePending(e.approval).catch((err) => console.error(`publish: approval ${e.approval?.id}: ${(err as Error).message}`));
+    }
+    return;
+  }
+  // 2. New App Wizard accepted on the canvas (via UPA.setState)
+  if (e?.type === 'canvas.state' && e.from === 'ui' && e.state?.kind === 'app-wizard' && e.state?.phase === 'accepted') {
+    const s = readState();
+    const wiz = s.wizards[e.itemId];
+    const appId = typeof e.state.appId === 'string' ? e.state.appId : wiz?.appId;
+    if (!appId) return;
+    try {
+      acceptAppWizard({
+        app_id: appId,
+        title: typeof e.state.title === 'string' ? e.state.title : wiz?.title,
+        answers: e.state.answers ?? {},
+        chosen_stack: e.state.chosenStack,
+        folder: wiz?.folder || undefined,
+        project_id: typeof e.state.projectId === 'string' ? e.state.projectId : undefined,
+        site_id: typeof e.state.siteId === 'string' ? e.state.siteId : undefined,
+      });
+    } catch (err) {
+      console.error(`publish: wizard accept ${appId}: ${(err as Error).message}`);
+    }
+  }
+});
+
+// ---------------------------------------------------------------- per-app rollback & release history
+
+function findAppByIdOrSite(s: PublishState, idOrSite: string): AppRecord | null {
+  const key = String(idOrSite ?? '').trim();
+  const byId = s.apps[key.toLowerCase()];
+  if (byId) return byId;
+  return Object.values(s.apps).find((a) => a.siteId === key || `${a.projectId}/${a.siteId}` === key) ?? null;
+}
+
+async function performRollback(appIdOrSite: string, requestedVersion?: string): Promise<{ app: AppRecord; siteId: string; versionName: string; releaseName: string }> {
+  const s = readState();
+  const app = findAppByIdOrSite(s, appIdOrSite);
+  if (!app || !app.siteId) throw new PublishError(`No deployed app matching "${appIdOrSite}".`, 404);
+
+  const token = await getAccessToken();
+  const releases = await fb.listHostingReleases({ token, siteId: app.siteId, channelId: 'live', pageSize: 15, bases: apiBases() });
+  const target =
+    requestedVersion ||
+    releases.find((r) => r.versionName && r.versionName !== app.currentVersion)?.versionName;
+  if (!target) {
+    throw new PublishError(`App "${app.id}" (${app.siteId}) has no earlier Hosting release to roll back to yet.`, 409);
+  }
+
+  const rb = await fb.rollbackHosting({
+    token,
+    siteId: app.siteId,
+    versionName: target,
+    message: `Rollback ${app.title} to ${target.split('/').pop()}`,
+    bases: apiBases(),
+  });
+  const updatedReleases = await fb.listHostingReleases({ token, siteId: app.siteId, channelId: 'live', pageSize: 10, bases: apiBases() }).catch(() => [rb, ...releases]);
+
+  const s2 = readState();
+  const targetApp = s2.apps[app.id];
+  if (targetApp) {
+    targetApp.currentVersion = rb.versionName;
+    targetApp.lastDeployAt = rb.releaseTime;
+    targetApp.releases = updatedReleases;
+    saveApp(s2, targetApp);
+    return { app: targetApp, siteId: targetApp.siteId, versionName: rb.versionName, releaseName: rb.releaseName };
+  }
+  return { app, siteId: app.siteId, versionName: rb.versionName, releaseName: rb.releaseName };
+}
+
+/** One-click rollback from the per-app Publish / Status panel (panel-token authenticated user click IS the approval). */
+export async function rollbackApp(appIdOrSite: string, versionName?: string): Promise<AppRecord> {
+  const res = await performRollback(appIdOrSite, versionName);
+  return res.app;
+}
+
+/** Refresh an app's Hosting release history from Firebase. */
+export async function refreshAppReleases(appIdOrSite: string): Promise<AppRecord> {
+  const s = readState();
+  const app = findAppByIdOrSite(s, appIdOrSite);
+  if (!app || !app.siteId) throw new PublishError(`No deployed app matching "${appIdOrSite}".`, 404);
+  if (app.deployTarget === 'emulator') return app;
+  const token = await getAccessToken();
+  const releases = await fb.listHostingReleases({ token, siteId: app.siteId, channelId: 'live', pageSize: 10, bases: apiBases() });
+  app.releases = releases;
+  if (releases[0]?.versionName) app.currentVersion = releases[0].versionName;
+  saveApp(s, app);
+  return app;
+}
+
+/** Assistant verb rollback: takes app_id (or site_id), asks for an approval card first, then rolls back on approval. */
+export async function requestRollback(a: { app_id?: string; site_id?: string; version_name?: string; approval_id?: string }, callerSession = 'master') {
+  const lookup = a.app_id || a.site_id || '';
+  if (!lookup) throw new PublishError('Give app_id (from publish_status) to roll back.');
+  const s = readState();
+  const app = findAppByIdOrSite(s, lookup);
+  if (!app || !app.siteId) throw new PublishError(`No deployed app matching "${lookup}".`, 404);
+
+  if (a.approval_id) {
+    const running = inFlight.get(a.approval_id);
+    if (running) await running;
+    const cur = readState();
+    const pend = cur.pending.find((x) => x.approvalId === a.approval_id && x.kind === 'rollback');
+    if (!pend) throw new PublishError(`No rollback waits on approval ${a.approval_id}.`, 404);
+    if (pend.appId !== app.id) throw new PublishError(`Approval ${a.approval_id} is for another app.`, 409);
+    if (pend.done && pend.done.status !== 'running') return pend.done;
+    const ap = canvas.getApproval(a.approval_id);
+    if (ap.status === 'pending') return { ok: false, status: 'pending', note: 'Waiting for the user to approve the rollback.' };
+    return executePending(ap);
+  }
+
+  const target = a.version_name || app.releases.find((r) => r.versionName && r.versionName !== app.currentVersion)?.versionName;
+  if (!target) throw new PublishError(`No previous version found in release history for "${app.id}" (${app.siteId}).`, 409);
+
+  const title = `Roll back “${app.title.slice(0, 44)}” (${app.siteId}.web.app) to ${target.split('/').pop()}`;
+  const details = [
+    `Restore “${app.title}” (${app.liveUrl || `https://${app.siteId}.web.app`}) to an earlier Firebase Hosting release.`,
+    '',
+    `App:              ${app.title} (${app.id})`,
+    `Project:          ${app.projectId}`,
+    `Site:             ${app.siteId}`,
+    `Current version:  ${(app.currentVersion || '—').split('/').pop()}`,
+    `Restore version:  ${target.split('/').pop()}`,
+  ].join('\n');
+  const extras = guard.approvalExtras(callerSession, { action: 'publish-rollback', target: `${app.id}:${app.projectId}/${app.siteId}` });
+  const req = canvas.requestApproval({ title, details, ...(app.itemId ? { item_id: app.itemId } : {}), ...extras });
+
+  s.pending.push({
+    approvalId: req.approval_id,
+    kind: 'rollback',
+    appId: app.id,
+    targetVersion: target,
+    at: now(),
+  });
+  writeState(s);
+
+  return {
+    ok: true,
+    status: 'pending',
+    approval_id: req.approval_id,
+    app_id: app.id,
+    site_id: app.siteId,
+    target_version: target,
+    note: 'Nothing changes until the user approves the rollback card.',
+  };
+}
+
+// ---------------------------------------------------------------- sanitized views & HTTP routes
+
+/** Compact summary for /api/one/state (Settings → Accounts tile hint ONLY). */
+export function summary() {
+  const s = readState();
+  return {
+    connected: s.provider.connected,
+    mode: s.provider.mode,
+    account: s.provider.account,
+    defaultProjectId: s.provider.defaultProjectId || null,
+  };
+}
+
+/** Per-app records & canvas item resolution for the main panel (NEVER returns tokens). */
+export function panelAppsView() {
+  const s = readState();
+  const appsMap = new Map<string, AppRecord>();
+  for (const app of Object.values(s.apps)) appsMap.set(app.id, app);
+
+  const itemApps: Record<string, AppRecord> = {};
+  for (const item of store.state.canvas.items) {
+    if (item.closed) continue;
+    const found = appForCanvasItem(item);
+    if (found) {
+      itemApps[item.id] = found;
+      if (!appsMap.has(found.id)) appsMap.set(found.id, found);
+    }
+  }
+
+  return {
+    provider: accountView(),
+    apps: [...appsMap.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    itemApps,
+    stacks: rules.STACKS,
+    quotas: rules.SPARK_QUOTAS,
+    blazeWarning: rules.BLAZE_NOTE,
+  };
+}
+
+/** Settings → Accounts → Firebase / Google Cloud routes (/api/one/accounts/firebase*). */
+export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, ctx: RouteCtx): Promise<boolean> {
+  try {
+    if ((p === '/api/one/accounts/firebase' || p === '/api/one/publish/auth') && method === 'GET') {
+      const cli = await fb.checkFirebaseCli();
+      return ctx.json(res, 200, { ...accountView(), cli }), true;
+    }
+    if ((p === '/api/one/accounts/firebase/start' || p === '/api/one/publish/auth/start') && method === 'POST') {
+      return ctx.json(res, 200, await startAuth()), true;
+    }
+    if ((p === '/api/one/accounts/firebase/code' || p === '/api/one/publish/auth/code') && method === 'POST') {
+      const b = await ctx.readJson(req);
+      return ctx.json(res, 200, await finishAuth(String(b.code ?? ''))), true;
+    }
+    if ((p === '/api/one/accounts/firebase/cancel' || p === '/api/one/publish/auth/cancel') && method === 'POST') {
+      return ctx.json(res, 200, cancelAuth()), true;
+    }
+    if ((p === '/api/one/accounts/firebase/service-account' || p === '/api/one/publish/auth/service-account') && method === 'POST') {
+      const b = await ctx.readJson(req, 128 * 1024);
+      const raw = typeof b.json === 'string' ? b.json : JSON.stringify(b.json ?? '');
+      return ctx.json(res, 200, await saveServiceAccount(raw)), true;
+    }
+    if (
+      ((p === '/api/one/accounts/firebase' || p === '/api/one/publish/auth') && method === 'DELETE') ||
+      (p === '/api/one/accounts/firebase/signout' && method === 'POST')
+    ) {
+      return ctx.json(res, 200, disconnectAuth()), true;
+    }
+    return false;
+  } catch (e) {
+    if (e instanceof PublishError || e instanceof fb.PublishFirebaseError) {
+      return ctx.json(res, e.status, { error: e.message }), true;
+    }
+    throw e;
+  }
+}
+
+/** Main panel per-app routes (/api/publish/apps*). Caller ensures auth + panel token for POSTs. */
+export async function panelRoute(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, ctx: RouteCtx): Promise<boolean> {
+  try {
+    if (p === '/api/publish/apps' && method === 'GET') {
+      return ctx.json(res, 200, panelAppsView()), true;
+    }
+    const oneApp = p.match(/^\/api\/publish\/apps\/([^/]+)$/);
+    if (oneApp && method === 'GET') {
+      const app = getApp(decodeURIComponent(oneApp[1]!));
+      if (!app) return ctx.json(res, 404, { error: 'app not found' }), true;
+      return ctx.json(res, 200, { app, provider: accountView() }), true;
+    }
+    const act = p.match(/^\/api\/publish\/apps\/([^/]+)\/(config|refresh|rollback)$/);
+    if (act && method === 'POST') {
+      const appId = decodeURIComponent(act[1]!);
+      const kind = act[2]!;
+      if (kind === 'config') {
+        const b = await ctx.readJson(req);
+        const app = updateAppConfig(appId, b);
+        return ctx.json(res, 200, { app, ...panelAppsView() }), true;
+      }
+      if (kind === 'refresh') {
+        const app = await refreshAppReleases(appId);
+        return ctx.json(res, 200, { app, ...panelAppsView() }), true;
+      }
+      if (kind === 'rollback') {
+        const b = await ctx.readJson(req);
+        const app = await rollbackApp(appId, typeof b.versionName === 'string' && b.versionName ? b.versionName : undefined);
+        return ctx.json(res, 200, { app, ...panelAppsView() }), true;
+      }
+    }
+    return false;
+  } catch (e) {
+    if (e instanceof PublishError || e instanceof fb.PublishFirebaseError) {
+      return ctx.json(res, e.status, { error: e.message }), true;
+    }
+    throw e;
+  }
+}

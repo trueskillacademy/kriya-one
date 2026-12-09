@@ -4,7 +4,7 @@
 import { dialog, openMenu } from '/ui/kit/kit.js';
 import { icon } from '/ui/icons.js';
 import { api } from '/ui/app/api.js';
-import { registerItemMenu, registerView, setView } from '/ui/app/canvas.js';
+import { itemMenuExtras, registerItemMenu, registerView, setView } from '/ui/app/canvas.js';
 import { $body, h, toast, toastAction } from '/ui/app/dom.js';
 import { S } from '/ui/app/state.js';
 
@@ -16,10 +16,15 @@ const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric
 /** The ⋯ button at the end of an item bar: Close, Delete…, Recently deleted. */
 function itemMenu(item) {
   const b = h('button', { type: 'button', class: 'ghost icon-btn item-more', title: 'More', 'aria-label': `More for ${item.title}` }, icon('ellipsis'));
-  b.addEventListener('click', () => openMenu(b, [
-    { label: 'Close tab', icon: 'x', run: () => api(`/api/canvas/${item.id}/close`, {}) },
-    ...(S.viewer?.role === 'shared' ? [] : ['-', { label: 'Delete…', icon: 'trash-2', danger: true, run: () => void confirmDelete(item.id) }, { label: 'Recently deleted', icon: 'undo-2', run: () => setView('trash') }]),
-  ], { label: `${item.title}: more` }));
+  b.addEventListener('click', () => {
+    const extras = itemMenuExtras(item);
+    openMenu(b, [
+      ...extras,
+      ...(extras.length ? ['-'] : []),
+      { label: 'Close tab', icon: 'x', run: () => api(`/api/canvas/${item.id}/close`, {}) },
+      ...(S.viewer?.role === 'shared' ? [] : ['-', { label: 'Delete…', icon: 'trash-2', danger: true, run: () => void confirmDelete(item.id) }, { label: 'Recently deleted', icon: 'undo-2', run: () => setView('trash') }]),
+    ], { label: `${item.title}: more` });
+  });
   return b;
 }
 registerItemMenu(itemMenu);

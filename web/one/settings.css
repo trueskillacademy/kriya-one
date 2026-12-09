@@ -638,3 +638,14 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .phone-guide ol { margin: 0; padding-inline-start: 1.3em; display: grid; gap: 4px; }
 .phone-guide a { color: var(--ts-link, var(--ts-primary)); }
 .phone-guide a.btn-link { text-decoration: none; }
+
+/* PUB1, Settings → Accounts → Firebase / Google Cloud (cards/firebase.js): provider sign-in only. */
+#firebase .fb-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#firebase .fb-facts { display: grid; grid-template-columns: 115px minmax(0, 1fr); gap: 5px 12px; margin: 0 0 8px; }
+#firebase .fb-facts dt { color: var(--ts-text-muted); font-weight: 500; }
+#firebase .fb-facts dd { margin: 0; overflow-wrap: anywhere; }
+#firebase .fb-auth-box ol { margin: 0; padding-inline-start: 1.25em; display: grid; gap: 6px; }
+#firebase .fb-sessid { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 15px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 7px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface); border: 1px solid var(--ts-border-strong); }
+#firebase .fb-sa { margin-top: 8px; }
+#firebase .fb-sa-form { display: grid; gap: 10px; margin-top: 6px; }
+#firebase .fb-sa-form textarea { width: 100%; box-sizing: border-box; font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 12px; resize: vertical; }
