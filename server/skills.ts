@@ -745,7 +745,7 @@ use skills; don't write new ones unless the user asks. Fix a skill you follow wh
   return `## Memory and skills
 ${memory ? `\n${memory.trim()}\n` : ''}
 Skills are how a recurring job is done: \`${paths.skills}/<name>/SKILL.md\` (paths below are in ${paths.home}). **Before starting a task, check the list
-below for a matching skill: read its SKILL.md and follow it** (and the files it points to). \`skill_list\` lists them.
+below for a matching skill: read its SKILL.md and follow it** (and the files it points to).
 ${learn}
 
 ${lines.length ? `Your skills:\n${lines.join('\n')}` : 'No skills yet.'}

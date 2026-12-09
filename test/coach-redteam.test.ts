@@ -94,7 +94,7 @@ function routes(): string[] {
 /** The routes a coach device token opens: the WebSocket and (0.4.17-dev.3) the Mac's list of context packs. */
 const COACH_ROUTES = ['/api/coach/packs', '/api/coach/ws'];
 
-async function hit(p: string, method: string, how: 'none' | 'bearer' | 'panel' | 'cookie' | 'query' | 'owner') {
+async function hit(p: string, method: string, how: 'none' | 'bearer' | 'panel' | 'cookie' | 'query' | 'owner', ms = 4000) {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (how === 'bearer') headers.authorization = `Bearer ${token}`;
   if (how === 'panel') headers['x-upa-panel'] = token;
@@ -102,7 +102,7 @@ async function hit(p: string, method: string, how: 'none' | 'bearer' | 'panel' |
   if (how === 'owner') (headers.cookie = cookie), (headers['x-upa-panel'] = panel);
   const url = BASE + p + (how === 'query' ? `${p.includes('?') ? '&' : '?'}token=${token}` : '');
   const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), 4000);
+  const t = setTimeout(() => ac.abort(), ms);
   try {
     const r = await fetch(url, { method, headers, body: method === 'POST' ? '{}' : undefined, redirect: 'manual', signal: ac.signal });
     const text = await r.text().catch(() => '');
@@ -156,7 +156,8 @@ test('red team: the coach routes are exactly the WebSocket, the pairing and the 
 
 test('red team: where the panel cookie gets in, the coach token gets 401/403/303 (never the data)', async () => {
   for (const p of ['/api/state', '/api/one/state', '/api/one/coach', '/api/one/phones', '/api/vocab', '/api/tools']) {
-    const own = await hit(p, 'GET', 'owner');
+    // 10 s, not the sweep's 4 s: the cold first /api/one/state takes ~3.6 s on a loaded machine (a 0 here was that).
+    const own = await hit(p, 'GET', 'owner', 10_000);
     assert.equal(own.status, 200, `${p} with the owner's cookie: ${own.status}`);
     const t = await hit(p, 'GET', 'bearer');
     assert.ok([401, 403, 303].includes(t.status), `${p} with the coach token: ${t.status}`);
