@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.17-dev.7](https://img.shields.io/badge/version-0.4.17--dev.7-informational)](CHANGELOG.md)
+[![Version 0.4.17-dev.8](https://img.shields.io/badge/version-0.4.17--dev.8-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**0.4.17-dev.8** (dev build, 2026-12-09; not published). 0.4.17-dev.7 plus:
+**Firebase sign-in works out of the box**: the image now ships firebase-tools 15.38.1 (checksum-pinned, installed as
+root, so the assistant cannot change it) for Google link-and-code sign-in; the Accounts card says so plainly when it
+is missing. **Better "make an app" answers**: the app wizard understands "no sign-in", "just for me", "stored in the
+browser", "installable" and "works offline" (browser-only + PWA).
+
 **0.4.17-dev.7** (dev build, 2026-12-09; not published). 0.4.17-dev.6 plus:
 **Security: nothing the assistant puts in its own folders runs as Kriya or as root** (SEC-PATH, there since 0.4.16).
 The image's PATH started with the assistant's `~/.local/bin` and `~/.npm-global/bin`, so a program it put there ran as
