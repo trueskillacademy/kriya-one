@@ -57,13 +57,13 @@ acct.init({
 });
 
 const workers: Record<string, { id: string; name: string; machine?: string; status: string }> = {
-  'hw-a1': { id: 'hw-a1', name: 'site-build', machine: 'm-spark', status: 'working' },
+  'hw-a1': { id: 'hw-a1', name: 'site-build', machine: 'm-build', status: 'working' },
   'hw-b2': { id: 'hw-b2', name: 'elsewhere', machine: 'm-other', status: 'working' },
-  'hw-c3': { id: 'hw-c3', name: 'finished', machine: 'm-spark', status: 'done' },
+  'hw-c3': { id: 'hw-c3', name: 'finished', machine: 'm-build', status: 'done' },
 };
 const hw = { find: (id: string) => workers[id] ?? null } as any;
-const spark = { id: 'm-spark', label: 'spark-master' };
-const ask = (body: Record<string, unknown>) => oneHosts.hostGitCredential(hw, spark, body);
+const box = { id: 'm-build', label: 'build-box' };
+const ask = (body: Record<string, unknown>) => oneHosts.hostGitCredential(hw, box, body);
 
 before(async () => {
   await acct.reset();
@@ -88,7 +88,7 @@ test('a running host worker of this machine gets GitHub CLI’s token for git pu
   const a = auditLog(20).find((e: any) => e.action === 'github.credential.host.git' && e.result === 'allowed') as any;
   assert.ok(a, 'audited');
   assert.equal(a.kind, 'host');
-  assert.match(a.target, /asha-k: push by host worker "site-build" on spark-master/);
+  assert.match(a.target, /asha-k: push by host worker "site-build" on build-box/);
   assert.equal(a.session, 'hw:hw-a1');
   const g = await ask({ job: 'hw-a1', host: 'github.com', purpose: 'gh' });
   assert.equal(g.status, 200, 'the gh wrapper too');
@@ -96,7 +96,7 @@ test('a running host worker of this machine gets GitHub CLI’s token for git pu
 
 test('refused: another machine’s worker, a finished one, an unknown job, another host', async () => {
   for (const [body, status, why] of [
-    [{ job: 'hw-b2', host: 'github.com', purpose: 'git' }, 403, /not a host worker of spark-master/],
+    [{ job: 'hw-b2', host: 'github.com', purpose: 'git' }, 403, /not a host worker of build-box/],
     [{ job: 'hw-c3', host: 'github.com', purpose: 'git' }, 403, /isn't running/],
     [{ job: 'nope', host: 'github.com', purpose: 'git' }, 403, /not a host worker/],
     [{ host: 'github.com', purpose: 'git' }, 403, /not a host worker/],

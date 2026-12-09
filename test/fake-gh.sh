@@ -6,7 +6,7 @@
 #   ctl/approve    appears when the user "authorised" on GitHub; ctl/deny when they cancelled there
 #   ctl/token      the token the device flow hands out; ctl/logins: "TOKEN LOGIN" lines for --with-token
 #   ctl/calls.log  one line per run: uid, GH_CONFIG_DIR, HOME, whether GH_TOKEN/GITHUB_TOKEN were set, the args
-# Its output is gh 2.45.0's own (captured from the real binary, see REPORT.md); hosts.yml is written 0600.
+# Its output is gh 2.45.0's own (captured from the real binary); hosts.yml is written 0600.
 umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 ctl="$here/ctl"
@@ -35,7 +35,7 @@ case "$1 $2" in
   for a in "$@"; do [ "$prev" = --scopes ] && scopes="'gist', 'read:org', 'repo', '$a'"; prev="$a"; done
   trap 'echo "killed" >>"$ctl/calls.log"; exit 143' TERM INT HUP
   # gh 2.45 in a terminal on a machine whose git doesn't name gh yet: the "Authenticate Git" prompt, after asking the
-  # terminal for the cursor (it waits for ESC[row;colR), as captured on spark-master.
+  # terminal for the cursor (it waits for ESC[row;colR), as captured on a Linux host.
   if [ "$(cat "$ctl/mode" 2>/dev/null)" = gitprompt ]; then
     printf '\033[6n' >&2
     IFS= read -r -d R _ && echo "cursor answered" >>"$ctl/calls.log"

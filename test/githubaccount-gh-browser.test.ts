@@ -101,7 +101,7 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-const MACHINES = { machines: [{ id: 'm-spark', label: 'spark-master', online: true, githubOwnLogin: false }, { id: 'm-mac', label: 'Asha’s Mac', online: false, githubOwnLogin: false }] };
+const MACHINES = { machines: [{ id: 'm-build', label: 'build-box', online: true, githubOwnLogin: false }, { id: 'm-mac', label: 'Asha’s Mac', online: false, githubOwnLogin: false }] };
 
 async function page(dark = false): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1100 }, colorScheme: dark ? 'dark' : 'light' });
@@ -228,8 +228,8 @@ test('a gh sign-in from the Developer terminal: offered, taken on a click; the m
   const dark = await page(true);
   await p.waitForSelector('#github [data-act=import]');
   await dark.waitForSelector('#github [data-act=import]');
-  await p.waitForSelector('#github [data-machine=m-spark]');
-  await dark.waitForSelector('#github [data-machine=m-spark]');
+  await p.waitForSelector('#github [data-machine=m-build]');
+  await dark.waitForSelector('#github [data-machine=m-build]');
   assert.match((await card(p).textContent())!, /GitHub CLI is signed in as @dev-term in the Developer terminal/);
   noToken('the offer', await p.content());
   await shot(p, 'gh2-4-import-offer-light');
@@ -240,16 +240,16 @@ test('a gh sign-in from the Developer terminal: offered, taken on a click; the m
   assert.match((await card(p).textContent())!, /GitHub CLI, from the Developer terminal/);
   const ok = await call('/api/jail/credential', { host: 'github.com', purpose: 'git' }, { bearer: MASTER });
   assert.equal(JSON.parse(ok.text).password, TERM_TOKEN, 'workers now use the terminal’s sign-in');
-  // The switch for spark-master: off by default; on shows the warning.
-  const sw = card(p).locator('[data-machine=m-spark] [role=switch]');
+  // The switch for build-box: off by default; on shows the warning.
+  const sw = card(p).locator('[data-machine=m-build] [role=switch]');
   assert.equal(await sw.getAttribute('aria-checked'), 'false');
   await sw.click();
-  await p.waitForSelector('#github [data-machine=m-spark] .warn');
+  await p.waitForSelector('#github [data-machine=m-build] .warn');
   assert.equal(MACHINES.machines[0]!.githubOwnLogin, true);
-  assert.match((await card(p).locator('[data-machine=m-spark]').textContent())!, /can read the sign-in of “gh auth login” there/);
+  assert.match((await card(p).locator('[data-machine=m-build]').textContent())!, /can read the sign-in of “gh auth login” there/);
   await shot(p, 'gh2-5-machine-switch-light');
   await dark.reload();
-  await dark.waitForSelector('#github [data-machine=m-spark] .warn');
+  await dark.waitForSelector('#github [data-machine=m-build] .warn');
   await shot(dark, 'gh2-5-machine-switch-dark');
   noToken('the page', await p.content());
   assert.deepEqual(errors, []);

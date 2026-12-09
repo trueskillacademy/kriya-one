@@ -102,7 +102,7 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-// gh 2.45.0's real output, captured on spark-master (`gh auth login --hostname github.com --git-protocol https --web
+// gh 2.45.0's real output, captured on a Linux host (`gh auth login --hostname github.com --git-protocol https --web
 // --insecure-storage`, the code replaced): to a pipe, and in a terminal (where it asks for Enter, with colours).
 const REAL_PIPE = '\n! First copy your one-time code: 3F2A-9C1B\nOpen this URL to continue in your web browser: https://github.com/login/device\n';
 const REAL_TTY = '\x1b[0;33m!\x1b[0m First copy your one-time code: \x1b[0;1;39m3F2A-9C1B\x1b[0m\r\nPress Enter to open github.com in your browser... ';
@@ -161,7 +161,7 @@ test('gh asks for Enter (as in a terminal): the server presses it', async () => 
   await until(() => acct.view().state === 'signed-in', 'signed in');
 });
 
-// gh 2.45's real first screen on spark-master (git not set up for gh): a cursor query, then the Authenticate Git prompt.
+// gh 2.45's real first screen on build-box (git not set up for gh): a cursor query, then the Authenticate Git prompt.
 const REAL_GITPROMPT = '\x1b[0G\x1b[2K\x1b[0;1;92m? \x1b[0m\x1b[0;1;99mAuthenticate Git with your GitHub credentials? \x1b[0m\x1b[0;39m(Y/n) \x1b[0m\x1b[?25l\x1b7\x1b[999;999f\x1b[6n';
 
 test('gh asks “Authenticate Git with your GitHub credentials?” (and where the cursor is): the server answers both', async () => {
