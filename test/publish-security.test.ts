@@ -340,6 +340,45 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
     assert.match(df, /one\.kriya\.firebase-tools="\$\{FIREBASE_TOOLS_VERSION\}"/);
     assert.match(df, /UPA_FIREBASE_BIN=\/usr\/local\/bin\/firebase/);
   });
+
+  test('checkFirebaseCli and startFirebaseLogin pass a writable cwd so firebase-debug.log never fails from a read-only server cwd', async () => {
+    const dir = tmpDir('upa-pubsec-cwd-');
+    const roDir = path.join(dir, 'readonly-cwd');
+    const fbHome = path.join(dir, 'fb-home');
+    fs.mkdirSync(roDir, { mode: 0o555 });
+    const fake = path.join(dir, 'fake-fb-cwd.mjs');
+    // Like real firebase-tools (lib/logger.js): writes firebase-debug.log in process.cwd() on --version AND login.
+    fs.writeFileSync(
+      fake,
+      `#!/usr/bin/env node
+import fs from 'node:fs'; import path from 'node:path';
+fs.writeFileSync(path.join(process.cwd(), 'firebase-debug.log'), 'log\\n');
+if (process.argv[2] === '--version') { console.log('15.38.1'); process.exit(0); }
+if (process.argv[2] === 'login') {
+  console.log('1. Take note of your session ID:\\n\\n   CW123\\n\\nhttps://auth.firebase.tools/login?code_challenge=c&session=s');
+  process.exit(0);
+}
+process.exit(1);
+`,
+      { mode: 0o755 },
+    );
+    const origCwd = process.cwd();
+    fb._resetCliCache();
+    process.chdir(roDir);
+    try {
+      const chk = await fb.checkFirebaseCli(fake);
+      assert.deepEqual(chk, { available: true, version: '15.38.1' });
+      const started = await fb.startFirebaseLogin({ firebaseHome: fbHome, firebaseBin: fake });
+      assert.equal(started.sessionId, 'CW123');
+      assert.match(started.url, /^https:\/\/auth\.firebase\.tools\/login\?/);
+      fb.scrubFirebaseHome(fbHome);
+      assert.equal(fs.existsSync(path.join(fbHome, 'firebase-debug.log')), false, 'scrubFirebaseHome removes firebase-debug.log');
+    } finally {
+      process.chdir(origCwd);
+      fs.chmodSync(roDir, 0o755);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('P4: app.json is never written through a link the agent planted', () => {

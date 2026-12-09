@@ -44,7 +44,7 @@ done
 ! test -w /usr/local/lib/node_modules/firebase-tools
 echo "AGENT_WRITABLE=no"
 export HOME=$(mktemp -d) FIREBASE_SKIP_UPDATE_CHECK=1 NO_COLOR=1
-echo "VERSION=$($BIN --version)"
+echo "VERSION=$(cd "$HOME" && $BIN --version)"
 # tar inside firebase-tools must be >= 8.0.2 and tar.create must work
 FB=/usr/local/lib/node_modules/firebase-tools
 echo "TAR_VERSION=$(node -p "require('$FB/node_modules/tar/package.json').version")"
@@ -64,24 +64,23 @@ tar -tzf "$T/out.tgz"
     assert.match(log, /TAR_CREATE=ok/);
   });
 
-  test('as upa (split mode), loginFirebaseBin resolves /usr/local/bin/firebase and ignores planted agent binaries', () => {
+  test('as upa (split mode, read-only cwd), loginFirebaseBin resolves /usr/local/bin/firebase and ignores planted agent binaries', () => {
     const r = run('root', `set -euo pipefail
 mkdir -p /home/agent/.local/bin /home/agent/.npm-global/bin
 printf '#!/bin/sh\\necho PLANTED_RAN > /tmp/planted\\nexit 99\\n' > /home/agent/.local/bin/firebase
 cp /home/agent/.local/bin/firebase /home/agent/.npm-global/bin/firebase
 chmod 755 /home/agent/.local/bin/firebase /home/agent/.npm-global/bin/firebase
 chown -R agent:agent /home/agent/.local /home/agent/.npm-global
-su -s /bin/bash upa -c '
-  export UPA_SESSION_USER=agent
-  node --input-type=module -e "
-    import * as fb from \"/opt/upa/server/publishfirebase.ts\";
-    const bin = fb.loginFirebaseBin();
-    console.log(\"RESOLVED=\" + bin);
-    console.log(\"ROOT_OWNED=\" + fb.isRootOwnedExecutable(bin));
-    const chk = await fb.checkFirebaseCli();
-    console.log(\"CHECK=\" + JSON.stringify(chk));
-  "
-'
+cat <<'EOF' > /tmp/check-fb.mjs
+import * as fb from '/opt/upa/server/publishfirebase.ts';
+const bin = fb.loginFirebaseBin();
+console.log('RESOLVED=' + bin);
+console.log('ROOT_OWNED=' + fb.isRootOwnedExecutable(bin));
+const chk = await fb.checkFirebaseCli();
+console.log('CHECK=' + JSON.stringify(chk));
+EOF
+chmod 644 /tmp/check-fb.mjs
+su -s /bin/bash upa -c 'cd /opt/upa && UPA_SESSION_USER=agent node /tmp/check-fb.mjs'
 test ! -e /tmp/planted
 echo "PLANTED_RAN=no"
 `);

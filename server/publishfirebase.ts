@@ -167,7 +167,9 @@ function runFirebaseCli(
     FIREBASE_SKIP_UPDATE_CHECK: '1',
   };
   return new Promise((resolve) => {
-    const p = execFile(bin, args, { env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+    // firebase-tools writes firebase-debug.log in process.cwd(); use the server's private 0700 firebaseHome so it
+    // never fails from a read-only server cwd (e.g. /opt/upa) and never litters the workspace.
+    const p = execFile(bin, args, { cwd: opts.firebaseHome, env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0;
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
@@ -192,13 +194,17 @@ export function checkFirebaseCli(firebaseBin?: string): Promise<{ available: boo
     return Promise.resolve(cliCache.res);
   }
   return new Promise((resolve) => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-fb-ver-'));
     const env: NodeJS.ProcessEnv = {
       PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH,
-      HOME: os.tmpdir(),
+      HOME: cwd,
       NO_COLOR: '1',
       FIREBASE_SKIP_UPDATE_CHECK: '1',
     };
-    const p = execFile(bin, ['--version'], { env, timeout: 15_000 }, (err, stdout) => {
+    const p = execFile(bin, ['--version'], { cwd, env, timeout: 15_000 }, (err, stdout) => {
+      try {
+        fs.rmSync(cwd, { recursive: true, force: true });
+      } catch {}
       if (err) return resolve({ available: false, version: null });
       const v = String(stdout ?? '').trim().split('\n')[0]?.trim() || null;
       const res = { available: !!v, version: v };
@@ -274,13 +280,18 @@ export async function finishFirebaseLogin(
   };
 }
 
-/** Remove the CLI's configstore (tokens, the PKCE verifier) and caches from its isolated home. */
+/** Remove the CLI's configstore (tokens, the PKCE verifier), caches, and debug logs from its isolated home. */
 export function scrubFirebaseHome(firebaseHome: string) {
   for (const d of ['.config', '.cache']) {
     try {
       fs.rmSync(path.join(firebaseHome, d), { recursive: true, force: true });
     } catch {}
   }
+  try {
+    for (const f of fs.readdirSync(firebaseHome)) {
+      if (/^firebase-debug(?:\.\d+)?\.log$/.test(f)) fs.rmSync(path.join(firebaseHome, f), { force: true });
+    }
+  } catch {}
 }
 
 // firebase-tools' own OAuth client (an installed app's public client, in its lib/api.js): a refresh token from
