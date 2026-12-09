@@ -386,8 +386,17 @@ export interface DescriptionAnalysis {
   dataLayerWhy: string;
   inferred: Partial<AppWizardAnswers>;
   inferredReasons: Partial<Record<WizardQuestionKey, string>>;
+  conflicts: Partial<Record<WizardQuestionKey, string>>;
+  pwa: boolean;
+  offlineCapable: boolean;
   remainingQuestions: WizardQuestionKey[];
 }
+
+// Explicit negations are detected first and masked before matching positive auth/sharing phrases.
+const NO_SIGNIN_RE =
+  /\b(?:no\s+(?:need\s+(?:for|to)\s+)?(?:sign[- ]?in|signing\s+in|log[- ]?in|logging\s+in|auth(?:entication)?|accounts?|sign[- ]?up|registration)|without\s+(?:any\s+|an?\s+)?(?:sign[- ]?in|signing\s+in|log[- ]?in|logging\s+in|auth(?:entication)?|accounts?|sign[- ]?up|registration)|(?:doesn'?t|does\s+not|don'?t|do\s+not|never|not)\s+(?:need|require|have|want)(?:\s+to)?\s+(?:sign[- ]?in|log[- ]?in|login|register|authenticate|an?\s+account|create\s+an?\s+account)|skip\s+(?:sign[- ]?in|log[- ]?in|login))\b/gi;
+const NO_SHARE_RE =
+  /\b(?:(?:not|never)\s+shared(?:\s+with\s+(?:anyone|everyone|others|other\s+people|the\s+public|my\s+team))?|no\s+sharing|(?:don'?t|do\s+not|never)\s+share(?:\s+(?:it\s+)?with\s+(?:anyone|everyone|others))?|without\s+sharing)\b/gi;
 
 const RELATIONAL_EXPLICIT_RE = /\b(postgres|postgresql|mysql|sqlite|sql\b|relational|foreign key|joins?\b|transactions?\b|strict schema|existing sql|heavy server|erp|double[- ]entry|general ledger|reconcil)/i;
 const RELATIONAL_ENTITIES = [
@@ -398,13 +407,36 @@ const RELATIONAL_ENTITIES = [
   /\b(customer|client|patient|account)s?\b/i,
   /\b(report|monthly report|quarterly|aggregat|analytics|summary by|profit and loss|tax)\w*\b/i,
 ];
-const SHARED_MULTIUSER_RE = /\b(shared|flatmate|roommate|housemate|family|friends|group|split|collaborat\w*|multi[- ]?user|everyone|anyone can|sign[- ]?in|login|sync(?:ed)? across|multiple devices|rsvp|poll|voting|guestbook|signup|sign[- ]?up|form submission|leaderboard|community|colleagues)\b/i;
-const TEAM_RE = /\b(my team|our team|office lan|tailscale|private team|internal team|company team|staff only)\b/i;
-const ROLES_RE = /\b(admin.*staff|staff.*outside|role[- ]?based|rbac|multi[- ]?role|permissions? matrix|invite flow)\b/i;
-const STATIC_NO_DATA_RE = /\b(slide deck|slides|presentation|landing page|brochure|cheatsheet|cheat sheet|static page|interactive guide|unit converter|tip calculator|mortgage calculator|emi calculator|no data|no saved data)\b/i;
-const PERSONAL_RE = /\b(only me|just me|for myself|my own|personal|my calories|track my|my daily|my habits|my budget|my workouts|my water|my reading|my limit)\b/i;
-const BROWSER_STORAGE_RE = /\b(in (?:my |the )?browser|on this device|this device only|localstorage|indexeddb|calorie|calories|habit|water intake|pomodoro|stopwatch|timer|countdown|limit)\b/i;
-const PHONE_RE = /\b(phone|mobile|android|iphone|on the go)\b/i;
+
+const ROLES_RE = /\b(admin.*staff|staff.*outside|role[- ]?based|rbac|multi[- ]?role|permissions?\s+matrix|invite\s+flow|admins?\s+and\s+(?:staff|members|editors|viewers))\b/i;
+const EXPLICIT_GOOGLE_SIGNIN_RE =
+  /\b(?:(?:sign[- ]?in|signing\s+in|log[- ]?in|logging\s+in|login|auth(?:enticat\w*)?)\s+(?:with|through|via|using)\s+(?:google|gmail)|(?:google|gmail)\s+(?:sign[- ]?in|log[- ]?in|login|auth(?:entication)?|oauth))\b/i;
+const EXPLICIT_GENERIC_SIGNIN_RE =
+  /\b(?:sign[- ]?in|signing\s+in|log[- ]?in|logging\s+in|login|sign[- ]?up|user\s+accounts?|create\s+an?\s+account|authenticated\s+users?|with\s+accounts?)\b/i;
+
+const TEAM_RE = /\b(my\s+team|our\s+team|office\s+lan|tailscale|private\s+team|internal\s+team|company\s+team|staff\s+only)\b/i;
+const EXPLICIT_SHARED_AUDIENCE_RE =
+  /\b(flatmates?|roommates?|housemates?|family|friends|colleagues|coworkers|community|everyone|anyone\s+can|anyone\s+with\s+(?:a|the)\s+link|public(?:\s+(?:app|site|page|link|web|tool|timer|tracker|calculator))?|multi[- ]?user|collaborat\w*|share\s+(?:it\s+)?with|shared\s+with|other\s+people|multiple\s+people|(?:where\s+)?(?:people|users)\s+(?:can\s+)?(?:sign[- ]?in|log[- ]?in|login|add|create|share|post|submit|use))\b/i;
+const EXPLICIT_PERSONAL_RE =
+  /\b(only\s+me|just\s+(?:for\s+)?me|just\s+for\s+one\s+(?:person|user)|for\s+(?:one\s+(?:person|user)|myself|me\s+only)|single[- ]?(?:person|user)|personal(?:\s+use)?|private\s+to\s+me|my\s+own)\b/i;
+const LOOSE_PERSONAL_RE =
+  /\b(track\s+my|my\s+(?:calories|daily|habits|budget|workouts|water|reading|limit|tasks|notes|journal|weight|mood|sleep|spending))\b/i;
+
+const EXPLICIT_NO_DATA_RE =
+  /\b(?:no\s+(?:saved\s+|stored\s+|persistent\s+)?data|(?:doesn'?t|does\s+not|don'?t|do\s+not)\s+(?:save|store|keep)\s+(?:any\s+)?data|stateless)\b/i;
+const STATIC_NO_DATA_RE =
+  /\b(slide\s+deck|slides|presentation|landing\s+page|brochure|cheatsheet|cheat\s+sheet|static\s+page|interactive\s+guide|unit\s+converter|tip\s+calculator|mortgage\s+calculator|emi\s+calculator)\b/i;
+const EXPLICIT_BROWSER_STORAGE_RE =
+  /\b(?:(?:stored|saved|kept|stays?|live|lives|local)\s+(?:only\s+)?(?:in|on)\s+(?:my|the|their|your|this)?\s*(?:own\s+)?(?:browser|device)|in\s+(?:my|the|their|your|this)\s+(?:own\s+)?browser|on\s+(?:my|the|their|your|this)\s+(?:own\s+)?device|this\s+device\s+only|device[- ]only|browser[- ]only|browser\s+storage|local\s*storage|localstorage|indexed\s*db|indexeddb|client[- ]side\s+(?:only|storage)|no\s+(?:server|backend|database|cloud))\b/i;
+const LOOSE_BROWSER_DATA_RE = /\b(calorie|calories|habit|water\s+intake|pomodoro|stopwatch|timer|countdown|limit)\b/i;
+const EXPLICIT_SHARED_DATA_RE =
+  /\b(shared\s+(?:list|expense|expenses|tracker|board|calendar|notes|tasks|to-?do|app|data|database|statuses|shopping|budget|leaderboard)|shared\s+with|share\s+(?:it\s+)?with|sync(?:ed|ing)?\s+across|across\s+(?:multiple\s+)?devices|multi[- ]?device\s+sync|collaborat\w+|split\s+(?:expenses?|bills?|costs?)|firestore|cloud\s+sync|real[- ]?time\s+sync|rsvp|poll|voting|guestbook|form\s+submissions?|leaderboard)\b/i;
+
+const PWA_RE =
+  /\b(?:pwa|progressive\s+web\s+app|install(?:able)?\s+(?:on|to)\s+(?:the\s+|my\s+|your\s+|their\s+)?(?:phone\s+|mobile\s+)?home\s*screen|add\s+to\s+home\s*screen|home\s*screen\s+app|service\s+worker|web\s+(?:app\s+)?manifest)\b/i;
+const OFFLINE_APP_RE =
+  /\b(?:work(?:s|ing)?\s+offline|offline[- ]first|offline\s+(?:mode|support|capable|use|app)|usable\s+offline|use\s+(?:it\s+)?offline)\b/i;
+const PHONE_RE = /\b(phone|mobile|android|iphone|on\s+the\s+go)\b/i;
 const COMPUTER_RE = /\b(desktop|laptop|computer|workstation)\b/i;
 const OFFLINE_KRIYA_RE = /\b(kriya(?: one)? is off|when kriya is off|away from home|always online|public link|anyone with (?:a|the) link)\b/i;
 
@@ -415,12 +447,15 @@ const OFFLINE_KRIYA_RE = /\b(kriya(?: one)? is off|when kriya is off|away from h
  *       → Firestore + Firebase Auth (Google sign-in) on Hosting (serverless, NO server instance cost, Spark free)
  *   (3) Relational / structured SQL (joins across many entities, transactions/reporting/aggregations, strict schemas)
  *       → Postgres (Kriya tool + Postgres for personal; Cloud Run + Cloud SQL T5 coming for public, always-on cost)
- * Only returns wizard questions that could NOT be confidently inferred from the description.
+ * Respects negations ("no sign-in", "without login", "no account", "doesn't need to log in", "not shared"),
+ * prefers explicit statements over loose keywords, detects PWA / offline hints, and leaves conflicting
+ * dimensions in `remainingQuestions` instead of guessing.
  */
 export function analyzeAppDescription(rawDescription: string): DescriptionAnalysis {
   const description = String(rawDescription ?? '').trim();
   const inferred: Partial<AppWizardAnswers> = {};
   const inferredReasons: Partial<Record<WizardQuestionKey, string>> = {};
+  const conflicts: Partial<Record<WizardQuestionKey, string>> = {};
 
   if (!description) {
     return {
@@ -429,107 +464,180 @@ export function analyzeAppDescription(rawDescription: string): DescriptionAnalys
       dataLayerWhy: 'Describe what the app stores or pick an option below so Kriya chooses the lightest data layer.',
       inferred,
       inferredReasons,
+      conflicts,
+      pwa: false,
+      offlineCapable: false,
       remainingQuestions: [...ALL_WIZARD_QUESTIONS],
     };
   }
 
-  // Count distinct relational business entities / reporting signals
+  // 1. Detect explicit negations and mask them before matching positive auth/sharing phrases.
+  const explicitNoSignIn = new RegExp(NO_SIGNIN_RE.source, 'i').test(description);
+  const explicitNoShare = new RegExp(NO_SHARE_RE.source, 'i').test(description);
+  const textNoNegAuth = description.replace(NO_SIGNIN_RE, ' ');
+  const textNoNegShare = textNoNegAuth.replace(NO_SHARE_RE, ' ');
+
+  // 2. Extract independent signals per dimension (explicit vs loose).
   const entityHits = RELATIONAL_ENTITIES.filter((re) => re.test(description)).length;
   const isRelational = RELATIONAL_EXPLICIT_RE.test(description) || entityHits >= 3;
-  const isTeam = TEAM_RE.test(description);
-  const isRoles = ROLES_RE.test(description);
-  const isShared = !isRelational && (SHARED_MULTIUSER_RE.test(description) || isTeam);
-  const isStatic = !isRelational && !isShared && STATIC_NO_DATA_RE.test(description);
-  const isPersonal = !isTeam && !isShared && PERSONAL_RE.test(description);
-  const isBrowserData = !isRelational && !isShared && !isStatic && BROWSER_STORAGE_RE.test(description);
+
+  const explicitRoles = ROLES_RE.test(textNoNegAuth);
+  const explicitGoogleSignIn = EXPLICIT_GOOGLE_SIGNIN_RE.test(textNoNegAuth);
+  const explicitPositiveSignIn = explicitRoles || explicitGoogleSignIn || EXPLICIT_GENERIC_SIGNIN_RE.test(textNoNegAuth);
+
+  const explicitTeam = TEAM_RE.test(textNoNegShare);
+  const explicitPublicOrGroup = EXPLICIT_SHARED_AUDIENCE_RE.test(textNoNegShare);
+  const explicitPersonal = EXPLICIT_PERSONAL_RE.test(description) || explicitNoShare;
+  const loosePersonal = !explicitPersonal && LOOSE_PERSONAL_RE.test(description);
+
+  const explicitStatic = EXPLICIT_NO_DATA_RE.test(description) || STATIC_NO_DATA_RE.test(description);
+  const explicitBrowser = EXPLICIT_BROWSER_STORAGE_RE.test(description);
+  const looseBrowser = LOOSE_BROWSER_DATA_RE.test(description);
+  const explicitSharedData = EXPLICIT_SHARED_DATA_RE.test(textNoNegShare);
+
+  const pwa = PWA_RE.test(description);
+  const offlineCapable = OFFLINE_APP_RE.test(description) || pwa;
+
+  // 3. Resolve audience (explicit statements > loose keywords; conflict → ask).
+  if (explicitPersonal && (explicitTeam || explicitPublicOrGroup)) {
+    conflicts.audience = 'Description mentions both personal use and shared/team access — please confirm who will use it.';
+  } else if (explicitTeam && explicitPublicOrGroup) {
+    conflicts.audience = 'Description mentions both a private team and public/everyone access — please confirm who will use it.';
+  } else if (explicitTeam) {
+    inferred.audience = 'my-team';
+    inferredReasons.audience = 'Described for your private team';
+  } else if (explicitPublicOrGroup) {
+    inferred.audience = 'anyone';
+    inferredReasons.audience = 'Shared with other people or open via a web link';
+  } else if (explicitPersonal) {
+    inferred.audience = 'only-me';
+    inferredReasons.audience = 'Personal use (just one person)';
+  } else if (explicitPositiveSignIn && !explicitNoSignIn && !isRelational && !explicitBrowser) {
+    inferred.audience = 'anyone';
+    inferredReasons.audience = 'Multi-user app where people sign in';
+  } else if (loosePersonal) {
+    inferred.audience = 'only-me';
+    inferredReasons.audience = 'Personal use (just you)';
+  }
+
+  // 4. Resolve data layer & storage mode (explicit statements > loose keywords; conflict → ask).
+  if (explicitBrowser && explicitSharedData) {
+    conflicts.data = 'Description mentions both browser/local storage and shared/synced data — please confirm where data should be stored.';
+  } else if (explicitBrowser && isRelational) {
+    conflicts.data = 'Description mentions both browser-only storage and relational SQL — please confirm where data should be stored.';
+  } else if (explicitStatic && (explicitSharedData || isRelational)) {
+    conflicts.data = 'Description mentions both no saved data and a shared/SQL database — please confirm whether it keeps data.';
+  } else if (explicitBrowser && explicitPositiveSignIn && !explicitNoSignIn) {
+    conflicts.data = 'Description mentions both browser-only storage and user sign-in — confirm whether data stays on one device or syncs in Firestore.';
+  }
 
   let dataLayer: DataLayer = 'browser';
   let dataLayerWhy = '';
 
-  if (isRelational) {
-    // Rule (3): relational / structured SQL → Postgres
+  if (conflicts.data) {
+    dataLayer = explicitSharedData ? 'firestore' : isRelational ? 'postgres' : 'browser';
+    dataLayerWhy = `${conflicts.data} Pick the right option below so Kriya does not guess.`;
+  } else if (isRelational) {
     dataLayer = 'postgres';
     inferred.data = 'relational';
     inferredReasons.data = 'Relational SQL across multiple connected entities / reporting / transactions';
     dataLayerWhy =
       'Needs relational/structured SQL (joins across multiple entities, transactions, aggregations/monthly reports, or strict schemas) — Postgres is the right data layer (a personal Kriya tool with its own Postgres for $0 locally, or Cloud SQL + Cloud Run for public apps, noting an always-on cloud instance costs money).';
-    if (isTeam) {
-      inferred.audience = 'my-team';
-      inferredReasons.audience = 'Described for your private team';
-    } else if (PERSONAL_RE.test(description)) {
-      inferred.audience = 'only-me';
-      inferredReasons.audience = 'Described for personal use';
-    }
-    if (isRoles) {
-      inferred.signIn = 'roles';
-      inferredReasons.signIn = 'Needs multi-role access';
-    }
-  } else if (isShared) {
-    // Rule (2): multi-user / shared data → Firestore + Firebase Auth (Google sign-in), serverless, NO server instance cost
+  } else if (explicitStatic && !explicitBrowser) {
+    dataLayer = 'browser';
+    inferred.data = 'none';
+    inferredReasons.data = 'No persistent database needed';
+    dataLayerWhy =
+      'No saved data needed — a lightweight static web app (Firebase Hosting on the free Spark tier, no server instance cost) or a quick canvas page is the simplest fit.';
+  } else if (explicitBrowser) {
+    dataLayer = 'browser';
+    inferred.data = 'browser';
+    inferredReasons.data = 'Stored locally in browser storage (localStorage / IndexedDB)';
+    dataLayerWhy =
+      'Per-device data stored in the browser (localStorage / IndexedDB) keeps data privately on the device with no server or database cost (hosted free on Firebase Hosting for phone/offline use, or kept as a personal Kriya tool).' +
+      (pwa || offlineCapable ? ' Installable (PWA) + works offline with a web app manifest and service worker.' : '');
+  } else if (
+    explicitSharedData ||
+    (explicitPositiveSignIn && !explicitNoSignIn) ||
+    (!explicitPersonal && !conflicts.audience && (explicitTeam || explicitPublicOrGroup))
+  ) {
     dataLayer = 'firestore';
     inferred.data = 'shared';
     inferredReasons.data = 'Shared / multi-user lists or collections synced across users';
     dataLayerWhy =
       'Multi-user / shared data with lists or collections, simple queries, and per-user or group ownership via security rules — Cloud Firestore + Firebase Auth (Google sign-in) on Firebase Hosting is serverless, has NO server instance cost, and runs on free Spark quotas for small use.';
-    if (isTeam) {
-      inferred.audience = 'my-team';
-      inferredReasons.audience = 'Described for your private team';
-    } else {
-      inferred.audience = 'anyone';
-      inferredReasons.audience = 'Shared with other people via a web link';
-      inferred.offlineKriya = true;
-      inferredReasons.offlineKriya = 'Other users open it anytime, even when Kriya One is off';
-    }
-    if (isRoles) {
-      inferred.signIn = 'roles';
-      inferredReasons.signIn = 'Needs multi-role access & invites';
-    } else {
-      inferred.signIn = 'google';
-      inferredReasons.signIn = 'Google sign-in enforces per-user / group ownership rules';
-    }
-  } else if (isStatic) {
-    // Rule (1a): no saved data → static / browser
+  } else if (explicitPersonal || loosePersonal || looseBrowser || pwa || offlineCapable) {
     dataLayer = 'browser';
-    inferred.data = 'none';
-    inferredReasons.data = 'No persistent database needed';
-    inferred.signIn = 'no';
-    inferredReasons.signIn = 'No sign-in needed for a static page or calculator';
-    dataLayerWhy = 'No saved data needed — a lightweight static web app (Firebase Hosting on the free Spark tier, no server instance cost) or a quick canvas page is the simplest fit.';
-  } else if (isPersonal || isBrowserData) {
-    // Rule (1b): per-device personal data → browser storage (localStorage / IndexedDB)
-    dataLayer = 'browser';
-    if (isPersonal) {
-      inferred.audience = 'only-me';
-      inferredReasons.audience = 'Personal use (just you)';
-    }
     inferred.data = 'browser';
     inferredReasons.data = 'Per-device log stored locally in browser storage (localStorage / IndexedDB)';
-    if (!/\bsign[- ]?in|login|google\b/i.test(description)) {
-      inferred.signIn = 'no';
-      inferredReasons.signIn = 'No sign-in needed for a personal browser-only app';
-    }
     dataLayerWhy =
-      'Per-device personal data — browser storage (localStorage / IndexedDB) keeps numbers privately on your device with no server or database cost (hosted free on Firebase Hosting for phone/offline use, or kept as a personal Kriya tool).';
+      'Per-device personal data — browser storage (localStorage / IndexedDB) keeps numbers privately on your device with no server or database cost (hosted free on Firebase Hosting for phone/offline use, or kept as a personal Kriya tool).' +
+      (pwa || offlineCapable ? ' Installable (PWA) + works offline with a web app manifest and service worker.' : '');
   } else {
     dataLayer = 'browser';
     dataLayerWhy = 'No shared database or relational SQL detected — start simple with browser storage or a personal Kriya tool, or adjust the answers below.';
   }
 
-  // Device & offline hints (when explicitly mentioned)
-  if (PHONE_RE.test(description) && !COMPUTER_RE.test(description)) {
+  // 5. Resolve sign-in (respect negations; conflict → ask).
+  if (explicitNoSignIn && explicitPositiveSignIn) {
+    conflicts.signIn = 'Description mentions both no sign-in and user sign-in — please confirm whether anyone needs to sign in.';
+  } else if (explicitNoSignIn && inferred.data === 'shared' && inferred.audience !== 'my-team') {
+    conflicts.signIn =
+      'Description says no sign-in, while shared online data (Firestore) normally uses Google sign-in for security rules — please confirm.';
+  } else if (explicitRoles) {
+    inferred.signIn = 'roles';
+    inferredReasons.signIn = 'Needs multi-role access & invites';
+  } else if (explicitGoogleSignIn) {
+    inferred.signIn = 'google';
+    inferredReasons.signIn = 'Explicitly asked for Google / Gmail sign-in';
+  } else if (explicitPositiveSignIn) {
+    inferred.signIn = 'google';
+    inferredReasons.signIn = 'Sign-in requested (Google sign-in is the simplest serverless option)';
+  } else if (explicitNoSignIn) {
+    inferred.signIn = 'no';
+    inferredReasons.signIn = 'Explicitly stated no sign-in / no account needed';
+  } else if (inferred.data === 'shared') {
+    inferred.signIn = 'google';
+    inferredReasons.signIn = 'Google sign-in enforces per-user / group ownership rules';
+  } else if (inferred.data === 'none' || inferred.data === 'browser') {
+    inferred.signIn = 'no';
+    inferredReasons.signIn = 'No sign-in needed for a static or browser-only app';
+  }
+
+  // 6. Device & offline hints (when explicitly mentioned; if both phone and computer are mentioned, ask).
+  const hasPhone = PHONE_RE.test(description);
+  const hasComputer = COMPUTER_RE.test(description);
+  if (hasPhone && !hasComputer) {
     inferred.device = 'phone';
     inferredReasons.device = 'Mentioned phone / mobile access';
-  } else if (COMPUTER_RE.test(description) && !PHONE_RE.test(description)) {
+  } else if (hasComputer && !hasPhone) {
     inferred.device = 'computer';
     inferredReasons.device = 'Mentioned desktop / computer use';
   }
-  if (OFFLINE_KRIYA_RE.test(description) && inferred.offlineKriya === undefined) {
+
+  if (OFFLINE_KRIYA_RE.test(description)) {
     inferred.offlineKriya = true;
     inferredReasons.offlineKriya = 'Must stay reachable when Kriya One is off';
+  } else if (inferred.audience === 'anyone') {
+    inferred.offlineKriya = true;
+    inferredReasons.offlineKriya = 'Other users open it anytime, even when Kriya One is off';
+  } else if (pwa) {
+    inferred.offlineKriya = true;
+    inferredReasons.offlineKriya = 'Installable PWA works independently, even when Kriya One is off';
   }
 
   const remainingQuestions = ALL_WIZARD_QUESTIONS.filter((k) => inferred[k] === undefined);
-  return { description, dataLayer, dataLayerWhy, inferred, inferredReasons, remainingQuestions };
+  return {
+    description,
+    dataLayer,
+    dataLayerWhy,
+    inferred,
+    inferredReasons,
+    conflicts,
+    pwa,
+    offlineCapable,
+    remainingQuestions,
+  };
 }
 
 export interface AppStackProposal {
@@ -540,6 +648,7 @@ export interface AppStackProposal {
   allStacks: StackSpec[];
   ready: boolean;
   reason: string;
+  pwaNote?: string;
   cost: StackCost;
   iamRoles: string[];
   quotas: typeof SPARK_QUOTAS;
@@ -645,6 +754,12 @@ export function recommendAppStack(input: Partial<AppWizardAnswers> = {}, opts: {
   const recommended = stackById(recId)!;
   const alternatives = altIds.map((id) => stackById(id)!).filter(Boolean);
   const setupGuide = recommended.tier === 'T1' || recommended.tier === 'T2' ? projectSetupGuide(recommended.tier) : null;
+  let pwaNote: string | undefined;
+  if ((recId === 'browser-only-hosting' || recId === 'static-hosting') && analysis && (analysis.pwa || analysis.offlineCapable)) {
+    pwaNote =
+      'Installable (PWA) + works offline: include a web app manifest (manifest.webmanifest) and a service worker (sw.js) so it installs on the home screen and works offline.';
+    reason = `${reason} ${pwaNote}`;
+  }
 
   return {
     answers,
@@ -654,6 +769,7 @@ export function recommendAppStack(input: Partial<AppWizardAnswers> = {}, opts: {
     allStacks: STACKS,
     ready: recommended.status === 'ready',
     reason,
+    ...(pwaNote ? { pwaNote } : {}),
     cost: recommended.cost,
     iamRoles: recommended.iamRoles,
     quotas: SPARK_QUOTAS,

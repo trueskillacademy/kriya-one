@@ -40,6 +40,9 @@ export function renderAppWizardHtml(opts: WizardPageOpts): string {
     initialAnswers,
     inferred,
     inferredReasons: opts.analysis?.inferredReasons ?? {},
+    conflicts: opts.analysis?.conflicts ?? {},
+    pwa: opts.analysis?.pwa ?? false,
+    offlineCapable: opts.analysis?.offlineCapable ?? false,
     dataLayer: opts.analysis?.dataLayer ?? null,
     dataLayerWhy: opts.analysis?.dataLayerWhy ?? '',
     remainingQuestions: remaining,
@@ -165,6 +168,15 @@ h1 {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+.conflict-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 .link-btn {
   font: inherit;
@@ -594,10 +606,14 @@ function recommend(a) {
       reason = 'Anyone with the link can open it and it saves no data — Firebase Hosting on the free Spark plan (no server instance cost) gives you fast HTTPS, preview links, and one-click rollback.';
     }
   }
+  const pwaNote = (recId === 'browser-only-hosting' || recId === 'static-hosting') && (BOOT.pwa || BOOT.offlineCapable)
+    ? 'Installable (PWA) + works offline: include a web app manifest (manifest.webmanifest) and a service worker (sw.js) so it installs on the home screen and works offline.'
+    : '';
   return {
     recommended: STACK_MAP[recId],
     alternatives: altIds.map((id) => STACK_MAP[id]).filter(Boolean),
-    reason,
+    reason: pwaNote ? reason + ' ' + pwaNote : reason,
+    pwaNote,
   };
 }
 
@@ -621,14 +637,14 @@ function renderQuestions() {
 
   card.innerHTML = '';
 
-  if (inferredKeys.length > 0) {
+  if (inferredKeys.length > 0 || BOOT.pwa || BOOT.offlineCapable || Object.keys(BOOT.conflicts || {}).length > 0) {
     const inf = document.createElement('div');
     inf.className = 'inferred-box';
     inf.dataset.wizardInferred = '';
     const pills = inferredKeys.map((k) => {
       const val = LABEL_MAP[k]?.[String(answers[k])] ?? String(answers[k]);
       return '<span class="chip info" data-inferred-key="' + esc(k) + '">' + esc(val) + '</span>';
-    }).join('');
+    }).join('') + ((BOOT.pwa || BOOT.offlineCapable) ? '<span class="chip ok" data-inferred-feature="pwa">Installable (PWA) + works offline</span>' : '');
     inf.innerHTML =
       '<div class="inferred-head">' +
         '<strong>Understood from your description</strong>' +
@@ -636,7 +652,7 @@ function renderQuestions() {
           (showAllQuestions ? 'Show only remaining questions' : 'Edit all answers') +
         '</button>' +
       '</div>' +
-      '<div class="inferred-pills">' + pills + '</div>' +
+      (pills ? '<div class="inferred-pills">' + pills + '</div>' : '') +
       (BOOT.dataLayerWhy ? '<p class="inferred-why">' + esc(BOOT.dataLayerWhy) + '</p>' : '');
     inf.querySelector('[data-act="wizard-show-all"]').addEventListener('click', () => {
       showAllQuestions = !showAllQuestions;
@@ -666,6 +682,13 @@ function renderQuestions() {
     const leg = document.createElement('legend');
     leg.textContent = q.legend;
     fs.appendChild(leg);
+    if (BOOT.conflicts && BOOT.conflicts[q.key]) {
+      const cn = document.createElement('p');
+      cn.className = 'conflict-note';
+      cn.dataset.questionConflict = q.key;
+      cn.textContent = BOOT.conflicts[q.key];
+      fs.appendChild(cn);
+    }
     const grid = document.createElement('div');
     grid.className = 'opts';
     for (const o of q.options) {
@@ -734,12 +757,18 @@ function renderProposal() {
       '</div>'
     : '';
 
+  const showPwaFeature = (chosen.id === 'browser-only-hosting' || chosen.id === 'static-hosting') && (BOOT.pwa || BOOT.offlineCapable);
+  const pwaFactHtml = showPwaFeature
+    ? '<dt>Offline &amp; install</dt><dd data-proposal-pwa>Installable (PWA) + works offline — includes a web app manifest (<code>manifest.webmanifest</code>) and service worker (<code>sw.js</code>) for home-screen install and offline use.</dd>'
+    : '';
+
   card.innerHTML =
     '<div class="sec-title"><span>2. Proposed stack &amp; where it runs</span>' +
     '<div class="chips">' +
       (isOverridden ? '<span class="chip info">Custom pick</span>' : '<span class="chip info">Recommended</span>') +
       (chosen.status === 'ready' ? '<span class="chip ok">Ready now</span>' : '<span class="chip warn">Coming soon</span>') +
       (chosen.tier ? '<span class="chip">' + esc(chosen.tier) + '</span>' : '') +
+      (showPwaFeature ? '<span class="chip ok" data-proposal-pwa-chip>Installable (PWA) + works offline</span>' : '') +
     '</div></div>' +
     '<div class="prop-hero' + (chosen.status === 'coming' ? ' coming' : '') + '" data-proposed-stack="' + esc(chosen.id) + '">' +
       '<h2 data-proposal-title>' + esc(chosen.name) + '</h2>' +
@@ -747,6 +776,7 @@ function renderProposal() {
       '<dl class="prop-facts">' +
         '<dt>Where it runs</dt><dd data-proposal-where>' + esc(chosen.whereItRuns) + '</dd>' +
         '<dt>Data layer</dt><dd data-proposal-storage>' + esc(chosen.storage) + '</dd>' +
+        pwaFactHtml +
       '</dl>' +
     '</div>' +
     costHtml +
@@ -796,6 +826,7 @@ function renderProposal() {
         answers: { ...answers },
         proposedStack: prop.recommended.id,
         chosenStack: chosen.id,
+        pwa: showPwaFeature,
         projectId: chosen.publishable ? projectId : '',
         siteId: chosen.publishable ? (siteId || BOOT.appId) : '',
         acceptedAt: new Date().toISOString(),
@@ -806,6 +837,7 @@ function renderProposal() {
           await window.UPA.setState(payload);
           const msg = 'App setup accepted for "' + BOOT.title + '" (app_id: ' + BOOT.appId + '): ' + chosen.name +
             (chosen.publishable ? ' [' + (chosen.tier || 'T1') + ', publishable]' : ' [local, no publish panel]') +
+            (showPwaFeature ? ' — installable (PWA) + works offline (include manifest.webmanifest + service worker sw.js)' : '') +
             '. Proceed to build it.';
           await window.UPA.send(msg, { data: payload }).catch(() => {});
         }
