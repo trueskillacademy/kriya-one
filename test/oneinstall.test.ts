@@ -595,6 +595,37 @@ test('sh: OD1 kriya-one https on|off|status works via the CLI without repo paths
   assert.match(off.out, /HTTPS for other devices is off/);
 });
 
+// dev.6 (dev.5 open item O7): install.ps1 had no `https` subcommand, so the control app's phone on/off (panel/main.go
+// actions phone-on/phone-off: kriya-one https on|off) failed on Windows. The same three as install.sh, on tailscale.
+test('pwsh: kriya-one https on|off|status (the control app\'s phone on/off on Windows)', { skip: !PWSH && 'no pwsh (PWSH or pwsh on PATH): install.ps1 not executed' }, async () => {
+  const port = await installerPort();
+  const home = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(home, { recursive: true });
+  const local = path.join(home, 'AppData', 'Local');
+  const first = install(['-Yes', '-NoOpen', '-Name', 'phone', '-Port', String(port)], { home, shell: 'pwsh', env: { LOCALAPPDATA: local } });
+  assert.equal(first.code, 0, first.out);
+  const cli = path.join(local, 'Kriya', 'bin', 'kriya-one.ps1');
+  assert.ok(fs.existsSync(cli), 'the kriya-one command');
+  const on = install(['https', 'on', '--name', 'phone'], { home, shell: 'pwsh', script: cli, env: { LOCALAPPDATA: local, FAKE_DOCKER_PLAN: '{"https":{"mode":"off","host":""}}' } });
+  assert.equal(on.code, 0, on.out);
+  assert.match(on.out, /https:\/\/box\.tail1\.ts\.net:/);
+  assert.ok(on.calls.some((c) => c.includes('set-https') && c.includes('{"mode":"tailscale"}')), `the choice saved in the server: ${JSON.stringify(on.calls)}`);
+  const ts = fs.readFileSync(path.join(home, 'ts.log'), 'utf8');
+  assert.match(ts, new RegExp(`\\["serve","--yes","--bg","--https=\\d+","http://127\\.0\\.0\\.1:${port}"\\]`));
+  assert.match(fs.readFileSync(path.join(home, 'Kriya', 'phone', 'kriya-one.env'), 'utf8').replace(/\r/g, ''), /KRIYA_ONE_HTTPS=tailscale/);
+  const st = install(['https', 'status', '--name', 'phone'], { home, shell: 'pwsh', script: cli, env: { LOCALAPPDATA: local, FAKE_DOCKER_PLAN: '{"https":{"mode":"tailscale","host":""}}' } });
+  assert.equal(st.code, 0, st.out);
+  assert.match(st.out, /"mode":"tailscale"/);
+  assert.match(st.out, /box\.tail1\.ts\.net/);
+  const off = install(['https', 'off', '--name', 'phone'], { home, shell: 'pwsh', script: cli, env: { LOCALAPPDATA: local, FAKE_DOCKER_PLAN: '{"https":{"mode":"tailscale","host":""}}' } });
+  assert.equal(off.code, 0, off.out);
+  assert.match(off.out, /HTTPS for other devices is off/);
+  assert.ok(off.calls.some((c) => c.includes('set-https') && c.includes('{"mode":"off"}')));
+  assert.match(fs.readFileSync(path.join(home, 'ts.log'), 'utf8'), /\["serve","--yes","--https=\d+","off"\]/);
+  const bad = install(['https', 'sideways', '--name', 'phone'], { home, shell: 'pwsh', script: cli, env: { LOCALAPPDATA: local } });
+  assert.notEqual(bad.code, 0);
+});
+
 test('sh: --adopt reads a hand-made container into kriya-one.env (no memory limit stays none) and recreates nothing', async () => {
   // Its own ports, not a fixed one: the fake container listens on its port, so a second run of this file side by side
   // (or anything else there) made the recreate below refuse "port … is taken by another program".
