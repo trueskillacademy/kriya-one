@@ -396,6 +396,6 @@ test('OD1 review: phone access only via the local Kriya Host; the reported name 
   assert.equal(r.body.result.state, 'error');
   assert.equal(r.body.state.https.mode, 'off');
   assert.equal(r.body.state.https.url, null);
-  assert.ok(calls.some((c) => c.box === 'here-box' && c.action === 'phone_on'));
+  assert.ok((calls as { box: string; action: string }[]).some((c) => c.box === 'here-box' && c.action === 'phone_on'));
   here.ws.close();
 });
