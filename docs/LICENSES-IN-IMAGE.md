@@ -94,12 +94,12 @@ it); the copyright file is authoritative.
 | `cpp-aarch64-linux-gnu` | 4:13.2.0-7ubuntu1 | `gcc-defaults` | 1.214ubuntu1 | GPL |
 | `curl` | 8.5.0-2ubuntu10.16 | `curl` | 8.5.0-2ubuntu10.16 | curl, OLDAP-2.8, ISC, GPL-2+ with Autoconf-data exception, GPL-3+ with Autoconf-data exception, GPL-2+ with Libtool exception, BSD-3-clause, BSD-4-Clause-UC, … (11) |
 | `dash` | 0.5.12-6ubuntu5 | `dash` | 0.5.12-6ubuntu5 | BSD-3-Clause, public-domain, GPL-2+, BSD-3-clause |
-| `dbus` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
-| `dbus-bin` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
-| `dbus-daemon` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
-| `dbus-session-bus-common` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
-| `dbus-system-bus-common` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
-| `dbus-user-session` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus-bin` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus-daemon` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus-session-bus-common` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus-system-bus-common` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `dbus-user-session` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
 | `dconf-gsettings-backend` | 0.40.0-4ubuntu0.1 | `dconf` | 0.40.0-4ubuntu0.1 | LGPL-2+, GPL-3 |
 | `dconf-service` | 0.40.0-4ubuntu0.1 | `dconf` | 0.40.0-4ubuntu0.1 | LGPL-2+, GPL-3 |
 | `debconf` | 1.5.86ubuntu1 | `debconf` | 1.5.86ubuntu1 | BSD-2-clause |
@@ -190,10 +190,10 @@ it); the copyright file is authoritative.
 | `libbs2b0` | 3.1.0+dfsg-7build1 | `libbs2b` | 3.1.0+dfsg-7build1 | Expat, GPL-3+, GPL-2+, MIT+FSF-public, FSF-unlimited |
 | `libbsd0` | 0.12.1-1build1.1 | `libbsd` | 0.12.1-1build1.1 | BSD-3-clause, BSD-3-clause-Regents, BSD-2-clause-NetBSD, BSD-3-clause-author, BSD-3-clause-John-Birrell, BSD-5-clause-Peter-Wemm, BSD-2-clause, BSD-2-clause-verbatim, … (14) |
 | `libbz2-1.0` | 1.0.8-5.1ubuntu0.1 | `bzip2` | 1.0.8-5.1ubuntu0.1 | BSD-variant, GPL-2 |
-| `libc-bin` | 2.39-0ubuntu8.12 | `glibc` | 2.39-0ubuntu8.12 | LGPL, GPL, BSD, ISC |
-| `libc-dev-bin` | 2.39-0ubuntu8.12 | `glibc` | 2.39-0ubuntu8.12 | LGPL, GPL, BSD, ISC |
-| `libc6` | 2.39-0ubuntu8.12 | `glibc` | 2.39-0ubuntu8.12 | LGPL, GPL, BSD, ISC |
-| `libc6-dev` | 2.39-0ubuntu8.12 | `glibc` | 2.39-0ubuntu8.12 | LGPL, GPL, BSD, ISC |
+| `libc-bin` | 2.39-0ubuntu8.13 | `glibc` | 2.39-0ubuntu8.13 | LGPL, GPL, BSD, ISC |
+| `libc-dev-bin` | 2.39-0ubuntu8.13 | `glibc` | 2.39-0ubuntu8.13 | LGPL, GPL, BSD, ISC |
+| `libc6` | 2.39-0ubuntu8.13 | `glibc` | 2.39-0ubuntu8.13 | LGPL, GPL, BSD, ISC |
+| `libc6-dev` | 2.39-0ubuntu8.13 | `glibc` | 2.39-0ubuntu8.13 | LGPL, GPL, BSD, ISC |
 | `libcaca0` | 0.99.beta20-4ubuntu0.2 | `libcaca` | 0.99.beta20-4ubuntu0.2 | WTFPL-2, ISC, LGPL-2+, GPL-2+, GPL |
 | `libcairo-gobject2` | 1.18.0-3build1 | `cairo` | 1.18.0-3build1 | LGPL, GPL, MPL |
 | `libcairo2` | 1.18.0-3build1 | `cairo` | 1.18.0-3build1 | LGPL, GPL, MPL |
@@ -221,7 +221,7 @@ it); the copyright file is authoritative.
 | `libdatrie1` | 0.2.13-3build1 | `libdatrie` | 0.2.13-3build1 | LGPL-2.1+, GPL-2+ |
 | `libdav1d7` | 1.4.1-1build1 | `dav1d` | 1.4.1-1build1 | BSD-2-clause, public-domain, ISC |
 | `libdb5.3t64` | 5.3.28+dfsg2-7 | `db5.3` | 5.3.28+dfsg2-7 | Sleepycat, BSD-3-clause, Ms-PL, GPL, Artistic, X11, MIT-old, TCL-like, … (11) |
-| `libdbus-1-3` | 1.14.10-4ubuntu4.1 | `dbus` | 1.14.10-4ubuntu4.1 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
+| `libdbus-1-3` | 1.14.10-4ubuntu4.2 | `dbus` | 1.14.10-4ubuntu4.2 | GPL-2+, AFL-2.1, and Expat, Tcl-BSDish, BSD-3-clause, BSD-3-clause-generic, autoconf-archive-permissive, FSF-unlimited-permission, … (11) |
 | `libdc1394-25` | 2.2.6-4build1 | `libdc1394` | 2.2.6-4build1 | LGPL, GPL |
 | `libdconf1` | 0.40.0-4ubuntu0.1 | `dconf` | 0.40.0-4ubuntu0.1 | LGPL-2+, GPL-3 |
 | `libdebconfclient0` | 0.271ubuntu3 | `cdebconf` | 0.271ubuntu3 | BSD-2-Clause, GPL-2+, BSD-2-clause |
@@ -278,7 +278,7 @@ it); the copyright file is authoritative.
 | `libgraphite2-3` | 1.3.14-2ubuntu0.24.04.1 | `graphite2` | 1.3.14-2ubuntu0.24.04.1 | LGPL-2.1+, MPL-1.1, GPL-2+, public-domain, Artistic, GPL-1+, custom-sil-open-font-license |
 | `libgsm1` | 1.0.22-1build1 | `libgsm` | 1.0.22-1build1 | TU-Berlin-2.0 |
 | `libgssapi-krb5-2` | 1.20.1-6ubuntu2.12 | `krb5` | 1.20.1-6ubuntu2.12 | GPL, MIT, BSD, CC |
-| `libgstreamer-plugins-base1.0-0` | 1.24.2-1ubuntu0.7 | `gst-plugins-base1.0` | 1.24.2-1ubuntu0.7 | LGPL-2+, BSD 2 clause, MIT/X11 BSD like LGPL-2+, BSD 3 clause, GPL-2+ |
+| `libgstreamer-plugins-base1.0-0` | 1.24.2-1ubuntu0.8 | `gst-plugins-base1.0` | 1.24.2-1ubuntu0.8 | LGPL-2+, BSD 2 clause, MIT/X11 BSD like LGPL-2+, BSD 3 clause, GPL-2+ |
 | `libgstreamer1.0-0` | 1.24.2-1ubuntu0.2 | `gstreamer1.0` | 1.24.2-1ubuntu0.2 | LGPL-2+, LGPL-2.1+, GPL-2+, GPL-3+ |
 | `libgts-0.7-5t64` | 0.7.6+darcs121130-5.2build1 | `gts` | 0.7.6+darcs121130-5.2build1 | LGPL-2+ |
 | `libgvc6` | 2.42.2-9ubuntu0.1 | `graphviz` | 2.42.2-9ubuntu0.1 | EPL-1.0, MIT, zlib-style, X/MIT |
