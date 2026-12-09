@@ -16,6 +16,15 @@ has no new lines), one turn in flight at a time. **Pause**: `session.pause` / `s
 optional) keep a paused session from the 15-minute auto-stop, for up to 60 minutes. Details:
 docs/kriya-one/MEETING-COACH.md.
 
+**Command jail: `~/.claude` narrowed** (branch ws/0417-jail-claude, for 0.4.17-dev.4). The master's shell commands can
+now read and write its Claude Code memory and session data (`~/.claude/projects` with `memory/MEMORY.md`, `todos`,
+`plans`, shell snapshots), as Claude Code's own tools already could; on a local model the same for its `claude-local`.
+Still blocked, read and write: the sign-in (`.credentials.json`), `~/.claude.json` (the account and its MCP servers),
+`settings.json` and `settings.local.json`, `hooks/`, `plugins/`, `ide/` (connection tokens) and `backups/`; readable
+but never changed: `agents/`, `commands/`, `skills/` (they can carry hooks), `CLAUDE.md`, `rules/` and
+`output-styles/`. A refusal names which one and why. Workers keep `~/.claude` hidden as a whole (they keep no memory,
+DT3), so a worker can't write the master's memory or read its transcripts. Details: docs/kriya-one/COMMAND-JAIL.md.
+
 **0.4.17-dev.3** (dev build, 2026-12-09; not published). 0.4.17-dev.2 plus a Meeting Coach fix: the Mac could only
 start a session with a context pack's internal id, which Kriya showed nowhere, so typing the pack's name failed with
 "context pack not found". Now the paired Mac can list the packs (`GET /api/coach/packs`, its coach device token only:

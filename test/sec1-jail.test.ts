@@ -75,7 +75,7 @@ test("app backends: a user tool's and a canvas item's run in the jail; Kriya's b
 
 test('every engine session gets the jail env (Claude Code, Codex, Antigravity, OpenCode, Pi/Qwen)', () => {
   for (const f of ['session.ts', 'codex.ts', 'agy.ts', 'opencode.ts', 'osssession.ts']) {
-    assert.match(fs.readFileSync(path.join(REPO, 'server', f), 'utf8'), /\.\.\.jailEnv\(spec\)/, f);
+    assert.match(fs.readFileSync(path.join(REPO, 'server', f), 'utf8'), /\.\.\.jailEnv\((spec\)|\{ \.\.\.spec, )/, f); // session.ts adds its Claude Code home (0.4.17)
   }
 });
 

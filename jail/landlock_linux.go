@@ -110,6 +110,28 @@ func rules(pl *Plan, abi int) []llRule {
 	for _, p := range pl.Scratch {
 		out = append(out, llRule{p, rw})
 	}
+	// 0.4.17: a granted Claude Code home, also inside the hidden state folder (a session's claude-local): readable minus
+	// its hidden entries, writable minus those and its write-protected ones, nothing outside it through a link.
+	for _, g := range pl.Homes {
+		var inner, excl []string
+		for _, h := range pl.Hide {
+			if within(h, g) {
+				inner = append(inner, h)
+			}
+		}
+		excl = append(excl, inner...)
+		for _, q := range pl.Protect {
+			if within(q, g) {
+				excl = append(excl, q)
+			}
+		}
+		for _, q := range carveWithin(g, inner, g) {
+			out = append(out, llRule{q, ro})
+		}
+		for _, q := range carveWithin(g, excl, g) {
+			out = append(out, llRule{q, rw})
+		}
+	}
 	add("/dev", ro|(llWriteFile&fsAll(abi))|(llIoctlDev&fsAll(abi)))
 	add("/proc", ro|(llWriteFile&fsAll(abi)))
 	return out

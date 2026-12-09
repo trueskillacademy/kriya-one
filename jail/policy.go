@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,12 +58,15 @@ type Policy struct {
 
 // Plan: the policy resolved for this process (paths expanded, env applied).
 type Plan struct {
-	Hide     []string
-	Protect  []string
-	Whys     []whyRule
-	RO       []string
-	RW       []string
-	Scratch  []string
+	Hide    []string
+	Protect []string
+	Whys    []whyRule
+	RO      []string
+	RW      []string
+	Scratch []string
+	// 0.4.17: the Claude Code homes the server granted (KRIYA_JAIL_ENGINE_HOME): read-write minus the ${CLAUDE_HOME}
+	// entries of the hidden and protected lists, although hidden as a whole (or inside a hidden folder) otherwise.
+	Homes    []string
 	Net      string // allowlist | full
 	Hosts    []string
 	DenyPort map[int]bool
@@ -116,8 +120,58 @@ func expandAll(ps []string, env map[string]string) []string {
 			if p == "" {
 				continue
 			}
+			if rest, ok := strings.CutPrefix(p, "${CLAUDE_HOME}"); ok {
+				// Every Claude Code home: each home's ~/.claude and the ones the server granted (a session's claude-local).
+				for _, c := range append([]string{filepath.Join(h, ".claude")}, engineHomes(env)...) {
+					out = append(out, filepath.Clean(c+rest))
+				}
+				continue
+			}
 			out = append(out, expand(p, env, h))
 		}
+	}
+	return uniq(out)
+}
+
+// engineHomes: the Claude Code homes whose plain data (memory, transcripts, todos, plans) the session's commands may
+// use: KRIYA_JAIL_ENGINE_HOME, set by the server only for a session that keeps Claude Code's memory (the master; a
+// worker has auto-memory off, DT3, and gets none). Only a real folder (no link) that is a home's .claude or a
+// session's <UPA_HOME>/state/sessions/<name>/claude-local counts: anything else is ignored, never widened to. A
+// nested jail can't widen what the outer one allows (Landlock only narrows), so a command setting it gains nothing.
+func engineHomes(env map[string]string) []string {
+	v := env["KRIYA_JAIL_ENGINE_HOME"]
+	if v == "" {
+		return nil
+	}
+	uh := env["UPA_HOME"]
+	if uh == "" {
+		uh = "/agent"
+	}
+	sessions := filepath.Join(filepath.Clean(uh), "state", "sessions")
+	var out []string
+	for _, g := range strings.Split(v, ":") {
+		g = strings.TrimSpace(g)
+		if g == "" || !filepath.IsAbs(g) {
+			continue
+		}
+		g = filepath.Clean(g)
+		ok := false
+		switch filepath.Base(g) {
+		case ".claude":
+			ok = slices.Contains(homes(env), filepath.Dir(g))
+		case "claude-local":
+			ok = filepath.Dir(filepath.Dir(g)) == sessions
+		}
+		if !ok {
+			continue
+		}
+		if fi, err := os.Lstat(g); err != nil || !fi.IsDir() {
+			continue
+		}
+		if r, err := filepath.EvalSymlinks(g); err != nil || r != g {
+			continue
+		}
+		out = append(out, g)
 	}
 	return uniq(out)
 }
@@ -150,6 +204,9 @@ func resolvePlan(p *Policy, env map[string]string) *Plan {
 		}
 	}
 	hide := expandAll(p.Hide, env)
+	// A granted Claude Code home is no longer hidden as a whole (only its ${CLAUDE_HOME} entries are).
+	pl.Homes = engineHomes(env)
+	hide = slices.DeleteFunc(hide, func(h string) bool { return slices.Contains(pl.Homes, h) })
 	if p.Canary != "" {
 		hs := homes(env)
 		if len(hs) > 0 {
@@ -267,12 +324,18 @@ func isHidden(p string, hide []string) bool {
 // its children carved in turn (the folder that holds a hidden one gets no rule of its own, so it can't be listed).
 // Links are followed (a link to a hidden folder grants nothing); each real folder is visited once.
 func carve(p string, hide []string) []string {
-	return carveSeen(p, hide, map[string]bool{})
+	return carveSeen(p, hide, "", map[string]bool{})
 }
 
-func carveSeen(p string, hide []string, seen map[string]bool) []string {
+// carveWithin: carve, granting nothing whose real path is outside bound (a granted Claude Code home inside the hidden
+// state folder: a link in it out to the state's tokens grants nothing).
+func carveWithin(p string, hide []string, bound string) []string {
+	return carveSeen(p, hide, bound, map[string]bool{})
+}
+
+func carveSeen(p string, hide []string, bound string, seen map[string]bool) []string {
 	r, err := filepath.EvalSymlinks(p)
-	if err != nil || isHidden(p, hide) || isHidden(r, hide) || seen[r] {
+	if err != nil || isHidden(p, hide) || isHidden(r, hide) || seen[r] || (bound != "" && !within(r, bound)) {
 		return nil
 	}
 	seen[r] = true
@@ -292,7 +355,7 @@ func carveSeen(p string, hide []string, seen map[string]bool) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		out = append(out, carveSeen(filepath.Join(r, e.Name()), hide, seen)...)
+		out = append(out, carveSeen(filepath.Join(r, e.Name()), hide, bound, seen)...)
 	}
 	return out
 }

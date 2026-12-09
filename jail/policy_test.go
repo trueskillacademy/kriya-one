@@ -240,3 +240,53 @@ func TestDenyMessageSaysWhereToAddAHost(t *testing.T) {
 		}
 	}
 }
+
+// 0.4.17: the shipped policy with the master's grant: ~/.claude no longer hidden whole, its sign-in, account file,
+// settings, hooks and plugins still hidden, what can run code or steer every session write-protected; without the
+// grant (a worker) ~/.claude stays hidden whole.
+func TestShippedPolicyNarrowsClaudeHomeOnlyWhenGranted(t *testing.T) {
+	d := t.TempDir()
+	home, upa := filepath.Join(d, "home"), filepath.Join(d, "agent")
+	local := filepath.Join(upa, "state", "sessions", "master", "claude-local")
+	for _, p := range []string{home + "/.claude/projects", local, upa + "/state/sessions/master/x"} {
+		_ = os.MkdirAll(p, 0o755)
+	}
+	env := map[string]string{"HOME": home, "UPA_HOME": upa}
+	pl := resolvePlan(testPolicy(t), env)
+	if !isHidden(home+"/.claude/projects/-agent-master/memory/MEMORY.md", pl.Hide) || len(pl.Homes) != 0 {
+		t.Fatalf("without the grant ~/.claude must stay hidden whole: %v", pl.Homes)
+	}
+	env["KRIYA_JAIL_ENGINE_HOME"] = home + "/.claude:" + local
+	pl = resolvePlan(testPolicy(t), env)
+	if !slices.Equal(pl.Homes, []string{home + "/.claude", local}) {
+		t.Fatalf("homes %v", pl.Homes)
+	}
+	if p := home + "/.claude/projects/-agent-master/memory/MEMORY.md"; isHidden(p, pl.Hide) || isHidden(p, pl.Protect) {
+		t.Errorf("%s protected", p)
+	}
+	// (claude-local is inside the hidden state folder: its own rules come from Plan.Homes, landlock_linux.go.)
+	for _, c := range []string{home + "/.claude", local} {
+		for _, n := range []string{".credentials.json", ".claude.json", "settings.json", "settings.local.json", "hooks/x.sh", "plugins/p/hooks/hooks.json", "ide/1.lock", "backups/.claude.json.backup.1"} {
+			if !isHidden(c+"/"+n, pl.Hide) || pl.why(c+"/"+n) == "" || strings.Contains(pl.why(c+"/"+n), "Kriya's state") {
+				t.Errorf("%s/%s not hidden with its own reason (%q)", c, n, pl.why(c+"/"+n))
+			}
+		}
+		for _, n := range []string{"agents/a.md", "commands/c.md", "skills/s/SKILL.md", "CLAUDE.md", "rules/r.md", "output-styles/o.md"} {
+			if (c != local && isHidden(c+"/"+n, pl.Hide)) || !isHidden(c+"/"+n, pl.Protect) {
+				t.Errorf("%s/%s not write-protected", c, n)
+			}
+		}
+	}
+	for _, p := range []string{home + "/.claude.json", upa + "/state/state.json", upa + "/state/sessions/master/x"} {
+		if !isHidden(p, pl.Hide) {
+			t.Errorf("%s not hidden", p)
+		}
+	}
+	// Anything else named is ignored: the state folder, a session folder, the home, a link, a relative path.
+	_ = os.Symlink(home+"/.claude", d+"/.claude")
+	for _, g := range []string{upa + "/state", upa + "/state/sessions/master", home, "/", d + "/.claude", "home/.claude", upa + "/state/sessions/master/x/claude-local"} {
+		if hs := engineHomes(map[string]string{"HOME": home, "UPA_HOME": upa, "KRIYA_JAIL_ENGINE_HOME": g}); len(hs) != 0 {
+			t.Errorf("granted %s: %v", g, hs)
+		}
+	}
+}

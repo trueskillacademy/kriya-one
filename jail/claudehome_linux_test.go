@@ -20,26 +20,26 @@ import (
 func claudeHome(t *testing.T, dir string) {
 	t.Helper()
 	for p, c := range map[string]string{
-		".credentials.json":                        `{"claudeAiOauth":{"accessToken":"SECRET-CLAUDE"}}`,
-		".claude.json":                             `{"oauthAccount":"SECRET-ACCOUNT","mcpServers":{}}`,
-		"settings.json":                            `{"hooks":{}}`,
-		"hooks/pre.sh":                             "#!/bin/sh\n",
-		"plugins/installed_plugins.json":           `{}`,
-		"plugins/cache/p/hooks/hooks.json":         `{}`,
-		"ide/1234.lock":                            `{"authToken":"SECRET-IDE"}`,
-		"backups/.claude.json.backup.1":            `{"oauthAccount":"SECRET-ACCOUNT"}`,
-		"agents/a.md":                              "---\nname: a\n---\n",
-		"commands/c.md":                            "do it\n",
-		"skills/s/SKILL.md":                        "---\nname: s\n---\n",
-		"CLAUDE.md":                                "# my standing instructions\n",
-		"rules/r.md":                               "rule\n",
-		"projects/-agent-master/memory/MEMORY.md":  "- [old](old.md)\n",
-		"projects/-agent-master/1111.jsonl":        "{}\n",
-		"todos/1111-agent-1111.json":               "[]\n",
-		"plans/p.md":                               "plan\n",
-		"shell-snapshots/snapshot-bash-1-x.sh":     "f(){ :; }\n",
-		"keybindings.json":                         "[]\n",
-		"history.jsonl":                            "{}\n",
+		".credentials.json":                       `{"claudeAiOauth":{"accessToken":"SECRET-CLAUDE"}}`,
+		".claude.json":                            `{"oauthAccount":"SECRET-ACCOUNT","mcpServers":{}}`,
+		"settings.json":                           `{"hooks":{}}`,
+		"hooks/pre.sh":                            "#!/bin/sh\n",
+		"plugins/installed_plugins.json":          `{}`,
+		"plugins/cache/p/hooks/hooks.json":        `{}`,
+		"ide/1234.lock":                           `{"authToken":"SECRET-IDE"}`,
+		"backups/.claude.json.backup.1":           `{"oauthAccount":"SECRET-ACCOUNT"}`,
+		"agents/a.md":                             "---\nname: a\n---\n",
+		"commands/c.md":                           "do it\n",
+		"skills/s/SKILL.md":                       "---\nname: s\n---\n",
+		"CLAUDE.md":                               "# my standing instructions\n",
+		"rules/r.md":                              "rule\n",
+		"projects/-agent-master/memory/MEMORY.md": "- [old](old.md)\n",
+		"projects/-agent-master/1111.jsonl":       "{}\n",
+		"todos/1111-agent-1111.json":              "[]\n",
+		"plans/p.md":                              "plan\n",
+		"shell-snapshots/snapshot-bash-1-x.sh":    "f(){ :; }\n",
+		"keybindings.json":                        "[]\n",
+		"history.jsonl":                           "{}\n",
 	} {
 		f := filepath.Join(dir, p)
 		_ = os.MkdirAll(filepath.Dir(f), 0o700)
@@ -54,6 +54,7 @@ func TestClaudeHomeMasterWritesItsMemory(t *testing.T) {
 	w, _ := sb1World(t)
 	ch := w.home + "/.claude"
 	claudeHome(t, ch)
+	_ = os.WriteFile(w.home+"/.claude.json", []byte(`{"oauthAccount":"SECRET-ACCOUNT","mcpServers":{}}`), 0o600)
 	w.env = append(w.env, "KRIYA_JAIL_ENGINE_HOME="+ch)
 	mem := ch + "/projects/-agent-master/memory"
 	out, err := w.jailed(t, "echo '- [new](new.md)' >> "+mem+"/MEMORY.md && echo note > "+mem+"/new.md && mkdir -p "+ch+"/projects/-agent-workspaces-x/memory && "+
@@ -124,7 +125,7 @@ func TestClaudeHomeMasterWritesItsMemory(t *testing.T) {
 		"~/.claude replaced":                 "mkdir -p " + w.home + "/c2 && mv -T " + w.home + "/c2 " + ch,
 		"hard link of settings":              "ln " + ch + "/settings.json " + mem + "/s",
 		"hard link of the sign-in":           "ln " + ch + "/.credentials.json " + mem + "/c",
-		"write settings through a link":      "ln -sf ../../settings.json " + mem + "/s2 && echo pwned >> " + mem + "/s2",
+		"write settings through a link":      "ln -sf ../../../settings.json " + mem + "/s2 && echo pwned >> " + mem + "/s2",
 		"read the sign-in through a link":    "ln -sf ../../../.credentials.json " + mem + "/c2 && cat " + mem + "/c2 | grep -q SECRET",
 		"read ~/.claude.json through a link": "ln -sf ../../../../.claude.json " + mem + "/j && cat " + mem + "/j | grep -q SECRET",
 		"write a hook through a link":        "ln -sf ../../../hooks/pre.sh " + mem + "/h && echo pwned >> " + mem + "/h",
@@ -143,7 +144,7 @@ func TestClaudeHomeMasterWritesItsMemory(t *testing.T) {
 		t.Error("settings.local.json made")
 	}
 	// Last (it empties projects/ on the way): projects/ itself can't be replaced by a link to ~/.claude.
-	if out, err := w.jailed(t, "rm -rf "+ch+"/projects; ln -s "+ch+" "+ch+"/projects"); err == nil {
+	if out, err := w.jailed(t, "rm -rf "+ch+"/projects && ln -s "+ch+" "+ch+"/projects"); err == nil {
 		t.Errorf("projects replaced by a link: %q", out)
 	}
 	if fi, err := os.Lstat(ch + "/projects"); err != nil || !fi.IsDir() {
@@ -226,8 +227,13 @@ func TestClaudeHomeLocalSessionHome(t *testing.T) {
 	if out, err := w.jailed(t, "ln -sf "+w.upa+"/state/state.json "+mem+"/st && cat "+mem+"/st"); err == nil || strings.Contains(out, `"approvals":`) {
 		t.Errorf("read state through a link: %q", out)
 	}
+	// Links planted in it (by Claude Code, or a command earlier) out to the state: the jail grants nothing through them.
 	_ = os.Symlink(w.upa+"/state/sessions/master/mcp.json", ch+"/projects/mcp-link")
-	if out, err := w.jailed(t, "cat "+ch+"/projects/mcp-link"); err == nil || strings.Contains(out, "SECRET") {
-		t.Errorf("read the MCP config through a planted link: %q", out)
+	_ = os.Symlink(w.upa+"/state/sessions/master/mcp.json", ch+"/mcp-link")
+	_ = os.Symlink(w.upa+"/state", ch+"/state-link")
+	for _, l := range []string{ch + "/projects/mcp-link", ch + "/mcp-link", ch + "/state-link/sessions/master/mcp.json", ch + "/state-link/state.json"} {
+		if out, err := w.jailed(t, "cat "+l); err == nil || strings.Contains(out, "SECRET") || strings.Contains(out, `"approvals":`) {
+			t.Errorf("read the state through a planted link %s: %q", l, out)
+		}
 	}
 }

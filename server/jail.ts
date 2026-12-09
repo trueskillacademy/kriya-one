@@ -95,7 +95,7 @@ export function jailRw(spec: { cwd: string; addDirs: string[] }): string[] {
  * What a session's environment gets so its engine runs commands in the jail ({} when the jail is off): its shell,
  * the folders it may write, where the jail logs refused connections, and the env names the user chose to pass on.
  */
-export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus = jailStatus()): Record<string, string> {
+export function jailEnv(spec: JailSpec, st: JailStatus = jailStatus()): Record<string, string> {
   // Off: agent's login shell in the image is still the jail's link, which then runs bash as it is.
   if (!st.on) return st.wanted ? {} : fs.existsSync(jailBin()) ? { KRIYA_JAIL: 'off' } : {};
   const sh = jailShell();
@@ -112,7 +112,19 @@ export function jailEnv(spec: { cwd: string; addDirs: string[] }, st: JailStatus
     ...(process.env.KRIYA_JAIL_NET === 'full' ? { KRIYA_JAIL_NET: 'full' } : {}),
     ...(process.env.KRIYA_JAIL_HOSTS ? { KRIYA_JAIL_HOSTS: process.env.KRIYA_JAIL_HOSTS } : {}),
     ...(pass ? { KRIYA_JAIL_PASS_ENV: pass } : {}),
+    // 0.4.17: the session's Claude Code home, whose plain data (memory, transcripts, todos, plans) its commands may use
+    // (kriya-jail still hides the sign-in, account file, settings, hooks, plugins). Only for a session that keeps
+    // Claude Code's memory (the master): a worker has auto-memory off (DT3) and its commands keep ~/.claude hidden.
+    ...(spec.autoMemory !== false && spec.engineHome && path.isAbsolute(spec.engineHome) ? { KRIYA_JAIL_ENGINE_HOME: path.resolve(spec.engineHome) } : {}),
   };
+}
+
+/** What jailEnv needs of a session: its folders, and (Claude Code) its home and whether it keeps memory. */
+export interface JailSpec {
+  cwd: string;
+  addDirs: string[];
+  autoMemory?: boolean;
+  engineHome?: string;
 }
 
 /** An app backend's command line through the jail (unchanged when it is off). */
@@ -125,13 +137,18 @@ export function jailedCommand(cmd: string, args: string[], st: JailStatus = jail
  * the jail hides: a prompt-injected Read of the sign-in or the approvals store is refused by Claude Code itself.
  * Defence in depth, not the wall (the wall is the jail for commands).
  */
-export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHome = paths.home): string[] {
+export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHome = paths.home, opts: { worker?: boolean } = {}): string[] {
   const abs = (p: string) => `/${p}`; // Claude Code's absolute-path rule syntax is //path
   // state/ too (state.json: approvals and every session's bearer token), and the browser profile by name (tool-data/**
   // covers it; named so a narrower tool-data rule later can't drop it).
-  const secret = [`${home}/.claude/.credentials.json`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`, `${upaHome}/tool-data/web-browser/profile/**`, `${upaHome}/state/**`];
+  // 0.4.17: the same Claude Code entries the jail keeps from commands (docker/jail/policy.json ${CLAUDE_HOME}/…):
+  // the sign-in, the account file (its MCP servers run commands), IDE tokens, backups of the account file.
+  const secret = [`${home}/.claude/.credentials.json`, `${home}/.claude.json`, `${home}/.claude/ide/**`, `${home}/.claude/backups/**`, `${home}/.codex/**`, `${home}/.gemini/**`, `${home}/.ssh/**`, `${upaHome}/.one/**`, `${upaHome}/tool-data/**`, `${upaHome}/tool-data/web-browser/profile/**`, `${upaHome}/state/**`];
   // CV1: the trash (server/deletes.ts) is the server's to move things in and out of: readable, never written.
-  const config = [`${home}/.claude/settings.json`, `${home}/.claude/settings.local.json`, `${home}/.claude/hooks/**`, `${upaHome}/trash/**`];
+  // What can run code outside the jail (settings, hooks, plugins, subagents, commands, skills) or steer every session
+  // (CLAUDE.md, rules, output styles): readable, never written. The memory (projects/) stays the master's to edit.
+  const cc = ['settings.json', 'settings.local.json', 'hooks/**', 'plugins/**', 'agents/**', 'commands/**', 'skills/**', 'output-styles/**', 'CLAUDE.md', 'rules/**'];
+  const config = [...cc.map((p) => `${home}/.claude/${p}`), `${upaHome}/trash/**`, ...(opts.worker ? [`${home}/.claude/projects/**`] : [])];
   return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
 }
 

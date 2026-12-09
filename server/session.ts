@@ -270,7 +270,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' ? claudeDenyRules() : [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
@@ -331,7 +331,8 @@ export class Session {
       // 0.4.14: an MCP tool call ends at the latest after this (the server's own verb deadlines come first).
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
       // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
-      ...jailEnv(spec),
+      // 0.4.17: its Claude Code home's plain data (memory) for its commands, unless it keeps no memory (DT3, workers).
+      ...jailEnv({ ...spec, engineHome: this.configDir ?? path.join(process.env.HOME || os.homedir(), '.claude') }),
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
       ...extra,
     }, cmd, path.join(this.dir, 'env'));

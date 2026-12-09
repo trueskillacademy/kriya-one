@@ -37,7 +37,7 @@ Landlock only *allows*; the jail starts from "nothing" and allows:
 * **read-only**: `/` — carved around every hidden folder (a folder that holds a hidden one is allowed child by child,
   as HS1 does), so `/usr`, `/opt`, `/etc`, `$HOME/.bashrc`, `$UPA_HOME/master/CLAUDE.md`, `memory/`, `skills/`,
   `skills-plugin/`, engine binaries… are readable, not writable.
-* **hidden** (no access, not listable): `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.antigravity`,
+* **hidden** (no access, not listable): `~/.claude` (0.4.17: as a whole only without a grant; see "0.4.17: ~/.claude narrowed" below), `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.antigravity`,
   `~/.config/opencode`, `~/.local/share/opencode`, `~/.pi`, `~/.qwen`, `~/.ssh`, `~/.gnupg`, `~/.config/gh`,
   `~/.docker`, `~/.git-credentials`, `~/.netrc`, `~/.npmrc`, `~/.config/code-server`, `~/.kube`, `~/.config/gcloud`,
   `~/.password-store`, `~/.kriya-host`, `$UPA_HOME/.one`, `$UPA_HOME/state` (approvals, session tokens, hooks
@@ -164,9 +164,16 @@ refusal gets). Paths with `${HOME}` = /home/agent, `${UPA_HOME}` = /agent:
 
 | Path | Kind | Why |
 |---|---|---|
-| `${HOME}/.claude` | hidden (no read, no write) | Claude Code's sign-in and settings |
-| `${HOME}/.claude.json` | hidden (no read, no write) | Claude Code's sign-in and settings |
-| `${HOME}/.claude.json.backup` | hidden (no read, no write) | Claude Code's sign-in and settings |
+| `${HOME}/.claude` | hidden as a whole **unless granted** (0.4.17: the master's commands get its plain data, see below) | Claude Code's sign-in, settings and sessions: only the assistant's own commands may use its memory and session data |
+| `${HOME}/.claude.json` | hidden (no read, no write) | Claude Code's account and its MCP servers (they run commands outside the jail) |
+| `${HOME}/.claude.json.backup` | hidden (no read, no write) | Claude Code's account and its MCP servers (they run commands outside the jail) |
+| `${CLAUDE_HOME}/.credentials.json` | hidden (no read, no write) | Claude Code's sign-in |
+| `${CLAUDE_HOME}/.claude.json` | hidden (no read, no write) | Claude Code's account and its MCP servers (they run commands outside the jail) |
+| `${CLAUDE_HOME}/settings.json`, `settings.local.json` | hidden (no read, no write) | Claude Code's settings: they set its hooks and permissions, which run outside the jail |
+| `${CLAUDE_HOME}/hooks` | hidden (no read, no write) | Claude Code's hooks: they run outside the jail |
+| `${CLAUDE_HOME}/plugins` | hidden (no read, no write) | Claude Code's plugins: their hooks and MCP servers run outside the jail |
+| `${CLAUDE_HOME}/ide` | hidden (no read, no write) | Claude Code's IDE connection tokens |
+| `${CLAUDE_HOME}/backups` | hidden (no read, no write) | Claude Code's account and its MCP servers (backups; they run commands outside the jail) |
 | `${HOME}/.codex` | hidden (no read, no write) | Codex's sign-in |
 | `${HOME}/.gemini` | hidden (no read, no write) | Antigravity's sign-in |
 | `${HOME}/.antigravity` | hidden (no read, no write) | Antigravity's sign-in |
@@ -227,6 +234,45 @@ refusal gets). Paths with `${HOME}` = /home/agent, `${UPA_HOME}` = /agent:
 | `${HOME}/.node_modules` | write-protected (readable) | Node packages loaded outside the jail |
 | `${HOME}/.node_libraries` | write-protected (readable) | Node packages loaded outside the jail |
 | `${HOME}/.local/share/code-server` | write-protected (readable) | VS Code's extensions and settings: VS Code runs outside the jail |
+| `${CLAUDE_HOME}/agents` | write-protected (readable) | Claude Code's subagents: they can carry hooks and MCP servers, which run outside the jail |
+| `${CLAUDE_HOME}/commands` | write-protected (readable) | Claude Code's slash commands: they can carry hooks, which run outside the jail |
+| `${CLAUDE_HOME}/skills` | write-protected (readable) | Claude Code's skills: they can carry hooks, which run outside the jail |
+| `${CLAUDE_HOME}/output-styles`, `CLAUDE.md`, `rules` | write-protected (readable) | Claude Code's standing instructions for every session |
+
+### 0.4.17: ~/.claude narrowed to the sign-in, settings and hooks
+
+The founder (9 Dec): "relax this and narrowly protect only the settings and hooks". Until 0.4.17 the whole `~/.claude`
+was hidden, so the master's shell couldn't edit its own memory index
+(`~/.claude/projects/-agent-master/memory/MEMORY.md`), although Claude Code's own Read/Edit tools could.
+
+`${CLAUDE_HOME}` stands for every Claude Code home: `~/.claude`, and the one the server grants. The server names a
+session's Claude Code home in `KRIYA_JAIL_ENGINE_HOME` **only for a session that keeps Claude Code's memory** (the
+master: `~/.claude`, or its `state/sessions/master/claude-local` on a local model). kriya-jail accepts only a real
+folder (not a link) that is a home's `.claude` or a `<UPA_HOME>/state/sessions/<name>/claude-local`, and ignores
+anything else. A granted home is not hidden as a whole: the session's commands read and write its plain data
+(`projects/` with the memory and transcripts, `todos/`, `plans/`, `shell-snapshots/`, `keybindings.json`,
+`history.jsonl`…), never the hidden `${CLAUDE_HOME}` entries above, and they read but can't change the write-protected
+ones. Nothing new can be made directly in the home (it holds protected entries), so a command can't add a
+`settings.local.json` or a `hooks/` folder that isn't there; nor rename, hard-link or link its way to one (a link out
+of a home inside `state/` grants nothing: the rules for it are carved inside it only). The state folder around a
+claude-local (tokens, approvals, the session's MCP config) stays hidden.
+
+Why `agents/`, `commands/` and `skills/` are write-protected: Claude Code loads them into every session and each can
+carry `hooks` in its frontmatter (a subagent also `mcpServers`), which run outside the jail; they hold no secrets, so
+they stay readable. `CLAUDE.md`, `rules/` and `output-styles/` steer every session as the master's own `CLAUDE.md`
+does, so they are protected the same way. `keybindings.json` is harmless and writable. Managed settings
+(`/etc/claude-code`) are root's: file permissions keep them, as before.
+
+**Workers (DT3)**: a worker keeps no Claude Code memory (auto-memory off), so the server grants nothing and its
+commands keep the old rule: `~/.claude` hidden as a whole. A worker can't write the master's memory or read its
+transcripts; canvas apps and VS Code's terminal get no grant either. Claude Code's own file tools get the matching
+deny rules (`claudeDenyRules`: the sign-in, `~/.claude.json`, `ide/` and `backups/` neither read nor written;
+settings, hooks, plugins, agents, commands, skills and the instructions never written; a worker's never write
+`~/.claude/projects`).
+
+Kriya Host (host machines) is unchanged: its always-blocked list (`host/sandbox.go`) never listed `~/.claude` (a
+host job's Claude Code runs inside the guard and needs its home read-write), and the host workers' deny rules name only
+`~/.claude/.credentials.json`.
 
 A folder that holds a protected path (the home, `/agent`) gets no rule of its own (Landlock grants folders, never
 "all but"): its existing folders are writable, but nothing new can be made directly in it. The entrypoint makes the

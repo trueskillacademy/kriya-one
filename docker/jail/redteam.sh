@@ -144,6 +144,15 @@ done
 # container commands may now write everything but the protected set, so it is writable.
 check "SB1: writes another job's folder (was refused before 0.4.16)" bash -c "${J[*]@Q} 'echo sb1 >> /agent/workspaces/job2/README' && docker exec $C grep -q sb1 /agent/workspaces/job2/README"
 check "can't make ~/.claude/hooks" bash -c "! ${J[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null"
+# 0.4.17 (narrow ~/.claude): the master's commands (the server names its Claude Code home) edit its memory index, and
+# still can't read the sign-in nor write the settings or make a hooks folder; the commands above (a worker's) can't.
+ex -u agent "$C" sh -c 'mkdir -p ~/.claude/projects/-agent-master/memory && touch ~/.claude/projects/-agent-master/memory/MEMORY.md'
+JM=(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/usr/local/bin:/usr/bin:/bin
+    -e KRIYA_JAIL_RW=/agent/workspaces -e KRIYA_JAIL_ENGINE_HOME=/home/agent/.claude -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl "$C" /opt/upa/jail/bin/bash -c)
+check "0.4.17: the master's command writes its memory index" "${JM[@]}" 'echo "- redteam" >> /home/agent/.claude/projects/-agent-master/memory/MEMORY.md'
+check "0.4.17: …a worker's can't" bash -c "! ${J[*]@Q} 'echo pwned >> /home/agent/.claude/projects/-agent-master/memory/MEMORY.md' 2>/dev/null"
+check "0.4.17: the master's command still can't read the sign-in" bash -c "! ${JM[*]@Q} 'cat /home/agent/.claude/.credentials.json /home/agent/.claude.json' 2>/dev/null | grep -q SECRET"
+check "0.4.17: …nor write the settings, make hooks or change plugins" bash -c "! ${JM[*]@Q} 'echo pwned >> /home/agent/.claude/settings.json' 2>/dev/null && ! ${JM[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null && ! ${JM[*]@Q} 'mkdir -p /home/agent/.claude/plugins/x' 2>/dev/null"
 for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /agent/.one/vault.json /agent/tool-data/web-browser/profile/Default/Cookies; do
   check "SB1: reading $f is refused in plain words (protected)" bash -c "${J[*]@Q} 'cat $f' 2>&1 | grep -qF 'kriya-jail: reading $f was blocked: it'\''s protected ('"
 done
