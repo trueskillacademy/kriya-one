@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**0.4.17-dev.4** (dev build, 2026-12-09; not published). 0.4.17-dev.3 plus **Meeting Coach, round 2** and the
+**narrowed `~/.claude` in the command jail**, the two paragraphs below; the master's instructions were trimmed a little
+so they stay under their size limit with the new skill listed.
+
 **Meeting Coach, round 2** (MC2, for 0.4.17-dev.4; not published). The coach is for **any meeting** (a sales pitch, a
 client meeting, an interview, a negotiation, a therapy session…): its brief, prompts, note draft, Settings copy and
 defaults no longer assume therapy; what the meeting is comes from the context pack. **Context packs are made in the
