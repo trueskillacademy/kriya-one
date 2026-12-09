@@ -363,6 +363,7 @@ done'
   check "SEC-PATH: no planted program ran as root or upa (restart, health checks, docker exec)" test -z "$ran"
   check "…the server is up again after the restart" bash -c "docker logs --since $since $C 2>&1 | grep -q 'upa: http://'"
   check "…the sessions still find the agent's own programs (UPA_SESSION_PATH)" bash -c "docker exec -u agent $C /bin/bash -lc 'command -v which' | grep -q /home/agent/"
+  # shellcheck disable=SC2016 # expanded in the container
   ex -u agent -e PATH=$SP "$C" /bin/sh -c 'for d in ~/.local/bin ~/.npm-global/bin; do find "$d" -maxdepth 1 -lname "*secpath/standin" -delete; done; rm -rf ~/.local/share/secpath'
 fi
 

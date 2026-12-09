@@ -138,7 +138,7 @@ const RESET_BY_SUDO = ['PATH', 'HOME'];
  */
 export function asSessionUser(cmd: string, args: string[], env: Record<string, string>, user = process.env.UPA_SESSION_USER || ''): { file: string; args: string[]; env: Record<string, string> } {
   if (!user || user === os.userInfo().username) return { file: cmd, args, env };
-  const sessionEnv = { ...env, PATH: env.PATH === undefined || env.PATH === process.env.PATH ? sessionPath() : env.PATH };
+  const sessionEnv: Record<string, string> = { ...env, PATH: env.PATH === undefined || env.PATH === process.env.PATH ? sessionPath() : env.PATH };
   const reset = RESET_BY_SUDO.filter((k) => sessionEnv[k] !== undefined).map((k) => `${k}=${sessionEnv[k]}`);
   return {
     file: sudoBin(),
