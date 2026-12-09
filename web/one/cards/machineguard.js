@@ -1,18 +1,22 @@
 // HS1 · the guard of one machine joined with Kriya Host (Settings → Devices → Machines): host workers there run in an
 // OS sandbox (server/hosts/guard.ts, host/sandbox*.go). UI1 (0.4.12): the machine's row has an actionable Guard
 // button ("Guard: Guarded ▾"; it opens the machine's dialog on its Guard tab, machinedialog.js); the dialog's head has
-// the guard's chip; the Guard tab is guardPanel: the network (Full, the default for a new machine; Model + Kriya only;
-// Off), folders read-write / read-only / blocked, the always-blocked list, "Allow everything" (a confirm, a warning,
-// red) and "Run unguarded" (the owner's explicit choice where the machine can't guard).
+// the guard's chip; the Guard tab is guardPanel: what workers always have (any command, the full network, Docker: the
+// founder's decisions of 9 Dec 2026, with Docker's trade-off said plainly), folders read-write / read-only / blocked,
+// the home folder ("~": the home minus the key files), the key files (always hidden), "Allow everything" (a confirm, a
+// warning, red) and "Run unguarded" (the owner's explicit choice where the machine can't guard).
 import { button, chip, confirm } from '../../kit/kit.js';
 import { icon } from '../../icons.js';
 import { api } from '../core.js';
 import { busy, h } from '../ui.js';
 
+// The key files (server/hosts/guard.ts KEY_FILES_TEXT) and Docker's trade-off (DOCKER_NOTE), in the same words.
+export const KEY_FILES = 'SSH and GPG keys, Claude Code’s sign-in, git’s sign-ins, Kriya’s own keys and tokens, browser profiles, cloud credentials, password stores';
+export const DOCKER_NOTE = 'With Docker, workers can reach everything on this machine, including the hidden key files.';
 const ALLOW_ALL_WARNING =
-  'Host workers on this machine get every folder its user can open: they can read, change or delete any of it. Only the always-blocked folders stay out of reach (SSH and GPG keys, cloud credentials, browser profiles, password stores, Kriya Host’s own keys). A worker that goes wrong, or is talked into it by what it reads, can damage what is there.';
+  `Host workers on this machine get every folder its user can open: they can read, change or delete any of it. Only the key files stay out of reach (${KEY_FILES}). A worker that goes wrong, or is talked into it by what it reads, can damage what is there.`;
 const UNGUARDED_WARNING =
-  'Host workers on this machine will run with no guard at all: every folder, the SSH keys and credentials too, and the full network. Choose it only for a machine you would hand to the worker anyway.';
+  'Host workers on this machine will run with no guard at all: every folder, the key files (SSH keys, sign-ins, credentials) too. Choose it only for a machine you would hand to the worker anyway.';
 
 // pending (HS1 rollout): joined before the guard, an older Kriya Host: running unguarded until it is updated (yellow).
 // outdated (KH1): guarded on bubblewrap by a Kriya Host older than the 0.4.13 fix: refused until it is updated (amber).
@@ -21,13 +25,6 @@ export const GUARD_STATUS = { guarded: 'ok', 'allow-all': 'down', unguarded: 'do
 const SHORT = { guarded: 'Guarded', 'allow-all': 'Allow everything', unguarded: 'Unguarded', unavailable: 'Unavailable', pending: 'Pending', outdated: 'Update Kriya Host' };
 const iconOf = (state) => (state === 'guarded' ? 'shield-check' : 'triangle-alert');
 
-// The network choices, Full first: the default for a machine joined from 0.4.12 on (the founder's decision, 4 Dec).
-export const NETWORKS = [
-  { value: 'full', label: 'Full', note: 'Workers can reach anywhere on the internet and your local network.', isDefault: true },
-  { value: 'model', label: 'Model + Kriya only', note: 'Only the model endpoint and this Kriya One (its MCP); everything else is blocked.' },
-  { value: 'off', label: 'Off', note: 'No network access at all (offline scripts and local file jobs only).' },
-];
-export const networkLabel = (v) => NETWORKS.find((n) => n.value === v)?.label ?? v;
 
 /** The guard's status chip (the dialog's head, the Overview): green Guarded, red Allow everything / Unguarded, amber. */
 export function guardBadge(mc) {
@@ -42,7 +39,7 @@ export function guardButton(mc, onOpen) {
   if (!g) return null;
   return h(
     'button',
-    { type: 'button', class: 'guard-btn', name: 'machine-guard', 'data-key': `${mc.id}-guard-btn`, 'data-guard-tone': g.state, title: 'Change folders and network', 'aria-label': `Guard on ${mc.label}: ${g.label}. Change folders and network`, onclick: onOpen },
+    { type: 'button', class: 'guard-btn', name: 'machine-guard', 'data-key': `${mc.id}-guard-btn`, 'data-guard-tone': g.state, title: 'Change the folders workers get', 'aria-label': `Guard on ${mc.label}: ${g.label}. Change the folders workers get`, onclick: onOpen },
     icon(iconOf(g.state)),
     h('span', {}, `Guard: ${SHORT[g.state] ?? g.label}`),
     icon('chevron-down', 'guard-btn-chev'),
@@ -105,18 +102,14 @@ export function guardPanel(mc, ctx) {
     e.preventDefault();
     void addFolder(e);
   });
-  const net = (o) =>
-    h(
-      'label',
-      { class: 'choice mc-g-net' },
-      h('input', { type: 'radio', name: `guard-net-${mc.id}`, value: o.value, checked: s.network === o.value, disabled: g.state === 'unguarded', onchange: (e) => save({ network: o.value }, `${mc.label}: network ${o.label}.`)(e) }),
-      h('span', {}, h('b', {}, o.label, o.isDefault ? h('span', { class: 'mc-default-pill' }, 'default') : null), h('span', { class: 'muted small' }, o.note)),
-    );
+  // The home folder: a plain grant ("~" read-write), the key files still hidden inside it.
+  const homeOn = s.rw.includes('~');
+  const setHome = (e) => save({ rw: e.target.checked ? [...s.rw, '~'] : s.rw.filter((p) => p !== '~') }, e.target.checked ? `${mc.label}: host workers get the home folder (minus the key files).` : `${mc.label}: the home folder no longer given.`)(e);
   const setAllowAll = async (e) => {
     const on = e.target.checked;
     e.target.checked = !on;
     if (on && !(await confirm({ title: `Allow everything on ${mc.label}?`, message: ALLOW_ALL_WARNING, ok: 'Allow everything', danger: true }))) return;
-    await save({ allowAll: on }, on ? `${mc.label}: every folder allowed, except the always-blocked ones.` : `${mc.label}: back to the allowed folders only.`)(e);
+    await save({ allowAll: on }, on ? `${mc.label}: every folder allowed, except the key files.` : `${mc.label}: back to the allowed folders only.`)(e);
   };
   const setUnguarded = async (e) => {
     const on = e.target.checked;
@@ -141,7 +134,7 @@ export function guardPanel(mc, ctx) {
   const caps = g.caps;
   const always = caps?.blocked ?? [];
   const sandbox = caps?.available
-    ? `Sandbox: ${BACKEND[caps.backend] ?? caps.backend}${caps.reason ? ` (${caps.reason})` : ''}. Every worker gets its job folder (read-write), the harness and its runtime (read-only) and a private tmp; the rest of the machine is hidden.`
+    ? `Sandbox: ${BACKEND[caps.backend] ?? caps.backend}${caps.reason ? ` (${caps.reason})` : ''}. It limits files only. Every worker gets its job folder (read-write), the folders below, the harness and its runtime (read-only) and a private tmp; the rest of the home is hidden.`
     : caps?.reason || g.line;
   return [
     h(
@@ -151,19 +144,25 @@ export function guardPanel(mc, ctx) {
       g.state === 'allow-all' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, ALLOW_ALL_WARNING) : null,
       g.state === 'unguarded' ? h('p', { class: 'mc-g-warn', role: 'note', 'data-guard-warning': '' }, UNGUARDED_WARNING) : null,
       g.state === 'pending' || g.state === 'outdated' ? pendingBox() : null,
-      h('fieldset', { class: 'mc-g-sec' }, h('legend', {}, 'Network'), h('div', { class: 'mc-net-list' }, NETWORKS.map(net))),
+      h(
+        'div',
+        { class: 'mc-g-sec', 'data-guard-open': '' },
+        h('span', { class: 'small' }, h('b', {}, 'Always open'), h('span', { class: 'muted' }, ' · any command, the full network, Docker (no approval)')),
+        h('p', { class: 'mc-g-warn small', role: 'note', 'data-guard-docker': '' }, DOCKER_NOTE),
+      ),
       h(
         'div',
         { class: 'mc-g-sec' },
         h('span', { class: 'small' }, h('b', {}, 'Folders'), h('span', { class: 'muted' }, ' · beyond the job folder')),
         s.rw.length + s.ro.length + s.blocked.length ? h('ul', { class: 'mc-g-list' }, [...s.rw.map((p) => folderRow(p, 'rw')), ...s.ro.map((p) => folderRow(p, 'ro')), ...s.blocked.map((p) => folderRow(p, 'blocked'))]) : h('span', { class: 'muted small' }, 'No more folders: the job folder only.'),
         h('div', { class: 'mc-g-add' }, $path, $access, button({ label: 'Add', size: 'sm', icon: 'plus', attrs: { name: 'guard-folder-add' }, onClick: addFolder })),
-        always.length ? h('p', { class: 'small muted mc-g-always', 'data-guard-always': '' }, h('b', {}, 'Always blocked'), ' (even with Allow everything): ', h('span', { class: 'mono' }, always.join(' · '))) : null,
+        h('label', { class: 'choice' }, h('input', { type: 'checkbox', name: 'guard-home', checked: homeOn, disabled: g.state === 'unguarded' || s.allowAll, onchange: setHome }), h('span', {}, h('b', {}, 'The home folder'), h('span', { class: 'muted small' }, 'All of ~ read-write (install apps, set up PATH, shell start files), minus the key files'))),
+        h('p', { class: 'small muted mc-g-always', 'data-guard-always': '' }, h('b', {}, 'Key files, always hidden'), ` (even in a folder given, even with Allow everything): ${KEY_FILES}.`, always.length ? h('span', { class: 'mono' }, ' ', always.join(' · ')) : null),
       ),
       h(
         'div',
         { class: 'mc-danger-grid' },
-        h('label', { class: 'choice mc-g-danger' }, h('input', { type: 'checkbox', name: 'guard-allow-all', checked: s.allowAll, disabled: g.state === 'unguarded', onchange: setAllowAll }), h('span', {}, h('b', {}, 'Allow everything'), h('span', { class: 'muted small' }, 'Every folder, except the always-blocked ones'))),
+        h('label', { class: 'choice mc-g-danger' }, h('input', { type: 'checkbox', name: 'guard-allow-all', checked: s.allowAll, disabled: g.state === 'unguarded', onchange: setAllowAll }), h('span', {}, h('b', {}, 'Allow everything'), h('span', { class: 'muted small' }, 'Every folder, except the key files'))),
         h('label', { class: 'choice mc-g-danger' }, h('input', { type: 'checkbox', name: 'guard-unguarded', checked: s.unguarded, onchange: setUnguarded }), h('span', {}, h('b', {}, 'Run unguarded'), h('span', { class: 'muted small' }, g.state === 'unavailable' ? 'This machine can’t guard its workers: let them run without it' : 'No OS sandbox at all on this machine'))),
       ),
     ),

@@ -73,3 +73,14 @@ test('the approval card and spawn_host_worker: no network / Docker exceptions an
   assert.doesNotMatch(verbs, /usually the model endpoint and Kriya only/);
   assert.doesNotMatch(verbs, /the guard always blocks ~\/\.docker/);
 });
+
+test('the assistant’s host-worker reference and list_machines: the guard is about files; "~"; network and Docker open', () => {
+  const s = src('server/hostworkers.ts');
+  const at = s.indexOf('const ONE_SECTION');
+  const one = s.slice(at, s.indexOf('\n`;', at));
+  for (const w of ['guard', 'machine_folders', '"~"', 'full network', 'Docker', 'With Docker, workers can reach everything', 'key files']) assert.ok(one.includes(w), `${w} missing from reference/host-workers.md`);
+  assert.doesNotMatch(one, /network: "full"|docker: true/);
+  const verbs = src('server/verbs.ts');
+  const lm = verbs.slice(verbs.indexOf('  list_machines: {'), verbs.indexOf('input:', verbs.indexOf('  list_machines: {')));
+  assert.match(lm, /guard \(/, 'list_machines names its guard field');
+});

@@ -562,16 +562,19 @@ Each machine is one row: online or offline, its name and system, how many harnes
 there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
 row (or **Manage**) to open the machine's settings, in tabs:
 
-- **Overview**: the guard and network at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
+- **Overview**: the guard at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
   workers running there (each with **Stop**).
 - **Harnesses**: install or uninstall Claude Code, Codex, OpenCode, Pi and Qwen Code there, with the download's
   progress.
-- **Guard**: host workers there run in an OS sandbox: their job folder, the harness, a private tmp, nothing else of the
-  machine. Add folders (read-write, read-only or blocked), and choose the network: **Full** (the default for a newly
-  joined machine: the internet and your local network), **Model + Kriya only** (the model endpoint and this Kriya One)
-  or **Off**. **Allow everything** (every folder except SSH and GPG keys, cloud credentials, browser profiles and
-  password stores) asks first and turns the machine red; **Run unguarded** is for a machine that can't guard.
-  The Guard button on the row opens this tab directly.
+- **Guard**: host workers there run in an OS sandbox that limits files only. Any command, the full network and Docker
+  are always theirs, with no approval. Files: their job folder, the folders you add (read-write, read-only or
+  blocked), the harness and a private tmp; nothing else of the home. **The home folder** gives all of `~` (to install
+  apps, set up PATH, edit shell start files). The **key files** stay hidden even inside a folder given: SSH and GPG
+  keys, Claude Code's sign-in, git's sign-ins, Kriya's own keys and tokens, browser profiles, cloud credentials,
+  password stores. **With Docker, workers can reach everything on this machine, including the hidden key files.**
+  **Allow everything** (every folder except the key files) asks first and turns the machine red; **Run unguarded** is
+  for a machine that can't guard. The Guard button on the row opens this tab directly. (Until 0.4.17 there was a
+  network choice; it is gone, and a machine's old choice is ignored.)
 - **Engines**: the engines installed there and whether they are signed in, and **Computer control**.
 - **Actions**: the Kriya Host version there, the latest, its update status and **Update now**, and **Remove
   machine**.

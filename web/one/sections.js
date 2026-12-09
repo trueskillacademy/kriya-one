@@ -80,7 +80,7 @@ export const SECTIONS = [
     hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), S.telegram?.owner && S.telegram.on ? 'Telegram' : null, M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
     cards: [
       // UI1 (0.4.12): one column, Machines and network first, then Telegram, Phone, Desktop and clicker, This device.
-      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before guard sandbox folders network allow everything unguarded harnesses install engines update remove', make: machinesCard },
+      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before guard sandbox folders home key files docker allow everything unguarded harnesses install engines update remove', make: machinesCard },
       { key: 'https', group: 'Machines and network', title: 'Open Kriya from other devices', words: 'other devices https phone another computer reach remote access only this computer tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },
       { key: 'network', group: 'Machines and network', title: 'Network', words: 'lan local network host machine ports firewall bridge host mode reach probe test ollama localhost disk cap space', make: networkCard,
         also: [{ key: 'net-probe', title: 'Can Kriya reach…?', words: 'test connection ping port reachable' }, { key: 'disk', title: 'Disk soft cap', words: 'disk space full storage cap limit' }] },

@@ -526,8 +526,6 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .mc-g-pending-box { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-warning-bg); border: 1px solid color-mix(in srgb, var(--ts-warning) 35%, transparent); font-size: 13px; }
 .mc-g-sec { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .mc-g-sec > legend { padding: 0; margin-bottom: 6px; font-size: 13.5px; font-weight: 600; }
-.mc-net-list { display: grid; gap: 8px; }
-.mc-default-pill { display: inline-block; margin-inline-start: 6px; padding: 0 6px; border-radius: var(--ts-radius-full, 999px); font: 500 11px/1.6 var(--ts-font-mono); color: var(--ts-primary-text, var(--ts-primary)); background: var(--ts-primary-tint); border: 1px solid color-mix(in srgb, var(--ts-primary) 30%, transparent); vertical-align: middle; }
 .mc-g-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .mc-g-list > li.mc-g-folder { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 9px; border-radius: var(--ts-radius-sm, 6px); border: 1px solid var(--ts-border); background: var(--ts-surface); }
 .mc-g-list > li.mc-g-folder code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; border: 0; background: transparent; padding: 0; font-size: 12.5px; }

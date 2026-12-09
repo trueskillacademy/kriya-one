@@ -241,7 +241,9 @@ gets the same words on the canvas's error page and in `canvas_show` / `canvas_ch
 
 **Not changed:** the network rules (allow-list, the panel's ports, JAIL4's per-session loopback), the secret
 environment, signals (JAIL3), the canary. **Host machines are not affected:** Kriya Host's guard (bubblewrap/Landlock,
-approvals) has its own policy (server/hosts/guard.ts, host/), and this file is only in the container.
+approvals) has its own policy (server/hosts/guard.ts, host/), and this file is only in the container. Since 0.4.17-dev.4
+that guard limits files only (the network and Docker open, its seccomp filter trimmed to the file-view rules, the key
+files hidden: docs/HOST.md "The guard"); this jail keeps its full seccomp list and network rules.
 
 ## The engine's own user (SEC1 follow-up)
 
