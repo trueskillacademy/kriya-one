@@ -413,8 +413,9 @@ export function init() {
   coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   telegram.init({ read: readOwn, write: writeOwn });
-  // Settings → Accounts → GitHub (githubaccount.ts, GH1): the sign-in's tokens in .one/github.json, never in a view.
-  githubAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }) });
+  // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
+  // who is signed in in .one/github.json; never a token in a view.
+  githubAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }), ghDir: path.join(dir(), 'gh') });
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
@@ -1627,9 +1628,15 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // Settings → Devices → Telegram (telegram.ts): the token, pairing, on/off, Test. The token is never sent back.
     // Settings → Accounts → GitHub (githubaccount.ts, GH1): sign in with a link and a code, Cancel, Sign out. No token is
     // ever sent back: the view has the account, its repositories and when it runs out.
-    if (p === '/api/one/accounts/github' && method === 'GET') return ctx.json(res, 200, githubAccount.view()), true;
-    const ghm = p.match(/^\/api\/one\/accounts\/github\/(start|cancel|signout)$/);
-    if (ghm && method === 'POST') return ctx.json(res, 200, ghm[1] === 'start' ? await githubAccount.start() : ghm[1] === 'cancel' ? githubAccount.cancel() : await githubAccount.signOut()), true;
+    // GH2: GitHub CLI's own sign-in by default; "import" takes the Developer terminal's `gh auth login` on a click; "org"
+    // sets (or clears) an organisation's own GitHub App.
+    if (p === '/api/one/accounts/github' && method === 'GET') return await githubAccount.probeTerminal(), ctx.json(res, 200, githubAccount.view()), true;
+    const ghm = p.match(/^\/api\/one\/accounts\/github\/(start|cancel|signout|import|org)$/);
+    if (ghm && method === 'POST') {
+      const b = ghm[1] === 'start' || ghm[1] === 'org' ? ((await ctx.readJson(req).catch(() => ({}))) ?? {}) : {};
+      const out = ghm[1] === 'start' ? await githubAccount.start({ workflow: b.workflow === true }) : ghm[1] === 'cancel' ? githubAccount.cancel() : ghm[1] === 'import' ? await githubAccount.importTerminal() : ghm[1] === 'org' ? githubAccount.setOrgApp(b) : await githubAccount.signOut();
+      return ctx.json(res, 200, out), true;
+    }
     if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
     if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;
     if (p === '/api/one/telegram/token' && method === 'POST') return ctx.json(res, 200, await telegram.connect((await ctx.readJson(req)).token)), true;

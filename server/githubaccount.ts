@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO } from './config.ts';
+import { asSessionUser } from './safeenv.ts';
 
 // Settings → Accounts → GitHub: what the assistant and its workers build can be pushed to GitHub without pasting a
 // token into Secrets (docs/kriya-one/GITHUB.md). GH1 (0.4.17-dev.5) signed in with a GitHub App of Kriya's; GH2
@@ -215,11 +216,14 @@ function ghEnv(home: string, configDir: string | null): Record<string, string> {
 }
 
 /** Run gh to the end (stdout kept in memory, never logged). */
-function gh(args: string[], o: { home: string; configDir: string | null; input?: string; timeoutMs?: number }): Promise<{ code: number; out: string; err: string }> {
+function gh(args: string[], o: { home: string; configDir: string | null; input?: string; timeoutMs?: number; sessionUser?: boolean }): Promise<{ code: number; out: string; err: string }> {
   const bin = ghBin();
   if (!bin) return Promise.reject(new GithubError(NO_GH, 503));
+  // sessionUser: the Developer terminal's own gh, run as that terminal's user (the agent user in the container), since
+  // its files are that user's (0600); never the other way round (the server's private folder is never given to it).
+  const run = o.sessionUser ? asSessionUser(bin, args, ghEnv(o.home, o.configDir)) : { file: bin, args, env: ghEnv(o.home, o.configDir) };
   return new Promise((resolve) => {
-    const c = execFile(bin, args, { env: ghEnv(o.home, o.configDir), cwd: o.configDir ?? o.home, timeout: o.timeoutMs ?? 30_000, maxBuffer: 1024 * 1024 }, (err, out, e) => {
+    const c = execFile(run.file, run.args, { env: run.env, cwd: fs.existsSync(o.configDir ?? o.home) ? (o.configDir ?? o.home) : '/', timeout: o.timeoutMs ?? 30_000, maxBuffer: 1024 * 1024 }, (err, out, e) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0;
       resolve({ code, out: String(out), err: String(e) });
     });
@@ -381,7 +385,18 @@ export async function probeTerminal(force = false): Promise<{ login: string } | 
   terminalSeen = null;
   try {
     const f = path.join(terminalHome(), '.config', 'gh', 'hosts.yml');
-    const t = fs.readFileSync(f, 'utf8').slice(0, 64 * 1024);
+    let t = '';
+    try {
+      t = fs.readFileSync(f, 'utf8');
+    } catch (e) {
+      // The terminal's user's own file (0600, another user in the container): read as that user.
+      if ((e as NodeJS.ErrnoException).code !== 'EACCES' || !splitUser()) throw e;
+      t = await new Promise<string>((res) => {
+        const r = asSessionUser('/bin/cat', ['--', f], { PATH: SYSTEM_PATH });
+        execFile(r.file, r.args, { env: r.env, timeout: 5_000, maxBuffer: 256 * 1024 }, (err, out) => res(err ? '' : String(out)));
+      });
+    }
+    t = t.slice(0, 64 * 1024);
     const block = t.split(/^(?=\S)/m).find((b) => /^github\.com:/.test(b)) ?? '';
     const login = block.match(/^\s{2,4}user:\s*["']?([A-Za-z0-9-]{1,39})["']?\s*$/m)?.[1];
     if (login) terminalSeen = { login };
@@ -396,7 +411,7 @@ export async function importTerminal(): Promise<AccountView> {
   const t = await probeTerminal(true);
   if (!t) throw new GithubError('No GitHub CLI sign-in in the Developer terminal (run `gh auth login` there first)', 404);
   // gh reads it the way the terminal does (HOME = the terminal's home); the token goes to the server's gh on stdin.
-  const r = await gh(['auth', 'token', '--hostname', 'github.com'], { home: terminalHome(), configDir: null });
+  const r = await gh(['auth', 'token', '--hostname', 'github.com'], { home: terminalHome(), configDir: null, sessionUser: true });
   const token = r.out.trim();
   if (r.code !== 0 || !/^[A-Za-z0-9_]{20,255}$/.test(token)) throw new GithubError('The Developer terminal’s GitHub CLI sign-in couldn’t be read: sign in there again, or sign in here', 502);
   const dir = ghDir(true);
