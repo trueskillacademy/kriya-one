@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import type { AppWizardAnswers, StackId, WizardQuestionKey } from '../server/publishrules.ts';
 import { freePort, tmpDir } from './harness.ts';
 
 // PUB1 "Put it online" (per-app rework): test-first suite covering
@@ -267,6 +268,9 @@ describe('1. Merged built-in skills (canvas-app + put-it-online)', () => {
     assert.match(canvasMd, /no server instance cost|serverless/i, 'skill must state Firestore is serverless with no server instance cost');
     assert.match(canvasMd, /Postgres/i, 'skill must include relational SQL → Postgres rule');
     assert.match(canvasMd, /always-on instance/i, 'skill must state honest always-on cost for Cloud SQL / T5');
+    assert.match(canvasMd, /PWA/i, 'canvas-app Build path A must cover PWA guidance');
+    assert.match(canvasMd, /manifest\.webmanifest/i, 'canvas-app Build path A must guide using manifest.webmanifest');
+    assert.match(canvasMd, /service worker/i, 'canvas-app Build path A must guide adding a service worker for offline use');
 
     const pubMd = fs.readFileSync(path.join(REPO, 'templates', 'skills', 'put-it-online', 'SKILL.md'), 'utf8');
     assert.match(pubMd, /^---\nname: put-it-online\n/);
@@ -463,6 +467,267 @@ describe('2. New-app wizard 5-question stack mapping, costs, and minimal IAM rol
     assert.ok(analysis.remainingQuestions.includes('device'), 'asks phone vs computer');
     assert.ok(analysis.remainingQuestions.includes('offlineKriya'), 'asks whether it must work when Kriya One is off');
     assert.ok(!analysis.remainingQuestions.includes('data'), 'skips data question since inferred');
+  });
+
+  test('table-driven description analysis (19 cases): founder cases, negations, personal scope, browser/PWA/offline, shared hints, explicit-over-loose, and conflicts', async (t) => {
+    type Case = {
+      name: string;
+      description: string;
+      dataLayer?: 'browser' | 'firestore' | 'postgres';
+      inferred?: Partial<AppWizardAnswers>;
+      notInferred?: WizardQuestionKey[];
+      mustAsk?: WizardQuestionKey[];
+      mustSkip?: WizardQuestionKey[];
+      expectConflicts?: WizardQuestionKey[];
+      pwa?: boolean;
+      offlineCapable?: boolean;
+      extraAnswers?: Partial<AppWizardAnswers>;
+      expectedStack?: StackId;
+      expectPwaNote?: boolean;
+    };
+
+    const cases: Case[] = [
+      {
+        name: '1. Founder case (9 Dec 14:50): personal browser-only PWA to-do with "(no sign-in)"',
+        description:
+          'A to-do app just for one person, tasks stored in their own browser (no sign-in), installable on the phone home screen as a PWA and working offline.',
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no', device: 'phone', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn', 'device'],
+        pwa: true,
+        offlineCapable: true,
+        expectedStack: 'browser-only-hosting',
+        expectPwaNote: true,
+      },
+      {
+        name: '2. Founder case (9 Dec): multi-user to-do with Gmail / Google sign-in',
+        description:
+          'A to-do application where people sign in through Gmail (Google sign-in) and then add their own to-do tasks.',
+        dataLayer: 'firestore',
+        inferred: { audience: 'anyone', data: 'shared', signIn: 'google', offlineKriya: true },
+        mustAsk: ['device'],
+        mustSkip: ['audience', 'data', 'signIn'],
+        pwa: false,
+        expectedStack: 'web-firestore-auth',
+        expectPwaNote: false,
+      },
+      {
+        name: '3. Earlier founder case: daily calorie counter',
+        description: "build me an app to track my calories and see if I'm within today's limit",
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no' },
+        mustAsk: ['device', 'offlineKriya'],
+        mustSkip: ['audience', 'data', 'signIn'],
+        extraAnswers: { device: 'phone' },
+        expectedStack: 'browser-only-hosting',
+        expectPwaNote: false,
+      },
+      {
+        name: '4. Earlier founder case: flatmates shared expense list',
+        description: 'a shared expense list for my flatmates',
+        dataLayer: 'firestore',
+        inferred: { audience: 'anyone', data: 'shared', signIn: 'google', offlineKriya: true },
+        mustAsk: ['device'],
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'web-firestore-auth',
+      },
+      {
+        name: '5. Earlier founder case: relational inventory with suppliers, orders, invoices and monthly reports',
+        description: 'inventory with suppliers, orders, invoices and monthly reports',
+        dataLayer: 'postgres',
+        inferred: { data: 'relational' },
+        mustAsk: ['audience', 'device'],
+        mustSkip: ['data'],
+        extraAnswers: { audience: 'only-me', offlineKriya: false, device: 'computer' },
+        expectedStack: 'kriya-tool-postgres',
+      },
+      {
+        name: '6. Negation: "without login" + "just for me" + "local storage" on phone',
+        description: 'A habit tracker just for me saved in local storage without login on my phone',
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no', device: 'phone' },
+        mustSkip: ['audience', 'data', 'signIn', 'device'],
+        expectedStack: 'browser-only-hosting',
+      },
+      {
+        name: '7. Negation: "no account" + "on the device" + "personal"',
+        description: 'Personal journal stored on the device with no account needed',
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no' },
+        mustAsk: ['device', 'offlineKriya'],
+        mustSkip: ['audience', 'data', 'signIn'],
+        extraAnswers: { device: 'computer', offlineKriya: false },
+        expectedStack: 'kriya-tool',
+      },
+      {
+        name: '8. Negation: "doesn\'t need to log in" + "my own" + "in the browser"',
+        description: "My own daily scratchpad in the browser that doesn't need to log in",
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no' },
+        mustAsk: ['device', 'offlineKriya'],
+        mustSkip: ['audience', 'data', 'signIn'],
+        extraAnswers: { device: 'phone' },
+        expectedStack: 'browser-only-hosting',
+      },
+      {
+        name: '9. Negated sharing: "not shared with anyone" + "for one person"',
+        description: 'A private budget sheet for one person, not shared with anyone, kept on the device',
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no' },
+        mustSkip: ['audience', 'data', 'signIn'],
+      },
+      {
+        name: '10. PWA + offline without naming "phone": install on home screen',
+        description: 'A personal flashcards app in the browser, install on home screen as a PWA and works offline',
+        dataLayer: 'browser',
+        inferred: { audience: 'only-me', data: 'browser', signIn: 'no', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn', 'offlineKriya'],
+        pwa: true,
+        offlineCapable: true,
+        expectedStack: 'browser-only-hosting',
+        expectPwaNote: true,
+      },
+      {
+        name: '11. Shared hint: "my team"',
+        description: 'A bug tracker for my team with shared statuses',
+        dataLayer: 'firestore',
+        inferred: { audience: 'my-team', data: 'shared', signIn: 'google' },
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'kriya-host-team',
+      },
+      {
+        name: '12. Shared hint: "share with" + "everyone" + "sign in with Google"',
+        description: 'A reading list to share with everyone where people sign in with Google',
+        dataLayer: 'firestore',
+        inferred: { audience: 'anyone', data: 'shared', signIn: 'google', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'web-firestore-auth',
+      },
+      {
+        name: '13. Public browser-only: "everyone" + "stored in the browser" + "no sign-in"',
+        description: 'A public Pomodoro timer everyone can open, settings stored in the browser with no sign-in',
+        dataLayer: 'browser',
+        inferred: { audience: 'anyone', data: 'browser', signIn: 'no', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'browser-only-hosting',
+      },
+      {
+        name: '14. Explicit over loose: loose personal ("track my calories") + explicit shared ("share with my friends")',
+        description: 'Track my calories and share with my friends on a shared leaderboard',
+        dataLayer: 'firestore',
+        inferred: { audience: 'anyone', data: 'shared', signIn: 'google', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'web-firestore-auth',
+      },
+      {
+        name: '15. Static / no data: tip calculator for everyone with no saved data and no sign-in',
+        description: 'A tip calculator landing page for everyone with no saved data and no sign-in',
+        dataLayer: 'browser',
+        inferred: { audience: 'anyone', data: 'none', signIn: 'no', offlineKriya: true },
+        mustSkip: ['audience', 'data', 'signIn'],
+        expectedStack: 'static-hosting',
+      },
+      {
+        name: '16. Conflict (signIn): "no sign-in" vs "sign in with Google"',
+        description: 'A to-do app with no sign-in where users sign in with Google',
+        notInferred: ['signIn'],
+        mustAsk: ['signIn'],
+        expectConflicts: ['signIn'],
+      },
+      {
+        name: '17. Conflict (audience): "just for me" vs "shared with everyone"',
+        description: 'A notes app just for me that is shared with everyone',
+        notInferred: ['audience'],
+        mustAsk: ['audience'],
+        expectConflicts: ['audience'],
+      },
+      {
+        name: '18. Conflict (data): "local storage" vs "shared list synced across flatmates"',
+        description: 'A shared expense list synced across my flatmates, stored in local storage',
+        notInferred: ['data'],
+        mustAsk: ['data'],
+        expectConflicts: ['data'],
+      },
+      {
+        name: '19. Conflict (signIn): shared flatmates cloud list vs explicit "no sign-in"',
+        description: 'A shared shopping list for my flatmates with no sign-in',
+        dataLayer: 'firestore',
+        inferred: { audience: 'anyone', data: 'shared' },
+        notInferred: ['signIn'],
+        mustAsk: ['signIn'],
+        expectConflicts: ['signIn'],
+      },
+    ];
+
+    for (const c of cases) {
+      await t.test(c.name, () => {
+        const a = rules.analyzeAppDescription(c.description);
+        if (c.dataLayer !== undefined) assert.equal(a.dataLayer, c.dataLayer, `${c.name}: dataLayer`);
+        if (c.inferred) {
+          for (const [k, v] of Object.entries(c.inferred)) {
+            assert.equal((a.inferred as any)[k], v, `${c.name}: inferred.${k}`);
+          }
+        }
+        for (const k of c.notInferred ?? []) {
+          assert.equal(a.inferred[k], undefined, `${c.name}: inferred.${k} must be undefined (ask instead of guessing)`);
+        }
+        for (const k of c.mustAsk ?? []) {
+          assert.ok(a.remainingQuestions.includes(k), `${c.name}: remainingQuestions must include ${k}`);
+        }
+        for (const k of c.mustSkip ?? []) {
+          assert.ok(!a.remainingQuestions.includes(k), `${c.name}: remainingQuestions must exclude ${k}`);
+        }
+        for (const k of c.expectConflicts ?? []) {
+          assert.ok(a.conflicts?.[k], `${c.name}: conflicts.${k} should explain why it asks`);
+        }
+        if (c.pwa !== undefined) assert.equal(a.pwa, c.pwa, `${c.name}: pwa`);
+        if (c.offlineCapable !== undefined) assert.equal(a.offlineCapable, c.offlineCapable, `${c.name}: offlineCapable`);
+        if (c.expectedStack) {
+          const prop = rules.recommendAppStack({ ...a.inferred, ...(c.extraAnswers ?? {}) }, { description: c.description });
+          assert.equal(prop.recommended.id, c.expectedStack, `${c.name}: recommended stack`);
+          if (c.expectPwaNote === true) {
+            assert.match(prop.pwaNote || '', /installable \(PWA\) \+ works offline/i, `${c.name}: pwaNote must surface installable (PWA) + works offline`);
+            assert.match(prop.reason, /installable \(PWA\) \+ works offline/i, `${c.name}: proposal reason must surface installable (PWA) + works offline`);
+          } else if (c.expectPwaNote === false) {
+            assert.equal(prop.pwaNote, undefined, `${c.name}: pwaNote must be omitted when not mentioned`);
+          }
+        }
+      });
+    }
+  });
+
+  test('app_wizard surfaces "Installable (PWA) + works offline" in proposal & canvas HTML for founder PWA to-do description', async () => {
+    const desc =
+      'A to-do app just for one person, tasks stored in their own browser (no sign-in), installable on the phone home screen as a PWA and working offline.';
+    const wiz = publish.openAppWizard({
+      title: 'Personal PWA To-Do',
+      app_id: 'personal-pwa-todo',
+      description: desc,
+    });
+    assert.equal(wiz.ok, true);
+    assert.equal(wiz.analysis.dataLayer, 'browser');
+    assert.equal(wiz.analysis.inferred.audience, 'only-me');
+    assert.equal(wiz.analysis.inferred.data, 'browser');
+    assert.equal(wiz.analysis.inferred.signIn, 'no');
+    assert.equal(wiz.analysis.inferred.device, 'phone');
+    assert.equal(wiz.analysis.pwa, true);
+    assert.equal(wiz.analysis.offlineCapable, true);
+    assert.equal(wiz.proposal.recommended.id, 'browser-only-hosting');
+    assert.equal(wiz.proposal.recommended.tier, 'T1');
+    assert.match(wiz.proposal.pwaNote || '', /installable \(PWA\) \+ works offline/i);
+
+    const { renderAppWizardHtml } = await import('../server/publishwizard.ts');
+    const html = renderAppWizardHtml({
+      appId: 'personal-pwa-todo',
+      title: 'Personal PWA To-Do',
+      description: desc,
+      defaults: wiz.analysis.inferred,
+      analysis: wiz.analysis,
+      providerConnected: false,
+    });
+    assert.match(html, /Installable \(PWA\) \+ works offline/i);
+    assert.match(html, /manifest\.webmanifest/i);
+    assert.match(html, /service worker/i);
   });
 });
 

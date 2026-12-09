@@ -436,6 +436,34 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     assert.doesNotMatch(menuText, /Publish \/ Status/i, 'Kriya tool menu must NOT show Publish / Status');
     await p.keyboard.press('Escape');
 
+    // 6. Open New App Wizard for founder's PWA To-Do description (negation + personal scope + browser storage + PWA + offline)
+    const pwaWiz = await agentVerb('app_wizard', {
+      title: 'Personal PWA To-Do',
+      app_id: 'personal-pwa-todo',
+      description:
+        'A to-do app just for one person, tasks stored in their own browser (no sign-in), installable on the phone home screen as a PWA and working offline.',
+    });
+    assert.equal(pwaWiz.ok, true);
+    assert.equal(pwaWiz.proposal.recommended.id, 'browser-only-hosting');
+
+    await p.waitForSelector('iframe.frame:not(.loading)');
+    const pwaFrame = p.frameLocator('iframe.frame');
+    await pwaFrame.locator('[data-proposed-stack="browser-only-hosting"]').waitFor();
+    await pwaFrame.locator('[data-proposal-pwa-chip]').waitFor();
+    await pwaFrame.locator('[data-proposal-pwa]').waitFor();
+    await settled(p);
+    assert.equal(await pwaFrame.locator('fieldset[data-question]').count(), 0, 'all 5 questions inferred for founder PWA To-Do');
+    const pwaPropText = await pwaFrame.locator('[data-wizard-proposal]').innerText();
+    assert.match(pwaPropText, /Browser-only web app on Firebase Hosting/i);
+    assert.match(pwaPropText, /Installable \(PWA\) \+ works offline/i);
+    assert.match(pwaPropText, /manifest\.webmanifest/i);
+
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wizard-pwa-proposal-light.png') });
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wizard-pwa-proposal-dark.png') });
+    await p.emulateMedia({ colorScheme: 'light' });
+
     await ctx.close();
     assert.deepEqual(errors, []);
   });
