@@ -513,13 +513,16 @@ a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This de
 
 ### Accounts
 
-**GitHub**: press **Sign in to GitHub**, open github.com/login/device (the button, or the QR code on your phone),
-type the short code the card shows, press **Authorize** and choose the repositories Kriya may use. The card sees the
-sign-in finish by itself and shows your account, the repositories, and when it was last used. The assistant and its
-workers can then push to those repositories with git and use `gh` (pull requests, issues); pushes still go through
-your approvals as before. The sign-in stays on this machine and the assistant never sees it. **Sign out** forgets it
-and cancels it on GitHub. A `GH_TOKEN` you let commands use (Secrets, below) comes first; a `gh auth login` you run
-yourself in the Developer terminal stays that terminal's own.
+**GitHub**: press **Sign in to GitHub** (it signs in with GitHub CLI, GitHub's own app: nothing to set up). Copy the
+short code the card shows, press **Open GitHub** (or scan the QR code with your phone), enter the code and press
+**Authorize github**. The card sees the sign-in finish by itself and shows your account, what Kriya may do on GitHub
+(**Fewer permissions**, the default, is only what pushing needs; you can also allow GitHub Actions workflows), and when
+it was last used. The assistant and its workers, also host workers on your machines, can then push with git and use
+`gh` (pull requests, issues); pushes still go through your approvals as before. Kriya keeps the sign-in on this server
+and the assistant never sees it. **Sign out** signs GitHub CLI out, cancels it on GitHub and deletes Kriya's copy. If
+you already ran `gh auth login` in the Developer terminal, the card offers **Use this GitHub sign-in for Kriya's workers
+too**. Each joined machine has **Let host workers use this machine's own GitHub login** (off; leave it off unless you
+need it). A `GH_TOKEN` you let commands use (Secrets, below) comes first.
 
 **Firebase / Google Cloud**: sign in once with your own Google / Firebase account so Kriya can put individual apps
 online when you ask. Press **Sign in with Google (link + code)** (`firebase login --no-localhost`: open the link on any

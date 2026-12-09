@@ -101,6 +101,12 @@ SSH and GPG keys and their agents' sockets, Claude Code's credentials (`~/.claud
 git's sign-ins (`~/.git-credentials`, credential stores, `gh`'s hosts, `~/.netrc`), Kriya's own keys and tokens
 (`~/.kriya-host*`, each Kriya One's `kriya-one.env` and state), browser profiles, cloud credentials and password
 stores. Shell start files, npm/yarn tokens and other engines' sign-ins are not key files.
+GitHub (GH2, docs/kriya-one/GITHUB.md): the guard gives a job Kriya's GitHub sign-in without the token touching the
+machine's disk: git's helper `kriya-host git-credential` (through `GIT_CONFIG_COUNT/KEY/VALUE` in the job's environment)
+and a `gh` wrapper ask the guard on a loopback port; the guard checks the asking process from `/proc` (git's own https
+transport, a process of this job, no tracing, TLS or proxy overrides) and asks Kriya One (`POST /host/git-credential`,
+the machine's key), which checks and audits it. The machine's switch **Let host workers use this machine's own GitHub
+login** (Settings → Accounts → GitHub, off by default) leaves `~/.config/gh` visible to that machine's host workers.
 **With Docker, workers can reach everything on this machine, including the hidden key files** (Docker can do what
 root can; the founder chose it open, with no switch). On Linux the seccomp filter keeps only what the file view needs:
 no mount family, `open_by_handle_at`, keyrings, `io_uring`, `TIOCSTI`/`TIOCLINUX`, other architectures' numbers, and
