@@ -87,6 +87,16 @@ func helperValue(exe string) string {
 	return exe + " " + gitCredCmd
 }
 
+// gitCredHelpers: the credential helpers for https://github.com the guard gives a job, in order: Kriya's, then (the
+// machine's own-login switch) gh's. The broker refuses a git whose list has any other (credHelperRisk).
+func gitCredHelpers(exe string, own bool, realGh string) []string {
+	h := []string{helperValue(exe)}
+	if own && realGh != "" {
+		h = append(h, "!"+realGh+" auth git-credential")
+	}
+	return h
+}
+
 // gitCredJobEnv: what the guard adds to the job's environment: the broker's address and key, git config (appended
 // after any the environment already has), the gh wrapper's folder first on PATH.
 func gitCredJobEnv(env []string, exe, addr, key, binDir string, own bool, realGh string) []string {
@@ -95,10 +105,7 @@ func gitCredJobEnv(env []string, exe, addr, key, binDir string, own bool, realGh
 	if n < 0 || n > 1000 {
 		n = 0
 	}
-	vals := []string{"", helperValue(exe)}
-	if own && realGh != "" {
-		vals = append(vals, "!"+realGh+" auth git-credential")
-	}
+	vals := append([]string{""}, gitCredHelpers(exe, own, realGh)...)
 	out := withoutEnv(withoutEnv(withoutEnv(env, gitCredEnv), "GIT_CONFIG_COUNT"), "PATH")
 	for i, v := range vals {
 		out = append(out, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n+i, githubHelpK), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n+i, v))
@@ -126,7 +133,7 @@ type procView struct {
 // unsafeGitEnv: settings in the git transport's environment that would show the token (traces) or send it elsewhere
 // than github.com (TLS checks off, another CA, a proxy, a preloaded library).
 func unsafeGitEnv(env map[string]string) string {
-	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GIT_TRACE_PACKET"} {
+	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GIT_TRACE_PACKET", "SSLKEYLOGFILE"} {
 		if v, ok := env[k]; ok && v != "" && !((k == "GIT_TRACE_CURL" || k == "GIT_CURL_VERBOSE" || k == "GIT_TRACE_PACKET") && falsy(v)) {
 			return k + " is set"
 		}
@@ -148,6 +155,46 @@ func falsy(v string) bool {
 		return true
 	}
 	return false
+}
+
+// credHelperRisk (GH2 review, dev.7): after a successful push git gives EVERY credential helper in its list for the
+// URL the token ("store"), so one the command added after Kriya's (-c credential.helper=…, GIT_CONFIG_*, ~/.gitconfig
+// or the repository's config after the system's) would get it. `lines`: `git config --get-regexp` lines (key value)
+// in git's order. The list is what follows the last reset that surely applies to https://github.com (credential.helper
+// or credential.https://github.com.helper set to ""); a helper for any other URL counts too (it may match). Kriya's
+// own (allowed[0]) must be first, the others among allowed[1:].
+func credHelperRisk(lines string, allowed []string) string {
+	var list []string
+	for _, l := range strings.Split(lines, "\n") {
+		k, v, _ := strings.Cut(strings.TrimRight(l, "\r"), " ")
+		kl := strings.ToLower(k)
+		if !strings.HasPrefix(kl, "credential.") || !strings.HasSuffix(kl, ".helper") {
+			continue
+		}
+		if v == "" {
+			if kl == "credential.helper" || kl == "credential.https://github.com.helper" {
+				list = list[:0]
+			}
+			continue
+		}
+		list = append(list, v)
+	}
+	if len(allowed) == 0 || len(list) == 0 || list[0] != allowed[0] {
+		return "Kriya's credential helper isn't git's first for github.com"
+	}
+	for _, h := range list[1:] {
+		ok := false
+		for _, a := range allowed[1:] {
+			ok = ok || h == a
+		}
+		if !ok {
+			if len(h) > 60 {
+				h = h[:60] + "…"
+			}
+			return "a credential helper of the command's own (" + h + ") would be given the token"
+		}
+	}
+	return ""
 }
 
 // unsafeGitConfig: `git config --get-regexp ^http\.` lines that would send the token elsewhere or show it.
@@ -442,13 +489,18 @@ func cmdGhWrapper(args []string) {
 	}
 	argv := append([]string{"gh"}, args...)
 	if m["GH_TOKEN"] == "" && m["GITHUB_TOKEN"] == "" && m[gitCredEnv] != "" {
+		// GH2 review (dev.7): the token goes only to the system's own gh, never to one the job's PATH picks.
 		if ok, _ := ghInjects(args); ok {
-			r, err := askGuard("gh")
-			if err == nil && r.Password != "" {
-				execGh(real, argv, ghSafeEnv(env, r.Password))
-			}
-			if err == nil && r.Error != "" && !strings.Contains(r.Error, "not signed in") {
-				fmt.Fprintf(os.Stderr, "Kriya’s GitHub sign-in: %s\n", r.Error)
+			if sys := trustedGh(exePath()); sys == "" {
+				fmt.Fprintln(os.Stderr, "Kriya’s GitHub sign-in: only the system’s own gh (/usr/bin/gh, installed as root) gets it; running gh without it")
+			} else {
+				r, err := askGuard("gh")
+				if err == nil && r.Password != "" {
+					execGh(sys, argv, ghSafeEnv(env, r.Password))
+				}
+				if err == nil && r.Error != "" && !strings.Contains(r.Error, "not signed in") {
+					fmt.Fprintf(os.Stderr, "Kriya’s GitHub sign-in: %s\n", r.Error)
+				}
 			}
 		}
 	}

@@ -659,16 +659,18 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 	if pl.Github != nil && (pl.Github.Kriya || pl.Github.OwnLogin) {
 		bin := filepath.Join(filepath.Dir(pl.Tmp), "kriya-bin")
 		addr, key := "", ""
+		realGh := realGhPath(envMap(env)["PATH"], pl.Exe)
 		if pl.Github.Kriya {
 			if b, err := startGitCredBroker(pl); err == nil {
 				defer b.Close()
 				addr, key = b.addr(), b.key
+				b.setHelpers(gitCredHelpers(pl.Exe, pl.Github.OwnLogin, realGh))
 			} else {
 				guardLog(pl.Log, map[string]any{"event": "github.credential", "ok": false, "why": err.Error()})
 			}
 		}
 		if err := ghWrapperDir(bin, pl.Exe); err == nil {
-			env = gitCredJobEnv(env, pl.Exe, addr, key, bin, pl.Github.OwnLogin, realGhPath(envMap(env)["PATH"], pl.Exe))
+			env = gitCredJobEnv(env, pl.Exe, addr, key, bin, pl.Github.OwnLogin, realGh)
 		}
 	}
 	cmd, err := guardCommand(pl, argv, env)

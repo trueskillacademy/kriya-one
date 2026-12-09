@@ -400,15 +400,23 @@ export async function probeTerminal(force = false): Promise<{ login: string } | 
   try {
     const f = path.join(terminalHome(), '.config', 'gh', 'hosts.yml');
     let t = '';
-    try {
-      t = fs.readFileSync(f, 'utf8');
-    } catch (e) {
-      // The terminal's user's own file (0600, another user in the container): read as that user.
-      if ((e as NodeJS.ErrnoException).code !== 'EACCES' || !splitUser()) throw e;
+    if (splitUser()) {
+      // The terminal's user's own file, in a folder that user writes (GH2 review, dev.7): read AS that user, with a time
+      // and size limit, never by this server itself (it reads anything: a FIFO there would hang it, /dev/zero fill it).
       t = await new Promise<string>((res) => {
         const r = asSessionUser('/bin/cat', ['--', f], { PATH: SYSTEM_PATH });
         execFile(r.file, r.args, { env: r.env, timeout: 5_000, maxBuffer: 256 * 1024 }, (err, out) => res(err ? '' : String(out)));
       });
+    } else {
+      // One user (no container): our own file, but still only a plain file, opened without waiting.
+      const fd = fs.openSync(f, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+      try {
+        if (!fs.fstatSync(fd).isFile()) return terminalSeen;
+        const b = Buffer.alloc(64 * 1024);
+        t = b.subarray(0, fs.readSync(fd, b, 0, b.length, 0)).toString('utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
     }
     t = t.slice(0, 64 * 1024);
     const block = t.split(/^(?=\S)/m).find((b) => /^github\.com:/.test(b)) ?? '';

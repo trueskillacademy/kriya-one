@@ -72,7 +72,7 @@ type procView struct {
 // else than github.com through the jail's proxy (TLS checks off, another CA, another proxy). proxy: the jail's own
 // proxy URL ("" when the network isn't limited).
 func unsafeGitEnv(env map[string]string, proxy string) string {
-	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT"} {
+	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "SSLKEYLOGFILE"} {
 		if v, ok := env[k]; ok && v != "" && !(k == "GIT_TRACE_CURL" && falsy(v)) && !(k == "GIT_CURL_VERBOSE" && falsy(v)) {
 			return k + " is set"
 		}
@@ -94,6 +94,49 @@ func falsy(v string) bool {
 		return true
 	}
 	return false
+}
+
+// systemGhHelper: gh's helper after Kriya's in the image's /etc/gitconfig (docker/one.Dockerfile).
+const systemGhHelper = "!/usr/bin/gh auth git-credential"
+
+// credHelperRisk (GH2 review, dev.7): after a successful push git gives EVERY credential helper in its list for the
+// URL the token ("store"), so one the command added after Kriya's (-c credential.helper=…, GIT_CONFIG_*, ~/.gitconfig
+// or the repository's config after the system's) would get it. `lines`: `git config --get-regexp` lines (key value)
+// in git's order. The list is what follows the last reset that surely applies to https://github.com (credential.helper
+// or credential.https://github.com.helper set to ""); a helper for any other URL counts too (it may match). Kriya's
+// own (allowed[0]) must be first, the others among allowed[1:].
+func credHelperRisk(lines string, allowed []string) string {
+	var list []string
+	for _, l := range strings.Split(lines, "\n") {
+		k, v, _ := strings.Cut(strings.TrimRight(l, "\r"), " ")
+		kl := strings.ToLower(k)
+		if !strings.HasPrefix(kl, "credential.") || !strings.HasSuffix(kl, ".helper") {
+			continue
+		}
+		if v == "" {
+			if kl == "credential.helper" || kl == "credential.https://github.com.helper" {
+				list = list[:0]
+			}
+			continue
+		}
+		list = append(list, v)
+	}
+	if len(allowed) == 0 || len(list) == 0 || list[0] != allowed[0] {
+		return "Kriya's credential helper isn't git's first for github.com"
+	}
+	for _, h := range list[1:] {
+		ok := false
+		for _, a := range allowed[1:] {
+			ok = ok || h == a
+		}
+		if !ok {
+			if len(h) > 60 {
+				h = h[:60] + "…"
+			}
+			return "a credential helper of the command's own (" + h + ") would be given the token"
+		}
+	}
+	return ""
 }
 
 // unsafeGitConfig: `git config --get-regexp ^http\.` lines (key value) that would send the token elsewhere or show

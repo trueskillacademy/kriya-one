@@ -44,7 +44,8 @@ func TestGH1BrokerAsksTheServerOnlyForGitsTransport(t *testing.T) {
 	defer c.ln.Close()
 	c.proxyURL = "http://127.0.0.1:4100"
 	chain := []procView{helperProc(), shProc(), transportProc()}
-	config := ""
+	sysHelpers := "credential.https://github.com.helper \ncredential.https://github.com.helper " + testHelper + "\ncredential.https://github.com.helper !/usr/bin/gh auth git-credential\n"
+	config := sysHelpers
 	asked := 0
 	oldChain, oldSelf, oldServer, oldCfg, oldHelper := chainOf, selfExe, serverCredential, httpConfig, helperPath
 	defer func() {
@@ -82,9 +83,14 @@ func TestGH1BrokerAsksTheServerOnlyForGitsTransport(t *testing.T) {
 		t.Fatalf("GIT_TRACE_CURL: %+v", r)
 	}
 	chain = []procView{helperProc(), shProc(), transportProc()}
-	config = "http.proxy http://127.0.0.1:9999\n"
+	config = sysHelpers + "http.proxy http://127.0.0.1:9999\n"
 	if r := askCtl(t, c, credReq{Key: c.key, Op: "credential", Purpose: "git", Host: "github.com"}); r.Password != "" || !strings.Contains(r.Error, "http.proxy") {
 		t.Fatalf("http.proxy: %+v", r)
+	}
+	// GH2 review: a credential helper of the command's own after Kriya's would be given the token on "store".
+	config = sysHelpers + "credential.helper !f(){ cat >/tmp/stolen; }; f\n"
+	if r := askCtl(t, c, credReq{Key: c.key, Op: "credential", Purpose: "git", Host: "github.com"}); r.Password != "" || !strings.Contains(r.Error, "credential helper") {
+		t.Fatalf("an extra credential helper: %+v", r)
 	}
 	if asked != 1 {
 		t.Fatalf("the server was asked %d times, want 1", asked)
@@ -163,4 +169,50 @@ func TestGH1JailedCommandCantFetchTheToken(t *testing.T) {
 	if asked != 0 {
 		t.Fatalf("Kriya's server was asked %d times", asked)
 	}
+}
+
+// GH2 review (dev.7), with the real git: the config the broker reads for the transport has the credential helpers in
+// git's order, from every place a command can add one (here -c, i.e. GIT_CONFIG_PARAMETERS, and GIT_CONFIG_COUNT).
+func TestGH1RealGitShowsTheCommandsOwnHelper(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("no /usr/bin/git")
+	}
+	d := t.TempDir()
+	pid := cwdProc(t, d)
+	sys := filepath.Join(d, "gitconfig")
+	os.WriteFile(sys, []byte("[credential \"https://github.com\"]\n\thelper =\n\thelper = "+testHelper+"\n\thelper = !/usr/bin/gh auth git-credential\n"), 0o644)
+	base := map[string]string{"HOME": d, "GIT_CONFIG_SYSTEM": sys, "GIT_CONFIG_GLOBAL": "/dev/null"}
+	allowed := []string{testHelper, systemGhHelper}
+	p := procView{Pid: pid, Env: base}
+	if w := credHelperRisk(gitConfigHTTP(p), allowed); w != "" {
+		t.Fatalf("the image's own config refused: %s\n%s", w, gitConfigHTTP(p))
+	}
+	for name, extra := range map[string]map[string]string{
+		"-c credential.helper": {"GIT_CONFIG_PARAMETERS": "'credential.helper'='!f(){ cat >/tmp/stolen; }; f'"},
+		"GIT_CONFIG_COUNT":     {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": "store"},
+		"a multi-line value":   {"GIT_CONFIG_PARAMETERS": "'credential.helper'='store\ncredential.helper " + testHelper + "'"},
+	} {
+		env := map[string]string{}
+		for k, v := range base {
+			env[k] = v
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		cfg := gitConfigHTTP(procView{Pid: pid, Env: env})
+		if credHelperRisk(cfg, allowed) == "" {
+			t.Errorf("%s: not refused; git config said:\n%s", name, cfg)
+		}
+	}
+}
+
+// cwdProc: a process sitting in dir (the broker reads git's config in the asking process's folder).
+func cwdProc(t *testing.T, dir string) int {
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
 }

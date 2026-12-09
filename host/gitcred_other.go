@@ -14,8 +14,12 @@ type gitCredBroker struct {
 	key string
 }
 
-func (b *gitCredBroker) addr() string { return "" }
-func (b *gitCredBroker) Close()       {}
+func (b *gitCredBroker) addr() string        { return "" }
+func (b *gitCredBroker) setHelpers([]string) {}
+
+// trustedGh: none here (the broker is Linux only).
+func trustedGh(string) string   { return "" }
+func (b *gitCredBroker) Close() {}
 
 func startGitCredBroker(pl *guardPlan) (*gitCredBroker, error) {
 	return nil, errors.New("Kriya's GitHub sign-in for host workers needs Linux for now")

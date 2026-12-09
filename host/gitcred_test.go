@@ -162,3 +162,35 @@ func TestGH2HostOwnLoginUnhidesGhOnly(t *testing.T) {
 		t.Fatalf("policy %+v %v", p, err)
 	}
 }
+
+// GH2 review (dev.7): git gives every credential helper in its list the token after a push ("store"): only the guard's
+// own list (Kriya's first, then gh's with the machine switch) may be there for github.com.
+func TestGH2HostCredentialHelpersAfterKriyasAreRefused(t *testing.T) {
+	exe := "/opt/kriya-host/kriya-host"
+	allowed := gitCredHelpers(exe, true, "/usr/bin/gh")
+	guard := "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\ncredential.https://github.com.helper " + allowed[1] + "\n"
+	if w := credHelperRisk(guard, allowed); w != "" {
+		t.Fatalf("the guard's own list refused: %s", w)
+	}
+	if w := credHelperRisk("credential.helper osxkeychain\n"+guard, allowed); w != "" {
+		t.Fatalf("a helper before the guard's reset refused: %s", w)
+	}
+	if w := credHelperRisk("credential.https://github.com.helper \ncredential.https://github.com.helper "+allowed[0]+"\n", allowed); w != "" {
+		t.Fatalf("Kriya's alone refused: %s", w)
+	}
+	for name, cfg := range map[string]string{
+		"a helper after Kriya's":                     guard + "credential.helper !f(){ cat >/tmp/stolen; }; f\n",
+		"a reset for another site does not clear it": guard + "credential.helper store\ncredential.https://gitlab.com.helper \ncredential.helper " + allowed[0] + "\n",
+		"its own reset, Kriya's again, then its own": guard + "credential.helper \ncredential.helper " + allowed[0] + "\ncredential.helper cache\n",
+		"a helper for a longer github.com URL":       guard + "credential.https://github.com/asha-k.helper store\n",
+		"gh's without the switch":                    "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\ncredential.helper !/tmp/gh auth git-credential\n",
+		"nothing read":                               "",
+	} {
+		if credHelperRisk(cfg, allowed) == "" {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+	if w := unsafeGitEnv(map[string]string{"SSLKEYLOGFILE": "/tmp/k"}); w == "" {
+		t.Error("SSLKEYLOGFILE: not refused")
+	}
+}

@@ -18,8 +18,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -29,6 +31,25 @@ type gitCredBroker struct {
 	key   string
 	pl    *guardPlan
 	guard int
+	mu    sync.Mutex
+	// helpers: the credential helpers the guard gave the job for github.com, Kriya's first (gitCredHelpers).
+	helpers []string
+}
+
+// setHelpers: what gitCredJobEnv put in the job's git config (sandbox.go), before the job starts.
+func (b *gitCredBroker) setHelpers(h []string) {
+	b.mu.Lock()
+	b.helpers = append([]string(nil), h...)
+	b.mu.Unlock()
+}
+
+func (b *gitCredBroker) allowedHelpers() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.helpers) == 0 {
+		return []string{helperValue(credSelfExe())}
+	}
+	return append([]string(nil), b.helpers...)
 }
 
 func (b *gitCredBroker) addr() string { return b.ln.Addr().String() }
@@ -115,8 +136,12 @@ func (b *gitCredBroker) answer(c net.Conn, line []byte) credRes {
 		if w := unsafeGitEnv(t.Env); w != "" {
 			return refuse(w + " for this git command")
 		}
-		if w := unsafeGitConfig(credHTTPConfig(t)); w != "" {
+		cfg := credHTTPConfig(t)
+		if w := unsafeGitConfig(cfg); w != "" {
 			return refuse("git config " + w + " here")
+		}
+		if w := credHelperRisk(cfg, b.allowedHelpers()); w != "" {
+			return refuse(w)
 		}
 	}
 	r, status := askKriya(b.pl, purpose, op)
@@ -230,6 +255,19 @@ func procChain(pid, n int) []procView {
 }
 
 // rootOwned: a file root owns that no one else can change (git's transport: a job can't plant its own).
+// trustedGh (GH2 review, dev.7): the system's own gh (a root-owned program, not writable by others, in root's
+// folders), never one the job's PATH names: only it is given Kriya's token. "" when there is none.
+func trustedGh(self string) string {
+	for _, f := range []string{"/usr/bin/gh", "/usr/local/bin/gh", "/bin/gh"} {
+		r, err := filepath.EvalSymlinks(f)
+		if err != nil || r == self || !rootOwned(r) || !rootOwned(filepath.Dir(r)) {
+			continue
+		}
+		return f
+	}
+	return ""
+}
+
 func rootOwned(p string) bool {
 	var st syscall.Stat_t
 	if p == "" || syscall.Stat(p, &st) != nil {
@@ -257,12 +295,27 @@ func gitConfigHTTP(p procView) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, git, "-c", "safe.directory=*", "config", "--get-regexp", `^http\.`)
+	// http.*, a remote's own proxy, and (GH2 review) the credential helpers: NUL-separated, so a value's newline
+	// can't pass for another line (it is shown as \n).
+	cmd := exec.CommandContext(ctx, git, "-c", "safe.directory=*", "config", "-z", "--get-regexp", `^(http\.|remote\..*\.proxy$|credential\..*helper$)`)
 	cmd.Dir = cwd
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, _ := cmd.Output()
-	return string(out)
+	return configLines(out)
+}
+
+// configLines: `git config -z` records (key, newline, value, NUL) as "key value" lines, a value's newlines as \n.
+func configLines(z []byte) string {
+	var b strings.Builder
+	for _, rec := range strings.Split(string(z), "\x00") {
+		if rec == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(rec, "\n")
+		b.WriteString(k + " " + strings.ReplaceAll(v, "\n", `\n`) + "\n")
+	}
+	return b.String()
 }
 
 // askKriya: Kriya One, over this machine's link (its URL and key, from Kriya Host's own config, which the job can't

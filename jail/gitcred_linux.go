@@ -197,12 +197,27 @@ func gitConfigHTTP(p procView) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/git", "-c", "safe.directory=*", "config", "--get-regexp", `^http\.`)
+	// http.*, a remote's own proxy, and (GH2 review) the credential helpers: NUL-separated, so a value's newline
+	// can't pass for another line (it is shown as \n).
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", "-c", "safe.directory=*", "config", "-z", "--get-regexp", `^(http\.|remote\..*\.proxy$|credential\..*helper$)`)
 	cmd.Dir = cwd
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, _ := cmd.Output()
-	return string(out)
+	return configLines(out)
+}
+
+// configLines: `git config -z` records (key, newline, value, NUL) as "key value" lines, a value's newlines as \n.
+func configLines(z []byte) string {
+	var b strings.Builder
+	for _, rec := range strings.Split(string(z), "\x00") {
+		if rec == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(rec, "\n")
+		b.WriteString(k + " " + strings.ReplaceAll(v, "\n", `\n`) + "\n")
+	}
+	return b.String()
 }
 
 // serverCredential: Kriya's server, with the session's token (this process's own environment: the engine's).
@@ -274,8 +289,12 @@ func (c *ctlServer) credential(conn net.Conn, line []byte) credRes {
 		if w := unsafeGitEnv(transport.Env, c.proxyURL); w != "" {
 			return refuse(w + " for this git command")
 		}
-		if w := unsafeGitConfig(httpConfig(transport)); w != "" {
+		cfg := httpConfig(transport)
+		if w := unsafeGitConfig(cfg); w != "" {
 			return refuse("git config " + w + " here")
+		}
+		if w := credHelperRisk(cfg, []string{helperPath, systemGhHelper}); w != "" {
+			return refuse(w)
 		}
 	}
 	r, status := serverCredential(purpose)

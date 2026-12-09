@@ -150,3 +150,30 @@ func TestGH1GhOnlyAPICommandsGetTheSignIn(t *testing.T) {
 		t.Fatal("purpose gh from another link name must be refused")
 	}
 }
+
+// GH2 review (dev.7): after a successful push git gives EVERY credential helper in its list the token ("store"). A helper
+// the command adds after Kriya's (-c credential.helper=…, GIT_CONFIG_*, ~/.gitconfig, the repository's config after the
+// system's) would get it: refused, unless Kriya's is the first and the rest are the image's own.
+func TestGH1CredentialHelpersAfterKriyasAreRefused(t *testing.T) {
+	sys := "credential.https://github.com.helper \ncredential.https://github.com.helper " + testHelper + "\ncredential.https://github.com.helper !/usr/bin/gh auth git-credential\n"
+	allowed := []string{testHelper, systemGhHelper}
+	if w := credHelperRisk(sys, allowed); w != "" {
+		t.Fatalf("the image's own helpers refused: %s", w)
+	}
+	if w := credHelperRisk("credential.helper store\n"+sys, allowed); w != "" {
+		t.Fatalf("a helper before Kriya's reset (cleared by it) refused: %s", w)
+	}
+	for name, cfg := range map[string]string{
+		"a helper after Kriya's":                          sys + "credential.helper !f(){ cat >/tmp/stolen; }; f\n",
+		"a github.com helper after Kriya's":               sys + "credential.https://github.com.helper store\n",
+		"a reset for another site does not clear it":      sys + "credential.helper store\ncredential.https://gitlab.com.helper \ncredential.helper " + testHelper + "\n",
+		"its own reset, then Kriya's again, then its own": sys + "credential.helper \ncredential.helper " + testHelper + "\ncredential.helper cache\n",
+		"a helper for another URL (may match)":            sys + "credential.https://github.com/asha-k.helper store\n",
+		"no Kriya helper at all":                          "credential.helper store\n",
+		"nothing read":                                    "",
+	} {
+		if credHelperRisk(cfg, allowed) == "" {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+}

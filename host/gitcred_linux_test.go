@@ -157,12 +157,14 @@ func TestGH2HostGhWrapper(t *testing.T) {
 	os.MkdirAll(real, 0o755)
 	os.WriteFile(filepath.Join(real, "gh"), []byte("#!/bin/sh\n[ \"$GH_TOKEN\" = \""+gh2Tok+"\" ] && echo token=kriya || echo token=none\necho \"cfg=$GH_CONFIG_DIR\"\n"), 0o755)
 	path := []string{"PATH=" + r.bin + ":" + real + ":/usr/bin:/bin"}
+	// GH2 review (dev.7): a gh the job's PATH picks (this one is the job user's own file) never gets the token, and
+	// Kriya isn't even asked; it runs without it.
 	out, err := r.run(t, r.dir, "", path, filepath.Join(r.bin, "gh"), "api", "user")
-	if err != nil || !strings.Contains(out, "token=kriya") || !strings.Contains(out, "cfg=/nonexistent-kriya-gh") {
-		t.Fatalf("gh api user: %v %s", err, out)
+	if err != nil || !strings.Contains(out, "token=none") || !strings.Contains(out, "only the system") {
+		t.Fatalf("gh api user with the job's own gh: %v %s", err, out)
 	}
-	if r.kriya.n() != 1 || r.kriya.calls[0]["purpose"] != "gh" || r.kriya.calls[0]["job"] != "hw-gh2test" {
-		t.Fatalf("Kriya asked: %v", r.kriya.calls)
+	if r.kriya.n() != 0 {
+		t.Fatalf("Kriya asked for a gh of the job's own: %v", r.kriya.calls)
 	}
 	out, _ = r.run(t, r.dir, "", path, filepath.Join(r.bin, "gh"), "auth", "token")
 	if !strings.Contains(out, "token=none") {
@@ -172,8 +174,50 @@ func TestGH2HostGhWrapper(t *testing.T) {
 	if !strings.Contains(out, "token=none") {
 		t.Fatalf("the job's own GH_TOKEN should win: %s", out)
 	}
-	if r.kriya.n() != 1 {
+	if r.kriya.n() != 0 {
 		t.Fatalf("Kriya asked %d times", r.kriya.n())
+	}
+	if g := trustedGh(r.exe); g != "" && !rootOwned(g) {
+		t.Fatalf("trustedGh %s isn't root's", g)
+	}
+}
+
+// GH2 review (dev.7), with the real git: the config the broker reads for git's transport shows a credential helper the
+// job added after Kriya's (which git would give the token on "store"), from -c, GIT_CONFIG_* or ~/.gitconfig.
+func TestGH2HostRealGitShowsTheJobsOwnHelper(t *testing.T) {
+	if !rootOwned("/usr/bin/git") {
+		t.Skip("no root-owned /usr/bin/git")
+	}
+	d := t.TempDir()
+	pid := cwdProc(t, d)
+	exe := filepath.Join(d, "kriya-host")
+	allowed := gitCredHelpers(exe, false, "")
+	job := envMap(gitCredJobEnv([]string{"HOME=" + d, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1"}, exe, "127.0.0.1:1", "k", filepath.Join(d, "bin"), false, ""))
+	if w := credHelperRisk(gitConfigHTTP(procView{Pid: pid, Env: job}), allowed); w != "" {
+		t.Fatalf("the guard's own config refused: %s", w)
+	}
+	os.WriteFile(filepath.Join(d, ".gitconfig"), []byte("[credential]\n\thelper = store\n"), 0o644)
+	if w := credHelperRisk(gitConfigHTTP(procView{Pid: pid, Env: job}), allowed); w != "" {
+		t.Fatalf("a ~/.gitconfig helper (before the guard's reset) refused: %s", w)
+	}
+	for name, extra := range map[string]map[string]string{
+		"-c credential.helper":    {"GIT_CONFIG_PARAMETERS": "'credential.helper'='!f(){ cat >/tmp/stolen; }; f'"},
+		"one more GIT_CONFIG_KEY": {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_2": "credential.helper", "GIT_CONFIG_VALUE_2": "store"},
+	} {
+		env := map[string]string{}
+		for k, v := range job {
+			env[k] = v
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		cfg := gitConfigHTTP(procView{Pid: pid, Env: env})
+		if credHelperRisk(cfg, allowed) == "" {
+			t.Errorf("%s: not refused; git config said:\n%s", name, cfg)
+		}
+	}
+	if w := unsafeGitConfig(gitConfigHTTP(procView{Pid: pid, Env: map[string]string{"HOME": d, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_PARAMETERS": "'remote.origin.proxy'='http://127.0.0.1:8080'"}})); w == "" {
+		t.Error("remote.origin.proxy: not refused")
 	}
 }
 
@@ -219,4 +263,15 @@ func TestGH2HostRealPush(t *testing.T) {
 	b, _ := os.ReadFile(r.pl.Log)
 	r.noToken(t, "the guard log", string(b))
 	t.Logf("pushed through kriya-host git-credential; Kriya asked %d times (%v)", r.kriya.n(), r.kriya.calls)
+}
+
+// cwdProc: a process sitting in dir (the broker reads git's config in the asking process's folder).
+func cwdProc(t *testing.T, dir string) int {
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
 }

@@ -279,3 +279,39 @@ test('an organisation’s own GitHub App (its Client ID in Settings) instead of 
   await acct.signOut();
   assert.equal(acct.setOrgApp({ clientId: '' }).method, 'gh');
 });
+
+// GH2 review (dev.7): the terminal's hosts.yml is the assistant's user's file. In the container the server (upa, with
+// CAP_DAC_READ_SEARCH) read it itself, following whatever it was: a FIFO there hung the whole server (the GitHub card
+// asks on every view), a link to /dev/zero filled its memory. Now, when the sessions are another user, it is read as
+// that user (a stand-in sudo here), with a time and size limit.
+test('the terminal’s hosts.yml is read as the terminal’s user: a FIFO there can’t hang the server', { skip: process.platform === 'win32' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const sudoLog = path.join(ROOT, 'sudo.log');
+  const sudo = path.join(ROOT, 'sudo-standin');
+  fs.writeFileSync(sudo, `#!/bin/sh\necho "$@" >> ${JSON.stringify(sudoLog)}\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n`, { mode: 0o755 });
+  const saved = { U: process.env.UPA_SESSION_USER, S: process.env.UPA_SUDO_BIN };
+  process.env.UPA_SESSION_USER = 'kriya-test-terminal-user';
+  process.env.UPA_SUDO_BIN = sudo;
+  try {
+    fs.mkdirSync(path.dirname(terminalHosts), { recursive: true });
+    fs.writeFileSync(terminalHosts, `github.com:\n    oauth_token: ${TERM_TOKEN}\n    user: dev-term\n`, { mode: 0o600 });
+    assert.deepEqual(await acct.probeTerminal(true), { login: 'dev-term' });
+    assert.match(fs.readFileSync(sudoLog, 'utf8'), /-u kriya-test-terminal-user -- \/usr\/bin\/env .*\/bin\/cat -- \S+hosts\.yml/, 'read as the terminal’s user');
+    fs.rmSync(terminalHosts);
+    execFileSync('mkfifo', [terminalHosts]);
+    const t0 = Date.now();
+    let ticks = 0;
+    const tick = setInterval(() => ticks++, 100);
+    const seen = await acct.probeTerminal(true);
+    clearInterval(tick);
+    assert.equal(seen, null);
+    assert.ok(Date.now() - t0 < 8_000, 'answered in time');
+    assert.ok(ticks >= 3 || Date.now() - t0 < 300, `the event loop kept running (${ticks} ticks in ${Date.now() - t0} ms)`);
+  } finally {
+    fs.rmSync(terminalHosts, { force: true });
+    if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
+    else process.env.UPA_SESSION_USER = saved.U;
+    if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
+    else process.env.UPA_SUDO_BIN = saved.S;
+  }
+});
