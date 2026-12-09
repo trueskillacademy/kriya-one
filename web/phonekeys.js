@@ -14,6 +14,7 @@
 // The decisions are pure (test/phonekeys.test.ts); initPhoneKeys wires them to the page.
 
 import { layered, matchKey } from './clicker-map.js';
+import { keyCaptured } from './keycapture.js';
 
 export const PREF_KEY = 'upa.phoneKeys';
 export const HINT = '↑↓ PgUp/PgDn scroll the phone';
@@ -140,7 +141,7 @@ const typing = () => {
 export function initPhoneKeys(d) {
   deps = d;
   window.addEventListener('keydown', (e) => {
-    if (!e.isTrusted || !active()) return;
+    if (!e.isTrusted || !active() || keyCaptured(e.target)) return;
     const r = routeKey(e, {
       ...context(),
       typing: typing(),

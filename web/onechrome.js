@@ -13,6 +13,7 @@
 //   5 minutes and on a click; a dim "Quota –" with the reason as its tooltip when there is none.
 // Everything comes from GET /api/one/header (server/one.ts headerView).
 import { icon } from '/ui/icons.js';
+import { keyCaptured } from '/ui/keycapture.js';
 import { confirm } from '/ui/kit/kit.js';
 
 // ---------------------------------------------------------------- full screen
@@ -63,6 +64,7 @@ function wire() {
   matchMedia('(display-mode: fullscreen)').addEventListener?.('change', syncButtons);
   // F11 is the same switch as the button (the API's full screen, which Esc leaves too), not the browser's own one.
   addEventListener('keydown', (e) => {
+    if (keyCaptured(e.target)) return;
     if (e.key !== 'F11' || e.ctrlKey || e.altKey || e.metaKey || !canFullscreen() || (!document.fullscreenElement && matchMedia('(display-mode: fullscreen)').matches)) return;
     e.preventDefault();
     toggleFullscreen();

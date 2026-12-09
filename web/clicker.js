@@ -26,6 +26,7 @@
 // The map is kept in this browser.
 
 import { ACTION_IDS, boundKeys, cancelHintText, createGestures, layered, loadBindings, matchKey, matchMouse, resetBindings, saveBindings, SHARED_KEYS } from './clicker-map.js';
+import { exitKeyCapture, keyCaptured } from './keycapture.js';
 import { onScreen, panelShown } from './onscreen.js';
 import { isSpeaking, notePress, stopListening, stopSpeaking, voice } from './voice.js';
 import { panelFetch, trusted } from './panelauth.js';
@@ -174,7 +175,7 @@ function released(id) {
  * started it (F8, the composer's mic, the clicker) and whatever has the focus. True when it did.
  */
 function escCancel(e) {
-  if (e.type !== 'keydown' || e.key !== 'Escape' || e.altKey || e.ctrlKey || e.metaKey || voice.state === 'idle' || capture || !panelShown()) return false;
+  if (e.type !== 'keydown' || e.key !== 'Escape' || e.altKey || e.ctrlKey || e.metaKey || voice.state === 'idle' || capture || !panelShown() || keyCaptured(e.target)) return false;
   e.preventDefault();
   e.stopPropagation();
   if (!e.repeat) void stopListening(false);
@@ -193,6 +194,9 @@ function onKey(e) {
     if (m) released(m.id);
     return;
   }
+  // Key-capturing surfaces (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]) own every key: never blur
+  // xterm's empty helper textarea, intercept Tab / Enter / PageUp / PageDown / F8, or mark a clicker seen from them.
+  if (!e.fromBridge && !e.fromCanvas && keyCaptured(e.target)) return;
   const k = e.key;
   if (escCancel(e)) return;
   const m = matchKey(active(), e);
@@ -305,10 +309,12 @@ export function initClicker(h) {
   const rate = createRate();
   window.addEventListener('message', (e) => {
     const t = e.data?.upa;
+    if (t === 'keys-exit') return void (focusedCanvasFrame(e) && exitKeyCapture());
     if (t === 'clicker-hello') return void (canvasFrameOf(e) && e.source.postMessage({ upa: 'clicker-keys', ...currentCanvasKeys() }, '*'));
     if (t !== 'clicker-key') return;
     const d = cleanKeyMsg(e.data);
-    if (!d || !focusedCanvasFrame(e) || (!d.up && !rate())) return;
+    const srcFrame = d ? focusedCanvasFrame(e) : null;
+    if (!d || !srcFrame || keyCaptured(srcFrame) || (!d.up && !rate())) return;
     // The keyboard shortcuts first (web/shortcuts.js: Ctrl + ← / →, Alt + R, F8 …); keys with Ctrl / Alt / Meta are only theirs.
     const ev = { type: d.up ? 'keyup' : 'keydown', key: d.key, code: d.code, repeat: false, shiftKey: d.shiftKey, altKey: d.altKey, ctrlKey: d.ctrlKey, metaKey: d.metaKey, canUp: true, fromCanvas: true, preventDefault() {}, stopPropagation() {} };
     if (keyboardHook?.handle(ev) || d.ctrlKey || d.altKey || d.metaKey) return;
@@ -454,6 +460,11 @@ export function fromBridge(d, source = 'tv') {
   // source 'host': a Kriya Host clicker (clickerFromHost); its state is its own, not the TV bridge's.
   if (d.type === 'hello') return source === 'host' ? undefined : bridgeState('connected', { devices: Array.isArray(d.devices) ? d.devices : [], pointer: d.pointer, configured: !!d.configured });
   if (source !== 'host' && bridge.state !== 'connected') bridgeState('connected');
+  // While focus is inside a key-capturing surface (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]),
+  // forwarded clicker presses do not start voice, switch tabs, open review mode or otherwise steal from the surface
+  // (releases still pass so a gesture started beforehand finishes cleanly, and an active take can still be stopped).
+  const isRelease = (d.type === 'key' && !d.down) || d.type === 'action-up' || (d.type === 'action' && d.phase === 'up') || (d.type === 'button' && !d.down);
+  if (!capture && !isRelease && voice.state === 'idle' && keyCaptured()) return;
   if (!capture && ['action', 'action-up', 'key', 'button'].includes(d.type) && bridgeReviewScroll(d)) return;
   if (d.type === 'key' && typeof d.key === 'string') {
     const e = { type: d.down ? 'keydown' : 'keyup', key: d.key, code: typeof d.code === 'string' ? d.code : '', repeat: !!d.repeat, shiftKey: !!d.shift, ctrlKey: !!d.ctrl, altKey: !!d.alt, metaKey: !!d.meta, canUp: true, fromBridge: true, preventDefault: noop, stopPropagation: noop };

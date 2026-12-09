@@ -1,5 +1,6 @@
 // Input anywhere in the app (canvas pages included): it is screen time for the break reminders, and after two minutes
 // without any the panel takes the focus back, so the clicker's keys reach it again.
+import { isKeyCaptured } from '/ui/keycapture.js';
 import { voice } from '/ui/voice.js';
 import { h } from '/ui/app/dom.js';
 import { activityBeat } from '/ui/app/timers.js';
@@ -31,7 +32,7 @@ export function watchIdle() {
     // hasFocus() is also true while a canvas page has the focus; false means another app does, so leave it alone.
     if (Date.now() - lastInput < IDLE_MS || voice.state === 'rec' || !document.hasFocus()) return;
     const el = document.activeElement;
-    if (el === focusSink) return;
+    if (el === focusSink || isKeyCaptured(el)) return;
     if (el && el !== document.body) el.blur();
     focusSink.focus({ preventScroll: true });
   }, 5000);
