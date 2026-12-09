@@ -87,7 +87,7 @@ test('on start: the workflow is a skill now, next to the bundled ones; CLAUDE.md
   assert.ok(fs.existsSync(path.join(HOME, 'master', 'workflows', '.migrated', 'weekly-report.md')));
   assert.ok(!fs.existsSync(path.join(HOME, 'master', 'workflows', 'weekly-report.md')));
   assert.match(out, /skills: workflow weekly-report\.md → skills\/weekly-report\/SKILL\.md/);
-  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'weekly-report', 'write-a-skill']);
+  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'weekly-report', 'write-a-skill']);
   assert.match(claudeMd(), /^- weekly-report: Trigger: Fridays.* → skills\/weekly-report\/SKILL\.md$/m);
   assert.match(claudeMd(), /^## Memory and skills$/m);
   assert.doesNotMatch(claudeMd(), /## Memory and workflows/);
@@ -99,6 +99,7 @@ test('GET /api/one/skills: the list, and the state carries it', async () => {
   assert.deepEqual(r.skills.map((s: any) => [s.name, s.source, s.enabled, s.ok]), [
     ['audio-summary', 'bundled', true, true],
     ['canvas-app', 'bundled', true, true],
+    ['meeting-coach-pack', 'bundled', true, true],
     ['weekly-report', 'workflow-migrated', true, true],
     ['write-a-skill', 'bundled', true, true],
   ]);
@@ -107,7 +108,7 @@ test('GET /api/one/skills: the list, and the state carries it', async () => {
   assert.match(wr.updated, /^\d{4}-\d\d-\d\dT/);
   assert.equal(wr.path, 'skills/weekly-report/SKILL.md');
   const st = await ok('GET', '/api/one/state');
-  assert.equal(st.skills.count, 4);
+  assert.equal(st.skills.count, 5);
   assert.equal(st.skills.autolearn, true);
 });
 
@@ -123,12 +124,12 @@ test('changes need the panel token', async () => {
 test('off and on again: out of the plugin folder and the CLAUDE.md list, then back', async () => {
   const r = await ok('POST', '/api/one/skills/weekly-report/disable', {});
   assert.equal(r.skills.find((s: any) => s.name === 'weekly-report').enabled, false);
-  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'write-a-skill']);
+  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'write-a-skill']);
   assert.doesNotMatch(claudeMd(), /weekly-report/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, '.one', 'skills.json'), 'utf8')).disabled, ['weekly-report']);
   assert.equal(fs.statSync(path.join(HOME, '.one', 'skills.json')).mode & 0o777, 0o600, "the server's own file");
   await ok('POST', '/api/one/skills/weekly-report/enable', {});
-  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'weekly-report', 'write-a-skill']);
+  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'weekly-report', 'write-a-skill']);
   assert.match(claudeMd(), /^- weekly-report: /m);
   assert.equal((await call('POST', '/api/one/skills/nope/disable', {})).status, 404);
   assert.equal((await call('POST', '/api/one/skills/..%2Fmaster/disable', {})).status, 404);
@@ -145,9 +146,9 @@ test('autolearn off: CLAUDE.md says to use skills and not to write new ones', as
 
 test('delete: the folder, its link and its line go', async () => {
   const r = await ok('DELETE', '/api/one/skills/write-a-skill');
-  assert.deepEqual(r.skills.map((s: any) => s.name), ['audio-summary', 'canvas-app', 'weekly-report']);
+  assert.deepEqual(r.skills.map((s: any) => s.name), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'weekly-report']);
   assert.ok(!fs.existsSync(path.join(HOME, 'skills', 'write-a-skill')));
-  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'weekly-report']);
+  assert.deepEqual(linked(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'weekly-report']);
   assert.doesNotMatch(claudeMd(), /^- write-a-skill: /m);
   assert.equal((await call('DELETE', '/api/one/skills/write-a-skill')).status, 404);
 });

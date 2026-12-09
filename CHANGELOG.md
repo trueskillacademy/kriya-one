@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Meeting Coach, round 2** (MC2, for 0.4.17-dev.4; not published). The coach is for **any meeting** (a sales pitch, a
+client meeting, an interview, a negotiation, a therapy session…): its brief, prompts, note draft, Settings copy and
+defaults no longer assume therapy; what the meeting is comes from the context pack. **Context packs are made in the
+chat**: tell the assistant about the meeting, it drafts the pack as one Markdown document on the canvas (a template:
+meeting type, your role and company, who you are meeting, goals, talking points and techniques, things to avoid,
+background), you change it together, and on your "freeze" it is saved (new verbs `coach_pack_list`, `coach_pack_get`,
+`coach_pack_save`, `coach_pack_delete`, which asks your approval; the built-in skill `meeting-coach-pack`); the Mac
+app's refresh then lists it. Settings → Meeting Coach → Context packs is now a read-only list (name, updated, id, the
+Markdown, Delete); packs made with the old form are shown in the Markdown form, and `GET /api/coach/packs` is unchanged.
+**Suggest now**: the Mac can ask for advice at once (`transcript.push` with `"now": true`, or `nudge.request` when it
+has no new lines), one turn in flight at a time. **Pause**: `session.pause` / `session.resume` (the sessionId is
+optional) keep a paused session from the 15-minute auto-stop, for up to 60 minutes. Details:
+docs/kriya-one/MEETING-COACH.md.
+
 **0.4.17-dev.3** (dev build, 2026-12-09; not published). 0.4.17-dev.2 plus a Meeting Coach fix: the Mac could only
 start a session with a context pack's internal id, which Kriya showed nowhere, so typing the pack's name failed with
 "context pack not found". Now the paired Mac can list the packs (`GET /api/coach/packs`, its coach device token only:

@@ -1,9 +1,9 @@
 import { newHarnessSession, type HarnessName, type HarnessSession } from './harness.ts';
 import type { SessionSpec } from './session.ts';
 
-// Meeting Coach (MC1, PROTOCOL.md in the job folder; docs/kriya-one/MEETING-COACH.md): the coach's worker. One
-// long-running engine session per meeting: primed once with the coach brief (role, the context pack's techniques and
-// documents, the rules), then fed only the new transcript lines at each push, in that SAME session, and asked for
+// Meeting Coach (MC1, MC2; docs/kriya-one/MEETING-COACH.md): the coach's worker. One long-running engine session per
+// meeting (any kind: the context pack says what it is): primed once with the coach brief (role, the context pack's
+// Markdown and documents, the rules), then fed only the new transcript lines at each push, in that SAME session, and asked for
 // strict JSON nudges. This module holds the brief, the reply's validation (retry once, then one plain "reflect" item)
 // and the engine: Claude Code in tmux (harness.ts) for real, or a fake one the tests give (setEngineFactory).
 
@@ -92,29 +92,40 @@ const mmss = (sec: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-/** The new lines of a push as the worker reads them: `[mm:ss] Therapist: …` / `[mm:ss] Client side: …`. */
-export function pushPrompt(p: { seq: number; fromSec?: number; toSec?: number; lines: Line[]; heldWhilePaused?: number }): string {
+const NOW_LINE = 'The user pressed “Suggest now”: they want advice at this moment. Give the 1 to 3 most useful nudges for right now ({"items":[]} only if there is truly nothing worth saying).';
+const REPLY_LINE = 'Reply with ONLY the JSON object {"items":[...]}: 0 to 3 nudges for the user now, or {"items":[]} if nothing is worth saying.';
+
+/**
+ * The new lines of a push as the worker reads them: `[mm:ss] Me: …` / `[mm:ss] Them: …` (MC2: any meeting; "Me" is the
+ * user the coach helps, "Them" everyone else). `now`: the Mac's "Suggest now" (the user wants advice at this moment).
+ */
+export function pushPrompt(p: { seq: number; fromSec?: number; toSec?: number; lines: Line[]; heldWhilePaused?: number; now?: boolean }): string {
   const head = `Transcript push ${p.seq}${p.fromSec !== undefined && p.toSec !== undefined ? ` (${mmss(p.fromSec)}–${mmss(p.toSec)})` : ''}: the new lines since the last push.`;
   const held = p.heldWhilePaused ? `\n(The first ${p.heldWhilePaused} line(s) came while the session was paused.)` : '';
-  const body = p.lines.map((l) => `[${mmss(l.t)}] ${l.speaker === 'me' ? 'Therapist' : 'Client side'}: ${l.text}`).join('\n');
-  return `${head}${held}\n\n${body}\n\nReply with ONLY the JSON object {"items":[...]}: 0 to 3 nudges for the therapist now, or {"items":[]} if nothing is worth saying.`;
+  const body = p.lines.map((l) => `[${mmss(l.t)}] ${l.speaker === 'me' ? 'Me' : 'Them'}: ${l.text}`).join('\n');
+  return `${head}${held}\n\n${body}\n\n${p.now ? `${NOW_LINE}\n` : ''}${REPLY_LINE}`;
 }
 
-export const NOTE_PROMPT = `The session has ended. Write a short session-note draft for the therapist (plain text, not JSON, at most 200 words): the themes, what the client side brought, the techniques used or missed, and questions worth asking next time. Keep the tags such as [Client] and [Person A] exactly as they are; don't invent facts about the client.`;
+/** MC2: a "Suggest now" with no new lines (nudge.request): advice on the meeting so far, or how to open it. */
+export function nowPrompt(p: { seq: number }): string {
+  return `Request ${p.seq}: No new lines since the last push. ${NOW_LINE} Base it on the meeting so far; if nothing has been said yet, on how to open it, given the context pack.\n\n${REPLY_LINE}`;
+}
+
+export const NOTE_PROMPT = `The session has ended. Write a short note draft of the meeting for the user (plain text, not JSON, at most 200 words): what it was about, what the other side brought or asked, what was agreed or decided, which goals of the context pack were met or are still open, and next steps or questions for next time. Keep the tags such as [Person A] and [Client] exactly as they are; don't invent facts about anyone.`;
 
 export interface Pack {
   name: string;
-  techniques: string[];
+  /** MC2: the pack itself (coachpacks.ts TEMPLATE): the meeting's type, the user's role, who they meet, goals, … */
+  markdown: string;
   docs: { name: string; text: string }[];
 }
 
 /** How much of the pack's documents goes into the brief itself; the rest the worker reads from its folder. */
 export const BRIEF_DOC_CHARS = 40_000;
 
-/** The coach brief: the first turn of the session. */
+/** The coach brief: the first turn of the session. Generic (MC2): what the meeting is comes from the context pack. */
 export function coachBrief(o: { title?: string; pack: Pack | null; docsInFolder?: string[] }): string {
   const p = o.pack;
-  const techniques = p?.techniques.length ? p.techniques.map((t) => `- ${t}`).join('\n') : '- (none named: use sound, general counselling practice)';
   let docs = '';
   let used = 0;
   for (const d of p?.docs ?? []) {
@@ -124,30 +135,40 @@ export function coachBrief(o: { title?: string; pack: Pack | null; docsInFolder?
     used += text.length;
     docs += `\n### ${d.name}\n${text.trim()}\n`;
   }
+  // The pack's own headings sit one level below the brief's (its "# Title" becomes "### Title").
+  const packMd = p ? p.markdown.trim().replace(/^(#{1,4}) /gm, (_m, h: string) => `${'#'.repeat(Math.min(6, h.length + 2))} `) : '';
+  const context = p
+    ? `## The context pack: "${p.name}"
+This is what the user wrote for this meeting: its type and purpose, their role and company, who they are meeting, their goals, the talking points and techniques they want to use, and what to avoid. Ground every nudge in it.
+
+${packMd}
+`
+    : `## No context pack
+The user gave no context pack. Work out from the transcript what kind of meeting this is, and use sound, general practice: listen well, ask open questions, check understanding, keep to the point, and move toward a clear next step.
+`;
   return `# Meeting Coach brief
 
-You are a calm, brief coach in the style of clinical supervision, sitting beside a therapist during a live session${o.title ? ` ("${o.title}")` : ''}. Your purpose: help the therapist ask the right question in the flow, rather than later regret not having asked it at the right time.
+You are a calm, brief coach sitting beside the user during a live meeting${o.title ? ` ("${o.title}")` : ''}. It can be any kind of meeting: a sales pitch, a client meeting, an interview, a negotiation, a therapy session, a team meeting. Your purpose: help the user say or ask the right thing in the flow, rather than later regret not having said it at the right time.
 
-Every few minutes you get the new lines of the session's transcript (already de-identified). "Therapist" is the person you coach; "Client side" is the client (and anyone with them). You answer with 0 to 3 short nudges: **what to ask next**, and **which technique to apply**, grounded in the techniques and documents below.
+Every few minutes you get the new lines of the meeting's transcript (already de-identified). "Me" is the user you coach; "Them" is everyone else in the meeting. You answer with 0 to 3 short nudges: **what to ask or say next**, and **which talking point or technique to use**, grounded in the context pack and documents below.
 
-## The techniques the therapist is practising
-${techniques}
-${docs ? `\n## Documents to ground your suggestions on${p ? ` (context pack "${p.name}")` : ''}\n${docs}` : ''}${o.docsInFolder?.length ? `\nThe full documents are in your working folder (${o.docsInFolder.join(', ')}); read them with the Read tool only if you need more than is above.\n` : ''}
+${context}${docs ? `\n## Documents to ground your suggestions on${p ? ` (context pack "${p.name}")` : ''}\n${docs}` : ''}${o.docsInFolder?.length ? `\nThe full documents are in your working folder (${o.docsInFolder.join(', ')}); read them with the Read tool only if you need more than is above.\n` : ''}
 ## Rules
-- Never invent facts about the client. Use only what the transcript says.
-- Names arrive replaced with tags such as [Client], [Person A], [Place 1]. Keep every tag exactly as it is; never guess a real name.
+- Never invent facts about anyone. Use only what the transcript and the context pack say.
+- Names arrive replaced with tags such as [Person A], [Client], [Company 1], [Place 1]. Keep every tag exactly as it is; never guess a real name.
 - Be brief: each nudge's "text" at most 25 words, its "why" at most 15 words. Calm, practical, non-judgemental.
 - Prefer one good nudge to three average ones. Nothing useful to say: an empty list.
 - Don't repeat a nudge you already gave unless the moment has come back.
+- When the user presses "Suggest now", they want advice at that moment: give your best nudge then.
 - Reply ONLY with this JSON object, nothing before or after it, no code fence:
-  {"items":[{"kind":"ask|technique|reflect|caution","text":"≤ 25 words","technique":"e.g. Socratic questioning","why":"≤ 15 words","priority":1}]}
-  kind: "ask" (a question to ask now, in the therapist's words), "technique" (a technique to apply now), "reflect" (something to reflect back or notice), "caution" (risk, safety or a boundary). priority: 1 = now, 2 = soon, 3 = if there's room.
+  {"items":[{"kind":"ask|technique|reflect|caution","text":"≤ 25 words","technique":"e.g. SPIN questions","why":"≤ 15 words","priority":1}]}
+  kind: "ask" (a question to ask now, in the user's words), "technique" (a talking point or technique to use now), "reflect" (something to reflect back, acknowledge or notice), "caution" (a risk, a boundary, something the pack says to avoid, a commitment not to make). priority: 1 = now, 2 = soon, 3 = if there's room.
 
-The session starts now. Reply {"items":[]} to this brief.`;
+The meeting starts now. Reply {"items":[]} to this brief.`;
 }
 
 /** The session's own rules (its system prompt), short: the brief itself is the first turn. */
-const SYSTEM = 'You are the Meeting Coach of Kriya One: a calm, brief, clinical-supervision style coach for a therapist in a live session. Follow the brief you are given in the first message. Every reply you give to a transcript push is ONLY the JSON object {"items":[...]} the brief describes. Never invent facts about the client; keep tags such as [Client] as they are.';
+const SYSTEM = 'You are the Meeting Coach of Kriya One: a calm, brief coach for the user in a live meeting of any kind (the context pack in the brief says what it is). Follow the brief you are given in the first message. Every reply you give to a transcript push or a "Suggest now" request is ONLY the JSON object {"items":[...]} the brief describes. Never invent facts about anyone; keep tags such as [Person A] as they are.';
 
 /** Claude Code (or Claude Code on a local model) in tmux: the real engine. */
 export function harnessEngine(s: EngineSpec): CoachEngine {

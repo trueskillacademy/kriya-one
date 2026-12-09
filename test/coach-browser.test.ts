@@ -10,7 +10,8 @@ import { freePort, tmpDir } from './harness.ts';
 
 // MC1 in a real Chromium: Settings → Meeting Coach. Pair a Mac shows a 6-digit code and the address; a Mac that pairs
 // with it shows up in Paired Macs by itself (the card polls) and the code box goes; Revoke asks first and removes it;
-// Context packs: a new pack (name, techniques one per line), a Markdown document added, shown with its techniques.
+// Context packs (MC2): a read-only list (made in the chat): name, updated, id, the Markdown (a pack made with the old
+// Settings form shows migrated), Delete asks first; nothing to edit here.
 // Light and dark (SCREENSHOT_DIR: the screenshots).
 
 const skip = needsChromium;
@@ -30,6 +31,7 @@ describe('Settings → Meeting Coach', { skip }, () => {
   let out = '';
   let cookie = '';
   let browser: Browser;
+  const LEGACY_ID = 'pec2e4b03';
 
   const navigate = (p: string): Promise<string> =>
     new Promise((resolve, reject) =>
@@ -55,6 +57,11 @@ describe('Settings → Meeting Coach', { skip }, () => {
     const CLAUDE_DIR = path.join(ROOT, 'claude');
     fs.writeFileSync(FAKE, `#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('2.1.302 (Claude Code)'); process.exit(0); }\nsetInterval(() => {}, 1000);\n`, { mode: 0o755 });
     fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+    // A context pack made with the 0.4.17-dev.3 Settings form (techniques + a document), before this version.
+    const pk = path.join(HOME, '.one', 'coach', 'packs', LEGACY_ID);
+    fs.mkdirSync(pk, { recursive: true });
+    fs.writeFileSync(path.join(pk, 'pack.json'), JSON.stringify({ id: LEGACY_ID, name: 'practice space test', techniques: ['Socratic questioning', 'Reflective listening'], docs: [{ id: 'd12345678', name: 'techniques.md', type: 'md', size: 40, chars: 40, addedAt: '2026-12-09T02:31:07.412Z' }], createdAt: '2026-12-09T02:31:07.412Z', updatedAt: '2026-12-09T02:31:07.412Z' }));
+    fs.writeFileSync(path.join(pk, 'd12345678.txt.extracted'), 'Socratic questioning: guided questions.');
     const env: NodeJS.ProcessEnv = { ...process.env, KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_PORT: String(PORT), UPA_CANVAS_PORT: String(PORT + 1), UPA_NO_AGENTS: '1', UPA_TOOLS: 'none', UPA_CLAUDE_BIN: FAKE, CLAUDE_CONFIG_DIR: CLAUDE_DIR, UPA_TMUX_SOCKET: SOCKET };
     for (const k of ['UPA_MASTER_HARNESS', 'UPA_MASTER_HARNESS_MODEL', 'UPA_MASTER_MODEL', 'UPA_PASSWORD', 'UPA_SECRETS_FILE', 'UPA_SERVICES_FILE', 'UPA_AGENT_NAME', 'UPA_ASR_URL', 'UPA_TTS_URL', 'UPA_LAUNCHPAD_URL', 'UPA_LAUNCHPAD_TOKEN']) delete env[k];
     server = spawn('node', [path.join(import.meta.dirname, '..', 'server', 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -76,7 +83,7 @@ describe('Settings → Meeting Coach', { skip }, () => {
     fs.rmSync(ROOT, { recursive: true, force: true });
   });
 
-  test('pair a Mac, see it listed, revoke it; make a context pack with a document (light and dark)', { timeout: 120_000 }, async () => {
+  test('pair a Mac, see it listed, revoke it; context packs read-only, an old pack in its Markdown form (light and dark)', { timeout: 120_000 }, async () => {
     const errors: string[] = [];
     for (const scheme of ['light', 'dark'] as const) {
       const ctx = await browser.newContext({ viewport: { width: 1100, height: 1100 }, colorScheme: scheme });
@@ -100,29 +107,37 @@ describe('Settings → Meeting Coach', { skip }, () => {
       await p.waitForSelector(`#coach [data-coach-device] >> text=Mangala's MacBook (${scheme})`, { timeout: 10_000 });
       await p.waitForSelector('#coach .coach-code', { state: 'detached' });
       assert.match((await p.textContent('#coach .msg'))!, /is paired/);
-      // A context pack.
-      await p.waitForSelector('#coach-packs [data-act=new-pack]');
-      await p.click('#coach-packs [data-act=new-pack]');
-      await p.fill('#coach-packs [name=pack-name]', `Practice techniques ${scheme}`);
-      await p.fill('#coach-packs [name=pack-techniques]', 'Socratic questioning\nReflective listening\nScaling questions\nException questions\nMotivational interviewing OARS');
-      await p.click('#coach-packs .coach-packform button.primary');
-      const row = p.locator(`#coach-packs [data-pack]`, { hasText: `Practice techniques ${scheme}` });
+      // MC2: context packs are made in the chat; Settings lists them read-only (name, updated, id, the Markdown, delete).
+      // The pack written before the server started (the Settings form's old shape) shows in its Markdown form.
+      await p.waitForSelector('#coach-packs [data-pack]');
+      assert.equal(await p.locator('#coach-packs [data-act=new-pack], #coach-packs [data-act=edit], #coach-packs [data-act=add-doc], #coach-packs form, #coach-packs textarea').count(), 0, 'no editing in Settings');
+      assert.match((await p.textContent('#coach-packs [data-coach-packs-hint]'))!, /ask the assistant to make or change a pack/i);
+      const row = p.locator(`#coach-packs [data-pack="${LEGACY_ID}"]`);
       await row.waitFor();
-      const [chooser] = await Promise.all([p.waitForEvent('filechooser'), row.locator('[data-act=add-doc]').click()]);
-      await chooser.setFiles({ name: 'techniques.md', mimeType: 'text/markdown', buffer: Buffer.from('# Techniques\n\nSocratic questioning: guided questions that help the client examine their own beliefs.\n') });
-      await row.locator('.coach-docs >> text=techniques.md').waitFor();
-      assert.equal(await row.locator('.coach-tags .pill').count(), 5);
-      // 0.4.17-dev.3: the pack's id, small, with a Copy button (the Mac's "Context pack" box takes it).
-      const packId = (await row.getAttribute('data-pack'))!;
-      assert.match(packId, /^p[a-f0-9]{8}$/);
-      assert.equal((await row.locator('[data-pack-id]').textContent())?.trim(), packId);
+      assert.match((await row.textContent())!, /practice space test/);
+      assert.match((await row.locator('[data-pack-updated]').textContent())!, /Updated/);
+      assert.equal((await row.locator('[data-pack-id]').textContent())?.trim(), LEGACY_ID);
       assert.equal(await row.locator('[data-act=copy-pack-id]').count(), 1);
+      await row.locator('[data-act=view-pack]').click();
+      const md = row.locator('[data-pack-markdown]');
+      await md.waitFor();
+      const text = (await md.textContent())!;
+      assert.match(text, /^# practice space test/);
+      assert.match(text, /## Talking points and techniques\n- Socratic questioning\n- Reflective listening/);
+      assert.match(text, /- techniques\.md \(attached\)/);
+      await shot(p, `MC2-coach-packs-${scheme}.png`, '#coach-packs');
       // The whole page again, without the toasts.
       await p.reload();
       await p.waitForSelector('#coach [data-coach-device]');
-      await p.waitForSelector('#coach-packs .coach-docs');
-      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `MC1-coach-settings-${scheme}.png`), fullPage: true });
-      await shot(p, `MC1-coach-packs-${scheme}.png`, '#coach-packs');
+      await p.waitForSelector('#coach-packs [data-pack]');
+      if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `MC2-coach-settings-${scheme}.png`), fullPage: true });
+      if (scheme === 'dark') {
+        // Delete: asks first, then it is gone (the only change Settings makes to a pack).
+        await p.locator(`#coach-packs [data-pack="${LEGACY_ID}"] [data-act=delete-pack]`).click();
+        await p.locator('dialog button:has-text("Delete"), .kit-dialog button:has-text("Delete")').last().click();
+        await p.waitForSelector(`#coach-packs [data-pack="${LEGACY_ID}"]`, { state: 'detached', timeout: 10_000 });
+        assert.equal(fs.existsSync(path.join(HOME, '.one', 'coach', 'packs', LEGACY_ID)), false);
+      }
       // Revoke: asks first, then the Mac is gone.
       await p.locator('#coach [data-coach-device] [data-act=revoke]').first().click();
       await p.locator('dialog button:has-text("Revoke"), .kit-dialog button:has-text("Revoke")').last().click();

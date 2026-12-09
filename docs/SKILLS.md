@@ -84,7 +84,9 @@ skill back in. The memory browser refuses links planted in a skill folder.
   line per workflow. Nothing new is written to `workflows/` (`paths.workflows` stays for the guard and old installs).
 - `templates/skills/` ships `write-a-skill` (the format, with an example), `audio-summary` (content to an audio
   file with `render_audio`) and `canvas-app` (a canvas app with a backend: `start.sh` on `$PORT`, `$APP_DATA`,
-  relative fetches, `canvas_check` before saying it is done). Each is copied in once when missing;
+  relative fetches, `canvas_check` before saying it is done), and `meeting-coach-pack` (Kriya One: a Meeting Coach
+  context pack drafted on the canvas with the user and saved on their word, `coach_pack_save`). Each is copied in once
+  when missing;
   one the user deleted stays deleted (`state/skills-bundled.json`).
 - On an update (0.4.16+), a bundled skill whose copy is still exactly one Kriya shipped (its fingerprint, recorded in
   `state/skills-bundled.json`; for older installs `SHIPPED_BUNDLED` in `server/skills.ts`) is replaced with the new

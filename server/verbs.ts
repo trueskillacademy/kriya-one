@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import * as audioRender from './audiorender.ts';
 import { AUTOMATION_VERBS } from './automationverbs.ts';
+import { PackError } from './coachpacks.ts';
+import { COACH_VERBS } from './coachverbs.ts';
 import { MAIL_VERBS } from './mailbox.ts';
 import { PHONE_VERBS } from './phonelink.ts';
 import { PHONE_ACTION_VERBS } from './phoneaction.ts';
@@ -932,6 +934,8 @@ export const VERBS: Record<string, Verb> = {
   // Automations (automations.ts): automation_create / list / update / pause / resume / run_now / delete / history,
   // and automation_approval for a run's worker.
   ...AUTOMATION_VERBS,
+  // MC2: the Meeting Coach's context packs, authored in the chat (coachverbs.ts; master only, Kriya One only).
+  ...COACH_VERBS,
   // The prompt-injection guard (guard.ts, guardverbs.ts): untrusted_wrap, digest_untrusted, outward_check, url_check, guard_tool_event.
   ...GUARD_VERBS,
   // The Gmail tool's mailbox (mailbox.ts): tools only; the app password stays in this server.
@@ -1081,7 +1085,7 @@ export async function callVerb(name: string, args: unknown, caller: Caller, via:
   } catch (e) {
     if (e instanceof VerbError) throw e;
     if (e instanceof canvas.CanvasError || e instanceof workers.WorkerError || e instanceof watchdog.WatchdogError) throw new VerbError(e.message);
-    if (e instanceof vscode.VsCodeError) throw new VerbError(e.message, e.status);
+    if (e instanceof vscode.VsCodeError || e instanceof PackError) throw new VerbError(e.message, e.status);
     if (e instanceof hostWorkers.HostWorkerError || e instanceof oneSettingsVerbs.SettingsError || e instanceof DeskError || e instanceof WorkError || e instanceof AutomationError || e instanceof guard.GuardError || e instanceof fileLinks.FileLinkError || e instanceof audioRender.AudioError) throw new VerbError(e.message, e.status);
     throw e;
   } finally {

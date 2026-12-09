@@ -15,6 +15,7 @@ import { tmpDir } from './harness.ts';
 const HOME = tmpDir('coach-');
 process.env.UPA_HOME = HOME;
 process.env.KRIYA_COACH_AUTH_MS = '300';
+process.env.KRIYA_MODE = 'one'; // MC2: the coach_pack_* verbs are Kriya One's
 const OWN = path.join(HOME, '.one');
 fs.mkdirSync(OWN, { recursive: true });
 const io = {
@@ -33,6 +34,8 @@ store.load();
 const coach = await import('../server/coach.ts');
 const cw = await import('../server/coachworker.ts');
 const packs = await import('../server/coachpacks.ts');
+const { callVerb, VERBS, verbsFor } = await import('../server/verbs.ts');
+const canvas = await import('../server/canvas.ts');
 
 // ---- the fake engine: answers from a script, records every prompt ----
 type Fake = { brief: string; prompts: string[]; stopped: boolean; name: string; model: string; effort: string };
@@ -243,8 +246,10 @@ test('the full session flow with a fake worker: one engine for the whole session
   const eng = engines.at(-1)!;
   assert.equal(eng.name, `w-${ready.workerId}`, 'the session is the Workers list worker');
   assert.deepEqual([eng.model, eng.effort], ['haiku', 'medium']);
-  assert.match(eng.brief, /clinical supervision/);
-  assert.match(eng.brief, /Never invent facts about the client/);
+  // MC2: generic, any meeting; no therapy wording unless a pack says so.
+  assert.match(eng.brief, /any kind of meeting/);
+  assert.doesNotMatch(eng.brief.replace('a therapy session', ''), /therap|clinical|counsell/i);
+  assert.match(eng.brief, /Never invent facts about anyone/);
   assert.match(eng.brief, /\[Client\]/);
   assert.match(eng.brief, /Reply ONLY with this JSON/);
   // In the Workers list, labelled Meeting Coach.
@@ -264,8 +269,9 @@ test('the full session flow with a fake worker: one engine for the whole session
   assert.equal(engines.at(-1), eng, 'one engine for every push (the same session kept alive)');
   assert.equal(eng.prompts.length, 3);
   assert.match(eng.prompts[1]!, /Transcript push 2 \(02:00–04:00\)/);
-  assert.match(eng.prompts[1]!, /\[00:20\] Client side: \[Client\] says line 2/);
-  assert.match(eng.prompts[1]!, /\[00:25\] Therapist: therapist line 2/);
+  assert.match(eng.prompts[1]!, /\[00:20\] Them: \[Client\] says line 2/);
+  assert.match(eng.prompts[1]!, /\[00:25\] Me: therapist line 2/);
+  assert.doesNotMatch(eng.prompts[1]!, /Therapist:|Client side:/);
   assert.ok(!eng.prompts[1]!.includes('line 1'), 'only the new lines: the session keeps the history');
 
   c.send({ type: 'session.stop', sessionId: id });
@@ -725,4 +731,310 @@ test('init leaves the store alone (one.init runs before store.load); main.ts sto
   } finally {
     store.state.workers.splice(store.state.workers.indexOf(w), 1);
   }
+});
+
+// ---------------------------------------------------------------- MC2 (0.4.17-dev.4)
+
+const master = { session: 'master', role: 'master', workerId: null } as const;
+const workerCaller = { session: 'w-1', role: 'worker', workerId: 'w1' } as const;
+const verb = (name: string, args: Record<string, unknown> = {}) => callVerb(name, args, master as any, 'mcp') as Promise<any>;
+const PACK_VERBS = ['coach_pack_list', 'coach_pack_get', 'coach_pack_save', 'coach_pack_delete'];
+const SALES_MD = `# Acme renewal pitch
+
+**Meeting type:** Sales pitch
+
+## My role and company
+I am the account lead at Northwind Analytics; we sell forecasting dashboards.
+
+## Who I'm meeting
+[Person A], head of operations at [Company 1], and their analyst.
+
+## Goals for this meeting
+- Renew for two years
+- Get a pilot for the new inventory module
+
+## Talking points and techniques
+- Open with last quarter's forecast accuracy
+- SPIN questions: situation, problem, implication, need-payoff
+- Anchor on value before price
+
+## Things to avoid
+- Discounting before they name a budget
+- Talking about the old outage unless they bring it up
+
+## Background
+They grew 30% this year; procurement wants three quotes.
+`;
+
+test('MC2: the brief, the prompts and the note work for any meeting; therapy is only one example; the pack says what the meeting is', () => {
+  const plain = cw.coachBrief({ title: 'Weekly sync', pack: null });
+  assert.match(plain, /any kind of meeting/);
+  assert.match(plain, /sales pitch/i);
+  assert.match(plain, /interview/i);
+  assert.match(plain, /negotiation/i);
+  assert.match(plain, /No context pack/);
+  assert.doesNotMatch(plain.replace('a therapy session', '').replace('a client meeting', '').replace('[Client]', ''), /therap|clinical|counsell|client/i, 'therapy only as one example');
+  // De-identification and privacy rules stay.
+  assert.match(plain, /Names arrive replaced with tags such as \[Person A\]/);
+  assert.match(plain, /Keep every tag exactly as it is/);
+  assert.match(plain, /Never invent facts about anyone/);
+  const withPack = cw.coachBrief({ title: 'Renewal', pack: { name: 'Acme renewal pitch', markdown: SALES_MD, docs: [] } });
+  assert.match(withPack, /## The context pack: "Acme renewal pitch"/);
+  assert.match(withPack, /\*\*Meeting type:\*\* Sales pitch/);
+  assert.match(withPack, /Discounting before they name a budget/);
+  const pp = cw.pushPrompt({ seq: 3, lines: [{ t: 1, speaker: 'me', text: 'hello' }, { t: 2, speaker: 'them', text: 'hi' }] });
+  assert.match(pp, /\[00:01\] Me: hello\n\[00:02\] Them: hi/);
+  assert.doesNotMatch((pp + cw.NOTE_PROMPT).replace('[Client]', ''), /therap|client/i);
+  assert.match(cw.NOTE_PROMPT, /^The session has ended\./);
+  assert.match(cw.NOTE_PROMPT, /next steps/);
+  // "Suggest now": the user wants advice at this moment.
+  assert.match(cw.pushPrompt({ seq: 4, lines: [{ t: 3, speaker: 'them', text: 'so what is the price?' }], now: true }), /pressed “Suggest now”: they want advice at this moment/);
+  const req = cw.nowPrompt({ seq: 5 });
+  assert.match(req, /No new lines/);
+  assert.match(req, /want advice at this moment/);
+  assert.match(req, /Reply with ONLY the JSON object/);
+});
+
+test('MC2 packs: one Markdown document with a name; the template; versions; the counts the Mac sees are derived', () => {
+  for (const h of ['**Meeting type:**', "## My role and company", "## Who I'm meeting", '## Goals for this meeting', '## Talking points and techniques', '## Things to avoid', '## Background']) assert.ok(packs.TEMPLATE.includes(h), `the template has ${h}`);
+  const a = packs.save({ name: 'Acme renewal pitch', markdown: SALES_MD });
+  assert.equal(a.created, true);
+  assert.equal(a.version, 1);
+  assert.match(a.id, /^p[a-f0-9]{8}$/);
+  const g = packs.get(a.id);
+  assert.equal(g.markdown, SALES_MD);
+  assert.equal(g.meetingType, 'Sales pitch');
+  assert.deepEqual(packs.summaries().find((s) => s.id === a.id), { id: a.id, name: 'Acme renewal pitch', techniques: 3, documents: 0, updatedAt: g.updatedAt });
+  // The same name again (any case): a new version of the same pack, the old one kept.
+  const b = packs.save({ name: 'ACME renewal pitch ', markdown: SALES_MD.replace('Renew for two years', 'Renew for three years'), docs: [{ name: 'pricing notes', text: 'List price 40k; floor 34k.' }] });
+  assert.deepEqual([b.id, b.created, b.version], [a.id, false, 2]);
+  assert.equal(packs.get('acme renewal pitch').markdown.includes('three years'), true, 'get takes the name too');
+  assert.equal(packs.get(a.id).versions, 1, 'one older version kept');
+  assert.deepEqual(packs.get(a.id).documents.map((d) => [d.name, d.chars]), [['pricing notes.md', 26]]);
+  // By id with a new name: renamed, the documents kept unless dropped.
+  const c = packs.save({ id: a.id, name: 'Acme renewal', markdown: SALES_MD, dropDocs: ['pricing notes.md'] });
+  assert.deepEqual([c.id, c.version, c.name, c.documents], [a.id, 3, 'Acme renewal', 0]);
+  assert.throws(() => packs.save({ name: ' ', markdown: SALES_MD }), /name/);
+  assert.throws(() => packs.save({ name: 'x', markdown: '  ' }), /Markdown/);
+  assert.throws(() => packs.save({ name: 'x', markdown: 'y'.repeat(packs.MARKDOWN_MAX + 1) }), /at most/);
+  assert.throws(() => packs.save({ id: 'pdeadbeef', name: 'x', markdown: 'y' }), /no such context pack/);
+  packs.remove(a.id);
+});
+
+test('MC2 migration: a pack made in Settings (techniques + documents) is rendered into the Markdown form, once, on disk', async () => {
+  const root = path.join(OWN, 'coach', 'packs');
+  const id = 'p01d01d00';
+  fs.mkdirSync(path.join(root, id), { recursive: true });
+  fs.writeFileSync(path.join(root, id, 'pack.json'), JSON.stringify({ id, name: 'practice space test', techniques: ['Socratic questioning', 'Scaling questions'], docs: [{ id: 'd00000001', name: 'oars.md', type: 'md', size: 10, chars: 10, addedAt: '2026-12-08T10:00:00.000Z' }], createdAt: '2026-12-08T10:00:00.000Z', updatedAt: '2026-12-08T10:00:00.000Z' }));
+  fs.writeFileSync(path.join(root, id, 'd00000001.txt.extracted'), 'OARS text');
+  packs.migrateAll();
+  const onDisk = JSON.parse(fs.readFileSync(path.join(root, id, 'pack.json'), 'utf8'));
+  assert.equal(onDisk.version, 1);
+  assert.match(onDisk.markdown, /^# practice space test\n/);
+  assert.match(onDisk.markdown, /## Talking points and techniques\n- Socratic questioning\n- Scaling questions\n/);
+  assert.match(onDisk.markdown, /## Background\n- oars\.md \(attached\)/);
+  assert.equal(onDisk.updatedAt, '2026-12-08T10:00:00.000Z', 'a migration is not an edit');
+  // The Mac's list: the same contract (counts derived).
+  const d = await paired('Migrated Mac');
+  const list = (await (await fetch(`${BASE}/api/coach/packs`, { headers: { authorization: `Bearer ${d.token}` } })).json()) as any;
+  assert.deepEqual(list.packs.find((p: any) => p.id === id), { id, name: 'practice space test', techniques: 2, documents: 1, updatedAt: '2026-12-08T10:00:00.000Z' });
+  // The worker gets the Markdown and the document's text.
+  const w = packs.packFor(id);
+  assert.match(w.markdown, /- Scaling questions/);
+  assert.deepEqual(w.docs, [{ name: 'oars.md', text: 'OARS text' }]);
+  packs.remove(id);
+});
+
+test('MC2 verbs: coach_pack_list / get / save / delete are the master’s, in Kriya One; save needs no approval; delete asks', async () => {
+  await removeAllPacks();
+  for (const v of PACK_VERBS) {
+    assert.deepEqual(VERBS[v]!.roles, ['master'], v);
+    assert.equal(VERBS[v]!.enabled?.(), true, v);
+    await assert.rejects(callVerb(v, { id: 'x', name: 'x', markdown: 'x' }, workerCaller as any, 'mcp'), /isn't available to a worker/);
+    assert.ok(!verbsFor('worker').some(([n]) => n === v), `${v} not listed for a worker`);
+  }
+  assert.match(VERBS.coach_pack_save!.description, /freeze/i);
+  const s = await verb('coach_pack_save', { name: 'Acme renewal pitch', markdown: SALES_MD, docs: [{ name: 'notes.txt', text: 'They want SSO.' }] });
+  assert.deepEqual([s.ok, s.created, s.version, s.documents], [true, true, 1, 1]);
+  assert.match(s.note, /refresh/i, 'tells the assistant to tell the user to press refresh in the Mac app');
+  assert.equal(store.state.approvals.filter((a) => a.status === 'pending').length, 0, 'no approval for a save');
+  const l = await verb('coach_pack_list');
+  assert.deepEqual(l.packs.map((p: any) => [p.id, p.name, p.meetingType, p.version, p.documents]), [[s.id, 'Acme renewal pitch', 'Sales pitch', 1, 1]]);
+  const g = await verb('coach_pack_get', { pack: 'acme RENEWAL pitch' });
+  assert.equal(g.markdown, SALES_MD);
+  assert.deepEqual(g.documents.map((d: any) => d.name), ['notes.txt']);
+  await assert.rejects(verb('coach_pack_get', { pack: 'nope' }), /no such context pack/);
+  const s2 = await verb('coach_pack_save', { id: s.id, name: 'Acme renewal pitch', markdown: SALES_MD + '\nOne more line.\n' });
+  assert.deepEqual([s2.id, s2.version, s2.created], [s.id, 2, false]);
+  // Delete: an approval card first; nothing goes until it is approved; "changes" keeps it.
+  const d1 = await verb('coach_pack_delete', { pack: s.id });
+  assert.equal(d1.status, 'pending');
+  assert.match(canvas.getApproval(d1.approval_id).title, /Delete the context pack “Acme renewal pitch”/);
+  assert.ok(packs.exists(s.id));
+  canvas.decide(d1.approval_id, 'changes', 'not yet');
+  await sleep(50);
+  assert.ok(packs.exists(s.id), 'not approved: kept');
+  assert.equal((await verb('coach_pack_delete', { pack: s.id, approval_id: d1.approval_id })).ok, false);
+  const d2 = await verb('coach_pack_delete', { pack: 'Acme renewal pitch' });
+  canvas.decide(d2.approval_id, 'approve', null);
+  await sleep(50);
+  assert.equal(packs.exists(s.id), false, 'approved: deleted');
+  assert.deepEqual(await verb('coach_pack_delete', { pack: s.id, approval_id: d2.approval_id }), { ok: true, deleted: s.id, name: 'Acme renewal pitch' });
+  // An approval for another pack (or one the agent asked for itself) deletes nothing.
+  const keep = await verb('coach_pack_save', { name: 'Keep me', markdown: '# Keep me\n' });
+  const own = canvas.requestApproval({ title: 'Delete the context pack “Keep me”' });
+  await assert.rejects(verb('coach_pack_delete', { pack: keep.id, approval_id: own.approval_id }), /no delete waits on approval/);
+  canvas.decide(own.approval_id, 'approve', null);
+  await sleep(50);
+  assert.ok(packs.exists(keep.id));
+  packs.remove(keep.id);
+});
+
+test('MC2 Settings: the packs are a read-only list (name, updated, id); the Markdown is one GET away; delete stays', async () => {
+  await removeAllPacks();
+  const s = packs.save({ name: 'Interview: staff engineer', markdown: '# Interview: staff engineer\n\n**Meeting type:** Interview\n' });
+  const v = (await (await fetch(`${BASE}/api/one/coach`)).json()) as any;
+  const row = v.packs.find((p: any) => p.id === s.id);
+  assert.deepEqual([row.name, row.meetingType, row.version, row.documents], ['Interview: staff engineer', 'Interview', 1, 0]);
+  assert.equal(row.markdown, undefined, 'the list stays small: the Markdown is fetched per pack');
+  const one = await panelApi(`/api/one/coach/packs/${s.id}`, 'GET');
+  assert.equal(one.status, 200);
+  assert.match(one.body.markdown, /\*\*Meeting type:\*\* Interview/);
+  assert.equal((await panelApi('/api/one/coach/packs/pdeadbeef', 'GET')).status, 404);
+  assert.equal((await panelApi(`/api/one/coach/packs/${s.id}`, 'DELETE')).status, 200);
+});
+
+test('MC2 Suggest now: a push with now:true says so; nudge.request with no new lines gets nudges at once; one in flight; paused → none', async () => {
+  const d = await paired('Suggest Mac');
+  const c = client(d.token);
+  await c.open;
+  const id = 'c2c2c2c2-0001-4000-8000-000000000001';
+  let release: (() => void) | null = null;
+  setScript(async (p) => {
+    if (p.includes('HOLD')) await new Promise<void>((r) => (release = r));
+    return JSON.stringify({ items: [{ kind: 'ask', text: p.includes('Suggest now') ? 'Ask what budget they have in mind.' : 'Keep listening.', priority: 1 }] });
+  });
+  c.send(START(id));
+  await c.next('session.ready');
+  const eng = engines.at(-1)!;
+  // A push marked now: the prompt says the user wants advice at this moment.
+  c.send({ ...PUSH(id, 1, [L(10, 'them', 'What would it cost us?')]), now: true });
+  const n1 = await c.next('nudges', (m) => m.seq === 1);
+  assert.equal(n1.now, true);
+  assert.match(eng.prompts[0]!, /Suggest now/);
+  // nudge.request: no new lines, a turn on what it has, answered under the request's seq.
+  c.send({ type: 'nudge.request', sessionId: id, seq: 2 });
+  assert.deepEqual(await c.next('push.ack', (m) => m.seq === 2), { type: 'push.ack', sessionId: id, seq: 2, now: true, __taken: true });
+  const n2 = await c.next('nudges', (m) => m.seq === 2);
+  assert.deepEqual([n2.now, n2.items[0].text], [true, 'Ask what budget they have in mind.']);
+  assert.match(eng.prompts[1]!, /No new lines/);
+  assert.equal(eng.prompts.length, 2);
+  // The same request again (a resend after a reconnect): acknowledged as a duplicate, no turn.
+  c.send({ type: 'nudge.request', sessionId: id, seq: 2 });
+  assert.equal((await c.next('push.ack', (m) => m.seq === 2)).duplicate, true);
+  // One in flight: while a turn runs, more requests are folded into ONE next turn.
+  const seenSoFar = () => c.got.forEach((m) => (m.__taken = true));
+  seenSoFar();
+  c.send(PUSH(id, 3, [L(20, 'them', 'HOLD this one')]));
+  await c.next('status', (m) => m.state === 'thinking');
+  for (const seq of [4, 5, 6]) c.send({ type: 'nudge.request', sessionId: id, seq });
+  await sleep(100);
+  assert.equal(eng.prompts.length, 3, 'nothing more while one is in flight');
+  release!();
+  await c.next('nudges', (m) => m.seq === 3);
+  const n6 = await c.next('nudges', (m) => m.seq === 6);
+  assert.equal(n6.now, true);
+  await sleep(100);
+  assert.equal(eng.prompts.length, 4, 'three requests while busy → one turn');
+  // An empty push with now:true is a request (the founder's empty-push rule is for the timer's pushes).
+  c.send({ ...PUSH(id, 7, []), now: true });
+  assert.equal((await c.next('nudges', (m) => m.seq === 7)).now, true);
+  assert.equal(eng.prompts.length, 5);
+  // Paused: no turn for a request (status paused instead).
+  seenSoFar();
+  c.send({ type: 'session.pause', sessionId: id });
+  await c.next('status', (m) => m.state === 'paused');
+  c.send({ type: 'nudge.request', sessionId: id, seq: 8 });
+  await c.next('status', (m) => m.state === 'paused');
+  await sleep(100);
+  assert.equal(eng.prompts.length, 5);
+  // Another device can't ask for this session's advice.
+  const other = await paired('Other Mac');
+  const o = client(other.token);
+  await o.open;
+  o.send({ type: 'nudge.request', sessionId: id, seq: 9 });
+  assert.match((await o.next('error')).message, /no such session/);
+  o.close();
+  c.close();
+});
+
+test('MC2 pause: session.pause/resume without a sessionId (the device’s session); a paused session is not timed out; 60 min cap', async () => {
+  assert.equal(coach.PAUSE_MAX_MS(), 60 * 60_000, 'the default cap is 60 min');
+  process.env.KRIYA_COACH_IDLE_MS = '600';
+  process.env.KRIYA_COACH_PAUSE_MAX_MS = '1800';
+  try {
+    const d = await paired('Pause Mac');
+    const c = client(d.token);
+    await c.open;
+    const id = 'c2c2c2c2-0002-4000-8000-000000000002';
+    setScript((p) => (p.startsWith('The session has ended') ? 'Draft.' : '{"items":[]}'));
+    c.send(START(id));
+    await c.next('session.ready');
+    c.send({ type: 'session.pause' });
+    assert.equal((await c.next('status', (m) => m.state === 'paused')).sessionId, id);
+    await sleep(1200);
+    assert.equal(coach._live().has(id), true, 'paused: past the idle time, still running');
+    c.send({ type: 'session.resume' });
+    await c.next('status', (m) => m.state === 'idle');
+    c.send({ type: 'session.pause' });
+    await c.next('status', (m) => m.state === 'paused');
+    await c.next('note.draft', () => true, 5000);
+    await c.next('status', (m) => m.state === 'stopped');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(OWN, 'coach', 'sessions', `${id}.json`), 'utf8')).endedBy, 'paused-too-long');
+    // No live session: a pause without a sessionId says so.
+    c.send({ type: 'session.pause' });
+    assert.match((await c.next('error')).message, /no such session/);
+    c.close();
+  } finally {
+    delete process.env.KRIYA_COACH_PAUSE_MAX_MS;
+  }
+});
+
+test('MC2 end to end: save a pack by verb → GET /api/coach/packs lists it → session.start with it → nudge.request → nudges', async () => {
+  await removeAllPacks();
+  const saved = await verb('coach_pack_save', { name: 'Acme renewal pitch', markdown: SALES_MD });
+  const d = await paired('E2E Mac');
+  const list = (await (await fetch(`${BASE}/api/coach/packs`, { headers: { authorization: `Bearer ${d.token}` } })).json()) as any;
+  assert.deepEqual(list.packs, [{ id: saved.id, name: 'Acme renewal pitch', techniques: 3, documents: 0, updatedAt: list.packs[0].updatedAt }]);
+  const c = client(d.token);
+  await c.open;
+  const id = 'c2c2c2c2-0003-4000-8000-000000000003';
+  setScript((p) => JSON.stringify({ items: p.includes('Suggest now') ? [{ kind: 'technique', text: 'Ask an implication question about stockouts.', technique: 'SPIN', priority: 1 }] : [] }));
+  c.send(START(id, { packId: list.packs[0].id }));
+  await c.next('session.ready');
+  const eng = engines.at(-1)!;
+  assert.match(eng.brief, /Anchor on value before price/);
+  assert.match(eng.brief, /\*\*Meeting type:\*\* Sales pitch/);
+  c.send(PUSH(id, 1, [L(5, 'them', 'We are happy with the dashboards but the budget is tight.')]));
+  await c.next('nudges', (m) => m.seq === 1);
+  c.send({ type: 'nudge.request', sessionId: id, seq: 2 });
+  const n = await c.next('nudges', (m) => m.seq === 2);
+  assert.deepEqual(n.items, [{ kind: 'technique', text: 'Ask an implication question about stockouts.', technique: 'SPIN', priority: 1 }]);
+  assert.equal(n.now, true);
+  c.send({ type: 'session.stop', sessionId: id });
+  await c.next('status', (m) => m.state === 'stopped');
+  c.close();
+  await removeAllPacks();
+});
+
+test('MC2 skill: the bundled meeting-coach-pack skill tells the assistant the flow (canvas draft, the template, save on freeze, refresh on the Mac)', () => {
+  const md = fs.readFileSync(path.join(import.meta.dirname, '..', 'templates', 'skills', 'meeting-coach-pack', 'SKILL.md'), 'utf8');
+  assert.match(md, /^---\nname: meeting-coach-pack\ndescription: "/);
+  assert.match(md, /kriya-source: bundled/);
+  for (const s of ['canvas_show', 'coach_pack_save', 'coach_pack_list', 'coach_pack_get', 'coach_pack_delete', 'freeze', 'refresh', 'Settings → Meeting Coach']) assert.ok(md.includes(s), `the skill names ${s}`);
+  // The template in the skill is the server's template, word for word.
+  assert.ok(md.includes(packs.TEMPLATE.trim()), 'the same template as coachpacks.ts TEMPLATE');
+  assert.match(md, /only when the user says/i);
+  assert.match(md, /sales pitch/i);
+  assert.doesNotMatch(md, /token|password/i);
 });

@@ -506,6 +506,7 @@ export function skillFingerprint(dir: string): string | null {
 export const SHIPPED_BUNDLED: Record<string, string[]> = {
   'audio-summary': ['24bef4f4bc21e7a44534e85d9401cd41a7000b8554bb8b4173e7a44969033b3a'],
   'write-a-skill': ['4c5a65661c2e3b28e89b34ce0b13a506469c525800add5d9635100ecfa7bdc71'],
+  'meeting-coach-pack': ['d7c4656a53c6a1321a931517614dfea0bf67798bfce79888f05b2f2d1584c6ec'],
   'canvas-app': ['c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb'],
 };
 

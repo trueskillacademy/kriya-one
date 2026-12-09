@@ -86,7 +86,7 @@ function routes(): string[] {
   const src = [...fs.readdirSync(path.join(REPO, 'server')).filter((f) => f.endsWith('.ts')).map((f) => path.join(REPO, 'server', f)), ...fs.readdirSync(path.join(REPO, 'server', 'hosts')).filter((f) => f.endsWith('.ts')).map((f) => path.join(REPO, 'server', 'hosts', f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   const exact = [...src.matchAll(/p === '(\/[^']*)'/g)].map((m) => m[1]!);
   const prefix = [...src.matchAll(/p\.startsWith\('(\/[^']*)'\)/g)].map((m) => m[1]!.replace(/\/?$/, '/') + 'x1');
-  const extra = ['/', '/api/state', '/api/workers', '/api/chat', '/api/events', '/api/one/state', '/api/one/coach', '/api/one/coach/sessions/x', `/api/one/coach/devices/${deviceId}`, '/api/one/phones', '/api/device/agents', '/files/x', '/mcp', '/hw/mcp', '/api/agent/list_workers'];
+  const extra = ['/', '/api/state', '/api/workers', '/api/chat', '/api/events', '/api/one/state', '/api/one/coach', '/api/one/coach/sessions/x', `/api/one/coach/devices/${deviceId}`, '/api/one/phones', '/api/device/agents', '/files/x', '/mcp', '/hw/mcp', '/api/agent/list_workers', '/api/agent/coach_pack_list', '/api/agent/coach_pack_get', '/api/agent/coach_pack_save', '/api/agent/coach_pack_delete', '/api/one/coach/packs/p00000000'];
   // Not probed: the pairing itself (it counts tries), the sign-in (it counts wrong passwords), and the coach's own
   // routes, where the token is meant to work (COACH_ROUTES: the test below holds them to exactly that list).
   return [...new Set([...exact, ...prefix, ...extra])].filter((p) => !['/api/coach/pair', '/login', ...COACH_ROUTES].includes(p)).sort();
@@ -212,6 +212,45 @@ test('red team: the other WebSockets refuse the coach token; the coach WebSocket
   await new Promise<void>((r) => (ck.onopen = () => r()));
   ck.send(JSON.stringify({ type: 'session.start', sessionId: 'aaaaaaaa-0000-4000-8000-000000000000', model: 'sonnet', effort: 'low' }));
   assert.equal(await closed, 4401);
+});
+
+test('red team (MC2): the pack verbs are the master’s only; the coach token gets none of them; Suggest now and pause stay on the device’s own session', async () => {
+  // In the source: every coach_pack_* verb is masterOnly and Kriya One only.
+  const src = fs.readFileSync(path.join(REPO, 'server', 'coachverbs.ts'), 'utf8');
+  const verbs = [...src.matchAll(/^  (coach_pack_\w+): \{/gm)].map((m) => m[1]!);
+  assert.deepEqual(verbs.sort(), ['coach_pack_delete', 'coach_pack_get', 'coach_pack_list', 'coach_pack_save']);
+  assert.equal([...src.matchAll(/roles: masterOnly,\n\s+enabled: oneMode,/g)].length, 4, 'each one: roles masterOnly, enabled oneMode');
+  // Over HTTP with the coach token, every way: 401 (it is not an agent's token).
+  for (const v of verbs) {
+    for (const how of ['bearer', 'panel', 'cookie', 'query'] as const) {
+      const r = await hit(`/api/agent/${v}`, 'POST', how);
+      assert.equal(r.status, 401, `${v} [${how}]: ${r.status}`);
+    }
+  }
+  // MCP with the coach token: 401 (no tools list at all).
+  const mcp = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'coach_pack_save', arguments: { name: 'x', markdown: 'x' } } }) });
+  assert.equal(mcp.status, 401);
+  // The Settings view of a pack's Markdown: the owner's cookie, never the coach token.
+  const made = await post('/api/one/coach/packs', { name: 'MC2 red pack', techniques: 'Secret technique text' });
+  const own = await hit(`/api/one/coach/packs/${made.id}`, 'GET', 'owner');
+  assert.equal(own.status, 200);
+  assert.match(own.text, /Secret technique text/);
+  for (const how of ['bearer', 'panel', 'cookie', 'query'] as const) {
+    const r = await hit(`/api/one/coach/packs/${made.id}`, 'GET', how);
+    assert.ok([401, 403, 303].includes(r.status), `GET pack markdown [${how}]: ${r.status}`);
+    assert.ok(!r.text.includes('Secret technique text'));
+  }
+  // The new messages through the real server: an unknown session is refused (no turn, the socket stays up).
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/coach/ws`, { headers: { authorization: `Bearer ${token}` } } as any);
+  const msgs: any[] = [];
+  await new Promise<void>((r, j) => ((ws.onopen = () => r()), (ws.onerror = () => j(new Error('ws')))));
+  ws.onmessage = (e) => msgs.push(JSON.parse(String(e.data)));
+  for (const m of [{ type: 'nudge.request', sessionId: 'cccccccc-0000-4000-8000-000000000000', seq: 1 }, { type: 'session.pause' }, { type: 'session.resume' }, { type: 'nudge.request' }]) ws.send(JSON.stringify(m));
+  ws.send(JSON.stringify({ type: 'ping' }));
+  for (let i = 0; i < 100 && !msgs.some((m) => m.type === 'pong'); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(msgs.filter((m) => m.type === 'error' && /no such session/.test(m.message)).length, 4, JSON.stringify(msgs));
+  assert.ok(msgs.some((m) => m.type === 'pong'));
+  ws.close();
 });
 
 test('red team: a revoked token is refused at once', async () => {

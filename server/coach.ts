@@ -7,16 +7,19 @@ import { bus } from './bus.ts';
 import * as claudeLogin from './claudelogin.ts';
 import { paths } from './config.ts';
 import * as packs from './coachpacks.ts';
-import { coachBrief, fallbackNudge, harnessEngine, NOTE_PROMPT, parseNudges, pushPrompt, RETRY_PROMPT, type CoachEngine, type EngineFactory, type Line, type Nudge } from './coachworker.ts';
+import { coachBrief, fallbackNudge, harnessEngine, NOTE_PROMPT, nowPrompt, parseNudges, pushPrompt, RETRY_PROMPT, type CoachEngine, type EngineFactory, type Line, type Nudge } from './coachworker.ts';
 import type { HarnessName } from './harness.ts';
 import * as ws from './linkws.ts';
 import * as oneServices from './oneservices.ts';
 import { atomicWrite, now, newId, store, type Worker } from './store.ts';
 import { workersView } from './workers.ts';
 
-// Meeting Coach (MC1; the protocol is docs/kriya-one/MEETING-COACH.md, PROTOCOL.md v1 of the job): a Mac app pairs once
-// with a 6-digit code, then opens a WebSocket here and, every 1, 2 or 5 minutes, sends the new de-identified lines of a
-// therapy session; a long-running coach worker (coachworker.ts) answers with 0–3 short nudges.
+// Meeting Coach (MC1, MC2; the protocol is docs/kriya-one/MEETING-COACH.md): a Mac app pairs once with a 6-digit code,
+// then opens a WebSocket here and, every 1, 2 or 5 minutes, sends the new de-identified lines of a meeting (any kind:
+// a sales pitch, a client meeting, an interview, a negotiation, a therapy session; its context pack says which); a
+// long-running coach worker (coachworker.ts) answers with 0–3 short nudges. MC2: "Suggest now" (a push with
+// `now: true`, or `nudge.request` with no new lines) gets an answer at once, one turn in flight at a time; a pause
+// (session.pause / session.resume, the sessionId optional) keeps the session from the idle auto-stop, up to 60 min.
 //
 // - Pairing: Settings → Meeting Coach → Pair a Mac makes a single-use code (10 min); POST /api/coach/pair {code,
 //   device} answers a device token `upac_…` (only its SHA-256 is kept, in .one/coach.json). 5 tries / 10 min / address.
@@ -38,7 +41,9 @@ export class CoachError extends Error {
 const env = (k: string, d: number) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
 export const CODE_MS = () => env('KRIYA_COACH_CODE_MS', 10 * 60_000);
 export const IDLE_MS = () => env('KRIYA_COACH_IDLE_MS', 15 * 60_000);
-export const PAUSE_MAX_MS = () => env('KRIYA_COACH_PAUSE_MAX_MS', 3 * 60 * 60_000);
+export const PAUSE_MAX_MS = () => env('KRIYA_COACH_PAUSE_MAX_MS', 60 * 60_000);
+/** MC2: "Suggest now" turns a session may ask for in a minute (one is in flight at a time anyway; a runaway client stops here). */
+export const NOW_PER_MIN = () => env('KRIYA_COACH_NOW_PER_MIN', 12);
 export const AUTH_MS = () => env('KRIYA_COACH_AUTH_MS', 10_000);
 export const PAIR_TRIES = 5;
 export const PAIR_WINDOW_MS = 10 * 60_000;
@@ -102,6 +107,12 @@ export function init(o: Io, d: Partial<Deps> = {}) {
   file = null;
   fs.mkdirSync(sessionsDir(), { recursive: true, mode: 0o700 });
   packs.setRoot(path.join(coachDir(), 'packs'));
+  try {
+    const n = packs.migrateAll();
+    if (n) console.log(`coach: ${n} context pack(s) from the Settings form rendered into the Markdown form`);
+  } catch (e) {
+    console.error(`coach: migrating the context packs: ${(e as Error).message}`);
+  }
   load();
   prune();
   if (!pruneTimer) (pruneTimer = setInterval(() => prune(), 60 * 60_000)).unref();
@@ -227,6 +238,8 @@ interface PushRec {
   at: string;
   lines: Line[];
   paused?: boolean;
+  /** MC2: "Suggest now" (a push with now: true, or a nudge.request: then no lines). */
+  now?: boolean;
   nudges?: Nudge[];
   fallback?: boolean;
 }
@@ -258,7 +271,7 @@ interface Live {
   engine: CoachEngine;
   started: Promise<boolean>;
   state: State;
-  queue: { seq: number; fromSec?: number; toSec?: number; lines: Line[] }[];
+  queue: { seq: number; fromSec?: number; toSec?: number; lines: Line[]; now?: boolean }[];
   held: number;
   lastActive: number;
   pausedAt: number | null;
@@ -267,6 +280,10 @@ interface Live {
   folder: string;
   /** The seqs received (empty pushes too): a repeated one is acknowledged and ignored (the Mac resends after a reconnect). */
   seen: Set<number>;
+  /** MC2: the nudge.request seqs received (their own: a Mac may number them apart from its pushes). */
+  reqSeen: Set<number>;
+  /** MC2: when the last "Suggest now" turns were asked for (NOW_PER_MIN). */
+  nowAt: number[];
 }
 const live = new Map<string, Live>();
 /** Every worker turn the coach asked for (the tests count them: an empty push costs none). */
@@ -358,7 +375,7 @@ async function startSession(c: Conn, m: any) {
   const engine = factory({ sessionName: `w-${workerId}`, harness: eng.harness, llmService: eng.llmService, model: eng.model, effort: eng.effort, folder });
   const rec: SessionRec = { id, deviceId: dev.id, deviceName: dev.name, title, model: eng.model, effort: eng.effort, harness: eng.harness, intervalSec: interval, packId, packName: pack?.name ?? null, workerId, startedAt: now(), endedAt: null, endedBy: null, pushes: [], note: null, transcriptFile: null };
   saveRec(rec);
-  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder, seen: new Set() };
+  const s: Live = { id, deviceId: dev.id, conn: c, rec, engine, started: Promise.resolve(false), state: 'starting', queue: [], held: 0, lastActive: Date.now(), pausedAt: null, running: null, turns: 0, folder, seen: new Set(), reqSeen: new Set(), nowAt: [] };
   live.set(id, s);
   s.started = (async () => {
     try {
@@ -406,15 +423,20 @@ function push(c: Conn, m: any) {
   const span = { ...(Number.isFinite(m.fromSec) ? { fromSec: Number(m.fromSec) } : {}), ...(Number.isFinite(m.toSec) ? { toSec: Number(m.toSec) } : {}) };
   // (sessionId, seq) once: a push the Mac sends again (it can't tell what arrived before a reconnect) is acknowledged
   // and ignored, so never a second worker turn. push.ack is additive to protocol v1 (docs/kriya-one/MEETING-COACH.md).
+  const wantsNow = m.now === true;
   if (s.seen.has(seq)) return send(c, { type: 'push.ack', sessionId: s.id, seq, duplicate: true });
   s.seen.add(seq);
-  send(c, { type: 'push.ack', sessionId: s.id, seq });
+  send(c, { type: 'push.ack', sessionId: s.id, seq, ...(wantsNow ? { now: true } : {}) });
+  // MC2: an empty push with now: true is a "Suggest now" (the user pressed the button between ticks).
+  if (!lines.length && wantsNow) return askNow(s, seq);
   // Founder, 8 Dec 20:28: an empty push never costs a worker turn. Acknowledged (nothing worth saying) and dropped.
   if (!lines.length) return send(c, { type: 'nudges', sessionId: s.id, seq, items: [] });
-  const paused = s.state === 'paused' || (s.state === 'starting' && !!s.pausedAt);
-  s.rec.pushes.push({ seq, ...span, at: now(), lines, ...(paused ? { paused: true } : {}) });
+  const paused = isPaused(s);
+  // Past the "Suggest now" limit, it is an ordinary push (its lines still count).
+  const nowOk = wantsNow && !paused && nowAllowed(s, seq);
+  s.rec.pushes.push({ seq, ...span, at: now(), lines, ...(paused ? { paused: true } : {}), ...(nowOk ? { now: true } : {}) });
   saveRec(s.rec);
-  s.queue.push({ seq, ...span, lines });
+  s.queue.push({ seq, ...span, lines, ...(nowOk ? { now: true } : {}) });
   if (paused) {
     // Kept for the next turn after session.resume; no turn now.
     s.held += lines.length;
@@ -422,6 +444,43 @@ function push(c: Conn, m: any) {
   }
   s.lastActive = Date.now();
   kick(s);
+}
+
+const isPaused = (s: Live) => s.state === 'paused' || (s.state === 'starting' && !!s.pausedAt);
+
+/** MC2: NOW_PER_MIN "Suggest now" turns a minute; past it, an error to the Mac (and the timer's pushes go on as usual). */
+function nowAllowed(s: Live, seq: number): boolean {
+  const t = Date.now();
+  s.nowAt = s.nowAt.filter((x) => t - x < 60_000);
+  if (s.nowAt.length >= NOW_PER_MIN()) {
+    send(s, { type: 'error', sessionId: s.id, seq, code: 'rate-limited', message: `“Suggest now” was asked ${s.nowAt.length} times in the last minute: wait a few seconds.` });
+    return false;
+  }
+  s.nowAt.push(t);
+  return true;
+}
+
+/** MC2: a "Suggest now" without new lines: a turn on what the worker has, answered under this seq. One in flight: asked
+ *  while a turn runs, it is folded into the next turn (with any lines queued meanwhile). Paused: no turn. */
+function askNow(s: Live, seq: number) {
+  s.lastActive = Date.now();
+  if (isPaused(s)) return status(s, 'paused');
+  if (!nowAllowed(s, seq)) return;
+  s.rec.pushes.push({ seq, at: now(), lines: [], now: true });
+  saveRec(s.rec);
+  s.queue.push({ seq, lines: [], now: true });
+  kick(s);
+}
+
+/** MC2: {"type":"nudge.request","sessionId","seq"}: the Mac's "Suggest now" when it has no new lines. */
+function nudgeRequest(c: Conn, m: any) {
+  const s = mine(c, m);
+  if (s.state === 'stopping' || s.state === 'stopped') throw new CoachError('that session has stopped', 409);
+  const seq = Number.isInteger(m.seq) ? m.seq : Math.max(0, ...s.reqSeen, ...s.seen) + 1;
+  if (s.reqSeen.has(seq)) return send(c, { type: 'push.ack', sessionId: s.id, seq, now: true, duplicate: true });
+  s.reqSeen.add(seq);
+  send(c, { type: 'push.ack', sessionId: s.id, seq, now: true });
+  askNow(s, seq);
 }
 
 /** Feed what is queued to the worker, one turn at a time, until nothing is left (or it is paused or stopping). */
@@ -439,7 +498,8 @@ function kick(s: Live) {
         s.state = 'thinking';
         status(s, 'thinking');
         setWorker(s.rec.workerId, (w) => (w.status = 'working'));
-        const prompt = pushPrompt({ seq: last.seq, fromSec: batch[0]!.fromSec, toSec: last.toSec, lines, heldWhilePaused: held });
+        const wantsNow = batch.some((b) => b.now);
+        const prompt = lines.length ? pushPrompt({ seq: last.seq, fromSec: batch[0]!.fromSec, toSec: last.toSec, lines, heldWhilePaused: held, now: wantsNow }) : nowPrompt({ seq: last.seq });
         let items: Nudge[] | null = null;
         let reply = '';
         let fallback = false;
@@ -462,8 +522,8 @@ function kick(s: Live) {
         const pr = s.rec.pushes.find((p) => p.seq === last.seq);
         if (pr) Object.assign(pr, { nudges: items, ...(fallback ? { fallback: true } : {}) });
         saveRec(s.rec);
-        send(s, { type: 'nudges', sessionId: s.id, seq: last.seq, items });
-        workerProgress(s.rec.workerId, `push ${last.seq}: ${items.length} nudge${items.length === 1 ? '' : 's'}${fallback ? ' (not JSON: one plain reflect item)' : ''}`);
+        send(s, { type: 'nudges', sessionId: s.id, seq: last.seq, items, ...(wantsNow ? { now: true } : {}) });
+        workerProgress(s.rec.workerId, `${lines.length ? 'push' : 'suggest now'} ${last.seq}${lines.length && wantsNow ? ' (suggest now)' : ''}: ${items.length} nudge${items.length === 1 ? '' : 's'}${fallback ? ' (not JSON: one plain reflect item)' : ''}`);
         if (s.state === 'thinking') {
           s.state = s.pausedAt ? 'paused' : 'idle';
           status(s, s.state === 'paused' ? 'paused' : 'idle');
@@ -502,7 +562,8 @@ function resume(c: Conn, m: any) {
 }
 
 function mine(c: Conn, m: any): Live {
-  const s = live.get(String(m.sessionId ?? ''));
+  // MC2: without a sessionId (session.pause / resume, nudge.request), the device's own running session.
+  const s = m.sessionId === undefined || m.sessionId === null || m.sessionId === '' ? [...live.values()].find((x) => x.deviceId === c.device!.id && x.state !== 'stopping' && x.state !== 'stopped') : live.get(String(m.sessionId));
   if (!s || s.deviceId !== c.device!.id) throw new CoachError('no such session: send session.start first', 404);
   s.conn = c;
   return s;
@@ -550,7 +611,7 @@ async function finishSession(s: Live, by: string, note: string | null) {
   });
 }
 
-/** Every second: the auto-stop (15 min without a non-empty push; a pause up to 3 h), and a Stop from the Workers list. */
+/** Every second: the auto-stop (15 min without a non-empty push; a pause up to 60 min), and a Stop from the Workers list. */
 function tick() {
   const t = Date.now();
   for (const s of live.values()) {
@@ -634,6 +695,8 @@ async function handle(c: Conn, m: any) {
       return startSession(c, m);
     case 'transcript.push':
       return push(c, m);
+    case 'nudge.request':
+      return nudgeRequest(c, m);
     case 'session.pause':
       return pause(c, m);
     case 'session.resume':
@@ -721,7 +784,7 @@ export function view() {
     devices: f.devices.map(deviceView),
     code: currentCode(),
     retentionDays: f.retentionDays,
-    packs: packs.list(),
+    packs: packs.rows(),
     sessions: recs().slice(0, 50).map(recSummary),
     limits: { docBytes: packs.DOC_MAX_BYTES, docsPerPack: packs.DOCS_PER_PACK },
   };
@@ -782,6 +845,8 @@ export async function settingsRoute(req: http.IncomingMessage, res: http.ServerR
     if (m && method === 'DELETE') return ctx.json(res, 200, await revoke(m[1]!)), true;
     if (p === '/api/one/coach/packs' && method === 'POST') return ctx.json(res, 200, packs.create(await ctx.readJson(req, 64 * 1024))), true;
     m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})$/);
+    // MC2: Settings' "View": the pack's Markdown and what is attached (Settings no longer edits packs: the chat does).
+    if (m && method === 'GET') return ctx.json(res, 200, packs.get(m[1]!)), true;
     if (m && (method === 'PUT' || method === 'POST')) return ctx.json(res, 200, packs.update(m[1]!, await ctx.readJson(req, 64 * 1024))), true;
     if (m && method === 'DELETE') return ctx.json(res, 200, packs.remove(m[1]!)), true;
     m = p.match(/^\/api\/one\/coach\/packs\/(p[a-f0-9]{8})\/docs$/);
