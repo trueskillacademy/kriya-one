@@ -38,7 +38,7 @@ case "$1 $2" in
   # terminal for the cursor (it waits for ESC[row;colR), as captured on a Linux host.
   if [ "$(cat "$ctl/mode" 2>/dev/null)" = gitprompt ]; then
     printf '\033[6n' >&2
-    IFS= read -r -d R _ && echo "cursor answered" >>"$ctl/calls.log"
+    IFS= read -r -dR _ && echo "cursor answered" >>"$ctl/calls.log"
     printf '\033[0;1;92m? \033[0m\033[0;1;99mAuthenticate Git with your GitHub credentials? \033[0m\033[0;39m(Y/n) \033[0m' >&2
     read -r ans && echo "git prompt answered: $ans" >>"$ctl/calls.log"
   fi
