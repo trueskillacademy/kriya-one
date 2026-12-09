@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**0.4.17-dev.6** (dev build, 2026-12-09; not published). 0.4.17-dev.5 plus:
+**Put it online, per app** (PUB1): describe the app you want and the **New App Wizard** opens on the canvas: it reads
+the description, picks the data layer (browser storage; Firestore with Google sign-in, serverless; or Postgres), asks
+only what it couldn't tell, and proposes a stack with its cost and alternatives. Each app keeps its own choices and
+publish state (`app.json`) and gets its own **Publish / Status** panel on the canvas: plan → preview → an approval
+card naming the app, project, site and files → live on Firebase Hosting (or the local Hosting emulator) → status →
+rollback. Sign in to Firebase / Google Cloud once under **Settings → Accounts** (a link and a code, or a
+least-privilege service account).
+A security review of PUB1 tightened it before it shipped: the server never runs a `firebase` the assistant could have
+put on its PATH (only one root installed); a deploy uploads exactly the bytes that were checked and approved (read once,
+links never followed); the emulator serves only those, as the assistant's user; `app.json` is never written through a
+planted link; the credentials are sealed with the vault's key (kept apart from the data folder), the CLI's own token
+file is removed and the sign-in renews itself; a rollback only touches the site it was approved for; the Firestore rules
+check no longer lets `request.auth == null`, `|| 1 == 1`, always-true helpers, missing semicolons or open
+every-collection reads through.
+**Windows: `kriya-one https on|off|status`** in install.ps1, so the control app's phone on/off works there too.
+
 **0.4.17-dev.5** (dev build, 2026-12-09; not published). 0.4.17-dev.4 plus:
 **Host workers: the guard limits files only** (host-open): no network setting any more, Docker always open (with
 Docker, workers can reach everything on the machine, including the hidden key files), `~` grantable, the key files
