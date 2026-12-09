@@ -100,3 +100,38 @@ test('EN3: server routes and audit log for machine engine sign-in never record c
     fs.rmSync(ROOT, { recursive: true, force: true });
   }
 });
+
+// dev.5 security review of EN3 (L3 + the server-side code check): the sign-in link the panel shows is the engine's
+// own sign-in site, never whatever a (tampered) CLI on the machine printed; the pasted code is checked on the server
+// too, as the host does (no spaces, no newlines, a sane length), and Codex takes none.
+test('EN3 review: sign-in links pinned to each engine’s own site; pasted codes checked on the server', () => {
+  const { signinUrlOk, signinCodeOk } = hostlink as any;
+  assert.equal(typeof signinUrlOk, 'function');
+  assert.equal(typeof signinCodeOk, 'function');
+  for (const [engine, url] of [
+    ['claude', 'https://claude.ai/oauth/authorize?code=true&client_id=x'],
+    ['claude', 'https://console.anthropic.com/oauth/authorize?x=1'],
+    ['codex', 'https://auth.openai.com/codex/device'],
+    ['agy', 'https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback'],
+  ]) assert.equal(signinUrlOk(engine, url), true, `${engine}: ${url}`);
+  for (const [engine, url] of [
+    ['claude', 'https://evil.example/oauth/authorize?x=1'],
+    ['claude', 'https://claude.ai.evil.example/oauth/authorize?x=1'],
+    ['claude', 'https://evil.example/?https://claude.ai/oauth/authorize'],
+    ['claude', 'https://user@evil.example/oauth/authorize'],
+    ['claude', 'http://claude.ai/oauth/authorize?x=1'],
+    ['codex', 'https://auth.openai.com.evil.example/codex/device'],
+    ['agy', 'https://accounts.google.com.evil.example/o/oauth2/auth'],
+    ['agy', 'javascript:alert(1)'],
+  ]) assert.equal(signinUrlOk(engine, url), false, `${engine}: ${url}`);
+  assert.equal(signinCodeOk('claude', 'AbCdEf123_-#.~xyz'), true);
+  assert.equal(signinCodeOk('agy', '4/0AeanS0abc_DEF-ghi.jkl'), true);
+  for (const [engine, code] of [
+    ['claude', 'short'],
+    ['claude', 'bad\nrm -rf ~'],
+    ['claude', 'has space inside'],
+    ['claude', 'x'.repeat(1001)],
+    ['agy', 'bad;code$(id)'],
+    ['codex', 'ABCD-12345'],
+  ]) assert.equal(signinCodeOk(engine, code), false, `${engine}: ${JSON.stringify(code).slice(0, 40)}`);
+});

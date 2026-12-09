@@ -127,6 +127,25 @@ export const INSTALLABLE: InstallableHarness[] = Object.keys(HARNESS_PINS) as In
 export const SIGNIN_ENGINES = ['claude', 'codex', 'agy'] as const;
 export type SigninEngineId = (typeof SIGNIN_ENGINES)[number];
 export const isSigninEngine = (v: string): v is SigninEngineId => (SIGNIN_ENGINES as readonly string[]).includes(v);
+// dev.5 review: the sign-in link the panel shows must be the engine's own sign-in site (a tampered CLI on the machine
+// could print a look-alike page), and a pasted code is checked here as the host checks it (host/signin.go).
+const SIGNIN_HOSTS: Record<SigninEngineId, string[]> = {
+  claude: ['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com'],
+  codex: ['auth.openai.com'],
+  agy: ['accounts.google.com'],
+};
+export function signinUrlOk(engine: string, url: string): boolean {
+  if (!isSigninEngine(engine) || typeof url !== 'string' || url.length > 2000 || /\s/.test(url)) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && !u.username && !u.password && !u.port && SIGNIN_HOSTS[engine].includes(u.hostname);
+}
+const SIGNIN_CODE: Partial<Record<SigninEngineId, RegExp>> = { claude: /^[A-Za-z0-9_\-#.~]{8,1000}$/, agy: /^[A-Za-z0-9/_.~-]{8,512}$/ };
+export const signinCodeOk = (engine: string, code: string): boolean => isSigninEngine(engine) && typeof code === 'string' && !!SIGNIN_CODE[engine]?.test(code);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
 
 /** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */

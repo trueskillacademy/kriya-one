@@ -525,6 +525,62 @@ test('sh: OD1 unknown --name while exactly one instance exists asks "Did you mea
   assert.ok(fs.existsSync(path.join(home, 'Kriya', 'second', 'kriya-one.env')), 'created second instance when user answered n');
 });
 
+// dev.5 security review of OD1 (the installer). M1: pressing Enter at "Did you mean …?" for a name that ISN'T the
+// existing one's display name installs the new one (the default is no), so a second assistant's options (shares,
+// display name) never land on the existing one by accident; for the display name itself the default stays yes.
+// L1: a display name read from data/.one/one.json (the assistant can write that folder) is cut to plain characters
+// before it is printed: no terminal escapes.
+test('sh: OD1 review: Enter keeps a new name new unless it is the display name; the display name is printed plain', async () => {
+  const port = await installerPort();
+  const home = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(home, { recursive: true });
+  const first = install(['--yes', '--no-open', '--name', 'assistant', '--port', String(port)], { home });
+  assert.equal(first.code, 0, first.out);
+  const oneDir = path.join(home, 'Kriya', 'assistant', 'data', '.one');
+  fs.mkdirSync(oneDir, { recursive: true });
+  // Raw control bytes, as a planted file would carry them (the installer reads it with sed, not a JSON parser).
+  fs.writeFileSync(path.join(oneDir, 'one.json'), '{"name":"GIN\u001b]0;pwned\u0007\u001b[2J"}');
+
+  const p2 = await installerPort();
+  const enter = install(['--no-open', '--name', 'therapist', '--port', String(p2), '--memory', '2g', '--cpus', 'all', '--disk', '50', '--network', 'bridge', '--no-share'], { home, tty: true, input: '\n\n' });
+  assert.equal(enter.code, 0, enter.out);
+  assert.match(enter.out, /Did you mean your existing Kriya One 'assistant' \(GIN0pwned2J\)\?/);
+  assert.ok(!enter.out.includes('\u001b]0;pwned') && !enter.out.includes('\u001b[2J'), 'no escape from one.json reaches the terminal');
+  assert.ok(fs.existsSync(path.join(home, 'Kriya', 'therapist', 'kriya-one.env')), 'Enter installed the new one');
+  assert.doesNotMatch(fs.readFileSync(path.join(home, 'Kriya', 'assistant', 'kriya-one.env'), 'utf8'), new RegExp(`KRIYA_ONE_PORT=${p2}`), 'the existing one was not changed');
+
+  // The display name typed as --name (any case): Enter means yes, the existing one is updated.
+  const home2 = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(home2, { recursive: true });
+  const p3 = await installerPort();
+  assert.equal(install(['--yes', '--no-open', '--name', 'assistant', '--port', String(p3)], { home: home2 }).code, 0);
+  fs.mkdirSync(path.join(home2, 'Kriya', 'assistant', 'data', '.one'), { recursive: true });
+  fs.writeFileSync(path.join(home2, 'Kriya', 'assistant', 'data', '.one', 'one.json'), JSON.stringify({ name: 'GIN' }));
+  const same = install(['--no-open', '--name', 'gin'], { home: home2, tty: true, input: '\n' });
+  assert.equal(same.code, 0, same.out);
+  assert.match(same.out, /Did you mean your existing Kriya One 'assistant' \(GIN\)\?/);
+  assert.ok(!fs.existsSync(path.join(home2, 'Kriya', 'gin', 'kriya-one.env')), 'no second instance for the display name');
+});
+
+// L2: under `curl … | sh` the installer's own folder is the current directory: a reach.sh lying there (a Downloads
+// folder, a cloned repo) must never run unverified. Only install.sh/kriya-one's own sibling is used; else the
+// download, checked against SHA256SUMS.
+test('sh: OD1 review: kriya-one https never runs a reach.sh that merely sits next to an unknown script', async () => {
+  const port = await installerPort();
+  const home = path.join(ROOT, `home${++n}`);
+  fs.mkdirSync(home, { recursive: true });
+  assert.equal(install(['--yes', '--no-open', '--name', 'phone', '--port', String(port)], { home }).code, 0);
+  const dir = path.join(home, 'Downloads');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(SH, path.join(dir, 'run.sh'));
+  const marker = path.join(home, 'planted-reach-ran');
+  fs.writeFileSync(path.join(dir, 'reach.sh'), `#!/bin/sh\ntouch '${marker}'\nexit 0\n`, { mode: 0o755 });
+  const r = install(['https', 'on', '--name', 'phone'], { home, script: path.join(dir, 'run.sh'), env: { FAKE_DOCKER_PLAN: '{"https":{"mode":"tailscale","host":""}}' } });
+  assert.ok(!fs.existsSync(marker), `the planted reach.sh ran: ${r.out.slice(-400)}`);
+  assert.notEqual(r.code, 0, 'no verified reach.sh to download here (the portal is closed in tests)');
+  assert.match(r.out, /couldn't fetch reach\.sh/);
+});
+
 test('sh: OD1 kriya-one https on|off|status works via the CLI without repo paths', async () => {
   const port = await installerPort();
   const home = path.join(ROOT, `home${++n}`);

@@ -368,10 +368,11 @@ export type HostSigninFlow = {
   screen: string;
 };
 
-function cleanSigninFlow(engine: 'claude' | 'codex' | 'agy', raw: any): HostSigninFlow {
+function cleanSigninFlow(engine: 'claude' | 'codex' | 'agy', raw: any, signinUrlOk: (engine: string, url: string) => boolean): HostSigninFlow {
   const statuses = ['signed-in', 'idle', 'starting', 'waiting-code', 'waiting-user', 'checking', 'timed-out', 'finished'] as const;
   const status = statuses.includes(raw?.status) ? raw.status : 'idle';
-  const url = typeof raw?.url === 'string' && /^https:\/\/\S+$/.test(raw.url) ? raw.url.slice(0, 2000) : null;
+  // Only the engine's own sign-in site (dev.5 review): a look-alike link from a tampered CLI is dropped.
+  const url = typeof raw?.url === 'string' && signinUrlOk(engine, raw.url) ? raw.url : null;
   const code = typeof raw?.code === 'string' && /^[A-Z0-9-]{4,32}$/.test(raw.code) ? raw.code : null;
   return {
     engine,
@@ -395,7 +396,7 @@ export async function signinStatus(id: string, engineRaw: string): Promise<HostS
   if (!m.hostlink.online(id)) throw new OneHostsError(`${j.label} is offline`, 503);
   try {
     const raw = await m.hostlink.call(id, 'signin', { engine: engineRaw, action: 'status' }, 30_000);
-    const flow = cleanSigninFlow(engineRaw, raw);
+    const flow = cleanSigninFlow(engineRaw, raw, m.hostlink.signinUrlOk);
     const key = `${id}:${engineRaw}`;
     if (flow.signedIn && signinCompleted.delete(key)) {
       m.hostlink.auditSignin({ id: USER_ID, login: 'owner' } as any, id, { engine: engineRaw, step: 'complete', status: flow.status, signedIn: true });
@@ -426,12 +427,13 @@ export async function signinAct(id: string, engineRaw: string, action: 'start' |
   if (action === 'code') {
     const code = String(b.code ?? '').trim();
     if (!code) throw new OneHostsError('paste the code shown after signing in', 400);
+    if (!m.hostlink.signinCodeOk(engineRaw, code)) throw new OneHostsError(engineRaw === 'codex' ? 'Codex signs in with the code in your browser: nothing to paste here' : 'that doesn’t look like the code the sign-in page showed (copy all of it, no spaces)', 400);
     payload.code = code;
   }
 
   try {
     const raw = await m.hostlink.call(id, 'signin', payload, 35_000);
-    const flow = cleanSigninFlow(engineRaw, raw);
+    const flow = cleanSigninFlow(engineRaw, raw, m.hostlink.signinUrlOk);
     const key = `${id}:${engineRaw}`;
     if (action === 'start' && !flow.signedIn) signinCompleted.add(key);
     else if (action === 'cancel' || flow.signedIn) signinCompleted.delete(key);

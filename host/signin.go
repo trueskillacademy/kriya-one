@@ -77,6 +77,12 @@ type signinSession struct {
 	timedOut  bool
 	ended     bool
 	lastErr   string
+	// starting: reserved under signinState before the process starts, so two starts at once can't both pass the
+	// "already running" check (dev.5 review L2).
+	starting bool
+	// pasted: the codes the user pasted in this session, kept only to blank them out of the screen (an engine may
+	// print what it was given); dropped with the session (dev.5 review L1).
+	pasted []string
 }
 
 var signinState struct {
@@ -123,6 +129,9 @@ func (s *signinSession) stop() {
 func (s *signinSession) active() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.starting {
+		return !s.ended
+	}
 	return !s.ended && !s.timedOut && s.proc != nil && s.proc.Alive()
 }
 
@@ -306,10 +315,15 @@ func stripANSI(s string) string {
 	return reANSI.ReplaceAllString(strings.ReplaceAll(s, "\r\n", "\n"), "")
 }
 
-func sanitizeScreen(s string) string {
+func sanitizeScreen(s string, pasted ...string) string {
 	s = stripANSI(s)
 	s = reSecretLine.ReplaceAllString(s, "[redacted]")
 	lines := strings.Split(strings.TrimRight(s, "\n "), "\n")
+	for i, l := range lines {
+		if holdsPasted(l, pasted) {
+			lines[i] = "[the pasted code is not shown]"
+		}
+	}
 	if len(lines) > 20 {
 		lines = lines[len(lines)-20:]
 	}
@@ -318,6 +332,24 @@ func sanitizeScreen(s string) string {
 		out = out[len(out)-2000:]
 	}
 	return out
+}
+
+// holdsPasted: does the line show a pasted code, or 8+ characters of one (a long code wraps over several lines)?
+func holdsPasted(line string, pasted []string) bool {
+	for _, p := range pasted {
+		if len(p) < 8 {
+			if p != "" && strings.Contains(line, p) {
+				return true
+			}
+			continue
+		}
+		for i := 0; i+8 <= len(p); i++ {
+			if strings.Contains(line, p[i:i+8]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func extractClaudeURL(screen string) string {
@@ -504,7 +536,12 @@ func signinStatus(c *Config, engine string, probe bool) signinFlow {
 	lastErr := s.lastErr
 	exp := s.expiresAt
 	proc := s.proc
+	pasted := append([]string(nil), s.pasted...)
+	starting := s.starting && !s.ended
 	s.mu.Unlock()
+	if starting {
+		return signinFlow{Engine: engine, Status: "starting", ExpiresAt: time.Now().Add(signinTimeout).UTC().Format(time.RFC3339)}
+	}
 
 	if timedOut {
 		return signinFlow{
@@ -566,7 +603,7 @@ func signinStatus(c *Config, engine string, probe bool) signinFlow {
 		SignedIn:  false,
 		ExpiresAt: exp.UTC().Format(time.RFC3339),
 		Error:     lastErr,
-		Screen:    sanitizeScreen(rawScreen),
+		Screen:    sanitizeScreen(rawScreen, pasted...),
 	}
 	if status == "waiting-code" || status == "waiting-user" || status == "checking" {
 		out.URL = url
@@ -599,7 +636,21 @@ func signinStart(c *Config, engine, method string) (signinFlow, error) {
 		cur.stop()
 		delete(signinState.sessions, engine)
 	}
+	sess := &signinSession{engine: engine, starting: true}
+	signinState.sessions[engine] = sess
 	signinState.Unlock()
+	started := false
+	defer func() {
+		if started {
+			return
+		}
+		sess.stop()
+		signinState.Lock()
+		if signinState.sessions[engine] == sess {
+			delete(signinState.sessions, engine)
+		}
+		signinState.Unlock()
+	}()
 
 	env := append(cleanEnv(), "NO_BROWSER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 	if runtime.GOOS == "windows" {
@@ -636,12 +687,14 @@ func signinStart(c *Config, engine, method string) (signinFlow, error) {
 
 	now := time.Now()
 	timeout := signinTimeout
-	sess := &signinSession{
-		engine:    engine,
-		proc:      proc,
-		startedAt: now,
-		expiresAt: now.Add(timeout),
+	sess.mu.Lock()
+	if sess.ended { // cancelled while the process was starting
+		sess.mu.Unlock()
+		proc.Kill()
+		return signinFlow{Engine: engine, Status: "idle"}, nil
 	}
+	sess.proc, sess.startedAt, sess.expiresAt, sess.starting = proc, now, now.Add(timeout), false
+	started = true
 	sess.timer = time.AfterFunc(timeout, func() {
 		sess.mu.Lock()
 		if sess.ended {
@@ -657,9 +710,7 @@ func signinStart(c *Config, engine, method string) (signinFlow, error) {
 		}
 	})
 
-	signinState.Lock()
-	signinState.sessions[engine] = sess
-	signinState.Unlock()
+	sess.mu.Unlock()
 
 	deadline := time.Now().Add(signinStartWait)
 	flow := signinStatus(c, engine, false)
@@ -689,7 +740,11 @@ func signinSubmitCode(c *Config, engine, rawCode string) (signinFlow, error) {
 	proc := s.proc
 	s.codeSent = true
 	s.lastErr = ""
+	s.pasted = append(s.pasted, code)
 	s.mu.Unlock()
+	if proc == nil {
+		return signinFlow{}, errors.New("the sign-in is still starting: try again in a moment")
+	}
 	if err := proc.SendText(code); err != nil {
 		return signinFlow{}, err
 	}

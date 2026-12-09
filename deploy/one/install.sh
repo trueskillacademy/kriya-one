@@ -1042,7 +1042,10 @@ instance_display() {
   if [ -z "$_idv" ] && [ -n "${ENGINE:-}" ] && exists "kriya-one-$_idn"; then
     _idv=$($ENGINE container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "kriya-one-$_idn" 2>/dev/null | sed -n 's/^KRIYA_ONE_DISPLAY_NAME=//p' | head -1 || true)
   fi
-  [ -n "$_idv" ] && [ "$_idv" != "Kriya One" ] && echo "$_idv" || true
+  # Plain characters only (dev.5 review): one.json is in the data folder, which the assistant can write; a name
+  # printed to the terminal must carry no escape sequences.
+  _idv=$(printf '%s' "$_idv" | tr -cd "A-Za-z0-9 .'&_-" | cut -c1-30)
+  [ -n "$_idv" ] && [ "$_idv" != "Kriya One" ] && printf '%s\n' "$_idv" || true
 }
 # Which existing Kriya One instance (other than $NAME) owns host port $1 (panel or canvas), from containers or saved env.
 kriya_port_owner() {
@@ -1482,8 +1485,11 @@ reach_script() {
   if [ -n "${KRIYA_ONE_REACH:-}" ] && [ -f "$KRIYA_ONE_REACH" ]; then
     echo "$KRIYA_ONE_REACH"; return 0
   fi
-  _reach="$(dirname "$0")/reach.sh"
-  if [ -f "$_reach" ]; then echo "$_reach"; return 0; fi
+  # The sibling of install.sh (a checkout, a release folder) or of the kriya-one command only: under `curl | sh` $0 is
+  # the shell and its folder the current one, where a reach.sh must never run unverified (dev.5 review).
+  case "$(basename "$0")" in
+    install.sh|kriya-one) _reach="$(dirname "$0")/reach.sh"; if [ -f "$0" ] && [ -f "$_reach" ]; then echo "$_reach"; return 0; fi ;;
+  esac
   _rd=$(mktemp -d); _reach="$_rd/reach.sh"
   curl -fsSL -o "$_reach" "$DOWNLOAD_BASE/reach.sh" && curl -fsSL -o "$_rd/SHA256SUMS" "$DOWNLOAD_BASE/SHA256SUMS" || die "couldn't fetch reach.sh from $DOWNLOAD_BASE"
   _rs=$(pick "$_rd/SHA256SUMS" '^reach\.sh$')
@@ -3001,7 +3007,11 @@ main() {
         _odisp=$(instance_display "$_here" "$_od")
         _olabel="'$_here'${_odisp:+ ($_odisp)}"
         if [ "$TTY" = 1 ]; then
-          if yesno "No Kriya One named '$NAME' here. Did you mean your existing Kriya One $_olabel? (y/n)" y; then
+          # Enter means yes only when --name is the existing one's display name (the trap this is for); for any other
+          # name it means no, so a second assistant's options never land on the existing one (dev.5 review).
+          _odef=n
+          [ -z "$_odisp" ] || [ "$(printf '%s' "$_odisp" | tr '[:upper:]' '[:lower:]')" != "$NAME" ] || _odef=y
+          if yesno "No Kriya One named '$NAME' here. Did you mean your existing Kriya One $_olabel? (y/n)" $_odef; then
             NAME=$_here CNAME="kriya-one-$NAME" KDIR=$_od
             _rk=$(expand "${KDIR:-$HOME/Kriya}")
           fi

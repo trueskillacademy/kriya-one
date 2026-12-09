@@ -282,6 +282,12 @@ function writeHostReport(key: 'tailscale' | 'caddy', value: Record<string, unkno
   own!.write('reach-host.json', all);
 }
 
+/** A Tailscale MagicDNS name (machine.tailnet.ts.net), lower case; else ''. */
+export function tsName(v: unknown): string {
+  const n = typeof v === 'string' ? v.trim().toLowerCase().replace(/\.$/, '') : '';
+  return n.length <= 253 && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/.test(n) ? n : '';
+}
+
 function isLocalMachine(info: Record<string, unknown> | null | undefined): boolean {
   const u = typeof info?.url === 'string' ? info.url : '';
   return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(u);
@@ -329,8 +335,10 @@ export async function phoneAccess(action: 'check' | 'on' | 'off', opts: { machin
   const base = { instanceName: name, adminUrl: ADMIN_DNS_URL, downloadUrl: TAILSCALE_DOWNLOAD_URL, command: cmd };
   const link = oneHostLink();
   const list = hostMachinesView();
-  const online = list.filter((m) => m.online);
-  const chosen = opts.machineId ? online.find((m) => m.id === opts.machineId) : (online.find((m) => m.local) ?? online[0]);
+  // Only Kriya Host on the machine Kriya One runs on (dev.5 review): another joined machine would publish its own
+  // 127.0.0.1 ports on the tailnet, and its name would become Kriya One's address and QR code.
+  const here = list.filter((m) => m.online && m.local);
+  const chosen = opts.machineId ? here.find((m) => m.id === opts.machineId) : here[0];
   if (!link || !chosen) {
     return { ...base, ok: false, state: 'no_host' };
   }
@@ -352,6 +360,10 @@ export async function phoneAccess(action: 'check' | 'on' | 'off', opts: { machin
     return { ...base, ok: false, state: 'error', machine, error: msg };
   }
   const st = typeof r?.state === 'string' ? r.state : (r?.ok ? (action === 'off' ? 'off' : 'on') : 'error');
+  // The name must be a Tailscale one before it becomes Kriya One's address and QR code (dev.5 review).
+  if (r && typeof r.dnsName === 'string' && !tsName(r.dnsName)) {
+    return { ...base, ok: false, state: 'error', machine, error: 'Kriya Host reported an address that isn’t a Tailscale name (*.ts.net): nothing was changed.' };
+  }
   if (action === 'on' && r?.ok === true && typeof r.dnsName === 'string' && typeof r.httpsPort === 'number') {
     const next: State = { ...load(), mode: 'tailscale', host: '', updatedAt: new Date().toISOString() };
     own!.write('https.json', next);
@@ -406,7 +418,7 @@ export function view() {
     adminUrl: ADMIN_DNS_URL,
     downloadUrl: TAILSCALE_DOWNLOAD_URL,
     hostMachines,
-    canTurnOn: hostMachines.some((m) => m.online),
+    canTurnOn: hostMachines.some((m) => m.online && m.local),
     command: hostCommand(s, name),
     tailscaleCommand: hostCommand({ ...s, mode: 'tailscale' }, name),
   };

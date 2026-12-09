@@ -45,7 +45,8 @@ export function httpsCard() {
   const radio = (v, label, note) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'https', value: v, checked: X.mode === v || null, onchange: () => ((mode = v), fields()) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, note)));
   fields();
 
-  const onlineHosts = (X.hostMachines || []).filter((m) => m.online);
+  // Only Kriya Host on this computer can turn on phone access (server/onehttps.ts phoneAccess).
+  const onlineHosts = (X.hostMachines || []).filter((m) => m.online && m.local);
   if (!pickedMachine || !onlineHosts.some((m) => m.id === pickedMachine)) pickedMachine = onlineHosts[0]?.id || '';
 
   const runPhone = (btn, action) =>

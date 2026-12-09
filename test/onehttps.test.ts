@@ -339,3 +339,63 @@ test('OD1: POST /api/one/https/phone turns phone access on/off via Kriya Host (t
   assert.equal(r.body.state.https.url, null);
   ws.close();
 });
+
+// dev.5 security review of OD1. M2: phone access is turned on only through Kriya Host on the machine Kriya One runs
+// on: another joined machine would publish ITS OWN 127.0.0.1 ports on the tailnet (and its name would become Kriya
+// One's address and QR code), so with no local machine online the answer is no_host, nothing is asked of the other
+// box, even when the panel names it. L4: the name the host reports must be a Tailscale name (*.ts.net) before it
+// becomes Kriya One's address and QR code.
+test('OD1 review: phone access only via the local Kriya Host; the reported name must be a ts.net name', async () => {
+  assert.equal((await api('/api/one/https', { mode: 'off' })).status, 200);
+  const calls: { box: string; action: string }[] = [];
+  const join = async (label: string, url: string, answer: (args: any) => any) => {
+    const jc = await api('/api/one/machines/join-code', { label, base: BASE });
+    assert.equal(jc.status, 201, JSON.stringify(jc.body));
+    const info = { hostname: label, os: 'linux', arch: 'arm64', version: '0.4.17', url, root: path.join(ROOT, `root-${label}`) };
+    const joined = (await (await fetch(`${BASE}/host/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: jc.body.code, name: label, info }) })).json()) as any;
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/host/connect`, { headers: { authorization: `Bearer ${joined.key}` } } as any);
+    await new Promise<void>((resolve, reject) => ((ws.onopen = () => resolve()), (ws.onerror = () => reject(new Error('ws refused')))));
+    ws.send(JSON.stringify({ t: 'hello', info, caps: { cpus: 8, docker: true, gpus: [], jobs: ['claude'], tmux: true } }));
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.t !== 'call') return;
+      if (m.op === 'tsserve') calls.push({ box: label, action: m.args.action });
+      ws.send(JSON.stringify({ t: 'result', id: m.id, ok: true, result: m.op === 'tsserve' ? answer(m.args) : {} }));
+    };
+    return { ws, id: joined.id ?? joined.machine?.id };
+  };
+  const online = async (label: string) => {
+    for (let i = 0; i < 40; i++) {
+      const st = await api('/api/one/state');
+      if ((st.body.https.hostMachines || []).some((m: any) => m.label === label && m.online)) return st.body.https;
+      await new Promise((res) => setTimeout(res, 100));
+    }
+    throw new Error(`${label} never came online`);
+  };
+  const okOn = (dnsName: string) => () => ({ ok: true, state: 'on', dnsName, httpsPort: PORT + 10000, url: `https://${dnsName}:${PORT + 10000}` });
+
+  // Another machine (reached over the LAN, not this one) is the only one online.
+  const far = await join('far-box', 'http://10.0.0.7:8810', okOn('far-box.tail1234.ts.net'));
+  const hs = await online('far-box');
+  assert.equal(hs.canTurnOn, false, 'no Turn on button for another machine');
+  let r = await api('/api/one/https/phone', { action: 'on' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.result.state, 'no_host');
+  const farId = (hs.hostMachines || []).find((m: any) => m.label === 'far-box')?.id;
+  r = await api('/api/one/https/phone', { action: 'on', machineId: farId });
+  assert.equal(r.body.result.state, 'no_host', 'naming the other machine does not help');
+  assert.deepEqual(calls, [], 'nothing asked of the other machine');
+  assert.equal(r.body.state.https.mode, 'off');
+  far.ws.close();
+
+  // This machine's Kriya Host reports a name that isn't a Tailscale one: refused, nothing saved.
+  const here = await join('here-box', BASE, okOn('evil.example'));
+  await online('here-box');
+  r = await api('/api/one/https/phone', { action: 'on' });
+  assert.equal(r.body.result.ok, false, JSON.stringify(r.body.result));
+  assert.equal(r.body.result.state, 'error');
+  assert.equal(r.body.state.https.mode, 'off');
+  assert.equal(r.body.state.https.url, null);
+  assert.ok(calls.some((c) => c.box === 'here-box' && c.action === 'phone_on'));
+  here.ws.close();
+});
