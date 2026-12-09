@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-**NETOPEN (for 0.4.17-dev.9)**: **Commands can reach any website.** In Kriya One, what the assistant, its workers, canvas
+**0.4.17-dev.9** (dev build, 2026-12-09; not published). 0.4.17-dev.8 plus:
+**Commands can reach any website.** In Kriya One, what the assistant, its workers, canvas
 apps and the developer terminal run (curl, git, npm, pip, APIs, downloads) now connects to any host and any port; the
 network allow-list is gone, and so are Settings → Security & logins → Command jail → "Extra hosts commands may reach"
-and `state/jail-net.json`. Still refused, because they protect Kriya itself: cloud metadata addresses (169.254.169.254
+and `state/jail-net.json`. Private/LAN addresses (10.x, 172.16/12, 192.168.x) stay reachable. Still refused, because they protect Kriya itself: cloud metadata addresses (169.254.169.254
 and the like), link-local addresses, Kriya's own ports, and another session's local test servers. Connections are still
 logged. The assistant's instructions say so.
 
