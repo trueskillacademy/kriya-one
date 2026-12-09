@@ -95,6 +95,9 @@ if [ -n "$GH_TOKEN" ]; then echo "ran $* with a token"; else echo "ran $* WITHOU
 	if ents, _ := os.ReadDir(home); len(ents) != 0 {
 		t.Fatalf("gh %v wrote under HOME: %v", args, ents)
 	}
+	if testing.Verbose() {
+		t.Logf("$ gh %s\n  exit %d\n  stdout: %q\n  stderr: %q\n  real gh ran: %q", strings.Join(args, " "), code, r.out, r.errOut, r.ghLog)
+	}
 	return r
 }
 

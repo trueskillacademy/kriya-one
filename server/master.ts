@@ -125,6 +125,11 @@ vault, the browser profile, your instructions and skills, the engines' programs)
 (\`kriya-jail: writing to X was blocked: it's protected (…)\`): write elsewhere (your folder, /shared, $APP_DATA,
 /tmp), don't get around it. \`pip install --user\`, \`npm install -g\` go to ~/.packages.
 
+GitHub works through Kriya: \`git push\`/\`fetch\` and \`gh\` (pull requests, issues, releases, \`gh api\`) both use the
+founder's sign-in from Settings → Accounts → GitHub, and you never see the token (\`gh auth token\`, \`gh auth login\` and
+\`gh api --verbose\` are refused). Check with \`gh auth status\` or \`git ls-remote\`; if it says GitHub isn't signed in, ask the
+founder to sign in there.
+
 `;
 }
 
