@@ -87,9 +87,12 @@ function routes(): string[] {
   const exact = [...src.matchAll(/p === '(\/[^']*)'/g)].map((m) => m[1]!);
   const prefix = [...src.matchAll(/p\.startsWith\('(\/[^']*)'\)/g)].map((m) => m[1]!.replace(/\/?$/, '/') + 'x1');
   const extra = ['/', '/api/state', '/api/workers', '/api/chat', '/api/events', '/api/one/state', '/api/one/coach', '/api/one/coach/sessions/x', `/api/one/coach/devices/${deviceId}`, '/api/one/phones', '/api/device/agents', '/files/x', '/mcp', '/hw/mcp', '/api/agent/list_workers'];
-  // Not probed: the pairing itself (it counts tries), and the sign-in (it counts wrong passwords).
-  return [...new Set([...exact, ...prefix, ...extra])].filter((p) => !['/api/coach/pair', '/login', '/api/coach/ws'].includes(p)).sort();
+  // Not probed: the pairing itself (it counts tries), the sign-in (it counts wrong passwords), and the coach's own
+  // routes, where the token is meant to work (COACH_ROUTES: the test below holds them to exactly that list).
+  return [...new Set([...exact, ...prefix, ...extra])].filter((p) => !['/api/coach/pair', '/login', ...COACH_ROUTES].includes(p)).sort();
 }
+/** The routes a coach device token opens: the WebSocket and (0.4.17-dev.3) the Mac's list of context packs. */
+const COACH_ROUTES = ['/api/coach/packs', '/api/coach/ws'];
 
 async function hit(p: string, method: string, how: 'none' | 'bearer' | 'panel' | 'cookie' | 'query' | 'owner') {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -130,6 +133,25 @@ test('red team: the coach token reaches no other route (every route the server n
   }
   console.log(`red team: ${list.length} routes × GET/POST × 4 ways = ${compared} requests compared with no credentials; leaks: ${leaks.length}`);
   assert.deepEqual(leaks, []);
+});
+
+test('red team: the coach routes are exactly the WebSocket, the pairing and the pack list; the pack list takes the token as a Bearer header only', async () => {
+  // Every /api/coach/ route the server names: a new one has to be added here (and to the sweep's exceptions) on purpose.
+  const src = fs.readdirSync(path.join(REPO, 'server')).filter((f) => f.endsWith('.ts')).map((f) => fs.readFileSync(path.join(REPO, 'server', f), 'utf8')).join('\n');
+  const named = [...new Set([...src.matchAll(/'(\/api\/coach\/[^']*)'/g)].map((m) => m[1]!))].sort();
+  assert.deepEqual(named, ['/api/coach/', '/api/coach/packs', '/api/coach/pair', '/api/coach/ws']);
+  const p = '/api/coach/packs';
+  const made = await post('/api/one/coach/packs', { name: 'Red team pack', techniques: 'Never in the list' });
+  const ok = await hit(p, 'GET', 'bearer');
+  assert.equal(ok.status, 200, ok.text);
+  const body = JSON.parse(ok.text);
+  assert.deepEqual(body.packs.map((x: any) => [x.id, x.name, x.techniques, x.documents]), [[made.id, 'Red team pack', 1, 0]]);
+  assert.ok(!ok.text.includes('Never in the list'));
+  for (const x of body.packs) assert.deepEqual(Object.keys(x).sort(), ['documents', 'id', 'name', 'techniques', 'updatedAt']);
+  // Every other way of sending it, the owner's cookie, nothing at all: 401. And GET only.
+  for (const how of ['none', 'panel', 'cookie', 'query', 'owner'] as const) assert.equal((await hit(p, 'GET', how)).status, 401, `${p} [${how}]`);
+  for (const how of ['none', 'bearer', 'owner'] as const) assert.ok([401, 405].includes((await hit(p, 'POST', how)).status), `POST ${p} [${how}]`);
+  assert.equal((await hit(p, 'POST', 'bearer')).status, 405);
 });
 
 test('red team: where the panel cookie gets in, the coach token gets 401/403/303 (never the data)', async () => {
@@ -196,4 +218,5 @@ test('red team: a revoked token is refused at once', async () => {
   const del = await fetch(`${BASE}/api/one/coach/devices/${deviceId}`, { method: 'DELETE', headers: { cookie, 'x-upa-panel': (await navigate('/setup')).match(/<meta name="upa-panel" content="([\w-]+)">/)?.[1] ?? '' } });
   assert.equal(del.status, 200);
   assert.equal(await upgradeStatus('/api/coach/ws', { authorization: `Bearer ${token}` }), 401);
+  assert.equal((await hit('/api/coach/packs', 'GET', 'bearer')).status, 401);
 });

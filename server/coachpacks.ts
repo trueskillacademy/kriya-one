@@ -79,6 +79,35 @@ export function list(): PackFile[] {
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+const byName = (a: PackFile, b: PackFile) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+
+/**
+ * GET /api/coach/packs (the paired Mac's list, 0.4.17-dev.3): only ids, names and counts, sorted by name. Never the
+ * techniques' text, the documents' names or their contents.
+ */
+export function summaries() {
+  return list().sort(byName).map((p) => ({ id: p.id, name: p.name, techniques: p.techniques.length, documents: p.docs.length, updatedAt: p.updatedAt }));
+}
+
+/**
+ * session.start's packId: the pack's id, or else its name (trimmed, any case) when exactly one pack has it (the Mac's
+ * box is free text, and the founder typed the name). Throws PackError 404 naming the packs there are, or 409 when the
+ * name is not unique.
+ */
+export function resolve(ref: string): string {
+  const typed = ref.trim();
+  if (exists(typed)) return typed;
+  const all = list().sort(byName);
+  const key = typed.toLowerCase();
+  const same = all.filter((p) => p.name.trim().toLowerCase() === key);
+  const shown = JSON.stringify(typed.slice(0, 80));
+  if (same.length === 1) return same[0]!.id;
+  if (same.length > 1) throw new PackError(`${same.length} context packs are named ${shown}: use the id of the one you mean (${same.map((p) => p.id).join(', ')}; Settings → Meeting Coach → Context packs shows each id)`, 409);
+  if (!all.length) throw new PackError(`no such context pack ${shown}: there are no context packs yet (make one in Settings → Meeting Coach → Context packs)`, 404);
+  const names = all.slice(0, 20).map((p) => JSON.stringify(p.name)).join(', ') + (all.length > 20 ? `, and ${all.length - 20} more` : '');
+  throw new PackError(`no such context pack ${shown}. The context packs here: ${names} (Settings → Meeting Coach → Context packs)`, 404);
+}
+
 function clean(b: { name?: unknown; techniques?: unknown }, old?: PackFile) {
   const name = b.name === undefined && old ? old.name : String(b.name ?? '').trim().slice(0, 80);
   if (!name) throw new PackError('give the context pack a name');

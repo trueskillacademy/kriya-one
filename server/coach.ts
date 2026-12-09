@@ -20,8 +20,8 @@ import { workersView } from './workers.ts';
 //
 // - Pairing: Settings → Meeting Coach → Pair a Mac makes a single-use code (10 min); POST /api/coach/pair {code,
 //   device} answers a device token `upac_…` (only its SHA-256 is kept, in .one/coach.json). 5 tries / 10 min / address.
-// - The token is a COACH token: it opens /api/coach/ws and nothing else. It is not a `upad_` device token, so
-//   devices.ts, the voice session, /api/device/*, uploads, MCP and the panel's cookie checks don't know it.
+// - The token is a COACH token: it opens /api/coach/ws and GET /api/coach/packs (0.4.17-dev.3) and nothing else. It is
+//   not a `upad_` device token, so devices.ts, the voice session, /api/device/*, uploads, MCP and the panel's cookie checks don't know it.
 // - One live session per device; a session's worker is mirrored in the Workers list ("Meeting Coach · …").
 // - An empty push and a ping never cost a turn (founder, 8 Dec 20:28); a paused session has no turns at all.
 // - Kept: the de-identified transcript, the nudges and the note draft (<coach dir>/sessions/), deleted after the
@@ -313,8 +313,9 @@ async function startSession(c: Conn, m: any) {
   }
   if (fs.existsSync(recFile(id))) throw new CoachError('that session has ended: start a new one with a new sessionId', 409);
   const eng = resolveEngine(m.model, m.effort);
-  const packId = m.packId === null || m.packId === undefined || m.packId === '' ? null : String(m.packId);
-  if (packId && !packs.exists(packId)) throw new CoachError('no such context pack (Settings → Meeting Coach → Context packs)', 404);
+  // packId: the pack's id, or (0.4.17-dev.3) its name when exactly one pack has it; an unknown one names the packs there are.
+  const packRef = m.packId === null || m.packId === undefined ? '' : String(m.packId).slice(0, 200).trim();
+  const packId = packRef ? packs.resolve(packRef) : null;
   const pack = packId ? packs.packFor(packId) : null;
   const title = String(m.title ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80);
   const interval = [60, 120, 300].includes(Number(m.intervalSec)) ? Number(m.intervalSec) : null;
@@ -655,7 +656,7 @@ const clientIp = (req: http.IncomingMessage) => {
   return /^(127\.|::1$|::ffff:127\.)/.test(peer) && fwd ? fwd : peer;
 };
 
-/** POST /api/coach/pair: no cookie, the code. True when it was a coach path (the WebSocket is upgrade()). */
+/** POST /api/coach/pair (no cookie, the code) and GET /api/coach/packs (the device token). True when it was a coach path (the WebSocket is upgrade()). */
 export async function publicRoute(req: http.IncomingMessage, res: http.ServerResponse, url: URL, json: Json, readJson: (req: http.IncomingMessage, limit?: number) => Promise<any>): Promise<boolean> {
   const p = url.pathname;
   if (!p.startsWith('/api/coach/')) return false;
@@ -669,6 +670,16 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     }
   }
   if (p === '/api/coach/ws') return json(res, 426, { error: 'a WebSocket upgrade is required' }), true;
+  if (p === '/api/coach/packs') {
+    // 0.4.17-dev.3: the paired Mac's list of context packs (its "Context pack" picker), with the same coach device
+    // token as /api/coach/ws, as a Bearer header only; ids, names and counts (coachpacks.ts summaries).
+    const dev = deviceFor(bearer(req));
+    if (!dev) return json(res, 401, { error: 'unknown or revoked Meeting Coach token: pair this Mac again' }), true;
+    if (req.method !== 'GET') return res.writeHead(405, { allow: 'GET' }).end(), true;
+    seen(dev);
+    res.setHeader('cache-control', 'no-store');
+    return json(res, 200, { packs: packs.summaries() }), true;
+  }
   return json(res, 404, { error: 'not found' }), true;
 }
 

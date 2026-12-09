@@ -186,6 +186,7 @@ test('the pairing route: POST only; other /api/coach/ paths are 404 or 426', asy
   assert.equal((await fetch(`${BASE}/api/coach/pair`)).status, 405);
   assert.equal((await fetch(`${BASE}/api/coach/ws`)).status, 426);
   assert.equal((await fetch(`${BASE}/api/coach/anything`)).status, 404);
+  assert.equal((await fetch(`${BASE}/api/coach/packs`)).status, 401, 'the pack list wants the device token');
 });
 
 // ---------------------------------------------------------------- the WebSocket's auth
@@ -497,6 +498,99 @@ test('session.start validation: the model and effort against the engines; an unk
   assert.deepEqual(coach.resolveEngine('qwen4', 'low', yes), { harness: 'local', model: 'qwen4', llmService: 'gpu-box', effort: 'low' });
   assert.deepEqual(coach.resolveEngine('sonnet', 'low', { ...yes, claudeSignedIn: () => false }), { harness: 'local', model: 'qwen4', llmService: 'gpu-box', effort: 'low' }, 'no Claude: the local model');
   assert.throws(() => coach.resolveEngine('sonnet', 'low', no), /not signed in/);
+});
+
+// ---------------------------------------------------------------- the Mac's pack list, a pack by name (0.4.17-dev.3)
+
+const panelApi = async (p: string, method: string, body?: unknown) => {
+  const r = await fetch(`${BASE}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: r.status, body: (await r.json()) as any };
+};
+const removeAllPacks = () => Promise.all(packs.list().map((p) => panelApi(`/api/one/coach/packs/${p.id}`, 'DELETE')));
+
+test('GET /api/coach/packs: the device token only (401 without, wrong or revoked); ids, names and counts sorted by name; no contents', async () => {
+  await removeAllPacks();
+  const d = await paired('Pack list Mac');
+  const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+  // Empty first.
+  let r = await fetch(`${BASE}/api/coach/packs`, { headers: auth(d.token) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { packs: [] });
+  const b = (await panelApi('/api/one/coach/packs', 'POST', { name: 'practice space test', techniques: 'Socratic questioning\nScaling questions' })).body;
+  const a = (await panelApi('/api/one/coach/packs', 'POST', { name: 'Anxiety basics', techniques: 'Grounding' })).body;
+  const z = (await panelApi('/api/one/coach/packs', 'POST', { name: 'Zeta', techniques: '' })).body;
+  const SECRET = 'Secret document body that never leaves the instance through the pack list';
+  const doc = await fetch(`${BASE}/api/one/coach/packs/${b.id}/docs`, { method: 'POST', headers: { 'x-filename': 'notes.md' }, body: SECRET });
+  assert.equal(doc.status, 200);
+  r = await fetch(`${BASE}/api/coach/packs`, { headers: auth(d.token) });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type') ?? '', /application\/json/);
+  const text = await r.text();
+  const list = JSON.parse(text).packs as any[];
+  assert.deepEqual(list.map((p) => p.name), ['Anxiety basics', 'practice space test', 'Zeta'], 'sorted by name, case-insensitively');
+  const got = list.find((p) => p.id === b.id);
+  assert.deepEqual(Object.keys(got).sort(), ['documents', 'id', 'name', 'techniques', 'updatedAt']);
+  assert.match(got.id, /^p[a-f0-9]{8}$/);
+  assert.equal(got.techniques, 2);
+  assert.equal(got.documents, 1);
+  assert.ok(!Number.isNaN(Date.parse(got.updatedAt)) && got.updatedAt.endsWith('Z'), 'ISO time');
+  assert.deepEqual([list[0].id, list[2].id], [a.id, z.id]);
+  assert.ok(!text.includes(SECRET) && !text.includes('notes.md') && !text.includes('Socratic'), 'only ids, names and counts');
+  // Not without the token, not with a wrong one, not with a phone's or the panel's kind of token, not as ?token=.
+  assert.equal((await fetch(`${BASE}/api/coach/packs`)).status, 401);
+  assert.equal((await fetch(`${BASE}/api/coach/packs`, { headers: auth('upac_' + 'x'.repeat(43)) })).status, 401);
+  assert.equal((await fetch(`${BASE}/api/coach/packs`, { headers: auth('upad_' + 'x'.repeat(43)) })).status, 401);
+  assert.equal((await fetch(`${BASE}/api/coach/packs?token=${d.token}`)).status, 401);
+  assert.equal((await fetch(`${BASE}/api/coach/packs`, { headers: { cookie: `upa=${d.token}` } })).status, 401);
+  // GET only.
+  assert.equal((await fetch(`${BASE}/api/coach/packs`, { method: 'POST', headers: auth(d.token), body: '{}' })).status, 405);
+  // Revoked: 401 at once.
+  assert.equal((await fetch(`${BASE}/api/one/coach/devices/${d.deviceId}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${BASE}/api/coach/packs`, { headers: auth(d.token) })).status, 401);
+  await removeAllPacks();
+});
+
+test('session.start: packId may be a pack NAME (trimmed, any case, one match only); not found says which packs exist', async () => {
+  await removeAllPacks();
+  const pack = (await panelApi('/api/one/coach/packs', 'POST', { name: 'practice space test', techniques: 'Socratic questioning' })).body;
+  await panelApi('/api/one/coach/packs', 'POST', { name: 'Anxiety basics', techniques: 'Grounding' });
+  const d = await paired('By name Mac');
+  const c = client(d.token);
+  await c.open;
+  // The founder's case: the name typed, in another case and with spaces around it.
+  const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+  c.send(START(id, { packId: '  Practice Space TEST ' }));
+  await c.next('session.ready');
+  assert.match(engines.at(-1)!.brief, /- Socratic questioning/);
+  assert.equal(coach._live().get(id)!.rec.packId, pack.id, 'the session records the id');
+  assert.equal(coach._live().get(id)!.rec.packName, 'practice space test');
+  c.send({ type: 'session.stop', sessionId: id });
+  await c.next('status', (m) => m.state === 'stopped');
+  // The id itself still works.
+  const id2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+  c.send(START(id2, { packId: pack.id }));
+  await c.next('session.ready');
+  c.send({ type: 'session.stop', sessionId: id2 });
+  await c.next('status', (m) => m.state === 'stopped');
+  // Not found: the error names the packs there are.
+  c.send(START('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3', { packId: 'practice space' }));
+  const nf = (await c.next('error')).message as string;
+  assert.match(nf, /no such context pack "practice space"/);
+  assert.match(nf, /"Anxiety basics", "practice space test"/);
+  // Two packs with the same name: the name is not enough, the id is.
+  const twin = (await panelApi('/api/one/coach/packs', 'POST', { name: 'PRACTICE SPACE TEST' })).body;
+  c.send(START('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4', { packId: 'practice space test' }));
+  assert.match((await c.next('error')).message, /2 context packs are named "practice space test"/);
+  const id5 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5';
+  c.send(START(id5, { packId: twin.id }));
+  await c.next('session.ready');
+  c.send({ type: 'session.stop', sessionId: id5 });
+  await c.next('status', (m) => m.state === 'stopped');
+  // No packs at all: said so.
+  await removeAllPacks();
+  c.send(START('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6', { packId: 'anything' }));
+  assert.match((await c.next('error')).message, /no context packs yet/);
+  c.close();
 });
 
 test('revoke: the token stops working, the open WebSocket is closed (4401) and its session stops', async () => {

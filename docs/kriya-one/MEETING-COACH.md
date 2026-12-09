@@ -18,9 +18,26 @@ POST <panel>/api/coach/pair   {"code":"123456","device":"Mangala's MacBook"}
 ```
 
 The token is a **coach device token** (`upac_`): only its SHA-256 is kept (`.one/coach.json`). It opens
-`/api/coach/ws` and nothing else: it is not a phone's `upad_` token, a session token or the panel cookie, and the red
-team test (`test/coach-redteam.test.ts`) sends it four ways to every route the server names. **Revoke** in the list
-stops it at once, closes its WebSocket (code 4401) and stops its session.
+`/api/coach/ws` and `GET /api/coach/packs` and nothing else: it is not a phone's `upad_` token, a session token or the
+panel cookie, and the red team test (`test/coach-redteam.test.ts`) sends it four ways to every other route the server
+names. **Revoke** in the list stops it at once (both routes answer 401), closes its WebSocket (code 4401) and stops its
+session.
+
+## The context packs: `GET <panel>/api/coach/packs` (0.4.17-dev.3)
+
+The Mac's list of the context packs, for its "Context pack" picker. `Authorization: Bearer <token>` (the same coach
+device token as the WebSocket; as a header only, not `?token=` or a cookie; the panel's cookie is not needed and not
+enough):
+
+```
+GET <panel>/api/coach/packs   Authorization: Bearer upac_…
+→ 200 {"packs":[{"id":"pec2e4b03","name":"practice space test","techniques":5,"documents":1,"updatedAt":"2026-12-09T02:31:07.412Z"}]}
+  401 no token, an unknown or revoked one · 405 not GET
+```
+
+Sorted by name (any case). Only each pack's id, name and how many techniques and documents it has: never the
+techniques' text or the documents (names or contents). Settings → Meeting Coach → Context packs also shows each pack's
+id, with a Copy button.
 
 ## The WebSocket: `wss://<panel>/api/coach/ws`
 
@@ -50,6 +67,10 @@ Rules:
   the same `workerId`; the Mac re-announces after every reconnect. An ended session can't be started again.
 - **One live session per device**: a second session while the first one's Mac is still connected is refused
   (`error`); one whose Mac went away is stopped (its note draft saved) and replaced.
+- **`packId`** in `session.start` (optional; `null` or `""` for none): the pack's id (`p` + 8 hex, from
+  `GET /api/coach/packs`). Since 0.4.17-dev.3 it may also be the pack's **name**, trimmed and in any case, when exactly
+  one pack has that name (the session records the id). Otherwise `error`: `no such context pack "…". The context packs
+  here: "…", "…"`, or `2 context packs are named "…": use the id of the one you mean (…)`.
 - **Auto-stop** 15 minutes after the last push with lines: a note draft, `note.draft`, `status stopped`.
 - `model`: `sonnet|opus|haiku|fable` or a `claude-…` id when Claude is signed in on the instance; otherwise (or for one
   of the instance's local models by name) the local model of Settings → Models & services. `effort`: `low|medium|high`.

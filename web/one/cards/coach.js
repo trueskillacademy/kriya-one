@@ -189,6 +189,14 @@ export function coachPacksCard() {
       h('div', { class: 'row' }, $save, h('button', { type: 'button', class: 'link', onclick: () => ((editing = null), draw()) }, 'Cancel')));
   };
 
+  const packIdCopy = (id) => {
+    const b = copyBtn(id, 'Copy');
+    b.className = 'link';
+    b.dataset.act = 'copy-pack-id';
+    b.setAttribute('aria-label', `Copy the pack id ${id}`);
+    return b;
+  };
+
   const packRow = (p) => {
     const $file = h('input', { type: 'file', accept: '.pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain', multiple: true, hidden: true });
     const $add = h('button', { type: 'button', 'data-act': 'add-doc', onclick: () => $file.click() }, 'Add documents');
@@ -227,6 +235,8 @@ export function coachPacksCard() {
     return h('li', { class: 'coach-pack', 'data-pack': p.id },
       editing === p.id ? packForm(p) : [
         h('div', { class: 'coach-pack-head' }, h('b', {}, p.name), h('span', { class: 'muted small' }, ` · ${plural(p.techniques.length, 'technique')} · ${plural(p.docs.length, 'document')}`)),
+        // The id the Mac's "Context pack" box takes (its name works too, when no other pack has it).
+        h('div', { class: 'coach-pack-id muted small' }, 'ID ', h('code', { 'data-pack-id': '' }, p.id), packIdCopy(p.id)),
         p.techniques.length ? h('div', { class: 'coach-tags' }, p.techniques.map((t) => h('span', { class: 'pill' }, t))) : h('p', { class: 'muted small' }, 'No techniques yet.'),
         p.docs.length ? h('ul', { class: 'coach-docs small' }, p.docs.map((d) => h('li', {}, h('span', {}, d.name, h('span', { class: 'muted' }, ` · ${d.type.toUpperCase()} · ${kb(d.size)}`)), h('button', { type: 'button', class: 'link', 'aria-label': `Remove ${d.name}`, onclick: delDoc(d) }, 'Remove')))) : null,
         h('div', { class: 'row' }, $add, $file, h('button', { type: 'button', 'data-act': 'edit', onclick: () => ((editing = p.id), draw()) }, 'Edit'), h('button', { type: 'button', 'data-act': 'delete-pack', onclick: del }, 'Delete')),

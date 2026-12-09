@@ -596,6 +596,9 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 #coach .coach-nudge { padding-inline-start: 10px; border-inline-start: 2px solid var(--ts-primary); }
 #coach-packs li.coach-pack { display: grid; gap: 8px; justify-content: stretch; }
 #coach-packs .coach-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#coach-packs .coach-pack-id { display: flex; align-items: center; gap: 6px; margin-top: -4px; }
+#coach-packs .coach-pack-id code { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 12px; user-select: all; }
+#coach-packs .coach-pack-id button.link { font-size: 12px; }
 #coach-packs .coach-docs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 #coach-packs .coach-docs li { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 #coach-packs .coach-packform { display: grid; gap: 10px; }

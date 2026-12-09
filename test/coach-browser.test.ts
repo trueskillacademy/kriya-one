@@ -112,6 +112,11 @@ describe('Settings → Meeting Coach', { skip }, () => {
       await chooser.setFiles({ name: 'techniques.md', mimeType: 'text/markdown', buffer: Buffer.from('# Techniques\n\nSocratic questioning: guided questions that help the client examine their own beliefs.\n') });
       await row.locator('.coach-docs >> text=techniques.md').waitFor();
       assert.equal(await row.locator('.coach-tags .pill').count(), 5);
+      // 0.4.17-dev.3: the pack's id, small, with a Copy button (the Mac's "Context pack" box takes it).
+      const packId = (await row.getAttribute('data-pack'))!;
+      assert.match(packId, /^p[a-f0-9]{8}$/);
+      assert.equal((await row.locator('[data-pack-id]').textContent())?.trim(), packId);
+      assert.equal(await row.locator('[data-act=copy-pack-id]').count(), 1);
       // The whole page again, without the toasts.
       await p.reload();
       await p.waitForSelector('#coach [data-coach-device]');
