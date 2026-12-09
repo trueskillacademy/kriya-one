@@ -15,7 +15,7 @@ import { S } from '/ui/app/state.js';
  */
 export function termBox(label = 'Terminal output') {
   // Focusable, so the keyboard can scroll it; a region, not a live one: its output is not read out as it streams.
-  const term = h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': label }, '…');
+  const term = h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': label, 'data-kriya-keys': 'capture' }, '…');
   const el = h('div', { class: 'k-follow term-box' }, term);
   const follow = followScroll(term, { pill: true });
   let shown = null;

@@ -62,7 +62,8 @@ function sizeOf(term, box) {
 
 async function start() {
   const status = h('span', { class: 'small muted devterm-status', role: 'status' }, 'Connecting…');
-  const box = h('div', { class: 'devterm-screen' });
+  const box = h('div', { class: 'devterm-screen', 'data-kriya-keys': 'capture' });
+  box.addEventListener('pointerdown', (e) => e.target === box && view?.term?.focus());
   const end = h('button', { type: 'button', class: 'ghost small', 'data-devterm': 'end', onclick: () => view?.ws?.close() }, 'End session');
   const el = h('div', { class: 'view devterm-wrap' },
     h('div', { class: 'devterm-bar' }, h('b', {}, icon('terminal'), ' Terminal'), h('span', { class: 'small muted' }, 'not limited by the command jail'), status, end),

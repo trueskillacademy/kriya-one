@@ -222,7 +222,7 @@ function renderItem(item) {
     if (frame?.el && $body.contains(frame.el)) frame.el.remove();
     frame = { itemId: item.id, el: frameBlockedCard(item, url, blocked), url: key };
   } else if (!frame || frame.itemId !== item.id || frame.url !== key || !$body.contains(frame.el)) {
-    const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW });
+    const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW, ...(item.kind === 'tool' && item.tool === 'vscode' ? { 'data-kriya-keys': 'capture' } : {}) });
     loadFrame(el, url);
     el.addEventListener('load', () => greet(el));
     watchFrame(el);

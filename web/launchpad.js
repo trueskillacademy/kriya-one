@@ -4,6 +4,7 @@
 // launchpad/web/lp-bridge.js. They show only after the parent window sends a hello; that origin is then the only one
 // we talk to.
 import { icon } from './icons.js';
+import { keyCaptured } from './keycapture.js';
 import { setShown } from './onscreen.js';
 import { menuKeys } from './kit/kit.js';
 
@@ -194,7 +195,7 @@ export function initLaunchpad(viewItems, toggleItems = () => [], appControls = (
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!LP.origin || !isLaunchpadKey(e)) return;
+      if (!LP.origin || !isLaunchpadKey(e) || keyCaptured(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       closeMenu();
