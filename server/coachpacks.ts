@@ -149,7 +149,7 @@ export function resolve(ref: string): string {
   const shown = JSON.stringify(typed.slice(0, 80));
   if (same.length === 1) return same[0]!.id;
   if (same.length > 1) throw new PackError(`${same.length} context packs are named ${shown}: use the id of the one you mean (${same.map((p) => p.id).join(', ')}; Settings → Meeting Coach → Context packs shows each id)`, 409);
-  if (!all.length) throw new PackError(`no such context pack ${shown}: there are no context packs yet (make one in Settings → Meeting Coach → Context packs)`, 404);
+  if (!all.length) throw new PackError(`no such context pack ${shown}: there are no context packs yet (ask the assistant in Kriya to make one, then refresh)`, 404);
   const names = all.slice(0, 20).map((p) => JSON.stringify(p.name)).join(', ') + (all.length > 20 ? `, and ${all.length - 20} more` : '');
   throw new PackError(`no such context pack ${shown}. The context packs here: ${names} (Settings → Meeting Coach → Context packs)`, 404);
 }
