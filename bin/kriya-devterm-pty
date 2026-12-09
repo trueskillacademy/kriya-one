@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# Kriya One's developer terminal (server/devterm.ts): runs a command (the shell) on a new pseudo-terminal and relays
+# it over stdin/stdout, so the server needs no native module. Started by the server as the session user.
+#   stdin   frames: 1 byte kind, 4 bytes big-endian length, payload. b"d": keystrokes for the terminal;
+#           b"r": a new size, "<cols> <rows>" in ASCII.
+#   stdout  the terminal's output, as it comes.
+# stdin closed (the browser left, the server stopped it, idle): the shell gets SIGHUP. Exits when the terminal closes.
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import termios
+
+MAX_FRAME = 1 << 20
+
+
+def write_all(fd, data):
+    while data:
+        try:
+            n = os.write(fd, data)
+        except BlockingIOError:
+            select.select([], [fd], [])
+            continue
+        data = data[n:]
+
+
+def resize(fd, payload):
+    try:
+        cols, rows = (int(x) for x in payload.split())
+    except ValueError:
+        return
+    cols, rows = max(2, min(cols, 1000)), max(2, min(rows, 500))
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] == "--":
+        argv = argv[1:]
+    if not argv:
+        sys.stderr.write("usage: kriya-devterm-pty [--] <command> [args…]\n")
+        return 2
+    size = os.environ.pop("KRIYA_DEVTERM_SIZE", "")
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execvp(argv[0], argv)
+        finally:
+            os._exit(127)
+    if size:
+        resize(fd, size.encode())
+
+    def hangup(*_):
+        try:
+            os.killpg(pid, signal.SIGHUP)
+        except OSError:
+            pass
+
+    signal.signal(signal.SIGTERM, lambda *_: (hangup(), os._exit(143)))
+    inp, out = sys.stdin.fileno(), sys.stdout.fileno()
+    buf = b""
+    reading = True
+    while True:
+        try:
+            ready, _, _ = select.select([fd] + ([inp] if reading else []), [], [])
+        except InterruptedError:
+            continue
+        if fd in ready:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:  # EIO: the terminal's last holder is gone
+                data = b""
+            if not data:
+                break
+            write_all(out, data)
+        if reading and inp in ready:
+            data = os.read(inp, 65536)
+            if not data:
+                reading = False
+                hangup()
+                continue
+            buf += data
+            while len(buf) >= 5:
+                kind, n = buf[:1], struct.unpack(">I", buf[1:5])[0]
+                if n > MAX_FRAME:
+                    hangup()
+                    return 2
+                if len(buf) < 5 + n:
+                    break
+                payload, buf = buf[5 : 5 + n], buf[5 + n :]
+                if kind == b"d":
+                    write_all(fd, payload)
+                elif kind == b"r":
+                    resize(fd, payload)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) & 0xFF
+
+
+if __name__ == "__main__":
+    sys.exit(main())

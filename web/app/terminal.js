@@ -1,4 +1,5 @@
-// The Terminal view: a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
+// The Agent console view (⋯ → Agent console; "Terminal" before 0.4.17, which is now the developer terminal,
+// web/app/devterm.js): a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
 // that the workers' detail uses too (termBox, termPoller).
 import { followScroll } from '/ui/kit/live.js';
 import { api } from '/ui/app/api.js';
@@ -62,4 +63,4 @@ function renderTerminal() {
   view.poll();
   setViewTimer(setInterval(view.poll, 1500));
 }
-registerView('terminal', renderTerminal);
+registerView('console', renderTerminal);

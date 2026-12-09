@@ -518,7 +518,10 @@ describe('panel in Chromium', { skip }, () => {
       // Keyboard: Enter opens the menu, ↓ moves, Enter picks; on a phone that shows the canvas.
       await p.focus('#btn-more');
       await p.keyboard.press('Enter');
-      assert.equal(await p.locator('.lp-menu [role=menuitemradio]').count(), 5, 'Workers, Tools, Memory, Terminal, Recently deleted (CV1)');
+      assert.equal(await p.locator('.lp-menu [role=menuitemradio]').count(), 5, 'Workers, Tools, Memory, Agent console, Recently deleted (CV1)');
+      // 0.4.17 DEVTERM: the read-only mirror is "Agent console"; "Terminal" (the developer terminal) is Kriya One's only.
+      assert.equal((await p.locator('.lp-menu [data-view="console"]').textContent())?.trim(), 'Agent console');
+      assert.equal(await p.locator('.lp-menu [role=menuitemradio]', { hasText: /^Terminal$/ }).count(), 0, 'no Terminal outside Kriya One');
       await p.keyboard.press('ArrowDown');
       await p.keyboard.press('Enter');
       await p.locator('#view-chip', { hasText: 'Tools' }).waitFor();

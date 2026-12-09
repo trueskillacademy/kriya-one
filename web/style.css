@@ -662,6 +662,28 @@ body.booting > * { visibility: hidden; }
 .term-box > .term { min-height: 0; }
 .term:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 1px; }
 
+/* ---------- ⋯ → Terminal, the developer terminal (web/app/devterm.js): the warning, then xterm.js ---------- */
+.devterm-warn { display: grid; place-items: center; min-height: 100%; padding: 24px; }
+.devterm-warn-card {
+  max-width: 560px; padding: 24px 28px; border-radius: var(--ts-radius-lg);
+  border: 1px solid color-mix(in srgb, var(--ts-warning) 45%, var(--ts-border)); background: var(--ts-surface-raised);
+}
+.devterm-warn-icon { color: var(--ts-warning); }
+.devterm-warn-icon svg { width: 28px; height: 28px; }
+.devterm-warn-card h2 { margin: 8px 0 10px; font-size: 20px; }
+.devterm-warn-main { font-weight: 600; font-size: 15px; line-height: 1.5; }
+.devterm-warn-card ul { margin: 12px 0 18px; padding-left: 20px; display: grid; gap: 8px; line-height: 1.5; }
+.devterm-warn-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.devterm-warn .msg:empty { display: none; }
+.devterm-wrap { display: flex; flex-direction: column; gap: 8px; height: 100%; }
+.devterm-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.devterm-bar b { display: inline-flex; align-items: center; gap: 6px; }
+.devterm-bar .devterm-status { margin-left: auto; }
+.devterm-screen {
+  flex: 1; min-height: 240px; padding: 8px; border-radius: var(--ts-radius-md); background: #0d1017;
+  border: 1px solid #1B1F28; overflow: hidden;
+}
+
 /* ---------- the Workers view (web/app/workers.js): list | detail when wide, list → detail when narrow ---------- */
 /* Narrow is the CONTAINER's width (the canvas pane), not the screen's; the script reads --wk-stacked. Everything in
    here is patched in place, so the rules reserve the space: fixed-height rows, tabular numerals, a screen box of a

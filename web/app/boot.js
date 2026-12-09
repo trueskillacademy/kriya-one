@@ -54,7 +54,7 @@ function load() {
     try {
       const [s, brand] = await Promise.all([api('/api/state'), S.brand ? S.brand : api('/api/brand').catch(() => null)]);
       S.brand = brand;
-      Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, mode: s.mode ?? 'multi' });
+      Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, devterm: s.devterm ?? null, mode: s.mode ?? 'multi' });
       setCanvasConfig(s.config?.canvas);
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();

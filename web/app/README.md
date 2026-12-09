@@ -46,7 +46,8 @@ api · dom · state
 | [status-dot.js](status-dot.js) | the status dot (`renderBlob`) | approvals, dom, state |
 | [talk.js](talk.js) | the Talk button; a voice take for the assistant or about the item on screen; the shared voice actions (`toggleTalk`, `toggleAnswer`, `startTake`, `sendTake`, `cancelTake`, `onTalkStart`, `onTalkSend`; `voiceActions` = start, send, cancel, toggle as their aliases, also `window.kriyaVoice`) the keyboard shortcuts, the composer's Send and voice-only mode call | api, composer, cues, dom, state, via |
 | [canvas.js](canvas.js) | the tabs, the item on screen (`frame`), its bar and approval bar, `focusItem`, `setView`, `step`, a page's `UPA.decide`, the splitter; the view registry (`registerView`) and review mode's hooks (`registerReviewUi`) | api, approvals, composer, cues, dom, idle, layout, render, state, status-dot |
-| [terminal.js](terminal.js) | the Terminal view; the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
+| [terminal.js](terminal.js) | the Agent console view (⋯ → Agent console; "Terminal" before 0.4.17); the screen box that follows its output only at the bottom (`termBox`) and its poll (`termPoller`) | api, canvas, dom, state |
+| [devterm.js](devterm.js) | ⋯ → Terminal, the developer terminal (server/devterm.ts): the first-time warning, then xterm.js over its WebSocket | api, canvas, dom, state, icons, panelauth |
 | [tools.js](tools.js) | the Tools view | canvas, dom, state |
 | [memory.js](memory.js) | the Memory view | api, canvas, dom, state |
 | [master-status.js](master-status.js) | the top bar's status chips (full and compact), the thinking strip, Compact / Clear / Interrupt / Restart | api, canvas, dom, layout, render, state, status-dot |

@@ -27,7 +27,7 @@ let viewTimer = null;
 /** A view's poll (the workers' screen, the terminal): stopped at the next canvas render. */
 export const setViewTimer = (t) => (viewTimer = t);
 
-// The views (workers.js, tools.js, memory.js, terminal.js) register their painter here, and review mode
+// The views (workers.js, tools.js, memory.js, terminal.js, devterm.js) register their painter here, and review mode
 // (review-mode.js) its controls: they import this module, not the other way round.
 const viewPainters = {};
 const viewLeaves = {};
@@ -71,12 +71,16 @@ const VIEWS = [
   { id: 'workers', icon: 'bot', label: 'Workers' },
   { id: 'tools', icon: 'wrench', label: 'Tools' },
   { id: 'memory', icon: 'database', label: 'Memory' },
-  { id: 'terminal', icon: 'terminal', label: 'Terminal' },
+  // The assistant's own session, read only (web/app/terminal.js). Called "Terminal" before 0.4.17.
+  { id: 'console', icon: 'eye', label: 'Agent console' },
+  // DEVTERM (0.4.17): a real shell in Kriya One without the command jail, the owner's (web/app/devterm.js,
+  // server/devterm.ts); in the menu only when the server says this viewer may open it (Settings switch on).
+  { id: 'devterm', icon: 'terminal', label: 'Terminal', only: () => !!S.devterm?.available },
   // CV1: deleted canvas items and files, kept 7 days with Restore (web/app/deletes.js).
   { id: 'trash', icon: 'trash-2', label: 'Recently deleted' },
 ];
 // A colleague the owner shared this assistant with (staff accounts) gets chat and canvas only: no views.
-export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).map((v) => ({
+export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).filter((v) => !v.only || v.only()).map(({ only: _o, ...v }) => ({
   ...v,
   active: S.view === v.id,
   ...(v.id === 'workers' ? { badge: activeWorkers(), badgeTitle: workersTitle(), tag: activeHostWorkers() ? `${activeHostWorkers()} host` : null } : { badge: 0 }),

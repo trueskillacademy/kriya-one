@@ -19,8 +19,8 @@ The chat page has four parts:
   message box at the bottom.
 - **The canvas** on the right: what the assistant makes for you, one tab per item. Drag the bar between chat and
   canvas to resize them.
-- **The ⋯ menu** at the end of the canvas tabs: the views **Workers**, **Tools**, **Memory** and **Terminal**,
-  **Kriya One settings**, and **Review mode**.
+- **The ⋯ menu** at the end of the canvas tabs: the views **Workers**, **Tools**, **Memory**, **Agent console** and
+  **Terminal**, **Kriya One settings**, and **Review mode**.
 
 On a phone, **Chat** and **Canvas** each fill the screen; the two tabs at the top switch between them. A dot on
 Canvas means something new is there.
@@ -668,11 +668,18 @@ under **Show secret** / **New secret**. A clicker button can run automation A, B
 Settings → Work → **Task board**: cards in Inbox, To do, Doing, Review and Done that you and the assistant share. Ask
 it to add, move or comment on cards.
 
-## Tools and Terminal
+## Tools, Agent console and Terminal
 
 - ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
   (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
-- ⋯ → **Terminal** shows the assistant's session as it runs (read only), for the curious.
+- ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. (It was called
+  Terminal before 0.4.17.)
+- ⋯ → **Terminal** is a shell in your Kriya One for you, not limited by the command jail: install tools
+  (`apt install <name>` adds an Ubuntu package and keeps it after updates), sign in with `gh auth login`, `gcloud` or
+  `aws`, edit files. The first time, it warns you: "This shell is not limited: anything you run can change or break
+  this Kriya One; your vault and sign-ins are still yours to protect." Only you can open it (never the assistant, its
+  workers or a canvas page); it closes after 30 minutes without use, and Settings → Code & files → Developer terminal
+  turns it off. Your sign-ins there stay hidden from the assistant's commands.
 - ⋯ → **VS Code** opens a folder in VS Code on the canvas (see [VS Code](#vs-code)).
 
 ## Keyboard shortcuts
