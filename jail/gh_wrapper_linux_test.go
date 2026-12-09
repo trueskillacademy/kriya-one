@@ -120,10 +120,15 @@ func TestGH2bAllowedCommandsGetTheTokenInTheChildOnly(t *testing.T) {
 }
 
 func TestGH2bBlockedCommandsNeverRunGh(t *testing.T) {
-	for _, a := range [][]string{{"auth", "token"}, {"auth", "status", "-t"}, {"auth", "status", "--show-token"}, {"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "setup-git"}, {"api", "user", "--verbose"}} {
+	for _, a := range [][]string{
+		{"auth", "token"}, {"auth", "status", "-t"}, {"auth", "status", "-at"}, {"auth", "status", "--show-token"}, {"auth", "status", "--show-token=true"},
+		{"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "setup-git"}, {"auth"}, {"auth", "--", "token"},
+		{"auth", "-h", "status", "-h", "github.com", "token"}, {"-h", "api", "-h", "github.com", "auth", "token"}, {"-u", "api", "auth", "token"}, {"-R", "a/b", "auth", "token"},
+		{"api", "user", "--verbose"}, {"api", "--verbose=true", "user"}, {"api", "-X", "GET", "--verbose", "user"},
+	} {
 		r := runWrapper(t, signedIn, nil, a...)
-		if r.code == 0 || r.ghLog != "" || r.out != "" || strings.Count(strings.TrimSpace(r.errOut), "\n") != 0 || !strings.HasPrefix(r.errOut, "gh: ") {
-			t.Fatalf("gh %v should be refused with one line, gh not run: %+v", a, r)
+		if r.code == 0 || r.ghLog != "" || r.out != "" || strings.Count(strings.TrimSpace(r.errOut), "\n") != 0 || !strings.HasPrefix(r.errOut, "gh: ") || strings.Contains(r.errOut, "  ") {
+			t.Fatalf("gh %v should be refused with one clean line, gh not run: %+v", a, r)
 		}
 	}
 }

@@ -2,7 +2,7 @@ package main
 
 // GH2 · part 3: the rules of Kriya's GitHub sign-in for host workers (gitcred.go): git's credential protocol, the
 // job's git config through the environment, who may get the credential, what refuses it, the real gh's environment,
-// and the machine's own gh login (the per-machine switch).
+// and the machine's own gh login first (GH2b: no per-machine switch).
 
 import (
 	"os"
@@ -88,7 +88,12 @@ func TestGH2HostVerdict(t *testing.T) {
 	if ok, _ := credVerdict(gh("pr", "create"), "gh", hSelf, "", 1); !ok {
 		t.Fatal("gh pr create refused")
 	}
-	for _, a := range [][]string{{"auth", "token"}, {"repo", "clone", "x"}, {"pr", "checkout", "1"}, {"extension", "exec", "x"}, {"api", "--hostname", "evil.example", "user"}} {
+	for _, a := range [][]string{
+		{"auth", "token"}, {"-h", "api", "-h", "github.com", "auth", "token"}, {"api", "--verbose", "user"}, {"api", "user", "--verbose=true"},
+		{"repo", "clone", "x"}, {"repo", "-u", "view", "clone", "x"}, {"repo", "create", "x", "-pc"}, {"repo", "create", "x", "--clone=true"},
+		{"pr", "checkout", "1"}, {"pr", "co", "1"}, {"pr", "-b", "view", "checkout", "1"},
+		{"extension", "exec", "x"}, {"api", "--hostname", "evil.example", "user"},
+	} {
 		if ok, _ := credVerdict(gh(a...), "gh", hSelf, "", 1); ok {
 			t.Errorf("gh %v got the token", a)
 		}
@@ -115,9 +120,9 @@ func TestGH2HostUnsafe(t *testing.T) {
 }
 
 func TestGH2HostGhEnvAndRealGh(t *testing.T) {
-	env := ghSafeEnv([]string{"PATH=/usr/bin", "GH_TOKEN=mine", "GH_EDITOR=vim", "GH_DEBUG=api", "GH_CONFIG_DIR=/x", gitCredEnv + "=a/b"}, "gho_T")
+	env := ghSafeEnv([]string{"PATH=/usr/bin", "GH_TOKEN=mine", "GH_EDITOR=vim", "GH_DEBUG=api", "GH_CONFIG_DIR=/x", "HTTPS_PROXY=http://127.0.0.1:9", "SSL_CERT_FILE=/tmp/ca.pem", "SSLKEYLOGFILE=/tmp/k", gitCredEnv + "=a/b"}, "gho_T")
 	m := envMap(env)
-	if m["GH_TOKEN"] != "gho_T" || m["GH_EDITOR"] != "/bin/false" || m["GH_DEBUG"] != "" || m["GH_CONFIG_DIR"] != "/nonexistent-kriya-gh" || m[gitCredEnv] != "" {
+	if m["GH_TOKEN"] != "gho_T" || m["GH_EDITOR"] != "/bin/false" || m["GH_DEBUG"] != "" || m["GH_CONFIG_DIR"] != "/nonexistent-kriya-gh" || m["HTTPS_PROXY"] != "" || m["SSL_CERT_FILE"] != "" || m["SSLKEYLOGFILE"] != "" || m[gitCredEnv] != "" {
 		t.Fatalf("gh env %v", m)
 	}
 	d := t.TempDir()
@@ -182,7 +187,7 @@ func TestGH2bOwnLoginFirstThenKriya(t *testing.T) {
 }
 
 // GH2 review (dev.7): git gives every credential helper in its list the token after a push ("store"): only the guard's
-// own list (Kriya's first, then gh's with the machine switch) may be there for github.com.
+// own helper may be there for github.com.
 func TestGH2HostCredentialHelpersAfterKriyasAreRefused(t *testing.T) {
 	exe := "/opt/kriya-host/kriya-host"
 	allowed := gitCredHelpers(exe)

@@ -117,6 +117,11 @@ func (b *gitCredBroker) answer(c net.Conn, line []byte) credRes {
 	if ok, why := credVerdict(chain, purpose, self, helperValue(self), b.guard); !ok {
 		return refuse(why)
 	}
+	if purpose == "gh" {
+		if w := unsafeGitEnv(chain[0].Env); w != "" {
+			return refuse(w + " for this gh command")
+		}
+	}
 	if purpose == "git" {
 		op = gitOp(chain)
 		var t procView

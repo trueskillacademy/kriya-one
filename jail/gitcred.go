@@ -74,7 +74,7 @@ type procView struct {
 // else than github.com through the jail's proxy (TLS checks off, another CA, another proxy). proxy: the jail's own
 // proxy URL ("" when the network isn't limited).
 func unsafeGitEnv(env map[string]string, proxy string) string {
-	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "SSLKEYLOGFILE"} {
+	for _, k := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_SSL_NO_VERIFY", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY", "GIT_PROXY_SSL_CAINFO", "GIT_PROXY_SSL_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "GIT_SSL_VERSION", "GIT_SSL_CIPHER_LIST", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "SSLKEYLOGFILE", "GODEBUG"} {
 		if v, ok := env[k]; ok && v != "" && !(k == "GIT_TRACE_CURL" && falsy(v)) && !(k == "GIT_CURL_VERBOSE" && falsy(v)) {
 			return k + " is set"
 		}
@@ -82,7 +82,7 @@ func unsafeGitEnv(env map[string]string, proxy string) string {
 	if v, ok := env["GIT_TRACE_REDACT"]; ok && falsy(v) {
 		return "GIT_TRACE_REDACT is off"
 	}
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		if v := env[k]; v != "" && v != proxy {
 			return k + " is not the jail's proxy"
 		}
@@ -185,70 +185,103 @@ func helperShell(p procView, helper string) bool {
 }
 
 // ghInjects: does this gh command get Kriya's token? Only commands that talk to GitHub's API and start nothing of
-// the command's choosing (no auth, extensions, aliases; no git runs with hooks: clone, checkout, sync, fork). The
-// rest run the real gh as it is (no token from Kriya).
+// the command's choosing (no auth except status, no extensions, no aliases; no git runs with hooks: clone, checkout,
+// sync, fork). The rest run the real gh as it is (no token from Kriya).
 func ghInjects(args []string) (bool, string) {
 	if why := ghBlocked(args); why != "" {
 		return false, why
 	}
-	words := ghWords(args)
-	if len(words) == 0 {
+	p := ghParse(args)
+	if p.cmd == "" {
 		return false, "no gh command"
 	}
-	return ghInjects1(args, words)
+	if p.weirdFlag {
+		return false, "unexpected flag before gh command"
+	}
+	return ghInjects1(p)
 }
 
-// ghWords: the first two words of a gh command line (command and subcommand), flags and their values skipped.
-func ghWords(args []string) []string {
-	var words []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
+type ghParsed struct {
+	cmd, sub   string
+	weirdFlag  bool // a flag other than -R/--repo appeared before cmd (or between cmd and sub for auth/pr/repo)
+	beforeDash []string
+}
+
+// ghParse: the command and subcommand words of a gh command line (before `--`). Only `-R` / `--repo` is skipped
+// before a command word; any other flag before `cmd` (or between `cmd` and `sub` for auth/pr/repo) sets weirdFlag so
+// Cobra's leaf-flag traversal (e.g. `gh -h api -h github.com auth token` or `gh auth -h status -h github.com token`)
+// can never disguise a blocked or unsafe subcommand.
+func ghParse(args []string) ghParsed {
+	before := args
+	for i, a := range args {
 		if a == "--" {
+			before = args[:i]
 			break
 		}
-		if strings.HasPrefix(a, "-") {
-			if (a == "-R" || a == "--repo" || a == "--hostname") && i+1 < len(args) {
+	}
+	p := ghParsed{beforeDash: before}
+	for i := 0; i < len(before); i++ {
+		a := before[i]
+		if a == "-R" || a == "--repo" {
+			if i+1 < len(before) {
 				i++
 			}
 			continue
 		}
-		words = append(words, a)
-		if len(words) == 2 {
+		if strings.HasPrefix(a, "--repo=") || (strings.HasPrefix(a, "-R") && len(a) > 2) {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if p.cmd == "" || p.cmd == "auth" || p.cmd == "pr" || p.cmd == "repo" {
+				p.weirdFlag = true
+			}
+			continue
+		}
+		if p.cmd == "" {
+			p.cmd = a
+		} else {
+			p.sub = a
 			break
 		}
 	}
-	return words
+	return p
+}
+
+// ghShortHas: whether flag `a` is a short-flag cluster (`-t`, `-at`, etc.) containing rune r.
+func ghShortHas(a string, r rune) bool {
+	return len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], r)
 }
 
 // ghBlocked (GH2b): commands the gh wrapper refuses in a session's command with a one-line reason ("" = allowed to
 // go on): the ones that print or change gh's own credentials, and the ones that echo the request's headers.
 func ghBlocked(args []string) string {
-	words := ghWords(args)
-	if len(words) == 0 {
+	p := ghParse(args)
+	if p.weirdFlag {
+		for _, a := range p.beforeDash {
+			if a == "auth" {
+				return "gh auth is not available here: GitHub works through Kriya (Settings → Accounts → GitHub), and the assistant never sees the token"
+			}
+		}
+	}
+	if p.cmd == "" {
 		return ""
 	}
-	if words[0] == "auth" {
-		sub := ""
-		if len(words) > 1 {
-			sub = words[1]
-		}
-		if sub != "status" {
-			return "gh auth " + sub + " is not available here: GitHub works through Kriya (Settings → Accounts → GitHub), and the assistant never sees the token"
-		}
-		for _, a := range args {
-			if a == "--" {
-				break
+	if p.cmd == "auth" {
+		if p.sub != "status" || p.weirdFlag {
+			name := "gh auth"
+			if p.sub != "" && !p.weirdFlag {
+				name = "gh auth " + p.sub
 			}
-			if a == "--show-token" || strings.HasPrefix(a, "--show-token=") || (len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 't')) {
+			return name + " is not available here: GitHub works through Kriya (Settings → Accounts → GitHub), and the assistant never sees the token"
+		}
+		for _, a := range p.beforeDash {
+			if a == "--show-token" || strings.HasPrefix(a, "--show-token=") || ghShortHas(a, 't') {
 				return "gh auth status --show-token is not available here: the assistant never sees the token"
 			}
 		}
 	}
-	if words[0] == "api" {
-		for _, a := range args {
-			if a == "--" {
-				break
-			}
+	if p.cmd == "api" {
+		for _, a := range p.beforeDash {
 			if a == "--verbose" || strings.HasPrefix(a, "--verbose=") {
 				return "gh api --verbose is not available here: it prints the request headers, which carry the token"
 			}
@@ -257,42 +290,38 @@ func ghBlocked(args []string) string {
 	return ""
 }
 
-func ghInjects1(args, words []string) (bool, string) {
-	for _, a := range args {
-		if a == "--clone" || a == "-c" && words[0] == "repo" || strings.HasPrefix(a, "--hostname") {
-			return false, "gh " + words[0] + " with " + a
+func ghInjects1(p ghParsed) (bool, string) {
+	for _, a := range p.beforeDash {
+		if a == "--clone" || strings.HasPrefix(a, "--clone=") || (p.cmd == "repo" && ghShortHas(a, 'c')) || strings.HasPrefix(a, "--hostname") || (p.cmd == "auth" && ghShortHas(a, 'h')) {
+			return false, "gh " + p.cmd + " with " + a
 		}
 	}
-	sub := ""
-	if len(words) > 1 {
-		sub = words[1]
-	}
-	switch words[0] {
+	switch p.cmd {
 	case "auth":
-		if sub == "status" { // GH2b: "logged in as … via Kriya" (the wrapper keeps the token out of the output)
+		if p.sub == "status" { // GH2b: "logged in as … via Kriya" (the wrapper keeps the token out of the output)
 			return true, ""
 		}
-		return false, "gh auth " + sub + " doesn't get Kriya's GitHub sign-in"
+		return false, "gh auth " + p.sub + " doesn't get Kriya's GitHub sign-in"
 	case "api", "issue", "label", "release", "run", "workflow", "search", "status", "cache", "gist", "project", "ruleset", "org", "variable", "attestation":
 		return true, ""
 	case "pr":
-		if sub == "checkout" {
+		if p.sub == "checkout" || p.sub == "co" {
 			return false, "gh pr checkout runs git with the repository's hooks"
 		}
 		return true, ""
 	case "repo":
-		switch sub {
+		switch p.sub {
 		case "clone", "sync", "fork":
-			return false, "gh repo " + sub + " runs git with the repository's hooks: use git, which has the sign-in"
+			return false, "gh repo " + p.sub + " runs git with the repository's hooks: use git, which has the sign-in"
 		}
 		return true, ""
 	}
-	return false, "gh " + words[0] + " doesn't get Kriya's GitHub sign-in"
+	return false, "gh " + p.cmd + " doesn't get Kriya's GitHub sign-in"
 }
 
 // ghSafeEnv: the real gh's environment: the token, and nothing gh starts that the command picked.
 func ghSafeEnv(env []string, token string) []string {
-	drop := map[string]bool{"GH_TOKEN": true, "GITHUB_TOKEN": true, "GH_EDITOR": true, "VISUAL": true, "EDITOR": true, "GH_BROWSER": true, "BROWSER": true, "GH_PAGER": true, "PAGER": true, "GH_DEBUG": true, "DEBUG": true, "GH_HOST": true, "GH_ENTERPRISE_TOKEN": true, "GITHUB_ENTERPRISE_TOKEN": true, "GH_PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "GH_CONFIG_DIR": true}
+	drop := map[string]bool{"GH_TOKEN": true, "GITHUB_TOKEN": true, "GH_EDITOR": true, "VISUAL": true, "EDITOR": true, "GH_BROWSER": true, "BROWSER": true, "GH_PAGER": true, "PAGER": true, "GH_DEBUG": true, "DEBUG": true, "GH_HOST": true, "GH_ENTERPRISE_TOKEN": true, "GITHUB_ENTERPRISE_TOKEN": true, "GH_PATH": true, "LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "LD_AUDIT": true, "GH_CONFIG_DIR": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "CURL_CA_BUNDLE": true, "SSLKEYLOGFILE": true, "GODEBUG": true}
 	var out []string
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")

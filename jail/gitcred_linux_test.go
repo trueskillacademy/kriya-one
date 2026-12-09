@@ -95,6 +95,20 @@ func TestGH1BrokerAsksTheServerOnlyForGitsTransport(t *testing.T) {
 	if asked != 1 {
 		t.Fatalf("the server was asked %d times, want 1", asked)
 	}
+	// gh purpose: proxy / CA / keylog overrides in the gh wrapper's environment are refused too.
+	for _, bad := range []map[string]string{
+		{"HTTPS_PROXY": "http://127.0.0.1:9999"},
+		{"SSL_CERT_FILE": "/tmp/evil-ca.pem"},
+		{"SSLKEYLOGFILE": "/tmp/keys"},
+	} {
+		chain = []procView{{Pid: 31, Exe: testSelf, Argv: []string{"gh", "api", "user"}, Jailed: true, Session: "w-1", Env: bad}}
+		if r := askCtl(t, c, credReq{Key: c.key, Op: "credential", Purpose: "gh", Host: "github.com"}); r.Password != "" || !strings.Contains(r.Error, "refused") {
+			t.Fatalf("gh with %v: %+v", bad, r)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("unsafe gh env asked server (%d)", asked)
+	}
 	// The audit never carries the token.
 	b, _ := json.Marshal(events)
 	if strings.Contains(string(b), "ghu_TESTTOKEN") || len(events) < 5 {

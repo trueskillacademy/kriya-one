@@ -127,14 +127,28 @@ func TestGH1GhOnlyAPICommandsGetTheSignIn(t *testing.T) {
 			t.Fatalf("gh %v should get it: %s", a, why)
 		}
 	}
-	for _, a := range [][]string{{"auth", "token"}, {"auth", "status", "--show-token"}, {"auth", "status", "-t"}, {"auth", "status", "-at"}, {"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "setup-git"}, {"auth", "status", "--hostname", "evil.example"}, {"api", "--verbose", "user"}, {"api", "user", "--verbose"}, {"auth", "git-credential"}, {"extension", "exec", "x"}, {"ext", "install", "x"}, {"alias", "set", "x", "!env"}, {"myalias"}, {"pr", "checkout", "1"}, {"repo", "clone", "a/b"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--clone"}, {"api", "--hostname", "evil.example", "user"}, {"config", "set", "editor", "x"}, {}} {
+	for _, a := range [][]string{
+		{"auth", "token"}, {"auth", "status", "--show-token"}, {"auth", "status", "--show-token=true"}, {"auth", "status", "--show-token=false"},
+		{"auth", "status", "-t"}, {"auth", "status", "-at"}, {"auth", "status", "-h", "evil.example"}, {"auth", "status", "-hevil.example"},
+		{"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "setup-git"}, {"auth"}, {"auth", "--help"},
+		{"auth", "-h", "status", "-h", "github.com", "token"}, {"auth", "-u", "status", "token"},
+		{"-h", "api", "-h", "github.com", "auth", "token"}, {"-u", "api", "auth", "token"}, {"-h", "github.com", "auth", "token"},
+		{"-R", "asha-k/x", "auth", "token"}, {"--repo=asha-k/x", "auth", "token"},
+		{"auth", "status", "--hostname", "evil.example"}, {"auth", "status", "--hostname=evil.example"},
+		{"api", "--verbose", "user"}, {"api", "user", "--verbose"}, {"api", "user", "--verbose=true"}, {"api", "-X", "GET", "--verbose", "user"},
+		{"auth", "git-credential"}, {"extension", "exec", "x"}, {"ext", "install", "x"}, {"alias", "set", "x", "!env"}, {"myalias"},
+		{"pr", "checkout", "1"}, {"pr", "co", "1"}, {"pr", "-b", "view", "checkout", "1"}, {"co", "1"},
+		{"repo", "clone", "a/b"}, {"repo", "-u", "view", "clone", "a/b"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--clone"},
+		{"repo", "create", "x", "--clone=true"}, {"repo", "create", "x", "-c"}, {"repo", "create", "x", "-pc"},
+		{"api", "--hostname", "evil.example", "user"}, {"api", "--hostname=evil.example", "user"}, {"config", "set", "editor", "x"}, {},
+	} {
 		if ok, _ := ghInjects(a); ok {
 			t.Fatalf("gh %v must not get it", a)
 		}
 	}
-	env := ghSafeEnv([]string{"PATH=/usr/bin", "GH_EDITOR=sh -c env", "EDITOR=vi", "GH_TOKEN=old", "PAGER=less", "LD_PRELOAD=/x.so", "GH_CONFIG_DIR=/tmp/mine"}, "T")
+	env := ghSafeEnv([]string{"PATH=/usr/bin", "GH_EDITOR=sh -c env", "EDITOR=vi", "GH_TOKEN=old", "PAGER=less", "LD_PRELOAD=/x.so", "GH_CONFIG_DIR=/tmp/mine", "SSL_CERT_FILE=/tmp/ca.pem", "SSL_CERT_DIR=/tmp/ca", "SSLKEYLOGFILE=/tmp/k", "GODEBUG=http2debug=2"}, "T")
 	m := envMap(env)
-	if m["GH_TOKEN"] != "T" || m["GH_EDITOR"] != "/bin/false" || m["GH_BROWSER"] != "/bin/false" || m["GH_PAGER"] != "cat" || m["EDITOR"] != "" || m["PAGER"] != "" || m["LD_PRELOAD"] != "" || m["GH_CONFIG_DIR"] == "/tmp/mine" || m["PATH"] != "/usr/bin" {
+	if m["GH_TOKEN"] != "T" || m["GH_EDITOR"] != "/bin/false" || m["GH_BROWSER"] != "/bin/false" || m["GH_PAGER"] != "cat" || m["EDITOR"] != "" || m["PAGER"] != "" || m["LD_PRELOAD"] != "" || m["GH_CONFIG_DIR"] == "/tmp/mine" || m["SSL_CERT_FILE"] != "" || m["SSL_CERT_DIR"] != "" || m["SSLKEYLOGFILE"] != "" || m["GODEBUG"] != "" || m["PATH"] != "/usr/bin" {
 		t.Fatalf("gh's environment: %v", m)
 	}
 	gh := procView{Pid: 5, Exe: testSelf, Argv: []string{"gh", "pr", "create"}, Jailed: true, Session: "w-1"}

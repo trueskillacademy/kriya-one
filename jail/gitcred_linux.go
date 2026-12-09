@@ -118,7 +118,7 @@ func cmdGhWrapper(args []string) {
 		}
 		os.Exit(1)
 	}
-	if w := ghWords(args); len(w) > 1 && w[0] == "auth" && w[1] == "status" {
+	if p := ghParse(args); p.cmd == "auth" && p.sub == "status" {
 		os.Exit(ghAuthStatus(argv, ghSafeEnv(env, r.Password), r.Password))
 	}
 	execOrFail(realGh, argv, ghSafeEnv(env, r.Password))
@@ -321,6 +321,11 @@ func (c *ctlServer) credential(conn net.Conn, line []byte) credRes {
 	ok, why := credVerdict(chain, purpose, selfExe(), helperPath, c.session)
 	if !ok {
 		return refuse(why)
+	}
+	if purpose == "gh" {
+		if w := unsafeGitEnv(chain[0].Env, c.proxyURL); w != "" {
+			return refuse(w + " for this gh command")
+		}
 	}
 	if purpose == "git" {
 		var transport procView
