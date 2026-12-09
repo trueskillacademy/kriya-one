@@ -865,13 +865,22 @@ export async function dryRunHostingEmulator(opts: {
     return fail((e as Error).message);
   } finally {
     if (child && child.exitCode === null) {
-      child.kill('SIGTERM');
-      await Promise.race([
-        new Promise<void>((r) => child!.once('exit', () => r())),
-        sleep(3000).then(() => {
-          if (child && child.exitCode === null) child.kill('SIGKILL');
-        }),
-      ]);
+      const c = child;
+      const gone = new Promise<void>((r) => (c.exitCode !== null ? r() : c.once('exit', () => r())));
+      c.kill('SIGTERM');
+      await Promise.race([gone, sleep(5000)]);
+      if (c.exitCode === null) {
+        // As the session user, it runs under sudo: sudo passes TERM on but a KILL only kills sudo, and the emulator would
+        // keep its port (dev.6 e2e). So the session user stops its own emulator, found by this run's own config path.
+        if (user) {
+          try {
+            const k = asSessionUser('pkill', ['-KILL', '-f', '--', firebaseJson], { PATH: process.env.PATH || SYSTEM_PATH }, user);
+            execFileSync(k.file, k.args, { env: k.env, stdio: 'ignore', timeout: 10_000 });
+          } catch {}
+        }
+        c.kill('SIGKILL');
+        await Promise.race([gone, sleep(3000)]);
+      }
     }
     // What the session user wrote in its home there is its own: it removes that, the server the rest.
     if (user) {

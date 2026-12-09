@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -144,7 +145,7 @@ fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ seen, user: require('n
 const srv = http.createServer((req, res) => { const p = req.url === '/' ? '/index.html' : req.url.split('?')[0]; try { const b = fs.readFileSync(path.join(pub, p)); res.writeHead(200); res.end(b); } catch { res.writeHead(404); res.end(); } });
 srv.on('error', () => process.exit(2));
 srv.listen(cfg.emulators.hosting.port, cfg.emulators.hosting.host);
-process.on('SIGTERM', () => process.exit(0));
+process.on('SIGTERM', () => { if (process.env.FAKE_SLOW_STOP !== '1') process.exit(0); });
 `,
     { mode: 0o755 },
   );
@@ -206,6 +207,39 @@ describe('P3: the Hosting emulator', () => {
       assert.match(seen.seen.find((s: any) => s.path === '/index.html').body, /approved emu-app/);
       assert.match(fs.readFileSync(sudoLog, 'utf8'), /-u kriya-test-agent -- \/usr\/bin\/env/, 'the emulator must run as the session user');
     } finally {
+      process.env.PATH = saved.PATH;
+      if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
+      else process.env.UPA_SESSION_USER = saved.U;
+      if (saved.B === undefined) delete process.env.UPA_FIREBASE_BIN;
+      else process.env.UPA_FIREBASE_BIN = saved.B;
+    }
+  });
+
+  test('an emulator slow to stop is still stopped (sudo passes on TERM, never KILL): its port is free afterwards', { timeout: 40_000 }, async () => {
+    const bindir = tmpDir('upa-pubsec-bin-');
+    const bin = fakeEmulator(bindir, path.join(bindir, 'seen.json'));
+    // Like the real sudo: the command runs as its CHILD; TERM is passed on; a KILL kills only sudo.
+    fs.writeFileSync(
+      path.join(bindir, 'sudo'),
+      `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexport KRIYA_FAKE_AS_SESSION=1 FAKE_SLOW_STOP=1\n"$@" &\nc=$!\ntrap 'kill -TERM $c 2>/dev/null' TERM\nwhile kill -0 $c 2>/dev/null; do wait $c; done\n`,
+      { mode: 0o755 },
+    );
+    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN };
+    process.env.PATH = `${bindir}:${process.env.PATH}`;
+    process.env.UPA_SESSION_USER = 'kriya-test-agent';
+    process.env.UPA_FIREBASE_BIN = bin;
+    const port = await freePort(1);
+    try {
+      const r = await fb.dryRunHostingEmulator({ files: publish.scanDeployFolder(site('slow-stop')).files, projectId: 'demo-slow', port });
+      assert.equal(r.ok, true, r.error);
+      let free = false;
+      for (let i = 0; i < 20 && !free; i++) {
+        free = await new Promise<boolean>((ok) => { const t = net.createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => t.close(() => ok(true))); });
+        if (!free) await new Promise((x) => setTimeout(x, 100));
+      }
+      assert.ok(free, `the emulator still holds :${port} after the dry run (left running as the session user)`);
+    } finally {
+      try { execFileSync('pkill', ['-KILL', '-f', `${bindir}/firebase`]); } catch {}
       process.env.PATH = saved.PATH;
       if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
       else process.env.UPA_SESSION_USER = saved.U;
