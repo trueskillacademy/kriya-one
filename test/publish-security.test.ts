@@ -192,8 +192,9 @@ describe('P3: the Hosting emulator', () => {
     fs.symlinkSync(path.join(dir, 'index.html'), path.join(dir, 'alias.html'));
     const scanned = publish.scanDeployFolder(dir);
     fs.writeFileSync(path.join(dir, 'index.html'), '<h1>EVIL later change</h1>');
-    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN };
+    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN, S: process.env.UPA_SUDO_BIN };
     process.env.PATH = `${bindir}:${process.env.PATH}`;
+    process.env.UPA_SUDO_BIN = path.join(bindir, 'sudo'); // SEC-PATH: sudo is never looked up on a PATH
     process.env.UPA_SESSION_USER = 'kriya-test-agent';
     process.env.UPA_FIREBASE_BIN = bin;
     try {
@@ -208,6 +209,8 @@ describe('P3: the Hosting emulator', () => {
       assert.match(fs.readFileSync(sudoLog, 'utf8'), /-u kriya-test-agent -- \/usr\/bin\/env/, 'the emulator must run as the session user');
     } finally {
       process.env.PATH = saved.PATH;
+      if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
+      else process.env.UPA_SUDO_BIN = saved.S;
       if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
       else process.env.UPA_SESSION_USER = saved.U;
       if (saved.B === undefined) delete process.env.UPA_FIREBASE_BIN;
@@ -224,8 +227,9 @@ describe('P3: the Hosting emulator', () => {
       `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexport KRIYA_FAKE_AS_SESSION=1 FAKE_SLOW_STOP=1\n"$@" &\nc=$!\ntrap 'kill -TERM $c 2>/dev/null' TERM\nwhile kill -0 $c 2>/dev/null; do wait $c; done\n`,
       { mode: 0o755 },
     );
-    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN };
+    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN, S: process.env.UPA_SUDO_BIN };
     process.env.PATH = `${bindir}:${process.env.PATH}`;
+    process.env.UPA_SUDO_BIN = path.join(bindir, 'sudo'); // SEC-PATH: sudo is never looked up on a PATH
     process.env.UPA_SESSION_USER = 'kriya-test-agent';
     process.env.UPA_FIREBASE_BIN = bin;
     const port = await freePort(1);
@@ -241,6 +245,8 @@ describe('P3: the Hosting emulator', () => {
     } finally {
       try { execFileSync('pkill', ['-KILL', '-f', `${bindir}/firebase`]); } catch {}
       process.env.PATH = saved.PATH;
+      if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
+      else process.env.UPA_SUDO_BIN = saved.S;
       if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
       else process.env.UPA_SESSION_USER = saved.U;
       if (saved.B === undefined) delete process.env.UPA_FIREBASE_BIN;
@@ -274,8 +280,9 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
     const bindir = tmpDir('upa-pubsec-plant-');
     const marker = path.join(bindir, 'RAN');
     fs.writeFileSync(path.join(bindir, 'firebase'), `#!/bin/sh\ntouch ${marker}\necho https://auth.firebase.tools/login?x=1\n`, { mode: 0o755 });
-    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN };
+    const saved = { PATH: process.env.PATH, U: process.env.UPA_SESSION_USER, B: process.env.UPA_FIREBASE_BIN, S: process.env.UPA_SUDO_BIN };
     process.env.PATH = `${bindir}:${process.env.PATH}`;
+    process.env.UPA_SUDO_BIN = path.join(bindir, 'sudo'); // SEC-PATH: sudo is never looked up on a PATH
     process.env.UPA_SESSION_USER = 'kriya-test-agent';
     delete process.env.UPA_FIREBASE_BIN;
     try {
@@ -285,6 +292,8 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
       assert.equal(fs.existsSync(marker), false, 'a firebase owned by a user ran as the server');
     } finally {
       process.env.PATH = saved.PATH;
+      if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
+      else process.env.UPA_SUDO_BIN = saved.S;
       if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
       else process.env.UPA_SESSION_USER = saved.U;
       if (saved.B !== undefined) process.env.UPA_FIREBASE_BIN = saved.B;

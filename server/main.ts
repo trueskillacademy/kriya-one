@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+// SEC-PATH: first, before anything looks a program up (server/syspath.ts).
+import './syspath.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllApps } from './apps.ts';
@@ -10,6 +11,7 @@ import { startTrashPurge } from './deletes.ts';
 import { cancelStaleApprovals } from './canvas.ts';
 import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer } from './http.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
+import { onPath } from './safeenv.ts';
 import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
 import * as memlog from './memlog.ts';
@@ -37,9 +39,8 @@ if (!local && !config.password) {
 }
 // Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
 for (const bin of config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config.claudeBin]) {
-  try {
-    execFileSync('which', [bin], { stdio: 'ignore' });
-  } catch {
+  // Looked up here, nothing run (SEC-PATH: `which` from the PATH was the first program a planted file could be).
+  if (!onPath(bin)) {
     console.error(`upa needs ${bin} on the PATH.`);
     process.exit(1);
   }

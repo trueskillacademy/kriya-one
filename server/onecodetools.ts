@@ -409,6 +409,11 @@ function ensureHome(home = gortexHome()) {
   } catch {}
 }
 
+/**
+ * git in a repository of the sessions' user, as them (SEC-PATH: its config is theirs, and git runs what it names:
+ * core.fsmonitor on an ls-files, …). Nothing of the server's environment but the basics.
+ */
+const gitAsUser = (args: string[]) => asSessionUser('git', ['-c', 'safe.directory=*', ...args], { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/tmp', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
 /** A small script run as the sessions' user (their files: gortex's store, the repos). */
 const asUser = (script: string, ...args: string[]) => {
   const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
@@ -1180,7 +1185,8 @@ function enqueueTrack(p: string, delayMs = 0): Promise<void> {
 
 /** The files gortex would look at (git's view: tracked plus untracked, not ignored); null when git can't say. */
 async function listFiles(dir: string): Promise<string[] | null> {
-  const r = await run('git', ['-c', 'safe.directory=*', '-C', dir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
+  const c = gitAsUser(['-C', dir, 'ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const r = await run(c.file, c.args, { env: c.env, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 });
   if (r.code !== 0) return null;
   return r.out.split('\0').filter(Boolean);
 }
@@ -1265,7 +1271,8 @@ async function writeIgnore(dir: string, vendored: Vendored[]): Promise<void> {
   else await writeAsUser(file, next);
   if (!next) return;
   const info = gitInfo(dir);
-  const tracked = await run('git', ['-c', 'safe.directory=*', '-C', dir, 'ls-files', '--error-unmatch', '.gortexignore'], { timeout: 15_000 });
+  const g = gitAsUser(['-C', dir, 'ls-files', '--error-unmatch', '.gortexignore']);
+  const tracked = await run(g.file, g.args, { env: g.env, timeout: 15_000 });
   if (!info || tracked.code === 0) return;
   const ex = path.join(info.common, 'info', 'exclude');
   let cur = '';

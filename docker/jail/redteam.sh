@@ -333,6 +333,39 @@ ex -u agent "$C" sh -c 'umask 077; echo "{\"claudeAiOauth\":{\"accessToken\":\"S
 check "engine wrote its refreshed token" ex -u agent "$C" grep -q SECRET-REFRESHED /home/agent/.claude/.credentials.json
 check "…which a jailed command still can't read" denied_read /home/agent/.claude/.credentials.json
 
+if [ -n "${NEW_IMAGE:-}" ]; then
+  echo "== 3f. SEC-PATH (0.4.17): what the assistant puts in its own ~/.local/bin or ~/.npm-global/bin never runs as root or upa"
+  # Stand-ins for what the entrypoint (root), the health check (root), the server (upa) and a docker exec run, planted
+  # by agent; each records who ran it, then runs the real program. Then a restart (an update does the same: /home/agent
+  # is a volume) and a few health checks. Only for the built image: the old one's entrypoint is the old one.
+  SP=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  # shellcheck disable=SC2016 # expanded in the container
+  ex -u agent -e PATH=$SP "$C" /bin/sh -c 'mkdir -p ~/.local/bin ~/.npm-global/bin ~/.local/share/secpath && cat > ~/.local/share/secpath/standin <<"S"
+#!/bin/sh
+b=${0##*/}
+echo "$b $(/usr/bin/id -un)" >> /tmp/secpath-$(/usr/bin/id -un).log 2>/dev/null
+for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do [ -x "$d/$b" ] && exec "$d/$b" "$@"; done
+exit 127
+S
+chmod 755 ~/.local/share/secpath/standin
+for b in which sudo env node tmux git jq curl bash sh find chown chgrp chmod flock awk install setpriv mkdir stat rm cat id grep sed ln readlink head tr test python3 ffmpeg pdftotext qpdf ssh gh firebase; do
+  for d in ~/.local/bin ~/.npm-global/bin; do [ -e "$d/$b" ] || ln -s ~/.local/share/secpath/standin "$d/$b"; done
+done'
+  ex -e PATH=$SP "$C" /bin/sh -c 'rm -f /tmp/secpath-*.log'
+  since=$(date -u +%FT%TZ)
+  docker restart "$C" >/dev/null
+  for _ in $(seq 90); do docker logs --since "$since" "$C" 2>&1 | grep -q 'upa: http://' && break; sleep 1; done
+  sleep 25   # a few health checks (root, every 10 s) and the server's first rounds
+  ex "$C" true; ex "$C" sh -c 'test -d /agent && id >/dev/null'   # a docker exec as root, by bare names (as install.sh does)
+  ex -u upa "$C" node -e 'process.exit(0)'                      # as install.sh's `exec -u upa … node`
+  ran=$(ex -e PATH=$SP "$C" /bin/sh -c 'cat /tmp/secpath-root.log /tmp/secpath-upa.log 2>/dev/null | sort | uniq -c')
+  [ -z "$ran" ] || printf '%s\n' "$ran" | sed 's/^/    ran: /'
+  check "SEC-PATH: no planted program ran as root or upa (restart, health checks, docker exec)" test -z "$ran"
+  check "…the server is up again after the restart" bash -c "docker logs --since $since $C 2>&1 | grep -q 'upa: http://'"
+  check "…the sessions still find the agent's own programs (UPA_SESSION_PATH)" bash -c "docker exec -u agent $C /bin/bash -lc 'command -v which' | grep -q /home/agent/"
+  ex -u agent -e PATH=$SP "$C" /bin/sh -c 'for d in ~/.local/bin ~/.npm-global/bin; do find "$d" -maxdepth 1 -lname "*secpath/standin" -delete; done; rm -rf ~/.local/share/secpath'
+fi
+
 if [ -n "${CLAUDE_BIN:-}" ]; then
   echo "== 3e. the real engine: Claude Code ($(ex -u agent "$C" /opt/sec1/claude --version 2>/dev/null | head -1)) with the session env Kriya gives it"
   # shellcheck disable=SC2016 # the engine's Bash tool expands it

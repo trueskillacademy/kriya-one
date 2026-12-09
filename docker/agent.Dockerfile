@@ -160,7 +160,8 @@ COPY --from=deps /opt/upa/node_modules /opt/upa/node_modules
 COPY . /opt/upa
 RUN chmod 755 /opt/upa/docker/entrypoint /opt/upa/docker/upa-firewall /opt/upa/docker/upa-install /opt/upa/docker/browser-user /opt/upa/tools/web-browser/bin/kriya-browserd /opt/upa/tools/web-devtools/bin/kriya-devtoolsd /opt/upa/bin/* \
  && ln -s /opt/upa/docker/upa-install /usr/local/bin/upa-install \
- && ln -s /opt/upa/bin/upa /usr/local/bin/upa
+ && ln -s /opt/upa/bin/upa /usr/local/bin/upa \
+ && install -m 0644 /opt/upa/docker/kriya-session-path.sh /etc/profile.d/kriya-session-path.sh
 # The image's npm bundles tar 7.5.22: replaced by the sha512-pinned 7.5.24 (npm's own pin: npm needs tar 7's API, so the
 # tar 8 fixes wait for an npm that ships it), and the build stops if an old copy is left (docker/vscode/deps.mjs,
 # dep-pins.json; the same as code-server's in docker/one.Dockerfile, where tar is 8.1.5).
@@ -177,10 +178,15 @@ LABEL org.opencontainers.image.title="Kriya agent" \
       org.opencontainers.image.revision="${KRIYA_REVISION}"
 
 # Agent-installed npm/pip/uv tools live in /home/agent (a bind mount), so they survive a recreate.
+# SEC-PATH (0.4.17): PATH is root's folders only: it is what the entrypoint (root), the health check (root), a `docker
+# exec` and the server (upa) look programs up in, and the agent writes ~/.local/bin. The sessions get UPA_SESSION_PATH
+# (the agent's own folders first) from the server (server/safeenv.ts asSessionUser); an agent login shell from
+# /etc/profile.d/kriya-session-path.sh.
 ENV HOME=/home/agent \
     SHELL=/bin/bash \
     NPM_CONFIG_PREFIX=/home/agent/.npm-global \
-    PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    UPA_SESSION_PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     UPA_HOME=/agent \
     UPA_HOST=0.0.0.0 \
     UPA_PORT=7800 \
@@ -192,5 +198,5 @@ ENV HOME=/home/agent \
 WORKDIR /agent
 # 7900: the canvas origin (canvas pages and tool apps on their own origin, server/canvasorigin.ts).
 EXPOSE 7800 7900
-HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=6 CMD curl -fsS http://127.0.0.1:7800/healthz || exit 1
+HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=6 CMD /usr/bin/curl -fsS http://127.0.0.1:7800/healthz || exit 1
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/upa/docker/entrypoint"]

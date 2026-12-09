@@ -110,6 +110,8 @@ process.env.UPA_TMUX_SOCKET = `upa-test-cmdline-${process.pid}`;
 process.env.UPA_TOOLS = 'none';
 // Not this user: everything the server starts goes through sudo (the stand-in).
 process.env.UPA_SESSION_USER = 'kriya-test-session-user';
+// SEC-PATH: sudo is never looked up on a PATH; the server's starter names the stand-in.
+process.env.UPA_SUDO_BIN = path.join(BIN, 'sudo');
 
 const { Session } = await import('../server/session.ts');
 const { tmux } = await import('../server/tmux.ts');
