@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+**0.4.17-dev.5** (dev build, 2026-12-09; not published). 0.4.17-dev.4 plus:
+**Host workers: the guard limits files only** (host-open): no network setting any more, Docker always open (with
+Docker, workers can reach everything on the machine, including the hidden key files), `~` grantable, the key files
+named and always hidden (SSH/GPG, Claude Code's credentials, git sign-ins, Kriya's own, browsers, cloud, password
+stores); and the host test suite can no longer re-run itself from a child (the fork storm of 9 Dec).
+**Sign in to GitHub** (GH1, Settings → Accounts): a short code at github.com/login/device; the assistant's git and gh
+use it through `git-credential-kriya` without ever seeing it; Sign out revokes it.
+**⋯ → Agent console** (the old Terminal view, renamed) and a new **⋯ → Terminal** (DEVTERM): the owner's developer
+shell in the container, not jailed, after a one-screen warning; `apt install` goes through `upa-install` and is kept
+across updates.
+**Antigravity installs natively on joined machines, and Claude Code, Codex and Antigravity sign in there with a link
+and a code** (EN2/EN3), from Devices → Machines and from Settings → Accounts → AI engines on your machines.
+**Turn on phone access** (OD1, Settings → Devices → Open Kriya from other devices): Tailscale HTTPS and a QR code
+through Kriya Host on this computer, no Terminal; the assistant gives the real install command with this instance's
+own name; the installer asks before installing a second Kriya One under an unknown name and names an existing Kriya
+One that holds a port.
+A security review of EN3 and OD1 tightened them (a pasted code is never shown back, one sign-in per engine, sign-in
+links only from each engine's own site; phone access only via this computer's Kriya Host and a `*.ts.net` name; the
+installer's question defaults to no and prints the display name plainly; no unverified `reach.sh`). Machines need
+the new Kriya Host for the key-file list, native Antigravity, engine sign-in and phone access.
+
 **0.4.17-dev.4** (dev build, 2026-12-09; not published). 0.4.17-dev.3 plus **Meeting Coach, round 2** and the
 **narrowed `~/.claude` in the command jail**, the two paragraphs below; the master's instructions were trimmed a little
 so they stay under their size limit with the new skill listed.
