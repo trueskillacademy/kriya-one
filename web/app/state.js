@@ -9,6 +9,7 @@ export const S = {
   hostWorkers: { note: null, workers: [], approvals: [] }, // this agent's host workers, through the launchpad
   approvals: null, // the server's pending approvals (Map id → approval; web/pendingapprovals.js), null until loaded
   watchdog: null, // the watchdog's settings, watches and log of checks (GET /api/watchdog)
+  publish: { provider: null, apps: [], itemApps: {}, stacks: [], quotas: null, blazeWarning: '' }, // PUB1: per-app publish records & item bindings
   tools: [],
   config: {},
   brand: null, // GET /api/brand: name, logo URLs, suggestions

@@ -12,6 +12,7 @@ import { devTermCard } from './cards/devterm.js';
 import { desktopCard, thisDeviceCard } from './cards/desktop.js';
 import { engineOf } from './cards/engine.js';
 import { enginesCard } from './cards/engines.js';
+import { firebaseCard } from './cards/firebase.js';
 import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
@@ -103,12 +104,16 @@ export const SECTIONS = [
     ],
   },
   {
-    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code: GitHub, and (dev.5, EN3) the AI engines
-    // on each joined machine.
-    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub, and to the AI engines on your machines.',
-    hint: () => (S.github?.account ? `GitHub: @${S.github.account.login}${S.github.state === 'expired' ? ' (sign in again)' : ''}` : 'GitHub: not signed in'),
+    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code: GitHub, Firebase / Google Cloud (PUB1),
+    // and (dev.5, EN3) the AI engines on each joined machine.
+    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub, Firebase / Google Cloud, and the AI engines on your machines.',
+    hint: () => [
+      S.github?.account ? `GitHub: @${S.github.account.login}${S.github.state === 'expired' ? ' (sign in again)' : ''}` : 'GitHub: not signed in',
+      S.publish?.account ? `Firebase: ${S.publish.account}` : null,
+    ].filter(Boolean).join(' · '),
     cards: [
       { key: 'github', title: 'GitHub', words: 'github git push gh pull request repository repositories repo sign in login device code link account token oauth app accounts', make: githubCard },
+      { key: 'firebase', title: 'Firebase / Google Cloud', words: 'firebase google cloud gcp hosting firestore sign in login code link account service account publish accounts', make: firebaseCard },
       { key: 'engine-accounts', title: 'AI engines on your machines', words: 'engine engines claude code codex antigravity agy sign in login account accounts machine machines kriya host oauth device code', make: engineAccountsCard },
     ],
   },

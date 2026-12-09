@@ -198,7 +198,26 @@ its own canvas tab** (off by default): then sign-in, payment and other pop-ups o
 to the browser view, and close when the pop-up closes. The assistant also works inside forms embedded from other
 sites (card payment, sign-in boxes).
 
-Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
+Ask for one in plain words: “build me an app to track my calories and see if I’m within today’s limit”, or “a shared
+expense list for my flatmates”.
+
+### New App Wizard and putting an app online
+
+Every app you build in Kriya One is independent: some stay private as a **Kriya tool** inside Kriya One (no Publish
+panel), while others can be put online on your own Firebase / Google Cloud project.
+
+When you describe an app in chat, the assistant first analyses your description to pick the right data layer — browser
+storage (`localStorage` / `IndexedDB`) for personal or no-data apps, **Cloud Firestore + Google sign-in** (serverless,
+no server instance cost, free Spark quotas) for shared lists and collections, or **Postgres** for relational SQL
+(joins, transactions, monthly reports) — and opens a short **New App Wizard** on the canvas asking only the questions it
+could not infer. The proposal card shows the chosen stack, why it fits, what it costs (free tier vs. paid), and
+alternatives (such as keeping it as a personal Kriya tool).
+
+Once built, each publishable app keeps its own choices and publish state in `app.json` inside its folder and shows a
+**Publish / Status** button right on its canvas bar (and in its **⋯** menu) — personal Kriya tools show no Publish
+panel. Every live publish creates a temporary preview link first, opens an approval card naming the app, project, site,
+and exact files, checks `firestore.rules` before deploying Firestore apps, and supports one-click rollback from the
+app's Publish / Status panel. Sign in once to your Firebase / Google Cloud account under **Settings → Accounts**.
 
 ### VS Code
 
@@ -501,6 +520,13 @@ workers can then push to those repositories with git and use `gh` (pull requests
 your approvals as before. The sign-in stays on this machine and the assistant never sees it. **Sign out** forgets it
 and cancels it on GitHub. A `GH_TOKEN` you let commands use (Secrets, below) comes first; a `gh auth login` you run
 yourself in the Developer terminal stays that terminal's own.
+
+**Firebase / Google Cloud**: sign in once with your own Google / Firebase account so Kriya can put individual apps
+online when you ask. Press **Sign in with Google (link + code)** (`firebase login --no-localhost`: open the link on any
+device, check the 5-character session ID, paste the code back), or expand **least-privilege service account key** to
+connect a single-project JSON key. Credentials stay encrypted on this machine (AES-256-GCM, mode `0600`) and are never
+readable by the assistant. **Sign out** deletes the saved credentials (your live apps stay online). Each app sets its
+own Firebase project, Hosting site, preview, and rollback from its own **Publish / Status** panel on the app itself.
 
 **AI engines on your machines**: for each machine joined with Kriya Host, whether Claude Code, Codex and Antigravity
 are signed in. **Sign in** shows the engine's own sign-in link and a QR code (Codex: a code to type there; Claude Code

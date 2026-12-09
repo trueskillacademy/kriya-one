@@ -46,6 +46,22 @@ let itemMenu = null;
 export function registerItemMenu(fn) {
   itemMenu = fn;
 }
+// PUB1: per-app item bar action, docked panel, and extra ⋯ menu entries (web/app/publish.js registers them).
+let itemActions = null;
+export function registerItemActions(fn) {
+  itemActions = fn;
+}
+let itemPanel = null;
+export function registerItemPanel(fn) {
+  itemPanel = fn;
+}
+const extraMenuFns = [];
+export function registerItemMenuExtra(fn) {
+  extraMenuFns.push(fn);
+}
+export function itemMenuExtras(item) {
+  return extraMenuFns.flatMap((fn) => fn(item) ?? []);
+}
 
 // What canvas content may use (the browser still asks the user for the microphone, camera, location…). Canvas pages
 // and tool apps are sandboxed into an opaque origin of their own (web/canvasframe.js). The launchpad's agent iframe
@@ -230,12 +246,14 @@ function renderItem(item) {
           item.versions.map((v) => h('option', { value: v.n, selected: v.n === item.current }, `v${v.n}${v.note ? ` · ${v.note}` : ''}`)))
       : null,
     pointButton(),
+    itemActions ? itemActions(item) : null,
     blocked ? null : h('button', { class: 'ghost icon-btn', title: 'Reload', 'aria-label': 'Reload', onclick: () => loadFrame(frame.el, url) }, icon('refresh-cw')),
     item.kind === 'url' ? h('button', { class: 'ghost icon-btn', title: 'Show in the live browser (when the page stays blank or breaks here)', 'aria-label': 'Show in the live browser', onclick: () => askLiveView(item, url, blocked) }, icon('monitor')) : null,
     h('a', { href: frame.el.getAttribute('src') || url, target: '_blank', class: 'open small', title: 'Open in a new tab' }, icon('external-link'), 'Open'),
     itemMenu ? itemMenu(item) : null,
   );
-  const children = [bar, frame.el];
+  const panel = !review && itemPanel ? itemPanel(item) : null;
+  const children = [bar, ...(panel ? [panel] : []), frame.el];
   const a = review ? null : item.approval;
   if (review) {
     const ab = reviewUi.approvalBar(item);
@@ -259,7 +277,13 @@ function renderItem(item) {
   // Replace everything but the iframe node itself, so it isn't reloaded (and the page it replaces, while it loads).
   // The item's bar and its approval bar also stay when they would be drawn the same again: an open version picker
   // doesn't close and a comment being typed isn't lost when another event repaints the canvas.
-  const same = (el) => (review ? null : [...$body.children].find((c) => c !== frame.el && c !== leaving && c.className === el.className && c.isEqualNode(el)) ?? null);
+  const same = (el) => {
+    if (review) return null;
+    if (el.dataset?.appPublishPanel) {
+      return [...$body.children].find((c) => c !== frame.el && c !== leaving && c.dataset?.appPublishPanel === el.dataset.appPublishPanel && c.dataset?.pubRev === el.dataset.pubRev) ?? null;
+    }
+    return [...$body.children].find((c) => c !== frame.el && c !== leaving && c.className === el.className && c.isEqualNode(el)) ?? null;
+  };
   const keep = children.map((c) => (c === frame.el ? c : same(c) ?? c));
   if (keep[0] !== bar) {
     // review.js paints the Point & say button it made last: the kept bar takes the new one.
@@ -271,8 +295,13 @@ function renderItem(item) {
   // Nor is a node that is drawn again as it is (review mode's approval bar) taken out: that would lose a click under way.
   for (const c of [...$body.children]) if (c !== leaving && !keep.includes(c)) c.remove();
   if (!$body.contains(frame.el)) $body.append(frame.el);
-  if (keep[0].nextElementSibling !== frame.el || keep[0].parentNode !== $body) $body.insertBefore(keep[0], frame.el);
-  for (const c of keep.slice(2)) if (c.parentNode !== $body) $body.append(c);
+  const frameIdx = keep.indexOf(frame.el);
+  for (let i = frameIdx - 1; i >= 0; i--) {
+    const c = keep[i];
+    const next = keep[i + 1];
+    if (c.parentNode !== $body || c.nextElementSibling !== next) $body.insertBefore(c, next);
+  }
+  for (const c of keep.slice(frameIdx + 1)) if (c.parentNode !== $body) $body.append(c);
   attachReview($body, frame, item);
   syncPhoneKeys();
   syncBrowserView();

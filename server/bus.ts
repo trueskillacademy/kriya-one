@@ -31,7 +31,9 @@ export type UpaEvent =
   // or the foremost: inbox.ts clickerRoute).
   | { type: 'clicker'; machine: string; label: string; ev: Record<string, unknown>; to: string | null; route?: { tab: string; why: 'pinned' | 'machine' | 'foremost' } | null }
   // Open the user's Help at a section (help.ts, the help_lookup verb's open: true; web/help/help.js).
-  | { type: 'help'; link: string };
+  | { type: 'help'; link: string }
+  // PUB1: per-app publish choices/status changed (publish.ts): refresh the per-app Publish / Status panel.
+  | { type: 'publish' };
 
 export interface ChatMessage {
   id: string;

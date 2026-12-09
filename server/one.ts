@@ -25,6 +25,7 @@ import * as oneVersion from './oneversion.ts';
 import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as oneSkills from './oneskills.ts';
+import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
 import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
@@ -420,6 +421,8 @@ export function init() {
   applyName();
   hooks.init({ read: readOwn, write: writeOwn });
   oneSkills.init({ read: readOwn, write: writeOwn });
+  // PUB1 ("Put it online", publish.ts): Firebase & GCP sign-in (server-only in .one/publish*), tier wizard, deployed sites.
+  publish.init({ read: readOwn, write: writeOwn, dir });
   https.init({ read: readOwn, write: writeOwn, dir });
   codetools.init({ read: readOwn, write: writeOwn });
   filesearch.init({ read: readOwn, write: writeOwn });
@@ -1244,6 +1247,7 @@ async function view() {
     hooks: { mode: hc.mode, url: hc.url, base: hooks.publicBase(hc, report), local: `${local}/hooks`, funnel: report.funnel ?? null },
     container: inContainer(),
     skills: oneSkills.view(),
+    publish: publish.summary(),
     network: oneNetwork.view(),
     oneVersion: oneVersion.version(),
     shares: oneVersion.shares().length,
@@ -1736,13 +1740,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/models')) { const r = await oneModels.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/oss')) { const r = await ossEngines.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/skills')) { const r = await oneSkills.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/accounts/firebase') || p.startsWith('/api/one/publish')) { const r = await publish.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/codetools')) { const r = await codetools.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/files')) { const r = await filesearch.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/network')) { const r = await oneNetwork.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }
