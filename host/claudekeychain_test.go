@@ -23,7 +23,7 @@ func TestGuardClaudeKeychainLogin(t *testing.T) {
 		return []byte(fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r-secret","expiresAt":%d,"scopes":["user:inference"]}}`, fakeTok, exp)), nil
 	}
 	t.Cleanup(func() { keychainClaude = readKeychainClaude })
-	guarded := &GuardPolicy{Mode: "guard", AllowAll: true, Network: "full"}
+	guarded := &GuardPolicy{Mode: "guard", AllowAll: true}
 
 	// A Mac, guarded, on the claude.ai login, no token file: the Keychain's access token, in a private file outside the job.
 	tf, err := claudeJobTokenFile(f.c, "hwg1", guarded, false, "darwin")
@@ -48,12 +48,13 @@ func TestGuardClaudeKeychainLogin(t *testing.T) {
 		t.Errorf("argv %v", argv)
 	}
 
-	// Not on Linux (~/.claude/.credentials.json is in the job's read-write runtime), not unguarded, not on an endpoint.
+	// Not unguarded, not on an endpoint, not on Linux without a credentials file (signed in with an API key); Linux
+	// with one: sandbox_open_test.go (9 Dec 2026: Claude Code's credentials are a key file there too).
 	for name, c := range map[string]struct {
 		pol  *GuardPolicy
 		ep   bool
 		goos string
-	}{"linux": {guarded, false, "linux"}, "unguarded": {&GuardPolicy{Mode: "unguarded"}, false, "darwin"}, "no policy": {nil, false, "darwin"}, "endpoint": {guarded, true, "darwin"}} {
+	}{"linux, no credentials file": {guarded, false, "linux"}, "windows": {guarded, false, "windows"}, "unguarded": {&GuardPolicy{Mode: "unguarded"}, false, "darwin"}, "no policy": {nil, false, "darwin"}, "endpoint": {guarded, true, "darwin"}} {
 		if tf, err := claudeJobTokenFile(f.c, "hwg1", c.pol, c.ep, c.goos); err != nil || tf != "" {
 			t.Errorf("%s: %q %v", name, tf, err)
 		}
@@ -78,7 +79,7 @@ func TestGuardClaudeKeychainLogin(t *testing.T) {
 	}
 	// The Seatbelt profile keeps the Keychains denied (the job never reads them itself).
 	pl, _ := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Blocked: []string{"~/Library/Keychains"}}, f.job(), "seatbelt")
-	if p := seatbeltProfile(pl, 0); !strings.Contains(p, `(deny file-read* file-write* (subpath "`+filepath.Join(f.home, "Library", "Keychains")+`"))`) {
+	if p := seatbeltProfile(pl); !strings.Contains(p, `(deny file-read* file-write* (subpath "`+filepath.Join(f.home, "Library", "Keychains")+`"))`) {
 		t.Errorf("profile lets the job read the Keychains:\n%s", p)
 	}
 }

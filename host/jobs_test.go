@@ -34,19 +34,14 @@ func TestMain(m *testing.M) {
 			os.Exit(fakeAgy(os.Args[2:]))
 		case "fakeopencode":
 			os.Exit(fakeOpencode(os.Args[2:]))
-		case "guard": // sandbox_test.go: the test binary as kriya-host guard / guard-inner / guard-bridge
+		case "guard": // sandbox_test.go: the test binary as kriya-host guard / guard-inner
 			cmdGuard(os.Args[2:])
 		case "guard-inner":
 			cmdGuardInner(os.Args[2:])
-		case "guard-bridge":
-			cmdGuardBridge(os.Args[2:])
 		case "fakefetch":
 			os.Exit(fakeFetch(os.Args[2:]))
 		case "fakemptcp": // sandbox_linux_test.go: a GET over an MPTCP socket
 			os.Exit(fakeMPTCP(os.Args[2:]))
-		case "fakeserve":
-			fakeServe(os.Args[2])
-			os.Exit(0)
 		case "khmain": // the test binary as kriya-host itself (serviceowner_test.go)
 			os.Args = os.Args[1:]
 			main()

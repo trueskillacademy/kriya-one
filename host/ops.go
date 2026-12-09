@@ -521,9 +521,8 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: "claude", Progs: []string{caps.Claude.Path}}
-	if ep != nil {
-		gj.Endpoint = ep.URL
-	} else {
+	if ep == nil {
+		// Its credentials file stays hidden inside (a key file): claudeJobTokenFile hands it the access token.
 		gj.RW = append(gj.RW, filepath.Join(home(), ".claude"), filepath.Join(home(), ".claude.json"))
 	}
 	if argv, _, err = guardWrap(c, pol, gj, argv, nil); err != nil {

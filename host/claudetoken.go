@@ -169,7 +169,11 @@ func tokenFileState(c *Config) map[string]any {
 // and hands the job only its access token, as CLAUDE_CODE_OAUTH_TOKEN, through a 0600 file under ~/.kriya-host
 // (blocked to the job): never the refresh token, a command line, a log or the job's own folders. The access token
 // lasts hours: a long job, or a Mac whose login lapses, wants `claude setup-token` and the token file (item 82),
-// which wins over this. Linux keeps ~/.claude/.credentials.json in the job's read-write runtime (ops.go).
+// which wins over this.
+//
+// Linux, the same since 9 Dec 2026 (Claude Code's credentials are a key file, hidden from every guarded job): Kriya
+// Host reads ~/.claude/.credentials.json outside the sandbox and hands the job only its access token; the rest of
+// ~/.claude stays the job's read-write runtime (ops.go).
 
 // keychainClaude: the Keychain item's secret (tests replace it).
 var keychainClaude = readKeychainClaude
@@ -182,18 +186,31 @@ func readKeychainClaude() ([]byte, error) {
 	return out, nil
 }
 
-// claudeJobTokenFile: the token file a Claude Code job starts with: the owner's (item 82) when set; on a Mac, for a
-// guarded job on the claude.ai login, one written from the Keychain's login; else "" (none).
+// credentialsClaude: Claude Code's credentials file on Linux (tests replace it).
+var credentialsClaude = func() ([]byte, error) {
+	return os.ReadFile(filepath.Join(home(), ".claude", ".credentials.json"))
+}
+
+// claudeJobTokenFile: the token file a Claude Code job starts with: the owner's (item 82) when set; for a guarded job
+// on the claude.ai login, one written from the login (a Mac: the Keychain's; Linux: ~/.claude/.credentials.json);
+// else "" (none).
 func claudeJobTokenFile(c *Config, job string, pol *GuardPolicy, endpoint bool, goos string) (string, error) {
 	if f := claudeTokenFile(c); f != "" {
 		return f, nil
 	}
-	if goos != "darwin" || endpoint || pol == nil || pol.Mode != "guard" {
+	if (goos != "darwin" && goos != "linux") || endpoint || pol == nil || pol.Mode != "guard" {
 		return "", nil
 	}
-	raw, err := keychainClaude()
-	if err != nil {
-		return "", fmt.Errorf("the guard keeps the Keychain from Claude Code, and Kriya Host could not read its login from the Keychain for it (%v): sign in with `claude` on this Mac, or set up a token file with `claude setup-token` (Kriya Host: --claude-token-file)", err)
+	var raw []byte
+	var err error
+	if goos == "darwin" {
+		if raw, err = keychainClaude(); err != nil {
+			return "", fmt.Errorf("the guard keeps the Keychain from Claude Code, and Kriya Host could not read its login from the Keychain for it (%v): sign in with `claude` on this Mac, or set up a token file with `claude setup-token` (Kriya Host: --claude-token-file)", err)
+		}
+	} else if raw, err = credentialsClaude(); errors.Is(err, os.ErrNotExist) {
+		return "", nil // signed in another way (an API key in the environment): nothing to hand over
+	} else if err != nil {
+		return "", fmt.Errorf("the guard hides Claude Code's credentials file from the job, and Kriya Host could not read its login there for it (%v): sign in with `claude` on this machine, or set up a token file with `claude setup-token` (Kriya Host: --claude-token-file)", err)
 	}
 	var cred struct {
 		OAuth struct {
@@ -202,10 +219,10 @@ func claudeJobTokenFile(c *Config, job string, pol *GuardPolicy, endpoint bool, 
 		} `json:"claudeAiOauth"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &cred); err != nil || cred.OAuth.AccessToken == "" {
-		return "", errors.New("Claude Code's Keychain login has no access token: sign in with `claude` on this Mac, or set up a token file with `claude setup-token`")
+		return "", errors.New("Claude Code's login has no access token: sign in with `claude` on this machine, or set up a token file with `claude setup-token`")
 	}
 	if cred.OAuth.ExpiresAt > 0 && time.UnixMilli(cred.OAuth.ExpiresAt).Before(time.Now().Add(5*time.Minute)) {
-		return "", errors.New("Claude Code's login in the Keychain has expired (a guarded job can't refresh it): run `claude` once on this Mac, or set up a long-lived token file with `claude setup-token`")
+		return "", errors.New("Claude Code's login has expired (a guarded job can't refresh it): run `claude` once on this machine, or set up a long-lived token file with `claude setup-token`")
 	}
 	f := filepath.Join(stateRoot(), job+".claude-token")
 	if err := os.WriteFile(f, []byte(tokenVar+"="+cred.OAuth.AccessToken+"\n"), 0o600); err != nil {

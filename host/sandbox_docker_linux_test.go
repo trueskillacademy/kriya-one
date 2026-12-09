@@ -1,7 +1,9 @@
+//go:build linux
+
 package main
 
-// HS1b live under Landlock: a guarded job reaches the Docker daemon only when its brief asked for Docker (approved),
-// through the guard's bridge; without it, it can't. Skips without Landlock (ABI 4+) or a Docker daemon here.
+// Docker live under Landlock: a guarded job reaches the Docker daemon with no approval (open since 9 Dec 2026),
+// through the guard's bridge; unix sockets in general stay refused. Skips without Landlock or a Docker daemon here.
 
 import (
 	"os"
@@ -23,19 +25,16 @@ func TestGuardLandlockDocker(t *testing.T) {
 	}
 	t.Setenv("DOCKER_HOST", "")
 	script := docker + ` version --format 'SERVER={{.Server.Version}}' 2>&1`
-	out := guardRun(t, f, &GuardPolicy{Mode: "guard", Network: "off"}, script)
-	t.Logf("no docker:\n%s", out)
-	if regexp.MustCompile(`SERVER=\d`).MatchString(out) {
-		t.Errorf("the job reached the Docker daemon without asking:\n%s", out)
+	for _, pol := range []*GuardPolicy{{Mode: "guard"}, {Mode: "guard", Network: "off", Docker: true}} {
+		out := guardRun(t, f, pol, script)
+		t.Logf("%+v:\n%s", pol, out)
+		if !regexp.MustCompile(`SERVER=\d`).MatchString(out) {
+			t.Errorf("the job can't reach the Docker daemon:\n%s", out)
+		}
 	}
-	out = guardRun(t, f, &GuardPolicy{Mode: "guard", Network: "off", Docker: true}, script)
-	t.Logf("docker:\n%s", out)
-	if !regexp.MustCompile(`SERVER=\d`).MatchString(out) {
-		t.Errorf("docker asked and approved, the job can't reach the daemon:\n%s", out)
-	}
-	// Unix sockets in general stay refused (the bridge is TCP): only Docker was approved.
-	out = guardRun(t, f, &GuardPolicy{Mode: "guard", Network: "off", Docker: true}, `python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/dbus/system_bus_socket"); print("UNIX-OK")' 2>&1`)
+	// Unix sockets in general stay refused (the bridge is TCP): the session's doors out stay shut.
+	out := guardRun(t, f, &GuardPolicy{Mode: "guard"}, `python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/dbus/system_bus_socket"); print("UNIX-OK")' 2>&1`)
 	if strings.Contains(out, "UNIX-OK") {
-		t.Errorf("docker opened unix sockets in general:\n%s", out)
+		t.Errorf("unix sockets open:\n%s", out)
 	}
 }

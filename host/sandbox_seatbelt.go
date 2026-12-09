@@ -4,7 +4,6 @@ package main
 // its tests run everywhere. See sandbox_darwin.go for the approach and its sources.
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -12,8 +11,8 @@ func sbq(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }
 
-// seatbeltProfile: the SBPL profile for a plan; proxyPort is the guard's proxy (network "model").
-func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
+// seatbeltProfile: the SBPL profile for a plan.
+func seatbeltProfile(pl *guardPlan) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s + "\n") }
 	w("(version 1)")
@@ -49,27 +48,22 @@ func seatbeltProfile(pl *guardPlan, proxyPort int, localPorts ...int) string {
 	for _, p := range append(append([]string{}, pl.Runtime...), pl.Tmp) {
 		w("(allow file-read* file-write* (subpath " + sbq(p) + "))")
 	}
-	// HS1b: Docker approved: that one socket (unix sockets otherwise stay off).
+	// A key file inside the job's runtime (Claude Code's credentials in ~/.claude): denied again after it.
+	for _, p := range pl.Blocked {
+		if underAny(p, pl.Runtime) {
+			w("(deny file-read* file-write* (subpath " + sbq(p) + "))")
+		}
+	}
+	// Docker (open): its socket.
 	if pl.Docker && pl.DockerSock != "" {
 		w("(allow file-read* file-write* (literal " + sbq(pl.DockerSock) + "))")
-		w("(allow network-outbound (literal " + sbq(pl.DockerSock) + "))")
-		w("(allow system-socket (socket-domain AF_UNIX))")
 	}
-	switch pl.Network {
-	case "full":
-		w("(allow network*)")
-		w(`(allow system-socket)`)
-	case "model":
-		w(`(allow network-outbound (remote ip "localhost:` + strconv.Itoa(proxyPort) + `"))`)
-		for _, p := range localPorts {
-			if p > 0 {
-				w(`(allow network-bind network-inbound (local ip "localhost:` + strconv.Itoa(p) + `"))`)
-				w(`(allow network-outbound (remote ip "localhost:` + strconv.Itoa(p) + `"))`)
-			}
-		}
-		w(`(allow system-socket (socket-domain AF_INET) (socket-domain AF_INET6) (socket-domain AF_SYSTEM))`)
-	default:
-		w(`(allow system-socket (socket-domain AF_SYSTEM))`)
+	// The network is open (9 Dec 2026), unix sockets too, but not one under a key file or a door out of the guard
+	// (the SSH agent, gpg-agent, Kriya Host's own tmux server: sessionDoors).
+	w("(allow network*)")
+	w(`(allow system-socket)`)
+	for _, p := range pl.Blocked {
+		w("(deny network-outbound (subpath " + sbq(p) + "))")
 	}
 	return b.String()
 }
