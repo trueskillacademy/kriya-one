@@ -122,12 +122,12 @@ func TestGH1UnsafeGitEnvAndConfig(t *testing.T) {
 }
 
 func TestGH1GhOnlyAPICommandsGetTheSignIn(t *testing.T) {
-	for _, a := range [][]string{{"pr", "create", "--fill"}, {"api", "user"}, {"issue", "list"}, {"-R", "asha-k/x", "pr", "list"}, {"repo", "view"}, {"repo", "create", "asha-k/new", "--private"}, {"release", "create", "v1"}} {
+	for _, a := range [][]string{{"pr", "create", "--fill"}, {"api", "user"}, {"issue", "list"}, {"-R", "asha-k/x", "pr", "list"}, {"repo", "view"}, {"repo", "create", "asha-k/new", "--private"}, {"release", "create", "v1"}, {"auth", "status"}, {"auth", "status", "--active"}} {
 		if ok, why := ghInjects(a); !ok {
 			t.Fatalf("gh %v should get it: %s", a, why)
 		}
 	}
-	for _, a := range [][]string{{"auth", "token"}, {"auth", "status", "--show-token"}, {"auth", "git-credential"}, {"extension", "exec", "x"}, {"ext", "install", "x"}, {"alias", "set", "x", "!env"}, {"myalias"}, {"pr", "checkout", "1"}, {"repo", "clone", "a/b"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--clone"}, {"api", "--hostname", "evil.example", "user"}, {"config", "set", "editor", "x"}, {}} {
+	for _, a := range [][]string{{"auth", "token"}, {"auth", "status", "--show-token"}, {"auth", "status", "-t"}, {"auth", "status", "-at"}, {"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "setup-git"}, {"auth", "status", "--hostname", "evil.example"}, {"api", "--verbose", "user"}, {"api", "user", "--verbose"}, {"auth", "git-credential"}, {"extension", "exec", "x"}, {"ext", "install", "x"}, {"alias", "set", "x", "!env"}, {"myalias"}, {"pr", "checkout", "1"}, {"repo", "clone", "a/b"}, {"repo", "fork", "--clone"}, {"repo", "create", "x", "--clone"}, {"api", "--hostname", "evil.example", "user"}, {"config", "set", "editor", "x"}, {}} {
 		if ok, _ := ghInjects(a); ok {
 			t.Fatalf("gh %v must not get it", a)
 		}

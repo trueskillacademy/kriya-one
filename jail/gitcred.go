@@ -30,8 +30,10 @@ import (
 const (
 	credHelperName = "git-credential-kriya"
 	ghWrapperName  = "gh"
-	realGh         = "/usr/bin/gh"
 )
+
+// realGh: the image's gh (a variable only so the tests can point it at a fake).
+var realGh = "/usr/bin/gh"
 
 // readCredInput: git's credential protocol, key=value lines until a blank line or EOF.
 func readCredInput(r io.Reader) map[string]string {
@@ -186,6 +188,18 @@ func helperShell(p procView, helper string) bool {
 // the command's choosing (no auth, extensions, aliases; no git runs with hooks: clone, checkout, sync, fork). The
 // rest run the real gh as it is (no token from Kriya).
 func ghInjects(args []string) (bool, string) {
+	if why := ghBlocked(args); why != "" {
+		return false, why
+	}
+	words := ghWords(args)
+	if len(words) == 0 {
+		return false, "no gh command"
+	}
+	return ghInjects1(args, words)
+}
+
+// ghWords: the first two words of a gh command line (command and subcommand), flags and their values skipped.
+func ghWords(args []string) []string {
 	var words []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -203,9 +217,47 @@ func ghInjects(args []string) (bool, string) {
 			break
 		}
 	}
+	return words
+}
+
+// ghBlocked (GH2b): commands the gh wrapper refuses in a session's command with a one-line reason ("" = allowed to
+// go on): the ones that print or change gh's own credentials, and the ones that echo the request's headers.
+func ghBlocked(args []string) string {
+	words := ghWords(args)
 	if len(words) == 0 {
-		return false, "no gh command"
+		return ""
 	}
+	if words[0] == "auth" {
+		sub := ""
+		if len(words) > 1 {
+			sub = words[1]
+		}
+		if sub != "status" {
+			return "gh auth " + sub + " is not available here: GitHub works through Kriya (Settings → Accounts → GitHub), and the assistant never sees the token"
+		}
+		for _, a := range args {
+			if a == "--" {
+				break
+			}
+			if a == "--show-token" || strings.HasPrefix(a, "--show-token=") || (len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 't')) {
+				return "gh auth status --show-token is not available here: the assistant never sees the token"
+			}
+		}
+	}
+	if words[0] == "api" {
+		for _, a := range args {
+			if a == "--" {
+				break
+			}
+			if a == "--verbose" || strings.HasPrefix(a, "--verbose=") {
+				return "gh api --verbose is not available here: it prints the request headers, which carry the token"
+			}
+		}
+	}
+	return ""
+}
+
+func ghInjects1(args, words []string) (bool, string) {
 	for _, a := range args {
 		if a == "--clone" || a == "-c" && words[0] == "repo" || strings.HasPrefix(a, "--hostname") {
 			return false, "gh " + words[0] + " with " + a
@@ -216,6 +268,11 @@ func ghInjects(args []string) (bool, string) {
 		sub = words[1]
 	}
 	switch words[0] {
+	case "auth":
+		if sub == "status" { // GH2b: "logged in as … via Kriya" (the wrapper keeps the token out of the output)
+			return true, ""
+		}
+		return false, "gh auth " + sub + " doesn't get Kriya's GitHub sign-in"
 	case "api", "issue", "label", "release", "run", "workflow", "search", "status", "cache", "gist", "project", "ruleset", "org", "variable", "attestation":
 		return true, ""
 	case "pr":

@@ -84,24 +84,68 @@ func cmdGitCredential(args []string) {
 	fmt.Printf("username=%s\npassword=%s\n", r.Username, r.Password)
 }
 
-// cmdGhWrapper: /usr/local/bin/gh. Outside a session's command, or with the user's own token, or for a command that
-// doesn't get the sign-in: the real gh, as it is.
+// cmdGhWrapper: /usr/local/bin/gh. Outside a session's command: the real gh, as it is. In one (GH2b): the commands
+// that show or change gh's own credentials are refused with a line; a command that talks to GitHub gets the token
+// from the jail's parent for that one child (never on disk, never printed); not signed in: one line, exit 1.
 func cmdGhWrapper(args []string) {
 	env := os.Environ()
 	m := envMap(env)
 	argv := append([]string{"gh"}, args...)
-	if m["GH_TOKEN"] == "" && m["GITHUB_TOKEN"] == "" && m["KRIYA_JAIL_CTL"] != "" {
-		if ok, _ := ghInjects(args); ok {
-			r, err := askBroker("gh")
-			if err == nil && r.Password != "" {
-				execOrFail(realGh, argv, ghSafeEnv(env, r.Password))
-			}
-			if err == nil && r.Error != "" && !strings.Contains(r.Error, "not signed in") {
-				fmt.Fprintf(os.Stderr, "Kriya’s GitHub sign-in: %s\n", r.Error)
-			}
-		}
+	if m["KRIYA_JAIL_CTL"] == "" {
+		execOrFail(realGh, argv, env)
 	}
-	execOrFail(realGh, argv, env)
+	if why := ghBlocked(args); why != "" {
+		fmt.Fprintln(os.Stderr, "gh: "+why)
+		os.Exit(1)
+	}
+	if m["GH_TOKEN"] != "" || m["GITHUB_TOKEN"] != "" {
+		execOrFail(realGh, argv, env) // the user's own token, passed to commands, wins
+	}
+	ok, _ := ghInjects(args)
+	if !ok {
+		execOrFail(realGh, argv, env)
+	}
+	r, err := askBroker("gh")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "gh: Kriya's GitHub sign-in isn't reachable from here")
+		os.Exit(1)
+	}
+	if r.Error != "" || r.Password == "" {
+		if r.Error == "" || strings.Contains(r.Error, "not signed in") {
+			fmt.Fprintln(os.Stderr, "GitHub isn't signed in: Settings → Accounts → GitHub")
+		} else {
+			fmt.Fprintf(os.Stderr, "gh: Kriya’s GitHub sign-in: %s\n", r.Error)
+		}
+		os.Exit(1)
+	}
+	if w := ghWords(args); len(w) > 1 && w[0] == "auth" && w[1] == "status" {
+		os.Exit(ghAuthStatus(argv, ghSafeEnv(env, r.Password), r.Password))
+	}
+	execOrFail(realGh, argv, ghSafeEnv(env, r.Password))
+}
+
+// ghAuthStatus: the real `gh auth status` with the token, its output kept free of the token (gh masks it; this makes
+// sure), and a line saying where the sign-in comes from. Returns gh's exit code.
+func ghAuthStatus(argv, env []string, token string) int {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(realGh, argv[1:]...)
+	cmd.Args = argv
+	cmd.Env = env
+	cmd.Stdin = nil
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	scrub := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(token), []byte("***")) }
+	os.Stdout.Write(scrub(stdout.Bytes()))
+	os.Stderr.Write(scrub(stderr.Bytes()))
+	if err == nil {
+		fmt.Println("  - via Kriya: the sign-in from Settings → Accounts → GitHub; the assistant never sees the token")
+		return 0
+	}
+	if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode()
+	}
+	fmt.Fprintf(os.Stderr, "gh: %v\n", err)
+	return 127
 }
 
 // ---------------------------------------------------------------- the broker's side (the jail's parent)

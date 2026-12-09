@@ -21,6 +21,9 @@ import (
 var jailBin string
 
 func TestMain(m *testing.M) {
+	if os.Getenv("KRIYA_TEST_WRAPPER") == "1" { // gh_wrapper_linux_test.go: the test binary as the gh wrapper, no build
+		os.Exit(m.Run())
+	}
 	d, err := os.MkdirTemp("", "kriya-jail-bin-")
 	if err != nil {
 		panic(err)
