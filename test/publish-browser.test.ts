@@ -184,6 +184,8 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
       UPA_TOOLS: 'none',
       UPA_CLAUDE_BIN: FAKE_CLAUDE,
       UPA_FIREBASE_BIN: HYBRID_FIREBASE,
+      // dev.6 review: the server ignores a pasted key's token_uri (only Google's token endpoint, or this test override).
+      UPA_PUBLISH_MOCK_API: JSON.stringify({ oauth: `http://127.0.0.1:${oauthPort}/oauth/token` }),
       CLAUDE_CONFIG_DIR: CLAUDE_DIR,
       UPA_TMUX_SOCKET: SOCKET,
     };
