@@ -148,7 +148,7 @@ test('Accounts → GitHub: signed out, the code and github.com/login/device, sig
   const text = (await card.textContent())!;
   assert.match(text, /Asha K \(@asha-k\)/);
   assert.match(text, /2 chosen repositories of asha-k/);
-  assert.match(text, /Renews by itself every 8 hours/);
+  assert.match(text, /renews every 8 hours/);
   assert.match(text, /Not used yet/);
   await shot(p, 'gh1-3-signed-in-light');
   await dark.reload();

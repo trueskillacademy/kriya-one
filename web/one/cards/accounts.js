@@ -1,5 +1,5 @@
-// Kriya One → Settings → Accounts → GitHub (GH1, server/githubaccount.ts, docs/kriya-one/GITHUB.md).
-import { button, chip, confirm, statusDot } from '../../kit/kit.js';
+// Kriya One → Settings → Accounts → GitHub (GH1, GH2: server/githubaccount.ts, docs/kriya-one/GITHUB.md).
+import { button, chip, confirm, statusDot, toggle } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { S } from '../state.js';
@@ -7,19 +7,27 @@ import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { qrLib, qrSvg } from './phone.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl, SIGNIN_ENGINES } from './machinesignin.js';
 
-// "Sign in to GitHub" with a link and a code (GitHub's device flow): the card shows GitHub's page and a short code;
-// the user types the code there, picks the repositories, and the card sees the sign-in finish by itself (it asks every
-// 2 s while a code waits). Signed in: the account, the repositories or scopes, when it renews, when it was last used,
-// Choose repositories, Sign out (revoked at GitHub). The token never reaches this page. Patched in place
-// (web/kit/live.js). The engines per machine (EN3) are the card after it, engineAccountsCard.
+// "Sign in to GitHub" with GitHub CLI (GH2): the server runs `gh auth login --web` itself, in its own private folder;
+// the card shows GitHub's page, the one-time code (Copy), a QR code, and sees the sign-in finish by itself (it asks
+// every 2 s while a code waits). Signed in: the account, its permissions (gh's scopes), where it came from, when it
+// was last used, Sign out (gh auth logout, revoked at GitHub; the link to remove GitHub CLI's grant there). A `gh auth
+// login` made in the Developer terminal is offered ("Use this GitHub sign-in for Kriya's workers too"). An
+// organisation's own GitHub App is an optional setting. Each joined machine has "Let host workers use this machine's
+// own GitHub login" (off). The token never reaches this page. Patched in place (web/kit/live.js). The engines per
+// machine (EN3) are the card after it, engineAccountsCard.
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const ext = (href, label, attrs = {}) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, label);
+const SCOPES = { repo: 'your repositories (read and push)', 'read:org': 'see your organisations', gist: 'gists', workflow: 'GitHub Actions workflows' };
+const scopeWords = (s) => s.map((x) => SCOPES[x] ?? x).join(' · ');
 
 export function githubCard() {
   const $card = h('div', { class: 'card', id: 'github' });
   const $m = msg();
   let shown = '';
+  let workflow = false;
+  let machines = null;
 
   const refresh = async (force = false) => {
     const v = await api('/api/one/accounts/github');
@@ -27,10 +35,19 @@ export function githubCard() {
     S.github = v;
     draw();
   };
-  const run = (btn, path, ok) =>
+  const loadMachines = async () => {
+    try {
+      const r = await api('/api/one/machines');
+      const next = (r.machines ?? []).filter((x) => !x.revokedAt).map((x) => ({ id: x.id, label: x.label, online: !!x.online, own: x.githubOwnLogin === true }));
+      if (JSON.stringify(next) !== JSON.stringify(machines)) (machines = next), draw();
+    } catch {
+      if (machines === null) (machines = []), draw();
+    }
+  };
+  const run = (btn, path, ok, body = {}) =>
     busy(btn, async () => {
       try {
-        S.github = await api(path, {});
+        S.github = await api(path, body);
         draw();
         if (ok) say($m, typeof ok === 'function' ? ok(S.github) : ok, 'ok');
       } catch (err) {
@@ -39,19 +56,35 @@ export function githubCard() {
       }
     });
 
-  const $head = [
+  const head = (G) => [
     h('h2', {}, 'GitHub'),
-    h('p', { class: 'muted small' }, 'Let the assistant and its workers put what they build on GitHub. You sign in on GitHub’s own page with a short code and choose which repositories Kriya may use. The sign-in stays on this machine: the assistant never sees it, and pushes still go through your approvals as before.'),
+    h('p', { class: 'muted small', 'data-key': 'about' }, 'Let the assistant and its workers put what they build on GitHub. Pushes still go through your approvals as before.'),
+    h('p', { class: 'small gh-how', 'data-key': 'how' },
+      G.method === 'app' && G.org
+        ? `Signs in with your organisation’s own GitHub App (${G.org.app ? `“${G.org.app}”, ` : ''}Client ID ${G.org.clientId}). Kriya keeps the sign-in on this server; the assistant never sees it.`
+        : 'Signs in with GitHub CLI (GitHub’s own app). Kriya keeps the sign-in on this server; the assistant never sees it.'),
   ];
 
-  const startBtn = (label) => h('button', { type: 'button', class: 'primary', 'data-act': 'start', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/start') }, label);
+  const startBtn = (label) => h('button', { type: 'button', class: 'primary', 'data-act': 'start', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/start', null, { workflow }) }, label);
+
+  const permissions = () =>
+    h('fieldset', { class: 'gh-perms small', 'data-key': 'perms' },
+      h('legend', {}, 'What Kriya may do on GitHub'),
+      h('label', { class: 'gh-perm' }, h('input', { type: 'radio', name: 'gh-perms', value: 'push', checked: !workflow, onchange: () => (workflow = false) }), h('span', {}, h('b', {}, 'Fewer permissions'), ': only what pushing needs (your repositories; GitHub CLI also always asks to see your organisations and gists)')),
+      h('label', { class: 'gh-perm' }, h('input', { type: 'radio', name: 'gh-perms', value: 'workflow', checked: workflow, onchange: () => (workflow = true) }), h('span', {}, 'Also change GitHub Actions workflows (.github/workflows)')));
+
+  const importOffer = (G) =>
+    h('div', { class: 'pairbox gh-import', 'data-key': 'import' },
+      h('p', {}, 'GitHub CLI is signed in as ', h('b', {}, `@${G.terminal.login}`), ' in the Developer terminal.'),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', 'data-act': 'import', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/import', (v) => `Kriya’s workers now use @${v.account?.login}.`) }, 'Use this GitHub sign-in for Kriya’s workers too')),
+      h('p', { class: 'muted small' }, 'Kriya copies it into its own private folder on this server. The terminal keeps its own; the assistant still never sees it.'));
 
   const signedOut = (G) => [
     h('p', { 'data-key': 'state' }, h('span', { class: 'pill' }, 'Not signed in')),
     G.error ? h('p', { class: 'msg err', 'data-key': 'error' }, G.error) : null,
-    G.configured
-      ? h('div', { class: 'row', 'data-key': 'actions' }, startBtn('Sign in to GitHub'))
-      : h('p', { class: 'muted', 'data-key': 'not-set-up' }, 'Signing in to GitHub isn’t set up in this version of Kriya One yet. Until it is, a GitHub token in Security & logins → Secrets (GH_TOKEN, with “Commands may use this”) still works.'),
+    G.terminal ? importOffer(G) : null,
+    G.method === 'gh' ? permissions() : null,
+    h('div', { class: 'row', 'data-key': 'actions' }, startBtn(G.terminal ? 'Sign in with another account' : 'Sign in to GitHub')),
   ];
 
   const waiting = (G) => {
@@ -62,28 +95,22 @@ export function githubCard() {
       h('div', { class: 'pairbox', 'data-key': 'pending' },
         h('b', {}, 'Sign in on GitHub'),
         h('ol', { class: 'small gh-steps' },
-          h('li', {}, 'Open GitHub’s sign-in page, on this computer or your phone:',
-            h('div', { class: 'row gh-open' },
-              h('a', { href: p.verificationUri, target: '_blank', rel: 'noopener noreferrer', 'data-link': '' }, h('button', { type: 'button', class: 'primary' }, 'Open github.com/login/device')),
-              $qr)),
-          h('li', {}, 'Enter this code there:',
-            h('div', { class: 'row' }, h('p', { class: 'devcode', 'aria-label': 'One-time code', 'data-code': '' }, p.userCode), copyBtn(p.userCode, 'Copy code'))),
-          h('li', {}, 'Press ', h('b', {}, 'Authorize'), ' and choose the repositories Kriya may use.')),
+          h('li', {}, 'Copy this code:',
+            h('div', { class: 'row' }, h('p', { class: 'devcode', 'aria-label': 'One-time code', 'data-code': '' }, p.userCode), copyBtn(p.userCode, 'Copy'))),
+          h('li', {}, 'Open GitHub, on this computer or your phone, and enter it there:',
+            h('div', { class: 'row gh-open' }, ext(p.verificationUri, h('button', { type: 'button', class: 'primary' }, 'Open GitHub'), { 'data-link': '' }), $qr)),
+          h('li', {}, 'Press ', h('b', {}, 'Authorize github'), ' (that is GitHub CLI).')),
         h('p', { class: 'muted small' }, `This page sees the sign-in finish by itself. The code works until ${time(p.expiresAt)}.`),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'link', 'data-act': 'cancel', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/cancel', 'Cancelled: nothing was signed in.') }, 'Cancel'))),
     ];
   };
 
   const access = (a) => {
-    if (a.kind === 'oauth') return a.scopes.length ? `Scopes: ${a.scopes.join(', ')}` : 'No scopes';
+    if (a.kind === 'gh' || a.kind === 'oauth') return a.scopes.length ? scopeWords(a.scopes) : 'No permissions';
     if (!a.repos.length) return 'No repositories yet: choose them on GitHub';
     return a.repos.map((r) => (r.selection === 'all' ? `All repositories of ${r.owner}` : `${r.count === null ? 'Chosen repositories' : plural(r.count, 'chosen repository', 'chosen repositories')} of ${r.owner}`)).join(' · ');
   };
-  const renews = (a) => {
-    if (!a.expiresAt) return 'Doesn’t run out (until you sign out or revoke it on GitHub)';
-    if (a.refreshExpiresAt) return `Renews by itself every 8 hours; sign in again after ${when(a.refreshExpiresAt)} if it isn’t used`;
-    return `Runs out ${when(a.expiresAt)}`;
-  };
+  const how = (a) => (a.kind === 'gh' ? (a.source === 'terminal' ? 'GitHub CLI, from the Developer terminal' : 'GitHub CLI') : a.refreshExpiresAt ? `Your organisation’s app; renews every 8 hours (sign in again after ${when(a.refreshExpiresAt)} if unused)` : a.expiresAt ? `Runs out ${when(a.expiresAt)}` : 'Your organisation’s app');
 
   const signedIn = (G) => {
     const a = G.account;
@@ -91,22 +118,62 @@ export function githubCard() {
     return [
       h('p', { 'data-key': 'state' },
         expired ? h('span', { class: 'pill err' }, 'Signed out by GitHub') : h('span', { class: 'pill ok' }, 'Signed in'), ' as ',
-        h('a', { href: `https://github.com/${encodeURIComponent(a.login)}`, target: '_blank', rel: 'noopener noreferrer' }, h('b', {}, a.name ? `${a.name} (@${a.login})` : `@${a.login}`))),
+        ext(`https://github.com/${encodeURIComponent(a.login)}`, h('b', {}, a.name ? `${a.name} (@${a.login})` : `@${a.login}`))),
       expired ? h('p', { class: 'msg err', 'data-key': 'expired' }, 'GitHub no longer accepts this sign-in (it wasn’t used for months, or it was revoked on GitHub). Sign in again.') : null,
       h('dl', { class: 'facts small', 'data-key': 'facts' },
-        h('dt', {}, 'Access'), h('dd', { 'data-access': '' }, access(a)),
-        h('dt', {}, 'Sign-in'), h('dd', {}, renews(a)),
+        h('dt', {}, 'May use'), h('dd', { 'data-access': '' }, access(a)),
+        h('dt', {}, 'Signed in with'), h('dd', {}, how(a)),
         h('dt', {}, 'Signed in'), h('dd', {}, when(a.signedInAt)),
         h('dt', {}, 'Last used'), h('dd', {}, a.lastUsedAt ? when(a.lastUsedAt) : 'Not used yet')),
       h('div', { class: 'row', 'data-key': 'actions' },
         expired ? startBtn('Sign in again') : null,
-        a.kind === 'app' ? h('a', { href: G.manageUrl, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button' }, 'Choose repositories')) : null,
+        a.kind === 'app' ? ext(G.manageUrl, h('button', { type: 'button' }, 'Choose repositories')) : null,
         h('button', { type: 'button', class: 'danger', 'data-act': 'signout', onclick: async (e) => {
           const btn = e.currentTarget;
-          if (await confirm({ title: 'Sign out of GitHub?', message: 'Kriya forgets the sign-in and asks GitHub to cancel it. The assistant can’t push to GitHub until you sign in again.', ok: 'Sign out', danger: true }))
-            run(btn, '/api/one/accounts/github/signout', (v) => (v.revoked ? 'Signed out, and cancelled on GitHub.' : 'Signed out here. GitHub didn’t answer: you can also remove Kriya on github.com → Settings → Applications.'));
-        } }, 'Sign out')),
+          if (await confirm({ title: 'Sign out of GitHub?', message: 'Kriya signs GitHub CLI out here, asks GitHub to cancel the sign-in and deletes its private copy. The assistant can’t push to GitHub until you sign in again.', ok: 'Sign out', danger: true }))
+            run(btn, '/api/one/accounts/github/signout', (v) => (v.revoked ? 'Signed out, and cancelled on GitHub. To remove GitHub CLI’s access completely, see GitHub → Settings → Applications.' : 'Signed out here. You can also remove the access on GitHub → Settings → Applications.'));
+        } }, 'Sign out'),
+        ext(G.manageUrl || 'https://github.com/settings/applications', 'Review on GitHub', { class: 'small', 'data-key': 'review' })),
     ];
+  };
+
+  // An organisation's own GitHub App (optional): its Client ID. Changed only while signed out.
+  const orgApp = (G) => {
+    const $id = h('input', { type: 'text', name: 'gh-client-id', placeholder: 'Iv23li…', value: G.org?.clientId ?? '', autocomplete: 'off', spellcheck: 'false' });
+    const $slug = h('input', { type: 'text', name: 'gh-app', placeholder: 'your-app (optional)', value: G.org?.app ?? '', autocomplete: 'off', spellcheck: 'false' });
+    const locked = G.state !== 'signed-out';
+    return h('details', { class: 'small', 'data-key': 'org', open: G.method === 'app' ? '' : null },
+      h('summary', {}, 'Use your organisation’s own GitHub App instead'),
+      h('p', { class: 'muted' }, 'Optional. For an organisation that wants its own app (Device Flow switched on in its settings): its Client ID from the app’s page on GitHub. Without one, Kriya uses GitHub CLI.'),
+      h('div', { class: 'gh-org' }, h('label', {}, 'Client ID', $id), h('label', {}, 'App name (github.com/apps/…)', $slug)),
+      locked ? h('p', { class: 'muted' }, 'Sign out first to change this.') : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', disabled: locked, 'data-act': 'org-save', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/org', 'Saved: Kriya signs in with your organisation’s app.', { clientId: $id.value, app: $slug.value }) }, 'Save'),
+        G.method === 'app' ? h('button', { type: 'button', class: 'link', disabled: locked, 'data-act': 'org-clear', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/org', 'Kriya signs in with GitHub CLI again.', { clientId: '' }) }, 'Use GitHub CLI instead') : null));
+  };
+
+  // Part 3: joined machines. Kriya's sign-in reaches their host workers' git and gh through Kriya Host; the switch
+  // also lets them use the machine's own `gh auth login`.
+  const hostMachines = () => {
+    if (!machines?.length) return null;
+    return h('section', { class: 'gh-hosts', 'data-key': 'hosts' },
+      h('h3', {}, 'Host workers on your machines'),
+      h('p', { class: 'muted small' }, 'Their git and gh use this sign-in too: Kriya Host asks Kriya for it at each push, for that one git command, and never writes it on the machine.'),
+      h('ul', { class: 'gh-host-list' },
+        ...machines.map((mc) =>
+          h('li', { 'data-key': `host-${mc.id}`, 'data-machine': mc.id },
+            toggle({ label: `Let host workers use ${mc.label}’s own GitHub login`, name: `gh-own-${mc.id}`, checked: mc.own, onChange: async (on) => {
+              try {
+                await api(`/api/one/machines/${encodeURIComponent(mc.id)}/github-own-login`, { on });
+                mc.own = on;
+                say($m, on ? `Host workers on ${mc.label} can now use its own GitHub login.` : `Host workers on ${mc.label} no longer see its own GitHub login.`, 'ok');
+              } catch (err) {
+                say($m, err.message, 'err');
+                throw err;
+              }
+            } }),
+            mc.own ? h('p', { class: 'warn small' }, `On: host workers on ${mc.label} can read the sign-in of “gh auth login” there, with everything it may do, and Kriya doesn’t check or record its use. Leave it off unless you need it.`) : h('p', { class: 'muted small' }, 'Off (recommended): that login stays hidden from host workers.')))),
+    );
   };
 
   const notes = h('details', { class: 'small', 'data-key': 'notes' },
@@ -114,18 +181,20 @@ export function githubCard() {
     h('ol', { class: 'small' },
       h('li', {}, 'A ', h('code', {}, 'GH_TOKEN'), ' you let commands use (Security & logins → Secrets) comes first.'),
       h('li', {}, 'Then this sign-in, for the assistant’s and its workers’ git and gh.'),
-      h('li', {}, 'A ', h('code', {}, 'gh auth login'), ' you run yourself in the Developer terminal stays that terminal’s own: the assistant’s commands never see it, and signing out here doesn’t touch it.')));
+      h('li', {}, 'A ', h('code', {}, 'gh auth login'), ' you run yourself in the Developer terminal stays that terminal’s own until you choose “Use this GitHub sign-in for Kriya’s workers too”.')));
 
   const draw = () => {
     const G = S.github;
     shown = JSON.stringify(G);
     const body = G.state === 'waiting' && G.pending ? waiting(G) : G.account ? signedIn(G) : signedOut(G);
-    patch($card, [...$head, ...body, notes, $m]);
+    patch($card, [...head(G), ...body, orgApp(G), hostMachines(), notes, $m]);
   };
-  S.github ??= { configured: false, state: 'signed-out', manageUrl: '' };
+  S.github ??= { method: 'gh', org: null, state: 'signed-out', manageUrl: '' };
   draw();
+  void refresh(true).catch(() => {});
+  void loadMachines();
   let round = 0;
-  every($card, 2000, () => (S.github?.state === 'waiting' || ++round % 15 === 0 ? refresh() : null));
+  every($card, 2000, () => (S.github?.state === 'waiting' || ++round % 15 === 0 ? (round % 15 === 0 && void loadMachines(), refresh()) : null));
   return live($card, () => JSON.stringify(S.github) !== shown && draw());
 }
 

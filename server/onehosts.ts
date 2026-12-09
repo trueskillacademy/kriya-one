@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { config, paths } from './config.ts';
+import * as githubAccount from './githubaccount.ts';
+import { audit as guardAudit } from './guard.ts';
 import * as computer from './onecomputer.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setOneHostLink } from './onehostlink.ts';
@@ -113,6 +115,7 @@ export function load(): Promise<Mods | null> {
     writeAgent();
     const [hostlink, hostWorkers, registry, hostUpdate] = await Promise.all([import('./hosts/hostlink.ts'), import('./hosts/hostworkers.ts'), import('./hosts/registry.ts'), import('./hosts/hostupdate.ts')]);
     mods = { hostlink, hostWorkers, registry, hostUpdate };
+    hostlink.setGitCredentialHook((machine, body) => hostGitCredential(hostWorkers, machine, body));
     return mods;
   })();
   return loading;
@@ -462,6 +465,50 @@ export async function guard(id: string, b: any) {
     return { ok: true, id: r.id, guard: m.hostlink.view(r).guard };
   } catch (e) {
     apiError(e);
+  }
+}
+
+/** GH2: "Let host workers use this machine's own GitHub login" (Settings → Accounts → GitHub; off by default). */
+export async function setGithubOwnLogin(id: string, on: unknown) {
+  const m = await need();
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (typeof on !== 'boolean') throw new OneHostsError('on is true or false', 400);
+  try {
+    const r = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { githubOwnLogin: on });
+    return { ok: true, id: r.id, githubOwnLogin: r.githubOwnLogin === true };
+  } catch (e) {
+    apiError(e);
+  }
+}
+
+/**
+ * GH2 · part 3: a host worker's git or gh asks for Kriya's GitHub sign-in (POST /host/git-credential, with its
+ * machine's key; host/gitcred.go checked who is asking there). Kriya checks again: a host worker of THAT machine, still
+ * running; github.com only (githubaccount.credential, the same as for the jail's broker); every answer audited (never
+ * the token). The token goes to that one git process; Kriya Host never writes it down.
+ */
+const RUNNING = new Set(['starting', 'working', 'idle', 'stalled']);
+export async function hostGitCredential(hw: typeof HostWorkersMod, machine: { id: string; label: string }, b: any): Promise<{ status: number; body: { username?: string; password?: string; error?: string } }> {
+  const job = typeof b?.job === 'string' ? b.job.slice(0, 80) : '';
+  const purpose = b?.purpose === 'gh' ? 'gh' : 'git';
+  const op = typeof b?.op === 'string' ? b.op.replace(/[^a-z-]/g, '').slice(0, 20) : '';
+  const action = `github.credential.host.${purpose}`;
+  const session = `hw:${job || '?'}`;
+  const refuse = (status: number, error: string) => {
+    guardAudit({ kind: 'host', result: 'refused', action, target: machine.label, session, reason: error, untrusted: [] });
+    return { status, body: { error } };
+  };
+  const w = job ? hw.find(job) : null;
+  if (!w || (w.machine ?? '') !== machine.id) return refuse(403, `not a host worker of ${machine.label}`);
+  if (!RUNNING.has(w.status)) return refuse(403, `host worker "${w.name}" isn't running`);
+  try {
+    const c = await githubAccount.credential({ host: b?.host, purpose }, { session, role: 'worker', untrusted: false });
+    guardAudit({ kind: 'host', result: 'allowed', action, target: `${c.login}: ${op || purpose} by host worker "${w.name}" on ${machine.label}`, session, untrusted: [] });
+    return { status: 200, body: { username: c.username, password: c.password } };
+  } catch (e) {
+    const err = e as { status?: number; message?: string };
+    return refuse(typeof err.status === 'number' ? err.status : 500, err.message ?? 'failed');
   }
 }
 

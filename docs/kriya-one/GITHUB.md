@@ -1,76 +1,124 @@
 # Sign in to GitHub
 
 Let the assistant and its workers put what they build on GitHub without pasting a token anywhere. Settings →
-**Accounts** → **GitHub** → **Sign in to GitHub**: the card shows a short code and github.com/login/device (a button
-and a QR code). You type the code on GitHub, press **Authorize**, choose the repositories, and the card sees the
-sign-in finish by itself. It needs no public address: this is GitHub's device flow, the same as `gh auth login --web`.
+**Accounts** → **GitHub** → **Sign in to GitHub**: the card shows a one-time code (with **Copy**), an **Open GitHub**
+button and a QR code for github.com/login/device. You enter the code on GitHub, press **Authorize github**, and the
+card sees the sign-in finish by itself. It needs no public address and nothing to register: Kriya signs in with
+**GitHub CLI** (GitHub's own app), exactly as `gh auth login --web` does.
 
-`server/githubaccount.ts`, `web/one/cards/accounts.js`, `jail/gitcred.go`, `jail/gitcred_linux.go`.
+`server/githubaccount.ts`, `web/one/cards/accounts.js`, `jail/gitcred.go`, `jail/gitcred_linux.go` (the assistant's
+jailed commands), `host/gitcred.go`, `host/gitcred_linux.go` (host workers on your machines).
 
 ## What the card shows
 
-- **Signed in as** your name and @login.
-- **Access**: with Kriya's GitHub App, the repositories you chose ("2 chosen repositories of asha-k", or "All
-  repositories of …"); **Choose repositories** opens the app's page on GitHub to change them. With an OAuth app (a
-  fork's own Client ID), its scopes.
-- **Sign-in**: a GitHub App's sign-in lasts 8 hours and renews by itself (its renewal token lasts 6 months and is
-  replaced at every renewal, so a sign-in that is used never runs out). An OAuth app's doesn't run out.
-- **Last used**: when a push, fetch or `gh` command last used it.
-- **Sign out**: Kriya forgets the sign-in and asks GitHub to cancel both tokens (GitHub's credential revocation API,
-  which needs no app secret). If GitHub doesn't answer, remove Kriya on github.com → Settings → Applications.
-- **Signed out by GitHub**: GitHub refused to renew it (unused for 6 months, or revoked there). **Sign in again**.
+- "Signs in with GitHub CLI (GitHub's own app). Kriya keeps the sign-in on this server; the assistant never sees it."
+- **What Kriya may do on GitHub**: **Fewer permissions** (the default) is GitHub CLI's minimum: your repositories (read
+  and push); GitHub CLI also always asks to see your organisations and gists, and can't ask for less. **Also change
+  GitHub Actions workflows** adds the `workflow` permission (pushing changes to `.github/workflows` needs it).
+- **Signed in as** your name and @login; **May use**: the permissions GitHub granted; **Signed in with**: GitHub CLI,
+  or GitHub CLI from the Developer terminal; **Last used**: when a push, fetch or `gh` command last used it.
+- **Sign out**: `gh auth logout`, the sign-in cancelled at GitHub (GitHub's credential revocation API, which needs no
+  app secret), and Kriya's private copy deleted. GitHub keeps listing GitHub CLI as an authorised app until you remove
+  it there: **Review on GitHub** opens github.com/settings/applications.
+- **GitHub CLI is signed in as @you in the Developer terminal**: if you ran `gh auth login` in Settings → Code →
+  Developer terminal, the card offers **Use this GitHub sign-in for Kriya's workers too**. Nothing is used until you
+  click; then Kriya copies that sign-in into its own private folder (the terminal keeps its own).
+- **Use your organisation's own GitHub App instead** (optional): an organisation that wants its own app enters its
+  Client ID (and the app's name, for **Choose repositories**). Kriya then signs in with GitHub's device flow for that
+  app (Device Flow switched on in the app's settings): its 8-hour tokens renew by themselves, and the repositories are
+  the ones chosen when installing it. Clearing the Client ID goes back to GitHub CLI.
+- **Host workers on your machines**: one switch per joined machine, **Let host workers use this machine's own GitHub
+  login** (below). Off by default.
+
+## Where the sign-in lives
+
+The Kriya One server runs `gh auth login --hostname github.com --git-protocol https --web --insecure-storage` itself, as
+its own user (never the assistant's user, never in the command jail), on a private pseudo-terminal, with
+`GH_CONFIG_DIR=$UPA_HOME/.one/gh` (mode 0700, the server's own folder; the jail hides `.one` from every command). It
+reads gh's code and github.com/login/device from gh's output, answers gh's questions (Enter to continue; "Authenticate
+Git with your GitHub credentials?" no: Kriya hands git the sign-in itself), and waits for gh to finish. gh's own
+`hosts.yml` (0600) holds the token; `.one/github.json` holds only who is signed in. gh runs with an environment of
+Kriya's making (no `GH_TOKEN`, proxy or CA override of the server's), and in the container only a gh that root
+installed. The token is never in `secrets.json`, a settings answer, a log line or the chat.
 
 ## How the assistant uses it without seeing it
 
-The sign-in is kept by the Kriya One server only: `$UPA_HOME/.one/github.json`, mode 0600, in the server's own folder.
-It is never in `secrets.json` (that one reaches the sessions' environment), never in a settings answer, a log line or
-the chat; the command jail hides `.one` from every command.
+Whenever git or gh needs it, the server asks gh for it (`GH_CONFIG_DIR=… gh auth token`), server-side, and hands it to
+that one command only, after these checks.
 
-- **git**: the image's git config asks `git-credential-kriya` first for `https://github.com`. It runs inside the
-  jailed command and asks the jail's parent (outside the jail, the same broker that stops a session's own processes,
-  `KRIYA_JAIL_CTL`). The parent checks **who** asks, from `/proc` (which the command can't fake): the helper must be
-  started by git's https transport (`/usr/lib/git-core/git-remote-http`, i.e. a real `git push`, `fetch`, `pull` or
-  `clone`), through git's own helper shell, of this session, jailed. It refuses when that git command traces HTTP
-  (`GIT_TRACE_CURL`, `GIT_CURL_VERBOSE`, `GIT_TRACE_REDACT=0`), turns off or changes TLS checks, or uses a proxy other
-  than the jail's (environment, `-c`, or git config `http.*proxy`, `http.sslVerify`, `http.sslCAInfo`, …). Only then
-  does it ask the server (`POST /api/jail/credential`, with the session's token from the engine's environment, which
-  the command never has). The server answers for `github.com` only, never to an untrusted worker, and writes each
-  answer to the guard’s audit (`state/guard-audit.jsonl`, never the token). git gets the token on a pipe.
+- **git** (the assistant's jailed commands): the image's git config asks `git-credential-kriya` first for
+  `https://github.com`. It runs inside the jailed command and asks the jail's parent (outside the jail, the same broker
+  that stops a session's own processes, `KRIYA_JAIL_CTL`). The parent checks **who** asks, from `/proc` (which the
+  command can't fake): the helper must be started by git's https transport (`/usr/lib/git-core/git-remote-http`, i.e.
+  a real `git push`, `fetch`, `pull` or `clone`), through git's own helper shell, of this session, jailed. It refuses
+  when that git command traces HTTP (`GIT_TRACE_CURL`, `GIT_CURL_VERBOSE`, `GIT_TRACE_REDACT=0`), turns off or changes
+  TLS checks, or uses a proxy other than the jail's (environment, `-c`, or git config `http.*proxy`, `http.sslVerify`,
+  `http.sslCAInfo`, …). Only then does it ask the server (`POST /api/jail/credential`, with the session's token from
+  the engine's environment, which the command never has). The server answers for `github.com` only, never to an
+  untrusted worker, and writes each answer to the guard's audit (`state/guard-audit.jsonl`, never the token).
 - **gh**: `/usr/local/bin/gh` is Kriya's wrapper. For commands that talk to GitHub's API (`pr`, `issue`, `api`,
   `repo view|create`, `release`, `run`, `workflow`, …) it gets the token the same way and runs the real gh with it, its
   editor, browser and pager pinned to harmless programs. `gh auth …`, extensions, aliases and the commands that run
-  git with a repository's hooks (`repo clone|fork|sync`, `pr checkout`) run the real gh without Kriya's sign-in: use
-  git for those (it has the sign-in).
+  git with a repository's hooks (`repo clone|fork|sync`, `pr checkout`) run the real gh without Kriya's sign-in.
 - `git credential fill`, the helper run by hand, or a script around it get nothing: their parent isn't git's https
-  transport. A jailed command can't reach the server's port either.
+  transport.
+
+### Host workers (Kriya Host on your machines)
+
+A host worker runs inside Kriya Host's guard (`kriya-host guard`, docs/HOST.md). For a job Kriya starts, the guard:
+
+- gives the job's git, through its environment (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`, nothing
+  written to a file), the helper list for `https://github.com`: reset, then `kriya-host git-credential`;
+- puts a `gh` that is Kriya Host's wrapper first on the job's `PATH`;
+- listens on a loopback port with a random key (`KRIYA_HOST_GITCRED`), outside the sandbox.
+
+When git pushes, the helper asks the guard. The guard checks from `/proc`, as the jail's broker does: the asking
+process is `kriya-host git-credential get`, started by git's helper shell from the system's own git https transport
+(owned by root), a process of this job (it descends from the guard) and that git runs with this job's key; no HTTP
+tracing, TLS or proxy override in its environment or git config. Then it asks Kriya One over the machine's
+authenticated link (`POST /host/git-credential` with the machine's key, which the job can't read: `~/.kriya-host` is a
+key file). Kriya checks again (a running host worker of that machine, `github.com` only), audits it (the guard audit,
+kind `host`, with the account, the operation such as `push`, the worker and the machine; never the token), and answers.
+The token goes to that one git process on a pipe; it is never written on the machine. The guard logs each answer in
+the job's guard log, without the token. Linux for now (the checks read `/proc`); elsewhere the helper says nothing.
+
+**Let host workers use this machine's own GitHub login** (per machine, off by default): `~/.config/gh` is a key file the
+guard hides. With the switch on, the guard leaves it visible to that machine's host workers, and git asks
+`gh auth git-credential` after Kriya's helper. That login is used with everything it may do, and Kriya doesn't check
+or record its use: leave it off unless you need it. (A `gh` that keeps its token in the desktop's keyring rather than
+`hosts.yml` may still not be reachable from the guard.)
 
 **Pushes still need your approvals.** A sign-in gives git a credential, not a permission: the engine's approval of
-the command and the guard's outward rules apply as before.
+the command, the host worker's approved brief and the guard's outward rules apply as before.
 
-What this does not stop (residual risk, kept small by the GitHub App: only the repositories you chose, 8-hour tokens):
-a command that runs while a `gh` API command is running could read that gh's environment from `/proc`; and code the
-assistant writes could push to the repositories you chose. Choose only the repositories the assistant should work on.
+What this does not stop (residual risk): a command that runs while a `gh` API command is running could read that gh's
+environment from `/proc`; and code the assistant writes could push to the repositories the sign-in reaches. GitHub
+CLI's sign-in reaches every repository your account can push to (an organisation's own GitHub App: only the ones chosen
+when installing it). For a narrower reach, use a separate GitHub account or your organisation's own app.
 
 ## Which sign-in is used (precedence)
 
 | Where | 1st | 2nd | 3rd |
 |---|---|---|---|
-| The assistant's and workers' commands (jailed) | a `GH_TOKEN` / `GITHUB_TOKEN` you let commands use (Settings → Secrets → *Commands may use this*) | this sign-in (Accounts → GitHub) | none: the jail hides `~/.config/gh`, so a manual `gh auth login` is never used here |
-| The Developer terminal (yours, not jailed) | `GH_TOKEN` if you set one there | your own `gh auth login` (gh's own store) | none: Kriya's helper answers only inside a session's command |
+| The assistant's and workers' commands (jailed) | a `GH_TOKEN` / `GITHUB_TOKEN` you let commands use (Settings → Secrets → *Commands may use this*) | this sign-in (Accounts → GitHub) | none: the jail hides `~/.config/gh` |
+| Host workers on a joined machine | a `GH_TOKEN` / `GITHUB_TOKEN` in the job's environment | this sign-in, through Kriya Host | the machine's own `gh auth login`, only with the machine's switch on |
+| The Developer terminal (yours, not jailed) | `GH_TOKEN` if you set one there | your own `gh auth login` | none: Kriya's helper answers only inside a session's command |
 
-Kriya never writes gh's config, never runs `gh auth setup-git`, and signing out here doesn't touch a manual `gh` login
-(nor the other way round). git's helper order for github.com is `git-credential-kriya`, then `gh auth git-credential`.
+Signing out here doesn't touch the Developer terminal's own `gh` login (nor the other way round), even after you
+copied it with **Use this GitHub sign-in for Kriya's workers too**. Kriya never runs `gh auth setup-git`.
 
 ## For maintainers
 
-- The GitHub App (owned by TrueSkill Academy): **Device flow enabled**; **User-to-server token expiration** on (the
-  default; required for new apps from 5 Jan 2027); Repository permissions: Contents read & write, Pull requests read &
-  write, Issues read & write, Metadata read, Workflows read & write (optional: pushing `.github/workflows` needs it).
-  No callback URL, webhook or client secret is needed. Its slug and Client ID go in `release-identity.json`
-  (`github.app`, `github.clientId`); until then `clientId` is `PLACEHOLDER…` and the card says sign-in isn't set up in
-  this version (a `GH_TOKEN` secret still works).
-- `KRIYA_GITHUB_CLIENT_ID` / `KRIYA_GITHUB_APP` override them (a fork's own app); `KRIYA_GITHUB_URL`,
-  `KRIYA_GITHUB_API` and `KRIYA_GITHUB_POLL_UNIT_MS` are for tests (`test/fake-github.ts`).
-- Tests: `test/githubaccount.test.ts` (the flow, refresh, revoke, the hand-out rules), `test/githubaccount-browser.test.ts`
-  (the card, the routes, light and dark screenshots with `KRIYA_GITHUB_SHOTS=<dir>`), `jail/gitcred_test.go` and
-  `jail/gitcred_linux_test.go` (who may ask, a jailed `git credential fill` getting nothing, under the real jail).
+- Nothing to register: GitHub CLI's own app signs in. `release-identity.json`'s `github` block (GH1's planned Kriya
+  App) is no longer used by the server.
+- An organisation's own GitHub App: Settings (stored in `.one/github-org.json`), or `KRIYA_GITHUB_CLIENT_ID` /
+  `KRIYA_GITHUB_APP` (a fork's). Its app needs **Device flow enabled**; permissions Contents, Pull requests, Issues
+  (read & write), Metadata (read), Workflows (optional).
+- Test knobs: `KRIYA_GH_BIN` (a fake gh), `KRIYA_TERMINAL_HOME`, `KRIYA_GITHUB_URL`, `KRIYA_GITHUB_API`,
+  `KRIYA_GITHUB_POLL_UNIT_MS`, `KRIYA_GITHUB_SHOTS`.
+- Tests: `test/githubaccount-gh.test.ts` (GitHub CLI's flow against `test/fake-gh.sh`, gh 2.45's own output; import;
+  sign out), `test/githubaccount-host.test.ts` (Kriya One's side of a host worker's request),
+  `test/githubaccount-gh-browser.test.ts` (the card, the routes, light and dark screenshots),
+  `test/githubaccount.test.ts` and `test/githubaccount-browser.test.ts` (an organisation's app), `jail/gitcred*_test.go`,
+  `host/gitcred*_test.go` (the host helper; a real `git push` through it against a TLS mock of github.com when
+  `KRIYA_TEST_GITHUB_TLS` is set).

@@ -79,11 +79,12 @@ after(async () => {
   fs.rmSync(HOME, { recursive: true, force: true });
 });
 
-test('not set up in this build (no Client ID): the card says so, start refuses', async () => {
+test('GH2: no Client ID (a placeholder) is no “not set up” state: GitHub CLI signs in instead', async () => {
   process.env.KRIYA_GITHUB_CLIENT_ID = 'PLACEHOLDER';
   try {
-    assert.equal(acct.view().configured, false);
-    await assert.rejects(acct.start(), /not set up in this version/);
+    const v = acct.view();
+    assert.equal(v.method, 'gh');
+    assert.ok(!('configured' in v));
   } finally {
     process.env.KRIYA_GITHUB_CLIENT_ID = CLIENT_ID;
   }
@@ -147,7 +148,7 @@ test('cancelled on GitHub, or the code ran out: signed out, said in plain words'
   gh.polls.push('device_flow_disabled');
   await acct.start();
   const f = await until(() => (acct.view().state === 'signed-out' && acct.view().error ? acct.view() : null), 'disabled');
-  assert.match(f.error!, /isn’t switched on for Kriya’s GitHub app/);
+  assert.match(f.error!, /isn’t switched on for your organisation’s GitHub app/);
 });
 
 test('Cancel stops the polling', async () => {
