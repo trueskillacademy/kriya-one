@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP = /^web\/(vendor|pdfview)\//; // bundled third-party code (the launchpad's own web/ is another app)
-// Served from somewhere else than web/ (server/http.ts): not files of this folder.
-const EXTERNAL = new Set(['/vendor/marked.js']);
+// Served by http.ts from outside web/: marked (node_modules) and xterm.js (the image's VS Code: server/devterm.ts).
+const EXTERNAL = new Set(['/vendor/marked.js', '/vendor/xterm/xterm.mjs']);
 
 const STATIC = /(?:^|[\n;])[ \t]*(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?['"]([^'"\n]+)['"]/g;
 const DYNAMIC = /\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;

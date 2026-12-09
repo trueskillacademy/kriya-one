@@ -327,14 +327,15 @@ profile) then apply even without the jail. The fix is the installer's: those fol
 
 * The engine processes are not jailed (by design): a prompt-injected engine can still use its own file tools.
   Extra layer added: Claude sessions get `permissions.deny` Read/Edit/Write rules for the hidden folders.
-* `sudo upa-install apt …` can't run from a jailed command (no_new_privs blocks setuid): ask the user / run it from
-  the panel's terminal (unjailed).
+* `sudo upa-install apt …` can't run from a jailed command (no_new_privs blocks setuid): ask the user, who adds it
+  in ⋯ → Terminal (the developer terminal, unjailed: `apt install <name>`; developer-terminal.md).
 * User secrets saved in Settings → Secrets (e.g. `GH_TOKEN`) reach commands only when ticked "Commands may use
   this" (off by default, including for secrets saved before 0.4.12).
 * GH1 (0.4.17): Settings → Accounts → GitHub. The jail's parent also answers `{"op":"credential"}` on the control
   port: only to `git-credential-kriya` started by git's https transport (or the `gh` wrapper for API commands), checked
   from /proc, never with HTTP tracing, TLS changes or another proxy in that git command; it then asks the server with
   the session's token. The token is never in a command's environment or files. See [GITHUB.md](GITHUB.md).
+* Not jailed, by design: ⋯ → Terminal (the owner's developer terminal, developer-terminal.md).
 * Not jailed, by design or for now: the VS Code terminal (the user's own; the assistant types into it only with the
   user's setting on), VS Code's commands (`code_run`), Kriya's bundled tools' backends and every MCP server an engine
   starts — the web-browser MCP server, its canvas backend and guard, `server/vault.ts`/`otp.ts` must stay unjailed:

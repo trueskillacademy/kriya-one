@@ -67,6 +67,7 @@ import '/ui/app/talk.js';
 import { watchIdle } from '/ui/app/idle.js';
 import '/ui/app/canvas.js';
 import '/ui/app/terminal.js';
+import '/ui/app/devterm.js';
 import '/ui/app/workers.js';
 import '/ui/app/tools.js';
 import '/ui/app/memory.js';

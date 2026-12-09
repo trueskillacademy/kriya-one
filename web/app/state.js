@@ -12,7 +12,7 @@ export const S = {
   tools: [],
   config: {},
   brand: null, // GET /api/brand: name, logo URLs, suggestions
-  view: null, // null = canvas item (focus), or 'workers' | 'tools' | 'memory' | 'terminal'
+  view: null, // null = canvas item (focus), or 'workers' | 'tools' | 'memory' | 'console' (Agent console) | 'devterm' (Terminal)
   selectedWorker: null,
   memoryPath: null,
   memoryChange: null, // MEM2: the change shown in Memory → Changes

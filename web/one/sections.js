@@ -8,6 +8,7 @@ import { coachCard, coachPacksCard } from './cards/coach.js';
 import { themeOf } from '../themeprefs.js';
 import { codeGraphSavingsCard, codeToolsCard, fileSearchCard } from './cards/codetools.js';
 import { vscodeBridgeCard } from './cards/vscodebridge.js';
+import { devTermCard } from './cards/devterm.js';
 import { desktopCard, thisDeviceCard } from './cards/desktop.js';
 import { engineOf } from './cards/engine.js';
 import { enginesCard } from './cards/engines.js';
@@ -131,12 +132,13 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, Web DevTools, gortex), searching your files by meaning, and what the assistant may do in VS Code.',
+    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, Web DevTools, gortex), searching your files by meaning, what the assistant may do in VS Code, and your own terminal.',
     hint: () => [`gortex ${S.codetools?.gortex ? 'on' : 'off'}`, `File search ${S.files?.on ? `on${S.files.files !== null && S.files.files !== undefined ? ` · ${plural(S.files.files, 'file')}` : ''}` : 'off'}`].join(' · '),
     cards: [
       { key: 'codetools', title: 'Code tools', words: 'gortex graphviz dot diagram knowledge graph code intelligence mcp symbols callers repo track tokens devtools chrome lighthouse performance trace lcp cls console network web app test browser', make: codeToolsCard },
       { key: 'filesearch', title: 'File search', words: 'semantic search files index embedding embeddinggemma gemma vector folders shared reindex pdf docx', make: fileSearchCard },
       { key: 'vscode', title: 'VS Code', words: 'vscode code-server editor debugger terminal type keystrokes commands code_run assistant', make: vscodeBridgeCard },
+      { key: 'devterm', title: 'Developer terminal', words: 'terminal shell console bash command line apt install sudo gh gcloud aws docker developer power user jail', make: devTermCard },
     ],
   },
   {
