@@ -39,10 +39,12 @@ Settings keeps **only** provider sign-ins (`web/one/cards/firebase.js`, under **
 
 - **Sign in with Google (link + code):** two-step stateless PKCE flow (`firebase login --no-localhost`) inside an
   isolated server-only `$UPA_HOME/.one/publish/firebase-home/` (`0700`). The tokens leave the CLI's file at once (sealed,
-  below); the refresh token renews the access token when it runs out. In the container the server (`upa`, which reads
-  every secret) runs **only a firebase-tools root installed** (a system folder, root-owned all the way up, the system
-  PATH for its child), never one on the agent's PATH (`~/.local/bin`, `~/.npm-global/bin`): without one the card says
-  the CLI is not installed and offers the service account.
+  below); the refresh token renews the access token when it runs out. In the container the Kriya One image ships
+  `firebase-tools` root-owned at `/usr/local/bin/firebase` (pinned by tarball sha512, not writable by `agent`), and the
+  server (`upa`, which reads every secret) runs **only a root-owned firebase binary** whose path and realpath are
+  root-owned all the way up, with `SYSTEM_PATH` only — never one on the agent's PATH (`~/.local/bin`,
+  `~/.npm-global/bin`). On machines/images without a system-installed CLI, the card clearly explains that link-and-code
+  sign-in is unavailable and offers the service account option below.
 - **Least-privilege service account JSON key:** validated and sealed at rest with AES-256-GCM **with the vault's key**
   (`server/onevault.ts` seal/open, kept apart from the data folder by `install.sh --vault-key-dir`), in
   `.one/publish-secrets.json` (`0600`); mints short-lived OAuth2 Bearer tokens via RS256 JWT in-process

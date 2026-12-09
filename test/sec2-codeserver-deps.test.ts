@@ -159,9 +159,39 @@ test('the agent Dockerfile patches the image\'s npm and then checks it', () => {
   assert.ok(copy > 0 && patch > copy && chk > patch, 'after the repo is copied: patch, then check');
 });
 
-test('a pin applies only where it is meant to: npm\'s own undici 6.x is left alone, code-server\'s is not', () => {
-  assert.deepEqual(PINS.tar.in, ['code-server', 'npm']);
+test('a pin applies only where it is meant to: npm\'s and firebase-tools\'s own undici 6.x is left alone, code-server\'s is not', () => {
+  assert.deepEqual(PINS.tar.in, ['code-server', 'npm', 'firebase-tools']);
   const r = check(npmTree({ 'node_modules/tar': '7.5.24', 'node_modules/undici': '6.29.1', 'node_modules/cross-spawn': '7.0.6' }));
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(check(tree({ 'node_modules/undici': '6.29.1' })).status, 1);
+});
+
+const fbTree = (pkgs: Record<string, string>) => {
+  const dir = tree(pkgs);
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'firebase-tools', version: '15.38.1' }));
+  return dir;
+};
+
+test('check on firebase-tools: tar < 8.0.2 fails, tar 8.1.5 + cross-spawn 7.1.2 + ws 8.23.1 pass, undici 6.x left alone', () => {
+  assert.ok(PINS['cross-spawn'].in.includes('firebase-tools'));
+  assert.ok(PINS.ws.in.includes('firebase-tools'));
+  assert.ok(!PINS.undici.in.includes('firebase-tools'));
+  const bad = check(fbTree({ 'node_modules/tar': '7.5.24', 'node_modules/cross-spawn': '7.1.2', 'node_modules/ws': '8.23.1', 'node_modules/undici': '6.29.2' }));
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+  assert.match(bad.stderr, /tar 7\.5\.24 .*node_modules\/tar.*below 8\.0\.2/);
+  const ok = check(fbTree({ 'node_modules/tar': '8.1.5', 'node_modules/cross-spawn': '7.1.2', 'node_modules/ws': '8.23.1', 'node_modules/undici': '6.29.2' }));
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /tar 8\.1\.5 in node_modules\/tar \(at least 8\.0\.2\)/);
+});
+
+test('the Kriya One Dockerfile patches firebase-tools and then checks it, before the image is done', () => {
+  const df = fs.readFileSync(path.join(REPO, 'docker', 'one.Dockerfile'), 'utf8');
+  const start = df.indexOf('ARG FIREBASE_TOOLS_VERSION');
+  assert.ok(start > 0, 'ARG FIREBASE_TOOLS_VERSION in docker/one.Dockerfile');
+  const end = df.indexOf('ARG CODE_SERVER_VERSION', start);
+  const step = df.slice(start, end > start ? end : undefined);
+  const patch = step.indexOf('node /opt/upa/docker/vscode/deps.mjs patch /usr/local/lib/node_modules/firebase-tools');
+  const chk = step.indexOf('node /opt/upa/docker/vscode/deps.mjs check /usr/local/lib/node_modules/firebase-tools');
+  assert.ok(patch > 0 && chk > patch, 'patch, then check, in the firebase-tools step');
+  assert.ok(step.indexOf('npm install -g') < patch, 'after installing firebase-tools');
 });

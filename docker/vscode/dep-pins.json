@@ -5,7 +5,8 @@
     "sha512": "e42d5fe4424f93a319709411996adfbfc4f9568fbd1ff38865338976b4c06659900de31d999c4c403e881c9324be6176e7749a8db0ef27c507272df18e3f6dc8",
     "why": "CVE-2026-137198 (High) and CVE-2026-137199 (Critical): code-server 4.146.0 bundles 7.0.6; CVE-2026-137197 (Windows only): 7.1.0, fixed in 7.1.1",
     "in": [
-      "code-server"
+      "code-server",
+      "firebase-tools"
     ]
   },
   "undici": {
@@ -23,18 +24,20 @@
     "sha512": "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1",
     "why": "CVE-2026-140009 (High): code-server 4.146.0 bundles 8.21.0 in lib/vscode",
     "in": [
-      "code-server"
+      "code-server",
+      "firebase-tools"
     ]
   },
   "tar": {
     "min": "8.0.2",
     "version": "8.1.5",
     "sha512": "e7d90934d6bc82a1b307f47ea858a3c59c7a1d8d08b43a04bad9041bd058d346f8bdb27d17741d3f88cb83d2e43fab06d1f3d204bf705520ab1211511c46e368",
-    "why": "CVE-2026-140118 and CVE-2026-140119 (High, 7 Dec 2026) and the other tar advisories below 8 (CVE-2026-140229 to CVE-2026-140252; CVE-2026-140240 is fixed in 8.0.2): code-server 4.146.0 bundles 7.5.22 in lib/vscode",
-    "major": "tar 8 is a new API; code-server's one use, the agent host's `await tar.x({file, cwd})` after it makes the folder, works the same on it (test/image/tar-copies.image.ts)",
+    "why": "CVE-2026-140118 and CVE-2026-140119 (High, 7 Dec 2026) and the other tar advisories below 8 (CVE-2026-140229 to CVE-2026-140252; CVE-2026-140240 is fixed in 8.0.2): code-server 4.146.0 bundles 7.5.22 in lib/vscode; firebase-tools 15.38.1 pulls tar ^7.5.21 (7.5.24)",
+    "major": "tar 8 is a new API; code-server's one use (agentHostMain.js `await tar.x({file, cwd})`) and firebase-tools's one use (lib/deploy/apphosting/util.js `await tar.create({gzip, file, cwd, portable}, allFiles)`) work the same on tar 8 (test/image/tar-copies.image.ts, test/image/firebase-tools.image.ts)",
     "in": [
       "code-server",
-      "npm"
+      "npm",
+      "firebase-tools"
     ],
     "npm": {
       "min": "7.5.24",

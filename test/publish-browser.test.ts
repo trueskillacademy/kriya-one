@@ -234,8 +234,16 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     await settled(p);
     assert.equal(await p.locator('#firebase [data-pub-wizard]').count(), 0, 'Accounts card must NOT contain the app wizard');
     assert.equal(await p.locator('#firebase [data-pub-sites]').count(), 0, 'Accounts card must NOT contain a global deployed apps list');
+    // When the Firebase CLI is available, the "not installed" notice must never appear and the start button is enabled.
+    assert.equal(await p.locator('#firebase [data-fb-cli-missing]').count(), 0, 'must not show CLI missing notice when CLI is installed');
+    assert.equal(await p.locator('#firebase [data-act="fb-auth-start"]').isDisabled(), false);
 
-    // Test link + code sign-in flow
+    // Test link + code sign-in flow: start → reaches code screen → cancel → start again → finish
+    await p.click('#firebase [data-act="fb-auth-start"]');
+    await p.waitForSelector('#firebase [data-fb-session-id]');
+    assert.equal((await p.textContent('#firebase [data-fb-session-id]'))?.trim(), 'AB123');
+    await p.click('#firebase [data-act="fb-auth-cancel"]');
+    await p.waitForSelector('#firebase [data-act="fb-auth-start"]');
     await p.click('#firebase [data-act="fb-auth-start"]');
     await p.waitForSelector('#firebase [data-fb-session-id]');
     assert.equal((await p.textContent('#firebase [data-fb-session-id]'))?.trim(), 'AB123');
@@ -252,10 +260,31 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     await p.emulateMedia({ colorScheme: 'light' });
     await settled(p);
 
-    // Test Sign out and Service Account connection
+    // Test Sign out, then verify clear "CLI not available" state when server reports cli.available=false, then Service Account connection
     await p.click('#firebase [data-act="fb-auth-signout"]');
     await p.locator('dialog button:has-text("Sign out"), .kit-dialog button:has-text("Sign out")').last().click();
     await p.waitForSelector('#firebase [data-act="fb-auth-start"]');
+    await p.route('**/api/one/accounts/firebase', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const orig = await route.fetch();
+      const j = await orig.json();
+      await route.fulfill({ response: orig, json: { ...j, cli: { available: false, version: null } } });
+    });
+    await p.reload();
+    await p.waitForSelector('#firebase [data-fb-cli-missing]');
+    await settled(p);
+    const missingText = await p.locator('#firebase [data-fb-cli-missing]').innerText();
+    assert.match(missingText, /Firebase CLI|service account/i);
+    assert.equal(await p.locator('#firebase [data-act="fb-auth-start"]').isDisabled(), true, 'start button disabled when CLI is missing');
+    if (SHOTS) await p.locator('#firebase').screenshot({ path: path.join(SHOTS, 'pub1-accounts-missing-light.png') });
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await settled(p);
+    if (SHOTS) await p.locator('#firebase').screenshot({ path: path.join(SHOTS, 'pub1-accounts-missing-dark.png') });
+    await p.emulateMedia({ colorScheme: 'light' });
+    await p.unroute('**/api/one/accounts/firebase');
+    await p.reload();
+    await p.waitForSelector('#firebase [data-act="fb-auth-start"]');
+    assert.equal(await p.locator('#firebase [data-fb-cli-missing]').count(), 0);
     await p.locator('#firebase details[data-fb-sa] > summary').click();
     await p.fill('#firebase textarea[name="fb-sa-json"]', saJson);
     await p.click('#firebase [data-act="fb-sa-save"]');

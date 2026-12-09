@@ -124,7 +124,7 @@ ${only.length ? `\nIn the linux/${a} image only: ${only.join(', ')}.\n` : ''}`;
 // image), and what is still open. Remove an entry when the fix ships.
 const OPEN_ADVISORIES = [
   { pkg: 'tar', major: 7, copies: { "the image's npm": '/usr/local/lib/node_modules/npm/node_modules/tar/package.json' },
-    open: 'CVE-2026-140118 and CVE-2026-140119 (High) and the other advisories fixed only in tar 8 (CVE-2026-140229 to CVE-2026-140252: 19 High and 1 Medium) remain in npm\'s copy only. npm, even its newest release, works only with tar 7 (installing a package fails with tar 8); 7.5.24 is the newest 7.x and the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). npm unpacks only packages from the npm registry, each checked against its published checksum (for example the engines on first use), as the assistant\'s own user, never as root; the advisories are about crashing tar (out of memory), not running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550). VS Code in the browser (code-server) has tar 8.1.5, with these fixed.' },
+    open: 'CVE-2026-140118 and CVE-2026-140119 (High) and the other advisories fixed only in tar 8 (CVE-2026-140229 to CVE-2026-140252: 19 High and 1 Medium) remain in npm\'s copy only. npm, even its newest release, works only with tar 7 (installing a package fails with tar 8); 7.5.24 is the newest 7.x and the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). npm unpacks only packages from the npm registry, each checked against its published checksum (for example the engines on first use), as the assistant\'s own user, never as root; the advisories are about crashing tar (out of memory), not running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550). VS Code in the browser (code-server) and Firebase CLI (`firebase-tools`) both have tar 8.1.5, with these fixed.' },
 ];
 const advisories = OPEN_ADVISORIES.map((a) => {
   const found = Object.entries(a.copies).map(([where, f]) => [where, inImage(`node -p "require('${f}').version" 2>/dev/null || true`).trim()]).filter(([, v]) => v);
@@ -148,6 +148,34 @@ const FF = ['ffmpeg', 'libavcodec60', 'libavformat60', 'libavfilter9', 'libavdev
   'libx264-164', 'libx265-199', 'libvidstab1.1', 'librubberband2', 'libzvbi0t64', 'libmp3lame0', 'libopus0', 'libvpx9', 'libdav1d7'];
 const ffRows = FF.map((n) => byName.get(n)).filter(Boolean);
 
+// Non-Debian CLI tools installed into /usr/local or /opt in the Kriya One image (read from the image itself).
+const NON_DEBIAN_PROBES = [
+  { name: 'Node.js', cmd: 'node -v', path: '/usr/local/bin/node', lic: 'MIT and others' },
+  { name: 'uv', cmd: "uv --version | awk '{print $2}'", path: '/usr/local/bin/uv', lic: 'MIT / Apache-2.0' },
+  { name: 'Playwright', cmd: "node -p \"require('/usr/local/lib/node_modules/playwright/package.json').version\"", path: '/usr/local/lib/node_modules/playwright', lic: 'Apache-2.0 (Chromium: BSD-3-Clause and others)' },
+  { name: '`@openai/codex`', cmd: "node -p \"require('/usr/local/lib/node_modules/@openai/codex/package.json').version\"", path: '/usr/local/bin/codex', lic: 'Apache-2.0 (bundles ripgrep: MIT / Unlicense)' },
+  { name: '`modern-web-guidance`', cmd: "node -p \"require('/usr/local/lib/node_modules/modern-web-guidance/package.json').version\"", path: '/usr/local/bin/modern-web-guidance', lic: 'Apache-2.0' },
+  { name: '`firebase-tools`', cmd: "node -p \"const p=require('/usr/local/lib/node_modules/firebase-tools/package.json'); p.version + '\\t' + p.license\"", path: '/usr/local/bin/firebase', lic: 'MIT' },
+  { name: '`code-server`', cmd: "node -p \"require('/opt/code-server/package.json').version\"", path: '/opt/code-server', lic: 'MIT (see `/opt/code-server/ThirdPartyNotices.txt`)' },
+];
+const toolLines = inImage(NON_DEBIAN_PROBES.map((t, i) => `printf '${i}\\t%s\\n' "$(${t.cmd} 2>/dev/null || true)"`).join('\n'))
+  .trim().split('\n');
+const toolRows = toolLines.map((l) => {
+  const [idx, v, detectedLic] = l.split('\t');
+  const t = NON_DEBIAN_PROBES[Number(idx)];
+  if (!t || !v) return null;
+  return { name: t.name, version: v.trim(), path: t.path, lic: (detectedLic || t.lic).trim() };
+}).filter(Boolean);
+const toolsMd = toolRows.length ? `
+## Non-Debian programs installed in the image
+
+Pinned third-party tools installed outside \`apt\` (full notices and transitive dependency details in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md)):
+
+| Program | Version | Path | Licence |
+|---|---|---|---|
+${toolRows.map((r) => `| ${r.name} | ${esc(r.version)} | \`${r.path}\` | ${esc(r.lic)} |`).join('\n')}
+` : '';
+
 const md = `# Third-party software in the Kriya One container image
 
 Kriya One's own code is under the Apache License 2.0 ([LICENSE](../LICENSE)). **The container image also includes
@@ -155,7 +183,7 @@ third-party programs under their own licences, e.g. FFmpeg (GPL), and the Ubuntu
 are separate programs: Kriya One runs them as subprocesses and does not link to them, so they and Kriya One are an
 aggregate on one image ("mere aggregation", GPL-2.0 §2; "aggregate", GPL-3.0 §5) and their licences don't extend to
 Kriya One's code. Each package's licence text is in the image at \`/usr/share/doc/<package>/copyright\`. What else the
-image installs that isn't a Debian package (Node.js, Playwright's Chromium, uv, the Codex CLI, Modern Web Guidance, code-server, and the npm packages
+image installs that isn't a Debian package (Node.js, Playwright's Chromium, uv, the Codex CLI, Modern Web Guidance, Firebase CLI (\`firebase-tools\`, MIT), code-server, and the npm packages
 such as chrome-devtools-mcp with the libraries it bundles, one of them under MPL-2.0) is
 in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md); the models downloaded at run time are in
 [MODEL-LICENSES.md](MODEL-LICENSES.md).
@@ -192,6 +220,7 @@ Build configuration: \`${esc(ffConf)}\`
 ${ffRows.map((r) => `| \`${r.name}\` | ${r.version} | \`${r.src}\` | ${r.srcVersion} | ${esc(r.lic)} |`).join('\n')}
 
 ${advisoriesMd}
+${toolsMd}
 ## Every Debian package in the image
 
 ${rows.length} packages from ${srcs.size} source packages; ${copyleft.length} of them name the GPL, LGPL, AGPL or MPL in their

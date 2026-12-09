@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { checkFirestoreRules } from './publishrules.ts';
-import { asSessionUser } from './safeenv.ts';
+import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
 
 // PUB1 "Put it online" — Firebase & Google Cloud provider client.
 // Runs ONLY inside the Kriya One server process (`upa`), never as the agent user (`agent`).
@@ -66,15 +66,16 @@ const SESSION_ID_RE = /session ID:\s*\n+\s*([A-Z0-9]{4,12})\b/i;
 const AUTH_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9/_\-.~=+]{5,511}$/;
 
 // ---------------------------------------------------------------- which `firebase` the server may run (dev.6 review, P1)
-// In the container the server runs as `upa` with CAP_DAC_READ_SEARCH (it reads every secret) and its PATH starts with
-// the agent's own ~/.local/bin and ~/.npm-global/bin. A `firebase` found there (or any file the agent can change, or a
-// `#!/usr/bin/env node` finding the agent's node) would run as the server and see the user's Google sign-in. So, with
-// the server and the sessions split (UPA_SESSION_USER), the sign-in runs only a firebase-tools that root installed:
-// in a system folder, owned by root all the way up, no one else can write; its child gets the system PATH only.
+// In the container the server runs as `upa` with CAP_DAC_READ_SEARCH (it reads every secret), while the agent writes
+// ~/.local/bin and ~/.npm-global/bin. SEC-PATH (dev.7) pins the server's PATH to safeenv.ts SYSTEM_PATH (root's
+// folders only), and docker/one.Dockerfile installs firebase-tools root-owned at DEFAULT_FIREBASE_BIN
+// (`/usr/local/bin/firebase`). With server and sessions split (UPA_SESSION_USER), sign-in runs only a firebase binary
+// whose path and realpath are root-owned and not group/other-writable all the way up, with SYSTEM_PATH only.
 // Everything else the CLI does here (the Hosting emulator) runs as the session user, like the code the agent wrote.
 // Not split (a dev server, the tests): the user's own firebase, as before.
-const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin';
-const TRUSTED_BIN_DIRS = ['/usr/local/bin', '/usr/bin', '/bin', '/opt/upa/bin'];
+export const FIREBASE_TOOLS_VERSION = '15.38.1';
+export const DEFAULT_FIREBASE_BIN = '/usr/local/bin/firebase';
+const TRUSTED_BIN_DIRS = ['/usr/local/bin', ...SYSTEM_PATH.split(':').filter((d) => d && d !== '/usr/local/bin'), '/opt/upa/bin'];
 
 /** The session user when the server and the sessions run as different users (the container), else ''. */
 export function splitUser(): string {
@@ -86,37 +87,46 @@ export function splitUser(): string {
   return u && u !== me ? u : '';
 }
 
-/** Owned by root and writable by no one else, the file and every folder above it (its real path). */
-function rootOwnedChain(file: string): boolean {
+/** True when every directory above `start` up to `/` is owned by root and not group/other-writable (unless sticky). */
+function rootOwnedParents(start: string): boolean {
+  let p = path.resolve(start);
+  while (p !== path.dirname(p)) {
+    p = path.dirname(p);
+    const d = fs.statSync(p);
+    if (d.uid !== 0 || (d.mode & 0o022 && !(d.mode & 0o1000))) return false;
+  }
+  return true;
+}
+
+/** Owned by root, executable, and writable by no one else: the file, its symlink chain, and every folder above them. */
+export function isRootOwnedExecutable(file: string): boolean {
   try {
-    let p = fs.realpathSync(file);
+    if (!path.isAbsolute(file)) return false;
+    if (!rootOwnedParents(file)) return false;
+    const p = fs.realpathSync(file);
     const st = fs.statSync(p);
     if (!st.isFile() || st.uid !== 0 || st.mode & 0o022) return false;
-    while (p !== path.dirname(p)) {
-      p = path.dirname(p);
-      const d = fs.statSync(p);
-      if (d.uid !== 0 || (d.mode & 0o022 && !(d.mode & 0o1000))) return false;
-    }
-    return true;
+    fs.accessSync(p, fs.constants.X_OK);
+    return rootOwnedParents(p);
   } catch {
     return false;
   }
 }
 
-/** The firebase the server itself may run for the sign-in, or null (then: "not installed" and the service account). */
+/** The firebase the server itself may run for the sign-in, or null (then: clear unavailable message + service account). */
 export function loginFirebaseBin(explicit?: string): string | null {
   const wanted = explicit || process.env.UPA_FIREBASE_BIN || '';
   if (!splitUser()) return wanted || 'firebase';
-  if (wanted) return path.isAbsolute(wanted) && rootOwnedChain(wanted) ? wanted : null;
+  if (wanted) return isRootOwnedExecutable(wanted) ? wanted : null;
   for (const d of TRUSTED_BIN_DIRS) {
     const f = path.join(d, 'firebase');
-    if (fs.existsSync(f) && rootOwnedChain(f)) return f;
+    if (fs.existsSync(f) && isRootOwnedExecutable(f)) return f;
   }
   return null;
 }
 
 const NOT_INSTALLED =
-  'The Firebase CLI (`firebase`) is not installed on this machine where only the system can change it. Use a least-privilege service account key below, or install firebase-tools system-wide (as root).';
+  'Google link-and-code sign-in requires the Firebase CLI installed for the system on this machine. Update to a Kriya One image that includes it, or sign in with a service account key below.';
 
 /** Parse `firebase login --no-localhost` output (v15 two-step PKCE session ID + URL, or wrapped URL). */
 export function parseFirebaseLoginOutput(raw: string): ParsedLoginPrompt {
@@ -165,14 +175,35 @@ function runFirebaseCli(
   });
 }
 
+let cliCache: { key: string; at: number; res: { available: boolean; version: string | null } } | null = null;
+export function _resetCliCache() {
+  cliCache = null;
+}
+
 export function checkFirebaseCli(firebaseBin?: string): Promise<{ available: boolean; version: string | null }> {
   const bin = loginFirebaseBin(firebaseBin);
   if (!bin) return Promise.resolve({ available: false, version: null });
+  let mtime = 0;
+  try {
+    mtime = fs.statSync(bin).mtimeMs;
+  } catch {}
+  const key = `${bin}:${mtime}`;
+  if (cliCache && cliCache.key === key && cliCache.res.available && Date.now() - cliCache.at < 60_000) {
+    return Promise.resolve(cliCache.res);
+  }
   return new Promise((resolve) => {
-    const p = execFile(bin, ['--version'], { env: { PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH }, timeout: 5000 }, (err, stdout) => {
+    const env: NodeJS.ProcessEnv = {
+      PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH,
+      HOME: os.tmpdir(),
+      NO_COLOR: '1',
+      FIREBASE_SKIP_UPDATE_CHECK: '1',
+    };
+    const p = execFile(bin, ['--version'], { env, timeout: 15_000 }, (err, stdout) => {
       if (err) return resolve({ available: false, version: null });
       const v = String(stdout ?? '').trim().split('\n')[0]?.trim() || null;
-      resolve({ available: !!v, version: v });
+      const res = { available: !!v, version: v };
+      if (res.available) cliCache = { key, at: Date.now(), res };
+      resolve(res);
     });
     p.stdin?.end();
   });

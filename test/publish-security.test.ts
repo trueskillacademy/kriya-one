@@ -286,10 +286,33 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
     process.env.UPA_SESSION_USER = 'kriya-test-agent';
     delete process.env.UPA_FIREBASE_BIN;
     try {
-      await assert.rejects(() => publish.startAuth(), /not installed|system/i);
-      assert.equal(fs.existsSync(marker), false, 'the planted firebase ran as the server');
-      await assert.rejects(() => publish.startAuth({ firebaseBin: path.join(bindir, 'firebase') }), /not installed|system/i);
+      // Planted binary on PATH must never run when checking or starting sign-in.
+      const chk = await fb.checkFirebaseCli(path.join(bindir, 'firebase'));
+      assert.deepEqual(chk, { available: false, version: null });
+      assert.equal(fs.existsSync(marker), false, 'the planted firebase ran during checkFirebaseCli');
+      await assert.rejects(() => publish.startAuth({ firebaseBin: path.join(bindir, 'firebase') }), /not installed|system|Firebase CLI/i);
       assert.equal(fs.existsSync(marker), false, 'a firebase owned by a user ran as the server');
+      // Even a symlink inside a user-writable folder pointing to a root-owned binary is refused (parent chain is not root-owned).
+      const sneakyLink = path.join(bindir, 'root-link');
+      fs.symlinkSync('/bin/sh', sneakyLink);
+      assert.equal(fb.isRootOwnedExecutable(sneakyLink), false, 'symlink in user-writable dir must be refused');
+      assert.equal(fb.loginFirebaseBin(sneakyLink), null, 'loginFirebaseBin must refuse symlink in user-writable dir');
+      assert.equal(fb.loginFirebaseBin('firebase'), null, 'loginFirebaseBin must refuse relative explicit path in split mode');
+      // A real root-owned system binary with a root-owned parent chain IS accepted.
+      assert.equal(fb.isRootOwnedExecutable('/usr/bin/env'), true, 'root-owned /usr/bin/env must be accepted');
+      assert.equal(fb.loginFirebaseBin('/usr/bin/env'), '/usr/bin/env');
+      // A directory or non-executable file owned by root is refused.
+      assert.equal(fb.isRootOwnedExecutable('/usr/bin'), false, 'directory must be refused');
+      assert.equal(fb.isRootOwnedExecutable('/etc/hosts'), false, 'non-executable file must be refused');
+      // Unless a real root-owned firebase is installed on this host, split-mode startAuth refuses any planted binary.
+      if (!fb.loginFirebaseBin()) {
+        await assert.rejects(() => publish.startAuth(), /not installed|system|Firebase CLI/i);
+        assert.equal(fs.existsSync(marker), false, 'the planted firebase ran as the server');
+      } else {
+        const resolved = fb.loginFirebaseBin()!;
+        assert.equal(fb.isRootOwnedExecutable(resolved), true, `resolved ${resolved} must be root-owned and not group/other-writable`);
+        assert.notEqual(resolved, path.join(bindir, 'firebase'));
+      }
     } finally {
       process.env.PATH = saved.PATH;
       if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
@@ -299,6 +322,23 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
       if (saved.B !== undefined) process.env.UPA_FIREBASE_BIN = saved.B;
     }
     await assert.rejects(() => fb.finishFirebaseLogin('--debug-everything', { firebaseHome: path.join(ROOT, 'fbh'), firebaseBin: '/bin/false' }), /authorization code/i);
+  });
+
+  test('image pins firebase-tools with sha512, root-owned at DEFAULT_FIREBASE_BIN, and publishfirebase agrees with safeenv SYSTEM_PATH', () => {
+    const repo = path.resolve(import.meta.dirname, '..');
+    const df = fs.readFileSync(path.join(repo, 'docker', 'one.Dockerfile'), 'utf8');
+    const src = fs.readFileSync(path.join(repo, 'server', 'publishfirebase.ts'), 'utf8');
+    assert.equal(fb.DEFAULT_FIREBASE_BIN, '/usr/local/bin/firebase');
+    assert.match(fb.FIREBASE_TOOLS_VERSION, /^\d+\.\d+\.\d+$/);
+    assert.match(src, /import \{[^}]*\bSYSTEM_PATH\b[^}]*\} from '\.\/safeenv\.ts'/, 'publishfirebase.ts must share SYSTEM_PATH with safeenv.ts (SEC-PATH)');
+    assert.match(df, new RegExp(`^ARG FIREBASE_TOOLS_VERSION=${fb.FIREBASE_TOOLS_VERSION.replace(/\./g, '\\.')}$`, 'm'));
+    assert.match(df, /^ARG FIREBASE_TOOLS_SHA512=[0-9a-f]{128}$/m);
+    assert.match(df, /sha512sum -c/);
+    assert.match(df, /--ignore-scripts \/tmp\/firebase-tools\.tgz/);
+    assert.match(df, /chown -hR root:root \/usr\/local\/bin\/firebase \/usr\/local\/lib\/node_modules\/firebase-tools/);
+    assert.match(df, /chmod -R go-w \/usr\/local\/lib\/node_modules\/firebase-tools/);
+    assert.match(df, /one\.kriya\.firebase-tools="\$\{FIREBASE_TOOLS_VERSION\}"/);
+    assert.match(df, /UPA_FIREBASE_BIN=\/usr\/local\/bin\/firebase/);
   });
 });
 

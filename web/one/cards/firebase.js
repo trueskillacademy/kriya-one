@@ -142,7 +142,8 @@ export function firebaseCard() {
     ];
   };
 
-  const signedOutBody = () => {
+  const signedOutBody = (v) => {
+    const cliMissing = v?.cli?.available === false;
     const $saSave = h('button', { type: 'submit', class: 'primary', 'data-act': 'fb-sa-save' }, 'Save service account');
     const $file = h('input', {
       type: 'file',
@@ -162,9 +163,12 @@ export function firebaseCard() {
           type: 'button',
           class: 'primary',
           'data-act': 'fb-auth-start',
+          disabled: cliMissing || undefined,
           onclick: (e) => act(e.currentTarget, () => api('/api/one/accounts/firebase/start', {}), 'Sign-in link ready: open it and paste the code below.'),
         }, 'Sign in with Google (link + code)')),
-      h('p', { class: 'muted small', 'data-key': 'auth-note' }, 'Uses ', h('code', {}, 'firebase login --no-localhost'), '. Tokens stay encrypted on this server (mode 0600) — never shown again and never readable by the assistant.'),
+      cliMissing
+        ? h('p', { class: 'muted small', 'data-fb-cli-missing': '', 'data-key': 'cli-missing' }, 'Google link-and-code sign-in is not available on this server because the system Firebase CLI is not installed. Update Kriya One to an image that includes it, or sign in with a service account key below.')
+        : h('p', { class: 'muted small', 'data-key': 'auth-note' }, 'Uses ', h('code', {}, 'firebase login --no-localhost'), '. Tokens stay encrypted on this server (mode 0600) — never shown again and never readable by the assistant.'),
       h('details', { class: 'fb-sa', 'data-fb-sa': '', 'data-key': 'sa-box' },
         h('summary', { class: 'small' }, 'Or connect a least-privilege service account key (for single-project isolation)'),
         h('p', { class: 'muted small' }, 'Create a dedicated service account in your own Google Cloud project with ONLY ', h('code', {}, 'roles/firebasehosting.admin'), ', ', h('code', {}, 'roles/serviceusage.apiKeysViewer'), ', ', h('code', {}, 'roles/firebase.viewer'), ' (plus ', h('code', {}, 'roles/firebaserules.admin'), ' for Firestore apps). Never grant ', h('code', {}, 'roles/owner'), ', ', h('code', {}, 'roles/editor'), ', or ', h('code', {}, 'roles/datastore.owner'), '.'),
@@ -187,7 +191,7 @@ export function firebaseCard() {
 
   const draw = () => {
     if (!V) return patch($card, [...$head, h('p', { class: 'muted small', 'data-key': 'loading' }, 'Loading…'), $m]);
-    const body = V.connected ? signedInBody(V) : V.loginFlow?.status === 'waiting-code' ? waitingBody(V) : signedOutBody();
+    const body = V.connected ? signedInBody(V) : V.loginFlow?.status === 'waiting-code' ? waitingBody(V) : signedOutBody(V);
     patch($card, [...$head, ...body, $m]);
   };
 
