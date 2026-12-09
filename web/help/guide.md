@@ -518,11 +518,11 @@ short code the card shows, press **Open GitHub** (or scan the QR code with your 
 **Authorize github**. The card sees the sign-in finish by itself and shows your account, what Kriya may do on GitHub
 (**Fewer permissions**, the default, is only what pushing needs; you can also allow GitHub Actions workflows), and when
 it was last used. The assistant and its workers, also host workers on your machines, can then push with git and use
-`gh` (pull requests, issues); pushes still go through your approvals as before. Kriya keeps the sign-in on this server
+`gh` (pull requests, issues): the assistant can use git and gh, and it never sees the token; pushes still go through your approvals as before. Kriya keeps the sign-in on this server
 and the assistant never sees it. **Sign out** signs GitHub CLI out, cancels it on GitHub and deletes Kriya's copy. If
 you already ran `gh auth login` in the Developer terminal, the card offers **Use this GitHub sign-in for Kriya's workers
-too**. Each joined machine has **Let host workers use this machine's own GitHub login** (off; leave it off unless you
-need it). A `GH_TOKEN` you let commands use (Secrets, below) comes first.
+too**. Host workers on your machines use the machine's own GitHub login if it has one, otherwise this sign-in (there is no
+setting for it). A `GH_TOKEN` you let commands use (Secrets, below) comes first.
 
 **Firebase / Google Cloud**: sign in once with your own Google / Firebase account so Kriya can put individual apps
 online when you ask. Press **Sign in with Google (link + code)** (`firebase login --no-localhost`: open the link on any

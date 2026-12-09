@@ -1527,8 +1527,9 @@ function guardBrief(j: hostlink.Joined) {
 /** HS1: the guard policy Kriya Host gets with a start of this worker (the machine's settings + its approved folders). */
 function guardArg(w: HostWorker, j: Machine): { guard?: ReturnType<typeof policyFor> } {
   const jm = hostlink.find(j.id);
-  // GH2: Kriya's GitHub sign-in for the job's git and gh (host/gitcred.go), and the machine's own-login switch.
-  return jm ? { guard: { ...policyFor(jm, w.guardFolders ?? []), github: { kriya: true, ...(jm.githubOwnLogin ? { ownLogin: true } : {}) } } } : {};
+  // GH2: Kriya's GitHub sign-in for the job's git and gh (host/gitcred.go): the fallback when the machine has no GitHub
+  // login of its own (GH2b: no setting; a machine's own login is used first).
+  return jm ? { guard: { ...policyFor(jm, w.guardFolders ?? []), github: { kriya: true } } } : {};
 }
 
 /** A joined machine's job folder: in the shared folder here, under the machine's root there (in its OS's path form). */

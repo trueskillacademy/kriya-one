@@ -301,8 +301,8 @@ export type Joined = {
   // HS1: the guard's settings for host workers there (guard.ts). Written at join; a record from before the guard has
   // none and is migrated to "guard pending" when loaded (migrateGuard).
   guard?: GuardSettings;
-  /** GH2: "Let host workers use this machine's own GitHub login" (off by default): the guard shows them ~/.config/gh. */
-  githubOwnLogin?: boolean;
+  // GH2b: a stored "githubOwnLogin" (the per-machine switch, removed) is ignored: host workers use the machine's own
+  // GitHub login when it has one, else Kriya's sign-in. Nothing reads or writes it now; the next save drops it.
 };
 
 type Code = { hash: string; label: string; owner: string; users: string[]; createdAt: string; expiresAt: string; usedAt: string | null; machine: string | null };
@@ -553,7 +553,6 @@ export function view(m: Joined, jobs = 0) {
     info: m.info,
     caps: m.caps,
     sudo: m.sudo,
-    githubOwnLogin: m.githubOwnLogin === true,
     jobs,
     ready: readiness(m),
     claudeCode: claudeCodeView(m.caps),
@@ -981,7 +980,6 @@ export function update(actor: User | 'cli', id: string, b: any) {
   if (Array.isArray(b.users)) (m.users = b.users.map(String).filter((u: string) => !!users.byId(u)).slice(0, 200)), fields.push('users');
   if (typeof b.sudo === 'boolean') (m.sudo = b.sudo), fields.push('sudo');
   // HS1: the guard's settings (checked by guard.ts; throws on a bad folder).
-  if (typeof b.githubOwnLogin === 'boolean') (m.githubOwnLogin = b.githubOwnLogin), fields.push('githubOwnLogin');
   if (b.guard && typeof b.guard === 'object') {
     try {
       m.guard = applyGuard(cleanGuard(m.guard), b.guard);
@@ -991,7 +989,7 @@ export function update(actor: User | 'cli', id: string, b: any) {
     fields.push('guard');
   }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('githubOwnLogin') ? { githubOwnLogin: m.githubOwnLogin } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
 }

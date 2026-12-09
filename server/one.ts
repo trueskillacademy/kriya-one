@@ -1707,9 +1707,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // HS1: the guard's settings for host workers on a machine (onehosts.ts guard, hosts/guard.ts).
     const gm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/guard$/);
     if (gm && method === 'POST') return ctx.json(res, 200, await oneHosts.guard(gm[1]!, await ctx.readJson(req))), true;
-    // GH2: "Let host workers use this machine's own GitHub login" (Settings → Accounts → GitHub; off by default).
-    const gl = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/github-own-login$/);
-    if (gl && method === 'POST') return ctx.json(res, 200, await oneHosts.setGithubOwnLogin(gl[1]!, (await ctx.readJson(req))?.on)), true;
     // HS1 rollout: Update Kriya Host on a machine joined before the guard (one click; onehosts.ts updateHost).
     const um = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/update-host$/);
     if (um && method === 'POST') return ctx.json(res, 200, await oneHosts.updateHost(um[1]!)), true;

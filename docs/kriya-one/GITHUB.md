@@ -27,8 +27,9 @@ jailed commands), `host/gitcred.go`, `host/gitcred_linux.go` (host workers on yo
   Client ID (and the app's name, for **Choose repositories**). Kriya then signs in with GitHub's device flow for that
   app (Device Flow switched on in the app's settings): its 8-hour tokens renew by themselves, and the repositories are
   the ones chosen when installing it. Clearing the Client ID goes back to GitHub CLI.
-- **Host workers on your machines**: one switch per joined machine, **Let host workers use this machine's own GitHub
-  login** (below). Off by default.
+- **Host workers on your machines**: no setting (GH2b). They use the machine's own GitHub login (`gh`'s hosts.yml) if it
+  has one, otherwise this sign-in. The card says so. (The per-machine switch that was here is gone; a stored old value
+  is ignored.)
 
 ## Where the sign-in lives
 
@@ -57,9 +58,14 @@ that one command only, after these checks.
   the engine's environment, which the command never has). The server answers for `github.com` only, never to an
   untrusted worker, and writes each answer to the guard's audit (`state/guard-audit.jsonl`, never the token).
 - **gh**: `/usr/local/bin/gh` is Kriya's wrapper. For commands that talk to GitHub's API (`pr`, `issue`, `api`,
-  `repo view|create`, `release`, `run`, `workflow`, …) it gets the token the same way and runs the real gh with it, its
-  editor, browser and pager pinned to harmless programs. `gh auth …`, extensions, aliases and the commands that run
-  git with a repository's hooks (`repo clone|fork|sync`, `pr checkout`) run the real gh without Kriya's sign-in.
+  `repo view|create`, `release`, `run`, `workflow`, …) and for `gh auth status` it gets the token the same way and runs
+  the real gh with it in that one child's environment (editor, browser and pager pinned to harmless programs); nothing
+  is written to disk. `gh auth status` prints who is signed in and a line "via Kriya", with the token (if gh printed it)
+  replaced by `***`. **Refused with a one-line message** (gh isn't run): `gh auth token|login|logout|refresh|switch|
+  setup-git|git-credential`, `gh auth status -t|--show-token`, and `gh api --verbose` (it prints the request headers).
+  Not signed in at Settings → Accounts → GitHub: "GitHub isn't signed in: Settings → Accounts → GitHub", exit 1.
+  Extensions, aliases and the commands that run git with a repository's hooks (`repo clone|fork|sync`, `pr checkout`)
+  run the real gh without Kriya's sign-in.
 - `git credential fill`, the helper run by hand, or a script around it get nothing: their parent isn't git's https
   transport.
 
@@ -82,11 +88,13 @@ kind `host`, with the account, the operation such as `push`, the worker and the 
 The token goes to that one git process on a pipe; it is never written on the machine. The guard logs each answer in
 the job's guard log, without the token. Linux for now (the checks read `/proc`); elsewhere the helper says nothing.
 
-**Let host workers use this machine's own GitHub login** (per machine, off by default): `~/.config/gh` is a key file the
-guard hides. With the switch on, the guard leaves it visible to that machine's host workers, and git asks
-`gh auth git-credential` after Kriya's helper. That login is used with everything it may do, and Kriya doesn't check
-or record its use: leave it off unless you need it. (A `gh` that keeps its token in the desktop's keyring rather than
-`hosts.yml` may still not be reachable from the guard.)
+**The machine's own GitHub login comes first (GH2b, no setting).** `~/.config/gh` is not a key file any more: the guard
+leaves it visible (every other key file stays hidden: SSH/GPG, git's credential stores and `.netrc`, cloud, browser,
+password stores, Kriya's own). The git helper (`kriya-host git-credential`) first asks the machine's own `gh auth
+git-credential`; only when the machine has no gh login does it ask Kriya for this sign-in. The job's `gh` is the real
+gh as it is on such a machine, and gets Kriya's token only on one without a login. That login is used with everything it
+may do, and Kriya doesn't check or record its use. (A `gh` that keeps its token in the desktop's keyring rather than
+`hosts.yml` may not be reachable from the guard: it then falls back to Kriya's sign-in.)
 
 **Pushes still need your approvals.** A sign-in gives git a credential, not a permission: the engine's approval of
 the command, the host worker's approved brief and the guard's outward rules apply as before.

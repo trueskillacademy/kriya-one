@@ -1,5 +1,5 @@
 // Kriya One → Settings → Accounts → GitHub (GH1, GH2: server/githubaccount.ts, docs/kriya-one/GITHUB.md).
-import { button, chip, confirm, statusDot, toggle } from '../../kit/kit.js';
+import { button, chip, confirm, statusDot } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { S } from '../state.js';
@@ -12,8 +12,8 @@ import { canHostSignIn, openMachineSignin, signinPanelEl, SIGNIN_ENGINES } from 
 // every 2 s while a code waits). Signed in: the account, its permissions (gh's scopes), where it came from, when it
 // was last used, Sign out (gh auth logout, revoked at GitHub; the link to remove GitHub CLI's grant there). A `gh auth
 // login` made in the Developer terminal is offered ("Use this GitHub sign-in for Kriya's workers too"). An
-// organisation's own GitHub App is an optional setting. Each joined machine has "Let host workers use this machine's
-// own GitHub login" (off). The token never reaches this page. Patched in place (web/kit/live.js). The engines per
+// organisation's own GitHub App is an optional setting. Host workers on a joined machine use its own GitHub login if it
+// has one, otherwise this sign-in (no setting). The token never reaches this page. Patched in place (web/kit/live.js). The engines per
 // machine (EN3) are the card after it, engineAccountsCard.
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -38,7 +38,7 @@ export function githubCard() {
   const loadMachines = async () => {
     try {
       const r = await api('/api/one/machines');
-      const next = (r.machines ?? []).filter((x) => !x.revokedAt).map((x) => ({ id: x.id, label: x.label, online: !!x.online, own: x.githubOwnLogin === true }));
+      const next = (r.machines ?? []).filter((x) => !x.revokedAt).map((x) => ({ id: x.id, label: x.label, online: !!x.online }));
       if (JSON.stringify(next) !== JSON.stringify(machines)) (machines = next), draw();
     } catch {
       if (machines === null) (machines = []), draw();
@@ -61,8 +61,8 @@ export function githubCard() {
     h('p', { class: 'muted small', 'data-key': 'about' }, 'Let the assistant and its workers put what they build on GitHub. Pushes still go through your approvals as before.'),
     h('p', { class: 'small gh-how', 'data-key': 'how' },
       G.method === 'app' && G.org
-        ? `Signs in with your organisation’s own GitHub App (${G.org.app ? `“${G.org.app}”, ` : ''}Client ID ${G.org.clientId}). Kriya keeps the sign-in on this server; the assistant never sees it.`
-        : 'Signs in with GitHub CLI (GitHub’s own app). Kriya keeps the sign-in on this server; the assistant never sees it.'),
+        ? `Signs in with your organisation’s own GitHub App (${G.org.app ? `“${G.org.app}”, ` : ''}Client ID ${G.org.clientId}). Kriya keeps the sign-in on this server. The assistant can use git and gh with it; it never sees the token.`
+        : 'Signs in with GitHub CLI (GitHub’s own app). Kriya keeps the sign-in on this server. The assistant can use git and gh with it; it never sees the token.'),
   ];
 
   const startBtn = (label) => h('button', { type: 'button', class: 'primary', 'data-act': 'start', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/start', null, { workflow }) }, label);
@@ -152,28 +152,13 @@ export function githubCard() {
         G.method === 'app' ? h('button', { type: 'button', class: 'link', disabled: locked, 'data-act': 'org-clear', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/org', 'Kriya signs in with GitHub CLI again.', { clientId: '' }) }, 'Use GitHub CLI instead') : null));
   };
 
-  // Part 3: joined machines. Kriya's sign-in reaches their host workers' git and gh through Kriya Host; the switch
-  // also lets them use the machine's own `gh auth login`.
+  // Part 3: joined machines. Host workers use the machine's own GitHub login if it has one, else this sign-in through
+  // Kriya Host (GH2b: no setting).
   const hostMachines = () => {
     if (!machines?.length) return null;
     return h('section', { class: 'gh-hosts', 'data-key': 'hosts' },
       h('h3', {}, 'Host workers on your machines'),
-      h('p', { class: 'muted small' }, 'Their git and gh use this sign-in too: Kriya Host asks Kriya for it at each push, for that one git command, and never writes it on the machine.'),
-      h('ul', { class: 'gh-host-list' },
-        ...machines.map((mc) =>
-          h('li', { 'data-key': `host-${mc.id}`, 'data-machine': mc.id },
-            toggle({ label: `Let host workers use ${mc.label}’s own GitHub login`, name: `gh-own-${mc.id}`, checked: mc.own, onChange: async (on) => {
-              try {
-                await api(`/api/one/machines/${encodeURIComponent(mc.id)}/github-own-login`, { on });
-                mc.own = on;
-                say($m, on ? `Host workers on ${mc.label} can now use its own GitHub login.` : `Host workers on ${mc.label} no longer see its own GitHub login.`, 'ok');
-              } catch (err) {
-                say($m, err.message, 'err');
-                throw err;
-              }
-            } }),
-            mc.own ? h('p', { class: 'warn small' }, `On: host workers on ${mc.label} can read the sign-in of “gh auth login” there, with everything it may do, and Kriya doesn’t check or record its use. Leave it off unless you need it.`) : h('p', { class: 'muted small' }, 'Off (recommended): that login stays hidden from host workers.')))),
-    );
+      h('p', { class: 'muted small' }, 'Host workers use the machine’s own GitHub login if it has one, otherwise this sign-in. With this sign-in, Kriya Host asks Kriya for it at each push or gh command, for that one command, and never writes it on the machine.'));
   };
 
   const notes = h('details', { class: 'small', 'data-key': 'notes' },

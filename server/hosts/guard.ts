@@ -35,7 +35,7 @@ export type GuardCaps = { available: boolean; backend: 'bwrap' | 'landlock' | 's
  * a Kriya Host older than 0.4.17-dev.4 (it read no network as "model only" and kept Docker blocked without docker);
  * a newer one ignores both.
  */
-export type GuardPolicy = { mode: 'guard' | 'unguarded'; allowAll?: boolean; rw?: string[]; ro?: string[]; blocked?: string[]; network?: 'full'; docker?: true; github?: { kriya?: boolean; ownLogin?: boolean } };
+export type GuardPolicy = { mode: 'guard' | 'unguarded'; allowAll?: boolean; rw?: string[]; ro?: string[]; blocked?: string[]; network?: 'full'; docker?: true; github?: { kriya?: boolean } };
 
 /** A folder a brief asks for on the machine (spawn_host_worker machine_folders). */
 export type FolderAsk = { path: string; access: 'rw' | 'ro' };

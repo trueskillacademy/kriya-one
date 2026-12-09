@@ -88,7 +88,7 @@ func newCredRig(t *testing.T, token string) *credRig {
 	home := filepath.Join(d, "home")
 	os.MkdirAll(home, 0o700)
 	base := []string{"HOME=" + home, "PATH=/usr/local/bin:/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "LANG=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1"}
-	env := gitCredJobEnv(base, exe, br.addr(), br.key, bin, false, "")
+	env := gitCredJobEnv(base, exe, br.addr(), br.key, bin)
 	return &credRig{dir: d, exe: exe, bin: bin, pl: pl, b: br, kriya: k, env: env}
 }
 
@@ -191,8 +191,8 @@ func TestGH2HostRealGitShowsTheJobsOwnHelper(t *testing.T) {
 	d := t.TempDir()
 	pid := cwdProc(t, d)
 	exe := filepath.Join(d, "kriya-host")
-	allowed := gitCredHelpers(exe, false, "")
-	job := envMap(gitCredJobEnv([]string{"HOME=" + d, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1"}, exe, "127.0.0.1:1", "k", filepath.Join(d, "bin"), false, ""))
+	allowed := gitCredHelpers(exe)
+	job := envMap(gitCredJobEnv([]string{"HOME=" + d, "PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1"}, exe, "127.0.0.1:1", "k", filepath.Join(d, "bin")))
 	if w := credHelperRisk(gitConfigHTTP(procView{Pid: pid, Env: job}), allowed); w != "" {
 		t.Fatalf("the guard's own config refused: %s", w)
 	}

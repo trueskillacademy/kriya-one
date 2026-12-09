@@ -16,12 +16,12 @@ package main
 //	       extensions, aliases, or commands that run git with a repository's hooks) it gets the token the same way and
 //	       runs the real gh with GH_TOKEN, its editor, browser and pager pinned to harmless programs.
 //
-// "Let host workers use this machine's own GitHub login" (a per-machine switch in Kriya, off by default): the guard
-// then leaves ~/.config/gh visible to the job (it is a key file otherwise) and git asks `gh auth git-credential` after
-// Kriya's helper; gh runs as it is when Kriya has nothing.
+// GH2b: no setting. The machine's own GitHub login (gh's hosts.yml, which the guard no longer hides; the other key
+// files stay hidden) is used as it is when there is one: the helper hands git what `gh auth git-credential` gives, and
+// the gh wrapper runs the real gh untouched. Only a machine without one falls back to Kriya's sign-in.
 //
 // Precedence: a GH_TOKEN / GITHUB_TOKEN in the job's environment wins (the helper and the wrapper say nothing); then
-// Kriya's sign-in; then (only with the switch on) this machine's own gh login.
+// the machine's own gh login; then Kriya's sign-in.
 //
 // This file: the plain rules and the client side (tested anywhere, gitcred_test.go). The guard's side: gitcred_linux.go.
 
@@ -49,10 +49,8 @@ const (
 
 // GuardGithub: the "github" part of the guard policy (the server sends it with each start; an older server doesn't).
 type GuardGithub struct {
-	// Kriya's sign-in for git and gh (the helper and the wrapper).
+	// Kriya's sign-in for git and gh (the helper and the wrapper). (An old server's "ownLogin" is ignored: GH2b.)
 	Kriya bool `json:"kriya,omitempty"`
-	// The per-machine switch: the job may use this machine's own `gh auth login` (~/.config/gh visible).
-	OwnLogin bool `json:"ownLogin,omitempty"`
 }
 
 // readCredInput: git's credential protocol, key=value lines until a blank line or EOF.
@@ -87,25 +85,22 @@ func helperValue(exe string) string {
 	return exe + " " + gitCredCmd
 }
 
-// gitCredHelpers: the credential helpers for https://github.com the guard gives a job, in order: Kriya's, then (the
-// machine's own-login switch) gh's. The broker refuses a git whose list has any other (credHelperRisk).
-func gitCredHelpers(exe string, own bool, realGh string) []string {
-	h := []string{helperValue(exe)}
-	if own && realGh != "" {
-		h = append(h, "!"+realGh+" auth git-credential")
-	}
-	return h
+// gitCredHelpers: the credential helpers for https://github.com the guard gives a job: Kriya Host's own, which answers
+// with the machine's own gh login when there is one and with Kriya's sign-in when not. The broker refuses a git whose
+// list has any other (credHelperRisk).
+func gitCredHelpers(exe string) []string {
+	return []string{helperValue(exe)}
 }
 
 // gitCredJobEnv: what the guard adds to the job's environment: the broker's address and key, git config (appended
 // after any the environment already has), the gh wrapper's folder first on PATH.
-func gitCredJobEnv(env []string, exe, addr, key, binDir string, own bool, realGh string) []string {
+func gitCredJobEnv(env []string, exe, addr, key, binDir string) []string {
 	m := envMap(env)
 	n, _ := strconv.Atoi(m["GIT_CONFIG_COUNT"])
 	if n < 0 || n > 1000 {
 		n = 0
 	}
-	vals := append([]string{""}, gitCredHelpers(exe, own, realGh)...)
+	vals := append([]string{""}, gitCredHelpers(exe)...)
 	out := withoutEnv(withoutEnv(withoutEnv(env, gitCredEnv), "GIT_CONFIG_COUNT"), "PATH")
 	for i, v := range vals {
 		out = append(out, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n+i, githubHelpK), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n+i, v))
@@ -445,6 +440,13 @@ func cmdGitCredential(args []string) {
 	if !wantsKriyaCred(in, envMap(os.Environ())) {
 		os.Exit(0)
 	}
+	// GH2b: the machine's own login first.
+	if sys := trustedGh(exePath()); sys != "" && hasOwnGhLogin(sys) {
+		if out := ownGhCredential(sys, in); out != "" {
+			fmt.Print(out)
+			os.Exit(0)
+		}
+	}
 	r, err := askGuard("git")
 	if err != nil {
 		os.Exit(0)
@@ -456,6 +458,36 @@ func cmdGitCredential(args []string) {
 		os.Exit(0)
 	}
 	fmt.Printf("username=%s\npassword=%s\n", r.Username, r.Password)
+}
+
+// ghOwnEnv: the environment for asking gh about the machine's own login: the job's, without the variables that would
+// make it something else (a token of the job's own is handled before; a config folder the job picked would be its own).
+func ghOwnEnv() []string {
+	e := os.Environ()
+	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR", "GH_HOST", "GH_DEBUG", "DEBUG", gitCredEnv} {
+		e = withoutEnv(e, k)
+	}
+	return e
+}
+
+// hasOwnGhLogin (GH2b): does this machine have its own gh login for github.com (hosts.yml or its keyring)? `gh auth
+// token` answers locally; its output is dropped here.
+func hasOwnGhLogin(gh string) bool {
+	cmd := exec.Command(gh, "auth", "token", "--hostname", "github.com")
+	cmd.Env = ghOwnEnv()
+	return cmd.Run() == nil
+}
+
+// ownGhCredential: what the machine's own `gh auth git-credential get` answers for this request ("" when nothing).
+func ownGhCredential(gh string, in map[string]string) string {
+	cmd := exec.Command(gh, "auth", "git-credential", "get")
+	cmd.Env = ghOwnEnv()
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
+	out, err := cmd.Output()
+	if err != nil || !strings.Contains(string(out), "password=") {
+		return ""
+	}
+	return string(out)
 }
 
 // realGhPath: the real gh on PATH, never this wrapper (a `gh` that is kriya-host itself).
@@ -490,8 +522,11 @@ func cmdGhWrapper(args []string) {
 	argv := append([]string{"gh"}, args...)
 	if m["GH_TOKEN"] == "" && m["GITHUB_TOKEN"] == "" && m[gitCredEnv] != "" {
 		// GH2 review (dev.7): the token goes only to the system's own gh, never to one the job's PATH picks.
+		// GH2b: the machine's own login, when it has one, is used as it is.
 		if ok, _ := ghInjects(args); ok {
-			if sys := trustedGh(exePath()); sys == "" {
+			if sys := trustedGh(exePath()); sys != "" && hasOwnGhLogin(sys) {
+				// nothing to add: the real gh below
+			} else if sys == "" {
 				fmt.Fprintln(os.Stderr, "Kriya’s GitHub sign-in: only the system’s own gh (/usr/bin/gh, installed as root) gets it; running gh without it")
 			} else {
 				r, err := askGuard("gh")

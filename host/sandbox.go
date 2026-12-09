@@ -110,8 +110,9 @@ var keyFiles = map[string][]string{
 	// 82) is added from the config (resolveGuard).
 	"claude": {"~/.claude/.credentials.json", "~/.config/claude-token.env"},
 	// git's sign-ins: the credential store (both places), the cache daemon's socket, Git Credential Manager's plain
-	// store, GitHub's CLI (hosts.yml), .netrc.
-	"git": {"~/.git-credentials", "~/.config/git/credentials", "~/.cache/git/credential", "~/.git-credential-cache", "~/.gcm", "~/.config/gh", "~/.netrc"},
+	// store, .netrc. (GH2b: GitHub CLI's ~/.config/gh is no longer here: a host worker uses the machine's own GitHub
+	// login when it has one.)
+	"git": {"~/.git-credentials", "~/.config/git/credentials", "~/.cache/git/credential", "~/.git-credential-cache", "~/.gcm", "~/.netrc"},
 	// Kriya's own: every Kriya Host home (and this one, wherever it lives: baseDir), the phone helper's token, the
 	// release signing keys; each Kriya One on this machine: its saved settings, secrets, vault, state (sessions,
 	// approvals), tools' sign-ins, backups (kriyaInstances).
@@ -423,10 +424,6 @@ func resolveGuard(c *Config, pol *GuardPolicy, j guardJob, backend string) (*gua
 		own = append(own, f)
 	}
 	all := alwaysBlocked()
-	// GH2: "Let host workers use this machine's own GitHub login" (off by default): gh's sign-in folder only.
-	if pol.Github != nil && pol.Github.OwnLogin {
-		all = without(all, expandAll([]string{"~/.config/gh"})...)
-	}
 	blocked := withReal(dedupe(append(all, own...)))
 	pl := &guardPlan{Job: j.Job, Backend: backend, Home: home(), AllowAll: pol.AllowAll, Blocked: blocked,
 		Exe: exePath(), Log: filepath.Join(stateRoot(), j.Job+".guard.log"), Tmp: filepath.Join(j.State, "tmp"), Github: pol.Github, Config: cfgPath()}
@@ -656,21 +653,18 @@ func runGuarded(pl *guardPlan, argv, env []string) (int, error) {
 		}
 	}
 	// GH2: the GitHub sign-in's helper, gh wrapper and broker (gitcred.go); nothing when the server didn't ask.
-	if pl.Github != nil && (pl.Github.Kriya || pl.Github.OwnLogin) {
+	if pl.Github != nil && pl.Github.Kriya {
 		bin := filepath.Join(filepath.Dir(pl.Tmp), "kriya-bin")
 		addr, key := "", ""
-		realGh := realGhPath(envMap(env)["PATH"], pl.Exe)
-		if pl.Github.Kriya {
-			if b, err := startGitCredBroker(pl); err == nil {
-				defer b.Close()
-				addr, key = b.addr(), b.key
-				b.setHelpers(gitCredHelpers(pl.Exe, pl.Github.OwnLogin, realGh))
-			} else {
-				guardLog(pl.Log, map[string]any{"event": "github.credential", "ok": false, "why": err.Error()})
-			}
+		if b, err := startGitCredBroker(pl); err == nil {
+			defer b.Close()
+			addr, key = b.addr(), b.key
+			b.setHelpers(gitCredHelpers(pl.Exe))
+		} else {
+			guardLog(pl.Log, map[string]any{"event": "github.credential", "ok": false, "why": err.Error()})
 		}
 		if err := ghWrapperDir(bin, pl.Exe); err == nil {
-			env = gitCredJobEnv(env, pl.Exe, addr, key, bin, pl.Github.OwnLogin, realGh)
+			env = gitCredJobEnv(env, pl.Exe, addr, key, bin)
 		}
 	}
 	cmd, err := guardCommand(pl, argv, env)

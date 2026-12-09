@@ -41,7 +41,7 @@ func TestGH2HostCredInput(t *testing.T) {
 }
 
 func TestGH2HostJobEnv(t *testing.T) {
-	env := gitCredJobEnv([]string{"PATH=/usr/bin:/bin", "HOME=/h", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Asha"}, hSelf, "127.0.0.1:4000", "k3y", "/s/kriya-bin", false, "/usr/bin/gh")
+	env := gitCredJobEnv([]string{"PATH=/usr/bin:/bin", "HOME=/h", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=Asha"}, hSelf, "127.0.0.1:4000", "k3y", "/s/kriya-bin")
 	m := envMap(env)
 	want := map[string]string{
 		"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "Asha",
@@ -53,11 +53,6 @@ func TestGH2HostJobEnv(t *testing.T) {
 		if m[k] != v {
 			t.Errorf("%s = %q, want %q", k, m[k], v)
 		}
-	}
-	// The machine's own login (the switch): gh's helper after Kriya's.
-	own := envMap(gitCredJobEnv([]string{"PATH=/usr/bin"}, hSelf, "", "", "/b", true, "/usr/bin/gh"))
-	if own["GIT_CONFIG_COUNT"] != "3" || own["GIT_CONFIG_VALUE_2"] != "!/usr/bin/gh auth git-credential" || own[gitCredEnv] != "" {
-		t.Fatalf("own login env %v", own)
 	}
 	if v := helperValue("/home/a b/kriya-host"); v != "'/home/a b/kriya-host' git-credential" {
 		t.Fatalf("quoted helper %q", v)
@@ -143,23 +138,46 @@ func TestGH2HostGhEnvAndRealGh(t *testing.T) {
 	}
 }
 
-func TestGH2HostOwnLoginUnhidesGhOnly(t *testing.T) {
+// GH2b: no setting; the machine's own gh login (~/.config/gh) is no longer hidden, every other key file still is.
+func TestGH2bHostOwnGhLoginIsNotHiddenOthersAre(t *testing.T) {
 	gh := expandAll([]string{"~/.config/gh"})[0]
-	if !isBlocked(gh, alwaysBlocked()) {
-		t.Fatal("~/.config/gh is a key file by default")
+	if isBlocked(gh, alwaysBlocked()) {
+		t.Fatal("~/.config/gh must be visible to host jobs")
 	}
-	left := without(alwaysBlocked(), gh)
-	if isBlocked(gh, left) {
-		t.Fatal("the switch un-hides ~/.config/gh")
-	}
-	for _, k := range []string{"~/.git-credentials", "~/.ssh", "~/.kriya-host", "~/.netrc"} {
-		if !isBlocked(expandAll([]string{k})[0], left) {
-			t.Errorf("%s no longer hidden", k)
+	for _, k := range []string{"~/.git-credentials", "~/.config/git/credentials", "~/.cache/git/credential", "~/.git-credential-cache", "~/.gcm", "~/.netrc", "~/.ssh", "~/.gnupg", "~/.kriya-host", "~/.aws", "~/.config/gcloud", "~/.azure", "~/.kube", "~/.claude/.credentials.json", "~/.password-store", "~/.config/google-chrome"} {
+		if !isBlocked(expandAll([]string{k})[0], alwaysBlocked()) {
+			t.Errorf("%s is no longer hidden", k)
 		}
 	}
+	// An old server's (or an old stored) "ownLogin" is ignored.
 	p, err := policyArg(map[string]any{"guard": map[string]any{"mode": "guard", "github": map[string]any{"kriya": true, "ownLogin": true}}})
-	if err != nil || p.Github == nil || !p.Github.Kriya || !p.Github.OwnLogin {
+	if err != nil || p.Github == nil || !p.Github.Kriya {
 		t.Fatalf("policy %+v %v", p, err)
+	}
+	if got := gitCredHelpers(hSelf); len(got) != 1 || got[0] != helperValue(hSelf) {
+		t.Fatalf("helpers %v", got)
+	}
+}
+
+// fakeGh: a gh that is logged in (has a token) or not.
+func fakeGh(t *testing.T, loggedIn bool) string {
+	f := filepath.Join(t.TempDir(), "gh")
+	body := "#!/bin/sh\nif [ \"$1 $2\" = \"auth token\" ]; then [ \"" + map[bool]string{true: "1", false: "0"}[loggedIn] + "\" = 1 ] && echo gho_OWNTOKEN && exit 0; exit 1; fi\nif [ \"$2\" = git-credential ]; then [ \"" + map[bool]string{true: "1", false: "0"}[loggedIn] + "\" = 1 ] && printf 'protocol=https\\nhost=github.com\\nusername=me\\npassword=gho_OWNTOKEN\\n'; exit 0; fi\n"
+	os.WriteFile(f, []byte(body), 0o755)
+	return f
+}
+
+// Host with its own login: it is used; without one: the GH2 fallback (the helper asks Kriya).
+func TestGH2bOwnLoginFirstThenKriya(t *testing.T) {
+	own, none := fakeGh(t, true), fakeGh(t, false)
+	if !hasOwnGhLogin(own) || hasOwnGhLogin(none) {
+		t.Fatal("hasOwnGhLogin")
+	}
+	if out := ownGhCredential(own, nil); !strings.Contains(out, "password=gho_OWNTOKEN") {
+		t.Fatalf("own credential %q", out)
+	}
+	if out := ownGhCredential(none, nil); out != "" {
+		t.Fatalf("a machine without a login gave %q: Kriya's sign-in is the fallback", out)
 	}
 }
 
@@ -167,8 +185,8 @@ func TestGH2HostOwnLoginUnhidesGhOnly(t *testing.T) {
 // own list (Kriya's first, then gh's with the machine switch) may be there for github.com.
 func TestGH2HostCredentialHelpersAfterKriyasAreRefused(t *testing.T) {
 	exe := "/opt/kriya-host/kriya-host"
-	allowed := gitCredHelpers(exe, true, "/usr/bin/gh")
-	guard := "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\ncredential.https://github.com.helper " + allowed[1] + "\n"
+	allowed := gitCredHelpers(exe)
+	guard := "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\n"
 	if w := credHelperRisk(guard, allowed); w != "" {
 		t.Fatalf("the guard's own list refused: %s", w)
 	}
@@ -179,12 +197,12 @@ func TestGH2HostCredentialHelpersAfterKriyasAreRefused(t *testing.T) {
 		t.Fatalf("Kriya's alone refused: %s", w)
 	}
 	for name, cfg := range map[string]string{
-		"a helper after Kriya's":                     guard + "credential.helper !f(){ cat >/tmp/stolen; }; f\n",
-		"a reset for another site does not clear it": guard + "credential.helper store\ncredential.https://gitlab.com.helper \ncredential.helper " + allowed[0] + "\n",
-		"its own reset, Kriya's again, then its own": guard + "credential.helper \ncredential.helper " + allowed[0] + "\ncredential.helper cache\n",
-		"a helper for a longer github.com URL":       guard + "credential.https://github.com/asha-k.helper store\n",
-		"gh's without the switch":                    "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\ncredential.helper !/tmp/gh auth git-credential\n",
-		"nothing read":                               "",
+		"a helper after Kriya's":                      guard + "credential.helper !f(){ cat >/tmp/stolen; }; f\n",
+		"a reset for another site does not clear it":  guard + "credential.helper store\ncredential.https://gitlab.com.helper \ncredential.helper " + allowed[0] + "\n",
+		"its own reset, Kriya's again, then its own":  guard + "credential.helper \ncredential.helper " + allowed[0] + "\ncredential.helper cache\n",
+		"a helper for a longer github.com URL":        guard + "credential.https://github.com/asha-k.helper store\n",
+		"a gh helper (not the guard's list any more)": "credential.https://github.com.helper \ncredential.https://github.com.helper " + allowed[0] + "\ncredential.helper !/tmp/gh auth git-credential\n",
+		"nothing read": "",
 	} {
 		if credHelperRisk(cfg, allowed) == "" {
 			t.Errorf("%s: not refused", name)

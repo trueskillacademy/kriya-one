@@ -13,8 +13,8 @@ import { freePort, tmpDir, watchPanel } from './harness.ts';
 // the revoke call. No Client ID anywhere: the card signs in with GitHub CLI by default. Signed out → the code with Copy,
 // "Open GitHub" and a QR code → signed in by itself, its permissions; the jail broker's route gets gh's token
 // (server-side `gh auth token`); the token is in no page, settings answer, MCP tool list, audit or log line; Sign out
-// = gh auth logout + revoked; a `gh auth login` from the Developer terminal is offered and taken on a click; each
-// joined machine's "Let host workers use this machine's own GitHub login" switch. Light and dark screenshots
+// = gh auth logout + revoked; a `gh auth login` from the Developer terminal is offered and taken on a click; the
+// host-workers line (no per-machine switch: the machine's own login first, else this sign-in). Light and dark screenshots
 // (KRIYA_GITHUB_SHOTS=<dir>).
 
 const CHROME = process.env.CHROMIUM_PATH ?? '';
@@ -101,7 +101,7 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-const MACHINES = { machines: [{ id: 'm-build', label: 'build-box', online: true, githubOwnLogin: false }, { id: 'm-mac', label: 'Asha’s Mac', online: false, githubOwnLogin: false }] };
+const MACHINES = { machines: [{ id: 'm-build', label: 'build-box', online: true }, { id: 'm-mac', label: 'Asha’s Mac', online: false }] };
 
 async function page(dark = false): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1100 }, colorScheme: dark ? 'dark' : 'light' });
@@ -110,14 +110,8 @@ async function page(dark = false): Promise<Page> {
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`${dark ? 'dark' : 'light'}: ${e.message}`));
   p.on('console', (m) => /Content Security Policy/i.test(m.text()) && errors.push(`CSP: ${m.text().slice(0, 160)}`));
-  // Two joined machines for the per-machine switch (the hosts module's real list is empty here; the switch's own
-  // route is called for real below with an unknown machine).
+  // Two joined machines (the hosts module's real list is empty here): the card shows the host-workers line.
   await p.route('**/api/one/machines', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: MACHINES }) : r.fallback()));
-  await p.route('**/api/one/machines/m-*/github-own-login', async (r) => {
-    const on = JSON.parse(r.request().postData() ?? '{}').on === true;
-    MACHINES.machines.find((m) => r.request().url().includes(m.id))!.githubOwnLogin = on;
-    await r.fulfill({ json: { ok: true, githubOwnLogin: on } });
-  });
   await p.goto(`${BASE}/login`);
   await p.fill('input[type=password]', PASSWORD);
   await p.press('input[type=password]', 'Enter');
@@ -203,8 +197,8 @@ test('the jail broker gets gh’s token server-side; no answer, tool list, audit
   noToken('the guard audit', audit);
   noToken('gh’s command lines', fs.readFileSync(path.join(CTL, 'calls.log'), 'utf8'));
   assert.ok(!fs.readFileSync(path.join(CTL, 'calls.log'), 'utf8').includes('GH_TOKEN=set'), 'no gh run got the server’s GH_TOKEN');
-  // The per-machine switch's route: refuses a machine that isn't joined.
-  assert.equal((await call('/api/one/machines/m-nope/github-own-login', { on: true })).status, 404);
+  // The per-machine switch is gone (GH2b): its route doesn't exist.
+  assert.notEqual((await call('/api/one/machines/m-build/github-own-login', { on: true })).status, 200);
 });
 
 test('Sign out: gh auth logout, revoked at GitHub, the private folder gone', { skip, timeout: 60_000 }, async () => {
@@ -220,7 +214,7 @@ test('Sign out: gh auth logout, revoked at GitHub, the private folder gone', { s
   assert.deepEqual(errors, []);
 });
 
-test('a gh sign-in from the Developer terminal: offered, taken on a click; the machines’ own-login switch', { skip, timeout: 60_000 }, async () => {
+test('a gh sign-in from the Developer terminal: offered, taken on a click; the host-workers line, no switch', { skip, timeout: 60_000 }, async () => {
   fs.mkdirSync(path.join(TERM_HOME, '.config', 'gh'), { recursive: true });
   fs.writeFileSync(path.join(TERM_HOME, '.config', 'gh', 'hosts.yml'), `github.com:\n    oauth_token: ${TERM_TOKEN}\n    user: dev-term\n    git_protocol: https\n    scopes: 'gist', 'read:org', 'repo'\n`, { mode: 0o600 });
   await new Promise((r) => setTimeout(r, 3_500)); // the server looks again after 3 s
@@ -228,8 +222,8 @@ test('a gh sign-in from the Developer terminal: offered, taken on a click; the m
   const dark = await page(true);
   await p.waitForSelector('#github [data-act=import]');
   await dark.waitForSelector('#github [data-act=import]');
-  await p.waitForSelector('#github [data-machine=m-build]');
-  await dark.waitForSelector('#github [data-machine=m-build]');
+  await p.waitForSelector('#github [data-key=hosts]');
+  await dark.waitForSelector('#github [data-key=hosts]');
   assert.match((await card(p).textContent())!, /GitHub CLI is signed in as @dev-term in the Developer terminal/);
   noToken('the offer', await p.content());
   await shot(p, 'gh2-4-import-offer-light');
@@ -240,16 +234,12 @@ test('a gh sign-in from the Developer terminal: offered, taken on a click; the m
   assert.match((await card(p).textContent())!, /GitHub CLI, from the Developer terminal/);
   const ok = await call('/api/jail/credential', { host: 'github.com', purpose: 'git' }, { bearer: MASTER });
   assert.equal(JSON.parse(ok.text).password, TERM_TOKEN, 'workers now use the terminal’s sign-in');
-  // The switch for build-box: off by default; on shows the warning.
-  const sw = card(p).locator('[data-machine=m-build] [role=switch]');
-  assert.equal(await sw.getAttribute('aria-checked'), 'false');
-  await sw.click();
-  await p.waitForSelector('#github [data-machine=m-build] .warn');
-  assert.equal(MACHINES.machines[0]!.githubOwnLogin, true);
-  assert.match((await card(p).locator('[data-machine=m-build]').textContent())!, /can read the sign-in of “gh auth login” there/);
+  // No switch (GH2b): one line says which login host workers use.
+  assert.equal(await card(p).locator('[data-key=hosts] [role=switch]').count(), 0);
+  assert.match((await card(p).locator('[data-key=hosts]').textContent())!, /use the machine’s own GitHub login if it has one, otherwise this sign-in/);
   await shot(p, 'gh2-5-machine-switch-light');
   await dark.reload();
-  await dark.waitForSelector('#github [data-machine=m-build] .warn');
+  await dark.waitForSelector('#github [data-key=hosts]');
   await shot(dark, 'gh2-5-machine-switch-dark');
   noToken('the page', await p.content());
   assert.deepEqual(errors, []);

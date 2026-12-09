@@ -468,20 +468,6 @@ export async function guard(id: string, b: any) {
   }
 }
 
-/** GH2: "Let host workers use this machine's own GitHub login" (Settings → Accounts → GitHub; off by default). */
-export async function setGithubOwnLogin(id: string, on: unknown) {
-  const m = await need();
-  const j = m.hostlink.find(id);
-  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
-  if (typeof on !== 'boolean') throw new OneHostsError('on is true or false', 400);
-  try {
-    const r = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { githubOwnLogin: on });
-    return { ok: true, id: r.id, githubOwnLogin: r.githubOwnLogin === true };
-  } catch (e) {
-    apiError(e);
-  }
-}
-
 /**
  * GH2 · part 3: a host worker's git or gh asks for Kriya's GitHub sign-in (POST /host/git-credential, with its
  * machine's key; host/gitcred.go checked who is asking there). Kriya checks again: a host worker of THAT machine, still

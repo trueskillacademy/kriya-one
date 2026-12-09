@@ -121,9 +121,10 @@ test('signed out: nothing (404), and the token is nowhere in the audit, the log 
   assert.match(String(r.body.error), /not signed in/);
 });
 
-test('the job’s guard policy carries "github": Kriya’s helper always, the machine’s own login only when switched on', () => {
+test('the job’s guard policy carries "github": Kriya’s helper always, the machine’s own login is used first by Kriya Host, no setting (GH2b)', () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'hosts', 'hostworkers.ts'), 'utf8');
-  assert.match(src, /github: \{ kriya: true, \.\.\.\(jm\.githubOwnLogin \? \{ ownLogin: true \} : \{\}\) \}/);
+  assert.match(src, /github: \{ kriya: true \}/);
+  assert.doesNotMatch(src, /githubOwnLogin|ownLogin/, 'the per-machine switch is gone');
   const link = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'hosts', 'hostlink.ts'), 'utf8');
   assert.match(link, /p === '\/host\/git-credential' && method === 'POST'/);
   assert.match(link, /machineForKey\(req\.headers\.authorization/, 'the machine’s key, nothing else');
