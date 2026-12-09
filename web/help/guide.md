@@ -602,11 +602,15 @@ never replaces the text there. Sending, paying, installing or deleting asks you 
 
 ### Open Kriya from other devices
 
-Settings → Devices → **Open Kriya from other devices** (it was “Other devices (HTTPS)”). On this computer,
-http://localhost and the port always works. Your phone or another computer need a secure (HTTPS) address: choose
-**Only this computer** (the default), **My devices, through Tailscale**, **My home or office network (own
-certificate)** (each device trusts it once) or **Anywhere, with my own domain** (Let's Encrypt through Cloudflare
-DNS).
+Settings → Devices → **Open Kriya from other devices**: press **Turn on phone access** (no Terminal when Kriya Host
+is joined — checks Tailscale, guides you through the one-time **MagicDNS** and **Enable HTTPS** switches in Tailscale
+DNS settings, and shows your private HTTPS link and a QR code), or run
+`curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <instance> --https tailscale` (keeps your settings,
+sign-in and chats). You can also click **Turn on phone access** in the **Kriya One Server** desktop control app.
+
+On this computer, http://localhost and the port always works. Other modes on the card: **Only this computer** (the
+default), **My home or office network (own certificate)** (each device trusts it once), or **Anywhere, with my own
+domain** (Let's Encrypt through Cloudflare DNS).
 
 ### Telegram
 

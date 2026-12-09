@@ -119,6 +119,8 @@ a { color: var(--primary); }
       <button data-act="restart">Restart</button>
       <button data-act="update">Update</button>
       <button data-act="check">Check for an update</button>
+      <button data-act="phone-on">Turn on phone access</button>
+      <button data-act="phone-off">Turn off phone access</button>
     </div>
     <div class="job" id="job" hidden>
       <div class="head"><span class="spin" id="spin"></span><span id="jobtitle"></span></div>
@@ -162,7 +164,7 @@ a { color: var(--primary); }
 'use strict';
 const $ = (id) => document.getElementById(id);
 const ENGINES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', local: 'Local model' };
-const LABELS = { open: 'Opening Kriya One', start: 'Starting', stop: 'Stopping', restart: 'Restarting', update: 'Updating', check: 'Checking for an update', rollback: 'Rolling back', uninstall: 'Uninstalling', port: 'Changing the port', image: 'Changing the image' };
+const LABELS = { open: 'Opening Kriya One', start: 'Starting', stop: 'Stopping', restart: 'Restarting', update: 'Updating', check: 'Checking for an update', 'phone-on': 'Turning on phone access', 'phone-off': 'Turning off phone access', rollback: 'Rolling back', uninstall: 'Uninstalling', port: 'Changing the port', image: 'Changing the image' };
 let S = null, job = null, from = 0;
 const post = (body) => fetch('api/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kriya-Panel': '1' }, body: JSON.stringify(body) }).then(async (r) => ({ ok: r.ok, j: await r.json().catch(() => ({})) }));
 

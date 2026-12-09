@@ -116,3 +116,20 @@ test('the default port: 8810 held only on another address is still free for a 12
   if (/port 8810\/8910 is taken/.test(r.out)) assert.doesNotMatch(r.out, /socat/, r.out);
   else assert.equal(r.code, 0, r.out);
 });
+
+test('OD1: port taken by Colima ssh forward of an existing Kriya One names that Kriya One (and its display name)', async () => {
+  const p = await installerPort();
+  const h = home();
+  // Existing instance "assistant" (display name GIN in one.json, default KRIYA_ONE_DISPLAY_NAME empty).
+  const first = run(h, ['--yes', '--no-open', '--name', 'assistant', '--port', String(p)]);
+  assert.equal(first.code, 0, first.out);
+  const oneDir = path.join(h, 'Kriya', 'assistant', 'data', '.one');
+  fs.mkdirSync(oneDir, { recursive: true });
+  fs.writeFileSync(path.join(oneDir, 'one.json'), JSON.stringify({ name: 'GIN' }));
+  // Colima forwards container ports over ssh on 127.0.0.1:<port>.
+  listen(h, [line(`127.0.0.1:${p}`, 'ssh')]);
+  const second = run(h, ['--yes', '--no-open', '--name', 'gin', '--port', String(p)]);
+  assert.notEqual(second.code, 0, second.out);
+  assert.match(second.out, new RegExp(`port ${p} is taken on 127\\.0\\.0\\.1 by your existing Kriya One 'assistant' \\(GIN\\)`), second.out);
+  assert.match(second.out, /--name assistant/, second.out);
+});

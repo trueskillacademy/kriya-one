@@ -144,6 +144,22 @@ test('server: the highlight per user in state/help-seen.json, and help_lookup', 
   assert.equal(toc.steps.length, 10);
   assert.ok(toc.guide.some((g: any) => g.link === '/help#memory'));
   assert.match(help.helpSection(), /help_lookup/);
+  // OD1: the assistant knows its own instance name (never display name, never repo paths) and the real phone-access command.
+  const prevName = process.env.KRIYA_ONE_NAME;
+  process.env.KRIYA_ONE_NAME = 'assistant';
+  const hs = help.helpSection();
+  assert.match(hs, /--name assistant/);
+  assert.match(hs, /curl -fsSL https:\/\/getkriya\.in\/install\.sh \| sh -s -- --name assistant --https tailscale/);
+  assert.doesNotMatch(hs, /deploy\/one\/reach\.sh/);
+  process.env.KRIYA_ONE_NAME = 'work';
+  assert.match(help.helpSection(), /curl -fsSL https:\/\/getkriya\.in\/install\.sh \| sh -s -- --name work --https tailscale/);
+  const phoneHelp = help.lookup('open kriya from my phone tailscale') as any;
+  assert.ok(phoneHelp.results.length >= 1, 'finds Open Kriya from other devices');
+  const joined = phoneHelp.results.map((x: any) => `${x.title} ${x.excerpt}`).join('\n');
+  assert.match(joined, /--name work --https tailscale|Turn on phone access/);
+  assert.doesNotMatch(joined, /deploy\/one\/reach\.sh/);
+  if (prevName === undefined) delete process.env.KRIYA_ONE_NAME;
+  else process.env.KRIYA_ONE_NAME = prevName;
 });
 
 test('the UI and docs match what Kriya One does (found while writing the help)', () => {

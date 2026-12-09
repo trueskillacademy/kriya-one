@@ -53,6 +53,8 @@ var actions = map[string][]string{
 	"config":    {"config"},
 	"services":  {"services", "list"},
 	"voice":     {"voice"},
+	"phone-on":  {"https", "on"},
+	"phone-off": {"https", "off"},
 }
 
 var (
