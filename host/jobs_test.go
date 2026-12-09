@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,38 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	// Never the suite again from a child (reexec_guard_test.go: the fork storm of 9 Dec 2026).
+	if why := reexecRefusal(os.Args[1:], os.Getenv(testSuiteEnv)); why != "" {
+		fmt.Fprintln(os.Stderr, "kriya-host test binary: "+why)
+		os.Exit(reexecRefused)
+	}
+	os.Setenv(testSuiteEnv, strconv.Itoa(os.Getpid()))
 	os.Exit(m.Run())
+}
+
+// testSuiteEnv marks the processes the suite starts (they inherit it): one of them may run a test only when told
+// which (-test.run, desk_test.go's helper process), never the whole suite.
+const testSuiteEnv = "KRIYA_HOST_TEST_SUITE"
+
+// reexecRefused: the exit code of a refused re-execution.
+const reexecRefused = 97
+
+// reexecRefusal: why this process must not run the suite ("" : it may). A first argument that is not a flag is a role
+// TestMain doesn't know (kriya-host's "run", "phone-bridge", … started by the code under test): m.Run() would ignore
+// it and run every test, which starts the same children again.
+func reexecRefusal(args []string, marker string) string {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return fmt.Sprintf("started as %q, a role TestMain doesn't know: refusing to run the test suite (it would start this again)", args[0])
+	}
+	if marker == "" {
+		return ""
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-test.run") || strings.HasPrefix(a, "--test.run") {
+			return ""
+		}
+	}
+	return "started by the test suite (pid " + marker + ") without -test.run: refusing to run the test suite inside itself"
 }
 
 func fakeClaude() {

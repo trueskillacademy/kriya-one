@@ -142,19 +142,28 @@ func newKHSandbox(t *testing.T) *khSandbox {
 	}
 	w := t.TempDir()
 	s := &khSandbox{t: t, home: filepath.Join(w, "home"), xdg: filepath.Join(w, "xdg"), log: filepath.Join(w, "systemctl.log")}
-	bin := filepath.Join(w, "bin")
-	for _, d := range []string{s.home, s.xdg, bin} {
+	// The fakes in ~/.local/bin too: kriya-host's setPath puts that first, before /usr/bin (whose real systemctl, with
+	// no bus here, made installService start `<test binary> run` in the background: the fork storm of 9 Dec 2026).
+	bin, local := filepath.Join(w, "bin"), filepath.Join(s.home, ".local", "bin")
+	for _, d := range []string{s.home, s.xdg, bin, local} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fake := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >> '" + s.log + "'\n[ \"$(basename \"$0\")\" = loginctl ] && echo Linger=yes\nexit 0\n"
 	for _, n := range []string{"systemctl", "loginctl"} {
-		if err := os.WriteFile(filepath.Join(bin, n), []byte(fake), 0o755); err != nil {
-			t.Fatal(err)
+		for _, d := range []string{bin, local} {
+			if err := os.WriteFile(filepath.Join(d, n), []byte(fake), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	t.Setenv("PATH", bin) // run() hands the child processes this PATH: the fakes only
+	// Not the Kriya Host this test runs under (a host worker has KRIYA_HOST_HOME): systemdUnit() here reads them.
+	for _, k := range []string{"KRIYA_HOST_HOME", "KRIYA_HOST_UNIT"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
 	return s
 }
 
@@ -194,6 +203,21 @@ func (s *khSandbox) kh(env []string, args ...string) (string, int) {
 		s.t.Fatal(err)
 	}
 	return string(out), code
+}
+
+// The sandbox's fakes are what kriya-host runs, never the machine's own systemctl: kriya-host puts the system folders
+// on PATH before the given one (setPath), so on a machine with systemd the real systemctl answered (no bus there),
+// installService fell back to starting `<test binary> run` detached, and that ran the whole suite again (9 Dec 2026).
+func TestKHSandboxNeverReachesTheRealServiceManager(t *testing.T) {
+	s := newKHSandbox(t)
+	s.joined(filepath.Join(s.home, ".kriya-host"))
+	out, code := s.kh(nil, "start")
+	if code != 0 || strings.Contains(out, "in the background") || strings.Contains(out, "is not available") {
+		t.Fatalf("start: %d\n%s", code, out)
+	}
+	if c := s.calls(); !strings.Contains(c, "systemctl --user daemon-reload") || !strings.Contains(c, "systemctl --user restart kriya-host.service") {
+		t.Fatalf("the fake systemctl was not the one asked:\n%s", c)
+	}
 }
 
 // stubJoin: a launchpad that answers /host/join; how many joins it saw.
