@@ -187,25 +187,32 @@ describe('key-capturing surfaces protect Terminal, Agent console, VS Code and da
         assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.devterm-screen')), true, 'focus stays inside xterm after echo ok + Enter');
         assert.equal(await page.locator('.devterm-screen').getAttribute('data-kriya-keys'), 'capture', 'devterm screen carries data-kriya-keys="capture"');
 
-        // 2. Tab completion inside bash (create a unique file and complete its name with Tab)
+        // 2. Explicit Tab completion inside bash (create a unique file, type prefix, press Tab, verify bash expanded it BEFORE Enter)
         await page.keyboard.type('touch kriya_tab_complete_7319');
         await page.keyboard.press('Enter');
         await sleep(300);
         await page.keyboard.type('ls kriya_tab_comp');
         await page.keyboard.press('Tab');
-        await sleep(450);
+        await until('bash Tab-completed filename on the command line before Enter', async () => /ls kriya_tab_complete_7319/.test(await rowsText()), 5_000);
+        await sleep(300);
         assert.equal(await voiceState(page), 'idle', 'Tab in Terminal must NOT start voice recording');
         assert.equal(await takes(page), 0, 'Tab in Terminal must trigger 0 voice takes');
         await page.keyboard.press('Enter');
-        await until('Tab-completed filename in xterm', async () => (await rowsText()).includes('kriya_tab_complete_7319'), 5_000);
-        await sleep(350);
+        await until('ls output line in xterm', async () => /^kriya_tab_complete_7319$/m.test(await rowsText()), 5_000);
+        await sleep(300);
         assert.equal(await voiceState(page), 'idle', 'voice stays idle after Tab + Enter');
         assert.equal(await takes(page), 0, 'still 0 voice takes');
 
+        // Visible escape hint shows while Terminal has focus.
+        const exitBtn = page.locator('[data-kriya-keys-exit="devterm"]');
+        await exitBtn.waitFor();
+        assert.match((await exitBtn.innerText()).trim(), /Exit terminal keys[\s\S]*Ctrl\+Shift\+Esc/);
+        assert.equal(await exitBtn.getAttribute('aria-pressed'), 'true');
+
         await shot(page, `devterm-keys-${scheme}.png`);
 
-        // 3. Other global shortcuts: F8, Shift+F8, PageUp, PageDown, Ctrl+ArrowLeft/Right, Alt+R, plain r
-        for (const key of ['F8', 'Shift+F8', 'PageUp', 'PageDown', 'Control+ArrowLeft', 'Control+ArrowRight', 'Alt+r', 'r']) {
+        // 3. Other global shortcuts: Esc, F8, Shift+F8, F11, PageUp, PageDown, Ctrl+ArrowLeft/Right, Alt+R, plain r
+        for (const key of ['Escape', 'F8', 'Shift+F8', 'F11', 'PageUp', 'PageDown', 'Control+ArrowLeft', 'Control+ArrowRight', 'Alt+r', 'r']) {
           await page.keyboard.press(key);
         }
         await sleep(450);
@@ -245,10 +252,29 @@ describe('key-capturing surfaces protect Terminal, Agent console, VS Code and da
         assert.equal(await currentView(page), 'devterm', 'Kriya Host clicker must NOT close/leave Terminal');
         assert.equal(await reviewing(page), false, 'Kriya Host clicker must NOT enter review mode from Terminal');
 
-        // 6. Outside the Terminal (focus on chat pane), global shortcuts still work as expected.
+        // 6. Escape hatch 1: Ctrl+Shift+Esc leaves terminal key capture and immediately restores Kriya shortcuts (Tab talks again).
+        await page.keyboard.press('Control+Shift+Escape');
+        await until('Ctrl+Shift+Esc moves focus to Exit button', () => page.evaluate(() => document.activeElement?.getAttribute('data-kriya-keys-exit') === 'devterm'));
+        assert.equal(await exitBtn.getAttribute('aria-pressed'), 'false');
+        assert.match((await exitBtn.innerText()).trim(), /Kriya shortcuts on/);
+        await page.keyboard.press('F8');
+        await until('F8 talks after Ctrl+Shift+Esc', async () => (await voiceState(page)) === 'rec');
+        await settle(page);
+
+        // Clicking the pill returns focus to xterm; clicking Exit terminal keys gives keys back cleanly (no bounce back).
+        await exitBtn.click();
+        await until('focus back inside Terminal', () => page.evaluate(() => !!document.activeElement?.closest('.devterm-screen')));
+        assert.equal(await exitBtn.getAttribute('aria-pressed'), 'true');
+        await exitBtn.click();
+        await until('clicking Exit terminal keys leaves Terminal', () => page.evaluate(() => !document.activeElement?.closest('.devterm-screen')));
+        assert.equal(await exitBtn.getAttribute('aria-pressed'), 'false');
+
+        // 7. Escape hatch 2: clicking outside (chat pane) gives keys back to Kriya.
+        await page.locator('.devterm-screen .xterm').click();
+        await until('focus in xterm again', () => page.evaluate(() => !!document.activeElement?.closest('.devterm-screen')));
         await page.locator('#messages').click({ position: { x: 10, y: 10 } });
         await page.keyboard.press('F8');
-        await until('F8 still starts voice outside Terminal', async () => (await voiceState(page)) === 'rec');
+        await until('F8 still starts voice after clicking outside Terminal', async () => (await voiceState(page)) === 'rec');
         await settle(page);
 
         await page.locator('[data-devterm="end"]').click();
@@ -287,8 +313,10 @@ describe('key-capturing surfaces protect Terminal, Agent console, VS Code and da
       assert.equal(await voiceState(page), 'idle', 'Tab from Agent console must NOT start voice');
       assert.equal(await takes(page), 0);
 
-      // Refocus Agent console: host clicker also does not steal the view.
+      // Refocus Agent console: host clicker also does not steal the view; Ctrl+Shift+Esc exits console keys.
       await term.focus();
+      const consoleExit = page.locator('[data-kriya-keys-exit="console"]');
+      assert.match((await consoleExit.innerText()).trim(), /Exit console keys/);
       await page.evaluate(async () => {
         const c = await import('/ui/clicker.js' as any);
         c.clickerFromHost({ type: 'action', action: 'talk', code: 'BTN_LEFT', id: 'hc-1' }, { machine: 'desk', label: 'Desk', mine: true });
@@ -298,6 +326,9 @@ describe('key-capturing surfaces protect Terminal, Agent console, VS Code and da
       await sleep(450);
       assert.equal(await voiceState(page), 'idle');
       assert.equal(await currentView(page), 'console');
+      await page.keyboard.press('Control+Shift+Escape');
+      await until('Ctrl+Shift+Esc leaves Agent console', () => page.evaluate(() => document.activeElement?.getAttribute('data-kriya-keys-exit') === 'console'));
+      assert.match((await consoleExit.innerText()).trim(), /Kriya shortcuts on/);
     } finally {
       await ctx.close();
     }

@@ -22,7 +22,7 @@
 //     most, with "Don't show again"; never on a phone or a touch screen. One take counts once.
 import * as SM from './shortcuts-map.js';
 import { setKeyboardHook, clickerKeysAnnounce, clickerTakesKey, isClickerKeyboardKey } from './clicker.js';
-import { activeTarget, keyCaptured } from './keycapture.js';
+import { activeTarget, exitKeyCapture, isKeyCaptureExit, keyCaptured } from './keycapture.js';
 import { panelShown } from './onscreen.js';
 import { panelFetch, trusted } from './panelauth.js';
 import { onVoice, voice } from './voice.js';
@@ -131,8 +131,17 @@ function handle(e, fromCanvas = false) {
     if (!e.repeat) recorder(e);
     return true;
   }
-  // Key-capturing surfaces (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]) own every key.
-  if (!fromCanvas && keyCaptured(e.target)) return false;
+  // Key-capturing surfaces (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]) own every key, except
+  // Ctrl + Shift + Esc which hands focus and shortcuts back to Kriya.
+  if (!fromCanvas && keyCaptured(e.target)) {
+    if (isKeyCaptureExit(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation?.();
+      if (!e.repeat) exitKeyCapture(e.target);
+      return true;
+    }
+    return false;
+  }
   const action = SM.actionFor(map, e);
   if (!action) {
     // The clicker's keyboard key (F8) when this table gave it to nothing: it does nothing.

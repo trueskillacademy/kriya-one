@@ -186,7 +186,13 @@
   const control = (a) => !!a && (/^(BUTTON|INPUT|SUMMARY|AUDIO|VIDEO)$/.test(a.tagName) || (a.tagName === 'A' && a.hasAttribute('href')) || /^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|checkbox|radio|option|switch|treeitem)$/.test(a.getAttribute('role') || ''));
   function clickerKey(e) {
     if (!e.isTrusted || !e.key) return;
-    if (e.type === 'keydown' && (keyCaptured(e.target) || keyCaptured(focused()))) return;
+    if (e.type === 'keydown' && (keyCaptured(e.target) || keyCaptured(focused()))) {
+      if (e.key === 'Escape' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (!e.repeat) window.parent.postMessage({ upa: 'keys-exit' }, '*');
+      }
+      return;
+    }
     if ((e.ctrlKey || e.altKey || e.metaKey) && e.type === 'keydown') {
       if (e.isComposing || !comboHit(e) || typing(focused())) return;
       e.preventDefault();

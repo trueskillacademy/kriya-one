@@ -246,6 +246,9 @@ function renderItem(item) {
           item.versions.map((v) => h('option', { value: v.n, selected: v.n === item.current }, `v${v.n}${v.note ? ` · ${v.note}` : ''}`)))
       : null,
     pointButton(),
+    item.kind === 'tool' && item.tool === 'vscode'
+      ? h('button', { type: 'button', class: 'ghost small keys-exit keys-exit-frame', 'data-kriya-keys-exit': 'vscode', title: 'While focused in VS Code, all keys go to the editor. Click here or anywhere outside VS Code to use Kriya shortcuts again.', onclick: (e) => e.currentTarget.focus({ preventScroll: true }) }, 'Exit editor keys')
+      : null,
     itemActions ? itemActions(item) : null,
     blocked ? null : h('button', { class: 'ghost icon-btn', title: 'Reload', 'aria-label': 'Reload', onclick: () => loadFrame(frame.el, url) }, icon('refresh-cw')),
     item.kind === 'url' ? h('button', { class: 'ghost icon-btn', title: 'Show in the live browser (when the page stays blank or breaks here)', 'aria-label': 'Show in the live browser', onclick: () => askLiveView(item, url, blocked) }, icon('monitor')) : null,

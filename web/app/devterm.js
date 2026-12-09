@@ -64,9 +64,49 @@ async function start() {
   const status = h('span', { class: 'small muted devterm-status', role: 'status' }, 'Connecting…');
   const box = h('div', { class: 'devterm-screen', 'data-kriya-keys': 'capture' });
   box.addEventListener('pointerdown', (e) => e.target === box && view?.term?.focus());
+  let exitedOnDown = false;
+  const keysBtn = h('button', {
+    type: 'button',
+    class: 'ghost small keys-exit',
+    'data-kriya-keys-exit': 'devterm',
+    'aria-pressed': 'false',
+    onclick: () => {
+      if (exitedOnDown) return void (exitedOnDown = false);
+      if (box.contains(document.activeElement)) {
+        keysBtn.focus({ preventScroll: true });
+        syncKeys();
+      } else {
+        view?.term?.focus();
+      }
+    },
+  });
+  const syncKeys = () => {
+    const inside = box.contains(document.activeElement);
+    keysBtn.classList.toggle('on', inside);
+    keysBtn.setAttribute('aria-pressed', String(inside));
+    keysBtn.title = inside
+      ? 'All keys (Tab, Enter, Esc…) go to the terminal. Click here, click outside, or press Ctrl+Shift+Esc to use Kriya shortcuts again.'
+      : 'Kriya shortcuts are active. Click here or inside the terminal to type in the shell.';
+    keysBtn.replaceChildren(
+      inside ? 'Exit terminal keys' : 'Kriya shortcuts on',
+      inside ? h('kbd', { class: 'k-kbd' }, 'Ctrl+Shift+Esc') : null,
+    );
+  };
+  box.addEventListener('focusin', () => queueMicrotask(syncKeys));
+  box.addEventListener('focusout', () => queueMicrotask(syncKeys));
+  // Clicking the button while xterm is focused fires pointerdown/blur before click: exit on pointerdown and swallow the follow-up click.
+  keysBtn.addEventListener('pointerdown', (e) => {
+    exitedOnDown = box.contains(document.activeElement);
+    if (exitedOnDown) {
+      e.preventDefault();
+      keysBtn.focus({ preventScroll: true });
+      syncKeys();
+    }
+  });
+  syncKeys();
   const end = h('button', { type: 'button', class: 'ghost small', 'data-devterm': 'end', onclick: () => view?.ws?.close() }, 'End session');
   const el = h('div', { class: 'view devterm-wrap' },
-    h('div', { class: 'devterm-bar' }, h('b', {}, icon('terminal'), ' Terminal'), h('span', { class: 'small muted' }, 'not limited by the command jail'), status, end),
+    h('div', { class: 'devterm-bar' }, h('b', {}, icon('terminal'), ' Terminal'), h('span', { class: 'small muted' }, 'not limited by the command jail'), keysBtn, status, end),
     box);
   view = { el, term: null, ws: null, status, ended: false };
   $body.replaceChildren(el);

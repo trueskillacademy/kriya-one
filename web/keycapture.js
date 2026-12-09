@@ -32,3 +32,24 @@ export function keyCaptured(target = null, doc = typeof document === 'undefined'
   if (target && isKeyCaptured(target)) return true;
   return isKeyCaptured(activeTarget(doc));
 }
+
+/** Keyboard escape out of a key-capturing surface: Ctrl + Shift + Esc (no Alt / Meta). */
+export const isKeyCaptureExit = (e) => !!e && e.type === 'keydown' && e.key === 'Escape' && !!e.ctrlKey && !!e.shiftKey && !e.altKey && !e.metaKey;
+
+/**
+ * Release keyboard focus from a key-capturing surface back to Kriya so shortcuts (Tab, F8, clicker …) work again.
+ * Prefers the surface's own [data-kriya-keys-exit] button (visible focus feedback), else #btn-talk, else blur.
+ */
+export function exitKeyCapture(target = null, doc = typeof document === 'undefined' ? null : document) {
+  const active = activeTarget(doc);
+  const el = (target && isKeyCaptured(target) ? target : active) ?? null;
+  const view = el?.closest?.('.view, #canvas-body');
+  const exitBtn = view?.querySelector?.('[data-kriya-keys-exit]') ?? doc?.querySelector?.('[data-kriya-keys-exit]');
+  if (exitBtn && typeof exitBtn.focus === 'function') {
+    exitBtn.focus({ preventScroll: true });
+    return true;
+  }
+  if (active && typeof active.blur === 'function') active.blur();
+  doc?.getElementById?.('btn-talk')?.focus?.({ preventScroll: true });
+  return true;
+}

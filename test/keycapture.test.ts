@@ -68,4 +68,29 @@ describe('web/keycapture.js', () => {
     assert.equal(KC.keyCaptured(plain, { activeElement: cap }), true);
     assert.equal(KC.keyCaptured(plain, { activeElement: plain }), false);
   });
+
+  test('isKeyCaptureExit matches Ctrl+Shift+Esc only (no Alt/Meta, not plain Esc)', () => {
+    assert.equal(KC.isKeyCaptureExit({ type: 'keydown', key: 'Escape', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false }), true);
+    assert.equal(KC.isKeyCaptureExit({ type: 'keydown', key: 'Escape', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false }), false);
+    assert.equal(KC.isKeyCaptureExit({ type: 'keydown', key: 'Escape', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false }), false);
+    assert.equal(KC.isKeyCaptureExit({ type: 'keydown', key: 'Escape', ctrlKey: true, shiftKey: true, altKey: true, metaKey: false }), false);
+    assert.equal(KC.isKeyCaptureExit({ type: 'keyup', key: 'Escape', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false }), false);
+  });
+
+  test('exitKeyCapture focuses the paired [data-kriya-keys-exit] button when present, else blurs and focuses #btn-talk', () => {
+    let focusedExit = 0;
+    const exitBtn = { focus: () => focusedExit++ };
+    const view = { querySelector: (s: string) => (s === '[data-kriya-keys-exit]' ? exitBtn : null) };
+    const surface = { ...el({ attrs: { 'data-kriya-keys': 'capture' } }), closest: (s: string) => (s.includes('.view') ? view : surface) };
+    assert.equal(KC.exitKeyCapture(surface, { activeElement: surface }), true);
+    assert.equal(focusedExit, 1);
+
+    let blurred = 0;
+    let focusedTalk = 0;
+    const bare = { ...el({ attrs: { 'data-kriya-keys': 'capture' } }), blur: () => blurred++ };
+    const doc = { activeElement: bare, querySelector: () => null, getElementById: (id: string) => (id === 'btn-talk' ? { focus: () => focusedTalk++ } : null) };
+    assert.equal(KC.exitKeyCapture(bare, doc), true);
+    assert.equal(blurred, 1);
+    assert.equal(focusedTalk, 1);
+  });
 });

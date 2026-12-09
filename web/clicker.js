@@ -26,7 +26,7 @@
 // The map is kept in this browser.
 
 import { ACTION_IDS, boundKeys, cancelHintText, createGestures, layered, loadBindings, matchKey, matchMouse, resetBindings, saveBindings, SHARED_KEYS } from './clicker-map.js';
-import { keyCaptured } from './keycapture.js';
+import { exitKeyCapture, keyCaptured } from './keycapture.js';
 import { onScreen, panelShown } from './onscreen.js';
 import { isSpeaking, notePress, stopListening, stopSpeaking, voice } from './voice.js';
 import { panelFetch, trusted } from './panelauth.js';
@@ -309,6 +309,7 @@ export function initClicker(h) {
   const rate = createRate();
   window.addEventListener('message', (e) => {
     const t = e.data?.upa;
+    if (t === 'keys-exit') return void (focusedCanvasFrame(e) && exitKeyCapture());
     if (t === 'clicker-hello') return void (canvasFrameOf(e) && e.source.postMessage({ upa: 'clicker-keys', ...currentCanvasKeys() }, '*'));
     if (t !== 'clicker-key') return;
     const d = cleanKeyMsg(e.data);

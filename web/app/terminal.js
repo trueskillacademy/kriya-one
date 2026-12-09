@@ -47,11 +47,52 @@ function renderTerminal() {
   if (!view || view.tmux !== tmux) {
     view?.box.follow.destroy();
     const box = termBox('The assistant’s terminal (read-only)');
+    let exitedOnDown = false;
+    const keysBtn = h('button', {
+      type: 'button',
+      class: 'ghost small keys-exit',
+      'data-kriya-keys-exit': 'console',
+      'aria-pressed': 'false',
+      onclick: () => {
+        if (exitedOnDown) return void (exitedOnDown = false);
+        if (box.term === document.activeElement || box.term.contains(document.activeElement)) {
+          keysBtn.focus({ preventScroll: true });
+          syncKeys();
+        } else {
+          box.term.focus();
+        }
+      },
+    });
+    const syncKeys = () => {
+      const inside = box.term === document.activeElement || box.term.contains(document.activeElement);
+      keysBtn.classList.toggle('on', inside);
+      keysBtn.setAttribute('aria-pressed', String(inside));
+      keysBtn.title = inside
+        ? 'All keys go to the Agent console. Click here, click outside, or press Ctrl+Shift+Esc to use Kriya shortcuts again.'
+        : 'Kriya shortcuts are active. Click inside the console to scroll it with the keyboard.';
+      keysBtn.replaceChildren(
+        inside ? 'Exit console keys' : 'Kriya shortcuts on',
+        inside ? h('kbd', { class: 'k-kbd' }, 'Ctrl+Shift+Esc') : null,
+      );
+    };
+    box.term.addEventListener('focus', syncKeys);
+    box.term.addEventListener('blur', () => queueMicrotask(syncKeys));
+    keysBtn.addEventListener('pointerdown', (e) => {
+      exitedOnDown = box.term === document.activeElement || box.term.contains(document.activeElement);
+      if (exitedOnDown) {
+        e.preventDefault();
+        keysBtn.focus({ preventScroll: true });
+        syncKeys();
+      }
+    });
+    syncKeys();
     view = {
       tmux,
       box,
       el: h('div', { class: 'view term-wrap' },
-        h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+        h('div', { class: 'term-bar' },
+          h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+          keysBtn),
         box.el),
       poll: termPoller(box, async () => (await api('/api/master/screen').catch(() => null))?.screen ?? null, '(not running)'),
     };
