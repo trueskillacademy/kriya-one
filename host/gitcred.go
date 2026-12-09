@@ -305,6 +305,9 @@ func gitOp(chain []procView) string {
 		if filepath.Base(p.Exe) == "git" && len(p.Argv) > 1 {
 			for _, a := range p.Argv[1:] {
 				if !strings.HasPrefix(a, "-") && !strings.Contains(a, "=") {
+					if strings.HasPrefix(a, "remote-") {
+						break // `git remote-https`, between the transport and the command: look further up
+					}
 					switch a {
 					case "push", "fetch", "clone", "pull", "ls-remote", "remote", "submodule":
 						return a
