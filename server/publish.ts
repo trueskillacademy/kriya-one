@@ -1154,6 +1154,11 @@ export function acceptAppWizard(a: {
     chosen.publishable &&
     Boolean(projectId) &&
     (projectMode === 'create' || Boolean(a.create_site) || Boolean(a.enable_firestore) || Boolean(a.create_web_app) || Boolean(a.enable_auth));
+  const rawFirestoreLocation = String(a.firestore_location || 'asia-south1').trim().toLowerCase();
+  const safeFirestoreLocation = fb.validFirestoreLocation(rawFirestoreLocation) ? rawFirestoreLocation : 'asia-south1';
+  const validAuthProvider = (v: unknown): v is fb.AuthProviderName =>
+    v === 'email' || v === 'password' || v === 'email-password' || v === 'anonymous' || v === 'google';
+  const cleanAuthProviders = Array.isArray(a.auth_providers) ? a.auth_providers.filter(validAuthProvider) : [];
   const provisionIntent: ProvisionIntent | null = wantsProvision
     ? {
         projectMode,
@@ -1162,10 +1167,10 @@ export function acceptAppWizard(a: {
         siteId: siteId || projectId,
         createSite: projectMode === 'create' ? a.create_site !== false : Boolean(a.create_site),
         enableFirestore: a.enable_firestore !== undefined ? Boolean(a.enable_firestore) : projectMode === 'create' && isT2,
-        firestoreLocation: String(a.firestore_location || 'asia-south1').trim().toLowerCase(),
+        firestoreLocation: safeFirestoreLocation,
         createWebApp: a.create_web_app !== undefined ? Boolean(a.create_web_app) : projectMode === 'create' || isT2,
         enableAuth: a.enable_auth !== undefined ? Boolean(a.enable_auth) : projectMode === 'create' && isT2,
-        authProviders: Array.isArray(a.auth_providers) && a.auth_providers.length ? a.auth_providers : isT2 ? ['google'] : [],
+        authProviders: cleanAuthProviders.length ? cleanAuthProviders : isT2 ? ['google'] : [],
         status: 'pending',
       }
     : existing?.provisionIntent ?? null;
@@ -1799,6 +1804,13 @@ export async function requestProvision(
 
   const enableFirestore = Boolean(a.enable_firestore);
   const firestoreLocation = String(a.firestore_location || 'asia-south1').trim().toLowerCase();
+  if (enableFirestore && !fb.validFirestoreLocation(firestoreLocation)) {
+    throw new PublishError(`Invalid Firestore location "${firestoreLocation}": use a region ID such as "asia-south1" or "us-central1".`, 400);
+  }
+  const parent = a.parent !== undefined ? String(a.parent).trim() : undefined;
+  if (parent && !fb.validGcpParent(parent)) {
+    throw new PublishError(`Invalid GCP parent "${parent}": expected "organizations/<id>" or "folders/<id>".`, 400);
+  }
   const enableAuth = Boolean(a.enable_auth);
   const authProviders: fb.AuthProviderName[] =
     Array.isArray(a.auth_providers) && a.auth_providers.length
@@ -1821,7 +1833,7 @@ export async function requestProvision(
     createWebApp,
     enableAuth,
     authProviders,
-    ...(a.parent ? { parent: a.parent } : {}),
+    ...(parent ? { parent } : {}),
   };
 
   const workerLabel = callerWorkerId ? workerBridge.workerName(callerWorkerId) || callerWorkerId : null;
@@ -2034,6 +2046,17 @@ async function performProvision(spec: ProvisionSpec): Promise<ProvisionExecResul
       ...(fbErr?.suggestions ? { suggestions: fbErr.suggestions } : {}),
     };
   };
+
+  if (spec.createProject && sInit.provider.mode !== 'oauth') {
+    return failAt(
+      'create_project',
+      new PublishError(
+        'Creating a new Firebase / Google Cloud project requires Google OAuth ("Sign in with Google" in Settings → Accounts → Firebase / Google Cloud), not a single-project Service Account key. Sign in with Google or choose an existing project.',
+        403,
+        'SERVICE_ACCOUNT_ONLY',
+      ),
+    );
+  }
 
   let token: string;
   try {

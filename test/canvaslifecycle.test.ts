@@ -44,6 +44,8 @@ describe('CV2: pure classifier & legacy resolver', () => {
 
   test('classifies ephemeral reviews, diffs, scouts, drafts, previews, wizards, automations & files as temporary', () => {
     assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'New app: Calorie Counter' }).lifecycle, 'temporary');
+    assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'New app: Task Board' }).lifecycle, 'temporary');
+    assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'Daily Report App', hasAppJson: true }).lifecycle, 'permanent');
     assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'Morning Brief', source: '/agent/automations/a1/output' }).lifecycle, 'temporary');
     assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'Daily Digest', note: 'Morning · run r9812' }).lifecycle, 'temporary');
     assert.equal(classifyCanvasLifecycle({ kind: 'page', title: 'Receipt.pdf', isFile: true }).lifecycle, 'temporary');

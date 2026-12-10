@@ -866,4 +866,51 @@ describe('PUB-WIZ2 + Ashwin field fixes (2a default siteId, 2b auto-create folde
     const statusOk = (await callVerb('publish_status', { app_id: 'preview-err-app' }, masterCaller, 'mcp')) as any;
     assert.equal(statusOk.app.lastPreviewError, null, 'successful preview must clear lastPreviewError');
   });
+
+  test('audit hardening: invalid firestore_location and GCP parent rejected upfront before opening an approval card', async () => {
+    await signInOAuth();
+
+    await assert.rejects(
+      () =>
+        callVerb(
+          'publish_create_project',
+          { project_id: 'valid-proj-99', enable_firestore: true, firestore_location: '../bad-region!' },
+          masterCaller,
+          'mcp',
+        ),
+      /Invalid Firestore location/i,
+    );
+
+    await assert.rejects(
+      () =>
+        callVerb(
+          'publish_create_project',
+          { project_id: 'valid-proj-99', parent: 'projects/evil' },
+          masterCaller,
+          'mcp',
+        ),
+      /Invalid GCP parent/i,
+    );
+  });
+
+  test('audit hardening: CV2 + PUB-WIZ2 classify New App Wizard as temporary (even for "Task Board") and created workspace app with app.json as permanent', async () => {
+    await signInOAuth();
+    const wiz = await publish.openAppWizardWithCloud({
+      title: 'Task Board',
+      app_id: 'task-board-app',
+      description: 'Personal browser task board',
+    });
+    const wizItem = canvas.canvasView().items.find((i) => i.id === wiz.item_id);
+    assert.equal(wizItem?.lifecycle, 'temporary', 'New App Wizard must stay temporary even when app title contains "Task Board"');
+
+    const app = publish.acceptAppWizard({
+      app_id: 'task-board-app',
+      title: 'Task Board',
+      answers: { audience: 'only-me', data: 'browser', signIn: 'no', offlineKriya: false, device: 'computer' },
+      project_id: 'existing-proj-01',
+    });
+    fs.writeFileSync(path.join(app.folder, 'index.html'), '<!doctype html><h1>Task Board</h1>');
+    const shown = canvas.showPage({ title: 'Daily Report App', folder: app.folder });
+    assert.equal(shown.lifecycle, 'permanent', 'workspace folder with app.json must classify as permanent');
+  });
 });

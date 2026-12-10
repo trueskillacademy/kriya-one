@@ -78,14 +78,14 @@ export function classifyCanvasLifecycle(input: ClassifyInput): { lifecycle: Canv
     return { lifecycle: 'permanent', reason: 'Auto-detected tool app' };
   }
 
-  // 2. Built-in standing URL views (e.g. Task board).
-  if (url === '/ui/board.html' || /\btask\s+board\b/i.test(title)) {
-    return { lifecycle: 'permanent', reason: 'Auto-detected built-in Task board' };
-  }
-
-  // 3. New App Wizard (ephemeral setup card shown before building the actual app).
+  // 2. New App Wizard (ephemeral setup card shown before building the actual app — checked before built-in title cues like "Task board").
   if (/^new\s+app:\s*/i.test(title)) {
     return { lifecycle: 'temporary', reason: 'Auto-detected app setup wizard' };
+  }
+
+  // 3. Built-in standing URL views (e.g. Task board).
+  if (url === '/ui/board.html' || /\btask\s+board\b/i.test(title)) {
+    return { lifecycle: 'permanent', reason: 'Auto-detected built-in Task board' };
   }
 
   // 4. Automation run outputs (always ephemeral snapshots unless the user pins them).

@@ -155,10 +155,11 @@ export function showPage(a: ShowArgs) {
       const src = path.resolve(a.file);
       if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CanvasError(`no such file: ${src}`);
       const base = path.basename(src);
-      fs.copyFileSync(src, path.join(dir, base));
+      const dest = path.join(dir, base);
+      fs.copyFileSync(src, dest);
       // CV-MD1: browsers download text/markdown (leaving the canvas iframe blank); render .md/.markdown through the same pipeline as `markdown`.
       if (MARKDOWN_FILE.test(base)) {
-        fs.writeFileSync(path.join(dir, 'index.html'), renderMarkdownPage(a.title || base, fs.readFileSync(src, 'utf8')));
+        fs.writeFileSync(path.join(dir, 'index.html'), renderMarkdownPage(a.title || base, fs.readFileSync(dest, 'utf8')));
         v.entry = 'index.html';
       } else {
         v.entry = base;

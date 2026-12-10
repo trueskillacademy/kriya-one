@@ -685,6 +685,16 @@ const TOS_RE = /terms of service|accept.*terms|\btos\b|terms_not_accepted|fireba
 const QUOTA_RE = /quota|project limit|limit exceeded|too many projects|billing.*quota|exceeded.*projects/i;
 const ALREADY_EXISTS_RE = /already exists|already_exists|already has firebase|already initialized|in use|requested entity already exists/i;
 const LOCATION_ID_RE = /^[a-z][a-z0-9-]{2,31}$/;
+const GCP_PARENT_RE = /^(?:organizations|folders)\/[0-9]{1,32}$/;
+const SAFE_OP_PATH_RE = /^[A-Za-z0-9_./:()-]+$/;
+
+export function validFirestoreLocation(id: string): boolean {
+  return LOCATION_ID_RE.test(id);
+}
+
+export function validGcpParent(parent: string): boolean {
+  return GCP_PARENT_RE.test(parent);
+}
 
 const LRO_BACKOFF_MS = [20, 40, 80, 150, 300, 600, 1000];
 
@@ -773,6 +783,13 @@ async function pollOperation(opts: {
     attempt += 1;
     await sleep(waitMs);
     const opPath = cur.name.replace(/^\/+/, '');
+    if (!SAFE_OP_PATH_RE.test(opPath) || opPath.includes('..') || opPath.includes('://')) {
+      throw new PublishFirebaseError(`Invalid Google Cloud operation path "${cur.name}".`, 502, {
+        code: 'OPERATION_FAILED',
+        projectId: opts.projectId,
+        ...(opts.partialProgress ? { partialProgress: opts.partialProgress } : {}),
+      });
+    }
     const pollUrl = `${opts.baseUrl.replace(/\/+$/, '')}/${opts.version}/${opPath}`;
     try {
       cur = await apiReq(pollUrl, opts.token, { method: 'GET', fetchImpl: opts.fetchImpl });
@@ -837,6 +854,9 @@ export async function createFirebaseProject(opts: {
       `Invalid Firebase project ID "${projectId}": use 6–30 lowercase letters, digits, or hyphens, starting with a letter and ending with a letter or digit.`,
       400,
     );
+  }
+  if (opts.parent !== undefined && opts.parent !== '' && !validGcpParent(String(opts.parent).trim())) {
+    throw new PublishFirebaseError(`Invalid GCP parent "${opts.parent}": expected "organizations/<id>" or "folders/<id>".`, 400);
   }
   const displayName = String(opts.displayName || projectId).trim().slice(0, 30) || projectId;
   const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
