@@ -36,7 +36,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
         .describe('Optional overrides on top of what was inferred from description'),
     },
     roles: masterOnly,
-    run: (a) => publish.openAppWizard(a),
+    run: (a) => publish.openAppWizardWithCloud(a),
   },
 
   publish_guide: {
@@ -124,6 +124,63 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     },
     roles: everyone,
     run: (a) => publish.createSite(a),
+  },
+
+  publish_create_project: {
+    description:
+      'Create a new Firebase / GCP project and provision Hosting site, Web App + public SDK config, Cloud Firestore database, and Firebase Authentication end-to-end behind ONE owner approval card. ' +
+      'Requires Google OAuth sign-in under Settings → Accounts → Firebase (Service Account keys cannot create top-level projects). ' +
+      'Idempotent on resume if an intermediate step fails; updates app.json automatically. Available to master and trusted container workers (never exposes tokens).',
+    input: {
+      app_id: z.string().max(64).optional().describe('Optional per-app ID to bind & update app.json with projectId, siteId, and public firebaseConfig'),
+      project_id: z.string().min(6).max(30).describe('New GCP / Firebase project ID (6–30 lowercase letters, digits, hyphens; starts with letter, ends with letter/digit)'),
+      display_name: z.string().max(30).optional().describe('Human-friendly display name for the project and Web App'),
+      site_id: z.string().max(80).optional().describe('Firebase Hosting site ID (defaults to project_id)'),
+      parent: z.string().max(120).optional().describe('Optional GCP parent resource (e.g. "organizations/12345" or "folders/67890")'),
+      create_site: z.boolean().optional().describe('Ensure the Hosting site exists (default true)'),
+      enable_firestore: z.boolean().optional().describe('Enable Firestore API and create (default) Native database (default false)'),
+      firestore_location: z.string().max(32).optional().describe('Firestore region ID, e.g. "asia-south1", "us-central1" (default "asia-south1")'),
+      create_web_app: z.boolean().optional().describe('Create/reuse a Firebase Web App and return its public SDK webConfig (default true)'),
+      enable_auth: z.boolean().optional().describe('Enable Identity Toolkit API and initialize Firebase Authentication (default false)'),
+      auth_providers: z
+        .array(z.enum(['email', 'password', 'email-password', 'anonymous', 'google']))
+        .max(5)
+        .optional()
+        .describe('Auth sign-in providers to enable ("email"/"anonymous" configured via API; "google" returns a 1-click Console note without blocking)'),
+      approval_id: z.string().max(64).optional().describe('Only on the second call after the user approves the provisioning card'),
+    },
+    roles: everyone,
+    timeoutMs: 5 * 60_000,
+    run: (a, caller) => publish.requestProvision({ ...a, create_project: true }, caller.session, caller.workerId),
+  },
+
+  publish_provision: {
+    description:
+      'Provision Firebase resources (optional new project, Hosting site, Web App + public SDK config, Cloud Firestore database, Firebase Auth) behind ONE owner approval card. ' +
+      'Use create_project: true for a brand-new Firebase/GCP project (requires Google OAuth), or omit/false to provision resources inside an existing Firebase project. ' +
+      'Idempotent on resume; updates app.json automatically. Available to master and trusted container workers (never exposes tokens).',
+    input: {
+      app_id: z.string().max(64).optional().describe('Optional per-app ID to bind & update app.json with projectId, siteId, and public firebaseConfig'),
+      project_id: z.string().min(6).max(30).describe('Target GCP / Firebase project ID (6–30 lowercase letters, digits, hyphens)'),
+      display_name: z.string().max(30).optional().describe('Human-friendly display name for the project / Web App'),
+      site_id: z.string().max(80).optional().describe('Firebase Hosting site ID (defaults to project_id)'),
+      parent: z.string().max(120).optional().describe('Optional GCP parent resource when create_project is true'),
+      create_project: z.boolean().optional().describe('true: create a new GCP + Firebase project (requires Google OAuth); false (default): provision resources in existing project'),
+      create_site: z.boolean().optional().describe('Ensure the Hosting site exists (default true)'),
+      enable_firestore: z.boolean().optional().describe('Enable Firestore API and create (default) Native database'),
+      firestore_location: z.string().max(32).optional().describe('Firestore region ID (default "asia-south1")'),
+      create_web_app: z.boolean().optional().describe('Create/reuse a Firebase Web App and return its public SDK webConfig'),
+      enable_auth: z.boolean().optional().describe('Enable Identity Toolkit API and initialize Firebase Authentication'),
+      auth_providers: z
+        .array(z.enum(['email', 'password', 'email-password', 'anonymous', 'google']))
+        .max(5)
+        .optional()
+        .describe('Auth sign-in providers to enable'),
+      approval_id: z.string().max(64).optional().describe('Only on the second call after the user approves the provisioning card'),
+    },
+    roles: everyone,
+    timeoutMs: 5 * 60_000,
+    run: (a, caller) => publish.requestProvision({ ...a, create_project: Boolean(a.create_project) }, caller.session, caller.workerId),
   },
 
   publish_preview: {

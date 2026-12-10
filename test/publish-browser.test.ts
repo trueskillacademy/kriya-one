@@ -44,6 +44,16 @@ function createMockOAuthServer() {
       res.end(JSON.stringify({ access_token: 'mock-sa-token', expires_in: 3600, token_type: 'Bearer' }));
       return;
     }
+    if (req.url?.startsWith('/hosting/v1beta1/projects/') && req.url.endsWith('/sites') && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ sites: [{ name: 'projects/demo-calorie-counter/sites/demo-calorie-counter', defaultUrl: 'https://demo-calorie-counter.web.app', type: 'DEFAULT_SITE' }] }));
+      return;
+    }
+    if (req.url?.startsWith('/hosting/v1beta1/sites/')) {
+      res.writeHead(403, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'The caller does not have permission' } }));
+      return;
+    }
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'not found' } }));
   });
@@ -185,7 +195,11 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
       UPA_CLAUDE_BIN: FAKE_CLAUDE,
       UPA_FIREBASE_BIN: HYBRID_FIREBASE,
       // dev.6 review: the server ignores a pasted key's token_uri (only Google's token endpoint, or this test override).
-      UPA_PUBLISH_MOCK_API: JSON.stringify({ oauth: `http://127.0.0.1:${oauthPort}/oauth/token` }),
+      UPA_PUBLISH_MOCK_API: JSON.stringify({
+        oauth: `http://127.0.0.1:${oauthPort}/oauth/token`,
+        hosting: `http://127.0.0.1:${oauthPort}/hosting`,
+        firebase: `http://127.0.0.1:${oauthPort}/firebase`,
+      }),
       CLAUDE_CONFIG_DIR: CLAUDE_DIR,
       UPA_TMUX_SOCKET: SOCKET,
     };
@@ -462,6 +476,99 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     await p.emulateMedia({ colorScheme: 'dark' });
     await settled(p);
     if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wizard-pwa-proposal-dark.png') });
+    await p.emulateMedia({ colorScheme: 'light' });
+
+    // 7. PUB-WIZ2 + Ashwin 2a/2b/2c: New App Wizard existing project vs Create new Firebase project toggle,
+    //    site picker, Firestore region picker, auto-create workspace folder on accept, and preview error visibility!
+    const provWiz = await agentVerb('app_wizard', {
+      title: 'Flatmate Split',
+      app_id: 'flatmate-split',
+      description: 'Shared expense list for my flatmates with Google sign-in on our phones',
+    });
+    assert.equal(provWiz.ok, true);
+    assert.equal(provWiz.proposal.recommended.id, 'web-firestore-auth');
+
+    await p.waitForSelector('iframe.frame:not(.loading)');
+    const provFrame = p.frameLocator('iframe.frame');
+    await provFrame.locator('[data-proposed-stack="web-firestore-auth"]').waitFor();
+    await provFrame.locator('[data-project-mode-toggle]').waitFor();
+
+    // Default existing project mode: site selector defaults to project default site (NOT non-existent "flatmate-split"!)
+    assert.equal(await provFrame.locator('[data-proposal-config]').getAttribute('data-project-mode'), 'existing');
+    assert.equal(await provFrame.locator('#wiz-site').inputValue(), 'demo-calorie-counter', '2a: must default to project default site, not non-existent app slug');
+    await provFrame.locator('[data-proposal-config]').scrollIntoViewIfNeeded();
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wiz2-existing-project-light.png') });
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wiz2-existing-project-dark.png') });
+    await p.emulateMedia({ colorScheme: 'light' });
+    await settled(p);
+
+    // Toggle to "Create new Firebase project" right inside the wizard!
+    await provFrame.locator('[data-act="project-mode-create"]').click();
+    await provFrame.locator('[data-create-project-form]').waitFor();
+    assert.equal(await provFrame.locator('[data-proposal-config]').getAttribute('data-project-mode'), 'create');
+    assert.equal(await provFrame.locator('#wiz-firestore-region').inputValue(), 'asia-south1', 'Firestore region defaults to asia-south1');
+    assert.equal(await provFrame.locator('#wiz-opt-firestore').isChecked(), true, 'T2 auto-checks Firestore');
+    assert.equal(await provFrame.locator('#wiz-opt-auth').isChecked(), true, 'T2 auto-checks Auth');
+    const previewPlanText = await provFrame.locator('[data-provision-preview]').innerText();
+    assert.match(previewPlanText, /flatmate-split/);
+    assert.match(previewPlanText, /asia-south1/);
+    assert.match(previewPlanText, /Free Spark tier/i);
+
+    await provFrame.locator('[data-proposal-config]').scrollIntoViewIfNeeded();
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wiz2-create-project-light.png') });
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'wiz2-create-project-dark.png') });
+    await p.emulateMedia({ colorScheme: 'light' });
+    await settled(p);
+
+    // Accept with Create new Firebase project -> immediately auto-creates /workspaces/flatmate-split + app.json (Ashwin 2b)!
+    await provFrame.locator('[data-act="wizard-accept"]').click();
+    await provFrame.locator('[data-wizard-accepted]').waitFor();
+    await sleep(350);
+    const splitDir = path.join(HOME, 'workspaces', 'flatmate-split');
+    assert.ok(fs.existsSync(splitDir), '2b: workspace folder must be created immediately on wizard accept');
+    assert.ok(fs.existsSync(path.join(splitDir, 'app.json')), '2b: app.json must be written immediately on wizard accept');
+    const splitMeta = JSON.parse(fs.readFileSync(path.join(splitDir, 'app.json'), 'utf8'));
+    assert.equal(splitMeta.provisionIntent?.projectMode, 'create');
+    assert.equal(splitMeta.provisionIntent?.firestoreLocation, 'asia-south1');
+
+    // 8. Ashwin 2c: verify preview error callout surfaces cleanly in the Publish / Status panel!
+    const errDir = path.join(HOME, 'workspaces', 'preview-err-ui');
+    fs.mkdirSync(errDir, { recursive: true });
+    fs.writeFileSync(path.join(errDir, 'index.html'), '<!doctype html><h1>Preview Err UI</h1>');
+    const shownErr = await agentVerb('canvas_show', { title: 'Preview Err UI', folder: errDir });
+    const errPlan = await agentVerb('publish_plan', {
+      app_id: 'preview-err-ui',
+      folder: errDir,
+      item_id: shownErr.item_id,
+      project_id: 'demo-calorie-counter',
+      site_id: 'missing-site-ui',
+    });
+    const prevFailResp = await fetch(`${BASE}/api/agent/publish_preview`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${MASTER_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ app_id: 'preview-err-ui', plan_id: errPlan.plan_id, channel_id: 'p1' }),
+    });
+    assert.ok(prevFailResp.status >= 400, 'preview against mock without hosting endpoint must fail and record lastPreviewError');
+
+    await p.locator('#item-tabs button[title="Preview Err UI"]').click();
+    await p.waitForSelector('.item-bar [data-app-publish-btn="preview-err-ui"]');
+    await p.click('.item-bar [data-app-publish-btn="preview-err-ui"]');
+    await p.waitForSelector('[data-app-publish-panel="preview-err-ui"] [data-app-preview-error]');
+    await settled(p);
+    const errCalloutText = await p.locator('[data-app-publish-panel="preview-err-ui"] [data-app-preview-error]').innerText();
+    assert.match(errCalloutText, /Last preview failed/i);
+    assert.match(errCalloutText, /How to fix:/i);
+
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'pub-preview-error-light.png') });
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await settled(p);
+    if (SHOTS) await p.locator('#canvas-pane').screenshot({ path: path.join(SHOTS, 'pub-preview-error-dark.png') });
     await p.emulateMedia({ colorScheme: 'light' });
 
     await ctx.close();
