@@ -3,12 +3,15 @@ import * as publish from './publish.ts';
 import * as rules from './publishrules.ts';
 import type { Verb } from './verbs.ts';
 
-// PUB1 "Put it online" (per-app): MCP verbs for the master assistant (spread into VERBS in server/verbs.ts).
-// Single flow: app_wizard (on canvas) → build (canvas-app skill) → publish_plan(app_id) → publish_preview(app_id)
+// PUB1 "Put it online" (per-app) + WS-PUB1 (container workers):
+// Single flow: app_wizard (on canvas, master) → build → publish_plan(app_id) → publish_preview(app_id)
 // → publish_deploy(app_id, APPROVAL card) → publish_status(app_id) / publish_rollback(app_id).
+// Container workers can run publish_plan, publish_create_site, publish_preview, publish_deploy, and publish_status
+// through the exact same owner approval card (workers never see Firebase tokens; untrusted workers stay blocked).
 // Credentials stay strictly server-side in .one/publish* (Settings → Accounts → Firebase / Google Cloud).
 
 const masterOnly: ('master' | 'worker')[] = ['master'];
+const everyone: ('master' | 'worker')[] = ['master', 'worker'];
 
 export const PUBLISH_VERBS: Record<string, Verb> = {
   app_wizard: {
@@ -106,14 +109,28 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
       item_id: z.string().max(64).optional().describe('Canvas item ID showing this app (links the per-app Publish / Status panel and approval card)'),
       target: z.enum(['firebase', 'emulator']).optional().describe('Deploy target: "firebase" (default) or "emulator" (local Firebase Hosting emulator)'),
     },
-    roles: masterOnly,
+    roles: everyone,
     run: (a) => publish.createPlan(a),
+  },
+
+  publish_create_site: {
+    description:
+      'Create a missing Firebase Hosting site in a Firebase project (`projects.sites.create`). ' +
+      'If the site ID is globally taken by another Firebase project, returns clean free-suffix suggestions. Credentials stay strictly server-side.',
+    input: {
+      project_id: z.string().max(64).optional().describe('Firebase project ID (defaults to app’s project_id or default account project)'),
+      site_id: z.string().min(2).max(80).describe('Firebase Hosting site ID to create (lowercase letters, digits, hyphens)'),
+      app_id: z.string().max(64).optional().describe('Optional per-app ID to associate with the created site'),
+    },
+    roles: everyone,
+    run: (a) => publish.createSite(a),
   },
 
   publish_preview: {
     description:
       'Deploy an app’s publish_plan to a temporary Firebase Hosting preview channel first (default 7-day expiry) so the user can check it before approving production. ' +
-      'Set dry_run: true to test locally against the Firebase Hosting emulator without touching the cloud.',
+      'Set dry_run: true to test locally against the Firebase Hosting emulator without touching the cloud. ' +
+      'If the target Hosting site does not exist yet in the project, returns a clear prompt; pass create_site: true (or call publish_create_site) to create it.',
     input: {
       plan_id: z.string().max(64).describe('plan_id returned by publish_plan'),
       app_id: z.string().max(64).optional().describe('Per-app ID matching the plan'),
@@ -121,8 +138,9 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
       expires: z.string().max(16).optional().describe('Preview channel expiry, e.g. "12h", "7d", "30d" (default 7d, max 30d)'),
       dry_run: z.boolean().optional().describe('true: test locally against the Firebase Hosting emulator instead of uploading to Firebase'),
       emulator_port: z.number().int().min(1024).max(65535).optional().describe('Optional local port for the Hosting emulator dry-run'),
+      create_site: z.boolean().optional().describe('true: create the target Firebase Hosting site in the project if it does not exist yet'),
     },
-    roles: masterOnly,
+    roles: everyone,
     timeoutMs: 5 * 60_000,
     run: (a) => publish.runPreview(a),
   },
@@ -131,17 +149,18 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     description:
       'Publish a previewed app plan live to Firebase Hosting (or local Hosting emulator when target: "emulator"). ' +
       'ALWAYS opens an APPROVAL card naming app, project, site, tier, preview URL, exact files, and Firestore rules check. ' +
-      'Nothing deploys until the user clicks Approve; end your turn after asking, then call again with plan_id and approval_id.',
+      'Nothing deploys until the user clicks Approve; end your turn after asking (workers are woken automatically when the owner decides; master calls again with plan_id and approval_id).',
     input: {
       plan_id: z.string().max(64).describe('plan_id returned by publish_plan (must be previewed first)'),
       app_id: z.string().max(64).optional().describe('Per-app ID matching the plan'),
       target: z.enum(['firebase', 'emulator']).optional().describe('"firebase" (default) or "emulator" (local Firebase Hosting emulator)'),
       emulator_port: z.number().int().min(1024).max(65535).optional().describe('Optional local port when target is "emulator"'),
+      create_site: z.boolean().optional().describe('true: create the target Firebase Hosting site in the project if it does not exist yet (named on the approval card)'),
       approval_id: z.string().max(64).optional().describe('Only on the second call after the user approves'),
     },
-    roles: masterOnly,
+    roles: everyone,
     timeoutMs: 5 * 60_000,
-    run: (a, caller) => publish.requestLiveDeploy(a, caller.session),
+    run: (a, caller) => publish.requestLiveDeploy(a, caller.session, caller.workerId),
   },
 
   publish_status: {
@@ -150,7 +169,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     input: {
       app_id: z.string().max(64).optional().describe('Per-app ID to inspect; omit to list all tracked apps'),
     },
-    roles: masterOnly,
+    roles: everyone,
     run: (a) => {
       const provider = publish.accountView();
       if (a.app_id) {

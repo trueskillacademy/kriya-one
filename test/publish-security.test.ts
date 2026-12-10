@@ -81,7 +81,11 @@ const mock = http.createServer(async (req, res) => {
     const key = `${m[1]}:${m[2]}`;
     const list = releases.get(key) ?? [];
     if (req.method === 'GET') return j(200, { releases: list });
-    const rel = { name: `sites/${m[1]}/channels/${m[2]}/releases/r${++seq}`, version: { name: u.searchParams.get('versionName') }, type: JSON.parse(raw.toString() || '{}').type, releaseTime: new Date().toISOString() };
+    const body = JSON.parse(raw.toString() || '{}');
+    const vn = u.searchParams.get('versionName');
+    if (vn && body.type !== undefined) return j(400, { error: { code: 400, message: 'Release type should be unspecified when you provide a version name' } });
+    const inferredType = body.type || (list.some((r) => r.version?.name === vn) ? 'ROLLBACK' : 'DEPLOY');
+    const rel = { name: `sites/${m[1]}/channels/${m[2]}/releases/r${++seq}`, version: { name: vn }, type: inferredType, releaseTime: new Date().toISOString() };
     list.unshift(rel);
     releases.set(key, list);
     return j(200, rel);
