@@ -10,6 +10,20 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.19 (2026-12-10)
+
+> macOS installs now recover automatically from a stale or wedged Colima VM and keep the default Colima VM within half of the Mac's memory, and remote x86-64 release builds attach image release labels automatically.
+
+### Install
+
+- **Automatic macOS Colima VM recovery**: if Colima says it is already running after a hard shutdown while Docker is unresponsive, `install.sh` automatically forces a clean Colima restart and clears any stale socket instead of stopping with an error.
+- **Safer default macOS memory sizing**: Kriya One's own Colima setup now keeps the container plus its 2 GB VM overhead within half of your Mac's memory by default (for example, a 6 GB container and 8 GB VM on a 16 GB Mac instead of 10 GB).
+- **Reliable x86-64 release image labels**: the remote `linux/amd64` release build script now bundles the licence module needed to compute per-release OCI image labels automatically.
+
+### Security
+
+- **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118, CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools` both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major updates (`CHANGELOG.md` has the details).
+
 ## 0.4.18 (2026-12-10)
 
 > Provision Firebase projects, Firestore, Auth and Hosting from the New App Wizard, let trusted workers preview and deploy via owner approval, tag canvas tabs and render Markdown inline, isolate Linux host workers with health chips, and install Kriya Host on Windows without admin rights.

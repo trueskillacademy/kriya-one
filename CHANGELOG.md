@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.4.19 (2026-12-10)
+
+Patch release improving macOS Colima reliability and default memory sizing in `install.sh`, plus fixing OCI label
+extraction in the remote `linux/amd64` image builder.
+
+### Install & Build
+
+- **macOS Colima stale-VM auto-recovery & half-RAM default sizing**: when `colima start` reports "already running" or
+  exits after an unclean VM shutdown while its Docker socket does not answer, `deploy/one/install.sh` now waits
+  briefly, forces a clean restart (`colima stop -f`, clears any stale non-symlink socket, then `colima start`), and
+  updates manual recovery hints accordingly. Default macOS memory sizing (`mac_default_memory`) now subtracts the 2 GB
+  VM overhead from half the Mac's RAM (3g–8g) so the total Colima VM stays within half of host memory (for example, 6 GB
+  container + 2 GB VM = 8 GB on a 16 GB Mac instead of 10 GB).
+- **Remote `linux/amd64` builder OCI label extraction**: extract `scripts/licenses-in-image.mjs` alongside
+  `scripts/release-notes.mjs` in `scripts/amd64-builder/remote-build.sh` so `KRIYA_LABELS_B64` is populated
+  automatically during remote `amd64` image builds.
+- **Known security advisories not fixed yet**:
+  - **The image's own `npm` keeps `tar` 7.5.24**: CVE-2026-140118, CVE-2026-140119, and the other advisories fixed only
+    in `tar` 8 (CVE-2026-140229 to CVE-2026-140252; 19 High and 1 Medium) remain listed for npm's copy only. npm 11/12
+    still requires `tar` 7 (installing packages fails on `tar` 8); npm unpacks only checksum-verified packages from the
+    npm registry as the non-root assistant user, and these advisories are denial-of-service (out-of-memory), not code
+    execution. Both VS Code in the browser (`code-server`) and `firebase-tools` ship `tar` 8.1.5 with these fixed.
+  - **`firebase-tools` 15.38.1 transitive Medium advisories** (no High/Critical): `@opentelemetry/core` 1.30.1
+    (CVE-2026-54285), `glob` 10.5.0 (CVE-2026-118773, CVE-2026-144291), `minimatch` 9.0.9 (CVE-2026-118764,
+    CVE-2026-140006), and `uuid` 9.0.1 (CVE-2026-41907). Each requires an upstream major upgrade in `firebase-tools`;
+    Kriya One runs only `firebase login --no-localhost` as the server and the Hosting emulator as the assistant user.
+  - Ubuntu `linux-libc-dev` (kernel headers only; the container uses the host kernel) and Ubuntu `gh` 2.45.0, as in
+    earlier releases.
+
 ## 0.4.18 (2026-12-10)
 
 End-to-end Firebase project & service provisioning from the upgraded New App Wizard, trusted container-worker publishing,

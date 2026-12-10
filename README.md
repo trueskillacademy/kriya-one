@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.18](https://img.shields.io/badge/version-0.4.18-informational)](CHANGELOG.md)
+[![Version 0.4.19](https://img.shields.io/badge/version-0.4.19-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,16 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.18
+## What's new in 0.4.19
 
-- **Reliable Voice setup & settings saving**: hidden Voice server URL fields (`tts-url`, `asr-url`) are now disabled and shielded from password-manager autofill when using Browser or Off mode, and invalid server URLs show a clear inline message instead of silently blocking Save.
-- **End-to-end Firebase provisioning & upgraded New App Wizard**: create new Google Cloud/Firebase projects and provision Hosting sites, Web App configs, Firestore databases, and Authentication behind one owner approval card. The New App Wizard lists your connected projects and sites, creates the workspace and `app.json` immediately on accept, fixes Hosting preview release payloads and missing site creation (with free-suffix suggestions), and shows actionable preview error hints in **Publish / Status**.
-- **Container workers can publish through owner approval**: trusted container workers can now plan, preview, and request live Firebase deploys through the same owner approval card without ever seeing Firebase tokens (untrusted workers stay blocked).
-- **Automatic canvas lifecycle tagging & Markdown rendering**: canvas tabs are tagged **Temporary**, **Permanent**, or **Undecided** with a one-click picker, a **Canvases** switcher drawer with filter chips, and non-destructive **Close all temporary** (keeps files and versions). Markdown files (`.md` / `.markdown`) now render inline in light/dark mode instead of downloading, and broken app `start.sh` pages show secret-scrubbed log tails with writable-path hints (`$APP_DATA`, `/shared/<app>/`, `/tmp`).
-- **Host worker scope isolation & machine health**: Linux host workers run inside per-job `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, no memory cap), clean process-tree reaping, lightweight machine health telemetry (load, conntrack, per-worker processes/memory) with warning chips, and optional **Advanced limits** under **Settings → Devices → Machines**.
-- **Worker startup recovery & clearer image-quota notices**: workers that exit immediately on startup or post-restart resume with zero output automatically retry once, and `/usage` and error messages clearly separate Gemini text quota from Nano Banana image-generation rate limits.
-- **Web browser xterm.js & heavy-app fixes**: typing, multi-line paste, and live-view `Ctrl+V` / `Cmd+V` paste now work inside xterm.js terminals, and bounded DOM/popup scans with low-RAM flags keep 30,000+ node web apps responsive without timing out.
+- **Automatic macOS Colima VM recovery**: if Colima says it is already running after a hard shutdown while Docker is unresponsive, `install.sh` automatically forces a clean Colima restart and clears any stale socket instead of stopping with an error.
+- **Safer default macOS memory sizing**: Kriya One's own Colima setup now keeps the container plus its 2 GB VM overhead within half of your Mac's memory by default (for example, a 6 GB container and 8 GB VM on a 16 GB Mac instead of 10 GB).
+- **Reliable x86-64 release image labels**: the remote `linux/amd64` release build script now bundles the licence module needed to compute per-release OCI image labels automatically.
+- **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118, CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools` both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major updates (`CHANGELOG.md` has the details).
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.18 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.18) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.19 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.19) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
