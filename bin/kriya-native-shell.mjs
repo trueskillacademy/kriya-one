@@ -1,11 +1,23 @@
 #!/usr/bin/env node
 // D13 · Native guarded shell wrapper (CLAUDE_CODE_SHELL in native mode).
 // Reads KRIYA_NATIVE_PLAN (JSON written by server/session.ts inside the sticky conf/ dir) and executes `/bin/bash ...`
-// inside the Linux Bubblewrap + seccomp + systemd user scope sandbox. Never silently drops isolation: if the plan is
-// missing or bwrap fails to start, exits 126 with a clear error message.
+// inside the active OS native guard: Linux Bubblewrap + seccomp + systemd user scope, or macOS Seatbelt (sandbox-exec).
+// Never silently drops isolation: if the plan is missing or the guard binary fails to start, exits 126 with a clear error.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { buildSeccompFilter, bwrapArgs, bwrapBin, openSeccompFd, systemdRunBin, systemdScopeArgs } from '../server/nativeguard.ts';
+import {
+  buildSeatbeltProfile,
+  buildSeccompFilter,
+  bwrapArgs,
+  bwrapBin,
+  openSeccompFd,
+  removeSeatbeltProfileFile,
+  sandboxExecBin,
+  seatbeltArgs,
+  systemdRunBin,
+  systemdScopeArgs,
+  writeSeatbeltProfileFile,
+} from '../server/nativeguard.ts';
 
 const planPath = process.env.KRIYA_NATIVE_PLAN || '';
 const shellArgs = process.argv.slice(2);
@@ -23,14 +35,61 @@ try {
   process.exit(126);
 }
 
+function wireSignals(child) {
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+    process.on(sig, () => {
+      try {
+        child.kill(sig);
+      } catch {}
+    });
+  }
+}
+
 if (plan.mode === 'unguarded') {
   const child = spawn('/bin/bash', shellArgs, { stdio: 'inherit', env: process.env });
+  wireSignals(child);
   child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
   child.on('error', (e) => {
     process.stderr.write(`kriya-native-shell: ${e.message}\n`);
     process.exit(126);
   });
-} else {
+} else if (plan.backend === 'seatbelt' || plan.platform === 'darwin') {
+  const sb = sandboxExecBin(process.env);
+  if (!sb || !fs.existsSync(sb)) {
+    process.stderr.write(`kriya-native-shell: sandbox-exec not found at ${sb || '/usr/bin/sandbox-exec'}\n`);
+    process.exit(126);
+  }
+  const argv = ['/bin/bash', ...shellArgs];
+  const env = { ...process.env, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, KRIYA_NATIVE_GUARD: 'seatbelt' };
+  const inline = process.env.KRIYA_NATIVE_SEATBELT_INLINE === '1';
+  let profile;
+  try {
+    profile = buildSeatbeltProfile(plan);
+  } catch (e) {
+    process.stderr.write(`kriya-native-shell: cannot build Seatbelt profile: ${e.message}\n`);
+    process.exit(126);
+  }
+  let profilePath;
+  try {
+    if (!inline) profilePath = writeSeatbeltProfileFile(profile);
+  } catch (e) {
+    process.stderr.write(`kriya-native-shell: cannot write Seatbelt profile: ${e.message}\n`);
+    process.exit(126);
+  }
+  const args = seatbeltArgs(plan, argv, { inline, profilePath, profile });
+  const cleanup = () => removeSeatbeltProfileFile(profilePath);
+  const child = spawn(sb, args, { stdio: 'inherit', env });
+  wireSignals(child);
+  child.on('exit', (code, sig) => {
+    cleanup();
+    process.exit(code ?? (sig ? 128 : 0));
+  });
+  child.on('error', (e) => {
+    cleanup();
+    process.stderr.write(`kriya-native-shell: ${e.message}\n`);
+    process.exit(126);
+  });
+} else if (plan.backend === 'bwrap' || plan.platform === 'linux') {
   const bw = bwrapBin(process.env);
   if (!bw) {
     process.stderr.write('kriya-native-shell: bwrap not found on PATH\n');
@@ -63,16 +122,13 @@ if (plan.mode === 'unguarded') {
       fs.closeSync(seccompFd);
     } catch {}
   }
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-    process.on(sig, () => {
-      try {
-        child.kill(sig);
-      } catch {}
-    });
-  }
+  wireSignals(child);
   child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
   child.on('error', (e) => {
     process.stderr.write(`kriya-native-shell: ${e.message}\n`);
     process.exit(126);
   });
+} else {
+  process.stderr.write(`kriya-native-shell: unsupported native guard backend "${plan.backend || plan.platform || 'unknown'}"\n`);
+  process.exit(126);
 }

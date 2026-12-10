@@ -37,28 +37,42 @@ export function greasedBrands(major, full, brand = 'Google Chrome') {
 
 /** The identity for a Chrome version on this architecture: the --user-agent string and the CDP
  *  Emulation.setUserAgentOverride parameters (navigator.platform, userAgentData, the Sec-CH-UA headers). */
-export function identity({ version = '140.0.0.0', arch = hostArch() } = {}) {
+export function identity({ version = '140.0.0.0', arch = hostArch(), platform = process.platform } = {}) {
   const full = /^\d+\.\d+\.\d+\.\d+$/.test(version) ? version : `${String(version).split('.')[0] || '140'}.0.0.0`;
   const major = full.split('.')[0];
-  const [token, platform, cpu] = PLATFORM[arch] ?? PLATFORM.x64;
-  const userAgent = `Mozilla/5.0 (${token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   const { brands, fullVersionList } = greasedBrands(major, full);
+  if (platform === 'darwin') {
+    const cpu = arch === 'arm64' ? 'arm' : 'x86';
+    const userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+    return {
+      userAgent,
+      platform: 'MacIntel',
+      acceptLanguage: 'en-US,en',
+      userAgentMetadata: { brands, fullVersionList, fullVersion: full, platform: 'macOS', platformVersion: '', architecture: cpu, model: '', mobile: false, bitness: '64', wow64: false },
+    };
+  }
+  const [token, navPlatform, cpu] = PLATFORM[arch] ?? PLATFORM.x64;
+  const userAgent = `Mozilla/5.0 (${token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   return {
     userAgent,
-    platform,
+    platform: navPlatform,
     acceptLanguage: 'en-US,en',
     userAgentMetadata: { brands, fullVersionList, fullVersion: full, platform: 'Linux', platformVersion: '', architecture: cpu, model: '', mobile: false, bitness: '64', wow64: false },
   };
 }
 
-/** Does this container have a GPU Chromium can use? KRIYA_GPU (the launchpad: 1 when it handed one in),
- *  WEB_BROWSER_GPU=on|off overrides; and the device and the EGL loader (libegl1, the agent image) must be there. */
-export function gpuWanted(env = process.env, exists = fs.existsSync) {
+/** Does this container/host have a GPU Chromium can use? KRIYA_GPU (the launchpad: 1 when it handed one in),
+ *  WEB_BROWSER_GPU=on|off overrides; on macOS native, Apple Metal GPU is always available natively; on Linux,
+ *  the device and the EGL loader (libegl1) must be present. */
+export function gpuWanted(env = process.env, exists = fs.existsSync, platform = process.platform) {
   const force = env.WEB_BROWSER_GPU;
   if (force === 'off') return { gpu: false, reason: 'WEB_BROWSER_GPU=off' };
   const native = env.KRIYA_RUNTIME === 'native';
   const handed = env.KRIYA_GPU === '1' || (native && env.KRIYA_GPU !== '0');
   if (force !== 'on' && !handed) return { gpu: false, reason: env.KRIYA_GPU === undefined ? 'no GPU given to this agent' : 'the GPU is off for this agent' };
+  if (platform === 'darwin') {
+    return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : 'macOS Metal GPU available (native runtime)' };
+  }
   if (!['/dev/nvidia0', '/dev/nvidiactl'].some((f) => exists(f)) && !exists('/dev/dri/renderD128')) return { gpu: false, reason: native ? 'no GPU device on host' : 'no GPU device in the container' };
   if (!['/usr/lib/aarch64-linux-gnu/libEGL.so.1', '/usr/lib/x86_64-linux-gnu/libEGL.so.1', '/lib/aarch64-linux-gnu/libEGL.so.1', '/lib/x86_64-linux-gnu/libEGL.so.1'].some((f) => exists(f))) return { gpu: false, reason: 'no libEGL.so.1 (the image needs libegl1)' };
   return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : native ? 'host GPU available (native runtime)' : 'the agent has the GPU' };
@@ -86,7 +100,7 @@ export function displayWanted(settings = {}, env = process.env, haveXvfb = true)
 }
 
 /** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader). */
-export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null }) {
+export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null, platform = process.platform }) {
   const args = [
     ...(display === 'headless' ? ['--headless=new'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
     // No debugging port (SEC1): lib/browserd.mjs drives it over fds 3/4, so no other local program can reach it.
@@ -99,7 +113,11 @@ export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, u
     '--metrics-recording-only', '--no-pings', '--renderer-process-limit=4',
   ];
   if (gpu) {
-    args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+    if (platform === 'darwin') {
+      args.push('--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+    } else {
+      args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+    }
     if (gpuMemMb) args.push(`--force-gpu-mem-available-mb=${gpuMemMb}`);
   }
   return args;

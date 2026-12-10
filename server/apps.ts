@@ -7,7 +7,7 @@ import type { Duplex } from 'node:stream';
 import { apiUrl, config, paths } from './config.ts';
 import { jailBin, jailStatus } from './jail.ts';
 import { explainText } from './jaildeny.ts';
-import { nativeGuardStatus, prepareNativeCommand, reapNativeScope } from './nativeguard.ts';
+import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile } from './nativeguard.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
@@ -134,6 +134,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   const nativeGuarded = !jailed && jail && config.runtime === 'native' && nativeGuardStatus().available;
   for (const d of ((jailed || nativeGuarded) && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
+  let profilePath: string | undefined;
   let c: { file: string; args: string[]; env: Record<string, string> };
   if (jailed) {
     c = asSessionUser(jailBin(), ['run', '--', 'bash', script], {
@@ -152,6 +153,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
       { rw: [...jail.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
     );
     scopeUnit = ng.scopeUnit;
+    profilePath = ng.profilePath;
     c = { file: ng.file, args: ng.args, env: ng.env };
   } else {
     c = asSessionUser('bash', [script], base);
@@ -167,7 +169,11 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   proc.on('exit', (code) => {
     app.exited = true;
     app.code = code;
+    removeSeatbeltProfileFile(profilePath);
     fs.closeSync(log);
+  });
+  proc.on('error', () => {
+    removeSeatbeltProfileFile(profilePath);
   });
   app.ready = waitForPort(port, app, startMs());
   app.ready.catch(() => {});

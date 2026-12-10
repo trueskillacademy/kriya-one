@@ -29,19 +29,52 @@ fs.mkdirSync(STATE, { recursive: true });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function chromePath() {
-  const cands = [process.env.WEB_BROWSER_CHROME, process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'];
-  const fallbackHome = process.env.KRIYA_RUNTIME === 'native' ? os.homedir() : '/home/agent';
-  for (const root of [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(process.env.HOME || fallbackHome, '.cache/ms-playwright')]) {
-    if (!root || !fs.existsSync(root)) continue;
-    const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.split('-')[1] - a.split('-')[1]);
-    // Playwright's folder per arch: chrome-linux-arm64 (arm64), chrome-linux64 (x64), chrome-linux (older builds).
-    for (const d of dirs) for (const s of ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome']) cands.push(path.join(root, d, s));
+export function chromePath(env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
+  const cands = [env.WEB_BROWSER_CHROME, env.CHROMIUM_PATH, '/usr/local/bin/chromium'];
+  const native = env.KRIYA_RUNTIME === 'native';
+  const fallbackHome = native ? os.homedir() : '/home/agent';
+  const home = env.HOME || fallbackHome;
+  const pwRoots = [
+    env.PLAYWRIGHT_BROWSERS_PATH,
+    ...(platform === 'darwin' ? [path.join(home, 'Library/Caches/ms-playwright')] : []),
+    path.join(home, '.cache/ms-playwright'),
+  ];
+  for (const root of pwRoots) {
+    if (!root || !exists(root)) continue;
+    let entries = [];
+    try {
+      entries = readdir(root);
+    } catch {
+      continue;
+    }
+    const dirs = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    const subpaths =
+      platform === 'darwin'
+        ? [
+            'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+            'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+            'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
+            'chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium',
+            'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+          ]
+        : ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome'];
+    for (const d of dirs) for (const s of subpaths) cands.push(path.join(root, d, s));
   }
-  if (process.env.KRIYA_RUNTIME === 'native') {
-    cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
+  if (native) {
+    if (platform === 'darwin') {
+      cands.push(
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+        '/Applications/Chromium.app/Contents/MacOS/Chromium',
+        '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+        '/opt/homebrew/bin/chromium',
+      );
+    } else {
+      cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
+    }
   }
-  return cands.find((f) => f && fs.existsSync(f)) ?? null;
+  return cands.find((f) => f && exists(f)) ?? null;
 }
 
 // ---------------------------------------------------------------- CDP client (Node's built-in WebSocket)

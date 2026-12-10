@@ -6,9 +6,9 @@ import { promisify } from 'node:util';
 import { config, isNativeRuntime, paths } from './config.ts';
 import { onPath } from './safeenv.ts';
 
-// D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes).
-// Platform-abstracted so Phase 2 (macOS Seatbelt / sandbox-exec) and Phase 3 (Windows AppContainer) plug into the exact
-// same NativeGuardBackend interface and policy plan.
+// D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes; Phase 2: macOS Seatbelt).
+// Platform-abstracted so Linux (bwrap), macOS (Seatbelt / sandbox-exec), and Phase 3 (Windows AppContainer) plug into
+// the exact same NativeGuardBackend interface and policy plan.
 //
 // Security model matches Kriya Host (host/sandbox.go, host/sandbox_bwrap.go, host/sandbox_linux.go, host/limits.go):
 //   - Files: read-write ONLY on the worker's folder, instance shared/tmp and user-approved RW shares; read-only on
@@ -27,6 +27,7 @@ const execFileP = promisify(execFile);
 export type NativeGuardPlatform = 'linux' | 'darwin' | 'win32' | 'other';
 export type NativeGuardBackendId = 'bwrap' | 'seatbelt' | 'appcontainer' | 'none';
 export type BwrapProbeState = 'usable' | 'blocked' | 'missing' | 'unsupported';
+export type SeatbeltProbeState = 'usable' | 'blocked' | 'missing' | 'unsupported';
 export type NativeGuardMode = 'guard' | 'unguarded';
 
 export interface NativeGuardCapabilities {
@@ -35,6 +36,7 @@ export interface NativeGuardCapabilities {
   backend: NativeGuardBackendId;
   mode: NativeGuardMode;
   bwrap: BwrapProbeState;
+  seatbelt?: SeatbeltProbeState;
   seccomp: boolean;
   systemdScope: boolean;
   reason: string;
@@ -95,6 +97,21 @@ export interface NativeGuardCommand {
   plan: NativeGuardPlan;
   seccompBuf?: Buffer;
   scopeUnit?: string;
+  profilePath?: string;
+  seatbeltProfile?: string;
+}
+
+export interface SeatbeltProfileOptions {
+  cwd: string;
+  tmpDir?: string;
+  home?: string;
+  rw?: string[];
+  ro?: string[];
+  runtimeRw?: string[];
+  runtimeRo?: string[];
+  blocked?: string[];
+  agentHome?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -172,12 +189,15 @@ export const KEY_FILES_WIN32: string[] = [
 export const SENSITIVE_SYSTEM_PATHS: string[] = ['/etc/shadow', '/etc/gshadow', '/etc/sudoers', '/etc/sudoers.d'];
 
 const LINUX_SYSTEM_RO = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/snap', '/nix', '/run/systemd/resolve'];
+export const SANDBOX_EXEC_BIN = '/usr/bin/sandbox-exec';
+
 const DARWIN_SYSTEM_RO = [
   '/usr',
   '/bin',
   '/sbin',
   '/System',
   '/Library',
+  '/Applications',
   '/opt/homebrew',
   '/usr/local',
   '/private/etc',
@@ -266,6 +286,9 @@ function discoverKriyaInstanceSecrets(homeDir: string): string[] {
       for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
         out.push(path.join(d, sub, secretDir));
       }
+      for (const stateSecret of ['vault', 'secrets.env', 'auth.json']) {
+        out.push(path.join(d, sub, 'state', stateSecret));
+      }
     }
   }
   return out;
@@ -282,7 +305,9 @@ export function alwaysBlockedPaths(
   const homeDir = path.resolve(env.HOME || os.homedir());
   const raw: string[] = [];
   for (const group of Object.values(KEY_FILES_COMMON)) raw.push(...group);
-  if (platform === 'darwin') raw.push(...KEY_FILES_DARWIN);
+  if (platform === 'darwin') {
+    raw.push(...KEY_FILES_DARWIN, '/etc/sudoers', '/etc/sudoers.d', '/private/etc/sudoers', '/private/etc/sudoers.d');
+  }
   if (platform === 'win32') raw.push(...KEY_FILES_WIN32);
   if (platform === 'linux') raw.push(...SENSITIVE_SYSTEM_PATHS);
   if (env.KRIYA_HOST_CLAUDE_TOKEN_FILE) raw.push(env.KRIYA_HOST_CLAUDE_TOKEN_FILE);
@@ -298,6 +323,9 @@ export function alwaysBlockedPaths(
   if (agentHome && path.isAbsolute(agentHome)) {
     for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
       raw.push(path.join(agentHome, secretDir));
+    }
+    for (const stateSecret of ['vault', 'secrets.env', 'auth.json']) {
+      raw.push(path.join(agentHome, 'state', stateSecret));
     }
     raw.push(path.join(path.dirname(agentHome), 'kriya-one.env'));
   }
@@ -685,6 +713,7 @@ function runtimeRootsOf(prog: string, env: NodeJS.ProcessEnv): string[] {
 
 export function systemRoPaths(platform: NativeGuardPlatform = detectPlatform()): string[] {
   const cands = platform === 'darwin' ? DARWIN_SYSTEM_RO : platform === 'linux' ? LINUX_SYSTEM_RO : [];
+  if (platform !== detectPlatform()) return [...cands];
   return cands.filter((p) => {
     try {
       fs.lstatSync(p);
@@ -862,26 +891,310 @@ const linuxBwrapBackend: NativeGuardBackend = {
   },
 };
 
-/** Phase 2 hook: macOS Seatbelt (sandbox-exec) backend — plugs into NativeGuardBackend without changing callers. */
-const darwinSeatbeltStub: NativeGuardBackend = {
+// ---------------------------------------------------------------- macOS Seatbelt (sandbox-exec) backend (D13 Phase 2)
+
+export function sandboxExecBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.KRIYA_NATIVE_SANDBOX_EXEC) return env.KRIYA_NATIVE_SANDBOX_EXEC;
+  return SANDBOX_EXEC_BIN;
+}
+
+/**
+ * Strictly escape a string for embedding inside an SBPL double-quoted string literal.
+ * Rejects NUL bytes and unsupported ASCII control characters, and escapes backslashes, double quotes,
+ * CR, LF, and tabs so hostile paths can never break out of SBPL string delimiters or inject rules.
+ */
+export function escapeSbplString(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    const code = s.charCodeAt(i);
+    if (code === 0) throw new Error('SBPL string cannot contain NUL byte');
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '"') out += '\\"';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (code < 0x20 || code === 0x7f) {
+      throw new Error(`SBPL string contains unsupported control character (0x${code.toString(16).padStart(2, '0')})`);
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function sbplQuote(s: string): string {
+  return `"${escapeSbplString(s)}"`;
+}
+
+function darwinCanonicalVariants(p: string): string[] {
+  const resolved = path.resolve(p);
+  const out = [resolved];
+  for (const prefix of ['/tmp', '/var', '/etc']) {
+    if (resolved === prefix || resolved.startsWith(`${prefix}/`)) {
+      out.push(`/private${resolved}`);
+    } else if (resolved === `/private${prefix}` || resolved.startsWith(`/private${prefix}/`)) {
+      out.push(resolved.slice('/private'.length));
+    }
+  }
+  return out;
+}
+
+const SEATBELT_MACH_SERVICES = [
+  'com.apple.system.opendirectoryd.libinfo',
+  'com.apple.system.notification_center',
+  'com.apple.logd',
+  'com.apple.system.logger',
+  'com.apple.coreservices.launchservicesd',
+  'com.apple.SecurityServer',
+  'com.apple.trustd.agent',
+  'com.apple.ocspd',
+  'com.apple.cfprefsd.daemon',
+  'com.apple.cfprefsd.agent',
+  'com.apple.diagnosticd',
+  'com.apple.analyticsd',
+  'com.apple.FSEvents',
+  'com.apple.dnssd.service',
+  'com.apple.mDNSResponder',
+  'com.apple.system.DirectoryService.libinfo_v1',
+];
+
+/**
+ * Generate a macOS Seatbelt SBPL `(version 1)` profile enforcing:
+ *   - `(deny default)` + explicit `(deny file-write*)`
+ *   - read-only access on system directories and approved RO shares
+ *   - read-write access ONLY on worker `cwd`, `/tmp`, `/private/tmp`, instance temp/runtimeRw dirs, and approved RW shares
+ *   - explicit `(deny file-read* file-write* ...)` on all key files (SSH/GPG/cloud/git, Keychains, Safari/Chrome/Brave/Firefox/Edge,
+ *     Cookies, password managers, and Kriya's own `state/vault`, `state/secrets.env`, `state/auth.json`, `.one`, `kriya-one.env`)
+ *   - open network with `(deny network-outbound (subpath ...))` on blocked paths (session sockets / agent doors)
+ */
+export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfileOptions): string {
+  const isPlan = 'platform' in planOrOpts && 'backend' in planOrOpts;
+  const env = isPlan ? process.env : (planOrOpts.env ?? process.env);
+  const homeDir = path.resolve(planOrOpts.home || env.HOME || os.homedir());
+  const agentHome = isPlan ? paths.home : (planOrOpts.agentHome ?? paths.home);
+  const blockedRaw = isPlan
+    ? planOrOpts.blocked
+    : dedupeSorted([
+        ...alwaysBlockedPaths(env, 'darwin', agentHome),
+        ...(planOrOpts.blocked ?? []).map((p) => expandHome(p, homeDir)).filter(Boolean),
+      ]);
+  const blocked = dedupeSorted(blockedRaw.flatMap(darwinCanonicalVariants));
+
+  const cwdReal = realPathSafe(path.resolve(planOrOpts.cwd));
+  if (isBlockedPath(path.resolve(planOrOpts.cwd), blocked) || isBlockedPath(cwdReal, blocked)) {
+    throw new Error(`worker folder ${planOrOpts.cwd} is inside a blocked secret path`);
+  }
+
+  const tmpDir = planOrOpts.tmpDir ? realPathSafe(path.resolve(planOrOpts.tmpDir)) : '';
+  const roRaw = planOrOpts.ro ?? DARWIN_SYSTEM_RO;
+  const rwRaw = isPlan
+    ? planOrOpts.rw
+    : [cwdReal, ...(planOrOpts.rw ?? []).map((p) => expandHome(p, homeDir)).filter(Boolean)];
+  const runtimeRoRaw = planOrOpts.runtimeRo ?? [];
+  const runtimeRwRaw = planOrOpts.runtimeRw ?? [];
+
+  // Keep tmpDir separated when it lives under a blocked parent (e.g. agent/state/native-tmp/<id>) so it can be allowed
+  // narrowly after the general blocked denies while keeping agent/state/{vault,secrets.env,auth.json} strictly denied.
+  const rwGeneral = rwRaw.filter((p) => !tmpDir || path.resolve(p) !== path.resolve(tmpDir));
+  const roAllowed = dedupeSorted(liveAllowed(roRaw, blocked).flatMap(darwinCanonicalVariants));
+  const rwAllowed = dedupeSorted(
+    ['/tmp', '/private/tmp', ...liveAllowed([cwdReal, ...rwGeneral], blocked)].flatMap(darwinCanonicalVariants),
+  );
+  const runtimeRoAllowed = dedupeSorted(liveAllowed(runtimeRoRaw, blocked).flatMap(darwinCanonicalVariants));
+  const runtimeRwAllowed = dedupeSorted(
+    [...runtimeRwRaw.map((p) => realPathSafe(path.resolve(p))), ...(tmpDir ? [tmpDir] : [])].flatMap(darwinCanonicalVariants),
+  );
+
+  const lines: string[] = [
+    '(version 1)',
+    '(deny default)',
+    '(deny file-write*)',
+    '(allow process-exec process-fork)',
+    '(allow signal (target same-sandbox))',
+    '(allow process-info* (target same-sandbox))',
+    '(allow sysctl-read)',
+    '(allow file-read-metadata)',
+    '(allow pseudo-tty)',
+    '(allow ipc-posix-sem ipc-posix-shm)',
+    `(allow mach-lookup (global-name ${SEATBELT_MACH_SERVICES.map(sbplQuote).join(' ')}))`,
+    '(allow file-read* (literal "/") (literal "/private") (literal "/var") (literal "/tmp") (literal "/private/tmp") (literal "/Users") (literal "/Applications"))',
+    '(allow file-read* file-write-data file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))',
+    '(allow file-read* (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/autofs_nowait"))',
+  ];
+
+  for (const p of roAllowed) {
+    lines.push(`(allow file-read* (subpath ${sbplQuote(p)}))`);
+  }
+  for (const p of rwAllowed) {
+    lines.push(`(allow file-read* file-write* (subpath ${sbplQuote(p)}))`);
+  }
+  // In SBPL, the last matching rule wins: deny all key files & Kriya secrets after general allow rules.
+  for (const p of blocked) {
+    lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);
+  }
+  for (const p of runtimeRoAllowed) {
+    lines.push(`(allow file-read* (subpath ${sbplQuote(p)}))`);
+  }
+  for (const p of runtimeRwAllowed) {
+    lines.push(`(allow file-read* file-write* (subpath ${sbplQuote(p)}))`);
+  }
+  // Re-deny any blocked secret nested inside a runtimeRw/runtimeRo/tmpDir folder (e.g. ~/.claude/.credentials.json).
+  const lateAllowed = [...runtimeRwAllowed, ...runtimeRoAllowed];
+  for (const p of blocked) {
+    if (underAny(p, lateAllowed)) {
+      lines.push(`(deny file-read* file-write* (subpath ${sbplQuote(p)}))`);
+    }
+  }
+  // Open network (matching Kriya Host 9 Dec 2026 model), blocking unix sockets under blocked key/session paths.
+  lines.push('(allow network*)');
+  lines.push('(allow system-socket)');
+  for (const p of blocked) {
+    lines.push(`(deny network-outbound (subpath ${sbplQuote(p)}))`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+/** Write an SBPL profile to a mode-0600 temp file (caller removes it on process exit via removeSeatbeltProfileFile). */
+export function writeSeatbeltProfileFile(profile: string, dir: string = os.tmpdir()): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const rand = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const file = path.join(dir, `kriya-seatbelt-${rand}.sb`);
+  fs.writeFileSync(file, profile, { mode: 0o600, flag: 'wx' });
+  fs.chmodSync(file, 0o600);
+  return file;
+}
+
+export function removeSeatbeltProfileFile(file: string | undefined): void {
+  if (!file) return;
+  try {
+    fs.unlinkSync(file);
+  } catch {}
+}
+
+/** Build `/usr/bin/sandbox-exec` CLI arguments (defaults to `-f <profilePath>`; supports inline `-p <profile>`). */
+export function seatbeltArgs(
+  plan: NativeGuardPlan,
+  argv: string[],
+  opts: { inline?: boolean; profilePath?: string; profile?: string } = {},
+): string[] {
+  const profile = opts.profile ?? buildSeatbeltProfile(plan);
+  if (opts.inline) return ['-p', profile, '--', ...argv];
+  if (!opts.profilePath) throw new Error('seatbeltArgs requires profilePath when inline is false');
+  return ['-f', opts.profilePath, '--', ...argv];
+}
+
+/**
+ * Probe macOS Seatbelt by running `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`.
+ * Reports honest status/errors and never silently drops isolation.
+ */
+export function probeDarwinSandbox(
+  env: NodeJS.ProcessEnv = process.env,
+  platformOverride?: NativeGuardPlatform,
+): { state: SeatbeltProbeState; detail: string } {
+  const plat = platformOverride ?? detectPlatform();
+  if (plat !== 'darwin' && !env.KRIYA_NATIVE_SANDBOX_EXEC) {
+    return { state: 'unsupported', detail: `not macOS (${plat})` };
+  }
+  const bin = sandboxExecBin(env);
+  if (!bin || !fs.existsSync(bin)) {
+    return { state: 'missing', detail: `${bin || SANDBOX_EXEC_BIN} not found` };
+  }
+  const trueBin = env.KRIYA_NATIVE_TRUE_BIN || (fs.existsSync('/usr/bin/true') ? '/usr/bin/true' : '/bin/true');
+  const r = spawnSync(bin, ['-p', '(version 1)(allow default)', trueBin], { encoding: 'utf8', timeout: 5000, env });
+  if (r.status === 0 && !r.error) return { state: 'usable', detail: '' };
+  const msg = (r.stderr || r.stdout || r.error?.message || 'sandbox-exec probe failed').trim().split('\n').pop() ?? 'sandbox-exec probe failed';
+  return { state: 'blocked', detail: msg };
+}
+
+/** Phase 2: macOS Seatbelt (`sandbox-exec`) backend — plugs into NativeGuardBackend without changing callers. */
+const darwinSeatbeltBackend: NativeGuardBackend = {
   id: 'seatbelt',
   platform: 'darwin',
   probe(env = process.env): NativeGuardCapabilities {
+    const mode: NativeGuardMode = env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard';
+    const sb = probeDarwinSandbox(env);
+    const blockedPaths = alwaysBlockedPaths(env, 'darwin');
+    if (sb.state === 'usable') {
+      return {
+        platform: 'darwin',
+        available: true,
+        backend: 'seatbelt',
+        mode,
+        bwrap: 'unsupported',
+        seatbelt: 'usable',
+        seccomp: false,
+        systemdScope: false,
+        reason: 'macOS Seatbelt (sandbox-exec) ready',
+        hint: '',
+        blockedPaths,
+      };
+    }
+    if (sb.state === 'missing') {
+      return {
+        platform: 'darwin',
+        available: false,
+        backend: 'none',
+        mode,
+        bwrap: 'unsupported',
+        seatbelt: 'missing',
+        seccomp: false,
+        systemdScope: false,
+        reason: `macOS Seatbelt (sandbox-exec) is missing (${sb.detail})`,
+        hint: 'Ensure /usr/bin/sandbox-exec is available on macOS, or set KRIYA_NATIVE_GUARD=unguarded explicitly.',
+        blockedPaths,
+      };
+    }
+    if (sb.state === 'blocked') {
+      return {
+        platform: 'darwin',
+        available: false,
+        backend: 'none',
+        mode,
+        bwrap: 'unsupported',
+        seatbelt: 'blocked',
+        seccomp: false,
+        systemdScope: false,
+        reason: `macOS Seatbelt (sandbox-exec) probe failed (${sb.detail})`,
+        hint: 'Verify sandbox-exec execution permissions on macOS, or set KRIYA_NATIVE_GUARD=unguarded explicitly.',
+        blockedPaths,
+      };
+    }
     return {
       platform: 'darwin',
       available: false,
       backend: 'none',
-      mode: env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard',
+      mode,
       bwrap: 'unsupported',
+      seatbelt: 'unsupported',
       seccomp: false,
       systemdScope: false,
-      reason: 'macOS Seatbelt native guard (D13 Phase 2) not yet implemented',
-      hint: 'Phase 2 will implement sandbox-exec (.sb profile) on this NativeGuardBackend hook.',
-      blockedPaths: alwaysBlockedPaths(env, 'darwin'),
+      reason: `macOS Seatbelt native guard (D13 Phase 2) requires macOS (${sb.detail})`,
+      hint: 'Run on macOS (Darwin) to use /usr/bin/sandbox-exec Seatbelt isolation.',
+      blockedPaths,
     };
   },
-  buildCommand(): NativeGuardCommand {
-    throw new Error('macOS Seatbelt native guard (D13 Phase 2) is not yet implemented');
+  buildCommand(plan, argv, env): NativeGuardCommand {
+    const bin = sandboxExecBin(env);
+    if (!bin) throw new Error('sandbox-exec is not available');
+    const profile = buildSeatbeltProfile(plan);
+    const inline = env.KRIYA_NATIVE_SEATBELT_INLINE === '1';
+    const profilePath = inline ? undefined : writeSeatbeltProfileFile(profile);
+    const args = seatbeltArgs(plan, argv, { inline, profilePath, profile });
+    const childEnv: Record<string, string> = {
+      ...env,
+      TMPDIR: plan.tmpDir,
+      TMP: plan.tmpDir,
+      KRIYA_NATIVE_GUARD: 'seatbelt',
+    };
+    return {
+      file: bin,
+      args,
+      env: childEnv,
+      plan,
+      ...(profilePath ? { profilePath } : {}),
+      seatbeltProfile: profile,
+    };
   },
 };
 
@@ -910,7 +1223,7 @@ const win32AppContainerStub: NativeGuardBackend = {
 
 const backends = new Map<NativeGuardPlatform, NativeGuardBackend>([
   ['linux', linuxBwrapBackend],
-  ['darwin', darwinSeatbeltStub],
+  ['darwin', darwinSeatbeltBackend],
   ['win32', win32AppContainerStub],
 ]);
 
@@ -1025,7 +1338,15 @@ export function spawnNativeGuarded(
   if (seccompFd !== undefined) stdio[3] = seccompFd;
   try {
     const child = spawn(command.file, command.args, { cwd: plan.cwd, ...spawnOpts, env: command.env, stdio: stdio as SpawnOptions['stdio'] });
+    if (command.profilePath) {
+      const cleanup = () => removeSeatbeltProfileFile(command.profilePath);
+      child.once('exit', cleanup);
+      child.once('error', cleanup);
+    }
     return { child, command };
+  } catch (e) {
+    removeSeatbeltProfileFile(command.profilePath);
+    throw e;
   } finally {
     if (seccompFd !== undefined) {
       try {

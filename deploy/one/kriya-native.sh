@@ -1,12 +1,20 @@
 #!/bin/sh
-# D13 · Kriya Native Linux Manager (Zero Docker, Zero Colima)
-# Manages native Node.js Kriya One instances under ~/Kriya/<name>/ with systemd --user service units
-# (falling back cleanly to PID + log file management when systemd --user is unavailable).
+# D13 · Kriya Native Manager (Linux + macOS — Zero Docker, Zero Colima)
+# Manages native Node.js Kriya One instances under ~/Kriya/<name>/:
+#   - Linux: systemd --user service units (kriya-one-<name>.service)
+#   - macOS: launchd LaunchAgent plists (~/Library/LaunchAgents/in.getkriya.one.<name>.plist)
+# Falls back cleanly to PID + log file management when systemd/launchd GUI domain is unavailable.
 #
 # Usage:
-#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|check> [options]
-#   Options: --name NAME --port PORT --bind ADDR --data DIR --app-root DIR --share SPEC --memory SIZE --tasks-max N --unguarded --no-agents --follow
+#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|plist|check> [options]
+#   Options: --name NAME --port PORT --bind ADDR --data DIR --app-root DIR --share SPEC --memory SIZE --tasks-max N --unguarded --no-agents --no-systemd --no-launchd --follow
 set -eu
+
+OS_NAME=${KRIYA_NATIVE_OS:-$(uname -s)}
+if [ "$OS_NAME" = Darwin ]; then
+  PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin"
+  export PATH
+fi
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
@@ -15,19 +23,20 @@ die() { printf 'kriya-native: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Kriya Native Linux launcher (Zero Docker / Zero Colima).
+Kriya Native launcher for Linux & macOS (Zero Docker / Zero Colima).
 Usage: sh kriya-native.sh <command> [options]
 
 Commands:
-  install      Create ~/Kriya/<name>/, write kriya-one.env & systemd --user unit, and start Kriya One
+  install      Create ~/Kriya/<name>/, write kriya-one.env & systemd unit (Linux) / launchd plist (macOS), and start Kriya One
   start        Start a native Kriya One instance
   stop         Stop a native Kriya One instance cleanly
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, and idle RSS
   logs         Show recent logs (--follow to stream)
-  unit         Print the generated systemd --user unit (kriya-one-<name>.service)
-  check        Check Node >= 24, tmux, jq, Bubblewrap, AppArmor userns, and systemd --user
-  uninstall    Stop and remove the systemd unit (keeps data in ~/Kriya/<name> unless --purge)
+  unit         Print the generated Linux systemd --user unit (kriya-one-<name>.service)
+  plist        Print the generated macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist)
+  check        Check Node >= 24, tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
+  uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
 
 Options:
   --name NAME        Instance name (default: assistant)
@@ -36,11 +45,12 @@ Options:
   --data DIR         Base data directory (default: ~/Kriya or $KRIYA_DIR)
   --app-root DIR     Path to Kriya One checkout/bundle (default: auto-detected from script location)
   --share SPEC       Shared folder PATH[:NAME][:ro] (repeatable)
-  --memory SIZE      Optional systemd MemoryMax (e.g. 4G, 50%)
-  --tasks-max N      Worker scope TasksMax (default: 4096)
-  --unguarded        Explicitly opt into unguarded workers if bwrap is blocked
+  --memory SIZE      Optional Linux systemd MemoryMax (e.g. 4G, 50%)
+  --tasks-max N      Linux worker scope TasksMax (default: 4096)
+  --unguarded        Explicitly opt into unguarded workers if OS sandbox is unavailable
   --no-agents        Start panel/canvas server only (no agent sessions)
-  --no-systemd       Manage via PID/log file instead of systemd --user
+  --no-systemd       Manage via PID/log file instead of systemd --user (Linux)
+  --no-launchd       Manage via PID/log file instead of launchd LaunchAgent (macOS)
   --follow, -f       Follow logs
   --purge            With uninstall: also remove ~/Kriya/<name>
 EOF
@@ -75,15 +85,29 @@ default_app_root() {
 }
 
 systemd_user_ok() {
+  [ "$OS_NAME" = Linux ] || return 1
   [ "${NO_SYSTEMD:-0}" != 1 ] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
   systemctl --user show-environment >/dev/null 2>&1
+}
+
+launchd_domain() { printf 'gui/%s\n' "$(id -u)"; }
+plist_label() { printf 'in.getkriya.one.%s\n' "$NAME"; }
+plist_file() { printf '%s/%s.plist\n' "${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}" "$(plist_label)"; }
+
+launchd_ok() {
+  [ "$OS_NAME" = Darwin ] || return 1
+  [ "${NO_LAUNCHD:-0}" != 1 ] || return 1
+  [ "${NO_SYSTEMD:-0}" != 1 ] || return 1
+  command -v launchctl >/dev/null 2>&1 || return 1
+  launchctl print "$(launchd_domain)" >/dev/null 2>&1
 }
 
 unit_name() { printf 'kriya-one-%s.service\n' "$NAME"; }
 unit_file() { printf '%s/systemd/user/%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}" "$(unit_name)"; }
 pid_file() { printf '%s/kriya-native.pid\n' "$INSTDIR"; }
 log_file() { printf '%s/logs/server.log\n' "$INSTDIR"; }
+err_log_file() { printf '%s/logs/server.err.log\n' "$INSTDIR"; }
 
 load_native_env() {
   [ -f "$ENVFILE" ] || return 1
@@ -99,6 +123,7 @@ load_native_env() {
       KRIYA_NATIVE_TASKS_MAX) [ -n "$TASKS_SET" ] || TASKS_MAX="$_v" ;;
       KRIYA_ONE_SHARES) [ -n "$SHARES_SET" ] || SHARES="$_v" ;;
       KRIYA_NATIVE_GUARD) [ "$_v" != unguarded ] || UNGUARDED=1 ;;
+      UPA_NO_AGENTS) [ "$_v" != 1 ] || NO_AGENTS=1 ;;
     esac
   done <"$ENVFILE"
   return 0
@@ -146,13 +171,31 @@ write_systemd_unit() {
   mkdir -p "$(dirname "$_uf")"
   _node=$(command -v node)
   [ -n "$_node" ] || die "node not found on PATH"
-  _args="--name $NAME --port $PORT --bind $BIND --data $KDIR --print-unit"
-  [ -z "$MEMORY" ] || _args="$_args --memory $MEMORY"
-  [ -z "$TASKS_MAX" ] || _args="$_args --tasks-max $TASKS_MAX"
-  [ "$UNGUARDED" != 1 ] || _args="$_args --unguarded"
-  # shellcheck disable=SC2086 # _args holds validated option tokens without whitespace in values
-  "$_node" "$APP_ROOT/scripts/native-start.mjs" $_args >"$_uf"
+  set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-unit
+  [ -z "$MEMORY" ] || set -- "$@" --memory "$MEMORY"
+  [ -z "$TASKS_MAX" ] || set -- "$@" --tasks-max "$TASKS_MAX"
+  [ "$UNGUARDED" != 1 ] || set -- "$@" --unguarded
+  "$_node" "$APP_ROOT/scripts/native-start.mjs" "$@" >"$_uf"
   systemctl --user daemon-reload
+}
+
+write_launchd_plist() {
+  _pf=$(plist_file)
+  mkdir -p "$(dirname "$_pf")" "$INSTDIR/logs"
+  _node=$(command -v node)
+  [ -n "$_node" ] || die "node not found on PATH"
+  set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-plist
+  if [ -n "$SHARES" ]; then
+    _old_ifs=$IFS
+    IFS='|'
+    for _s in $SHARES; do
+      [ -z "$_s" ] || set -- "$@" --share "$_s"
+    done
+    IFS=$_old_ifs
+  fi
+  [ "$UNGUARDED" != 1 ] || set -- "$@" --unguarded
+  [ "$NO_AGENTS" != 1 ] || set -- "$@" --no-agents
+  "$_node" "$APP_ROOT/scripts/native-start.mjs" "$@" >"$_pf"
 }
 
 wait_healthz() {
@@ -171,6 +214,15 @@ wait_healthz() {
   return 1
 }
 
+read_pid_rss() {
+  _pid="$1"
+  if [ -r "/proc/$_pid/status" ]; then
+    awk '/VmRSS:/ { printf "%.1f MB", $2/1024 }' "/proc/$_pid/status" 2>/dev/null || echo "?"
+  else
+    ps -o rss= -p "$_pid" 2>/dev/null | awk '{ if ($1 ~ /^[0-9]+$/) printf "%.1f MB", $1/1024; else print "?" }'
+  fi
+}
+
 cmd_check() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
@@ -187,11 +239,36 @@ cmd_unit() {
   node "$APP_ROOT/scripts/native-start.mjs" "$@"
 }
 
+cmd_plist() {
+  [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
+  set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-plist
+  if [ -n "$SHARES" ]; then
+    _old_ifs=$IFS
+    IFS='|'
+    for _s in $SHARES; do
+      [ -z "$_s" ] || set -- "$@" --share "$_s"
+    done
+    IFS=$_old_ifs
+  fi
+  [ "$UNGUARDED" != 1 ] || set -- "$@" --unguarded
+  [ "$NO_AGENTS" != 1 ] || set -- "$@" --no-agents
+  node "$APP_ROOT/scripts/native-start.mjs" "$@"
+}
+
 cmd_start() {
   load_native_env || true
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
-  if systemd_user_ok && [ -f "$(unit_file)" ]; then
+  if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
+    _dom=$(launchd_domain)
+    _lbl=$(plist_label)
+    if launchctl print "$_dom/$_lbl" >/dev/null 2>&1; then
+      launchctl kickstart -k "$_dom/$_lbl"
+    else
+      launchctl bootstrap "$_dom" "$(plist_file)"
+    fi
+  elif systemd_user_ok && [ -f "$(unit_file)" ]; then
     systemctl --user start "$(unit_name)"
   else
     _pf=$(pid_file)
@@ -216,7 +293,10 @@ cmd_start() {
 
 cmd_stop() {
   load_native_env || true
-  if systemd_user_ok && [ -f "$(unit_file)" ]; then
+  if [ "$OS_NAME" = Darwin ] && [ -f "$(plist_file)" ] && command -v launchctl >/dev/null 2>&1; then
+    launchctl bootout "$(launchd_domain)/$(plist_label)" >/dev/null 2>&1 || true
+    note "stopped $(plist_label)"
+  elif systemd_user_ok && [ -f "$(unit_file)" ]; then
     systemctl --user stop "$(unit_name)" >/dev/null 2>&1 || true
     note "stopped $(unit_name)"
   fi
@@ -242,13 +322,19 @@ cmd_status() {
   note "Instance: $NAME (runtime: native)"
   note "Data:     $INSTDIR"
   note "Panel:    http://$BIND:$PORT  (canvas: http://$BIND:$((PORT + 100)))"
-  if systemd_user_ok && [ -f "$(unit_file)" ]; then
+  if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
+    if launchctl print "$(launchd_domain)/$(plist_label)" >/dev/null 2>&1; then
+      note "Launchd:  $(plist_label) (loaded)"
+    else
+      note "Launchd:  $(plist_label) (stopped)"
+    fi
+  elif systemd_user_ok && [ -f "$(unit_file)" ]; then
     _state=$(systemctl --user is-active "$(unit_name)" 2>/dev/null || true)
     note "Systemd:  $(unit_name) ($_state)"
   elif [ -f "$(pid_file)" ]; then
     _pid=$(cat "$(pid_file)")
     if kill -0 "$_pid" 2>/dev/null; then
-      _rss=$(awk '/VmRSS:/ { printf "%.1f MB", $2/1024 }' "/proc/$_pid/status" 2>/dev/null || echo "?")
+      _rss=$(read_pid_rss "$_pid")
       note "Process:  running (pid $_pid, RSS $_rss)"
     else
       note "Process:  stopped (stale pid $_pid)"
@@ -263,7 +349,7 @@ cmd_status() {
 }
 
 cmd_logs() {
-  if systemd_user_ok && [ -f "$(unit_file)" ]; then
+  if [ "$OS_NAME" = Linux ] && systemd_user_ok && [ -f "$(unit_file)" ]; then
     if [ "$FOLLOW" = 1 ]; then
       exec journalctl --user -u "$(unit_name)" -f -n 100
     else
@@ -274,6 +360,16 @@ cmd_logs() {
       exec tail -f -n 100 "$(log_file)"
     else
       tail -n 100 "$(log_file)"
+      if [ -s "$(err_log_file)" ]; then
+        note "--- stderr ($(err_log_file)) ---"
+        tail -n 50 "$(err_log_file)"
+      fi
+    fi
+  elif [ -f "$(err_log_file)" ]; then
+    if [ "$FOLLOW" = 1 ]; then
+      exec tail -f -n 100 "$(err_log_file)"
+    else
+      tail -n 100 "$(err_log_file)"
     fi
   else
     note "no logs found for $NAME"
@@ -286,7 +382,14 @@ cmd_install() {
   command -v tmux >/dev/null 2>&1 || die "tmux is required on PATH"
   command -v jq >/dev/null 2>&1 || die "jq is required on PATH"
   save_native_env
-  if systemd_user_ok; then
+  if [ "$OS_NAME" = Darwin ]; then
+    if launchd_ok; then
+      write_launchd_plist
+      note "installed launchd LaunchAgent: $(plist_file)"
+    else
+      note "launchd GUI domain unavailable; using PID/log management under $INSTDIR"
+    fi
+  elif systemd_user_ok; then
     write_systemd_unit
     systemctl --user enable "$(unit_name)" >/dev/null 2>&1 || true
     note "installed systemd user unit: $(unit_file)"
@@ -298,16 +401,24 @@ cmd_install() {
 
 cmd_uninstall() {
   cmd_stop
-  _uf=$(unit_file)
-  if [ -f "$_uf" ]; then
-    if systemd_user_ok; then
-      systemctl --user disable "$(unit_name)" >/dev/null 2>&1 || true
+  if [ "$OS_NAME" = Darwin ]; then
+    _pf=$(plist_file)
+    if [ -f "$_pf" ]; then
+      rm -f "$_pf"
+      note "removed $_pf"
     fi
-    rm -f "$_uf"
-    if systemd_user_ok; then
-      systemctl --user daemon-reload >/dev/null 2>&1 || true
+  else
+    _uf=$(unit_file)
+    if [ -f "$_uf" ]; then
+      if systemd_user_ok; then
+        systemctl --user disable "$(unit_name)" >/dev/null 2>&1 || true
+      fi
+      rm -f "$_uf"
+      if systemd_user_ok; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+      fi
+      note "removed $_uf"
     fi
-    note "removed $_uf"
   fi
   if [ "$PURGE" = 1 ]; then
     rm -rf "$INSTDIR"
@@ -323,7 +434,7 @@ main() {
   shift
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
-    install|start|stop|restart|status|logs|uninstall|unit|check) ;;
+    install|start|stop|restart|status|logs|uninstall|unit|plist|check) ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
 
@@ -338,6 +449,7 @@ main() {
   UNGUARDED=0
   NO_AGENTS=0
   NO_SYSTEMD=0
+  NO_LAUNCHD=0
   FOLLOW=0
   PURGE=0
 
@@ -355,6 +467,7 @@ main() {
       --unguarded) UNGUARDED=1; shift ;;
       --no-agents) NO_AGENTS=1; shift ;;
       --no-systemd) NO_SYSTEMD=1; shift ;;
+      --no-launchd) NO_LAUNCHD=1; shift ;;
       --follow|-f) FOLLOW=1; shift ;;
       --purge) PURGE=1; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -378,6 +491,7 @@ main() {
     logs) cmd_logs ;;
     uninstall) cmd_uninstall ;;
     unit) cmd_unit ;;
+    plist) cmd_plist ;;
     check) cmd_check ;;
   esac
 }

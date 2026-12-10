@@ -22,16 +22,20 @@ export function canaryAlert(ev: { kind: string; at: string; path: string }) {
 export function startJail() {
   // SEC1 step 3: a vault key from before moves to KRIYA_ONE_VAULT_KEY_FILE when one is set (onevault.ts).
   if (process.env.KRIYA_MODE === 'one') moveKeyApart();
-  // D13: in native runtime, probe the OS native guard (Linux Bubblewrap + systemd user scope) honestly.
+  // D13: in native runtime, probe the OS native guard (Linux Bubblewrap / macOS Seatbelt) honestly.
   if (config.runtime === 'native') {
     const ng = nativeGuardStatus(true);
     if (ng.available) {
-      console.log(`kriya-one: native guard on (${ng.backend}, systemd-scope=${ng.systemdScope ? 'on' : 'off'}, seccomp=${ng.seccomp ? 'on' : 'off'})`);
+      if (ng.backend === 'seatbelt') {
+        console.log('kriya-one: native guard on (macOS Seatbelt / sandbox-exec)');
+      } else {
+        console.log(`kriya-one: native guard on (${ng.backend}, systemd-scope=${ng.systemdScope ? 'on' : 'off'}, seccomp=${ng.seccomp ? 'on' : 'off'})`);
+      }
     } else if (ng.mode === 'unguarded') {
       console.warn(`kriya-one: native guard UNGUARDED (explicit KRIYA_NATIVE_GUARD=unguarded; ${ng.reason})`);
     } else {
       console.error(`kriya-one: WARNING: native guard unavailable (${ng.reason})${ng.hint ? `\n  Fix: ${ng.hint}` : ''}`);
-      const key = `native-guard-off:${ng.bwrap}:${ng.reason}`;
+      const key = `native-guard-off:${ng.seatbelt ?? ng.bwrap}:${ng.reason}`;
       if ((store.state as { jailNotice?: string }).jailNotice !== key) {
         store.update((s) => ((s as { jailNotice?: string }).jailNotice = key));
         enqueue('security · native guard', `The native worker guard is unavailable on this machine (${ng.reason}).${ng.hint ? ` Fix: ${ng.hint}` : ''}`);

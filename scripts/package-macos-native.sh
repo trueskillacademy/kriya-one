@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# D13 Phase 2 · Unsigned macOS Kriya One.app & .dmg Packager (Zero Docker / Zero Colima)
+# Builds an unsigned `Kriya One.app` bundle containing the Kriya Native runtime, launchd-backed launcher, and app icon.
+#   - On macOS (Darwin): also builds `Kriya-One-<version>-<arch>-unsigned.dmg` with an `/Applications` symlink via hdiutil.
+#   - On Linux: builds & verifies `Kriya One.app` + `Kriya-One-<version>-<arch>-unsigned.app.tar.gz` and prints the exact
+#     1-line `hdiutil create` command to produce the DMG on macOS.
+#
+# Usage:
+#   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--no-node-modules] [--no-tar] [--no-dmg]
+set -euo pipefail
+
+SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+REPO=$(CDPATH='' cd -- "$SELF_DIR/.." && pwd -P)
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+note() { printf '%s\n' "$*"; }
+die() { printf 'package-macos-native: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Build an unsigned macOS Kriya One.app bundle (and .dmg on macOS).
+Usage: bash scripts/package-macos-native.sh [options]
+
+Options:
+  --out DIR           Output directory (default: dist/macos-native)
+  --version VER       Override version string (default: contents of VERSION)
+  --arch ARCH         Target architecture label: arm64 (default) or x64
+  --no-node-modules   Omit node_modules from Contents/Resources/app (fast test builds)
+  --no-tar            Skip writing Kriya-One-<ver>-<arch>-unsigned.app.tar.gz
+  --no-dmg            Skip writing .dmg even when running on macOS
+  -h, --help          Show this help
+EOF
+}
+
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
+build_icns() {
+  local src_png="$1"
+  local out_icns="$2"
+  local out_png="$3"
+  cp "$src_png" "$out_png"
+
+  if [ "$HOST_OS" = Darwin ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+    local iconset
+    iconset=$(mktemp -d "${TMPDIR:-/tmp}/kriya-iconset.XXXXXX")
+    local dir="$iconset/AppIcon.iconset"
+    mkdir -p "$dir"
+    sips -z 16 16 "$src_png" --out "$dir/icon_16x16.png" >/dev/null
+    sips -z 32 32 "$src_png" --out "$dir/icon_16x16@2x.png" >/dev/null
+    sips -z 32 32 "$src_png" --out "$dir/icon_32x32.png" >/dev/null
+    sips -z 64 64 "$src_png" --out "$dir/icon_32x32@2x.png" >/dev/null
+    sips -z 128 128 "$src_png" --out "$dir/icon_128x128.png" >/dev/null
+    sips -z 256 256 "$src_png" --out "$dir/icon_128x128@2x.png" >/dev/null
+    sips -z 256 256 "$src_png" --out "$dir/icon_256x256.png" >/dev/null
+    sips -z 512 512 "$src_png" --out "$dir/icon_256x256@2x.png" >/dev/null
+    cp "$src_png" "$dir/icon_512x512.png"
+    iconutil -c icns "$dir" -o "$out_icns"
+    rm -rf "$iconset"
+    return 0
+  fi
+
+  # Portable Apple ICNS container wrapping the 512x512 PNG in an official 'ic09' chunk (spec-valid on macOS 10.5+).
+  node -e '
+    const fs = require("node:fs");
+    const png = fs.readFileSync(process.argv[1]);
+    const chunkLen = 8 + png.length;
+    const totalLen = 8 + chunkLen;
+    const out = Buffer.alloc(totalLen);
+    out.write("icns", 0, 4, "ascii");
+    out.writeUInt32BE(totalLen, 4);
+    out.write("ic09", 8, 4, "ascii");
+    out.writeUInt32BE(chunkLen, 12);
+    png.copy(out, 16);
+    fs.writeFileSync(process.argv[2], out);
+  ' "$src_png" "$out_icns"
+}
+
+write_info_plist() {
+  local plist_path="$1"
+  local ver_xml
+  ver_xml=$(xml_escape "$VERSION")
+  local primary_arch="arm64"
+  local secondary_arch="x86_64"
+  if [ "$ARCH" = x64 ]; then
+    primary_arch="x86_64"
+    secondary_arch="arm64"
+  fi
+  cat >"$plist_path" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Kriya One</string>
+  <key>CFBundleExecutable</key>
+  <string>KriyaOne</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>in.getkriya.one</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Kriya One</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${ver_xml}</string>
+  <key>CFBundleSignature</key>
+  <string>????</string>
+  <key>CFBundleVersion</key>
+  <string>${ver_xml}</string>
+  <key>LSArchitecturePriority</key>
+  <array>
+    <string>${primary_arch}</string>
+    <string>${secondary_arch}</string>
+  </array>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+}
+
+write_launcher() {
+  local launcher_path="$1"
+  cat >"$launcher_path" <<'EOF'
+#!/bin/sh
+# Kriya One macOS Native App Launcher (unsigned bundle — zero Docker / zero Colima).
+set -eu
+
+SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../Resources/app" && pwd -P)
+
+PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+export PATH
+
+alert() {
+  _msg="$1"
+  printf 'Kriya One: %s\n' "$_msg" >&2
+  if [ "$(uname -s)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
+    osascript -e "display alert \"Kriya One\" message \"$_msg\" as critical" >/dev/null 2>&1 || true
+  fi
+}
+
+if ! command -v node >/dev/null 2>&1; then
+  alert "Node.js 24 or newer is required to run Kriya One Native. Install it with: brew install node@24"
+  exit 1
+fi
+
+NODE_MAJOR=$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
+if [ "$NODE_MAJOR" -lt 24 ]; then
+  alert "Node.js 24 or newer is required (found $(node -v 2>/dev/null || echo unknown)). Install with: brew install node@24"
+  exit 1
+fi
+
+NAME="${KRIYA_ONE_NAME:-assistant}"
+PORT="${KRIYA_ONE_PORT:-8810}"
+BIND="${KRIYA_ONE_BIND:-127.0.0.1}"
+KDIR="${KRIYA_DIR:-$HOME/Kriya}"
+INSTDIR="$KDIR/$NAME"
+ENVFILE="$INSTDIR/kriya-one.env"
+
+if [ -f "$ENVFILE" ]; then
+  while IFS= read -r _line; do
+    case "$_line" in ""|\#*) continue ;; esac
+    _k=${_line%%=*}
+    _v=${_line#*=}
+    case "$_k" in
+      KRIYA_ONE_PORT) [ -n "${KRIYA_ONE_PORT:-}" ] || PORT="$_v" ;;
+      KRIYA_ONE_BIND) [ -n "${KRIYA_ONE_BIND:-}" ] || BIND="$_v" ;;
+    esac
+  done <"$ENVFILE"
+fi
+
+URL="http://$BIND:$PORT/"
+
+healthy() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS "http://$BIND:$PORT/healthz" >/dev/null 2>&1
+  else
+    node -e "fetch('http://$BIND:$PORT/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1
+  fi
+}
+
+if ! healthy; then
+  _cmd=install
+  [ ! -f "$ENVFILE" ] || _cmd=start
+  if ! sh "$APP_ROOT/deploy/one/kriya-native.sh" "$_cmd" --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --app-root "$APP_ROOT"; then
+    alert "Kriya One failed to start on $URL. Check logs in $INSTDIR/logs/server.log"
+    exit 1
+  fi
+fi
+
+if [ "${KRIYA_NO_OPEN:-0}" != 1 ] && [ -x /usr/bin/open ]; then
+  /usr/bin/open "$URL" >/dev/null 2>&1 || true
+else
+  printf 'Kriya One is running at %s\n' "$URL"
+fi
+EOF
+  chmod 0755 "$launcher_path"
+}
+
+verify_bundle() {
+  local app_dir="$1"
+  for _req in \
+    "$app_dir/Contents/Info.plist" \
+    "$app_dir/Contents/PkgInfo" \
+    "$app_dir/Contents/MacOS/KriyaOne" \
+    "$app_dir/Contents/Resources/AppIcon.icns" \
+    "$app_dir/Contents/Resources/app/server/main.ts" \
+    "$app_dir/Contents/Resources/app/server/nativeguard.ts" \
+    "$app_dir/Contents/Resources/app/bin/kriya-native-shell.mjs" \
+    "$app_dir/Contents/Resources/app/scripts/native-start.mjs" \
+    "$app_dir/Contents/Resources/app/deploy/one/kriya-native.sh" \
+    "$app_dir/Contents/Resources/app/package.json" \
+    "$app_dir/Contents/Resources/app/VERSION"; do
+    [ -e "$_req" ] || die "verification failed: missing $_req"
+  done
+  [ -x "$app_dir/Contents/MacOS/KriyaOne" ] || die "verification failed: Contents/MacOS/KriyaOne is not executable"
+  if command -v plutil >/dev/null 2>&1; then
+    plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
+  fi
+}
+
+main() {
+  OUT_DIR="$REPO/dist/macos-native"
+  VERSION=$(tr -d ' \t\r\n' <"$REPO/VERSION")
+  ARCH="arm64"
+  INCLUDE_NM=1
+  MAKE_TAR=1
+  MAKE_DMG=1
+  HOST_OS="${KRIYA_PACKAGE_OS:-$(uname -s)}"
+
+  while [ $# -gt 0 ]; do
+    case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
+    case "$1" in
+      --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT_DIR="$2"; shift 2 ;;
+      --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
+      --arch) [ $# -ge 2 ] || die "--arch needs arm64 or x64"; ARCH="$2"; shift 2 ;;
+      --no-node-modules) INCLUDE_NM=0; shift ;;
+      --no-tar) MAKE_TAR=0; shift ;;
+      --no-dmg) MAKE_DMG=0; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option '$1' (run with --help)" ;;
+    esac
+  done
+
+  case "$ARCH" in
+    arm64|x64) ;;
+    *) die "unsupported --arch '$ARCH' (use arm64 or x64)" ;;
+  esac
+  [ -n "$VERSION" ] || die "VERSION is empty"
+
+  mkdir -p "$OUT_DIR"
+  OUT_DIR=$(CDPATH='' cd -- "$OUT_DIR" && pwd -P)
+
+  local app_dir="$OUT_DIR/Kriya One.app"
+  local contents="$app_dir/Contents"
+  local app_root="$contents/Resources/app"
+
+  say "Building unsigned Kriya One.app (v${VERSION}, ${ARCH}) in ${OUT_DIR}"
+  rm -rf "$app_dir"
+  mkdir -p "$contents/MacOS" "$contents/Resources" "$app_root/scripts" "$app_root/deploy/one"
+
+  write_info_plist "$contents/Info.plist"
+  printf 'APPL????' >"$contents/PkgInfo"
+  write_launcher "$contents/MacOS/KriyaOne"
+
+  local icon_src="$REPO/brands/neutral/icon-512.png"
+  [ -f "$icon_src" ] || die "brand icon missing at $icon_src"
+  build_icns "$icon_src" "$contents/Resources/AppIcon.icns" "$contents/Resources/AppIcon.png"
+
+  for _dir in server web bin tools brands templates; do
+    [ -d "$REPO/$_dir" ] || continue
+    cp -R "$REPO/$_dir" "$app_root/$_dir"
+  done
+  rm -rf "$app_root"/tools/*/state
+
+  for _f in package.json package-lock.json VERSION LICENSE NOTICE THIRD_PARTY_LICENSES.md README.md; do
+    [ -f "$REPO/$_f" ] || continue
+    cp "$REPO/$_f" "$app_root/$_f"
+  done
+  cp "$REPO/scripts/native-start.mjs" "$app_root/scripts/native-start.mjs"
+  cp "$REPO/deploy/one/kriya-native.sh" "$app_root/deploy/one/kriya-native.sh"
+  chmod 0755 \
+    "$app_root/bin/kriya-native-shell.mjs" \
+    "$app_root/scripts/native-start.mjs" \
+    "$app_root/deploy/one/kriya-native.sh"
+  [ ! -f "$app_root/bin/upa" ] || chmod 0755 "$app_root/bin/upa"
+
+  if [ "$INCLUDE_NM" = 1 ] && [ -d "$REPO/node_modules" ]; then
+    note "Bundling runtime node_modules (excluding .cache, typescript, @types)..."
+    mkdir -p "$app_root/node_modules"
+    local nm_real
+    nm_real=$(CDPATH='' cd -- "$REPO/node_modules" && pwd -P)
+    tar -C "$nm_real" \
+      --exclude='./.cache' \
+      --exclude='./typescript' \
+      --exclude='./@types' \
+      -cf - . | tar -C "$app_root/node_modules" -xf -
+  fi
+
+  verify_bundle "$app_dir"
+  note "Verified bundle: $app_dir"
+
+  local dmg_name="Kriya-One-${VERSION}-${ARCH}-unsigned.dmg"
+  local dmg_path="$OUT_DIR/$dmg_name"
+  local tar_name="Kriya-One-${VERSION}-${ARCH}-unsigned.app.tar.gz"
+  local tar_path="$OUT_DIR/$tar_name"
+
+  if [ "$HOST_OS" = Darwin ] && [ "$MAKE_DMG" = 1 ]; then
+    command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found on macOS"
+    local staging
+    staging=$(mktemp -d "${TMPDIR:-/tmp}/kriya-dmg-stage.XXXXXX")
+    cp -R "$app_dir" "$staging/Kriya One.app"
+    ln -s /Applications "$staging/Applications"
+    rm -f "$dmg_path"
+    hdiutil create \
+      -volname "Kriya One ${VERSION}" \
+      -srcfolder "$staging" \
+      -ov \
+      -format UDZO \
+      "$dmg_path" >/dev/null
+    rm -rf "$staging"
+    say "Created unsigned DMG: $dmg_path"
+  else
+    if [ "$MAKE_TAR" = 1 ]; then
+      tar -C "$OUT_DIR" -czf "$tar_path" "Kriya One.app"
+      note "Created bundle archive: $tar_path"
+    fi
+    note ""
+    note "Host OS is ${HOST_OS} (hdiutil requires macOS). To create ${dmg_name} on macOS:"
+    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
+    note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
+  fi
+}
+
+main "$@"

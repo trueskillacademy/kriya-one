@@ -60,8 +60,8 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
   --with-sudo          Linux: when the machine needs one-time admin steps for that engine, run them here with sudo
                        (after showing them) instead of stopping with the script ~/Kriya/setup-as-admin.sh to run yourself
   --engine apple       macOS 26+ on Apple silicon: Apple's container tool instead of Colima (not supported yet)
-  --runtime container|native  container (default: Docker/Podman/Colima) or native (Linux Phase 1: zero-Docker
-                       Node.js + Bubblewrap + systemd --user via deploy/one/kriya-native.sh)
+  --runtime container|native  container (default: Docker/Podman/Colima) or native (zero-Docker Linux bwrap+systemd
+                       or macOS Seatbelt+launchd via deploy/one/kriya-native.sh — skips Colima/Docker completely)
   --desktop | --no-desktop   ignored: Kriya One Desktop is retired; install the web UI as an app (PWA) instead
   --model-url URL      a local model for the engine, no Claude or other cloud account needed: its base URL, an
                        Anthropic-compatible (/v1/messages) server such as Ollama 0.14+, llama-server or vLLM, e.g.
@@ -2952,7 +2952,7 @@ main() {
           --volumes) case "$2" in auto|yes|no) VOLUMES="$2" ;; *) die "--volumes: auto, yes or no" ;; esac ;;
           --vault-key-dir) case "$2" in /*) VAULT_KEY_DIR="$2" ;; *) VAULT_KEY_DIR="$(pwd)/$2" ;; esac ;;
           --engine) case "$2" in colima|docker|apple) ENGINE_KIND="$2" ;; *) die "--engine: colima (default on macOS) or apple" ;; esac ;;
-          --runtime) case "$2" in container|native) RUNTIME="$2" ;; *) die "--runtime: container (default) or native (Linux zero-Docker)" ;; esac ;;
+          --runtime) case "$2" in container|native) RUNTIME="$2" ;; *) die "--runtime: container (default) or native (zero-Docker Linux/macOS)" ;; esac ;;
         esac
         shift 2 ;;
       --no-open) OPEN=0; shift ;;
@@ -2973,9 +2973,13 @@ main() {
   done
   [ -z "$MODEL_NAME" ] || [ -n "$MODEL_URL" ] || die "--model goes with --model-url (the address of the model's server)"
   if [ "$YES" != 1 ] && [ "$ACTION" = install ] && (: </dev/tty) 2>/dev/null; then TTY=1; fi
-  # D13: Native Linux runtime (zero Docker, zero Colima) delegates directly to kriya-native.sh.
+  # D13: Native Linux & macOS runtime (zero Docker, zero Colima) delegates directly to kriya-native.sh.
   if [ "$RUNTIME" = native ]; then
-    [ "$(uname -s)" = Linux ] || die "--runtime native Phase 1 currently supports Linux (macOS Seatbelt = Phase 2, Windows AppContainer = Phase 3)"
+    _nat_os=${KRIYA_NATIVE_OS:-$(uname -s)}
+    case "$_nat_os" in
+      Linux|Darwin) ;;
+      *) die "--runtime native currently supports Linux and macOS (Windows AppContainer = Phase 3)" ;;
+    esac
     _nat_sh="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/kriya-native.sh"
     [ -f "$_nat_sh" ] || die "native launcher not found at $_nat_sh (run from a Kriya One checkout)"
     _nat_cmd="$ACTION"
@@ -2985,6 +2989,15 @@ main() {
     [ -z "$BIND" ] || set -- "$@" --bind "$BIND"
     [ -z "$KDIR" ] || set -- "$@" --data "$KDIR"
     [ -z "$MEMORY" ] || set -- "$@" --memory "$MEMORY"
+    if [ -n "${_given:-}" ]; then
+      _old_ifs=$IFS
+      IFS='
+'
+      for _sh in $_given; do
+        [ -z "$_sh" ] || set -- "$@" --share "$_sh"
+      done
+      IFS=$_old_ifs
+    fi
     exec sh "$_nat_sh" "$@"
   fi
 
