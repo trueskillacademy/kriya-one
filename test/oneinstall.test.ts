@@ -704,7 +704,9 @@ esac
 // ~/.colima (config/files.go, configBaseDir, since 0.6.10); the profile (colima.yaml, docker.sock) is <home>/default,
 // the VM is Lima's <home>/_lima/colima. status says where the socket is: --json on stdout (docker_socket), the text
 // on stderr ("INFO[0000] docker socket: unix://…"). Knobs: FAKE_COLIMA_NOJSON (an older colima: no --json),
-// FAKE_COLIMA_SOCK (the socket somewhere else, as a later Colima could put it), FAKE_COLIMA_DEAD (docker never answers).
+// FAKE_COLIMA_SOCK (the socket somewhere else, as a later Colima could put it), FAKE_COLIMA_DEAD (docker never answers),
+// FAKE_COLIMA_SLOW (seconds before docker.sock becomes ready), FAKE_COLIMA_LEAVE_SOCK (stop leaves stale socket on disk),
+// and <home>/_lima/colima/wedged (start prints "already running, ignoring" until `colima stop -f` clears it).
 const COLIMA_010 = (calls: string) => `#!/bin/sh
 home=\${COLIMA_HOME:-}
 [ -n "$home" ] && [ -d "$home" ] || home="$HOME/.colima"
@@ -712,11 +714,24 @@ sock=\${FAKE_COLIMA_SOCK:-$home/default/docker.sock}
 echo "colima $* | COLIMA_HOME=$COLIMA_HOME DOCKER_HOST=$DOCKER_HOST PATH1=\${PATH%%:*} USED=$home" >> ${JSON.stringify(calls)}
 case "$1" in
   start) [ -x "$(dirname "$0")/limactl" ] || { echo "no limactl beside colima" >&2; exit 1; }
+         if [ -e "$home/_lima/colima/wedged" ]; then
+           echo "WARN[0000] already running, ignoring" >&2
+           exit 0
+         fi
          mkdir -p "$home/default" "$home/_lima/colima" "$home/_lima/_disks/colima" "$(dirname "$sock")" && touch "$home/default/colima.yaml"
          [ -f "$home/_lima/_disks/colima/datadisk" ] || head -c 65536 /dev/zero > "$home/_lima/_disks/colima/datadisk"
-         [ -n "\${FAKE_COLIMA_DEAD:-}" ] || touch "$sock"; touch "$home/_lima/colima/running"
+         if [ -n "\${FAKE_COLIMA_DEAD:-}" ]; then :
+         elif [ -n "\${FAKE_COLIMA_SLOW:-}" ]; then
+           ( sleep "$FAKE_COLIMA_SLOW"; touch "$sock" ) >/dev/null 2>&1 &
+         else
+           [ ! -S "$sock" ] || { echo "stale socket still at $sock" >&2; exit 1; }
+           touch "$sock"
+         fi
+         touch "$home/_lima/colima/running"
          echo "INFO[0055] done" >&2 ;;
-  stop) rm -f "$sock" "$home/_lima/colima/running" ;;
+  stop) case " $* " in *" -f "*|*" --force "*) rm -f "$home/_lima/colima/wedged" ;; esac
+        [ -n "\${FAKE_COLIMA_LEAVE_SOCK:-}" ] || rm -f "$sock"
+        rm -f "$home/_lima/colima/running" ;;
   status) [ -e "$home/_lima/colima/running" ] || { echo "FATA[0000] colima is not running" >&2; exit 1; }
           case " $* " in
             *" --json "*|*" -j "*) [ -z "\${FAKE_COLIMA_NOJSON:-}" ] || { echo "Error: unknown flag: --json" >&2; exit 1; }
@@ -739,9 +754,9 @@ function macReleases(dir: string, calls: string, o: { colima?: string; script?: 
   // the profile and "the socket" (a file), stop takes the socket away. limactl must be beside it (Lima's tarball).
   // o.colima: another fake colima (COLIMA_010); o.script: another installer to pin (0.4.14's, from git).
   const colima = o.colima ?? COLIMA_OLD(calls);
-  // docker: answers only through DOCKER_HOST's socket (there while "Colima" runs), then the usual fake docker.
+  // docker: answers only through DOCKER_HOST's socket (regular file while "Colima" runs; a dead Unix socket fails), then the usual fake docker.
   const docker = `#!/bin/sh
-case "\${DOCKER_HOST:-}" in unix://*) [ -e "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
+case "\${DOCKER_HOST:-}" in unix://*) [ -f "\${DOCKER_HOST#unix://}" ] || { echo "Cannot connect to the Docker daemon at $DOCKER_HOST" >&2; exit 1; } ;; *) echo "docker: no DOCKER_HOST" >&2; exit 1 ;; esac
 [ "$1" != info ] || echo "docker info | DOCKER_HOST=$DOCKER_HOST" >> ${JSON.stringify(calls)}
 exec ${JSON.stringify(path.join(BIN, 'docker'))} "$@"
 `;
@@ -932,7 +947,7 @@ test('sh: MAC1: an older Colima (no status --json) with its socket somewhere els
   assert.notEqual(bad.code, 0, bad.out);
   assert.match(bad.out, /Waiting for Docker in Colima's VM at .*\(up to 3 s\)/);
   assert.match(bad.out, /Colima started, but Docker didn't answer at .*Kriya\/engine\/colima\/default\/docker\.sock within 3 s \(Colima says its docker socket is unix:\/\/.*Kriya\/engine\/colima\/default\/docker\.sock\)/);
-  assert.match(bad.out, /\. ".*\/Kriya\/engine\/env\.sh" && colima restart && docker info/);
+  assert.match(bad.out, /\. ".*\/Kriya\/engine\/env\.sh" && colima stop -f && colima start && docker info/);
 });
 
 test('sh: MAC1: a Mac where 0.4.14 failed (its VM went to ~/.colima): 0.4.15 uses that VM, makes no second one, writes the real socket into env.sh; restart → kriya-one start starts it; uninstall may delete it (Kriya One made it)', MAC_OLD, async () => {
@@ -1116,6 +1131,96 @@ test('sh (MACF2): with Kriya One\'s Colima stopped, status, logs, version, confi
   assert.match(st.out, /Kriya One "mac" is running/);
   const after = install(['status', '--name', 'mac'], { env: t.env, home: t.home, script: t.cli });
   assert.equal(after.code, 0, after.out);
+});
+
+/** Create a real dead Unix domain socket (S_IFSOCK) on disk, as a hard-killed Colima/Lima VM leaves behind. */
+function makeDeadUnixSocket(sockPath: string) {
+  fs.rmSync(sockPath, { force: true });
+  fs.mkdirSync(path.dirname(sockPath), { recursive: true });
+  const r = spawnSync(
+    process.execPath,
+    ['-e', `const net = require('node:net'); const s = net.createServer(); s.listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'));`, sockPath],
+    { encoding: 'utf8', timeout: 5000 },
+  );
+  assert.equal(r.signal, 'SIGKILL', `expected SIGKILL to leave dead socket: ${r.stderr}`);
+  assert.ok(fs.lstatSync(sockPath).isSocket(), `expected Unix socket at ${sockPath}`);
+}
+
+test('sh (macOS Colima recovery): stale "already running, ignoring" + dead docker.sock auto-recovers via colima stop -f, removes dead socket, and starts cleanly', MAC, async () => {
+  const t = mac010();
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  const ch = path.join(t.eng, 'colima');
+  const sock = path.join(ch, 'default/docker.sock');
+  // Simulate a hard-killed VM: Colima thinks it is still running (wedged) and docker.sock is a dead Unix socket.
+  fs.writeFileSync(path.join(ch, '_lima/colima/wedged'), '1');
+  makeDeadUnixSocket(sock);
+  const before = t.ne.calls().length;
+  // FAKE_COLIMA_LEAVE_SOCK=1: even if `colima stop -f` leaves the dead socket behind, install.sh unlinks it before restart.
+  const st = install(['start', '--name', 'mac'], { env: { ...t.env, KRIYA_ONE_COLIMA_WAIT: '2', FAKE_COLIMA_LEAVE_SOCK: '1' }, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, `${st.out}\n${t.ne.calls().slice(before)}`);
+  assert.match(st.out, /WARN\[0000\] already running, ignoring/);
+  assert.match(st.out, /Colima reported already running, but Docker isn't answering — forcing a clean Colima restart…/);
+  assert.match(st.out, /Kriya One "mac" is running/);
+  const calls = t.ne.calls().slice(before);
+  const iStart1 = calls.indexOf('colima start |');
+  const iStopF = calls.indexOf('colima stop -f |');
+  const iStart2 = calls.indexOf('colima start |', iStopF + 1);
+  assert.ok(iStart1 >= 0 && iStopF > iStart1 && iStart2 > iStopF, `expected start -> stop -f -> start:\n${calls}`);
+  assert.ok(fs.lstatSync(sock).isFile(), 'dead Unix socket was replaced by a fresh Colima start');
+});
+
+test('sh (macOS Colima recovery): genuine slow-starting Colima (Docker answers at 2 s) starts normally without force-stopping', MAC, async () => {
+  const t = mac010();
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  macRestart(t.home);
+  const before = t.ne.calls().length;
+  const st = install(['start', '--name', 'mac'], { env: { ...t.env, FAKE_COLIMA_SLOW: '2' }, home: t.home, script: t.cli });
+  assert.equal(st.code, 0, `${st.out}\n${t.ne.calls().slice(before)}`);
+  assert.match(st.out, /Waiting for Docker in Colima's VM at .*\(up to 60 s\)/);
+  assert.doesNotMatch(st.out, /forcing a clean Colima restart/);
+  assert.match(st.out, /Kriya One "mac" is running/);
+  const calls = t.ne.calls().slice(before);
+  assert.doesNotMatch(calls, /^colima stop/m, `must not force-stop a slow-starting Colima:\n${calls}`);
+  assert.equal((calls.match(/^colima start \|/gm) ?? []).length, 1, `single colima start:\n${calls}`);
+});
+
+test('sh (macOS Colima recovery): still dead after recovery fails cleanly once with colima stop -f && colima start && docker info hint', MAC, async () => {
+  const t = mac010();
+  assert.equal(install(await ARGS(), { env: t.env, home: t.home, script: t.m.pinned }).code, 0);
+  const ch = path.join(t.eng, 'colima');
+  const sock = path.join(ch, 'default/docker.sock');
+  fs.writeFileSync(path.join(ch, '_lima/colima/wedged'), '1');
+  makeDeadUnixSocket(sock);
+  const before = t.ne.calls().length;
+  const st = install(['start', '--name', 'mac'], { env: { ...t.env, FAKE_COLIMA_DEAD: '1', KRIYA_ONE_COLIMA_WAIT: '2' }, home: t.home, script: t.cli });
+  assert.notEqual(st.code, 0, st.out);
+  assert.match(st.out, /WARN\[0000\] already running, ignoring/);
+  assert.match(st.out, /Colima reported already running, but Docker isn't answering — forcing a clean Colima restart…/);
+  assert.match(st.out, /\. ".*\/Kriya\/engine\/env\.sh" && colima stop -f && colima start && docker info/);
+  const calls = t.ne.calls().slice(before);
+  assert.equal((calls.match(/^colima stop -f \|/gm) ?? []).length, 1, `recovers once:\n${calls}`);
+  assert.equal((calls.match(/^colima start \|/gm) ?? []).length, 2, `initial start + one recovery start:\n${calls}`);
+});
+
+test('sh (macOS Colima RAM sizing): default install keeps Colima VM within half of host RAM on 16 GB Mac (6g container / 8 GB VM, not 10 GB) and scales cleanly for 8 GB and 24 GB Macs', MAC, async () => {
+  for (const [hostGb, wantMem, wantVm] of [[16, '6g', 8], [8, '3g', 5], [24, '8g', 10]] as const) {
+    const ne = noEngine({
+      uname: macUname('arm64'),
+      sysctl: `case "$2" in hw.ncpu) echo 10 ;; hw.memsize) echo ${hostGb * 1024 * 1024 * 1024} ;; esac`,
+      sw_vers: '[ "$1" = -productVersion ] && echo 15.6.1',
+      sudo: 'exit 1',
+      brew: 'exit 1',
+    });
+    const calls = path.join(ne.dir, 'calls');
+    const m = macReleases(ne.dir, calls, { colima: COLIMA_010(calls) });
+    const home = path.join(ROOT, `macram-${hostGb}-${++n}`);
+    fs.mkdirSync(home, { recursive: true });
+    const r = install(['--yes', '--no-open', '--name', 'mac', '--port', String(await installerPort())], { env: { PATH: ne.PATH, ...m.env }, home, script: m.pinned });
+    assert.equal(r.code, 0, `${hostGb} GB Mac:\n${r.out}\n${ne.calls()}`);
+    assert.match(r.out, new RegExp(`\\(its VM: ${wantVm} GB of memory, 10 CPUs, a 70 GB disk\\)`), `${hostGb} GB Mac:\n${r.out}`);
+    assert.match(ne.calls(), new RegExp(`^colima start --vm-type vz --runtime docker --cpu 10 --memory ${wantVm} --disk 70 \\|`, 'm'), `${hostGb} GB Mac:\n${ne.calls()}`);
+    assert.ok(hasPair(lastRun(r), '--memory', wantMem), `${hostGb} GB Mac container memory: ${lastRun(r).join(' ')}`);
+  }
 });
 
 test('sh: macOS engine download: a checksum mismatch is refused and nothing is installed (Intel)', { skip: process.platform !== 'linux' && 'fakes uname on Linux' }, async () => {

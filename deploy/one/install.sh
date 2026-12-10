@@ -489,7 +489,7 @@ colima_connect() {
     if [ "$_cw" -ge "$_lim" ]; then
       _rep=$(colima_socket) || _rep="none (colima status: $(colima status 2>&1 | tail -n 1))"
       case "$_rep" in /*) _rep="unix://$_rep" ;; esac
-      COLIMA_FAIL="Colima started, but Docker didn't answer at $KCOL_SOCK within $_lim s (Colima says its docker socket is $_rep). In Terminal: . \"$KENG/env.sh\" && colima restart && docker info — once that prints Docker's details, run this again (it asks Colima where its socket is each time)."
+      COLIMA_FAIL="Colima started, but Docker didn't answer at $KCOL_SOCK within $_lim s (Colima says its docker socket is $_rep). In Terminal: . \"$KENG/env.sh\" && colima stop -f && colima start && docker info — once that prints Docker's details, run this again (it asks Colima where its socket is each time)."
       colima_where_save
       return 1
     fi
@@ -508,12 +508,31 @@ own_engine_ready() {
   esac
 }
 # own_engine_start: start it again as it was set up (after a restart, say), then wait for docker.
+# macOS: after a hard kill of the VM process, Colima/Lima can leave stale state where `colima start` prints
+# "already running, ignoring" (exits 0) while docker.sock is dead. Wait briefly (10 s) in case Docker is still
+# coming up, then automatically recover once via `colima stop -f`, clearing any dead socket, and `colima start`.
 own_engine_start() {
   [ "${KRIYA_ONE_QUIET_ENGINE:-0}" = 1 ] || printf '%s\n' "Starting Kriya One's container engine (in $KENG)…" >&2
   case "$(uname -s)" in
     Darwin)
-      colima start >&2 || die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima start"
-      colima_connect 60 || die "$COLIMA_FAIL" ;;
+      _cs_out="" _cs_rc=0 _cs_stale=0 _cs_wait=60
+      _cs_out=$(colima start 2>&1) || _cs_rc=$?
+      [ -z "$_cs_out" ] || printf '%s\n' "$_cs_out" >&2
+      case "$_cs_out" in *[Aa]"lready running"*) _cs_stale=1 _cs_wait=10 ;; esac
+      if [ "$_cs_rc" -ne 0 ] && [ "$_cs_stale" != 1 ]; then
+        die "Colima didn't start (above). In Terminal: . \"$KENG/env.sh\" && colima stop -f && colima start"
+      fi
+      if [ "$_cs_rc" -ne 0 ] || ! colima_connect "$_cs_wait"; then
+        if [ "$_cs_stale" = 1 ]; then
+          printf '%s\n' "Colima reported already running, but Docker isn't answering — forcing a clean Colima restart…" >&2
+        else
+          printf '%s\n' "Colima started, but Docker isn't answering — forcing a clean Colima restart…" >&2
+        fi
+        colima stop -f >/dev/null 2>&1 || true
+        [ -z "${KCOL_SOCK:-}" ] || [ -L "$KCOL_SOCK" ] || [ ! -S "$KCOL_SOCK" ] || rm -f "$KCOL_SOCK" 2>/dev/null || true
+        colima start >&2 || die "Colima didn't start after a forced stop (above). In Terminal: . \"$KENG/env.sh\" && colima stop -f && colima start && docker info"
+        colima_connect 60 || die "$COLIMA_FAIL"
+      fi ;;
     Linux) linux_engine_start || linux_engine_failed ;;
   esac
   ENGINE=docker
@@ -615,8 +634,9 @@ mac_desktop_start() {
 }
 setup_mac_engine() {
   [ "$ENGINE_KIND" != apple ] || die "--engine apple (Apple's container tool) isn't supported yet. Leave it out to use Colima."
-  # Sized from the answers: the container's memory limit + 2 GB for the VM, its CPUs (all: the Mac's), its disk cap + 20 GB.
-  if [ -z "$MEMORY" ]; then ask_valid MEMORY check_memory "Memory limit" "$(default_memory)"; else MEMORY=$(check_memory "$MEMORY") || die "$MEMORY"; fi
+  # Sized from the answers: the container's memory limit + 2 GB for the VM (default leaves those 2 GB inside half the
+  # Mac's RAM so a 16 GB Mac gets 6g container / 8 GB VM instead of 8g / 10 GB), its CPUs (all: the Mac's), disk + 20 GB.
+  if [ -z "$MEMORY" ]; then ask_valid MEMORY check_memory "Memory limit" "$(mac_default_memory)"; else MEMORY=$(check_memory "$MEMORY") || die "$MEMORY"; fi
   if [ -z "$CPUS_SET" ]; then ask_valid CPUS check_cpus "CPU limit (a number, or all)" all; else CPUS=$(check_cpus "$CPUS") || die "$CPUS"; fi
   CPUS_SET=1
   if [ -z "$DISK" ]; then ask_valid DISK check_disk "Disk soft cap in GB (Kriya One warns above 90 %)" 50; else DISK=$(check_disk "$DISK") || die "$DISK"; fi
@@ -924,15 +944,27 @@ linux_native() {
 }
 
 mem_total_mb() {
-  _b=$($ENGINE info --format '{{.MemTotal}}' 2>/dev/null || true)
+  _b=""
+  [ -z "${ENGINE:-}" ] || _b=$($ENGINE info --format '{{.MemTotal}}' 2>/dev/null || true)
   if echo "$_b" | grep -Eq '^[0-9]{8,}$'; then echo $(( _b / 1048576 )); return; fi
-  if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ {print int($2 / 1024); exit}' /proc/meminfo; return; fi
+  if [ "$(uname -s)" != Darwin ] && [ -r /proc/meminfo ]; then awk '/^MemTotal:/ {print int($2 / 1024); exit}' /proc/meminfo; return; fi
   _b=$(sysctl -n hw.memsize 2>/dev/null || echo 0); echo $(( _b / 1048576 ))
 }
 # Half the machine's (or the Docker VM's) memory, 3g to 8g, never more than there is.
 default_memory() {
   _t=$(mem_total_mb)
   _g=$(( _t / 2048 ))
+  [ "$_g" -le 8 ] || _g=8
+  [ "$_g" -ge 3 ] || _g=3
+  [ "$_t" -eq 0 ] || [ $(( _g * 1024 )) -le "$_t" ] || _g=$(( _t / 1024 ))
+  [ "$_g" -ge 1 ] || _g=1
+  echo "${_g}g"
+}
+# macOS with Kriya One's own Colima: half the Mac's memory minus the 2 GB Colima's VM adds on top, 3g to 8g, so the
+# VM stays <= half the Mac's RAM (e.g. 6g container + 2 GB VM = 8 GB on a 16 GB Mac instead of 8g + 2 = 10 GB).
+mac_default_memory() {
+  _t=$(mem_total_mb)
+  _g=$(( _t / 2048 - 2 ))
   [ "$_g" -le 8 ] || _g=8
   [ "$_g" -ge 3 ] || _g=3
   [ "$_t" -eq 0 ] || [ $(( _g * 1024 )) -le "$_t" ] || _g=$(( _t / 1024 ))
