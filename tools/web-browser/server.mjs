@@ -304,7 +304,7 @@ async function clickerScroll(S, b, watching = false) {
   const { w, h } = S.dims;
   const page = {
     js: async (expr, arg) => {
-      const r = await c.send('Runtime.evaluate', { expression: arg === undefined ? expr : `(${expr})(${JSON.stringify(arg)})`, returnByValue: true });
+      const r = await c.send('Runtime.evaluate', { expression: arg === undefined ? expr : `(${expr})(${JSON.stringify(arg)})`, returnByValue: true, timeout: 4500 }, 5000);
       if (r.exceptionDetails) throw new Error('page script failed');
       return r.result?.value;
     },
@@ -355,6 +355,21 @@ async function releaseInput(S) {
   }
 }
 
+// BR-XTERM: ensure xterm.js's hidden .xterm-helper-textarea has focus when the active element is inside .xterm.
+const JS_ENSURE_XTERM = `(() => {
+  let d = document, e = d.activeElement;
+  for (let i = 0; i < 10 && e; i++) {
+    if (e.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+    else if (/^I?FRAME$/.test(e.tagName)) { try { d = e.contentDocument; e = d?.activeElement; } catch { break; } } else break;
+  }
+  if (!e) return false;
+  const root = e.classList?.contains('xterm-helper-textarea') ? (e.closest('.xterm') || e) : e.closest?.('.xterm');
+  if (!root) return false;
+  const ta = e.classList?.contains('xterm-helper-textarea') ? e : root.querySelector('.xterm-helper-textarea');
+  if (ta && ta !== e) { try { ta.focus({ preventScroll: true }); } catch { try { ta.focus(); } catch {} } }
+  return true;
+})()`;
+
 async function input(S, m) {
   if (!S.cdp || S.cdp.closed) throw new Error('not connected');
   const { w, h } = S.dims;
@@ -369,14 +384,41 @@ async function input(S, m) {
     return inputCmd(S, 'Input.dispatchMouseEvent', p);
   }
   const c = S.cdp;
-  if (m.t === 'text' && typeof m.text === 'string') return inputCmd(S, 'Input.insertText', { text: m.text.slice(0, 4000) });
+  if ((m.t === 'text' || m.t === 'paste') && typeof m.text === 'string') {
+    const limit = m.t === 'paste' ? 16000 : 4000;
+    const text = m.text.replace(/\r\n?/g, '\n').slice(0, limit);
+    if (!text) return;
+    // Single printable ASCII character typed in the live view: send keyDown (with text) + keyUp so both
+    // keydown-driven and input-driven xterm.js handlers and regular inputs receive it.
+    if (m.t === 'text' && text.length === 1 && text >= ' ' && text <= '~') {
+      const ev = keyEvents(text, mods);
+      if (ev) {
+        if (typeof m.code === 'string' && m.code && !ev[0].code) { ev[0].code = m.code; ev[1].code = m.code; }
+        for (const e of ev) await inputCmd(S, 'Input.dispatchKeyEvent', e);
+        return;
+      }
+    }
+    if (m.t === 'paste' || text.includes('\n')) {
+      const xterm = await c.send('Runtime.evaluate', { expression: JS_ENSURE_XTERM, returnByValue: true, timeout: 500 }, 1000).then((r) => !!r.result?.value, () => false);
+      if (xterm && text.includes('\n')) {
+        const lines = text.split('\n');
+        const enter = keyEvents('Enter', 0);
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i]) await inputCmd(S, 'Input.insertText', { text: lines[i] });
+          if (i < lines.length - 1 && enter) for (const e of enter) await inputCmd(S, 'Input.dispatchKeyEvent', e);
+        }
+        return;
+      }
+    }
+    return inputCmd(S, 'Input.insertText', { text });
+  }
   if (m.t === 'key') {
     const ev = keyEvents(String(m.key ?? ''), mods);
     if (ev) for (const e of ev) await inputCmd(S, 'Input.dispatchKeyEvent', e);
     return;
   }
   if (m.t === 'nav' && m.url) return c.send('Page.navigate', { url: normUrl(m.url) });
-  if (m.t === 'back' || m.t === 'forward') return c.send('Runtime.evaluate', { expression: `history.${m.t}()` });
+  if (m.t === 'back' || m.t === 'forward') return c.send('Runtime.evaluate', { expression: `history.${m.t}()`, timeout: 3000 }, 4000);
   if (m.t === 'reload') return c.send('Page.reload', {});
 }
 

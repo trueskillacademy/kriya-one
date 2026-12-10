@@ -121,14 +121,19 @@ function scrollKit() {
     }
     return null;
   }
-  /** Every visible scroll container of the page (and open shadow roots). */
+  /** Every visible scroll container of the page (and open shadow roots). Bounded by node and time budgets. */
   function all() {
     const out = [];
+    const deadline = performance.now() + 400;
+    let total = 0, stop = false;
     const visit = (root) => {
+      if (stop) return;
       const tw = document.createTreeWalker(root, 1);
-      for (let n = tw.currentNode.nodeType === 1 ? tw.currentNode : tw.nextNode(), i = 0; n && i < 12000; n = tw.nextNode(), i++) {
+      for (let n = tw.currentNode.nodeType === 1 ? tw.currentNode : tw.nextNode(); n; n = tw.nextNode()) {
+        if (++total > 12000 || ((total & 255) === 0 && performance.now() > deadline)) { stop = true; return; }
         if (isScroller(n)) out.push(n);
         if (n.shadowRoot) visit(n.shadowRoot);
+        if (stop) return;
       }
     };
     if (document.body) visit(document.body);
@@ -137,7 +142,18 @@ function scrollKit() {
   const z = (e) => { let best = 0; for (let x = e; x; x = parent(x)) { const v = parseInt(st(x).zIndex, 10); if (Number.isFinite(v) && v > best) best = v; } return best; };
   const area = (e) => { const b = box(e); return b ? (b.R - b.L) * (b.B - b.T) : 0; };
   /** A fixed element covering most of the screen (a drawer's backdrop). */
-  const backdrop = () => [...document.querySelectorAll('body *')].slice(0, 6000).some((x) => { const s = st(x); if (s.position !== 'fixed' || s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false; return area(x) >= 0.7 * W * H; });
+  const backdrop = () => {
+    if (!document.body) return false;
+    const deadline = performance.now() + 150;
+    const tw = document.createTreeWalker(document.body, 1);
+    for (let x = tw.nextNode(), i = 0; x && i < 4000; x = tw.nextNode(), i++) {
+      if ((i & 255) === 0 && performance.now() > deadline) return false;
+      const s = st(x);
+      if (s.position !== 'fixed' || s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) continue;
+      if (area(x) >= 0.7 * W * H) return true;
+    }
+    return false;
+  };
   /** The topmost open drawer / dialog that scrolls, or null. */
   function overlay(list) {
     const bd = backdrop(), lk = locked();

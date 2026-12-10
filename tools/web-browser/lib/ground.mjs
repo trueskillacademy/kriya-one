@@ -176,13 +176,15 @@ export const JS_AT = `(([x, y]) => { const e = document.elementFromPoint(x, y); 
   return a.tagName.toLowerCase() + (a.type && a.tagName !== 'BUTTON' ? '[' + a.type + ']' : '') + (t ? ' "' + t.slice(0, 50) + '"' : ''); })`;
 
 export const JS_EDITABLE_AT = `(([x, y]) => { const e = document.elementFromPoint(x, y); if (!e) return false;
-  const a = e.closest('input,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]');
+  const a = e.closest('input,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox],.xterm');
   return !!a && !(a.tagName === 'INPUT' && /^(button|submit|checkbox|radio|image|reset|file|hidden)$/.test(a.type)); })`;
 
-// Visible text, one line per text row (the viewport, or the whole page).
+// Visible text, one line per text row (the viewport, or the whole page). Bounded so 30k+ node SPAs never hang.
 export const JS_TEXT = `((whole) => { const out = []; const H = innerHeight, W = innerWidth; let last = null;
-  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
-  while ((n = w.nextNode())) { const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue;
+  const deadline = performance.now() + 800; let nodes = 0;
+  const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) { if (++nodes > 15000 || ((nodes & 127) === 0 && performance.now() > deadline)) break;
+    const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue;
     const t = n.textContent.replace(/\\s+/g, ' ').trim(); if (!t) continue;
     const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect();
     if (!b.width || (!whole && (b.bottom < 0 || b.top > H || b.right < 0 || b.left > W))) continue;
@@ -206,12 +208,12 @@ const JS_FIND = `((o) => {
   if (o.editable) kinds.add('input');
   const pos = words.filter((w) => POS.has(w));
   const content = words.filter((w) => !STOP.has(w) && !KIND[w] && !POS.has(w) && !COLOR.has(w));
-  const SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=searchbox],[role=combobox],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable=""],[contenteditable=true],img[alt],svg[aria-label]';
+  const SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=searchbox],[role=combobox],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable=""],[contenteditable=true],img[alt],svg[aria-label],.xterm';
   const H = innerHeight, W = innerWidth;
   const kindOf = (e) => {
     const r = (e.getAttribute('role') || '').toLowerCase(), t = e.tagName;
     if (t === 'INPUT') return /^(button|submit|reset|image)$/.test(e.type) ? 'button' : /^(checkbox|radio)$/.test(e.type) ? 'checkbox' : 'input';
-    if (t === 'TEXTAREA' || e.isContentEditable || /^(textbox|searchbox|combobox)$/.test(r)) return 'input';
+    if (t === 'TEXTAREA' || e.isContentEditable || /^(textbox|searchbox|combobox)$/.test(r) || e.classList?.contains('xterm')) return 'input';
     if (t === 'SELECT') return 'select';
     if (t === 'BUTTON' || t === 'SUMMARY' || r === 'button' || r === 'switch') return 'button';
     if (t === 'A' || r === 'link') return 'link';
@@ -250,7 +252,10 @@ const JS_FIND = `((o) => {
     }
     return null;
   };
+  const deadline = performance.now() + 800;
+  let scanned = 0;
   for (let e of document.querySelectorAll(o.text ? SEL + TEXT_SEL : SEL)) {
+    if (++scanned > 12000 || ((scanned & 127) === 0 && performance.now() > deadline)) break;
     if (o.text && !e.matches(SEL) && !ownText(e)) continue;
     const kind = kindOf(e);
     if (o.editable && kind !== 'input') continue;
@@ -268,9 +273,10 @@ const JS_FIND = `((o) => {
     const buttonish = e.tagName === 'INPUT' && /^(button|submit|reset)$/.test(e.type);
     const text = norm(e.innerText || (buttonish ? e.value : '') || '').slice(0, 200);
     const val = !buttonish && !secretField && e.tagName !== 'SELECT' ? norm(e.value || '') : '';
-    const attrs = norm([e.getAttribute('aria-label'), e.placeholder, e.title, e.alt, e.querySelector?.('img[alt]')?.alt, e.querySelector?.('[aria-label]')?.getAttribute('aria-label'), labelOf(e), e.name, e.id, e.type === 'search' ? 'search' : '', e.getAttribute('href')?.slice(0, 80)].filter(Boolean).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' '));
+    const xtermLabel = e.classList?.contains('xterm') ? [e.querySelector?.('.xterm-helper-textarea')?.getAttribute('aria-label'), 'terminal'].filter(Boolean).join(' ') : '';
+    const attrs = norm([e.getAttribute('aria-label'), xtermLabel, e.placeholder, e.title, e.alt, e.querySelector?.('img[alt]')?.alt, e.querySelector?.('[aria-label]')?.getAttribute('aria-label'), labelOf(e), e.name, e.id, e.type === 'search' ? 'search' : '', e.getAttribute('href')?.slice(0, 80)].filter(Boolean).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' '));
     const hay = (text + ' ' + attrs).trim();
-    const label = text || norm(e.getAttribute('aria-label') || e.placeholder || e.title || e.alt || e.name || '');
+    const label = text || norm(e.getAttribute('aria-label') || xtermLabel || e.placeholder || e.title || e.alt || e.name || '');
     let s = 0;
     if (quoted) {
       if (label === quoted || text === quoted) s += 100;

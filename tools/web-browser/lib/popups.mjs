@@ -71,12 +71,29 @@ export function classify(text, attrs = '') {
 // whether the point is covered by a layer that does not hold the target, and that layer.
 function pageScan(o, consentRank, closeRank, classify) {
   const W = innerWidth, H = innerHeight;
+  const deadline = performance.now() + 450;
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const up = (e) => e.parentElement || (e.parentNode && e.parentNode.host) || null;
   const deepAt = (x, y) => { let r = document, e = null; for (let i = 0; i < 12; i++) { const n = r.elementFromPoint(x, y); if (!n || n === e) break; e = n; if (n.shadowRoot) r = n.shadowRoot; else break; } return e; };
   const shown = (e) => { const r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; const cs = getComputedStyle(e); return cs.visibility !== 'hidden' && cs.display !== 'none' && +cs.opacity > 0.05 && r.bottom > 0 && r.right > 0 && r.top < H && r.left < W; };
-  const deepAll = (root) => { const out = []; const walk = (r) => { for (const e of r.querySelectorAll('*')) { out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; if (root.shadowRoot) walk(root.shadowRoot); walk(root); return out; };
-  const textOf = (e) => norm([e.innerText || '', ...deepAll(e).filter((x) => x.shadowRoot).map((x) => [...x.shadowRoot.children].map((c) => c.innerText || '').join(' '))].join(' '));
+  const deepAll = (root, max = 2500) => {
+    const out = [];
+    let stop = false;
+    const walk = (r) => {
+      if (stop) return;
+      const tw = (r.ownerDocument || document).createTreeWalker(r, 1);
+      for (let e = tw.nextNode(); e; e = tw.nextNode()) {
+        if (out.length >= max || ((out.length & 127) === 0 && performance.now() > deadline)) { stop = true; return; }
+        out.push(e);
+        if (e.shadowRoot) walk(e.shadowRoot);
+        if (stop) return;
+      }
+    };
+    if (root.shadowRoot) walk(root.shadowRoot);
+    walk(root);
+    return out;
+  };
+  const textOf = (e, all) => norm([e.innerText || '', ...all.filter((x) => x.shadowRoot).map((x) => [...x.shadowRoot.children].map((c) => c.innerText || '').join(' '))].join(' '));
   const attrsOf = (e) => norm([e.id, typeof e.className === 'string' ? e.className : '', e.getAttribute('role'), e.getAttribute('aria-label'), e.getAttribute('data-testid'), e.tagName === 'IFRAME' ? `${e.src} ${e.title} ${e.name}` : ''].join(' '));
   const CMPS = [['OneTrust', '#onetrust-banner-sdk, #onetrust-pc-sdk'], ['Cookiebot', '#CybotCookiebotDialog'], ['Didomi', '#didomi-notice, #didomi-popup .didomi-popup-container, .didomi-popup-container'],
     ['Quantcast', '#qc-cmp2-ui, .qc-cmp2-container'], ['TrustArc', '#truste-consent-track, #truste-consent-content, .truste_overlay + .truste_box_overlay'], ['Usercentrics', '#usercentrics-root, #usercentrics-cmp-ui, #uc-center-container'],
@@ -90,19 +107,20 @@ function pageScan(o, consentRank, closeRank, classify) {
       const cs = getComputedStyle(n);
       if (cs.position === 'fixed' || cs.position === 'sticky' || (n.tagName === 'DIALOG' && n.open) || n.getAttribute('aria-modal') === 'true') { outer = n; inner = inner || n; }
     }
-    if (outer && outer !== inner && (outer.innerText || '').length > 4000) return inner; // an app shell that is fixed: the layer inside it
+    if (outer && outer !== inner && (outer.textContent || '').length > 4000) return inner; // an app shell that is fixed: the layer inside it
     return outer;
   };
   const CTRL = 'button,a[href],a[role],[role=button],[role=link],input[type=button],input[type=submit],[onclick],[aria-label][tabindex],[class*="close" i][tabindex],span[class*="close" i],div[class*="close" i]';
   const reg = [];
   const describe = (layer, cmp) => {
     const r = layer.getBoundingClientRect();
-    const text = textOf(layer);
-    const attrs = attrsOf(layer) + ' ' + deepAll(layer).filter((x) => x.tagName === 'IFRAME').map(attrsOf).join(' ');
+    const all = deepAll(layer);
+    const text = textOf(layer, all);
+    const attrs = attrsOf(layer) + ' ' + all.filter((x) => x.tagName === 'IFRAME').map(attrsOf).join(' ');
     const kind = cmp ? 'consent' : classify(text, attrs);
     const controls = [];
-    for (const e of [layer, ...deepAll(layer)]) {
-      if (controls.length >= 40) break;
+    for (const e of [layer, ...all]) {
+      if (controls.length >= 40 || performance.now() > deadline) break;
       if (!e.matches || !e.matches(CTRL) || !shown(e)) continue;
       if (e.parentElement && e.parentElement.closest && e.parentElement.closest('button,[role=button]') && layer.contains(e.parentElement.closest('button,[role=button]'))) continue; // a part of a button
       const cr = e.getBoundingClientRect();
@@ -117,7 +135,7 @@ function pageScan(o, consentRank, closeRank, classify) {
       controls.push({ j: reg.push(e) - 1, label, x, y, w: cr.width, h: cr.height, direct: !!hit && (hit === e || e.contains(hit)),
         consent: c ? c.kind : null, cscore: c ? c.score : 0, close: Math.max(closeRank(label, at), closeRank(e.getAttribute('aria-label'), at), closeRank(e.getAttribute('title'), at)) || (corner ? 40 : 0), id: e.id || '', cls: typeof e.className === 'string' ? e.className.slice(0, 80) : '' });
     }
-    const fr = deepAll(layer).filter((x) => x.tagName === 'IFRAME' && shown(x)).map((x) => ({ x, r: x.getBoundingClientRect() })).sort((p, q) => q.r.width * q.r.height - p.r.width * p.r.height)[0] || (layer.tagName === 'IFRAME' ? { x: layer, r } : null);
+    const fr = all.filter((x) => x.tagName === 'IFRAME' && shown(x)).map((x) => ({ x, r: x.getBoundingClientRect() })).sort((p, q) => q.r.width * q.r.height - p.r.width * p.r.height)[0] || (layer.tagName === 'IFRAME' ? { x: layer, r } : null);
     const frame = fr && (fr.r.width * fr.r.height >= 0.4 * Math.max(1, r.width * r.height) || (!controls.length && fr.r.width * fr.r.height >= 0.05 * W * H)) ? { src: fr.x.src, x: fr.r.left + fr.x.clientLeft, y: fr.r.top + fr.x.clientTop, w: fr.r.width, h: fr.r.height } : null;
     const cls = typeof layer.className === 'string' ? layer.className.trim().split(/\s+/)[0] || '' : '';
     return { kind, cmp: cmp || null, key: `${layer.tagName.toLowerCase()}#${layer.id}.${cls}|${text.slice(0, 40)}`, text: text.slice(0, 120),
@@ -207,7 +225,17 @@ const NAMES = { consent: 'cookie banner', newsletter: 'newsletter pop-up', promo
 export const AUTO = new Set(['newsletter', 'promo', 'app', 'chat', 'ai', 'toast']);
 const quoted = (s) => `"${String(s).slice(0, 40)}"`;
 
-export const scan = (tab, o = {}) => tab.js(JS_SCAN, o, 5000).catch(() => null);
+export async function scan(tab, o = {}) {
+  const t0 = Date.now();
+  try {
+    const r = await tab.js(JS_SCAN, o, 5000);
+    if (Date.now() - t0 > 1500) tab.heavyUntil = Date.now() + 15_000;
+    return r;
+  } catch {
+    tab.heavyUntil = Date.now() + 15_000;
+    return null;
+  }
+}
 
 /** Click a control a scan returned: a real click at its centre, or the element's click() when something is over it. */
 async function press(tab, c, frame) {
@@ -354,7 +382,7 @@ const CONSENT_COOKIES = /^(?:OptanonAlertBoxClosed|CookieConsent|didomi_token|eu
 /** Before acting / after a page load: decline consent banners, close overlays not part of the task. Returns the
  *  phrases for the result ("closed cookie banner (OneTrust) (declined: "Reject All")"). Never throws. */
 export async function tidy(tab, { intent = '', load = false } = {}) {
-  if (!enabled() || tab.dialog) return [];
+  if (!enabled() || tab.dialog || (tab.heavyUntil && Date.now() < tab.heavyUntil)) return [];
   const notes = [];
   try {
     let s = await scan(tab);
@@ -394,7 +422,7 @@ export async function tidy(tab, { intent = '', load = false } = {}) {
 
 /** After the agent's own click: overlays that appeared and that its words name are the task's (never auto-closed). */
 export async function noteOwn(tab, before, instruction) {
-  if (!enabled()) return;
+  if (!enabled() || (tab.heavyUntil && Date.now() < tab.heavyUntil)) return;
   const s = await scan(tab);
   if (!s) return;
   if (tab.popupUrl !== s.url) { tab.popupUrl = s.url; tab.ownPopups = new Set(); }

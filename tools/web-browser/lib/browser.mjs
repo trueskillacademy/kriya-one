@@ -598,8 +598,38 @@ export class Tab {
 
   async js(expr, arg, timeout = 10000) {
     const expression = arg === undefined ? expr : `(${expr})(${JSON.stringify(arg)})`;
-    const r = await this.cmd('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeout);
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] ?? 'page script failed');
+    const cdpTimeout = Math.max(500, timeout - 250);
+    const t0 = Date.now();
+    let r;
+    try {
+      r = await this.cmd('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, timeout: cdpTimeout }, timeout);
+    } catch (e) {
+      if (e instanceof DialogOpen) throw e;
+      const clientTimedOut = /timed out/i.test(e.message);
+      // Chromium's V8 execution-timeout guard often surfaces as CDP "Internal error" or "Execution was terminated".
+      const v8TimedOut = !clientTimedOut && /Internal error|Execution was terminated/i.test(e.message) && Date.now() - t0 >= cdpTimeout - 150;
+      if (clientTimedOut || v8TimedOut) {
+        this.heavyUntil = Date.now() + 15_000;
+        if (clientTimedOut) {
+          const stale = this.c;
+          this.c = null;
+          if (stale && !stale.closed) {
+            await stale.send('Runtime.terminateExecution', {}, 1000).catch(() => {});
+            stale.close();
+          }
+        }
+        if (v8TimedOut) throw new Error(`Runtime.evaluate timed out (${e.message})`);
+      }
+      throw e;
+    }
+    if (r.exceptionDetails) {
+      const desc = r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text ?? 'page script failed';
+      if (/Execution was terminated/i.test(desc)) {
+        this.heavyUntil = Date.now() + 15_000;
+        throw new Error(`Runtime.evaluate timed out (${desc})`);
+      }
+      throw new Error(desc);
+    }
     return r.result?.value;
   }
 
