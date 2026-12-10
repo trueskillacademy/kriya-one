@@ -11,17 +11,21 @@ import { SCROLL_KIT, SCROLLERS } from './scroll.mjs';
 /* eslint-disable no-undef */
 // ---------------------------------------------------------------- in the page
 function kit() {
-  const SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=searchbox],[role=combobox],[role=slider],[role=spinbutton],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable=""],[contenteditable=true]';
+  const SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=checkbox],[role=radio],[role=switch],[role=option],[role=textbox],[role=searchbox],[role=combobox],[role=slider],[role=spinbutton],[role=treeitem],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable=""],[contenteditable=true],.xterm';
   const norm = (s) => String(s || '').replace(/[‘’“”]/g, "'").replace(/\s+/g, ' ').trim();
   const low = (s) => norm(s).toLowerCase();
   const W = innerWidth, H = innerHeight;
 
   /** Every element of the document, its open shadow roots and same-origin iframes: [el, ox, oy] (ox/oy: the frame's
-   *  offset in the top viewport). */
-  function walk(fn) {
+   *  offset in the top viewport). Bounded by node and time budgets so huge SPAs (30k-50k+ nodes) never hang. */
+  function walk(fn, { maxNodes = 12000, maxMs = 600 } = {}) {
+    const deadline = performance.now() + maxMs;
+    let count = 0, truncated = false;
     const visit = (root, ox, oy) => {
+      if (truncated) return;
       const tw = (root.ownerDocument || root).createTreeWalker(root, 1);
       for (let n = tw.currentNode.nodeType === 1 ? tw.currentNode : tw.nextNode(); n; n = tw.nextNode()) {
+        if (++count > maxNodes || ((count & 255) === 0 && performance.now() > deadline)) { truncated = true; return; }
         fn(n, ox, oy);
         if (n.shadowRoot) visit(n.shadowRoot, ox, oy);
         if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') {
@@ -29,9 +33,11 @@ function kit() {
           try { d = n.contentDocument; } catch {}
           if (d && d.body) { const r = n.getBoundingClientRect(); visit(d.body, ox + r.left + n.clientLeft, oy + r.top + n.clientTop); }
         }
+        if (truncated) return;
       }
     };
     visit(document.body || document.documentElement, 0, 0);
+    return { count, truncated };
   }
 
   const byId = (e, id) => (e.getRootNode().getElementById?.(id)) || e.ownerDocument.getElementById(id);
@@ -52,7 +58,7 @@ function kit() {
       if (/^(date|datetime-local|month|week|time)$/.test(ty)) return 'date field';
       return e.getAttribute('list') ? 'combobox' : 'textbox';
     }
-    if (t === 'TEXTAREA' || e.isContentEditable) return 'textbox';
+    if (t === 'TEXTAREA' || e.isContentEditable || e.classList?.contains('xterm')) return 'textbox';
     if (t === 'SELECT') return 'select';
     if (t === 'BUTTON' || t === 'SUMMARY') return 'button';
     if (t === 'A') return 'link';
@@ -66,6 +72,10 @@ function kit() {
     if (lb) { const s = norm(lb.split(/\s+/).map((id) => { const x = byId(e, id); return x ? textOf(x) : ''; }).join(' ')); if (s) return s; }
     const al = norm(e.getAttribute('aria-label'));
     if (al) return al;
+    if (e.classList?.contains('xterm')) {
+      const helper = e.querySelector('.xterm-helper-textarea');
+      return norm(helper?.getAttribute('aria-label')) || 'Terminal';
+    }
     const t = e.tagName;
     if (t === 'INPUT' && /^(button|submit|reset)$/.test(e.type)) return norm(e.value) || (e.type === 'submit' ? 'Submit' : e.type === 'reset' ? 'Reset' : '');
     if (t === 'INPUT' && e.type === 'image') return norm(e.alt || e.value);
@@ -177,9 +187,9 @@ function kit() {
 
   /** The visible interactive elements of the viewport: [{e, role, name, point, ox, oy}] in reading order. */
   function visible() {
-    const VA = W * H, items = [], seen = new Set();
+    const VA = W * H, items = [], labels = [], seen = new Set();
     let below = 0;
-    walk((e, ox, oy) => {
+    const w = walk((e, ox, oy) => {
       let hit = e.matches(SEL);
       if (!hit) {
         // A div/span with a click handler and the hand cursor (frameworks): the outermost one, not inside a control.
@@ -189,7 +199,7 @@ function kit() {
         if (e.closest(SEL) || e.querySelector(SEL)) return;
         hit = true;
       }
-      if (e.tagName === 'LABEL' && e.control) return; // its control is listed (or, hidden, the label is all there is: below)
+      if (e.tagName === 'LABEL' && e.control) { labels.push([e, ox, oy]); return; } // its control is listed (or, hidden, the label is all there is: below)
       const r = e.getBoundingClientRect();
       if (r.top + oy >= H) { if (r.width && getComputedStyle(e).display !== 'none') below++; return; }
       if (r.bottom + oy <= 0 || r.right + ox <= 0 || r.left + ox >= W) return;
@@ -199,15 +209,15 @@ function kit() {
       items.push({ e, p, ox, oy });
     });
     // A label whose control is hidden (a styled checkbox): the label stands for it.
-    walk((e, ox, oy) => {
-      if (e.tagName !== 'LABEL' || !e.control || seen.has(e.control) || seen.has(e)) return;
+    for (const [e, ox, oy] of labels) {
+      if (seen.has(e.control) || seen.has(e)) continue;
       const p = pointOf(e, ox, oy);
       if (p && p.y >= 0) { seen.add(e); items.push({ e, p, ox, oy, forControl: e.control }); }
-    });
+    }
     // Drop a [tabindex]/[onclick] wrapper whose only job is to hold a listed control at the same place.
-    const list = items.filter((it) => !(it.e.matches('[tabindex],[onclick]') && !it.e.matches('a,button,input,select,textarea,[role]') && items.some((o) => o !== it && it.e.contains(o.e))));
+    const list = items.filter((it) => !(it.e.matches('[tabindex],[onclick]') && !it.e.matches('a,button,input,select,textarea,[role],.xterm') && items.some((o) => o !== it && it.e.contains(o.e))));
     list.sort((a, b) => Math.round(a.p.box[1] / 8) - Math.round(b.p.box[1] / 8) || a.p.box[0] - b.p.box[0]);
-    return { list, below };
+    return { list, below, truncated: w.truncated };
   }
 
   /** One element's row data. */
@@ -224,13 +234,13 @@ function kit() {
 /** The element list: stores the elements on window.__kriyaEls (the page's own handle for "click [n]") under a fresh
  *  generation id, returns the rows. */
 function pageElements(o, K) {
-  const { list, below } = K.visible();
+  const { list, below, truncated } = K.visible();
   const focused = K.focusedEl();
   const max = o.max || 150;
   const shown = list.slice(0, max);
   const gen = Math.random().toString(36).slice(2, 10);
   window.__kriyaEls = { gen, els: shown.map((it) => it.forControl ? it.e : it.e), url: location.href };
-  return { gen, rows: shown.map((it) => K.describe(it, focused)), more: list.length - shown.length, below, url: location.href };
+  return { gen, rows: shown.map((it) => K.describe(it, focused)), more: list.length - shown.length, below, truncated, url: location.href };
 }
 
 /** Resolve [n] of list `gen`: the same element, still with the same role and name, still visible. */
@@ -423,6 +433,7 @@ export function formatElements(r) {
   });
   if (r.more > 0) lines.push(`… ${r.more} more on screen not listed`);
   if (r.below > 0) lines.push(`… ${r.below} more below: scroll for more`);
+  if (r.truncated) lines.push('… partial list (large page)');
   return lines.join('\n');
 }
 

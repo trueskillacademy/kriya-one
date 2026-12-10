@@ -324,6 +324,13 @@ export const JS_FOCUSED = `((mode) => {
   }
   if (!e || e === d.body || e === d.documentElement) return { kind: 'none' };
   if ((e.tagName === 'INPUT' && e.type === 'password') || e.closest('[data-kriya-vault]')) return { kind: 'secret', what: e.tagName === 'INPUT' && e.type === 'password' ? 'password' : 'vault-filled' };
+  // BR-XTERM: xterm.js captures input via a hidden <textarea class="xterm-helper-textarea"> inside .xterm.
+  const xtermRoot = e.classList?.contains('xterm-helper-textarea') ? (e.closest('.xterm') || e) : e.closest?.('.xterm');
+  if (xtermRoot) {
+    const helper = e.classList?.contains('xterm-helper-textarea') ? e : xtermRoot.querySelector('.xterm-helper-textarea');
+    if (helper && helper !== e) { try { helper.focus({ preventScroll: true }); } catch { try { helper.focus(); } catch {} } }
+    return { kind: 'xterm', len: 0, endKey: false, mode };
+  }
   let root = e;
   const kind = e.tagName === 'TEXTAREA' ? 'textarea' : e.tagName === 'INPUT' ? 'input' : e.isContentEditable ? 'rich' : 'other';
   if (kind === 'rich') while (root.parentElement && root.parentElement.isContentEditable) root = root.parentElement;
@@ -391,6 +398,17 @@ async function typeInto(tab, { text, target = null, mode = null }) {
   if (field.endKey) await tab.key('End', 2);
   const before = field.len ?? 0;
   let out = text;
+  if (field.kind === 'xterm') {
+    // BR-XTERM: xterm.js ignores direct .value writes and Ctrl+A moves cursor in bash/readline rather than selecting.
+    // Send each line via CDP Input.insertText and each newline via an explicit Enter key event.
+    const lines = out.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i]) await tab.insertText(lines[i]);
+      if (i < lines.length - 1) await tab.key('Enter');
+    }
+    const n = `${text.length} char${text.length === 1 ? '' : 's'}`;
+    return `typed "${shown(text)}" (${n}) into ${where} (terminal input)`;
+  }
   if (field.kind === 'input' && /\n/.test(out)) out = out.replace(/\n+/g, ' ');
   if (mode === 'replace') await selectAllAndType(tab, out);
   else if (out) await tab.insertText(out);

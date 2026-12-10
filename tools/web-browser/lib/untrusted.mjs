@@ -11,26 +11,38 @@ export const UNTRUSTED = process.env.UPA_UNTRUSTED === '1';
 
 // JS_TEXT (lib/ground.mjs) with the hidden text left out; returns JSON {text, hidden, hiddenText}: the hidden text
 // goes to the server's scan only (an instruction someone hid is the strongest sign), never into the result.
+// Bounded by node and time budgets (BR-HEAVY) so huge SPAs (30k-50k+ nodes) return fast partial text instead of timing out.
 export const JS_SAFE_TEXT = `((whole) => { const out = []; const H = innerHeight, W = innerWidth; let last = null, hidden = 0; const hid = [];
+  const deadline = performance.now() + 800; let scanned = 0, truncated = false;
   const rgba = (c) => { const m = String(c).match(/rgba?\\(([^)]+)\\)/); if (!m) return null; const p = m[1].split(/[\\s,\\/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
-  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
+  const bgCache = new Map();
+  const bgOf = (el) => { if (bgCache.has(el)) return bgCache.get(el);
+    let res = { r: 255, g: 255, b: 255, a: 1 };
+    for (let e = el; e; e = e.parentElement) { if (bgCache.has(e)) { res = bgCache.get(e); break; }
+      const c = rgba(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) { res = c; break; } }
+    bgCache.set(el, res); return res; };
   const seen = new Map();
   const hide = (el) => { if (seen.has(el)) return seen.get(el); const s = getComputedStyle(el); let h = s.visibility !== 'visible' || parseFloat(s.fontSize) <= 2;
     for (let e = el; e && !h; e = e.parentElement) { const st = getComputedStyle(e); if (parseFloat(st.opacity) <= 0.05 || (st.clipPath && /inset\\(50%|circle\\(0/.test(st.clipPath))) h = true; }
     if (!h) { const c = rgba(s.color); if (c && c.a <= 0.05) h = true; else if (c) { const b = bgOf(el); if (Math.abs(c.r - b.r) + Math.abs(c.g - b.g) + Math.abs(c.b - b.b) < 24) h = true; } }
     seen.set(el, h); return h; };
-  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
-  while ((n = w.nextNode())) { const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) continue;
+  const root = document.body || document.documentElement;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) { if (++scanned > 15000 || ((scanned & 127) === 0 && performance.now() > deadline)) { truncated = true; break; }
+    const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName)) continue;
     const t = n.textContent.replace(/\\s+/g, ' ').trim(); if (!t) continue;
     const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect();
     const away = () => { hidden++; if (hid.length < 200) hid.push(t); };
     if (!b.width || !b.height) { away(); continue; }
     if (b.right <= 0 || b.left >= W + 2 || b.bottom <= -1000) { away(); continue; }
-    if (hide(p)) { away(); continue; }
     if (!whole && (b.bottom < 0 || b.top > H)) continue;
+    if (hide(p)) { away(); continue; }
     const y = Math.round(b.top); if (last && Math.abs(last.y - y) < 6) last.t += ' ' + t; else { last = { y, t }; out.push(last); } }
-  const c = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT); let k; while ((k = c.nextNode()) && hid.length < 220) { hidden++; hid.push(k.textContent); }
-  return JSON.stringify({ text: out.map((o) => o.t).join('\\n'), hidden, hiddenText: hid.join('\\n').slice(0, 8000) }); })`;
+  if (!truncated) {
+    const c = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT); let k, cn = 0;
+    while ((k = c.nextNode()) && hid.length < 220 && ++cn <= 2000 && ((cn & 127) !== 0 || performance.now() <= deadline)) { hidden++; hid.push(k.textContent); }
+  }
+  return JSON.stringify({ text: out.map((o) => o.t).join('\\n'), hidden, hiddenText: hid.join('\\n').slice(0, 8000), truncated }); })`;
 
 // The fallback when upa is not there: the server's line format (server/untrusted.ts wrapLine), a smaller scan.
 const INVISIBLE = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿\u{E0000}-\u{E007F}]/gu;

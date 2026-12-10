@@ -93,6 +93,9 @@ export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, u
     `--window-size=${viewport.width},${viewport.height}`, '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled', `--user-agent=${userAgent}`, '--lang=en-US', '--disable-dev-shm-usage', '--hide-scrollbars',
     '--password-store=basic',
+    // BR-HEAVY: keep memory & background CPU overhead bounded in 4 GB containers without weakening security/sandbox.
+    '--disable-background-networking', '--disable-component-update', '--disable-extensions', '--disable-sync',
+    '--metrics-recording-only', '--no-pings', '--renderer-process-limit=4',
   ];
   if (gpu) {
     args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');

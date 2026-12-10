@@ -290,13 +290,24 @@ img.addEventListener('pointermove', (e) => {
 stage.addEventListener('wheel', (e) => { if (!passes('wheel', V)) return; e.preventDefault(); send({ t: 'mouse', type: 'mouseWheel', ...pos(e), dx: e.deltaX, dy: e.deltaY }); }, { passive: false });
 stage.addEventListener('contextmenu', (e) => { if (V.ctl) e.preventDefault(); });
 stage.addEventListener('keydown', (e) => {
-  if (!passes('key', V)) return;
+  if (!passes('key', V) || e.isComposing) return;
   if (e.key === 'Escape') { if (Date.now() - V.esc < 600) { setCtl(false); return; } V.esc = Date.now(); }
+  // BR-XTERM: let Ctrl+V / Cmd+V / Ctrl+Shift+V trigger the browser's native paste event so we forward
+  // the user's real clipboard text via CDP Input.insertText instead of sending Ctrl+V to an empty remote clipboard.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') return;
   e.preventDefault();
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) send({ t: 'text', text: e.key });
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) send({ t: 'text', text: e.key, code: e.code || '' });
   else send({ t: 'key', key: e.key, mods: mods(e) });
 });
-stage.addEventListener('paste', (e) => { if (!passes('paste', V)) return; e.preventDefault(); send({ t: 'text', text: e.clipboardData.getData('text') }); });
+window.addEventListener('paste', (e) => {
+  if (!passes('paste', V)) return;
+  const ae = document.activeElement;
+  if (ae && ae !== stage && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
+  const text = e.clipboardData?.getData('text/plain') || e.clipboardData?.getData('text') || '';
+  if (!text) return;
+  e.preventDefault();
+  send({ t: 'paste', text });
+});
 
 // ---------------------------------------------------------------- the clicker's scroll (item 102)
 // The panel's clicker scroll (a double press of ▼ / ▲ in review mode, by default) arrives here as
