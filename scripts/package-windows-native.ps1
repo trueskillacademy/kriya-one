@@ -1,0 +1,198 @@
+﻿# D13 Phase 3 · Unsigned Windows Native Installer Packager
+# Bundles:
+#   1. Portable Node.js Windows x64 runtime (verified against official nodejs.org SHASUMS256.txt)
+#   2. Kriya One app + production node_modules
+#   3. Go Win32 guard helper (kriya-win-guard.exe)
+#   4. Start Menu / Desktop shortcuts via Inno Setup (ISCC.exe)
+#
+# Output:
+#   <OutDir>\KriyaOne-Setup-<version>-x64-unsigned.exe
+#   <OutDir>\SHA256SUMS
+#
+# Usage:
+#   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.18] [-NodeVersion 24.14.0] [-OutDir dist\windows-native]
+
+[CmdletBinding()]
+param(
+  [string]$Version = '',
+  [string]$NodeVersion = '',
+  [string]$OutDir = '',
+  [string]$WinGuardBin = '',
+  [switch]$SkipNodeDownload,
+  [switch]$SkipIscc
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+$RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (-not $Version) {
+  $Version = (Get-Content -LiteralPath (Join-Path $RepoRoot 'VERSION') -Raw).Trim()
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+  throw "package-windows-native: invalid version '$Version'"
+}
+if (-not $NodeVersion) {
+  # Default to the active Node 24.x version when running on Node >= 24, else pinned 24.14.0.
+  $nv = ''
+  if (Get-Command node -ErrorAction SilentlyContinue) {
+    $raw = (& node -v 2>$null)
+    if ("$raw" -match '^v(24\.\d+\.\d+)$') { $nv = $Matches[1] }
+  }
+  $NodeVersion = if ($nv) { $nv } else { '24.14.0' }
+}
+if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'dist\windows-native' }
+$OutDir = [IO.Path]::GetFullPath($OutDir)
+$StageDir = Join-Path $OutDir 'stage'
+$StageApp = Join-Path $StageDir 'app'
+$StageBin = Join-Path $StageDir 'bin'
+$StageNode = Join-Path $StageDir 'runtime\node'
+
+Write-Host "== Packaging Kriya One Native Windows x64 (unsigned) v$Version (Node v$NodeVersion)" -ForegroundColor Cyan
+
+if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
+foreach ($d in @($OutDir, $StageApp, $StageBin, $StageNode)) {
+  $null = New-Item -ItemType Directory -Force -Path $d
+}
+
+# ---------------------------------------------------------------- 1. Build or copy kriya-win-guard.exe
+$guardOut = Join-Path $StageBin 'kriya-win-guard.exe'
+if ($WinGuardBin -and (Test-Path -LiteralPath $WinGuardBin -PathType Leaf)) {
+  Copy-Item -LiteralPath $WinGuardBin -Destination $guardOut -Force
+} else {
+  $hostDir = Join-Path $RepoRoot 'host'
+  Write-Host "+ Building kriya-win-guard.exe (windows/amd64)..."
+  Push-Location $hostDir
+  try {
+    $env:CGO_ENABLED = '0'
+    $env:GOOS = 'windows'
+    $env:GOARCH = 'amd64'
+    & go build -trimpath -ldflags "-s -w" -o $guardOut ./cmd/kriya-win-guard
+    if ($LASTEXITCODE -ne 0) { throw "go build kriya-win-guard.exe failed ($LASTEXITCODE)" }
+  } finally {
+    Pop-Location
+  }
+}
+
+# ---------------------------------------------------------------- 2. Write CLI wrapper bin\kriya-one-native.cmd
+$cmdWrapper = @(
+  '@echo off'
+  'setlocal'
+  'set "KRIYA_APP_ROOT=%~dp0..\app"'
+  'set "KRIYA_NODE_BIN=%~dp0..\runtime\node\node.exe"'
+  'set "KRIYA_WIN_GUARD_BIN=%~dp0kriya-win-guard.exe"'
+  'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%KRIYA_APP_ROOT%\deploy\one\kriya-native.ps1" %*'
+) -join "`r`n"
+[IO.File]::WriteAllText((Join-Path $StageBin 'kriya-one-native.cmd'), ($cmdWrapper + "`r`n"), [Text.UTF8Encoding]::new($false))
+
+# ---------------------------------------------------------------- 3. Stage Kriya One application files
+$appDirs = @('server', 'web', 'bin', 'tools', 'scripts', 'templates', 'brands', 'deploy\one')
+$appFiles = @('package.json', 'package-lock.json', 'VERSION', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.md', 'README.md')
+
+foreach ($d in $appDirs) {
+  $src = Join-Path $RepoRoot $d
+  if (Test-Path -LiteralPath $src) {
+    $dst = Join-Path $StageApp $d
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst)
+    Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
+  }
+}
+foreach ($f in $appFiles) {
+  $src = Join-Path $RepoRoot $f
+  if (Test-Path -LiteralPath $src -PathType Leaf) {
+    Copy-Item -LiteralPath $src -Destination (Join-Path $StageApp $f) -Force
+  }
+}
+
+# Install production-only node_modules into staged app (fast, clean, zero devDependencies)
+Write-Host "+ Installing production node_modules into staged app..."
+Push-Location $StageApp
+try {
+  & npm ci --omit=dev --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "npm ci --omit=dev failed ($LASTEXITCODE)" }
+} finally {
+  Pop-Location
+}
+
+# ---------------------------------------------------------------- 4. Bundle portable Node.js Windows x64 runtime
+if (-not $SkipNodeDownload) {
+  $zipName = "node-v$NodeVersion-win-x64.zip"
+  $baseUrl = "https://nodejs.org/dist/v$NodeVersion"
+  $cacheDir = Join-Path $OutDir '.cache'
+  $null = New-Item -ItemType Directory -Force -Path $cacheDir
+  $zipPath = Join-Path $cacheDir $zipName
+  $sumsPath = Join-Path $cacheDir "SHASUMS256-$NodeVersion.txt"
+
+  Write-Host "+ Fetching Node.js $zipName + SHASUMS256.txt..."
+  Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/SHASUMS256.txt" -OutFile $sumsPath
+  if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+    Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$zipName" -OutFile $zipPath
+  }
+
+  $expectedLine = (Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($zipName))$" } | Select-Object -First 1)
+  if (-not $expectedLine) { throw "could not find $zipName in nodejs.org SHASUMS256.txt" }
+  $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+  $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualHash -ne $expectedHash) {
+    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+    throw "SHA-256 mismatch for ${zipName}: expected $expectedHash, got $actualHash"
+  }
+  Write-Host "  verified SHA-256: $actualHash"
+
+  $extractTmp = Join-Path $OutDir '.node-extract'
+  if (Test-Path -LiteralPath $extractTmp) { Remove-Item -LiteralPath $extractTmp -Recurse -Force }
+  Expand-Archive -LiteralPath $zipPath -DestinationPath $extractTmp -Force
+  $inner = Join-Path $extractTmp "node-v$NodeVersion-win-x64"
+  Copy-Item -Path (Join-Path $inner 'node.exe') -Destination (Join-Path $StageNode 'node.exe') -Force
+  if (Test-Path -LiteralPath (Join-Path $inner 'LICENSE')) {
+    Copy-Item -Path (Join-Path $inner 'LICENSE') -Destination (Join-Path $StageNode 'LICENSE') -Force
+  }
+  Remove-Item -LiteralPath $extractTmp -Recurse -Force
+}
+
+# ---------------------------------------------------------------- 5. Compile unsigned .exe with Inno Setup (ISCC.exe)
+$exeName = "KriyaOne-Setup-$Version-x64-unsigned.exe"
+$exePath = Join-Path $OutDir $exeName
+$issFile = Join-Path $RepoRoot 'deploy\one\windows\kriya-one-native.iss'
+
+if (-not $SkipIscc) {
+  $iscc = $null
+  $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+  if ($cmd) { $iscc = $cmd.Source }
+  if (-not $iscc) {
+    foreach ($cand in @(
+      "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+      "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+      "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+    )) {
+      if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) { $iscc = $cand; break }
+    }
+  }
+  if (-not $iscc) {
+    throw 'Inno Setup 6 (ISCC.exe) not found. Install Inno Setup 6 or run on GitHub windows-latest.'
+  }
+
+  Write-Host "+ Running Inno Setup compiler: $iscc"
+  & $iscc "/DMyAppVersion=$Version" "/DStageDir=$StageDir" "/DOutputDir=$OutDir" $issFile
+  if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed ($LASTEXITCODE)" }
+  if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+    throw "expected installer not produced at $exePath"
+  }
+
+  # Copy standalone kriya-win-guard.exe into OutDir and write SHA256SUMS
+  $outGuard = Join-Path $OutDir 'kriya-win-guard-windows-amd64.exe'
+  Copy-Item -LiteralPath $guardOut -Destination $outGuard -Force
+
+  $sumLines = @()
+  foreach ($artifact in @($exeName, 'kriya-win-guard-windows-amd64.exe')) {
+    $fp = Join-Path $OutDir $artifact
+    $h = (Get-FileHash -LiteralPath $fp -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumLines += "$h  $artifact"
+  }
+  $sumsOut = Join-Path $OutDir 'SHA256SUMS'
+  [IO.File]::WriteAllText($sumsOut, (($sumLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+
+  Write-Host "== Built unsigned Windows installer:" -ForegroundColor Green
+  Get-ChildItem -LiteralPath $OutDir -File | Where-Object { $_.Name -in @($exeName, 'kriya-win-guard-windows-amd64.exe', 'SHA256SUMS') } | Format-Table Name, Length -AutoSize
+  Write-Host (Get-Content -LiteralPath $sumsOut -Raw)
+}

@@ -37,6 +37,8 @@ export interface NativeGuardCapabilities {
   bwrap: BwrapProbeState;
   seccomp: boolean;
   systemdScope: boolean;
+  jobObject?: boolean;
+  restrictedToken?: boolean;
   reason: string;
   hint: string;
   blockedPaths: string[];
@@ -159,11 +161,14 @@ export const KEY_FILES_DARWIN: string[] = [
   '~/Library/Application Support/Bitwarden',
 ];
 
-/** Phase 3 (Windows AppContainer) key paths. */
+/** Phase 3 (Windows Job Object + Restricted Token) key paths. */
 export const KEY_FILES_WIN32: string[] = [
+  '~/AppData/Local/Google/Chrome',
   '~/AppData/Local/Google/Chrome/User Data',
+  '~/AppData/Local/Microsoft/Edge',
   '~/AppData/Local/Microsoft/Edge/User Data',
   '~/AppData/Roaming/Mozilla/Firefox',
+  '~/AppData/Local/BraveSoftware',
   '~/AppData/Local/1Password',
   '~/AppData/Roaming/Bitwarden',
 ];
@@ -194,7 +199,28 @@ export function detectPlatform(p: string = process.platform): NativeGuardPlatfor
   return 'other';
 }
 
+const RE_WIN_ABS = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+
+function isWinStylePath(p: string): boolean {
+  return RE_WIN_ABS.test(p);
+}
+
+function normPathForCompare(p: string, win = false): string {
+  if (win || isWinStylePath(p)) {
+    const cleaned = path.win32.normalize(p.replace(/\//g, '\\')).replace(/[\\]+$/, '');
+    return (cleaned.endsWith(':') ? `${cleaned}\\` : cleaned).toLowerCase();
+  }
+  return path.resolve(p);
+}
+
 export function within(target: string, base: string): boolean {
+  if (process.platform === 'win32' || isWinStylePath(target) || isWinStylePath(base)) {
+    const t = normPathForCompare(target, true);
+    const b = normPathForCompare(base, true);
+    if (!t || !b) return false;
+    if (b.endsWith('\\')) return t.startsWith(b);
+    return t === b || t.startsWith(`${b}\\`);
+  }
   const t = path.resolve(target);
   const b = path.resolve(base);
   if (b === '/') return t.startsWith('/');
@@ -202,14 +228,18 @@ export function within(target: string, base: string): boolean {
 }
 
 function underAny(target: string, dirs: string[]): boolean {
-  return dirs.some((d) => within(target, d) && path.resolve(target) !== path.resolve(d));
+  const win = process.platform === 'win32' || isWinStylePath(target);
+  return dirs.some((d) => within(target, d) && normPathForCompare(target, win) !== normPathForCompare(d, win));
 }
 
-function expandHome(p: string, homeDir: string): string {
+function expandHome(p: string, homeDir: string, platform: NativeGuardPlatform = detectPlatform()): string {
   const s = p.trim();
   if (!s) return '';
-  if (s === '~') return path.resolve(homeDir);
-  if (s.startsWith('~/')) return path.resolve(path.join(homeDir, s.slice(2)));
+  const win = platform === 'win32' || isWinStylePath(homeDir) || isWinStylePath(s);
+  const pm = win ? path.win32 : path;
+  if (s === '~') return pm.normalize(homeDir);
+  if (s.startsWith('~/') || s.startsWith('~\\')) return pm.normalize(pm.join(homeDir, s.slice(2)));
+  if (win) return isWinStylePath(s) ? pm.normalize(s.replace(/\//g, '\\')) : '';
   return path.isAbsolute(s) ? path.resolve(s) : '';
 }
 
@@ -279,29 +309,53 @@ export function alwaysBlockedPaths(
   platform: NativeGuardPlatform = detectPlatform(),
   agentHome: string = paths.home,
 ): string[] {
-  const homeDir = path.resolve(env.HOME || os.homedir());
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const homeRaw = win ? env.USERPROFILE || env.HOME || os.homedir() : env.HOME || os.homedir();
+  const homeDir = win ? pm.normalize(homeRaw.replace(/\//g, '\\')) : path.resolve(homeRaw);
   const raw: string[] = [];
   for (const group of Object.values(KEY_FILES_COMMON)) raw.push(...group);
   if (platform === 'darwin') raw.push(...KEY_FILES_DARWIN);
-  if (platform === 'win32') raw.push(...KEY_FILES_WIN32);
+  if (platform === 'win32') {
+    raw.push(...KEY_FILES_WIN32);
+    if (env.LOCALAPPDATA) {
+      raw.push(
+        pm.join(env.LOCALAPPDATA, 'Google', 'Chrome'),
+        pm.join(env.LOCALAPPDATA, 'Microsoft', 'Edge'),
+        pm.join(env.LOCALAPPDATA, 'BraveSoftware'),
+        pm.join(env.LOCALAPPDATA, '1Password'),
+      );
+    }
+    if (env.APPDATA) {
+      raw.push(pm.join(env.APPDATA, 'Mozilla', 'Firefox'), pm.join(env.APPDATA, 'Bitwarden'));
+    }
+  }
   if (platform === 'linux') raw.push(...SENSITIVE_SYSTEM_PATHS);
   if (env.KRIYA_HOST_CLAUDE_TOKEN_FILE) raw.push(env.KRIYA_HOST_CLAUDE_TOKEN_FILE);
 
   // Every ~/.kriya-host* directory on this machine
   try {
     for (const e of fs.readdirSync(homeDir)) {
-      if (e.startsWith('.kriya-host')) raw.push(path.join(homeDir, e));
+      if (e.startsWith('.kriya-host')) raw.push(pm.join(homeDir, e));
     }
   } catch {}
 
   // Current instance secrets/vault/state + any other Kriya instances under ~/Kriya
-  if (agentHome && path.isAbsolute(agentHome)) {
+  const agentIsAbs = agentHome && (win ? isWinStylePath(agentHome) || path.isAbsolute(agentHome) : path.isAbsolute(agentHome));
+  if (agentIsAbs) {
     for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
-      raw.push(path.join(agentHome, secretDir));
+      raw.push(pm.join(agentHome, secretDir));
     }
-    raw.push(path.join(path.dirname(agentHome), 'kriya-one.env'));
+    if (win) {
+      raw.push(
+        pm.join(agentHome, 'state', 'vault'),
+        pm.join(agentHome, 'state', 'secrets.env'),
+        pm.join(agentHome, 'state', 'auth.json'),
+      );
+    }
+    raw.push(pm.join(pm.dirname(agentHome), 'kriya-one.env'));
   }
-  raw.push(...discoverKriyaInstanceSecrets(homeDir));
+  if (!win || process.platform === 'win32') raw.push(...discoverKriyaInstanceSecrets(homeDir));
 
   // Session doors (SSH/GPG agent sockets, session D-Bus, systemd user socket)
   if (env.SSH_AUTH_SOCK && path.isAbsolute(env.SSH_AUTH_SOCK)) raw.push(env.SSH_AUTH_SOCK);
@@ -311,11 +365,13 @@ export function alwaysBlockedPaths(
     }
   }
 
-  const expanded = raw.map((p) => expandHome(p, homeDir)).filter(Boolean);
+  const expanded = raw.map((p) => expandHome(p, homeDir, platform)).filter(Boolean);
   const withResolved = [...expanded];
-  for (const p of expanded) {
-    const r = realPathSafe(p);
-    if (r !== p) withResolved.push(r);
+  if (!win || process.platform === 'win32') {
+    for (const p of expanded) {
+      const r = realPathSafe(p);
+      if (r !== p) withResolved.push(r);
+    }
   }
   return dedupeSorted(withResolved);
 }
@@ -703,13 +759,16 @@ export function resolveNativeGuardPlan(
   agentHome: string = paths.home,
   appRoot: string = config.appRoot,
 ): NativeGuardPlan {
-  const homeDir = path.resolve(env.HOME || os.homedir());
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const homeRaw = win ? env.USERPROFILE || env.HOME || os.homedir() : env.HOME || os.homedir();
+  const homeDir = win ? pm.normalize(homeRaw.replace(/\//g, '\\')) : path.resolve(homeRaw);
   const mode: NativeGuardMode = policy.mode ?? (env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard');
-  const ownBlocked = (policy.blocked ?? []).map((p) => expandHome(p, homeDir)).filter(Boolean);
+  const ownBlocked = (policy.blocked ?? []).map((p) => expandHome(p, homeDir, platform)).filter(Boolean);
   const blocked = dedupeSorted([
     ...alwaysBlockedPaths(env, platform, agentHome),
     ...ownBlocked,
-    ...ownBlocked.map((p) => realPathSafe(p)),
+    ...(win && process.platform !== 'win32' ? [] : ownBlocked.map((p) => realPathSafe(p))),
   ]);
 
   const links: Record<string, string> = {};
@@ -717,27 +776,30 @@ export function resolveNativeGuardPlan(
     if (p !== r) links[p] = r;
   };
 
-  const cwdRaw = path.resolve(job.cwd);
-  const cwdReal = realPathSafe(cwdRaw);
+  const normAbs = (p: string) => (win ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p));
+  const resolveReal = (p: string) => (win && process.platform !== 'win32' ? normAbs(p) : realPathSafe(p));
+
+  const cwdRaw = normAbs(job.cwd);
+  const cwdReal = resolveReal(cwdRaw);
   if (isBlockedPath(cwdRaw, blocked) || isBlockedPath(cwdReal, blocked)) {
     throw new Error(`worker folder ${cwdRaw} is inside a blocked secret path`);
   }
   addLink(cwdRaw, cwdReal);
 
-  const tmpDir = path.resolve(job.tmpDir || path.join(agentHome, 'state', 'native-tmp', job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
+  const tmpDir = normAbs(job.tmpDir || pm.join(agentHome, 'state', 'native-tmp', job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
   const rw: string[] = [cwdReal, tmpDir];
   const ro: string[] = [...systemRoPaths(platform)];
 
-  for (const p of (policy.rw ?? []).map((x) => expandHome(x, homeDir)).filter(Boolean)) {
-    const r = realPathSafe(p);
+  for (const p of (policy.rw ?? []).map((x) => expandHome(x, homeDir, platform)).filter(Boolean)) {
+    const r = resolveReal(p);
     if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) {
       throw new Error(`${p} is a blocked secret path: a guarded worker cannot be granted it`);
     }
     addLink(p, r);
     rw.push(r);
   }
-  for (const p of (policy.ro ?? []).map((x) => expandHome(x, homeDir)).filter(Boolean)) {
-    const r = realPathSafe(p);
+  for (const p of (policy.ro ?? []).map((x) => expandHome(x, homeDir, platform)).filter(Boolean)) {
+    const r = resolveReal(p);
     if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) {
       throw new Error(`${p} is a blocked secret path: a guarded worker cannot be granted it`);
     }
@@ -746,14 +808,14 @@ export function resolveNativeGuardPlan(
   }
 
   const runtimeRo: string[] = [...(job.runtimeRo ?? [])];
-  if (appRoot && fs.existsSync(appRoot)) runtimeRo.push(realPathSafe(appRoot));
+  if (appRoot && fs.existsSync(appRoot)) runtimeRo.push(resolveReal(appRoot));
   for (const prog of [...(job.progs ?? []), process.execPath]) {
     for (const root of runtimeRootsOf(prog, env)) {
       if (!within(homeDir, root)) runtimeRo.push(root);
     }
   }
 
-  const runtimeRw = dedupeSorted((job.runtimeRw ?? []).map((p) => realPathSafe(path.resolve(p))));
+  const runtimeRw = dedupeSorted((job.runtimeRw ?? []).map((p) => resolveReal(normAbs(p))));
   const limits = resolveNativeLimits(policy.limits, env);
   const useScope = platform === 'linux' && policy.useScope !== false && probeSystemdScope(env);
   const backend: NativeGuardBackendId = platform === 'linux' ? 'bwrap' : platform === 'darwin' ? 'seatbelt' : platform === 'win32' ? 'appcontainer' : 'none';
@@ -885,33 +947,245 @@ const darwinSeatbeltStub: NativeGuardBackend = {
   },
 };
 
-/** Phase 3 hook: Windows AppContainer + Job Object backend — plugs into NativeGuardBackend without changing callers. */
-const win32AppContainerStub: NativeGuardBackend = {
+// ---------------------------------------------------------------- Phase 3: Windows Job Object + Restricted Token guard
+
+export type WinGuardProbeState = 'usable' | 'missing' | 'degraded' | 'unsupported';
+
+export interface WinGuardProbeResult {
+  state: WinGuardProbeState;
+  bin: string;
+  jobObject: boolean;
+  killOnJobClose: boolean;
+  jobMemoryLimit: boolean;
+  restrictedToken: boolean;
+  detail: string;
+}
+
+/** Locate kriya-win-guard.exe from env override, app bundle, %LOCALAPPDATA%\Kriya\bin, or PATH. */
+export function winGuardBin(
+  env: NodeJS.ProcessEnv = process.env,
+  appRoot: string = config.appRoot,
+  exists: (p: string) => boolean = fs.existsSync,
+): string {
+  if (env.KRIYA_WIN_GUARD_BIN) return env.KRIYA_WIN_GUARD_BIN;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+  const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? path.win32.join(env.USERPROFILE, 'AppData', 'Local') : '');
+  const candidates = [
+    path.join(appRoot, 'bin', 'kriya-win-guard.exe'),
+    path.join(appRoot, '..', 'bin', 'kriya-win-guard.exe'),
+    path.join(appRoot, 'host-dist', `kriya-win-guard-windows-${arch}.exe`),
+    path.join(appRoot, 'host-dist', 'kriya-win-guard.exe'),
+    ...(localAppData ? [path.join(localAppData, 'Kriya', 'bin', 'kriya-win-guard.exe'), path.join(localAppData, 'Kriya', 'One', 'bin', 'kriya-win-guard.exe')] : []),
+  ];
+  for (const c of candidates) {
+    if (c && exists(c)) return c;
+  }
+  return onPath('kriya-win-guard.exe', env.PATH) || onPath('kriya-win-guard', env.PATH) || '';
+}
+
+/** Probe kriya-win-guard.exe on Windows (honest reporting: never silently claims full isolation when absent/degraded). */
+export function probeWinGuard(
+  env: NodeJS.ProcessEnv = process.env,
+  appRoot: string = config.appRoot,
+  platform: NativeGuardPlatform = detectPlatform(),
+  exists: (p: string) => boolean = fs.existsSync,
+): WinGuardProbeResult {
+  if (platform !== 'win32') {
+    return {
+      state: 'unsupported',
+      bin: '',
+      jobObject: false,
+      killOnJobClose: false,
+      jobMemoryLimit: false,
+      restrictedToken: false,
+      detail: `not Windows (${platform})`,
+    };
+  }
+  const bin = winGuardBin(env, appRoot, exists);
+  if (!bin || !exists(bin)) {
+    return {
+      state: 'missing',
+      bin: bin || '',
+      jobObject: false,
+      killOnJobClose: false,
+      jobMemoryLimit: false,
+      restrictedToken: false,
+      detail: 'kriya-win-guard.exe not found',
+    };
+  }
+  if (process.platform !== 'win32') {
+    return {
+      state: 'degraded',
+      bin,
+      jobObject: false,
+      killOnJobClose: false,
+      jobMemoryLimit: false,
+      restrictedToken: false,
+      detail: 'cannot execute Windows helper binary on non-Windows host',
+    };
+  }
+  const r = spawnSync(bin, ['--probe'], { encoding: 'utf8', timeout: 5000, env });
+  if (r.status === 0 && !r.error) {
+    try {
+      const parsed = JSON.parse((r.stdout || '').trim()) as {
+        ok?: boolean;
+        jobObject?: boolean;
+        killOnJobClose?: boolean;
+        jobMemoryLimit?: boolean;
+        restrictedToken?: boolean;
+        reason?: string;
+      };
+      if (parsed.ok && parsed.jobObject && parsed.killOnJobClose) {
+        return {
+          state: 'usable',
+          bin,
+          jobObject: Boolean(parsed.jobObject),
+          killOnJobClose: Boolean(parsed.killOnJobClose),
+          jobMemoryLimit: Boolean(parsed.jobMemoryLimit),
+          restrictedToken: Boolean(parsed.restrictedToken),
+          detail: '',
+        };
+      }
+      return {
+        state: 'degraded',
+        bin,
+        jobObject: Boolean(parsed.jobObject),
+        killOnJobClose: Boolean(parsed.killOnJobClose),
+        jobMemoryLimit: Boolean(parsed.jobMemoryLimit),
+        restrictedToken: Boolean(parsed.restrictedToken),
+        detail: parsed.reason || 'kriya-win-guard probe reported unavailable',
+      };
+    } catch (e) {
+      return {
+        state: 'degraded',
+        bin,
+        jobObject: false,
+        killOnJobClose: false,
+        jobMemoryLimit: false,
+        restrictedToken: false,
+        detail: `invalid probe JSON: ${(e as Error).message}`,
+      };
+    }
+  }
+  const msg = (r.stderr || r.stdout || r.error?.message || 'kriya-win-guard --probe failed').trim().split('\n').pop() ?? 'probe failed';
+  return {
+    state: 'degraded',
+    bin,
+    jobObject: false,
+    killOnJobClose: false,
+    jobMemoryLimit: false,
+    restrictedToken: false,
+    detail: msg,
+  };
+}
+
+/** Build deterministic CLI arguments for kriya-win-guard.exe from a resolved NativeGuardPlan. */
+export function winGuardArgs(plan: NativeGuardPlan, argv: string[], planFile?: string): string[] {
+  const args: string[] = [];
+  if (planFile) {
+    args.push('--plan', planFile);
+  } else {
+    args.push('--cwd', plan.cwd, '--tmp', plan.tmpDir);
+    for (const b of plan.blocked) args.push('--block', b);
+  }
+  if (plan.limits.memoryMax) args.push('--memory', validateMemoryMax(plan.limits.memoryMax));
+  if (plan.limits.tasksMax) args.push('--max-procs', String(validateTasksMax(plan.limits.tasksMax)));
+  args.push('--', ...argv);
+  return args;
+}
+
+/** Phase 3: Windows Job Object (KILL_ON_JOB_CLOSE + optional memory cap) + Restricted Token + key-file path guard. */
+const win32NativeGuardBackend: NativeGuardBackend = {
   id: 'appcontainer',
   platform: 'win32',
   probe(env = process.env): NativeGuardCapabilities {
+    const mode: NativeGuardMode = env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard';
+    const blockedPaths = alwaysBlockedPaths(env, 'win32');
+    const p = probeWinGuard(env);
+    if (p.state === 'usable') {
+      return {
+        platform: 'win32',
+        available: true,
+        backend: 'appcontainer',
+        mode,
+        bwrap: 'unsupported',
+        seccomp: false,
+        systemdScope: false,
+        jobObject: p.jobObject,
+        restrictedToken: p.restrictedToken,
+        reason: p.restrictedToken
+          ? 'Windows Job Object (KILL_ON_JOB_CLOSE) + Restricted Token + path guard ready'
+          : 'Windows Job Object (KILL_ON_JOB_CLOSE) + path guard ready (standard token)',
+        hint: '',
+        blockedPaths,
+      };
+    }
+    if (p.state === 'missing') {
+      return {
+        platform: 'win32',
+        available: false,
+        backend: 'none',
+        mode,
+        bwrap: 'unsupported',
+        seccomp: false,
+        systemdScope: false,
+        jobObject: false,
+        restrictedToken: false,
+        reason: 'kriya-win-guard.exe not found (D13 Phase 3 Windows native guard degraded)',
+        hint: 'Build host/cmd/kriya-win-guard (GOOS=windows GOARCH=amd64 go build) or install the Kriya One Windows bundle, or set KRIYA_NATIVE_GUARD=unguarded explicitly.',
+        blockedPaths,
+      };
+    }
+    if (p.state === 'degraded') {
+      return {
+        platform: 'win32',
+        available: false,
+        backend: 'none',
+        mode,
+        bwrap: 'unsupported',
+        seccomp: false,
+        systemdScope: false,
+        jobObject: p.jobObject,
+        restrictedToken: p.restrictedToken,
+        reason: `Windows native guard degraded (D13 Phase 3: ${p.detail})`,
+        hint: 'Reinstall kriya-win-guard.exe or set KRIYA_NATIVE_GUARD=unguarded explicitly.',
+        blockedPaths,
+      };
+    }
     return {
       platform: 'win32',
       available: false,
       backend: 'none',
-      mode: env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard',
+      mode,
       bwrap: 'unsupported',
       seccomp: false,
       systemdScope: false,
-      reason: 'Windows AppContainer native guard (D13 Phase 3) not yet implemented',
-      hint: 'Phase 3 will implement AppContainer + Job Object isolation on this NativeGuardBackend hook.',
-      blockedPaths: alwaysBlockedPaths(env, 'win32'),
+      jobObject: false,
+      restrictedToken: false,
+      reason: 'Windows native guard (D13 Phase 3: Job Object + Restricted Token) requires Windows',
+      hint: 'Run on Windows with kriya-win-guard.exe (built from host/cmd/kriya-win-guard).',
+      blockedPaths,
     };
   },
-  buildCommand(): NativeGuardCommand {
-    throw new Error('Windows AppContainer native guard (D13 Phase 3) is not yet implemented');
+  buildCommand(plan, argv, env): NativeGuardCommand {
+    const bin = winGuardBin(env);
+    if (!bin) throw new Error('kriya-win-guard.exe is not installed (set KRIYA_WIN_GUARD_BIN or bundle bin/kriya-win-guard.exe)');
+    const args = winGuardArgs(plan, argv);
+    const childEnv: Record<string, string> = {
+      ...env,
+      TMPDIR: plan.tmpDir,
+      TMP: plan.tmpDir,
+      TEMP: plan.tmpDir,
+      KRIYA_NATIVE_GUARD: 'appcontainer',
+    };
+    return { file: bin, args, env: childEnv, plan };
   },
 };
 
 const backends = new Map<NativeGuardPlatform, NativeGuardBackend>([
   ['linux', linuxBwrapBackend],
   ['darwin', darwinSeatbeltStub],
-  ['win32', win32AppContainerStub],
+  ['win32', win32NativeGuardBackend],
 ]);
 
 /** Register or replace a platform backend (Phase 2 macOS Seatbelt, Phase 3 Windows AppContainer, or tests). */

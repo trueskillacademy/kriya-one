@@ -29,19 +29,43 @@ fs.mkdirSync(STATE, { recursive: true });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function chromePath() {
-  const cands = [process.env.WEB_BROWSER_CHROME, process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'];
-  const fallbackHome = process.env.KRIYA_RUNTIME === 'native' ? os.homedir() : '/home/agent';
-  for (const root of [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(process.env.HOME || fallbackHome, '.cache/ms-playwright')]) {
-    if (!root || !fs.existsSync(root)) continue;
+export function chromePath(env = process.env, platform = process.platform, exists = fs.existsSync) {
+  const pm = platform === 'win32' ? path.win32 : path;
+  const cands = [env.WEB_BROWSER_CHROME, env.CHROMIUM_PATH];
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? pm.join(env.USERPROFILE, 'AppData', 'Local') : '');
+    const progFiles = env.ProgramFiles || 'C:\\Program Files';
+    const progFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    for (const root of [env.PLAYWRIGHT_BROWSERS_PATH, localAppData ? pm.join(localAppData, 'ms-playwright') : '']) {
+      if (!root || !exists(root)) continue;
+      try {
+        const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+        for (const d of dirs) for (const s of ['chrome-win64\\chrome.exe', 'chrome-win\\chrome.exe']) cands.push(pm.join(root, d, s));
+      } catch {}
+    }
+    // System Chrome and Microsoft Edge (Chromium) on Windows (real DirectX/ANGLE GPU support)
+    cands.push(
+      pm.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      pm.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
+      pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
+    );
+    return cands.find((f) => f && exists(f)) ?? null;
+  }
+  cands.push('/usr/local/bin/chromium');
+  const fallbackHome = env.KRIYA_RUNTIME === 'native' ? os.homedir() : '/home/agent';
+  for (const root of [env.PLAYWRIGHT_BROWSERS_PATH, path.join(env.HOME || fallbackHome, '.cache/ms-playwright')]) {
+    if (!root || !exists(root)) continue;
     const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.split('-')[1] - a.split('-')[1]);
     // Playwright's folder per arch: chrome-linux-arm64 (arm64), chrome-linux64 (x64), chrome-linux (older builds).
     for (const d of dirs) for (const s of ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome']) cands.push(path.join(root, d, s));
   }
-  if (process.env.KRIYA_RUNTIME === 'native') {
+  if (env.KRIYA_RUNTIME === 'native') {
     cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
   }
-  return cands.find((f) => f && fs.existsSync(f)) ?? null;
+  return cands.find((f) => f && exists(f)) ?? null;
 }
 
 // ---------------------------------------------------------------- CDP client (Node's built-in WebSocket)

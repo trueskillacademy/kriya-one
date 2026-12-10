@@ -20,35 +20,49 @@ export const isNativeRuntime = (env: NodeJS.ProcessEnv = process.env): boolean =
 
 /**
  * Parameterized runtime roots (D13): zero hardcoded /agent, /opt/upa or /shared in native mode while keeping container
- * mode 100% backward-compatible.
+ * mode 100% backward-compatible. Handles POSIX (~/Kriya/<name>) and Windows (%USERPROFILE%\Kriya\<name>).
  */
-export function resolveRuntimePaths(env: NodeJS.ProcessEnv = process.env): { runtime: KriyaRuntime; appRoot: string; agentRoot: string; sharedRoot: string } {
+export function resolveRuntimePaths(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): { runtime: KriyaRuntime; appRoot: string; agentRoot: string; sharedRoot: string } {
   const runtime = resolveRuntime(env);
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const norm = (p: string) => (win ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p));
   const instance = (env.KRIYA_ONE_NAME || 'assistant').replace(/[^a-zA-Z0-9._-]/g, '') || 'assistant';
-  const homeDir = env.HOME || os.homedir();
-  const kriyaBase = env.KRIYA_DIR ? path.resolve(env.KRIYA_DIR) : path.join(homeDir, 'Kriya');
+  const homeDir = win ? env.USERPROFILE || env.HOME || os.homedir() : env.HOME || os.homedir();
+  const kriyaBase = env.KRIYA_DIR ? norm(env.KRIYA_DIR) : pm.join(homeDir, 'Kriya');
   const appRoot = env.KRIYA_APP_ROOT
-    ? path.resolve(env.KRIYA_APP_ROOT)
+    ? norm(env.KRIYA_APP_ROOT)
     : runtime === 'native'
       ? REPO
       : env.KRIYA_ONE_CONTAINER === '1'
         ? '/opt/upa'
         : REPO;
   const agentRoot = env.UPA_HOME
-    ? path.resolve(env.UPA_HOME)
+    ? norm(env.UPA_HOME)
     : env.KRIYA_AGENT_ROOT
-      ? path.resolve(env.KRIYA_AGENT_ROOT)
+      ? norm(env.KRIYA_AGENT_ROOT)
       : runtime === 'native'
-        ? path.resolve(path.join(kriyaBase, instance, 'agent'))
-        : path.resolve(path.join(homeDir, 'UnifiedAssistant'));
+        ? norm(pm.join(kriyaBase, instance, 'agent'))
+        : norm(pm.join(homeDir, 'UnifiedAssistant'));
   const sharedRoot = env.UPA_SHARED_DIR
-    ? path.resolve(env.UPA_SHARED_DIR)
+    ? norm(env.UPA_SHARED_DIR)
     : env.KRIYA_SHARED_ROOT
-      ? path.resolve(env.KRIYA_SHARED_ROOT)
+      ? norm(env.KRIYA_SHARED_ROOT)
       : runtime === 'native'
-        ? path.resolve(path.join(kriyaBase, instance, 'shared'))
+        ? norm(pm.join(kriyaBase, instance, 'shared'))
         : '';
   return { runtime, appRoot, agentRoot, sharedRoot };
+}
+
+/** Split a path list env var (':' on POSIX, ';' on Windows so drive letters like C:\... stay intact). */
+export function splitPathList(v: string | undefined, platform: NodeJS.Platform = process.platform): string[] {
+  const raw = (v ?? '').trim();
+  if (!raw) return [];
+  const delim = platform === 'win32' || raw.includes(';') ? ';' : ':';
+  return raw.split(delim).map((s) => s.trim()).filter(Boolean);
 }
 
 const RUNTIME_PATHS = resolveRuntimePaths();
@@ -150,8 +164,8 @@ export const config = {
   brandDir: process.env.UPA_BRAND_DIR ?? '',
   // Which builtin tools (repo tools/) load: 'all' or a list of slugs. Tools in UPA_HOME/tools always load.
   tools: !process.env.UPA_TOOLS || process.env.UPA_TOOLS.trim() === 'all' ? ('all' as const) : list(process.env.UPA_TOOLS, ','),
-  // Folders the master may work in besides UPA_HOME (colon-separated; default: the home folder).
-  addDirs: process.env.UPA_ADD_DIRS !== undefined ? list(process.env.UPA_ADD_DIRS, ':').map((p) => path.resolve(p)) : [os.homedir()],
+  // Folders the master may work in besides UPA_HOME (colon-separated on POSIX, semicolon-separated on Windows).
+  addDirs: process.env.UPA_ADD_DIRS !== undefined ? splitPathList(process.env.UPA_ADD_DIRS).map((p) => path.resolve(p)) : [os.homedir()],
   // Names of server environment variables passed on to every tool's MCP server.
   toolEnv: list(process.env.UPA_TOOL_ENV, ','),
   masterModel: (engine?.id === 'claude' && engine.model) || (process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5'),
@@ -177,9 +191,9 @@ export const config = {
   qwenBin: process.env.UPA_QWEN_BIN ?? 'qwen',
   agyHome: process.env.UPA_AGY_HOME ?? os.homedir(),
   tmuxSocket: process.env.UPA_TMUX_SOCKET ?? 'upa',
-  // Extra folders the UI may read files from (colon-separated), besides UPA_HOME, tools and worker folders.
+  // Extra folders the UI may read files from (colon-separated on POSIX, semicolon-separated on Windows), besides UPA_HOME, tools and worker folders.
   fileRoots: process.env.UPA_FILE_ROOTS !== undefined
-    ? process.env.UPA_FILE_ROOTS.split(':').filter(Boolean).map((p) => path.resolve(p))
+    ? splitPathList(process.env.UPA_FILE_ROOTS).map((p) => path.resolve(p))
     : RUNTIME_PATHS.runtime === 'native' && RUNTIME_PATHS.sharedRoot
       ? [RUNTIME_PATHS.sharedRoot]
       : [],

@@ -26,7 +26,10 @@ export function startJail() {
   if (config.runtime === 'native') {
     const ng = nativeGuardStatus(true);
     if (ng.available) {
-      console.log(`kriya-one: native guard on (${ng.backend}, systemd-scope=${ng.systemdScope ? 'on' : 'off'}, seccomp=${ng.seccomp ? 'on' : 'off'})`);
+      const detail = ng.platform === 'win32'
+        ? `job-object=${ng.jobObject ? 'on' : 'off'}, restricted-token=${ng.restrictedToken ? 'on' : 'off'}`
+        : `systemd-scope=${ng.systemdScope ? 'on' : 'off'}, seccomp=${ng.seccomp ? 'on' : 'off'}`;
+      console.log(`kriya-one: native guard on (${ng.backend}, ${detail})`);
     } else if (ng.mode === 'unguarded') {
       console.warn(`kriya-one: native guard UNGUARDED (explicit KRIYA_NATIVE_GUARD=unguarded; ${ng.reason})`);
     } else {

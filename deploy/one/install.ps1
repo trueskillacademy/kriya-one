@@ -6,6 +6,7 @@
 #   & ([scriptblock]::Create((irm .../install.ps1))) -Yes -Memory 6g -Share 'C:\Users\me\Documents:docs:ro'
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Upgrade
 # Options: -Name -DisplayName -Accent -PublicUrl -Port -Image -Memory -Cpus -Data -Disk -Share (PATH[:NAME][:ro], ...)
+# -Runtime container|native (default: container; native skips Docker Desktop & WSL2 completely via kriya-native.ps1)
 # -Network bridge|host (host: Linux only) -Bind -Https tailscale|local:ADDRESS -ModelUrl URL -Model NAME (a local
 # model, Anthropic-compatible) -NoOpen -NoShortcut -Yes -Upgrade -Rollback -Uninstall -NoEngineSetup -Check -WithAdmin -Wsl -Help
 # (install.sh's --spelling works too: --check, --with-admin, --memory 6g). Several on one machine. Under
@@ -325,7 +326,9 @@ function Install-KriyaOne {
     [string]$InFile, [switch]$Badge, [string]$HostPorts, [string]$HttpsAction,
     # auto|yes|no: Kriya's own files (state, .one, the browser profile) on Docker volumes where Docker's file sharing
     # doesn't enforce file permissions (Docker Desktop), as install.sh --volumes.
-    [string]$Volumes
+    [string]$Volumes,
+    # D13 Phase 3: container (default: Docker/Podman/WSL2) or native (zero-Docker Windows Node.js + kriya-win-guard.exe).
+    [string]$Runtime
   )
   $ErrorActionPreference = 'Stop'
   Set-StrictMode -Version 2
@@ -353,6 +356,39 @@ function Install-KriyaOne {
   # No shortcut on the Desktop and in the Start menu (saved: an upgrade keeps it that way).
   $ShortcutOff = [bool]$NoShortcut -or $env:KRIYA_ONE_NO_SHORTCUT -eq '1'
   if ($Volumes -and $Volumes -notin 'auto', 'yes', 'no') { throw 'kriya-one: -Volumes: auto, yes or no' }
+  if (-not $Runtime -and $env:KRIYA_RUNTIME) { $Runtime = $env:KRIYA_RUNTIME }
+  if (-not $Runtime) { $Runtime = 'container' }
+  if ($Runtime -notin 'container', 'native') { Die '-Runtime: container (default) or native (zero-Docker Windows)' }
+  if ($Runtime -eq 'native') {
+    # D13 Phase 3: Windows native runtime skips Docker Desktop / Podman / WSL2 completely and delegates to kriya-native.ps1.
+    $localKriya = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path (Join-Path $HomeDir 'AppData') 'Local' }) 'Kriya'
+    $nativeCandidates = @()
+    if ($PSCommandPath) { $nativeCandidates += (Join-Path (Split-Path -Parent $PSCommandPath) 'kriya-native.ps1') }
+    $nativeCandidates += (Join-Path $localKriya 'One\app\deploy\one\kriya-native.ps1')
+    $nativeCandidates += (Join-Path $localKriya 'bin\kriya-native.ps1')
+    $nativeScript = $nativeCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    if (-not $nativeScript) {
+      $dlDir = Join-Path $localKriya 'bin'
+      $null = New-Item -ItemType Directory -Force -Path $dlDir
+      $nativeScript = Join-Path $dlDir 'kriya-native.ps1'
+      Invoke-WebRequest -UseBasicParsing -Uri "$DownloadBase/kriya-native.ps1" -OutFile $nativeScript
+    }
+    $natCmd = if ($Check) { 'check' } elseif ($Uninstall) { 'uninstall' } elseif ($Cli) { $Cli } else { 'install' }
+    $natParams = @{ Command = $natCmd }
+    if ($Name) { $natParams.Name = $Name }
+    if ($Port) { $natParams.Port = [int]$Port }
+    if ($Bind) { $natParams.Bind = $Bind }
+    if ($Data) { $natParams.Data = $Data }
+    if ($Share) { $natParams.Share = $Share }
+    if ($Memory) { $natParams.Memory = $Memory }
+    if ($Purge) { $natParams.Purge = $true }
+    if ($Follow) { $natParams.Follow = $true }
+    if ($Json) { $natParams.Json = $true }
+    if ($env:KRIYA_NATIVE_GUARD -eq 'unguarded') { $natParams.Unguarded = $true }
+    if ($env:UPA_NO_AGENTS -eq '1') { $natParams.NoAgents = $true }
+    & $nativeScript @natParams
+    return
+  }
   $Action = if ($Uninstall) { 'uninstall' } elseif ($Rollback) { 'rollback' } elseif ($Upgrade) { 'upgrade' } else { 'install' }
   if ($Cli) { $Action = switch ($Cli) { 'rollback' { 'rollback' } 'uninstall' { 'uninstall' } default { 'cli' } } }
   $CanAsk = (-not $YesAll) -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and $Host.Name -eq 'ConsoleHost'

@@ -111,13 +111,19 @@ export function hardenServerPath(env: NodeJS.ProcessEnv = process.env): void {
 
 /** Whether `bin` is a program in one of `dirs` (a PATH): looked up here, nothing run (main.ts's start checks). */
 export function onPath(bin: string, dirs = process.env.PATH || SYSTEM_PATH): string | null {
-  for (const d of bin.includes('/') ? [''] : dirs.split(':')) {
-    if (!bin.includes('/') && (!d || !path.isAbsolute(d))) continue;
-    const f = d ? path.join(d, bin) : bin;
-    try {
-      fs.accessSync(f, fs.constants.X_OK);
-      if (fs.statSync(f).isFile()) return f;
-    } catch {}
+  const isWin = process.platform === 'win32';
+  const hasSep = bin.includes('/') || (isWin && bin.includes('\\'));
+  const sep = isWin ? ';' : ':';
+  const names = isWin && !/\.(exe|cmd|bat|com)$/i.test(bin) ? [bin, `${bin}.exe`, `${bin}.cmd`] : [bin];
+  for (const d of hasSep ? [''] : dirs.split(sep)) {
+    if (!hasSep && (!d || !(isWin ? /^[A-Za-z]:[\\/]|^\\\\/.test(d) : path.isAbsolute(d)))) continue;
+    for (const name of names) {
+      const f = d ? path.join(d, name) : name;
+      try {
+        fs.accessSync(f, isWin ? fs.constants.F_OK : fs.constants.X_OK);
+        if (fs.statSync(f).isFile()) return f;
+      } catch {}
+    }
   }
   return null;
 }

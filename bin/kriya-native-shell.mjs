@@ -1,11 +1,22 @@
 #!/usr/bin/env node
 // D13 · Native guarded shell wrapper (CLAUDE_CODE_SHELL in native mode).
-// Reads KRIYA_NATIVE_PLAN (JSON written by server/session.ts inside the sticky conf/ dir) and executes `/bin/bash ...`
-// inside the Linux Bubblewrap + seccomp + systemd user scope sandbox. Never silently drops isolation: if the plan is
-// missing or bwrap fails to start, exits 126 with a clear error message.
+// Reads KRIYA_NATIVE_PLAN (JSON written by server/session.ts inside the sticky conf/ dir) and executes the shell
+// inside the platform native guard (Linux: Bubblewrap + seccomp + systemd user scope; Windows: kriya-win-guard.exe
+// Job Object + Restricted Token + key-file path guard). Never silently drops isolation: if the plan is missing or
+// the platform guard binary fails to start, exits 126 with a clear error message.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { buildSeccompFilter, bwrapArgs, bwrapBin, openSeccompFd, systemdRunBin, systemdScopeArgs } from '../server/nativeguard.ts';
+import {
+  buildSeccompFilter,
+  bwrapArgs,
+  bwrapBin,
+  openSeccompFd,
+  systemdRunBin,
+  systemdScopeArgs,
+  winGuardArgs,
+  winGuardBin,
+} from '../server/nativeguard.ts';
+import { onPath } from '../server/safeenv.ts';
 
 const planPath = process.env.KRIYA_NATIVE_PLAN || '';
 const shellArgs = process.argv.slice(2);
@@ -23,8 +34,44 @@ try {
   process.exit(126);
 }
 
+function defaultWindowsShell(env = process.env) {
+  const gitBash = [
+    env.KRIYA_WINDOWS_BASH,
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+    onPath('bash.exe', env.PATH),
+  ].find((p) => p && fs.existsSync(p));
+  if (gitBash) return gitBash;
+  return env.ComSpec || 'C:\\Windows\\System32\\cmd.exe';
+}
+
+const isWin = process.platform === 'win32' || plan.platform === 'win32';
+
 if (plan.mode === 'unguarded') {
-  const child = spawn('/bin/bash', shellArgs, { stdio: 'inherit', env: process.env });
+  const sh = isWin ? defaultWindowsShell(process.env) : '/bin/bash';
+  const child = spawn(sh, shellArgs, { stdio: 'inherit', env: process.env });
+  child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
+  child.on('error', (e) => {
+    process.stderr.write(`kriya-native-shell: ${e.message}\n`);
+    process.exit(126);
+  });
+} else if (isWin) {
+  const wg = winGuardBin(process.env);
+  if (!wg) {
+    process.stderr.write('kriya-native-shell: kriya-win-guard.exe not found (refusing unguarded fallback)\n');
+    process.exit(126);
+  }
+  const sh = defaultWindowsShell(process.env);
+  const args = winGuardArgs(plan, [sh, ...shellArgs], planPath);
+  const env = { ...process.env, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, TEMP: plan.tmpDir, KRIYA_NATIVE_GUARD: 'appcontainer' };
+  const child = spawn(wg, args, { stdio: 'inherit', env });
+  for (const sig of ['SIGTERM', 'SIGINT']) {
+    process.on(sig, () => {
+      try {
+        child.kill(sig);
+      } catch {}
+    });
+  }
   child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
   child.on('error', (e) => {
     process.stderr.write(`kriya-native-shell: ${e.message}\n`);
