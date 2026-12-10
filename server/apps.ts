@@ -4,9 +4,10 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { apiUrl, paths } from './config.ts';
+import { apiUrl, config, paths } from './config.ts';
 import { jailBin, jailStatus } from './jail.ts';
 import { explainText } from './jaildeny.ts';
+import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile } from './nativeguard.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
@@ -27,6 +28,7 @@ interface App {
   /** Last request (ms), and requests still open through the proxy (a stream counts until it closes). */
   lastUsed: number;
   open: number;
+  scopeUnit?: string;
 }
 
 const apps = new Map<string, App>();
@@ -129,17 +131,33 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   // reaches the backend the same way, in its environment through sudo, never a command line.
   const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
   const jailed = jail && jailStatus().on;
-  for (const d of (jailed && jail.own) || []) fs.mkdirSync(d, { recursive: true });
-  const c = jailed
-    ? asSessionUser(jailBin(), ['run', '--', 'bash', script], {
-        ...base,
-        KRIYA_JAIL_RW: jail.rw.join(':'),
-        KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
-        KRIYA_JAIL_NET: 'full',
-        KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden)].join(','),
-        KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
-      })
-    : asSessionUser('bash', [script], base);
+  const nativeGuarded = !jailed && jail && config.runtime === 'native' && nativeGuardStatus().available;
+  for (const d of ((jailed || nativeGuarded) && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
+  let scopeUnit: string | undefined;
+  let profilePath: string | undefined;
+  let c: { file: string; args: string[]; env: Record<string, string> };
+  if (jailed) {
+    c = asSessionUser(jailBin(), ['run', '--', 'bash', script], {
+      ...base,
+      KRIYA_JAIL_RW: jail.rw.join(':'),
+      KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
+      KRIYA_JAIL_NET: 'full',
+      KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden)].join(','),
+      KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
+    });
+  } else if (nativeGuarded) {
+    const ng = prepareNativeCommand(
+      { id: `app-${key}`, cwd: path.dirname(script), runtimeRw: jail.own ?? [] },
+      ['bash', script],
+      base,
+      { rw: [...jail.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
+    );
+    scopeUnit = ng.scopeUnit;
+    profilePath = ng.profilePath;
+    c = { file: ng.file, args: ng.args, env: ng.env };
+  } else {
+    c = asSessionUser('bash', [script], base);
+  }
   const proc = spawn(c.file, c.args, {
     cwd: path.dirname(script),
     env: c.env,
@@ -147,11 +165,15 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     // Its own process group, so stopping it also stops what start.sh started without exec.
     detached: true,
   });
-  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0 };
+  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit };
   proc.on('exit', (code) => {
     app.exited = true;
     app.code = code;
+    removeSeatbeltProfileFile(profilePath);
     fs.closeSync(log);
+  });
+  proc.on('error', () => {
+    removeSeatbeltProfileFile(profilePath);
   });
   app.ready = waitForPort(port, app, startMs());
   app.ready.catch(() => {});
@@ -207,6 +229,7 @@ export function stopApp(key: string) {
       a.proc.kill();
     }
   }
+  if (a?.scopeUnit) void reapNativeScope(a.scopeUnit).catch(() => {});
   apps.delete(key);
 }
 

@@ -66,7 +66,7 @@ function parse(reply: string): Record<string, unknown> {
   }
 }
 
-const ALLOWED_ROOTS = () => [paths.home, config.sharedDir, '/shared', ...config.fileRoots].filter(Boolean).map((d) => path.resolve(d));
+const ALLOWED_ROOTS = () => [paths.home, config.sharedDir, ...(config.runtime === 'native' ? [] : ['/shared']), ...config.fileRoots].filter(Boolean).map((d) => path.resolve(d));
 
 function readSource(source: string): string {
   if (/^https?:\/\//i.test(source)) throw new DigestError('source is a file path; for a page, pass its text (browser_read) as text');

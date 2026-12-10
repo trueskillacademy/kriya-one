@@ -4,10 +4,56 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { trustedOwner } from './ownfile.ts';
 
-// Paths and settings. Everything the assistant keeps lives under UPA_HOME; the repo holds code and first-party tools.
+// Paths and settings. Everything the assistant keeps lives under UPA_HOME (or KRIYA_AGENT_ROOT in native mode); the
+// repo / KRIYA_APP_ROOT holds code and first-party tools.
+
+export type KriyaRuntime = 'container' | 'native';
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const HOME = path.resolve(process.env.UPA_HOME ?? path.join(os.homedir(), 'UnifiedAssistant'));
+
+/** Explicit runtime mode: 'native' (zero-Docker host execution) or 'container' (default, existing Docker/Colima path). */
+export function resolveRuntime(env: NodeJS.ProcessEnv = process.env): KriyaRuntime {
+  return env.KRIYA_RUNTIME === 'native' ? 'native' : 'container';
+}
+
+export const isNativeRuntime = (env: NodeJS.ProcessEnv = process.env): boolean => resolveRuntime(env) === 'native';
+
+/**
+ * Parameterized runtime roots (D13): zero hardcoded /agent, /opt/upa or /shared in native mode while keeping container
+ * mode 100% backward-compatible.
+ */
+export function resolveRuntimePaths(env: NodeJS.ProcessEnv = process.env): { runtime: KriyaRuntime; appRoot: string; agentRoot: string; sharedRoot: string } {
+  const runtime = resolveRuntime(env);
+  const instance = (env.KRIYA_ONE_NAME || 'assistant').replace(/[^a-zA-Z0-9._-]/g, '') || 'assistant';
+  const homeDir = env.HOME || os.homedir();
+  const kriyaBase = env.KRIYA_DIR ? path.resolve(env.KRIYA_DIR) : path.join(homeDir, 'Kriya');
+  const appRoot = env.KRIYA_APP_ROOT
+    ? path.resolve(env.KRIYA_APP_ROOT)
+    : runtime === 'native'
+      ? REPO
+      : env.KRIYA_ONE_CONTAINER === '1'
+        ? '/opt/upa'
+        : REPO;
+  const agentRoot = env.UPA_HOME
+    ? path.resolve(env.UPA_HOME)
+    : env.KRIYA_AGENT_ROOT
+      ? path.resolve(env.KRIYA_AGENT_ROOT)
+      : runtime === 'native'
+        ? path.resolve(path.join(kriyaBase, instance, 'agent'))
+        : path.resolve(path.join(homeDir, 'UnifiedAssistant'));
+  const sharedRoot = env.UPA_SHARED_DIR
+    ? path.resolve(env.UPA_SHARED_DIR)
+    : env.KRIYA_SHARED_ROOT
+      ? path.resolve(env.KRIYA_SHARED_ROOT)
+      : runtime === 'native'
+        ? path.resolve(path.join(kriyaBase, instance, 'shared'))
+        : '';
+  return { runtime, appRoot, agentRoot, sharedRoot };
+}
+
+const RUNTIME_PATHS = resolveRuntimePaths();
+export const APP_ROOT = RUNTIME_PATHS.appRoot;
+export const HOME = RUNTIME_PATHS.agentRoot;
 
 const list = (v: string | undefined, sep: string) => (v ?? '').split(sep).map((s) => s.trim()).filter(Boolean);
 
@@ -81,8 +127,10 @@ export const config = {
   // Which agent this is when the launchpad runs several (empty for a standalone upa).
   agentId: process.env.UPA_AGENT_ID ?? '',
   agentName: process.env.UPA_AGENT_NAME ?? '',
-  // Kriya One (docs/kriya-one/): one agent in one container, no launchpad; its setup and settings are server/one.ts.
+  // Kriya One (docs/kriya-one/): one agent in one container (or natively with KRIYA_RUNTIME=native), no launchpad.
   mode: (process.env.KRIYA_MODE === 'one' ? 'one' : 'multi') as 'one' | 'multi',
+  runtime: RUNTIME_PATHS.runtime,
+  appRoot: APP_ROOT,
   version: process.env.UPA_VERSION || pkgVersion(),
   host: process.env.UPA_HOST ?? '127.0.0.1',
   port: Number(process.env.UPA_PORT ?? 7800),
@@ -130,9 +178,13 @@ export const config = {
   agyHome: process.env.UPA_AGY_HOME ?? os.homedir(),
   tmuxSocket: process.env.UPA_TMUX_SOCKET ?? 'upa',
   // Extra folders the UI may read files from (colon-separated), besides UPA_HOME, tools and worker folders.
-  fileRoots: (process.env.UPA_FILE_ROOTS ?? '').split(':').filter(Boolean).map((p) => path.resolve(p)),
-  // The launchpad's shared folder (~/kriya-data/shared on the host), the same for every agent: /shared in the container.
-  sharedDir: process.env.UPA_SHARED_DIR ? path.resolve(process.env.UPA_SHARED_DIR) : '',
+  fileRoots: process.env.UPA_FILE_ROOTS !== undefined
+    ? process.env.UPA_FILE_ROOTS.split(':').filter(Boolean).map((p) => path.resolve(p))
+    : RUNTIME_PATHS.runtime === 'native' && RUNTIME_PATHS.sharedRoot
+      ? [RUNTIME_PATHS.sharedRoot]
+      : [],
+  // The shared folder (/shared in a container, ~/Kriya/<name>/shared in native mode).
+  sharedDir: RUNTIME_PATHS.sharedRoot,
   // Public base URL of this server (e.g. a Tailscale Funnel) for tools that must hand out public links.
   publicBaseUrl: process.env.UPA_PUBLIC_BASE_URL ?? '',
   workerNudges: 2,
@@ -157,7 +209,9 @@ export const config = {
 export const apiUrl = () => `http://127.0.0.1:${config.port}`;
 
 export const paths = {
+  appRoot: APP_ROOT,
   home: HOME,
+  shared: RUNTIME_PATHS.sharedRoot,
   master: path.join(HOME, 'master'),
   memory: path.join(HOME, 'master', 'memory'),
   workflows: path.join(HOME, 'master', 'workflows'),
@@ -166,7 +220,7 @@ export const paths = {
   skillsPlugin: path.join(HOME, 'skills-plugin'),
   canvas: path.join(HOME, 'canvas'),
   userTools: path.join(HOME, 'tools'),
-  repoTools: path.join(REPO, 'tools'),
+  repoTools: path.join(APP_ROOT, 'tools'),
   workspaces: path.join(HOME, 'workspaces'),
   uploads: path.join(HOME, 'uploads'),
   public: path.join(HOME, 'public'),
@@ -177,9 +231,10 @@ export const paths = {
   sessions: path.join(HOME, 'state', 'sessions'),
   logs: path.join(HOME, 'state', 'logs'),
   session: (name: string) => path.join(HOME, 'state', 'sessions', name),
-  hook: path.join(REPO, 'bin', 'upa-hook'),
-  guardHook: path.join(REPO, 'bin', 'upa-guard-hook.mjs'),
+  hook: path.join(APP_ROOT, 'bin', 'upa-hook'),
+  guardHook: path.join(APP_ROOT, 'bin', 'upa-guard-hook.mjs'),
+  nativeShell: path.join(APP_ROOT, 'bin', 'kriya-native-shell.mjs'),
   // JAIL2: the upa MCP server over stdio for Antigravity (its token from the environment, not a file).
-  mcpStdio: path.join(REPO, 'bin', 'upa-mcp-stdio.mjs'),
-  web: path.join(REPO, 'web'),
+  mcpStdio: path.join(APP_ROOT, 'bin', 'upa-mcp-stdio.mjs'),
+  web: path.join(APP_ROOT, 'web'),
 };

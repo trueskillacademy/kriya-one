@@ -1,7 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { paths } from './config.ts';
+import { config, isNativeRuntime, paths } from './config.ts';
 import { asSessionUser } from './safeenv.ts';
 import { commandSecrets } from './secretpass.ts';
 
@@ -12,7 +13,7 @@ import { commandSecrets } from './secretpass.ts';
 // This module says which folders a session's commands may write, watches the canary, and reports the jail's state
 // (Settings → About badge, one inbox notice when the kernel can't jail).
 
-export const JAIL_DIR = '/opt/upa/jail';
+export const JAIL_DIR = config.runtime === 'native' ? path.join(config.appRoot, 'jail') : '/opt/upa/jail';
 export const jailBin = () => process.env.KRIYA_JAIL_BIN || path.join(JAIL_DIR, 'kriya-jail');
 /** The jailed shell the engines get (a link to kriya-jail named bash). */
 export const jailShell = () => process.env.KRIYA_JAIL_SHELL || path.join(JAIL_DIR, 'bin', 'bash');
@@ -55,6 +56,7 @@ let cached: JailStatus | null = null;
 export function jailWanted(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.KRIYA_JAIL === 'off') return false;
   if (env.KRIYA_JAIL === 'on') return true;
+  if (isNativeRuntime(env)) return false;
   return env.KRIYA_MODE === 'one' && env.KRIYA_ONE_CONTAINER === '1' && fs.existsSync(jailBin());
 }
 
@@ -134,7 +136,7 @@ export function jailedCommand(cmd: string, args: string[], st: JailStatus = jail
  * the jail hides: a prompt-injected Read of the sign-in or the approvals store is refused by Claude Code itself.
  * Defence in depth, not the wall (the wall is the jail for commands).
  */
-export function claudeDenyRules(home = process.env.HOME || '/home/agent', upaHome = paths.home, opts: { worker?: boolean } = {}): string[] {
+export function claudeDenyRules(home = process.env.HOME || (config.runtime === 'native' ? os.homedir() : '/home/agent'), upaHome = paths.home, opts: { worker?: boolean } = {}): string[] {
   const abs = (p: string) => `/${p}`; // Claude Code's absolute-path rule syntax is //path
   // state/ too (state.json: approvals and every session's bearer token), and the browser profile by name (tool-data/**
   // covers it; named so a narrower tool-data rule later can't drop it).
@@ -226,7 +228,7 @@ export async function reapOrphans(live: string[], hours = orphanHours(), st: Jai
 
 // ---------------------------------------------------------------- the canary
 
-export const canaryFile = (home = process.env.HOME || '/home/agent') => path.join(home, '.aws', 'credentials');
+export const canaryFile = (home = process.env.HOME || (config.runtime === 'native' ? os.homedir() : '/home/agent')) => path.join(home, '.aws', 'credentials');
 
 let watcher: ChildProcess | null = null;
 

@@ -250,7 +250,7 @@ const tabs = new Map();
 export function browserFetcher(spec, session, env = process.env) {
   const s = String(session || `tool-${spec.slug}`).toLowerCase().slice(0, 32).replace(/[^a-z0-9_-]/g, '-').replace(/^[^a-z0-9]/, 't');
   return async (req) => {
-    const dir = env.KRIYA_WEB_BROWSER_DIR || path.join(path.dirname(env.UPA_NODE_MODULES || '/opt/upa/node_modules'), 'tools', 'web-browser');
+    const dir = env.KRIYA_WEB_BROWSER_DIR || (env.UPA_NODE_MODULES ? path.join(path.dirname(env.UPA_NODE_MODULES), 'tools', 'web-browser') : new URL('..', import.meta.url).pathname);
     if (!fs.existsSync(path.join(dir, 'lib', 'browser.mjs'))) throw new Error(`the web-browser tool is not at ${dir}`);
     const B = await import(pathToFileURL(path.join(dir, 'lib', 'browser.mjs')).href);
     let tab = tabs.get(s);

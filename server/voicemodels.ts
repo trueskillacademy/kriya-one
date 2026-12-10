@@ -53,8 +53,8 @@ export const upstreamRepo = (repo: string) => UPSTREAM_REPOS[repo] ?? repo;
 export const LOCAL_SOURCES: Record<string, { dir: string; hosted: boolean }> = {
   'kriya-local/rumble-2-flash-web': { dir: 'rumble-2-flash-web', hosted: true },
 };
-/** The local model folder: $KRIYA_MODEL_DIR, else <data>/models ($UPA_HOME, /agent in the container). */
-export const localModelDir = () => process.env.KRIYA_MODEL_DIR || path.join(process.env.UPA_HOME || '/agent', 'models');
+/** The local model folder: $KRIYA_MODEL_DIR, else <data>/models ($UPA_HOME / $KRIYA_AGENT_ROOT, /agent in container). */
+export const localModelDir = () => process.env.KRIYA_MODEL_DIR || path.join(process.env.UPA_HOME || process.env.KRIYA_AGENT_ROOT || '/agent', 'models');
 const localSource = (repo: string, file: string) => (LOCAL_SOURCES[repo] ? path.join(localModelDir(), LOCAL_SOURCES[repo].dir, file) : '');
 
 // Read when used (not at import), so a test can point it at a stand-in.

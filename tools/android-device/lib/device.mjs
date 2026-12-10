@@ -19,7 +19,8 @@ export const STATE = env('ANDROID_DEVICE_STATE')
 fs.mkdirSync(STATE, { recursive: true });
 
 export function adbTarget() {
-  const t = env('ANDROID_ADB', 'host.docker.internal:6520').trim();
+  const raw = env('ANDROID_ADB', process.env.KRIYA_RUNTIME === 'native' ? '127.0.0.1:6520' : 'host.docker.internal:6520').trim();
+  const t = process.env.KRIYA_RUNTIME === 'native' ? raw.replace(/^host\.docker\.internal(?=:|$)/i, '127.0.0.1') : raw;
   const m = /^\[?([^\]]+?)\]?:(\d+)$/.exec(t);
   return m ? { host: m[1], port: Number(m[2]) } : { host: t, port: 6520 };
 }

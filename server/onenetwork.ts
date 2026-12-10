@@ -28,8 +28,8 @@ export class NetworkError extends Error {
 }
 
 let own: Own | null = null;
-export const mode = (): 'bridge' | 'host' => (process.env.KRIYA_ONE_NETWORK === 'host' ? 'host' : 'bridge');
-const inContainer = () => process.env.KRIYA_ONE_CONTAINER === '1';
+export const mode = (): 'bridge' | 'host' => (process.env.KRIYA_RUNTIME === 'native' || process.env.KRIYA_ONE_NETWORK === 'host' ? 'host' : 'bridge');
+const inContainer = () => process.env.KRIYA_RUNTIME !== 'native' && process.env.KRIYA_ONE_CONTAINER === '1';
 /** What the container started with (docker/entrypoint exports what it applied). */
 export const boot = () => ({ hostPorts: process.env.UPA_HOST_PORTS ?? 'all', lan: (process.env.UPA_ALLOW_LAN ?? '1') === '1' });
 
@@ -102,8 +102,12 @@ export function parseTarget(v: unknown): { host: string; port: number } {
 const HOST_NAMES = new Set(['localhost', 'host.docker.internal', 'host.containers.internal', 'gateway.docker.internal']);
 /** The address the probe connects to, or a refusal: only this machine, the LAN and the tailnet. */
 export async function resolveTarget(host: string, lookup: (h: string) => Promise<string[]> = defaultLookup): Promise<string> {
-  // In the bridge, "localhost" is the container itself: this machine is host.docker.internal (as effectiveUrl does).
-  const h = host === 'localhost' && inContainer() && mode() !== 'host' ? 'host.docker.internal' : host;
+  // In native mode, host.docker.internal is this machine (127.0.0.1); in Docker bridge, localhost is host.docker.internal.
+  const h = process.env.KRIYA_RUNTIME === 'native' && ['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'].includes(host)
+    ? '127.0.0.1'
+    : host === 'localhost' && inContainer() && mode() !== 'host'
+      ? 'host.docker.internal'
+      : host;
   if (net.isIP(h)) {
     if (!isLocalAddress(h)) throw new NetworkError(`${h} is on the internet: the test is for this machine and your local network only`);
     return h;

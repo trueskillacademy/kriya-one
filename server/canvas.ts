@@ -277,8 +277,8 @@ const LOCAL_HOSTS = new Set(['localhost', '0.0.0.0', '[::1]', '[::]', '::1', 'ip
  * The refusal says how; null for any other URL (https sites, the panel's own paths).
  */
 export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  // Only in Kriya One's container: Kriya on the user's own machine shares its localhost with their browser.
-  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (env.KRIYA_ONE_CONTAINER === '1' ? 'refuse' : 'allow');
+  // Only in Kriya One's container: Kriya natively on the user's own machine shares its localhost with their browser.
+  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1' ? 'refuse' : 'allow');
   if (mode !== 'refuse') return null;
   let host = '';
   try {

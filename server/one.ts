@@ -143,7 +143,7 @@ let envServicesFile = '';
 let signedInHooks: (() => void)[] = [];
 // The firewall the container started with (docker/entrypoint passes what it set): Kriya One restarts to open more.
 const bootFirewall = () => ({ hostPorts: process.env.UPA_HOST_PORTS ?? 'all', dests: process.env.UPA_ALLOW_DESTS ?? '', lan: process.env.UPA_ALLOW_LAN ?? '1' });
-const inContainer = () => process.env.KRIYA_ONE_CONTAINER === '1';
+const inContainer = () => process.env.KRIYA_RUNTIME !== 'native' && process.env.KRIYA_ONE_CONTAINER === '1';
 
 // ---------------------------------------------------------------- pure helpers (tests import these)
 
@@ -220,9 +220,13 @@ export function recoverMovedAside(d: string, trust: (s: fs.Stats) => boolean = (
   return '';
 }
 
-/** A URL as the user typed it, as this server must call it: inside the container, localhost is the host. */
+/** A URL as the user typed it, as this server must call it: inside the container, localhost is the host; natively, host.docker.internal maps back to 127.0.0.1. */
 export function effectiveUrl(typed: string, container = inContainer()): string {
   const u = new URL(typed.trim());
+  if (!container && process.env.KRIYA_RUNTIME === 'native') {
+    if (['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'].includes(u.hostname)) u.hostname = '127.0.0.1';
+    return u.toString().replace(/\/+$/, '');
+  }
   // Host network (install.sh --network host): localhost is this machine already; host.docker.internal isn't there.
   if (container && process.env.KRIYA_ONE_NETWORK !== 'host' && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname)) u.hostname = 'host.docker.internal';
   return u.toString().replace(/\/+$/, '');

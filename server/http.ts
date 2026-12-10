@@ -475,7 +475,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // high (Docker must not flap); `degraded` says so.
   if (p === '/healthz') {
     const l = lag.view();
-    return json(res, 200, { ok: true, agent: config.agentId || null, version: config.version, master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
+    return json(res, 200, { ok: true, runtime: config.runtime, agent: config.agentId || null, version: config.version, master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
   }
 
   // The android-device live view's phone video and input (phonelink.ts): its ticket, no cookie.

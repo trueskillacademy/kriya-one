@@ -15,8 +15,8 @@ export const SOCK_IN_CONTAINER = '/run/kriya-one-cli.sock';
 /** Where the socket is (KRIYA_ONE_CLI_SOCK, else the container's, else in the server's own folder). */
 export function sockPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.KRIYA_ONE_CLI_SOCK) return env.KRIYA_ONE_CLI_SOCK;
-  if (env.KRIYA_ONE_CONTAINER === '1') return SOCK_IN_CONTAINER;
-  return path.join(env.UPA_HOME || '/agent', '.one', 'cli.sock');
+  if (env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1') return SOCK_IN_CONTAINER;
+  return path.join(env.UPA_HOME || env.KRIYA_AGENT_ROOT || '/agent', '.one', 'cli.sock');
 }
 
 export type CliCtx = {

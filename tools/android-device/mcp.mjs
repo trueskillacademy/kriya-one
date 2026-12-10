@@ -18,7 +18,7 @@ import { readOnlyTools, wrapRead } from './lib/untrusted.mjs';
 import { upa } from './lib/upa.mjs';
 import { groundingLine, options, resolve, setChoice } from './lib/vision.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
+const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
 const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
 const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
 const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));
@@ -719,7 +719,7 @@ server.registerTool('device_open', {
   return text(`opened ${pkg}${a.url ? ` at ${clip(a.url, 80)}` : ''} · in front: ${(await dv.foreground().catch(() => '')) || '?'}${note()}`);
 }));
 
-const ALLOWED_APK = () => [process.env.UPA_SHARED || '/shared', process.env.UPA_HOME || '/home/upa', path.join(STATE, 'apks'), process.env.HOME].filter(Boolean).map((p) => path.resolve(p));
+const ALLOWED_APK = () => [process.env.UPA_SHARED || process.env.KRIYA_SHARED_ROOT || '/shared', process.env.UPA_HOME || '/home/upa', path.join(STATE, 'apks'), process.env.HOME].filter(Boolean).map((p) => path.resolve(p));
 server.registerTool('device_install', {
   description: 'Install an app (needs `approval_id` from an APPROVED request_approval({action: "android-device.install", target: <package or apk file name>})): `apk` = a path to an .apk in /shared or your folders, or `package` = a Play Store package name ("com.whatsapp"), installed through Aurora Store on the phone (anonymous Play access; it must be installed: docs/APP-CANVAS.md). Apps that check Play Integrity (banking, UPI) usually refuse to run on this phone.',
   inputSchema: { apk: z.string().optional(), package: z.string().optional(), approval_id: APPROVAL, device: DEVICE },

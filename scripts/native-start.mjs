@@ -1,0 +1,403 @@
+#!/usr/bin/env node
+// D13 · Kriya Native (Linux + macOS): zero-Docker entry point for running Kriya One directly with Node.js.
+// Sets KRIYA_RUNTIME=native and parameterized paths (KRIYA_APP_ROOT, KRIYA_AGENT_ROOT / UPA_HOME, KRIYA_SHARED_ROOT),
+// binds 127.0.0.1:<port> (panel) + 127.0.0.1:<port+100> (canvas), probes the OS native guard (Linux bwrap+seccomp+scope
+// or macOS Seatbelt sandbox-exec), and starts server/main.ts cleanly with zero Docker/Colima.
+//
+// Usage:
+//   node scripts/native-start.mjs [--name assistant] [--port 8810] [--bind 127.0.0.1]
+//                                 [--data ~/Kriya] [--share PATH[:NAME][:ro]]
+//                                 [--memory 4G] [--tasks-max 4096] [--unguarded]
+//                                 [--no-agents] [--check] [--print-unit] [--print-plist]
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { nativeGuardStatus, validateMemoryMax, validateTasksMax } from '../server/nativeguard.ts';
+import { onPath } from '../server/safeenv.ts';
+
+const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const expandHome = (p) => {
+  if (!p) return '';
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return path.resolve(p);
+};
+
+/** Escape XML special characters for safe launchd plist values. */
+export function xmlEscape(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
+export function renderLaunchdPlist(opts) {
+  const {
+    name,
+    appRoot,
+    instanceDir,
+    nodeBin,
+    port,
+    bind,
+    shares = [],
+    unguarded = false,
+    noAgents = false,
+    home = '',
+  } = opts;
+  const label = `in.getkriya.one.${name}`;
+  const agentRoot = path.join(instanceDir, 'agent');
+  const sharedRoot = path.join(instanceDir, 'shared');
+  const logsDir = path.join(instanceDir, 'logs');
+  const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => s.split(':')[0]).filter(Boolean).map((p) => expandHome(p))])];
+  const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
+  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))];
+  const envEntries = [
+    ['PATH', pathParts.join(':')],
+    ...(home ? [['HOME', home]] : []),
+    ['KRIYA_RUNTIME', 'native'],
+    ['KRIYA_MODE', 'one'],
+    ['KRIYA_APP_ROOT', appRoot],
+    ['KRIYA_ONE_NAME', name],
+    ['KRIYA_AGENT_ROOT', agentRoot],
+    ['UPA_HOME', agentRoot],
+    ['KRIYA_SHARED_ROOT', sharedRoot],
+    ['UPA_SHARED_DIR', sharedRoot],
+    ['UPA_NODE_MODULES', path.join(appRoot, 'node_modules')],
+    ['UPA_FILE_ROOTS', fileRoots.join(':')],
+    ['UPA_HOST', bind],
+    ['UPA_PORT', String(port)],
+    ['UPA_CANVAS_PORT', String(port + 100)],
+    ['KRIYA_ONE_PORT', String(port)],
+    ['KRIYA_ONE_BIND', bind],
+    ['KRIYA_ONE_NETWORK', 'host'],
+    ['UPA_TMUX_SOCKET', `kriya-one-${name}`],
+    ...(shares.length ? [['KRIYA_ONE_SHARES', shares.join('|')]] : []),
+    ...(unguarded ? [['KRIYA_NATIVE_GUARD', 'unguarded']] : []),
+    ...(noAgents ? [['UPA_NO_AGENTS', '1']] : []),
+  ];
+  const envXml = envEntries
+    .map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`)
+    .join('\n');
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>Label</key>',
+    `  <string>${xmlEscape(label)}</string>`,
+    '  <key>ProgramArguments</key>',
+    '  <array>',
+    `    <string>${xmlEscape(nodeBin)}</string>`,
+    `    <string>${xmlEscape(path.join(appRoot, 'server', 'main.ts'))}</string>`,
+    '  </array>',
+    '  <key>WorkingDirectory</key>',
+    `  <string>${xmlEscape(appRoot)}</string>`,
+    '  <key>EnvironmentVariables</key>',
+    '  <dict>',
+    envXml,
+    '  </dict>',
+    '  <key>RunAtLoad</key>',
+    '  <true/>',
+    '  <key>KeepAlive</key>',
+    '  <dict>',
+    '    <key>SuccessfulExit</key>',
+    '    <false/>',
+    '  </dict>',
+    '  <key>ThrottleInterval</key>',
+    '  <integer>3</integer>',
+    '  <key>StandardOutPath</key>',
+    `  <string>${xmlEscape(path.join(logsDir, 'server.log'))}</string>`,
+    '  <key>StandardErrorPath</key>',
+    `  <string>${xmlEscape(path.join(logsDir, 'server.err.log'))}</string>`,
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n');
+}
+
+/** Generate a systemd --user service unit for a native Kriya One instance (kriya-one-<name>.service). */
+export function renderSystemdUnit(opts) {
+  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded } = opts;
+  const envFile = path.join(instanceDir, 'kriya-one.env');
+  const agentRoot = path.join(instanceDir, 'agent');
+  const sharedRoot = path.join(instanceDir, 'shared');
+  const lines = [
+    '[Unit]',
+    `Description=Kriya One Native (${name})`,
+    'After=network-online.target',
+    'Wants=network-online.target',
+    '',
+    '[Service]',
+    'Type=simple',
+    `WorkingDirectory=${appRoot}`,
+    `EnvironmentFile=-${envFile}`,
+    'Environment=KRIYA_RUNTIME=native',
+    'Environment=KRIYA_MODE=one',
+    `Environment=KRIYA_APP_ROOT=${appRoot}`,
+    `Environment=KRIYA_ONE_NAME=${name}`,
+    `Environment=KRIYA_AGENT_ROOT=${agentRoot}`,
+    `Environment=UPA_HOME=${agentRoot}`,
+    `Environment=KRIYA_SHARED_ROOT=${sharedRoot}`,
+    `Environment=UPA_SHARED_DIR=${sharedRoot}`,
+    `Environment=UPA_FILE_ROOTS=${sharedRoot}`,
+    `Environment=UPA_HOST=${bind}`,
+    `Environment=UPA_PORT=${port}`,
+    `Environment=UPA_CANVAS_PORT=${port + 100}`,
+    `Environment=KRIYA_ONE_PORT=${port}`,
+    `Environment=KRIYA_ONE_BIND=${bind}`,
+    'Environment=KRIYA_ONE_NETWORK=host',
+    `Environment=UPA_TMUX_SOCKET=kriya-one-${name}`,
+    ...(unguarded ? ['Environment=KRIYA_NATIVE_GUARD=unguarded'] : []),
+    `ExecStart=${nodeBin} ${path.join(appRoot, 'server', 'main.ts')}`,
+    'Restart=on-failure',
+    'RestartSec=3',
+    'KillMode=control-group',
+    'TimeoutStopSec=15',
+    ...(tasksMax ? [`TasksMax=${tasksMax}`] : []),
+    ...(memoryMax ? [`MemoryMax=${memoryMax}`] : []),
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+/** Build the runtime environment for a native Kriya One instance (pure helper for tests & launcher). */
+export function buildNativeEnv(opts, baseEnv = process.env) {
+  const { name, appRoot, instanceDir, port, bind, shares = [], unguarded = false, noAgents = false, memoryMax = '', tasksMax = 0 } = opts;
+  const agentRoot = path.join(instanceDir, 'agent');
+  const sharedRoot = path.join(instanceDir, 'shared');
+  const fileRoots = [sharedRoot, ...shares.map((s) => s.split(':')[0]).filter(Boolean).map((p) => expandHome(p))];
+  return {
+    ...baseEnv,
+    KRIYA_RUNTIME: 'native',
+    KRIYA_MODE: 'one',
+    KRIYA_APP_ROOT: appRoot,
+    KRIYA_ONE_NAME: name,
+    KRIYA_AGENT_ROOT: agentRoot,
+    UPA_HOME: agentRoot,
+    KRIYA_SHARED_ROOT: sharedRoot,
+    UPA_SHARED_DIR: sharedRoot,
+    UPA_NODE_MODULES: path.join(appRoot, 'node_modules'),
+    UPA_FILE_ROOTS: [...new Set(fileRoots)].join(':'),
+    UPA_HOST: bind,
+    UPA_PORT: String(port),
+    UPA_CANVAS_PORT: String(port + 100),
+    KRIYA_ONE_PORT: String(port),
+    KRIYA_ONE_BIND: bind,
+    KRIYA_ONE_NETWORK: 'host',
+    UPA_TMUX_SOCKET: `kriya-one-${name}`,
+    ...(shares.length ? { KRIYA_ONE_SHARES: shares.join('|') } : {}),
+    ...(unguarded ? { KRIYA_NATIVE_GUARD: 'unguarded' } : {}),
+    ...(noAgents ? { UPA_NO_AGENTS: '1' } : {}),
+    ...(memoryMax ? { KRIYA_NATIVE_MEMORY_MAX: memoryMax } : {}),
+    ...(tasksMax ? { KRIYA_NATIVE_TASKS_MAX: String(tasksMax) } : {}),
+  };
+}
+
+function usage() {
+  console.log(`Kriya One Native Launcher (D13 — Zero Docker, Linux & macOS)
+Usage: node scripts/native-start.mjs [options]
+  --name NAME          Instance name (default: assistant; data in ~/Kriya/NAME)
+  --port PORT          Panel port (default: 8810; canvas on PORT+100)
+  --bind ADDR          Bind address (default: 127.0.0.1)
+  --data DIR           Base data directory (default: ~/Kriya or $KRIYA_DIR)
+  --share SPEC         Extra shared folder PATH[:NAME][:ro] (repeatable)
+  --memory SIZE        Optional systemd MemoryMax (Linux: e.g. 4G, 50%, off)
+  --tasks-max N        Worker scope TasksMax (Linux default: 4096)
+  --unguarded          Explicitly allow unguarded workers if OS sandbox is unavailable
+  --no-agents          Start HTTP panel/canvas only (no master/worker agent sessions)
+  --check              Print prerequisites & native guard status and exit
+  --print-unit         Print Linux systemd --user unit (kriya-one-<name>.service) and exit
+  --print-plist        Print macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist) and exit
+  -h, --help           Show this help`);
+}
+
+function main() {
+  const { values } = parseArgs({
+    options: {
+      name: { type: 'string', default: process.env.KRIYA_ONE_NAME || 'assistant' },
+      port: { type: 'string', default: process.env.KRIYA_ONE_PORT || process.env.UPA_PORT || '8810' },
+      bind: { type: 'string', default: process.env.KRIYA_ONE_BIND || '127.0.0.1' },
+      data: { type: 'string', default: process.env.KRIYA_DIR || path.join(os.homedir(), 'Kriya') },
+      share: { type: 'string', multiple: true, default: [] },
+      memory: { type: 'string', default: process.env.KRIYA_NATIVE_MEMORY_MAX || '' },
+      'tasks-max': { type: 'string', default: process.env.KRIYA_NATIVE_TASKS_MAX || '' },
+      unguarded: { type: 'boolean', default: process.env.KRIYA_NATIVE_GUARD === 'unguarded' },
+      'no-agents': { type: 'boolean', default: process.env.UPA_NO_AGENTS === '1' },
+      check: { type: 'boolean', default: false },
+      'print-unit': { type: 'boolean', default: false },
+      'print-plist': { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  });
+
+  if (values.help) {
+    usage();
+    process.exit(0);
+  }
+
+  const name = String(values.name).trim();
+  if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(name)) {
+    console.error(`kriya-native: invalid --name "${name}" (use a-z, 0-9, -, up to 31 chars)`);
+    process.exit(2);
+  }
+  const port = Number(values.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65000) {
+    console.error(`kriya-native: invalid --port "${values.port}" (must be 1024..65000)`);
+    process.exit(2);
+  }
+  const bind = String(values.bind).trim();
+  const dataBase = expandHome(String(values.data));
+  const instanceDir = path.join(dataBase, name);
+  const memoryMax = values.memory ? validateMemoryMax(values.memory) : '';
+  const tasksMax = values['tasks-max'] ? validateTasksMax(Number(values['tasks-max'])) : 0;
+
+  if (values['print-unit']) {
+    process.stdout.write(
+      renderSystemdUnit({
+        name,
+        appRoot: APP_ROOT,
+        instanceDir,
+        nodeBin: process.execPath,
+        port,
+        bind,
+        memoryMax,
+        tasksMax: tasksMax || 4096,
+        unguarded: values.unguarded,
+      }),
+    );
+    process.exit(0);
+  }
+
+  if (values['print-plist']) {
+    process.stdout.write(
+      renderLaunchdPlist({
+        name,
+        appRoot: APP_ROOT,
+        instanceDir,
+        nodeBin: process.execPath,
+        port,
+        bind,
+        shares: values.share,
+        unguarded: values.unguarded,
+        noAgents: values['no-agents'],
+        home: os.homedir(),
+      }),
+    );
+    process.exit(0);
+  }
+
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  const searchPath =
+    process.platform === 'darwin'
+      ? `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin`
+      : process.env.PATH;
+  const tmux = onPath('tmux', searchPath);
+  const jq = onPath('jq', searchPath);
+  const ng = nativeGuardStatus(true);
+
+  if (values.check) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: nodeMajor >= 24 && !!tmux && !!jq,
+          runtime: 'native',
+          platform: process.platform,
+          arch: process.arch,
+          node: process.versions.node,
+          tmux: tmux || null,
+          jq: jq || null,
+          appRoot: APP_ROOT,
+          instanceDir,
+          guard: {
+            available: ng.available,
+            backend: ng.backend,
+            mode: ng.mode,
+            bwrap: ng.bwrap,
+            ...(ng.seatbelt ? { seatbelt: ng.seatbelt } : {}),
+            seccomp: ng.seccomp,
+            systemdScope: ng.systemdScope,
+            reason: ng.reason,
+            hint: ng.hint,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(nodeMajor >= 24 && !!tmux && !!jq ? 0 : 1);
+  }
+
+  if (nodeMajor < 24) {
+    console.error(`kriya-native: Node.js >= 24 required (have ${process.versions.node})`);
+    process.exit(1);
+  }
+  for (const [bin, found] of [['tmux', tmux], ['jq', jq]]) {
+    if (!found) {
+      const tip = process.platform === 'darwin' ? ' (macOS: brew install tmux jq)' : '';
+      console.error(`kriya-native: ${bin} is required on PATH${tip}`);
+      process.exit(1);
+    }
+  }
+
+  // Ensure instance layout under ~/Kriya/<name>/{agent,shared,logs}
+  const agentRoot = path.join(instanceDir, 'agent');
+  const sharedRoot = path.join(instanceDir, 'shared');
+  const logsDir = path.join(instanceDir, 'logs');
+  fs.mkdirSync(agentRoot, { recursive: true, mode: 0o750 });
+  fs.mkdirSync(path.join(agentRoot, '.one'), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(agentRoot, 'state'), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(sharedRoot, { recursive: true, mode: 0o755 });
+  fs.mkdirSync(logsDir, { recursive: true, mode: 0o750 });
+
+  const env = buildNativeEnv({
+    name,
+    appRoot: APP_ROOT,
+    instanceDir,
+    port,
+    bind,
+    shares: values.share,
+    unguarded: values.unguarded,
+    noAgents: values['no-agents'],
+    memoryMax,
+    tasksMax,
+  });
+
+  console.log(`kriya-native: starting "${name}" on http://${bind}:${port} (canvas :${port + 100}, data: ${instanceDir})`);
+  if (!ng.available && !values.unguarded) {
+    console.error(`kriya-native: guard status: ${ng.reason}`);
+    if (ng.hint) console.error(`kriya-native: fix: ${ng.hint}`);
+  }
+
+  const child = spawn(process.execPath, [path.join(APP_ROOT, 'server', 'main.ts')], {
+    cwd: APP_ROOT,
+    env,
+    stdio: 'inherit',
+  });
+
+  const forward = (sig) => {
+    try {
+      child.kill(sig);
+    } catch {}
+  };
+  process.on('SIGTERM', () => forward('SIGTERM'));
+  process.on('SIGINT', () => forward('SIGINT'));
+  child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
+  child.on('error', (e) => {
+    console.error(`kriya-native: failed to start server: ${e.message}`);
+    process.exit(1);
+  });
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

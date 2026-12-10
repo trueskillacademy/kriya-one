@@ -34,14 +34,79 @@ function trusted(exe) {
   }
 }
 
-/** chrome-devtools-mcp's entry: the image's node_modules, else the checkout's. */
-export function serverEntry() {
+/** chrome-devtools-mcp's entry: UPA_NODE_MODULES, checkout node_modules, or container /opt/upa/node_modules. */
+export function serverEntry(env = process.env) {
   const rel = 'chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js';
-  for (const nm of ['/opt/upa/node_modules', path.resolve(HERE, '../../../node_modules')]) {
+  const roots = [env.UPA_NODE_MODULES, path.resolve(HERE, '../../../node_modules'), '/opt/upa/node_modules'].filter(Boolean);
+  for (const nm of roots) {
     const p = path.join(nm, rel);
     if (fs.existsSync(p)) return p;
   }
   return null;
+}
+
+function nativeChromiumCandidates(env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
+  const cands = [env.WEB_DEVTOOLS_CHROMIUM, HEADLESS_SHELL, env.CHROMIUM_PATH, '/usr/local/bin/chromium'].filter(Boolean);
+  const home = env.HOME || os.homedir();
+  const pwRoots = [
+    env.PLAYWRIGHT_BROWSERS_PATH,
+    ...(platform === 'darwin' ? [path.join(home, 'Library', 'Caches', 'ms-playwright')] : []),
+    path.join(home, '.cache', 'ms-playwright'),
+  ].filter(Boolean);
+  for (const root of pwRoots) {
+    if (!exists(root)) continue;
+    let entries = [];
+    try {
+      entries = readdir(root);
+    } catch {
+      continue;
+    }
+    const shells = entries.filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    const shellSubpaths =
+      platform === 'darwin'
+        ? [
+            'chrome-headless-shell-mac-arm64/chrome-headless-shell',
+            'chrome-headless-shell-mac-x64/chrome-headless-shell',
+            'chrome-mac/headless_shell',
+          ]
+        : ['chrome-headless-shell-linux-arm64/chrome-headless-shell', 'chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux/headless_shell'];
+    for (const d of shells) {
+      for (const s of shellSubpaths) cands.push(path.join(root, d, s));
+    }
+    const chromes = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+    const chromeSubpaths =
+      platform === 'darwin'
+        ? [
+            'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+            'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+            'chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium',
+            'chrome-mac-x64/Chromium.app/Contents/MacOS/Chromium',
+            'chrome-mac/Chromium.app/Contents/MacOS/Chromium',
+          ]
+        : ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome'];
+    for (const d of chromes) {
+      for (const s of chromeSubpaths) cands.push(path.join(root, d, s));
+    }
+  }
+  if (platform === 'darwin') {
+    cands.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      path.join(home, 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/opt/homebrew/bin/chromium',
+    );
+  } else {
+    cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
+  }
+  return cands;
+}
+
+/** Discover a Chromium binary for web-devtools (strict container mode: root-owned headless shell only; native/dev: Playwright or system Chromium). */
+export function findChromium(strict, env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
+  const cands = strict ? [HEADLESS_SHELL] : nativeChromiumCandidates(env, platform, exists, readdir);
+  return cands.find((c) => exists(c) && (!strict || trusted(c))) ?? null;
 }
 
 /** Session folders older than a day (their server long gone): removed, in the background. */
@@ -86,9 +151,8 @@ function main() {
   }
   // Playwright's headless shell (in the image beside Chromium): full Chromium's process-singleton needs a new unix
   // socket, which the jail's seccomp filter refuses; the shell has none and renders and traces the same.
-  const cands = strict ? [HEADLESS_SHELL] : [process.env.WEB_DEVTOOLS_CHROMIUM, HEADLESS_SHELL, process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'].filter(Boolean);
-  const exe = cands.find((c) => fs.existsSync(c) && (!strict || trusted(c)));
-  if (!exe) die(`no Chromium${strict ? ' (a root-owned one)' : ''} among ${cands.join(', ')}`);
+  const exe = findChromium(strict, process.env);
+  if (!exe) die(`no Chromium${strict ? ' (a root-owned one)' : ''} found (set WEB_DEVTOOLS_CHROMIUM, CHROMIUM_PATH, or install Playwright chromium)`);
   const entry = serverEntry();
   if (!entry) die('chrome-devtools-mcp is not installed (npm ci)');
   void sweep(root);

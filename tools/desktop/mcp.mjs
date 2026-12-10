@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { Desktop, DesktopError, ANSWERS } from './lib/desktop.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
+const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
 const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
 const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
 const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));

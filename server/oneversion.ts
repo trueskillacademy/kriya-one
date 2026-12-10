@@ -137,10 +137,12 @@ export type Share = { name: string; path: string; mode: 'ro' | 'rw'; host: strin
  * installer saved them), else UPA_FILE_ROOTS; ro or rw from this container's own mounts (/proc/self/mountinfo).
  */
 export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMountinfo()): Share[] {
+  const sharedBase = (env.KRIYA_RUNTIME === 'native' && (env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT) ? path.resolve(env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT!) : '/shared').replace(/\/+$/, '');
+  const prefix = `${sharedBase}/`;
   const ro = new Map<string, boolean>();
   for (const l of mountinfo.split('\n')) {
     const f = l.split(' ');
-    if (f[4]?.startsWith('/shared/')) ro.set(f[4], /(^|,)ro(,|$)/.test(f[5] ?? ''));
+    if (f[4]?.startsWith(prefix)) ro.set(f[4], /(^|,)ro(,|$)/.test(f[5] ?? ''));
   }
   const out: Share[] = [];
   const saved = (env.KRIYA_ONE_SHARES ?? '').split('|').filter(Boolean);
@@ -148,14 +150,14 @@ export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMou
     for (const e of saved) {
       const m = e.match(/^(.*):([^:]+):(ro|rw)$/);
       if (!m) continue;
-      const at = `/shared/${m[2]}`;
+      const at = `${prefix}${m[2]}`;
       out.push({ name: m[2]!, path: at, mode: ro.has(at) ? (ro.get(at) ? 'ro' : 'rw') : (m[3] as 'ro' | 'rw'), host: m[1]! });
     }
     return out;
   }
   for (const r of (env.UPA_FILE_ROOTS ?? '').split(':')) {
-    if (!r.startsWith('/shared/')) continue;
-    out.push({ name: r.slice('/shared/'.length), path: r, mode: ro.get(r) ? 'ro' : 'rw', host: null });
+    if (!r.startsWith(prefix)) continue;
+    out.push({ name: r.slice(prefix.length), path: r, mode: ro.get(r) ? 'ro' : 'rw', host: null });
   }
   return out;
 }

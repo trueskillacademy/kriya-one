@@ -41,8 +41,8 @@ export const config = {
   clusterBind: env('CLUSTER_BIND') ?? (env('CLUSTER_JSON') ? '' : 'off'),
   clusterPort: Number(env('CLUSTER_PORT') || 8809),
   machinesPollMs: Number(env('MACHINES_POLL_S') ?? 15) * 1000,
-  // The shared folder (/shared in the container).
-  sharedDir: path.resolve(env('SHARED_DIR') || '/shared'),
+  // The shared folder (/shared in the container, or KRIYA_SHARED_ROOT / UPA_SHARED_DIR natively).
+  sharedDir: path.resolve(env('SHARED_DIR') || process.env.UPA_SHARED_DIR || process.env.KRIYA_SHARED_ROOT || '/shared'),
   // Kriya Host: the most a job folder may hold when it is copied to a joined machine or back.
   hostSyncMaxBytes: Number(env('HOST_SYNC_MAX_MB') ?? 2048) * 2 ** 20,
 };

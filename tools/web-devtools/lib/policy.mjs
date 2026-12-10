@@ -65,7 +65,11 @@ export function serverEnv({ home, tmp, base = process.env }) {
 
 const OK_SCHEMES = new Set(['http:', 'https:']);
 /** Kriya's panel and canvas origin (docker/upa-firewall refuses them to this user as well). */
-export const kriyaPorts = (env = process.env) => [Number(env.UPA_PORT) || 7800, 7900];
+export const kriyaPorts = (env = process.env) => {
+  const panel = Number(env.UPA_PORT) || 7800;
+  const canvas = env.UPA_CANVAS_PORT === '0' ? 0 : Number(env.UPA_CANVAS_PORT) || panel + 100;
+  return canvas ? [panel, canvas] : [panel];
+};
 /** Is the URL a page this test browser opens: http(s) on loopback, or about:blank. */
 export function urlRefusal(u) {
   if (u == null || u === '') return null;

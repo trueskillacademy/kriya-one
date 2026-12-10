@@ -6,6 +6,7 @@ import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
+import { nativeGuardStatus, resolveNativeGuardPlan } from './nativeguard.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
 import { portEnv } from './sessionports.ts';
@@ -270,7 +271,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' || config.runtime === 'native' ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
@@ -311,7 +312,20 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on || (config.runtime === 'native' && nativeGuardStatus().available) });
+    // D13: in native mode, when the OS guard (bwrap) is available, write the immutable guard plan into conf/ and point
+    // CLAUDE_CODE_SHELL at bin/kriya-native-shell.mjs so every worker Bash command runs inside Bubblewrap + cgroups.
+    let nativeEnv: Record<string, string> = {};
+    if (config.runtime === 'native' && nativeGuardStatus().available) {
+      const plan = resolveNativeGuardPlan(
+        { id: this.name, cwd: spec.cwd },
+        { rw: [...spec.addDirs, ...(config.sharedDir ? [config.sharedDir] : [])] },
+      );
+      fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+      const planFile = path.join(claudeConfDir(this.dir), 'native-guard.json');
+      atomicWrite(planFile, JSON.stringify(plan, null, 2) + '\n', 0o640);
+      nativeEnv = { SHELL: paths.nativeShell, CLAUDE_CODE_SHELL: paths.nativeShell, KRIYA_NATIVE_PLAN: planFile };
+    }
     const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
     await newSession(this.tmuxName, spec.cwd, {
       // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
@@ -333,6 +347,7 @@ export class Session {
       // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
       // 0.4.17: its Claude Code home's plain data (memory) for its commands, unless it keeps no memory (DT3, workers).
       ...jailEnv({ ...spec, engineHome: this.configDir ?? path.join(process.env.HOME || os.homedir(), '.claude') }),
+      ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
       ...extra,
     }, cmd, path.join(this.dir, 'env'));

@@ -263,7 +263,7 @@ const MCP_TEMPLATE = `// MCP server of a tool made by flow_to_tool from a record
 import fs from 'node:fs';
 import { browserFetcher, run, upaClient } from './runtime.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
+const SDK = process.env.UPA_NODE_MODULES || new URL('../../../node_modules', import.meta.url).pathname;
 const { McpServer } = await import(\`\${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js\`);
 const { StdioServerTransport } = await import(\`\${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js\`);
 const { z } = await import(\`\${SDK}/zod/index.js\`).catch(() => import(\`\${SDK}/zod/lib/index.mjs\`));
