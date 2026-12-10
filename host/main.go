@@ -54,6 +54,8 @@ type Config struct {
 	Unit string `json:"unit,omitempty"`
 	// The presenter read by this machine (clicker.go; join --clicker / --clicker-only, kriya-host clicker learn).
 	Clicker *ClickerConfig `json:"clicker,omitempty"`
+	// HW-CAP: optional per-machine worker scope limits (limits.go); nil = liberal defaults (TasksMax=4096, MemoryMax=off).
+	Limits *JobLimits `json:"limits,omitempty"`
 }
 
 func home() string {
@@ -469,6 +471,7 @@ func cmdRun() {
 	}
 	go healLoop(c)
 	go gortexWatch() // gortex.go: the code graph's daemon, when Kriya installed gortex and something wants it
+	go reapLoop()    // HW-CAP (limits.go): reap stale finished worker scopes periodically
 	backoff := time.Second
 	for {
 		start := time.Now()

@@ -196,6 +196,7 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
+	reapJobScopes(job)
 	if eng == "agy" {
 		_ = os.RemoveAll(filepath.Join(dir, "agy", ".gemini", "config", "rules"))
 	}
@@ -336,6 +337,12 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	limOverride, err := limitsArg(a)
+	if err != nil {
+		return nil, err
+	}
+	effLim := resolveJobLimits(c, limOverride)
+	sp.Limits = &effLim
 	// Every engine's turn runs inside the guard: Pi and Qwen Code too (their agent dir / QWEN_HOME is in the job's
 	// state, read-write; their install read-only).
 	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: eng, Progs: []string{bin}}

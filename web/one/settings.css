@@ -536,6 +536,16 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .mc-kv-item { display: grid; gap: 2px; min-width: 0; }
 .mc-kv-item dt { font: 500 11px/1.3 var(--ts-font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--ts-text-muted); }
 .mc-kv-item dd { margin: 0; font: 500 13.5px/1.35 var(--ts-font-sans); color: var(--ts-text); overflow-wrap: anywhere; }
+.mc-health-warn { display: grid; gap: 4px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--ts-warn) 45%, var(--ts-border)); border-radius: var(--ts-radius-md, 10px); background: color-mix(in srgb, var(--ts-warn-bg, var(--ts-bg)) 55%, var(--ts-bg)); color: var(--ts-text); font-size: 13px; }
+.mc-health-warn--critical { border-color: color-mix(in srgb, var(--ts-danger) 50%, var(--ts-border)); background: color-mix(in srgb, var(--ts-danger-bg) 55%, var(--ts-bg)); }
+.mc-health-warn-list { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.mc-limits-details { border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); padding: 10px 14px; }
+.mc-limits-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; font: 600 13px/1.3 var(--ts-font-sans); color: var(--ts-text); }
+.mc-limits-body { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ts-border); }
+.mc-limits-body p { margin: 0; }
+.mc-limits-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 600px) { .mc-limits-fields { grid-template-columns: minmax(0, 1fr); } }
+.mc-limits-field { display: grid; gap: 4px; }
 .mc-active-workers { display: grid; gap: 6px; }
 .mc-worker-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 11px; border-radius: var(--ts-radius-sm, 6px); border: 1px solid color-mix(in srgb, var(--ts-info) 35%, var(--ts-border)); background: color-mix(in srgb, var(--ts-info-bg) 40%, var(--ts-surface)); }
 .mc-action-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-bg); }

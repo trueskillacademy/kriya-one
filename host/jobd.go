@@ -52,6 +52,9 @@ type jobSpec struct {
 	// it (Qwen Code 0.29.4 waits ~45 s for its HTTP MCP client to close) is ended, and the turn counts as that event says.
 	EndAfter string `json:"endAfter,omitempty"`
 	LingerS  int    `json:"lingerS,omitempty"`
+	// HW-CAP: optional transient systemd --user scope name and effective limits (limits.go).
+	ScopeUnit string     `json:"scopeUnit,omitempty"`
+	Limits    *JobLimits `json:"limits,omitempty"`
 }
 
 type jobCtl struct {
@@ -413,6 +416,12 @@ func spawnJobd(job string, sp jobSpec) error {
 	}
 	for _, f := range []string{"ctl.json", "exit.json", "screen.txt", "output.log"} {
 		_ = os.Remove(filepath.Join(dir, f))
+	}
+	// HW-CAP: assign a transient systemd --user scope when available on Linux.
+	if sp.ScopeUnit == "" && scopeAvailable() {
+		reapJobScopes(job)
+		sp.ScopeUnit = scopeUnitName(job)
+		recordJobScope(job, sp.ScopeUnit)
 	}
 	if err := writeJSONFile(filepath.Join(dir, "spec.json"), sp); err != nil {
 		return err

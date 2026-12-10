@@ -10,6 +10,7 @@ import { M, setM } from '../state.js';
 import { patch } from '../../kit/live.js';
 import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { guardButton } from './machineguard.js';
+import { healthChip } from './machinehealth.js';
 import { updateChip, updatesSection } from './machineupdate.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl } from './machinesignin.js';
 import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, runningOn, seenText } from './machinedialog.js';
@@ -274,6 +275,7 @@ export function machinesCard() {
       h(
         'span',
         { class: 'mc-row-right' },
+        healthChip(mc),
         running ? chip(`${running} running`, 'info', { dot: true }) : null,
         updateChip(mc, { quiet: true }),
         guardButton(mc, () => openMachineDialog(mc.id, 'guard', dctx, 'guard')),

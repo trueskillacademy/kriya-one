@@ -98,6 +98,8 @@ func dispatch(c *Config, op string, raw json.RawMessage) (any, error) {
 		return opDesktop(a)
 	case "desktop_setup": // desk_remote.go: Kriya One's Computer control switch (off always; on unless off locally)
 		return opDesktopSetup(a)
+	case "limits": // limits.go: HW-CAP per-machine TasksMax / MemoryMax overrides
+		return opLimits(c, a)
 	}
 	return nil, fmt.Errorf("unknown call %q", op)
 }
@@ -345,6 +347,14 @@ func opTmux(a map[string]any) (any, error) {
 		return emuTmux(args, sArg(a, "input")), nil
 	}
 	r := tmux(sArg(a, "input"), args...)
+	if len(args) >= 3 && args[0] == "kill-session" {
+		for i := 1; i+1 < len(args); i++ {
+			if args[i] == "-t" {
+				reapJobScopes(targetJob(args[i+1]))
+				break
+			}
+		}
+	}
 	return r, nil
 }
 
@@ -522,6 +532,11 @@ func opStart(c *Config, a map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	limOverride, err := limitsArg(a)
+	if err != nil {
+		return nil, err
+	}
+	effLim := resolveJobLimits(c, limOverride)
 	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: "claude", Progs: []string{caps.Claude.Path}}
 	if ep == nil {
 		// Its credentials file stays hidden inside (a key file): claudeJobTokenFile hands it the access token.
@@ -543,7 +558,7 @@ func opStart(c *Config, a map[string]any) (any, error) {
 		if ep != nil {
 			env, tf = append(env, epEnv...), ""
 		}
-		if err := startJobd(job, folder, argv, env, tf); err != nil {
+		if err := startJobd(job, folder, argv, env, tf, &effLim); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
@@ -565,6 +580,12 @@ func opStart(c *Config, a map[string]any) (any, error) {
 			return nil, err
 		}
 		pre = "set -a; . " + shq(f) + "; set +a; rm -f " + shq(f) + "; "
+	}
+	// HW-CAP: isolate the Claude job inside its own systemd --user transient scope where available on Linux.
+	reapJobScopes(job)
+	if wrapped, unit, ok := wrapScopeArgv(job, effLim, argv); ok {
+		argv = wrapped
+		recordJobScope(job, unit)
 	}
 	quoted := make([]string, len(argv))
 	for i, s := range argv {

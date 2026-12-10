@@ -468,6 +468,25 @@ export async function guard(id: string, b: any) {
   }
 }
 
+/** HW-CAP: optional power-user per-machine worker scope limits (Settings → Devices → Machines → Advanced limits). */
+export async function limits(id: string, b: any) {
+  const m = await need();
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  try {
+    const r = m.hostlink.update({ id: USER_ID, login: 'owner' } as any, id, { limits: b ?? null });
+    // Best-effort sync to Kriya Host's config.json when online (also sent on every job start/task/engine call).
+    if (m.hostlink.online(id)) {
+      const payload = { tasksMax: r.limits?.tasksMax ?? 0, memoryMax: r.limits?.memoryMax ?? '' };
+      await m.hostlink.call(id, 'limits', payload, 10_000).catch(() => {});
+    }
+    const v = m.hostlink.view(r);
+    return { ok: true, id: r.id, limits: v.limits, health: v.health };
+  } catch (e) {
+    apiError(e);
+  }
+}
+
 /**
  * GH2 · part 3: a host worker's git or gh asks for Kriya's GitHub sign-in (POST /host/git-credential, with its
  * machine's key; host/gitcred.go checked who is asking there). Kriya checks again: a host worker of THAT machine, still

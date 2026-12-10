@@ -8,6 +8,7 @@ import { button, chip, dialog, statusDot, tabs } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { h, msg, say } from '../ui.js';
 import { GUARD_STATUS, guardBadge, guardPanel } from './machineguard.js';
+import { healthKvItems, healthWarningBanner, limitsSection } from './machinehealth.js';
 import { canHostSignIn, closeMachineSignins, openMachineSignin } from './machinesignin.js';
 import { updateCard, updateChip, versionLine } from './machineupdate.js';
 
@@ -128,6 +129,7 @@ function draw() {
   const gpu = mc.caps?.gpus?.length ? mc.caps.gpus.map((x) => `${x.name}${x.memMiB ? ` · ${Math.round(x.memMiB / 1024)} GB` : ''}`).join(', ') : 'None reported';
   const kv = (dt, dd, mono) => h('div', { class: 'mc-kv-item' }, h('dt', {}, dt), h('dd', { class: mono ? 'mono' : null }, dd));
   patch(panels.overview, [
+    healthWarningBanner(mc),
     h(
       'div',
       { class: 'mc-ov-grid' },
@@ -154,8 +156,10 @@ function draw() {
       h('div', { class: 'mc-kv-item' }, h('dt', {}, 'Kriya Host'), h('dd', { class: 'mono', 'data-mc-host-version': '' }, versionLine(mc), ' ', updateChip(mc))),
       kv('GPU', gpu),
       kv('Docker', mc.caps?.docker ? 'Available' : 'Not detected'),
+      ...healthKvItems(mc, kv),
       kv('Machine ID', mc.id, true),
     ),
+    limitsSection(mc, { refresh: ctx.refresh, say: sayHere }),
     mc.ready ? h('p', { class: 'small note' }, mc.ready) : null,
     running.length
       ? h(

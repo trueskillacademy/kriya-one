@@ -758,7 +758,14 @@ async function startJoined(w: HostWorker, j: Machine) {
     if (s?.skipped?.length) console.log(`host worker ${w.id}: copying to ${j.id} skipped ${s.skipped.length}: ${s.skipped.slice(0, 5).join(', ')}`);
   }
   // EN1: Claude Code on a model endpoint there (host/ops.go endpointClaude: its own config folder, no login).
-  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir), ...(w.endpoint ? { endpoint: w.endpoint } : {}), ...guardArg(w, j) }, 30_000);
+  await joinedCall(j, 'start', { job: w.id, folder: w.remoteFolder, args: claudeArgs(w, dir, r.resume, jpath(j)), env: sessionEnv(w, dir), ...(w.endpoint ? { endpoint: w.endpoint } : {}), ...guardArg(w, j), ...limitsArg(j) }, 30_000);
+}
+
+/** HW-CAP: per-machine worker scope limits override (when configured by a power user in Settings → Machines). */
+function limitsArg(j: Machine): Record<string, unknown> {
+  const lim = hostlink.find(j.id)?.limits;
+  if (!lim || (lim.tasksMax == null && !lim.memoryMax)) return {};
+  return { limits: { ...(lim.tasksMax ? { tasksMax: lim.tasksMax } : {}), ...(lim.memoryMax ? { memoryMax: lim.memoryMax } : {}) } };
 }
 
 // Right after new-session the pane is still `bash -lc` sourcing the login profile, with no claude child yet, which
@@ -1152,7 +1159,7 @@ async function runTask(w: HostWorker) {
         if (s?.skipped?.length) console.log(`task job ${w.id}: copying to ${j.id} skipped ${s.skipped.length}: ${s.skipped.slice(0, 5).join(', ')}`);
       }
       if (find(w.id)?.status === 'stopped') return;
-      await joinedCall(j, 'task', { job: w.id, folder: w.remoteFolder, script: w.script, timeoutS: w.timeoutS ?? TASK_TIMEOUT_S, ...guardArg(w, j) }, 60_000);
+      await joinedCall(j, 'task', { job: w.id, folder: w.remoteFolder, script: w.script, timeoutS: w.timeoutS ?? TASK_TIMEOUT_S, ...guardArg(w, j), ...limitsArg(j) }, 60_000);
     } catch (e) {
       return fail((e as Error).message);
     }
@@ -1209,7 +1216,7 @@ async function joinedEngineTurn(w: HostWorker, j: Machine, engine: Engine, promp
     // 0.4.14: only Kriya Host's gortex (installed and supervised by it, only the selected repos), never one on PATH.
     gortex: codeGraphOf(w),
     // HS1: each turn starts inside the machine's guard.
-    call: (op, args, timeoutMs) => joinedCall(j, op, op === 'engine' ? { ...args, ...guardArg(w, j) } : args, timeoutMs),
+    call: (op, args, timeoutMs) => joinedCall(j, op, op === 'engine' ? { ...args, ...guardArg(w, j), ...limitsArg(j) } : args, timeoutMs),
     stopped: () => find(w.id)?.status === 'stopped',
     save: (fn) => update(fn),
     status: (st) => remoteStatus.set(w.id, st),
