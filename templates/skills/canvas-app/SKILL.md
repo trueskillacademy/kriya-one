@@ -33,15 +33,16 @@ Whenever the user asks to build an app, tracker, calculator, form, list, dashboa
    - **Why** (matching the 3-rule decision above)
    - **What it costs (free tier vs. paid)**
    - **Alternatives** (e.g. **"Keep it as a Kriya tool (personal, inside Kriya One)"**, or ready-today options when a proposal lands on T3-Postgres/T4/T5)
-4. End your turn briefly telling the user the wizard and proposal are open on the canvas. When they click **Accept & start building**, their choice arrives in chat and Kriya saves a per-app record (`app.json` in the app folder, or `"publish"` in the tool's `manifest.json`). Then build for the chosen stack below.
+4. End your turn briefly telling the user the wizard and proposal are open on the canvas. When they click **Accept & start building**, their choice arrives in chat and Kriya immediately creates the app folder (`/agent/workspaces/<app_id>/`) and saves `app.json` (or `"publish"` in the tool's `manifest.json`). Then run the full end-to-end flow for the chosen stack below.
 
 ### Build path A: Browser-only or static web app (T1) / Web app + Firestore (T2)
 
-- Write the app inside `/agent/workspaces/<app_id>/` with `index.html` at the root (plus relative JS/CSS files). Keep any `app.json` Kriya created in that folder (it stores this app's choices & publish status and is never uploaded publicly).
+- **If the user chose "Create a new Firebase project"** (or needs Hosting site / Web App SDK config / Firestore / Auth provisioned): call **`publish_create_project`** (or **`publish_provision`**) first — it asks ONE owner approval card, creates the project/site/Web App/Firestore/Auth idempotently, saves the public `webConfig` to `app.json`, and returns it so you can wire Firebase right into the app with zero manual Console steps.
+- Write the app inside `/agent/workspaces/<app_id>/` with `index.html` at the root (plus relative JS/CSS files). Keep the `app.json` Kriya created in that folder (it stores this app's choices, public `firebaseConfig`, & publish status and is never uploaded publicly).
 - For **browser-only (`browser-only-hosting`)**: persist user data directly in `localStorage` or `IndexedDB`, design responsively for phone & computer, and support light and dark (`color-scheme: light dark`). No server backend needed. When the user asks for an **installable (PWA) + works offline** app (home screen / offline use), also include a web app manifest (`manifest.webmanifest`, linked via `<link rel="manifest" href="manifest.webmanifest">` — use `.webmanifest`, not `manifest.json`, because Kriya reserves `manifest.json` for local tools) with app name, `display: "standalone"`, `start_url: "./"`, and icons, plus a service worker (`sw.js`, registered with a relative path) that precaches the app shell for offline use.
-- For **Firestore + Google sign-in (`web-firestore-auth`, T2)**: include a strict `firestore.rules` (`rules_version = '2';`, default-deny, `request.auth != null`, per-user or group membership checks) — see the `put-it-online` skill.
+- For **Firestore + Google sign-in (`web-firestore-auth`, T2)**: wire the returned public `webConfig` and include a strict `firestore.rules` (`rules_version = '2';`, default-deny, `request.auth != null`, per-user or group membership checks) — see the `put-it-online` skill.
 - Show it on the canvas with `canvas_show({ title, folder: "/agent/workspaces/<app_id>" })` and run `canvas_check({ item_id })` before saying it works.
-- The app now gets its own **Publish / Status** panel right on its canvas bar (never global in Settings). When ready to put it online, follow the `put-it-online` skill (`publish_plan({ app_id }) → publish_preview → publish_deploy`).
+- The app now gets its own **Publish / Status** panel right on its canvas bar (never global in Settings). Follow the `put-it-online` skill (`publish_plan({ app_id }) → publish_preview → publish_deploy`) and hand the user their final live `https://<site>.web.app` URL!
 
 ### Build path B: As a Kriya tool (personal, inside Kriya One)
 

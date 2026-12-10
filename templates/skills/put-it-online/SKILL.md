@@ -47,18 +47,22 @@ Always tell the user the real limits **before** they connect a project or switch
   - Needed for **Cloud Functions, Cloud Run, Cloud SQL (an always-on Postgres instance costs money every month), phone/SMS sign-in**, or traffic above the free quotas.
   - **Always warn the user before switching to Blaze** and guide them to set a **Google Cloud Billing budget and email alert** (e.g. $5 or $10/month) first.
 
-## 3. Sign in once in Settings → Accounts → Firebase / Google Cloud
+## 3. Sign in once & provision end-to-end (no manual Console detour)
 
 Never use a shared or Kriya-owned cloud project. The user owns their project and data:
 
-1. Create a project at [console.firebase.google.com](https://console.firebase.google.com/) (keep it on the **Spark** free plan for T1/T2) and enable **Hosting** (plus **Cloud Firestore** in production mode and **Google sign-in** for T2).
-2. Sign in once under **Settings → Accounts → Firebase / Google Cloud** (credentials stay encrypted on the Kriya One server in `.one/publish*`, never readable by you or any worker):
-   - **Sign in with Google (link + code):** fastest (`firebase login --no-localhost`: open the link on any device, check the 5-character session ID, paste the code back).
-   - **Least-privilege service account (strict single-project isolation):** create a dedicated service account with ONLY:
+1. Sign in once under **Settings → Accounts → Firebase / Google Cloud** (credentials stay encrypted on the Kriya One server in `.one/publish*`, never readable by you or any worker):
+   - **Sign in with Google (link + code):** fastest (`firebase login --no-localhost`: open the link on any device, check the 5-character session ID, paste the code back). **Required** to create brand-new Firebase/GCP projects via API.
+   - **Least-privilege service account (strict single-project isolation):** works with an existing project (cannot create top-level projects). Grant ONLY:
      - **T1:** `roles/firebasehosting.admin`, `roles/serviceusage.apiKeysViewer`, `roles/firebase.viewer`
      - **T2:** add `roles/firebaserules.admin` (and `roles/datastore.indexAdmin` only if composite indexes are used)
      - **Never** grant `roles/owner`, `roles/editor`, or `roles/datastore.owner`.
-3. Set each individual app's Firebase **project ID** and **Hosting site ID** in that app's own **Publish / Status** panel (stored in that app's `app.json`).
+2. **End-to-end project & resource provisioning (`publish_create_project` / `publish_provision`):**
+   - In the New App Wizard (`app_wizard`), the user can pick an **existing Firebase project & Hosting site** (or create a new Hosting site) OR choose **Create a new Firebase project** right inside the wizard (with Project ID, Display Name, Hosting site, Web App config, Firestore region defaulting to `asia-south1`, and Auth).
+   - Accepting the wizard immediately creates `/agent/workspaces/<app_id>/` and writes `app.json`.
+   - Call **`publish_create_project`** (for a brand-new project) or **`publish_provision`** (to ensure Hosting site, Web App + SDK config, Firestore database, and Auth inside an existing project). Both run behind **ONE owner approval card** listing every cloud resource and `Free Spark tier ($0/mo)`, work for both master and trusted container workers, resume idempotently if an intermediate step fails (e.g. first-time Firebase ToS acceptance), and update `app.json` automatically with the public **`webConfig`**.
+   - If Google Sign-In is enabled on a new project, share the 1-click Console `manualSteps` note returned by `publish_create_project` without blocking the rest of the build/deploy flow.
+3. Each app's Firebase **project ID**, **Hosting site ID**, and public **`firebaseConfig`** live in `<folder>/app.json` (also editable in that app's own **Publish / Status** panel).
 
 ## 4. Prepare the app folder (and T2 Google sign-in + Firestore rules)
 
@@ -69,11 +73,12 @@ Never use a shared or Kriya-owned cloud project. The user owns their project and
   - Include a `firestore.rules` file using `rules_version = '2';` with default-deny and explicit per-user or group ownership checks (`request.auth != null`).
   - **Never** ship open rules (`allow read, write: if true;`, `allow write: if true;`, or test-mode `request.time < timestamp.date(...)`). `publish_plan` and `publish_deploy` block unsafe rules before anything goes live.
 
-## 5. The safe per-app deploy loop (plan → preview → approval → live)
+## 5. The safe per-app end-to-end loop (provision → build → plan → preview → approval → live)
 
-Always pass **`app_id`** and run the four verbs in order:
+Always pass **`app_id`** and run the verbs in order:
 
-1. **`publish_plan({ app_id, item_id? })`** — reads the app's `app.json`, scans the folder (excluding `app.json`, blocking secrets), validates `firestore.rules` (T2), computes the exact bundle fingerprint, and returns the file list and cost note.
-2. **`publish_preview({ app_id, plan_id })`** — deploys to a **temporary Firebase Hosting preview channel** (default 7-day expiry) or runs a local Hosting emulator check (`dry_run: true`). Share the preview URL with the user so they can verify it first.
-3. **`publish_deploy({ app_id, plan_id })`** — opens an **APPROVAL card** in chat naming the **app (`title` + `app_id`), project, site, tier, preview URL, exact files (count + size + names), and Firestore rules check**. End your turn and wait for the user to click **Approve**; once approved, call `publish_deploy` again with `app_id`, `plan_id`, and `approval_id` to confirm.
-4. **`publish_status({ app_id })` / `publish_rollback({ app_id })`** — inspect this app's live URL, last deploy, and Hosting release history. Remind the user that they can open **Publish / Status** directly on the app's canvas bar (or `⋯` menu) anytime for status and one-click rollback.
+1. **`publish_create_project` / `publish_provision`** *(when creating a new Firebase project, site, Web App config, Firestore DB, or Auth)* — opens ONE approval card listing every resource to create; after approval, provisions everything idempotently and returns `{ projectId, siteId, publicUrl, webConfig, firestoreDatabase, auth, manualSteps }`. Use the returned public `webConfig` directly when building the app.
+2. **`publish_plan({ app_id, item_id? })`** — reads the app's `app.json`, scans the folder (excluding `app.json`, blocking secrets), validates `firestore.rules` (T2), computes the exact bundle fingerprint, and returns the file list and cost note.
+3. **`publish_preview({ app_id, plan_id })`** — deploys to a **temporary Firebase Hosting preview channel** (default 7-day expiry) or runs a local Hosting emulator check (`dry_run: true`). If the preview fails, the error + fix hint is recorded on `lastPreviewError` in `publish_status` and the Publish panel. Share the preview URL with the user so they can verify it first.
+4. **`publish_deploy({ app_id, plan_id })`** — opens an **APPROVAL card** in chat naming the **app (`title` + `app_id`), project, site, tier, preview URL, exact files (count + size + names), and Firestore rules check**. End your turn and wait for the user to click **Approve**; once approved, call `publish_deploy` again with `app_id`, `plan_id`, and `approval_id` to confirm and **hand the user their final live `https://<site>.web.app` URL**.
+5. **`publish_status({ app_id })` / `publish_rollback({ app_id })`** — inspect this app's live URL, last preview error (if any), last deploy, and Hosting release history. Remind the user that they can open **Publish / Status** directly on the app's canvas bar (or `⋯` menu) anytime for status and one-click rollback.

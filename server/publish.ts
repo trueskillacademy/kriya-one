@@ -30,9 +30,11 @@ import { getTool } from './tools.ts';
 
 export class PublishError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code?: string;
+  constructor(message: string, status = 400, code?: string) {
     super(message);
     this.status = status;
+    if (code) this.code = code;
   }
 }
 
@@ -51,6 +53,88 @@ export interface AppWizardRecord {
   acceptedAt: string;
 }
 
+export interface PreviewErrorRecord {
+  message: string;
+  code?: string;
+  hint?: string;
+  at: string;
+}
+
+export interface ProvisionIntent {
+  projectMode: 'existing' | 'create';
+  projectId: string;
+  displayName?: string;
+  siteId?: string;
+  createSite?: boolean;
+  enableFirestore?: boolean;
+  firestoreLocation?: string;
+  createWebApp?: boolean;
+  enableAuth?: boolean;
+  authProviders?: fb.AuthProviderName[];
+  status: 'pending' | 'provisioned';
+}
+
+export interface ProvisionStep {
+  step: 'create_project' | 'hosting_site' | 'web_app' | 'firestore' | 'auth';
+  status: 'done' | 'skipped' | 'failed';
+  detail?: string;
+  error?: string;
+  code?: string;
+  consoleUrl?: string;
+  suggestions?: string[];
+}
+
+export interface ProvisionProgressRecord {
+  projectId: string;
+  displayName: string;
+  siteId: string;
+  projectCreated: boolean;
+  firebaseAdded: boolean;
+  siteReady: boolean;
+  webAppId?: string;
+  webConfig?: fb.FirebaseWebConfig | null;
+  firestoreDatabase?: fb.EnsureFirestoreResult | null;
+  auth?: fb.EnsureAuthResult | null;
+  manualSteps: string[];
+  steps: ProvisionStep[];
+  status: 'partial' | 'ready';
+  updatedAt: string;
+}
+
+export interface ProvisionSpec {
+  appId?: string;
+  projectId: string;
+  displayName: string;
+  siteId: string;
+  createProject: boolean;
+  createSite: boolean;
+  enableFirestore: boolean;
+  firestoreLocation: string;
+  createWebApp: boolean;
+  enableAuth: boolean;
+  authProviders: fb.AuthProviderName[];
+  parent?: string;
+}
+
+export interface ProvisionExecResult {
+  ok: boolean;
+  status: 'provisioned' | 'failed' | 'changes' | 'cancelled' | 'running';
+  app_id?: string;
+  projectId?: string;
+  siteId?: string;
+  publicUrl?: string;
+  webConfig?: fb.FirebaseWebConfig | null;
+  firestoreDatabase?: fb.EnsureFirestoreResult | null;
+  auth?: fb.EnsureAuthResult | null;
+  manualSteps?: string[];
+  steps?: ProvisionStep[];
+  resumable?: boolean;
+  error?: string;
+  code?: string;
+  consoleUrl?: string;
+  suggestions?: string[];
+}
+
 export interface AppRecord {
   schema: 1;
   id: string;
@@ -65,8 +149,12 @@ export interface AppRecord {
   provider: 'firebase-gcp' | 'kriya-one' | 'kriya-host' | null;
   projectId: string;
   siteId: string;
+  firebaseConfig?: fb.FirebaseWebConfig | null;
+  provisionIntent?: ProvisionIntent | null;
+  provision?: ProvisionProgressRecord | null;
   liveUrl: string | null;
   previewUrl: string | null;
+  lastPreviewError?: PreviewErrorRecord | null;
   lastDeployAt: string | null;
   currentVersion: string | null;
   fileCount: number;
@@ -111,7 +199,7 @@ export interface PublishPlan {
 
 interface PendingApproval {
   approvalId: string;
-  kind: 'deploy' | 'rollback';
+  kind: 'deploy' | 'rollback' | 'provision';
   appId: string;
   /** Rollback: the site and project the card named (dev.6 review, P7); the rollback runs only on those. */
   siteId?: string;
@@ -121,11 +209,12 @@ interface PendingApproval {
   target?: 'firebase' | 'emulator';
   emulatorPort?: number;
   createSite?: boolean;
+  provisionSpec?: ProvisionSpec;
   /** WS-PUB1: container worker waiting on this approval card (woken via messageWorker when decided). */
   workerId?: string | null;
   targetVersion?: string;
   at: string;
-  done?: DeployExecResult | RollbackExecResult;
+  done?: DeployExecResult | RollbackExecResult | ProvisionExecResult;
 }
 
 export interface DeployExecResult {
@@ -182,6 +271,7 @@ interface PublishState {
   wizards: Record<string, WizardSession>;
   plans: PublishPlan[];
   pending: PendingApproval[];
+  provisionProgress: Record<string, ProvisionProgressRecord>;
 }
 
 interface SealedBlob {
@@ -209,6 +299,7 @@ const DEFAULT_STATE = (): PublishState => ({
   wizards: {},
   plans: [],
   pending: [],
+  provisionProgress: {},
 });
 
 let storeFiles: PublishFiles | null = null;
@@ -323,6 +414,7 @@ function readState(): PublishState {
     wizards: raw.wizards && typeof raw.wizards === 'object' ? raw.wizards : {},
     plans: Array.isArray(raw.plans) ? raw.plans : [],
     pending: Array.isArray(raw.pending) ? raw.pending : [],
+    provisionProgress: raw.provisionProgress && typeof raw.provisionProgress === 'object' ? raw.provisionProgress : {},
   };
 }
 
@@ -432,7 +524,17 @@ const realOr = (p: string) => {
   try {
     return fs.realpathSync(p);
   } catch {
-    return path.resolve(p);
+    const abs = path.resolve(p);
+    const tail: string[] = [];
+    let cur = abs;
+    while (cur !== path.dirname(cur)) {
+      tail.unshift(path.basename(cur));
+      cur = path.dirname(cur);
+      try {
+        return path.join(fs.realpathSync(cur), ...tail);
+      } catch {}
+    }
+    return abs;
   }
 };
 
@@ -746,8 +848,12 @@ function readAppFromFolder(folder: string): AppRecord | null {
           provider: raw.provider ?? stack?.provider ?? null,
           projectId: String(raw.projectId ?? ''),
           siteId: String(raw.siteId ?? ''),
+          firebaseConfig: raw.firebaseConfig ?? null,
+          provisionIntent: raw.provisionIntent ?? null,
+          provision: raw.provision ?? null,
           liveUrl: httpUrl(raw.liveUrl),
           previewUrl: httpUrl(raw.previewUrl),
+          lastPreviewError: raw.lastPreviewError ?? null,
           lastDeployAt: typeof raw.lastDeployAt === 'string' ? raw.lastDeployAt : null,
           currentVersion: typeof raw.currentVersion === 'string' ? raw.currentVersion : null,
           fileCount: Number(raw.fileCount ?? 0),
@@ -861,13 +967,22 @@ export function appForCanvasItem(item: CanvasItem): AppRecord | null {
 
 // ---------------------------------------------------------------- New App Wizard (on the canvas)
 
-export function openAppWizard(a: {
-  title: string;
-  app_id?: string;
-  description?: string;
-  folder?: string;
-  defaults?: Partial<rules.AppWizardAnswers>;
-}) {
+export interface WizardCloudProject {
+  projectId: string;
+  displayName: string;
+  sites: Array<{ siteId: string; defaultUrl: string; type: string }>;
+}
+
+export function openAppWizard(
+  a: {
+    title: string;
+    app_id?: string;
+    description?: string;
+    folder?: string;
+    defaults?: Partial<rules.AppWizardAnswers>;
+  },
+  cloudProjects?: WizardCloudProject[],
+) {
   const title = String(a.title ?? '').trim().slice(0, 80);
   if (!title) throw new PublishError('Give a short title for the new app (for example "Daily Calorie Counter").');
   if (a.folder && !isAllowedFolder(a.folder)) {
@@ -881,6 +996,12 @@ export function openAppWizard(a: {
   const mergedDefaults: Partial<rules.AppWizardAnswers> = { ...analysis.inferred, ...(a.defaults ?? {}) };
   const proposal = rules.recommendAppStack(mergedDefaults, { description: desc || title });
 
+  const projects: WizardCloudProject[] = Array.isArray(cloudProjects)
+    ? cloudProjects
+    : s.provider.defaultProjectId
+      ? [{ projectId: s.provider.defaultProjectId, displayName: s.provider.defaultProjectId, sites: [] }]
+      : [];
+
   const html = renderAppWizardHtml({
     appId,
     title,
@@ -888,8 +1009,10 @@ export function openAppWizard(a: {
     defaults: mergedDefaults,
     analysis,
     providerConnected: s.provider.connected,
+    providerMode: s.provider.mode,
     providerAccount: s.provider.account,
     defaultProjectId: s.provider.defaultProjectId,
+    projects,
   });
 
   const shown = canvas.showPage({ title: `New app: ${title}`, html, focus: true });
@@ -911,11 +1034,60 @@ export function openAppWizard(a: {
     title,
     analysis,
     proposal,
+    projects: projects.map((p) => ({ projectId: p.projectId, displayName: p.displayName, sites: p.sites.map((x) => x.siteId) })),
     note:
       analysis.remainingQuestions.length > 0
         ? `The New App Wizard is open on the canvas. Kriya inferred ${Object.keys(analysis.inferred).length} answer(s) from the description and asks only the remaining ${analysis.remainingQuestions.length} (${analysis.remainingQuestions.join(', ')}). End your turn and let the user accept or adjust the proposal.`
         : 'The New App Wizard is open on the canvas with all choices inferred from the description and the proposal ready to accept or adjust. End your turn and wait for their click.',
   };
+}
+
+/** Async wrapper used by the `app_wizard` MCP verb: best-effort fetches connected Firebase projects & Hosting sites before rendering the wizard. */
+export async function openAppWizardWithCloud(a: {
+  title: string;
+  app_id?: string;
+  description?: string;
+  folder?: string;
+  defaults?: Partial<rules.AppWizardAnswers>;
+}) {
+  const s = readState();
+  const cloudProjects: WizardCloudProject[] = [];
+  if (s.provider.connected) {
+    try {
+      const token = await getAccessToken();
+      const bases = apiBases();
+      let listed: Array<{ projectId: string; displayName: string }> = [];
+      try {
+        listed = await fb.listProjects(token, bases);
+      } catch {
+        // Service accounts often lack firebase.projects.list; fall back to defaultProjectId
+      }
+      if (s.provider.defaultProjectId && !listed.some((p) => p.projectId === s.provider.defaultProjectId)) {
+        listed.unshift({ projectId: s.provider.defaultProjectId, displayName: s.provider.defaultProjectId });
+      }
+      const top = listed.slice(0, 6);
+      await Promise.all(
+        top.map(async (proj) => {
+          let sites: Array<{ siteId: string; defaultUrl: string; type: string }> = [];
+          try {
+            sites = await fb.listSites(token, proj.projectId, bases);
+          } catch {}
+          cloudProjects.push({ projectId: proj.projectId, displayName: proj.displayName, sites });
+        }),
+      );
+      // Preserve order: defaultProjectId first
+      cloudProjects.sort((x, y) => {
+        if (x.projectId === s.provider.defaultProjectId) return -1;
+        if (y.projectId === s.provider.defaultProjectId) return 1;
+        return x.projectId.localeCompare(y.projectId);
+      });
+    } catch {
+      if (s.provider.defaultProjectId) {
+        cloudProjects.push({ projectId: s.provider.defaultProjectId, displayName: s.provider.defaultProjectId, sites: [] });
+      }
+    }
+  }
+  return openAppWizard(a, cloudProjects);
 }
 
 export function acceptAppWizard(a: {
@@ -926,6 +1098,14 @@ export function acceptAppWizard(a: {
   folder?: string;
   project_id?: string;
   site_id?: string;
+  project_mode?: 'existing' | 'create';
+  display_name?: string;
+  create_site?: boolean;
+  enable_firestore?: boolean;
+  firestore_location?: string;
+  create_web_app?: boolean;
+  enable_auth?: boolean;
+  auth_providers?: fb.AuthProviderName[];
   item_id?: string;
   tool_slug?: string;
 }): AppRecord {
@@ -946,7 +1126,9 @@ export function acceptAppWizard(a: {
   const existing = s.apps[id];
   const folder = a.folder ? realOr(a.folder) : existing?.folder || (chosen.id === 'kriya-tool' ? path.join(paths.userTools, id) : path.join(paths.workspaces, id));
   const projectId = chosen.publishable ? String(a.project_id ?? existing?.projectId ?? s.provider.defaultProjectId ?? '').trim() : '';
-  const siteId = chosen.publishable ? String(a.site_id ?? existing?.siteId ?? (projectId || id)).trim() : '';
+  // Ashwin 2a: never silently default siteId to an unrelated non-existent app slug when projectId is set.
+  const rawSite = a.site_id !== undefined ? String(a.site_id).trim() : '';
+  const siteId = chosen.publishable ? (rawSite || existing?.siteId || projectId || id) : '';
   if (projectId && !fb.validProjectId(projectId)) {
     throw new PublishError(`Invalid Firebase project_id "${projectId}".`);
   }
@@ -954,12 +1136,46 @@ export function acceptAppWizard(a: {
     throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`);
   }
 
+  // Ashwin 2b: create the app workspace folder immediately on wizard accept so /agent/workspaces/<slug> + app.json exist on disk right away.
+  if (isAllowedFolder(folder)) {
+    try {
+      fs.mkdirSync(folder, { recursive: true, mode: 0o775 });
+      if (fb.splitUser()) {
+        try {
+          fs.chmodSync(folder, 0o775);
+        } catch {}
+      }
+    } catch {}
+  }
+
+  const projectMode: 'existing' | 'create' = a.project_mode === 'create' ? 'create' : 'existing';
+  const isT2 = chosen.tier === 'T2';
+  const wantsProvision =
+    chosen.publishable &&
+    Boolean(projectId) &&
+    (projectMode === 'create' || Boolean(a.create_site) || Boolean(a.enable_firestore) || Boolean(a.create_web_app) || Boolean(a.enable_auth));
+  const provisionIntent: ProvisionIntent | null = wantsProvision
+    ? {
+        projectMode,
+        projectId,
+        displayName: String(a.display_name || a.title || existing?.title || id).trim().slice(0, 30),
+        siteId: siteId || projectId,
+        createSite: projectMode === 'create' ? a.create_site !== false : Boolean(a.create_site),
+        enableFirestore: a.enable_firestore !== undefined ? Boolean(a.enable_firestore) : projectMode === 'create' && isT2,
+        firestoreLocation: String(a.firestore_location || 'asia-south1').trim().toLowerCase(),
+        createWebApp: a.create_web_app !== undefined ? Boolean(a.create_web_app) : projectMode === 'create' || isT2,
+        enableAuth: a.enable_auth !== undefined ? Boolean(a.enable_auth) : projectMode === 'create' && isT2,
+        authProviders: Array.isArray(a.auth_providers) && a.auth_providers.length ? a.auth_providers : isT2 ? ['google'] : [],
+        status: 'pending',
+      }
+    : existing?.provisionIntent ?? null;
+
   const ts = now();
   const app: AppRecord = {
     schema: 1,
     id,
     title: String(a.title || existing?.title || id).trim().slice(0, 80),
-    folder,
+    folder: realOr(folder),
     toolSlug: a.tool_slug ?? existing?.toolSlug ?? (chosen.id === 'kriya-tool' ? id : null),
     itemId: a.item_id ?? existing?.itemId ?? null,
     wizard: {
@@ -974,8 +1190,12 @@ export function acceptAppWizard(a: {
     provider: chosen.provider,
     projectId,
     siteId,
+    firebaseConfig: existing?.firebaseConfig ?? null,
+    provisionIntent,
+    provision: existing?.provision ?? null,
     liveUrl: existing?.liveUrl ?? null,
     previewUrl: existing?.previewUrl ?? null,
+    lastPreviewError: existing?.lastPreviewError ?? null,
     lastDeployAt: existing?.lastDeployAt ?? null,
     currentVersion: existing?.currentVersion ?? null,
     fileCount: existing?.fileCount ?? 0,
@@ -1002,7 +1222,7 @@ export function updateAppConfig(appId: string, b: { projectId?: unknown; siteId?
   const projectId = b.projectId !== undefined ? String(b.projectId).trim() : app.projectId;
   const siteId = b.siteId !== undefined ? String(b.siteId).trim() || projectId : app.siteId;
   if (projectId && !fb.validProjectId(projectId)) {
-    throw new PublishError('Project ID must be 5–31 lowercase letters, digits, or hyphens, starting with a letter.');
+    throw new PublishError('Project ID must be 6–30 lowercase letters, digits, or hyphens, starting with a letter and ending with a letter or digit.');
   }
   if (siteId && !fb.validSiteId(siteId)) {
     throw new PublishError('Site ID must be lowercase letters, digits, or hyphens.');
@@ -1198,8 +1418,12 @@ export function createPlan(a: {
     provider: 'firebase-gcp',
     projectId,
     siteId,
+    firebaseConfig: app?.firebaseConfig ?? null,
+    provisionIntent: app?.provisionIntent ?? null,
+    provision: app?.provision ?? null,
     liveUrl: app?.liveUrl ?? null,
     previewUrl: app?.previewUrl ?? null,
+    lastPreviewError: app?.lastPreviewError ?? null,
     lastDeployAt: app?.lastDeployAt ?? null,
     currentVersion: app?.currentVersion ?? null,
     fileCount: scanned.fileCount,
@@ -1307,6 +1531,57 @@ export async function createSite(a: { project_id?: string; site_id: string; app_
   };
 }
 
+function previewErrorHint(err: unknown, plan: PublishPlan): { code?: string; hint: string } {
+  if (err instanceof fb.PublishFirebaseError) {
+    if (err.code === 'SITE_NOT_FOUND') {
+      return {
+        code: 'SITE_NOT_FOUND',
+        hint: `Hosting site "${plan.siteId}" does not exist in project "${plan.projectId}". Run publish_create_site or re-run publish_preview with create_site: true, or pick an existing site ID in Target config.`,
+      };
+    }
+    if (err.code === 'SITE_ID_TAKEN') {
+      return {
+        code: 'SITE_ID_TAKEN',
+        hint: err.suggestedSiteIds?.length
+          ? `Site ID "${plan.siteId}" is globally taken. Pick a free site ID such as "${err.suggestedSiteIds[0]}" in Target config.`
+          : 'Site ID is globally taken in Firebase. Pick another site ID in Target config.',
+      };
+    }
+    if (err.status === 401 || err.status === 403) {
+      return {
+        code: err.status === 401 ? 'AUTH_EXPIRED' : 'PERMISSION_DENIED',
+        hint: 'Sign in again under Settings → Accounts → Firebase / Google Cloud, or verify your account has Firebase Hosting permissions on this project.',
+      };
+    }
+  }
+  const msg = (err as Error)?.message || '';
+  if (/changed after publish_plan/i.test(msg)) {
+    return { code: 'FILES_CHANGED', hint: 'App files changed after planning. Run publish_plan again, then retry publish_preview.' };
+  }
+  if (/firestore.*rules/i.test(msg)) {
+    return { code: 'RULES_INVALID', hint: 'Fix firestore.rules (no open read/write, require request.auth != null) and re-run publish_plan.' };
+  }
+  if (/emulator/i.test(msg)) {
+    return { code: 'EMULATOR_FAILED', hint: 'Check that the local Firebase Hosting emulator port is free and index.html is valid, then retry.' };
+  }
+  return { hint: 'Check project/site target settings and Firebase sign-in, then retry publish_preview.' };
+}
+
+function recordPreviewError(s: PublishState, plan: PublishPlan, err: unknown, overrideMessage?: string) {
+  const app = s.apps[plan.appId];
+  if (!app) return;
+  const info = previewErrorHint(err, plan);
+  app.lastPreviewError = {
+    message: overrideMessage || (err as Error)?.message || String(err),
+    ...(info.code ? { code: info.code } : {}),
+    hint: info.hint,
+    at: now(),
+  };
+  app.updatedAt = now();
+  persistAppToFolder(app);
+  writeState(s);
+}
+
 export async function runPreview(a: {
   plan_id: string;
   app_id?: string;
@@ -1323,19 +1598,29 @@ export async function runPreview(a: {
     throw new PublishError(`Plan "${plan.id}" belongs to app "${plan.appId}", not "${a.app_id}".`, 409);
   }
 
-  const scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
-  if (scanned.fingerprint !== plan.fingerprint) {
-    throw new PublishError('Files in the app folder changed after publish_plan. Run publish_plan again before previewing.', 409);
-  }
-  if (plan.tier === 'T2') {
-    const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
-    if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
+  let scanned: ScannedFolder;
+  try {
+    scanned = scanDeployFolder(plan.folder, plan.rulesPath ?? undefined);
+    if (scanned.fingerprint !== plan.fingerprint) {
+      throw new PublishError('Files in the app folder changed after publish_plan. Run publish_plan again before previewing.', 409);
+    }
+    if (plan.tier === 'T2') {
+      const check = rules.checkFirestoreRules(scanned.rulesSource ?? '');
+      if (!check.ok) throw new PublishError(`Firestore security rules check failed: ${check.summary}`);
+    }
+  } catch (e) {
+    recordPreviewError(s, plan, e);
+    throw e;
   }
 
   if (a.dry_run || plan.target === 'emulator') {
     const port = a.emulator_port || 18995;
     const emu = await fb.dryRunHostingEmulator({ files: scanned.files, projectId: plan.projectId, port });
-    if (!emu.ok) throw new PublishError(`Local Hosting emulator dry-run failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
+    if (!emu.ok) {
+      const err = new PublishError(`Local Hosting emulator dry-run failed: ${emu.error || `HTTP ${emu.status}`}`, 502);
+      recordPreviewError(s, plan, err);
+      throw err;
+    }
     plan.preview = {
       channelId: 'emulator-dry-run',
       url: emu.url,
@@ -1347,6 +1632,7 @@ export async function runPreview(a: {
     const app = s.apps[plan.appId];
     if (app) {
       app.previewUrl = emu.url;
+      app.lastPreviewError = null;
       app.updatedAt = now();
       persistAppToFolder(app);
     }
@@ -1376,7 +1662,14 @@ export async function runPreview(a: {
     expiresTtl = `${sec}s`;
   }
 
-  const token = await getAccessToken();
+  let token: string;
+  try {
+    token = await getAccessToken();
+  } catch (e) {
+    recordPreviewError(s, plan, e);
+    throw e;
+  }
+
   let res: fb.HostingDeployResult;
   try {
     res = await fb.deployHosting({
@@ -1392,13 +1685,15 @@ export async function runPreview(a: {
     });
   } catch (e) {
     if (e instanceof fb.PublishFirebaseError && e.code === 'SITE_NOT_FOUND') {
-      throw new PublishError(
+      const msg =
         `site ${plan.siteId} doesn't exist in project ${plan.projectId}; create it? ` +
-          `Re-run publish_preview with create_site: true (or call publish_create_site({ project_id: "${plan.projectId}", site_id: "${plan.siteId}", app_id: "${plan.appId}" })) to create it.`,
-        404,
-      );
+        `Re-run publish_preview with create_site: true (or call publish_create_site({ project_id: "${plan.projectId}", site_id: "${plan.siteId}", app_id: "${plan.appId}" })) to create it.`;
+      recordPreviewError(s, plan, e, msg);
+      throw new PublishError(msg, 404, 'SITE_NOT_FOUND');
     }
-    throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 502);
+    const msg = (e as Error).message;
+    recordPreviewError(s, plan, e, msg);
+    throw new PublishError(msg, e instanceof fb.PublishFirebaseError ? e.status : 502);
   }
 
   plan.preview = {
@@ -1412,6 +1707,7 @@ export async function runPreview(a: {
   const app = s.apps[plan.appId];
   if (app) {
     app.previewUrl = res.url;
+    app.lastPreviewError = null;
     app.updatedAt = now();
     persistAppToFolder(app);
   }
@@ -1430,6 +1726,460 @@ export async function runPreview(a: {
     uploaded_files: res.uploadedCount,
     total_files: res.totalFiles,
     next_step: `Share the preview link (${res.url}) with the user. When they are happy, call publish_deploy({ app_id: "${plan.appId}", plan_id: "${plan.id}" }) to open the live-publish approval card.`,
+  };
+}
+
+// ---------------------------------------------------------------- PUB-PROJ1: Approval-Gated End-to-End Provisioning Orchestrator
+
+const ASKED_PROVISION =
+  'Nothing is created in Firebase / Google Cloud until the user clicks Approve on the card. Explain the resources listed on the approval card and end your turn; once approved, call publish_create_project / publish_provision again with the same project_id and approval_id.';
+const ASKED_PROVISION_WORKER =
+  'Provisioning approval card shown to the owner. End your turn now without calling finish; when the owner approves or declines, Kriya will provision the resources and wake you with the result (never exposing tokens).';
+
+export interface ProvisionRequestArgs {
+  app_id?: string;
+  project_id: string;
+  display_name?: string;
+  site_id?: string;
+  parent?: string;
+  create_project?: boolean;
+  create_site?: boolean;
+  enable_firestore?: boolean;
+  firestore_location?: string;
+  create_web_app?: boolean;
+  enable_auth?: boolean;
+  auth_providers?: fb.AuthProviderName[];
+  approval_id?: string;
+}
+
+/**
+ * Approval-gated end-to-end Firebase / GCP project & resource provisioning (`publish_create_project` / `publish_provision`).
+ * Available to both master and trusted container workers via the same owner approval card & zero-token bridge.
+ */
+export async function requestProvision(
+  a: ProvisionRequestArgs,
+  callerSession = 'master',
+  callerWorkerId: string | null = null,
+) {
+  const s = readState();
+  const appId = a.app_id ? cleanAppId(a.app_id) : undefined;
+  const app = appId ? getApp(appId) : null;
+  const projectId = String(a.project_id || app?.projectId || '').trim().toLowerCase();
+  if (!projectId) {
+    throw new PublishError('Provide project_id (6–30 lowercase letters, digits, or hyphens, starting with a letter).', 400);
+  }
+  if (!fb.validProjectId(projectId)) {
+    throw new PublishError(
+      `Invalid Firebase project_id "${projectId}": use 6–30 lowercase letters, digits, or hyphens, starting with a letter and ending with a letter or digit.`,
+      400,
+    );
+  }
+
+  if (a.approval_id) {
+    return followUpProvision(a.approval_id, projectId);
+  }
+
+  const createProject = a.create_project !== false;
+  if (!s.provider.connected) {
+    throw new PublishError('Not signed in to Firebase yet. Sign in with Google under Settings → Accounts → Firebase / Google Cloud.', 401);
+  }
+  if (createProject && s.provider.mode !== 'oauth') {
+    throw new PublishError(
+      'Creating a new Firebase / Google Cloud project requires Google OAuth ("Sign in with Google" in Settings → Accounts → Firebase / Google Cloud), not a single-project Service Account key. Sign in with Google or choose an existing project.',
+      403,
+      'SERVICE_ACCOUNT_ONLY',
+    );
+  }
+
+  const displayName = String(a.display_name || app?.title || projectId).trim().slice(0, 30) || projectId;
+  const siteId = String(a.site_id || (createProject ? projectId : app?.siteId || projectId)).trim().toLowerCase();
+  if (!fb.validSiteId(siteId)) {
+    throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`, 400);
+  }
+
+  const enableFirestore = Boolean(a.enable_firestore);
+  const firestoreLocation = String(a.firestore_location || 'asia-south1').trim().toLowerCase();
+  const enableAuth = Boolean(a.enable_auth);
+  const authProviders: fb.AuthProviderName[] =
+    Array.isArray(a.auth_providers) && a.auth_providers.length
+      ? a.auth_providers
+      : enableAuth
+        ? ['google']
+        : [];
+  const createWebApp = a.create_web_app !== undefined ? Boolean(a.create_web_app) : createProject || enableFirestore || enableAuth;
+  const createSite = a.create_site !== undefined ? Boolean(a.create_site) : true;
+
+  const spec: ProvisionSpec = {
+    ...(appId ? { appId } : {}),
+    projectId,
+    displayName,
+    siteId,
+    createProject,
+    createSite,
+    enableFirestore,
+    firestoreLocation,
+    createWebApp,
+    enableAuth,
+    authProviders,
+    ...(a.parent ? { parent: a.parent } : {}),
+  };
+
+  const workerLabel = callerWorkerId ? workerBridge.workerName(callerWorkerId) || callerWorkerId : null;
+  const resources: string[] = [];
+  if (createProject) resources.push(`  · New GCP & Firebase project: ${projectId} ("${displayName}")`);
+  else resources.push(`  · Existing Firebase project: ${projectId}`);
+  if (createSite) resources.push(`  · Firebase Hosting site: ${siteId} (https://${siteId}.web.app)`);
+  if (createWebApp) resources.push(`  · Firebase Web App + public SDK config ("${displayName}")`);
+  if (enableFirestore) resources.push(`  · Cloud Firestore database: (default) in ${firestoreLocation} (Native mode)`);
+  if (enableAuth) {
+    const provList = authProviders.length ? authProviders.join(', ') : 'default';
+    resources.push(
+      `  · Firebase Authentication: initialize (${provList}${authProviders.includes('google') ? '; Google Sign-In has a 1-click Console toggle after' : ''})`,
+    );
+  }
+
+  const summary =
+    `${createProject ? 'Create Firebase project' : 'Provision Firebase resources'} "${projectId}"` +
+    (createSite ? `, Hosting site https://${siteId}.web.app` : '') +
+    (createWebApp ? ', Web App config' : '') +
+    (enableFirestore ? `, Firestore (${firestoreLocation})` : '') +
+    (enableAuth ? `, Auth (${authProviders.join(', ') || 'init'})` : '') +
+    ' · Free Spark tier ($0/mo)';
+
+  const details = [
+    createProject
+      ? `Create a new Firebase / Google Cloud project and provision cloud resources for “${displayName}”.`
+      : `Provision Firebase resources in project “${projectId}” for “${displayName}”.`,
+    '',
+    ...(workerLabel ? [`Requested by: worker "${workerLabel}"`] : []),
+    ...(appId ? [`App:           ${app?.title || displayName} (${appId})`] : []),
+    `Project ID:    ${projectId}`,
+    `Display Name:  ${displayName}`,
+    ...(createSite ? [`Hosting Site:  ${siteId} (https://${siteId}.web.app)`] : []),
+    ...(enableFirestore ? [`Firestore:     (default) · region ${firestoreLocation}`] : []),
+    ...(enableAuth ? [`Auth:          ${authProviders.join(', ') || 'initialize'}`] : []),
+    '',
+    'Resources to create / ensure:',
+    ...resources,
+    '',
+    'Estimated cost: Free Spark tier ($0/month — no credit card required; Hosting 10 GB / 360 MB/day, Firestore 1 GiB / 50k reads/day, Auth 50k MAUs/month).',
+    'Safety: Kriya runs this server-side using your signed-in Google account; tokens are never exposed to the assistant or workers.',
+  ].join('\n');
+
+  const title = createProject
+    ? `Create Firebase project “${projectId}” (${siteId}.web.app)`
+    : `Provision Firebase resources in “${projectId}”`;
+  const extras = guard.approvalExtras(callerSession, { action: 'publish-provision', target: `${appId || projectId}:${projectId}/${siteId}` });
+  const req = canvas.requestApproval({
+    title,
+    details,
+    ...(app?.itemId ? { item_id: app.itemId } : {}),
+    ...extras,
+  });
+
+  const s2 = readState();
+  s2.pending.push({
+    approvalId: req.approval_id,
+    kind: 'provision',
+    appId: appId || projectId,
+    projectId,
+    siteId,
+    provisionSpec: spec,
+    ...(callerWorkerId ? { workerId: callerWorkerId } : {}),
+    at: now(),
+  });
+  writeState(s2);
+
+  if (callerWorkerId) {
+    await workerBridge.awaitAnswer(callerWorkerId);
+  }
+
+  return {
+    ok: true,
+    status: 'needs_approval' as const,
+    approval_id: req.approval_id,
+    project_id: projectId,
+    site_id: siteId,
+    summary,
+    note: callerWorkerId ? ASKED_PROVISION_WORKER : ASKED_PROVISION,
+  };
+}
+
+async function followUpProvision(approvalId: string, projectId: string) {
+  const running = inFlight.get(approvalId);
+  if (running) await running;
+
+  const s = readState();
+  const pend = s.pending.find((x) => x.approvalId === approvalId && x.kind === 'provision');
+  if (!pend) {
+    throw new PublishError(`No provisioning request waits on approval ${approvalId}. Call publish_create_project without approval_id to ask the user.`, 404);
+  }
+  if (pend.projectId && pend.projectId !== projectId) {
+    throw new PublishError(`Approval ${approvalId} is for project "${pend.projectId}", not "${projectId}".`, 409);
+  }
+  if (pend.done && pend.done.status !== 'running') return pend.done;
+
+  const ap = canvas.getApproval(approvalId);
+  if (ap.status === 'pending') {
+    return { ok: false, status: 'needs_approval', approval_id: approvalId, note: 'The user has not approved yet. End your turn and wait for their click.' };
+  }
+  return executePending(ap);
+}
+
+async function notifyWorkerProvisionResult(
+  workerId: string | null | undefined,
+  approval: { id: string; status: string; comment?: string | null },
+  done: ProvisionExecResult,
+) {
+  if (!workerId) return;
+  let text: string;
+  if (done.ok && done.status === 'provisioned') {
+    text =
+      `Approval ${approval.id} approved and Firebase provisioning succeeded for project "${done.projectId}" (site: ${done.publicUrl}).` +
+      (done.webConfig ? ` Public webConfig: ${JSON.stringify(done.webConfig)}.` : '') +
+      (done.manualSteps?.length ? ` Manual note: ${done.manualSteps.join(' ')}` : '') +
+      ' You can now build the app with this config, run publish_plan, publish_preview, and publish_deploy.';
+  } else if (done.status === 'cancelled') {
+    text = `Approval ${approval.id} was cancelled by the owner for provisioning "${done.projectId || done.app_id}". Do not provision; report back with finish.`;
+  } else if (done.status === 'changes') {
+    text = `Approval ${approval.id}: the owner requested changes for provisioning "${done.projectId || done.app_id}"${approval.comment ? `: ${approval.comment}` : ''}.`;
+  } else {
+    text = `Approval ${approval.id} was approved, but Firebase provisioning failed for "${done.projectId || done.app_id}": ${done.error || 'unknown error'}${done.resumable ? ' (progress saved — re-running will resume idempotently)' : ''}`;
+  }
+  try {
+    await workerBridge.messageWorker(workerId, text, 'publish');
+  } catch (err) {
+    console.error(`publish: notify worker ${workerId}: ${(err as Error).message}`);
+  }
+}
+
+async function performProvision(spec: ProvisionSpec): Promise<ProvisionExecResult> {
+  const sInit = readState();
+  const prior = sInit.provisionProgress[spec.projectId] ?? (spec.appId ? sInit.apps[spec.appId]?.provision ?? null : null);
+  const steps: ProvisionStep[] = [];
+  const manualSteps: string[] = [];
+
+  const progress: ProvisionProgressRecord = {
+    projectId: spec.projectId,
+    displayName: spec.displayName,
+    siteId: spec.siteId,
+    projectCreated: Boolean(prior?.projectCreated),
+    firebaseAdded: Boolean(prior?.firebaseAdded),
+    siteReady: Boolean(prior?.siteReady),
+    webAppId: prior?.webAppId,
+    webConfig: prior?.webConfig ?? null,
+    firestoreDatabase: prior?.firestoreDatabase ?? null,
+    auth: prior?.auth ?? null,
+    manualSteps: [],
+    steps,
+    status: 'partial',
+    updatedAt: now(),
+  };
+
+  const persistProgress = (finalStatus: 'partial' | 'ready') => {
+    progress.status = finalStatus;
+    progress.manualSteps = [...manualSteps];
+    progress.steps = [...steps];
+    progress.updatedAt = now();
+    const sNow = readState();
+    sNow.provisionProgress[spec.projectId] = progress;
+    if (finalStatus === 'ready' && !sNow.provider.defaultProjectId) {
+      sNow.provider.defaultProjectId = spec.projectId;
+    }
+    if (spec.appId && sNow.apps[spec.appId]) {
+      const app = sNow.apps[spec.appId]!;
+      app.projectId = spec.projectId;
+      app.siteId = spec.siteId;
+      if (progress.webConfig) app.firebaseConfig = progress.webConfig;
+      app.provision = progress;
+      if (app.provisionIntent && finalStatus === 'ready') {
+        app.provisionIntent = { ...app.provisionIntent, status: 'provisioned' };
+      }
+      app.updatedAt = now();
+      persistAppToFolder(app);
+    }
+    writeState(sNow);
+  };
+
+  const failAt = (step: ProvisionStep['step'], err: unknown): ProvisionExecResult => {
+    const fbErr = err instanceof fb.PublishFirebaseError ? err : null;
+    if (fbErr?.partialProgress?.projectCreated) progress.projectCreated = true;
+    if (fbErr?.partialProgress?.firebaseAdded) progress.firebaseAdded = true;
+    const message = fbErr?.message || (err as Error)?.message || String(err);
+    const code = fbErr?.code || (err instanceof PublishError ? err.code : undefined);
+    steps.push({
+      step,
+      status: 'failed',
+      error: message,
+      ...(code ? { code } : {}),
+      ...(fbErr?.consoleUrl ? { consoleUrl: fbErr.consoleUrl } : {}),
+      ...(fbErr?.suggestions ? { suggestions: fbErr.suggestions } : {}),
+    });
+    persistProgress('partial');
+    return {
+      ok: false,
+      status: 'failed',
+      ...(spec.appId ? { app_id: spec.appId } : {}),
+      projectId: spec.projectId,
+      siteId: spec.siteId,
+      webConfig: progress.webConfig ?? null,
+      firestoreDatabase: progress.firestoreDatabase ?? null,
+      auth: progress.auth ?? null,
+      manualSteps,
+      steps,
+      resumable: true,
+      error: message,
+      ...(code ? { code } : {}),
+      ...(fbErr?.consoleUrl ? { consoleUrl: fbErr.consoleUrl } : {}),
+      ...(fbErr?.suggestions ? { suggestions: fbErr.suggestions } : {}),
+    };
+  };
+
+  let token: string;
+  try {
+    token = await getAccessToken();
+  } catch (e) {
+    return failAt('create_project', e);
+  }
+  const bases = apiBases();
+
+  // Step 1: Create GCP Project + Add Firebase (idempotent resume if already created in an earlier attempt)
+  if (spec.createProject) {
+    if (progress.projectCreated && progress.firebaseAdded) {
+      steps.push({ step: 'create_project', status: 'skipped', detail: `Project "${spec.projectId}" already has Firebase enabled.` });
+    } else {
+      try {
+        const proj = await fb.createFirebaseProject({
+          token,
+          projectId: spec.projectId,
+          displayName: spec.displayName,
+          parent: spec.parent,
+          reuseIfOwned: progress.projectCreated,
+          bases,
+        });
+        progress.projectCreated = true;
+        progress.firebaseAdded = true;
+        steps.push({
+          step: 'create_project',
+          status: 'done',
+          detail: proj.projectCreated
+            ? `Created GCP project "${spec.projectId}" and enabled Firebase.`
+            : `Reused GCP project "${spec.projectId}" and ensured Firebase is enabled.`,
+        });
+        persistProgress('partial');
+      } catch (e) {
+        return failAt('create_project', e);
+      }
+    }
+  } else {
+    steps.push({ step: 'create_project', status: 'skipped', detail: `Using existing project "${spec.projectId}".` });
+  }
+
+  // Step 2: Ensure Hosting Site
+  if (spec.createSite) {
+    try {
+      const site = await fb.createHostingSite({
+        token,
+        projectId: spec.projectId,
+        siteId: spec.siteId,
+        bases,
+      });
+      progress.siteId = site.siteId;
+      progress.siteReady = true;
+      steps.push({
+        step: 'hosting_site',
+        status: 'done',
+        detail: site.created ? `Created Hosting site ${site.defaultUrl}.` : `Hosting site ${site.defaultUrl} already exists.`,
+      });
+      persistProgress('partial');
+    } catch (e) {
+      return failAt('hosting_site', e);
+    }
+  }
+
+  // Step 3: Ensure Web App + Public SDK Config
+  if (spec.createWebApp) {
+    try {
+      const webApp = await fb.createWebAppAndConfig({
+        token,
+        projectId: spec.projectId,
+        displayName: spec.displayName,
+        bases,
+      });
+      progress.webAppId = webApp.appId;
+      progress.webConfig = webApp.config;
+      steps.push({
+        step: 'web_app',
+        status: 'done',
+        detail: webApp.created ? `Created Web App "${webApp.displayName}" (${webApp.appId}).` : `Reused Web App "${webApp.displayName}" (${webApp.appId}).`,
+      });
+      persistProgress('partial');
+    } catch (e) {
+      return failAt('web_app', e);
+    }
+  }
+
+  // Step 4: Ensure Cloud Firestore Database
+  if (spec.enableFirestore) {
+    try {
+      const db = await fb.ensureFirestoreDatabase({
+        token,
+        projectId: spec.projectId,
+        locationId: spec.firestoreLocation,
+        bases,
+      });
+      progress.firestoreDatabase = db;
+      steps.push({
+        step: 'firestore',
+        status: 'done',
+        detail: db.created
+          ? `Created Firestore (default) database in ${db.locationId}.`
+          : `Firestore (default) database already exists in ${db.locationId}.`,
+      });
+      persistProgress('partial');
+    } catch (e) {
+      return failAt('firestore', e);
+    }
+  }
+
+  // Step 5: Ensure Firebase Authentication
+  if (spec.enableAuth) {
+    try {
+      const authRes = await fb.ensureAuthConfig({
+        token,
+        projectId: spec.projectId,
+        providers: spec.authProviders,
+        bases,
+      });
+      progress.auth = authRes;
+      if (authRes.manualSteps.length) manualSteps.push(...authRes.manualSteps);
+      steps.push({
+        step: 'auth',
+        status: 'done',
+        detail:
+          `Firebase Auth initialized` +
+          (authRes.enabledProviders.length ? ` (enabled: ${authRes.enabledProviders.join(', ')})` : '') +
+          (authRes.manualSteps.length ? ' (Google Sign-In 1-click Console note returned)' : '') +
+          '.',
+      });
+    } catch (e) {
+      return failAt('auth', e);
+    }
+  }
+
+  persistProgress('ready');
+  return {
+    ok: true,
+    status: 'provisioned',
+    ...(spec.appId ? { app_id: spec.appId } : {}),
+    projectId: spec.projectId,
+    siteId: progress.siteId,
+    publicUrl: `https://${progress.siteId}.web.app`,
+    webConfig: progress.webConfig ?? null,
+    firestoreDatabase: progress.firestoreDatabase ?? null,
+    auth: progress.auth ?? null,
+    manualSteps,
+    steps,
   };
 }
 
@@ -1582,26 +2332,55 @@ async function notifyWorkerDeployResult(
   }
 }
 
-async function executePending(approval: { id: string; status: string; comment?: string | null }): Promise<DeployExecResult | RollbackExecResult> {
+async function executePending(approval: { id: string; status: string; comment?: string | null }): Promise<DeployExecResult | RollbackExecResult | ProvisionExecResult> {
   const existing = inFlight.get(approval.id);
-  if (existing) return existing as Promise<DeployExecResult | RollbackExecResult>;
+  if (existing) return existing as Promise<DeployExecResult | RollbackExecResult | ProvisionExecResult>;
 
   const s = readState();
   const pend = s.pending.find((x) => x.approvalId === approval.id);
   if (!pend) return { ok: false, status: 'failed', error: 'no pending action' };
   if (pend.done && pend.done.status !== 'running') return pend.done;
 
-  const task = (async (): Promise<DeployExecResult | RollbackExecResult> => {
+  const task = (async (): Promise<DeployExecResult | RollbackExecResult | ProvisionExecResult> => {
     pend.done = { ok: false, status: 'running' };
     writeState(s);
 
     if (approval.status !== 'approved') {
-      const done: DeployExecResult = { ok: false, status: approval.status === 'cancelled' ? 'cancelled' : 'changes', app_id: pend.appId };
+      const done: DeployExecResult | ProvisionExecResult =
+        pend.kind === 'provision'
+          ? { ok: false, status: approval.status === 'cancelled' ? 'cancelled' : 'changes', app_id: pend.appId, projectId: pend.projectId, siteId: pend.siteId }
+          : { ok: false, status: approval.status === 'cancelled' ? 'cancelled' : 'changes', app_id: pend.appId };
       const s2 = readState();
       const p2 = s2.pending.find((x) => x.approvalId === approval.id);
       if (p2) p2.done = done;
       writeState(s2);
-      if (pend.kind === 'deploy') await notifyWorkerDeployResult(pend.workerId, approval, done);
+      if (pend.kind === 'deploy') await notifyWorkerDeployResult(pend.workerId, approval, done as DeployExecResult);
+      if (pend.kind === 'provision') await notifyWorkerProvisionResult(pend.workerId, approval, done as ProvisionExecResult);
+      return done;
+    }
+
+    if (pend.kind === 'provision') {
+      if (!pend.provisionSpec) {
+        const done: ProvisionExecResult = { ok: false, status: 'failed', app_id: pend.appId, error: 'missing provisioning specification' };
+        const s2 = readState();
+        const p2 = s2.pending.find((x) => x.approvalId === approval.id);
+        if (p2) p2.done = done;
+        writeState(s2);
+        await notifyWorkerProvisionResult(pend.workerId, approval, done);
+        return done;
+      }
+      const done = await performProvision(pend.provisionSpec);
+      const s2 = readState();
+      const p2 = s2.pending.find((x) => x.approvalId === approval.id);
+      if (p2) p2.done = done;
+      writeState(s2);
+      if (done.ok) {
+        store.postChat('event', `Provisioned Firebase project “${done.projectId}” (${done.publicUrl}).`, { kind: 'publish', appId: pend.appId, projectId: done.projectId, siteId: done.siteId, url: done.publicUrl });
+        enqueue('publish', `Firebase provisioning succeeded for "${done.projectId}" after approval ${approval.id}: ${done.publicUrl}.`);
+      } else {
+        enqueue('publish', `Firebase provisioning failed for "${done.projectId}" after approval ${approval.id}: ${done.error}`);
+      }
+      await notifyWorkerProvisionResult(pend.workerId, approval, done);
       return done;
     }
 
@@ -1688,8 +2467,12 @@ async function executePending(approval: { id: string; status: string; comment?: 
           provider: 'firebase-gcp',
           projectId: plan.projectId,
           siteId: plan.siteId,
+          firebaseConfig: prevApp?.firebaseConfig ?? null,
+          provisionIntent: prevApp?.provisionIntent ?? null,
+          provision: prevApp?.provision ?? null,
           liveUrl: emu.url,
           previewUrl: plan.preview?.url ?? prevApp?.previewUrl ?? null,
+          lastPreviewError: null,
           lastDeployAt: releaseTime,
           currentVersion: versionName,
           fileCount: scanned.fileCount,
@@ -1778,8 +2561,12 @@ async function executePending(approval: { id: string; status: string; comment?: 
         provider: 'firebase-gcp',
         projectId: plan.projectId,
         siteId: plan.siteId,
+        firebaseConfig: prevApp?.firebaseConfig ?? null,
+        provisionIntent: prevApp?.provisionIntent ?? null,
+        provision: prevApp?.provision ?? null,
         liveUrl: deployed.url,
         previewUrl: plan.preview?.url ?? prevApp?.previewUrl ?? null,
+        lastPreviewError: null,
         lastDeployAt: deployed.releaseTime,
         currentVersion: deployed.versionName,
         fileCount: deployed.totalFiles,
@@ -1861,6 +2648,14 @@ bus.on('event', (e: any) => {
         folder: wiz.folder || undefined,
         project_id: typeof e.state.projectId === 'string' ? e.state.projectId : undefined,
         site_id: typeof e.state.siteId === 'string' ? e.state.siteId : undefined,
+        project_mode: e.state.projectMode === 'create' ? 'create' : 'existing',
+        display_name: typeof e.state.displayName === 'string' ? e.state.displayName : undefined,
+        create_site: typeof e.state.createSite === 'boolean' ? e.state.createSite : undefined,
+        enable_firestore: typeof e.state.enableFirestore === 'boolean' ? e.state.enableFirestore : undefined,
+        firestore_location: typeof e.state.firestoreLocation === 'string' ? e.state.firestoreLocation : undefined,
+        create_web_app: typeof e.state.createWebApp === 'boolean' ? e.state.createWebApp : undefined,
+        enable_auth: typeof e.state.enableAuth === 'boolean' ? e.state.enableAuth : undefined,
+        auth_providers: Array.isArray(e.state.authProviders) ? e.state.authProviders : undefined,
       });
     } catch (err) {
       console.error(`publish: wizard accept ${appId}: ${(err as Error).message}`);

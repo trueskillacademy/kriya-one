@@ -1,3 +1,4 @@
+import { FIRESTORE_LOCATIONS } from './publishfirebase.ts';
 import {
   ALL_WIZARD_QUESTIONS,
   BLAZE_NOTE,
@@ -8,10 +9,18 @@ import {
   type DescriptionAnalysis,
 } from './publishrules.ts';
 
-// PUB1 New App Wizard rendered on the canvas (opened by `app_wizard`).
+// PUB1 + PUB-WIZ2 New App Wizard rendered on the canvas (opened by `app_wizard`).
 // Description-first: analyses the user's description, displays what was inferred + why, asks ONLY the
 // remaining questions that couldn't be inferred (with one-click "Edit all answers"), and renders the
-// Proposal card showing: chosen variant, why, what it costs (free tier vs paid), and alternatives.
+// Proposal card showing: chosen variant, why, what it costs (free tier vs paid), alternatives, and
+// Firebase target setup (Use existing Firebase project + existing/new Hosting site OR Create a new
+// Firebase project with Hosting, Web App, Firestore region, and Auth provisioning plan preview).
+
+export interface WizardProjectOption {
+  projectId: string;
+  displayName: string;
+  sites: Array<{ siteId: string; defaultUrl: string; type: string }>;
+}
 
 export interface WizardPageOpts {
   appId: string;
@@ -20,8 +29,10 @@ export interface WizardPageOpts {
   defaults?: Partial<AppWizardAnswers>;
   analysis?: DescriptionAnalysis;
   providerConnected: boolean;
+  providerMode?: 'oauth' | 'service-account' | null;
   providerAccount?: string | null;
   defaultProjectId?: string;
+  projects?: WizardProjectOption[];
 }
 
 const escHtml = (s: string) =>
@@ -47,8 +58,11 @@ export function renderAppWizardHtml(opts: WizardPageOpts): string {
     dataLayerWhy: opts.analysis?.dataLayerWhy ?? '',
     remainingQuestions: remaining,
     providerConnected: opts.providerConnected,
+    providerMode: opts.providerMode ?? null,
     providerAccount: opts.providerAccount || null,
     defaultProjectId: opts.defaultProjectId || '',
+    projects: opts.projects ?? [],
+    firestoreLocations: FIRESTORE_LOCATIONS,
     stacks: STACKS,
     quotas: SPARK_QUOTAS,
     blazeNote: BLAZE_NOTE,
@@ -401,19 +415,65 @@ button.alt span {
   color: var(--muted);
   line-height: 1.35;
 }
+.cfg-box {
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: grid;
+  gap: 11px;
+}
+.cfg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cfg-head strong {
+  font-size: 13.5px;
+}
+.seg-toggle {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 2px;
+  gap: 2px;
+}
+.seg-toggle button {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+.seg-toggle button.active {
+  background: var(--accent);
+  color: #fff;
+}
 .cfg-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
 }
 .cfg-grid label {
   display: grid;
   gap: 4px;
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
 }
-.cfg-grid input {
+.cfg-grid input[type="text"],
+.cfg-grid select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   font: inherit;
   font-size: 13.5px;
   color: var(--text);
@@ -421,6 +481,51 @@ button.alt span {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
+  text-overflow: ellipsis;
+}
+.cfg-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.cfg-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text);
+}
+.cfg-checks input {
+  accent-color: var(--accent);
+}
+.prov-preview {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--accent-border);
+  background: var(--surface);
+  font-size: 12.5px;
+  display: grid;
+  gap: 6px;
+}
+.prov-preview ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  color: var(--text);
+}
+.prov-preview .prov-cost {
+  color: var(--ok);
+  font-weight: 600;
+}
+.sa-warn {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12.5px;
 }
 .actions {
   display: flex;
@@ -617,11 +722,47 @@ function recommend(a) {
   };
 }
 
+function defaultNewProjectId(slug) {
+  let base = String(slug || 'my-app')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!/^[a-z]/.test(base)) base = 'app-' + (base || 'project');
+  if (base.length < 6) base = (base + '-app').slice(0, 30);
+  if (base.length < 6) base = (base + '-01').slice(0, 30);
+  return base.slice(0, 30).replace(/-+$/g, '');
+}
+
+function sitesForProject(pid) {
+  const found = (BOOT.projects || []).find((p) => p.projectId === pid);
+  return found && Array.isArray(found.sites) ? found.sites : [];
+}
+
+function defaultExistingSite(pid) {
+  const sites = sitesForProject(pid);
+  if (sites.length > 0) {
+    const def = sites.find((s) => s.type === 'DEFAULT_SITE') || sites[0];
+    return def.siteId;
+  }
+  return pid || '';
+}
+
 let answers = { ...BOOT.initialAnswers };
 let overrideStackId = null;
 let showAllQuestions = Object.keys(BOOT.inferred || {}).length === 0;
-let projectId = BOOT.defaultProjectId || '';
-let siteId = BOOT.appId || '';
+let projectMode = (!BOOT.defaultProjectId && (!BOOT.projects || BOOT.projects.length === 0) && BOOT.providerMode === 'oauth') ? 'create' : 'existing';
+let projectId = BOOT.defaultProjectId || ((BOOT.projects && BOOT.projects[0]) ? BOOT.projects[0].projectId : '');
+let siteMode = 'existing-site';
+let siteId = defaultExistingSite(projectId);
+let newProjectId = defaultNewProjectId(BOOT.appId);
+let newDisplayName = String(BOOT.title || BOOT.appId).slice(0, 30);
+let newSiteId = newProjectId;
+let newSiteTouched = false;
+let firestoreLocation = 'asia-south1';
+let optCreateWebApp = true;
+let optEnableFirestore = null; // null = follow stack tier (true for T2)
+let optEnableAuth = null; // null = follow stack tier (true for T2)
 let accepted = null;
 
 function esc(s) {
@@ -718,11 +859,34 @@ function renderQuestions() {
   card.appendChild(list);
 }
 
+function buildProvisionPreviewHtml(chosen) {
+  const isT2 = chosen.tier === 'T2';
+  const useFs = optEnableFirestore !== null ? optEnableFirestore : isT2;
+  const useAuth = optEnableAuth !== null ? optEnableAuth : isT2;
+  const pid = newProjectId || defaultNewProjectId(BOOT.appId);
+  const sid = newSiteId || pid;
+  const items = [
+    '<li>GCP &amp; Firebase project: <code>' + esc(pid) + '</code> (“' + esc(newDisplayName || BOOT.title) + '”)</li>',
+    '<li>Firebase Hosting site: <code>https://' + esc(sid) + '.web.app</code></li>',
+  ];
+  if (optCreateWebApp) items.push('<li>Firebase Web App + public SDK config (saved to <code>app.json</code>)</li>');
+  if (useFs) items.push('<li>Cloud Firestore <code>(default)</code> database in <code>' + esc(firestoreLocation) + '</code> (Native mode)</li>');
+  if (useAuth) items.push('<li>Firebase Authentication initialized (Google Sign-In · 1-click Console toggle after)</li>');
+  return (
+    '<strong>One-click provisioning plan (runs after your approval card)</strong>' +
+    '<ul>' + items.join('') + '</ul>' +
+    '<div class="prov-cost">Estimated cost: Free Spark tier ($0/month — no credit card required)</div>'
+  );
+}
+
 function renderProposal() {
   const card = document.getElementById('proposal-card');
   const prop = recommend(answers);
   const chosen = (overrideStackId && STACK_MAP[overrideStackId]) || prop.recommended;
   const isOverridden = chosen.id !== prop.recommended.id;
+  const isT2 = chosen.tier === 'T2';
+  const useFs = optEnableFirestore !== null ? optEnableFirestore : isT2;
+  const useAuth = optEnableAuth !== null ? optEnableAuth : isT2;
 
   const choices = [prop.recommended, ...prop.alternatives].filter((s, idx, arr) => arr.findIndex((x) => x.id === s.id) === idx);
   if (!choices.some((s) => s.id === chosen.id)) choices.push(chosen);
@@ -736,12 +900,89 @@ function renderProposal() {
       '</div>' +
     '</div>';
 
-  const publishFields = chosen.publishable
-    ? '<div class="cfg-grid" data-proposal-config>' +
-      '<label>Firebase project ID (optional now)<input type="text" id="wiz-project" value="' + esc(projectId) + '" placeholder="my-firebase-project" autocomplete="off"></label>' +
-      '<label>Hosting site ID (optional now)<input type="text" id="wiz-site" value="' + esc(siteId) + '" placeholder="' + esc(BOOT.appId) + '" autocomplete="off"></label>' +
-      '</div>'
-    : '';
+  let publishFields = '';
+  if (chosen.publishable) {
+    const projects = BOOT.projects || [];
+    const projSites = sitesForProject(projectId);
+
+    const toggleHtml =
+      '<div class="cfg-head">' +
+        '<strong>Firebase project &amp; Hosting target</strong>' +
+        '<div class="seg-toggle" data-project-mode-toggle role="group" aria-label="Firebase project mode">' +
+          '<button type="button" data-act="project-mode-existing" class="' + (projectMode === 'existing' ? 'active' : '') + '" aria-pressed="' + (projectMode === 'existing') + '">Use existing project</button>' +
+          '<button type="button" data-act="project-mode-create" class="' + (projectMode === 'create' ? 'active' : '') + '" aria-pressed="' + (projectMode === 'create') + '">Create new Firebase project</button>' +
+        '</div>' +
+      '</div>';
+
+    if (projectMode === 'existing') {
+      const projectSelectHtml = projects.length > 0
+        ? '<label>Connected Firebase project<select id="wiz-project-select">' +
+            projects.map((p) =>
+              '<option value="' + esc(p.projectId) + '"' + (p.projectId === projectId ? ' selected' : '') + '>' +
+                esc(p.displayName && p.displayName !== p.projectId ? p.displayName + ' (' + p.projectId + ')' : p.projectId) +
+              '</option>'
+            ).join('') +
+            '<option value="__custom__"' + (!projects.some((p) => p.projectId === projectId) ? ' selected' : '') + '>Other project ID…</option>' +
+          '</select></label>'
+        : '';
+
+      const siteOptions = [];
+      if (projSites.length > 0) {
+        for (const s of projSites) {
+          siteOptions.push(
+            '<option value="' + esc(s.siteId) + '"' + (siteMode === 'existing-site' && siteId === s.siteId ? ' selected' : '') + '>' +
+              esc(s.siteId + (s.type === 'DEFAULT_SITE' ? ' (project default)' : '')) +
+            '</option>'
+          );
+        }
+      } else if (projectId) {
+        siteOptions.push(
+          '<option value="' + esc(projectId) + '"' + (siteMode === 'existing-site' && siteId === projectId ? ' selected' : '') + '>' +
+            esc(projectId + ' (project default site)') +
+          '</option>'
+        );
+      }
+      siteOptions.push(
+        '<option value="__create__"' + (siteMode === 'create-site' ? ' selected' : '') + '>+ Create new Hosting site (' + esc(BOOT.appId) + ')</option>'
+      );
+
+      publishFields =
+        '<div class="cfg-box" data-proposal-config data-project-mode="existing">' +
+          toggleHtml +
+          '<div class="cfg-grid">' +
+            projectSelectHtml +
+            '<label>Firebase project ID<input type="text" id="wiz-project" value="' + esc(projectId) + '" placeholder="my-firebase-project" autocomplete="off"></label>' +
+            '<label>Hosting site<select id="wiz-site-select">' + siteOptions.join('') + '</select></label>' +
+            '<label>' + (siteMode === 'create-site' ? 'New Hosting site ID (will be created)' : 'Hosting site ID') +
+              '<input type="text" id="wiz-site" value="' + esc(siteId) + '" placeholder="' + esc(projectId || BOOT.appId) + '" autocomplete="off"></label>' +
+          '</div>' +
+        '</div>';
+    } else {
+      const saWarn = BOOT.providerMode === 'service-account'
+        ? '<p class="sa-warn" data-sa-oauth-warn>Signed in with a single-project Service Account key. Creating a new top-level Firebase project requires Google OAuth (“Sign in with Google” in Settings → Accounts → Firebase).</p>'
+        : '';
+      const regions = (BOOT.firestoreLocations || [{ id: 'asia-south1', label: 'Mumbai (asia-south1)' }]).map((loc) =>
+        '<option value="' + esc(loc.id) + '"' + (loc.id === firestoreLocation ? ' selected' : '') + '>' + esc(loc.label) + '</option>'
+      ).join('');
+      publishFields =
+        '<div class="cfg-box" data-proposal-config data-project-mode="create">' +
+          toggleHtml +
+          saWarn +
+          '<div class="cfg-grid" data-create-project-form>' +
+            '<label>New Project ID (6–30 chars)<input type="text" id="wiz-new-project" value="' + esc(newProjectId) + '" placeholder="' + esc(defaultNewProjectId(BOOT.appId)) + '" autocomplete="off"></label>' +
+            '<label>Display Name<input type="text" id="wiz-new-display-name" value="' + esc(newDisplayName) + '" placeholder="' + esc(BOOT.title) + '" autocomplete="off"></label>' +
+            '<label>Hosting site ID<input type="text" id="wiz-new-site" value="' + esc(newSiteId) + '" placeholder="' + esc(newProjectId) + '" autocomplete="off"></label>' +
+            '<label>Firestore region<select id="wiz-firestore-region">' + regions + '</select></label>' +
+          '</div>' +
+          '<div class="cfg-checks">' +
+            '<label><input type="checkbox" id="wiz-opt-webapp"' + (optCreateWebApp ? ' checked' : '') + '> Web App + SDK config</label>' +
+            '<label><input type="checkbox" id="wiz-opt-firestore"' + (useFs ? ' checked' : '') + '> Cloud Firestore database</label>' +
+            '<label><input type="checkbox" id="wiz-opt-auth"' + (useAuth ? ' checked' : '') + '> Firebase Auth (Google Sign-In)</label>' +
+          '</div>' +
+          '<div class="prov-preview" data-provision-preview id="wiz-prov-preview">' + buildProvisionPreviewHtml(chosen) + '</div>' +
+        '</div>';
+    }
+  }
 
   const acctLine = chosen.publishable
     ? (BOOT.providerConnected
@@ -751,9 +992,15 @@ function renderProposal() {
 
   const acceptedBanner = accepted
     ? '<div class="accepted-box" data-wizard-accepted>' +
-      '<h2>Setup saved — proceeding to build</h2>' +
-      '<p><strong>' + esc(BOOT.title) + '</strong> (<code>' + esc(BOOT.appId) + '</code>) will be built as <strong>' + esc(chosen.name) + '</strong>.</p>' +
-      '<p>Kriya has recorded these choices with the app and notified the assistant in chat.</p>' +
+      '<h2>Setup saved — workspace ready &amp; proceeding</h2>' +
+      '<p><strong>' + esc(BOOT.title) + '</strong> (<code>' + esc(BOOT.appId) + '</code>) will be built as <strong>' + esc(chosen.name) + '</strong>' +
+        (accepted.projectMode === 'create'
+          ? ' in new Firebase project <code>' + esc(accepted.projectId) + '</code> (<code>https://' + esc(accepted.siteId) + '.web.app</code>).'
+          : accepted.projectId
+            ? ' targeting <code>' + esc(accepted.projectId) + '</code> / site <code>' + esc(accepted.siteId) + '</code>.'
+            : '.') +
+      '</p>' +
+      '<p>Kriya created the workspace folder with <code>app.json</code> and notified the assistant in chat.</p>' +
       '</div>'
     : '';
 
@@ -808,16 +1055,96 @@ function renderProposal() {
     });
   });
 
+  const btnExist = card.querySelector('[data-act="project-mode-existing"]');
+  if (btnExist) btnExist.addEventListener('click', () => { projectMode = 'existing'; accepted = null; renderProposal(); });
+  const btnCreate = card.querySelector('[data-act="project-mode-create"]');
+  if (btnCreate) btnCreate.addEventListener('click', () => { projectMode = 'create'; accepted = null; renderProposal(); });
+
+  const pSel = card.querySelector('#wiz-project-select');
+  if (pSel) {
+    pSel.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val !== '__custom__') {
+        projectId = val;
+        siteMode = 'existing-site';
+        siteId = defaultExistingSite(projectId);
+        renderProposal();
+      }
+    });
+  }
   const pInp = card.querySelector('#wiz-project');
-  if (pInp) pInp.addEventListener('input', (e) => { projectId = e.target.value.trim(); });
+  if (pInp) {
+    pInp.addEventListener('input', (e) => {
+      const prevProj = projectId;
+      projectId = e.target.value.trim();
+      if (siteMode === 'existing-site' && (!siteId || siteId === prevProj)) {
+        siteId = defaultExistingSite(projectId);
+        const sInpEl = card.querySelector('#wiz-site');
+        if (sInpEl) sInpEl.value = siteId;
+      }
+    });
+  }
+  const sSel = card.querySelector('#wiz-site-select');
+  if (sSel) {
+    sSel.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === '__create__') {
+        siteMode = 'create-site';
+        siteId = BOOT.appId;
+      } else {
+        siteMode = 'existing-site';
+        siteId = val;
+      }
+      renderProposal();
+    });
+  }
   const sInp = card.querySelector('#wiz-site');
   if (sInp) sInp.addEventListener('input', (e) => { siteId = e.target.value.trim(); });
+
+  const refreshPreview = () => {
+    const pv = card.querySelector('#wiz-prov-preview');
+    if (pv) pv.innerHTML = buildProvisionPreviewHtml(chosen);
+  };
+  const npInp = card.querySelector('#wiz-new-project');
+  if (npInp) {
+    npInp.addEventListener('input', (e) => {
+      newProjectId = e.target.value.trim().toLowerCase();
+      if (!newSiteTouched) {
+        newSiteId = newProjectId;
+        const nsEl = card.querySelector('#wiz-new-site');
+        if (nsEl) nsEl.value = newSiteId;
+      }
+      refreshPreview();
+    });
+  }
+  const ndInp = card.querySelector('#wiz-new-display-name');
+  if (ndInp) ndInp.addEventListener('input', (e) => { newDisplayName = e.target.value.trim(); refreshPreview(); });
+  const nsInp = card.querySelector('#wiz-new-site');
+  if (nsInp) nsInp.addEventListener('input', (e) => { newSiteTouched = true; newSiteId = e.target.value.trim().toLowerCase(); refreshPreview(); });
+  const regSel = card.querySelector('#wiz-firestore-region');
+  if (regSel) regSel.addEventListener('change', (e) => { firestoreLocation = e.target.value; refreshPreview(); });
+  const chkWeb = card.querySelector('#wiz-opt-webapp');
+  if (chkWeb) chkWeb.addEventListener('change', (e) => { optCreateWebApp = e.target.checked; refreshPreview(); });
+  const chkFs = card.querySelector('#wiz-opt-firestore');
+  if (chkFs) chkFs.addEventListener('change', (e) => { optEnableFirestore = e.target.checked; refreshPreview(); });
+  const chkAuth = card.querySelector('#wiz-opt-auth');
+  if (chkAuth) chkAuth.addEventListener('change', (e) => { optEnableAuth = e.target.checked; refreshPreview(); });
 
   const acceptBtn = card.querySelector('[data-act="wizard-accept"]');
   if (acceptBtn) {
     acceptBtn.addEventListener('click', async () => {
       if (chosen.status !== 'ready') return;
       acceptBtn.disabled = true;
+      const isCreate = chosen.publishable && projectMode === 'create';
+      const finalProjectId = chosen.publishable ? (isCreate ? (newProjectId || defaultNewProjectId(BOOT.appId)) : projectId) : '';
+      const finalSiteId = chosen.publishable
+        ? (isCreate ? (newSiteId || finalProjectId) : (siteId || defaultExistingSite(finalProjectId)))
+        : '';
+      const createSiteFlag = chosen.publishable && (isCreate || siteMode === 'create-site');
+      const finalEnableFs = isCreate ? useFs : false;
+      const finalEnableAuth = isCreate ? useAuth : false;
+      const finalCreateWebApp = isCreate ? optCreateWebApp : false;
+      const finalAuthProviders = finalEnableAuth ? ['google'] : [];
       const payload = {
         kind: 'app-wizard',
         phase: 'accepted',
@@ -827,18 +1154,35 @@ function renderProposal() {
         proposedStack: prop.recommended.id,
         chosenStack: chosen.id,
         pwa: showPwaFeature,
-        projectId: chosen.publishable ? projectId : '',
-        siteId: chosen.publishable ? (siteId || BOOT.appId) : '',
+        projectMode: chosen.publishable ? projectMode : 'existing',
+        projectId: finalProjectId,
+        displayName: isCreate ? (newDisplayName || BOOT.title) : BOOT.title,
+        siteId: finalSiteId,
+        createSite: createSiteFlag,
+        enableFirestore: finalEnableFs,
+        firestoreLocation: firestoreLocation,
+        createWebApp: finalCreateWebApp,
+        enableAuth: finalEnableAuth,
+        authProviders: finalAuthProviders,
         acceptedAt: new Date().toISOString(),
       };
       accepted = payload;
       try {
         if (window.UPA) {
           await window.UPA.setState(payload);
-          const msg = 'App setup accepted for "' + BOOT.title + '" (app_id: ' + BOOT.appId + '): ' + chosen.name +
+          let msg = 'App setup accepted for "' + BOOT.title + '" (app_id: ' + BOOT.appId + '): ' + chosen.name +
             (chosen.publishable ? ' [' + (chosen.tier || 'T1') + ', publishable]' : ' [local, no publish panel]') +
-            (showPwaFeature ? ' — installable (PWA) + works offline (include manifest.webmanifest + service worker sw.js)' : '') +
-            '. Proceed to build it.';
+            (showPwaFeature ? ' — installable (PWA) + works offline (include manifest.webmanifest + service worker sw.js)' : '');
+          if (isCreate) {
+            msg += '. User chose to CREATE a new Firebase project "' + finalProjectId + '" (display_name: "' + (newDisplayName || BOOT.title) + '", site_id: "' + finalSiteId + '"' +
+              (finalEnableFs ? ', Firestore in ' + firestoreLocation : '') +
+              (finalEnableAuth ? ', Auth: Google Sign-In' : '') +
+              '). Call publish_create_project to get approval and provision the project/resources first, then build using the returned webConfig, run publish_plan → publish_preview → publish_deploy, and return https://' + finalSiteId + '.web.app.';
+          } else if (createSiteFlag && finalProjectId) {
+            msg += '. Target existing Firebase project "' + finalProjectId + '" and create new Hosting site "' + finalSiteId + '". Proceed to build and publish.';
+          } else {
+            msg += '. Proceed to build it.';
+          }
           await window.UPA.send(msg, { data: payload }).catch(() => {});
         }
       } catch (err) {
@@ -860,8 +1204,16 @@ if (window.UPA) {
     if (st && st.phase === 'accepted' && st.chosenStack) {
       if (st.answers) answers = { ...answers, ...st.answers };
       overrideStackId = st.chosenStack;
-      if (typeof st.projectId === 'string') projectId = st.projectId;
-      if (typeof st.siteId === 'string') siteId = st.siteId;
+      if (st.projectMode === 'create' || st.projectMode === 'existing') projectMode = st.projectMode;
+      if (typeof st.projectId === 'string') {
+        if (projectMode === 'create') newProjectId = st.projectId;
+        else projectId = st.projectId;
+      }
+      if (typeof st.siteId === 'string') {
+        if (projectMode === 'create') newSiteId = st.siteId;
+        else siteId = st.siteId;
+      }
+      if (typeof st.firestoreLocation === 'string') firestoreLocation = st.firestoreLocation;
       accepted = st;
       renderAll();
     }

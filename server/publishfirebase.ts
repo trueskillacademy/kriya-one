@@ -17,7 +17,16 @@ import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
 // T2 security rules deploys use Firebase Rules REST API v1, gated by checkFirestoreRules().
 // Local dry-runs use `firebase emulators:start --only hosting` in an isolated temp folder and always shut down cleanly.
 
-export type PublishFirebaseErrorCode = 'SITE_NOT_FOUND' | 'SITE_ID_TAKEN';
+export type PublishFirebaseErrorCode =
+  | 'SITE_NOT_FOUND'
+  | 'SITE_ID_TAKEN'
+  | 'PROJECT_ID_TAKEN'
+  | 'SERVICE_ACCOUNT_ONLY'
+  | 'TOS_REQUIRED'
+  | 'QUOTA_EXCEEDED'
+  | 'PERMISSION_DENIED'
+  | 'OPERATION_FAILED'
+  | 'OPERATION_TIMEOUT';
 
 export class PublishFirebaseError extends Error {
   status: number;
@@ -25,10 +34,25 @@ export class PublishFirebaseError extends Error {
   siteId?: string;
   projectId?: string;
   suggestedSiteIds?: string[];
+  suggestions?: string[];
+  consoleUrl?: string;
+  httpStatus?: number;
+  gcpStatus?: string;
+  partialProgress?: Record<string, boolean>;
   constructor(
     message: string,
     status = 400,
-    extra?: { code?: PublishFirebaseErrorCode; siteId?: string; projectId?: string; suggestedSiteIds?: string[] },
+    extra?: {
+      code?: PublishFirebaseErrorCode;
+      siteId?: string;
+      projectId?: string;
+      suggestedSiteIds?: string[];
+      suggestions?: string[];
+      consoleUrl?: string;
+      httpStatus?: number;
+      gcpStatus?: string;
+      partialProgress?: Record<string, boolean>;
+    },
   ) {
     super(message);
     this.status = status;
@@ -36,6 +60,11 @@ export class PublishFirebaseError extends Error {
     if (extra?.siteId) this.siteId = extra.siteId;
     if (extra?.projectId) this.projectId = extra.projectId;
     if (extra?.suggestedSiteIds) this.suggestedSiteIds = extra.suggestedSiteIds;
+    if (extra?.suggestions) this.suggestions = extra.suggestions;
+    if (extra?.consoleUrl) this.consoleUrl = extra.consoleUrl;
+    if (extra?.httpStatus !== undefined) this.httpStatus = extra.httpStatus;
+    if (extra?.gcpStatus) this.gcpStatus = extra.gcpStatus;
+    if (extra?.partialProgress) this.partialProgress = extra.partialProgress;
   }
 }
 
@@ -44,6 +73,10 @@ export interface ApiBases {
   rules: string;
   firebase: string;
   oauth: string;
+  cloudresourcemanager: string;
+  serviceusage: string;
+  firestore: string;
+  identitytoolkit: string;
 }
 
 export const DEFAULT_API_BASES: ApiBases = {
@@ -51,6 +84,10 @@ export const DEFAULT_API_BASES: ApiBases = {
   rules: 'https://firebaserules.googleapis.com',
   firebase: 'https://firebase.googleapis.com',
   oauth: 'https://oauth2.googleapis.com/token',
+  cloudresourcemanager: 'https://cloudresourcemanager.googleapis.com',
+  serviceusage: 'https://serviceusage.googleapis.com',
+  firestore: 'https://firestore.googleapis.com',
+  identitytoolkit: 'https://identitytoolkit.googleapis.com',
 };
 
 const OAUTH_SCOPES = [
@@ -337,7 +374,8 @@ export async function refreshOAuthToken(refreshToken: string, opts: { oauthUrl?:
 
 // ---------------------------------------------------------------- Service Account JWT OAuth2 (zero external deps)
 
-const PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,30}$/;
+// GCP project IDs: 6-30 lowercase letters, digits, or hyphens; starts with a letter, ends with a letter or digit.
+const PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const SITE_ID_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const CHANNEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,35}$/;
 
@@ -349,6 +387,27 @@ export function validSiteId(id: string): boolean {
 }
 export function validChannelId(id: string): boolean {
   return CHANNEL_ID_RE.test(id) && id.toLowerCase() !== 'live';
+}
+
+/** Generate clean, valid GCP / Firebase project ID suggestions (6-30 chars, starts with letter, ends with letter/digit). */
+export function suggestFreeProjectIds(baseProjectId: string, count = 3): string[] {
+  let cleanBase = String(baseProjectId || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!/^[a-z]/.test(cleanBase)) cleanBase = `app-${cleanBase || 'proj'}`;
+  cleanBase = cleanBase.slice(0, 24).replace(/-+$/g, '') || 'my-app';
+  const out: string[] = [];
+  const push = (cand: string) => {
+    const trimmed = cand.replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/g, '');
+    if (trimmed !== baseProjectId && validProjectId(trimmed) && !out.includes(trimmed)) out.push(trimmed);
+  };
+  while (out.length < count) {
+    const rand = crypto.randomBytes(2).toString('hex');
+    push(`${cleanBase}-${rand}`);
+  }
+  return out.slice(0, count);
 }
 
 /** Validate a pasted/uploaded Google Cloud Service Account JSON key. */
@@ -481,7 +540,12 @@ async function apiReq(
   }
   if (!res.ok) {
     const msg = parsed?.error?.message || parsed?.message || `HTTP ${res.status}`;
-    const err = new PublishFirebaseError(`Firebase API error (${res.status}): ${msg}`, res.status === 401 || res.status === 403 ? res.status : 502);
+    const gcpStatus = typeof parsed?.error?.status === 'string' ? parsed.error.status : undefined;
+    const err = new PublishFirebaseError(
+      `Firebase API error (${res.status}): ${msg}`,
+      res.status === 401 || res.status === 403 ? res.status : 502,
+      { httpStatus: res.status, gcpStatus },
+    );
     throw err;
   }
   return parsed;
@@ -604,6 +668,560 @@ export async function createHostingSite(opts: {
     }
     throw e;
   }
+}
+
+// ---------------------------------------------------------------- PUB-PROJ1: End-to-End Firebase Project & Resource Provisioning
+
+export const FIREBASE_CONSOLE_URL = 'https://console.firebase.google.com/';
+export const FIRESTORE_LOCATIONS = [
+  { id: 'asia-south1', label: 'Mumbai (asia-south1)' },
+  { id: 'asia-southeast1', label: 'Singapore (asia-southeast1)' },
+  { id: 'us-central1', label: 'Iowa, US (us-central1)' },
+  { id: 'us-east1', label: 'South Carolina, US (us-east1)' },
+  { id: 'europe-west1', label: 'Belgium, EU (europe-west1)' },
+] as const;
+
+const TOS_RE = /terms of service|accept.*terms|\btos\b|terms_not_accepted|firebase terms/i;
+const QUOTA_RE = /quota|project limit|limit exceeded|too many projects|billing.*quota|exceeded.*projects/i;
+const ALREADY_EXISTS_RE = /already exists|already_exists|already has firebase|already initialized|in use|requested entity already exists/i;
+const LOCATION_ID_RE = /^[a-z][a-z0-9-]{2,31}$/;
+
+const LRO_BACKOFF_MS = [20, 40, 80, 150, 300, 600, 1000];
+
+function classifyProvisionError(
+  err: unknown,
+  opts: {
+    projectId: string;
+    context: string;
+    treatConflictAsTaken?: boolean;
+    partialProgress?: Record<string, boolean>;
+  },
+): PublishFirebaseError {
+  const fbErr = err instanceof PublishFirebaseError ? err : null;
+  const msg = fbErr?.message || (err as Error)?.message || String(err);
+  const httpStatus = fbErr?.httpStatus ?? fbErr?.status ?? 502;
+  const gcpStatus = (fbErr?.gcpStatus || '').toUpperCase();
+  const extraBase = { projectId: opts.projectId, ...(opts.partialProgress ? { partialProgress: opts.partialProgress } : {}) };
+
+  if (fbErr?.code && fbErr.code !== 'OPERATION_FAILED') {
+    if (opts.partialProgress && !fbErr.partialProgress) fbErr.partialProgress = opts.partialProgress;
+    return fbErr;
+  }
+  if (opts.treatConflictAsTaken && (httpStatus === 409 || gcpStatus === 'ALREADY_EXISTS' || ALREADY_EXISTS_RE.test(msg))) {
+    const suggestions = suggestFreeProjectIds(opts.projectId);
+    return new PublishFirebaseError(
+      `Project ID "${opts.projectId}" is already taken globally in Google Cloud / Firebase. Try one of: ${suggestions.join(', ')}.`,
+      409,
+      { ...extraBase, code: 'PROJECT_ID_TAKEN', suggestions },
+    );
+  }
+  if (TOS_RE.test(msg)) {
+    return new PublishFirebaseError(
+      `Google Cloud / Firebase Terms of Service must be accepted once before creating projects via API. Open ${FIREBASE_CONSOLE_URL} in your browser, accept the terms, and retry — Kriya will resume automatically.`,
+      412,
+      { ...extraBase, code: 'TOS_REQUIRED', consoleUrl: FIREBASE_CONSOLE_URL },
+    );
+  }
+  if (httpStatus === 429 || gcpStatus === 'RESOURCE_EXHAUSTED' || QUOTA_RE.test(msg)) {
+    return new PublishFirebaseError(
+      `Google Cloud / Firebase project quota reached while ${opts.context}: ${msg}. Delete an unused project or request a quota increase in Google Cloud Console.`,
+      429,
+      { ...extraBase, code: 'QUOTA_EXCEEDED' },
+    );
+  }
+  if (httpStatus === 403 || gcpStatus === 'PERMISSION_DENIED') {
+    return new PublishFirebaseError(
+      `Permission denied while ${opts.context} for "${opts.projectId}": ${msg}. Make sure you are signed in with a Google OAuth account that can create projects (and check organization policies if using Google Workspace).`,
+      403,
+      { ...extraBase, code: 'PERMISSION_DENIED' },
+    );
+  }
+  return new PublishFirebaseError(
+    `Failed while ${opts.context} for "${opts.projectId}": ${msg}`,
+    fbErr?.status ?? 502,
+    { ...extraBase, code: 'OPERATION_FAILED', httpStatus, gcpStatus: gcpStatus || undefined },
+  );
+}
+
+/** Poll a Google Cloud / Firebase Long-Running Operation (`op.name`) until `done: true`. */
+async function pollOperation(opts: {
+  baseUrl: string;
+  version: string;
+  op: any;
+  token: string;
+  projectId: string;
+  context: string;
+  treatConflictAsTaken?: boolean;
+  partialProgress?: Record<string, boolean>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+  maxWaitMs?: number;
+}): Promise<any> {
+  let cur = opts.op;
+  const deadline = Date.now() + (opts.maxWaitMs ?? 120_000);
+  let attempt = 0;
+
+  while (cur && !cur.done && typeof cur.name === 'string' && cur.name) {
+    if (Date.now() >= deadline) {
+      throw new PublishFirebaseError(
+        `Timed out waiting for Google Cloud operation (${opts.context}) on "${opts.projectId}". Re-run to resume idempotently.`,
+        504,
+        { code: 'OPERATION_TIMEOUT', projectId: opts.projectId, ...(opts.partialProgress ? { partialProgress: opts.partialProgress } : {}) },
+      );
+    }
+    const waitMs = opts.pollIntervalMs ?? LRO_BACKOFF_MS[Math.min(attempt, LRO_BACKOFF_MS.length - 1)]!;
+    attempt += 1;
+    await sleep(waitMs);
+    const opPath = cur.name.replace(/^\/+/, '');
+    const pollUrl = `${opts.baseUrl.replace(/\/+$/, '')}/${opts.version}/${opPath}`;
+    try {
+      cur = await apiReq(pollUrl, opts.token, { method: 'GET', fetchImpl: opts.fetchImpl });
+    } catch (e) {
+      throw classifyProvisionError(e, {
+        projectId: opts.projectId,
+        context: opts.context,
+        treatConflictAsTaken: opts.treatConflictAsTaken,
+        partialProgress: opts.partialProgress,
+      });
+    }
+  }
+
+  if (cur?.error) {
+    const codeNum = typeof cur.error.code === 'number' ? cur.error.code : 500;
+    const statusStr = typeof cur.error.status === 'string' ? cur.error.status : undefined;
+    // gRPC error codes: 6=ALREADY_EXISTS, 7=PERMISSION_DENIED, 8=RESOURCE_EXHAUSTED, 9=FAILED_PRECONDITION
+    const mappedHttp = codeNum === 6 ? 409 : codeNum === 7 ? 403 : codeNum === 8 ? 429 : codeNum === 9 ? 412 : codeNum >= 400 ? codeNum : 502;
+    const rawErr = new PublishFirebaseError(String(cur.error.message || 'Operation failed'), mappedHttp, {
+      httpStatus: mappedHttp,
+      gcpStatus: statusStr || (codeNum === 6 ? 'ALREADY_EXISTS' : codeNum === 7 ? 'PERMISSION_DENIED' : codeNum === 8 ? 'RESOURCE_EXHAUSTED' : undefined),
+    });
+    throw classifyProvisionError(rawErr, {
+      projectId: opts.projectId,
+      context: opts.context,
+      treatConflictAsTaken: opts.treatConflictAsTaken,
+      partialProgress: opts.partialProgress,
+    });
+  }
+  return cur;
+}
+
+export interface CreateFirebaseProjectResult {
+  projectId: string;
+  displayName: string;
+  projectNumber?: string;
+  projectCreated: boolean;
+  firebaseAdded: boolean;
+}
+
+/**
+ * Create a new GCP project (`cloudresourcemanager/v3/projects`) and add Firebase (`firebase/v1beta1/projects/{id}:addFirebase`).
+ * Polls both LROs until `done: true`.
+ * - Invalid projectId → 400 PublishFirebaseError
+ * - Globally taken (409 / ALREADY_EXISTS) → 409 PublishFirebaseError (`code: 'PROJECT_ID_TAKEN'`, `suggestions`)
+ * - Terms of service / quota / permission errors → typed PublishFirebaseError (`TOS_REQUIRED`, `QUOTA_EXCEEDED`, `PERMISSION_DENIED`)
+ * - Idempotent resume: when `reuseIfOwned: true`, reuses an already-created accessible project and handles already-Firebase cleanly.
+ */
+export async function createFirebaseProject(opts: {
+  token: string;
+  projectId: string;
+  displayName?: string;
+  parent?: string;
+  reuseIfOwned?: boolean;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}): Promise<CreateFirebaseProjectResult> {
+  const { token, projectId, fetchImpl, pollIntervalMs } = opts;
+  if (!validProjectId(projectId)) {
+    throw new PublishFirebaseError(
+      `Invalid Firebase project ID "${projectId}": use 6–30 lowercase letters, digits, or hyphens, starting with a letter and ending with a letter or digit.`,
+      400,
+    );
+  }
+  const displayName = String(opts.displayName || projectId).trim().slice(0, 30) || projectId;
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+
+  let projectCreated = false;
+  let projectNumber: string | undefined;
+
+  // Step 1: Create GCP project via Cloud Resource Manager v3
+  try {
+    const createBody: Record<string, unknown> = {
+      projectId,
+      displayName,
+      ...(opts.parent ? { parent: opts.parent } : {}),
+    };
+    const op = await apiReq(`${b.cloudresourcemanager}/v3/projects`, token, {
+      method: 'POST',
+      body: createBody,
+      fetchImpl,
+    });
+    const doneOp = await pollOperation({
+      baseUrl: b.cloudresourcemanager,
+      version: 'v3',
+      op,
+      token,
+      projectId,
+      context: 'creating GCP project',
+      treatConflictAsTaken: true,
+      fetchImpl,
+      pollIntervalMs,
+    });
+    projectCreated = true;
+    const resp = doneOp?.response ?? doneOp;
+    if (typeof resp?.name === 'string' && resp.name.startsWith('projects/')) {
+      projectNumber = resp.name.split('/').pop();
+    }
+  } catch (e) {
+    const classified = classifyProvisionError(e, {
+      projectId,
+      context: 'creating GCP project',
+      treatConflictAsTaken: true,
+    });
+    if (classified.code === 'PROJECT_ID_TAKEN' && opts.reuseIfOwned) {
+      // Idempotent resume: verify caller owns this active project before continuing to :addFirebase
+      try {
+        const existing = await apiReq(`${b.cloudresourcemanager}/v3/projects/${encodeURIComponent(projectId)}`, token, {
+          method: 'GET',
+          fetchImpl,
+        });
+        if (existing && existing.state !== 'DELETE_REQUESTED') {
+          projectCreated = false;
+          if (typeof existing.name === 'string' && existing.name.startsWith('projects/')) {
+            projectNumber = existing.name.split('/').pop();
+          }
+        } else {
+          throw classified;
+        }
+      } catch {
+        throw classified;
+      }
+    } else {
+      throw classified;
+    }
+  }
+
+  // Step 2: Add Firebase to the GCP project (`:addFirebase` + LRO poll; idempotent if already Firebase)
+  let firebaseAdded = false;
+  try {
+    const op = await apiReq(`${b.firebase}/v1beta1/projects/${encodeURIComponent(projectId)}:addFirebase`, token, {
+      method: 'POST',
+      body: {},
+      fetchImpl,
+    });
+    const doneOp = await pollOperation({
+      baseUrl: b.firebase,
+      version: 'v1beta1',
+      op,
+      token,
+      projectId,
+      context: 'enabling Firebase on project',
+      partialProgress: { projectCreated: true, firebaseAdded: false },
+      fetchImpl,
+      pollIntervalMs,
+    });
+    firebaseAdded = true;
+    const resp = doneOp?.response ?? doneOp;
+    if (!projectNumber && resp?.projectNumber) projectNumber = String(resp.projectNumber);
+  } catch (e) {
+    const fbErr = e instanceof PublishFirebaseError ? e : null;
+    const httpStatus = fbErr?.httpStatus ?? fbErr?.status ?? 0;
+    const gcpStatus = (fbErr?.gcpStatus || '').toUpperCase();
+    const msg = fbErr?.message || (e as Error)?.message || '';
+    if (httpStatus === 409 || gcpStatus === 'ALREADY_EXISTS' || ALREADY_EXISTS_RE.test(msg)) {
+      firebaseAdded = false;
+    } else {
+      throw classifyProvisionError(e, {
+        projectId,
+        context: 'enabling Firebase on project',
+        partialProgress: { projectCreated: true, firebaseAdded: false },
+      });
+    }
+  }
+
+  return { projectId, displayName, projectNumber, projectCreated, firebaseAdded };
+}
+
+export interface FirebaseWebConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+}
+
+export interface CreateWebAppResult {
+  appId: string;
+  displayName: string;
+  created: boolean;
+  config: FirebaseWebConfig;
+}
+
+/**
+ * Ensure a Firebase Web App exists for `projectId` (reusing an existing app with matching `displayName` idempotently)
+ * and return its public Firebase Web SDK config (`apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, `appId`).
+ */
+export async function createWebAppAndConfig(opts: {
+  token: string;
+  projectId: string;
+  displayName: string;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}): Promise<CreateWebAppResult> {
+  const { token, projectId, fetchImpl, pollIntervalMs } = opts;
+  if (!validProjectId(projectId)) throw new PublishFirebaseError(`Invalid Firebase project ID "${projectId}".`, 400);
+  const displayName = String(opts.displayName || projectId).trim().slice(0, 64) || projectId;
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+
+  let appId = '';
+  let created = false;
+
+  // Idempotent lookup: reuse matching web app by displayName if already present
+  const listed = await apiReq(`${b.firebase}/v1beta1/projects/${encodeURIComponent(projectId)}/webApps`, token, {
+    method: 'GET',
+    fetchImpl,
+  });
+  const apps: any[] = Array.isArray(listed?.apps) ? listed.apps : [];
+  const match = apps.find((a) => String(a.displayName || '').trim().toLowerCase() === displayName.toLowerCase());
+  if (match?.appId) {
+    appId = String(match.appId);
+    created = false;
+  } else {
+    const op = await apiReq(`${b.firebase}/v1beta1/projects/${encodeURIComponent(projectId)}/webApps`, token, {
+      method: 'POST',
+      body: { displayName },
+      fetchImpl,
+    });
+    const doneOp = await pollOperation({
+      baseUrl: b.firebase,
+      version: 'v1beta1',
+      op,
+      token,
+      projectId,
+      context: 'creating Firebase Web App',
+      fetchImpl,
+      pollIntervalMs,
+    });
+    const resp = doneOp?.response ?? doneOp;
+    appId = String(resp?.appId || resp?.name?.split('/').pop() || '');
+    if (!appId) {
+      const reListed = await apiReq(`${b.firebase}/v1beta1/projects/${encodeURIComponent(projectId)}/webApps`, token, {
+        method: 'GET',
+        fetchImpl,
+      });
+      const found = (Array.isArray(reListed?.apps) ? reListed.apps : []).find(
+        (a: any) => String(a.displayName || '').trim().toLowerCase() === displayName.toLowerCase(),
+      );
+      appId = String(found?.appId || '');
+    }
+    if (!appId) throw new PublishFirebaseError('Firebase did not return a Web App ID.', 502);
+    created = true;
+  }
+
+  const rawCfg = await apiReq(
+    `${b.firebase}/v1beta1/projects/${encodeURIComponent(projectId)}/webApps/${encodeURIComponent(appId)}/config`,
+    token,
+    { method: 'GET', fetchImpl },
+  );
+  // Strictly return only public Firebase Web SDK config keys (never tokens or secrets)
+  const config: FirebaseWebConfig = {
+    apiKey: String(rawCfg.apiKey || ''),
+    authDomain: String(rawCfg.authDomain || `${projectId}.firebaseapp.com`),
+    projectId: String(rawCfg.projectId || projectId),
+    storageBucket: String(rawCfg.storageBucket || `${projectId}.firebasestorage.app`),
+    messagingSenderId: String(rawCfg.messagingSenderId || ''),
+    appId: String(rawCfg.appId || appId),
+  };
+  return { appId, displayName, created, config };
+}
+
+async function enableGoogleApi(opts: {
+  token: string;
+  projectId: string;
+  service: string;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}): Promise<void> {
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+  const op = await apiReq(
+    `${b.serviceusage}/v1/projects/${encodeURIComponent(opts.projectId)}/services/${encodeURIComponent(opts.service)}:enable`,
+    opts.token,
+    { method: 'POST', body: {}, fetchImpl: opts.fetchImpl },
+  );
+  if (op && !op.done && typeof op.name === 'string' && op.name) {
+    await pollOperation({
+      baseUrl: b.serviceusage,
+      version: 'v1',
+      op,
+      token: opts.token,
+      projectId: opts.projectId,
+      context: `enabling ${opts.service}`,
+      fetchImpl: opts.fetchImpl,
+      pollIntervalMs: opts.pollIntervalMs,
+    });
+  }
+}
+
+export interface EnsureFirestoreResult {
+  name: string;
+  locationId: string;
+  type: string;
+  created: boolean;
+}
+
+/**
+ * Enable `firestore.googleapis.com` and ensure the `(default)` Cloud Firestore database exists in `FIRESTORE_NATIVE` mode.
+ * Idempotent: returns `created: false` if `(default)` already exists.
+ */
+export async function ensureFirestoreDatabase(opts: {
+  token: string;
+  projectId: string;
+  locationId?: string;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}): Promise<EnsureFirestoreResult> {
+  const { token, projectId, fetchImpl, pollIntervalMs } = opts;
+  const locationId = String(opts.locationId || 'asia-south1').trim().toLowerCase();
+  if (!validProjectId(projectId)) throw new PublishFirebaseError(`Invalid Firebase project ID "${projectId}".`, 400);
+  if (!LOCATION_ID_RE.test(locationId)) throw new PublishFirebaseError(`Invalid Firestore locationId "${locationId}".`, 400);
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+
+  await enableGoogleApi({ token, projectId, service: 'firestore.googleapis.com', bases: opts.bases, fetchImpl, pollIntervalMs });
+
+  const dbPath = `projects/${encodeURIComponent(projectId)}/databases/(default)`;
+  try {
+    const existing = await apiReq(`${b.firestore}/v1/${dbPath}`, token, { method: 'GET', fetchImpl });
+    return {
+      name: String(existing.name || `projects/${projectId}/databases/(default)`),
+      locationId: String(existing.locationId || locationId),
+      type: String(existing.type || 'FIRESTORE_NATIVE'),
+      created: false,
+    };
+  } catch (e) {
+    const fbErr = e instanceof PublishFirebaseError ? e : null;
+    const isNotFound = fbErr?.httpStatus === 404 || fbErr?.gcpStatus === 'NOT_FOUND' || (fbErr?.message.includes('(404)') ?? false);
+    if (!isNotFound) throw classifyProvisionError(e, { projectId, context: 'checking Firestore database' });
+  }
+
+  try {
+    const op = await apiReq(
+      `${b.firestore}/v1/projects/${encodeURIComponent(projectId)}/databases?databaseId=(default)`,
+      token,
+      { method: 'POST', body: { locationId, type: 'FIRESTORE_NATIVE' }, fetchImpl },
+    );
+    const doneOp = await pollOperation({
+      baseUrl: b.firestore,
+      version: 'v1',
+      op,
+      token,
+      projectId,
+      context: 'creating Firestore database',
+      fetchImpl,
+      pollIntervalMs,
+    });
+    const resp = doneOp?.response ?? doneOp;
+    return {
+      name: String(resp?.name || `projects/${projectId}/databases/(default)`),
+      locationId: String(resp?.locationId || locationId),
+      type: String(resp?.type || 'FIRESTORE_NATIVE'),
+      created: true,
+    };
+  } catch (e) {
+    const fbErr = e instanceof PublishFirebaseError ? e : null;
+    const isConflict = fbErr?.httpStatus === 409 || fbErr?.gcpStatus === 'ALREADY_EXISTS' || ALREADY_EXISTS_RE.test(fbErr?.message || '');
+    if (isConflict) {
+      return {
+        name: `projects/${projectId}/databases/(default)`,
+        locationId,
+        type: 'FIRESTORE_NATIVE',
+        created: false,
+      };
+    }
+    throw classifyProvisionError(e, { projectId, context: 'creating Firestore database' });
+  }
+}
+
+export type AuthProviderName = 'email' | 'password' | 'email-password' | 'anonymous' | 'google';
+
+export interface EnsureAuthResult {
+  initialized: boolean;
+  alreadyInitialized: boolean;
+  enabledProviders: string[];
+  manualSteps: string[];
+}
+
+/**
+ * Enable `identitytoolkit.googleapis.com`, initialize Firebase Auth (`:initializeAuth`, idempotent on 409),
+ * enable Email/Password or Anonymous sign-in via `PATCH .../config?updateMask=...`, and return a clear 1-click
+ * Console instruction in `manualSteps` when Google Sign-In is requested without blocking provisioning.
+ */
+export async function ensureAuthConfig(opts: {
+  token: string;
+  projectId: string;
+  providers?: AuthProviderName[];
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+  pollIntervalMs?: number;
+}): Promise<EnsureAuthResult> {
+  const { token, projectId, fetchImpl, pollIntervalMs } = opts;
+  if (!validProjectId(projectId)) throw new PublishFirebaseError(`Invalid Firebase project ID "${projectId}".`, 400);
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+  const wanted = new Set((opts.providers ?? []).map((p) => String(p).trim().toLowerCase()));
+
+  await enableGoogleApi({ token, projectId, service: 'identitytoolkit.googleapis.com', bases: opts.bases, fetchImpl, pollIntervalMs });
+
+  let alreadyInitialized = false;
+  try {
+    await apiReq(`${b.identitytoolkit}/v2/projects/${encodeURIComponent(projectId)}/identityPlatform:initializeAuth`, token, {
+      method: 'POST',
+      body: {},
+      fetchImpl,
+    });
+  } catch (e) {
+    const fbErr = e instanceof PublishFirebaseError ? e : null;
+    const isAlready = fbErr?.httpStatus === 409 || fbErr?.gcpStatus === 'ALREADY_EXISTS' || ALREADY_EXISTS_RE.test(fbErr?.message || '');
+    if (isAlready) {
+      alreadyInitialized = true;
+    } else {
+      throw classifyProvisionError(e, { projectId, context: 'initializing Firebase Authentication' });
+    }
+  }
+
+  const signIn: Record<string, unknown> = {};
+  const masks: string[] = [];
+  const enabledProviders: string[] = [];
+  const manualSteps: string[] = [];
+
+  if (wanted.has('email') || wanted.has('password') || wanted.has('email-password')) {
+    signIn.email = { enabled: true, passwordRequired: true };
+    masks.push('signIn.email');
+    enabledProviders.push('email');
+  }
+  if (wanted.has('anonymous')) {
+    signIn.anonymous = { enabled: true };
+    masks.push('signIn.anonymous');
+    enabledProviders.push('anonymous');
+  }
+
+  if (masks.length > 0) {
+    await apiReq(
+      `${b.identitytoolkit}/v2/projects/${encodeURIComponent(projectId)}/config?updateMask=${encodeURIComponent(masks.join(','))}`,
+      token,
+      { method: 'PATCH', body: { signIn }, fetchImpl },
+    );
+  }
+
+  if (wanted.has('google')) {
+    manualSteps.push(
+      `Enable Google Sign-In (1-click in Firebase Console): open https://console.firebase.google.com/project/${encodeURIComponent(projectId)}/authentication/providers, click Google, toggle Enable, pick your support email, and click Save (Google requires OAuth consent branding in Console once per project).`,
+    );
+  }
+
+  return { initialized: true, alreadyInitialized, enabledProviders, manualSteps };
 }
 
 /**

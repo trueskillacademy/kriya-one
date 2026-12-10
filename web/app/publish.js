@@ -98,9 +98,14 @@ function itemPublishPanel(item) {
   };
 
   const askAssistant = async () => {
-    const prompt = app.liveUrl
-      ? `Update and publish app "${app.title}" (app_id: ${app.id}) — run publish_plan, publish_preview, and ask my approval via publish_deploy.`
-      : `Put app "${app.title}" (app_id: ${app.id}) online — run publish_plan, publish_preview, and ask my approval via publish_deploy.`;
+    const needsProv = app.provisionIntent?.projectMode === 'create' && app.provisionIntent.status !== 'provisioned';
+    const prompt = needsProv
+      ? `Provision new Firebase project "${app.provisionIntent.projectId}" for "${app.title}" (app_id: ${app.id}) with publish_create_project, then run publish_plan, publish_preview, and ask my approval via publish_deploy.`
+      : app.lastPreviewError
+        ? `Fix the last preview error for "${app.title}" (app_id: ${app.id}: ${app.lastPreviewError.message}), then re-run publish_plan, publish_preview, and ask my approval via publish_deploy.`
+        : app.liveUrl
+          ? `Update and publish app "${app.title}" (app_id: ${app.id}) — run publish_plan, publish_preview, and ask my approval via publish_deploy.`
+          : `Put app "${app.title}" (app_id: ${app.id}) online — run publish_plan, publish_preview, and ask my approval via publish_deploy.`;
     try {
       await api(`/api/canvas/${item.id}/send`, { text: prompt });
       toast(`Asked assistant to publish “${app.title}”`);
@@ -186,6 +191,15 @@ function itemPublishPanel(item) {
       h('label', { class: 'small' }, h('span', { class: 'muted' }, 'Firebase project ID'), $proj),
       h('label', { class: 'small' }, h('span', { class: 'muted' }, 'Hosting site ID'), $site),
       h('button', { type: 'submit', 'data-act': 'app-pub-save' }, 'Save target')),
+
+    app.lastPreviewError
+      ? h('div', { class: 'app-pub-error small', 'data-app-preview-error': app.lastPreviewError.code || 'ERROR', role: 'alert' },
+          h('div', { class: 'app-pub-error-head' },
+            chip('Last preview failed', 'down'),
+            h('span', { class: 'muted' }, when(app.lastPreviewError.at))),
+          h('p', { class: 'app-pub-error-msg' }, app.lastPreviewError.message),
+          app.lastPreviewError.hint ? h('p', { class: 'app-pub-error-hint muted' }, `How to fix: ${app.lastPreviewError.hint}`) : null)
+      : null,
 
     h('dl', { class: 'app-pub-facts small' },
       h('dt', {}, 'URL'),
