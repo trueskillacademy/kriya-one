@@ -2,119 +2,109 @@
 
 ## Unreleased
 
-**0.4.17-dev.9** (dev build, 2026-12-09; not published). 0.4.17-dev.8 plus:
-**Commands can reach any website.** In Kriya One, what the assistant, its workers, canvas
-apps and the developer terminal run (curl, git, npm, pip, APIs, downloads) now connects to any host and any port; the
-network allow-list is gone, and so are Settings → Security & logins → Command jail → "Extra hosts commands may reach"
-and `state/jail-net.json`. Private/LAN addresses (10.x, 172.16/12, 192.168.x) stay reachable. Still refused, because they protect Kriya itself: cloud metadata addresses (169.254.169.254
-and the like), link-local addresses, Kriya's own ports, and another session's local test servers. Connections are still
-logged. The assistant's instructions say so.
+## 0.4.17 (2026-12-10)
 
-**0.4.17-dev.8** (dev build, 2026-12-09; not published). 0.4.17-dev.7 plus:
-**Firebase sign-in works out of the box**: the image now ships firebase-tools 15.38.1 (checksum-pinned, installed as
-root, so the assistant cannot change it) for Google link-and-code sign-in; the Accounts card says so plainly when it
-is missing. **Better "make an app" answers**: the app wizard understands "no sign-in", "just for me", "stored in the
-browser", "installable" and "works offline" (browser-only + PWA).
+Put apps online per app (New App Wizard + Firebase Hosting), sign in to GitHub for `git` and `gh` without exposing
+tokens (including host workers on your machines), a real-time Meeting Coach for any meeting, an owner Developer
+terminal with full key capture, native Antigravity and link-and-code engine sign-in on joined machines, one-click
+phone access, open internet reach for container commands, and hardened PATH/command-jail isolation.
 
-**0.4.17-dev.7** (dev build, 2026-12-09; not published). 0.4.17-dev.6 plus:
-**Security: nothing the assistant puts in its own folders runs as Kriya or as root** (SEC-PATH, there since 0.4.16).
-The image's PATH started with the assistant's `~/.local/bin` and `~/.npm-global/bin`, so a program it put there ran as
-root when the container started (the start script's own commands, the health check, `docker exec`) and as Kriya's
-server at the next start (`which`, `sudo`, even `node`). Now the image, the start script and the server look programs
-up in the system's folders only; the assistant's sessions keep their PATH, their own folders first. Git in the
-assistant's repositories (VS Code's diff, the code graph's file list) and Claude Code's version check run as the
-assistant, never as the server.
-**Sign in to GitHub with GitHub CLI** (GH2): nothing to set up: a code and **Open GitHub** (with a QR code), fewer
-permissions by default; **use the Developer terminal's `gh auth login`** for Kriya's workers too; and **host workers on
-your machines** get the sign-in through Kriya Host, asked for each push, never written there (needs the new Kriya Host).
-Its review made the sign-in refuse a git that has a credential helper of the command's own after Kriya's (git hands
-every helper the token after a push), give the token only to the system's own `gh`, and read the terminal's sign-in as
-the terminal's user.
-**The Terminal, the Agent console and VS Code get every key** (DEVTERM keys): Enter, Tab completion, Esc, F8 and the
-clicker no longer start the voice or switch tabs while you type there; an **Exit terminal keys** pill (or
-Ctrl+Shift+Esc, or a click outside) gives the keys back to Kriya.
+### Publishing & Canvas
 
-**0.4.17-dev.6** (dev build, 2026-12-09; not published). 0.4.17-dev.5 plus:
-**Put it online, per app** (PUB1): describe the app you want and the **New App Wizard** opens on the canvas: it reads
-the description, picks the data layer (browser storage; Firestore with Google sign-in, serverless; or Postgres), asks
-only what it couldn't tell, and proposes a stack with its cost and alternatives. Each app keeps its own choices and
-publish state (`app.json`) and gets its own **Publish / Status** panel on the canvas: plan → preview → an approval
-card naming the app, project, site and files → live on Firebase Hosting (or the local Hosting emulator) → status →
-rollback. Sign in to Firebase / Google Cloud once under **Settings → Accounts** (a link and a code, or a
-least-privilege service account).
-A security review of PUB1 tightened it before it shipped: the server never runs a `firebase` the assistant could have
-put on its PATH (only one root installed); a deploy uploads exactly the bytes that were checked and approved (read once,
-links never followed); the emulator serves only those, as the assistant's user; `app.json` is never written through a
-planted link; the credentials are sealed with the vault's key (kept apart from the data folder), the CLI's own token
-file is removed and the sign-in renews itself; a rollback only touches the site it was approved for; the Firestore rules
-check no longer lets `request.auth == null`, `|| 1 == 1`, always-true helpers, missing semicolons or open
-every-collection reads through.
-**Windows: `kriya-one https on|off|status`** in install.ps1, so the control app's phone on/off works there too.
+- **Put it online, per app**: describe the app you want and the **New App Wizard** opens on the canvas. It reads the
+  description (including negations, personal scope, browser-only, installable/PWA, and offline hints), picks the data
+  layer (browser storage, serverless Firestore with Google sign-in, or Postgres), asks only what it couldn't tell, and
+  proposes a stack with its cost and alternatives. Each app keeps its choices and publish state in `app.json` and gets
+  a **Publish / Status** panel on the canvas: plan → preview (with the local Hosting emulator, running as the
+  assistant's user and stopped cleanly) → approval card naming the app, project, site and files → live on Firebase
+  Hosting → status → rollback.
+- **Firebase / Google Cloud sign-in out of the box** (Settings → Accounts): sign in once with a link and a code or a
+  least-privilege service account. The container image now ships checksum-pinned, root-owned `firebase-tools` 15.38.1
+  (with `tar` 8.1.5) so sign-in and previews work immediately; deploys upload the exact approved bytes without
+  following symlinks, credentials are sealed with the separate vault key and renew automatically, rollbacks are bound
+  to the approved site, and Firestore rules checks block open or always-true rules.
+- The `canvas-app` skill keeps the one-off page vs. Kriya tool rule alongside the New App Wizard.
 
-**0.4.17-dev.5** (dev build, 2026-12-09; not published). 0.4.17-dev.4 plus:
-**Host workers: the guard limits files only** (host-open): no network setting any more, Docker always open (with
-Docker, workers can reach everything on the machine, including the hidden key files), `~` grantable, the key files
-named and always hidden (SSH/GPG, Claude Code's credentials, git sign-ins, Kriya's own, browsers, cloud, password
-stores); and the host test suite can no longer re-run itself from a child (the fork storm of 9 Dec).
-**Sign in to GitHub** (GH1, Settings → Accounts): a short code at github.com/login/device; the assistant's git and gh
-use it through `git-credential-kriya` without ever seeing it; Sign out revokes it.
-**⋯ → Agent console** (the old Terminal view, renamed) and a new **⋯ → Terminal** (DEVTERM): the owner's developer
-shell in the container, not jailed, after a one-screen warning; `apt install` goes through `upa-install` and is kept
-across updates.
-**Antigravity installs natively on joined machines, and Claude Code, Codex and Antigravity sign in there with a link
-and a code** (EN2/EN3), from Devices → Machines and from Settings → Accounts → AI engines on your machines.
-**Turn on phone access** (OD1, Settings → Devices → Open Kriya from other devices): Tailscale HTTPS and a QR code
-through Kriya Host on this computer, no Terminal; the assistant gives the real install command with this instance's
-own name; the installer asks before installing a second Kriya One under an unknown name and names an existing Kriya
-One that holds a port.
-A security review of EN3 and OD1 tightened them (a pasted code is never shown back, one sign-in per engine, sign-in
-links only from each engine's own site; phone access only via this computer's Kriya Host and a `*.ts.net` name; the
-installer's question defaults to no and prints the display name plainly; no unverified `reach.sh`). Machines need
-the new Kriya Host for the key-file list, native Antigravity, engine sign-in and phone access.
+### Accounts, GitHub & Engines
 
-**0.4.17-dev.4** (dev build, 2026-12-09; not published). 0.4.17-dev.3 plus **Meeting Coach, round 2** and the
-**narrowed `~/.claude` in the command jail**, the two paragraphs below; the master's instructions were trimmed a little
-so they stay under their size limit with the new skill listed.
+- **Sign in to GitHub with GitHub CLI** (Settings → Accounts): link-and-code sign-in with **Open GitHub** and a QR
+  code, fewer permissions by default, and an option to import a Developer terminal `gh auth login` session. The
+  assistant's `git` and `gh` use Kriya's sign-in through the credential broker without ever seeing the token: `gh auth
+  status` reports the brokered sign-in, while `gh auth token`/`login`/flag-traversal/proxy-CA exfiltration and
+  `gh api --verbose` are blocked, and `git` refuses user-added credential helpers after Kriya's.
+- **GitHub for host workers on joined machines**: host workers use the machine's own `~/.config/gh` login (granted
+  read-only by the host guard) when present, or fall back to Kriya's GitHub sign-in per push through Kriya Host
+  without writing tokens to disk (audited per request; requires the updated Kriya Host).
+- **Antigravity and engine sign-in on joined machines** (Settings → Devices → Machines and Settings → Accounts):
+  install Antigravity natively on joined machines, and sign in to Claude Code, Codex and Antigravity remotely with a
+  link and a code (one sign-in per engine, links verified against each engine's own domain, pasted codes never echoed).
 
-**Meeting Coach, round 2** (MC2, for 0.4.17-dev.4; not published). The coach is for **any meeting** (a sales pitch, a
-client meeting, an interview, a negotiation, a therapy session…): its brief, prompts, note draft, Settings copy and
-defaults no longer assume therapy; what the meeting is comes from the context pack. **Context packs are made in the
-chat**: tell the assistant about the meeting, it drafts the pack as one Markdown document on the canvas (a template:
-meeting type, your role and company, who you are meeting, goals, talking points and techniques, things to avoid,
-background), you change it together, and on your "freeze" it is saved (new verbs `coach_pack_list`, `coach_pack_get`,
-`coach_pack_save`, `coach_pack_delete`, which asks your approval; the built-in skill `meeting-coach-pack`); the Mac
-app's refresh then lists it. Settings → Meeting Coach → Context packs is now a read-only list (name, updated, id, the
-Markdown, Delete); packs made with the old form are shown in the Markdown form, and `GET /api/coach/packs` is unchanged.
-**Suggest now**: the Mac can ask for advice at once (`transcript.push` with `"now": true`, or `nudge.request` when it
-has no new lines), one turn in flight at a time. **Pause**: `session.pause` / `session.resume` (the sessionId is
-optional) keep a paused session from the 15-minute auto-stop, for up to 60 minutes. Details:
-docs/kriya-one/MEETING-COACH.md.
+### Meeting Coach
 
-**Command jail: `~/.claude` narrowed** (branch ws/0417-jail-claude, for 0.4.17-dev.4). The master's shell commands can
-now read and write its Claude Code memory and session data (`~/.claude/projects` with `memory/MEMORY.md`, `todos`,
-`plans`, shell snapshots), as Claude Code's own tools already could; on a local model the same for its `claude-local`.
-Still blocked, read and write: the sign-in (`.credentials.json`), `~/.claude.json` (the account and its MCP servers),
-`settings.json` and `settings.local.json`, `hooks/`, `plugins/`, `ide/` (connection tokens) and `backups/`; readable
-but never changed: `agents/`, `commands/`, `skills/` (they can carry hooks), `CLAUDE.md`, `rules/` and
-`output-styles/`. A refusal names which one and why. Workers keep `~/.claude` hidden as a whole (they keep no memory,
-DT3), so a worker can't write the master's memory or read its transcripts. Details: docs/kriya-one/COMMAND-JAIL.md.
+- **Meeting Coach for any meeting** (sales pitch, client meeting, interview, negotiation, therapy, and more): pair a
+  Mac app with a 6-digit code (Settings → Meeting Coach → Pair a Mac) to receive a scoped coach device token for
+  `/api/coach/ws`. During a session, the paired Mac streams de-identified transcript lines (with deduplicated
+  `push.ack`) and a long-running coach worker answers with up to 3 short nudges grounded in a context pack. Paired Macs
+  can be revoked immediately.
+- **Context packs drafted in chat**: describe the meeting and the assistant drafts a Markdown context pack on the
+  canvas (`meeting-coach-pack` skill; verbs `coach_pack_list`, `coach_pack_get`, `coach_pack_save`, and
+  approval-gated `coach_pack_delete`), which freezes on your confirmation. The paired Mac lists packs via
+  `GET /api/coach/packs` and starts sessions by pack name or ID; Settings → Meeting Coach → Context packs shows a
+  read-only list with each pack's ID and a Copy button.
+- **Suggest now & pause**: the Mac can request advice immediately (`transcript.push` with `now: true`, or
+  `nudge.request`), one turn in flight at a time, and pause/resume sessions (`session.pause` / `session.resume`) for
+  up to 60 minutes without hitting the 15-minute auto-stop. Details: `docs/kriya-one/MEETING-COACH.md`.
 
-**0.4.17-dev.3** (dev build, 2026-12-09; not published). 0.4.17-dev.2 plus a Meeting Coach fix: the Mac could only
-start a session with a context pack's internal id, which Kriya showed nowhere, so typing the pack's name failed with
-"context pack not found". Now the paired Mac can list the packs (`GET /api/coach/packs`, its coach device token only:
-ids, names and counts, never the documents), a session starts with the pack's name too (any case, when no other pack
-has it), a pack that isn't found is answered with the names of the packs there are, and Settings → Meeting Coach →
-Context packs shows each pack's id with a Copy button.
+### Developer Terminal & Devices
 
-**0.4.17-dev.2** (dev build, 2026-12-09; not published). 0.4.17-dev.1 plus the re-cut 0.4.16's security fix: VS Code in
-the browser carries **tar 8.1.5** (CVE-2026-140118, CVE-2026-140119; npm's own copy stays 7.5.24, see 0.4.16), and the
-LICENSES-IN-IMAGE rows for the Ubuntu updates of that build.
+- **⋯ → Terminal** (owner developer shell) and **⋯ → Agent console** (renamed from the previous Terminal view): after a
+  one-screen warning, open an unjailed developer shell in the container where `apt install` runs through `upa-install`
+  and persists across updates.
+- **Full keyboard capture in Terminal, Agent console and VS Code**: Enter, Tab completion, Esc, F8 and the clicker stay
+  inside those surfaces instead of triggering Kriya shortcuts or voice; click **Exit terminal keys**, press
+  `Ctrl+Shift+Esc`, or click outside to return shortcuts to Kriya.
+- **One-click phone access** (Settings → Devices → Open Kriya from other devices): turn on Tailscale HTTPS with a QR
+  code through Kriya Host on this computer without opening a terminal; Windows `install.ps1` adds
+  `kriya-one https on|off|status` so the control app's phone toggle works on Windows too.
 
-**0.4.17-dev.1** (dev build, 2026-12-08; not published). 0.4.16 plus the **Meeting Coach** (MC1): a Mac app pairs
-with a 6-digit code (Settings → Meeting Coach → Pair a Mac) and gets a coach device token that opens only
-`/api/coach/ws`; during a session it sends de-identified lines and a long-running coach worker answers with up to 3
-short nudges (what to ask, which technique), grounded in a **context pack** (Settings → Context packs). Paired Macs
-can be revoked at once; repeated pushes are acknowledged and ignored. Details: docs/kriya-one/MEETING-COACH.md.
+### Install & Host Guard
+
+- **Host workers: open guard, key files hidden**: the host guard limits files only (the network toggle is removed,
+  Docker is always reachable, `~` is grantable) while hiding named sensitive locations (SSH/GPG keys, Claude Code, git
+  and Kriya credentials, browsers, cloud configs, password stores; `~/.config/gh` is read-only). Update Kriya Host on
+  joined machines for the new guard rules, native Antigravity, engine sign-in and phone access.
+- **Safer multi-instance installs**: `install.sh` asks before installing a second Kriya One under an unknown name
+  (defaulting to no), prints the display name plainly, names any existing instance holding a requested port, and
+  provides the real install command with the active instance's name.
+
+### Security
+
+- **Nothing the assistant writes runs as root or as Kriya**: the container image, entrypoint, and server look up
+  programs strictly in system directories (never `~/.local/bin` or `~/.npm-global/bin`), while assistant sessions keep
+  their own PATH. Git in assistant repositories (VS Code diffs, code graph file lists) and Claude Code version checks
+  run as the assistant user, never as the server.
+- **Commands in Kriya One can reach any website**: curl, git, npm, pip, APIs and downloads inside the container now
+  connect to any host and port without maintaining an allow-list (`state/jail-net.json` and the "Extra hosts" setting
+  are removed). Private/LAN addresses stay reachable; cloud metadata addresses (`169.254.169.254` and equivalents),
+  link-local addresses, Kriya's own ports, and other sessions' local test servers remain blocked, and connections stay
+  logged.
+- **Command jail: `~/.claude` narrowed for the master**: the master's shell commands can read and write its Claude Code
+  memory and session data (`~/.claude/projects`, `todos`, `plans`, shell snapshots), while credentials
+  (`.credentials.json`), `~/.claude.json`, `settings*.json`, `hooks/`, `plugins/`, `ide/`, and `backups/` stay blocked
+  and `agents/`, `commands/`, `skills/`, `CLAUDE.md`, `rules/`, and `output-styles/` stay read-only. Workers keep
+  `~/.claude` hidden as a whole.
+- **Known security advisories not fixed yet**:
+  - **The image's own `npm` keeps `tar` 7.5.24**: CVE-2026-140118, CVE-2026-140119, and the other advisories fixed only
+    in `tar` 8 (CVE-2026-140229 to CVE-2026-140252; 19 High and 1 Medium) remain listed for npm's copy only. npm 11/12
+    still requires `tar` 7 (installing packages fails on `tar` 8); npm unpacks only checksum-verified packages from the
+    npm registry as the non-root assistant user, and these advisories are denial-of-service (out-of-memory), not code
+    execution. Both VS Code in the browser (`code-server`) and `firebase-tools` ship `tar` 8.1.5 with these fixed.
+  - **`firebase-tools` 15.38.1 transitive Medium advisories** (no High/Critical): `@opentelemetry/core` 1.30.1
+    (CVE-2026-54285), `glob` 10.5.0 (CVE-2026-118773, CVE-2026-144291), `minimatch` 9.0.9 (CVE-2026-118764,
+    CVE-2026-140006), and `uuid` 9.0.1 (CVE-2026-41907). Each requires an upstream major upgrade in `firebase-tools`;
+    Kriya One runs only `firebase login --no-localhost` as the server and the Hosting emulator as the assistant user.
+  - Ubuntu `linux-libc-dev` (kernel headers only; the container uses the host kernel) and Ubuntu `gh` 2.45.0, as in
+    earlier releases.
 
 ## 0.4.16 (2026-12-08)
 

@@ -10,6 +10,57 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.17 (2026-12-10)
+
+> Put apps online per app with Firebase Hosting, sign in to GitHub for git and gh without exposing tokens, get real-time Meeting Coach nudges for any meeting, open a Developer terminal with full key capture, and let container commands reach any website.
+
+### Workers & engines
+
+- **Put apps online, per app**: describe what you want and the **New App Wizard** opens on the canvas, picks the right
+  data layer (browser storage, serverless Firestore, or Postgres), and gives each app its own **Publish / Status** panel
+  (plan, local preview, approval card, live Firebase Hosting deploy, and rollback). Sign in to Firebase / Google Cloud
+  once under **Settings → Accounts** (the image now ships `firebase-tools` out of the box).
+- **Sign in to GitHub for `git` and `gh`** (Settings → Accounts): link-and-code sign-in with a QR code, or import your
+  Developer terminal `gh auth login`. The assistant, workers, and host workers on joined machines use GitHub through
+  Kriya's credential broker without ever seeing the token; host workers use a machine's own GitHub login read-only when
+  present, or Kriya's sign-in per push.
+- **Meeting Coach for any meeting**: pair a Mac app with a 6-digit code (Settings → Meeting Coach) to get live nudges
+  during sales calls, interviews, negotiations, client meetings, or therapy. Draft and freeze Markdown context packs in
+  chat, ask for advice on demand with **Suggest now**, and pause sessions for up to 60 minutes.
+- **Developer terminal & full key capture**: **⋯ → Agent console** keeps the assistant's console, and **⋯ → Terminal**
+  opens an owner developer shell whose `apt` installs persist across updates. Enter, Tab completion, Esc, F8, and the
+  clicker stay inside Terminal, Agent console, and VS Code until you click **Exit terminal keys** or press
+  `Ctrl+Shift+Esc`.
+- **Native Antigravity and remote engine sign-in on joined machines**: install Antigravity natively on joined machines
+  and sign in to Claude Code, Codex, and Antigravity remotely with a link and a code from **Settings → Accounts** or
+  **Devices → Machines**.
+
+### Browser & devices
+
+- **One-click phone access** (Settings → Devices → Open Kriya from other devices): enable Tailscale HTTPS with a QR
+  code through Kriya Host on this computer without opening a terminal; Windows adds `kriya-one https on|off|status`.
+
+### Security
+
+- **Hardened PATH isolation**: the container image, start script, and server resolve binaries strictly from system
+  folders (never from assistant-writable folders), and git operations in assistant repositories run as the assistant.
+- **Commands in Kriya One can reach any website**: curl, git, npm, pip, and API calls connect to any host without an
+  allow-list while cloud metadata, link-local addresses, Kriya's own ports, and other sessions' test servers remain
+  blocked and logged. The master's commands can now read and write Claude Code memory/session files while credentials,
+  settings, hooks, and plugins stay protected (workers keep `~/.claude` hidden).
+- **Host guard simplified to files only**: on joined machines, the guard protects named key files (SSH/GPG, credentials,
+  browsers, cloud configs, password stores; `~/.config/gh` read-only) while leaving Docker open and `~` grantable.
+- **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118,
+  CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only
+  checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools`
+  both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major
+  updates (`CHANGELOG.md` has the details).
+
+### Install
+
+- **Safer multi-instance installs**: `install.sh` asks before creating a second Kriya One under an unknown name
+  (defaulting to no) and names any existing instance already using a requested port.
+
 ## 0.4.16 (2026-12-08)
 
 > Canvas apps with a Python or Node backend work on the first try: they save where you ask, the assistant checks the canvas itself before saying it's done, and a failure shows its error on the canvas instead of a blank page.
