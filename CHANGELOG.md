@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Firebase Hosting previews & container-worker publishing**: omit `type` on Hosting release payloads whenever `versionName` is set, detect and create missing Hosting sites (`publish_create_site` / `create_site: true` with free-suffix suggestions when a site ID is globally taken), and allow trusted container workers to plan, preview, and request live deploys through the exact same owner approval card without exposing Firebase tokens (untrusted workers remain blocked).
+- **Host worker scope isolation, reaping & machine health**: run Linux host workers and tasks inside per-job `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, `MemoryMax` off), deterministic cgroup/process-tree reaping and stale-scope cleanup (scoped strictly to each Kriya Host instance), lightweight machine health telemetry (load, conntrack %, per-worker procs/RSS) with warning chips, and optional collapsed **Advanced limits** in Settings → Devices → Machines.
+- **Windows Kriya Host non-admin logon & installer improvements**: automatically fall back to a hidden per-user Startup-folder launcher with PID tracking when `schtasks /Create` returns Access denied, skip `join` in `install.ps1` when already joined to the same URL, and resolve custom-home `kriya-host status` relative to the executable when `KRIYA_HOST_HOME` is unset.
+- **Release notes Known advisories gate**: preserve and include Known advisories in `dist/release-notes/github.md` and fail the `--check-github` release gate if dropped from the visible top section.
+
 ## 0.4.17 (2026-12-10)
 
 Put apps online per app (New App Wizard + Firebase Hosting), sign in to GitHub for `git` and `gh` without exposing

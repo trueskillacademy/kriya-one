@@ -45,8 +45,10 @@ type JobLimits struct {
 var (
 	reMemPct  = regexp.MustCompile(`^([1-9][0-9]?|100)%$`)
 	reMemSize = regexp.MustCompile(`^([1-9][0-9]{0,5})([KMGT])$`)
-	reScopeID = regexp.MustCompile(`^kriya-hw-(hw[a-z0-9]{1,16})(?:-\d+)?(?:\.scope)?$`)
+	reScopeID = regexp.MustCompile(`^kriya-hw-(hw[a-z0-9]{1,16})(?:-(\d+))?(?:\.scope)?$`)
 )
+
+const staleScopeGraceMs = 15_000
 
 func validateTasksMax(n int) (int, error) {
 	if n == 0 {
@@ -303,10 +305,15 @@ func scopeUnitName(job string) string {
 }
 
 // scopeCommandArgs builds the systemd-run argument list for running argv inside a transient user scope.
+// Re-validates limits at the boundary so invalid/untrusted values can never inject systemd properties.
 func scopeCommandArgs(unit string, lim JobLimits, argv []string) []string {
-	tasks := lim.TasksMax
-	if tasks <= 0 {
+	tasks, err := validateTasksMax(lim.TasksMax)
+	if err != nil || tasks <= 0 {
 		tasks = defaultTasksMax
+	}
+	mem, err := validateMemoryMax(lim.MemoryMax)
+	if err != nil {
+		mem = ""
 	}
 	args := []string{
 		"--user",
@@ -316,8 +323,8 @@ func scopeCommandArgs(unit string, lim JobLimits, argv []string) []string {
 		"--unit=" + unit,
 		"-p", fmt.Sprintf("TasksMax=%d", tasks),
 	}
-	if lim.MemoryMax != "" {
-		args = append(args, "-p", "MemoryMax="+lim.MemoryMax)
+	if mem != "" {
+		args = append(args, "-p", "MemoryMax="+mem)
 	}
 	args = append(args, "--")
 	args = append(args, argv...)
@@ -365,11 +372,11 @@ func reapScope(unit string) {
 	if runtime.GOOS != "linux" || unit == "" {
 		return
 	}
-	if !strings.HasPrefix(unit, scopeUnitPrefix) {
-		return
-	}
 	if !strings.HasSuffix(unit, ".scope") {
 		unit += ".scope"
+	}
+	if !reScopeID.MatchString(unit) {
+		return
 	}
 	bin := systemctlBin()
 	if bin == "" {
@@ -453,12 +460,25 @@ func reapStaleScopes() int {
 			}
 		}
 	}
+	nowMs := time.Now().UnixMilli()
 	for _, unit := range units {
 		m := reScopeID.FindStringSubmatch(unit)
 		if m == nil {
 			continue
 		}
 		job := m[1]
+		// Only reap scopes owned by THIS kriya-host instance (whose stateRoot has jobDir(job)):
+		// multiple kriya-host homes (e.g. ~/.kriya-host and ~/.kriya-host-professional) share the same
+		// user systemd app.slice and must never reap each other's live workers.
+		if _, err := os.Stat(jobDir(job)); err != nil {
+			continue
+		}
+		// Grace window so a freshly spawned scope isn't reaped before jobd writes ctl.json.
+		if m[2] != "" {
+			if ts, err := strconv.ParseInt(m[2], 10, 64); err == nil && nowMs-ts >= 0 && nowMs-ts < staleScopeGraceMs {
+				continue
+			}
+		}
 		if jobAlive(job) || tmuxLive[job] {
 			continue
 		}

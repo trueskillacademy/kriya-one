@@ -398,9 +398,21 @@ func windowsStartupPathFor(n string) string {
 	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", taskFor(n)+".vbs")
 }
 
+// sanitizeWinCmdArg strips control characters and double quotes that could break out of a Windows command-line
+// quoted argument or a VBScript string literal, and trims trailing backslashes (except drive roots like C:\)
+// so a closing quote is never escaped by a trailing backslash.
+func sanitizeWinCmdArg(s string) string {
+	s = strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, "").Replace(s)
+	if len(s) > 3 || (len(s) > 0 && (len(s) < 2 || s[1] != ':')) {
+		s = strings.TrimRight(s, `\`)
+	}
+	return s
+}
+
 // windowsStartupVBS: a Startup-folder VBScript that starts `kriya-host.exe run` hidden (window style 0, no wait).
 func windowsStartupVBS(exe string) string {
-	cmd := strings.ReplaceAll(windowsTaskRun(exe), `"`, `""`)
+	cmd := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(windowsTaskRun(exe))
+	cmd = strings.ReplaceAll(cmd, `"`, `""`)
 	return "' Kriya Host logon launcher (no admin required)\r\n" +
 		`CreateObject("WScript.Shell").Run "` + cmd + `", 0, False` + "\r\n"
 }
@@ -503,9 +515,9 @@ func launchdPlist(exe string) string {
 
 // windowsTaskRun: the logon task's command line.
 func windowsTaskRun(exe string) string {
-	s := `"` + exe + `" run`
+	s := `"` + sanitizeWinCmdArg(exe) + `" run`
 	for _, kv := range serviceEnv() {
-		s += ` --env "` + kv[0] + "=" + kv[1] + `"`
+		s += ` --env "` + sanitizeWinCmdArg(kv[0]) + "=" + sanitizeWinCmdArg(kv[1]) + `"`
 	}
 	return s
 }

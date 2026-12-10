@@ -1640,6 +1640,7 @@ async function executePending(approval: { id: string; status: string; comment?: 
       const p2 = sCur.pending.find((x) => x.approvalId === approval.id);
       if (p2) p2.done = done;
       writeState(sCur);
+      await notifyWorkerDeployResult(pend.workerId, approval, done);
       return done;
     }
 

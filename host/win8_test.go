@@ -73,6 +73,32 @@ func TestWindowsStartupVBSAndParser(t *testing.T) {
 	}
 }
 
+func TestWindowsStartupVBSSafeAgainstInjection(t *testing.T) {
+	for _, k := range serviceEnvKeys {
+		t.Setenv(k, "")
+	}
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	t.Setenv("USERPROFILE", h)
+	t.Setenv("KRIYA_HOST_HOME", h+"\r\nCreateObject(\"WScript.Shell\").Run \"calc.exe\"")
+
+	// Malicious exe path with embedded quotes, CRLF, and trailing backslash
+	vbs := windowsStartupVBS(`C:\Users\alice\kriya-host.exe"` + "\r\nMsgBox 1")
+	lines := strings.Split(strings.TrimSuffix(vbs, "\r\n"), "\r\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected exactly 2 lines (comment + Run), got %d:\n%s", len(lines), vbs)
+	}
+	if !strings.HasPrefix(lines[0], "' ") || !strings.HasPrefix(lines[1], `CreateObject("WScript.Shell").Run "`) || !strings.HasSuffix(lines[1], `", 0, False`) {
+		t.Fatalf("unexpected VBS structure:\n%s", vbs)
+	}
+	// Verify every quote inside the VBScript string argument is doubled (no unescaped quote breakout).
+	inner := strings.TrimSuffix(strings.TrimPrefix(lines[1], `CreateObject("WScript.Shell").Run "`), `", 0, False`)
+	stripped := strings.ReplaceAll(inner, `""`, "")
+	if strings.Contains(stripped, `"`) {
+		t.Fatalf("unescaped quote found inside VBS string literal: %q", inner)
+	}
+}
+
 func TestWindowsInstallFallbackOnSchtasksAccessDenied(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX fake schtasks script")

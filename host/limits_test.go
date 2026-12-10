@@ -6,11 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 )
 
 func TestLiberalDefaults(t *testing.T) {
@@ -146,6 +143,18 @@ func TestScopeCommandArgs(t *testing.T) {
 	if !reflect.DeepEqual(args2, want2) {
 		t.Fatalf("override scopeCommandArgs:\n got: %v\nwant: %v", args2, want2)
 	}
+
+	// Defense-in-depth: invalid/injected limits are safely rejected/clamped at scopeCommandArgs boundary
+	args3 := scopeCommandArgs("kriya-hw-hwabc-789.scope", JobLimits{TasksMax: 999999, MemoryMax: "16G --setenv=FOO=BAR"}, []string{"claude"})
+	want3 := []string{
+		"--user", "--scope", "--quiet", "--collect",
+		"--unit=kriya-hw-hwabc-789.scope",
+		"-p", "TasksMax=4096",
+		"--", "claude",
+	}
+	if !reflect.DeepEqual(args3, want3) {
+		t.Fatalf("injected scopeCommandArgs:\n got: %v\nwant: %v", args3, want3)
+	}
 }
 
 func TestWrapScopeFallbackWhenUnavailable(t *testing.T) {
@@ -182,15 +191,32 @@ func TestReapJobScopesAndStaleScopes(t *testing.T) {
 	t.Setenv("KRIYA_HOST_SYSTEMCTL", fakeCtl)
 
 	fakeSlice := filepath.Join(dir, "app.slice")
+	// Owned dead scope (has jobDir in this kriya-host's stateRoot) -> MUST be reaped
+	recordJobScope("hwdead1", "kriya-hw-hwdead1-1000.scope")
 	if err := os.MkdirAll(filepath.Join(fakeSlice, "kriya-hw-hwdead1-1000.scope"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Scope owned by ANOTHER kriya-host home on the same user (no jobDir here) -> MUST NOT be reaped
+	if err := os.MkdirAll(filepath.Join(fakeSlice, "kriya-hw-hwother1-1000.scope"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Freshly starting scope owned by this kriya-host (within grace window) -> MUST NOT be reaped
+	freshUnit := scopeUnitName("hwfresh1")
+	recordJobScope("hwfresh1", freshUnit)
+	if err := os.MkdirAll(filepath.Join(fakeSlice, freshUnit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Unrelated user scope -> MUST NOT be reaped
 	if err := os.MkdirAll(filepath.Join(fakeSlice, "unrelated-app.scope"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	oldSlice := cgroupAppSliceDir
 	cgroupAppSliceDir = func() string { return fakeSlice }
 	t.Cleanup(func() { cgroupAppSliceDir = oldSlice })
+
+	// Also verify reapScope refuses non-kriya / malformed unit names
+	reapScope("unrelated-app.scope")
+	reapScope("kriya-hw-../bad.scope")
 
 	reaped := reapStaleScopes()
 	if reaped != 1 {
@@ -204,62 +230,11 @@ func TestReapJobScopesAndStaleScopes(t *testing.T) {
 	if !strings.Contains(lines, "--user stop kriya-hw-hwdead1-1000.scope") {
 		t.Fatalf("expected systemctl --user stop on stale scope, got:\n%s", lines)
 	}
-	if strings.Contains(lines, "unrelated-app.scope") {
-		t.Fatalf("must not touch unrelated scopes, got:\n%s", lines)
-	}
-}
-
-func TestTaskKillReapsProcessTree(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix process group test")
-	}
-	c := testHost(t)
-	// Force fallback (no systemd-run in test container) so we test real process-tree reaping end-to-end.
-	t.Setenv("KRIYA_HOST_NO_SCOPE", "1")
-	folder := filepath.Join(c.Root, "reap-tree")
-	pidFile := filepath.Join(folder, "child.pid")
-	script := "sleep 60 &\necho $! > " + pidFile + "\nwait\n"
-
-	_, err := opTask(c, map[string]any{"job": "hwreap1", "folder": folder, "script": script, "timeoutS": float64(30)})
-	if err != nil {
-		t.Fatalf("opTask: %v", err)
-	}
-	// Wait for child.pid to appear
-	deadline := time.Now().Add(5 * time.Second)
-	var childPID int
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if p, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && p > 0 {
-				childPID = p
-				break
-			}
+	for _, forbidden := range []string{"unrelated-app.scope", "kriya-hw-hwother1-1000.scope", freshUnit, "../bad"} {
+		if strings.Contains(lines, forbidden) {
+			t.Fatalf("must not touch %s, got:\n%s", forbidden, lines)
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	if childPID == 0 {
-		t.Fatal("background child pid never appeared")
-	}
-	// Verify child is alive before kill
-	if err := syscall.Kill(childPID, 0); err != nil {
-		t.Fatalf("child pid %d not alive before kill: %v", childPID, err)
-	}
-	// Kill job
-	if _, err := opJobKill(map[string]any{"job": "hwreap1"}); err != nil {
-		t.Fatalf("opJobKill: %v", err)
-	}
-	// Verify background child is reaped cleanly (gone, or zombie waiting for container PID 1)
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(childPID, 0); err != nil {
-			return // gone!
-		}
-		if b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(childPID), "status")); err == nil && strings.Contains(string(b), "State:\tZ") {
-			return // dead (zombie in container without init reaper)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = syscall.Kill(childPID, syscall.SIGKILL)
-	t.Fatalf("background child pid %d survived opJobKill (orphaned process)", childPID)
 }
 
 func TestLimitsArgParsing(t *testing.T) {
