@@ -87,6 +87,10 @@ const show = {
   url: z.string().optional().describe('Any URL, e.g. a dev server'),
   note: z.string().optional().describe('What changed in this version'),
   focus: z.boolean().optional().describe('Bring it to the front (default true)'),
+  lifecycle: z
+    .enum(['temporary', 'permanent', 'undecided'])
+    .optional()
+    .describe('Lifecycle tag: "temporary" for one-off reviews, comparisons, daily scouts, diffs, drafts, previews; "permanent" for apps, living trackers/backlogs, persistent dashboards; "undecided" when unsure (omitted: auto-classified; user choice is always sticky)'),
   outside_origins: z.array(z.string()).max(8).optional().describe('Rare, off by default: https origins an outside library of the page loads from (scripts, styles, fonts), e.g. ["https://cdn.jsdelivr.net"]. Canvas pages load nothing from outside otherwise (images, fetches and frames stay this server only); bundle what you can, and the brand fonts are at /_upa/fonts/fonts.css'),
 };
 
@@ -200,7 +204,8 @@ export const VERBS: Record<string, Verb> = {
   },
   canvas_show: {
     description:
-      'Show a page on the canvas: give exactly one of html, markdown, file, folder or url. Returns item_id, version and url. Pass item_id to publish a new version of the same item. ' +
+      'Show a page on the canvas: give exactly one of html, markdown, file, folder or url. Returns item_id, version, url and lifecycle. Pass item_id to publish a new version of the same item. ' +
+      'Pass lifecycle proactively: "temporary" for one-off reviews, comparisons, daily scouts, diffs, drafts or previews; "permanent" for apps, living trackers/backlogs or persistent dashboards; "undecided" when unsure (if omitted, Kriya auto-classifies; user selections are sticky). ' +
       "A page is for a one-off view (a report, a chart, a preview, a mock-up). An app the user will keep using (a CRM, a tracker: its own data they come back to) is a Kriya tool instead: /agent/tools/<slug>/manifest.json, reload_tools, canvas_open_tool (the canvas-app skill, section 0); unsure: ask once, \"Do you want this as a tool you'll keep using, or a one-time page?\" " +
       'An app with a backend: a folder with index.html and start.sh (its server on $PORT; data in $APP_DATA or /shared/<app>/; relative fetch paths): Kriya starts it, serves it through the canvas proxy and checks it first: the answer has app.ok, and when it is false the error and app.log (fix it and show it again; never tell the user it is done then). ' +
       'A url of a server in this container (http://localhost:…, 127.0.0.1) is refused: the user\'s browser can\'t reach it; use folder + start.sh. Skill: canvas-app.',
@@ -232,7 +237,7 @@ export const VERBS: Record<string, Verb> = {
   },
   canvas_open_tool: {
     description: "Open a tool's app on the canvas with an initial JSON state (or replace the state of an existing tool item, in place: a tool item has one live version).",
-    input: { tool: z.string(), title: z.string().optional(), item_id: z.string().optional(), state: z.record(z.string(), z.unknown()).optional(), focus: z.boolean().optional() },
+    input: { tool: z.string(), title: z.string().optional(), item_id: z.string().optional(), state: z.record(z.string(), z.unknown()).optional(), focus: z.boolean().optional(), lifecycle: z.enum(['temporary', 'permanent', 'undecided']).optional() },
     roles: masterOnly,
     forTools: true,
     run: (a) => canvas.openTool(a),
@@ -271,7 +276,7 @@ export const VERBS: Record<string, Verb> = {
     },
   },
   canvas_list: {
-    description: 'List the items open on the canvas.',
+    description: 'List the items open on the canvas (including each item’s lifecycle and lifecycleSource).',
     input: {},
     roles: masterOnly,
     run: () => canvas.canvasView(),

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { bus, type ChatMessage } from './bus.ts';
 import { paths } from './config.ts';
 import type { Review } from './review.ts';
+import type { CanvasLifecycle, CanvasLifecycleSource } from './canvaslifecycle.ts';
 import type { WatchdogState } from './watchdog.ts';
 
 // All durable state: one JSON file (written atomically, debounced) plus the chat log as JSON lines.
@@ -67,6 +68,10 @@ export interface CanvasItem {
   createdAt: string;
   updatedAt: string;
   closed: boolean;
+  // CV2: automatic canvas lifecycle tagging (temporary | permanent | undecided); optional for backward compatibility.
+  lifecycle?: CanvasLifecycle;
+  lifecycleSource?: CanvasLifecycleSource;
+  lifecycleReason?: string;
 }
 
 export interface Approval {

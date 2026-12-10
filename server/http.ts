@@ -18,6 +18,7 @@ import { loginLocation, loginNotice } from './relogin.ts';
 import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
+import { isCanvasLifecycle } from './canvaslifecycle.ts';
 import * as deletes from './deletes.ts';
 import * as publish from './publish.ts';
 import * as canvasOrigin from './canvasorigin.ts';
@@ -883,6 +884,29 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
       throw e;
     }
     throw new HttpError(405, 'GET or POST');
+  }
+
+  // CV2: non-destructively close all temporary canvas tabs (panel only; never deletes files or stored versions).
+  if (p === '/api/canvas/close-temporary') {
+    if (method !== 'POST') throw new HttpError(405, 'POST');
+    if (entered || !panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
+    return json(res, 200, { ok: true, ...canvas.closeTemporaryItems() });
+  }
+
+  // CV2: user sets a canvas item's lifecycle (temporary | permanent | undecided); sticky over future updates.
+  m = p.match(/^\/api\/canvas\/([\w-]+)\/lifecycle$/);
+  if (m) {
+    if (method !== 'PATCH' && method !== 'POST') throw new HttpError(405, 'PATCH or POST');
+    if (entered || !panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
+    const b = await readJson(req);
+    if (!isCanvasLifecycle(b.lifecycle)) throw new HttpError(400, 'lifecycle must be temporary, permanent or undecided');
+    try {
+      const item = canvas.setLifecycle(m[1], b.lifecycle);
+      return json(res, 200, { ok: true, item });
+    } catch (e) {
+      if (e instanceof canvas.CanvasError) throw new HttpError(404, e.message);
+      throw e;
+    }
   }
 
   m = p.match(/^\/api\/canvas\/([\w-]+)(?:\/(state|send|close|focus|version|review))?$/);

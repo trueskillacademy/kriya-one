@@ -7,6 +7,7 @@ import { paths } from './config.ts';
 import { enqueue, turnOrigin } from './inbox.ts';
 import { newId, now, store, type Approval, type CanvasItem, type CanvasVersion, type HostWorkerSpec } from './store.ts';
 import { afterNewVersion } from './canvasprune.ts';
+import { classifyCanvasLifecycle, isCanvasLifecycle, resolveItemLifecycle, type CanvasLifecycle } from './canvaslifecycle.ts';
 import { supersededIds } from './approvalsupersede.ts';
 import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
 import { getTool } from './tools.ts';
@@ -30,6 +31,7 @@ export function itemUrl(item: CanvasItem, n = item.current): string {
 
 export function itemView(item: CanvasItem) {
   const approval = item.approvalId ? store.state.approvals.find((a) => a.id === item.approvalId) ?? null : null;
+  const lc = resolveItemLifecycle(item);
   return {
     id: item.id,
     title: item.title,
@@ -40,6 +42,9 @@ export function itemView(item: CanvasItem) {
     url: itemUrl(item),
     approval,
     updatedAt: item.updatedAt,
+    lifecycle: lc.lifecycle,
+    lifecycleSource: lc.lifecycleSource,
+    lifecycleReason: lc.lifecycleReason,
   };
 }
 
@@ -99,12 +104,16 @@ export interface ShowArgs {
   note?: string;
   focus?: boolean;
   outside_origins?: string[];
+  lifecycle?: CanvasLifecycle;
 }
 
 /** Show a page on the canvas: a new item, or a new version of `item_id`. */
 export function showPage(a: ShowArgs) {
   const sources = [a.html, a.markdown, a.file, a.folder, a.url].filter((x) => x !== undefined && x !== '');
   if (sources.length !== 1) throw new CanvasError('give exactly one of html, markdown, file, folder or url');
+  if (a.lifecycle !== undefined && !isCanvasLifecycle(a.lifecycle)) {
+    throw new CanvasError('lifecycle must be temporary, permanent or undecided');
+  }
   const existing = a.item_id ? getItem(a.item_id) : null;
   if (existing && existing.kind === 'tool') throw new CanvasError(`${existing.id} is a tool item; use canvas_set_state`);
   const id = existing?.id ?? newId('c');
@@ -119,6 +128,7 @@ export function showPage(a: ShowArgs) {
   }
   if (outside.length) v.outside = outside;
 
+  let hasAppJson = false;
   if (a.url) {
     const local = localUrlProblem(a.url);
     if (local) throw new CanvasError(local);
@@ -148,12 +158,24 @@ export function showPage(a: ShowArgs) {
       // runs as the session user, and by the server: the copy is the group's (agent) to read and write.
       shareTree(dir);
       v.backend = fs.existsSync(path.join(dir, 'start.sh'));
+      hasAppJson = fs.existsSync(path.join(src, 'app.json'));
       v.source = src;
       v.entry = 'index.html';
     }
   }
 
   const ts = now();
+  const autoLc = () =>
+    classifyCanvasLifecycle({
+      kind: a.url ? 'url' : 'page',
+      title: a.title || existing?.title,
+      backend: !!v.backend,
+      hasAppJson,
+      isFile: !!a.file,
+      source: v.source,
+      url: v.url,
+      note: a.note,
+    });
   const item = store.update((s) => {
     if (existing) {
       existing.versions.push(v);
@@ -161,10 +183,41 @@ export function showPage(a: ShowArgs) {
       existing.title = a.title || existing.title;
       existing.updatedAt = ts;
       existing.closed = false;
+      // CV2: user's explicit lifecycle choice is sticky across future versions and auto-heuristics.
+      if (existing.lifecycleSource !== 'user') {
+        if (a.lifecycle) {
+          existing.lifecycle = a.lifecycle;
+          existing.lifecycleSource = 'assistant';
+          existing.lifecycleReason = 'Marked by Kriya';
+        } else if (!existing.lifecycle || existing.lifecycleSource === 'auto') {
+          const cls = autoLc();
+          existing.lifecycle = cls.lifecycle;
+          existing.lifecycleSource = 'auto';
+          existing.lifecycleReason = cls.reason;
+        }
+      }
       if (a.focus !== false) s.canvas.focus = existing.id;
       return existing;
     }
-    const item: CanvasItem = { id, title: a.title, kind: a.url ? 'url' : 'page', versions: [v], current: n, state: {}, approvalId: null, createdAt: ts, updatedAt: ts, closed: false };
+    const lc = a.lifecycle
+      ? { lifecycle: a.lifecycle, lifecycleSource: 'assistant' as const, lifecycleReason: 'Marked by Kriya' }
+      : (() => {
+          const cls = autoLc();
+          return { lifecycle: cls.lifecycle, lifecycleSource: 'auto' as const, lifecycleReason: cls.reason };
+        })();
+    const item: CanvasItem = {
+      id,
+      title: a.title,
+      kind: a.url ? 'url' : 'page',
+      versions: [v],
+      current: n,
+      state: {},
+      approvalId: null,
+      createdAt: ts,
+      updatedAt: ts,
+      closed: false,
+      ...lc,
+    };
     s.canvas.items.push(item);
     if (a.focus !== false) s.canvas.focus = id;
     return item;
@@ -174,7 +227,8 @@ export function showPage(a: ShowArgs) {
   if (v.url) void noteFrameBlock(item, v);
   // In review mode a focused item is what the user now reviews full screen.
   const reviewing = store.state.canvas.review?.on && store.state.canvas.focus === item.id;
-  return { item_id: item.id, version: n, url: itemUrl(item), ...(reviewing ? { review_mode: true } : {}) };
+  const lc = resolveItemLifecycle(item);
+  return { item_id: item.id, version: n, url: itemUrl(item), lifecycle: lc.lifecycle, lifecycle_source: lc.lifecycleSource, ...(reviewing ? { review_mode: true } : {}) };
 }
 
 /** The group (agent: the server and the session user) may read and write the copy; what its owner may run, too. */
@@ -324,12 +378,16 @@ export async function noteFrameBlock(item: CanvasItem, v: CanvasVersion, check =
 }
 
 /** Open a tool's app on the canvas with an initial state (or update an existing tool item). */
-export function openTool(a: { tool: string; title?: string; item_id?: string; state?: Record<string, unknown>; focus?: boolean }) {
+export function openTool(a: { tool: string; title?: string; item_id?: string; state?: Record<string, unknown>; focus?: boolean; lifecycle?: CanvasLifecycle }) {
+  if (a.lifecycle !== undefined && !isCanvasLifecycle(a.lifecycle)) {
+    throw new CanvasError('lifecycle must be temporary, permanent or undecided');
+  }
   const tool = getTool(a.tool);
   if (!tool) throw new CanvasError(`no tool "${a.tool}" (see list_tools)`);
   if (!tool.app) throw new CanvasError(`tool "${a.tool}" has no app`);
   const ts = now();
   const existing = a.item_id ? getItem(a.item_id) : null;
+  const autoLc = () => classifyCanvasLifecycle({ kind: 'tool', tool: tool.slug, title: a.title ?? existing?.title ?? tool.name });
   const item = store.update((s) => {
     if (existing) {
       if (existing.kind !== 'tool') throw new CanvasError(`${existing.id} is not a tool item`);
@@ -338,17 +396,49 @@ export function openTool(a: { tool: string; title?: string; item_id?: string; st
       if (a.title) existing.title = a.title;
       existing.updatedAt = ts;
       existing.closed = false;
+      if (existing.lifecycleSource !== 'user') {
+        if (a.lifecycle) {
+          existing.lifecycle = a.lifecycle;
+          existing.lifecycleSource = 'assistant';
+          existing.lifecycleReason = 'Marked by Kriya';
+        } else if (!existing.lifecycle) {
+          const cls = autoLc();
+          existing.lifecycle = cls.lifecycle;
+          existing.lifecycleSource = 'auto';
+          existing.lifecycleReason = cls.reason;
+        }
+      }
       if (a.focus !== false) s.canvas.focus = existing.id;
       return existing;
     }
-    const item: CanvasItem = { id: newId('c'), title: a.title ?? tool.name, kind: 'tool', tool: tool.slug, versions: [{ n: 1, createdAt: ts }], current: 1, state: a.state ?? {}, approvalId: null, createdAt: ts, updatedAt: ts, closed: false };
+    const lc = a.lifecycle
+      ? { lifecycle: a.lifecycle, lifecycleSource: 'assistant' as const, lifecycleReason: 'Marked by Kriya' }
+      : (() => {
+          const cls = autoLc();
+          return { lifecycle: cls.lifecycle, lifecycleSource: 'auto' as const, lifecycleReason: cls.reason };
+        })();
+    const item: CanvasItem = {
+      id: newId('c'),
+      title: a.title ?? tool.name,
+      kind: 'tool',
+      tool: tool.slug,
+      versions: [{ n: 1, createdAt: ts }],
+      current: 1,
+      state: a.state ?? {},
+      approvalId: null,
+      createdAt: ts,
+      updatedAt: ts,
+      closed: false,
+      ...lc,
+    };
     s.canvas.items.push(item);
     if (a.focus !== false) s.canvas.focus = item.id;
     return item;
   });
   publishCanvas();
   bus.publish({ type: 'canvas.state', itemId: item.id, state: item.state, from: 'agent' });
-  return { item_id: item.id, version: item.current, url: itemUrl(item) };
+  const lc = resolveItemLifecycle(item);
+  return { item_id: item.id, version: item.current, url: itemUrl(item), lifecycle: lc.lifecycle, lifecycle_source: lc.lifecycleSource };
 }
 
 export function setState(id: string, patch: Record<string, unknown>, from: 'agent' | 'ui', replace = false) {
@@ -368,6 +458,38 @@ export function closeItem(id: string) {
     if (s.canvas.focus === id) s.canvas.focus = s.canvas.items.filter((i) => !i.closed).at(-1)?.id ?? null;
   });
   publishCanvas();
+}
+
+/** CV2: set a canvas item's lifecycle from the user (sticky over future canvas_show updates and auto-heuristics). */
+export function setLifecycle(id: string, lifecycle: CanvasLifecycle) {
+  if (!isCanvasLifecycle(lifecycle)) throw new CanvasError('lifecycle must be temporary, permanent or undecided');
+  const item = getItem(id);
+  store.update(() => {
+    item.lifecycle = lifecycle;
+    item.lifecycleSource = 'user';
+    item.lifecycleReason = 'Set by you';
+    item.updatedAt = now();
+  });
+  publishCanvas();
+  return itemView(item);
+}
+
+/** CV2: non-destructively close every open temporary canvas tab (never deletes files or stored versions). */
+export function closeTemporaryItems(): { closed: string[]; count: number } {
+  const closed: string[] = [];
+  store.update((s) => {
+    for (const item of s.canvas.items) {
+      if (item.closed) continue;
+      if (resolveItemLifecycle(item).lifecycle !== 'temporary') continue;
+      item.closed = true;
+      closed.push(item.id);
+    }
+    if (s.canvas.focus && closed.includes(s.canvas.focus)) {
+      s.canvas.focus = s.canvas.items.filter((i) => !i.closed).at(-1)?.id ?? null;
+    }
+  });
+  if (closed.length) publishCanvas();
+  return { closed, count: closed.length };
 }
 
 export function focusItem(id: string | null) {
