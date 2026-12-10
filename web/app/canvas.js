@@ -51,6 +51,15 @@ let itemActions = null;
 export function registerItemActions(fn) {
   itemActions = fn;
 }
+// CV2: lifecycle pill in .item-bar and canvas switcher drawer updates (web/app/lifecycle.js registers them).
+let itemLifecycle = null;
+export function registerItemLifecycle(fn) {
+  itemLifecycle = fn;
+}
+let tabsUpdate = null;
+export function registerTabsUpdate(fn) {
+  tabsUpdate = fn;
+}
 let itemPanel = null;
 export function registerItemPanel(fn) {
   itemPanel = fn;
@@ -110,9 +119,15 @@ export const hasVersions = (it) => it.kind !== 'tool' && it.versions.length > 1;
 // A tab is one node for as long as its item is on the canvas: the row is patched (web/kit/live.js), not rebuilt, so
 // it doesn't flicker when an item's title, version or approval changes, it keeps its sideways scroll, and a tab that
 // has the focus keeps it. (A tab's handlers only need the item's id, which is its key.)
+const lcTitle = (it) => {
+  const lc = it.lifecycle === 'temporary' ? 'Temporary' : it.lifecycle === 'permanent' ? 'Permanent' : 'Undecided';
+  return `${it.title} (${lc})`;
+};
+
 const tabNode = (it) =>
-  h('button', { class: !S.view && S.canvas.focus === it.id ? 'active' : '', onclick: () => focusItem(it.id), title: it.title },
+  h('button', { class: !S.view && S.canvas.focus === it.id ? 'active' : '', onclick: () => focusItem(it.id), title: lcTitle(it) },
     it.approval?.status === 'pending' ? h('span', { class: 'pending', title: 'waiting for your approval' }) : null,
+    h('span', { class: 'lc-dot', 'data-lifecycle': it.lifecycle || 'undecided', 'aria-hidden': 'true' }),
     h('span', { class: 't' }, it.title),
     hasVersions(it) ? h('span', { class: 'v' }, `v${it.current}`) : null,
     h('span', { class: 'x', title: `Close ${it.title}`, onclick: (e) => (e.stopPropagation(), api(`/api/canvas/${it.id}/close`, {})) }, '×'),
@@ -131,6 +146,7 @@ function renderTabs() {
     ['name', () => h('span', { class: 'vc-name', title: `${v.label} (from the ⋯ menu)` }, icon(v.icon), h('span', { class: 'lbl' }, v.label), n ? h('span', { class: 'badge' }, n) : null)],
     ['x', () => h('button', { type: 'button', class: 'x', title: 'Back to the canvas', 'aria-label': `Close ${v.label}, back to the canvas`, onclick: () => setView(null) }, '×')],
   ] : [], { key: (p) => p[0], create: (p) => p[1](), update: (el, p) => sync(el, p[1]()) });
+  tabsUpdate?.();
 }
 
 // The × of a tab is a span with its own click: a tab whose parts came or went (the approval dot, the version) is
@@ -241,6 +257,7 @@ function renderItem(item) {
   const bar = review ? reviewUi.ctl(item) : h('div', { class: 'item-bar', 'data-item': item.id },
     h('span', { class: 'kind' }, item.kind),
     h('span', { class: 't' }, item.title),
+    itemLifecycle ? itemLifecycle(item) : null,
     hasVersions(item)
       ? h('select', { name: 'version', onchange: (e) => api(`/api/canvas/${item.id}/version`, { n: Number(e.target.value) }) },
           item.versions.map((v) => h('option', { value: v.n, selected: v.n === item.current }, `v${v.n}${v.note ? ` · ${v.note}` : ''}`)))

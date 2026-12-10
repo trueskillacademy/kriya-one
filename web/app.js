@@ -72,6 +72,7 @@ import '/ui/app/workers.js';
 import '/ui/app/tools.js';
 import '/ui/app/memory.js';
 import '/ui/app/deletes.js';
+import '/ui/app/lifecycle.js';
 import '/ui/app/publish.js';
 import '/ui/app/master-status.js';
 import '/ui/app/read-aloud.js';
