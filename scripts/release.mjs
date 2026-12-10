@@ -198,15 +198,22 @@ if (!dry) {
 console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh release create --notes-file), annotations.txt (imagetools create --annotation)`);
 {
   const notesOut = file('dist/release-notes');
+  const ghPath = path.join(notesOut, 'github.md');
+  const baseVersion = version.replace(/-.*$/, '');
   const rn = (...a) => spawnSync('node', [file('scripts/release-notes.mjs'), ...a], { cwd: REPO, encoding: 'utf8', env: { ...process.env, KRIYA_REVISION: head } });
-  const gh = rn('--github', version.replace(/-.*$/, ''));
+  const ghArgs = ['--github', baseVersion, ...(fs.existsSync(ghPath) ? ['--existing', ghPath] : [])];
+  const gh = rn(...ghArgs);
   const ann = rn('--annotations', version);
+  if (gh.status !== 0 && !version.includes('-')) die(`release-notes --github failed:\n${gh.stderr.trim()}`);
   if (dry) process.stdout.write(ann.stdout);
   else {
     fs.rmSync(notesOut, { recursive: true, force: true });
     fs.mkdirSync(notesOut, { recursive: true });
-    if (gh.status === 0) fs.writeFileSync(path.join(notesOut, 'github.md'), gh.stdout);
-    else console.log(`release-notes: no GitHub notes for ${version}: ${gh.stderr.trim()}`);
+    if (gh.status === 0) {
+      fs.writeFileSync(ghPath, gh.stdout);
+      const chk = rn('--check-github', ghPath, baseVersion);
+      if (chk.status !== 0) die(`dist/release-notes/github.md failed Known advisories gate:\n${chk.stderr.trim()}`);
+    } else console.log(`release-notes: no GitHub notes for ${version}: ${gh.stderr.trim()}`);
     fs.writeFileSync(path.join(notesOut, 'annotations.txt'), ann.stdout);
   }
 }

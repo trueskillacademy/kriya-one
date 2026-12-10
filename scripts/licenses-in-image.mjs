@@ -17,6 +17,17 @@ const argv = process.argv.slice(2);
 // --check [--ref REF] [--doc FILE --version X.Y.Z]: the doc's "from the Kriya One <version>, linux/…" is VERSION
 // (at REF: both files as committed there). No Docker. The release's tag push runs it (scripts/install-hooks.sh).
 export const headerVersion = (md) => /from the Kriya One (\S+?), linux\//.exec(md)?.[1] ?? null;
+
+// Known advisories in npm packages the image bundles that no fixed version of the same major exists for yet (the
+// release notes say the same: CHANGELOG.md, docs/WHATS-NEW.md). Each entry: the package, the copies (read from the
+// image), and what is still open. Remove an entry when the fix ships.
+export const OPEN_ADVISORIES = [
+  { pkg: 'tar', major: 7, copies: { "the image's npm": '/usr/local/lib/node_modules/npm/node_modules/tar/package.json' },
+    open: 'CVE-2026-140118 and CVE-2026-140119 (High) and the other advisories fixed only in tar 8 (CVE-2026-140229 to CVE-2026-140252: 19 High and 1 Medium) remain in npm\'s copy only. npm, even its newest release, works only with tar 7 (installing a package fails with tar 8); 7.5.24 is the newest 7.x and the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). npm unpacks only packages from the npm registry, each checked against its published checksum (for example the engines on first use), as the assistant\'s own user, never as root; the advisories are about crashing tar (out of memory), not running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550). VS Code in the browser (code-server) and Firebase CLI (`firebase-tools`) both have tar 8.1.5, with these fixed.' },
+];
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) {
 if (argv[0] === '--check') {
   const opt = (k) => (argv.indexOf(k) > 0 ? argv[argv.indexOf(k) + 1] : undefined);
   const ref = opt('--ref');
@@ -119,13 +130,6 @@ ${diff.map((p) => `| \`${p.name}\` | ${p.version} | \`${p.src}\` | ${p.srcVersio
 ${only.length ? `\nIn the linux/${a} image only: ${only.join(', ')}.\n` : ''}`;
 }
 
-// Known advisories in npm packages the image bundles that no fixed version of the same major exists for yet (the
-// release notes say the same: CHANGELOG.md, docs/WHATS-NEW.md). Each entry: the package, the copies (read from the
-// image), and what is still open. Remove an entry when the fix ships.
-const OPEN_ADVISORIES = [
-  { pkg: 'tar', major: 7, copies: { "the image's npm": '/usr/local/lib/node_modules/npm/node_modules/tar/package.json' },
-    open: 'CVE-2026-140118 and CVE-2026-140119 (High) and the other advisories fixed only in tar 8 (CVE-2026-140229 to CVE-2026-140252: 19 High and 1 Medium) remain in npm\'s copy only. npm, even its newest release, works only with tar 7 (installing a package fails with tar 8); 7.5.24 is the newest 7.x and the image pins it (`docker/vscode/dep-pins.json`, checked against its published checksum). npm unpacks only packages from the npm registry, each checked against its published checksum (for example the engines on first use), as the assistant\'s own user, never as root; the advisories are about crashing tar (out of memory), not running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550). VS Code in the browser (code-server) and Firebase CLI (`firebase-tools`) both have tar 8.1.5, with these fixed.' },
-];
 const advisories = OPEN_ADVISORIES.map((a) => {
   const found = Object.entries(a.copies).map(([where, f]) => [where, inImage(`node -p "require('${f}').version" 2>/dev/null || true`).trim()]).filter(([, v]) => v);
   if (!found.some(([, v]) => Number(v.split('.')[0]) === a.major)) return '';
@@ -233,3 +237,4 @@ ${rows.map((r) => `| \`${r.name}\` | ${r.version} | \`${r.src}\` | ${r.srcVersio
 ${otherMd}`;
 fs.writeFileSync(out, md);
 console.log(`licenses-in-image: ${rows.length} packages (${srcs.size} source packages, ${copyleft.length} copyleft), ffmpeg rows ${ffRows.length} → ${path.relative(process.cwd(), out)}`);
+}

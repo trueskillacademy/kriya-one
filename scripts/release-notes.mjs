@@ -8,8 +8,12 @@
 //                                                          "What's new" section is the newest version's
 //   node scripts/release-notes.mjs --readme [--write]      the README's "What's new" section (between the
 //                                                          <!-- whats-new --> markers); --write puts it in README.md
-//   node scripts/release-notes.mjs --github [X.Y.Z]        the GitHub Release notes: the summary, the highlights,
+//   node scripts/release-notes.mjs --github [X.Y.Z] [--existing FILE]
+//                                                          the GitHub Release notes: the summary, the highlights,
+//                                                          Known advisories (preserved/included when present or open),
 //                                                          the links, then the CHANGELOG section
+//   node scripts/release-notes.mjs --check-github FILE [X.Y.Z] [--existing FILE]
+//                                                          fail non-zero if FILE dropped the Known advisories section
 //   node scripts/release-notes.mjs --summary [X.Y.Z]       the short description (≤ 512 characters) for the image
 //   node scripts/release-notes.mjs --annotations [X.Y.Z]   the OCI index annotations and the image labels, and the
 //                                                          imagetools command of docs/RELEASING.md step 8 (printed)
@@ -18,9 +22,10 @@
 //   node scripts/release-notes.mjs --json                  every version, as JSON
 // Release notes say only what shipped: a "## Coming next" (roadmap) section is refused by --check.
 // X.Y.Z defaults to VERSION.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OPEN_ADVISORIES } from './licenses-in-image.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFileSync(join(root, f), 'utf8');
@@ -129,12 +134,81 @@ export function readmeSection(w) {
 const repo = () => JSON.parse(read('release-identity.json')).repo.replace(/^github\.com\//, '');
 const image = () => JSON.parse(read('release-identity.json')).image;
 
-export function githubNotes(v, notes, changelog) {
+/** The visible top portion of GitHub Release notes (above the folded "<details>Full changelog</details>"). */
+export function visibleGithubNotes(md) {
+  const m = String(md ?? '').match(/<details\b/i);
+  return m ? md.slice(0, m.index) : String(md ?? '');
+}
+
+export const hasKnownAdvisories = (text) => /\bknown (?:security )?advisories\b/i.test(String(text ?? ''));
+
+/** Extract a "Known advisories" section or paragraph from the visible part of an existing github.md. */
+export function extractKnownAdvisoriesSection(md) {
+  if (!md) return '';
+  const vis = visibleGithubNotes(md);
+  const heading = vis.match(/^(#{2,4}\s+Known (?:security )?advisories[^\n]*\n[\s\S]*?)(?=^#{1,4}\s|^Install or update:|(?![\s\S]))/im);
+  if (heading) return heading[1].trim();
+  const para = vis.match(/^((?:\*\*)?Known (?:security )?advisories(?:\*\*)?[^\n]*(?:\n(?!\n|#{1,4}\s|Install or update:)[^\n]*)*)/im);
+  if (para) return `### Known advisories\n\n${para[1].trim()}`;
+  return '';
+}
+
+/** Extract Known advisories / "not fixed yet" bullets from a CHANGELOG.md version body. */
+export function extractChangelogAdvisories(body) {
+  if (!body) return '';
+  const lines = body.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^- .*(?:\bknown (?:security )?advisories\b|\bnot fixed yet\b)/i.test(lines[i])) {
+      const block = [lines[i]];
+      while (i + 1 < lines.length && (/^  /.test(lines[i + 1]) || (lines[i + 1] === '' && /^  /.test(lines[i + 2] ?? '')))) {
+        block.push(lines[++i]);
+      }
+      out.push(block.join('\n').trimEnd());
+    }
+  }
+  return out.length ? `### Known advisories\n\n${out.join('\n')}` : '';
+}
+
+/** Format OPEN_ADVISORIES from scripts/licenses-in-image.mjs as a Known advisories section. */
+export function formatOpenAdvisories(openAdvisories) {
+  if (!openAdvisories?.length) return '';
+  const items = openAdvisories.map((a) => {
+    const where = Object.keys(a.copies ?? {}).join(', ');
+    return `- **\`${a.pkg}\`**${where ? ` (${where})` : ''}: ${a.open}`;
+  });
+  return `### Known advisories\n\n${items.join('\n')}`;
+}
+
+/** Verify that generated GitHub Release notes did not drop a Known advisories section when one is expected. */
+export function verifyGithubNotes(v, githubMd, opts = {}) {
+  const reasons = [];
+  if (opts.openAdvisories?.length) reasons.push('OPEN_ADVISORIES in scripts/licenses-in-image.mjs');
+  const w = opts.notes?.versions?.find((x) => x.version === v);
+  if (w && hasKnownAdvisories(w.groups.flatMap((g) => g.items).join('\n'))) reasons.push('docs/WHATS-NEW.md');
+  const c = opts.changelog?.find((x) => x.version === v);
+  if (c && extractChangelogAdvisories(c.body)) reasons.push('CHANGELOG.md');
+  if (opts.existing && hasKnownAdvisories(visibleGithubNotes(opts.existing))) reasons.push('existing github.md');
+  if (!reasons.length) return [];
+  if (!hasKnownAdvisories(visibleGithubNotes(githubMd))) {
+    return [`${v}: GitHub Release notes dropped the "Known advisories" section (expected from: ${reasons.join(', ')})`];
+  }
+  return [];
+}
+
+export function githubNotes(v, notes, changelog, opts = {}) {
   const w = notes.versions.find((x) => x.version === v);
   const c = changelog.find((x) => x.version === v);
   if (!w || !c) throw new Error(`${v}: needs a section in both WHATS-NEW.md and CHANGELOG.md`);
   const parts = [`**${w.summary}**`, ''];
   for (const g of w.groups) parts.push(`### ${g.name}`, '', ...g.items.map((b) => `- ${b}`), '');
+  if (!hasKnownAdvisories(parts.join('\n'))) {
+    const adv =
+      extractKnownAdvisoriesSection(opts.existing) ||
+      extractChangelogAdvisories(c.body) ||
+      formatOpenAdvisories(opts.openAdvisories);
+    if (adv) parts.push(adv, '');
+  }
   parts.push(
     `Install or update: \`curl -fsSL ${WEBSITE}/install.sh | sh\` (Windows: \`irm ${WEBSITE}/install.ps1 | iex\`), or \`kriya-one update\`. ` +
       `Image: \`${image()}/kriya-one:${v}\`. Every version: ${RELEASES_PAGE}`,
@@ -181,7 +255,7 @@ export function labels(v, notes, changelog) {
 
 const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-export function check(notes, changelog, readme) {
+export function check(notes, changelog, readme, opts = {}) {
   const errs = [];
   const known = new Map(notes.versions.map((w) => [w.version, w]));
   for (const c of changelog) {
@@ -211,6 +285,11 @@ export function check(notes, changelog, readme) {
   if (!block) errs.push('README.md has no <!-- whats-new --> … <!-- /whats-new --> section');
   else if (block[0] !== readmeSection(newest)) errs.push(`README.md's "What's new" isn't ${newest.version}'s: node scripts/release-notes.mjs --readme --write`);
   if (newest.version !== changelog[0]?.version) errs.push(`the newest WHATS-NEW.md version is ${newest.version}, CHANGELOG.md's ${changelog[0]?.version}`);
+  if (newest && changelog.some((c) => c.version === newest.version)) {
+    const openAdvisories = opts.openAdvisories ?? [];
+    const gh = opts.githubMd ?? githubNotes(newest.version, notes, changelog, { openAdvisories, existing: opts.existing });
+    errs.push(...verifyGithubNotes(newest.version, gh, { notes, changelog, openAdvisories, existing: opts.existing }));
+  }
   return errs;
 }
 
@@ -218,9 +297,13 @@ function main(argv) {
   const notes = parseWhatsNew(read('docs/WHATS-NEW.md'));
   const changelog = parseChangelog(read('CHANGELOG.md'));
   const arg = (i) => (argv[i] && !argv[i].startsWith('--') ? argv[i] : read('VERSION').trim());
+  const opt = (flag) => {
+    const i = argv.indexOf(flag);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
   const mode = argv[0];
   if (mode === '--check') {
-    const errs = check(notes, changelog, read('README.md'));
+    const errs = check(notes, changelog, read('README.md'), { openAdvisories: OPEN_ADVISORIES });
     for (const e of errs) console.error(`release-notes: ${e}`);
     if (errs.length) process.exit(1);
     console.log(`release-notes: ${notes.versions.length} versions and README's "What's new in ${notes.versions[0].version}" agree with CHANGELOG.md`);
@@ -233,7 +316,29 @@ function main(argv) {
     writeFileSync(join(root, 'README.md'), readme.replace(re, () => section));
     console.log(`release-notes: README.md's "What's new" is ${notes.versions[0].version}'s`);
   } else if (mode === '--github') {
-    process.stdout.write(githubNotes(arg(1), notes, changelog));
+    const v = arg(1);
+    const existingPath = opt('--existing');
+    const existing = existingPath && existsSync(existingPath) ? readFileSync(existingPath, 'utf8') : '';
+    const openAdvisories = v === notes.versions[0]?.version ? OPEN_ADVISORIES : [];
+    const out = githubNotes(v, notes, changelog, { openAdvisories, existing });
+    const errs = verifyGithubNotes(v, out, { notes, changelog, openAdvisories, existing });
+    for (const e of errs) console.error(`release-notes: ${e}`);
+    if (errs.length) process.exit(1);
+    process.stdout.write(out);
+  } else if (mode === '--check-github') {
+    const file = argv[1];
+    if (!file || file.startsWith('--')) {
+      console.error('usage: node scripts/release-notes.mjs --check-github <file> [X.Y.Z] [--existing <file>]');
+      process.exit(2);
+    }
+    const v = arg(2);
+    const existingPath = opt('--existing');
+    const existing = existingPath && existsSync(existingPath) ? readFileSync(existingPath, 'utf8') : '';
+    const openAdvisories = v === notes.versions[0]?.version ? OPEN_ADVISORIES : [];
+    const errs = verifyGithubNotes(v, readFileSync(file, 'utf8'), { notes, changelog, openAdvisories, existing });
+    for (const e of errs) console.error(`release-notes: ${e}`);
+    if (errs.length) process.exit(1);
+    console.log(`release-notes: ${file} for ${v} passed Known advisories check`);
   } else if (mode === '--labels') {
     // One --label argument per line (NUL-free), for the build scripts: mapfile -t L < <(node … --labels X.Y.Z)
     for (const [k, val] of Object.entries(labels(arg(1), notes, changelog))) console.log(`${k}=${val}`);
@@ -257,9 +362,9 @@ function main(argv) {
   } else if (mode === '--json') {
     console.log(JSON.stringify({ firstPublic: FIRST_PUBLIC, groups: GROUPS, versions: notes.versions.map((w) => ({ ...w, github: cmp(w.version, FIRST_PUBLIC) >= 0 ? `https://github.com/${repo()}/releases/tag/v${w.version}` : null })) }, null, 2));
   } else {
-    console.error('usage: node scripts/release-notes.mjs --check | --readme [--write] | --github [X.Y.Z] | --summary [X.Y.Z] | --labels [X.Y.Z] | --annotations [X.Y.Z] | --json');
+    console.error('usage: node scripts/release-notes.mjs --check | --check-github FILE [X.Y.Z] | --readme [--write] | --github [X.Y.Z] [--existing FILE] | --summary [X.Y.Z] | --labels [X.Y.Z] | --annotations [X.Y.Z] | --json');
     process.exit(2);
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) main(process.argv.slice(2));
