@@ -5,7 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveRuntimePaths, splitPathList } from '../server/config.ts';
 import {
   KEY_FILES_WIN32,
@@ -19,10 +19,10 @@ import {
 import { sockPath } from '../server/onecli.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { buildNativeEnv, parseShareHostPath } = await import(path.join(REPO, 'scripts', 'native-start.mjs'));
-const { chromePath } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'browser.mjs'));
-const { gpuWanted, identity, launchArgs } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'engine.mjs'));
-const { findChromium } = await import(path.join(REPO, 'tools', 'web-devtools', 'lib', 'devtoolsd.mjs'));
+const { buildNativeEnv, parseShareHostPath } = await import(pathToFileURL(path.join(REPO, 'scripts', 'native-start.mjs')).href);
+const { chromePath } = await import(pathToFileURL(path.join(REPO, 'tools', 'web-browser', 'lib', 'browser.mjs')).href);
+const { gpuWanted, identity, launchArgs } = await import(pathToFileURL(path.join(REPO, 'tools', 'web-browser', 'lib', 'engine.mjs')).href);
+const { findChromium } = await import(pathToFileURL(path.join(REPO, 'tools', 'web-devtools', 'lib', 'devtoolsd.mjs')).href);
 
 function readRepoFile(...parts: string[]): string {
   return fs.readFileSync(path.join(REPO, ...parts), 'utf8');
@@ -536,7 +536,7 @@ describe('D13 Phase 3 live Windows E2E (runs on win32 runners)', () => {
       }
     } finally {
       spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });
