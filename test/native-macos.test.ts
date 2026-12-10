@@ -20,7 +20,9 @@ import {
 } from '../server/nativeguard.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const { renderLaunchdPlist, xmlEscape } = await import(path.join(REPO, 'scripts', 'native-start.mjs'));
+const { buildNativeEnv, checkNodeVersion, mergeStripTypesNodeOptions, renderLaunchdPlist, renderSystemdUnit, xmlEscape } = await import(
+  path.join(REPO, 'scripts', 'native-start.mjs')
+);
 const { chromePath } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'browser.mjs'));
 const { gpuWanted, identity, launchArgs } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'engine.mjs'));
 const { findChromium } = await import(path.join(REPO, 'tools', 'web-devtools', 'lib', 'devtoolsd.mjs'));
@@ -109,16 +111,32 @@ describe('D13 Phase 2 macOS Seatbelt (sandbox-exec) guard', () => {
     // Core structure
     assert.ok(profile.startsWith('(version 1)\n(deny default)\n(deny file-write*)\n'));
 
-    // Write-allowlist: worker cwd, /tmp, /private/tmp, tmpDir, approved rw share
+    // Write-allowlist: worker cwd, worker private tmpDir, approved rw share (NEVER blanket /tmp or /private/tmp!)
     const rwWork = fs.realpathSync(workDir);
     const rwShare = fs.realpathSync(approvedRw);
     const roShare = fs.realpathSync(approvedRo);
     const realTmp = fs.realpathSync(tmpDir);
     assert.ok(profile.includes(`(allow file-read* file-write* (subpath ${sbplQuote(rwWork)}))`));
-    assert.ok(profile.includes('(allow file-read* file-write* (subpath "/tmp"))'));
-    assert.ok(profile.includes('(allow file-read* file-write* (subpath "/private/tmp"))'));
+    assert.ok(!profile.includes('(allow file-read* file-write* (subpath "/tmp"))'), 'must NOT blanket write-allow /tmp');
+    assert.ok(!profile.includes('(allow file-read* file-write* (subpath "/private/tmp"))'), 'must NOT blanket write-allow /private/tmp');
+    assert.ok(!profile.includes('(allow file-write* (subpath "/tmp"))'), 'must NOT blanket file-write* /tmp');
+    assert.ok(!profile.includes('(allow file-write* (subpath "/private/tmp"))'), 'must NOT blanket file-write* /private/tmp');
     assert.ok(profile.includes(`(allow file-read* file-write* (subpath ${sbplQuote(rwShare)}))`));
     assert.ok(profile.includes(`(allow file-read* file-write* (subpath ${sbplQuote(realTmp)}))`));
+
+    // Verify /tmp/<worker-tmp> normalizes to both /tmp/... and /private/tmp/... without granting blanket /tmp
+    const scopedTmpProfile = buildSeatbeltProfile({
+      cwd: workDir,
+      home: fakeHome,
+      tmpDir: '/tmp/kriya-worker-private-tmp/wt',
+      agentHome: fakeAgent,
+      env: { HOME: fakeHome },
+    });
+    assert.ok(!scopedTmpProfile.includes('(allow file-read* file-write* (subpath "/tmp"))'));
+    assert.ok(!scopedTmpProfile.includes('(allow file-read* file-write* (subpath "/private/tmp"))'));
+    assert.ok(scopedTmpProfile.includes('(allow file-read* file-write* (subpath "/private/tmp/kriya-worker-private-tmp/wt"))'));
+    assert.ok(scopedTmpProfile.includes('(allow file-read* file-write* (subpath "/tmp/kriya-worker-private-tmp/wt"))'));
+    assert.ok(!scopedTmpProfile.includes('/tmp/outside'), 'sibling /tmp paths must not be write-allowed');
 
     // Approved RO share and system dirs are read-only, NEVER file-write*
     assert.ok(profile.includes(`(allow file-read* (subpath ${sbplQuote(roShare)}))`));
@@ -674,5 +692,164 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     const dmgPath = path.join(dmgOut, `Kriya-One-${ver}-arm64-unsigned.dmg`);
     assert.ok(fs.existsSync(dmgPath), 'unsigned DMG created on Darwin');
     assert.ok(fs.readFileSync(hdiLog, 'utf8').includes('-format UDZO'));
+  });
+});
+
+// ---------------------------------------------------------------- 6. Node 22.6-22.17 --experimental-strip-types auto-support
+
+describe('D13 Node 22.6-22.17 --experimental-strip-types auto-support', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-d13-node22-'));
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  test('checkNodeVersion and mergeStripTypesNodeOptions handle Node 22.6-22.17, 22.18+, 24+, and reject <22.6', () => {
+    assert.deepEqual(checkNodeVersion('v20.19.0'), { ok: false, major: 20, minor: 19, needsStripTypes: false });
+    assert.deepEqual(checkNodeVersion('v22.5.1'), { ok: false, major: 22, minor: 5, needsStripTypes: false });
+    assert.deepEqual(checkNodeVersion('v22.6.0'), { ok: true, major: 22, minor: 6, needsStripTypes: true });
+    assert.deepEqual(checkNodeVersion('v22.17.0'), { ok: true, major: 22, minor: 17, needsStripTypes: true });
+    assert.deepEqual(checkNodeVersion('22.17.1'), { ok: true, major: 22, minor: 17, needsStripTypes: true });
+    assert.deepEqual(checkNodeVersion('v22.18.0'), { ok: true, major: 22, minor: 18, needsStripTypes: false });
+    assert.deepEqual(checkNodeVersion('v23.5.0'), { ok: true, major: 23, minor: 5, needsStripTypes: true });
+    assert.deepEqual(checkNodeVersion('v23.6.0'), { ok: true, major: 23, minor: 6, needsStripTypes: false });
+    assert.deepEqual(checkNodeVersion('v24.21.0'), { ok: true, major: 24, minor: 21, needsStripTypes: false });
+
+    assert.equal(mergeStripTypesNodeOptions('', 'v22.17.0'), '--experimental-strip-types --no-warnings');
+    assert.equal(mergeStripTypesNodeOptions('--max-old-space-size=2048', 'v22.17.0'), '--max-old-space-size=2048 --experimental-strip-types --no-warnings');
+    assert.equal(mergeStripTypesNodeOptions('--experimental-strip-types --no-warnings', 'v22.17.0'), '--experimental-strip-types --no-warnings');
+    assert.equal(mergeStripTypesNodeOptions('', 'v22.18.0'), '');
+    assert.equal(mergeStripTypesNodeOptions('', 'v24.21.0'), '');
+
+    const env22 = buildNativeEnv(
+      { name: 'n22', appRoot: REPO, instanceDir: path.join(tmp, 'n22'), port: 19840, bind: '127.0.0.1', nodeVersion: 'v22.17.0' },
+      { HOME: tmp },
+      'darwin',
+    );
+    assert.equal(env22.NODE_OPTIONS, '--experimental-strip-types --no-warnings');
+
+    const env24 = buildNativeEnv(
+      { name: 'n24', appRoot: REPO, instanceDir: path.join(tmp, 'n24'), port: 19841, bind: '127.0.0.1', nodeVersion: 'v24.21.0' },
+      { HOME: tmp },
+      'darwin',
+    );
+    assert.equal(env24.NODE_OPTIONS, undefined);
+
+    const plist22 = renderLaunchdPlist({
+      name: 'n22',
+      appRoot: REPO,
+      instanceDir: path.join(tmp, 'n22'),
+      nodeBin: '/opt/homebrew/bin/node',
+      port: 19840,
+      bind: '127.0.0.1',
+      nodeVersion: 'v22.17.0',
+    });
+    assert.ok(plist22.includes('<key>NODE_OPTIONS</key>\n    <string>--experimental-strip-types --no-warnings</string>'));
+
+    const unit22 = renderSystemdUnit({
+      name: 'n22',
+      appRoot: REPO,
+      instanceDir: path.join(tmp, 'n22'),
+      nodeBin: '/usr/bin/node',
+      port: 19840,
+      bind: '127.0.0.1',
+      nodeVersion: 'v22.17.0',
+    });
+    assert.ok(unit22.includes('Environment="NODE_OPTIONS=--experimental-strip-types --no-warnings"'));
+  });
+
+  test('kriya-native.sh, packaged KriyaOne launcher, and kriya-native.ps1 auto-enable --experimental-strip-types on Node 22.17', () => {
+    const makeFakeNode = (dir: string, version: string, logFile: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      writeExecutable(
+        path.join(dir, 'node'),
+        `#!/bin/sh
+if [ "$1" = "-v" ]; then
+  echo "${version}"
+  exit 0
+fi
+echo "NODE_OPTIONS=${'${NODE_OPTIONS:-}'}" > "${logFile}"
+exit 0
+`,
+      );
+    };
+
+    const script = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
+
+    // 1) kriya-native.sh with Node v22.17.0 adds --experimental-strip-types --no-warnings
+    const bin22 = path.join(tmp, 'bin-22-17');
+    const log22 = path.join(tmp, 'node22.log');
+    makeFakeNode(bin22, 'v22.17.0', log22);
+    const r22 = spawnSync('sh', [script, 'check', '--name', 'n22', '--data', tmp], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '', PATH: `${bin22}:${process.env.PATH || '/usr/bin:/bin'}` },
+      timeout: 10_000,
+    });
+    assert.equal(r22.status, 0, `kriya-native.sh check failed for v22.17.0: ${r22.stderr}`);
+    assert.equal(fs.readFileSync(log22, 'utf8').trim(), 'NODE_OPTIONS=--experimental-strip-types --no-warnings');
+
+    // 2) kriya-native.sh with Node v24.21.0 does NOT add --experimental-strip-types
+    const bin24 = path.join(tmp, 'bin-24');
+    const log24 = path.join(tmp, 'node24.log');
+    makeFakeNode(bin24, 'v24.21.0', log24);
+    const r24 = spawnSync('sh', [script, 'check', '--name', 'n24', '--data', tmp], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '', PATH: `${bin24}:${process.env.PATH || '/usr/bin:/bin'}` },
+      timeout: 10_000,
+    });
+    assert.equal(r24.status, 0, `kriya-native.sh check failed for v24.21.0: ${r24.stderr}`);
+    assert.equal(fs.readFileSync(log24, 'utf8').trim(), 'NODE_OPTIONS=');
+
+    // 3) kriya-native.sh rejects Node v22.5.0
+    const binOld = path.join(tmp, 'bin-22-5');
+    const logOld = path.join(tmp, 'nodeold.log');
+    makeFakeNode(binOld, 'v22.5.0', logOld);
+    const rOld = spawnSync('sh', [script, 'check', '--name', 'nold', '--data', tmp], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '', PATH: `${binOld}:${process.env.PATH || '/usr/bin:/bin'}` },
+      timeout: 10_000,
+    });
+    assert.notEqual(rOld.status, 0, 'Node v22.5.0 must be rejected');
+    assert.match(rOld.stderr, /22\.6/);
+
+    // 4) Packaged Kriya One.app/Contents/MacOS/KriyaOne launcher with mock Node v22.17.0
+    const pkgOut = path.join(tmp, 'pkg-22');
+    const pkg = spawnSync(
+      'bash',
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-node-modules', '--no-tar', '--no-dmg'],
+      { encoding: 'utf8', timeout: 30_000 },
+    );
+    assert.equal(pkg.status, 0, `packager failed: ${pkg.stderr}`);
+    const launcher = path.join(pkgOut, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
+    const bundledNativeSh = path.join(pkgOut, 'Kriya One.app', 'Contents', 'Resources', 'app', 'deploy', 'one', 'kriya-native.sh');
+    const launcherLog = path.join(tmp, 'launcher22.log');
+    writeExecutable(
+      bundledNativeSh,
+      `#!/bin/sh
+echo "LAUNCHER_NODE_OPTIONS=${'${NODE_OPTIONS:-}'}" > "${launcherLog}"
+exit 0
+`,
+    );
+    // Stub curl to fail healthz so KriyaOne invokes kriya-native.sh with its exported NODE_OPTIONS
+    const binLauncher = path.join(tmp, 'bin-launcher');
+    makeFakeNode(binLauncher, 'v22.17.0', path.join(tmp, 'unused.log'));
+    writeExecutable(path.join(binLauncher, 'curl'), '#!/bin/sh\nexit 7\n');
+    const lr = spawnSync('sh', [launcher], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        KRIYA_NO_OPEN: '1',
+        KRIYA_DIR: path.join(tmp, 'kriya-data'),
+        PATH: `${binLauncher}:${process.env.PATH || '/usr/bin:/bin'}`,
+      },
+      timeout: 10_000,
+    });
+    assert.equal(lr.status, 0, `KriyaOne launcher failed on Node 22.17: ${lr.stderr}`);
+    assert.equal(fs.readFileSync(launcherLog, 'utf8').trim(), 'LAUNCHER_NODE_OPTIONS=--experimental-strip-types --no-warnings');
+
+    // 5) Windows kriya-native.ps1 includes Get-KriyaNodeVersionInfo + Enable-KriyaNodeStripTypes for 22.6..22.17
+    const ps1 = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), 'utf8');
+    assert.ok(ps1.includes('function Get-KriyaNodeVersionInfo'));
+    assert.ok(ps1.includes('function Enable-KriyaNodeStripTypes'));
+    assert.ok(ps1.includes('--experimental-strip-types'));
+    assert.ok(ps1.includes('--no-warnings'));
   });
 });

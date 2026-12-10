@@ -35,7 +35,7 @@ Commands:
   logs         Show recent logs (--follow to stream)
   unit         Print the generated Linux systemd --user unit (kriya-one-<name>.service)
   plist        Print the generated macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist)
-  check        Check Node >= 24, tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
+  check        Check Node >= 22.6 (24+ recommended), tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
 
 Options:
@@ -72,6 +72,38 @@ expand_home() {
     /*) printf '%s\n' "$1" ;;
     *) printf '%s/%s\n' "$(pwd)" "$1" ;;
   esac
+}
+
+# Node 22.6..22.17 (and 23.0..23.5) need --experimental-strip-types to execute .ts directly (default in 22.18+ / 23.6+ / 24+).
+ensure_node_strip_types() {
+  command -v node >/dev/null 2>&1 || return 0
+  _nv=$(node -v 2>/dev/null || true)
+  _nv=${_nv#v}
+  _nmaj=${_nv%%.*}
+  _nrest=${_nv#*.}
+  _nmin=${_nrest%%.*}
+  case "$_nmaj" in ''|*[!0-9]*) return 0 ;; esac
+  case "$_nmin" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$_nmaj" -lt 22 ] || { [ "$_nmaj" -eq 22 ] && [ "$_nmin" -lt 6 ]; }; then
+    die "Node.js >= 22.6 is required (24+ recommended; found v$_nv)"
+  fi
+  _need_strip=0
+  if [ "$_nmaj" -eq 22 ] && [ "$_nmin" -ge 6 ] && [ "$_nmin" -le 17 ]; then
+    _need_strip=1
+  elif [ "$_nmaj" -eq 23 ] && [ "$_nmin" -lt 6 ]; then
+    _need_strip=1
+  fi
+  if [ "$_need_strip" = 1 ]; then
+    case " ${NODE_OPTIONS:-} " in
+      *" --experimental-strip-types "*) ;;
+      *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--experimental-strip-types" ;;
+    esac
+    case " ${NODE_OPTIONS:-} " in
+      *" --no-warnings "*) ;;
+      *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--no-warnings" ;;
+    esac
+    export NODE_OPTIONS
+  fi
 }
 
 default_app_root() {
@@ -225,13 +257,15 @@ read_pid_rss() {
 
 cmd_check() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node_strip_types
   node "$APP_ROOT/scripts/native-start.mjs" --name "$NAME" --data "$KDIR" --check
 }
 
 cmd_unit() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node_strip_types
   set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-unit
   [ -z "$MEMORY" ] || set -- "$@" --memory "$MEMORY"
   [ -z "$TASKS_MAX" ] || set -- "$@" --tasks-max "$TASKS_MAX"
@@ -241,7 +275,8 @@ cmd_unit() {
 
 cmd_plist() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node_strip_types
   set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-plist
   if [ -n "$SHARES" ]; then
     _old_ifs=$IFS
@@ -259,7 +294,8 @@ cmd_plist() {
 cmd_start() {
   load_native_env || true
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node_strip_types
   if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
     _dom=$(launchd_domain)
     _lbl=$(plist_label)
@@ -378,7 +414,8 @@ cmd_logs() {
 
 cmd_install() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required (zero Docker needed)"
+  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended; zero Docker needed)"
+  ensure_node_strip_types
   command -v tmux >/dev/null 2>&1 || die "tmux is required on PATH"
   command -v jq >/dev/null 2>&1 || die "jq is required on PATH"
   save_native_env

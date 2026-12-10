@@ -1018,7 +1018,8 @@ const SEATBELT_MACH_SERVICES = [
  * Generate a macOS Seatbelt SBPL `(version 1)` profile enforcing:
  *   - `(deny default)` + explicit `(deny file-write*)`
  *   - read-only access on system directories and approved RO shares
- *   - read-write access ONLY on worker `cwd`, `/tmp`, `/private/tmp`, instance temp/runtimeRw dirs, and approved RW shares
+ *   - read-write access ONLY on worker `cwd`, worker private `tmpDir`, instance runtimeRw dirs, and approved RW shares
+ *     (NEVER blanket `/tmp` or `/private/tmp` so workers cannot write into other processes' temp folders)
  *   - explicit `(deny file-read* file-write* ...)` on all key files (SSH/GPG/cloud/git, Keychains, Safari/Chrome/Brave/Firefox/Edge,
  *     Cookies, password managers, and Kriya's own `state/vault`, `state/secrets.env`, `state/auth.json`, `.one`, `kriya-one.env`)
  *   - open network with `(deny network-outbound (subpath ...))` on blocked paths (session sockets / agent doors)
@@ -1041,7 +1042,8 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
     throw new Error(`worker folder ${planOrOpts.cwd} is inside a blocked secret path`);
   }
 
-  const tmpDir = planOrOpts.tmpDir ? realPathSafe(path.resolve(planOrOpts.tmpDir)) : '';
+  const tmpDirRaw = planOrOpts.tmpDir ? path.resolve(planOrOpts.tmpDir) : '';
+  const tmpDir = tmpDirRaw ? realPathSafe(tmpDirRaw) : '';
   const roRaw = planOrOpts.ro ?? DARWIN_SYSTEM_RO;
   const rwRaw = isPlan
     ? planOrOpts.rw
@@ -1051,10 +1053,15 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
 
   // Keep tmpDir separated when it lives under a blocked parent (e.g. agent/state/native-tmp/<id>) so it can be allowed
   // narrowly after the general blocked denies while keeping agent/state/{vault,secrets.env,auth.json} strictly denied.
-  const rwGeneral = rwRaw.filter((p) => !tmpDir || path.resolve(p) !== path.resolve(tmpDir));
+  // Never grant blanket write access to `/tmp` or `/private/tmp` — only the worker's own private tmpDir is writable.
+  const tmpVariants = new Set<string>([
+    ...(tmpDirRaw ? darwinCanonicalVariants(tmpDirRaw) : []),
+    ...(tmpDir ? darwinCanonicalVariants(tmpDir) : []),
+  ]);
+  const rwGeneral = rwRaw.filter((p) => !tmpDir || !tmpVariants.has(path.resolve(p)));
   const roAllowed = dedupeSorted(liveAllowed(roRaw, blocked).flatMap(darwinCanonicalVariants));
   const rwAllowed = dedupeSorted(
-    ['/tmp', '/private/tmp', ...liveAllowed([cwdReal, ...rwGeneral], blocked)].flatMap(darwinCanonicalVariants),
+    liveAllowed([cwdReal, ...rwGeneral], blocked).flatMap(darwinCanonicalVariants),
   );
   const runtimeRoAllowed = dedupeSorted(liveAllowed(runtimeRoRaw, blocked).flatMap(darwinCanonicalVariants));
   const runtimeRwAllowed = dedupeSorted(
@@ -1236,10 +1243,11 @@ const darwinSeatbeltBackend: NativeGuardBackend = {
     const inline = env.KRIYA_NATIVE_SEATBELT_INLINE === '1';
     const profilePath = inline ? undefined : writeSeatbeltProfileFile(profile);
     const args = seatbeltArgs(plan, argv, { inline, profilePath, profile });
+    const resolvedTmpDir = plan.tmpDir ? realPathSafe(path.resolve(plan.tmpDir)) : plan.tmpDir;
     const childEnv: Record<string, string> = {
       ...env,
-      TMPDIR: plan.tmpDir,
-      TMP: plan.tmpDir,
+      TMPDIR: resolvedTmpDir,
+      TMP: resolvedTmpDir,
       KRIYA_NATIVE_GUARD: 'seatbelt',
     };
     return {

@@ -49,7 +49,7 @@ Commands:
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
   logs         Show recent logs (-Follow / -f to stream)
-  check        Check Node >= 24, kriya-win-guard.exe (Job Object + Restricted Token), and Chrome/Edge/Playwright
+  check        Check Node >= 22.6 (24+ recommended), kriya-win-guard.exe (Job Object + Restricted Token), and Chrome/Edge/Playwright
   uninstall    Stop and remove Scheduled Task / Startup VBScript (keeps data unless -Purge)
 
 Options:
@@ -114,6 +114,37 @@ function Resolve-KriyaNodeBin([string]$root) {
   ''
 }
 
+# Node 22.6..22.17 (and 23.0..23.5) support .ts execution via --experimental-strip-types (default in 22.18+ / 23.6+ / 24+).
+function Get-KriyaNodeVersionInfo([string]$verString) {
+  if ("$verString".Trim() -match '^v?(\d+)\.(\d+)') {
+    $maj = [int]$Matches[1]
+    $min = [int]$Matches[2]
+    $ok = ($maj -gt 22) -or ($maj -eq 22 -and $min -ge 6)
+    $needsStrip = ($maj -eq 22 -and $min -ge 6 -and $min -le 17) -or ($maj -eq 23 -and $min -lt 6)
+    return [pscustomobject]@{ Ok = $ok; Major = $maj; Minor = $min; NeedsStripTypes = $needsStrip; Raw = "$verString".Trim() }
+  }
+  [pscustomobject]@{ Ok = $false; Major = 0; Minor = 0; NeedsStripTypes = $false; Raw = "$verString".Trim() }
+}
+
+function Enable-KriyaNodeStripTypes([string]$nodeBin) {
+  if (-not $nodeBin) { return @() }
+  $verOut = (& $nodeBin -v 2>$null | Out-String).Trim()
+  $info = Get-KriyaNodeVersionInfo $verOut
+  if (-not $info.Ok) { Die "Node.js >= 22.6 required (24+ recommended; have $verOut)" }
+  if ($info.NeedsStripTypes) {
+    $opts = if ($env:NODE_OPTIONS) { $env:NODE_OPTIONS } else { '' }
+    if (" $opts " -notlike '* --experimental-strip-types *') {
+      $opts = if ($opts) { "$opts --experimental-strip-types" } else { '--experimental-strip-types' }
+    }
+    if (" $opts " -notlike '* --no-warnings *') {
+      $opts = if ($opts) { "$opts --no-warnings" } else { '--no-warnings' }
+    }
+    $env:NODE_OPTIONS = $opts
+    return @('--experimental-strip-types', '--no-warnings')
+  }
+  @()
+}
+
 function Resolve-KriyaWinGuardBin([string]$root) {
   $local = Get-KriyaLocalDataDir
   $cands = @()
@@ -159,7 +190,9 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
   $taskName = Get-KriyaTaskName $instName
   $vbsPath = Get-KriyaStartupVbsPath $instName
   $entry = Join-Path $root 'scripts\native-start.mjs'
-  $runCmd = "`"$nodeBin`" `"$entry`" --name $instName --port $portN --bind $bindAddr --data `"$dataBase`""
+  $stripFlags = Enable-KriyaNodeStripTypes $nodeBin
+  $stripPrefix = if ($stripFlags.Count -gt 0) { ($stripFlags -join ' ') + ' ' } else { '' }
+  $runCmd = "`"$nodeBin`" ${stripPrefix}`"$entry`" --name $instName --port $portN --bind $bindAddr --data `"$dataBase`""
   if ($Unguarded) { $runCmd += ' --unguarded' }
   if ($NoAgents) { $runCmd += ' --no-agents' }
   if ($Memory) { $runCmd += " --memory $Memory" }
@@ -353,7 +386,8 @@ function Invoke-KriyaNative {
   switch ($Command) {
     'check' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
+      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
+      $null = Enable-KriyaNodeStripTypes $nodeBin
       $env:KRIYA_WIN_GUARD_BIN = $winGuard
       & $nodeBin (Join-Path $root 'scripts\native-start.mjs') --name $Name --data $dataBase --check
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -361,7 +395,7 @@ function Invoke-KriyaNative {
 
     'start' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
+      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
       $existing = Get-RunningPid $pidFile
       if ($existing) {
         Note "kriya-one ($Name) is already running (pid $($existing.Id))"
@@ -370,10 +404,11 @@ function Invoke-KriyaNative {
       $logsDir = Split-Path -Parent $logFile
       if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
       foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
+      $stripFlags = Enable-KriyaNodeStripTypes $nodeBin
       if ($winGuard) { $env:KRIYA_WIN_GUARD_BIN = $winGuard }
 
       $entry = Join-Path $root 'scripts\native-start.mjs'
-      $nodeArgs = @($entry, '--name', $Name, '--port', "$Port", '--bind', $Bind, '--data', $dataBase)
+      $nodeArgs = @($stripFlags + @($entry, '--name', $Name, '--port', "$Port", '--bind', $Bind, '--data', $dataBase))
       if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $nodeArgs += '--unguarded' }
       if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $nodeArgs += '--no-agents' }
       if ($Memory) { $nodeArgs += @('--memory', $Memory) }
@@ -460,9 +495,8 @@ function Invoke-KriyaNative {
 
     'install' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
-      $verOut = (& $nodeBin -v 2>$null)
-      if ("$verOut" -match '^v(\d+)' -and [int]$Matches[1] -lt 24) { Die "Node.js >= 24 required (have $verOut)" }
+      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
+      $null = Enable-KriyaNodeStripTypes $nodeBin
       Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard
       if (-not $NoAutoStart) {
         $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind

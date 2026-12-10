@@ -95,7 +95,13 @@ if (plan.mode === 'unguarded') {
     process.exit(126);
   }
   const argv = ['/bin/bash', ...shellArgs];
-  const env = { ...process.env, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, KRIYA_NATIVE_GUARD: 'seatbelt' };
+  let resolvedTmpDir = plan.tmpDir;
+  if (resolvedTmpDir) {
+    try {
+      resolvedTmpDir = fs.realpathSync(resolvedTmpDir);
+    } catch {}
+  }
+  const env = { ...process.env, TMPDIR: resolvedTmpDir, TMP: resolvedTmpDir, KRIYA_NATIVE_GUARD: 'seatbelt' };
   const inline = process.env.KRIYA_NATIVE_SEATBELT_INLINE === '1';
   let profile;
   try {

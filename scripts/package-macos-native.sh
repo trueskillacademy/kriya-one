@@ -150,14 +150,31 @@ alert() {
 }
 
 if ! command -v node >/dev/null 2>&1; then
-  alert "Node.js 24 or newer is required to run Kriya One Native. Install it with: brew install node@24"
+  alert "Node.js 22.6+ (24+ recommended) is required to run Kriya One Native. Install it with: brew install node@24"
   exit 1
 fi
 
-NODE_MAJOR=$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)
-if [ "$NODE_MAJOR" -lt 24 ]; then
-  alert "Node.js 24 or newer is required (found $(node -v 2>/dev/null || echo unknown)). Install with: brew install node@24"
+NODE_VER_RAW=$(node -v 2>/dev/null || true)
+NODE_VER=${NODE_VER_RAW#v}
+NODE_MAJOR=${NODE_VER%%.*}
+NODE_REST=${NODE_VER#*.}
+NODE_MINOR=${NODE_REST%%.*}
+case "$NODE_MAJOR" in ''|*[!0-9]*) NODE_MAJOR=0 ;; esac
+case "$NODE_MINOR" in ''|*[!0-9]*) NODE_MINOR=0 ;; esac
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 6 ]; }; then
+  alert "Node.js 22.6 or newer (24+ recommended) is required (found ${NODE_VER_RAW:-unknown}). Install with: brew install node@24"
   exit 1
+fi
+if { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -ge 6 ] && [ "$NODE_MINOR" -le 17 ]; } || { [ "$NODE_MAJOR" -eq 23 ] && [ "$NODE_MINOR" -lt 6 ]; }; then
+  case " ${NODE_OPTIONS:-} " in
+    *" --experimental-strip-types "*) ;;
+    *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--experimental-strip-types" ;;
+  esac
+  case " ${NODE_OPTIONS:-} " in
+    *" --no-warnings "*) ;;
+    *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--no-warnings" ;;
+  esac
+  export NODE_OPTIONS
 fi
 
 NAME="${KRIYA_ONE_NAME:-assistant}"

@@ -28,6 +28,26 @@ const expandHome = (p, platform = process.platform, homeDir = process.env.USERPR
   return platform === 'win32' ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p);
 };
 
+/** Parse a Node.js version string and report whether it meets >=22.6 and needs --experimental-strip-types (22.6..22.17 or 23.0..23.5). */
+export function checkNodeVersion(version = process.versions.node) {
+  const m = String(version || '').trim().match(/^v?(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!m) return { ok: false, major: 0, minor: 0, needsStripTypes: false };
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const ok = major > 22 || (major === 22 && minor >= 6);
+  const needsStripTypes = (major === 22 && minor >= 6 && minor <= 17) || (major === 23 && minor < 6);
+  return { ok, major, minor, needsStripTypes };
+}
+
+/** Merge --experimental-strip-types --no-warnings into NODE_OPTIONS when Node requires explicit type-stripping flags. */
+export function mergeStripTypesNodeOptions(existing = '', version = process.versions.node) {
+  if (!checkNodeVersion(version).needsStripTypes) return existing;
+  const parts = String(existing || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.includes('--experimental-strip-types')) parts.push('--experimental-strip-types');
+  if (!parts.includes('--no-warnings')) parts.push('--no-warnings');
+  return parts.join(' ');
+}
+
 /** Extract the host folder path from PATH[:NAME][:ro|rw], preserving Windows drive letters (C:\Users\me\Docs:docs:ro). */
 export function parseShareHostPath(spec, platform = process.platform) {
   let s = String(spec || '').trim();
@@ -64,6 +84,7 @@ export function renderLaunchdPlist(opts) {
     unguarded = false,
     noAgents = false,
     home = '',
+    nodeVersion = process.versions.node,
   } = opts;
   const label = `in.getkriya.one.${name}`;
   const agentRoot = path.join(instanceDir, 'agent');
@@ -72,9 +93,11 @@ export function renderLaunchdPlist(opts) {
   const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => parseShareHostPath(s, 'darwin')).filter(Boolean).map((p) => expandHome(p, 'darwin', home || os.homedir()))])];
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
   const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))];
+  const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const envEntries = [
     ['PATH', pathParts.join(':')],
     ...(home ? [['HOME', home]] : []),
+    ...(nodeOptions ? [['NODE_OPTIONS', nodeOptions]] : []),
     ['KRIYA_RUNTIME', 'native'],
     ['KRIYA_MODE', 'one'],
     ['KRIYA_APP_ROOT', appRoot],
@@ -138,10 +161,11 @@ export function renderLaunchdPlist(opts) {
 
 /** Generate a systemd --user service unit for a native Kriya One instance (kriya-one-<name>.service). */
 export function renderSystemdUnit(opts) {
-  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded } = opts;
+  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded, nodeVersion = process.versions.node } = opts;
   const envFile = path.join(instanceDir, 'kriya-one.env');
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
+  const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const lines = [
     '[Unit]',
     `Description=Kriya One Native (${name})`,
@@ -168,6 +192,7 @@ export function renderSystemdUnit(opts) {
     `Environment=KRIYA_ONE_BIND=${bind}`,
     'Environment=KRIYA_ONE_NETWORK=host',
     `Environment=UPA_TMUX_SOCKET=kriya-one-${name}`,
+    ...(nodeOptions ? [`Environment="NODE_OPTIONS=${nodeOptions}"`] : []),
     ...(unguarded ? ['Environment=KRIYA_NATIVE_GUARD=unguarded'] : []),
     `ExecStart=${nodeBin} ${path.join(appRoot, 'server', 'main.ts')}`,
     'Restart=on-failure',
@@ -186,7 +211,7 @@ export function renderSystemdUnit(opts) {
 
 /** Build the runtime environment for a native Kriya One instance (pure helper for tests & launcher). */
 export function buildNativeEnv(opts, baseEnv = process.env, platform = process.platform) {
-  const { name, appRoot, instanceDir, port, bind, shares = [], unguarded = false, noAgents = false, memoryMax = '', tasksMax = 0 } = opts;
+  const { name, appRoot, instanceDir, port, bind, shares = [], unguarded = false, noAgents = false, memoryMax = '', tasksMax = 0, nodeVersion = process.versions.node } = opts;
   const win = platform === 'win32';
   const pm = win ? path.win32 : path;
   const delim = win ? ';' : ':';
@@ -194,8 +219,10 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
   const agentRoot = pm.join(instanceDir, 'agent');
   const sharedRoot = pm.join(instanceDir, 'shared');
   const fileRoots = [sharedRoot, ...shares.map((s) => parseShareHostPath(s, platform)).filter(Boolean).map((p) => expandHome(p, platform, homeDir))];
+  const mergedNodeOpts = mergeStripTypesNodeOptions(baseEnv.NODE_OPTIONS || '', nodeVersion);
   return {
     ...baseEnv,
+    ...(mergedNodeOpts ? { NODE_OPTIONS: mergedNodeOpts } : {}),
     KRIYA_RUNTIME: 'native',
     KRIYA_MODE: 'one',
     KRIYA_APP_ROOT: appRoot,
@@ -315,7 +342,7 @@ function main() {
   }
 
   const isWin = process.platform === 'win32';
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  const nv = checkNodeVersion(process.versions.node);
   const searchPath =
     process.platform === 'darwin'
       ? `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin`
@@ -324,7 +351,7 @@ function main() {
   const jq = isWin ? null : onPath('jq', searchPath);
   const winGuard = isWin ? winGuardBin(process.env, APP_ROOT) : null;
   const ng = nativeGuardStatus(true);
-  const prereqsOk = isWin ? nodeMajor >= 24 : nodeMajor >= 24 && !!tmux && !!jq;
+  const prereqsOk = isWin ? nv.ok : nv.ok && !!tmux && !!jq;
 
   if (values.check) {
     console.log(
@@ -361,8 +388,8 @@ function main() {
     process.exit(prereqsOk ? 0 : 1);
   }
 
-  if (nodeMajor < 24) {
-    console.error(`kriya-native: Node.js >= 24 required (have ${process.versions.node})`);
+  if (!nv.ok) {
+    console.error(`kriya-native: Node.js >= 22.6 required (24+ recommended; have ${process.versions.node})`);
     process.exit(1);
   }
   if (!isWin) {
