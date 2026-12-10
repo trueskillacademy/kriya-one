@@ -308,7 +308,10 @@ describe('D13 Phase 3 Windows native guard backend & key-file deny list', () => 
       'C:\\Users\\Alice\\Kriya\\a\\agent',
       '',
     );
-    assert.throws(() => backend.buildCommand(plan, ['cmd.exe', '/c', 'echo'], { PATH: '' }), /kriya-win-guard\.exe/);
+    assert.throws(
+      () => backend.buildCommand(plan, ['cmd.exe', '/c', 'echo'], { PATH: '', KRIYA_APP_ROOT: 'C:\\NonExistent\\App' }),
+      /kriya-win-guard\.exe/,
+    );
   });
 
   test('Windows Chrome/Edge/Playwright Chromium discovery & DirectX/ANGLE GPU flags work natively', () => {

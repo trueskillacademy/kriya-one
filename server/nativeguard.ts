@@ -1278,7 +1278,7 @@ export interface WinGuardProbeResult {
 /** Locate kriya-win-guard.exe from env override, app bundle, %LOCALAPPDATA%\Kriya\bin, or PATH. */
 export function winGuardBin(
   env: NodeJS.ProcessEnv = process.env,
-  appRoot: string = config.appRoot,
+  appRoot: string = env.KRIYA_APP_ROOT || config.appRoot,
   exists: (p: string) => boolean = fs.existsSync,
 ): string {
   if (env.KRIYA_WIN_GUARD_BIN) return env.KRIYA_WIN_GUARD_BIN;
@@ -1286,6 +1286,7 @@ export function winGuardBin(
   const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? path.win32.join(env.USERPROFILE, 'AppData', 'Local') : '');
   const candidates = [
     path.join(appRoot, 'bin', 'kriya-win-guard.exe'),
+    path.join(appRoot, 'host', 'bin', 'kriya-win-guard.exe'),
     path.join(appRoot, '..', 'bin', 'kriya-win-guard.exe'),
     path.join(appRoot, 'host-dist', `kriya-win-guard-windows-${arch}.exe`),
     path.join(appRoot, 'host-dist', 'kriya-win-guard.exe'),
