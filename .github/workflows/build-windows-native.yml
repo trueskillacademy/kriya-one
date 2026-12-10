@@ -1,0 +1,87 @@
+# D13 Phase 3 · Kriya One Native Windows (Zero-Docker) Build, E2E Test & Unsigned .exe Packager
+#
+# CRITICAL: Triggered by hand ONLY (`on: workflow_dispatch`). ZERO push / pull_request / schedule triggers
+# so this workflow NEVER consumes GitHub Actions minutes automatically.
+# Before triggering manually, verify monthly GitHub Actions quota usage is <= 50%.
+name: Build Windows Native (Unsigned .exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_version:
+        description: Optional Node.js 24.x Windows x64 runtime version to bundle (empty = runner Node 24)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-native:
+    name: windows-latest (x64, zero-Docker native)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: host/go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Build & test kriya-win-guard.exe (Job Object + Restricted Token)
+        working-directory: host
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./cmd/kriya-win-guard
+          if ($LASTEXITCODE) { exit 1 }
+          go test -count=1 -v ./cmd/kriya-win-guard
+          if ($LASTEXITCODE) { exit 1 }
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          New-Item -ItemType Directory -Force -Path ..\host-dist | Out-Null
+          go build -trimpath -ldflags "-s -w" -o ..\host-dist\kriya-win-guard-windows-amd64.exe ./cmd/kriya-win-guard
+          if ($LASTEXITCODE) { exit 1 }
+          ..\host-dist\kriya-win-guard-windows-amd64.exe --probe
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Windows native unit + zero-Docker E2E tests (healthz, RSS, Job Object kill-on-close)
+        env:
+          KRIYA_WIN_GUARD_BIN: ${{ github.workspace }}\host-dist\kriya-win-guard-windows-amd64.exe
+        run: |
+          node --test test/native-windows.test.ts
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Package unsigned Inno Setup installer (.exe + SHA256SUMS)
+        run: |
+          $argsList = @('-File', 'scripts\package-windows-native.ps1', '-WinGuardBin', 'host-dist\kriya-win-guard-windows-amd64.exe')
+          if ('${{ inputs.node_version }}') { $argsList += @('-NodeVersion', '${{ inputs.node_version }}') }
+          pwsh @argsList
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Upload unsigned Windows installer & checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: kriya-one-windows-native-unsigned
+          path: |
+            dist/windows-native/KriyaOne-Setup-*-x64-unsigned.exe
+            dist/windows-native/kriya-win-guard-windows-amd64.exe
+            dist/windows-native/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
