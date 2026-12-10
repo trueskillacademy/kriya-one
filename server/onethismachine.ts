@@ -64,7 +64,7 @@ export type Where = {
 
 export function where(env = process.env): Where {
   const nets = Object.values(os.networkInterfaces()).flat().filter((n): n is os.NetworkInterfaceInfo => !!n);
-  return { container: env.KRIYA_ONE_CONTAINER === '1', network: env.KRIYA_ONE_NETWORK || 'bridge', bind: (env.KRIYA_ONE_BIND ?? '').trim(), gateway: defaultGateway(), nets };
+  return { container: env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1', network: env.KRIYA_RUNTIME === 'native' ? 'host' : env.KRIYA_ONE_NETWORK || 'bridge', bind: (env.KRIYA_ONE_BIND ?? '').trim(), gateway: defaultGateway(), nets };
 }
 
 export type Verdict = { local: boolean; why: string };

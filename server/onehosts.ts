@@ -99,7 +99,7 @@ export function load(): Promise<Mods | null> {
     const dir = hostsDir();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(dir, 0o700);
-    const shared = config.sharedDir || '/shared';
+    const shared = config.sharedDir || (config.runtime === 'native' ? path.join(path.dirname(paths.home), 'shared') : '/shared');
     Object.assign(process.env, {
       HOSTS_ROOT: lpRoot(),
       HOSTS_SHARED_DIR: shared,

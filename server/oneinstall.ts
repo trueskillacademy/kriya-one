@@ -23,7 +23,7 @@ export const capGb = (): number | null => {
   const n = Number(process.env.KRIYA_ONE_DISK_GB ?? '');
   return Number.isFinite(n) && n > 0 ? n : null;
 };
-const roots = () => [...new Set([process.env.UPA_HOME ?? '/agent', process.env.HOME ?? os.homedir()].map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
+const roots = () => [...new Set([process.env.UPA_HOME ?? process.env.KRIYA_AGENT_ROOT ?? '/agent', process.env.HOME ?? os.homedir()].map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
 const round = (b: number) => Math.round((b / GB) * 10) / 10;
 
 /** What the files under these folders take on disk (blocks, hard links once), stopping at the deadline. */
@@ -108,7 +108,7 @@ export function view(): DiskReport {
 
 export function init(o: Own) {
   own = o;
-  if (timer || process.env.KRIYA_ONE_CONTAINER !== '1') return;
+  if (timer || (process.env.KRIYA_ONE_CONTAINER !== '1' && process.env.KRIYA_RUNTIME !== 'native')) return;
   // The first walk a few minutes after the start (not while it is busiest), then every day.
   timer = setTimeout(function tick() {
     void check(true).catch((e) => console.error(`kriya-one: disk: ${(e as Error).message}`));

@@ -391,7 +391,7 @@ export function checkUrl(session: string, url: string, at = Date.now()): { ok: t
 // ---------------------------------------------------------------- memory, skills, workflows, playbooks
 
 const under = (p: string, dir: string) => !!dir && (p === dir || p.startsWith(dir + path.sep));
-const INBOX = () => [config.sharedDir && path.join(config.sharedDir, 'Inbox'), '/shared/Inbox'].filter(Boolean) as string[];
+const INBOX = () => [config.sharedDir && path.join(config.sharedDir, 'Inbox'), ...(config.runtime === 'native' ? [] : ['/shared/Inbox'])].filter(Boolean) as string[];
 // Skills are instructions the agent follows later (skills.ts), so they are guarded like memory; the plugin folder links to them.
 const isIntegrityPath = (p: string) => under(p, paths.memory) || under(p, paths.skills) || under(p, paths.skillsPlugin) || under(p, paths.workflows) || /(^|\/)(memory|skills|workflows|playbooks)\//.test(p);
 

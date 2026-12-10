@@ -56,11 +56,12 @@ export function identity({ version = '140.0.0.0', arch = hostArch() } = {}) {
 export function gpuWanted(env = process.env, exists = fs.existsSync) {
   const force = env.WEB_BROWSER_GPU;
   if (force === 'off') return { gpu: false, reason: 'WEB_BROWSER_GPU=off' };
-  const handed = env.KRIYA_GPU === '1';
+  const native = env.KRIYA_RUNTIME === 'native';
+  const handed = env.KRIYA_GPU === '1' || (native && env.KRIYA_GPU !== '0');
   if (force !== 'on' && !handed) return { gpu: false, reason: env.KRIYA_GPU === undefined ? 'no GPU given to this agent' : 'the GPU is off for this agent' };
-  if (!['/dev/nvidia0', '/dev/nvidiactl'].some((f) => exists(f)) && !exists('/dev/dri/renderD128')) return { gpu: false, reason: 'no GPU device in the container' };
+  if (!['/dev/nvidia0', '/dev/nvidiactl'].some((f) => exists(f)) && !exists('/dev/dri/renderD128')) return { gpu: false, reason: native ? 'no GPU device on host' : 'no GPU device in the container' };
   if (!['/usr/lib/aarch64-linux-gnu/libEGL.so.1', '/usr/lib/x86_64-linux-gnu/libEGL.so.1', '/lib/aarch64-linux-gnu/libEGL.so.1', '/lib/x86_64-linux-gnu/libEGL.so.1'].some((f) => exists(f))) return { gpu: false, reason: 'no libEGL.so.1 (the image needs libegl1)' };
-  return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : 'the agent has the GPU' };
+  return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : native ? 'host GPU available (native runtime)' : 'the agent has the GPU' };
 }
 
 /** A renderer string that means software, not the GPU. */

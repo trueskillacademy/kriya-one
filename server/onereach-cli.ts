@@ -11,7 +11,7 @@ import { trustedOwner } from './ownfile.ts';
 // one.ts. The Claude sessions (user agent) can't write there, so they can't fake what the host did.
 
 const KEYS = new Set(['funnel', 'tailscale', 'caddy']);
-const dir = path.join(process.env.UPA_HOME || '/agent', '.one');
+const dir = path.join(process.env.UPA_HOME || process.env.KRIYA_AGENT_ROOT || '/agent', '.one');
 const uid = process.getuid?.() ?? 0;
 
 function own(name: string): any {

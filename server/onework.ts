@@ -1,5 +1,6 @@
 import { setupChanged } from './setupevents.ts';
 import crypto from 'node:crypto';
+import { config } from './config.ts';
 import { WorkError } from './localwork.ts';
 import { enqueue } from './inbox.ts';
 import { readOwn, writeOwn } from './one.ts';
@@ -92,14 +93,15 @@ function due(raw: unknown): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(s))) throw err('the due date looks like 2026-11-05');
   return s;
 }
-/** /shared paths: "Inbox/x.pdf" means /shared/Inbox/x.pdf. */
+/** Shared folder paths: "Inbox/x.pdf" resolves under config.sharedDir (natively) or /shared (container). */
 function links(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
+  const base = (config.runtime === 'native' && config.sharedDir ? config.sharedDir : '/shared').replace(/\/+$/, '');
   const list = Array.isArray(raw) ? raw : String(raw).split(/\n/);
   const out = list.map((x) => String(x ?? '').trim()).filter(Boolean).map((x) => {
-    const p = (x.startsWith('/shared/') || x === '/shared' ? x : `/shared/${x.replace(/^\/+/, '')}`).replace(/\/+/g, '/');
+    const p = (x.startsWith(`${base}/`) || x === base ? x : `${base}/${x.replace(/^\/+/, '')}`).replace(/\/+/g, '/');
     const norm = p.split('/').reduce<string[]>((a, seg) => (seg === '..' ? a.slice(0, -1) : seg === '.' ? a : [...a, seg]), []).join('/');
-    if (!norm.startsWith('/shared/') || norm.includes('\0')) throw err(`${x}: links are files or folders in /shared`);
+    if (!norm.startsWith(`${base}/`) || norm.includes('\0')) throw err(`${x}: links are files or folders in ${base}`);
     return norm;
   });
   if (out.length > 20) throw err('at most 20 links');

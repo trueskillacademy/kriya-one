@@ -7,6 +7,7 @@
 // applies the identity to every target.
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensurePulse, pulseEnv } from './audio.mjs';
@@ -30,11 +31,15 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function chromePath() {
   const cands = [process.env.WEB_BROWSER_CHROME, process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'];
-  for (const root of [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(process.env.HOME || '/home/agent', '.cache/ms-playwright')]) {
+  const fallbackHome = process.env.KRIYA_RUNTIME === 'native' ? os.homedir() : '/home/agent';
+  for (const root of [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(process.env.HOME || fallbackHome, '.cache/ms-playwright')]) {
     if (!root || !fs.existsSync(root)) continue;
     const dirs = fs.readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.split('-')[1] - a.split('-')[1]);
     // Playwright's folder per arch: chrome-linux-arm64 (arm64), chrome-linux64 (x64), chrome-linux (older builds).
     for (const d of dirs) for (const s of ['chrome-linux-arm64/chrome', 'chrome-linux64/chrome', 'chrome-linux/chrome']) cands.push(path.join(root, d, s));
+  }
+  if (process.env.KRIYA_RUNTIME === 'native') {
+    cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
   }
   return cands.find((f) => f && fs.existsSync(f)) ?? null;
 }

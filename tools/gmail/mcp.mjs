@@ -15,7 +15,8 @@ const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod
 const SLUG = 'gmail';
 const HOME = process.env.UPA_HOME || path.join(os.homedir(), 'UnifiedAssistant');
 const STATE_DIR = process.env.GMAIL_STATE_DIR || path.join(HOME, 'tool-data', SLUG);
-const DOWNLOADS = process.env.GMAIL_DOWNLOAD_DIR || '/shared/Downloads';
+const SHARED_BASE = process.env.UPA_SHARED || process.env.KRIYA_SHARED_ROOT || '/shared';
+const DOWNLOADS = process.env.GMAIL_DOWNLOAD_DIR || path.join(SHARED_BASE, 'Downloads');
 const PAGE = 10;
 const READ_CAP = 2000;
 const BODY_TTL_MS = 10 * 60_000;

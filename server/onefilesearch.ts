@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import { SKIP_DIRS } from '../tools/file-search/lib/index.mjs';
-import { paths } from './config.ts';
+import { config, paths } from './config.ts';
 import * as jobs from './jobs.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { service, type Endpoint } from './services.ts';
@@ -220,7 +220,7 @@ export async function setFolders(v: unknown): Promise<{ note: string }> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new FileSearchError('folders are { "<folder>": true | false | null }');
   const changes: [string, boolean | null][] = [];
   for (const [k, on] of Object.entries(v as Record<string, unknown>)) {
-    if (typeof k !== 'string' || !path.isAbsolute(k)) throw new FileSearchError(`${k}: a folder is an absolute path, e.g. ${roots()[0] ?? '/shared'}/Docs`);
+    if (typeof k !== 'string' || !path.isAbsolute(k)) throw new FileSearchError(`${k}: a folder is an absolute path, e.g. ${roots()[0] ?? (config.sharedDir || '/shared')}/Docs`);
     const p = path.resolve(k);
     if (!inMapped(p)) throw new FileSearchError(`${k} is not inside a folder this assistant can see (${roots().join(', ') || 'none'})`);
     if (on !== true && on !== false && on !== null) throw new FileSearchError(`${k}: true (index it), false (leave it out) or null (forget it)`);

@@ -134,10 +134,13 @@ export function stdioEntry(t: Tool, token: string, secrets = readSecrets()): { c
       UPA_API: apiUrl(),
       UPA_TOKEN: token,
       UPA_HOME: paths.home,
+      UPA_NODE_MODULES: process.env.UPA_NODE_MODULES || path.join(config.appRoot, 'node_modules'),
+      ...(config.sharedDir ? { UPA_SHARED: config.sharedDir, UPA_SHARED_DIR: config.sharedDir, KRIYA_SHARED_ROOT: config.sharedDir } : {}),
       UPA_TOOL_DIR: t.dir,
       UPA_PUBLIC_BASE_URL: secrets.UPA_PUBLIC_BASE_URL ?? process.env.UPA_PUBLIC_BASE_URL ?? '',
       // Kriya One: the tools say where its settings are (e.g. the web-browser tool: Kriya One settings → Vault).
       ...(config.mode === 'one' ? { KRIYA_MODE: 'one' } : {}),
+      ...(config.runtime === 'native' ? { KRIYA_RUNTIME: 'native', KRIYA_APP_ROOT: config.appRoot } : {}),
     },
   };
 }

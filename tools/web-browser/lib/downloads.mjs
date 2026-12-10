@@ -13,7 +13,8 @@ import { privateContexts } from './private.mjs';
 function manifestEnv(name) {
   try { return JSON.parse(fs.readFileSync(path.join(TOOL_DIR, 'manifest.json'), 'utf8')).env?.[name] || null; } catch { return null; }
 }
-const conf = process.env.DOWNLOAD_DIR || manifestEnv('DOWNLOAD_DIR');
+const nativeShared = process.env.KRIYA_RUNTIME === 'native' ? (process.env.UPA_SHARED || process.env.KRIYA_SHARED_ROOT || '') : '';
+const conf = process.env.DOWNLOAD_DIR || (nativeShared ? path.join(nativeShared, 'Downloads') : manifestEnv('DOWNLOAD_DIR'));
 // "state/…" means the tool's data folder (STATE), which is outside the read-only tool folder in the agent image.
 export const DOWNLOAD_DIR = !conf ? path.join(STATE, 'downloads') : /^state(\/|$)/.test(conf) ? path.join(STATE, conf.slice(6)) : path.resolve(TOOL_DIR, conf);
 const INCOMING = path.join(where().run, 'transfer', 'incoming');

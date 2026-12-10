@@ -2,7 +2,10 @@
 // http://host.docker.internal:6580) with ANDROID_HELPER_TOKEN (the tool's secret).
 import { env } from './device.mjs';
 
-export const helperUrl = () => env('ANDROID_HELPER_URL', 'http://host.docker.internal:6580').replace(/\/+$/, '');
+export const helperUrl = () => {
+  const raw = env('ANDROID_HELPER_URL', process.env.KRIYA_RUNTIME === 'native' ? 'http://127.0.0.1:6580' : 'http://host.docker.internal:6580').replace(/\/+$/, '');
+  return process.env.KRIYA_RUNTIME === 'native' ? raw.replace(/^(https?:\/\/)host\.docker\.internal(?=[:/]|$)/i, '$1127.0.0.1') : raw;
+};
 
 export async function helper(p, method = 'GET', timeoutMs = 15000) {
   const tok = env('ANDROID_HELPER_TOKEN', '');

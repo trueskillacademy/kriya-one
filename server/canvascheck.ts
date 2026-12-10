@@ -1,6 +1,7 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { paths } from './config.ts';
+import { config, paths } from './config.ts';
 import { CanvasError, checkCanvasApp, getItem, itemUrl, type CanvasAppStatus } from './canvas.ts';
 import { getBrowser } from './review.ts';
 import { newId, store } from './store.ts';
@@ -18,7 +19,10 @@ let self: (() => SelfLoad) | null = null;
 /** How this server loads its own pages (http.ts selfLoad: its address and the sign-in cookie). */
 export const setSelfLoad = (f: () => SelfLoad) => void (self = f);
 
-const chromium = () => [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium'].some((p) => p && fs.existsSync(p)) || !!process.env.PLAYWRIGHT_BROWSERS_PATH;
+const chromium = () =>
+  [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium', ...(config.runtime === 'native' ? ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'] : [])].some((p) => p && fs.existsSync(p)) ||
+  !!process.env.PLAYWRIGHT_BROWSERS_PATH ||
+  (config.runtime === 'native' && fs.existsSync(path.join(process.env.HOME || os.homedir(), '.cache', 'ms-playwright')));
 
 export interface CheckResult {
   item_id: string;

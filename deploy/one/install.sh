@@ -60,6 +60,8 @@ Kriya One installer.  sh install.sh [options]     (curl -fsSL …/install.sh | s
   --with-sudo          Linux: when the machine needs one-time admin steps for that engine, run them here with sudo
                        (after showing them) instead of stopping with the script ~/Kriya/setup-as-admin.sh to run yourself
   --engine apple       macOS 26+ on Apple silicon: Apple's container tool instead of Colima (not supported yet)
+  --runtime container|native  container (default: Docker/Podman/Colima) or native (Linux Phase 1: zero-Docker
+                       Node.js + Bubblewrap + systemd --user via deploy/one/kriya-native.sh)
   --desktop | --no-desktop   ignored: Kriya One Desktop is retired; install the web UI as an app (PWA) instead
   --model-url URL      a local model for the engine, no Claude or other cloud account needed: its base URL, an
                        Anthropic-compatible (/v1/messages) server such as Ollama 0.14+, llama-server or vLLM, e.g.
@@ -2923,11 +2925,11 @@ main() {
   DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
   jail_env_init
   [ "${KRIYA_ONE_NO_SHORTCUT:-0}" != 1 ] || SHORTCUT=0
-  ENGINE_SETUP=1 ENGINE_KIND="" WITH_SUDO=0; [ "${KRIYA_ONE_NO_ENGINE_SETUP:-0}" != 1 ] || ENGINE_SETUP=0
+  ENGINE_SETUP=1 ENGINE_KIND="" WITH_SUDO=0 RUNTIME="${KRIYA_RUNTIME:-container}"; [ "${KRIYA_ONE_NO_ENGINE_SETUP:-0}" != 1 ] || ENGINE_SETUP=0
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
-      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--model-url|--model|--display-name|--accent|--brand|--public-url|--vault-key-dir|--volumes)
+      --name|--port|--image|--memory|--cpus|--data|--disk|--share|--network|--bind|--https|--engine|--runtime|--model-url|--model|--display-name|--accent|--brand|--public-url|--vault-key-dir|--volumes)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
           --display-name) DISPLAY_NAME=$(check_display "$2") || die "$DISPLAY_NAME"; DISPLAY_SET=1 ;;
@@ -2950,6 +2952,7 @@ main() {
           --volumes) case "$2" in auto|yes|no) VOLUMES="$2" ;; *) die "--volumes: auto, yes or no" ;; esac ;;
           --vault-key-dir) case "$2" in /*) VAULT_KEY_DIR="$2" ;; *) VAULT_KEY_DIR="$(pwd)/$2" ;; esac ;;
           --engine) case "$2" in colima|docker|apple) ENGINE_KIND="$2" ;; *) die "--engine: colima (default on macOS) or apple" ;; esac ;;
+          --runtime) case "$2" in container|native) RUNTIME="$2" ;; *) die "--runtime: container (default) or native (Linux zero-Docker)" ;; esac ;;
         esac
         shift 2 ;;
       --no-open) OPEN=0; shift ;;
@@ -2970,6 +2973,21 @@ main() {
   done
   [ -z "$MODEL_NAME" ] || [ -n "$MODEL_URL" ] || die "--model goes with --model-url (the address of the model's server)"
   if [ "$YES" != 1 ] && [ "$ACTION" = install ] && (: </dev/tty) 2>/dev/null; then TTY=1; fi
+  # D13: Native Linux runtime (zero Docker, zero Colima) delegates directly to kriya-native.sh.
+  if [ "$RUNTIME" = native ]; then
+    [ "$(uname -s)" = Linux ] || die "--runtime native Phase 1 currently supports Linux (macOS Seatbelt = Phase 2, Windows AppContainer = Phase 3)"
+    _nat_sh="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/kriya-native.sh"
+    [ -f "$_nat_sh" ] || die "native launcher not found at $_nat_sh (run from a Kriya One checkout)"
+    _nat_cmd="$ACTION"
+    [ "${CHECK:-0}" != 1 ] || _nat_cmd=check
+    set -- "$_nat_cmd" --name "${NAME:-assistant}"
+    [ -z "$PORT" ] || set -- "$@" --port "$PORT"
+    [ -z "$BIND" ] || set -- "$@" --bind "$BIND"
+    [ -z "$KDIR" ] || set -- "$@" --data "$KDIR"
+    [ -z "$MEMORY" ] || set -- "$@" --memory "$MEMORY"
+    exec sh "$_nat_sh" "$@"
+  fi
+
   # --check: the requirements list only (what this machine needs and what is here), then exit; nothing is changed.
   if [ "${CHECK:-0}" = 1 ]; then engine_env; req_report; exit 0; fi
 

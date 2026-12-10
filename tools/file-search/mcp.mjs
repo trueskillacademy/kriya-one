@@ -1,7 +1,7 @@
 // File search MCP server (docs/kriya-one/FILE-SEARCH.md): semantic search over the user's folders through their own
 // embedding service. The index lives in the Kriya server (server/onefilesearch.ts: one indexer for every session,
 // its settings in Settings → Code & files); these verbs call it with the session's token.
-const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
+const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
 const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
 const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
 const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));

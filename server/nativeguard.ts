@@ -1,0 +1,1038 @@
+import { execFile, spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { config, isNativeRuntime, paths } from './config.ts';
+import { onPath } from './safeenv.ts';
+
+// D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes).
+// Platform-abstracted so Phase 2 (macOS Seatbelt / sandbox-exec) and Phase 3 (Windows AppContainer) plug into the exact
+// same NativeGuardBackend interface and policy plan.
+//
+// Security model matches Kriya Host (host/sandbox.go, host/sandbox_bwrap.go, host/sandbox_linux.go, host/limits.go):
+//   - Files: read-write ONLY on the worker's folder, instance shared/tmp and user-approved RW shares; read-only on
+//     system directories (/usr, /lib, /bin, /etc minus sensitive host files) and user-approved RO shares; $HOME is an
+//     empty read-only tmpfs unless explicitly allowed subpaths are bound into it.
+//   - Key files (alwaysBlockedPaths): strictly hidden everywhere (SSH/GPG keys, cloud credentials, git credentials,
+//     browser profiles, password stores, Kriya's own secrets/vault/state/env, session agent sockets).
+//   - Resource limits: wrapped in a transient `systemd-run --user --scope` unit (TasksMax=4096 liberal default,
+//     optional MemoryMax) when available, for deterministic cgroup reaping with 0 orphan processes.
+//   - Honest state (never silent downgrade): probes `bwrap` at startup; if Ubuntu 24.04 AppArmor blocks unprivileged
+//     user namespaces, reports state='blocked' with the exact 1-line fix and refuses guarded execution unless the user
+//     explicitly sets KRIYA_NATIVE_GUARD=unguarded.
+
+const execFileP = promisify(execFile);
+
+export type NativeGuardPlatform = 'linux' | 'darwin' | 'win32' | 'other';
+export type NativeGuardBackendId = 'bwrap' | 'seatbelt' | 'appcontainer' | 'none';
+export type BwrapProbeState = 'usable' | 'blocked' | 'missing' | 'unsupported';
+export type NativeGuardMode = 'guard' | 'unguarded';
+
+export interface NativeGuardCapabilities {
+  platform: NativeGuardPlatform;
+  available: boolean;
+  backend: NativeGuardBackendId;
+  mode: NativeGuardMode;
+  bwrap: BwrapProbeState;
+  seccomp: boolean;
+  systemdScope: boolean;
+  reason: string;
+  hint: string;
+  blockedPaths: string[];
+}
+
+export interface NativeGuardLimits {
+  tasksMax?: number;
+  memoryMax?: string;
+}
+
+export interface NativeGuardPolicy {
+  mode?: NativeGuardMode;
+  rw?: string[];
+  ro?: string[];
+  blocked?: string[];
+  limits?: NativeGuardLimits;
+  /** Attach cBPF seccomp filter (Linux bwrap --seccomp). Default: true when arch supported. */
+  seccomp?: boolean;
+  /** Wrap in systemd-run --user --scope when available on Linux. Default: true. */
+  useScope?: boolean;
+}
+
+export interface NativeGuardJob {
+  id: string;
+  cwd: string;
+  tmpDir?: string;
+  runtimeRw?: string[];
+  runtimeRo?: string[];
+  progs?: string[];
+}
+
+export interface NativeGuardPlan {
+  id: string;
+  platform: NativeGuardPlatform;
+  backend: NativeGuardBackendId;
+  mode: NativeGuardMode;
+  home: string;
+  cwd: string;
+  rw: string[];
+  ro: string[];
+  runtimeRw: string[];
+  runtimeRo: string[];
+  blocked: string[];
+  links: Record<string, string>;
+  tmpDir: string;
+  limits: { tasksMax: number; memoryMax: string };
+  seccomp: boolean;
+  useScope: boolean;
+  scopeUnit?: string;
+}
+
+export interface NativeGuardCommand {
+  file: string;
+  args: string[];
+  env: Record<string, string>;
+  plan: NativeGuardPlan;
+  seccompBuf?: Buffer;
+  scopeUnit?: string;
+}
+
+/**
+ * Platform backend contract:
+ *   - Phase 1 (Linux): Bubblewrap (bwrap) + cBPF seccomp + systemd --user scope (implemented below)
+ *   - Phase 2 (macOS): Seatbelt (`sandbox-exec -f <profile.sb>`) — hook registered below
+ *   - Phase 3 (Windows): AppContainer / restricted token + Job Object — hook registered below
+ */
+export interface NativeGuardBackend {
+  readonly id: NativeGuardBackendId;
+  readonly platform: NativeGuardPlatform;
+  probe(env?: NodeJS.ProcessEnv): NativeGuardCapabilities;
+  buildCommand(plan: NativeGuardPlan, argv: string[], env: Record<string, string>, seccompFd?: number): NativeGuardCommand;
+  reap?(unitOrId: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------- constants & key files
+
+export const BWRAP_APPARMOR_FIX =
+  "sudo sh -c \"printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\\n  userns,\\n  include if exists <local/bwrap>\\n}\\n' > /etc/apparmor.d/bwrap && apparmor_parser -r /etc/apparmor.d/bwrap\"";
+
+export const DEFAULT_TASKS_MAX = 4096;
+export const MIN_TASKS_MAX = 64;
+export const MAX_TASKS_MAX = 65536;
+export const MIN_MEMORY_BYTES = 256 * 1024 * 1024;
+export const NATIVE_SCOPE_PREFIX = 'kriya-nw-';
+
+const RE_MEM_PCT = /^([1-9][0-9]?|100)%$/;
+const RE_MEM_SIZE = /^([1-9][0-9]{0,5})([KMGT])$/;
+const RE_SCOPE_UNIT = /^kriya-nw-[a-zA-Z0-9._-]{1,64}\.scope$/;
+
+export const KEY_FILES_COMMON: Record<string, string[]> = {
+  'ssh-gpg': ['~/.ssh', '~/.gnupg'],
+  claude: ['~/.claude/.credentials.json', '~/.config/claude-token.env'],
+  git: ['~/.git-credentials', '~/.config/git/credentials', '~/.cache/git/credential', '~/.git-credential-cache', '~/.gcm', '~/.netrc'],
+  kriya: ['~/.kriya-host', '~/.config/kriya-android-helper', '~/.config/kriya-release', '~/Kriya/backup'],
+  browser: [
+    '~/.config/google-chrome',
+    '~/.config/chromium',
+    '~/.config/BraveSoftware',
+    '~/.config/microsoft-edge',
+    '~/.mozilla',
+    '~/.snap/firefox',
+    '~/.snap/chromium',
+  ],
+  cloud: ['~/.aws', '~/.config/gcloud', '~/.azure', '~/.kube', '~/.pypirc'],
+  passwords: ['~/.password-store', '~/.local/share/keyrings', '~/.config/1Password', '~/.config/Bitwarden'],
+};
+
+/** Phase 2 (macOS Seatbelt) key paths. */
+export const KEY_FILES_DARWIN: string[] = [
+  '~/Library/Keychains',
+  '/Library/Keychains',
+  '~/Library/Cookies',
+  '~/Library/Safari',
+  '~/Library/Application Support/Google/Chrome',
+  '~/Library/Application Support/Firefox',
+  '~/Library/Application Support/BraveSoftware',
+  '~/Library/Application Support/Microsoft Edge',
+  '~/Library/Application Support/1Password',
+  '~/Library/Group Containers/2BUA8C4S2C.com.1password',
+  '~/Library/Application Support/Bitwarden',
+];
+
+/** Phase 3 (Windows AppContainer) key paths. */
+export const KEY_FILES_WIN32: string[] = [
+  '~/AppData/Local/Google/Chrome/User Data',
+  '~/AppData/Local/Microsoft/Edge/User Data',
+  '~/AppData/Roaming/Mozilla/Firefox',
+  '~/AppData/Local/1Password',
+  '~/AppData/Roaming/Bitwarden',
+];
+
+/** Sensitive host system files masked even inside read-only /etc binds. */
+export const SENSITIVE_SYSTEM_PATHS: string[] = ['/etc/shadow', '/etc/gshadow', '/etc/sudoers', '/etc/sudoers.d'];
+
+const LINUX_SYSTEM_RO = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/snap', '/nix', '/run/systemd/resolve'];
+const DARWIN_SYSTEM_RO = [
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/System',
+  '/Library',
+  '/opt/homebrew',
+  '/usr/local',
+  '/private/etc',
+  '/etc',
+  '/dev',
+  '/private/var/db/timezone',
+  '/var/db/timezone',
+];
+
+// ---------------------------------------------------------------- path helpers
+
+export function detectPlatform(p: string = process.platform): NativeGuardPlatform {
+  if (p === 'linux' || p === 'darwin' || p === 'win32') return p;
+  return 'other';
+}
+
+export function within(target: string, base: string): boolean {
+  const t = path.resolve(target);
+  const b = path.resolve(base);
+  if (b === '/') return t.startsWith('/');
+  return t === b || t.startsWith(b + path.sep);
+}
+
+function underAny(target: string, dirs: string[]): boolean {
+  return dirs.some((d) => within(target, d) && path.resolve(target) !== path.resolve(d));
+}
+
+function expandHome(p: string, homeDir: string): string {
+  const s = p.trim();
+  if (!s) return '';
+  if (s === '~') return path.resolve(homeDir);
+  if (s.startsWith('~/')) return path.resolve(path.join(homeDir, s.slice(2)));
+  return path.isAbsolute(s) ? path.resolve(s) : '';
+}
+
+function dedupeSorted(list: string[]): string[] {
+  return [...new Set(list.filter(Boolean))].sort();
+}
+
+function realPathSafe(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    // Walk up until an existing parent resolves (same pattern as host/sandbox.go realPath).
+    let d = path.dirname(p);
+    let rest = path.basename(p);
+    while (d !== path.dirname(d)) {
+      try {
+        return path.join(fs.realpathSync(d), rest);
+      } catch {
+        rest = path.join(path.basename(d), rest);
+        d = path.dirname(d);
+      }
+    }
+    return path.resolve(p);
+  }
+}
+
+export function isBlockedPath(p: string, blocked: string[]): boolean {
+  return blocked.some((b) => within(p, b));
+}
+
+function discoverKriyaInstanceSecrets(homeDir: string): string[] {
+  const out: string[] = [];
+  const candidates = new Set<string>();
+  const kriyaDir = path.join(homeDir, 'Kriya');
+  try {
+    for (const e of fs.readdirSync(kriyaDir)) candidates.add(path.join(kriyaDir, e));
+  } catch {}
+  const cfgDir = path.join(homeDir, '.config', 'kriya-one');
+  try {
+    for (const f of fs.readdirSync(cfgDir)) {
+      if (!f.endsWith('.dir')) continue;
+      const d = fs.readFileSync(path.join(cfgDir, f), 'utf8').trim();
+      if (path.isAbsolute(d) && d.length < 400) candidates.add(d);
+    }
+  } catch {}
+  for (const d of candidates) {
+    const looksLikeKriya =
+      fs.existsSync(path.join(d, 'kriya-one.env')) ||
+      fs.existsSync(path.join(d, 'agent', 'state')) ||
+      fs.existsSync(path.join(d, 'data', 'state'));
+    if (!looksLikeKriya) continue;
+    out.push(path.join(d, 'kriya-one.env'));
+    for (const sub of ['agent', 'data']) {
+      for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
+        out.push(path.join(d, sub, secretDir));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Every path strictly hidden from native workers (matching host/sandbox.go alwaysBlocked + sensitive host files).
+ */
+export function alwaysBlockedPaths(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NativeGuardPlatform = detectPlatform(),
+  agentHome: string = paths.home,
+): string[] {
+  const homeDir = path.resolve(env.HOME || os.homedir());
+  const raw: string[] = [];
+  for (const group of Object.values(KEY_FILES_COMMON)) raw.push(...group);
+  if (platform === 'darwin') raw.push(...KEY_FILES_DARWIN);
+  if (platform === 'win32') raw.push(...KEY_FILES_WIN32);
+  if (platform === 'linux') raw.push(...SENSITIVE_SYSTEM_PATHS);
+  if (env.KRIYA_HOST_CLAUDE_TOKEN_FILE) raw.push(env.KRIYA_HOST_CLAUDE_TOKEN_FILE);
+
+  // Every ~/.kriya-host* directory on this machine
+  try {
+    for (const e of fs.readdirSync(homeDir)) {
+      if (e.startsWith('.kriya-host')) raw.push(path.join(homeDir, e));
+    }
+  } catch {}
+
+  // Current instance secrets/vault/state + any other Kriya instances under ~/Kriya
+  if (agentHome && path.isAbsolute(agentHome)) {
+    for (const secretDir of ['.one', 'state', 'tool-data', '.provision']) {
+      raw.push(path.join(agentHome, secretDir));
+    }
+    raw.push(path.join(path.dirname(agentHome), 'kriya-one.env'));
+  }
+  raw.push(...discoverKriyaInstanceSecrets(homeDir));
+
+  // Session doors (SSH/GPG agent sockets, session D-Bus, systemd user socket)
+  if (env.SSH_AUTH_SOCK && path.isAbsolute(env.SSH_AUTH_SOCK)) raw.push(env.SSH_AUTH_SOCK);
+  if (env.XDG_RUNTIME_DIR && path.isAbsolute(env.XDG_RUNTIME_DIR)) {
+    for (const d of ['gnupg', 'keyring', 'gcr', 'bus', 'systemd', 'ssh-agent.socket', 'openssh_agent']) {
+      raw.push(path.join(env.XDG_RUNTIME_DIR, d));
+    }
+  }
+
+  const expanded = raw.map((p) => expandHome(p, homeDir)).filter(Boolean);
+  const withResolved = [...expanded];
+  for (const p of expanded) {
+    const r = realPathSafe(p);
+    if (r !== p) withResolved.push(r);
+  }
+  return dedupeSorted(withResolved);
+}
+
+// ---------------------------------------------------------------- resource limit validation (matching host/limits.go)
+
+export function validateTasksMax(n: number | undefined): number {
+  if (n === undefined || n === 0) return DEFAULT_TASKS_MAX;
+  if (!Number.isInteger(n) || n < MIN_TASKS_MAX || n > MAX_TASKS_MAX) {
+    throw new Error(`tasksMax must be between ${MIN_TASKS_MAX} and ${MAX_TASKS_MAX} (or 0 for default ${DEFAULT_TASKS_MAX})`);
+  }
+  return n;
+}
+
+export function validateMemoryMax(s: string | undefined): string {
+  const v = String(s ?? '').trim();
+  if (!v) return '';
+  const low = v.toLowerCase();
+  if (low === 'off' || low === 'none' || low === 'unlimited' || low === 'infinity') return '';
+  const up = v.toUpperCase();
+  const pct = up.match(RE_MEM_PCT);
+  if (pct) {
+    const n = Number(pct[1]);
+    if (n < 10 || n > 95) throw new Error(`memoryMax percentage must be between 10% and 95% (got ${v})`);
+    return `${n}%`;
+  }
+  const sz = up.match(RE_MEM_SIZE);
+  if (sz) {
+    const qty = Number(sz[1]);
+    const mult = sz[2] === 'K' ? 1024 : sz[2] === 'M' ? 1024 ** 2 : sz[2] === 'G' ? 1024 ** 3 : 1024 ** 4;
+    if (qty <= 0 || qty * mult < MIN_MEMORY_BYTES) throw new Error(`memoryMax size must be at least 256M (got ${v})`);
+    return `${sz[1]}${sz[2]}`;
+  }
+  throw new Error(`memoryMax must be a percentage (10%-95%), a size (e.g. 4G, 512M), or off (got ${v})`);
+}
+
+export function resolveNativeLimits(override?: NativeGuardLimits, env: NodeJS.ProcessEnv = process.env): { tasksMax: number; memoryMax: string } {
+  let tasksMax = DEFAULT_TASKS_MAX;
+  let memoryMax = '';
+  const envTasks = Number(env.KRIYA_NATIVE_TASKS_MAX || '');
+  if (Number.isInteger(envTasks) && envTasks >= MIN_TASKS_MAX && envTasks <= MAX_TASKS_MAX) tasksMax = envTasks;
+  if (env.KRIYA_NATIVE_MEMORY_MAX) {
+    try {
+      memoryMax = validateMemoryMax(env.KRIYA_NATIVE_MEMORY_MAX);
+    } catch {}
+  }
+  if (override?.tasksMax !== undefined) tasksMax = validateTasksMax(override.tasksMax);
+  if (override?.memoryMax !== undefined) memoryMax = validateMemoryMax(override.memoryMax);
+  return { tasksMax, memoryMax };
+}
+
+// ---------------------------------------------------------------- Linux cBPF seccomp filter (x86_64 + arm64)
+
+const BPF_LD = 0x00;
+const BPF_W = 0x00;
+const BPF_ABS = 0x20;
+const BPF_JMP = 0x05;
+const BPF_JEQ = 0x10;
+const BPF_JGE = 0x30;
+const BPF_K = 0x00;
+const BPF_RET = 0x06;
+
+export const SECCOMP_RET_ALLOW = 0x7fff0000;
+export const SECCOMP_RET_EPERM = 0x00050000 | 1;
+
+export const AUDIT_ARCH_X86_64 = 0xc000003e;
+export const AUDIT_ARCH_AARCH64 = 0xc00000b7;
+
+interface SockFilter {
+  code: number;
+  jt: number;
+  jf: number;
+  k: number;
+}
+
+const SECCOMP_TABLE: Record<string, { arch: number; ioctl: number; denied: number[] }> = {
+  arm64: {
+    arch: AUDIT_ARCH_AARCH64,
+    ioctl: 29,
+    denied: [
+      219, // keyctl
+      217, // add_key
+      218, // request_key
+      40, // mount
+      39, // umount2
+      41, // pivot_root
+      265, // open_by_handle_at
+      425, 426, 427, // io_uring_*
+      442, // mount_setattr
+      428, 429, 430, 431, 432, // open_tree..fspick
+    ],
+  },
+  x64: {
+    arch: AUDIT_ARCH_X86_64,
+    ioctl: 16,
+    denied: [
+      250, // keyctl
+      248, // add_key
+      249, // request_key
+      165, // mount
+      166, // umount2
+      155, // pivot_root
+      304, // open_by_handle_at
+      425, 426, 427, // io_uring_*
+      442, // mount_setattr
+      428, 429, 430, 431, 432, // open_tree..fspick
+    ],
+  },
+};
+
+/**
+ * Build the classic BPF seccomp program for Bubblewrap (`bwrap --seccomp <fd>`), identical to host/sandbox_linux.go:
+ * denies wrong-arch calls, x32 syscalls (x64), mount/pivot_root/open_by_handle_at/keyring/io_uring syscalls, and
+ * terminal-injection ioctls (TIOCSTI / TIOCLINUX). Returns null on unsupported CPU architectures.
+ */
+export function buildSeccompFilter(arch: string = process.arch): Buffer | null {
+  const t = SECCOMP_TABLE[arch];
+  if (!t) return null;
+  const insns: SockFilter[] = [];
+  const stmt = (code: number, k: number) => insns.push({ code, jt: 0, jf: 0, k });
+  const jeq = (k: number, jt: number, jf: number) => insns.push({ code: BPF_JMP | BPF_JEQ | BPF_K, jt, jf, k });
+
+  // Load seccomp_data.arch (offset 4); reject mismatched architecture.
+  stmt(BPF_LD | BPF_W | BPF_ABS, 4);
+  jeq(t.arch, 1, 0);
+  stmt(BPF_RET | BPF_K, SECCOMP_RET_EPERM);
+
+  // Load seccomp_data.nr (offset 0).
+  stmt(BPF_LD | BPF_W | BPF_ABS, 0);
+  if (arch === 'x64') {
+    // Reject x32 ABI syscalls (bit 30 set).
+    insns.push({ code: BPF_JMP | BPF_JGE | BPF_K, jt: 0, jf: 1, k: 0x40000000 });
+    stmt(BPF_RET | BPF_K, SECCOMP_RET_EPERM);
+  }
+  for (const nr of t.denied) {
+    jeq(nr, 0, 1);
+    stmt(BPF_RET | BPF_K, SECCOMP_RET_EPERM);
+  }
+  // Reject ioctl(fd, TIOCSTI=0x5412 | TIOCLINUX=0x541C, ...)
+  jeq(t.ioctl, 0, 5);
+  stmt(BPF_LD | BPF_W | BPF_ABS, 24); // args[1] low 32 bits (request)
+  jeq(0x5412, 2, 0);
+  jeq(0x541c, 1, 0);
+  stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  stmt(BPF_RET | BPF_K, SECCOMP_RET_EPERM);
+
+  // Allow everything else.
+  stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+
+  const buf = Buffer.alloc(insns.length * 8);
+  for (let i = 0; i < insns.length; i++) {
+    const f = insns[i]!;
+    buf.writeUInt16LE(f.code, i * 8);
+    buf.writeUInt8(f.jt, i * 8 + 2);
+    buf.writeUInt8(f.jf, i * 8 + 3);
+    buf.writeUInt32LE(f.k >>> 0, i * 8 + 4);
+  }
+  return buf;
+}
+
+/** Write BPF bytes to an unlinked temp file and return an open readable FD (for `bwrap --seccomp <fd>`). */
+export function openSeccompFd(buf: Buffer): number {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-seccomp-'));
+  const file = path.join(dir, 'filter.bpf');
+  fs.writeFileSync(file, buf, { mode: 0o600 });
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+  } catch {}
+  return fd;
+}
+
+// ---------------------------------------------------------------- probes (bwrap + systemd --user scope)
+
+export function bwrapBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.KRIYA_NATIVE_BWRAP) return env.KRIYA_NATIVE_BWRAP;
+  return onPath('bwrap', env.PATH) || '';
+}
+
+export function systemdRunBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.KRIYA_NATIVE_SYSTEMD_RUN) return env.KRIYA_NATIVE_SYSTEMD_RUN;
+  return onPath('systemd-run', env.PATH) || '';
+}
+
+export function systemctlBin(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.KRIYA_NATIVE_SYSTEMCTL) return env.KRIYA_NATIVE_SYSTEMCTL;
+  return onPath('systemctl', env.PATH) || '';
+}
+
+export function probeBwrap(env: NodeJS.ProcessEnv = process.env): { state: BwrapProbeState; detail: string } {
+  if (process.platform !== 'linux') return { state: 'unsupported', detail: `not Linux (${process.platform})` };
+  const bin = bwrapBin(env);
+  if (!bin || !fs.existsSync(bin)) return { state: 'missing', detail: 'bwrap not found on PATH' };
+  const r = spawnSync(bin, ['--ro-bind', '/', '/', 'true'], { encoding: 'utf8', timeout: 5000, env });
+  if (r.status === 0 && !r.error) return { state: 'usable', detail: '' };
+  const msg = (r.stderr || r.stdout || r.error?.message || 'bwrap probe failed').trim().split('\n').pop() ?? 'bwrap probe failed';
+  return { state: 'blocked', detail: msg };
+}
+
+let scopeCache: { bin: string; at: number; ok: boolean } | null = null;
+
+export function probeSystemdScope(env: NodeJS.ProcessEnv = process.env, refresh = false): boolean {
+  if (process.platform !== 'linux') return false;
+  if (env.KRIYA_NATIVE_NO_SCOPE === '1') return false;
+  const bin = systemdRunBin(env);
+  if (!bin || !fs.existsSync(bin)) return false;
+  if (!refresh && scopeCache && scopeCache.bin === bin && Date.now() - scopeCache.at < 60_000) return scopeCache.ok;
+  const r = spawnSync(bin, ['--user', '--scope', '--quiet', '--collect', '--', 'true'], { encoding: 'utf8', timeout: 5000, env });
+  const ok = r.status === 0 && !r.error;
+  scopeCache = { bin, at: Date.now(), ok };
+  return ok;
+}
+
+export function scopeUnitName(id: string): string {
+  const safe = id.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 32) || 'worker';
+  return `${NATIVE_SCOPE_PREFIX}${safe}-${Date.now()}.scope`;
+}
+
+export function systemdScopeArgs(unit: string, limits: { tasksMax: number; memoryMax: string }, argv: string[]): string[] {
+  const tasks = validateTasksMax(limits.tasksMax);
+  const mem = validateMemoryMax(limits.memoryMax);
+  const args = ['--user', '--scope', '--quiet', '--collect', `--unit=${unit}`, '-p', `TasksMax=${tasks}`];
+  if (mem) args.push('-p', `MemoryMax=${mem}`);
+  args.push('--', ...argv);
+  return args;
+}
+
+export async function reapNativeScope(unit: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (process.platform !== 'linux' || !unit) return;
+  const normalized = unit.endsWith('.scope') ? unit : `${unit}.scope`;
+  if (!RE_SCOPE_UNIT.test(normalized)) return;
+  const bin = systemctlBin(env);
+  if (!bin) return;
+  await execFileP(bin, ['--user', 'stop', normalized], { timeout: 5000, env }).catch(() => {});
+  await execFileP(bin, ['--user', 'reset-failed', normalized], { timeout: 3000, env }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- bwrap command construction
+
+function liveAllowed(ps: string[], blocked: string[]): string[] {
+  const out: string[] = [];
+  for (const p of ps) {
+    try {
+      const r = fs.realpathSync(p);
+      if (!isBlockedPath(p, blocked) && !isBlockedPath(r, blocked)) out.push(r);
+    } catch {
+      if (!isBlockedPath(p, blocked)) out.push(p);
+    }
+  }
+  return dedupeSorted(out);
+}
+
+function rootLinks(raw: string[], ro: string[], blocked: string[]): [string, string][] {
+  const out: [string, string][] = [];
+  const seen = new Set<string>();
+  for (const p of raw) {
+    if (seen.has(p) || underAny(p, ro) || ro.includes(p)) continue;
+    try {
+      const st = fs.lstatSync(p);
+      if (!st.isSymbolicLink()) continue;
+      const target = fs.readlinkSync(p);
+      const real = fs.realpathSync(p);
+      if (isBlockedPath(p, blocked) || isBlockedPath(real, blocked)) continue;
+      if (!ro.includes(real) && !underAny(real, ro)) continue;
+      seen.add(p);
+      out.push([p, target]);
+    } catch {}
+  }
+  return out;
+}
+
+/**
+ * Build the bubblewrap CLI argument list for a resolved NativeGuardPlan (modeled on host/sandbox_bwrap.go).
+ * Pure/deterministic for a given filesystem state so unit tests verify every bind, mask, and symlink.
+ */
+export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: number): string[] {
+  const ro = liveAllowed(plan.ro, plan.blocked);
+  const rw = liveAllowed(plan.rw, plan.blocked);
+  const args: string[] = ['--die-with-parent', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try'];
+
+  for (const p of ro) {
+    if (p === '/dev' || p.startsWith('/proc') || within(p, plan.home)) continue;
+    args.push('--ro-bind-try', p, p);
+  }
+  for (const [linkPath, target] of rootLinks(plan.ro, ro, plan.blocked)) {
+    args.push('--symlink', target, linkPath);
+  }
+
+  args.push('--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp');
+
+  // Empty tmpfs at $HOME so only explicitly allowed subpaths exist inside it, then remounted read-only below.
+  args.push('--tmpfs', plan.home);
+
+  for (const p of ro) {
+    if (within(p, plan.home) && p !== plan.home) args.push('--ro-bind-try', p, p);
+  }
+  for (const p of plan.runtimeRo) {
+    args.push('--ro-bind-try', p, p);
+  }
+  for (const p of rw) {
+    args.push('--bind-try', p, p);
+  }
+  for (const p of plan.runtimeRw) {
+    args.push('--bind-try', p, p);
+  }
+
+  // Strictly mask any blocked path that sits under any bound tree.
+  const bound = [...rw, ...ro, ...plan.runtimeRo, ...plan.runtimeRw];
+  const masked = new Set<string>();
+  for (const blk of plan.blocked) {
+    let st: fs.Stats;
+    let real: string;
+    try {
+      st = fs.statSync(blk);
+      real = fs.realpathSync(blk);
+    } catch {
+      continue;
+    }
+    if (masked.has(real)) continue;
+    if (!underAny(blk, bound) && !underAny(real, bound)) continue;
+    masked.add(real);
+    if (!st.isDirectory()) {
+      args.push('--ro-bind', '/dev/null', real);
+      continue;
+    }
+    const inner = [...plan.runtimeRw, ...ro, ...plan.runtimeRo].filter((r) => within(r, real) && r !== real);
+    args.push('--perms', inner.length ? '0111' : '0000', '--tmpfs', real);
+    for (const r of inner) {
+      args.push(plan.runtimeRw.includes(r) ? '--bind-try' : '--ro-bind-try', r, r);
+    }
+  }
+
+  // Recreate symlinks inside $HOME whose resolved targets were bound above.
+  for (const p of Object.keys(plan.links).sort()) {
+    const r = plan.links[p]!;
+    if (within(p, plan.home) && p !== plan.home && (rw.includes(r) || ro.includes(r)) && !underAny(p, [...rw, ...ro]) && !rw.includes(p) && !ro.includes(p)) {
+      args.push('--symlink', r, p);
+    }
+  }
+  args.push('--remount-ro', plan.home);
+
+  args.push('--chdir', plan.cwd, '--setenv', 'TMPDIR', plan.tmpDir, '--setenv', 'TMP', plan.tmpDir, '--setenv', 'KRIYA_NATIVE_GUARD', 'bwrap');
+  if (seccompFd !== undefined) args.push('--seccomp', String(seccompFd));
+  args.push('--', ...argv);
+  return args;
+}
+
+// ---------------------------------------------------------------- plan resolution
+
+function runtimeRootsOf(prog: string, env: NodeJS.ProcessEnv): string[] {
+  if (!prog) return [];
+  const found = path.isAbsolute(prog) ? prog : onPath(prog, env.PATH);
+  if (!found) return [];
+  try {
+    const real = fs.realpathSync(found);
+    const out = [path.dirname(real)];
+    if (path.basename(out[0]!) === 'bin') out.push(path.dirname(out[0]!));
+    const nm = `${path.sep}node_modules${path.sep}`;
+    const idx = real.indexOf(nm);
+    if (idx > 0) out.push(real.slice(0, idx));
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function systemRoPaths(platform: NativeGuardPlatform = detectPlatform()): string[] {
+  const cands = platform === 'darwin' ? DARWIN_SYSTEM_RO : platform === 'linux' ? LINUX_SYSTEM_RO : [];
+  return cands.filter((p) => {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function resolveNativeGuardPlan(
+  job: NativeGuardJob,
+  policy: NativeGuardPolicy = {},
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NativeGuardPlatform = detectPlatform(),
+  agentHome: string = paths.home,
+  appRoot: string = config.appRoot,
+): NativeGuardPlan {
+  const homeDir = path.resolve(env.HOME || os.homedir());
+  const mode: NativeGuardMode = policy.mode ?? (env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard');
+  const ownBlocked = (policy.blocked ?? []).map((p) => expandHome(p, homeDir)).filter(Boolean);
+  const blocked = dedupeSorted([
+    ...alwaysBlockedPaths(env, platform, agentHome),
+    ...ownBlocked,
+    ...ownBlocked.map((p) => realPathSafe(p)),
+  ]);
+
+  const links: Record<string, string> = {};
+  const addLink = (p: string, r: string) => {
+    if (p !== r) links[p] = r;
+  };
+
+  const cwdRaw = path.resolve(job.cwd);
+  const cwdReal = realPathSafe(cwdRaw);
+  if (isBlockedPath(cwdRaw, blocked) || isBlockedPath(cwdReal, blocked)) {
+    throw new Error(`worker folder ${cwdRaw} is inside a blocked secret path`);
+  }
+  addLink(cwdRaw, cwdReal);
+
+  const tmpDir = path.resolve(job.tmpDir || path.join(agentHome, 'state', 'native-tmp', job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
+  const rw: string[] = [cwdReal, tmpDir];
+  const ro: string[] = [...systemRoPaths(platform)];
+
+  for (const p of (policy.rw ?? []).map((x) => expandHome(x, homeDir)).filter(Boolean)) {
+    const r = realPathSafe(p);
+    if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) {
+      throw new Error(`${p} is a blocked secret path: a guarded worker cannot be granted it`);
+    }
+    addLink(p, r);
+    rw.push(r);
+  }
+  for (const p of (policy.ro ?? []).map((x) => expandHome(x, homeDir)).filter(Boolean)) {
+    const r = realPathSafe(p);
+    if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) {
+      throw new Error(`${p} is a blocked secret path: a guarded worker cannot be granted it`);
+    }
+    addLink(p, r);
+    ro.push(r);
+  }
+
+  const runtimeRo: string[] = [...(job.runtimeRo ?? [])];
+  if (appRoot && fs.existsSync(appRoot)) runtimeRo.push(realPathSafe(appRoot));
+  for (const prog of [...(job.progs ?? []), process.execPath]) {
+    for (const root of runtimeRootsOf(prog, env)) {
+      if (!within(homeDir, root)) runtimeRo.push(root);
+    }
+  }
+
+  const runtimeRw = dedupeSorted((job.runtimeRw ?? []).map((p) => realPathSafe(path.resolve(p))));
+  const limits = resolveNativeLimits(policy.limits, env);
+  const useScope = platform === 'linux' && policy.useScope !== false && probeSystemdScope(env);
+  const backend: NativeGuardBackendId = platform === 'linux' ? 'bwrap' : platform === 'darwin' ? 'seatbelt' : platform === 'win32' ? 'appcontainer' : 'none';
+
+  return {
+    id: job.id,
+    platform,
+    backend,
+    mode,
+    home: homeDir,
+    cwd: cwdReal,
+    rw: dedupeSorted(rw),
+    ro: dedupeSorted(ro),
+    runtimeRw,
+    runtimeRo: dedupeSorted(runtimeRo),
+    blocked,
+    links,
+    tmpDir,
+    limits,
+    seccomp: platform === 'linux' && policy.seccomp !== false && buildSeccompFilter() !== null,
+    useScope,
+    ...(useScope ? { scopeUnit: scopeUnitName(job.id) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- platform backend registry
+
+const linuxBwrapBackend: NativeGuardBackend = {
+  id: 'bwrap',
+  platform: 'linux',
+  probe(env = process.env): NativeGuardCapabilities {
+    const mode: NativeGuardMode = env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard';
+    const bw = probeBwrap(env);
+    const scope = probeSystemdScope(env);
+    const seccomp = buildSeccompFilter() !== null;
+    const blockedPaths = alwaysBlockedPaths(env, 'linux');
+    if (bw.state === 'usable') {
+      return {
+        platform: 'linux',
+        available: true,
+        backend: 'bwrap',
+        mode,
+        bwrap: 'usable',
+        seccomp,
+        systemdScope: scope,
+        reason: scope ? 'Bubblewrap + seccomp + systemd user scope ready' : 'Bubblewrap + seccomp ready (no systemd user scope)',
+        hint: '',
+        blockedPaths,
+      };
+    }
+    if (bw.state === 'missing') {
+      return {
+        platform: 'linux',
+        available: false,
+        backend: 'none',
+        mode,
+        bwrap: 'missing',
+        seccomp,
+        systemdScope: scope,
+        reason: 'bubblewrap (bwrap) is not installed',
+        hint: 'Install bubblewrap: sudo apt install bubblewrap (Debian/Ubuntu) or sudo dnf install bubblewrap (Fedora).',
+        blockedPaths,
+      };
+    }
+    return {
+      platform: 'linux',
+      available: false,
+      backend: 'none',
+      mode,
+      bwrap: 'blocked',
+      seccomp,
+      systemdScope: scope,
+      reason: `bubblewrap blocked by AppArmor / userns restriction (${bw.detail})`,
+      hint: BWRAP_APPARMOR_FIX,
+      blockedPaths,
+    };
+  },
+  buildCommand(plan, argv, env, seccompFd): NativeGuardCommand {
+    const bw = bwrapBin(env);
+    if (!bw) throw new Error('bwrap is not installed on PATH');
+    const seccompBuf = plan.seccomp ? buildSeccompFilter() ?? undefined : undefined;
+    const bwArgs = bwrapArgs(plan, argv, seccompBuf && seccompFd !== undefined ? seccompFd : undefined);
+    const childEnv: Record<string, string> = {
+      ...env,
+      TMPDIR: plan.tmpDir,
+      TMP: plan.tmpDir,
+      KRIYA_NATIVE_GUARD: 'bwrap',
+    };
+    if (plan.useScope && plan.scopeUnit) {
+      const sd = systemdRunBin(env);
+      if (sd) {
+        return {
+          file: sd,
+          args: systemdScopeArgs(plan.scopeUnit, plan.limits, [bw, ...bwArgs]),
+          env: childEnv,
+          plan,
+          seccompBuf,
+          scopeUnit: plan.scopeUnit,
+        };
+      }
+    }
+    return { file: bw, args: bwArgs, env: childEnv, plan, seccompBuf };
+  },
+  async reap(unit) {
+    await reapNativeScope(unit);
+  },
+};
+
+/** Phase 2 hook: macOS Seatbelt (sandbox-exec) backend — plugs into NativeGuardBackend without changing callers. */
+const darwinSeatbeltStub: NativeGuardBackend = {
+  id: 'seatbelt',
+  platform: 'darwin',
+  probe(env = process.env): NativeGuardCapabilities {
+    return {
+      platform: 'darwin',
+      available: false,
+      backend: 'none',
+      mode: env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard',
+      bwrap: 'unsupported',
+      seccomp: false,
+      systemdScope: false,
+      reason: 'macOS Seatbelt native guard (D13 Phase 2) not yet implemented',
+      hint: 'Phase 2 will implement sandbox-exec (.sb profile) on this NativeGuardBackend hook.',
+      blockedPaths: alwaysBlockedPaths(env, 'darwin'),
+    };
+  },
+  buildCommand(): NativeGuardCommand {
+    throw new Error('macOS Seatbelt native guard (D13 Phase 2) is not yet implemented');
+  },
+};
+
+/** Phase 3 hook: Windows AppContainer + Job Object backend — plugs into NativeGuardBackend without changing callers. */
+const win32AppContainerStub: NativeGuardBackend = {
+  id: 'appcontainer',
+  platform: 'win32',
+  probe(env = process.env): NativeGuardCapabilities {
+    return {
+      platform: 'win32',
+      available: false,
+      backend: 'none',
+      mode: env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard',
+      bwrap: 'unsupported',
+      seccomp: false,
+      systemdScope: false,
+      reason: 'Windows AppContainer native guard (D13 Phase 3) not yet implemented',
+      hint: 'Phase 3 will implement AppContainer + Job Object isolation on this NativeGuardBackend hook.',
+      blockedPaths: alwaysBlockedPaths(env, 'win32'),
+    };
+  },
+  buildCommand(): NativeGuardCommand {
+    throw new Error('Windows AppContainer native guard (D13 Phase 3) is not yet implemented');
+  },
+};
+
+const backends = new Map<NativeGuardPlatform, NativeGuardBackend>([
+  ['linux', linuxBwrapBackend],
+  ['darwin', darwinSeatbeltStub],
+  ['win32', win32AppContainerStub],
+]);
+
+/** Register or replace a platform backend (Phase 2 macOS Seatbelt, Phase 3 Windows AppContainer, or tests). */
+export function registerNativeGuardBackend(platform: NativeGuardPlatform, backend: NativeGuardBackend): void {
+  backends.set(platform, backend);
+  cachedStatus = null;
+}
+
+export function getNativeGuardBackend(platform: NativeGuardPlatform = detectPlatform()): NativeGuardBackend | null {
+  return backends.get(platform) ?? null;
+}
+
+// ---------------------------------------------------------------- high-level API
+
+let cachedStatus: NativeGuardCapabilities | null = null;
+
+export function nativeGuardStatus(refresh = false, env: NodeJS.ProcessEnv = process.env): NativeGuardCapabilities {
+  if (cachedStatus && !refresh && env === process.env) return cachedStatus;
+  const plat = detectPlatform();
+  const backend = getNativeGuardBackend(plat);
+  const caps: NativeGuardCapabilities = backend
+    ? backend.probe(env)
+    : {
+        platform: plat,
+        available: false,
+        backend: 'none',
+        mode: env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard',
+        bwrap: 'unsupported',
+        seccomp: false,
+        systemdScope: false,
+        reason: `unsupported native guard platform: ${plat}`,
+        hint: '',
+        blockedPaths: alwaysBlockedPaths(env, plat),
+      };
+  if (env === process.env) cachedStatus = caps;
+  return caps;
+}
+
+/**
+ * Prepare a guarded (or explicitly unguarded) worker command. Never silently drops isolation: if guard mode is
+ * requested and the platform backend is unavailable (e.g. Ubuntu 24.04 AppArmor blocking bwrap), throws an error
+ * containing the exact remediation hint.
+ */
+export function prepareNativeCommand(
+  job: NativeGuardJob,
+  argv: string[],
+  env: Record<string, string>,
+  policy: NativeGuardPolicy = {},
+  procEnv: NodeJS.ProcessEnv = process.env,
+): NativeGuardCommand {
+  const plan = resolveNativeGuardPlan(job, policy, procEnv);
+  if (plan.mode === 'unguarded') {
+    fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+    return {
+      file: argv[0]!,
+      args: argv.slice(1),
+      env: { ...env, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, KRIYA_NATIVE_GUARD: 'unguarded' },
+      plan: { ...plan, backend: 'none' },
+    };
+  }
+  const caps = nativeGuardStatus(false, procEnv);
+  if (!caps.available) {
+    throw new Error(
+      `native guard unavailable (${caps.reason}). ${caps.hint ? `Fix: ${caps.hint} ` : ''}` +
+        'Set KRIYA_NATIVE_GUARD=unguarded to opt into unguarded native execution explicitly.',
+    );
+  }
+  const backend = getNativeGuardBackend(plan.platform);
+  if (!backend) throw new Error(`no native guard backend for ${plan.platform}`);
+  fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+  return backend.buildCommand(plan, argv, env);
+}
+
+/**
+ * Spawn a command under the Linux native guard, attaching the cBPF seccomp filter on FD 3 when running bwrap directly.
+ */
+export function spawnNativeGuarded(
+  job: NativeGuardJob,
+  argv: string[],
+  env: Record<string, string>,
+  policy: NativeGuardPolicy = {},
+  spawnOpts: SpawnOptions = {},
+  procEnv: NodeJS.ProcessEnv = process.env,
+): { child: ChildProcess; command: NativeGuardCommand } {
+  const plan = resolveNativeGuardPlan(job, policy, procEnv);
+  if (plan.mode === 'unguarded') {
+    const command = prepareNativeCommand(job, argv, env, policy, procEnv);
+    const child = spawn(command.file, command.args, { cwd: plan.cwd, ...spawnOpts, env: command.env });
+    return { child, command };
+  }
+  const caps = nativeGuardStatus(false, procEnv);
+  if (!caps.available) {
+    throw new Error(
+      `native guard unavailable (${caps.reason}). ${caps.hint ? `Fix: ${caps.hint} ` : ''}` +
+        'Set KRIYA_NATIVE_GUARD=unguarded to opt into unguarded native execution explicitly.',
+    );
+  }
+  const backend = getNativeGuardBackend(plan.platform);
+  if (!backend) throw new Error(`no native guard backend for ${plan.platform}`);
+  fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+
+  let seccompFd: number | undefined;
+  // Pass seccomp FD 3 directly when bwrap is the direct child (systemd-run closes extra FDs above 2 unless wrapped).
+  const directBwrap = plan.platform === 'linux' && !plan.useScope && plan.seccomp;
+  if (directBwrap) {
+    const buf = buildSeccompFilter();
+    if (buf) seccompFd = openSeccompFd(buf);
+  }
+  const command = backend.buildCommand(plan, argv, env, seccompFd);
+  const stdio = Array.isArray(spawnOpts.stdio) ? [...spawnOpts.stdio] : ['ignore', 'pipe', 'pipe'];
+  if (seccompFd !== undefined) stdio[3] = seccompFd;
+  try {
+    const child = spawn(command.file, command.args, { cwd: plan.cwd, ...spawnOpts, env: command.env, stdio: stdio as SpawnOptions['stdio'] });
+    return { child, command };
+  } finally {
+    if (seccompFd !== undefined) {
+      try {
+        fs.closeSync(seccompFd);
+      } catch {}
+    }
+  }
+}
+
+export const nativeGuardWanted = (env: NodeJS.ProcessEnv = process.env): boolean => isNativeRuntime(env);

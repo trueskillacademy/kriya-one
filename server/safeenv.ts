@@ -25,6 +25,8 @@ const ALLOW = new Set([
   // non-secret agent settings that sessions, hooks and tools read
   'UPA_HOME', 'UPA_NODE_MODULES', 'UPA_AGENT_ID', 'UPA_AGENT_NAME', 'UPA_SHARED_DIR', 'UPA_FILE_ROOTS',
   'UPA_PUBLIC_BASE_URL', 'UPA_HTTPS_URL', 'UPA_VERSION', 'UPA_BRAND',
+  // D13 native runtime parameters (non-secret)
+  'KRIYA_RUNTIME', 'KRIYA_APP_ROOT', 'KRIYA_AGENT_ROOT', 'KRIYA_SHARED_ROOT', 'KRIYA_NATIVE_GUARD',
   // Claude Code's runtime (Bun/JSC): Malloc=1 uses the system allocator, which it needs under QEMU (an amd64 image
   // emulated on arm64, or the reverse); docker/verify/smoke-image.sh sets it there. Never needed natively.
   'Malloc',

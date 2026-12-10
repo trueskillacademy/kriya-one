@@ -35,6 +35,10 @@ export function userUid(name = BROWSER_USER, passwd = '/etc/passwd') {
 /** How the browser runs for this state folder: { isolated, uid, run, socket, reason }.
  *  Isolated when the user exists and the profile is its own (the entrypoint moved it over: docker/entrypoint). */
 export function placement(state, env = process.env) {
+  if (env.KRIYA_RUNTIME === 'native') {
+    const run = env.WEB_BROWSER_RUN || path.join(state, 'browserd');
+    return { isolated: false, uid: null, run, socket: path.join(run, 'browserd.sock'), reason: 'native runtime: Chromium runs as this user' };
+  }
   const uid = env.WEB_BROWSER_USER_UID != null ? Number(env.WEB_BROWSER_USER_UID) : userUid(env.WEB_BROWSER_USER || BROWSER_USER);
   let owner = null;
   try { owner = fs.statSync(path.join(state, 'profile')).uid; } catch {}

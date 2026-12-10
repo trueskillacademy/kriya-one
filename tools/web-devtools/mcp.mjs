@@ -33,9 +33,10 @@ export function hasUser(name = DEVTOOLS_USER, passwd = '/etc/passwd') {
   }
 }
 
-/** How the server starts: isolated (its own user, through sudo) when the image has that user, else as the caller. */
+/** How the server starts: isolated (its own user, through sudo) when the image has that user, else as the caller (native / dev). */
 export function placement(key, env = process.env) {
-  const isolated = env.WEB_DEVTOOLS_ISOLATE !== '0' && hasUser() && fs.existsSync(DAEMON);
+  const native = env.KRIYA_RUNTIME === 'native';
+  const isolated = !native && env.WEB_DEVTOOLS_ISOLATE !== '0' && hasUser() && fs.existsSync(DAEMON);
   if (isolated) return { isolated, command: 'sudo', args: ['-n', '-u', DEVTOOLS_USER, DAEMON, key], workspace: `/var/lib/kriya-devtools/s-${key}/files` };
   const root = env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${process.getuid()}`);
   return { isolated, command: process.execPath, args: [path.join(HERE, 'lib', 'devtoolsd.mjs'), key], workspace: path.join(root, `s-${key}`, 'files') };

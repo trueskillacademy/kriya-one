@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { config } from './config.ts';
 import { checkFirestoreRules } from './publishrules.ts';
 import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
 
@@ -126,7 +127,7 @@ const AUTH_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9/_\-.~=+]{5,511}$/;
 // Not split (a dev server, the tests): the user's own firebase, as before.
 export const FIREBASE_TOOLS_VERSION = '15.38.1';
 export const DEFAULT_FIREBASE_BIN = '/usr/local/bin/firebase';
-const TRUSTED_BIN_DIRS = ['/usr/local/bin', ...SYSTEM_PATH.split(':').filter((d) => d && d !== '/usr/local/bin'), '/opt/upa/bin'];
+const TRUSTED_BIN_DIRS = [...new Set(['/usr/local/bin', ...SYSTEM_PATH.split(':').filter((d) => d && d !== '/usr/local/bin'), path.join(config.appRoot, 'bin'), '/opt/upa/bin'])];
 
 /** The session user when the server and the sessions run as different users (the container), else ''. */
 export function splitUser(): string {
