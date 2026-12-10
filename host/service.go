@@ -280,17 +280,32 @@ func ownerOf(n string) svcOwner {
 		o = parsePlistOwner(string(b))
 		o.Where = p
 	case "windows":
-		r := run(15*time.Second, "", "schtasks", "/Query", "/TN", taskFor(n), "/XML")
-		if r.Code != 0 {
-			return svcOwner{}
-		}
-		o = parseTaskOwner(r.Stdout)
-		o.Where = "the logon task " + taskFor(n)
+		return ownerOfWindows(n)
 	default:
 		return svcOwner{}
 	}
 	o.Exists = true
 	if o.Kriya && o.Home == "" {
+		o.Home = defaultHome()
+	}
+	return o
+}
+
+// ownerOfWindows: checks the scheduled logon task first, then the per-user Startup-folder launcher (.vbs).
+func ownerOfWindows(n string) svcOwner {
+	var o svcOwner
+	if r := run(15*time.Second, "", "schtasks", "/Query", "/TN", taskFor(n), "/XML"); r.Code == 0 {
+		o = parseTaskOwner(r.Stdout)
+		o.Where = "the logon task " + taskFor(n)
+		o.Exists = true
+	} else if p := windowsStartupPathFor(n); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			o = parseStartupOwner(string(b))
+			o.Where = p
+			o.Exists = true
+		}
+	}
+	if o.Exists && o.Kriya && o.Home == "" {
 		o.Home = defaultHome()
 	}
 	return o
@@ -366,6 +381,50 @@ func parseTaskOwner(s string) svcOwner {
 	args, _ := between(s, "<Arguments>", "</Arguments>")
 	cmd, args = strings.Trim(xmlUnescape(cmd), `"`), xmlUnescape(args)
 	o.Exec = cmd
+	base := strings.ToLower(cmd[strings.LastIndexAny(cmd, `\/`)+1:])
+	o.Kriya = strings.HasPrefix(base, "kriya-host") && (args == "run" || strings.HasPrefix(args, "run "))
+	if h, ok := between(args, `--env "KRIYA_HOST_HOME=`, `"`); ok {
+		o.Home = h
+	}
+	return o
+}
+
+// windowsStartupPathFor: the per-user Startup-folder VBScript for service n (no admin required).
+func windowsStartupPathFor(n string) string {
+	appData := os.Getenv("APPDATA")
+	if appData == "" {
+		appData = filepath.Join(home(), "AppData", "Roaming")
+	}
+	return filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", taskFor(n)+".vbs")
+}
+
+// windowsStartupVBS: a Startup-folder VBScript that starts `kriya-host.exe run` hidden (window style 0, no wait).
+func windowsStartupVBS(exe string) string {
+	cmd := strings.ReplaceAll(windowsTaskRun(exe), `"`, `""`)
+	return "' Kriya Host logon launcher (no admin required)\r\n" +
+		`CreateObject("WScript.Shell").Run "` + cmd + `", 0, False` + "\r\n"
+}
+
+func parseWindowsCmdLine(s string) (cmd, args string) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, `"`) {
+		if i := strings.Index(s[1:], `"`); i >= 0 {
+			return s[1 : 1+i], strings.TrimSpace(s[2+i:])
+		}
+	}
+	cmd, args, _ = strings.Cut(s, " ")
+	return cmd, strings.TrimSpace(args)
+}
+
+// parseStartupOwner: a Startup-folder VBScript written by windowsStartupVBS.
+func parseStartupOwner(s string) svcOwner {
+	raw, ok := between(s, `CreateObject("WScript.Shell").Run "`, `", 0, False`)
+	if !ok {
+		return svcOwner{}
+	}
+	cmdLine := strings.ReplaceAll(raw, `""`, `"`)
+	cmd, args := parseWindowsCmdLine(cmdLine)
+	o := svcOwner{Exec: cmd}
 	base := strings.ToLower(cmd[strings.LastIndexAny(cmd, `\/`)+1:])
 	o.Kriya = strings.HasPrefix(base, "kriya-host") && (args == "run" || strings.HasPrefix(args, "run "))
 	if h, ok := between(args, `--env "KRIYA_HOST_HOME=`, `"`); ok {
@@ -451,6 +510,106 @@ func windowsTaskRun(exe string) string {
 	return s
 }
 
+func windowsRunArgs() []string {
+	args := []string{"run"}
+	for _, kv := range serviceEnv() {
+		args = append(args, "--env", kv[0]+"="+kv[1])
+	}
+	return args
+}
+
+func servicePidPath() string { return filepath.Join(baseDir(), "kriya-host.pid") }
+
+func writeServicePid(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = os.MkdirAll(baseDir(), 0o700)
+	_ = os.WriteFile(servicePidPath(), []byte(strconv.Itoa(pid)), 0o600)
+}
+
+func stopWindowsPid() {
+	b, err := os.ReadFile(servicePidPath())
+	if err != nil {
+		return
+	}
+	if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 && pid != os.Getpid() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
+	}
+	_ = os.Remove(servicePidPath())
+}
+
+// startWindowsBg starts `kriya-host.exe run` detached and hidden in the background. Overridable in tests.
+var startWindowsBg = startWindowsBackground
+
+func startWindowsBackground(exe string) (int, error) {
+	logf, err := os.OpenFile(filepath.Join(baseDir(), "kriya-host.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	cmd, err := startDetached(func() *exec.Cmd {
+		c := exec.Command(exe, windowsRunArgs()...)
+		c.Stdout, c.Stderr = logf, logf
+		return c
+	})
+	_ = logf.Close()
+	if err != nil {
+		return 0, err
+	}
+	writeServicePid(cmd.Process.Pid)
+	return cmd.Process.Pid, nil
+}
+
+// installWindowsService tries schtasks first; when schtasks fails (e.g. ERROR: Access is denied in a non-elevated
+// shell), it falls back to a per-user Startup-folder VBScript (no admin required) and starts kriya-host immediately.
+func installWindowsService(exe string) error {
+	r := run(20*time.Second, "", "schtasks", "/Create", "/TN", taskName(), "/TR", windowsTaskRun(exe), "/SC", "ONLOGON", "/RL", "LIMITED", "/F")
+	if r.Code == 0 {
+		_ = os.Remove(windowsStartupPathFor(serviceName()))
+		run(20*time.Second, "", "schtasks", "/Run", "/TN", taskName())
+		fmt.Println("Installed and started the logon task " + taskName() + " for " + baseDir() + "; it starts again at logon.")
+		return nil
+	}
+	why := strings.TrimSpace(r.Stdout + r.Stderr)
+	vbs := windowsStartupPathFor(serviceName())
+	if err := os.MkdirAll(filepath.Dir(vbs), 0o755); err != nil {
+		return fmt.Errorf("schtasks /Create failed (%s) and Startup folder fallback failed: %v", why, err)
+	}
+	if err := os.WriteFile(vbs, []byte(windowsStartupVBS(exe)), 0o644); err != nil {
+		return fmt.Errorf("schtasks /Create failed (%s) and Startup script write failed: %v", why, err)
+	}
+	pid, err := startWindowsBg(exe)
+	if err != nil {
+		return fmt.Errorf("installed Startup script %s (after schtasks /Create failed: %s), but failed to start kriya-host: %v", vbs, why, err)
+	}
+	fmt.Printf("Note: schtasks /Create failed (%s); installed Startup folder launcher %s for %s and started kriya-host in the background (pid %d); it starts again at logon (no admin required).\n", why, vbs, baseDir(), pid)
+	return nil
+}
+
+func stopWindowsService() {
+	run(20*time.Second, "", "schtasks", "/End", "/TN", taskName())
+	stopWindowsPid()
+}
+
+func uninstallWindowsService() {
+	run(20*time.Second, "", "schtasks", "/End", "/TN", taskName())
+	run(20*time.Second, "", "schtasks", "/Delete", "/TN", taskName(), "/F")
+	stopWindowsPid()
+	_ = os.Remove(windowsStartupPathFor(serviceName()))
+}
+
+func serviceStatusWindows() string {
+	if run(5*time.Second, "", "schtasks", "/Query", "/TN", taskName()).Code == 0 {
+		return "installed"
+	}
+	if _, err := os.Stat(windowsStartupPathFor(serviceName())); err == nil {
+		return "installed"
+	}
+	return "not installed"
+}
+
 // installService (kriya-host start, install-service): install or update the login service and (re)start it. Safe
 // to run again. A service by that name that belongs to another config folder (another Kriya Host) is left alone
 // unless replace (--replace).
@@ -464,7 +623,7 @@ func installService(replace bool) error {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		run(20*time.Second, "", "schtasks", "/End", "/TN", taskName()) // its program can't be replaced while it runs
+		stopWindowsService() // its program can't be replaced while it runs
 	}
 	exe, err := serviceExe()
 	if err != nil {
@@ -507,11 +666,7 @@ func installService(replace bool) error {
 		}
 		fmt.Println("Installed and started the LaunchAgent " + plistLabel() + " for " + baseDir() + "; it starts again at login.")
 	case "windows":
-		if r := run(20*time.Second, "", "schtasks", "/Create", "/TN", taskName(), "/TR", windowsTaskRun(exe), "/SC", "ONLOGON", "/RL", "LIMITED", "/F"); r.Code != 0 {
-			return fmt.Errorf("schtasks /Create: %s", strings.TrimSpace(r.Stdout+r.Stderr))
-		}
-		run(20*time.Second, "", "schtasks", "/Run", "/TN", taskName())
-		fmt.Println("Installed and started the logon task " + taskName() + " for " + baseDir() + "; it starts again at logon.")
+		return installWindowsService(exe)
 	default:
 		return fallbackStart(exe, runtime.GOOS+" has no service support here")
 	}
@@ -531,7 +686,7 @@ func stopService() error {
 	case "darwin":
 		run(10*time.Second, "", "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+plistLabel())
 	case "windows":
-		run(20*time.Second, "", "schtasks", "/End", "/TN", taskName())
+		stopWindowsService()
 	default:
 		return fmt.Errorf("%s has no service support here", runtime.GOOS)
 	}
@@ -572,8 +727,7 @@ func uninstallService() error {
 		run(10*time.Second, "", "launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+plistLabel())
 		_ = os.Remove(plistPath())
 	case "windows":
-		run(20*time.Second, "", "schtasks", "/End", "/TN", taskName())
-		run(20*time.Second, "", "schtasks", "/Delete", "/TN", taskName(), "/F")
+		uninstallWindowsService()
 	}
 	return nil
 }
@@ -588,10 +742,7 @@ func serviceStatus() string {
 		}
 		return "not loaded"
 	case "windows":
-		if run(5*time.Second, "", "schtasks", "/Query", "/TN", taskName()).Code == 0 {
-			return "installed"
-		}
-		return "not installed"
+		return serviceStatusWindows()
 	}
 	return "unknown"
 }
@@ -608,9 +759,19 @@ func serviceInfo() map[string]any {
 		name, file = taskName(), ""
 	}
 	o := ownerOf(n)
+	if runtime.GOOS == "windows" && o.Exists && strings.HasSuffix(strings.ToLower(o.Where), ".vbs") {
+		file = o.Where
+	}
 	m := map[string]any{"name": name, "home": baseDir(), "installed": o.Exists}
 	if file != "" {
 		m["file"] = file
+	}
+	if runtime.GOOS == "windows" && o.Exists {
+		if strings.HasSuffix(strings.ToLower(o.Where), ".vbs") {
+			m["mechanism"] = "startup"
+		} else {
+			m["mechanism"] = "schtasks"
+		}
 	}
 	if o.Exists {
 		m["ownerHome"] = o.Home
