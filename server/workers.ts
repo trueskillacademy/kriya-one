@@ -517,6 +517,27 @@ const NUDGE = `Reminder from upa: your turn ended without calling \`finish\`. If
 const indexing = new Map<string, Promise<void>>();
 const INDEX_WAIT_MS = 120_000;
 
+/** Workers that already used their 1 bounded automatic retry after an immediate zero-output startup exit (WK-START1). */
+const startupRetried = new Set<string>();
+const startupGraceMs = () => Math.max(1000, Number(process.env.UPA_WORKER_STARTUP_GRACE_MS) || 30_000);
+const startupRetryMs = () => Math.max(0, Number(process.env.UPA_WORKER_STARTUP_RETRY_MS ?? 2000));
+
+/**
+ * WK-START1: true when a brand-new worker (or a turn resumed right after a Kriya restart) exited immediately with zero
+ * output and no tool events, eligible for at most one clean automatic retry.
+ */
+export function isStartupEmptyExit(
+  r: { ok: boolean; reason: string; text: string; error?: string },
+  opts: { isBrief: boolean; wasResume: boolean; sawEvent: boolean; elapsedMs: number; alreadyRetried: boolean; graceMs?: number },
+): boolean {
+  if (r.ok || opts.alreadyRetried || opts.sawEvent) return false;
+  if (r.text.trim()) return false;
+  const exited = r.reason === 'exited' || (r.reason === 'error' && /session not ready \(exited\)/i.test(r.error ?? ''));
+  if (!exited) return false;
+  if (opts.wasResume) return true;
+  return opts.isBrief && opts.elapsedMs < (opts.graceMs ?? startupGraceMs());
+}
+
 /** Feed the worker its next prompt (brief, answers, follow-ups, nudges) until there's nothing left to send. */
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
@@ -546,7 +567,8 @@ async function pump(id: string, resume = false) {
       }
       let prompt: string | null = null;
       let isBrief = false;
-      if (resume && s.record.turn) prompt = null;
+      const wasResume = resume && Boolean(s.record.turn);
+      if (wasResume) prompt = null;
       else if (!w.briefSent) {
         prompt = briefText(w);
         isBrief = true;
@@ -567,14 +589,34 @@ async function pump(id: string, resume = false) {
           progress(id, autoNote(c.pct, c.threshold));
         }
       }
+      const turnStartedAt = Date.now();
+      let sawEvent = false;
       const r = await s.runTurn(spec(w), prompt, {
         timeoutMs: 4 * 60 * 60_000,
         onEvent: (e) => {
+          sawEvent = true;
           if (e.kind === 'tool') bus.publish({ type: 'activity', who: `worker:${w.name}`, text: e.summary, tool: e.name });
         },
       });
       store.update(() => (w.costUsd = s.status()?.cost?.total_cost_usd ?? w.costUsd));
       if (getWorker(id).status === 'stopped') break;
+      // WK-START1: post-restart / startup race where the worker session exits immediately with zero output and no events.
+      // Do 1 bounded clean automatic retry without stalling or spamming duplicate completions.
+      if (isStartupEmptyExit(r, { isBrief, wasResume, sawEvent, elapsedMs: Date.now() - turnStartedAt, alreadyRetried: startupRetried.has(id) })) {
+        startupRetried.add(id);
+        console.log(`workers: "${w.name}" (${w.id}) exited immediately with no output on ${wasResume ? 'post-restart resume' : 'startup'}; retrying once`);
+        bus.publish({ type: 'activity', who: `worker:${w.name}`, text: `Session exited immediately with no output (${wasResume ? 'after restart' : 'on startup'}); retrying once…` });
+        publish();
+        await s.kill().catch(() => {});
+        const delay = startupRetryMs();
+        if (delay > 0) await sleep(delay);
+        if (getWorker(id).status === 'stopped') break;
+        store.update(() => {
+          if (isBrief || (wasResume && !w.progress.length)) w.briefSent = false;
+          else if (wasResume && !w.pending.length) w.pending.unshift('Continue your task after the server restart.');
+        });
+        continue;
+      }
       // A local model has no plan, so no plan limit.
       const hit = finishedThisTurn.has(id) || harnessOf(w) === 'local' ? null : limits.limitHit(r.text || r.error || '', Date.now(), userTz());
       if (hit) {
@@ -732,6 +774,7 @@ export function messageWorker(idOrName: string, text: string, from = 'master') {
 
 export async function stopWorker(idOrName: string) {
   const w = getWorker(idOrName);
+  startupRetried.delete(w.id);
   store.update(() => (w.limitWait = null));
   armWake(w);
   setStatus(w, 'stopped');

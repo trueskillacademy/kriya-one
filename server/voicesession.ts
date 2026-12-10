@@ -8,7 +8,7 @@ import { deviceForToken } from './devices.ts';
 import { setLive } from './onephones.ts';
 import { MAX_ATTACHMENTS, resolveAttachments, withFiles, type Attachment } from './files.ts';
 import { DEFAULT_WINDOW_MS, enqueue, inboxEvents, noteActivity, origin, runningAsker, setLiveCheck, setOriginWindow, turnClass, turnEvents, type TurnEnd } from './inbox.ts';
-import { classifyReply, setActionTarget, type ActionResult, type PhoneAction } from './phoneaction.ts';
+import { classifyReply, NO_APP_ERROR, setActionTarget, type ActionResult, type PhoneAction } from './phoneaction.ts';
 import { interruptMaster } from './master.ts';
 import { store, type Approval, type InboxItem } from './store.ts';
 import { claimUpdates, clearUpdates, pendingUpdates, releaseUpdates, updateEvents, type Update } from './updates.ts';
@@ -854,14 +854,19 @@ export function actionTarget(device: string | undefined) {
   if (device) {
     const d = device.toLowerCase();
     const named = phones.filter((s) => s.device!.id.toLowerCase() === d || s.device!.name.toLowerCase() === d);
-    if (!named.length) return { ok: false as const, code: 'no_app', error: `${device} isn't connected to this agent in the Kriya app (connected: ${phones.map((s) => s.device!.name).join(', ') || 'none'})` };
+    if (!named.length)
+      return {
+        ok: false as const,
+        code: 'no_app',
+        error: `${device} isn't connected to this agent in the Kriya Android companion app (connected: ${phones.map((s) => s.device!.name).join(', ') || 'none'}). Talking by voice in the browser control panel does NOT connect a phone app; pair the Android app in Settings → Devices → Phones or fall back to an automation/reminder.`,
+      };
     const s = named.find((x) => x.actionCaps) ?? named[0]!;
     return s.actionCaps ? pick(s) : { ok: false as const, code: 'app_too_old', error: `the Kriya app on ${device} doesn't run phone actions (update it)` };
   }
   const asker = runningAsker().origin;
   const from = asker ? phones.find((s) => s.originId === asker) : undefined;
   if (from) return from.actionCaps ? pick(from) : { ok: false as const, code: 'app_too_old', error: `the Kriya app on ${from.device!.name} doesn't run phone actions (update it)` };
-  if (!able.length) return { ok: false as const, code: 'no_app', error: phones.length ? 'the connected Kriya app is too old for phone actions (update it)' : 'no Kriya app is connected to this agent: phone actions need the user talking from the app' };
+  if (!able.length) return { ok: false as const, code: 'no_app', error: phones.length ? 'the connected Kriya app is too old for phone actions (update it)' : NO_APP_ERROR };
   return pick(able.sort((a, b) => b.lastActive - a.lastActive)[0]!);
 }
 setActionTarget(actionTarget);

@@ -9,10 +9,11 @@ import { newId, now, store, type Approval, type CanvasItem, type CanvasVersion, 
 import { afterNewVersion } from './canvasprune.ts';
 import { supersededIds } from './approvalsupersede.ts';
 import { cleanPins, cleanViewport, formatReview, renderReview, type Review, type ReviewMode } from './review.ts';
-import { getTool } from './tools.ts';
+import { getTool, readSecrets } from './tools.ts';
 import { checkFrame } from './framecheck.ts';
 import { outsideOrigins } from './csp.ts';
 import { appLogFile, appLogTail, checkApp, ensureApp, type AppCheck } from './apps.ts';
+import { redactor } from './workertranscript.ts';
 
 // The right pane: items (pages the master wrote, tool apps, URLs), each with versions, a shared JSON state and
 // at most one pending approval.
@@ -88,6 +89,13 @@ export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+/** Render Markdown to the same light/dark HTML document for both `markdown` and `.md`/`.markdown` `file` inputs. */
+export function renderMarkdownPage(title: string, md: string): string {
+  return MD_TEMPLATE(title, marked.parse(md, { async: false }) as string);
+}
+
+const MARKDOWN_FILE = /\.(md|markdown)$/i;
+
 export interface ShowArgs {
   title: string;
   item_id?: string;
@@ -131,13 +139,21 @@ export function showPage(a: ShowArgs) {
       v.entry = 'index.html';
     } else if (a.markdown !== undefined) {
       fs.writeFileSync(path.join(dir, 'index.md'), a.markdown);
-      fs.writeFileSync(path.join(dir, 'index.html'), MD_TEMPLATE(a.title, marked.parse(a.markdown, { async: false }) as string));
+      fs.writeFileSync(path.join(dir, 'index.html'), renderMarkdownPage(a.title, a.markdown));
       v.entry = 'index.html';
     } else if (a.file) {
       const src = path.resolve(a.file);
       if (!fs.existsSync(src) || !fs.statSync(src).isFile()) throw new CanvasError(`no such file: ${src}`);
-      fs.copyFileSync(src, path.join(dir, path.basename(src)));
-      v.entry = path.basename(src);
+      const base = path.basename(src);
+      fs.copyFileSync(src, path.join(dir, base));
+      // CV-MD1: browsers download text/markdown (leaving the canvas iframe blank); render .md/.markdown through the same pipeline as `markdown`.
+      if (MARKDOWN_FILE.test(base)) {
+        fs.writeFileSync(path.join(dir, 'index.html'), renderMarkdownPage(a.title || base, fs.readFileSync(src, 'utf8')));
+        v.entry = 'index.html';
+      } else {
+        v.entry = base;
+      }
+      shareTree(dir);
       v.source = src;
     } else if (a.folder) {
       const src = path.resolve(a.folder);
@@ -283,23 +299,29 @@ export async function showPageChecked(a: ShowArgs) {
   };
 }
 
-/** The page the canvas shows for an app that isn't working: what happened and its log (light and dark). */
+/** The page the canvas shows for an app that isn't working: what happened, scrubbed log tail, and writable-path hint (light and dark). */
 export function appErrorPage(title: string, status: number, error: string, log: string): string {
+  const tail = log ? log.trimEnd().split('\n').slice(-25).join('\n') : '';
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}: not running</title>
-<style>:root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--mute:#6b6b70;--line:#e3e3e8;--code:#f4f4f6;--bad:#b42318}
-@media (prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--mute:#9a9aa3;--line:#2c2c33;--code:#202027;--bad:#ff8a80}}
+<style>:root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--mute:#6b6b70;--line:#e3e3e8;--code:#f4f4f6;--bad:#b42318;--hint-bg:#f7f8fb}
+@media (prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--mute:#9a9aa3;--line:#2c2c33;--code:#202027;--bad:#ff8a80;--hint-bg:#1e1e26}}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:900px;margin:0 auto;padding:28px 22px}
 h1{font-size:1.25em;margin:0 0 6px;color:var(--bad)}p{margin:6px 0;color:var(--mute)}
-pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 ui-monospace,Menlo,monospace;color:var(--fg)}</style>
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.45 ui-monospace,Menlo,monospace;color:var(--fg)}
+.hint{margin:14px 0;padding:10px 14px;background:var(--hint-bg);border:1px solid var(--line);border-radius:8px;color:var(--fg);font-size:13.5px}
+.hint code{background:var(--code);padding:.1em .35em;border-radius:4px;font-size:.92em}</style>
 </head><body><main><h1>${escapeHtml(title)} isn't running (${status})</h1><p>${escapeHtml(error)}</p>
-<p>The app's last log lines${log ? '' : ' (empty)'}:</p><pre>${escapeHtml(log || '(no output)')}</pre>
+<p>The app's last log lines${tail ? '' : ' (empty)'}:</p><pre>${escapeHtml(tail || '(no output)')}</pre>
+<div class="hint"><strong>Writable paths for folder apps:</strong> write persistent data to <code>$APP_DATA</code> (kept across versions) or <code>/shared/&lt;app&gt;/</code>, and temporary files to <code>/tmp</code> — not the read-only version folder.</div>
 <p>The assistant sees the same with canvas_check; ask it to fix the app.</p></main></body></html>`;
 }
 
-/** The error page of item `id` v`n` for this failure, with the log since its start. */
+/** The error page of item `id` v`n` for this failure, with its secret-scrubbed log tail since start. */
 export function canvasAppErrorPage(id: string, n: number, status: number, error: string, log?: string) {
   const item = store.state.canvas.items.find((i) => i.id === id);
-  return appErrorPage(item?.title ?? id, status, error, log ?? appLogTail(appKey(id, n)));
+  const redact = redactor([...Object.values(readSecrets()), ...Object.values(store.state.sessions).map((r) => r.token)]);
+  const rawLog = log ?? appLogTail(appKey(id, n), 25);
+  return appErrorPage(item?.title ?? id, status, redact(error), redact(rawLog));
 }
 
 /**

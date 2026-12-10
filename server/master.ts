@@ -197,18 +197,20 @@ logged-in browser (no credentials in the tool); verbs that change data need \`re
 function canvasReference() {
   return `## The canvas in detail
 
-- \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML), a \`folder\` with
-  \`index.html\`, or an https \`url\`.
+- \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML, or Markdown \`.md\`/\`.markdown\`,
+  rendered through the same Markdown HTML pipeline), a \`folder\` with \`index.html\`, or an https \`url\`.
 - **A tool or a page?** An app the user will keep using (a CRM, a tracker: its own data they come back to) is a
   Kriya tool: \`${paths.userTools}/<slug>/\` with \`manifest.json\` (\`"app":{"start":"start.sh"}\`), its data in its
   \`state/\`, then \`reload_tools\` and \`canvas_open_tool({tool})\` (reference/making-tools.md, the canvas-app
   skill). A one-off view (a report, a chart, a preview, a mock-up) is a canvas page. Not sure: ask once,
   "Do you want this as a tool you'll keep using, or a one-time page?"
 - **An app with a backend** (the canvas-app skill has the full recipe): a folder with \`index.html\` and a \`start.sh\`
-  that starts its server on \`$PORT\` (127.0.0.1); its data in \`$APP_DATA\` (the item's own folder, kept across
-  versions) or \`/shared/<app>/\`; the page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
+  that starts its server on \`$PORT\` (127.0.0.1). **Write-sandbox rule**: treat the app's version folder as read-only
+  (it is a versioned snapshot replaced on every new version and protected by the sandbox) — write all persistent data,
+  databases, and state to \`$APP_DATA\` (the item's own writable folder, kept across versions) or \`/shared/<app>/\`,
+  and temporary files to \`/tmp\`. The page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
   it, serves it through the canvas proxy and checks it: \`app.ok\`, else \`app.error\` and \`app.log\` (its last
-  lines; the canvas shows the same instead of a blank page). Then \`canvas_check({item_id})\` shows you the page as
+  lines; the canvas shows a diagnostic error page with the scrubbed log tail instead of a blank page). Then \`canvas_check({item_id})\` shows you the page as
   the user sees it (text, blank or not, script errors, failed requests, a screenshot). Never show your own server as
   \`http://localhost:…\` (refused: the user's browser can't reach it), never build a relay, and never say it is done
   while canvas_check reports a problem. Pass \`item_id\` to publish a new version of the same item (v1, v2 …; the newest few stay
