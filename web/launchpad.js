@@ -1,9 +1,10 @@
-// The ⋯ button at the end of the canvas tab row: the panel's views (workers, tools, memory, terminal) and, inside the
+// The ⋯ button at the end of the canvas tab row: the panel's views (workers, tools, memory, agent console, terminal) and, inside the
 // upa Launchpad, the launchpad's controls too. The launchpad shows a selected agent in the whole window, so its controls
 // (all agents, switch agent, restart, stop, settings, logs, open in a new tab) live here. Protocol:
 // launchpad/web/lp-bridge.js. They show only after the parent window sends a hello; that origin is then the only one
 // we talk to.
 import { icon } from './icons.js';
+import { keyCaptured } from './keycapture.js';
 import { setShown } from './onscreen.js';
 import { menuKeys } from './kit/kit.js';
 
@@ -58,7 +59,7 @@ function drawButton() {
     phone.addEventListener('change', placeButton);
     placeButton();
   }
-  btn.title = pending ? `Launchpad · restart to apply: ${LP.self.pendingRestart.join(', ')}` : LP.origin ? 'More: workers, tools, memory, terminal · launchpad: all agents, restart, stop, settings' : 'More: workers, tools, memory, terminal';
+  btn.title = pending ? `Launchpad · restart to apply: ${LP.self.pendingRestart.join(', ')}` : LP.origin ? 'More: workers, tools, memory, agent console · launchpad: all agents, restart, stop, settings' : 'More: workers, tools, memory, agent console';
   btn.setAttribute('aria-label', btn.title);
   btn.querySelector('.lp-dot').hidden = !pending;
 }
@@ -194,7 +195,7 @@ export function initLaunchpad(viewItems, toggleItems = () => [], appControls = (
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!LP.origin || !isLaunchpadKey(e)) return;
+      if (!LP.origin || !isLaunchpadKey(e) || keyCaptured(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       closeMenu();

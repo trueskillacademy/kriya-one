@@ -258,6 +258,28 @@ li.eng-row > .eng-quota, li.eng-row > .qbar { margin-inline-start: 22px; }
 #telegram .pairbox li > .row { margin-block: 6px; }
 #telegram input[type='checkbox'][switch]:focus-visible { outline: 3px solid var(--ts-primary); outline-offset: 3px; }
 
+/* Accounts → GitHub (cards/accounts.js, GH1): the account's facts as a two-column list; the code steps with the QR. */
+#github .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+#github .facts dt { color: var(--ts-text-muted); }
+#github .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#github .gh-steps { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 10px; }
+#github .gh-steps li > .row { margin-block: 6px; align-items: center; }
+#github .gh-open .qr { width: 132px; height: 132px; }
+#github .devcode { margin: 0; }
+#github .gh-how { margin-block: 4px 10px; }
+#github .gh-perms { border: 1px solid var(--ts-border, currentColor); border-radius: 8px; padding: 8px 12px; margin: 10px 0; display: grid; gap: 6px; }
+#github .gh-perms legend { padding: 0 4px; font-weight: 600; }
+#github .gh-perm { display: flex; align-items: baseline; gap: 8px; font-weight: normal; margin: 0; }
+#github .gh-perm input { width: auto; flex: none; margin: 0; }
+#github .gh-import { margin-block: 10px; }
+#github .gh-org { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 14px; margin-block: 8px; }
+#github .gh-org label { display: grid; gap: 4px; }
+#github .gh-hosts h3 { font-size: 1rem; margin: 16px 0 4px; }
+#github .gh-host-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#github .gh-host-list p { margin: 4px 0 0; }
+#github .gh-host-list .warn { color: var(--ts-warning); }
+#engine-accounts .eng-acc-machine h3 { display: flex; align-items: center; gap: 8px; font-size: 1rem; margin: 14px 0 8px; }
+
 /* EN1 · Engines → Open source (cards/ossengines.js): open-source engines = a harness × a model endpoint. From the
    clickable mockup (job en1-engines/mockup), brand tokens only. */
 /* The Engines card's three tabs (the kit draws them); a pane is the same grid as today's. */
@@ -337,6 +359,20 @@ li.mc-harness[data-state="installed"] { background: var(--ts-surface); border-co
 .mc-h-name { font: 600 13.5px/1.3 var(--ts-font-sans); color: var(--ts-text); }
 .mc-h-left > .small { font-size: 12px; overflow-wrap: anywhere; }
 .mc-h-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+/* EN3: inline headless engine sign-in panel inside a machine harness row (URL + Copy + QR + code input). */
+.mc-signin-box { display: grid; gap: 10px; margin-top: 6px; padding: 12px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface-sunken, var(--ts-bg)); min-width: 0; }
+.mc-signin-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mc-signin-grid { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 12px 14px; align-items: start; }
+@media (max-width: 560px) { .mc-signin-grid { grid-template-columns: 1fr; } }
+.mc-signin-qr { width: 148px; height: 148px; border-radius: 8px; overflow: hidden; background: #fff; border: 1px solid var(--ts-border); flex: none; }
+.mc-signin-steps { display: grid; gap: 8px; min-width: 0; }
+.mc-signin-steps p { margin: 0; }
+.mc-signin-open { text-decoration: none; }
+.mc-signin-url { font-size: 11.5px; word-break: break-all; max-height: 4.5em; overflow-y: auto; }
+.mc-signin-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mc-signin-form input { flex: 1 1 200px; width: auto; min-width: 0; height: 36px; }
+.mc-signin-foot { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.mc-eng-item { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* The download's progress: a native <progress>, custom-styled. */
 progress.dl {
   appearance: none; border: 0 solid; overflow: clip; inline-size: 100%; block-size: 8px;
@@ -526,8 +562,6 @@ dialog.mc-dialog .mc-dlg-title-row h2 { margin: 0; font: 700 20px/1.25 var(--ts-
 .mc-g-pending-box { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-warning-bg); border: 1px solid color-mix(in srgb, var(--ts-warning) 35%, transparent); font-size: 13px; }
 .mc-g-sec { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .mc-g-sec > legend { padding: 0; margin-bottom: 6px; font-size: 13.5px; font-weight: 600; }
-.mc-net-list { display: grid; gap: 8px; }
-.mc-default-pill { display: inline-block; margin-inline-start: 6px; padding: 0 6px; border-radius: var(--ts-radius-full, 999px); font: 500 11px/1.6 var(--ts-font-mono); color: var(--ts-primary-text, var(--ts-primary)); background: var(--ts-primary-tint); border: 1px solid color-mix(in srgb, var(--ts-primary) 30%, transparent); vertical-align: middle; }
 .mc-g-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .mc-g-list > li.mc-g-folder { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 9px; border-radius: var(--ts-radius-sm, 6px); border: 1px solid var(--ts-border); background: var(--ts-surface); }
 .mc-g-list > li.mc-g-folder code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; border: 0; background: transparent; padding: 0; font-size: 12.5px; }
@@ -583,3 +617,47 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .wt-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .wt-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px; }
 .wt-tool.by-name span:first-of-type { color: var(--ts-text-muted); }
+
+/* MC1, Settings → Meeting Coach (cards/coach.js): the pairing code, the sessions, the context packs. */
+#coach .coach-code { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 36px; font-weight: 600; letter-spacing: 0.18em; line-height: 1.1; color: var(--ts-text); }
+#coach .coach-code .gap { display: inline-block; width: 0.5em; }
+#coach .pairbox ol { margin: 0; padding-inline-start: 1.2em; display: grid; gap: 4px; }
+#coach .coach-main { display: grid; gap: 2px; }
+#coach li.coach-open { display: block; background: var(--ts-bg); }
+#coach .coach-session h4 { margin: 4px 0 6px; font-size: 13px; }
+#coach .coach-note { white-space: pre-wrap; font: inherit; font-size: 13px; margin: 0 0 8px; }
+#coach .coach-push { display: grid; gap: 3px; padding: 6px 0; border-top: 1px solid var(--ts-border); }
+#coach .coach-nudge { padding-inline-start: 10px; border-inline-start: 2px solid var(--ts-primary); }
+#coach-packs li.coach-pack { display: grid; gap: 8px; justify-content: stretch; }
+#coach-packs .coach-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#coach-packs .coach-pack-id { display: flex; align-items: center; gap: 6px; margin-top: -4px; }
+#coach-packs .coach-pack-id code { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 12px; user-select: all; }
+#coach-packs .coach-pack-id button.link { font-size: 12px; }
+#coach-packs .coach-docs { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+#coach-packs .coach-docs li { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+#coach-packs .coach-packform { display: grid; gap: 10px; }
+#coach-packs .coach-packform label { display: grid; gap: 4px; }
+#coach-packs textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+
+/* OD1, Settings → Devices → Open Kriya from other devices (cards/https.js): Turn on phone access + QR code + Tailscale guide. */
+.phone-box { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); background: var(--ts-primary-tint, var(--ts-bg)); margin: 4px 0 6px; }
+.phone-box.pairbox { border-color: var(--ts-primary); background: var(--ts-surface, transparent); }
+.phone-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.phone-cta-copy { display: grid; gap: 2px; min-width: 220px; flex: 1; }
+.phone-head { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phone-guide { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--ts-border); }
+.phone-guide p { margin: 0; }
+.phone-guide ol { margin: 0; padding-inline-start: 1.3em; display: grid; gap: 4px; }
+.phone-guide a { color: var(--ts-link, var(--ts-primary)); }
+.phone-guide a.btn-link { text-decoration: none; }
+
+/* PUB1, Settings → Accounts → Firebase / Google Cloud (cards/firebase.js): provider sign-in only. */
+#firebase .fb-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#firebase .fb-facts { display: grid; grid-template-columns: 115px minmax(0, 1fr); gap: 5px 12px; margin: 0 0 8px; }
+#firebase .fb-facts dt { color: var(--ts-text-muted); font-weight: 500; }
+#firebase .fb-facts dd { margin: 0; overflow-wrap: anywhere; }
+#firebase .fb-auth-box ol { margin: 0; padding-inline-start: 1.25em; display: grid; gap: 6px; }
+#firebase .fb-sessid { font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 15px; font-weight: 700; letter-spacing: 0.12em; padding: 2px 7px; border-radius: var(--ts-radius-sm, 6px); background: var(--ts-surface); border: 1px solid var(--ts-border-strong); }
+#firebase .fb-sa { margin-top: 8px; }
+#firebase .fb-sa-form { display: grid; gap: 10px; margin-top: 6px; }
+#firebase .fb-sa-form textarea { width: 100%; box-sizing: border-box; font-family: var(--ts-font-mono, ui-monospace, monospace); font-size: 12px; resize: vertical; }

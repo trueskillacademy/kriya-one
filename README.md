@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.16](https://img.shields.io/badge/version-0.4.16-informational)](CHANGELOG.md)
+[![Version 0.4.17](https://img.shields.io/badge/version-0.4.17-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,17 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.16
+## What's new in 0.4.17
 
-- **Canvas apps with a backend work on the first try**: the assistant builds a folder with a web page and a small server, checks it, and shows it; the app saves its data where you ask (for example a shared folder). An app you'll keep using becomes a tool in Tools; a one-off view stays a canvas page (it asks you when it isn't clear).
-- **The assistant sees its own canvas**: it checks an item as you see it (text, errors, a screenshot) before telling you it is done.
-- **No more blank canvas**: an app that fails to start shows its error and its last log lines on the canvas, and the assistant gets the same.
-- **Commands may work anywhere in the container except a protected set** (sign-ins, Kriya's secrets and settings, the vault, browser cookies, the assistant's instructions), and a refused file is now explained in plain words in the chat.
-- **VS Code in the browser uses tar 8**, which fixes two new High advisories (CVE-2026-140118, CVE-2026-140119: a crafted archive could crash it) and the others that only tar 8 fixes. The image's own npm stays on tar 7.5.24 until npm supports tar 8; it unpacks only checksum-checked packages from the npm registry (CHANGELOG.md has the details).
+- **Put apps online, per app**: describe what you want and the **New App Wizard** opens on the canvas, picks the right data layer (browser storage, serverless Firestore, or Postgres), and gives each app its own **Publish / Status** panel (plan, local preview, approval card, live Firebase Hosting deploy, and rollback). Sign in to Firebase / Google Cloud once under **Settings → Accounts** (the image now ships `firebase-tools` out of the box).
+- **Sign in to GitHub for `git` and `gh`** (Settings → Accounts): link-and-code sign-in with a QR code, or import your Developer terminal `gh auth login`. The assistant, workers, and host workers on joined machines use GitHub through Kriya's credential broker without ever seeing the token; host workers use a machine's own GitHub login read-only when present, or Kriya's sign-in per push.
+- **Meeting Coach for any meeting**: pair a Mac app with a 6-digit code (Settings → Meeting Coach) to get live nudges during sales calls, interviews, negotiations, client meetings, or therapy. Draft and freeze Markdown context packs in chat, ask for advice on demand with **Suggest now**, and pause sessions for up to 60 minutes.
+- **Developer terminal & full key capture**: **⋯ → Agent console** keeps the assistant's console, and **⋯ → Terminal** opens an owner developer shell whose `apt` installs persist across updates. Enter, Tab completion, Esc, F8, and the clicker stay inside Terminal, Agent console, and VS Code until you click **Exit terminal keys** or press `Ctrl+Shift+Esc`.
+- **Native Antigravity and remote engine sign-in on joined machines**: install Antigravity natively on joined machines and sign in to Claude Code, Codex, and Antigravity remotely with a link and a code from **Settings → Accounts** or **Devices → Machines**.
+- **One-click phone access** (Settings → Devices → Open Kriya from other devices): enable Tailscale HTTPS with a QR code through Kriya Host on this computer without opening a terminal; Windows adds `kriya-one https on|off|status`.
+- **Hardened PATH isolation**: the container image, start script, and server resolve binaries strictly from system folders (never from assistant-writable folders), and git operations in assistant repositories run as the assistant.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.16 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.16) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.17 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.17) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

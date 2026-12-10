@@ -136,6 +136,11 @@ func fail(f string, a ...any) {
 }
 
 func main() {
+	// GH2: the job's `gh` (a link to kriya-host, gitcred.go): GitHub CLI with Kriya's sign-in.
+	if filepath.Base(os.Args[0]) == ghWrapName {
+		cmdGhWrapper(os.Args[1:])
+		return
+	}
 	setPath()
 	if len(os.Args) < 2 {
 		fmt.Println("usage: kriya-host join|start|stop|status|uninstall|run|phone-bridge|desktop|launchpad|version")
@@ -167,14 +172,12 @@ func main() {
 		cmdGortexMCP(os.Args[2:])
 	case "claude-exec":
 		cmdClaudeExec(os.Args[2:])
+	case "git-credential": // gitcred.go: git's credential helper in a host worker (GH2)
+		cmdGitCredential(os.Args[2:])
 	case "guard": // sandbox.go: run a job inside the guard (HS1)
 		cmdGuard(os.Args[2:])
 	case "guard-inner": // sandbox_linux.go: Landlock + seccomp on itself, then the job
 		cmdGuardInner(os.Args[2:])
-	case "guard-bridge": // sandbox_proxy.go: inside bubblewrap, the proxy's socket on 127.0.0.1
-		cmdGuardBridge(os.Args[2:])
-	case "guard-local": // sandbox.go: inside Seatbelt, the harness's local server, then the job
-		cmdGuardLocal(os.Args[2:])
 	case "phone-bridge":
 		cmdPhoneBridge(os.Args[2:])
 	case "desktop":

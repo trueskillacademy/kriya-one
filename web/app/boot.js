@@ -32,6 +32,7 @@ import { booted, invalidate, settle, toastLater } from '/ui/app/render.js';
 import { $voiceOpts } from '/ui/app/settings-menu.js';
 import { focusedItem, reviewOn, S } from '/ui/app/state.js';
 import { talkClick } from '/ui/app/talk.js';
+import { refreshPublishApps } from '/ui/app/publish.js';
 import { renderTools } from '/ui/app/tools.js';
 import { loadUpdates, reportActive, scheduleAuto } from '/ui/app/updates.js';
 import { deskPause, deskResume } from '/ui/app/voice-ui.js';
@@ -54,13 +55,14 @@ function load() {
     try {
       const [s, brand] = await Promise.all([api('/api/state'), S.brand ? S.brand : api('/api/brand').catch(() => null)]);
       S.brand = brand;
-      Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, mode: s.mode ?? 'multi' });
+      Object.assign(S, { chat: s.chat, approvals: pendingMap(s.approvals), master: s.master, canvas: s.canvas, workers: s.workers, hostWorkers: s.hostWorkers ?? S.hostWorkers, watchdog: s.watchdog ?? null, tools: s.tools, config: s.config, updates: s.updates ?? [], viewer: s.viewer ?? null, devterm: s.devterm ?? null, mode: s.mode ?? 'multi' });
       setCanvasConfig(s.config?.canvas);
       document.documentElement.classList.toggle('viewer-shared', S.viewer?.role === 'shared');
       scheduleAuto();
       // One render of all of it; what is already on screen stays as it is (see renderChat, renderItem).
       invalidate('review', 'updates', 'master', 'canvas', 'chat');
       S.loaded = true;
+      void refreshPublishApps();
       openFromHash();
     } finally {
       loading = null;
@@ -158,6 +160,7 @@ function connect() {
         if (e.focus !== prevFocus || e.items.some((i) => !known.has(i.id))) S.view = null;
         // Approval cards in the chat link to items (their key includes the item, so only those redraw).
         invalidate(S.view ? 'tabs' : 'canvas', 'chat');
+        void refreshPublishApps();
         if (frame) frame.el.contentWindow?.postMessage({ upa: 'item', itemId: frame.itemId }, '*');
         break;
       }
@@ -165,6 +168,7 @@ function connect() {
         // Decided, cancelled or new (item 96): the bar, the dot and the voice approvals follow at once.
         applyApproval(S.approvals, e.approval);
         invalidate('canvas', 'master');
+        void refreshPublishApps();
         break;
       case 'canvas.state':
         postToFrame({ upa: 'state', itemId: e.itemId, state: e.state, from: e.from });
@@ -205,6 +209,10 @@ function connect() {
         break;
       case 'tools':
         api('/api/tools').then((j) => ((S.tools = j.tools), S.view === 'tools' && renderTools()));
+        void refreshPublishApps();
+        break;
+      case 'publish':
+        void refreshPublishApps();
         break;
     }
   };

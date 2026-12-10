@@ -79,7 +79,7 @@ func calls(t *testing.T, log string) []string {
 	b, _ := os.ReadFile(log)
 	var out []string
 	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if l != "" && l != "serve status --json" {
+		if l != "" && l != "serve status --json" && l != "status --self --json" {
 			out = append(out, l)
 		}
 	}
@@ -160,5 +160,148 @@ func TestOpTsServeNoCli(t *testing.T) {
 	t.Setenv("KRIYA_HOST_TAILSCALE", filepath.Join(t.TempDir(), "tailscale"))
 	if _, err := opTsServe(map[string]any{"action": "on", "port": float64(8810)}); err == nil || !strings.Contains(err.Error(), "tailscale") {
 		t.Errorf("no CLI: %v", err)
+	}
+}
+
+// OD1: fakeTailscaleFull handles both `status --self --json`, `serve status --json`, and `serve ...`
+// with configurable self status and optional serve failure stderr.
+func fakeTailscaleFull(t *testing.T, selfJSON, serveJSON, serveErr string) (log string, setSelf, setServe, setErr func(string)) {
+	dir := t.TempDir()
+	log = filepath.Join(dir, "calls.log")
+	sf := filepath.Join(dir, "self.json")
+	sv := filepath.Join(dir, "serve.json")
+	ef := filepath.Join(dir, "err.txt")
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSelf = func(s string) { write(sf, s) }
+	setServe = func(s string) { write(sv, s) }
+	setErr = func(s string) { write(ef, s) }
+	setSelf(selfJSON)
+	setServe(serveJSON)
+	setErr(serveErr)
+	script := `#!/bin/sh
+echo "$*" >> '` + log + `'
+if [ "$1" = "status" ]; then cat '` + sf + `'; exit 0; fi
+if [ "$1 $2 $3" = "serve status --json" ]; then cat '` + sv + `'; exit 0; fi
+if [ -s '` + ef + `' ]; then cat '` + ef + `' >&2; exit 1; fi
+exit 0
+`
+	bin := filepath.Join(dir, "tailscale")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KRIYA_HOST_TAILSCALE", bin)
+	return log, setSelf, setServe, setErr
+}
+
+func TestOpTsServePhoneAccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tailscale is a shell script")
+	}
+	const selfRunning = `{"BackendState":"Running","Self":{"DNSName":"desk.tail1234.ts.net.","Online":true},"CurrentTailnet":{"Name":"me@example.com","MagicDNSSuffix":"tail1234.ts.net","MagicDNSEnabled":true},"CertDomains":["desk.tail1234.ts.net"]}`
+	const selfNoCerts = `{"BackendState":"Running","Self":{"DNSName":"desk.tail1234.ts.net.","Online":true},"CurrentTailnet":{"Name":"me@example.com","MagicDNSSuffix":"tail1234.ts.net","MagicDNSEnabled":true},"CertDomains":null}`
+	const selfNoMagic = `{"BackendState":"Running","Self":{"DNSName":"desk.tail1234.ts.net.","Online":true},"CurrentTailnet":{"Name":"me@example.com","MagicDNSSuffix":"tail1234.ts.net","MagicDNSEnabled":false},"CertDomains":null}`
+	const selfStopped = `{"BackendState":"Stopped","Self":{"DNSName":""}}`
+
+	log, setSelf, setServe, setErr := fakeTailscaleFull(t, selfRunning, `{}`, "")
+	call := func(a map[string]any) map[string]any {
+		r, err := opTsServe(a)
+		if err != nil {
+			t.Fatalf("opTsServe(%v) err: %v", a, err)
+		}
+		m, _ := r.(map[string]any)
+		return m
+	}
+
+	// phone_status: ready when Tailscale is running with MagicDNS + CertDomains.
+	st := call(map[string]any{"action": "phone_status", "port": float64(8810)})
+	if st["ok"] != true || st["state"] != "ready" || st["dnsName"] != "desk.tail1234.ts.net" {
+		t.Fatalf("phone_status ready: %v", st)
+	}
+
+	// phone_status / phone_on when CertDomains is empty or MagicDNS is off → needs_https_certs with admin link.
+	setSelf(selfNoCerts)
+	nc := call(map[string]any{"action": "phone_on", "port": float64(8810)})
+	if nc["ok"] != false || nc["state"] != "needs_https_certs" || nc["adminUrl"] != "https://login.tailscale.com/admin/dns" {
+		t.Fatalf("needs_https_certs (no certs): %v", nc)
+	}
+	setSelf(selfNoMagic)
+	nm := call(map[string]any{"action": "phone_status", "port": float64(8810)})
+	if nm["ok"] != false || nm["state"] != "needs_https_certs" || nm["magicDns"] != false {
+		t.Fatalf("needs_https_certs (no MagicDNS): %v", nm)
+	}
+
+	// Tailscale stopped → not_running.
+	setSelf(selfStopped)
+	nr := call(map[string]any{"action": "phone_on", "port": float64(8810)})
+	if nr["ok"] != false || nr["state"] != "not_running" {
+		t.Fatalf("not_running: %v", nr)
+	}
+
+	// phone_on with running Tailscale & busy P+10000 (someone else's target): picks a free pair H, H+100 from 18000 without touching busy port.
+	setSelf(selfRunning)
+	setServe(`{"Web":{"desk.tail1234.ts.net:18810":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9999"}}}}}`)
+	os.Remove(log)
+	on := call(map[string]any{"action": "phone_on", "port": float64(8810)})
+	if on["ok"] != true || on["state"] != "on" || on["dnsName"] != "desk.tail1234.ts.net" {
+		t.Fatalf("phone_on: %v", on)
+	}
+	hp, _ := on["httpsPort"].(int)
+	if hp < 18000 || hp == 18810 || on["url"] != "https://desk.tail1234.ts.net:"+strings.TrimPrefix(on["url"].(string), "https://desk.tail1234.ts.net:") {
+		t.Fatalf("picked free port: %v", on)
+	}
+	got := calls(t, log)
+	if len(got) != 2 || !strings.Contains(got[0], "http://127.0.0.1:8810") || !strings.Contains(got[1], "http://127.0.0.1:8910") {
+		t.Fatalf("phone_on calls: %q", got)
+	}
+
+	// phone_on stderr mentioning HTTPS not enabled → needs_https_certs.
+	setServe(`{}`)
+	setErr("HTTPS is not enabled on your tailnet; visit https://login.tailscale.com/admin/dns")
+	er := call(map[string]any{"action": "phone_on", "port": float64(8810)})
+	if er["ok"] != false || er["state"] != "needs_https_certs" {
+		t.Fatalf("stderr needs_https_certs: %v", er)
+	}
+	setErr("Access denied: run tailscale set --operator=$USER")
+	op := call(map[string]any{"action": "phone_on", "port": float64(8810)})
+	if op["ok"] != false || op["state"] != "needs_operator" {
+		t.Fatalf("stderr needs_operator: %v", op)
+	}
+
+	// phone_off removes only our pair, leaves other targets alone.
+	setErr("")
+	setServe(`{"Web":{"desk.tail1234.ts.net:18810":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8810"}}},"desk.tail1234.ts.net:18910":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8910"}}},"desk.tail1234.ts.net:15185":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5185"}}}}}`)
+	os.Remove(log)
+	off := call(map[string]any{"action": "phone_off", "port": float64(8810)})
+	if off["ok"] != true || off["state"] != "off" {
+		t.Fatalf("phone_off: %v", off)
+	}
+	if got := calls(t, log); !reflect.DeepEqual(got, []string{"serve --https=18810 off", "serve --https=18910 off"}) {
+		t.Fatalf("phone_off calls: %q", got)
+	}
+
+	// no_cli returns structured state (not an error) for phone_status / phone_on.
+	t.Setenv("KRIYA_HOST_TAILSCALE", filepath.Join(t.TempDir(), "missing-ts"))
+	nc2 := call(map[string]any{"action": "phone_status", "port": float64(8810)})
+	if nc2["ok"] != false || nc2["state"] != "no_cli" || nc2["downloadUrl"] == "" {
+		t.Fatalf("no_cli: %v", nc2)
+	}
+}
+
+func TestResolveTailscaleAppCandidate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub")
+	}
+	dir := t.TempDir()
+	appBin := filepath.Join(dir, "Tailscale")
+	if err := os.WriteFile(appBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin, ok := findTailscaleIn("", []string{filepath.Join(dir, "missing"), appBin})
+	if !ok || bin != appBin {
+		t.Fatalf("findTailscaleIn: %q %v", bin, ok)
 	}
 }

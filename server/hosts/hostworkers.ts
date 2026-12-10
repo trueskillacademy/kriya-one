@@ -28,7 +28,7 @@ import { claudeLines, ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOT
 import { localEnv, localLabel, NO_LLM, seedScript } from '../localproto.ts';
 import { taskLine } from '../taskline.ts';
 import type { Endpoint } from './opencodehost.ts';
-import { cleanFolderAsks, cleanGuardExtras, extraFolders, extrasNeeded, extrasText, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk, type GuardExtras } from './guard.ts';
+import { cleanFolderAsks, extraFolders, guardBriefLine, guardEvents, guardHint, guardStatus, policyFor, type FolderAsk } from './guard.ts';
 
 /** The shared folder as the agent's container sees it. */
 const sharedMount = () => ({ host: config.sharedDir, container: '/shared', mode: 'rw' as const });
@@ -89,9 +89,7 @@ export type Spec = {
   endpoint?: Endpoint;
   // HS1: folders on the joined machine the brief asks for beyond its guard settings (one approval for them).
   machine_folders?: FolderAsk[];
-  // HS1b: network "full" and/or Docker beyond its guard settings (the same one approval).
-  network?: 'full';
-  docker?: boolean;
+  // (network / docker: an older brief's; ignored since 9 Dec 2026: the network and Docker are open.)
   // A task job (joined machines): a fixed script, no AI session; its timeout in seconds.
   kind?: 'task';
   script?: string;
@@ -147,8 +145,6 @@ export type HostWorker = {
   noSandbox?: boolean;
   // HS1: the folders its approved brief added to the machine's guard (guard.ts).
   guardFolders?: FolderAsk[];
-  // HS1b: network "full" / Docker its approved brief added to the machine's guard (guard.ts GuardExtras).
-  guardExtras?: GuardExtras;
   // A task job: the script (PowerShell on Windows, sh elsewhere) run once in the folder on a joined machine, no AI
   // session; started there (taskStarted) and polled until it exits, then copied back and reported.
   kind?: 'task';
@@ -1290,7 +1286,7 @@ export function briefText(w: HostWorker) {
   // HS1b: the machine's guard, and how to ask for more when it blocks something.
   const jg = j ? hostlink.find(j.id) : null;
   if (jg) {
-    const line = guardBriefLine(guardStatus(jg), w.guardExtras);
+    const line = guardBriefLine(guardStatus(jg));
     if (line) rules.push(line);
   }
   if (j) return joinedBrief(w, j, who, rules, lifted);
@@ -1459,13 +1455,12 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
   let joined: { hostFolder: string; hostExtraDirs: string[]; remoteFolder: string; reportUrl: string } | null = null;
   let noSandbox = false;
   let asks: FolderAsk[] = [];
-  let extras: GuardExtras = {};
-  if (machine.share !== 'joined' && (raw.machine_folders?.length || raw.network || raw.docker)) throw new HostError('machine_folders, network and docker are for machines joined with Kriya Host (their guard)');
+  if (machine.share !== 'joined' && raw.machine_folders?.length) throw new HostError('machine_folders are for machines joined with Kriya Host (their guard)');
   if (machine.share === 'joined') {
     const jm = hostlink.find(machine.id)!;
     if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
     if (extra.length) throw new HostError(`extra_dirs are not copied to a joined machine; put what ${jm.label} needs inside the folder`);
-    ({ asks, extras } = guardAsksAll(jm, raw));
+    asks = guardAsks(jm, raw);
     if (allow.includes('sudo') && !jm.sudo) throw new HostError(`sudo is off for ${jm.label} (Settings → Machines → ${jm.label} → Allow sudo with an approval)`, 403);
     const why = hostlink.readiness(jm, harness === 'codex' || harness === 'agy' || (harness !== undefined && hostlink.endpointOnly(harness)) ? (harness as hostlink.JobKind) : 'claude', { endpoint: !!eng?.endpoint });
     if (why) throw new HostError(why, 503);
@@ -1489,7 +1484,6 @@ export function checkSpec(a: Agent, raw: any): Spec & { hostFolder: string; host
     ...(eng ? { engine: { id: eng.id, label: eng.label }, ...(eng.endpoint ? { endpoint: eng.endpoint } : {}) } : {}),
     ...(noSandbox ? { noSandbox } : {}),
     ...(asks.length ? { machine_folders: asks } : {}),
-    ...extras,
     machine,
     ...(joined ?? { hostFolder: hostPath(a, raw.folder), hostExtraDirs: extra.map((d: string) => hostPath(a, d, 'extra folder')) }),
   };
@@ -1514,37 +1508,29 @@ function resolveEngineArg(a: Agent, raw: any): ResolvedEngine {
  * at all (the guard unavailable and "Run unguarded" not chosen: refused now, not at the start).
  */
 function guardAsks(jm: hostlink.Joined, raw: any): FolderAsk[] {
-  return guardAsksAll(jm, raw).asks;
-}
-
-/** HS1b: the folders and the network / Docker exceptions a brief asks for, checked against the machine. */
-function guardAsksAll(jm: hostlink.Joined, raw: any): { asks: FolderAsk[]; extras: GuardExtras } {
-  let asks: FolderAsk[];
-  let extras: GuardExtras;
+  // (raw.network / raw.docker: an older brief's, ignored: the network and Docker are open.)
   try {
-    asks = cleanFolderAsks(raw.machine_folders);
-    extras = cleanGuardExtras(raw);
-    policyFor(jm, asks, extras);
+    const asks = cleanFolderAsks(raw.machine_folders);
+    policyFor(jm, asks);
+    return asks;
   } catch (e) {
     throw new HostError((e as Error).message, 409);
   }
-  return { asks, extras };
 }
 
 /** HS1: the machine's guard as list_machines shows it to the assistant. */
 function guardBrief(j: hostlink.Joined) {
   const g = hostlink.view(j).guard;
-  return { state: g.state, line: g.line, network: g.settings.network, rw: g.settings.rw, ro: g.settings.ro, allowAll: g.settings.allowAll };
+  return { state: g.state, line: g.line, rw: g.settings.rw, ro: g.settings.ro, allowAll: g.settings.allowAll };
 }
 
 /** HS1: the guard policy Kriya Host gets with a start of this worker (the machine's settings + its approved folders). */
 function guardArg(w: HostWorker, j: Machine): { guard?: ReturnType<typeof policyFor> } {
   const jm = hostlink.find(j.id);
-  return jm ? { guard: policyFor(jm, w.guardFolders ?? [], w.guardExtras ?? {}) } : {};
+  // GH2: Kriya's GitHub sign-in for the job's git and gh (host/gitcred.go): the fallback when the machine has no GitHub
+  // login of its own (GH2b: no setting; a machine's own login is used first).
+  return jm ? { guard: { ...policyFor(jm, w.guardFolders ?? []), github: { kriya: true } } } : {};
 }
-
-/** HS1b: a checked spec's network / Docker exceptions. */
-const specExtras = (s: { network?: 'full'; docker?: boolean }): GuardExtras => ({ ...(s.network === 'full' ? { network: 'full' as const } : {}), ...(s.docker ? { docker: true as const } : {}) });
 
 /** A joined machine's job folder: in the shared folder here, under the machine's root there (in its OS's path form). */
 function joinedFolders(a: Agent, jm: hostlink.Joined, folder: unknown, name: string) {
@@ -1576,7 +1562,7 @@ function checkTaskSpec(a: Agent, raw: any, name: string) {
   if (!hostlink.mayUse(jm, a)) throw new HostError(`${a.name} may not use ${jm.label} (Settings → Machines: its owner, the admins and the people listed there)`, 403);
   const why = hostlink.readiness(jm, 'task');
   if (why) throw new HostError(why, 503);
-  const { asks, extras } = guardAsksAll(jm, raw);
+  const asks = guardAsks(jm, raw);
   return {
     name,
     task,
@@ -1592,7 +1578,6 @@ function checkTaskSpec(a: Agent, raw: any, name: string) {
     script,
     timeout_s: t,
     ...(asks.length ? { machine_folders: asks } : {}),
-    ...extras,
     machine,
     ...joinedFolders(a, jm, raw.folder, name),
   };
@@ -1676,8 +1661,7 @@ export async function spawn(a: Agent, body: any) {
     spec = checkSpec(a, body);
     // HS1: a folder on the machine beyond its guard settings needs the user's approval (one card for the brief).
     const more = spec.machine.share === 'joined' ? extraFolders(hostlink.find(spec.machine.id)?.guard, spec.machine_folders ?? []) : [];
-    const moreX = spec.machine.share === 'joined' ? extrasNeeded(hostlink.find(spec.machine.id)?.guard, specExtras(spec)) : {};
-    const what = [...more.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`), ...(extrasText(moreX) ? [extrasText(moreX)] : [])];
+    const what = more.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`);
     if (what.length) throw Object.assign(new HostError(`the brief asks for ${what.join(', ')} on ${spec.machine.label}, outside its guard: this host worker needs the approval_id of an approval the user granted`, 403), { approvalRequired: true });
   }
   if (!config.hostWorkers && spec.machine.share !== 'joined') throw off();
@@ -1707,7 +1691,6 @@ export async function spawn(a: Agent, body: any) {
     ...(spec.endpoint ? { endpoint: spec.endpoint } : {}),
     ...(spec.noSandbox ? { noSandbox: true } : {}),
     ...(spec.machine_folders?.length ? { guardFolders: spec.machine_folders } : {}),
-    ...(Object.keys(specExtras(spec)).length ? { guardExtras: specExtras(spec) } : {}),
     ...(spec.remoteFolder ? { remoteFolder: spec.remoteFolder, reportUrl: spec.reportUrl } : {}),
     ...(spec.kind === 'task' ? { kind: 'task' as const, script: spec.script, timeoutS: spec.timeout_s } : {}),
     status: 'starting',

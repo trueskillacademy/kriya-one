@@ -2,13 +2,20 @@
 # upa agent container: prepare the agent folder as root (lock, folders, firewall, compatibility links,
 # replayed provisioning), then run the upa server as `agent`. tini is PID 1; the server's tmux is its child.
 set -euo pipefail
+# SEC-PATH (0.4.17): root's folders only, before anything is looked up. The image used to put the assistant's own
+# ~/.local/bin and ~/.npm-global/bin (agent-writable, on the /home/agent volume) first, so a file the assistant put there
+# ran as root here (find, chown, setpriv…) and as the server (env, node, which, sudo…) at the next start. The sessions
+# get their PATH, their own folders first, from UPA_SESSION_PATH (the server passes it on: server/safeenv.ts).
+SYS_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export UPA_SESSION_PATH="${UPA_SESSION_PATH:-/home/agent/.local/bin:/home/agent/.npm-global/bin:$SYS_PATH}"
+export PATH="$SYS_PATH"
 A="${UPA_HOME:-/agent}"
 P="$A/.provision"
 log() { echo "[upa] $*" >&2; }
 # Nothing started from here on (the server, Claude, sudo upa-install, provisioning scripts) can change the firewall:
 # NET_ADMIN leaves the bounding set.
 nonet() { setpriv --bounding-set=-net_admin --inh-caps=-net_admin "$@"; }
-as_agent() { nonet --reuid=agent --regid=agent --init-groups env HOME=/home/agent "$@"; }
+as_agent() { nonet --reuid=agent --regid=agent --init-groups env HOME=/home/agent PATH="$UPA_SESSION_PATH" "$@"; }
 
 # 0. Does the agent folder keep file owners? Docker's file sharing on a Mac (Docker Desktop, colima) need not: root
 #    chowns a file to upa and reads it back. Where it doesn't stick, the owner can't say who wrote a file, so it isn't
@@ -236,4 +243,4 @@ fi
 log "WARNING: no CAP_DAC_READ_SEARCH (cap_add it): the server runs as agent, so the sessions can read the secrets"
 chown agent:agent /run
 exec setpriv --bounding-set=-net_admin --inh-caps=-net_admin --reuid=agent --regid=agent --init-groups \
-  env HOME=/home/agent USER=agent LOGNAME=agent node /opt/upa/server/main.ts
+  env HOME=/home/agent USER=agent LOGNAME=agent PATH="$UPA_SESSION_PATH" /usr/local/bin/node /opt/upa/server/main.ts

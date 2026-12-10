@@ -35,6 +35,8 @@ export interface Manifest {
    * How its data is kept and backed up before a code change (server/toolguard.ts TIERS): files (default) or sqlite.
    */
   data?: 'files' | 'sqlite';
+  /** Per-app wizard choice & publish metadata (PUB1: personal Kriya tools have publishable: false). */
+  publish?: Record<string, unknown>;
 }
 
 export interface Tool extends Manifest {
@@ -183,6 +185,7 @@ export function toolSummary(t: Tool) {
     hasApp: !!t.app,
     workers: !!t.workers,
     secrets: (t.secrets ?? []).map((n) => ({ name: n, set: !!secrets[n] })),
+    publish: t.publish ?? null,
     error: t.error ?? null,
   };
 }

@@ -161,7 +161,7 @@ async function demoMachine(name) {
   await new Promise((ok, no) => ((ws.onopen = () => ok()), (ws.onerror = () => no(new Error('ws refused')))));
   const caps = {
     cpus: 16, docker: true, gpus: [{ name: 'NVIDIA RTX 4090', memMiB: 24564 }], jobs: ['claude', 'codex', 'opencode', 'pi', 'qwen', 'task'], tmux: true,
-    guard: { available: true, backend: 'landlock', reason: '', hint: '', network: true, landlockAbi: 7, bwrap: '', blocked: ['~/.ssh', '~/.gnupg', '~/.aws', '~/.config/gcloud', '~/.kriya-host'] },
+    guard: { available: true, backend: 'landlock', reason: '', hint: '', landlockAbi: 7, bwrap: '', blocked: ['~/.ssh', '~/.gnupg', '~/.aws', '~/.config/gcloud', '~/.kriya-host'] },
     claude: { found: true, path: '/home/demo/.local/bin/claude', login: 'credentials', version: '2.1.322' },
     engines: [
       { id: 'claude', found: true, version: '2.1.322', signedIn: true, by: 'user' },
@@ -443,10 +443,7 @@ async function main() {
       await q.waitForTimeout(400);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-secrets-${theme}.webp`));
     }
-    // 0.4.14 JAIL-NET: the Command jail's "Network for commands": a speech server saved at an address on the LAN (allowed
-    // by itself) and an extra host, light and dark.
-    await post('/api/one/services', { url: 'http://192.168.1.50:8000', kind: 'asr', label: 'Speech-to-text (GPU box)' }).catch((e) => console.log('service:', e.message));
-    await post('/api/one/jail/hosts', { hosts: 'nas.home.lan:5000' }).catch((e) => console.log('jail hosts:', e.message));
+    // NETOPEN (0.4.17): the Command jail's "Network for commands": "Commands can reach any website.", light and dark.
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
       await q.goto(`${BASE}/setup#settings/security/jail`);
       await q.reload();

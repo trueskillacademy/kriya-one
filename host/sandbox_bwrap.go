@@ -15,10 +15,11 @@ import (
 func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 	// The allowed folders as they resolve now, never one that leads into a blocked folder (red team 0.4.11 M4).
 	ro, rw := liveAllowed(pl.RO, pl.Blocked), liveAllowed(pl.RW, pl.Blocked)
+	// The network is the machine's own (no --unshare-net): the guard limits files, not the network (9 Dec 2026).
 	a := []string{"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"}
-	if pl.Network != "full" {
-		a = append(a, "--unshare-net")
-	}
+	// The home granted whole (read-write, or read-only: "~" in the owner's list or the brief's machine_folders): bound
+	// as it is, never emptied first.
+	homeRW, homeRO := contains(rw, pl.Home), contains(ro, pl.Home)
 	if pl.AllowAll {
 		a = append(a, "--bind", "/", "/")
 	} else {
@@ -36,11 +37,16 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 		}
 	}
 	a = append(a, "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp")
-	if !pl.AllowAll {
+	if homeRW {
+		// The whole home read-write first, so what is bound inside it below (a read-only folder, the runtime) stays.
+		a = append(a, "--bind-try", pl.Home, pl.Home)
+	} else if !pl.AllowAll {
 		// $HOME: an empty folder, read-only once the allowed ones are bound into it.
 		a = append(a, "--tmpfs", pl.Home)
+	}
+	if homeRW || !pl.AllowAll {
 		for _, p := range ro {
-			if within(p, pl.Home) {
+			if within(p, pl.Home) && !(homeRW && p == pl.Home) {
 				a = append(a, "--ro-bind-try", p, p)
 			}
 		}
@@ -49,12 +55,14 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 		a = append(a, "--ro-bind-try", p, p)
 	}
 	for _, p := range rw {
-		a = append(a, "--bind-try", p, p)
+		if !(homeRW && p == pl.Home) {
+			a = append(a, "--bind-try", p, p)
+		}
 	}
 	for _, p := range pl.Runtime {
 		a = append(a, "--bind-try", p, p)
 	}
-	// HS1b: Docker approved: the daemon's socket, and DOCKER_HOST at it.
+	// Docker (open): the daemon's socket, and DOCKER_HOST at it.
 	if pl.Docker && pl.DockerSock != "" {
 		a = append(a, "--bind", pl.DockerSock, pl.DockerSock, "--setenv", "DOCKER_HOST", "unix://"+pl.DockerSock)
 	}
@@ -64,7 +72,8 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 	// Each at its real path, once: bubblewrap resolves a destination inside its new root, where an absolute link on
 	// the way (/var/run → /run on every current distro) leads nowhere ("Can't create file at /var/run/docker.sock: No
 	// such file or directory", 0.4.12, every job on a bwrap machine with Docker). The real path covers every name.
-	bound := append(append(append([]string{}, rw...), ro...), pl.RuntimeRO...)
+	// (The runtime too: Claude Code's ~/.claude is in it, its credentials file blocked inside.)
+	bound := append(append(append(append([]string{}, rw...), ro...), pl.RuntimeRO...), pl.Runtime...)
 	masked := map[string]bool{}
 	for _, blk := range pl.Blocked {
 		st, err := os.Stat(blk)
@@ -102,30 +111,20 @@ func bwrapArgs(pl *guardPlan, argv []string, sfd int) []string {
 	}
 	// A path asked for through a symlink (the job folder under a linked ~/kriya-jobs): the link again, to the real
 	// path bound above, where the home's tmpfs would otherwise leave nothing.
-	if !pl.AllowAll {
+	if !pl.AllowAll && !homeRW {
 		for _, p := range sortedKeys(pl.Links) {
 			r := pl.Links[p]
 			if within(p, pl.Home) && p != pl.Home && (contains(rw, r) || contains(ro, r)) && !underAny(p, append(append([]string{}, rw...), ro...)) && !contains(rw, p) && !contains(ro, p) {
 				a = append(a, "--symlink", r, p)
 			}
 		}
-		a = append(a, "--remount-ro", pl.Home)
-	}
-	if pl.Network == "model" && pl.Sock != "" {
-		a = append(a, "--bind", pl.Sock, bwrapGuardSock)
+		if !homeRO {
+			a = append(a, "--remount-ro", pl.Home)
+		}
 	}
 	a = append(a, "--setenv", "TMPDIR", pl.Tmp, "--seccomp", strconv.Itoa(sfd), "--")
-	if pl.Network == "model" && pl.Sock != "" {
-		a = append(a, pl.Exe, "guard-bridge", bwrapGuardSock, strconv.Itoa(bridgePort), "--")
-	}
 	return append(a, argv...)
 }
-
-// bwrapGuardSock: where the guard's proxy socket is inside the sandbox: on the sandbox's own /tmp (a tmpfs bubblewrap
-// made, so it can create the mount point there). Not /run: with "Allow everything" that is the machine's own /run
-// (root's), where an unprivileged bubblewrap can't create a file ("Can't create file at /run/kriya-guard.sock:
-// Permission denied").
-const bwrapGuardSock = "/tmp/.kriya-guard.sock"
 
 // rootLinks: the allowed folders given as symlinks (raw) whose real path is bound (ro, resolved) and which aren't
 // already inside something bound: [link, its target as written] for bubblewrap to recreate. A link that leads into a

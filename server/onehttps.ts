@@ -4,6 +4,8 @@ import type http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import * as qr from './qr.ts';
+import { instance } from './brand.ts';
+import { oneHostLink } from './onehostlink.ts';
 import { trustedOwner } from './ownfile.ts';
 
 // Kriya One over HTTPS for other devices (phones, other computers): the microphone and the installable app need a
@@ -256,11 +258,151 @@ export function rootInfo(pem = rootPem()) {
   return { subject: c.subject.replace(/\n/g, ', '), fingerprint256: c.fingerprint256, validTo: new Date(c.validTo).toISOString(), der: c.raw };
 }
 
+export const ADMIN_DNS_URL = 'https://login.tailscale.com/admin/dns';
+export const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download';
+const PORTAL_INSTALL_SH = 'https://getkriya.in/install.sh';
+
+/** The one real command a user can paste on the host (with this instance's own name, never a repo path). */
+export function hostCommand(s = load(), name = instance().name): string {
+  const httpsArg =
+    s.mode === 'tailscale'
+      ? 'tailscale'
+      : s.mode === 'local'
+        ? (s.host ? `local:${s.host}` : 'local')
+        : s.mode === 'domain'
+          ? 'domain'
+          : 'off';
+  return `curl -fsSL ${PORTAL_INSTALL_SH} | sh -s -- --name ${name} --https ${httpsArg}`;
+}
+
+function writeHostReport(key: 'tailscale' | 'caddy', value: Record<string, unknown> | null) {
+  const all: Record<string, unknown> = { ...(own?.read<Record<string, unknown>>('reach-host.json') ?? {}) };
+  if (value === null) delete all[key];
+  else all[key] = { ...value, at: new Date().toISOString() };
+  own!.write('reach-host.json', all);
+}
+
+/** A Tailscale MagicDNS name (machine.tailnet.ts.net), lower case; else ''. */
+export function tsName(v: unknown): string {
+  const n = typeof v === 'string' ? v.trim().toLowerCase().replace(/\.$/, '') : '';
+  return n.length <= 253 && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/.test(n) ? n : '';
+}
+
+function isLocalMachine(info: Record<string, unknown> | null | undefined): boolean {
+  const u = typeof info?.url === 'string' ? info.url : '';
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(u);
+}
+
+export function hostMachinesView() {
+  const link = oneHostLink();
+  if (!link) return [];
+  return link
+    .machines()
+    .filter((m) => !m.revokedAt)
+    .map((m) => ({
+      id: m.id,
+      label: m.label,
+      os: typeof m.info?.os === 'string' ? m.info.os : '',
+      online: link.online(m.id),
+      local: isLocalMachine(m.info),
+    }))
+    .sort((a, b) => Number(b.online) - Number(a.online) || Number(b.local) - Number(a.local));
+}
+
+export type PhoneAccessResult = {
+  ok: boolean;
+  state: 'on' | 'off' | 'ready' | 'no_host' | 'host_outdated' | 'no_cli' | 'not_running' | 'needs_https_certs' | 'needs_operator' | 'port_busy' | 'error';
+  instanceName: string;
+  machine?: { id: string; label: string };
+  dnsName?: string;
+  httpsPort?: number;
+  url?: string;
+  magicDns?: boolean;
+  certDomains?: string[];
+  adminUrl: string;
+  downloadUrl: string;
+  command: string;
+  error?: string;
+};
+
+/**
+ * Turn Tailscale phone access on/off or check its host status via Kriya Host (`tsserve` op, no Terminal).
+ * Reuses the exact same port-picking and tailnet-HTTPS rules as deploy/one/reach.sh.
+ */
+export async function phoneAccess(action: 'check' | 'on' | 'off', opts: { machineId?: string } = {}): Promise<PhoneAccessResult> {
+  const name = instance().name;
+  const cmd = hostCommand({ ...load(), mode: 'tailscale' }, name);
+  const base = { instanceName: name, adminUrl: ADMIN_DNS_URL, downloadUrl: TAILSCALE_DOWNLOAD_URL, command: cmd };
+  const link = oneHostLink();
+  const list = hostMachinesView();
+  // Only Kriya Host on the machine Kriya One runs on (dev.5 review): another joined machine would publish its own
+  // 127.0.0.1 ports on the tailnet, and its name would become Kriya One's address and QR code.
+  const here = list.filter((m) => m.online && m.local);
+  const chosen = opts.machineId ? here.find((m) => m.id === opts.machineId) : here[0];
+  if (!link || !chosen) {
+    return { ...base, ok: false, state: 'no_host' };
+  }
+  const machine = { id: chosen.id, label: chosen.label };
+  const savedPort = Number(report().tailscale?.port);
+  const args: Record<string, unknown> = {
+    action: action === 'off' ? 'phone_off' : action === 'check' ? 'phone_status' : 'phone_on',
+    port: hostPort(),
+    ...(Number.isInteger(savedPort) && savedPort > 1024 && savedPort < 65436 ? { httpsPort: savedPort } : {}),
+  };
+  let r: any;
+  try {
+    r = await link.call(chosen.id, 'tsserve', args, 35_000);
+  } catch (e) {
+    const msg = (e as Error).message || String(e);
+    if (/unknown serve action|unknown call/i.test(msg)) {
+      return { ...base, ok: false, state: 'host_outdated', machine, error: msg };
+    }
+    return { ...base, ok: false, state: 'error', machine, error: msg };
+  }
+  const st = typeof r?.state === 'string' ? r.state : (r?.ok ? (action === 'off' ? 'off' : 'on') : 'error');
+  // The name must be a Tailscale one before it becomes Kriya One's address and QR code (dev.5 review).
+  if (r && typeof r.dnsName === 'string' && !tsName(r.dnsName)) {
+    return { ...base, ok: false, state: 'error', machine, error: 'Kriya Host reported an address that isn’t a Tailscale name (*.ts.net): nothing was changed.' };
+  }
+  if (action === 'on' && r?.ok === true && typeof r.dnsName === 'string' && typeof r.httpsPort === 'number') {
+    const next: State = { ...load(), mode: 'tailscale', host: '', updatedAt: new Date().toISOString() };
+    own!.write('https.json', next);
+    sync(next, token());
+    writeHostReport('tailscale', { host: r.dnsName.toLowerCase(), port: r.httpsPort });
+    return { ...base, ok: true, state: 'on', machine, dnsName: r.dnsName.toLowerCase(), httpsPort: r.httpsPort, url: panelUrl(next) || r.url };
+  }
+  if (action === 'off' && r?.ok === true) {
+    const next: State = { ...load(), mode: 'off', updatedAt: new Date().toISOString() };
+    own!.write('https.json', next);
+    sync(next, token());
+    writeHostReport('tailscale', null);
+    return { ...base, ok: true, state: 'off', machine };
+  }
+  if (action === 'check' && r?.ok === true && r?.serving && typeof r.dnsName === 'string' && typeof r.httpsPort === 'number') {
+    if (load().mode === 'tailscale') writeHostReport('tailscale', { host: r.dnsName.toLowerCase(), port: r.httpsPort });
+    return { ...base, ok: true, state: 'on', machine, dnsName: r.dnsName.toLowerCase(), httpsPort: r.httpsPort, url: r.url || at(r.dnsName.toLowerCase(), r.httpsPort) };
+  }
+  return {
+    ...base,
+    ok: r?.ok === true,
+    state: st,
+    machine,
+    ...(typeof r?.dnsName === 'string' ? { dnsName: r.dnsName } : {}),
+    ...(typeof r?.httpsPort === 'number' ? { httpsPort: r.httpsPort } : {}),
+    ...(typeof r?.url === 'string' ? { url: r.url } : {}),
+    ...(typeof r?.magicDns === 'boolean' ? { magicDns: r.magicDns } : {}),
+    ...(Array.isArray(r?.certDomains) ? { certDomains: r.certDomains } : {}),
+    ...(typeof r?.error === 'string' && r.error ? { error: r.error } : {}),
+  };
+}
+
 export function view() {
   const s = load();
   const r = report();
   const root = s.mode === 'local' ? rootInfo() : null;
   const p = ports();
+  const name = instance().name;
+  const hostMachines = hostMachinesView();
   return {
     mode: s.mode,
     host: s.host,
@@ -272,7 +414,13 @@ export function view() {
     ports: p,
     root: root && { subject: root.subject, fingerprint256: root.fingerprint256, validTo: root.validTo },
     host_report: { tailscale: r.tailscale ?? null, caddy: r.caddy ?? null },
-    command: s.mode === 'off' ? 'sh deploy/one/reach.sh --name <name> https off' : 'sh deploy/one/reach.sh --name <name> https on',
+    instanceName: name,
+    adminUrl: ADMIN_DNS_URL,
+    downloadUrl: TAILSCALE_DOWNLOAD_URL,
+    hostMachines,
+    canTurnOn: hostMachines.some((m) => m.online && m.local),
+    command: hostCommand(s, name),
+    tailscaleCommand: hostCommand({ ...s, mode: 'tailscale' }, name),
   };
 }
 
@@ -299,7 +447,7 @@ export function publicRoute(req: http.IncomingMessage, res: http.ServerResponse,
   if (s.mode !== 'local' && s.mode !== 'domain') return send(res, 404, { error: 'HTTPS for other devices is off' }), true;
   const pem = s.mode === 'local' ? rootPem() : null;
   if (p === '/trust/ca.crt' || p === '/trust/ca.der') {
-    if (!pem) return send(res, 404, { error: 'no root certificate yet: run deploy/one/reach.sh https on, on the host' }), true;
+    if (!pem) return send(res, 404, { error: `no root certificate yet: run ${hostCommand(s)} on the host` }), true;
     const der = p.endsWith('.der');
     const body = der ? rootInfo(pem)!.der : Buffer.from(pem);
     res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': `attachment; filename="kriya-one-root-ca.${der ? 'cer' : 'crt'}"`, 'content-length': String(body.length), 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
@@ -330,7 +478,7 @@ export function trustPage(s: State, pem: string | null): string {
     ? `<p>Kriya One uses a certificate for <b>${esc(`*.${s.host.split('.').slice(1).join('.')}`)}</b> from Let's Encrypt, which every device already trusts: nothing to install.</p>`
     : `<p>Kriya One at <b>${host}</b> uses its own certificate authority, so the microphone, the installable app and the padlock work on your network without a public domain. Each device trusts it once: download the certificate and follow the steps for the device.</p>
 ${pem ? `<p class="actions"><a class="btn" href="/trust/ca.crt" download="${file}">Download certificate</a> <a class="btn ghost" href="/trust/ca.der" download="kriya-one-root-ca.cer">DER format (.cer)</a></p>
-<p class="small">Check before trusting it: <b>${esc(info!.subject)}</b><br>SHA-256 fingerprint <code>${esc(info!.fingerprint256)}</code><br>Kriya One settings → Devices → Open Kriya from other devices shows the same fingerprint: compare the start and the end.</p>` : `<p class="warn">The certificate isn't there yet: on the host, run <code>sh deploy/one/reach.sh --name &lt;name&gt; https on</code>.</p>`}
+<p class="small">Check before trusting it: <b>${esc(info!.subject)}</b><br>SHA-256 fingerprint <code>${esc(info!.fingerprint256)}</code><br>Kriya One settings → Devices → Open Kriya from other devices shows the same fingerprint: compare the start and the end.</p>` : `<p class="warn">The certificate isn't there yet: on the host, run <code>${esc(hostCommand(s))}</code>.</p>`}
 <div class="qr"><div>${qr.svg(trustUrl(s), 200)}</div><p class="small">On a phone: scan to open this page there, then download the certificate.<br><code>${esc(trustUrl(s))}</code></p></div>
 ${steps.map(([id, title, html]) => `<details data-os="${id}"><summary>${title}</summary>${html}</details>`).join('\n')}
 <p class="small">This certificate can sign for any name: install only the one from your own Kriya One, and remove it from devices you give away.</p>`;

@@ -114,7 +114,7 @@ func TestStatusAndJob(t *testing.T) {
 }
 
 func TestArgs(t *testing.T) {
-	for a, want := range map[string]string{"update": "update --yes", "uninstall": "uninstall --yes", "start": "start --no-open", "open": "open"} {
+	for a, want := range map[string]string{"update": "update --yes", "uninstall": "uninstall --yes", "start": "start --no-open", "open": "open", "phone-on": "https on", "phone-off": "https off"} {
 		got, err := argsFor(a, "", "")
 		if err != nil || strings.Join(got, " ") != want {
 			t.Errorf("%s: %v %v", a, got, err)

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { asSessionUser } from './safeenv.ts';
 
 // The Claude Code version Kriya is built and tested against (item 82). The ONE place it is set: the agent image's
 // CLAUDE_CODE_VERSION build arg defaults to it (docker/agent.Dockerfile, checked by test/claudecode.test.ts),
@@ -32,7 +33,10 @@ let cached: { bin: string; at: number; version: string | null } | null = null;
 export async function installedVersion(bin = 'claude', now = Date.now()): Promise<string | null> {
   if (cached && cached.bin === bin && now - cached.at < 3600_000) return cached.version;
   const version = await new Promise<string | null>((resolve) =>
-    execFile(bin, ['--version'], { timeout: 10_000, env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', DISABLE_AUTOUPDATER: '1' } }, (err, stdout) => resolve(err ? null : parseVersion(stdout))),
+    // SEC-PATH: as the session user (Claude Code is theirs: in the container, in their own ~/.npm-global).
+    ((c) => execFile(c.file, c.args, { timeout: 10_000, env: c.env }, (err, stdout) => resolve(err ? null : parseVersion(stdout))))(
+      asSessionUser(bin, ['--version'], { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', DISABLE_AUTOUPDATER: '1' }),
+    ),
   );
   cached = { bin, at: now, version };
   return version;

@@ -221,7 +221,7 @@ function localWorkers(at: number): ActiveItem[] {
     } else if (v.awaitingAnswer) {
       const asked = ms(w.askedAt) ?? last;
       if (asked !== null && at - asked > ASK_MIN * MIN) flags.push(`asked you a question; no answer for ${ago(asked, at)}`);
-    } else if (last !== null && at - last > stallMin() * MIN) flags.push(`no progress for ${ago(last, at)} (> ${stallMin()} min)`);
+    } else if (!w.coach && last !== null && at - last > stallMin() * MIN) flags.push(`no progress for ${ago(last, at)} (> ${stallMin()} min)`);
     const x = digestExtras(v);
     flags.push(...x.flags);
     out.push({

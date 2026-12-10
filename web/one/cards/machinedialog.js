@@ -7,7 +7,8 @@
 import { button, chip, dialog, statusDot, tabs } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { h, msg, say } from '../ui.js';
-import { GUARD_STATUS, guardBadge, guardPanel, networkLabel } from './machineguard.js';
+import { GUARD_STATUS, guardBadge, guardPanel } from './machineguard.js';
+import { canHostSignIn, closeMachineSignins, openMachineSignin } from './machinesignin.js';
 import { updateCard, updateChip, versionLine } from './machineupdate.js';
 
 const TERMINAL_HW = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
@@ -78,6 +79,7 @@ export function openMachineDialog(id, tab, ctx, kind = 'row') {
     back: () => ctx.invoker(id, kind),
   }).then(() => {
     removeEventListener('hashchange', away);
+    closeMachineSignins(id);
     open = null;
   });
 }
@@ -132,9 +134,9 @@ function draw() {
       h(
         'div',
         { class: 'mc-ov-card' },
-        h('div', { class: 'mc-ov-card-head' }, h('span', { class: 'mc-ov-card-title' }, 'Guard & network'), guardBadge(mc)),
-        g ? h('p', { class: 'small muted' }, 'Network: ', h('b', {}, `${networkLabel(s.network)}${s.network === 'full' ? ' (default)' : ''}`), ` · ${extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}` : 'Job folder only'}`) : h('p', { class: 'small muted' }, 'No guard reported.'),
-        h('div', {}, button({ label: 'Edit guard & network', size: 'sm', icon: 'sliders-horizontal', attrs: { name: 'dlg-to-guard' }, onClick: () => t.select('guard', { focus: true }) })),
+        h('div', { class: 'mc-ov-card-head' }, h('span', { class: 'mc-ov-card-title' }, 'Guard'), guardBadge(mc)),
+        g ? h('p', { class: 'small muted' }, `${s.allowAll ? 'Every folder' : extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}${s.rw.includes('~') ? ' (the home folder among them)' : ''}` : 'Job folder only'} · key files hidden · full network and Docker`) : h('p', { class: 'small muted' }, 'No guard reported.'),
+        h('div', {}, button({ label: 'Edit the guard', size: 'sm', icon: 'sliders-horizontal', attrs: { name: 'dlg-to-guard' }, onClick: () => t.select('guard', { focus: true }) })),
       ),
       h(
         'div',
@@ -184,12 +186,33 @@ function draw() {
 
   // ---- Guard
   patch(panels.guard, [
-    h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Guard & network'), guardBadge(mc)),
+    h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Guard'), guardBadge(mc)),
     ...guardPanel(mc, { refresh: ctx.refresh, say: sayHere, updateHost: ctx.updateHost(mc, sayHere), now: () => ctx.mc(mc.id)?.guard?.settings }),
   ]);
 
   // ---- Engines
-  const engine = (e) => h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.signedIn ? '✓' : '·'} ${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : ['opencode', 'pi', 'qwen'].includes(e.id) ? 'on a model endpoint' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`);
+  const engine = (e) => {
+    const canSign = canHostSignIn(e.id) && e.signedIn !== true && mc.online;
+    return h(
+      'span',
+      { class: 'mc-eng-item', 'data-key': `mc-eng-${mc.id}-${e.id}` },
+      h('span', { class: `pill${e.signedIn ? ' ok' : ''}`, 'data-machine-engine': e.id, title: e.models?.length ? `Models: ${e.models.join(', ')}` : '' }, `${e.signedIn ? '✓' : '·'} ${e.label}${e.version ? ` ${e.version}` : ''} · ${e.signedIn ? 'signed in' : e.signedIn === false ? 'not signed in' : ['opencode', 'pi', 'qwen'].includes(e.id) ? 'on a model endpoint' : 'not checked'}${e.models?.length ? ` · ${e.models.length} models` : ''}`),
+      canSign
+        ? button({
+            label: 'Sign in',
+            size: 'sm',
+            variant: 'primary',
+            icon: 'external-link',
+            attrs: { name: 'engine-signin', 'data-signin-engine': e.id, 'aria-label': `Sign in to ${e.label} on ${mc.label}` },
+            onClick: () => {
+              t.select('harnesses', { focus: false });
+              openMachineSignin(mc, e, { refresh: ctx.refresh, tell: sayHere });
+              draw();
+            },
+          })
+        : null,
+    );
+  };
   patch(panels.engines, [
     h('div', { class: 'mc-subsec' },
       h('div', { class: 'mc-subhead' }, h('h3', { class: 'mc-subhead-title' }, 'Engines & signed-in accounts'), mc.info?.version ? h('span', { class: 'small mono muted' }, `Kriya Host v${mc.info.version}`) : null),

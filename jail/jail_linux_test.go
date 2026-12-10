@@ -21,6 +21,9 @@ import (
 var jailBin string
 
 func TestMain(m *testing.M) {
+	if os.Getenv("KRIYA_TEST_WRAPPER") == "1" { // gh_wrapper_linux_test.go: the test binary as the gh wrapper, no build
+		os.Exit(m.Run())
+	}
 	d, err := os.MkdirTemp("", "kriya-jail-bin-")
 	if err != nil {
 		panic(err)
@@ -84,7 +87,6 @@ func newWorld(t *testing.T, net string) *world {
 	_ = os.MkdirAll(filepath.Join(root, "tmp"), 0o755)
 	pol["readWrite"] = []string{filepath.Join(root, "tmp"), "${HOME}/.npm"}
 	pol["net"].(map[string]any)["mode"] = net
-	pol["net"].(map[string]any)["hosts"] = []string{"allowed.test"}
 	w.policy = filepath.Join(root, "policy.json")
 	nb, _ := json.Marshal(pol)
 	_ = os.WriteFile(w.policy, nb, 0o644)
@@ -190,7 +192,7 @@ func TestEngineStillWritesItsToken(t *testing.T) {
 	}
 }
 
-func TestJailNetworkAllowList(t *testing.T) {
+func TestJailNetworkOpenThroughTheProxy(t *testing.T) {
 	w := newWorld(t, "allowlist")
 	if landlockABI() < 4 {
 		t.Skip("Landlock ABI < 4: the network can't be limited")
@@ -210,9 +212,13 @@ func TestJailNetworkAllowList(t *testing.T) {
 	if out, _ := w.jailed(t, "curl -s --max-time 5 http://127.0.0.1:"+itoa(port)+"/ 2>&1; echo rc=$?"); strings.Contains(out, "CDP-SECRET") {
 		t.Errorf("through the proxy to an outside listener: %q", out)
 	}
-	// A host that isn't listed: 403 from the proxy; a direct connect: refused by Landlock.
-	if out, _ := w.jailed(t, "curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://example.com/ 2>&1"); !strings.Contains(out, "403") && !strings.Contains(out, "000") {
-		t.Errorf("unlisted host: %q", out)
+	// NETOPEN: an arbitrary host is not refused by the proxy (here 502/000: the test machine has no route out; it is
+	// never the proxy's 403); the cloud metadata address is; a direct connect still goes nowhere (Landlock).
+	if out, _ := w.jailed(t, "curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://example.com/ 2>&1"); strings.Contains(out, "403") {
+		t.Errorf("arbitrary host refused: %q", out)
+	}
+	if out, _ := w.jailed(t, "curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://169.254.169.254/ 2>&1"); !strings.Contains(out, "403") {
+		t.Errorf("metadata address: %q", out)
 	}
 	if out, _ := w.jailed(t, "bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo connected' 2>&1"); strings.Contains(out, "connected") {
 		t.Errorf("direct connect out: %q", out)

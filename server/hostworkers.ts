@@ -8,7 +8,6 @@ import { bus } from './bus.ts';
 import { agyRunEffort } from './agyproto.ts';
 import { enqueue } from './inbox.ts';
 import { atomicWrite, store, type HostWorkerSpec } from './store.ts';
-import { extrasText } from './hosts/guard.ts';
 import { readSecrets } from './tools.ts';
 import { redactor, redactResult } from './workertranscript.ts';
 
@@ -62,8 +61,8 @@ export interface SpawnHostArgs {
   timeout_s?: number;
   // HS1: folders on the joined machine beyond its guard (one approval).
   machine_folders?: { path: string; access?: 'rw' | 'ro' }[];
-  // HS1b: network "full" and/or Docker beyond the machine's guard (the same one approval).
-  network?: 'full';
+  // An older brief's network / docker: accepted, ignored (the network and Docker are open since 9 Dec 2026).
+  network?: string;
   docker?: boolean;
 }
 
@@ -86,18 +85,11 @@ async function workApi(method: 'GET' | 'POST', p: string, payload?: unknown) {
   }
 }
 
-// HS1: the machine folders a brief asks for, as the approval card says them.
-// HS1b: and network "full" / Docker, on the same card.
-const folderAsks = (s: HostWorkerSpec) => {
-  const out = s.machine_folders?.length ? [`ALSO ON THE MACHINE (outside its guard): ${s.machine_folders.map((f) => `${f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')}`] : [];
-  const x = extrasText({ ...(s.network === 'full' ? { network: 'full' as const } : {}), ...(s.docker ? { docker: true as const } : {}) });
-  if (x) out.push(`ALSO BEYOND THE MACHINE'S GUARD: ${x}`);
-  return out;
-};
+// HS1: the machine folders a brief asks for, as the approval card says them ("~": the home, minus the key files).
+const folderAsks = (s: HostWorkerSpec) =>
+  s.machine_folders?.length ? [`ALSO ON THE MACHINE (outside its guard; never the key files): ${s.machine_folders.map((f) => `${f.path === '~' ? '~ (the whole home folder)' : f.path} (${f.access === 'ro' ? 'read-only' : 'read-write'})`).join(', ')}`] : [];
 const askArg = (a: SpawnHostArgs) => ({
   ...(a.machine_folders?.length ? { machine_folders: a.machine_folders.map((f) => ({ path: String(f?.path ?? '').trim(), access: f?.access === 'ro' ? ('ro' as const) : ('rw' as const) })) } : {}),
-  ...(a.network === 'full' ? { network: 'full' as const } : {}),
-  ...(a.docker === true ? { docker: true } : {}),
 });
 
 const program = (s: HostWorkerSpec) => (s.engine ? `the engine ${s.engine}` : s.harness === 'codex' ? 'Codex' : s.harness === 'agy' ? 'Antigravity' : s.harness === 'local' ? 'Claude Code on the local model' : 'Claude Code');
@@ -360,6 +352,13 @@ user (Settings → Devices → Machines → Install), not by you.
 3. A **task job** (\`kind: "task"\`) runs a fixed \`script\` once on a joined machine (PowerShell on Windows, sh
    elsewhere) in its job folder, with \`timeout_s\` (default 3600): no AI session, no messages; it finishes with its
    exit code and the end of its output. Same approvals (the user sees the script).
+4. **The machine's guard** (\`list_machines\`: \`guard\`) limits files only: any command, the full network and Docker
+   are the worker's, with no approval (\`network\` / \`docker\` in a brief are ignored). It sees its job folder, the
+   folders the machine's owner allowed and the read-only system paths. A folder it needs beyond those:
+   \`machine_folders\` [{path, access}] (\`"~"\` is the whole home, e.g. to install an app and set up PATH); the user
+   approves it with the brief, once. The key files (SSH and GPG keys, Claude Code's sign-in, git's sign-ins, Kriya's
+   own keys and tokens, browser profiles, cloud credentials, password stores) stay hidden even inside a folder given.
+   With Docker, workers can reach everything on this machine, including the hidden key files: say so if the user asks.
 
 Its news arrives in your inbox: \`[host worker "tts" (hwab12cd) finished: done · …]\`, \`[host worker … asks · …]\`
 (answer with \`message_host_worker\`), \`[host worker … stalled · …]\`, \`[host worker … stopped · …]\`.

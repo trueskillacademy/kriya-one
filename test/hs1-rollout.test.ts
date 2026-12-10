@@ -37,7 +37,7 @@ test('existing machines (older Kriya Host): guard pending, yellow badge, workers
   assert.equal(saved.find((m: any) => m.id === 'lab-pc').guard.pending, true);
   // A record that already had guard settings (HS1 server) is left as it was.
   assert.equal(hostlink.find('set-by-owner')!.guard!.pending, undefined);
-  assert.equal(hostlink.find('set-by-owner')!.guard!.network, 'full');
+  assert.deepEqual(hostlink.find('set-by-owner')!.guard!.rw, ['~/site']);
   // The view the Machines card and list_machines get.
   assert.equal(hostlink.view(desk).guard.state, 'pending');
 });
@@ -66,7 +66,7 @@ test('after the update: the machine reports the guard → the guard is on by its
   assert.equal(hostlink.settleGuard(desk), true);
   assert.equal(desk.guard!.pending, undefined);
   assert.equal(g.guardStatus(desk).state, 'guarded');
-  assert.deepEqual(g.policyFor(desk), { mode: 'guard', rw: [], ro: [], blocked: [], network: 'model' });
+  assert.deepEqual(g.policyFor(desk), { mode: 'guard', rw: [], ro: [], blocked: [], network: 'full', docker: true });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).machines.find((m: any) => m.id === 'desk').guard.pending, undefined);
   // A later downgrade doesn't quietly run unguarded again: refused (amber), like any machine that can't guard.
   desk.caps = hostlink.cleanCaps({ jobs: ['claude', 'task'] });

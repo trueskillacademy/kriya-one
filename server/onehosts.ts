@@ -4,6 +4,8 @@ import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { config, paths } from './config.ts';
+import * as githubAccount from './githubaccount.ts';
+import { audit as guardAudit } from './guard.ts';
 import * as computer from './onecomputer.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setOneHostLink } from './onehostlink.ts';
@@ -113,6 +115,7 @@ export function load(): Promise<Mods | null> {
     writeAgent();
     const [hostlink, hostWorkers, registry, hostUpdate] = await Promise.all([import('./hosts/hostlink.ts'), import('./hosts/hostworkers.ts'), import('./hosts/registry.ts'), import('./hosts/hostupdate.ts')]);
     mods = { hostlink, hostWorkers, registry, hostUpdate };
+    hostlink.setGitCredentialHook((machine, body) => hostGitCredential(hostWorkers, machine, body));
     return mods;
   })();
   return loading;
@@ -352,6 +355,106 @@ export async function harness(id: string, b: { harness?: unknown; action?: unkno
   }
 }
 
+/**
+ * EN3: Headless engine sign-in on a joined machine (Claude Code, Codex, Antigravity).
+ * Kriya Host runs the engine's own login flow on that machine; credentials stay in the engine's own config there.
+ * Kriya never stores or logs codes or tokens, and writes a clean audit line for each action.
+ */
+export type HostSigninFlow = {
+  engine: 'claude' | 'codex' | 'agy';
+  status: 'signed-in' | 'idle' | 'starting' | 'waiting-code' | 'waiting-user' | 'checking' | 'timed-out' | 'finished';
+  url: string | null;
+  code: string | null;
+  signedIn: boolean;
+  expiresAt?: string | null;
+  error?: string | null;
+  screen: string;
+};
+
+function cleanSigninFlow(engine: 'claude' | 'codex' | 'agy', raw: any, signinUrlOk: (engine: string, url: string) => boolean): HostSigninFlow {
+  const statuses = ['signed-in', 'idle', 'starting', 'waiting-code', 'waiting-user', 'checking', 'timed-out', 'finished'] as const;
+  const status = statuses.includes(raw?.status) ? raw.status : 'idle';
+  // Only the engine's own sign-in site (dev.5 review): a look-alike link from a tampered CLI is dropped.
+  const url = typeof raw?.url === 'string' && signinUrlOk(engine, raw.url) ? raw.url : null;
+  const code = typeof raw?.code === 'string' && /^[A-Z0-9-]{4,32}$/.test(raw.code) ? raw.code : null;
+  return {
+    engine,
+    status,
+    url,
+    code,
+    signedIn: raw?.signedIn === true,
+    expiresAt: typeof raw?.expiresAt === 'string' ? raw.expiresAt.slice(0, 40) : null,
+    error: typeof raw?.error === 'string' && raw.error ? raw.error.slice(0, 400) : null,
+    screen: typeof raw?.screen === 'string' ? raw.screen.slice(0, 2000) : '',
+  };
+}
+
+const signinCompleted = new Set<string>();
+
+export async function signinStatus(id: string, engineRaw: string): Promise<HostSigninFlow> {
+  const m = await need();
+  if (!m.hostlink.isSigninEngine(engineRaw)) throw new OneHostsError(`engine is ${m.hostlink.SIGNIN_ENGINES.join(', ')}, not “${engineRaw}”`, 400);
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (!m.hostlink.online(id)) throw new OneHostsError(`${j.label} is offline`, 503);
+  try {
+    const raw = await m.hostlink.call(id, 'signin', { engine: engineRaw, action: 'status' }, 30_000);
+    const flow = cleanSigninFlow(engineRaw, raw, m.hostlink.signinUrlOk);
+    const key = `${id}:${engineRaw}`;
+    if (flow.signedIn && signinCompleted.delete(key)) {
+      m.hostlink.auditSignin({ id: USER_ID, login: 'owner' } as any, id, { engine: engineRaw, step: 'complete', status: flow.status, signedIn: true });
+    }
+    return flow;
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
+}
+
+export async function signinAct(id: string, engineRaw: string, action: 'start' | 'code' | 'cancel', b: { method?: unknown; code?: unknown } = {}): Promise<HostSigninFlow> {
+  const m = await need();
+  if (!m.hostlink.isSigninEngine(engineRaw)) throw new OneHostsError(`engine is ${m.hostlink.SIGNIN_ENGINES.join(', ')}, not “${engineRaw}”`, 400);
+  const j = m.hostlink.find(id);
+  if (!j || j.revokedAt) throw new OneHostsError(`no machine ${id}`, 404);
+  if (!m.hostlink.online(id)) throw new OneHostsError(`${j.label} is offline`, 503);
+  const row = m.hostlink.harnessInventory(j).find((r) => r.id === engineRaw);
+  if (action !== 'cancel' && !row?.installed) throw new OneHostsError(`${row?.label ?? engineRaw} is not installed on ${j.label}: install it first`, 409);
+
+  const payload: Record<string, unknown> = { engine: engineRaw, action };
+  let method: string | undefined;
+  if (action === 'start' && b.method !== undefined && b.method !== '') {
+    if (b.method !== 'claudeai' && b.method !== 'console') throw new OneHostsError('method is claudeai or console', 400);
+    method = b.method;
+    payload.method = method;
+  }
+  if (action === 'code') {
+    const code = String(b.code ?? '').trim();
+    if (!code) throw new OneHostsError('paste the code shown after signing in', 400);
+    if (!m.hostlink.signinCodeOk(engineRaw, code)) throw new OneHostsError(engineRaw === 'codex' ? 'Codex signs in with the code in your browser: nothing to paste here' : 'that doesn’t look like the code the sign-in page showed (copy all of it, no spaces)', 400);
+    payload.code = code;
+  }
+
+  try {
+    const raw = await m.hostlink.call(id, 'signin', payload, 35_000);
+    const flow = cleanSigninFlow(engineRaw, raw, m.hostlink.signinUrlOk);
+    const key = `${id}:${engineRaw}`;
+    if (action === 'start' && !flow.signedIn) signinCompleted.add(key);
+    else if (action === 'cancel' || flow.signedIn) signinCompleted.delete(key);
+    // Audit every sign-in action without ever recording the submitted code or any token.
+    m.hostlink.auditSignin({ id: USER_ID, login: 'owner' } as any, id, {
+      engine: engineRaw,
+      step: action,
+      status: flow.status,
+      ...(method ? { method } : {}),
+      ...(flow.signedIn ? { signedIn: true } : {}),
+    });
+    return flow;
+  } catch (e) {
+    if (e instanceof OneHostsError) throw e;
+    apiError(e);
+  }
+}
+
 /** HS1: a machine's guard settings (Settings → Devices → Machines → Guard). */
 export async function guard(id: string, b: any) {
   const m = await need();
@@ -362,6 +465,36 @@ export async function guard(id: string, b: any) {
     return { ok: true, id: r.id, guard: m.hostlink.view(r).guard };
   } catch (e) {
     apiError(e);
+  }
+}
+
+/**
+ * GH2 · part 3: a host worker's git or gh asks for Kriya's GitHub sign-in (POST /host/git-credential, with its
+ * machine's key; host/gitcred.go checked who is asking there). Kriya checks again: a host worker of THAT machine, still
+ * running; github.com only (githubaccount.credential, the same as for the jail's broker); every answer audited (never
+ * the token). The token goes to that one git process; Kriya Host never writes it down.
+ */
+const RUNNING = new Set(['starting', 'working', 'idle', 'stalled']);
+export async function hostGitCredential(hw: typeof HostWorkersMod, machine: { id: string; label: string }, b: any): Promise<{ status: number; body: { username?: string; password?: string; error?: string } }> {
+  const job = typeof b?.job === 'string' ? b.job.slice(0, 80) : '';
+  const purpose = b?.purpose === 'gh' ? 'gh' : 'git';
+  const op = typeof b?.op === 'string' ? b.op.replace(/[^a-z-]/g, '').slice(0, 20) : '';
+  const action = `github.credential.host.${purpose}`;
+  const session = `hw:${job || '?'}`;
+  const refuse = (status: number, error: string) => {
+    guardAudit({ kind: 'host', result: 'refused', action, target: machine.label, session, reason: error, untrusted: [] });
+    return { status, body: { error } };
+  };
+  const w = job ? hw.find(job) : null;
+  if (!w || (w.machine ?? '') !== machine.id) return refuse(403, `not a host worker of ${machine.label}`);
+  if (!RUNNING.has(w.status)) return refuse(403, `host worker "${w.name}" isn't running`);
+  try {
+    const c = await githubAccount.credential({ host: b?.host, purpose }, { session, role: 'worker', untrusted: false });
+    guardAudit({ kind: 'host', result: 'allowed', action, target: `${c.login}: ${op || purpose} by host worker "${w.name}" on ${machine.label}`, session, untrusted: [] });
+    return { status: 200, body: { username: c.username, password: c.password } };
+  } catch (e) {
+    const err = e as { status?: number; message?: string };
+    return refuse(typeof err.status === 'number' ? err.status : 500, err.message ?? 'failed');
   }
 }
 

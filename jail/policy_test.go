@@ -1,8 +1,6 @@
 package main
 
 import (
-	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,7 +35,7 @@ func TestShippedPolicyHidesTheSecretFolders(t *testing.T) {
 			t.Errorf("an engine program is writable: %s", p)
 		}
 	}
-	if pl.Net != "allowlist" {
+	if pl.Net != "proxy" {
 		t.Errorf("default network %q", pl.Net)
 	}
 }
@@ -124,21 +122,8 @@ func TestScrubEnvClearsSecrets(t *testing.T) {
 	}
 }
 
-func TestHostAllowList(t *testing.T) {
-	hosts := []string{"api.anthropic.com", "*.npmjs.org", "example.com:8443"}
-	for hp, want := range map[string]bool{
-		"api.anthropic.com:443": true, "api.anthropic.com:80": true, "api.anthropic.com:22": false,
-		"registry.npmjs.org:443": true, "npmjs.org:443": true, "evilnpmjs.org:443": false, "npmjs.org.evil.com:443": false,
-		"example.com:8443": true, "example.com:443": false, "attacker.com:443": false,
-	} {
-		if got := hostAllowed(hp, hosts); got != want {
-			t.Errorf("%s: %v, want %v", hp, got, want)
-		}
-	}
-}
-
 func TestProxyRefusesLoopbackOfOthersAndLiterals(t *testing.T) {
-	pl := &Plan{Hosts: []string{"*.npmjs.org"}, DenyPort: map[int]bool{7800: true}}
+	pl := &Plan{DenyPort: map[int]bool{7800: true}}
 	p, err := startProxy(pl, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +132,7 @@ func TestProxyRefusesLoopbackOfOthersAndLiterals(t *testing.T) {
 	p.jailedListener = func(port int) bool { return port == 3000 || port == 7800 }
 	for hp, want := range map[string]bool{
 		"127.0.0.1:3000": true, "localhost:3000": true, "127.0.0.1:9222": false, "127.0.0.1:7800": false,
-		"10.0.0.5:443": false, "169.254.169.254:80": false, "registry.npmjs.org:443": true, "[::1]:3000": true,
+		"10.0.0.5:443": true, "169.254.169.254:80": false, "registry.npmjs.org:443": true, "[::1]:3000": true,
 	} {
 		if got := p.allowed(hp); got != want {
 			t.Errorf("%s: %v, want %v", hp, got, want)
@@ -155,88 +140,52 @@ func TestProxyRefusesLoopbackOfOthersAndLiterals(t *testing.T) {
 	}
 }
 
-// JAIL-NET (0.4.14): the user's own saved services and the extra hosts from Settings reach commands through the
-// server's list (KRIYA_JAIL_NET_FILE, the server user's file, read at every command), exactly host:port, IP literals
-// included; everything else stays refused.
-func writeNetFile(t *testing.T, hosts ...string) string {
-	t.Helper()
-	f := filepath.Join(t.TempDir(), "jail-net.json")
-	b := `{"version":1,"hosts":["` + strings.Join(hosts, `","`) + `"]}`
-	if err := os.WriteFile(f, []byte(b), 0o644); err != nil {
-		t.Fatal(err)
+// 0.4.17: the shipped policy with the master's grant: ~/.claude no longer hidden whole, its sign-in, account file,
+// settings, hooks and plugins still hidden, what can run code or steer every session write-protected; without the
+// grant (a worker) ~/.claude stays hidden whole.
+func TestShippedPolicyNarrowsClaudeHomeOnlyWhenGranted(t *testing.T) {
+	d := t.TempDir()
+	home, upa := filepath.Join(d, "home"), filepath.Join(d, "agent")
+	local := filepath.Join(upa, "state", "sessions", "master", "claude-local")
+	for _, p := range []string{home + "/.claude/projects", local, upa + "/state/sessions/master/x"} {
+		_ = os.MkdirAll(p, 0o755)
 	}
-	return f
-}
-
-func TestNetFileAddsTheSavedServices(t *testing.T) {
-	trustAll := netFileTrusted
-	netFileTrusted = func(os.FileInfo) bool { return true }
-	defer func() { netFileTrusted = trustAll }()
-	p := testPolicy(t)
-	f := writeNetFile(t, "192.168.1.50:8000", "host.docker.internal:8150", "10.0.0.7:8080")
-	pl := resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": f, "KRIYA_JAIL_HOSTS": "192.168.1.20:9000, ollama.lan:11434"})
-	for _, h := range []string{"192.168.1.50:8000", "host.docker.internal:8150", "10.0.0.7:8080", "192.168.1.20:9000", "ollama.lan:11434"} {
-		if !slices.Contains(pl.Hosts, h) {
-			t.Errorf("%s not on the plan's hosts", h)
+	env := map[string]string{"HOME": home, "UPA_HOME": upa}
+	pl := resolvePlan(testPolicy(t), env)
+	if !isHidden(home+"/.claude/projects/-agent-master/memory/MEMORY.md", pl.Hide) || len(pl.Homes) != 0 {
+		t.Fatalf("without the grant ~/.claude must stay hidden whole: %v", pl.Homes)
+	}
+	env["KRIYA_JAIL_ENGINE_HOME"] = home + "/.claude:" + local
+	pl = resolvePlan(testPolicy(t), env)
+	if !slices.Equal(pl.Homes, []string{home + "/.claude", local}) {
+		t.Fatalf("homes %v", pl.Homes)
+	}
+	if p := home + "/.claude/projects/-agent-master/memory/MEMORY.md"; isHidden(p, pl.Hide) || isHidden(p, pl.Protect) {
+		t.Errorf("%s protected", p)
+	}
+	// (claude-local is inside the hidden state folder: its own rules come from Plan.Homes, landlock_linux.go.)
+	for _, c := range []string{home + "/.claude", local} {
+		for _, n := range []string{".credentials.json", ".claude.json", "settings.json", "settings.local.json", "hooks/x.sh", "plugins/p/hooks/hooks.json", "ide/1.lock", "backups/.claude.json.backup.1"} {
+			if !isHidden(c+"/"+n, pl.Hide) || pl.why(c+"/"+n) == "" || strings.Contains(pl.why(c+"/"+n), "Kriya's state") {
+				t.Errorf("%s/%s not hidden with its own reason (%q)", c, n, pl.why(c+"/"+n))
+			}
+		}
+		for _, n := range []string{"agents/a.md", "commands/c.md", "skills/s/SKILL.md", "CLAUDE.md", "rules/r.md", "output-styles/o.md"} {
+			if (c != local && isHidden(c+"/"+n, pl.Hide)) || !isHidden(c+"/"+n, pl.Protect) {
+				t.Errorf("%s/%s not write-protected", c, n)
+			}
 		}
 	}
-	// A missing or broken file: the shipped list only, no error.
-	pl = resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": filepath.Join(t.TempDir(), "none.json")})
-	if slices.Contains(pl.Hosts, "192.168.1.50:8000") || !slices.Contains(pl.Hosts, "registry.npmjs.org") {
-		t.Errorf("missing file: %v", pl.Hosts)
-	}
-}
-
-func TestNetFileOnlyTheServersOwn(t *testing.T) {
-	// The real check: a file this (the command's) user owns, or one others may write, is not the server's: ignored.
-	f := writeNetFile(t, "192.168.1.50:8000")
-	fi, _ := os.Stat(f)
-	if netFileTrusted(fi) {
-		t.Errorf("a file of the jailed user itself must not be trusted")
-	}
-	p := testPolicy(t)
-	pl := resolvePlan(p, map[string]string{"HOME": "/home/agent", "UPA_HOME": "/agent", "KRIYA_JAIL_NET_FILE": f})
-	if slices.Contains(pl.Hosts, "192.168.1.50:8000") {
-		t.Errorf("the command's own file opened %v", pl.Hosts)
-	}
-}
-
-func TestProxyAllowsSavedServiceIPPortOnly(t *testing.T) {
-	pl := &Plan{Hosts: []string{"*.npmjs.org", "192.168.1.50:8000", "host.docker.internal:8150", "10.0.0.7", "127.0.0.1:7800", "127.0.0.1:9222"}, DenyPort: map[int]bool{7800: true, 7900: true}}
-	p, err := startProxy(pl, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.ln.Close()
-	p.jailedListener = func(port int) bool { return port == 3000 }
-	for hp, want := range map[string]bool{
-		"192.168.1.50:8000": true, "host.docker.internal:8150": true, // the saved services, exactly
-		"192.168.1.50:8001": false, "192.168.1.50:443": false, "192.168.1.51:8000": false, "host.docker.internal:7800": false,
-		"10.0.0.7:443": true, "10.0.0.7:8080": false, // an IP without a port: 443/80 only, like a name
-		"169.254.169.254:80": false, "10.0.0.5:443": false, // not listed: still refused
-		"127.0.0.1:7800": false, "127.0.0.1:9222": false, "localhost:7900": false, // loopback: never from the list
-		"127.0.0.1:3000": true, "registry.npmjs.org:443": true,
-		"[fe80::1]:8000": false,
-	} {
-		if got := p.allowed(hp); got != want {
-			t.Errorf("%s: %v, want %v", hp, got, want)
+	for _, p := range []string{home + "/.claude.json", upa + "/state/state.json", upa + "/state/sessions/master/x"} {
+		if !isHidden(p, pl.Hide) {
+			t.Errorf("%s not hidden", p)
 		}
 	}
-}
-
-func TestDenyMessageSaysWhereToAddAHost(t *testing.T) {
-	pl := &Plan{DenyPort: map[int]bool{}}
-	p, err := startProxy(pl, nil, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.ln.Close()
-	a, b := net.Pipe()
-	go func() { p.deny(b, "10.0.0.7:8080"); b.Close() }()
-	out, _ := io.ReadAll(a)
-	for _, want := range []string{"403", "10.0.0.7:8080", "Settings → Models & services", "are allowed", "Settings → Security & logins → Command jail → Extra hosts"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("deny text lacks %q: %s", want, out)
+	// Anything else named is ignored: the state folder, a session folder, the home, a link, a relative path.
+	_ = os.Symlink(home+"/.claude", d+"/.claude")
+	for _, g := range []string{upa + "/state", upa + "/state/sessions/master", home, "/", d + "/.claude", "home/.claude", upa + "/state/sessions/master/x/claude-local"} {
+		if hs := engineHomes(map[string]string{"HOME": home, "UPA_HOME": upa, "KRIYA_JAIL_ENGINE_HOME": g}); len(hs) != 0 {
+			t.Errorf("granted %s: %v", g, hs)
 		}
 	}
 }

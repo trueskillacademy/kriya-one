@@ -337,23 +337,11 @@ func opEngine(c *Config, a map[string]any) (any, error) {
 		return nil, err
 	}
 	// Every engine's turn runs inside the guard: Pi and Qwen Code too (their agent dir / QWEN_HOME is in the job's
-	// state, read-write; their install read-only; Node ≥ 24 sends their traffic through the guard's proxy).
+	// state, read-write; their install read-only).
 	gj := guardJob{Job: job, Folder: folder, State: dir, Harness: eng, Progs: []string{bin}}
-	if ep != nil {
-		gj.Endpoint = ep.URL
-	}
 	switch {
 	case eng == "opencode":
 		gj.RW = append(gj.RW, filepath.Join(harnessPrefix(), "opencode-cache"))
-		// OpenCode 2 under Landlock with a limited network: its server on a port the guard opens, not --standalone's
-		// random one (sandbox.go LocalServer).
-		for i, a := range sp.Argv {
-			if a == "--standalone" {
-				gj.LocalServer = []string{bin, "serve", "--hostname", "127.0.0.1", "--port", "{port}"}
-				gj.LocalSecretEnv = "OPENCODE_PASSWORD"
-				gj.LocalArgv = append(append(append([]string{}, sp.Argv[:i]...), "--server", "http://127.0.0.1:{port}"), sp.Argv[i+1:]...)
-			}
-		}
 	case eng == "codex" && ep == nil:
 		gj.RW = append(gj.RW, codexAuthDir())
 	case eng == "agy":

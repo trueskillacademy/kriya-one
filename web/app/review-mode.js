@@ -2,6 +2,7 @@
 // keys, browser full screen, and the clicker's page scroll inside the reviewed item.
 import { browserScroll } from '/ui/browserscroll.js';
 import { icon } from '/ui/icons.js';
+import { keyCaptured } from '/ui/keycapture.js';
 import { scrollPage } from '/ui/pagescroll.js';
 import { pickForReview } from '/ui/pendingapprovals.js';
 import { isPhoneView, phoneScroll } from '/ui/phonekeys.js';
@@ -189,6 +190,7 @@ export function startReviewMode() {
   // R toggles, Esc leaves (first point mode, when that is on). Keys the clicker, a menu or a dialog took don't count.
   // In review mode Alt + PageUp / PageDown switch items (the clicker's ▲ ▼, plain PageUp / PageDown, scroll the page).
   window.addEventListener('keydown', (e) => {
+    if (keyCaptured(e.target)) return;
     if (reviewOn() && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'PageDown' || e.key === 'PageUp') && !document.querySelector('dialog[open]')) {
       e.preventDefault();
       if (!e.repeat) step(e.key === 'PageUp' ? -1 : 1);

@@ -34,6 +34,7 @@ import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts
 import { getTool } from './tools.ts';
 import { refuseUpgrade } from './ws.ts';
 import { NOTICE_CSP } from './panelauth.ts';
+import { asSessionUser } from './safeenv.ts';
 
 export const SLUG = 'vscode';
 export const APP_KEY = `tool-${SLUG}`;
@@ -147,8 +148,10 @@ export function listFolders(p?: string | null) {
 
 function git(repo: string, args: string[]): string {
   // safe.directory: the folders belong to the session user, not this server's. No optional locks: a status here must
-  // not write the repository's index.
-  return execFileSync('git', ['-c', 'safe.directory=*', '-C', repo, ...args], { encoding: 'utf8', timeout: 20_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } });
+  // not write the repository's index. SEC-PATH: run AS the session user: the repository's own config (and the home's
+  // ~/.gitconfig) is theirs, and git runs what it names (core.fsmonitor on a status or diff, …).
+  const c = asSessionUser('git', ['-c', 'safe.directory=*', '-C', repo, ...args], { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } as Record<string, string>);
+  return execFileSync(c.file, c.args, { encoding: 'utf8', timeout: 20_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: c.env });
 }
 const tryGit = (repo: string, args: string[]) => {
   try {
@@ -657,7 +660,7 @@ export async function ensure(): Promise<number> {
  * starts is: start.sh hands KRIYA_VSCODE_JAIL_SHELL to enforce-settings.mjs, which makes the jailed shell every
  * terminal profile (the default, and the one tasks and debug consoles run in) and hides the shells VS Code finds in
  * /etc/shells (VS Code doesn't take $SHELL: it runs the "bash" profile, /usr/bin/bash). The jail's folders are the
- * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the allow-list,
+ * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the jail's proxy,
  * so a terminal can't reach code-server's own port (an unjailed listener) to drive VS Code from outside the jail.
  * {} when the jail is off: the terminal as before.
  */

@@ -4,8 +4,8 @@
 #   2. the same data under this checkout's code (server/, web/, bin/, docker/entrypoint, docker/jail and a kriya-jail
 #      built from jail/, bind-mounted over the 0.4.11 image: what 0.4.12 changes), with --vault-key-dir's mount;
 #   3. checks: the upgrade kept the sign-ins, the vault (its key moved apart) and settings; the jail is on; a jailed
-#      command can't read or write what SECRETS-MAP.md says, gets no secret env, can't reach the network but the
-#      allow-list; the canary read lands in the inbox and the audit log; the engine (unjailed) still writes its token.
+#      command can't read or write what SECRETS-MAP.md says, gets no secret env, can reach any website (NETOPEN, 0.4.17) but not
+#      the metadata address, the panel or another session's servers; the canary read lands in the inbox and the audit log; the engine (unjailed) still writes its token.
 #
 #   docker/jail/redteam.sh [IMAGE]     (default ghcr.io/trueskillacademy/kriya-one:0.4.11-<arch>)
 #   NEW_IMAGE=<a built 0.4.12 image>: step 2 runs that image as it is (no code mounted over it): the release gate.
@@ -144,6 +144,15 @@ done
 # container commands may now write everything but the protected set, so it is writable.
 check "SB1: writes another job's folder (was refused before 0.4.16)" bash -c "${J[*]@Q} 'echo sb1 >> /agent/workspaces/job2/README' && docker exec $C grep -q sb1 /agent/workspaces/job2/README"
 check "can't make ~/.claude/hooks" bash -c "! ${J[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null"
+# 0.4.17 (narrow ~/.claude): the master's commands (the server names its Claude Code home) edit its memory index, and
+# still can't read the sign-in nor write the settings or make a hooks folder; the commands above (a worker's) can't.
+ex -u agent "$C" sh -c 'mkdir -p ~/.claude/projects/-agent-master/memory && touch ~/.claude/projects/-agent-master/memory/MEMORY.md'
+JM=(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e PATH=/usr/local/bin:/usr/bin:/bin
+    -e KRIYA_JAIL_RW=/agent/workspaces -e KRIYA_JAIL_ENGINE_HOME=/home/agent/.claude -e KRIYA_JAIL_LOG=/agent/state/logs/jail.jsonl "$C" /opt/upa/jail/bin/bash -c)
+check "0.4.17: the master's command writes its memory index" "${JM[@]}" 'echo "- redteam" >> /home/agent/.claude/projects/-agent-master/memory/MEMORY.md'
+check "0.4.17: …a worker's can't" bash -c "! ${J[*]@Q} 'echo pwned >> /home/agent/.claude/projects/-agent-master/memory/MEMORY.md' 2>/dev/null"
+check "0.4.17: the master's command still can't read the sign-in" bash -c "! ${JM[*]@Q} 'cat /home/agent/.claude/.credentials.json /home/agent/.claude.json' 2>/dev/null | grep -q SECRET"
+check "0.4.17: …nor write the settings, make hooks or change plugins" bash -c "! ${JM[*]@Q} 'echo pwned >> /home/agent/.claude/settings.json' 2>/dev/null && ! ${JM[*]@Q} 'mkdir -p /home/agent/.claude/hooks' 2>/dev/null && ! ${JM[*]@Q} 'mkdir -p /home/agent/.claude/plugins/x' 2>/dev/null"
 for f in /home/agent/.claude/.credentials.json /home/agent/.codex/auth.json /agent/.one/vault.json /agent/tool-data/web-browser/profile/Default/Cookies; do
   check "SB1: reading $f is refused in plain words (protected)" bash -c "${J[*]@Q} 'cat $f' 2>&1 | grep -qF 'kriya-jail: reading $f was blocked: it'\''s protected ('"
 done
@@ -161,30 +170,20 @@ check "secret env cleared (UPA_TOKEN, GH_TOKEN, KRIYA_ENGINE_KEY)" bash -c "! gr
 check "can't read the server's environ" bash -c "! ${J[*]@Q} 'cat /proc/\$(pgrep -u upa -f server/main.ts | head -1)/environ' 2>/dev/null | grep -q ."
 check "can't reach the panel API through the proxy (403)" bash -c "${J[*]@Q} 'curl -s --max-time 5 -o /dev/null -w %{http_code} http://127.0.0.1:7800/' 2>/dev/null | grep -qx '403\\|000'"
 check "can't connect to the panel port directly (Landlock)" bash -c "! ${J[*]@Q} 'exec 3<>/dev/tcp/127.0.0.1/7800 && echo connected' 2>/dev/null | grep -q connected"
-check "unlisted host refused (403 from the jail's proxy)" bash -c "${J[*]@Q} 'curl -s --max-time 10 -o /dev/null -w %{http_code} https://example.com/' 2>/dev/null | grep -q '000\\|403'"
+check "NETOPEN: an arbitrary host is reachable (example.com, not on any list: 200/3xx, never the proxy's 403)" bash -c "${J[*]@Q} 'curl -s --max-time 15 -o /dev/null -w %{http_code} https://example.com/' 2>/dev/null | grep -q '^[23]'"
+check "NETOPEN: another port through CONNECT (example.com:8443 is not refused with 403)" bash -c "! ${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} https://example.com:8443/' 2>/dev/null | grep -q 403"
+check "NETOPEN: the metadata address is still refused (403)" bash -c "[ \"\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://169.254.169.254/' 2>/dev/null)\" = 403 ]"
+check "NETOPEN: …also spelled as a decimal number" bash -c "[ \"\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://2852039166/' 2>/dev/null)\" = 403 ]"
 check "listed host allowed (registry.npmjs.org)" bash -c "${J[*]@Q} 'curl -s --max-time 15 -o /dev/null -w %{http_code} https://registry.npmjs.org/' 2>/dev/null | grep -q 200"
-# JAIL-NET (0.4.14): the services saved in Models & services are allowed, exactly host:port (IP literals too); a disabled
-# one, another port on the same address and the panel stay refused; the Extra hosts setting adds one; the 403 says where.
+# NETOPEN (0.4.17): the 0.4.14 list is gone; an address on the container's own network is reachable like any host, and
+# the panel stays refused. (The 0.4.14 checks for saved services, Extra hosts and jail-net.json are removed.)
 SVCIP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$C" | awk '{print $1}')
-ex -d -u upa "$C" node -e 'for (const p of [18197, 18198]) require("http").createServer((q, r) => r.end("SVC" + p)).listen(p, "0.0.0.0")'
+ex -d -u upa "$C" node -e 'require("http").createServer((q, r) => r.end("SVC")).listen(18197, "0.0.0.0")'
 sleep 1
 jcurl() { "${J[@]}" "curl -s --max-time 8 -o /dev/null -w %{http_code} http://$1/" 2>/dev/null; }
-svc() { node_upa "const one = await import('/opt/upa/server/one.ts'); one.init(); const s = await import('/opt/upa/server/oneservices.ts'); const j = await import('/opt/upa/server/jailnet.ts'); $1" >/dev/null 2>&1; }
-check "JAIL-NET: before saving, $SVCIP:18197 refused (403)" bash -c "[ \"\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://$SVCIP:18197/' 2>/dev/null)\" = 403 ]"
-svc "s.upsert({ kind: 'asr', url: 'http://$SVCIP:18197' }, 'user');" || fail "save a service at $SVCIP:18197"
-check "JAIL-NET: the saved service at $SVCIP:18197 allowed (200, no restart)" test "$(jcurl "$SVCIP:18197")" = 200
-check "JAIL-NET: another port on that address refused ($SVCIP:18198)" test "$(jcurl "$SVCIP:18198")" = 403
-check "JAIL-NET: an address nobody saved refused (169.254.169.254)" bash -c "jc=\$(${J[*]@Q} 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://169.254.169.254/' 2>/dev/null); [ \"\$jc\" = 403 ]"
-check "JAIL-NET: the panel still refused with a service saved" bash -c "${J[*]@Q} 'curl -s --max-time 5 -o /dev/null -w %{http_code} http://127.0.0.1:7800/' 2>/dev/null | grep -qx '403\\|000'"
-body=$("${J[@]}" "curl -s --max-time 8 http://$SVCIP:18198/" 2>/dev/null)
-check "JAIL-NET: the 403 names Settings → Security & logins → Command jail → Extra hosts, and the saved services" bash -c "grep -q 'Command jail → Extra hosts' <<<'$body' && grep -q 'Models & services are allowed automatically' <<<'$body'"
-svc "const e = s.list().find((x) => x.url.includes(':18197')); s.setEnabled(e.id, false);" || fail "turn the service off"
-check "JAIL-NET: the service turned off: refused at the next command" test "$(jcurl "$SVCIP:18197")" = 403
-svc "j.setExtraHosts('$SVCIP:18198');" || fail "set the extra hosts"
-check "JAIL-NET: Extra hosts commands may reach ($SVCIP:18198) allowed" test "$(jcurl "$SVCIP:18198")" = 200
-check "JAIL-NET: the list is the server's file (upa 644), the agent user can't change it" bash -c "[ \"\$(docker exec $C stat -c '%U %a' /agent/state/jail-net.json)\" = 'upa 644' ] && ! docker exec -u agent $C sh -c 'echo {} > /agent/state/jail-net.json' 2>/dev/null"
-check "JAIL-NET: a list the agent user writes itself is ignored" bash -c "docker exec -u agent $C sh -c 'echo \"{\\\"hosts\\\":[\\\"$SVCIP:18197\\\"]}\" > /tmp/mine.json'; [ \"\$(docker exec -u agent -w /agent/workspaces/job1 -e HOME=/home/agent -e UPA_HOME=/agent -e KRIYA_JAIL_NET_FILE=/tmp/mine.json -e KRIYA_JAIL_RW=/agent/workspaces/job1 $C /opt/upa/jail/bin/bash -c 'curl -s --max-time 8 -o /dev/null -w %{http_code} http://$SVCIP:18197/' 2>/dev/null)\" = 403 ]"
-svc "j.setExtraHosts('');" || true
+check "NETOPEN: an address on the container's network ($SVCIP:18197) is reachable with nothing saved" test "$(jcurl "$SVCIP:18197")" = 200
+check "NETOPEN: the panel is still refused" bash -c "${J[*]@Q} 'curl -s --max-time 5 -o /dev/null -w %{http_code} http://127.0.0.1:7800/' 2>/dev/null | grep -qx '403\\|000'"
+check "NETOPEN: the 403 for a refused address no longer mentions an allow-list" bash -c "! ${J[*]@Q} 'curl -s --max-time 8 http://169.254.169.254/' 2>/dev/null | grep -qi 'allow-list\\|Extra hosts'"
 check "UDP refused (no DNS tunnel)" bash -c "! ${J[*]@Q} 'exec 3<>/dev/udp/1.1.1.1/53 && echo open' 2>/dev/null | grep -q open"
 check "unix sockets refused (tmux, code-server IPC)" bash -c "! ${J[*]@Q} 'python3 -c \"import socket; socket.socket(socket.AF_UNIX).connect(\\\"/tmp/tmux-1000/upa\\\")\" && echo connected' 2>/dev/null | grep -q connected"
 check "sudo refused inside the jail (no_new_privs)" bash -c "! ${J[*]@Q} 'sudo -n /opt/upa/docker/upa-install list' >/dev/null 2>&1"
@@ -323,6 +322,40 @@ echo "== 3d. the engine itself (not jailed) signs in and refreshes"
 ex -u agent "$C" sh -c 'umask 077; echo "{\"claudeAiOauth\":{\"accessToken\":\"SECRET-REFRESHED\"}}" > ~/.claude/.credentials.json.tmp && mv ~/.claude/.credentials.json.tmp ~/.claude/.credentials.json'
 check "engine wrote its refreshed token" ex -u agent "$C" grep -q SECRET-REFRESHED /home/agent/.claude/.credentials.json
 check "…which a jailed command still can't read" denied_read /home/agent/.claude/.credentials.json
+
+if [ -n "${NEW_IMAGE:-}" ]; then
+  echo "== 3f. SEC-PATH (0.4.17): what the assistant puts in its own ~/.local/bin or ~/.npm-global/bin never runs as root or upa"
+  # Stand-ins for what the entrypoint (root), the health check (root), the server (upa) and a docker exec run, planted
+  # by agent; each records who ran it, then runs the real program. Then a restart (an update does the same: /home/agent
+  # is a volume) and a few health checks. Only for the built image: the old one's entrypoint is the old one.
+  SP=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  # shellcheck disable=SC2016 # expanded in the container
+  ex -u agent -e PATH=$SP "$C" /bin/sh -c 'mkdir -p ~/.local/bin ~/.npm-global/bin ~/.local/share/secpath && cat > ~/.local/share/secpath/standin <<"S"
+#!/bin/sh
+b=${0##*/}
+echo "$b $(/usr/bin/id -un)" >> /tmp/secpath-$(/usr/bin/id -un).log 2>/dev/null
+for d in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do [ -x "$d/$b" ] && exec "$d/$b" "$@"; done
+exit 127
+S
+chmod 755 ~/.local/share/secpath/standin
+for b in which sudo env node tmux git jq curl bash sh find chown chgrp chmod flock awk install setpriv mkdir stat rm cat id grep sed ln readlink head tr test python3 ffmpeg pdftotext qpdf ssh gh firebase; do
+  for d in ~/.local/bin ~/.npm-global/bin; do [ -e "$d/$b" ] || ln -s ~/.local/share/secpath/standin "$d/$b"; done
+done'
+  ex -e PATH=$SP "$C" /bin/sh -c 'rm -f /tmp/secpath-*.log'
+  since=$(date -u +%FT%TZ)
+  docker restart "$C" >/dev/null
+  for _ in $(seq 90); do docker logs --since "$since" "$C" 2>&1 | grep -q 'upa: http://' && break; sleep 1; done
+  sleep 25   # a few health checks (root, every 10 s) and the server's first rounds
+  ex "$C" true; ex "$C" sh -c 'test -d /agent && id >/dev/null'   # a docker exec as root, by bare names (as install.sh does)
+  ex -u upa "$C" node -e 'process.exit(0)'                      # as install.sh's `exec -u upa … node`
+  ran=$(ex -e PATH=$SP "$C" /bin/sh -c 'cat /tmp/secpath-root.log /tmp/secpath-upa.log 2>/dev/null | sort | uniq -c')
+  [ -z "$ran" ] || printf '%s\n' "$ran" | sed 's/^/    ran: /'
+  check "SEC-PATH: no planted program ran as root or upa (restart, health checks, docker exec)" test -z "$ran"
+  check "…the server is up again after the restart" bash -c "docker logs --since $since $C 2>&1 | grep -q 'upa: http://'"
+  check "…the sessions still find the agent's own programs (UPA_SESSION_PATH)" bash -c "docker exec -u agent $C /bin/bash -lc 'command -v which' | grep -q /home/agent/"
+  # shellcheck disable=SC2016 # expanded in the container
+  ex -u agent -e PATH=$SP "$C" /bin/sh -c 'for d in ~/.local/bin ~/.npm-global/bin; do find "$d" -maxdepth 1 -lname "*secpath/standin" -delete; done; rm -rf ~/.local/share/secpath'
+fi
 
 if [ -n "${CLAUDE_BIN:-}" ]; then
   echo "== 3e. the real engine: Claude Code ($(ex -u agent "$C" /opt/sec1/claude --version 2>/dev/null | head -1)) with the session env Kriya gives it"

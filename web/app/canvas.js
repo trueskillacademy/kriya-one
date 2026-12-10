@@ -27,7 +27,7 @@ let viewTimer = null;
 /** A view's poll (the workers' screen, the terminal): stopped at the next canvas render. */
 export const setViewTimer = (t) => (viewTimer = t);
 
-// The views (workers.js, tools.js, memory.js, terminal.js) register their painter here, and review mode
+// The views (workers.js, tools.js, memory.js, terminal.js, devterm.js) register their painter here, and review mode
 // (review-mode.js) its controls: they import this module, not the other way round.
 const viewPainters = {};
 const viewLeaves = {};
@@ -45,6 +45,22 @@ export function registerReviewUi(ui) {
 let itemMenu = null;
 export function registerItemMenu(fn) {
   itemMenu = fn;
+}
+// PUB1: per-app item bar action, docked panel, and extra ⋯ menu entries (web/app/publish.js registers them).
+let itemActions = null;
+export function registerItemActions(fn) {
+  itemActions = fn;
+}
+let itemPanel = null;
+export function registerItemPanel(fn) {
+  itemPanel = fn;
+}
+const extraMenuFns = [];
+export function registerItemMenuExtra(fn) {
+  extraMenuFns.push(fn);
+}
+export function itemMenuExtras(item) {
+  return extraMenuFns.flatMap((fn) => fn(item) ?? []);
 }
 
 // What canvas content may use (the browser still asks the user for the microphone, camera, location…). Canvas pages
@@ -71,12 +87,16 @@ const VIEWS = [
   { id: 'workers', icon: 'bot', label: 'Workers' },
   { id: 'tools', icon: 'wrench', label: 'Tools' },
   { id: 'memory', icon: 'database', label: 'Memory' },
-  { id: 'terminal', icon: 'terminal', label: 'Terminal' },
+  // The assistant's own session, read only (web/app/terminal.js). Called "Terminal" before 0.4.17.
+  { id: 'console', icon: 'eye', label: 'Agent console' },
+  // DEVTERM (0.4.17): a real shell in Kriya One without the command jail, the owner's (web/app/devterm.js,
+  // server/devterm.ts); in the menu only when the server says this viewer may open it (Settings switch on).
+  { id: 'devterm', icon: 'terminal', label: 'Terminal', only: () => !!S.devterm?.available },
   // CV1: deleted canvas items and files, kept 7 days with Restore (web/app/deletes.js).
   { id: 'trash', icon: 'trash-2', label: 'Recently deleted' },
 ];
 // A colleague the owner shared this assistant with (staff accounts) gets chat and canvas only: no views.
-export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).map((v) => ({
+export const viewItems = () => (S.viewer?.role === 'shared' ? [] : VIEWS).filter((v) => !v.only || v.only()).map(({ only: _o, ...v }) => ({
   ...v,
   active: S.view === v.id,
   ...(v.id === 'workers' ? { badge: activeWorkers(), badgeTitle: workersTitle(), tag: activeHostWorkers() ? `${activeHostWorkers()} host` : null } : { badge: 0 }),
@@ -202,7 +222,7 @@ function renderItem(item) {
     if (frame?.el && $body.contains(frame.el)) frame.el.remove();
     frame = { itemId: item.id, el: frameBlockedCard(item, url, blocked), url: key };
   } else if (!frame || frame.itemId !== item.id || frame.url !== key || !$body.contains(frame.el)) {
-    const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW });
+    const el = h('iframe', { class: 'frame', allow: FRAME_ALLOW, ...(item.kind === 'tool' && item.tool === 'vscode' ? { 'data-kriya-keys': 'capture' } : {}) });
     loadFrame(el, url);
     el.addEventListener('load', () => greet(el));
     watchFrame(el);
@@ -226,12 +246,17 @@ function renderItem(item) {
           item.versions.map((v) => h('option', { value: v.n, selected: v.n === item.current }, `v${v.n}${v.note ? ` · ${v.note}` : ''}`)))
       : null,
     pointButton(),
+    item.kind === 'tool' && item.tool === 'vscode'
+      ? h('button', { type: 'button', class: 'ghost small keys-exit keys-exit-frame', 'data-kriya-keys-exit': 'vscode', title: 'While focused in VS Code, all keys go to the editor. Click here or anywhere outside VS Code to use Kriya shortcuts again.', onclick: (e) => e.currentTarget.focus({ preventScroll: true }) }, 'Exit editor keys')
+      : null,
+    itemActions ? itemActions(item) : null,
     blocked ? null : h('button', { class: 'ghost icon-btn', title: 'Reload', 'aria-label': 'Reload', onclick: () => loadFrame(frame.el, url) }, icon('refresh-cw')),
     item.kind === 'url' ? h('button', { class: 'ghost icon-btn', title: 'Show in the live browser (when the page stays blank or breaks here)', 'aria-label': 'Show in the live browser', onclick: () => askLiveView(item, url, blocked) }, icon('monitor')) : null,
     h('a', { href: frame.el.getAttribute('src') || url, target: '_blank', class: 'open small', title: 'Open in a new tab' }, icon('external-link'), 'Open'),
     itemMenu ? itemMenu(item) : null,
   );
-  const children = [bar, frame.el];
+  const panel = !review && itemPanel ? itemPanel(item) : null;
+  const children = [bar, ...(panel ? [panel] : []), frame.el];
   const a = review ? null : item.approval;
   if (review) {
     const ab = reviewUi.approvalBar(item);
@@ -255,7 +280,13 @@ function renderItem(item) {
   // Replace everything but the iframe node itself, so it isn't reloaded (and the page it replaces, while it loads).
   // The item's bar and its approval bar also stay when they would be drawn the same again: an open version picker
   // doesn't close and a comment being typed isn't lost when another event repaints the canvas.
-  const same = (el) => (review ? null : [...$body.children].find((c) => c !== frame.el && c !== leaving && c.className === el.className && c.isEqualNode(el)) ?? null);
+  const same = (el) => {
+    if (review) return null;
+    if (el.dataset?.appPublishPanel) {
+      return [...$body.children].find((c) => c !== frame.el && c !== leaving && c.dataset?.appPublishPanel === el.dataset.appPublishPanel && c.dataset?.pubRev === el.dataset.pubRev) ?? null;
+    }
+    return [...$body.children].find((c) => c !== frame.el && c !== leaving && c.className === el.className && c.isEqualNode(el)) ?? null;
+  };
   const keep = children.map((c) => (c === frame.el ? c : same(c) ?? c));
   if (keep[0] !== bar) {
     // review.js paints the Point & say button it made last: the kept bar takes the new one.
@@ -267,8 +298,13 @@ function renderItem(item) {
   // Nor is a node that is drawn again as it is (review mode's approval bar) taken out: that would lose a click under way.
   for (const c of [...$body.children]) if (c !== leaving && !keep.includes(c)) c.remove();
   if (!$body.contains(frame.el)) $body.append(frame.el);
-  if (keep[0].nextElementSibling !== frame.el || keep[0].parentNode !== $body) $body.insertBefore(keep[0], frame.el);
-  for (const c of keep.slice(2)) if (c.parentNode !== $body) $body.append(c);
+  const frameIdx = keep.indexOf(frame.el);
+  for (let i = frameIdx - 1; i >= 0; i--) {
+    const c = keep[i];
+    const next = keep[i + 1];
+    if (c.parentNode !== $body || c.nextElementSibling !== next) $body.insertBefore(c, next);
+  }
+  for (const c of keep.slice(frameIdx + 1)) if (c.parentNode !== $body) $body.append(c);
   attachReview($body, frame, item);
   syncPhoneKeys();
   syncBrowserView();

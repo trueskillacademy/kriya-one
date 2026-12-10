@@ -153,7 +153,7 @@ test('migration: three workflows become skills, once; a clash gets -2; the origi
 
 test('bundled skills are copied in when missing, and never over one the user changed', () => {
   const r = skills.installBundled(log);
-  assert.deepEqual(r.sort(), ['audio-summary', 'canvas-app', 'write-a-skill']); // canvas-app: SB1 (0.4.16)
+  assert.deepEqual(r.sort(), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'write-a-skill']); // canvas-app: SB1 (0.4.16); meeting-coach-pack: MC2, put-it-online: PUB1 (0.4.17)
   for (const n of r) {
     const c = skills.checkSkill(n);
     assert.ok(c.ok, `${n}: ${c.errors.join('; ')}`);
@@ -229,7 +229,7 @@ test('upgrade: a 0.4.15 install gets canvas-app; every bundled skill’s current
   for (const n of ['audio-summary', 'write-a-skill']) fs.cpSync(path.join(REPO_ROOT, 'templates', 'skills', n), path.join(HOME, 'skills', n), { recursive: true });
   fs.mkdirSync(paths.state, { recursive: true });
   fs.writeFileSync(path.join(paths.state, 'skills-bundled.json'), JSON.stringify({ seen: ['audio-summary', 'write-a-skill'] }) + '\n');
-  assert.deepEqual(skills.installBundled(log), ['canvas-app']);
+  assert.deepEqual(skills.installBundled(log), ['canvas-app', 'meeting-coach-pack', 'put-it-online']);
   assert.ok(fs.readFileSync(path.join(HOME, 'skills', 'canvas-app', 'SKILL.md'), 'utf8').includes('tool or a page'));
   // A maintainer who changes a bundled skill adds its fingerprint (so installs that have it unchanged get the next one).
   for (const n of fs.readdirSync(path.join(REPO_ROOT, 'templates', 'skills')))

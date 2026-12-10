@@ -167,7 +167,7 @@ const knownTo = (action: string) => new Set(st().known[family(action)] ?? []);
 export interface AuditEntry {
   id: string;
   at: string;
-  kind: 'outward' | 'memory-write' | 'playbook-save' | 'url' | 'verb' | 'jail';
+  kind: 'outward' | 'memory-write' | 'playbook-save' | 'url' | 'verb' | 'jail' | 'terminal' | 'host';
   result: 'allowed' | 'refused' | 'flagged';
   action?: string;
   tool?: string;

@@ -120,7 +120,7 @@ const d = (): Deps => {
   return deps;
 };
 const listeners: (() => void)[] = [];
-/** Called after every change to the registry is saved (jailnet.ts: the command jail's list follows the services). */
+/** Called after every change to the registry is saved. */
 export const onChange = (fn: () => void) => void listeners.push(fn);
 const save = () => {
   d().write(FILE, reg);

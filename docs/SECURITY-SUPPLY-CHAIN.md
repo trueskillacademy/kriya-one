@@ -59,8 +59,8 @@ What to do with a finding:
 | Go standard library, reachable (govulncheck) | the newest patch of a supported Go in `GO_IMAGE`, host/build.sh, deploy/one/panel/build.sh, ci-local and the Windows workflow |
 | in the image: Ubuntu packages | rebuild with `FRESH=1` (Ubuntu's current updates); with no fixed package, accept with the reason |
 | in the image: an npm package bundled in code-server | its next release if it has the fix (bump `CODE_SERVER_VERSION` and its sha256); if none does, pin the fixed version of the package in `docker/vscode/dep-pins.json` (its sha512; the same major version, unless the pin has `major`: the reason the new major works there, checked by a test): the build replaces every older copy and stops if one is left (`docker/vscode/deps.mjs`, `test/sec2-codeserver-deps.test.ts`) |
-| in the image: an npm package bundled in the image's own npm (`/usr/local/lib/node_modules/npm`) | the same pin file: add `"npm"` to the pin's `in` list (default: code-server only); a part `"npm": { min, version, sha512, why }` in the pin gives npm its own version. `docker/agent.Dockerfile` patches and checks npm's folder after the repo is copied in. Example: tar 7.5.22 → 7.5.24 (0.4.14); since 0.4.16 tar is 8.1.5 in code-server and 7.5.24 in npm |
-| in the image: npm, uv, the Codex CLI | their next release (bump the pinned version); until then, accept with the reason |
+| in the image: an npm package bundled in the image's own npm (`/usr/local/lib/node_modules/npm`) or Firebase CLI (`/usr/local/lib/node_modules/firebase-tools`) | the same pin file: add `"npm"` or `"firebase-tools"` to the pin's `in` list (default: code-server only); a part `"npm": { min, version, sha512, why }` in the pin gives a target its own version. `docker/agent.Dockerfile` patches and checks npm's folder after the repo is copied in; `docker/one.Dockerfile` patches and checks `firebase-tools` right after installing its sha512-verified tarball (`--ignore-scripts`). Example: tar is 8.1.5 in code-server and `firebase-tools`, and 7.5.24 in npm |
+| in the image: npm, uv, the Codex CLI, Firebase CLI (`firebase-tools`) | their next release (bump the pinned version and sha512); until then, accept with the reason |
 | reachable only on another OS (e.g. Windows-only), or a feature not used | accept with the reason |
 
 Accepted with the reason, as of 0.4.16:
@@ -73,8 +73,15 @@ Accepted with the reason, as of 0.4.16:
   first use; it runs as the assistant's user, never as root. The advisories are about crashing tar (out of memory,
   denial of service), not about running code. Fixed when npm ships tar 8 (npm/pacote PRs #549 and #550); the nightly
   scan keeps watching it. docs/LICENSES-IN-IMAGE.md lists it under "Known security advisories not fixed yet".
-- code-server's copy is tar 8.1.5 (at least 8.0.2, for CVE-2026-140240) since 0.4.16: its one use, the agent host's
-  `tar.x({file, cwd})`, works the same on tar 8 (`test/image/tar-copies.image.ts`).
+- code-server's and `firebase-tools`'s copies are tar 8.1.5 (at least 8.0.2, for CVE-2026-140240): code-server's one use,
+  the agent host's `tar.x({file, cwd})`, and `firebase-tools`'s one use (`lib/deploy/apphosting/util.js`
+  `tar.create({gzip, file, cwd, portable}, allFiles)`) work the same on tar 8 (`test/image/tar-copies.image.ts`,
+  `test/image/firebase-tools.image.ts`).
+- `firebase-tools` 15.38.1 transitive Medium advisories (no High/Critical once `tar` is 8.1.5): `@opentelemetry/core` 1.30.1
+  (CVE-2026-54285, fixed in 2.x), `glob` 10.5.0 (CVE-2026-118773, CVE-2026-144291, fixed in 13/14), `minimatch` 9.0.9
+  (CVE-2026-118764, CVE-2026-140006, fixed in 11.x), and `uuid` 9.0.1 (CVE-2026-41907, fixed in 11.x). All four require
+  breaking upstream major upgrades in `firebase-tools`; Kriya One only runs `firebase login --no-localhost` as the server
+  (and `emulators:start --only hosting` as `agent`). Tracked for future `FIREBASE_TOOLS_VERSION` bumps.
 - linux-libc-dev (kernel headers only; the container runs the host's kernel) and gh 2.45.0 (Ubuntu's package), as in
   0.4.13.
 

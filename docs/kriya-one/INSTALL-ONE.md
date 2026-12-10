@@ -516,8 +516,8 @@ installer (or `kriya-one config` / `update`):
 
 | Variable | What |
 |---|---|
-| `KRIYA_JAIL_HOSTS` | more hosts commands may reach: `host[:port]` or `*.domain`, comma separated (an IP address works too: `192.168.1.50:8000`) |
-| `KRIYA_JAIL_NET` | `full`: commands reach any host (no allow-list). `allowlist` (the default) |
+| `KRIYA_JAIL_HOSTS` | no longer used (0.4.17: commands can reach any website); still accepted so old scripts keep working |
+| `KRIYA_JAIL_NET` | `full`: no network limit at all (not even the per-session local-server rule). `proxy` (the default; `allowlist` means the same) |
 | `KRIYA_JAIL_PASS_ENV` | names of environment variables passed into jailed commands, comma separated |
 
 ```sh
@@ -694,11 +694,19 @@ For services on the internet, pick a **Webhook address**:
 ## Open Kriya from other devices (HTTPS)
 
 On this machine `http://localhost:8810` is all you need: browsers treat localhost as secure, so the microphone works.
-A phone or another computer needs HTTPS. ⋯ → Kriya One settings → Devices → **Open Kriya from other devices** picks
-one (**Only this computer**, **My devices, through Tailscale**, **My home or office network (own certificate)**,
-**Anywhere, with my own domain**), then on the host
-`sh deploy/one/reach.sh --name <name> https on` does it (or at install: `install.sh --https tailscale` or
-`--https local[:<address>]`):
+A phone or another computer needs HTTPS. In **Settings → Devices → Open Kriya from other devices**, click **Turn on
+phone access** (when Kriya Host is joined on this computer, no Terminal is needed: it checks Tailscale, guides you
+through the one-time **MagicDNS** + **Enable HTTPS** switch in Tailscale DNS settings, and shows the HTTPS address and
+a QR code). You can also click **Turn on phone access** in the **Kriya One Server** control app, or run one command on
+the host (keeps your settings, sign-in and chats):
+
+```sh
+curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <name> --https tailscale
+```
+
+Other modes on the card (**Only this computer**, **My home or office network (own certificate)**, **Anywhere, with my
+own domain**) also apply through `--https local[:<address>]`, `--https domain`, or `--https off` (or `kriya-one https
+on|off`):
 
 | | Address | Devices |
 |---|---|---|
@@ -730,13 +738,11 @@ Docker Desktop (macOS, Windows) needs host networking turned on (Settings → Re
   restart. That starts the first run again (password, name, voice). Secrets, the logo and the Claude login are kept.
 - **The command jail** (0.4.12): every command the assistant and its workers run (npm install, scripts, builds) runs
   under Landlock + seccomp: the engines' sign-ins, `.one`, the agent state, the vault, keys and the browser profile are
-  hidden from it, settings/hooks/memory/skills read-only, secret env cleared, the network limited to model APIs,
-  Kriya and package registries; a canary `~/.aws/credentials` raises an alert when read. Settings → Security & logins
+  hidden from it, settings/hooks/memory/skills read-only, secret env cleared, the network open to any website
+  (since 0.4.17; Kriya's own ports and cloud metadata addresses stay refused); a canary `~/.aws/credentials` raises an alert when read. Settings → Security & logins
   → Command jail shows it. Details and limits: [COMMAND-JAIL.md](COMMAND-JAIL.md). `KRIYA_JAIL=off` on the container
-  turns it off; Settings → Secrets → "Commands may use this" passes a secret to commands (`KRIYA_JAIL_PASS_ENV=NAME,…` for env set on the container); `KRIYA_JAIL_NET=full` opens their
-  network; `KRIYA_JAIL_HOSTS=host,*.domain,…` adds hosts to the allow-list. Since 0.4.14 the services saved in
-  Models & services are allowed by themselves, and Settings → Security & logins → Command jail → "Extra hosts commands
-  may reach" adds others without touching the container.
+  turns it off; Settings → Secrets → "Commands may use this" passes a secret to commands (`KRIYA_JAIL_PASS_ENV=NAME,…` for env set on the container); `KRIYA_JAIL_NET=full` removes the proxy and the per-session local-server rule too.
+  Commands reach any website by default (0.4.17); the 0.4.14 "Extra hosts" list is gone.
 - **The vault key apart**: `install.sh --vault-key-dir DIR` (saved for upgrades) keeps the vault's key in `DIR` on
   your machine, mounted at `/vault-key`, so a copy of `~/Kriya/<name>/data` alone can't open the vault; an existing
   key moves there on the next start. With docker run or compose: mount a folder (or a Docker secret file made from

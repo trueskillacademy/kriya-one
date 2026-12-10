@@ -125,8 +125,8 @@ export interface HostWorkerSpec {
   timeout_s?: number;
   // HS1: folders on the joined machine beyond its guard settings (path, rw or ro); approving the brief grants them.
   machine_folders?: { path: string; access: 'rw' | 'ro' }[];
-  // HS1b: network "full" and/or Docker beyond the machine's guard; approving the brief grants them.
-  network?: 'full';
+  // (network / docker: an older approval's; ignored since 9 Dec 2026.)
+  network?: string;
   docker?: boolean;
 }
 
@@ -171,6 +171,8 @@ export interface Worker {
   // LRN1 (0.4.15): the kind of task (given, or guessed from the brief), and the learnings put into its brief.
   kind?: 'coding' | 'research' | 'images' | 'mechanical';
   learnings?: { id: string; text: string; workerName: string; model: string; harness: string; date: string; seen: number }[];
+  // MC1: a Meeting Coach session's worker (coach.ts drives it, one turn per transcript push; never pumped here).
+  coach?: boolean;
 }
 
 export interface ReviewModeState {

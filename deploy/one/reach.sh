@@ -25,7 +25,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 WHAT="${1:-status}" ARG="${2:-}"
-TS="${KRIYA_TAILSCALE:-tailscale}"
+if [ -n "${KRIYA_TAILSCALE:-}" ]; then TS="$KRIYA_TAILSCALE"
+elif command -v tailscale >/dev/null 2>&1; then TS=tailscale
+elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale
+elif [ -x "$HOME/Applications/Tailscale.app/Contents/MacOS/Tailscale" ]; then TS="$HOME/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+else TS=tailscale; fi
 FPORT="${KRIYA_FUNNEL_PORT:-10000}"
 C="kriya-one-$NAME"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -168,7 +172,7 @@ case "$WHAT" in
         for pair in "$HPORT:$PORT" "$HCPORT:$CPORT"; do
           if ! out=$("$TS" serve --yes --bg --https="${pair%%:*}" "http://127.0.0.1:${pair#*:}" 2>&1); then
             printf '{"error":%s}' "$(js "$out")" | cli report tailscale >/dev/null
-            die "tailscale serve failed: $out (HTTPS certificates must be on for the tailnet; tailscale set --operator=\$USER may be needed)"
+            die "tailscale serve failed: $out (turn on MagicDNS and Enable HTTPS once at https://login.tailscale.com/admin/dns; on Linux, tailscale set --operator=\$USER may also be needed)"
           fi
         done
         mkdir -p "$(dirname "$REC")" && printf '%s %s\n' "$PORT" "$HPORT" >"$REC"

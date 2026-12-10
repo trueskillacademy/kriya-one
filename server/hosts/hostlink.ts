@@ -120,9 +120,32 @@ const HOST_ENGINE_LABEL: Record<HostEngineId, string> = { claude: 'Claude Code',
 export const ENDPOINT_ONLY = ['opencode', 'pi', 'qwen'] as const;
 export type EndpointOnly = (typeof ENDPOINT_ONLY)[number];
 export const endpointOnly = (id: string): id is EndpointOnly => (ENDPOINT_ONLY as readonly string[]).includes(id);
-/** The harnesses Kriya installs on a machine on request (EN1): Settings → Devices → Machines, Install. */
+/** The harnesses Kriya installs on a machine on request (EN1, EN2): Settings → Devices → Machines, Install. */
 export type InstallableHarness = keyof typeof HARNESS_PINS;
 export const INSTALLABLE: InstallableHarness[] = Object.keys(HARNESS_PINS) as InstallableHarness[];
+/** The engines Kriya Host can sign in headlessly from Settings (EN3). */
+export const SIGNIN_ENGINES = ['claude', 'codex', 'agy'] as const;
+export type SigninEngineId = (typeof SIGNIN_ENGINES)[number];
+export const isSigninEngine = (v: string): v is SigninEngineId => (SIGNIN_ENGINES as readonly string[]).includes(v);
+// dev.5 review: the sign-in link the panel shows must be the engine's own sign-in site (a tampered CLI on the machine
+// could print a look-alike page), and a pasted code is checked here as the host checks it (host/signin.go).
+const SIGNIN_HOSTS: Record<SigninEngineId, string[]> = {
+  claude: ['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com'],
+  codex: ['auth.openai.com'],
+  agy: ['accounts.google.com'],
+};
+export function signinUrlOk(engine: string, url: string): boolean {
+  if (!isSigninEngine(engine) || typeof url !== 'string' || url.length > 2000 || /\s/.test(url)) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && !u.username && !u.password && !u.port && SIGNIN_HOSTS[engine].includes(u.hostname);
+}
+const SIGNIN_CODE: Partial<Record<SigninEngineId, RegExp>> = { claude: /^[A-Za-z0-9_\-#.~]{8,1000}$/, agy: /^[A-Za-z0-9/_.~-]{8,512}$/ };
+export const signinCodeOk = (engine: string, code: string): boolean => isSigninEngine(engine) && typeof code === 'string' && !!SIGNIN_CODE[engine]?.test(code);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/()+-]{0,79}$/;
 
 /** The engines of a machine's caps, cleaned: known ids only, model ids only, never anything else it sent. */
@@ -194,11 +217,22 @@ export function harnessInventory(m: Pick<Joined, 'id' | 'label' | 'info' | 'caps
   const hs = m.caps?.harnessSetup;
   const engines = enginesOf(m.caps);
   const why = m.revokedAt ? `${m.label} was revoked` : !conns.has(m.id) ? `${m.label} is offline` : !hs ? `${m.label} runs an older Kriya Host without Install; update Kriya Host there (run the install command from Settings → Machines again)` : null;
-  const method: HarnessRow['method'] = hs ? (hs.node && hs.npm ? 'npm' : hs.native ? 'native' : null) : null;
+  const defaultMethod: HarnessRow['method'] = hs ? (hs.node && hs.npm ? 'npm' : hs.native ? 'native' : null) : null;
+  const agySupported = m.info ? (m.info.os === 'linux' || m.info.os === 'darwin') && (m.info.arch === 'arm64' || m.info.arch === 'amd64' || m.info.arch === 'x64') : hs?.native === true;
   return INSTALLABLE.map((id) => {
     const e = engines.find((x) => x.id === id);
     const install = hs?.installs.find((i) => i.harness === id) ?? null;
-    const noWay = hs && !method ? `Node.js is not installed on ${m.label} and its system (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}) has no native package: install Node.js (with npm) there, then Install` : null;
+    const isNativeOnly = HARNESS_PINS[id].npm === null;
+    const method: HarnessRow['method'] = !hs ? null : isNativeOnly ? (agySupported ? 'native' : null) : defaultMethod;
+    const noWay = !hs
+      ? null
+      : isNativeOnly
+        ? agySupported
+          ? null
+          : `${HARNESS_PINS[id].label} has no native download for ${m.label} (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}): Linux and macOS (arm64/x64) only`
+        : !method
+          ? `Node.js is not installed on ${m.label} and its system (${m.info ? `${m.info.os}/${m.info.arch}` : 'unknown'}) has no native package: install Node.js (with npm) there, then Install`
+          : null;
     return {
       id,
       label: HARNESS_PINS[id].label,
@@ -208,7 +242,7 @@ export function harnessInventory(m: Pick<Joined, 'id' | 'label' | 'info' | 'caps
       pinned: HARNESS_PINS[id].version,
       signedIn: endpointOnly(id) ? null : (e?.signedIn ?? null),
       canInstall: !why && !noWay && install?.state !== 'running',
-      why: why ?? noWay,
+      why: m.revokedAt ? why : isNativeOnly && noWay ? noWay : (why ?? noWay),
       method,
       install,
     };
@@ -267,6 +301,8 @@ export type Joined = {
   // HS1: the guard's settings for host workers there (guard.ts). Written at join; a record from before the guard has
   // none and is migrated to "guard pending" when loaded (migrateGuard).
   guard?: GuardSettings;
+  // GH2b: a stored "githubOwnLogin" (the per-machine switch, removed) is ignored: host workers use the machine's own
+  // GitHub login when it has one, else Kriya's sign-in. Nothing reads or writes it now; the next save drops it.
 };
 
 type Code = { hash: string; label: string; owner: string; users: string[]; createdAt: string; expiresAt: string; usedAt: string | null; machine: string | null };
@@ -586,9 +622,9 @@ function engineReadiness(m: Pick<Joined, 'label' | 'info' | 'caps'>, kind: 'code
   if (!m.caps?.jobs?.includes(kind)) return `${m.label} runs an older Kriya Host without ${name} host workers; update Kriya Host there (run the install command from Settings → Machines again)`;
   if (!m.caps.engines) return `${m.label} hasn't reported its engines yet (Kriya Host checks them when it connects); try again in a minute`;
   const e = m.caps.engines.find((x) => x.id === kind);
-  if (!e?.found) return `${name} is not installed on ${m.label}: its owner installs the ${name} CLI there and signs in, then tries again`;
+  if (!e?.found) return `${name} is not installed on ${m.label}: Install it in Settings → Devices → Machines (${m.label}), then sign in`;
   if (o.endpoint) return kind === 'codex' && m.caps.harnessSetup ? null : `${name} doesn't run on a model endpoint on ${m.label} (an older Kriya Host, or Antigravity)`;
-  if (e.signedIn === false) return kind === 'codex' ? `Codex on ${m.label} is not signed in: its owner runs \`codex login\` there, then tries again` : `Antigravity on ${m.label} is not signed in: its owner runs \`agy\` there and signs in, then tries again`;
+  if (e.signedIn === false) return `${name} on ${m.label} is not signed in: sign in from Settings → Devices → Machines (${m.label}), then try again`;
   return null;
 }
 
@@ -919,6 +955,15 @@ export async function publicRoute(req: http.IncomingMessage, res: http.ServerRes
     sendJson(res, r.status, r.body);
     return true;
   }
+  // GH2: a host worker's git or gh asks for Kriya's GitHub sign-in (host/gitcred.go: the job's guard, with this
+  // machine's key, after its own checks of who is asking). The answer is for that one git process; never kept there.
+  if (p === '/host/git-credential' && method === 'POST') {
+    const mk = machineForKey(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+    if (!mk) throw new HostError('unknown or revoked machine key', 401);
+    const r = await gitCredentialHook(mk, await readBody(req, 4096));
+    sendJson(res, r.status, r.body);
+    return true;
+  }
   m = p.match(/^\/host\/files\/([\w-]{20,64})$/);
   if (m) return await filesRoute(req, res, m[1]!, method), true;
   if (p === '/host/connect') throw new HostError('this is a WebSocket endpoint', 426);
@@ -944,7 +989,7 @@ export function update(actor: User | 'cli', id: string, b: any) {
     fields.push('guard');
   }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, network: m.guard!.network, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
   publish();
   return m;
 }
@@ -1013,6 +1058,13 @@ export async function updateHost(actor: User | 'cli', id: string) {
 // update check install.sh polls (/host/update-check/<token>: the token is the only key; it reveals one update's state).
 type CheckAnswer = { status: number; body: unknown };
 let helloHook: (m: Joined) => void = () => {};
+/** GH2: Kriya One's GitHub sign-in for a host worker (onehosts.ts sets it); none: "not signed in". */
+type CredAnswer = { status: number; body: { username?: string; password?: string; error?: string } };
+let gitCredentialHook: (m: Joined, body: any) => Promise<CredAnswer> = async () => ({ status: 404, body: { error: 'not signed in (no GitHub sign-in here)' } });
+export function setGitCredentialHook(fn: typeof gitCredentialHook) {
+  gitCredentialHook = fn;
+}
+
 let updateCheckHook: (token: string, method: string, body: any) => Promise<CheckAnswer> = async () => ({ status: 404, body: { error: 'not found' } });
 export function setUpdateHooks(fns: { hello: typeof helloHook; check: typeof updateCheckHook }) {
   helloHook = fns.hello;
@@ -1045,6 +1097,12 @@ export async function revoke(actor: User | 'cli', id: string) {
   users.audit(actor, 'host.revoke', { machine: id });
   publish();
   return { ok: true, id, revokedAt: m.revokedAt };
+}
+
+/** EN3: record a headless engine sign-in action on a machine (never logs codes or tokens). */
+export function auditSignin(actor: User | 'cli', machine: string, details: { engine: SigninEngineId; step: string; status?: string; method?: string; signedIn?: boolean }) {
+  users.audit(actor, 'host.engine-signin', { machine, ...details });
+  if (details.signedIn) publish();
 }
 
 export function forget(actor: User | 'cli', id: string) {

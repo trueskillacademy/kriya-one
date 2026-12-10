@@ -19,8 +19,8 @@ The chat page has four parts:
   message box at the bottom.
 - **The canvas** on the right: what the assistant makes for you, one tab per item. Drag the bar between chat and
   canvas to resize them.
-- **The ⋯ menu** at the end of the canvas tabs: the views **Workers**, **Tools**, **Memory** and **Terminal**,
-  **Kriya One settings**, and **Review mode**.
+- **The ⋯ menu** at the end of the canvas tabs: the views **Workers**, **Tools**, **Memory**, **Agent console** and
+  **Terminal**, **Kriya One settings**, and **Review mode**.
 
 On a phone, **Chat** and **Canvas** each fill the screen; the two tabs at the top switch between them. A dot on
 Canvas means something new is there.
@@ -198,7 +198,26 @@ its own canvas tab** (off by default): then sign-in, payment and other pop-ups o
 to the browser view, and close when the pop-up closes. The assistant also works inside forms embedded from other
 sites (card payment, sign-in boxes).
 
-Ask for one in plain words: “build a habit tracker on the canvas that remembers what I tick”.
+Ask for one in plain words: “build me an app to track my calories and see if I’m within today’s limit”, or “a shared
+expense list for my flatmates”.
+
+### New App Wizard and putting an app online
+
+Every app you build in Kriya One is independent: some stay private as a **Kriya tool** inside Kriya One (no Publish
+panel), while others can be put online on your own Firebase / Google Cloud project.
+
+When you describe an app in chat, the assistant first analyses your description to pick the right data layer — browser
+storage (`localStorage` / `IndexedDB`) for personal or no-data apps, **Cloud Firestore + Google sign-in** (serverless,
+no server instance cost, free Spark quotas) for shared lists and collections, or **Postgres** for relational SQL
+(joins, transactions, monthly reports) — and opens a short **New App Wizard** on the canvas asking only the questions it
+could not infer. The proposal card shows the chosen stack, why it fits, what it costs (free tier vs. paid), and
+alternatives (such as keeping it as a personal Kriya tool).
+
+Once built, each publishable app keeps its own choices and publish state in `app.json` inside its folder and shows a
+**Publish / Status** button right on its canvas bar (and in its **⋯** menu) — personal Kriya tools show no Publish
+panel. Every live publish creates a temporary preview link first, opens an approval card naming the app, project, site,
+and exact files, checks `firestore.rules` before deploying Firestore apps, and supports one-click rollback from the
+app's Publish / Status panel. Sign in once to your Firebase / Google Cloud account under **Settings → Accounts**.
 
 ### VS Code
 
@@ -492,6 +511,30 @@ One column, in this order: **Machines**, **Open Kriya from other devices**, **Ne
 a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This device** (open full screen). See
 [Devices](#devices).
 
+### Accounts
+
+**GitHub**: press **Sign in to GitHub** (it signs in with GitHub CLI, GitHub's own app: nothing to set up). Copy the
+short code the card shows, press **Open GitHub** (or scan the QR code with your phone), enter the code and press
+**Authorize github**. The card sees the sign-in finish by itself and shows your account, what Kriya may do on GitHub
+(**Fewer permissions**, the default, is only what pushing needs; you can also allow GitHub Actions workflows), and when
+it was last used. The assistant and its workers, also host workers on your machines, can then push with git and use
+`gh` (pull requests, issues): the assistant can use git and gh, and it never sees the token; pushes still go through your approvals as before. Kriya keeps the sign-in on this server
+and the assistant never sees it. **Sign out** signs GitHub CLI out, cancels it on GitHub and deletes Kriya's copy. If
+you already ran `gh auth login` in the Developer terminal, the card offers **Use this GitHub sign-in for Kriya's workers
+too**. Host workers on your machines use the machine's own GitHub login if it has one, otherwise this sign-in (there is no
+setting for it). A `GH_TOKEN` you let commands use (Secrets, below) comes first.
+
+**Firebase / Google Cloud**: sign in once with your own Google / Firebase account so Kriya can put individual apps
+online when you ask. Press **Sign in with Google (link + code)** (`firebase login --no-localhost`: open the link on any
+device, check the 5-character session ID, paste the code back), or expand **least-privilege service account key** to
+connect a single-project JSON key. Credentials stay encrypted on this machine (AES-256-GCM, mode `0600`) and are never
+readable by the assistant. **Sign out** deletes the saved credentials (your live apps stay online). Each app sets its
+own Firebase project, Hosting site, preview, and rollback from its own **Publish / Status** panel on the app itself.
+
+**AI engines on your machines**: for each machine joined with Kriya Host, whether Claude Code, Codex and Antigravity
+are signed in. **Sign in** shows the engine's own sign-in link and a QR code (Codex: a code to type there; Claude Code
+and Antigravity: a code to paste back). The sign-in stays on that machine; install an engine in Devices → Machines.
+
 ### Security and logins
 
 - **Password**: change your sign-in password.
@@ -562,16 +605,19 @@ Each machine is one row: online or offline, its name and system, how many harnes
 there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
 row (or **Manage**) to open the machine's settings, in tabs:
 
-- **Overview**: the guard and network at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
+- **Overview**: the guard at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
   workers running there (each with **Stop**).
 - **Harnesses**: install or uninstall Claude Code, Codex, OpenCode, Pi and Qwen Code there, with the download's
   progress.
-- **Guard**: host workers there run in an OS sandbox: their job folder, the harness, a private tmp, nothing else of the
-  machine. Add folders (read-write, read-only or blocked), and choose the network: **Full** (the default for a newly
-  joined machine: the internet and your local network), **Model + Kriya only** (the model endpoint and this Kriya One)
-  or **Off**. **Allow everything** (every folder except SSH and GPG keys, cloud credentials, browser profiles and
-  password stores) asks first and turns the machine red; **Run unguarded** is for a machine that can't guard.
-  The Guard button on the row opens this tab directly.
+- **Guard**: host workers there run in an OS sandbox that limits files only. Any command, the full network and Docker
+  are always theirs, with no approval. Files: their job folder, the folders you add (read-write, read-only or
+  blocked), the harness and a private tmp; nothing else of the home. **The home folder** gives all of `~` (to install
+  apps, set up PATH, edit shell start files). The **key files** stay hidden even inside a folder given: SSH and GPG
+  keys, Claude Code's sign-in, git's sign-ins, Kriya's own keys and tokens, browser profiles, cloud credentials,
+  password stores. **With Docker, workers can reach everything on this machine, including the hidden key files.**
+  **Allow everything** (every folder except the key files) asks first and turns the machine red; **Run unguarded** is
+  for a machine that can't guard. The Guard button on the row opens this tab directly. (Until 0.4.17 there was a
+  network choice; it is gone, and a machine's old choice is ignored.)
 - **Engines**: the engines installed there and whether they are signed in, and **Computer control**.
 - **Actions**: the Kriya Host version there, the latest, its update status and **Update now**, and **Remove
   machine**.
@@ -602,11 +648,15 @@ never replaces the text there. Sending, paying, installing or deleting asks you 
 
 ### Open Kriya from other devices
 
-Settings → Devices → **Open Kriya from other devices** (it was “Other devices (HTTPS)”). On this computer,
-http://localhost and the port always works. Your phone or another computer need a secure (HTTPS) address: choose
-**Only this computer** (the default), **My devices, through Tailscale**, **My home or office network (own
-certificate)** (each device trusts it once) or **Anywhere, with my own domain** (Let's Encrypt through Cloudflare
-DNS).
+Settings → Devices → **Open Kriya from other devices**: press **Turn on phone access** (no Terminal when Kriya Host
+is joined — checks Tailscale, guides you through the one-time **MagicDNS** and **Enable HTTPS** switches in Tailscale
+DNS settings, and shows your private HTTPS link and a QR code), or run
+`curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <instance> --https tailscale` (keeps your settings,
+sign-in and chats). You can also click **Turn on phone access** in the **Kriya One Server** desktop control app.
+
+On this computer, http://localhost and the port always works. Other modes on the card: **Only this computer** (the
+default), **My home or office network (own certificate)** (each device trusts it once), or **Anywhere, with my own
+domain** (Let's Encrypt through Cloudflare DNS).
 
 ### Telegram
 
@@ -668,11 +718,18 @@ under **Show secret** / **New secret**. A clicker button can run automation A, B
 Settings → Work → **Task board**: cards in Inbox, To do, Doing, Review and Done that you and the assistant share. Ask
 it to add, move or comment on cards.
 
-## Tools and Terminal
+## Tools, Agent console and Terminal
 
 - ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
   (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
-- ⋯ → **Terminal** shows the assistant's session as it runs (read only), for the curious.
+- ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. (It was called
+  Terminal before 0.4.17.)
+- ⋯ → **Terminal** is a shell in your Kriya One for you, not limited by the command jail: install tools
+  (`apt install <name>` adds an Ubuntu package and keeps it after updates), sign in with `gh auth login`, `gcloud` or
+  `aws`, edit files. The first time, it warns you: "This shell is not limited: anything you run can change or break
+  this Kriya One; your vault and sign-ins are still yours to protect." Only you can open it (never the assistant, its
+  workers or a canvas page); it closes after 30 minutes without use, and Settings → Code & files → Developer terminal
+  turns it off. Your sign-ins there stay hidden from the assistant's commands.
 - ⋯ → **VS Code** opens a folder in VS Code on the canvas (see [VS Code](#vs-code)).
 
 ## Keyboard shortcuts

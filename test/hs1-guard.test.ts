@@ -10,24 +10,19 @@ tmpDir('kriya-hs1-guard-');
 const g = await import('../server/hosts/guard.ts');
 const hostlink = await import('../server/hosts/hostlink.ts');
 
-const CAPS = { available: true, backend: 'landlock', reason: 'bubblewrap can’t start here; using Landlock (ABI 7)', hint: 'as root: …', network: true, landlockAbi: 7, bwrap: 'blocked', blocked: ['~/.ssh', '~/.kriya-host'] };
+const CAPS = { available: true, backend: 'landlock', reason: 'bubblewrap can’t start here; using Landlock (ABI 7)', hint: 'as root: …', landlockAbi: 7, bwrap: 'blocked', blocked: ['~/.ssh', '~/.kriya-host'] };
 const machine = (over: Record<string, unknown> = {}) => ({ label: 'gpu-box', info: { os: 'linux' }, caps: hostlink.cleanCaps({ guard: CAPS }), ...over }) as any;
 
-test('settings: defaults for a new machine (guard on, job folder only, model network), checked changes', () => {
+test('settings: defaults for a new machine (guard on, job folder only), checked changes', () => {
   assert.deepEqual(g.cleanGuard(undefined), g.DEFAULT_GUARD);
-  assert.equal(g.DEFAULT_GUARD.network, 'model');
   assert.equal(g.DEFAULT_GUARD.allowAll, false);
-  // UI1 (founder, 4 Dec 12:16): a machine joined from now on starts with the Full network; the others keep theirs.
-  assert.equal(g.JOIN_GUARD.network, 'full');
-  assert.deepEqual({ ...g.JOIN_GUARD, network: 'model' }, g.DEFAULT_GUARD);
-  assert.equal(g.cleanGuard({ ...g.DEFAULT_GUARD, network: 'model' }).network, 'model');
-  assert.equal(g.cleanGuard({ ...g.DEFAULT_GUARD, network: 'off' }).network, 'off');
-  const s = g.applyGuard(g.cleanGuard(null), { rw: ['~/projects/site/', '/data//models'], ro: ['~/ref'], network: 'off' });
+  // (9 Dec 2026: no network setting; host-open.test.ts.)
+  assert.deepEqual(g.JOIN_GUARD, g.DEFAULT_GUARD);
+  const s = g.applyGuard(g.cleanGuard(null), { rw: ['~/projects/site/', '/data//models'], ro: ['~/ref'] });
   assert.deepEqual(s.rw, ['~/projects/site', '/data/models']);
   assert.deepEqual(s.ro, ['~/ref']);
-  assert.equal(s.network, 'off');
   assert.ok(s.updatedAt);
-  for (const bad of [{ rw: ['relative/x'] }, { rw: ['~/a/../../etc'] }, { network: 'lan' }, { rw: 'x' }, { rw: ['/a'], ro: ['/a'] }]) assert.throws(() => g.applyGuard(g.DEFAULT_GUARD, bad), JSON.stringify(bad));
+  for (const bad of [{ rw: ['relative/x'] }, { rw: ['~/a/../../etc'] }, { rw: 'x' }, { rw: ['/a'], ro: ['/a'] }]) assert.throws(() => g.applyGuard(g.DEFAULT_GUARD, bad), JSON.stringify(bad));
   // allowAll / unguarded only when explicitly true.
   assert.equal(g.applyGuard(g.DEFAULT_GUARD, { allowAll: 'yes' }).allowAll, false);
   assert.equal(g.applyGuard(g.DEFAULT_GUARD, { allowAll: true }).allowAll, true);
@@ -43,7 +38,7 @@ test('caps: what a machine reports is cleaned; an older Kriya Host has none', ()
 test('status: guarded (green), allow-all and unguarded (red), unavailable (amber) with why', () => {
   assert.equal(g.guardStatus(machine()).state, 'guarded');
   assert.equal(g.guardStatus(machine()).badge, 'ok');
-  assert.match(g.guardStatus(machine()).line, /Landlock \+ seccomp.*job folder only.*model \+ Kriya only/);
+  assert.match(g.guardStatus(machine()).line, /Landlock \+ seccomp.*job folder only.*key files hidden/);
   const all = g.guardStatus(machine({ guard: { ...g.DEFAULT_GUARD, allowAll: true } }));
   assert.equal(all.state, 'allow-all');
   assert.equal(all.badge, 'red');
@@ -57,16 +52,15 @@ test('status: guarded (green), allow-all and unguarded (red), unavailable (amber
 });
 
 test('policy: what Kriya Host gets, or a refusal where the machine can’t guard', () => {
-  assert.deepEqual(g.policyFor(machine()), { mode: 'guard', rw: [], ro: [], blocked: [], network: 'model' });
-  const p = g.policyFor(machine({ guard: g.applyGuard(g.DEFAULT_GUARD, { rw: ['~/site'], blocked: ['~/site/.env'], allowAll: true, network: 'full' }) }), [{ path: '/data/x', access: 'ro' }]);
-  assert.deepEqual(p, { mode: 'guard', allowAll: true, rw: ['~/site'], ro: ['/data/x'], blocked: ['~/site/.env'], network: 'full' });
+  // network "full" / docker true: always, for a Kriya Host older than 0.4.17-dev.4.
+  assert.deepEqual(g.policyFor(machine()), { mode: 'guard', rw: [], ro: [], blocked: [], network: 'full', docker: true });
+  const p = g.policyFor(machine({ guard: g.applyGuard(g.DEFAULT_GUARD, { rw: ['~/site'], blocked: ['~/site/.env'], allowAll: true }) }), [{ path: '/data/x', access: 'ro' }]);
+  assert.deepEqual(p, { mode: 'guard', allowAll: true, rw: ['~/site'], ro: ['/data/x'], blocked: ['~/site/.env'], network: 'full', docker: true });
   // An older Kriya Host would ignore the guard: refused, unless the owner chose Run unguarded.
   assert.throws(() => g.policyFor(machine({ caps: hostlink.cleanCaps({}) })), /guard is unavailable on gpu-box/);
   assert.deepEqual(g.policyFor(machine({ caps: hostlink.cleanCaps({}), guard: { ...g.DEFAULT_GUARD, unguarded: true } })), { mode: 'unguarded' });
-  // A kernel that can't limit the network: only "full" works there.
-  const noNet = machine({ caps: hostlink.cleanCaps({ guard: { ...CAPS, network: false, landlockAbi: 3 } }) });
-  assert.throws(() => g.policyFor(noNet), /can’t limit the network/);
-  assert.equal(g.policyFor(machine({ caps: noNet.caps, guard: { ...g.DEFAULT_GUARD, network: 'full' } })).network, 'full');
+  // A kernel that can't limit the network: no matter now (nothing limits it).
+  assert.equal(g.policyFor(machine({ caps: hostlink.cleanCaps({ guard: { ...CAPS, network: false, landlockAbi: 3 } }) })).mode, 'guard');
 });
 
 test('folders a brief asks for: checked; only those outside the machine’s settings need an approval', () => {
@@ -83,14 +77,14 @@ test('folders a brief asks for: checked; only those outside the machine’s sett
 
 test('what was blocked: the guard log and denials in the output, for the worker’s page', () => {
   const log = { events: [
-    { at: '2026-12-04T10:00:00Z', event: 'start', backend: 'landlock', network: 'model' },
+    { at: '2026-12-04T10:00:00Z', event: 'start', backend: 'landlock' },
     { at: '2026-12-04T10:00:01Z', event: 'denied', kind: 'network', host: 'example.com:443' },
     { at: '2026-12-04T10:00:02Z', event: 'denied', kind: 'file', line: 'cat: /home/u/.ssh/id_ed25519: Permission denied' },
   ] };
   const screen = 'ok\n\x1b[31mcat: /home/u/.ssh/id_ed25519: Permission denied\x1b[0m\nbash: /home/u/x: Read-only file system\nfine';
   const ev = g.guardEvents(log, screen);
   assert.deepEqual(ev.map((e) => e.kind), ['start', 'network', 'file', 'file']);
-  assert.match(ev[0]!.text, /Landlock \+ seccomp, network model/);
+  assert.match(ev[0]!.text, /Landlock \+ seccomp$/);
   assert.match(ev[1]!.text, /example\.com:443 refused/);
   assert.equal(ev[3]!.text, 'bash: /home/u/x: Read-only file system');
   assert.deepEqual(g.deniedFromText('all good\nnothing here'), []);

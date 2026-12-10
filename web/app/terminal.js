@@ -1,4 +1,5 @@
-// The Terminal view: a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
+// The Agent console view (⋯ → Agent console; "Terminal" before 0.4.17, which is now the developer terminal,
+// web/app/devterm.js): a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
 // that the workers' detail uses too (termBox, termPoller).
 import { followScroll } from '/ui/kit/live.js';
 import { api } from '/ui/app/api.js';
@@ -14,7 +15,7 @@ import { S } from '/ui/app/state.js';
  */
 export function termBox(label = 'Terminal output') {
   // Focusable, so the keyboard can scroll it; a region, not a live one: its output is not read out as it streams.
-  const term = h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': label }, '…');
+  const term = h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': label, 'data-kriya-keys': 'capture' }, '…');
   const el = h('div', { class: 'k-follow term-box' }, term);
   const follow = followScroll(term, { pill: true });
   let shown = null;
@@ -46,11 +47,52 @@ function renderTerminal() {
   if (!view || view.tmux !== tmux) {
     view?.box.follow.destroy();
     const box = termBox('The assistant’s terminal (read-only)');
+    let exitedOnDown = false;
+    const keysBtn = h('button', {
+      type: 'button',
+      class: 'ghost small keys-exit',
+      'data-kriya-keys-exit': 'console',
+      'aria-pressed': 'false',
+      onclick: () => {
+        if (exitedOnDown) return void (exitedOnDown = false);
+        if (box.term === document.activeElement || box.term.contains(document.activeElement)) {
+          keysBtn.focus({ preventScroll: true });
+          syncKeys();
+        } else {
+          box.term.focus();
+        }
+      },
+    });
+    const syncKeys = () => {
+      const inside = box.term === document.activeElement || box.term.contains(document.activeElement);
+      keysBtn.classList.toggle('on', inside);
+      keysBtn.setAttribute('aria-pressed', String(inside));
+      keysBtn.title = inside
+        ? 'All keys go to the Agent console. Click here, click outside, or press Ctrl+Shift+Esc to use Kriya shortcuts again.'
+        : 'Kriya shortcuts are active. Click inside the console to scroll it with the keyboard.';
+      keysBtn.replaceChildren(
+        inside ? 'Exit console keys' : 'Kriya shortcuts on',
+        inside ? h('kbd', { class: 'k-kbd' }, 'Ctrl+Shift+Esc') : null,
+      );
+    };
+    box.term.addEventListener('focus', syncKeys);
+    box.term.addEventListener('blur', () => queueMicrotask(syncKeys));
+    keysBtn.addEventListener('pointerdown', (e) => {
+      exitedOnDown = box.term === document.activeElement || box.term.contains(document.activeElement);
+      if (exitedOnDown) {
+        e.preventDefault();
+        keysBtn.focus({ preventScroll: true });
+        syncKeys();
+      }
+    });
+    syncKeys();
     view = {
       tmux,
       box,
       el: h('div', { class: 'view term-wrap' },
-        h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+        h('div', { class: 'term-bar' },
+          h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+          keysBtn),
         box.el),
       poll: termPoller(box, async () => (await api('/api/master/screen').catch(() => null))?.screen ?? null, '(not running)'),
     };
@@ -62,4 +104,4 @@ function renderTerminal() {
   view.poll();
   setViewTimer(setInterval(view.poll, 1500));
 }
-registerView('terminal', renderTerminal);
+registerView('console', renderTerminal);

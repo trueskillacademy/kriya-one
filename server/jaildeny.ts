@@ -25,7 +25,8 @@ let cache: { file: string; hide: string[]; protect: string[]; why: Rule[]; list:
 
 /** The homes the policy's ${HOME} stands for: the server's and the session user's (the image's /home/agent). */
 const homes = () => [...new Set([process.env.HOME, process.env.UPA_SESSION_HOME, '/home/agent'].filter((h): h is string => !!h).map((h) => path.resolve(h)))];
-const expand = (p: string) => homes().map((h) => path.resolve(p.replaceAll('${HOME}', h).replaceAll('${UPA_HOME}', paths.home)));
+// ${CLAUDE_HOME} (0.4.17): Claude Code's home, ~/.claude (a session's own claude-local is inside state/, hidden whole here).
+const expand = (p: string) => homes().map((h) => path.resolve(p.replaceAll('${CLAUDE_HOME}', path.join(h, '.claude')).replaceAll('${HOME}', h).replaceAll('${UPA_HOME}', paths.home)));
 const within = (p: string, b: string) => b === '/' || p === b || p.startsWith(`${b}/`);
 
 function load() {

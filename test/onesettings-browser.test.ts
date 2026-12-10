@@ -42,10 +42,11 @@ fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 // (0.4.7: Engine is in Engines, the one card for the engines.)
 // (0.4.12, UI1: "Other devices (HTTPS)" is "Open Kriya from other devices".)
 const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
-const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'security', 'work', 'code', 'system', 'later'];
+const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'coach', 'accounts', 'security', 'work', 'code', 'system', 'later'];
 // (0.4.14 GX: Code graph savings, in Assistant after Engines.)
+// (0.4.17 DEVTERM: Developer terminal, in Code & files after VS Code.)
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts', 'Firebase / Google Cloud': 'accounts', 'AI engines on your machines': 'accounts' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>
@@ -543,7 +544,7 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/work/skills`);
   await p.waitForSelector('#skills li[data-skill=video-maker]');
-  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'canvas-app', 'video-maker', 'write-a-skill']);
+  assert.deepEqual(await p.$$eval('#skills li[data-skill]', (ls) => ls.map((l) => (l as HTMLElement).dataset.skill)), ['audio-summary', 'canvas-app', 'meeting-coach-pack', 'put-it-online', 'video-maker', 'write-a-skill']);
   const row = '#skills li[data-skill=video-maker]';
   assert.match((await p.textContent(row))!, /video-maker\s*learned.*Bright Path Academy.*Updated (28 Nov|Nov 28), 2026|Updated 28 Nov 2026/s);
   assert.match((await p.textContent('#skills li[data-skill=write-a-skill]'))!, /built in/);
@@ -594,7 +595,7 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   await p.goto(`${BASE}/setup`);
   assert.match((await p.textContent('[data-hint=code]'))!, /^gortex off · File search off$/);
   await p.goto(`${BASE}/setup#settings/code`);
-  assert.deepEqual(await cardsOf(p, 'code'), ['Code tools', 'File search', 'VS Code']);
+  assert.deepEqual(await cardsOf(p, 'code'), ['Code tools', 'File search', 'VS Code', 'Developer terminal']);
   const graphviz = p.locator('#codetools input[name=graphviz]');
   await graphviz.waitFor();
   assert.equal(await graphviz.isChecked(), true, 'Graphviz on by default');
@@ -741,27 +742,16 @@ test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0
   assert.deepEqual(errors, []);
 });
 
-test('Security & logins → Command jail (0.4.14): the effective allow-list for commands, and "Extra hosts commands may reach" saved; light and dark', { skip, timeout: 90_000 }, async () => {
+test('Security & logins → Command jail (NETOPEN): "Commands can reach any website.", no allow-list and no extra-hosts field; light and dark', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/security`);
   const card = p.locator('[data-setting=jail]');
   await card.locator('[data-jail-net]').waitFor();
-  // The saved services (here only on 127.0.0.1: loopback is never on the list) and the built-in list, by where they come from.
-  assert.match(await card.innerText(), /Allowed automatically: the services on in Models & services/);
-  assert.match((await card.locator('[data-jail-builtin]').textContent())!, /registry\.npmjs\.org/);
-  const field = card.locator('textarea[data-act=jail-hosts]');
-  await field.fill('ftp.example.com/x');
-  await card.locator('button[data-act=jail-hosts-save]').click();
-  await card.locator('.msg', { hasText: 'not an extra host' }).waitFor();
-  await field.fill('192.168.1.20:9000\n*.corp.example');
-  await card.locator('button[data-act=jail-hosts-save]').click();
-  await card.locator('.msg', { hasText: 'Saved. The next command can reach' }).waitFor();
+  assert.match((await card.locator('[data-jail-open]').textContent())!, /Commands can reach any website\./);
+  assert.doesNotMatch(await card.innerText(), /Extra hosts|allow-list|Allowed automatically/);
+  assert.equal(await card.locator('textarea[data-act=jail-hosts]').count(), 0);
   const v = await (await p.request.get(`${BASE}/api/one/state`)).json();
-  assert.deepEqual(v.jailNet.extra, ['192.168.1.20:9000', '*.corp.example']);
-  await p.reload();
-  await p.locator('[data-setting=jail] textarea[data-act=jail-hosts]').waitFor();
-  assert.equal(await p.locator('[data-setting=jail] textarea[data-act=jail-hosts]').inputValue(), '192.168.1.20:9000\n*.corp.example', 'kept after a reload');
-  assert.match(await p.locator('[data-setting=jail] [data-jail-extra]').innerText(), /192\.168\.1\.20:9000/);
+  assert.equal(v.jailNet.open, true);
   for (const dark of SHOTS ? [false, true] : []) {
     await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
     await p.waitForTimeout(300);

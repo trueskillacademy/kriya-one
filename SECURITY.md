@@ -31,4 +31,7 @@ control; issues that need an attacker who already has the panel password or shel
 
 How Kriya One keeps secrets away from the sessions and treats outside content: [docs/PROMPT-INJECTION.md](docs/PROMPT-INJECTION.md),
 [docs/VAULT-SECURITY.md](docs/VAULT-SECURITY.md), and the "Security" notes in [ARCHITECTURE.md](ARCHITECTURE.md).
+Host workers on a joined machine (Kriya Host's guard) limit files only: any command, the full network and Docker, the
+key files hidden. With Docker, workers can reach everything on that machine, including the hidden key files: an
+owner who doesn't want that keeps Docker off that machine. Details: [docs/HOST.md](docs/HOST.md) ("The guard").
 SBOMs, vulnerability scanning and image signing: [docs/SECURITY-SUPPLY-CHAIN.md](docs/SECURITY-SUPPLY-CHAIN.md).

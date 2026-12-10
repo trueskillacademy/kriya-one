@@ -290,6 +290,8 @@ type ctlServer struct {
 	key     string
 	session string
 	audit   func(map[string]any)
+	// proxyURL: the jail's network proxy for this command ("" when the network isn't limited), GH1.
+	proxyURL string
 }
 
 type stopReq struct {
@@ -347,6 +349,12 @@ func (c *ctlServer) handle(conn net.Conn) {
 	var req stopReq
 	if json.Unmarshal(line, &req) != nil || subtle.ConstantTimeCompare([]byte(req.Key), []byte(c.key)) != 1 {
 		_, _ = conn.Write([]byte(`{"error":"refused: not this command's jail key"}` + "\n"))
+		return
+	}
+	if req.Op == "credential" {
+		// GH1 (gitcred_linux.go): the GitHub sign-in for git's https transport or the gh wrapper, after checking who asks.
+		b, _ := json.Marshal(c.credential(conn, line))
+		_, _ = conn.Write(append(b, '\n'))
 		return
 	}
 	if req.Op != "stop" {

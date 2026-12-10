@@ -520,6 +520,8 @@ const INDEX_WAIT_MS = 120_000;
 /** Feed the worker its next prompt (brief, answers, follow-ups, nudges) until there's nothing left to send. */
 async function pump(id: string, resume = false) {
   if (pumping.has(id)) return;
+  // MC1: a Meeting Coach worker is driven by coach.ts (its turns are the Mac's pushes), not by briefs and nudges.
+  if (store.state.workers.find((w) => w.id === id)?.coach) return;
   pumping.add(id);
   try {
     const ix = indexing.get(id);
@@ -755,6 +757,7 @@ export function workerForSession(name: string) {
 /** After a server restart: pick up turns in flight and messages waiting. */
 export function resumeWorkers() {
   for (const w of store.state.workers) {
+    if (w.coach) continue; // MC1: coach.ts ends them at start-up
     if (TERMINAL.includes(w.status) && !w.pending.length) continue;
     if (w.status === 'stopped') continue;
     if (w.limitWait) {

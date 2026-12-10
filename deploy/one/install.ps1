@@ -27,7 +27,7 @@
 # Everything is in functions, called on the last line: a cut download runs nothing.
 
 $CliRev = 3 # the kriya-one command's revision: kriya-one update takes the portal's copy when it is this one or newer
-$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'update', 'config', 'rollback', 'uninstall', 'backup', 'version', 'list', 'use', 'help', 'services', 'voice', 'vocab', 'brand', 'join-code', 'menu', 'panel'
+$KriyaOneCommands = 'start', 'stop', 'restart', 'status', 'logs', 'open', 'https', 'update', 'config', 'rollback', 'uninstall', 'backup', 'version', 'list', 'use', 'help', 'services', 'voice', 'vocab', 'brand', 'join-code', 'menu', 'panel'
 
 # ---------------------------------------------------------------- the shortcut's parts (0.4.7 N15; Install-KriyaOne
 # ShortcutMake puts them together). Plain functions of their inputs, so a test can check what they make.
@@ -255,6 +255,7 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
   start | stop | restart
   logs [-f] [--tail N] the container's log (-f: follow it)
   open                 open the app in the browser
+  https [on|off|status] HTTPS for phones and other devices: on (the saved choice, else Tailscale), off, or what is on
   update [--check]     check ghcr.io for a newer Kriya One, show what changed, then (after asking; --yes: don't
                        ask) pull it and recreate the container with the saved options; the old one is kept for
                        kriya-one rollback. --check: only report. It also updates this command itself.
@@ -321,7 +322,7 @@ function Install-KriyaOne {
     [string]$UseName, [switch]$UseNone, [switch]$Json, [switch]$Short, [string[]]$Rest,
     # vocab import FILE / brand --logo FILE: the file (or '-': this command's stdin) that goes in on the exec's stdin;
     # brand --accent/--display-name: the badge, so the container is recreated; config --host-ports.
-    [string]$InFile, [switch]$Badge, [string]$HostPorts,
+    [string]$InFile, [switch]$Badge, [string]$HostPorts, [string]$HttpsAction,
     # auto|yes|no: Kriya's own files (state, .one, the browser profile) on Docker volumes where Docker's file sharing
     # doesn't enforce file permissions (Docker Desktop), as install.sh --volumes.
     [string]$Volumes
@@ -1904,6 +1905,57 @@ id kriya-browser >/dev/null 2>&1 || chown -R -h agent:agent /dst/tool-data/web-b
       }
       'menu' { Menu; return }
       'panel' { Panel; return }
+      'https' {
+        # HTTPS for phones and other devices, as install.sh's kriya-one https on|off|status (the control app's phone
+        # on/off runs these). on: the saved choice, else Tailscale (tailscale serve here, on this instance's own pair);
+        # a LAN or own-domain choice is the host's Caddy, which reach.sh starts (in WSL) or Settings -> Other devices.
+        NeedInstalled
+        $hp0 = LivePort ([string]$sport)
+        $act = if ($HttpsAction) { $HttpsAction } else { 'status' }
+        $cliArgs = { param([string[]]$x) @('exec', '-u', 'upa', $CName, 'node', '/opt/upa/server/onereach-cli.ts') + $x }
+        if ($act -eq 'status') {
+          Say "$CName (panel on 127.0.0.1:$hp0)"
+          $pl = EngineOut (& $cliArgs @('plan'))
+          if ($pl) { Write-Host $pl }
+          if (HasTs) {
+            $own = OwnPair $hp0
+            if ($null -ne $own) { $th = TsHost; Note "tailscale serve: $(if ($th) { "https://${th}:$own" } else { ":$own" }) -> 127.0.0.1:$hp0 (this instance's)" }
+          }
+          return
+        }
+        $mode = 'off'
+        if ($act -eq 'on') {
+          $pl = EngineOut (& $cliArgs @('plan'))
+          $mode = if ($pl -match '"https":\{"mode":"([a-z]*)"') { $Matches[1] } else { '' }
+          if (-not $mode -or $mode -eq 'off') { $mode = 'tailscale' }
+        }
+        # Whatever was on before goes first: this instance's own serve pair, its Caddy.
+        if ($mode -ne 'tailscale' -and (HasTs)) {
+          $o = OwnPair $hp0
+          if ($null -ne $o) { foreach ($h in $o, ($o + 100)) { if ((Ts @('serve', '--yes', "--https=$h", 'off')).Code -eq 0) { Note "removed tailscale serve :$h (this instance's)" } else { Warn "couldn't remove tailscale serve :$h (tailscale serve --https=$h off)" } } }
+          Remove-Item -Force -LiteralPath (RecFile) -ErrorAction SilentlyContinue
+        }
+        if ($mode -ne 'local' -and $mode -ne 'domain') { $null = Quiet @('rm', '-f', "$CName-caddy") }
+        $u = ''
+        if ($mode -eq 'off') {
+          $null = Eng (& $cliArgs @('set-https', '{"mode":"off"}'))
+          if ($LASTEXITCODE -ne 0) { Die "couldn't save the HTTPS choice" }
+          foreach ($what in 'tailscale', 'caddy') { $ErrorActionPreference = 'Continue'; $null = 'null' | & $script:Engine @(@($script:EnginePrefix) + @('exec', '-i', '-u', 'upa', $CName, 'node', '/opt/upa/server/onereach-cli.ts', 'report', $what)) 2>$null }
+          Say "HTTPS for other devices is off: Kriya One is on http://localhost:$hp0 only."
+        } elseif ($mode -eq 'tailscale') {
+          $null = Eng (& $cliArgs @('set-https', '{"mode":"tailscale"}'))
+          if ($LASTEXITCODE -ne 0) { Die "couldn't save the HTTPS choice" }
+          $u = TsServe $hp0
+          if (-not $u) { Die "HTTPS isn't on yet: see above, then run kriya-one https on$NameOpt again (or Settings -> Other devices)" }
+          Say "Kriya One on your tailnet: $u"
+        } else {
+          Note "HTTPS ($mode) is the host's Caddy: deploy/one/reach.sh starts it (in WSL: sh reach.sh --name $Name https on), or Settings -> Devices -> Other devices."
+          $u = SavedVal $saved 'KRIYA_ONE_HTTPS_URL'
+        }
+        $h = LoadEnv $EnvFile
+        if ($h) { $h.KRIYA_ONE_SHARED_DIR = SharedDirOf $h; $h.KRIYA_ONE_HTTPS = $mode; $h.KRIYA_ONE_HTTPS_URL = $u; SaveEnv $EnvFile $h }
+        return
+      }
       { $_ -in 'services', 'voice', 'vocab', 'join-code' } { Services $Cli $Rest; return }
       'brand' {
         # The badge alone: nothing for the server, only the recreate; with other options, the server first.
@@ -2379,6 +2431,18 @@ function KriyaOne-Cli([string[]]$a) {
     $p.Rest = [string[]]$r
     Install-KriyaOne @p
     return
+  }
+  if ($sub -eq 'https') {
+    # kriya-one https [on|off|status]: the one word is the action, the rest the usual options (--name, --data).
+    $rest = @()
+    for ($i = 1; $i -lt $a.Count; $i++) {
+      $t = $a[$i]
+      if ($t -match '^--?(name|data)$' -and $i + 1 -lt $a.Count) { $rest += @($t, $a[++$i]) }
+      elseif ($t -in 'on', 'off', 'status') { if ($p.ContainsKey('HttpsAction')) { throw 'kriya-one: https takes one of on, off or status' }; $p.HttpsAction = $t }
+      elseif ($t -notmatch '^-') { throw "kriya-one: https on, off or status, not $t" }
+      else { $rest += $t }
+    }
+    $a = @($sub) + $rest
   }
   $map = @{ name = 'Name'; data = 'Data'; memory = 'Memory'; cpus = 'Cpus'; disk = 'Disk'; port = 'Port'; bind = 'Bind'; network = 'Network'; image = 'Image'; tail = 'Tail'; hostports = 'HostPorts'; accent = 'Accent'; displayname = 'DisplayName' }
   $lists = @{ share = 'Share'; addshare = 'AddShare'; removeshare = 'RemoveShare' }

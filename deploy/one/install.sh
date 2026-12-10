@@ -1001,8 +1001,16 @@ engine_ports() {
 }
 # The container that publishes host port $1 (running or stopped), else nothing.
 port_owner() { engine_ports; printf '%s\n' "$_EPORTS" | awk -v p="$1" '{ for (i = 2; i <= NF; i++) if ($i == p) { print $1; exit } }'; }
+# tailscale CLI: KRIYA_TAILSCALE override, PATH, or the macOS App Store Tailscale.app binary.
+find_tailscale() {
+  if [ -n "${KRIYA_TAILSCALE:-}" ]; then echo "$KRIYA_TAILSCALE"
+  elif command -v tailscale >/dev/null 2>&1; then echo tailscale
+  elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then echo /Applications/Tailscale.app/Contents/MacOS/Tailscale
+  elif [ -x "$HOME/Applications/Tailscale.app/Contents/MacOS/Tailscale" ]; then echo "$HOME/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+  else echo tailscale; fi
+}
 # tailscale serve: the HTTPS ports it serves now (one per line), and which local port each proxies ("PORT TARGET").
-ts_json() { command -v "${KRIYA_TAILSCALE:-tailscale}" >/dev/null 2>&1 && "${KRIYA_TAILSCALE:-tailscale}" serve status --json 2>/dev/null | tr -d ' \n\t\r' || true; }
+ts_json() { _ts=$(find_tailscale); command -v "$_ts" >/dev/null 2>&1 && "$_ts" serve status --json 2>/dev/null | tr -d ' \n\t\r' || true; }
 ts_ports() { ts_json | grep -o '[":][0-9]\{1,5\}":{' | tr -cd '0-9\n' | sort -un; }
 ts_targets() { ts_json | grep -o ':[0-9]\{1,5\}":{"Handlers":{"/":{"Proxy":"http://\(127\.0\.0\.1\|localhost\):[0-9]\{1,5\}"' | sed 's/^:\([0-9]*\)".*:\([0-9]*\)"$/\1 \2/'; }
 # free_pair FROM: the first port P from FROM on (to FROM+89) with P and P+100 free here; also free P+10000 and
@@ -1019,10 +1027,62 @@ free_pair() {
   done
   [ -n "$_first" ] && echo "$_first"
 }
-# Why a port is taken, for the message: "nginx (pid 42, listening on 0.0.0.0:8810)", "the container
-# kriya-one-professional" or "another program".
+# Display name of an installed Kriya One (kriya-one.env KRIYA_ONE_DISPLAY_NAME, else data/.one/one.json "name", else
+# container env). Generic "Kriya One" is treated as unset so prompts don't say "'assistant' (Kriya One)".
+instance_display() {
+  _idn=$1 _idd=${2:-$(saved_dir "$1")}
+  _idd=$(expand "${_idd:-$HOME/Kriya}")
+  _idv=""
+  if [ -f "$_idd/$_idn/kriya-one.env" ]; then
+    _idv=$(sed -n 's/^KRIYA_ONE_DISPLAY_NAME=//p' "$_idd/$_idn/kriya-one.env" | head -1)
+  fi
+  if [ -z "$_idv" ] && [ -f "$_idd/$_idn/data/.one/one.json" ]; then
+    _idv=$(tr -d '\n\r' <"$_idd/$_idn/data/.one/one.json" 2>/dev/null | sed -n 's/.*"name" *: *"\([^"]*\)".*/\1/p')
+  fi
+  if [ -z "$_idv" ] && [ -n "${ENGINE:-}" ] && exists "kriya-one-$_idn"; then
+    _idv=$($ENGINE container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "kriya-one-$_idn" 2>/dev/null | sed -n 's/^KRIYA_ONE_DISPLAY_NAME=//p' | head -1 || true)
+  fi
+  # Plain characters only (dev.5 review): one.json is in the data folder, which the assistant can write; a name
+  # printed to the terminal must carry no escape sequences.
+  _idv=$(printf '%s' "$_idv" | tr -cd "A-Za-z0-9 .'&_-" | cut -c1-30)
+  [ -n "$_idv" ] && [ "$_idv" != "Kriya One" ] && printf '%s\n' "$_idv" || true
+}
+# Which existing Kriya One instance (other than $NAME) owns host port $1 (panel or canvas), from containers or saved env.
+kriya_port_owner() {
+  _ko=$(port_owner "$1")
+  case "$_ko" in
+    kriya-one-*)
+      _kn=${_ko#kriya-one-}
+      _kn=${_kn%-old-[0-9]*}
+      echo "$_kn"; return 0 ;;
+  esac
+  for _kn in $(cli_names); do
+    [ "$_kn" != "${NAME:-}" ] || continue
+    _kd=$(saved_dir "$_kn"); _kd=$(expand "${_kd:-$HOME/Kriya}")
+    _kf="$_kd/$_kn/kriya-one.env"
+    [ -f "$_kf" ] || continue
+    _kp=$(sed -n 's/^KRIYA_ONE_PORT=//p' "$_kf" | head -1)
+    _kcp=$(sed -n 's/^KRIYA_ONE_CANVAS_PORT=//p' "$_kf" | head -1)
+    if [ "$_kp" = "$1" ] || [ "$_kcp" = "$1" ]; then echo "$_kn"; return 0; fi
+  done
+  return 1
+}
+# Why a port is taken, for the message: an existing Kriya One (also behind Colima's ssh forward), "nginx (pid 42,
+# listening on 0.0.0.0:8810)", "the container foo" or "another program".
 port_why() {
   _ph=$(port_holder "$1")
+  _ko=$(kriya_port_owner "$1" || true)
+  if [ -n "$_ko" ]; then
+    _kd=$(instance_display "$_ko")
+    _via=""
+    if [ -n "$_ph" ]; then
+      # shellcheck disable=SC2086 # "ADDRESS PROGRAM PID": three words
+      set -- $_ph
+      if [ "$2" != - ]; then _via=", via $2 pid $3 on $1"; else _via=", listening on $1"; fi
+    fi
+    echo "your existing Kriya One '$_ko'${_kd:+ ($_kd)} (container kriya-one-$_ko${_via}; to update it instead, pass --name $_ko)"
+    return 0
+  fi
   if [ -n "$_ph" ]; then
     # shellcheck disable=SC2086 # "ADDRESS PROGRAM PID": three words
     set -- $_ph
@@ -1420,9 +1480,26 @@ wait_ready() {
 # The address other devices use, once known: the HTTPS one (saved by setup_https), else --public-url, else nothing.
 remote_url() { if [ -n "${HTTPS_URL:-}" ]; then echo "$HTTPS_URL"; elif [ -n "${PUBLIC_URL:-}" ]; then echo "$PUBLIC_URL"; fi; }
 
+# Locate reach.sh (KRIYA_ONE_REACH override, next to this script, or downloaded & SHA-256 verified from $DOWNLOAD_BASE).
+reach_script() {
+  if [ -n "${KRIYA_ONE_REACH:-}" ] && [ -f "$KRIYA_ONE_REACH" ]; then
+    echo "$KRIYA_ONE_REACH"; return 0
+  fi
+  # The sibling of install.sh (a checkout, a release folder) or of the kriya-one command only: under `curl | sh` $0 is
+  # the shell and its folder the current one, where a reach.sh must never run unverified (dev.5 review).
+  case "$(basename "$0")" in
+    install.sh|kriya-one) _reach="$(dirname "$0")/reach.sh"; if [ -f "$0" ] && [ -f "$_reach" ]; then echo "$_reach"; return 0; fi ;;
+  esac
+  _rd=$(mktemp -d); _reach="$_rd/reach.sh"
+  curl -fsSL -o "$_reach" "$DOWNLOAD_BASE/reach.sh" && curl -fsSL -o "$_rd/SHA256SUMS" "$DOWNLOAD_BASE/SHA256SUMS" || die "couldn't fetch reach.sh from $DOWNLOAD_BASE"
+  _rs=$(pick "$_rd/SHA256SUMS" '^reach\.sh$')
+  [ -n "$_rs" ] && [ "$(sha256 "$_reach")" = "${_rs%% *}" ] || die "reach.sh doesn't match its checksum in $DOWNLOAD_BASE/SHA256SUMS"
+  echo "$_reach"
+}
 # HTTPS for other devices (Kriya One settings → Other devices does the same later): tailscale serve, or Caddy with a
 # local certificate authority for this machine's LAN address. deploy/one/reach.sh does the host's part.
 setup_https() {
+  _plan="" _rarg=on
   case "$HTTPS" in
     tailscale) _plan='{"mode":"tailscale"}' ;;
     local|local:*)
@@ -1431,21 +1508,19 @@ setup_https() {
       [ -n "$_addr" ] || die "--https local:<this machine's LAN address>"
       echo "$_addr" | grep -Eq '^[A-Za-z0-9.-]+$' || die "--https local:<address>: a name or an IPv4 address"
       _plan="{\"mode\":\"local\",\"host\":\"$_addr\"}" ;;
-    *) die "--https tailscale or local[:<address>] (an own domain is set in Kriya One settings → Other devices)" ;;
+    domain) _plan="" ;;
+    off) _plan='{"mode":"off"}' _rarg=off ;;
+    *) die "--https tailscale, local[:<address>], domain or off (an own domain's token is set in Kriya One settings → Other devices)" ;;
   esac
-  $ENGINE exec -u upa "$CNAME" node /opt/upa/server/onereach-cli.ts set-https "$_plan" >/dev/null || die "couldn't save the HTTPS choice"
-  _reach="$(dirname "$0")/reach.sh"
-  if [ ! -f "$_reach" ]; then
-    _rd=$(mktemp -d); _reach="$_rd/reach.sh"
-    curl -fsSL -o "$_reach" "$DOWNLOAD_BASE/reach.sh" && curl -fsSL -o "$_rd/SHA256SUMS" "$DOWNLOAD_BASE/SHA256SUMS" || die "couldn't fetch reach.sh from $DOWNLOAD_BASE"
-    _rs=$(pick "$_rd/SHA256SUMS" '^reach\.sh$')
-    [ -n "$_rs" ] && [ "$(sha256 "$_reach")" = "${_rs%% *}" ] || die "reach.sh doesn't match its checksum in $DOWNLOAD_BASE/SHA256SUMS"
+  if [ -n "$_plan" ]; then
+    $ENGINE exec -u upa "$CNAME" node /opt/upa/server/onereach-cli.ts set-https "$_plan" >/dev/null || die "couldn't save the HTTPS choice"
   fi
+  _reach=$(reach_script)
   _rout=$(mktemp)
-  if KRIYA_DOCKER="$ENGINE" KRIYA_REACH_OUT="$_rout" sh "$_reach" --name "$NAME" https on; then
-    HTTPS_URL=$(sed -n 's/^url=//p' "$_rout" | tail -1)
+  if KRIYA_DOCKER="$ENGINE" KRIYA_TAILSCALE="$(find_tailscale)" KRIYA_REACH_OUT="$_rout" sh "$_reach" --name "$NAME" https "$_rarg"; then
+    if [ "$_rarg" = off ]; then HTTPS_URL=""; else HTTPS_URL=$(sed -n 's/^url=//p' "$_rout" | tail -1); fi
   else
-    say "HTTPS isn't on yet: see above, then run reach.sh --name $NAME https on"
+    say "HTTPS isn't on yet: see above, then run: curl -fsSL $DOWNLOAD_BASE/install.sh | sh -s -- --name $NAME --https $HTTPS"
   fi
   rm -f "$_rout"
 }
@@ -1454,7 +1529,7 @@ setup_https() {
 # both proxy to its ports. An entry anyone else made is never touched.
 ts_unserve() { # ts_unserve PANEL_PORT
   [ -n "$1" ] || return 0
-  _ts=${KRIYA_TAILSCALE:-tailscale} _rec="$CFGDIR/$NAME.serve"
+  _ts=$(find_tailscale) _rec="$CFGDIR/$NAME.serve"
   command -v "$_ts" >/dev/null 2>&1 || { rm -f "$_rec"; return 0; }
   if [ -f "$_rec" ]; then _h=$(awk -v p="$1" '$1 == p { print $2; exit }' "$_rec"); else _h=$(($1 + 10000)); fi
   if [ -n "$_h" ] && ts_targets | grep -qx "$_h $1" && ts_targets | grep -qx "$((_h + 100)) $(($1 + 100))"; then
@@ -1854,6 +1929,7 @@ kriya-one: manage Kriya One on this machine.   kriya-one <command> [--name NAME]
   logs [-f] [--tail N] the container's log (-f: follow it)
   open                 open the app in the browser (the setup link with its code while setup is pending; it prints
                        the HTTPS address for other devices too)
+  https [on|off|status] turn phone/other-device HTTPS access on (Tailscale by default), off, or show its status
   update [--check]     check ghcr.io for a newer Kriya One; show it and what changed; then, after asking (--yes:
                        don't ask), pull it and recreate the container with the saved options (the old one is kept
                        for kriya-one rollback). --check: only report. It also updates this command itself.
@@ -2331,10 +2407,13 @@ cli() {
   case "$_sub" in services|voice|vocab|brand|join-code) cli_services "$_sub" "$@"; return ;; esac
   KDIR="${KRIYA_DIR:-}" YES="${KRIYA_ONE_YES:-0}" OPEN=1 ACTION=cli ENGINE_SETUP=0 ENGINE_KIND="" TTY=0
   engine_env
-  _follow=0 _tail=200 _check=0 _purge=0 _cfg="" _nosh=0 _shares="" _cm="" _cc="" _cd="" _adds="" _rms="" _list=0 _json=0 _short=0 _hp="" _hpset=0
+  _follow=0 _tail=200 _check=0 _purge=0 _cfg="" _nosh=0 _shares="" _cm="" _cc="" _cd="" _adds="" _rms="" _list=0 _json=0 _short=0 _hp="" _hpset=0 _hact=""
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
     case "$1" in
+      on|off|status)
+        [ "$_sub" = https ] || die "unknown option for kriya-one $_sub: $1 (kriya-one help)"
+        _hact=$1; shift ;;
       --add-share|--remove-share)
         [ "$_sub" = config ] || die "$1 is an option of kriya-one config"
         [ $# -ge 2 ] || die "$1 needs a value"
@@ -2422,6 +2501,23 @@ cli() {
         note "Kriya One \"$NAME\": $(label org.opencontainers.image.version || true) ($($ENGINE container inspect --format '{{.Config.Image}}' "$CNAME"), revision $(label org.opencontainers.image.revision || true))"
       else note "Kriya One \"$NAME\": not installed here"; fi ;;
     status) if [ "$_json" = 1 ]; then cli_status_json; else cli_status; fi ;;
+    https)
+      need_installed
+      _hact=${_hact:-status}
+      case "$_hact" in
+        status)
+          _reach=$(reach_script)
+          KRIYA_DOCKER="$ENGINE" KRIYA_TAILSCALE="$(find_tailscale)" sh "$_reach" --name "$NAME" status ;;
+        on)
+          _cur=$($ENGINE exec -u upa "$CNAME" node /opt/upa/server/onereach-cli.ts plan 2>/dev/null | sed -n 's/.*"https":{"mode":"\([a-z]*\)".*/\1/p' || true)
+          if [ -z "$_cur" ] || [ "$_cur" = off ]; then HTTPS=tailscale; else HTTPS=$_cur; fi
+          setup_https
+          [ ! -f "$ENVFILE" ] || save_env ;;
+        off)
+          HTTPS=off
+          setup_https
+          [ ! -f "$ENVFILE" ] || save_env ;;
+      esac ;;
     backup) cli_backup ;;
     start)
       need_installed
@@ -2822,7 +2918,7 @@ adopt() {
 # ---------------------------------------------------------------- main
 
 main() {
-  NAME="" PORT="" IMAGE="${KRIYA_ONE_IMAGE:-}" OPEN=1 MODEL_URL="" MODEL_NAME="" HTTPS="" YES="${KRIYA_ONE_YES:-0}" MEMORY="" CPUS="" CPUS_SET=""
+  NAME="" NAME_GIVEN=0 PORT="" IMAGE="${KRIYA_ONE_IMAGE:-}" OPEN=1 MODEL_URL="" MODEL_NAME="" HTTPS="" YES="${KRIYA_ONE_YES:-0}" MEMORY="" CPUS="" CPUS_SET=""
   KDIR="${KRIYA_DIR:-}" DISK="" SHARES="" SHARES_SET=0 NETWORK="" BIND="" ACTION=install DESKTOP="" _given=""
   DISPLAY_NAME="" DISPLAY_SET="" ACCENT="" PUBLIC_URL="" SHARED_DIR="" DOCKER_NET="" HTTPS_SAVED="" HTTPS_URL="" SHORTCUT="" VOLUMES=""
   jail_env_init
@@ -2839,7 +2935,7 @@ main() {
           --public-url) PUBLIC_URL=$(check_public_url "$2") || die "$PUBLIC_URL" ;;
           --model-url) MODEL_URL=$(check_model_url "$2") || die "$MODEL_URL" ;;
           --model) MODEL_NAME=$(check_model_name "$2") || die "$MODEL_NAME" ;;
-          --name) NAME="$2" ;;
+          --name) NAME="$2" NAME_GIVEN=1 ;;
           --port) PORT="$2" ;;
           --image) IMAGE="$2" ;;
           --memory) MEMORY="$2" ;;
@@ -2902,6 +2998,28 @@ main() {
   if [ "$ACTION" = install ]; then
     [ -n "$KDIR" ] || KDIR=$(saved_dir "$NAME")
     _rk=$(expand "${KDIR:-$HOME/Kriya}")
+    # OD1: the instance-name trap — an unknown --name while exactly one Kriya One exists here (e.g. the user typed
+    # the display name shown in the top bar instead of the container's --name). Ask before starting a second install.
+    if [ ! -f "$_rk/$NAME/kriya-one.env" ] && ! exists "$CNAME" && [ "$NAME_GIVEN" = 1 ]; then
+      _here=$(cli_names | tr '\n' ' ' | sed 's/ $//')
+      if [ -n "$_here" ] && [ "$(printf '%s\n' "$_here" | wc -w)" -eq 1 ] && [ "$_here" != "$NAME" ]; then
+        _od=$(saved_dir "$_here")
+        _odisp=$(instance_display "$_here" "$_od")
+        _olabel="'$_here'${_odisp:+ ($_odisp)}"
+        if [ "$TTY" = 1 ]; then
+          # Enter means yes only when --name is the existing one's display name (the trap this is for); for any other
+          # name it means no, so a second assistant's options never land on the existing one (dev.5 review).
+          _odef=n
+          [ -z "$_odisp" ] || [ "$(printf '%s' "$_odisp" | tr '[:upper:]' '[:lower:]')" != "$NAME" ] || _odef=y
+          if yesno "No Kriya One named '$NAME' here. Did you mean your existing Kriya One $_olabel? (y/n)" $_odef; then
+            NAME=$_here CNAME="kriya-one-$NAME" KDIR=$_od
+            _rk=$(expand "${KDIR:-$HOME/Kriya}")
+          fi
+        elif [ "$YES" != 1 ] && [ -n "$_odisp" ] && [ "$(echo "$_odisp" | tr '[:upper:]' '[:lower:]')" = "$NAME" ]; then
+          warn "No Kriya One named '$NAME' here, but $_olabel exists: use --name $_here to update it instead of installing a second one"
+        fi
+      fi
+    fi
     if [ -f "$_rk/$NAME/kriya-one.env" ]; then
       REINSTALL=1 ACTION=upgrade TTY=0 KDIR=$_rk
     elif exists "$CNAME"; then
@@ -2996,7 +3114,8 @@ main() {
     _dp=8810
     if port_taken 8810 || port_taken 8910; then
       _dp=$(free_pair 8810) || _dp=$(free_pair 8900) || die "no free pair of ports in 8810-8989 (and +100): choose one with --port"
-      note "port 8810/8910 is taken (by $(port_why 8810)): this one uses $_dp (canvas $((_dp + 100))); --port P chooses another"
+      _tp=8810; port_taken 8810 || _tp=8910
+      note "port 8810/8910 is taken (by $(port_why "$_tp")): this one uses $_dp (canvas $((_dp + 100))); --port P chooses another"
     fi
     ask_valid PORT check_port "Port for the panel (its canvas uses port + 100)" "$_dp"
   else PORT=$(check_port "$PORT") || die "$PORT"; fi
@@ -3130,7 +3249,7 @@ main() {
 # kriya-one <subcommand> (or, installed as kriya-one, no arguments or --help): the command; anything else installs.
 entry() {
   case "${1:-}" in
-    start|stop|restart|status|logs|open|update|config|rollback|uninstall|backup|version|list|use|services|voice|vocab|brand|join-code|menu|panel|help) cli "$@" ;;
+    start|stop|restart|status|logs|open|https|update|config|rollback|uninstall|backup|version|list|use|services|voice|vocab|brand|join-code|menu|panel|help) cli "$@" ;;
     adopt) shift; main --adopt "$@" ;;
     install) shift; main "$@" ;;
     ""|-h|--help) if [ "$(basename "$0")" = kriya-one ]; then cli_usage; else main "$@"; fi ;;

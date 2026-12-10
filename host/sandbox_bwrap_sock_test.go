@@ -2,10 +2,11 @@
 
 package main
 
-// The bubblewrap command line on a machine with Docker: the socket blocked at its real path only, once, never through
-// the /var/run → /run link (0.4.12: "bwrap: Can't create file at /var/run/docker.sock: No such file or directory"
-// stopped every job on a bwrap machine with Docker); the guard's proxy socket not on the machine's /run; merged-/usr
-// links put back in a guarded sandbox. sandbox_bwrap_linux_test.go runs it live.
+// The bubblewrap command line with a blocked socket reached through /var/run → /run (an agent's socket, a key file;
+// until 9 Dec 2026 Docker's, which is open now): blocked at its real path only, once, never through the link (0.4.12:
+// "bwrap: Can't create file at /var/run/docker.sock: No such file or directory" stopped every job on a bwrap machine
+// with Docker); Docker's socket bound at its real path; merged-/usr links put back in a guarded sandbox.
+// sandbox_bwrap_linux_test.go runs it live.
 
 import (
 	"net"
@@ -96,13 +97,12 @@ func TestGuardBwrapDockerSockArgs(t *testing.T) {
 		pl     guardPlan
 		masked bool
 	}{
-		{"allow-all", guardPlan{AllowAll: true, Network: "model", Sock: "/x/hw.guard.sock"}, true},
-		{"allow-all, network full", guardPlan{AllowAll: true, Network: "full"}, true},
+		{"allow-all", guardPlan{AllowAll: true}, true},
 		// Guarded: the socket's folders aren't bound, so it isn't there at all; nothing to cover.
-		{"guarded", guardPlan{Network: "model", RO: []string{"/usr"}}, false},
+		{"guarded", guardPlan{RO: []string{"/usr"}}, false},
 		// Guarded, the owner allowed the folder that holds the link (/var), or the real one (/run): covered.
-		{"guarded, /var allowed", guardPlan{Network: "off", RO: []string{filepath.Join(d, "var")}}, true},
-		{"guarded, /run allowed", guardPlan{Network: "off", RO: []string{filepath.Join(d, "run")}}, true},
+		{"guarded, /var allowed", guardPlan{RO: []string{filepath.Join(d, "var")}}, true},
+		{"guarded, /run allowed", guardPlan{RO: []string{filepath.Join(d, "run")}}, true},
 	} {
 		pl := tc.pl
 		pl.Blocked, pl.Home, pl.Tmp = blocked, "/nonexistent-home", "/tmp"
@@ -121,22 +121,19 @@ func TestGuardBwrapDockerSockArgs(t *testing.T) {
 		if strings.Contains(js, varSock) {
 			t.Errorf("%s: %s in the args:\n%s", tc.name, varSock, js)
 		}
-		if strings.Contains(js, "/run/kriya-guard.sock") {
-			t.Errorf("%s: the proxy socket on the machine's /run:\n%s", tc.name, js)
-		}
 	}
-	// Docker approved (HS1b): the socket not blocked (withoutDocker), bound at its real path, DOCKER_HOST at it.
-	pl := guardPlan{AllowAll: true, Network: "model", Docker: true, DockerSock: runSock, Home: "/nonexistent-home", Tmp: "/tmp"}
+	// Docker (open since 9 Dec 2026): the socket not blocked, bound at its real path, DOCKER_HOST at it.
+	pl := guardPlan{AllowAll: true, Docker: true, DockerSock: runSock, Home: "/nonexistent-home", Tmp: "/tmp"}
 	a := bwrapArgs(&pl, []string{"sh"}, 3)
 	js := strings.Join(a, " ")
 	if count(a, "--bind", runSock, runSock) != 1 || count(a, "--setenv", "DOCKER_HOST", "unix://"+runSock) != 1 || count(a, "--ro-bind", "/dev/null", runSock) != 0 {
-		t.Errorf("docker approved:\n%s", js)
+		t.Errorf("docker:\n%s", js)
 	}
 }
 
 func TestGuardBwrapNoDockerSock(t *testing.T) {
 	_, runSock, varSock := sockTree(t, false)
-	pl := guardPlan{AllowAll: true, Network: "model", Blocked: withReal([]string{varSock, runSock}), Home: "/nonexistent-home", Tmp: "/tmp"}
+	pl := guardPlan{AllowAll: true, Blocked: withReal([]string{varSock, runSock}), Home: "/nonexistent-home", Tmp: "/tmp"}
 	js := strings.Join(bwrapArgs(&pl, []string{"sh"}, 3), " ")
 	if strings.Contains(js, "docker.sock") {
 		t.Errorf("no socket here, still in the args:\n%s", js)
@@ -153,7 +150,7 @@ func TestGuardBwrapBlockedDirViaLink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(d, "data"), filepath.Join(d, "link")); err != nil {
 		t.Fatal(err)
 	}
-	pl := guardPlan{AllowAll: true, Network: "full", Blocked: withReal([]string{filepath.Join(d, "link", "ssh")}), Home: "/nonexistent-home", Tmp: "/tmp"}
+	pl := guardPlan{AllowAll: true, Blocked: withReal([]string{filepath.Join(d, "link", "ssh")}), Home: "/nonexistent-home", Tmp: "/tmp"}
 	a := bwrapArgs(&pl, []string{"sh"}, 3)
 	if count(a, "--perms", "0000", "--tmpfs", realSSH) != 1 || strings.Contains(strings.Join(a, " "), filepath.Join(d, "link")) {
 		t.Errorf("blocked folder via a link:\n%s", strings.Join(a, " "))
@@ -175,7 +172,7 @@ func TestGuardBwrapRootLinks(t *testing.T) {
 		}
 	}
 	bin, lib, usr, sec := filepath.Join(d, "bin"), filepath.Join(d, "lib"), filepath.Join(d, "usr"), filepath.Join(d, "sec")
-	pl := guardPlan{Network: "off", RO: []string{usr, bin, lib, sec}, Blocked: []string{filepath.Join(d, "secret")}, Home: "/nonexistent-home", Tmp: "/tmp"}
+	pl := guardPlan{RO: []string{usr, bin, lib, sec}, Blocked: []string{filepath.Join(d, "secret")}, Home: "/nonexistent-home", Tmp: "/tmp"}
 	a := bwrapArgs(&pl, []string{"sh"}, 3)
 	js := strings.Join(a, " ")
 	if count(a, "--symlink", "usr/bin", bin) != 1 || count(a, "--symlink", "usr/lib", lib) != 1 {

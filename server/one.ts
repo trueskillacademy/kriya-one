@@ -23,8 +23,11 @@ import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
 import * as onePhones from './onephones.ts';
+import * as coach from './coach.ts';
 import * as oneSkills from './oneskills.ts';
+import * as publish from './publish.ts';
 import * as telegram from './telegram.ts';
+import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
 import { NEVER_PASSED } from './safeenv.ts';
@@ -406,14 +409,21 @@ export function init() {
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
   onePhones.init({ read: readOwn, write: writeOwn });
+  // Settings → Meeting Coach (coach.ts, MC1): paired Macs in .one/coach.json, packs and sessions in .one/coach/.
+  coach.init({ read: readOwn, write: writeOwn, dir }, { displayName: () => ((process.env.KRIYA_ONE_DISPLAY_NAME ?? '').trim() ? `Kriya One · ${process.env.KRIYA_ONE_DISPLAY_NAME!.trim().slice(0, 30)}` : 'Kriya One') });
   // Settings → Devices → Telegram (telegram.ts): the bot token and the paired chat in .one/telegram.json; polls if on.
   telegram.init({ read: readOwn, write: writeOwn });
+  // Settings → Accounts → GitHub (githubaccount.ts, GH1/GH2): GitHub CLI's sign-in in .one/gh (GH_CONFIG_DIR, 0700),
+  // who is signed in in .one/github.json; never a token in a view.
+  githubAccount.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }), ghDir: path.join(dir(), 'gh') });
   config.password = st.cookieKey;
   process.env.UPA_SECRETS_FILE = file('secrets.json');
   process.env.UPA_BUSINESS_BRAND_DIR = path.join(dir(), 'brand');
   applyName();
   hooks.init({ read: readOwn, write: writeOwn });
   oneSkills.init({ read: readOwn, write: writeOwn });
+  // PUB1 ("Put it online", publish.ts): Firebase & GCP sign-in (server-only in .one/publish*), tier wizard, deployed sites.
+  publish.init({ read: readOwn, write: writeOwn, dir });
   https.init({ read: readOwn, write: writeOwn, dir });
   codetools.init({ read: readOwn, write: writeOwn });
   filesearch.init({ read: readOwn, write: writeOwn });
@@ -424,9 +434,6 @@ export function init() {
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
   oneServices.init({ read: readOwn, write: writeOwn, effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: fwRestart, closed: (u) => inContainer() && !covered(firewallFor([u]), bootFirewall()), oldVoice: () => state().voice, speechUnused: () => speechUnused() });
-  // JAIL-NET: the command jail lets commands reach the enabled services and the user's extra hosts (jailnet.ts).
-  jailnet.init({ read: readOwn, write: writeOwn, services: oneServices.list });
-  oneServices.onChange(() => jailnet.refresh());
   oneModels.init({ read: readOwn, write: writeOwn });
   // Settings → Engines (0.4.5): the engines signed in here, the machines' engines, workers' defaults per kind of task.
   engineRegistry.init({ read: readOwn, write: writeOwn, models: (id) => engineModels(id) });
@@ -1227,7 +1234,9 @@ async function view() {
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
+    coach: coach.summary(),
     telegram: telegram.view(),
+    github: githubAccount.view(),
     https: https.view(),
     services: oneServices.view(),
     models: oneModels.view(),
@@ -1236,6 +1245,7 @@ async function view() {
     hooks: { mode: hc.mode, url: hc.url, base: hooks.publicBase(hc, report), local: `${local}/hooks`, funnel: report.funnel ?? null },
     container: inContainer(),
     skills: oneSkills.view(),
+    publish: publish.summary(),
     network: oneNetwork.view(),
     oneVersion: oneVersion.version(),
     shares: oneVersion.shares().length,
@@ -1561,14 +1571,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         throw new OneError((e as Error).message);
       }
     }
-    // JAIL-NET: Settings → Security & logins → Command jail → Extra hosts commands may reach (the user's own field).
-    if (p === '/api/one/jail/hosts' && method === 'POST') {
-      try {
-        return jailnet.setExtraHosts((await ctx.readJson(req)).hosts), ctx.json(res, 200, { jailNet: jailnet.view() }), true;
-      } catch (e) {
-        throw new OneError((e as Error).message);
-      }
-    }
     if (p === '/api/one/secrets' && method === 'DELETE') return deleteSecret((await ctx.readJson(req)).name), ctx.json(res, 200, { ok: true }), true;
     // The browser vault and one-time codes (onevault.ts): values go in, never come back out.
     if (p.startsWith('/api/one/vault') || p === '/api/one/otp') {
@@ -1610,7 +1612,20 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const pm = p.match(/^\/api\/one\/phones\/(d[a-f0-9]{4,16})(?:\/(agent-mode))?$/);
     if (pm && !pm[2] && method === 'DELETE') return ctx.json(res, 200, onePhones.revoke(pm[1]!)), true;
     if (pm && pm[2] === 'agent-mode' && method === 'POST') return ctx.json(res, 200, onePhones.setAgentMode(pm[1]!, (await ctx.readJson(req)).on === true)), true;
+    // Settings → Devices → Meeting Coach (coach.ts): the pairing code, the Macs, context packs, sessions, retention.
+    if (await coach.settingsRoute(req, res, p, method, ctx)) return true;
     // Settings → Devices → Telegram (telegram.ts): the token, pairing, on/off, Test. The token is never sent back.
+    // Settings → Accounts → GitHub (githubaccount.ts, GH1): sign in with a link and a code, Cancel, Sign out. No token is
+    // ever sent back: the view has the account, its repositories and when it runs out.
+    // GH2: GitHub CLI's own sign-in by default; "import" takes the Developer terminal's `gh auth login` on a click; "org"
+    // sets (or clears) an organisation's own GitHub App.
+    if (p === '/api/one/accounts/github' && method === 'GET') return await githubAccount.probeTerminal(), ctx.json(res, 200, githubAccount.view()), true;
+    const ghm = p.match(/^\/api\/one\/accounts\/github\/(start|cancel|signout|import|org)$/);
+    if (ghm && method === 'POST') {
+      const b = ghm[1] === 'start' || ghm[1] === 'org' ? ((await ctx.readJson(req).catch(() => ({}))) ?? {}) : {};
+      const out = ghm[1] === 'start' ? await githubAccount.start({ workflow: b.workflow === true }) : ghm[1] === 'cancel' ? githubAccount.cancel() : ghm[1] === 'import' ? await githubAccount.importTerminal() : ghm[1] === 'org' ? githubAccount.setOrgApp(b) : await githubAccount.signOut();
+      return ctx.json(res, 200, out), true;
+    }
     if (p === '/api/one/telegram' && method === 'GET') return ctx.json(res, 200, telegram.view()), true;
     if (p === '/api/one/telegram' && method === 'DELETE') return ctx.json(res, 200, telegram.disconnect()), true;
     if (p === '/api/one/telegram/token' && method === 'POST') return ctx.json(res, 200, await telegram.connect((await ctx.readJson(req)).token)), true;
@@ -1624,6 +1639,18 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         await https.save(await ctx.readJson(req));
         applyHttps();
         return ctx.json(res, 200, await view()), true;
+      } catch (e) {
+        if (e instanceof https.HttpsError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+    }
+    if (p === '/api/one/https/phone' && method === 'POST') {
+      try {
+        const b = await ctx.readJson(req);
+        const action = b?.action === 'off' ? 'off' : b?.action === 'check' ? 'check' : 'on';
+        const result = await https.phoneAccess(action, { machineId: typeof b?.machineId === 'string' ? b.machineId : undefined });
+        applyHttps();
+        return ctx.json(res, 200, { result, state: await view() }), true;
       } catch (e) {
         if (e instanceof https.HttpsError) throw new OneError(e.message, e.status);
         throw e;
@@ -1670,9 +1697,13 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/machines/settings' && method === 'POST') return ctx.json(res, 200, await oneHosts.setSettings(await ctx.readJson(req))), true;
     const mm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/(remove|rename)$/);
     if (mm && method === 'POST') return ctx.json(res, 200, mm[2] === 'remove' ? await oneHosts.remove(mm[1]!) : await oneHosts.rename(mm[1]!, (await ctx.readJson(req)).label)), true;
-    // EN1: Install / Uninstall a harness on a machine (onehosts.ts harness, host/harness.go).
+    // EN1, EN2: Install / Uninstall a harness on a machine (onehosts.ts harness, host/harness.go).
     const hh = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/harness$/);
     if (hh && method === 'POST') return ctx.json(res, 200, await oneHosts.harness(hh[1]!, await ctx.readJson(req))), true;
+    // EN3: Headless engine sign-in on a machine (onehosts.ts signinStatus / signinAct, host/signin.go).
+    const ms = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/signin\/([a-z0-9-]+)(?:\/(start|code|cancel))?$/);
+    if (ms && !ms[3] && method === 'GET') return ctx.json(res, 200, await oneHosts.signinStatus(ms[1]!, ms[2]!)), true;
+    if (ms && ms[3] && method === 'POST') return ctx.json(res, 200, await oneHosts.signinAct(ms[1]!, ms[2]!, ms[3] as 'start' | 'code' | 'cancel', await ctx.readJson(req))), true;
     // HS1: the guard's settings for host workers on a machine (onehosts.ts guard, hosts/guard.ts).
     const gm = p.match(/^\/api\/one\/machines\/([a-z0-9-]{1,32})\/guard$/);
     if (gm && method === 'POST') return ctx.json(res, 200, await oneHosts.guard(gm[1]!, await ctx.readJson(req))), true;
@@ -1705,13 +1736,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/models')) { const r = await oneModels.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/oss')) { const r = await ossEngines.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/skills')) { const r = await oneSkills.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/accounts/firebase') || p.startsWith('/api/one/publish')) { const r = await publish.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/codetools')) { const r = await codetools.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/files')) { const r = await filesearch.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/network')) { const r = await oneNetwork.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }

@@ -2,13 +2,17 @@
 // #settings/<category>/<card>). The one module that imports every card.
 import { M, S } from './state.js';
 import { appearanceCard } from './cards/appearance.js';
+import { engineAccountsCard, githubCard } from './cards/accounts.js';
 import { brandCard } from './cards/brand.js';
+import { coachCard, coachPacksCard } from './cards/coach.js';
 import { themeOf } from '../themeprefs.js';
 import { codeGraphSavingsCard, codeToolsCard, fileSearchCard } from './cards/codetools.js';
 import { vscodeBridgeCard } from './cards/vscodebridge.js';
+import { devTermCard } from './cards/devterm.js';
 import { desktopCard, thisDeviceCard } from './cards/desktop.js';
 import { engineOf } from './cards/engine.js';
 import { enginesCard } from './cards/engines.js';
+import { firebaseCard } from './cards/firebase.js';
 import { httpsCard } from './cards/https.js';
 import { machinesCard } from './cards/machines.js';
 import { networkCard } from './cards/network.js';
@@ -79,7 +83,7 @@ export const SECTIONS = [
     hint: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), S.telegram?.owner && S.telegram.on ? 'Telegram' : null, M ? plural(M.machines.length, 'machine') : null, `HTTPS ${S.https.mode === 'off' ? 'off' : 'on'}`].filter(Boolean).join(' · '),
     cards: [
       // UI1 (0.4.12): one column, Machines and network first, then Telegram, Phone, Desktop and clicker, This device.
-      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before guard sandbox folders network allow everything unguarded harnesses install engines update remove', make: machinesCard },
+      { key: 'machines', group: 'Machines and network', title: 'Machines', words: 'kriya host computer pc gpu docker join code host workers ask before guard sandbox folders home key files docker allow everything unguarded harnesses install engines update remove', make: machinesCard },
       { key: 'https', group: 'Machines and network', title: 'Open Kriya from other devices', words: 'other devices https phone another computer reach remote access only this computer tailscale certificate caddy domain cloudflare lets encrypt network lan trust', make: httpsCard },
       { key: 'network', group: 'Machines and network', title: 'Network', words: 'lan local network host machine ports firewall bridge host mode reach probe test ollama localhost disk cap space', make: networkCard,
         also: [{ key: 'net-probe', title: 'Can Kriya reach…?', words: 'test connection ping port reachable' }, { key: 'disk', title: 'Disk soft cap', words: 'disk space full storage cap limit' }] },
@@ -91,11 +95,34 @@ export const SECTIONS = [
     ],
   },
   {
+    // MC1: the Meeting Coach app on a Mac (server/coach.ts): pairing, sessions, context packs.
+    id: 'coach', icon: 'message-circle', name: 'Meeting Coach', summary: 'Short, in-the-moment nudges for a therapist in session, from the Meeting Coach app on a Mac.',
+    hint: () => S.coach ? [plural(S.coach.devices, 'Mac'), plural(S.coach.packs, 'context pack')].join(' · ') : 'Pair a Mac',
+    cards: [
+      { key: 'coach', title: 'Meeting Coach', words: 'meeting coach therapist therapy session nudges mac macbook pair pairing code sessions note retention transcript de-identified revoke', make: coachCard },
+      { key: 'coach-packs', title: 'Context packs', words: 'context pack techniques documents pdf markdown socratic questioning reflective listening grounding coach', make: coachPacksCard },
+    ],
+  },
+  {
+    // GH1 (0.4.17): the accounts Kriya signs in to with a link and a code: GitHub, Firebase / Google Cloud (PUB1),
+    // and (dev.5, EN3) the AI engines on each joined machine.
+    id: 'accounts', icon: 'user', name: 'Accounts', summary: 'Sign in to GitHub, Firebase / Google Cloud, and the AI engines on your machines.',
+    hint: () => [
+      S.github?.account ? `GitHub: @${S.github.account.login}${S.github.state === 'expired' ? ' (sign in again)' : ''}` : 'GitHub: not signed in',
+      S.publish?.account ? `Firebase: ${S.publish.account}` : null,
+    ].filter(Boolean).join(' · '),
+    cards: [
+      { key: 'github', title: 'GitHub', words: 'github git push gh pull request repository repositories repo sign in login device code link account token oauth app accounts', make: githubCard },
+      { key: 'firebase', title: 'Firebase / Google Cloud', words: 'firebase google cloud gcp hosting firestore sign in login code link account service account publish accounts', make: firebaseCard },
+      { key: 'engine-accounts', title: 'AI engines on your machines', words: 'engine engines claude code codex antigravity agy sign in login account accounts machine machines kriya host oauth device code', make: engineAccountsCard },
+    ],
+  },
+  {
     id: 'security', icon: 'shield-check', name: 'Security & logins', summary: 'Your password, secrets for tools, the vault and one-time codes.',
     hint: () => `Password set · ${plural(S.secrets.length, 'secret')} · ${jailState(S.jail).label}`,
     cards: [
       { key: 'password', title: 'Password', words: 'sign in change password login', make: passwordChange },
-      { key: 'jail', title: 'Command jail', words: 'jail sandbox landlock commands npm install security credentials canary network allow-list', make: jailCard },
+      { key: 'jail', title: 'Command jail', words: 'jail sandbox landlock commands npm install security credentials canary network website internet', make: jailCard },
       { key: 'secrets', title: 'Secrets', words: 'token api key gh_token environment env shell', make: secretsCard },
       { key: 'vault', title: 'Vault', words: 'logins passwords browser fill confidential details recent uses', make: vaultCard },
       { key: 'codes', title: 'One-time codes', words: 'otp authenticator 2-step two-factor totp email sms verification link', make: otpCard },
@@ -111,12 +138,13 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, Web DevTools, gortex), searching your files by meaning, and what the assistant may do in VS Code.',
+    id: 'code', icon: 'search', name: 'Code & files', summary: 'Code tools for the assistant and its workers (Graphviz, Web DevTools, gortex), searching your files by meaning, what the assistant may do in VS Code, and your own terminal.',
     hint: () => [`gortex ${S.codetools?.gortex ? 'on' : 'off'}`, `File search ${S.files?.on ? `on${S.files.files !== null && S.files.files !== undefined ? ` · ${plural(S.files.files, 'file')}` : ''}` : 'off'}`].join(' · '),
     cards: [
       { key: 'codetools', title: 'Code tools', words: 'gortex graphviz dot diagram knowledge graph code intelligence mcp symbols callers repo track tokens devtools chrome lighthouse performance trace lcp cls console network web app test browser', make: codeToolsCard },
       { key: 'filesearch', title: 'File search', words: 'semantic search files index embedding embeddinggemma gemma vector folders shared reindex pdf docx', make: fileSearchCard },
       { key: 'vscode', title: 'VS Code', words: 'vscode code-server editor debugger terminal type keystrokes commands code_run assistant', make: vscodeBridgeCard },
+      { key: 'devterm', title: 'Developer terminal', words: 'terminal shell console bash command line apt install sudo gh gcloud aws docker developer power user jail', make: devTermCard },
     ],
   },
   {

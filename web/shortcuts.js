@@ -22,6 +22,7 @@
 //     most, with "Don't show again"; never on a phone or a touch screen. One take counts once.
 import * as SM from './shortcuts-map.js';
 import { setKeyboardHook, clickerKeysAnnounce, clickerTakesKey, isClickerKeyboardKey } from './clicker.js';
+import { activeTarget, exitKeyCapture, isKeyCaptureExit, keyCaptured } from './keycapture.js';
 import { panelShown } from './onscreen.js';
 import { panelFetch, trusted } from './panelauth.js';
 import { onVoice, voice } from './voice.js';
@@ -98,13 +99,8 @@ export function setRecorder(f) {
   recorder = f;
 }
 
-function focused() {
-  let a = document.activeElement;
-  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
-  return a;
-}
 function typing() {
-  const a = focused();
+  const a = activeTarget();
   if (!a) return false;
   return a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(a.type));
 }
@@ -112,9 +108,10 @@ const covered = () => !!document.querySelector('dialog[open], .lp-menu');
 
 /** What has the focus, for a focus-navigation key (shortcuts-map.js focusKeyOk): 'page', 'chrome', 'composer', …. */
 export function focusPlace() {
-  const a = focused();
+  const a = activeTarget();
   if (document.querySelector('dialog[open]')) return 'dialog';
   if (document.querySelector('.lp-menu')) return 'menu';
+  if (keyCaptured()) return 'capture';
   if (!a || a === document.body || a === document.documentElement) return 'page';
   if (a.tagName === 'IFRAME' || a.tagName === 'OBJECT' || a.tagName === 'EMBED') return 'frame';
   if (a.closest?.('#composer')) return typing() && a.id !== 'input' ? 'text' : 'composer';
@@ -133,6 +130,17 @@ function handle(e, fromCanvas = false) {
     e.stopImmediatePropagation?.();
     if (!e.repeat) recorder(e);
     return true;
+  }
+  // Key-capturing surfaces (Terminal, Agent console, VS Code, [data-kriya-keys="capture"]) own every key, except
+  // Ctrl + Shift + Esc which hands focus and shortcuts back to Kriya.
+  if (!fromCanvas && keyCaptured(e.target)) {
+    if (isKeyCaptureExit(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation?.();
+      if (!e.repeat) exitKeyCapture(e.target);
+      return true;
+    }
+    return false;
   }
   const action = SM.actionFor(map, e);
   if (!action) {

@@ -69,6 +69,28 @@ RUN set -e; \
     [ "$(modern-web-guidance --version)" = "${MWG_VERSION}" ]; \
     modern-web-guidance search "light dismiss dialog" | grep -q '"id"'
 
+# Firebase CLI (firebase-tools, MIT; Settings → Accounts → Firebase / Google Cloud link+code sign-in and local Hosting
+# emulator dry-runs: server/publishfirebase.ts, docs/kriya-one/PUBLISHING.md). Installed as root into /usr/local so
+# `/usr/local/bin/firebase` and its realpath are root-owned and not writable by `agent` (dev.6 P1: the server runs as
+# `upa` with CAP_DAC_READ_SEARCH and refuses any firebase binary the assistant can write). Pinned by tarball sha512
+# (`npm view firebase-tools@<version> dist.integrity | cut -d- -f2 | base64 -d | xxd -p -c 256`), installed with
+# --ignore-scripts, and its bundled tar 7.x replaced with sha512-pinned tar 8.1.5 via docker/vscode/deps.mjs (SEC2).
+# Keep FIREBASE_TOOLS_VERSION equal to server/publishfirebase.ts (test/publish-security.test.ts checks).
+ARG FIREBASE_TOOLS_VERSION=15.38.1
+ARG FIREBASE_TOOLS_SHA512=51d3f8c7f5df5529402687832b2dd17589c9105d44fd7a426f31f681f018a13edb706978261e4f2eac226d41665ff40b97c53e925b3f7a1e17b435c171cf92cd
+RUN set -e; \
+    curl -fsSL -o /tmp/firebase-tools.tgz "https://registry.npmjs.org/firebase-tools/-/firebase-tools-${FIREBASE_TOOLS_VERSION}.tgz"; \
+    echo "${FIREBASE_TOOLS_SHA512}  /tmp/firebase-tools.tgz" | sha512sum -c --quiet -; \
+    NPM_CONFIG_PREFIX=/usr/local npm install -g --no-audit --no-fund --ignore-scripts /tmp/firebase-tools.tgz; \
+    npm cache clean --force; rm -rf /root/.npm /tmp/firebase-tools.tgz; \
+    node /opt/upa/docker/vscode/deps.mjs patch /usr/local/lib/node_modules/firebase-tools; \
+    node /opt/upa/docker/vscode/deps.mjs check /usr/local/lib/node_modules/firebase-tools; \
+    chown -hR root:root /usr/local/bin/firebase /usr/local/lib/node_modules/firebase-tools; \
+    chmod -R go-w /usr/local/lib/node_modules/firebase-tools; \
+    [ "$(HOME=/tmp/fb-check FIREBASE_SKIP_UPDATE_CHECK=1 NO_COLOR=1 /usr/local/bin/firebase --version)" = "${FIREBASE_TOOLS_VERSION}" ]; \
+    rm -rf /tmp/fb-check; \
+    du -sh /usr/local/lib/node_modules/firebase-tools
+
 # Code & files (server/onecodetools.ts, server/onefilesearch.ts): Graphviz, so the assistant draws diagrams with `dot`
 # (Settings → Code & files → "Diagrams with Graphviz"), and pdftotext (poppler-utils), so file search indexes PDFs.
 # Runtime apt isn't possible (the server isn't root after start). gortex is not here: it is downloaded, pinned and
@@ -127,6 +149,19 @@ RUN set -e; \
     grep -qx /opt/upa/jail/bin/bash /etc/shells || echo /opt/upa/jail/bin/bash >> /etc/shells; \
     usermod -s /opt/upa/jail/bin/bash agent; \
     /opt/upa/jail/kriya-jail status
+# GH1 · Settings → Accounts → GitHub (jail/gitcred.go, docs/kriya-one/GITHUB.md): git asks Kriya's sign-in first for
+# https://github.com (git-credential-kriya: the jail's parent checks it is git's https transport asking, then asks the
+# server), then gh's helper as before (a GH_TOKEN the user passed to commands). /usr/local/bin/gh (before /usr/bin in
+# PATH) gives gh's API commands the same sign-in; outside a session's command it is the real gh, untouched.
+RUN set -e; \
+    ln -sfn ../kriya-jail /opt/upa/jail/bin/git-credential-kriya; \
+    ln -sfn /opt/upa/jail/kriya-jail /usr/local/bin/gh; \
+    git config --system --unset-all credential.https://github.com.helper || true; \
+    git config --system credential.https://github.com.helper ''; \
+    git config --system --add credential.https://github.com.helper /opt/upa/jail/bin/git-credential-kriya; \
+    git config --system --add credential.https://github.com.helper '!/usr/bin/gh auth git-credential'; \
+    test -x /usr/lib/git-core/git-remote-http; \
+    [ "$(git config --system --get-all credential.https://github.com.helper | sed -n 2p)" = /opt/upa/jail/bin/git-credential-kriya ]
 
 # R23: the steps above ran npm and codex as root with HOME=/home/agent, leaving root-owned ~/.npm and ~/.codex in the
 # image's home (npm then fails in a container started without a /home/agent volume). The home is agent's.
@@ -141,6 +176,7 @@ LABEL org.opencontainers.image.title="Kriya One" \
       one.kriya.codex="${CODEX_VERSION}" \
       one.kriya.agy-on-first-use="${AGY_VERSION}" \
       one.kriya.mwg="${MWG_VERSION}" \
+      one.kriya.firebase-tools="${FIREBASE_TOOLS_VERSION}" \
       one.kriya.code-server="${CODE_SERVER_VERSION}"
 # The panel on 7800, its canvas origin on 7900 (publish them as 8810 and 8910: the panel finds the canvas at its own
 # port + 100). /agent and /home/agent are the assistant's (~/Kriya/<name>/data and home), /shared is ~/Kriya/shared.
@@ -156,6 +192,7 @@ ENV KRIYA_MODE=one \
     UPA_FILE_ROOTS=/shared \
     UPA_ADD_DIRS=/shared \
     UPA_CODEX_BIN=/usr/local/bin/codex \
+    UPA_FIREBASE_BIN=/usr/local/bin/firebase \
     AGY_CLI_DISABLE_AUTO_UPDATE=true \
     SHELL=/bin/bash
 VOLUME ["/agent", "/home/agent", "/shared"]

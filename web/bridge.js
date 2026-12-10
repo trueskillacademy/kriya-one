@@ -175,9 +175,24 @@
     return a;
   };
   const typing = (a) => !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable || (a.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(a.type)));
+  const keyCaptured = (a) => {
+    for (let cur = a; cur;) {
+      if (typeof cur.closest === 'function' && cur.closest('[data-kriya-keys="capture"], .xterm')) return true;
+      const root = typeof cur.getRootNode === 'function' ? cur.getRootNode() : null;
+      cur = root && root.host ? root.host : null;
+    }
+    return false;
+  };
   const control = (a) => !!a && (/^(BUTTON|INPUT|SUMMARY|AUDIO|VIDEO)$/.test(a.tagName) || (a.tagName === 'A' && a.hasAttribute('href')) || /^(button|link|menuitem|menuitemcheckbox|menuitemradio|tab|checkbox|radio|option|switch|treeitem)$/.test(a.getAttribute('role') || ''));
   function clickerKey(e) {
     if (!e.isTrusted || !e.key) return;
+    if (e.type === 'keydown' && (keyCaptured(e.target) || keyCaptured(focused()))) {
+      if (e.key === 'Escape' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        if (!e.repeat) window.parent.postMessage({ upa: 'keys-exit' }, '*');
+      }
+      return;
+    }
     if ((e.ctrlKey || e.altKey || e.metaKey) && e.type === 'keydown') {
       if (e.isComposing || !comboHit(e) || typing(focused())) return;
       e.preventDefault();

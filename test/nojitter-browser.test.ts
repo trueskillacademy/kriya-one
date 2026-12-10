@@ -440,9 +440,9 @@ for (const v of VIEWS) {
       assert.ok(await sameNodes(page, 'approval', '#canvas-body .approval-bar, #canvas-body .item-bar'), 'the item\'s bar and its approval bar are the same nodes');
       assert.equal(await page.locator('#canvas-body .approval-bar input').inputValue(), 'Looks fine, but', 'the comment being typed is still there');
 
-      // The Terminal view stays mounted over a repaint of the canvas (a new item arriving): the same box.
+      // The Agent console view stays mounted over a repaint of the canvas (a new item arriving): the same box.
       await page.click('#btn-more');
-      await page.locator('.lp-menu [data-view="terminal"]').click();
+      await page.locator('.lp-menu [data-view="console"]').click();
       await page.locator('.term-wrap pre.term').waitFor();
       assert.equal(await page.locator('.term-wrap .k-follow-pill').count(), 1, 'its own follow-scroll box and pill');
       await until('the first poll', async () => (await page.locator('.term-wrap pre.term').innerText()).trim() !== '…');

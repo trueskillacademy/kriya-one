@@ -20,10 +20,11 @@ describe('asSessionUser', () => {
 
   test('another user: sudo --preserve-env -u <user> env, the environment through sudo, never on the command line', () => {
     const c = asSessionUser('tmux', ['-L', 'upa', 'new-session'], { PATH: '/usr/bin:/bin', HOME: '/home/agent', UPA_TOKEN: 'per-session', GH_TOKEN: 'gh-0000-secret' }, 'agent');
-    assert.equal(c.file, 'sudo');
+    assert.equal(c.file, '/usr/bin/sudo');
     const unset = ['SUDO_COMMAND', 'SUDO_USER', 'SUDO_UID', 'SUDO_GID', 'SUDO_HOME', 'MAIL'].flatMap((k) => ['-u', k]);
     assert.deepEqual(c.args, ['-n', '--preserve-env', '-u', 'agent', '--', '/usr/bin/env', ...unset, 'PATH=/usr/bin:/bin', 'HOME=/home/agent', 'tmux', '-L', 'upa', 'new-session']);
-    assert.deepEqual(c.env, { PATH: '/usr/bin:/bin', HOME: '/home/agent', UPA_TOKEN: 'per-session', GH_TOKEN: 'gh-0000-secret' });
+    // SEC-PATH: sudo itself is started with root's PATH (and by its absolute path); the PATH above is the session's.
+    assert.deepEqual(c.env, { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/home/agent', UPA_TOKEN: 'per-session', GH_TOKEN: 'gh-0000-secret' });
     assert.ok(!c.args.join(' ').includes('per-session') && !c.args.join(' ').includes('gh-0000-secret'));
   });
 
@@ -38,7 +39,7 @@ describe('asSessionUser', () => {
     const old = process.env.UPA_SESSION_USER;
     process.env.UPA_SESSION_USER = 'someone-else';
     try {
-      assert.equal(asSessionUser('tmux', [], {}).file, 'sudo');
+      assert.equal(asSessionUser('tmux', [], {}).file, '/usr/bin/sudo');
     } finally {
       if (old === undefined) delete process.env.UPA_SESSION_USER;
       else process.env.UPA_SESSION_USER = old;

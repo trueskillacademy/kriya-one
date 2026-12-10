@@ -1,16 +1,12 @@
 package main
 
-// HS1, the guard: the policy, the plan, the bubblewrap command line, the Seatbelt profile, the network allow-list
-// proxy (unit tests, every OS). sandbox_linux_test.go runs real guarded jobs under Landlock.
+// HS1, the guard: the policy, the plan, the bubblewrap command line, the Seatbelt profile (unit tests, every OS).
+// sandbox_linux_test.go runs real guarded jobs under Landlock; sandbox_open*_test.go the decisions of 9 Dec 2026.
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -58,10 +54,11 @@ func TestGuardPolicyArg(t *testing.T) {
 		t.Fatalf("no guard: %v %v", p, err)
 	}
 	p, err := policyArg(map[string]any{"guard": map[string]any{"mode": "guard", "rw": []any{"~/x"}}})
-	if err != nil || p.Network != "model" || p.RW[0] != "~/x" {
-		t.Fatalf("default network model: %+v %v", p, err)
+	if err != nil || p.RW[0] != "~/x" {
+		t.Fatalf("policy: %+v %v", p, err)
 	}
-	for _, bad := range []map[string]any{{"mode": "maybe"}, {"mode": "guard", "network": "lan"}, {"mode": "guard", "hosts": []any{"evil.com"}}, {"mode": "guard", "hosts": []any{"a b:1"}}} {
+	// (9 Dec 2026: no network setting; an old server's network and hosts are ignored, sandbox_open_test.go.)
+	for _, bad := range []map[string]any{{"mode": "maybe"}, {"mode": ""}} {
 		if _, err := policyArg(map[string]any{"guard": bad}); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
@@ -72,7 +69,7 @@ func TestGuardResolve(t *testing.T) {
 	f := newGuardFixture(t)
 	guardSystemRO = func() []string { return []string{"/usr"} }
 	t.Cleanup(func() { guardSystemRO = nil })
-	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model", RO: []string{"~/ref"}, RW: []string{"~/notes"}, Hosts: []string{"pypi.org:443"}}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "opencode", Endpoint: "http://192.0.2.20:8888/v1"}, "landlock")
+	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", RO: []string{"~/ref"}, RW: []string{"~/notes"}}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "opencode"}, "landlock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,15 +83,6 @@ func TestGuardResolve(t *testing.T) {
 		if !contains(pl.Blocked, filepath.Join(f.home, b)) {
 			t.Errorf("%s not always blocked", b)
 		}
-	}
-	want := []string{"192.0.2.10:18852", "192.0.2.20:8888", "pypi.org:443"}
-	if strings.Join(pl.Hosts, ",") != strings.Join(want, ",") {
-		t.Fatalf("hosts %v, want %v", pl.Hosts, want)
-	}
-	// Claude Code on its own login: its vendor, not an endpoint.
-	pl, _ = resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model"}, guardJob{Job: "hwg1", Folder: f.folder, State: f.state, Harness: "claude"}, "landlock")
-	if !contains(pl.Hosts, "api.anthropic.com:443") || contains(pl.Hosts, "192.0.2.20:8888") {
-		t.Fatalf("claude hosts %v", pl.Hosts)
 	}
 	// An allowed folder that is (or is in) an always-blocked one is refused, even with allow-all.
 	for _, bad := range []string{"~/.ssh", "~/.config/gcloud/sub", "~/.kriya-host"} {
@@ -134,7 +122,7 @@ func TestGuardWrapModes(t *testing.T) {
 		t.Fatalf("unguarded not logged: %s", b)
 	}
 	g := guardInfo()
-	got, _, err = guardWrap(f.c, &GuardPolicy{Mode: "guard", Network: "full"}, f.job(), argv, nil)
+	got, _, err = guardWrap(f.c, &GuardPolicy{Mode: "guard"}, f.job(), argv, nil)
 	if !g.Available {
 		if err == nil || !strings.Contains(err.Error(), "Run unguarded") {
 			t.Fatalf("unavailable guard must refuse: %v", err)
@@ -174,15 +162,14 @@ func TestGuardBwrapArgs(t *testing.T) {
 	f := newGuardFixture(t)
 	guardSystemRO = func() []string { return []string{"/usr", "/etc"} }
 	t.Cleanup(func() { guardSystemRO = nil })
-	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model", RO: []string{"~/ref"}}, f.job(), "bwrap")
+	pl, err := resolveGuard(f.c, &GuardPolicy{Mode: "guard", RO: []string{"~/ref"}}, f.job(), "bwrap")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := strings.Join(bwrapArgs(pl, []string{"claude", "-p"}, 3), " ")
-	for _, want := range []string{"--unshare-net", "--unshare-pid", "--die-with-parent", "--ro-bind-try /usr /usr", "--tmpfs /tmp",
+	for _, want := range []string{"--unshare-pid", "--die-with-parent", "--ro-bind-try /usr /usr", "--tmpfs /tmp",
 		"--tmpfs " + f.home, "--ro-bind-try " + filepath.Join(f.home, "ref"), "--bind-try " + f.folder + " " + f.folder,
-		"--bind-try " + f.state + " " + f.state, "--remount-ro " + f.home, "--seccomp 3",
-		"--bind " + pl.Sock + " /tmp/.kriya-guard.sock", "guard-bridge /tmp/.kriya-guard.sock 3128 -- claude -p"} {
+		"--bind-try " + f.state + " " + f.state, "--remount-ro " + f.home, "--seccomp 3 -- claude -p"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("bwrap args lack %q:\n%s", want, a)
 		}
@@ -190,8 +177,12 @@ func TestGuardBwrapArgs(t *testing.T) {
 	if strings.Contains(a, "--bind / /") {
 		t.Error("whole root bound without allow-all")
 	}
-	// Allow everything: / bound, the always-blocked list still covered; network full: no --unshare-net.
-	pl.AllowAll, pl.Network, pl.Sock = true, "full", ""
+	// The machine's own network (9 Dec 2026).
+	if strings.Contains(a, "--unshare-net") {
+		t.Error("network unshared")
+	}
+	// Allow everything: / bound, the always-blocked list still covered.
+	pl.AllowAll = true
 	a = strings.Join(bwrapArgs(pl, []string{"sh"}, 3), " ")
 	for _, want := range []string{"--bind / /", "--perms 0000 --tmpfs " + filepath.Join(f.home, ".ssh"), "--perms 0000 --tmpfs " + filepath.Join(f.home, ".config", "gcloud"), "--ro-bind /dev/null " + filepath.Join(f.home, ".netrc")} {
 		if !strings.Contains(a, want) {
@@ -203,7 +194,7 @@ func TestGuardBwrapArgs(t *testing.T) {
 		t.Errorf("~/.kriya-host not covered before the state is bound again:\n%s", a)
 	}
 	if strings.Contains(a, "--unshare-net") || strings.Contains(a, "--remount-ro") {
-		t.Errorf("allow-all + full network: %s", a)
+		t.Errorf("allow-all: %s", a)
 	}
 }
 
@@ -211,13 +202,13 @@ func TestGuardSeatbeltProfile(t *testing.T) {
 	f := newGuardFixture(t)
 	guardSystemRO = func() []string { return []string{"/usr", "/System"} }
 	t.Cleanup(func() { guardSystemRO = nil })
-	pl, _ := resolveGuard(f.c, &GuardPolicy{Mode: "guard", Network: "model", RO: []string{"~/ref"}}, f.job(), "seatbelt")
-	p := seatbeltProfile(pl, 40123)
+	pl, _ := resolveGuard(f.c, &GuardPolicy{Mode: "guard", RO: []string{"~/ref"}}, f.job(), "seatbelt")
+	p := seatbeltProfile(pl)
 	ssh := `(deny file-read* file-write* (subpath "` + filepath.Join(f.home, ".ssh") + `"))`
 	job := `(allow file-read* file-write* (subpath "` + f.folder + `"))`
 	state := `(allow file-read* file-write* (subpath "` + f.state + `"))`
 	kh := `(deny file-read* file-write* (subpath "` + f.khome + `"))`
-	for _, want := range []string{"(deny default)", ssh, job, state, kh, `(allow file-read* (subpath "` + filepath.Join(f.home, "ref") + `"))`, `(remote ip "localhost:40123")`} {
+	for _, want := range []string{"(deny default)", ssh, job, state, kh, `(allow file-read* (subpath "` + filepath.Join(f.home, "ref") + `"))`, "(allow network*)"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("profile lacks %s:\n%s", want, p)
 		}
@@ -226,80 +217,18 @@ func TestGuardSeatbeltProfile(t *testing.T) {
 	if strings.Index(p, kh) > strings.Index(p, state) || strings.Index(p, job) > strings.Index(p, ssh) {
 		t.Errorf("rule order:\n%s", p)
 	}
-	if strings.Contains(p, "(allow network*)") {
-		t.Error("model network allows everything")
+	// A unix socket under a key file can't be connected to (the network is open otherwise).
+	if d := `(deny network-outbound (subpath "` + filepath.Join(f.home, ".ssh") + `"))`; !strings.Contains(p, d) || strings.Index(p, d) < strings.Index(p, "(allow network*)") {
+		t.Errorf("key sockets:\n%s", p)
 	}
-	// A harness's own local server (OpenCode 2): that one localhost port too, nothing else.
-	if p := seatbeltProfile(pl, 40123, 40500); !strings.Contains(p, `(allow network-bind network-inbound (local ip "localhost:40500"))`) || !strings.Contains(p, `(remote ip "localhost:40500")`) || strings.Contains(p, `localhost:*`) {
-		t.Errorf("local server port:\n%s", p)
-	}
-	pl.AllowAll, pl.Network = true, "off"
-	p = seatbeltProfile(pl, 0)
-	if !strings.Contains(p, `(allow file-read* file-write* (subpath "/"))`) || strings.Index(p, `(subpath "/"))`) > strings.Index(p, ssh) || strings.Contains(p, "network-outbound") {
-		t.Errorf("allow-all/off profile:\n%s", p)
+	pl.AllowAll = true
+	p = seatbeltProfile(pl)
+	if !strings.Contains(p, `(allow file-read* file-write* (subpath "/"))`) || strings.Index(p, `(subpath "/"))`) > strings.Index(p, ssh) {
+		t.Errorf("allow-all profile:\n%s", p)
 	}
 	// Quotes in a path can't break out of the string.
 	if sbq(`a"b\c`) != `"a\"b\\c"` {
 		t.Fatal(sbq(`a"b\c`))
-	}
-}
-
-func TestGuardProxy(t *testing.T) {
-	d := t.TempDir()
-	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "model says hi") }))
-	defer ok.Close()
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "should not be reached") }))
-	defer other.Close()
-	okHP := strings.TrimPrefix(ok.URL, "http://")
-	pl := &guardPlan{Hosts: []string{okHP}, Log: filepath.Join(d, "g.log")}
-	px, err := startGuardProxy(pl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer px.Close()
-	pu, _ := url.Parse("http://" + px.inner)
-	cl := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 5 * time.Second}
-	r, err := cl.Get(ok.URL + "/v1/models")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(r.Body)
-	r.Body.Close()
-	if r.StatusCode != 200 || string(b) != "model says hi" {
-		t.Fatalf("allowed: %d %s", r.StatusCode, b)
-	}
-	r, err = cl.Get(other.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ = io.ReadAll(r.Body)
-	r.Body.Close()
-	if r.StatusCode != 403 || !strings.Contains(string(b), "not allowed") {
-		t.Fatalf("other host: %d %s", r.StatusCode, b)
-	}
-	// CONNECT (HTTPS) to a host not on the list: refused; to one on it: tunnelled.
-	c, _ := net.Dial("tcp", px.inner)
-	fmt.Fprintf(c, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
-	line, _ := bufio.NewReader(c).ReadString('\n')
-	c.Close()
-	if !strings.Contains(line, "403") {
-		t.Fatalf("CONNECT example.com: %q", line)
-	}
-	c, _ = net.Dial("tcp", px.inner)
-	fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", okHP, okHP)
-	all, _ := io.ReadAll(c)
-	c.Close()
-	if !strings.Contains(string(all), "200 Connection Established") || !strings.Contains(string(all), "model says hi") {
-		t.Fatalf("CONNECT allowed: %q", all)
-	}
-	time.Sleep(50 * time.Millisecond)
-	log, _ := os.ReadFile(pl.Log)
-	if !strings.Contains(string(log), `"host":"example.com:443"`) || !strings.Contains(string(log), strings.TrimPrefix(other.URL, "http://")) {
-		t.Fatalf("denials not logged: %s", log)
-	}
-	var ev map[string]any
-	if json.Unmarshal([]byte(strings.SplitN(string(log), "\n", 2)[0]), &ev) != nil || ev["kind"] != "network" {
-		t.Fatalf("log line: %s", log)
 	}
 }
 
@@ -334,9 +263,4 @@ func TestGuardMentionsBlocked(t *testing.T) {
 			t.Errorf("%q: %v", line, got)
 		}
 	}
-}
-
-// fakeServe (TestMain "fakeserve PORT"): answers LOCAL-SERVER-OK on 127.0.0.1:PORT.
-func fakeServe(port string) {
-	_ = http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "LOCAL-SERVER-OK") }))
 }

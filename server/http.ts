@@ -19,6 +19,7 @@ import * as dictate from './dictate.ts';
 import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import * as deletes from './deletes.ts';
+import * as publish from './publish.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { setSelfLoad } from './canvascheck.ts';
 import { canvasCsp } from './csp.ts';
@@ -27,6 +28,7 @@ import { localWork } from './localwork.ts';
 import { refreshVocab, vocabTerms } from './vocab.ts';
 import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
 import { deviceForToken } from './devices.ts';
+import * as coach from './coach.ts';
 import { allowedFile, saveUpload, UploadError, withFiles } from './files.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
@@ -56,10 +58,13 @@ import * as phoneLink from './phonelink.ts';
 import { refuseUpgrade } from './ws.ts';
 import * as watchdog from './watchdog.ts';
 import * as workers from './workers.ts';
+import * as githubAccount from './githubaccount.ts';
+import { audit as guardAudit } from './guard.ts';
 import { shotFile } from './workertimeline.ts';
 import { anyWorkerTimeline, anyWorkerTranscript } from './hostworkertimeline.ts';
 import { skillNames, validName as validSkillName } from './skills.ts';
 import * as vscode from './vscode.ts';
+import * as devTerm from './devterm.ts';
 import * as shortcuts from './shortcuts.ts';
 
 // One node:http server: the UI, its REST API and event stream, the canvas and tool apps, and the agent API.
@@ -430,9 +435,34 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     return json(res, 200, await callVerb(verb, args, caller, 'rest'));
   }
 
+  // GH1 · the GitHub sign-in for git and gh in a jailed command (githubaccount.ts): asked by the command jail's broker
+  // (jail/gitcred.go, outside the jail, with the session's token from the engine's environment) after it checked the
+  // asking process is git's https transport or Kriya's gh wrapper. Not a verb: it is in no MCP tool list. A session
+  // token only, on the panel's port; never the cookie; never an untrusted worker. Every answer is in the guard's audit
+  // (never the token).
+  if (p === '/api/jail/credential' && side === 'panel' && !entered) {
+    if (method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end();
+    const caller = callerForToken(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
+    if (!caller) return json(res, 401, { error: 'unknown session token' });
+    const b = await readJson(req, 4096);
+    const purpose = b?.purpose === 'gh' ? 'gh' : 'git';
+    const w = caller.workerId ? workers.workerForSession(caller.session) : null;
+    try {
+      const c = await githubAccount.credential(b ?? {}, { session: caller.session, role: caller.role, untrusted: !!w?.untrusted });
+      guardAudit({ kind: 'jail', result: 'allowed', action: `github.credential.${purpose}`, target: c.login, session: caller.session, untrusted: [] });
+      return json(res, 200, c);
+    } catch (e) {
+      const err = e as githubAccount.GithubError;
+      guardAudit({ kind: 'jail', result: 'refused', action: `github.credential.${purpose}`, session: caller.session, reason: err.message, untrusted: [] });
+      return json(res, err.status ?? 500, { error: err.message });
+    }
+  }
+
   // Kriya One: machines joined with Kriya Host (their key, a join code or a one-time ticket) and their host workers'
   // reports (each worker's own token), on the panel's port only, no cookie (server/onehosts.ts).
   if (side === 'panel' && !entered && (await oneHosts.publicRoute(req, res, url, json, readJson))) return;
+  // Kriya One, Meeting Coach (coach.ts): a Mac pairs with a code (no cookie); its WebSocket is in attachUpgrades.
+  if (side === 'panel' && !entered && one.isOne() && (await coach.publicRoute(req, res, url, json, readJson))) return;
 
   // VS Code's built-in extension asking for its commands (vscode.ts): this server's key, no cookie; loopback only.
   if (side === 'panel' && !entered && (await vscode.extRoute(req, res, url, json, readJson))) return;
@@ -527,6 +557,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   if (await automations.panelRoute(req, res, p)) return;
   // Held replies and this tab's focus (item 78, unheard.ts).
   if (await unheard.panelRoute(req, res, url, method, json, readJson)) return;
+  // Kriya One's developer terminal (devterm.ts): its state, the warning seen, the switch; the owner's panel only.
+  if (await devTerm.panelRoute(req, res, p, { who, entered: !!entered || side !== 'panel', json, readJson })) return;
   // VS Code on the canvas: its status, the folder picker and Open (vscode.ts); the panel only, never a canvas page.
   if (side === 'panel' && !entered && (await vscode.panelRoute(req, res, url, json, readJson))) return;
   // Browser hand-offs: the list, and "Done, hand back" (browserhandoff.ts).
@@ -554,6 +586,12 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     return sendFile(req, res, f, p.startsWith('/ui/pdfview/pdfjs-') ? { cache: 'public, max-age=31536000, immutable' } : {});
   }
   if (p === '/vendor/marked.js') return sendFile(req, res, path.join(REPO, 'node_modules', 'marked', 'lib', 'marked.esm.js'));
+  // The developer terminal's screen: xterm.js (MIT) from the VS Code (code-server) the image ships (devterm.ts).
+  if (p.startsWith('/vendor/xterm/') && side === 'panel' && !entered) {
+    const f = devTerm.xtermFile(p);
+    if (!f) throw new HttpError(404, 'no terminal display in this installation');
+    return sendFile(req, res, f);
+  }
   // The canvas origin: the panel mints a page's token; the page keeps it alive and keeps its localStorage here.
   if (await canvasOriginRoute(req, res, p, method, url, who, entered ? entered.grant.scope : null)) return;
 
@@ -641,7 +679,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   }
 
   // ---- REST for the UI ----
-  if (p === '/api/state') return json(res, 200, { ...(await uiState()), viewer: { role: who.role, name: who.name ?? null } });
+  if (p === '/api/state') return json(res, 200, { ...(await uiState()), viewer: { role: who.role, name: who.name ?? null }, devterm: { available: devTerm.view(who, !!entered || side !== 'panel').available } });
   // Does the server still know this panel's token (web/panelauth.js tokenKnown)? A restart forgets them all.
   if (p === '/api/panel' && method === 'GET') return json(res, 200, { panel: panelAuth.fromPanel(req) });
   // The pending approvals alone (a panel back in view refetches them: item 96, web/pendingapprovals.js).
@@ -987,6 +1025,14 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
 
   if (p === '/api/tools') return json(res, 200, { tools: listTools().map(toolSummary) });
 
+  // PUB1: per-app publish records, config, release refresh and one-click rollback (owner panel only; mutations require panel token).
+  if (p.startsWith('/api/publish/apps')) {
+    if (who.role === 'shared') throw new HttpError(403, 'only the owner can manage publishing');
+    if (method !== 'GET' && !panelAuth.fromPanel(req)) throw new HttpError(403, panelAuth.REFUSED);
+    const handled = await publish.panelRoute(req, res, p, method, { json, readJson });
+    if (handled) return;
+  }
+
   throw new HttpError(404, 'not found');
 }
 
@@ -1035,7 +1081,10 @@ export function attachUpgrades(server: http.Server) {
       // VS Code framed on this port (the canvas origin didn't answer: canvasframe.js), under its canvas token.
       if (vscode.upgrade(req, socket, head)) return;
       if (oneHosts.upgrade(req, socket, head)) return; // Kriya One: a joined machine's connection (/host/connect)
+      if (one.isOne() && coach.upgrade(req, socket, head)) return; // Kriya One: the Meeting Coach's Mac (/api/coach/ws)
       if (voiceUpgrade(req, socket, head, authed(req) && panelAuth.fromPanel(req, new URL(req.url ?? '/', 'http://local')))) return;
+      // Kriya One: the developer terminal (devterm.ts), the owner's own panel only (cookie, panel token, its Origin).
+      if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;
       // Kriya One: a phone bridge (or the app in agent mode) links here, as it does to the launchpad (onephones.ts).
       if (one.isOne() && onePhones.upgrade(req, socket, head)) return;
       refuseUpgrade(socket, 404, 'no WebSocket here');

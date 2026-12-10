@@ -1,35 +1,51 @@
 ---
 name: canvas-app
-description: "First decides tool or page (an app the user keeps using, like a CRM or a tracker, becomes a Kriya tool in /agent/tools/<slug>; a one-off view is a canvas page; unsure: ask once). Builds a small app with a backend (Python, Node or any server) and a web front end, and shows it on the canvas so it works on the first try: a folder with index.html and start.sh listening on $PORT, data in $APP_DATA or /shared, relative fetch paths, then canvas_show and canvas_check before saying it is done. Also how to debug a blank or broken canvas app."
-when_to_use: "build me an app with a backend and show it on the canvas; a tracker / CRM / dashboard / tool with a Python (Flask, FastAPI, http.server) or Node server; a web front end that saves data to a file or database; the canvas is blank; the app on the canvas doesn't work; show my dev server on the canvas"
+description: "Build an app or tool: analyse the description, run app_wizard (browser / Firestore / Postgres), build and check it."
+when_to_use: "build me an app; make a tracker / calorie counter / calculator / shared expense list / inventory / CRM / dashboard / tool; build an app with a backend and show it on the canvas; a web front end that saves data; the canvas is blank; the app on the canvas doesn't work; show my dev server on the canvas"
 metadata:
   kriya-source: bundled
-  kriya-updated: "2026-12-08T00:00:00.000Z"
+  kriya-updated: "2026-12-09T00:00:00.000Z"
 ---
-# A canvas app with a backend
+# Building an app or tool
 
-**First, before you write anything: a tool or a page?** "Build me an app" for something the user will keep using (a
-CRM, an expense tracker, anything with its own data they come back to) is a **Kriya tool**, not a canvas page: see
-section 0. A one-off view (a report, a chart, a preview, a mock-up) is a canvas page. Not sure: ask once. Files left
-from an earlier try don't decide it.
+**First, start from the user's description in their own words — then open the New App Wizard on the canvas (`app_wizard`).**
+A user builds many different apps — some stay private as a personal Kriya tool, some are one-off canvas views, and some belong online (a daily calorie counter on their phone saved in the browser, a shared expense list for flatmates, or a relational inventory system). Instead of guessing or asking a bare "tool or a page" question in text, analyse what they described first and open one unified wizard on the canvas that asks ONLY what could not be inferred.
 
-Kriya serves canvas apps itself. You write a folder; `canvas_show({title, folder})` copies it as a version, starts
-its `start.sh`, serves it on the canvas through its proxy and **checks it before answering**. Never show a server you
-started yourself as a URL (`http://localhost:8000`, `127.0.0.1`, `0.0.0.0`): the user's browser can't reach this
-container, so the canvas would be blank. canvas_show refuses such URLs.
+## 0. Analyse the description & run the New App Wizard (one flow)
 
-## 0. A tool or a page? Decide first
+**A tool or a page, first.** A one-off view (a report, a chart, a preview, a mock-up, a page to look at once) is a
+**canvas page**: the folder in section 1 and `canvas_show`, no wizard. An app the user will keep using (a CRM, an
+expense tracker, a habit log, anything with its own data they come back to) goes through the wizard below, which
+offers keeping it as a **Kriya tool** (Build path B) or putting it online. Not sure which of the two they mean? Ask
+once: "Do you want this as a tool you'll keep using, or a one-time page?" Files left from an earlier try don't decide it.
 
-- **An app the user will keep using** (a CRM, an expense tracker, a habit log, anything with its own data they come
-  back to) → make it a **Kriya tool**: it is listed in Tools, survives restarts, its data is snapshotted on every
-  change, and it opens on the canvas whenever they want it. How: below, "As a Kriya tool".
-- **A one-off view** (a report, a chart, a preview, a mock-up, a page to look at once) → a **canvas page**: the
-  folder below and `canvas_show`.
-- Not sure? Ask once: "Do you want this as a tool you'll keep using, or a one-time page?"
+Whenever the user asks to build an app, tracker, calculator, form, list, dashboard, or tool (unless they explicitly asked for a quick one-off chart/report/preview to look at once):
 
-### As a Kriya tool
+1. **Analyse the description first to decide the data layer** (and always show a short plain-English **"why"** to the user):
+   - **(1) No data or per-device data → browser storage (`localStorage` / `IndexedDB`):** slides, calculators, or a personal tracker kept on one device (e.g. a daily calorie counter). Hosted free on **Firebase Hosting (T1)** if used on a phone or when Kriya One is off (serverless, no server instance cost), or kept as a personal **Kriya tool** inside Kriya One when computer-only and private.
+   - **(2) Multi-user / shared data → Cloud Firestore + Firebase Auth (Google sign-in) on Hosting (T2):** shared lists, group trackers (e.g. a shared expense list for flatmates), even lists or "tables" (collections) with simple queries, per-user ownership, and roles enforced via `firestore.rules`. **Say explicitly to the user:** it is **serverless with NO server instance cost**, and runs on **free Spark quotas for small use**.
+   - **(3) Relational / structured SQL → Postgres:** joins across many connected entities (e.g. inventory with suppliers, orders, invoices, and monthly reports), transactions, aggregations/reporting, strict schemas, existing SQL data, or heavy server logic.
+     - **Personal (inside Kriya One):** **Kriya tool with its own Postgres (T3)** ($0 cloud bill; bundled per-tool Postgres coming soon — build today as a local Kriya tool with SQLite).
+     - **Public online:** **Cloud Run + Cloud SQL (Postgres) (T5, "coming")** — be honest about cost: **an always-on instance costs money every month** on Google Cloud Blaze (no always-free Cloud SQL tier).
+2. Call **`app_wizard({ title, description })`** passing the user's description in their own words. Kriya infers what is already clear (data layer, audience, sign-in, device, offline need), displays what it understood + why, and **only asks the remaining questions it couldn't infer** on the canvas (with an "Edit all answers" button if they want to change any inferred pick).
+3. The canvas **Proposal card** shows:
+   - **The chosen variant** (stack & where it runs)
+   - **Why** (matching the 3-rule decision above)
+   - **What it costs (free tier vs. paid)**
+   - **Alternatives** (e.g. **"Keep it as a Kriya tool (personal, inside Kriya One)"**, or ready-today options when a proposal lands on T3-Postgres/T4/T5)
+4. End your turn briefly telling the user the wizard and proposal are open on the canvas. When they click **Accept & start building**, their choice arrives in chat and Kriya saves a per-app record (`app.json` in the app folder, or `"publish"` in the tool's `manifest.json`). Then build for the chosen stack below.
 
-The same folder, made a tool (reference/making-tools.md has the rest; `/opt/upa/tools/music-player` is an example):
+### Build path A: Browser-only or static web app (T1) / Web app + Firestore (T2)
+
+- Write the app inside `/agent/workspaces/<app_id>/` with `index.html` at the root (plus relative JS/CSS files). Keep any `app.json` Kriya created in that folder (it stores this app's choices & publish status and is never uploaded publicly).
+- For **browser-only (`browser-only-hosting`)**: persist user data directly in `localStorage` or `IndexedDB`, design responsively for phone & computer, and support light and dark (`color-scheme: light dark`). No server backend needed. When the user asks for an **installable (PWA) + works offline** app (home screen / offline use), also include a web app manifest (`manifest.webmanifest`, linked via `<link rel="manifest" href="manifest.webmanifest">` — use `.webmanifest`, not `manifest.json`, because Kriya reserves `manifest.json` for local tools) with app name, `display: "standalone"`, `start_url: "./"`, and icons, plus a service worker (`sw.js`, registered with a relative path) that precaches the app shell for offline use.
+- For **Firestore + Google sign-in (`web-firestore-auth`, T2)**: include a strict `firestore.rules` (`rules_version = '2';`, default-deny, `request.auth != null`, per-user or group membership checks) — see the `put-it-online` skill.
+- Show it on the canvas with `canvas_show({ title, folder: "/agent/workspaces/<app_id>" })` and run `canvas_check({ item_id })` before saying it works.
+- The app now gets its own **Publish / Status** panel right on its canvas bar (never global in Settings). When ready to put it online, follow the `put-it-online` skill (`publish_plan({ app_id }) → publish_preview → publish_deploy`).
+
+### Build path B: As a Kriya tool (personal, inside Kriya One)
+
+Private local tool with backed-up data and NO Publish panel (reference/making-tools.md has the rest; `/opt/upa/tools/music-player` is an example):
 
 ```
 /agent/tools/<slug>/              (slug: lower-case letters, digits and dashes; the folder name)
@@ -49,7 +65,10 @@ The same folder, made a tool (reference/making-tools.md has the rest; `/opt/upa/
   only when you need verbs for it in chat.
 - To change it later: edit the folder, `reload_tools`, and the canvas shows the new version.
 
-## 1. The folder
+## 1. Canvas app folder with a backend (Kriya tool or canvas page)
+
+Kriya serves canvas apps itself. Never show a server you started yourself as a URL (`http://localhost:8000`, `127.0.0.1`,
+`0.0.0.0`): the user's browser can't reach this container, so the canvas would be blank. `canvas_show` refuses such URLs.
 
 ```
 /agent/workspaces/<app>/        (or the master's drafts/<app>/)
@@ -114,13 +133,13 @@ the server unless you pass `outside_origins` (https CDNs); bundle what you can. 
 
 ## 2. Check before you show it
 
-Run it once yourself first: `cd <folder> && PORT=$PORT APP_DATA=/tmp/<app>-test bash start.sh &`, then `curl -s
-localhost:$PORT/ | head` and `curl -s localhost:$PORT/api/items`; stop it with `kriya-jail stop :$PORT`. Fix any
-traceback now.
+If it has a `start.sh`, run it once yourself first: `cd <folder> && PORT=$PORT APP_DATA=/tmp/<app>-test bash start.sh &`,
+then `curl -s localhost:$PORT/ | head` and `curl -s localhost:$PORT/api/items`; stop it with `kriya-jail stop :$PORT`.
+Fix any traceback now.
 
 Then `canvas_show({title, folder})`. Read the answer:
 
-- `app.ok: true`: it started and answered. Then **`canvas_check({item_id})`**: the page as the user sees it (its text,
+- `app.ok: true` (or static page shown): run **`canvas_check({item_id})`** — the page as the user sees it (its text,
   blank or not, script errors, failed requests, a screenshot). Fix anything it reports.
 - `app.ok: false`: `app.error` says what happened and `app.log` has the server's last lines (with plain words when the
   command jail refused a path). The canvas shows the same error page. Fix the cause and `canvas_show` again with the

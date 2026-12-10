@@ -9,7 +9,7 @@ import { config, paths } from './config.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
 // (@anthropic-ai/claude-code) and Google's Antigravity CLI (agy) are proprietary: they are not redistributed in the
@@ -143,7 +143,7 @@ export const SPECS: Record<CliId, Spec> = {
 const configured = (id: CliId) => (id === 'claude' ? config.claudeBin : id === 'codex' ? config.codexBin : id === 'opencode' ? config.opencodeBin : id === 'pi' ? config.piBin : id === 'qwen' ? config.qwenBin : config.agyBin);
 
 /** The session's PATH (the image's: ~/.local/bin and ~/.npm-global/bin first), and the install folders. */
-const searchPath = () => [...new Set([...(process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin').split(':'), path.join(npmPrefix(), 'bin'), path.join(home(), '.local', 'bin')])].filter(Boolean);
+const searchPath = () => [...new Set([...sessionPath().split(':'), path.join(npmPrefix(), 'bin'), path.join(home(), '.local', 'bin')])].filter(Boolean);
 const executable = (f: string) => {
   try {
     fs.accessSync(f, fs.constants.X_OK);
