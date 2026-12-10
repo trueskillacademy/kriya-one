@@ -413,7 +413,7 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     assert.equal(deployed.deploy_target, 'emulator');
 
     // Open per-app Publish / Status panel right ON THE APP!
-    await p.locator('#item-tabs button[title="Daily Calorie Counter"]').click();
+    await p.locator('#item-tabs button').filter({ has: p.locator('.t', { hasText: /^Daily Calorie Counter$/ }) }).click();
     await p.waitForSelector('.item-bar [data-app-publish-btn]');
     await p.click('.item-bar [data-app-publish-btn]');
     await p.waitForSelector('[data-app-publish-panel="calorie-counter"]');
@@ -556,7 +556,7 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     });
     assert.ok(prevFailResp.status >= 400, 'preview against mock without hosting endpoint must fail and record lastPreviewError');
 
-    await p.locator('#item-tabs button[title="Preview Err UI"]').click();
+    await p.locator('#item-tabs button').filter({ has: p.locator('.t', { hasText: /^Preview Err UI$/ }) }).click();
     await p.waitForSelector('.item-bar [data-app-publish-btn="preview-err-ui"]');
     await p.click('.item-bar [data-app-publish-btn="preview-err-ui"]');
     await p.waitForSelector('[data-app-publish-panel="preview-err-ui"] [data-app-preview-error]');
