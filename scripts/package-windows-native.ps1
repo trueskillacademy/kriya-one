@@ -10,7 +10,7 @@
 #   <OutDir>\SHA256SUMS
 #
 # Usage:
-#   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.18] [-NodeVersion 24.14.0] [-OutDir dist\windows-native]
+#   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.19] [-NodeVersion 24.24.0] [-OutDir dist\windows-native]
 
 [CmdletBinding()]
 param(
@@ -33,13 +33,13 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
   throw "package-windows-native: invalid version '$Version'"
 }
 if (-not $NodeVersion) {
-  # Default to the active Node 24.x version when running on Node >= 24, else pinned 24.14.0.
+  # Default to the active Node 24.x version when running on Node >= 24, else pinned 24.24.0 LTS.
   $nv = ''
   if (Get-Command node -ErrorAction SilentlyContinue) {
     $raw = (& node -v 2>$null)
     if ("$raw" -match '^v(24\.\d+\.\d+)$') { $nv = $Matches[1] }
   }
-  $NodeVersion = if ($nv) { $nv } else { '24.14.0' }
+  $NodeVersion = if ($nv) { $nv } else { '24.24.0' }
 }
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'dist\windows-native' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
@@ -117,7 +117,8 @@ try {
 # ---------------------------------------------------------------- 4. Bundle portable Node.js Windows x64 runtime
 if (-not $SkipNodeDownload) {
   $zipName = "node-v$NodeVersion-win-x64.zip"
-  $baseUrl = "https://nodejs.org/dist/v$NodeVersion"
+  $distBase = if ($env:KRIYA_NODE_DIST_URL) { $env:KRIYA_NODE_DIST_URL.TrimEnd('/') } else { 'https://nodejs.org/dist' }
+  $baseUrl = "$distBase/v$NodeVersion"
   $cacheDir = Join-Path $OutDir '.cache'
   $null = New-Item -ItemType Directory -Force -Path $cacheDir
   $zipPath = Join-Path $cacheDir $zipName

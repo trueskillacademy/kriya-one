@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -610,7 +611,7 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     const ver = fs.readFileSync(path.join(REPO, 'VERSION'), 'utf8').trim();
     const r = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-modules'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(r.status, 0, `packager failed:\n${r.stdout}\n${r.stderr}`);
@@ -681,7 +682,7 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     );
     const dmgRun = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', dmgOut, '--arch', 'arm64', '--no-node-modules'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', dmgOut, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules'],
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_PACKAGE_OS: 'Darwin', PATH: `${mockBin}:${process.env.PATH || '/usr/bin:/bin'}` },
@@ -813,7 +814,7 @@ exit 0
     const pkgOut = path.join(tmp, 'pkg-22');
     const pkg = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(pkg.status, 0, `packager failed: ${pkg.stderr}`);
@@ -851,5 +852,232 @@ exit 0
     assert.ok(ps1.includes('function Enable-KriyaNodeStripTypes'));
     assert.ok(ps1.includes('--experimental-strip-types'));
     assert.ok(ps1.includes('--no-warnings'));
+  });
+});
+
+// ---------------------------------------------------------------- 7. Zero-dependency standalone Node.js 24 bundling (all 3 OSes)
+
+describe('D13 zero-dependency standalone Node.js 24 bundling (macOS, Linux & Windows)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-d13-zeronode-'));
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  /** Build a real .tar.gz matching official nodejs.org layout (node-v<ver>-<os>-<arch>/bin/node + LICENSE) and SHASUMS256.txt. */
+  function createMockNodeDist(ver: string, targets: Array<{ osTag: string; archTag: string; script: string }>) {
+    const distRoot = path.join(tmp, `dist-${ver}-${Math.random().toString(36).slice(2, 7)}`);
+    const verDir = path.join(distRoot, `v${ver}`);
+    fs.mkdirSync(verDir, { recursive: true });
+    const sumLines: string[] = [];
+
+    for (const t of targets) {
+      const inner = `node-v${ver}-${t.osTag}-${t.archTag}`;
+      const stage = path.join(tmp, `stage-${inner}-${Math.random().toString(36).slice(2, 7)}`);
+      fs.mkdirSync(path.join(stage, inner, 'bin'), { recursive: true });
+      writeExecutable(path.join(stage, inner, 'bin', 'node'), t.script);
+      fs.writeFileSync(path.join(stage, inner, 'LICENSE'), 'MIT License (mock Node.js)\n');
+      const tgzName = `${inner}.tar.gz`;
+      const tgzPath = path.join(verDir, tgzName);
+      const tar = spawnSync('tar', ['-C', stage, '-czf', tgzPath, inner], { encoding: 'utf8' });
+      assert.equal(tar.status, 0, `tar failed: ${tar.stderr}`);
+      const hash = crypto.createHash('sha256').update(fs.readFileSync(tgzPath)).digest('hex');
+      sumLines.push(`${hash}  ${tgzName}`);
+    }
+    fs.writeFileSync(path.join(verDir, 'SHASUMS256.txt'), `${sumLines.join('\n')}\n`);
+    return { distRoot, verDir, distUrl: `file://${distRoot}` };
+  }
+
+  /** Build a minimal PATH directory with basic POSIX tools (and NO `node` binary) to simulate a zero-Node host. */
+  function createZeroNodePath(): string {
+    const dir = path.join(tmp, `zero-node-bin-${Math.random().toString(36).slice(2, 7)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const needed = ['sh', 'bash', 'awk', 'sed', 'grep', 'cp', 'mv', 'rm', 'mkdir', 'chmod', 'mktemp', 'tar', 'gzip', 'cat', 'dirname', 'basename', 'tr', 'id', 'uname', 'sha256sum', 'shasum', 'openssl', 'env', 'printf'];
+    for (const cmd of needed) {
+      const found = ['/usr/bin', '/bin', '/usr/local/bin'].map((d) => path.join(d, cmd)).find((p) => fs.existsSync(p));
+      if (found) fs.symlinkSync(found, path.join(dir, cmd));
+    }
+    return dir;
+  }
+
+  test('macOS package-macos-native.sh bundles SHA-256-verified Node 24 in Contents/Resources/node/bin/node and KriyaOne runs with ZERO system Node', () => {
+    const ver = '24.24.0';
+    const mockNodeScript = `#!/bin/sh
+if [ "$1" = "-v" ]; then echo "v${ver}"; exit 0; fi
+exec "${process.execPath}" "$@"
+`;
+    const { distUrl, verDir } = createMockNodeDist(ver, [{ osTag: 'darwin', archTag: 'arm64', script: mockNodeScript }]);
+
+    // 1) Bundling succeeds with matching SHA-256
+    const outDir = path.join(tmp, 'mac-bundled');
+    const pkg = spawnSync(
+      'bash',
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
+        timeout: 30_000,
+      },
+    );
+    assert.equal(pkg.status, 0, `bundled macOS packager failed:\n${pkg.stdout}\n${pkg.stderr}`);
+    assert.match(pkg.stdout, /Verified Node\.js SHA-256:/);
+
+    const appDir = path.join(outDir, 'Kriya One.app');
+    const bundledNode = path.join(appDir, 'Contents', 'Resources', 'node', 'bin', 'node');
+    assert.ok(fs.existsSync(bundledNode), 'Contents/Resources/node/bin/node must exist');
+    assert.ok((fs.statSync(bundledNode).mode & 0o111) !== 0, 'bundled node must be executable');
+    assert.ok(fs.existsSync(path.join(appDir, 'Contents', 'Resources', 'node', 'LICENSE')));
+
+    // 2) KriyaOne launcher prepends Contents/Resources/node/bin FIRST and runs on a machine with ZERO system Node
+    const zeroPath = createZeroNodePath();
+    const launcher = path.join(appDir, 'Contents', 'MacOS', 'KriyaOne');
+    const bundledSh = path.join(appDir, 'Contents', 'Resources', 'app', 'deploy', 'one', 'kriya-native.sh');
+    const probeLog = path.join(tmp, 'mac-launcher-zero-node.log');
+    writeExecutable(
+      bundledSh,
+      `#!/bin/sh
+echo "WHICH_NODE=$(command -v node)" > "${probeLog}"
+echo "NODE_VER=$(node -v)" >> "${probeLog}"
+exit 0
+`,
+    );
+    writeExecutable(path.join(zeroPath, 'curl'), '#!/bin/sh\nexit 7\n');
+
+    const runZero = spawnSync('sh', [launcher], {
+      encoding: 'utf8',
+      env: {
+        HOME: path.join(tmp, 'zero-home'),
+        KRIYA_DIR: path.join(tmp, 'zero-kriya'),
+        KRIYA_NO_OPEN: '1',
+        PATH: zeroPath,
+      },
+      timeout: 15_000,
+    });
+    assert.equal(runZero.status, 0, `KriyaOne launcher failed with zero system Node:\n${runZero.stdout}\n${runZero.stderr}`);
+    const logOut = fs.readFileSync(probeLog, 'utf8');
+    assert.ok(logOut.includes(`WHICH_NODE=${fs.realpathSync(bundledNode)}`), `expected bundled node first on PATH, got:\n${logOut}`);
+    assert.ok(logOut.includes(`NODE_VER=v${ver}`), `expected v${ver}, got:\n${logOut}`);
+
+    // 3) SHA-256 mismatch is strictly rejected and never embeds an unverified binary
+    fs.writeFileSync(path.join(verDir, 'SHASUMS256.txt'), `${'0'.repeat(64)}  node-v${ver}-darwin-arm64.tar.gz\n`);
+    const badOut = path.join(tmp, 'mac-bad-sha');
+    const badPkg = spawnSync(
+      'bash',
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', badOut, '--arch', 'arm64', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
+        timeout: 30_000,
+      },
+    );
+    assert.notEqual(badPkg.status, 0, 'SHA-256 mismatch must fail');
+    assert.match(badPkg.stderr, /SHA-256 mismatch/);
+    assert.equal(fs.existsSync(path.join(badOut, 'Kriya One.app', 'Contents', 'Resources', 'node', 'bin', 'node')), false);
+  });
+
+  test('kriya-native.sh ensure_node() auto-downloads & SHA-256-verifies Node 24 into $KDIR/engine/node/ with zero system Node (Linux + macOS)', () => {
+    const ver = '24.24.0';
+    const realNode = process.execPath;
+    // Wrapper binary behaves like standalone node v24.24.0 while delegating execution to real host Node.
+    const wrapper = `#!/bin/sh
+if [ "$1" = "-v" ]; then echo "v${ver}"; exit 0; fi
+exec "${realNode}" "$@"
+`;
+    const { distUrl, verDir } = createMockNodeDist(ver, [
+      { osTag: 'linux', archTag: 'arm64', script: wrapper },
+      { osTag: 'darwin', archTag: 'arm64', script: wrapper },
+    ]);
+    const zeroPath = createZeroNodePath();
+    const script = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
+
+    // 1) Linux zero-Node auto-download -> installs $KDIR/engine/node/bin/node and embeds it in systemd unit
+    const linuxData = path.join(tmp, 'linux-kdir');
+    const uRes = spawnSync('sh', [script, 'unit', '--name', 'zerolinux', '--port', '19860', '--data', linuxData], {
+      encoding: 'utf8',
+      env: {
+        HOME: tmp,
+        PATH: zeroPath,
+        KRIYA_NATIVE_OS: 'Linux',
+        KRIYA_NATIVE_ARCH: 'aarch64',
+        KRIYA_NODE_VERSION: ver,
+        KRIYA_NODE_DIST_URL: distUrl,
+      },
+      timeout: 15_000,
+    });
+    assert.equal(uRes.status, 0, `kriya-native.sh unit failed with zero system Node:\n${uRes.stdout}\n${uRes.stderr}`);
+    const linuxEngineNode = path.join(linuxData, 'engine', 'node', 'bin', 'node');
+    assert.ok(fs.existsSync(linuxEngineNode), 'expected standalone Node installed in $KDIR/engine/node/bin/node');
+    assert.ok(uRes.stderr.includes('verified Node.js SHA-256:'), `expected SHA-256 log on stderr, got: ${uRes.stderr}`);
+    assert.ok(uRes.stdout.startsWith('[Unit]\n'), 'stdout must be pure systemd unit without download logs');
+    assert.ok(uRes.stdout.includes('ExecStart='), 'expected systemd ExecStart');
+    assert.ok(uRes.stdout.includes(`Environment=PATH=${path.dirname(realNode)}`) || uRes.stdout.includes(`Environment=PATH=${path.dirname(linuxEngineNode)}`));
+
+    // 2) Subsequent call reuses $KDIR/engine/node/bin/node directly (no re-download even with broken URL!)
+    const uRes2 = spawnSync('sh', [script, 'unit', '--name', 'zerolinux', '--port', '19860', '--data', linuxData], {
+      encoding: 'utf8',
+      env: {
+        HOME: tmp,
+        PATH: zeroPath,
+        KRIYA_NATIVE_OS: 'Linux',
+        KRIYA_NATIVE_ARCH: 'aarch64',
+        KRIYA_NODE_VERSION: ver,
+        KRIYA_NODE_DIST_URL: 'file:///nonexistent-should-not-download',
+      },
+      timeout: 15_000,
+    });
+    assert.equal(uRes2.status, 0, `expected cached engine node reuse without download:\n${uRes2.stderr}`);
+    assert.ok(!uRes2.stderr.includes('downloading standalone Node.js'));
+
+    // 3) macOS zero-Node auto-download -> installs $KDIR/engine/node/bin/node and generates pure launchd plist XML
+    const macData = path.join(tmp, 'mac-kdir');
+    const pRes = spawnSync('sh', [script, 'plist', '--name', 'zeromac', '--port', '19861', '--data', macData], {
+      encoding: 'utf8',
+      env: {
+        HOME: tmp,
+        PATH: zeroPath,
+        KRIYA_NATIVE_OS: 'Darwin',
+        KRIYA_NATIVE_ARCH: 'arm64',
+        KRIYA_NODE_VERSION: ver,
+        KRIYA_NODE_DIST_URL: distUrl,
+      },
+      timeout: 15_000,
+    });
+    assert.equal(pRes.status, 0, `kriya-native.sh plist failed with zero system Node:\n${pRes.stdout}\n${pRes.stderr}`);
+    assert.ok(fs.existsSync(path.join(macData, 'engine', 'node', 'bin', 'node')));
+    assert.ok(pRes.stdout.startsWith('<?xml version="1.0"'), 'stdout must be pure plist XML without download logs');
+    assert.ok(pRes.stdout.includes('<string>in.getkriya.one.zeromac</string>'));
+
+    // 4) SHA-256 mismatch aborts cleanly and leaves NO corrupted engine/node binary
+    fs.writeFileSync(path.join(verDir, 'SHASUMS256.txt'), `${'f'.repeat(64)}  node-v${ver}-linux-arm64.tar.gz\n`);
+    const badData = path.join(tmp, 'bad-sha-kdir');
+    const badRes = spawnSync('sh', [script, 'unit', '--name', 'badsha', '--port', '19862', '--data', badData], {
+      encoding: 'utf8',
+      env: {
+        HOME: tmp,
+        PATH: zeroPath,
+        KRIYA_NATIVE_OS: 'Linux',
+        KRIYA_NATIVE_ARCH: 'aarch64',
+        KRIYA_NODE_VERSION: ver,
+        KRIYA_NODE_DIST_URL: distUrl,
+      },
+      timeout: 15_000,
+    });
+    assert.notEqual(badRes.status, 0, 'SHA-256 mismatch in ensure_node must fail');
+    assert.match(badRes.stderr, /SHA-256 mismatch/);
+    assert.equal(fs.existsSync(path.join(badData, 'engine', 'node', 'bin', 'node')), false);
+  });
+
+  test('Windows package-windows-native.ps1 and kriya-native.ps1 pin Node 24.24.0 with SHA-256 verification and engine\\node auto-download', () => {
+    const pkgPs1 = fs.readFileSync(path.join(REPO, 'scripts', 'package-windows-native.ps1'), 'utf8');
+    assert.ok(pkgPs1.includes("'24.24.0'"), 'package-windows-native.ps1 must pin Node 24.24.0');
+    assert.ok(pkgPs1.includes('SHASUMS256.txt'), 'package-windows-native.ps1 must verify against SHASUMS256.txt');
+    assert.ok(pkgPs1.includes('Get-FileHash') && pkgPs1.includes('-Algorithm SHA256'));
+    assert.ok(pkgPs1.includes('runtime\\node'));
+    assert.ok(pkgPs1.includes('kriya-win-guard.exe'));
+
+    const nativePs1 = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), 'utf8');
+    assert.ok(nativePs1.includes('function Ensure-KriyaNodeBin'), 'kriya-native.ps1 must define Ensure-KriyaNodeBin');
+    assert.ok(nativePs1.includes('engine\\node\\node.exe'), 'Resolve-KriyaNodeBin must prefer private engine\\node\\node.exe');
+    assert.ok(nativePs1.includes('runtime\\node\\node.exe'), 'Resolve-KriyaNodeBin must prefer bundled runtime\\node\\node.exe');
+    assert.ok(nativePs1.includes("'24.24.0'"), 'kriya-native.ps1 must pin Node 24.24.0');
+    assert.ok(nativePs1.includes('SHASUMS256.txt') && nativePs1.includes('-Algorithm SHA256'));
+    assert.ok(nativePs1.includes('SHA-256 mismatch'));
   });
 });

@@ -165,6 +165,8 @@ export function renderSystemdUnit(opts) {
   const envFile = path.join(instanceDir, 'kriya-one.env');
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
+  const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
+  const pathParts = [...new Set([nodeDir, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const lines = [
     '[Unit]',
@@ -176,6 +178,7 @@ export function renderSystemdUnit(opts) {
     'Type=simple',
     `WorkingDirectory=${appRoot}`,
     `EnvironmentFile=-${envFile}`,
+    `Environment=PATH=${pathParts.join(':')}`,
     'Environment=KRIYA_RUNTIME=native',
     'Environment=KRIYA_MODE=one',
     `Environment=KRIYA_APP_ROOT=${appRoot}`,

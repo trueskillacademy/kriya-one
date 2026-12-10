@@ -96,15 +96,20 @@ function Resolve-KriyaAppRoot([string]$explicit) {
   ''
 }
 
-function Resolve-KriyaNodeBin([string]$root) {
+function Resolve-KriyaNodeBin([string]$root, [string]$dataBase = '') {
   $local = Get-KriyaLocalDataDir
   $cands = @()
   if ($env:KRIYA_NODE_BIN) { $cands += $env:KRIYA_NODE_BIN }
   if ($root) {
     $cands += (Join-Path (Split-Path -Parent $root) 'runtime\node\node.exe')
     $cands += (Join-Path $root 'runtime\node\node.exe')
+    $cands += (Join-Path (Split-Path -Parent $root) 'node\node.exe')
   }
   $cands += (Join-Path $local 'One\runtime\node\node.exe')
+  if ($dataBase) {
+    $cands += (Join-Path $dataBase 'engine\node\node.exe')
+    $cands += (Join-Path $dataBase 'engine\node\bin\node.exe')
+  }
   foreach ($c in $cands) {
     if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
   }
@@ -112,6 +117,76 @@ function Resolve-KriyaNodeBin([string]$root) {
   if (-not $cmd) { $cmd = Get-Command node -ErrorAction SilentlyContinue }
   if ($cmd) { return $cmd.Source }
   ''
+}
+
+# Ensure a standalone Node.js 24 portable binary is available (zero admin, zero winget, zero Docker/WSL2):
+#   1. Explicit KRIYA_NODE_BIN (supports caller-forced Node 22.6..22.17)
+#   2. Bundled runtime\node\node.exe (inside KriyaOne-Setup installer)
+#   3. Private $dataBase\engine\node\node.exe (>= 24)
+#   4. Existing system node.exe (>= 24)
+#   5. Auto-download & SHA-256-verify official nodejs.org win-x64/win-arm64 zip into $dataBase\engine\node\
+function Ensure-KriyaNodeBin([string]$root, [string]$dataBase) {
+  $found = Resolve-KriyaNodeBin $root $dataBase
+  if ($found) {
+    if ($env:KRIYA_NODE_BIN -and ($found -eq $env:KRIYA_NODE_BIN)) { return $found }
+    $verOut = (& $found -v 2>$null | Out-String).Trim()
+    $info = Get-KriyaNodeVersionInfo $verOut
+    if ($info.Major -ge 24) {
+      $nodeDir = Split-Path -Parent $found
+      if ($nodeDir -and ($env:PATH -notlike "*$nodeDir*")) { $env:PATH = "$nodeDir;$env:PATH" }
+      return $found
+    }
+    if ($env:KRIYA_NO_NODE_DOWNLOAD -eq '1') { return $found }
+  } elseif ($env:KRIYA_NO_NODE_DOWNLOAD -eq '1') {
+    Die 'Node.js >= 24 is required (auto-download disabled via KRIYA_NO_NODE_DOWNLOAD=1)'
+  }
+
+  $nodeVer = if ($env:KRIYA_NODE_VERSION) { $env:KRIYA_NODE_VERSION.TrimStart('v') } else { '24.24.0' }
+  $distBase = if ($env:KRIYA_NODE_DIST_URL) { $env:KRIYA_NODE_DIST_URL.TrimEnd('/') } else { 'https://nodejs.org/dist' }
+  $archRaw = if ($env:KRIYA_NATIVE_ARCH) { $env:KRIYA_NATIVE_ARCH } elseif ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'AMD64' }
+  $winArch = if ($archRaw -match 'ARM64|aarch64') { 'arm64' } else { 'x64' }
+  $zipName = "node-v$nodeVer-win-$winArch.zip"
+  $baseUrl = "$distBase/v$nodeVer"
+
+  $engineDir = Join-Path $dataBase 'engine'
+  $nodeDest = Join-Path $engineDir 'node'
+  $tmpDir = Join-Path $engineDir (".node-dl-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  $null = New-Item -ItemType Directory -Force -Path $tmpDir
+  try {
+    $sumsPath = Join-Path $tmpDir 'SHASUMS256.txt'
+    $zipPath = Join-Path $tmpDir $zipName
+    Note "Downloading standalone Node.js v$nodeVer (win-$winArch) into $nodeDest..."
+    Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/SHASUMS256.txt" -OutFile $sumsPath
+    Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$zipName" -OutFile $zipPath
+
+    $expectedLine = (Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($zipName))$" } | Select-Object -First 1)
+    if (-not $expectedLine) { Die "could not find $zipName in SHASUMS256.txt" }
+    $expectedHash = ($expectedLine -split '\s+')[0].ToLowerInvariant()
+    $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+      Die "SHA-256 mismatch for ${zipName}: expected $expectedHash, got $actualHash"
+    }
+    Note "Verified Node.js SHA-256: $actualHash"
+
+    $extractDir = Join-Path $tmpDir 'extract'
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+    $inner = Join-Path $extractDir "node-v$nodeVer-win-$winArch"
+    $stageDir = Join-Path $tmpDir 'stage'
+    $null = New-Item -ItemType Directory -Force -Path $stageDir
+    Copy-Item -LiteralPath (Join-Path $inner 'node.exe') -Destination (Join-Path $stageDir 'node.exe') -Force
+    if (Test-Path -LiteralPath (Join-Path $inner 'LICENSE') -PathType Leaf) {
+      Copy-Item -LiteralPath (Join-Path $inner 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
+    }
+    if (Test-Path -LiteralPath $nodeDest) { Remove-Item -LiteralPath $nodeDest -Recurse -Force }
+    Move-Item -LiteralPath $stageDir -Destination $nodeDest -Force
+  } finally {
+    if (Test-Path -LiteralPath $tmpDir) { Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+
+  $nodeExe = Join-Path $nodeDest 'node.exe'
+  if ($env:PATH -notlike "*$nodeDest*") { $env:PATH = "$nodeDest;$env:PATH" }
+  Note "Installed standalone Node.js v$nodeVer at $nodeExe (zero system dependencies)"
+  $nodeExe
 }
 
 # Node 22.6..22.17 (and 23.0..23.5) support .ts execution via --experimental-strip-types (default in 22.18+ / 23.6+ / 24+).
@@ -380,13 +455,13 @@ function Invoke-KriyaNative {
   $root = Resolve-KriyaAppRoot $(if ($AppRoot) { $AppRoot } elseif ($saved.ContainsKey('KRIYA_APP_ROOT')) { $saved['KRIYA_APP_ROOT'] } else { '' })
   if (-not $PSBoundParameters.ContainsKey('Port') -and $saved.ContainsKey('KRIYA_ONE_PORT')) { $Port = [int]$saved['KRIYA_ONE_PORT'] }
   if (-not $PSBoundParameters.ContainsKey('Bind') -and $saved.ContainsKey('KRIYA_ONE_BIND')) { $Bind = $saved['KRIYA_ONE_BIND'] }
-  $nodeBin = Resolve-KriyaNodeBin $root
+  $nodeBin = Resolve-KriyaNodeBin $root $dataBase
   $winGuard = Resolve-KriyaWinGuardBin $root
 
   switch ($Command) {
     'check' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
+      if (-not $nodeBin) { Die "Node.js >= 24 is required (run 'kriya-native.ps1 install' to auto-download standalone Node.js 24 into $dataBase\engine\node)" }
       $null = Enable-KriyaNodeStripTypes $nodeBin
       $env:KRIYA_WIN_GUARD_BIN = $winGuard
       & $nodeBin (Join-Path $root 'scripts\native-start.mjs') --name $Name --data $dataBase --check
@@ -395,7 +470,7 @@ function Invoke-KriyaNative {
 
     'start' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
+      $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $existing = Get-RunningPid $pidFile
       if ($existing) {
         Note "kriya-one ($Name) is already running (pid $($existing.Id))"
@@ -495,7 +570,7 @@ function Invoke-KriyaNative {
 
     'install' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
-      if (-not $nodeBin) { Die 'Node.js >= 22.6 is required (24+ recommended; zero Docker Desktop or WSL2 needed)' }
+      $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $null = Enable-KriyaNodeStripTypes $nodeBin
       Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard
       if (-not $NoAutoStart) {

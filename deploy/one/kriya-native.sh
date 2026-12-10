@@ -74,6 +74,157 @@ expand_home() {
   esac
 }
 
+NODE_VERSION="${KRIYA_NODE_VERSION:-24.24.0}"
+NODE_DIST_URL="${KRIYA_NODE_DIST_URL:-https://nodejs.org/dist}"
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
+  else
+    die "need sha256sum, shasum, or openssl to verify Node.js SHA-256"
+  fi
+}
+
+download_file() {
+  _url="$1"
+  _dest="$2"
+  case "$_url" in
+    file://*)
+      cp "${_url#file://}" "$_dest"
+      ;;
+    *)
+      if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$_url" -o "$_dest"
+      elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$_dest" "$_url"
+      else
+        die "need curl or wget to download $_url"
+      fi
+      ;;
+  esac
+}
+
+prepend_path_dir() {
+  _dir="$1"
+  [ -n "$_dir" ] && [ -d "$_dir" ] || return 0
+  case ":$PATH:" in
+    *":$_dir:"*) ;;
+    *) PATH="$_dir:$PATH"; export PATH ;;
+  esac
+}
+
+node_major_of() {
+  _nv=$("$1" -v 2>/dev/null || true)
+  _nv=${_nv#v}
+  _nmaj=${_nv%%.*}
+  case "$_nmaj" in ''|*[!0-9]*) printf '0\n' ;; *) printf '%s\n' "$_nmaj" ;; esac
+}
+
+# Prefer bundled app node ($APP_ROOT/../node/bin/node) or private $KDIR/engine/node/bin/node without downloading.
+prefer_local_node() {
+  if [ -n "${KRIYA_NODE_BIN:-}" ] && [ -x "$KRIYA_NODE_BIN" ]; then
+    prepend_path_dir "$(CDPATH='' cd -- "$(dirname -- "$KRIYA_NODE_BIN")" && pwd -P)"
+    return 0
+  fi
+  if [ -n "$APP_ROOT" ] && [ -x "$APP_ROOT/../node/bin/node" ]; then
+    prepend_path_dir "$(CDPATH='' cd -- "$APP_ROOT/../node/bin" && pwd -P)"
+    return 0
+  fi
+  if [ -x "$KDIR/engine/node/bin/node" ]; then
+    _eng_maj=$(node_major_of "$KDIR/engine/node/bin/node")
+    if [ "$_eng_maj" -ge 24 ]; then
+      prepend_path_dir "$KDIR/engine/node/bin"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# Ensure a standalone Node.js 24 binary is on PATH (zero Homebrew, zero apt, zero sudo):
+#   1. Explicit KRIYA_NODE_BIN (supports caller-forced Node 22.6..22.17)
+#   2. Bundled $APP_ROOT/../node/bin/node (inside Kriya One.app)
+#   3. Private $KDIR/engine/node/bin/node (>= 24)
+#   4. Existing system node (>= 24)
+#   5. Auto-download & SHA-256-verify official standalone Node.js 24 tarball into $KDIR/engine/node/
+ensure_node() {
+  if prefer_local_node; then
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    _sys_maj=$(node_major_of "$(command -v node)")
+    if [ "$_sys_maj" -ge 24 ]; then
+      return 0
+    fi
+    if [ "${KRIYA_NO_NODE_DOWNLOAD:-0}" = 1 ]; then
+      return 0
+    fi
+  elif [ "${KRIYA_NO_NODE_DOWNLOAD:-0}" = 1 ]; then
+    die "Node.js >= 24 is required (auto-download disabled via KRIYA_NO_NODE_DOWNLOAD=1)"
+  fi
+
+  case "$OS_NAME" in
+    Darwin) _os_tag=darwin ;;
+    Linux) _os_tag=linux ;;
+    *) die "unsupported OS '$OS_NAME' for standalone Node.js download" ;;
+  esac
+  _arch_raw=${KRIYA_NATIVE_ARCH:-$(uname -m)}
+  case "$_arch_raw" in
+    arm64|aarch64) _arch_tag=arm64 ;;
+    x86_64|amd64) _arch_tag=x64 ;;
+    *) die "unsupported architecture '$_arch_raw' for standalone Node.js download" ;;
+  esac
+
+  _ver=${NODE_VERSION#v}
+  _tgz="node-v${_ver}-${_os_tag}-${_arch_tag}.tar.gz"
+  _base="${NODE_DIST_URL%/}/v${_ver}"
+  _engine_dir="$KDIR/engine"
+  _node_dest="$_engine_dir/node"
+  mkdir -p "$_engine_dir"
+  _tmp_dir=$(mktemp -d "$_engine_dir/.node-dl.XXXXXX")
+  _sums="$_tmp_dir/SHASUMS256.txt"
+  _archive="$_tmp_dir/$_tgz"
+
+  warn "downloading standalone Node.js v${_ver} (${_os_tag}-${_arch_tag}) into $_node_dest..."
+  if ! download_file "$_base/SHASUMS256.txt" "$_sums" || ! download_file "$_base/$_tgz" "$_archive"; then
+    rm -rf "$_tmp_dir"
+    die "failed to download Node.js v${_ver} from $_base/$_tgz"
+  fi
+
+  _expected=$(awk -v f="$_tgz" '$2 == f || $2 == ("./" f) { print tolower($1); exit }' "$_sums")
+  if [ -z "$_expected" ]; then
+    rm -rf "$_tmp_dir"
+    die "could not find $_tgz in SHASUMS256.txt"
+  fi
+  _actual=$(sha256_file "$_archive")
+  if [ "$_actual" != "$_expected" ]; then
+    rm -rf "$_tmp_dir"
+    die "SHA-256 mismatch for $_tgz: expected $_expected, got $_actual"
+  fi
+  warn "verified Node.js SHA-256: $_actual"
+
+  _inner="node-v${_ver}-${_os_tag}-${_arch_tag}"
+  mkdir -p "$_tmp_dir/stage/bin"
+  if ! tar -xzf "$_archive" -C "$_tmp_dir" "$_inner/bin/node"; then
+    rm -rf "$_tmp_dir"
+    die "failed to extract $_inner/bin/node from $_tgz"
+  fi
+  cp "$_tmp_dir/$_inner/bin/node" "$_tmp_dir/stage/bin/node"
+  chmod 0755 "$_tmp_dir/stage/bin/node"
+  if tar -xzf "$_archive" -C "$_tmp_dir" "$_inner/LICENSE" >/dev/null 2>&1; then
+    cp "$_tmp_dir/$_inner/LICENSE" "$_tmp_dir/stage/LICENSE"
+  fi
+
+  rm -rf "$_node_dest"
+  mv "$_tmp_dir/stage" "$_node_dest"
+  rm -rf "$_tmp_dir"
+  prepend_path_dir "$_node_dest/bin"
+  warn "installed standalone Node.js v${_ver} at $_node_dest/bin/node (zero system dependencies)"
+}
+
 # Node 22.6..22.17 (and 23.0..23.5) need --experimental-strip-types to execute .ts directly (default in 22.18+ / 23.6+ / 24+).
 ensure_node_strip_types() {
   command -v node >/dev/null 2>&1 || return 0
@@ -257,14 +408,15 @@ read_pid_rss() {
 
 cmd_check() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  prefer_local_node || true
+  command -v node >/dev/null 2>&1 || die "Node.js >= 24 is required (run 'kriya-native.sh install' to auto-download standalone Node.js 24 into $KDIR/engine/node)"
   ensure_node_strip_types
   node "$APP_ROOT/scripts/native-start.mjs" --name "$NAME" --data "$KDIR" --check
 }
 
 cmd_unit() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node
   ensure_node_strip_types
   set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-unit
   [ -z "$MEMORY" ] || set -- "$@" --memory "$MEMORY"
@@ -275,7 +427,7 @@ cmd_unit() {
 
 cmd_plist() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node
   ensure_node_strip_types
   set -- --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-plist
   if [ -n "$SHARES" ]; then
@@ -294,7 +446,7 @@ cmd_plist() {
 cmd_start() {
   load_native_env || true
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended)"
+  ensure_node
   ensure_node_strip_types
   if [ "$OS_NAME" = Darwin ] && launchd_ok && [ -f "$(plist_file)" ]; then
     _dom=$(launchd_domain)
@@ -414,7 +566,7 @@ cmd_logs() {
 
 cmd_install() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
-  command -v node >/dev/null 2>&1 || die "Node.js >= 22.6 is required (24+ recommended; zero Docker needed)"
+  ensure_node
   ensure_node_strip_types
   command -v tmux >/dev/null 2>&1 || die "tmux is required on PATH"
   command -v jq >/dev/null 2>&1 || die "jq is required on PATH"

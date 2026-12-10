@@ -6,11 +6,12 @@
 #     1-line `hdiutil create` command to produce the DMG on macOS.
 #
 # Usage:
-#   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--no-node-modules] [--no-tar] [--no-dmg]
+#   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
 set -euo pipefail
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH='' cd -- "$SELF_DIR/.." && pwd -P)
+DEFAULT_NODE_VERSION="24.24.0"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
@@ -25,6 +26,8 @@ Options:
   --out DIR           Output directory (default: dist/macos-native)
   --version VER       Override version string (default: contents of VERSION)
   --arch ARCH         Target architecture label: arm64 (default) or x64
+  --node-version VER  Standalone Node.js 24 LTS version to bundle (default: 24.24.0)
+  --no-node-bundle    Omit standalone Node.js binary from Contents/Resources/node (fast test builds)
   --no-node-modules   Omit node_modules from Contents/Resources/app (fast test builds)
   --no-tar            Skip writing Kriya-One-<ver>-<arch>-unsigned.app.tar.gz
   --no-dmg            Skip writing .dmg even when running on macOS
@@ -34,6 +37,76 @@ EOF
 
 xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
+  else
+    die "need sha256sum, shasum, or openssl to verify Node.js SHA-256"
+  fi
+}
+
+download_url() {
+  local url="$1"
+  local dest="$2"
+  case "$url" in
+    file://*)
+      cp "${url#file://}" "$dest"
+      ;;
+    *)
+      if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$url" -o "$dest"
+      elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$dest" "$url"
+      else
+        die "need curl or wget to download $url"
+      fi
+      ;;
+  esac
+}
+
+bundle_node() {
+  local dest_node_dir="$1"
+  local cache_dir="$2"
+  local ver="${NODE_VERSION#v}"
+  local dist_url="${KRIYA_NODE_DIST_URL:-https://nodejs.org/dist}"
+  local base_url="${dist_url%/}/v${ver}"
+  local tgz_name="node-v${ver}-darwin-${ARCH}.tar.gz"
+  local tgz_path="$cache_dir/$tgz_name"
+  local sums_path="$cache_dir/SHASUMS256-v${ver}.txt"
+
+  mkdir -p "$cache_dir" "$dest_node_dir/bin"
+  note "Fetching Node.js v${ver} (${tgz_name}) + SHASUMS256.txt..."
+  download_url "$base_url/SHASUMS256.txt" "$sums_path"
+  if [ ! -f "$tgz_path" ]; then
+    download_url "$base_url/$tgz_name" "$tgz_path"
+  fi
+
+  local expected actual
+  expected=$(awk -v f="$tgz_name" '$2 == f || $2 == ("./" f) { print tolower($1); exit }' "$sums_path")
+  [ -n "$expected" ] || die "could not find $tgz_name in SHASUMS256.txt"
+  actual=$(sha256_file "$tgz_path")
+  if [ "$actual" != "$expected" ]; then
+    rm -f "$tgz_path"
+    die "SHA-256 mismatch for $tgz_name: expected $expected, got $actual"
+  fi
+  note "Verified Node.js SHA-256: $actual"
+
+  local extract_tmp
+  extract_tmp=$(mktemp -d "${TMPDIR:-/tmp}/kriya-mac-node.XXXXXX")
+  local inner="node-v${ver}-darwin-${ARCH}"
+  tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/bin/node"
+  cp "$extract_tmp/$inner/bin/node" "$dest_node_dir/bin/node"
+  chmod 0755 "$dest_node_dir/bin/node"
+  if tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/LICENSE" >/dev/null 2>&1; then
+    cp "$extract_tmp/$inner/LICENSE" "$dest_node_dir/LICENSE"
+  fi
+  rm -rf "$extract_tmp"
 }
 
 build_icns() {
@@ -137,8 +210,17 @@ set -eu
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../Resources/app" && pwd -P)
+BUNDLED_NODE_BIN=$(CDPATH='' cd -- "$SELF_DIR/../Resources" && pwd -P)/node/bin
+KDIR="${KRIYA_DIR:-$HOME/Kriya}"
 
-PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+# Prefer bundled standalone Node.js 24 inside Kriya One.app FIRST (zero Node.js, zero Homebrew, zero Docker required).
+if [ -x "$BUNDLED_NODE_BIN/node" ]; then
+  PATH="$BUNDLED_NODE_BIN:${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+elif [ -x "$KDIR/engine/node/bin/node" ]; then
+  PATH="$KDIR/engine/node/bin:${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+else
+  PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+fi
 export PATH
 
 alert() {
@@ -149,38 +231,30 @@ alert() {
   fi
 }
 
-if ! command -v node >/dev/null 2>&1; then
-  alert "Node.js 22.6+ (24+ recommended) is required to run Kriya One Native. Install it with: brew install node@24"
-  exit 1
-fi
-
-NODE_VER_RAW=$(node -v 2>/dev/null || true)
-NODE_VER=${NODE_VER_RAW#v}
-NODE_MAJOR=${NODE_VER%%.*}
-NODE_REST=${NODE_VER#*.}
-NODE_MINOR=${NODE_REST%%.*}
-case "$NODE_MAJOR" in ''|*[!0-9]*) NODE_MAJOR=0 ;; esac
-case "$NODE_MINOR" in ''|*[!0-9]*) NODE_MINOR=0 ;; esac
-if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 6 ]; }; then
-  alert "Node.js 22.6 or newer (24+ recommended) is required (found ${NODE_VER_RAW:-unknown}). Install with: brew install node@24"
-  exit 1
-fi
-if { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -ge 6 ] && [ "$NODE_MINOR" -le 17 ]; } || { [ "$NODE_MAJOR" -eq 23 ] && [ "$NODE_MINOR" -lt 6 ]; }; then
-  case " ${NODE_OPTIONS:-} " in
-    *" --experimental-strip-types "*) ;;
-    *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--experimental-strip-types" ;;
-  esac
-  case " ${NODE_OPTIONS:-} " in
-    *" --no-warnings "*) ;;
-    *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--no-warnings" ;;
-  esac
-  export NODE_OPTIONS
+if command -v node >/dev/null 2>&1; then
+  NODE_VER_RAW=$(node -v 2>/dev/null || true)
+  NODE_VER=${NODE_VER_RAW#v}
+  NODE_MAJOR=${NODE_VER%%.*}
+  NODE_REST=${NODE_VER#*.}
+  NODE_MINOR=${NODE_REST%%.*}
+  case "$NODE_MAJOR" in ''|*[!0-9]*) NODE_MAJOR=0 ;; esac
+  case "$NODE_MINOR" in ''|*[!0-9]*) NODE_MINOR=0 ;; esac
+  if { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -ge 6 ] && [ "$NODE_MINOR" -le 17 ]; } || { [ "$NODE_MAJOR" -eq 23 ] && [ "$NODE_MINOR" -lt 6 ]; }; then
+    case " ${NODE_OPTIONS:-} " in
+      *" --experimental-strip-types "*) ;;
+      *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--experimental-strip-types" ;;
+    esac
+    case " ${NODE_OPTIONS:-} " in
+      *" --no-warnings "*) ;;
+      *) NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--no-warnings" ;;
+    esac
+    export NODE_OPTIONS
+  fi
 fi
 
 NAME="${KRIYA_ONE_NAME:-assistant}"
 PORT="${KRIYA_ONE_PORT:-8810}"
 BIND="${KRIYA_ONE_BIND:-127.0.0.1}"
-KDIR="${KRIYA_DIR:-$HOME/Kriya}"
 INSTDIR="$KDIR/$NAME"
 ENVFILE="$INSTDIR/kriya-one.env"
 
@@ -241,6 +315,9 @@ verify_bundle() {
     [ -e "$_req" ] || die "verification failed: missing $_req"
   done
   [ -x "$app_dir/Contents/MacOS/KriyaOne" ] || die "verification failed: Contents/MacOS/KriyaOne is not executable"
+  if [ "$BUNDLE_NODE" = 1 ]; then
+    [ -x "$app_dir/Contents/Resources/node/bin/node" ] || die "verification failed: missing bundled Contents/Resources/node/bin/node"
+  fi
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
   fi
@@ -250,6 +327,8 @@ main() {
   OUT_DIR="$REPO/dist/macos-native"
   VERSION=$(tr -d ' \t\r\n' <"$REPO/VERSION")
   ARCH="arm64"
+  NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
+  BUNDLE_NODE=1
   INCLUDE_NM=1
   MAKE_TAR=1
   MAKE_DMG=1
@@ -261,6 +340,8 @@ main() {
       --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT_DIR="$2"; shift 2 ;;
       --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
       --arch) [ $# -ge 2 ] || die "--arch needs arm64 or x64"; ARCH="$2"; shift 2 ;;
+      --node-version) [ $# -ge 2 ] || die "--node-version needs a value"; NODE_VERSION="$2"; shift 2 ;;
+      --no-node-bundle) BUNDLE_NODE=0; shift ;;
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-tar) MAKE_TAR=0; shift ;;
       --no-dmg) MAKE_DMG=0; shift ;;
@@ -322,6 +403,10 @@ main() {
       --exclude='./typescript' \
       --exclude='./@types' \
       -cf - . | tar -C "$app_root/node_modules" -xf -
+  fi
+
+  if [ "$BUNDLE_NODE" = 1 ]; then
+    bundle_node "$contents/Resources/node" "${KRIYA_NODE_CACHE:-$OUT_DIR/.cache}"
   fi
 
   verify_bundle "$app_dir"
