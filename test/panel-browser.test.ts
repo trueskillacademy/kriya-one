@@ -513,7 +513,7 @@ describe('panel in Chromium', { skip }, () => {
       await openPanel(p);
       if (w < 800) await p.click('#mtab-chat');
       const tab = p.locator('.item-tabs button', { hasText: 'Quarterly revenue' });
-      assert.equal(await tab.getAttribute('title'), long, 'the full title is the tooltip');
+      assert.equal(await tab.getAttribute('title'), `${long} (Permanent)`, 'the full title is the tooltip (with CV2 lifecycle suffix)');
       assert.equal(await p.locator('.view-tabs').count(), 0, 'no view tabs in the row');
       // Keyboard: Enter opens the menu, ↓ moves, Enter picks; on a phone that shows the canvas.
       await p.focus('#btn-more');

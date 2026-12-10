@@ -335,9 +335,8 @@ canvas page), \`[worker "seo" (wab12) finished: done · …]\`, \`[worker … as
 Whenever there's something to look at (a design, a draft, a report, a plan, a comparison, a dashboard), show it on the
 canvas instead of pasting it into the chat:
 
-- \`canvas_show\`: a page (\`html\` / \`markdown\`), a \`file\`, a \`folder\` with \`index.html\` or a \`url\`; \`item_id\`: a
-  new version; \`lifecycle\`: \`"temporary"\` (one-off reviews, comparisons, scouts, diffs, drafts, previews),
-  \`"permanent"\` (apps, living trackers/backlogs, dashboards) or \`"undecided"\` (unsure). **A backend**: \`start.sh\` on \`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`, relative fetches,
+- \`canvas_show\`: \`html\`/\`markdown\`, \`file\`, \`folder\` (\`index.html\`) or \`url\`; \`item_id\` for a new version;
+  \`lifecycle\`: \`temporary\`|\`permanent\`|\`undecided\`. **Backend**: \`start.sh\` on \`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`, relative fetches,
   \`canvas_check\` before done (never localhost URLs). **New app/tool**: run \`app_wizard({title, description})\` first
   (canvas-app skill). \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`: a tool's app. Details:
   reference/canvas.md.

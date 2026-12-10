@@ -33,7 +33,7 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 
 ### Security
 
-- **Release notes advisory guard**: the release pipeline preserves and checks the **Known advisories** section in GitHub Release notes automatically so open advisories are never dropped.
+- **Release notes security-advisory guard**: the release pipeline preserves and verifies open security notices in GitHub Release notes automatically so none are dropped.
 - **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118, CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools` both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major updates (`CHANGELOG.md` has the details).
 
 ### Install
