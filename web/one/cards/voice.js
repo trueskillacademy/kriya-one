@@ -20,7 +20,7 @@ export function voiceCard(next, warm = null) {
   const servers = voiceServers();
   // In the settings its fields are in tabs; the first run (next) shows them one under the other, as before.
   const panel = browserPanel({ S, h, flat: !!next });
-  const body = () => (mode === 'browser' ? { mode, browser: panel.value() } : { mode, ...servers.value() });
+  const body = () => (mode === 'browser' ? { mode, browser: panel.value() } : mode === 'off' ? { mode } : { mode, ...servers.value() });
   // The browser fallback (0.4.7 U11): saved at once, like the services' switches. On by default.
   const $fbm = msg();
   const $fallback = h(
@@ -53,7 +53,9 @@ export function voiceCard(next, warm = null) {
   const radio = (val, title, text, disabled = false) =>
     h('label', { class: `choice${disabled ? ' off' : ''}` }, h('input', { type: 'radio', name: 'voice-mode', value: val, checked: mode === val, disabled, onchange: () => ((mode = val), sync()) }), h('span', {}, h('b', {}, title), h('span', { class: 'muted small' }, text)));
   const sync = () => {
-    $fields.hidden = mode !== 'servers';
+    const onServers = mode === 'servers';
+    $fields.hidden = !onServers;
+    servers.setEnabled(onServers);
     panel.el.hidden = mode !== 'browser';
     $download.hidden = mode !== 'browser';
     $test.hidden = mode === 'off';
@@ -81,6 +83,14 @@ export function voiceCard(next, warm = null) {
         }
         return;
       }
+      if (mode === 'servers') {
+        const bad = servers.validate();
+        if (bad) {
+          say($m, bad.message, 'err');
+          bad.el.focus();
+          return;
+        }
+      }
       say($m, 'Testing: the TTS says a line, the ASR hears it back…');
       $result.replaceChildren();
       try {
@@ -98,8 +108,17 @@ export function voiceCard(next, warm = null) {
     'form',
     {
       class: 'card',
+      novalidate: true,
       onsubmit: (e) => {
         e.preventDefault();
+        if (mode === 'servers') {
+          const bad = servers.validate();
+          if (bad) {
+            say($m, bad.message, 'err');
+            bad.el.focus();
+            return;
+          }
+        }
         busy($save, async () => {
           try {
             const r = await api('/api/one/voice', body());
@@ -142,6 +161,7 @@ export function voiceCard(next, warm = null) {
  * value(): { asr: {id, model?} | {url, token?}, tts: {id, voice?} | {url, token?, voice?} } for POST /api/one/voice.
  */
 function voiceServers() {
+  let enabled = true;
   const list = (kind) => (S.services ?? []).filter((s) => s.kind === kind);
   const pick = (kind, title) => {
     const cur = S.voice[kind];
@@ -149,8 +169,8 @@ function voiceServers() {
     const listed = () => JSON.stringify(list(kind).map((s) => [s.id, s.label, s.url]));
     let drawn = listed();
     const $sel = h('select', { name: `${kind}-service`, 'aria-label': `${title} server` }, options(cur?.id));
-    const $url = h('input', { type: 'url', name: `${kind}-url`, placeholder: kind === 'asr' ? 'http://10.0.0.20:8150' : 'http://10.0.0.20:8160', 'aria-label': `${title} URL` });
-    const $tok = h('input', { type: 'password', name: `${kind}-token`, autocomplete: 'off', placeholder: '(optional)', 'aria-label': `${title} token` });
+    const $url = h('input', { type: 'url', name: `${kind}-url`, autocomplete: 'off', 'data-1p-ignore': 'true', 'data-lpignore': 'true', placeholder: kind === 'asr' ? 'http://10.0.0.20:8150' : 'http://10.0.0.20:8160', 'aria-label': `${title} URL` });
+    const $tok = h('input', { type: 'password', name: `${kind}-token`, autocomplete: 'new-password', 'data-1p-ignore': 'true', 'data-lpignore': 'true', placeholder: '(optional)', 'aria-label': `${title} token` });
     const $new = h('div', { class: 'grid2' }, h('label', {}, `${title} URL`, $url), h('label', {}, 'Token ', $tok));
     // TTS: the voice; ASR: the model/language. A dropdown when the server lists them, else a box.
     const what = kind === 'tts' ? 'Voice' : 'Language / model';
@@ -158,16 +178,25 @@ function voiceServers() {
     const $drop = h('select', { name: kind === 'tts' ? 'tts-voice-pick' : 'asr-model-pick', 'aria-label': what });
     const $box = h('input', { name: kind === 'tts' ? 'tts-voice' : 'asr-model', placeholder: '(the server’s default)', value: saved, 'aria-label': what });
     const $note = h('span', { class: 'muted small' });
+    const syncDisabled = () => {
+      $sel.disabled = !enabled;
+      $url.disabled = !enabled || $new.hidden;
+      $tok.disabled = !enabled || $new.hidden;
+      $drop.disabled = !enabled || $drop.hidden;
+      $box.disabled = !enabled || $box.hidden;
+    };
     const fill = (items, def) => {
       const keep = $drop.value || saved;
       $drop.replaceChildren(h('option', { value: '' }, def ? `The server’s default (${def})` : 'The server’s default'), ...items.map((v) => h('option', { value: v.id, selected: v.id === keep }, v.label && v.label !== v.id ? `${v.id} · ${v.label.split(' · ').slice(1).join(' · ')}`.replace(/ · $/, '') : v.id)));
       $drop.hidden = !items.length;
       $box.hidden = !!items.length;
+      syncDisabled();
       $note.textContent = items.length ? `${items.length} from the server` : '';
     };
     const load = async () => {
       const id = $sel.value;
       $new.hidden = !!id;
+      syncDisabled();
       if (!id) return fill([], null);
       try {
         const r = kind === 'tts' ? await api(`/api/one/services/${id}/voices`) : await api(`/api/one/services/${id}/models`);
@@ -198,6 +227,18 @@ function voiceServers() {
       $url.value = $tok.value = '';
       load();
     };
+    const validate = () => {
+      if (!enabled || $new.hidden) return null;
+      const u = $url.value.trim();
+      if (!u) return null;
+      try {
+        const parsed = new URL(u);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return null;
+      } catch {
+        // invalid URL
+      }
+      return { el: $url, message: `The ${title} URL must be an http:// or https:// address.` };
+    };
     const el = h('div', { class: 'vpick', 'data-pick': kind }, h('label', {}, `${title} server`, $sel), $new, h('label', {}, what, $drop, $box, $note));
     const value = () => {
       const v = !$drop.hidden ? $drop.value : $box.value.trim();
@@ -206,9 +247,14 @@ function voiceServers() {
       if (!$url.value.trim()) return undefined;
       return { url: $url.value.trim(), ...($tok.value ? { token: $tok.value } : {}), ...(v ? extra : {}) };
     };
-    return { el, value, refresh, saved: savedNow };
+    return { el, value, refresh, saved: savedNow, syncDisabled, validate };
   };
   const asr = pick('asr', 'Speech-to-text (ASR)');
   const tts = pick('tts', 'Text-to-speech (TTS)');
-  return { el: h('div', { class: 'uses', 'data-voice-servers': '' }, tts.el, asr.el, h('p', { class: 'muted small' }, 'All your services are in Models & services, where you can add more.')), value: () => ({ asr: asr.value(), tts: tts.value() }), refresh: () => (asr.refresh(), tts.refresh()), saved: () => (asr.saved(), tts.saved()) };
+  const setEnabled = (on) => {
+    enabled = !!on;
+    tts.syncDisabled();
+    asr.syncDisabled();
+  };
+  return { el: h('div', { class: 'uses', 'data-voice-servers': '' }, tts.el, asr.el, h('p', { class: 'muted small' }, 'All your services are in Models & services, where you can add more.')), value: () => ({ asr: asr.value(), tts: tts.value() }), refresh: () => (asr.refresh(), tts.refresh()), saved: () => (asr.saved(), tts.saved()), setEnabled, validate: () => tts.validate() || asr.validate() };
 }
