@@ -1,0 +1,542 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { resolveRuntimePaths, splitPathList } from '../server/config.ts';
+import {
+  KEY_FILES_WIN32,
+  alwaysBlockedPaths,
+  getNativeGuardBackend,
+  probeWinGuard,
+  resolveNativeGuardPlan,
+  winGuardArgs,
+  winGuardBin,
+} from '../server/nativeguard.ts';
+import { sockPath } from '../server/onecli.ts';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { buildNativeEnv, parseShareHostPath } = await import(path.join(REPO, 'scripts', 'native-start.mjs'));
+const { chromePath } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'browser.mjs'));
+const { gpuWanted, identity, launchArgs } = await import(path.join(REPO, 'tools', 'web-browser', 'lib', 'engine.mjs'));
+const { findChromium } = await import(path.join(REPO, 'tools', 'web-devtools', 'lib', 'devtoolsd.mjs'));
+
+function readRepoFile(...parts: string[]): string {
+  return fs.readFileSync(path.join(REPO, ...parts), 'utf8');
+}
+
+function canBind(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.once('error', () => resolve(false));
+    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+  });
+}
+
+async function freePortPair(): Promise<number> {
+  for (let i = 0; i < 60; i++) {
+    const port = 18000 + Math.floor(Math.random() * 20000);
+    if ((await canBind(port)) && (await canBind(port + 100))) return port;
+  }
+  throw new Error('could not find a free port pair');
+}
+
+/** Check balanced braces/parens in a PowerShell script (ignoring single/double-quoted strings & # comments). */
+function checkPowerShellBalance(src: string): { braces: number; parens: number } {
+  let braces = 0;
+  let parens = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inHereSingle = false;
+  let inHereDouble = false;
+  const lines = src.split(/\r?\n/);
+  for (const line of lines) {
+    if (inHereSingle) {
+      if (line === "'@") inHereSingle = false;
+      continue;
+    }
+    if (inHereDouble) {
+      if (line === '"@') inHereDouble = false;
+      continue;
+    }
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]!;
+      const next = line[i + 1] ?? '';
+      if (!inSingle && !inDouble) {
+        if (ch === '#') break;
+        if (ch === '@' && next === "'" && i + 2 === line.length) {
+          inHereSingle = true;
+          break;
+        }
+        if (ch === '@' && next === '"' && i + 2 === line.length) {
+          inHereDouble = true;
+          break;
+        }
+        if (ch === "'") {
+          inSingle = true;
+          continue;
+        }
+        if (ch === '"') {
+          inDouble = true;
+          continue;
+        }
+        if (ch === '{') braces++;
+        else if (ch === '}') braces--;
+        else if (ch === '(') parens++;
+        else if (ch === ')') parens--;
+      } else if (inSingle) {
+        if (ch === "'" && next === "'") {
+          i++;
+          continue;
+        }
+        if (ch === "'") inSingle = false;
+      } else if (inDouble) {
+        if (ch === '`') {
+          i++;
+          continue;
+        }
+        if (ch === '"') inDouble = false;
+      }
+    }
+  }
+  return { braces, parens };
+}
+
+// ---------------------------------------------------------------- 1. Windows Native Path Abstraction
+
+describe('D13 Phase 3 Windows native path abstraction', () => {
+  test('resolveRuntimePaths uses %USERPROFILE%\\Kriya\\<name> on win32 with zero /agent or /opt/upa leakage', () => {
+    const p = resolveRuntimePaths(
+      {
+        KRIYA_RUNTIME: 'native',
+        USERPROFILE: 'C:\\Users\\Alice',
+        KRIYA_ONE_NAME: 'work',
+      },
+      'win32',
+    );
+    assert.equal(p.runtime, 'native');
+    assert.equal(p.agentRoot, 'C:\\Users\\Alice\\Kriya\\work\\agent');
+    assert.equal(p.sharedRoot, 'C:\\Users\\Alice\\Kriya\\work\\shared');
+    assert.ok(!p.agentRoot.includes('/agent'));
+    assert.ok(!p.sharedRoot.includes('/shared'));
+
+    // Explicit env overrides work cleanly on win32
+    const custom = resolveRuntimePaths(
+      {
+        KRIYA_RUNTIME: 'native',
+        KRIYA_APP_ROOT: 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\app',
+        KRIYA_AGENT_ROOT: 'D:\\KriyaData\\work\\agent',
+        KRIYA_SHARED_ROOT: 'D:\\KriyaData\\work\\shared',
+      },
+      'win32',
+    );
+    assert.equal(custom.appRoot, 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\app');
+    assert.equal(custom.agentRoot, 'D:\\KriyaData\\work\\agent');
+    assert.equal(custom.sharedRoot, 'D:\\KriyaData\\work\\shared');
+  });
+
+  test('splitPathList, buildNativeEnv, parseShareHostPath & sockPath preserve Windows drive letters', () => {
+    assert.deepEqual(
+      splitPathList('C:\\Users\\Alice\\Kriya\\a\\shared;D:\\Docs', 'win32'),
+      ['C:\\Users\\Alice\\Kriya\\a\\shared', 'D:\\Docs'],
+    );
+    assert.equal(parseShareHostPath('C:\\Users\\Alice\\Documents:docs:ro', 'win32'), 'C:\\Users\\Alice\\Documents');
+    assert.equal(parseShareHostPath('D:\\Projects\\Demo:rw', 'win32'), 'D:\\Projects\\Demo');
+    assert.equal(parseShareHostPath('C:\\Data', 'win32'), 'C:\\Data');
+
+    const env = buildNativeEnv(
+      {
+        name: 'work',
+        appRoot: 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\app',
+        instanceDir: 'C:\\Users\\Alice\\Kriya\\work',
+        port: 8810,
+        bind: '127.0.0.1',
+        shares: ['C:\\Users\\Alice\\Documents:docs:ro'],
+        memoryMax: '4G',
+        tasksMax: 2048,
+      },
+      { USERPROFILE: 'C:\\Users\\Alice' },
+      'win32',
+    );
+    assert.equal(env.KRIYA_RUNTIME, 'native');
+    assert.equal(env.KRIYA_AGENT_ROOT, 'C:\\Users\\Alice\\Kriya\\work\\agent');
+    assert.equal(env.KRIYA_SHARED_ROOT, 'C:\\Users\\Alice\\Kriya\\work\\shared');
+    assert.equal(env.UPA_FILE_ROOTS, 'C:\\Users\\Alice\\Kriya\\work\\shared;C:\\Users\\Alice\\Documents');
+    assert.equal(env.UPA_PORT, '8810');
+    assert.equal(env.UPA_CANVAS_PORT, '8910');
+
+    // Named pipe IPC path on win32
+    assert.equal(
+      sockPath({ KRIYA_RUNTIME: 'native', KRIYA_ONE_NAME: 'work' }, 'win32'),
+      '\\\\.\\pipe\\kriya-one-work-cli',
+    );
+  });
+});
+
+// ---------------------------------------------------------------- 2. Windows Native Guard (Job Object + Restricted Token + Key-File Deny)
+
+describe('D13 Phase 3 Windows native guard backend & key-file deny list', () => {
+  test('alwaysBlockedPaths covers all mandatory Windows key-file, browser & Kriya secret paths', () => {
+    const winEnv = {
+      USERPROFILE: 'C:\\Users\\Alice',
+      LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local',
+      APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming',
+    };
+    const agentHome = 'C:\\Users\\Alice\\Kriya\\assistant\\agent';
+    const blocked = alwaysBlockedPaths(winEnv, 'win32', agentHome);
+
+    assert.ok(KEY_FILES_WIN32.some((p) => p.includes('Google/Chrome')));
+    assert.ok(KEY_FILES_WIN32.some((p) => p.includes('Microsoft/Edge')));
+    assert.ok(KEY_FILES_WIN32.some((p) => p.includes('Mozilla/Firefox')));
+
+    const lowerBlocked = new Set(blocked.map((p) => p.toLowerCase()));
+    for (const mustHide of [
+      'C:\\Users\\Alice\\.ssh',
+      'C:\\Users\\Alice\\.gnupg',
+      'C:\\Users\\Alice\\.aws',
+      'C:\\Users\\Alice\\.kube',
+      'C:\\Users\\Alice\\.netrc',
+      'C:\\Users\\Alice\\.git-credentials',
+      'C:\\Users\\Alice\\AppData\\Local\\Google\\Chrome',
+      'C:\\Users\\Alice\\AppData\\Local\\Microsoft\\Edge',
+      'C:\\Users\\Alice\\AppData\\Roaming\\Mozilla\\Firefox',
+      'C:\\Users\\Alice\\Kriya\\assistant\\agent\\state\\vault',
+      'C:\\Users\\Alice\\Kriya\\assistant\\agent\\state\\secrets.env',
+      'C:\\Users\\Alice\\Kriya\\assistant\\agent\\state\\auth.json',
+      'C:\\Users\\Alice\\Kriya\\assistant\\agent\\.one',
+      'C:\\Users\\Alice\\Kriya\\assistant\\kriya-one.env',
+    ]) {
+      assert.ok(lowerBlocked.has(mustHide.toLowerCase()), `expected ${mustHide} in win32 alwaysBlockedPaths`);
+    }
+  });
+
+  test('resolveNativeGuardPlan rejects Windows blocked paths (case-insensitive & mixed slashes) and builds Job Object args', () => {
+    const winEnv = {
+      USERPROFILE: 'C:\\Users\\Alice',
+      LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local',
+      APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming',
+    };
+    const agentHome = 'C:\\Users\\Alice\\Kriya\\assistant\\agent';
+    const workDir = 'C:\\Users\\Alice\\Kriya\\assistant\\shared\\proj';
+
+    // Rejects blocked key-file grants regardless of case or slash style
+    assert.throws(
+      () => resolveNativeGuardPlan({ id: 'w1', cwd: workDir }, { ro: ['c:/users/alice/.ssh'] }, winEnv, 'win32', agentHome, ''),
+      /blocked secret path/,
+    );
+    assert.throws(
+      () => resolveNativeGuardPlan({ id: 'w2', cwd: workDir }, { rw: ['C:\\Users\\Alice\\AppData\\Local\\Google\\Chrome\\User Data'] }, winEnv, 'win32', agentHome, ''),
+      /blocked secret path/,
+    );
+    assert.throws(
+      () => resolveNativeGuardPlan({ id: 'w3', cwd: 'C:\\Users\\Alice\\Kriya\\assistant\\agent\\state\\vault' }, {}, winEnv, 'win32', agentHome, ''),
+      /blocked secret path/,
+    );
+
+    // Valid plan produces deterministic Job Object args for kriya-win-guard.exe
+    const plan = resolveNativeGuardPlan(
+      { id: 'worker-win', cwd: workDir, tmpDir: 'C:\\Users\\Alice\\Kriya\\assistant\\tmp\\worker-win' },
+      { limits: { memoryMax: '2G', tasksMax: 512 } },
+      winEnv,
+      'win32',
+      agentHome,
+      '',
+    );
+    assert.equal(plan.platform, 'win32');
+    assert.equal(plan.backend, 'appcontainer');
+
+    const args = winGuardArgs(plan, ['cmd.exe', '/c', 'echo', 'ok']);
+    assert.ok(args.includes('--cwd'));
+    assert.ok(args.includes(plan.cwd));
+    assert.ok(args.includes('--tmp'));
+    assert.ok(args.includes(plan.tmpDir));
+    assert.ok(args.includes('--memory'));
+    assert.ok(args.includes('2G'));
+    assert.ok(args.includes('--max-procs'));
+    assert.ok(args.includes('512'));
+    assert.ok(args.includes('--block'));
+    const sepIdx = args.indexOf('--');
+    assert.ok(sepIdx > 0);
+    assert.deepEqual(args.slice(sepIdx + 1), ['cmd.exe', '/c', 'echo', 'ok']);
+
+    const planFileArgs = winGuardArgs(plan, ['cmd.exe', '/c', 'dir'], 'C:\\Users\\Alice\\conf\\native-guard.json');
+    assert.ok(planFileArgs.includes('--plan'));
+    assert.ok(planFileArgs.includes('C:\\Users\\Alice\\conf\\native-guard.json'));
+  });
+
+  test('win32 backend reports honest missing/degraded state when kriya-win-guard.exe is absent (never silently claims isolation)', () => {
+    const backend = getNativeGuardBackend('win32');
+    assert.ok(backend);
+    assert.equal(backend.id, 'appcontainer');
+
+    // Missing helper binary on Windows reports state='missing' (never usable)
+    const missing = probeWinGuard(
+      { USERPROFILE: 'C:\\Users\\Alice', LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local', PATH: '' },
+      'C:\\NonExistent\\App',
+      'win32',
+      () => false,
+    );
+    assert.equal(missing.state, 'missing');
+    assert.equal(missing.jobObject, false);
+    assert.equal(missing.killOnJobClose, false);
+
+    // Explicit env override is discovered by winGuardBin
+    assert.equal(
+      winGuardBin({ KRIYA_WIN_GUARD_BIN: 'C:\\Custom\\kriya-win-guard.exe' }, 'C:\\App', () => false),
+      'C:\\Custom\\kriya-win-guard.exe',
+    );
+    // Bundled %LOCALAPPDATA%\Kriya\One\bin\kriya-win-guard.exe is discovered
+    const bundledPath = path.join('C:\\Users\\Alice\\AppData\\Local', 'Kriya', 'One', 'bin', 'kriya-win-guard.exe');
+    assert.equal(
+      winGuardBin(
+        { LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local', PATH: '' },
+        'C:\\Other',
+        (p) => p === bundledPath,
+      ),
+      bundledPath,
+    );
+
+    // buildCommand throws honestly when helper binary is absent
+    const plan = resolveNativeGuardPlan(
+      { id: 'w-miss', cwd: 'C:\\Users\\Alice\\Work', tmpDir: 'C:\\Users\\Alice\\Tmp' },
+      {},
+      { USERPROFILE: 'C:\\Users\\Alice' },
+      'win32',
+      'C:\\Users\\Alice\\Kriya\\a\\agent',
+      '',
+    );
+    assert.throws(() => backend.buildCommand(plan, ['cmd.exe', '/c', 'echo'], { PATH: '' }), /kriya-win-guard\.exe/);
+  });
+
+  test('Windows Chrome/Edge/Playwright Chromium discovery & DirectX/ANGLE GPU flags work natively', () => {
+    const winEnv = {
+      KRIYA_RUNTIME: 'native',
+      USERPROFILE: 'C:\\Users\\Alice',
+      LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local',
+      ProgramFiles: 'C:\\Program Files',
+      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    };
+    const chromeExe = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    const edgeExe = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+
+    assert.equal(chromePath(winEnv, 'win32', (p: string) => p === chromeExe), chromeExe);
+    assert.equal(chromePath(winEnv, 'win32', (p: string) => p === edgeExe), edgeExe);
+    assert.equal(findChromium(false, winEnv, 'win32', (p: string) => p === edgeExe), edgeExe);
+
+    // Real DirectX/ANGLE GPU enabled natively on win32 without Linux /dev/dri checks
+    const gpu = gpuWanted(winEnv, () => false, 'win32');
+    assert.equal(gpu.gpu, true);
+    assert.match(gpu.reason, /DirectX\/ANGLE/i);
+    assert.equal(gpuWanted({ ...winEnv, WEB_BROWSER_GPU: 'off' }, () => false, 'win32').gpu, false);
+
+    const id = identity({ version: '140.0.0.0', arch: 'x64', platform: 'win32' });
+    assert.match(id.userAgent, /Windows NT 10\.0/);
+    assert.equal(id.platform, 'Win32');
+    assert.equal(id.userAgentMetadata.platform, 'Windows');
+
+    const args = launchArgs({ profile: 'C:\\Users\\Alice\\profile', userAgent: id.userAgent, gpu: true, platform: 'win32' });
+    assert.ok(args.includes('--use-angle=d3d11'));
+    assert.ok(!args.includes('--use-angle=vulkan'));
+
+    // bin/kriya-native-shell.mjs wires winGuardBin & winGuardArgs for win32
+    const shellSrc = readRepoFile('bin', 'kriya-native-shell.mjs');
+    assert.ok(shellSrc.includes('winGuardBin'));
+    assert.ok(shellSrc.includes('winGuardArgs'));
+    assert.ok(shellSrc.includes('kriya-win-guard.exe'));
+  });
+});
+
+// ---------------------------------------------------------------- 3. PowerShell Native CLI & install.ps1 -Runtime native
+
+describe('D13 Phase 3 Windows PowerShell launcher & install.ps1 -Runtime native', () => {
+  test('deploy/one/kriya-native.ps1 has balanced syntax, all lifecycle commands, WIN8 auto-start & zero Docker/WSL2', () => {
+    const ps = readRepoFile('deploy', 'one', 'kriya-native.ps1');
+    const bal = checkPowerShellBalance(ps);
+    assert.equal(bal.braces, 0, `unbalanced braces in kriya-native.ps1: ${bal.braces}`);
+    assert.equal(bal.parens, 0, `unbalanced parens in kriya-native.ps1: ${bal.parens}`);
+
+    for (const cmd of ['install', 'start', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall']) {
+      assert.ok(ps.includes(`'${cmd}'`), `kriya-native.ps1 missing command ${cmd}`);
+    }
+    // WIN8 non-admin auto-start pattern: schtasks /RL LIMITED + Startup folder VBScript fallback with quote escaping
+    assert.ok(ps.includes('schtasks.exe /Create /F /SC ONLOGON /RL LIMITED'), 'missing non-admin Scheduled Task registration');
+    assert.ok(ps.includes('CreateObject(`"WScript.Shell`").Run'), 'missing WIN8 Startup VBScript fallback');
+    assert.ok(ps.includes(".Replace('\"', '\"\"')"), 'missing VBScript quote escaping');
+    assert.ok(ps.includes('kriya-win-guard.exe'), 'missing kriya-win-guard.exe discovery');
+    assert.ok(ps.includes('native-start.mjs'), 'missing scripts/native-start.mjs invocation');
+
+    // Zero Docker Desktop / Podman / WSL2 execution commands in kriya-native.ps1
+    const nonComments = ps
+      .split(/\r?\n/)
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n');
+    assert.ok(!/\bdocker(\.exe)?\s+(run|info|pull|start|stop|exec)\b/i.test(nonComments), 'kriya-native.ps1 must not invoke docker');
+    assert.ok(!/\bwsl(\.exe)?\s+(-d|--install|--status)\b/i.test(nonComments), 'kriya-native.ps1 must not invoke wsl.exe');
+    assert.ok(!/\bpodman(\.exe)?\s+/i.test(nonComments), 'kriya-native.ps1 must not invoke podman');
+  });
+
+  test('deploy/one/install.ps1 supports -Runtime container|native (default container) and skips Docker/WSL2 for native', () => {
+    const ps = readRepoFile('deploy', 'one', 'install.ps1');
+    assert.ok(ps.includes('[string]$Runtime'), 'install.ps1 missing -Runtime parameter');
+    assert.ok(ps.includes("if (-not $Runtime) { $Runtime = 'container' }"), 'install.ps1 must default -Runtime to container');
+    assert.ok(ps.includes("if ($Runtime -notin 'container', 'native')"), 'install.ps1 must validate -Runtime');
+    assert.ok(ps.includes("if ($Runtime -eq 'native')"), 'install.ps1 must branch on -Runtime native');
+    assert.ok(ps.includes('kriya-native.ps1'), 'install.ps1 must delegate -Runtime native to kriya-native.ps1');
+
+    // Verify -Runtime native returns BEFORE EngineHere / Docker / WSL2 checks
+    const nativeBranchIdx = ps.indexOf("if ($Runtime -eq 'native')");
+    const engineHereIdx = ps.indexOf('function EngineHere');
+    assert.ok(nativeBranchIdx > 0 && engineHereIdx > nativeBranchIdx, '-Runtime native delegation must run before Docker/WSL2 engine checks');
+  });
+});
+
+// ---------------------------------------------------------------- 4. Unsigned Inno Setup Packager & workflow_dispatch-only Actions YAML
+
+describe('D13 Phase 3 Inno Setup packager & workflow_dispatch-only GitHub Actions', () => {
+  test('kriya-one-native.iss and package-windows-native.ps1 build unsigned per-user KriyaOne-Setup-<ver>-x64-unsigned.exe + SHA256SUMS', () => {
+    const iss = readRepoFile('deploy', 'one', 'windows', 'kriya-one-native.iss');
+    assert.ok(iss.includes('PrivilegesRequired=lowest'), 'installer must be per-user non-admin (PrivilegesRequired=lowest)');
+    assert.ok(iss.includes('DefaultDirName={localappdata}\\Kriya\\One'), 'installer must target %LOCALAPPDATA%\\Kriya\\One');
+    assert.ok(iss.includes('OutputBaseFilename=KriyaOne-Setup-{#MyAppVersion}-x64-unsigned'), 'installer filename must be unsigned x64 convention');
+    assert.ok(!/^\s*SignTool\s*=/im.test(iss), 'installer must be explicitly unsigned (no SignTool directive)');
+    assert.ok(iss.includes('kriya-win-guard.exe'), 'installer must bundle kriya-win-guard.exe');
+    assert.ok(iss.includes('runtime\\node'), 'installer must bundle Node.js runtime');
+    assert.ok(iss.includes('[Icons]') && iss.includes('{autodesktop}') && iss.includes('{group}'), 'installer must create Start Menu & Desktop shortcuts');
+    assert.ok(iss.includes('[UninstallRun]') && iss.includes('kriya-native.ps1'), 'uninstaller must clean up native instance');
+
+    const pkg = readRepoFile('scripts', 'package-windows-native.ps1');
+    const bal = checkPowerShellBalance(pkg);
+    assert.equal(bal.braces, 0, `unbalanced braces in package-windows-native.ps1: ${bal.braces}`);
+    assert.equal(bal.parens, 0, `unbalanced parens in package-windows-native.ps1: ${bal.parens}`);
+    assert.ok(pkg.includes('kriya-win-guard'), 'packager must build/bundle kriya-win-guard.exe');
+    assert.ok(pkg.includes('SHASUMS256.txt'), 'packager must verify official Node.js SHA-256 checksum');
+    assert.ok(pkg.includes('ISCC.exe'), 'packager must invoke Inno Setup ISCC.exe');
+    assert.ok(pkg.includes('KriyaOne-Setup-$Version-x64-unsigned.exe'), 'packager must produce KriyaOne-Setup-<ver>-x64-unsigned.exe');
+    assert.ok(pkg.includes('SHA256SUMS'), 'packager must emit SHA256SUMS');
+  });
+
+  test('.github/workflows/build-windows-native.yml is STRICTLY workflow_dispatch-only with zero automatic triggers', () => {
+    const wf = readRepoFile('.github', 'workflows', 'build-windows-native.yml');
+    // Extract the `on:` block (lines between `on:` and the next top-level key)
+    const lines = wf.split(/\r?\n/);
+    const onIdx = lines.findIndex((l) => /^on\s*:/.test(l));
+    assert.ok(onIdx >= 0, 'workflow must define an on: section');
+    const onBlock: string[] = [];
+    for (let i = onIdx + 1; i < lines.length; i++) {
+      const l = lines[i]!;
+      if (/^[A-Za-z0-9_-]+\s*:/.test(l)) break;
+      if (l.trim() && !l.trim().startsWith('#')) onBlock.push(l);
+    }
+    const onText = onBlock.join('\n');
+    assert.match(onText, /^\s+workflow_dispatch:/m, 'workflow must be triggered by workflow_dispatch');
+    for (const forbidden of ['push:', 'pull_request:', 'pull_request_target:', 'schedule:', 'release:', 'workflow_call:', 'workflow_run:']) {
+      assert.ok(!onText.includes(forbidden), `workflow MUST NOT contain automatic trigger "${forbidden}"`);
+    }
+
+    assert.match(wf, /runs-on:\s*windows-latest/);
+    assert.match(wf, /timeout-minutes:\s*25/);
+    assert.ok(wf.includes('cmd/kriya-win-guard'), 'workflow must build & test kriya-win-guard.exe');
+    assert.ok(wf.includes('test/native-windows.test.ts'), 'workflow must run test/native-windows.test.ts');
+    assert.ok(wf.includes('package-windows-native.ps1'), 'workflow must run package-windows-native.ps1');
+    assert.ok(wf.includes('KriyaOne-Setup-*-x64-unsigned.exe'), 'workflow must upload unsigned .exe artifact');
+    assert.ok(wf.includes('SHA256SUMS'), 'workflow must upload SHA256SUMS artifact');
+  });
+});
+
+// ---------------------------------------------------------------- 5. Live Windows Zero-Docker E2E & Job Object Verification (runs on win32)
+
+describe('D13 Phase 3 live Windows E2E (runs on win32 runners)', () => {
+  test('live kriya-win-guard.exe probe, key-file block, and zero-Docker native server boot', async () => {
+    if (process.platform !== 'win32') return;
+
+    const guardBin = winGuardBin(process.env, REPO);
+    assert.ok(guardBin && fs.existsSync(guardBin), 'kriya-win-guard.exe must exist on Windows runner');
+
+    // 1. Live probe
+    const probe = probeWinGuard(process.env, REPO, 'win32');
+    assert.equal(probe.state, 'usable', `expected usable WinGuard probe, got: ${JSON.stringify(probe)}`);
+    assert.equal(probe.jobObject, true);
+    assert.equal(probe.killOnJobClose, true);
+
+    // 2. Live blocked key-file refusal
+    const sshTarget = path.join(process.env.USERPROFILE || os.homedir(), '.ssh', 'id_rsa');
+    const deny = spawnSync(guardBin, ['--cwd', os.tmpdir(), '--', 'cmd.exe', '/c', `type ${sshTarget}`], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(deny.status, 126, `expected exit 126 on blocked path, got ${deny.status}: ${deny.stderr}`);
+    assert.match(deny.stderr, /blocked secret path/i);
+
+    // 3. Live zero-Docker Windows native boot (/healthz 200, runtime: "native", canvas 200, idle RSS logged)
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-d13-win-e2e-'));
+    const port = await freePortPair();
+    const canvasPort = port + 100;
+    const base = `http://127.0.0.1:${port}`;
+    const canvasBase = `http://127.0.0.1:${canvasPort}`;
+
+    let logs = '';
+    const proc = spawn(
+      process.execPath,
+      [
+        path.join(REPO, 'scripts', 'native-start.mjs'),
+        '--name',
+        'wine2e',
+        '--port',
+        String(port),
+        '--bind',
+        '127.0.0.1',
+        '--data',
+        tmpRoot,
+        '--no-agents',
+      ],
+      { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    proc.stdout!.on('data', (d) => (logs += d.toString()));
+    proc.stderr!.on('data', (d) => (logs += d.toString()));
+
+    try {
+      let hz: any = null;
+      const deadline = Date.now() + 25_000;
+      while (Date.now() < deadline) {
+        if (proc.exitCode !== null) throw new Error(`native Windows server exited early (${proc.exitCode}):\n${logs}`);
+        try {
+          const r = await fetch(`${base}/healthz`);
+          if (r.status === 200) {
+            hz = await r.json();
+            break;
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert.ok(hz, `Windows native server did not become healthy:\n${logs}`);
+      assert.equal(hz.ok, true);
+      assert.equal(hz.runtime, 'native');
+
+      const setupRes = await fetch(`${base}/setup`);
+      assert.equal(setupRes.status, 200);
+
+      const canvasRes = await fetch(`${canvasBase}/_upa/hello`);
+      assert.equal(canvasRes.status, 200);
+
+      // Log idle WorkingSet RSS on Windows
+      const psRss = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq ${proc.pid} -or $_.ParentProcessId -eq ${proc.pid} } | Measure-Object -Property WorkingSetSize -Sum).Sum`,
+        ],
+        { encoding: 'utf8', timeout: 10_000 },
+      );
+      const rssBytes = Number((psRss.stdout || '').trim());
+      if (Number.isFinite(rssBytes) && rssBytes > 0) {
+        const rssMb = Math.round((rssBytes / (1024 * 1024)) * 10) / 10;
+        console.log(`D13 Phase 3 Windows native idle WorkingSet RSS: ${rssMb} MB`);
+        assert.ok(rssMb < 500, `expected Windows native idle RSS < 500 MB, got ${rssMb} MB`);
+      }
+    } finally {
+      spawnSync('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

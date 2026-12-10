@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// D13 · Kriya Native (Linux + macOS): zero-Docker entry point for running Kriya One directly with Node.js.
+// D13 · Kriya Native (Linux + macOS + Windows): zero-Docker entry point for running Kriya One directly with Node.js.
 // Sets KRIYA_RUNTIME=native and parameterized paths (KRIYA_APP_ROOT, KRIYA_AGENT_ROOT / UPA_HOME, KRIYA_SHARED_ROOT),
-// binds 127.0.0.1:<port> (panel) + 127.0.0.1:<port+100> (canvas), probes the OS native guard (Linux bwrap+seccomp+scope
-// or macOS Seatbelt sandbox-exec), and starts server/main.ts cleanly with zero Docker/Colima.
+// binds 127.0.0.1:<port> (panel) + 127.0.0.1:<port+100> (canvas), probes the OS native guard (Linux bwrap+seccomp+scope,
+// macOS Seatbelt sandbox-exec, or Windows kriya-win-guard.exe), and starts server/main.ts cleanly with zero Docker/Colima/WSL2.
 //
 // Usage:
 //   node scripts/native-start.mjs [--name assistant] [--port 8810] [--bind 127.0.0.1]
@@ -15,17 +15,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { nativeGuardStatus, validateMemoryMax, validateTasksMax } from '../server/nativeguard.ts';
+import { nativeGuardStatus, validateMemoryMax, validateTasksMax, winGuardBin } from '../server/nativeguard.ts';
 import { onPath } from '../server/safeenv.ts';
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const expandHome = (p) => {
+const expandHome = (p, platform = process.platform, homeDir = process.env.USERPROFILE || process.env.HOME || os.homedir()) => {
   if (!p) return '';
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return path.resolve(p);
+  const pm = platform === 'win32' ? path.win32 : path;
+  if (p === '~') return pm.normalize(homeDir);
+  if (p.startsWith('~/') || p.startsWith('~\\')) return pm.normalize(pm.join(homeDir, p.slice(2)));
+  return platform === 'win32' ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p);
 };
+
+/** Extract the host folder path from PATH[:NAME][:ro|rw], preserving Windows drive letters (C:\Users\me\Docs:docs:ro). */
+export function parseShareHostPath(spec, platform = process.platform) {
+  let s = String(spec || '').trim();
+  if (!s) return '';
+  if (s.endsWith(':ro') || s.endsWith(':rw')) s = s.slice(0, -3);
+  const lastColon = s.lastIndexOf(':');
+  // Drive letter colon is at index 1 on Windows (e.g. C:\...); only strip trailing :name when after index 1 with no slashes.
+  if (lastColon > (platform === 'win32' ? 1 : 0) && !/[\\/]/.test(s.slice(lastColon + 1))) {
+    s = s.slice(0, lastColon);
+  }
+  return s;
+}
 
 /** Escape XML special characters for safe launchd plist values. */
 export function xmlEscape(value) {
@@ -55,7 +69,7 @@ export function renderLaunchdPlist(opts) {
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
   const logsDir = path.join(instanceDir, 'logs');
-  const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => s.split(':')[0]).filter(Boolean).map((p) => expandHome(p))])];
+  const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => parseShareHostPath(s, 'darwin')).filter(Boolean).map((p) => expandHome(p, 'darwin', home || os.homedir()))])];
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
   const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))];
   const envEntries = [
@@ -171,11 +185,15 @@ export function renderSystemdUnit(opts) {
 }
 
 /** Build the runtime environment for a native Kriya One instance (pure helper for tests & launcher). */
-export function buildNativeEnv(opts, baseEnv = process.env) {
+export function buildNativeEnv(opts, baseEnv = process.env, platform = process.platform) {
   const { name, appRoot, instanceDir, port, bind, shares = [], unguarded = false, noAgents = false, memoryMax = '', tasksMax = 0 } = opts;
-  const agentRoot = path.join(instanceDir, 'agent');
-  const sharedRoot = path.join(instanceDir, 'shared');
-  const fileRoots = [sharedRoot, ...shares.map((s) => s.split(':')[0]).filter(Boolean).map((p) => expandHome(p))];
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const delim = win ? ';' : ':';
+  const homeDir = win ? baseEnv.USERPROFILE || baseEnv.HOME || os.homedir() : baseEnv.HOME || os.homedir();
+  const agentRoot = pm.join(instanceDir, 'agent');
+  const sharedRoot = pm.join(instanceDir, 'shared');
+  const fileRoots = [sharedRoot, ...shares.map((s) => parseShareHostPath(s, platform)).filter(Boolean).map((p) => expandHome(p, platform, homeDir))];
   return {
     ...baseEnv,
     KRIYA_RUNTIME: 'native',
@@ -186,8 +204,8 @@ export function buildNativeEnv(opts, baseEnv = process.env) {
     UPA_HOME: agentRoot,
     KRIYA_SHARED_ROOT: sharedRoot,
     UPA_SHARED_DIR: sharedRoot,
-    UPA_NODE_MODULES: path.join(appRoot, 'node_modules'),
-    UPA_FILE_ROOTS: [...new Set(fileRoots)].join(':'),
+    UPA_NODE_MODULES: pm.join(appRoot, 'node_modules'),
+    UPA_FILE_ROOTS: [...new Set(fileRoots)].join(delim),
     UPA_HOST: bind,
     UPA_PORT: String(port),
     UPA_CANVAS_PORT: String(port + 100),
@@ -204,7 +222,7 @@ export function buildNativeEnv(opts, baseEnv = process.env) {
 }
 
 function usage() {
-  console.log(`Kriya One Native Launcher (D13 — Zero Docker, Linux & macOS)
+  console.log(`Kriya One Native Launcher (D13 — Zero Docker, Linux, macOS & Windows)
 Usage: node scripts/native-start.mjs [options]
   --name NAME          Instance name (default: assistant; data in ~/Kriya/NAME)
   --port PORT          Panel port (default: 8810; canvas on PORT+100)
@@ -296,26 +314,30 @@ function main() {
     process.exit(0);
   }
 
+  const isWin = process.platform === 'win32';
   const nodeMajor = Number(process.versions.node.split('.')[0]);
   const searchPath =
     process.platform === 'darwin'
       ? `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin`
       : process.env.PATH;
-  const tmux = onPath('tmux', searchPath);
-  const jq = onPath('jq', searchPath);
+  const tmux = isWin ? null : onPath('tmux', searchPath);
+  const jq = isWin ? null : onPath('jq', searchPath);
+  const winGuard = isWin ? winGuardBin(process.env, APP_ROOT) : null;
   const ng = nativeGuardStatus(true);
+  const prereqsOk = isWin ? nodeMajor >= 24 : nodeMajor >= 24 && !!tmux && !!jq;
 
   if (values.check) {
     console.log(
       JSON.stringify(
         {
-          ok: nodeMajor >= 24 && !!tmux && !!jq,
+          ok: prereqsOk,
           runtime: 'native',
           platform: process.platform,
           arch: process.arch,
           node: process.versions.node,
           tmux: tmux || null,
           jq: jq || null,
+          ...(isWin ? { winGuard: winGuard || null } : {}),
           appRoot: APP_ROOT,
           instanceDir,
           guard: {
@@ -326,6 +348,8 @@ function main() {
             ...(ng.seatbelt ? { seatbelt: ng.seatbelt } : {}),
             seccomp: ng.seccomp,
             systemdScope: ng.systemdScope,
+            ...(ng.jobObject !== undefined ? { jobObject: ng.jobObject } : {}),
+            ...(ng.restrictedToken !== undefined ? { restrictedToken: ng.restrictedToken } : {}),
             reason: ng.reason,
             hint: ng.hint,
           },
@@ -334,18 +358,20 @@ function main() {
         2,
       ),
     );
-    process.exit(nodeMajor >= 24 && !!tmux && !!jq ? 0 : 1);
+    process.exit(prereqsOk ? 0 : 1);
   }
 
   if (nodeMajor < 24) {
     console.error(`kriya-native: Node.js >= 24 required (have ${process.versions.node})`);
     process.exit(1);
   }
-  for (const [bin, found] of [['tmux', tmux], ['jq', jq]]) {
-    if (!found) {
-      const tip = process.platform === 'darwin' ? ' (macOS: brew install tmux jq)' : '';
-      console.error(`kriya-native: ${bin} is required on PATH${tip}`);
-      process.exit(1);
+  if (!isWin) {
+    for (const [bin, found] of [['tmux', tmux], ['jq', jq]]) {
+      if (!found) {
+        const tip = process.platform === 'darwin' ? ' (macOS: brew install tmux jq)' : '';
+        console.error(`kriya-native: ${bin} is required on PATH${tip}`);
+        process.exit(1);
+      }
     }
   }
 
@@ -398,6 +424,17 @@ function main() {
   });
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+
+if (isMain()) {
   main();
 }

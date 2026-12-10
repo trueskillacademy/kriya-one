@@ -12,10 +12,14 @@ import path from 'node:path';
 
 export const SOCK_IN_CONTAINER = '/run/kriya-one-cli.sock';
 
-/** Where the socket is (KRIYA_ONE_CLI_SOCK, else the container's, else in the server's own folder). */
-export function sockPath(env: NodeJS.ProcessEnv = process.env): string {
+/** Where the socket is (KRIYA_ONE_CLI_SOCK, else Windows named pipe on win32, else container/agent socket). */
+export function sockPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.KRIYA_ONE_CLI_SOCK) return env.KRIYA_ONE_CLI_SOCK;
   if (env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1') return SOCK_IN_CONTAINER;
+  if (platform === 'win32') {
+    const inst = (env.KRIYA_ONE_NAME || 'assistant').replace(/[^a-zA-Z0-9._-]/g, '') || 'assistant';
+    return `\\\\.\\pipe\\kriya-one-${inst}-cli`;
+  }
   return path.join(env.UPA_HOME || env.KRIYA_AGENT_ROOT || '/agent', '.one', 'cli.sock');
 }
 
@@ -56,18 +60,21 @@ let server: http.Server | null = null;
  * link, another user's file) is left alone and the command line is off, with a line in the log. Returns the path or null.
  */
 export function serve(handler: CliHandler, at = sockPath()): Promise<string | null> {
+  const isNamedPipe = at.startsWith('\\\\.\\pipe\\');
   const uid = process.getuid?.() ?? 0;
-  try {
-    const s = fs.lstatSync(at);
-    if (!s.isSocket() || s.uid !== uid) {
-      console.error(`kriya-one: ${at} is not this server's socket: the kriya-one command can't reach this Kriya One`);
-      return Promise.resolve(null);
-    }
-    fs.unlinkSync(at);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.error(`kriya-one: ${at}: ${(e as Error).message}`);
-      return Promise.resolve(null);
+  if (!isNamedPipe) {
+    try {
+      const s = fs.lstatSync(at);
+      if (!s.isSocket() || s.uid !== uid) {
+        console.error(`kriya-one: ${at} is not this server's socket: the kriya-one command can't reach this Kriya One`);
+        return Promise.resolve(null);
+      }
+      fs.unlinkSync(at);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error(`kriya-one: ${at}: ${(e as Error).message}`);
+        return Promise.resolve(null);
+      }
     }
   }
   const srv = http.createServer(async (req, res) => {
@@ -88,9 +95,11 @@ export function serve(handler: CliHandler, at = sockPath()): Promise<string | nu
       resolve(null);
     });
     srv.listen(at, () => {
-      try {
-        fs.chmodSync(at, 0o600);
-      } catch {}
+      if (!isNamedPipe) {
+        try {
+          fs.chmodSync(at, 0o600);
+        } catch {}
+      }
       srv.unref();
       server = srv;
       resolve(at);
@@ -102,7 +111,7 @@ export function close() {
   const at = server?.address();
   server?.close();
   server = null;
-  if (typeof at === 'string') fs.rmSync(at, { force: true });
+  if (typeof at === 'string' && !at.startsWith('\\\\.\\pipe\\')) fs.rmSync(at, { force: true });
 }
 
 /** The command's side: one request over the socket → {status, body}. */

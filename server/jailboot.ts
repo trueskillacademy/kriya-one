@@ -22,12 +22,14 @@ export function canaryAlert(ev: { kind: string; at: string; path: string }) {
 export function startJail() {
   // SEC1 step 3: a vault key from before moves to KRIYA_ONE_VAULT_KEY_FILE when one is set (onevault.ts).
   if (process.env.KRIYA_MODE === 'one') moveKeyApart();
-  // D13: in native runtime, probe the OS native guard (Linux Bubblewrap / macOS Seatbelt) honestly.
+  // D13: in native runtime, probe the OS native guard (Linux Bubblewrap / macOS Seatbelt / Windows Job Object + Restricted Token) honestly.
   if (config.runtime === 'native') {
     const ng = nativeGuardStatus(true);
     if (ng.available) {
       if (ng.backend === 'seatbelt') {
         console.log('kriya-one: native guard on (macOS Seatbelt / sandbox-exec)');
+      } else if (ng.platform === 'win32') {
+        console.log(`kriya-one: native guard on (${ng.backend}, job-object=${ng.jobObject ? 'on' : 'off'}, restricted-token=${ng.restrictedToken ? 'on' : 'off'})`);
       } else {
         console.log(`kriya-one: native guard on (${ng.backend}, systemd-scope=${ng.systemdScope ? 'on' : 'off'}, seccomp=${ng.seccomp ? 'on' : 'off'})`);
       }

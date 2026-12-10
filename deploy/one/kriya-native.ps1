@@ -1,0 +1,494 @@
+﻿# D13 Phase 3 · Kriya Native Windows Manager (Zero Docker Desktop, Zero WSL2)
+# Manages native Node.js Kriya One instances under %USERPROFILE%\Kriya\<name>\ with non-admin auto-start
+# (Scheduled Task with WIN8 Startup-folder VBScript fallback) and kriya-win-guard.exe (Job Object + Restricted Token).
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File deploy\one\kriya-native.ps1 <command> [options]
+#   Commands: install | start | stop | restart | status | logs | check | uninstall | help
+#   Options:  -Name NAME -Port PORT -Bind ADDR -Data DIR -AppRoot DIR -Share PATH[:NAME][:ro]
+#             -Memory SIZE -TasksMax N -Unguarded -NoAgents -NoAutoStart -Follow -Purge -Json -Help
+
+[CmdletBinding()]
+param(
+  [Parameter(Position = 0)]
+  [string]$Command = 'help',
+  [string]$Name = $(if ($env:KRIYA_ONE_NAME) { $env:KRIYA_ONE_NAME } else { 'assistant' }),
+  [int]$Port = $(if ($env:KRIYA_ONE_PORT) { [int]$env:KRIYA_ONE_PORT } else { 8810 }),
+  [string]$Bind = $(if ($env:KRIYA_ONE_BIND) { $env:KRIYA_ONE_BIND } else { '127.0.0.1' }),
+  [string]$Data = $(if ($env:KRIYA_DIR) { $env:KRIYA_DIR } else { '' }),
+  [string]$AppRoot = $(if ($env:KRIYA_APP_ROOT) { $env:KRIYA_APP_ROOT } else { '' }),
+  [string[]]$Share = @(),
+  [string]$Memory = $(if ($env:KRIYA_NATIVE_MEMORY_MAX) { $env:KRIYA_NATIVE_MEMORY_MAX } else { '' }),
+  [int]$TasksMax = $(if ($env:KRIYA_NATIVE_TASKS_MAX) { [int]$env:KRIYA_NATIVE_TASKS_MAX } else { 0 }),
+  [switch]$Unguarded,
+  [switch]$NoAgents,
+  [switch]$NoAutoStart,
+  [Alias('f')][switch]$Follow,
+  [switch]$Purge,
+  [switch]$Json,
+  [switch]$Help
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2
+
+function Say([string]$t) { Write-Host $t -ForegroundColor Cyan }
+function Note([string]$t) { Write-Host $t }
+function Warn([string]$t) { [Console]::Error.WriteLine("kriya-native: $t") }
+function Die([string]$t) { throw [System.Exception]::new("kriya-native: $t") }
+
+function Get-KriyaNativeUsage {
+  @'
+Kriya Native Windows launcher (D13 Phase 3 — Zero Docker Desktop, Zero WSL2).
+Usage: kriya-native.ps1 <command> [options]
+
+Commands:
+  install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
+  start        Start a native Kriya One instance
+  stop         Stop a native Kriya One instance cleanly
+  restart      Restart a native Kriya One instance
+  status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
+  logs         Show recent logs (-Follow / -f to stream)
+  check        Check Node >= 24, kriya-win-guard.exe (Job Object + Restricted Token), and Chrome/Edge/Playwright
+  uninstall    Stop and remove Scheduled Task / Startup VBScript (keeps data unless -Purge)
+
+Options:
+  -Name NAME        Instance name (default: assistant)
+  -Port PORT        Panel port (default: 8810; canvas on PORT+100)
+  -Bind ADDR        Bind address (default: 127.0.0.1)
+  -Data DIR         Base data directory (default: %USERPROFILE%\Kriya or $env:KRIYA_DIR)
+  -AppRoot DIR      Path to Kriya One app root (default: auto-detected from script or %LOCALAPPDATA%\Kriya\One\app)
+  -Share SPEC       Shared folder PATH[:NAME][:ro] (repeatable)
+  -Memory SIZE      Optional Win32 Job Object memory cap (e.g. 4G, 50%, off)
+  -TasksMax N       Job Object active process limit (default: 4096)
+  -Unguarded        Explicitly opt into unguarded workers if kriya-win-guard.exe is absent
+  -NoAgents         Start panel/canvas server only (no agent sessions)
+  -NoAutoStart      Do not register logon Scheduled Task or Startup VBScript
+  -Follow, -f       Follow logs
+  -Purge            With uninstall: also remove %USERPROFILE%\Kriya\<name>
+  -Json             Emit JSON output (status / check)
+'@
+}
+
+# ---------------------------------------------------------------- Paths & helpers (zero Docker, zero WSL2)
+
+function Get-KriyaHomeDir {
+  if ($env:USERPROFILE) { return $env:USERPROFILE }
+  if ($env:HOME) { return $env:HOME }
+  [Environment]::GetFolderPath('UserProfile')
+}
+
+function Get-KriyaLocalDataDir {
+  if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'Kriya') }
+  Join-Path (Join-Path (Join-Path (Get-KriyaHomeDir) 'AppData') 'Local') 'Kriya'
+}
+
+function Resolve-KriyaAppRoot([string]$explicit) {
+  if ($explicit) { return [IO.Path]::GetFullPath($explicit) }
+  $here = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } else { (Get-Location).Path }
+  $cands = @(
+    [IO.Path]::GetFullPath((Join-Path $here '..\..')),
+    (Join-Path (Get-KriyaLocalDataDir) 'One\app')
+  )
+  foreach ($c in $cands) {
+    if ($c -and (Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf)) { return $c }
+  }
+  ''
+}
+
+function Resolve-KriyaNodeBin([string]$root) {
+  $local = Get-KriyaLocalDataDir
+  $cands = @()
+  if ($env:KRIYA_NODE_BIN) { $cands += $env:KRIYA_NODE_BIN }
+  if ($root) {
+    $cands += (Join-Path (Split-Path -Parent $root) 'runtime\node\node.exe')
+    $cands += (Join-Path $root 'runtime\node\node.exe')
+  }
+  $cands += (Join-Path $local 'One\runtime\node\node.exe')
+  foreach ($c in $cands) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+  }
+  $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
+  if (-not $cmd) { $cmd = Get-Command node -ErrorAction SilentlyContinue }
+  if ($cmd) { return $cmd.Source }
+  ''
+}
+
+function Resolve-KriyaWinGuardBin([string]$root) {
+  $local = Get-KriyaLocalDataDir
+  $cands = @()
+  if ($env:KRIYA_WIN_GUARD_BIN) { $cands += $env:KRIYA_WIN_GUARD_BIN }
+  if ($root) {
+    $cands += (Join-Path $root 'bin\kriya-win-guard.exe')
+    $cands += (Join-Path (Split-Path -Parent $root) 'bin\kriya-win-guard.exe')
+    $cands += (Join-Path $root 'host-dist\kriya-win-guard-windows-amd64.exe')
+    $cands += (Join-Path $root 'host-dist\kriya-win-guard.exe')
+  }
+  $cands += (Join-Path $local 'One\bin\kriya-win-guard.exe')
+  $cands += (Join-Path $local 'bin\kriya-win-guard.exe')
+  foreach ($c in $cands) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+  }
+  $cmd = Get-Command kriya-win-guard.exe -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  ''
+}
+
+function Get-KriyaTaskName([string]$instName) {
+  $safe = ($instName -replace '[^A-Za-z0-9_-]', '-')
+  "KriyaOneNative-$safe"
+}
+
+function Get-KriyaStartupVbsPath([string]$instName) {
+  $startupDir = [Environment]::GetFolderPath('Startup')
+  if (-not $startupDir) {
+    $appData = if ($env:APPDATA) { $env:APPDATA } else { Join-Path (Get-KriyaHomeDir) 'AppData\Roaming' }
+    $startupDir = Join-Path $appData 'Microsoft\Windows\Start Menu\Programs\Startup'
+  }
+  Join-Path $startupDir "$(Get-KriyaTaskName $instName).vbs"
+}
+
+# WIN8-proven Startup VBScript generator: strips CR/LF/NUL and doubles quotes ("") to prevent VBScript injection.
+function Get-KriyaNativeStartupVbs([string]$cmdLine) {
+  $clean = ($cmdLine -replace "[\r\n\0]", '')
+  $escaped = $clean.Replace('"', '""')
+  "' Kriya One Native logon launcher (no admin required)`r`nCreateObject(`"WScript.Shell`").Run `"$escaped`", 0, False`r`n"
+}
+
+function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [string]$root, [string]$dataBase, [int]$portN, [string]$bindAddr) {
+  $taskName = Get-KriyaTaskName $instName
+  $vbsPath = Get-KriyaStartupVbsPath $instName
+  $entry = Join-Path $root 'scripts\native-start.mjs'
+  $runCmd = "`"$nodeBin`" `"$entry`" --name $instName --port $portN --bind $bindAddr --data `"$dataBase`""
+  if ($Unguarded) { $runCmd += ' --unguarded' }
+  if ($NoAgents) { $runCmd += ' --no-agents' }
+  if ($Memory) { $runCmd += " --memory $Memory" }
+  if ($TasksMax -gt 0) { $runCmd += " --tasks-max $TasksMax" }
+
+  # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED).
+  $schtasksOk = $false
+  $schtasksErr = ''
+  if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $runCmd 2>&1
+      if ($LASTEXITCODE -eq 0) { $schtasksOk = $true } else { $schtasksErr = ($out | Out-String).Trim() }
+    } catch {
+      $schtasksErr = $_.Exception.Message
+    } finally {
+      $ErrorActionPreference = $prevEap
+    }
+  }
+  if ($schtasksOk) {
+    if (Test-Path -LiteralPath $vbsPath) { Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue }
+    Note "registered Windows logon Scheduled Task: $taskName (no admin required)"
+    return 'ScheduledTask'
+  }
+
+  # 2. WIN8 fallback: Startup folder VBScript (works under restricted non-admin Windows policies).
+  $startupDir = Split-Path -Parent $vbsPath
+  if (-not (Test-Path -LiteralPath $startupDir)) { $null = New-Item -ItemType Directory -Force -Path $startupDir }
+  $vbsContent = Get-KriyaNativeStartupVbs $runCmd
+  [IO.File]::WriteAllText($vbsPath, $vbsContent, [Text.UTF8Encoding]::new($false))
+  Note "schtasks unavailable ($schtasksErr); installed Startup VBScript launcher: $vbsPath (no admin required)"
+  return 'StartupVBS'
+}
+
+function Uninstall-KriyaNativeAutoStart([string]$instName) {
+  $taskName = Get-KriyaTaskName $instName
+  $vbsPath = Get-KriyaStartupVbsPath $instName
+  if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $null = & schtasks.exe /End /TN $taskName 2>$null
+      $null = & schtasks.exe /Delete /TN $taskName /F 2>$null
+    } finally {
+      $ErrorActionPreference = $prevEap
+    }
+  }
+  if (Test-Path -LiteralPath $vbsPath) {
+    Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue
+    Note "removed Startup launcher: $vbsPath"
+  }
+}
+
+function Get-KriyaAutoStartMode([string]$instName) {
+  $taskName = Get-KriyaTaskName $instName
+  $vbsPath = Get-KriyaStartupVbsPath $instName
+  if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $null = & schtasks.exe /Query /TN $taskName 2>$null
+      if ($LASTEXITCODE -eq 0) { return 'ScheduledTask' }
+    } finally {
+      $ErrorActionPreference = $prevEap
+    }
+  }
+  if (Test-Path -LiteralPath $vbsPath) { return 'StartupVBS' }
+  'none'
+}
+
+function Protect-PrivatePath([string]$targetPath) {
+  if (-not (Get-Command icacls.exe -ErrorAction SilentlyContinue)) { return }
+  if (-not (Test-Path -LiteralPath $targetPath)) { return }
+  $user = "$env:USERDOMAIN\$env:USERNAME"
+  if ($user -eq '\') { $user = $env:USERNAME }
+  if (-not $user) { return }
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $null = & icacls.exe $targetPath /inheritance:r /grant:r "${user}:(OI)(CI)F" 2>$null
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+}
+
+function Read-NativeEnvFile([string]$envFile) {
+  $h = @{}
+  if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { return $h }
+  foreach ($line in (Get-Content -LiteralPath $envFile -ErrorAction SilentlyContinue)) {
+    if (-not $line -or $line.StartsWith('#')) { continue }
+    $idx = $line.IndexOf('=')
+    if ($idx -gt 0) { $h[$line.Substring(0, $idx).Trim()] = $line.Substring($idx + 1) }
+  }
+  $h
+}
+
+function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, [string]$dataBase, [string]$instDir, [int]$portN, [string]$bindAddr, [string]$winGuard) {
+  $agentDir = Join-Path $instDir 'agent'
+  $sharedDir = Join-Path $instDir 'shared'
+  $logsDir = Join-Path $instDir 'logs'
+  foreach ($d in @($instDir, $agentDir, (Join-Path $agentDir '.one'), (Join-Path $agentDir 'state'), $sharedDir, $logsDir)) {
+    if (-not (Test-Path -LiteralPath $d)) { $null = New-Item -ItemType Directory -Force -Path $d }
+  }
+  Protect-PrivatePath (Join-Path $agentDir '.one')
+  Protect-PrivatePath (Join-Path $agentDir 'state')
+
+  $lines = @(
+    "# Kriya One Native `"$instName`" — generated by kriya-native.ps1 on $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+    'KRIYA_RUNTIME=native'
+    'KRIYA_MODE=one'
+    "KRIYA_APP_ROOT=$root"
+    "KRIYA_ONE_NAME=$instName"
+    "KRIYA_ONE_PORT=$portN"
+    "KRIYA_ONE_CANVAS_PORT=$($portN + 100)"
+    "KRIYA_ONE_BIND=$bindAddr"
+    'KRIYA_ONE_NETWORK=host'
+    "KRIYA_DIR=$dataBase"
+    "KRIYA_AGENT_ROOT=$agentDir"
+    "UPA_HOME=$agentDir"
+    "KRIYA_SHARED_ROOT=$sharedDir"
+    "UPA_SHARED_DIR=$sharedDir"
+    "UPA_NODE_MODULES=$(Join-Path $root 'node_modules')"
+    "UPA_FILE_ROOTS=$sharedDir"
+    "UPA_HOST=$bindAddr"
+    "UPA_PORT=$portN"
+    "UPA_CANVAS_PORT=$($portN + 100)"
+  )
+  if ($winGuard) { $lines += "KRIYA_WIN_GUARD_BIN=$winGuard" }
+  if ($Share.Count -gt 0) { $lines += "KRIYA_ONE_SHARES=$($Share -join '|')" }
+  if ($Memory) { $lines += "KRIYA_NATIVE_MEMORY_MAX=$Memory" }
+  if ($TasksMax -gt 0) { $lines += "KRIYA_NATIVE_TASKS_MAX=$TasksMax" }
+  if ($Unguarded) { $lines += 'KRIYA_NATIVE_GUARD=unguarded' }
+  if ($NoAgents) { $lines += 'UPA_NO_AGENTS=1' }
+
+  $tmp = "$envFile.tmp"
+  [IO.File]::WriteAllText($tmp, (($lines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
+  Move-Item -LiteralPath $tmp -Destination $envFile -Force
+  Protect-PrivatePath $envFile
+}
+
+function Wait-KriyaHealthz([string]$bindAddr, [int]$portN, [int]$maxTries = 30) {
+  $url = "http://${bindAddr}:${portN}/healthz"
+  for ($i = 0; $i -lt $maxTries; $i++) {
+    try {
+      $resp = Invoke-RestMethod -Uri $url -TimeoutSec 2 -ErrorAction Stop
+      if ($resp -and $resp.ok -eq $true) { return $resp }
+    } catch {}
+    Start-Sleep -Milliseconds 400
+  }
+  $null
+}
+
+function Get-RunningPid([string]$pidFile) {
+  if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) { return $null }
+  $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
+  if (-not $raw -or $raw.Trim() -notmatch '^\d+$') { return $null }
+  $pidNum = [int]$raw.Trim()
+  $proc = Get-Process -Id $pidNum -ErrorAction SilentlyContinue
+  if ($proc) { return $proc }
+  $null
+}
+
+# ---------------------------------------------------------------- Commands
+
+function Invoke-KriyaNative {
+  if ($Help -or $Command -in @('help', '-h', '--help', '')) {
+    Write-Host (Get-KriyaNativeUsage)
+    return
+  }
+  if ($Command -notin @('install', 'start', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
+    Die "unknown command '$Command' (run with -Help)"
+  }
+  if ($Name -cnotmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die "invalid -Name '$Name' (a-z, 0-9, -, up to 31 chars)" }
+  if ($Port -lt 1024 -or $Port -gt 65000) { Die "invalid -Port '$Port' (must be 1024..65000)" }
+
+  $dataBase = if ($Data) { [IO.Path]::GetFullPath($Data) } else { Join-Path (Get-KriyaHomeDir) 'Kriya' }
+  $instDir = Join-Path $dataBase $Name
+  $envFile = Join-Path $instDir 'kriya-one.env'
+  $pidFile = Join-Path $instDir 'kriya-native.pid'
+  $logFile = Join-Path $instDir 'logs\server.log'
+  $errLogFile = Join-Path $instDir 'logs\server.err.log'
+
+  $saved = Read-NativeEnvFile $envFile
+  $root = Resolve-KriyaAppRoot $(if ($AppRoot) { $AppRoot } elseif ($saved.ContainsKey('KRIYA_APP_ROOT')) { $saved['KRIYA_APP_ROOT'] } else { '' })
+  if (-not $PSBoundParameters.ContainsKey('Port') -and $saved.ContainsKey('KRIYA_ONE_PORT')) { $Port = [int]$saved['KRIYA_ONE_PORT'] }
+  if (-not $PSBoundParameters.ContainsKey('Bind') -and $saved.ContainsKey('KRIYA_ONE_BIND')) { $Bind = $saved['KRIYA_ONE_BIND'] }
+  $nodeBin = Resolve-KriyaNodeBin $root
+  $winGuard = Resolve-KriyaWinGuardBin $root
+
+  switch ($Command) {
+    'check' {
+      if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
+      $env:KRIYA_WIN_GUARD_BIN = $winGuard
+      & $nodeBin (Join-Path $root 'scripts\native-start.mjs') --name $Name --data $dataBase --check
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    'start' {
+      if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
+      $existing = Get-RunningPid $pidFile
+      if ($existing) {
+        Note "kriya-one ($Name) is already running (pid $($existing.Id))"
+        return
+      }
+      $logsDir = Split-Path -Parent $logFile
+      if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
+      foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
+      if ($winGuard) { $env:KRIYA_WIN_GUARD_BIN = $winGuard }
+
+      $entry = Join-Path $root 'scripts\native-start.mjs'
+      $nodeArgs = @($entry, '--name', $Name, '--port', "$Port", '--bind', $Bind, '--data', $dataBase)
+      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $nodeArgs += '--unguarded' }
+      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $nodeArgs += '--no-agents' }
+      if ($Memory) { $nodeArgs += @('--memory', $Memory) }
+      if ($TasksMax -gt 0) { $nodeArgs += @('--tasks-max', "$TasksMax") }
+      foreach ($s in $Share) { $nodeArgs += @('--share', $s) }
+
+      $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
+      [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
+
+      $hz = Wait-KriyaHealthz $Bind $Port
+      if ($hz) {
+        Say "Kriya One Native `"$Name`" is running: http://${Bind}:${Port} (canvas http://${Bind}:$($Port + 100))"
+      } else {
+        Warn "started (pid $($proc.Id)), but http://${Bind}:${Port}/healthz did not answer yet (check logs: $logFile)"
+        exit 1
+      }
+    }
+
+    'stop' {
+      $proc = Get-RunningPid $pidFile
+      if ($proc) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+          if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
+            $null = & taskkill.exe /PID $proc.Id /T /F 2>$null
+          } else {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
+        } finally {
+          $ErrorActionPreference = $prevEap
+        }
+        Note "stopped native process $($proc.Id)"
+      }
+      if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+    }
+
+    'restart' {
+      $Command = 'stop'; Invoke-KriyaNative
+      $Command = 'start'; Invoke-KriyaNative
+    }
+
+    'status' {
+      $proc = Get-RunningPid $pidFile
+      $autoStart = Get-KriyaAutoStartMode $Name
+      $hz = $null
+      try { $hz = Invoke-RestMethod -Uri "http://${Bind}:${Port}/healthz" -TimeoutSec 2 -ErrorAction Stop } catch {}
+      $rssMb = if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB, 1) } else { $null }
+      if ($Json) {
+        [ordered]@{
+          name      = $Name
+          runtime   = 'native'
+          platform  = 'win32'
+          data      = $instDir
+          panelUrl  = "http://${Bind}:${Port}"
+          canvasUrl = "http://${Bind}:$($Port + 100)"
+          running   = [bool]$proc
+          pid       = if ($proc) { $proc.Id } else { $null }
+          rssMb     = $rssMb
+          autoStart = $autoStart
+          winGuard  = if ($winGuard) { $winGuard } else { $null }
+          health    = $hz
+        } | ConvertTo-Json -Depth 4 -Compress
+        return
+      }
+      Note "Instance:   $Name (runtime: native)"
+      Note "Data:       $instDir"
+      Note "Panel:      http://${Bind}:${Port}  (canvas: http://${Bind}:$($Port + 100))"
+      Note "Auto-start: $autoStart"
+      Note "WinGuard:   $(if ($winGuard) { $winGuard } else { 'missing (degraded)' })"
+      if ($proc) { Note "Process:    running (pid $($proc.Id), WorkingSet ${rssMb} MB)" }
+      else { Note 'Process:    stopped' }
+      if ($hz) { Note "Health:     $(ConvertTo-Json -InputObject $hz -Compress)" }
+    }
+
+    'logs' {
+      if (-not (Test-Path -LiteralPath $logFile -PathType Leaf)) {
+        Note "no logs found for $Name ($logFile)"
+        return
+      }
+      if ($Follow) { Get-Content -LiteralPath $logFile -Tail 100 -Wait }
+      else { Get-Content -LiteralPath $logFile -Tail 100 }
+    }
+
+    'install' {
+      if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      if (-not $nodeBin) { Die 'Node.js >= 24 is required (zero Docker Desktop or WSL2 needed)' }
+      $verOut = (& $nodeBin -v 2>$null)
+      if ("$verOut" -match '^v(\d+)' -and [int]$Matches[1] -lt 24) { Die "Node.js >= 24 required (have $verOut)" }
+      Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard
+      if (-not $NoAutoStart) {
+        $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind
+      }
+      $Command = 'start'
+      Invoke-KriyaNative
+    }
+
+    'uninstall' {
+      $Command = 'stop'; Invoke-KriyaNative
+      Uninstall-KriyaNativeAutoStart $Name
+      if ($Purge) {
+        if (Test-Path -LiteralPath $instDir) { Remove-Item -LiteralPath $instDir -Recurse -Force }
+        Say "Kriya One Native `"$Name`" uninstalled and data removed ($instDir)."
+      } else {
+        Say "Kriya One Native `"$Name`" uninstalled. Data preserved in $instDir."
+      }
+    }
+  }
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+  try {
+    Invoke-KriyaNative
+  } catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+  }
+}

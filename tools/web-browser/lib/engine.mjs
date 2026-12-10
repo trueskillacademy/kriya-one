@@ -51,6 +51,16 @@ export function identity({ version = '140.0.0.0', arch = hostArch(), platform = 
       userAgentMetadata: { brands, fullVersionList, fullVersion: full, platform: 'macOS', platformVersion: '', architecture: cpu, model: '', mobile: false, bitness: '64', wow64: false },
     };
   }
+  if (platform === 'win32') {
+    const cpu = arch === 'arm64' ? 'arm' : 'x86';
+    const userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+    return {
+      userAgent,
+      platform: 'Win32',
+      acceptLanguage: 'en-US,en',
+      userAgentMetadata: { brands, fullVersionList, fullVersion: full, platform: 'Windows', platformVersion: '15.0.0', architecture: cpu, model: '', mobile: false, bitness: '64', wow64: false },
+    };
+  }
   const [token, navPlatform, cpu] = PLATFORM[arch] ?? PLATFORM.x64;
   const userAgent = `Mozilla/5.0 (${token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   return {
@@ -62,8 +72,8 @@ export function identity({ version = '140.0.0.0', arch = hostArch(), platform = 
 }
 
 /** Does this container/host have a GPU Chromium can use? KRIYA_GPU (the launchpad: 1 when it handed one in),
- *  WEB_BROWSER_GPU=on|off overrides; on macOS native, Apple Metal GPU is always available natively; on Linux,
- *  the device and the EGL loader (libegl1) must be present. */
+ *  WEB_BROWSER_GPU=on|off overrides; on macOS native, Apple Metal GPU is always available; on native Windows,
+ *  DirectX/ANGLE (D3D11) is used directly; on Linux, the device and EGL loader (libegl1) must be present. */
 export function gpuWanted(env = process.env, exists = fs.existsSync, platform = process.platform) {
   const force = env.WEB_BROWSER_GPU;
   if (force === 'off') return { gpu: false, reason: 'WEB_BROWSER_GPU=off' };
@@ -72,6 +82,9 @@ export function gpuWanted(env = process.env, exists = fs.existsSync, platform = 
   if (force !== 'on' && !handed) return { gpu: false, reason: env.KRIYA_GPU === undefined ? 'no GPU given to this agent' : 'the GPU is off for this agent' };
   if (platform === 'darwin') {
     return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : 'macOS Metal GPU available (native runtime)' };
+  }
+  if (platform === 'win32' && (native || force === 'on')) {
+    return { gpu: true, reason: force === 'on' ? 'WEB_BROWSER_GPU=on' : 'Windows DirectX/ANGLE GPU (native runtime)' };
   }
   if (!['/dev/nvidia0', '/dev/nvidiactl'].some((f) => exists(f)) && !exists('/dev/dri/renderD128')) return { gpu: false, reason: native ? 'no GPU device on host' : 'no GPU device in the container' };
   if (!['/usr/lib/aarch64-linux-gnu/libEGL.so.1', '/usr/lib/x86_64-linux-gnu/libEGL.so.1', '/lib/aarch64-linux-gnu/libEGL.so.1', '/lib/x86_64-linux-gnu/libEGL.so.1'].some((f) => exists(f))) return { gpu: false, reason: 'no libEGL.so.1 (the image needs libegl1)' };
@@ -102,7 +115,7 @@ export function displayWanted(settings = {}, env = process.env, haveXvfb = true)
 /** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader). */
 export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null, platform = process.platform }) {
   const args = [
-    ...(display === 'headless' ? ['--headless=new'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
+    ...(display === 'headless' ? ['--headless=new'] : platform === 'win32' ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
     // No debugging port (SEC1): lib/browserd.mjs drives it over fds 3/4, so no other local program can reach it.
     '--no-sandbox', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     `--window-size=${viewport.width},${viewport.height}`, '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check',
@@ -115,6 +128,8 @@ export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, u
   if (gpu) {
     if (platform === 'darwin') {
       args.push('--use-angle=metal', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
+    } else if (platform === 'win32') {
+      args.push('--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
     } else {
       args.push('--use-angle=vulkan', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--enable-gpu-rasterization');
     }

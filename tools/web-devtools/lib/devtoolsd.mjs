@@ -46,6 +46,41 @@ export function serverEntry(env = process.env) {
 }
 
 function nativeChromiumCandidates(env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
+  if (platform === 'win32') {
+    const pm = path.win32;
+    const cands = [env.WEB_DEVTOOLS_CHROMIUM, env.CHROMIUM_PATH].filter(Boolean);
+    const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? pm.join(env.USERPROFILE, 'AppData', 'Local') : '');
+    const progFiles = env.ProgramFiles || 'C:\\Program Files';
+    const progFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    for (const root of [env.PLAYWRIGHT_BROWSERS_PATH, localAppData ? pm.join(localAppData, 'ms-playwright') : ''].filter(Boolean)) {
+      if (!exists(root)) continue;
+      let entries = [];
+      try {
+        entries = readdir(root);
+      } catch {
+        continue;
+      }
+      const shells = entries.filter((d) => /^chromium_headless_shell-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+      for (const d of shells) {
+        for (const s of ['chrome-headless-shell-win64\\chrome-headless-shell.exe', 'chrome-win\\headless_shell.exe']) {
+          cands.push(pm.join(root, d, s));
+        }
+      }
+      const chromes = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+      for (const d of chromes) {
+        for (const s of ['chrome-win64\\chrome.exe', 'chrome-win\\chrome.exe']) cands.push(pm.join(root, d, s));
+      }
+    }
+    cands.push(
+      pm.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      pm.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
+      pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
+    );
+    return cands;
+  }
   const cands = [env.WEB_DEVTOOLS_CHROMIUM, HEADLESS_SHELL, env.CHROMIUM_PATH, '/usr/local/bin/chromium'].filter(Boolean);
   const home = env.HOME || os.homedir();
   const pwRoots = [
@@ -128,7 +163,8 @@ function main() {
   const key = String(process.argv[2] || '');
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) die('a session key ([a-z0-9-]) is the one argument');
   const strict = process.env.WEB_DEVTOOLS_STRICT === '1';
-  const root = strict ? ISOLATED_ROOT : process.env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${process.getuid()}`);
+  const myUid = typeof process.getuid === 'function' ? process.getuid() : 'win';
+  const root = strict ? ISOLATED_ROOT : process.env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${myUid}`);
   if (strict) {
     let st;
     try {
@@ -136,13 +172,13 @@ function main() {
     } catch {
       die(`no ${root} (the image makes it)`);
     }
-    if (st.uid !== process.getuid()) die(`${root} is not this user's`);
+    if (st.uid !== myUid) die(`${root} is not this user's`);
   } else fs.mkdirSync(root, { recursive: true, mode: 0o711 });
   const dir = path.join(root, `s-${key}`);
   try {
     fs.mkdirSync(dir, { mode: 0o711 });
   } catch (e) {
-    if (e.code !== 'EEXIST' || fs.lstatSync(dir).uid !== process.getuid() || !fs.lstatSync(dir).isDirectory()) die(`can't make ${dir}: ${e.message}`);
+    if (e.code !== 'EEXIST' || (typeof process.getuid === 'function' && fs.lstatSync(dir).uid !== process.getuid()) || !fs.lstatSync(dir).isDirectory()) die(`can't make ${dir}: ${e.message}`);
   }
   const home = path.join(dir, 'home'), tmp = path.join(dir, 'tmp'), files = path.join(dir, 'files');
   for (const [d, m] of [[home, 0o700], [tmp, 0o700], [files, 0o755]]) {

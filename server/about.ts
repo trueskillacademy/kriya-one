@@ -11,7 +11,7 @@ export async function aboutView() {
   return {
     kriya: config.version || null,
     runtime: config.runtime,
-    ...(ng ? { nativeGuard: { available: ng.available, backend: ng.backend, mode: ng.mode, bwrap: ng.bwrap, ...(ng.seatbelt ? { seatbelt: ng.seatbelt } : {}), systemdScope: ng.systemdScope, reason: ng.reason, hint: ng.hint } } : {}),
+    ...(ng ? { nativeGuard: { available: ng.available, backend: ng.backend, mode: ng.mode, bwrap: ng.bwrap, ...(ng.seatbelt ? { seatbelt: ng.seatbelt } : {}), systemdScope: ng.systemdScope, ...(ng.jobObject !== undefined ? { jobObject: ng.jobObject } : {}), ...(ng.restrictedToken !== undefined ? { restrictedToken: ng.restrictedToken } : {}), reason: ng.reason, hint: ng.hint } } : {}),
     claudeCode: { version, pinned: CLAUDE_CODE_VERSION, note: versionNote(version, 'this agent runs an older image (launchpad → Settings → agent image)') },
   };
 }

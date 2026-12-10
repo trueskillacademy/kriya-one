@@ -30,7 +30,35 @@ fs.mkdirSync(STATE, { recursive: true });
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function chromePath(env = process.env, platform = process.platform, exists = fs.existsSync, readdir = fs.readdirSync) {
-  const cands = [env.WEB_BROWSER_CHROME, env.CHROMIUM_PATH, '/usr/local/bin/chromium'];
+  const pm = platform === 'win32' ? path.win32 : path;
+  const cands = [env.WEB_BROWSER_CHROME, env.CHROMIUM_PATH];
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? pm.join(env.USERPROFILE, 'AppData', 'Local') : '');
+    const progFiles = env.ProgramFiles || 'C:\\Program Files';
+    const progFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    for (const root of [env.PLAYWRIGHT_BROWSERS_PATH, localAppData ? pm.join(localAppData, 'ms-playwright') : '']) {
+      if (!root || !exists(root)) continue;
+      let entries = [];
+      try {
+        entries = readdir(root);
+      } catch {
+        continue;
+      }
+      const dirs = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+      for (const d of dirs) for (const s of ['chrome-win64\\chrome.exe', 'chrome-win\\chrome.exe']) cands.push(pm.join(root, d, s));
+    }
+    // System Chrome and Microsoft Edge (Chromium) on Windows (real DirectX/ANGLE GPU support)
+    cands.push(
+      pm.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      pm.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
+      pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
+    );
+    return cands.find((f) => f && exists(f)) ?? null;
+  }
+  cands.push('/usr/local/bin/chromium');
   const native = env.KRIYA_RUNTIME === 'native';
   const fallbackHome = native ? os.homedir() : '/home/agent';
   const home = env.HOME || fallbackHome;
