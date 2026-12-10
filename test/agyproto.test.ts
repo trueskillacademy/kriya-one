@@ -278,3 +278,12 @@ test('every model `agy models` lists: an id with an effort suffix gets no --effo
   assert.equal(agyRunEffort('gemini-4-hydrogen-low', 'medium'), 'low');
   assert.equal(agyRunEffort('', ''), 'medium');
 });
+
+test('AGY-IMG-QUOTA: 429 RESOURCE_EXHAUSTED on image-gen / Nano Banana reports separate image-gen rate limit', () => {
+  const r = classifyFailure('HTTP 429 RESOURCE_EXHAUSTED: Nano Banana generate_image quota exceeded, resets in 2h', '', undefined, Date.UTC(2026, 11, 10, 12, 0));
+  assert.equal(r.kind, 'limit');
+  assert.match(r.error, /image-gen \(Nano Banana\) rate limit reached\|\d{10} \(separate from Gemini text model quota\)/);
+  const textLimit = classifyFailure('HTTP 429 RESOURCE_EXHAUSTED: exhausted your quota', '');
+  assert.equal(textLimit.kind, 'limit');
+  assert.match(textLimit.error, /^Antigravity usage limit reached:/);
+});

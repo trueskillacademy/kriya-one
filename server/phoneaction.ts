@@ -190,11 +190,15 @@ export type ActionResult = {
   code?: string;
 };
 
+export const NO_APP_ERROR =
+  'No Kriya Android companion app is connected to this agent. phone_action requires the Kriya Android companion app connected on the user\'s phone — talking by voice in the browser control panel does NOT connect a phone app. ' +
+  'Fall back to a Kriya automation/reminder if appropriate, or ask the user to pair the Android app in Settings → Devices → Phones.';
+
 /** Set by voicesession.ts: the app session to send an action to (`device` an id or name), or why there is none. */
 let target: (device: string | undefined) => { ok: true; send: (a: PhoneAction) => Promise<ActionResult>; device: string } | { ok: false; code: string; error: string } = () => ({
   ok: false,
   code: 'no_app',
-  error: 'no Kriya app is connected',
+  error: NO_APP_ERROR,
 });
 export function setActionTarget(fn: typeof target) {
   target = fn;
@@ -213,8 +217,9 @@ const NEXT: Record<string, string> = {
 export const PHONE_ACTION_VERBS = {
   phone_action: {
     description:
-      'Do a phone task on the user\'s phone through the Kriya app they are talking to you from: set an alarm or timer, add a reminder (calendar event with an alert), call or text someone (SMS or WhatsApp; the phone looks the name up in its contacts), navigate somewhere, play music, open an app, flashlight, do not disturb, volume. ' +
-      'Only when the user asks for one of these from the app (their message is "(spoken)" or from a device). Calls and messages wait for the user to confirm on the phone (tap or spoken "yes"); the rest happen at once. ' +
+      'Do a phone task on the user\'s phone through the Kriya Android companion app: set an alarm or timer, add a reminder (calendar event with an alert), call or text someone (SMS or WhatsApp; the phone looks the name up in its contacts), navigate somewhere, play music, open an app, flashlight, do not disturb, volume. ' +
+      'Requires the Kriya Android companion app connected on the user\'s phone (paired in Settings → Devices → Phones) — talking by voice in the browser control panel does NOT connect a phone app (if no Android app is connected, fall back to a Kriya automation/reminder or ask the user to pair the Android app in Settings → Devices → Phones). ' +
+      'Calls and messages wait for the user to confirm on the phone (tap or spoken "yes"); the rest happen at once. ' +
       'params by action: alarm {time "HH:MM" 24h, label?, days?[mon..sun]}; timer {seconds, label?}; reminder {title, at "YYYY-MM-DDTHH:MM" local, minutes_before?, notes?}; call {contact | number}; sms / whatsapp {contact | number, text}; ' +
       'navigate {destination, mode? driving|walking|bicycling|transit}; play_music {query, artist?, album?}; open_app {app}; flashlight {on}; dnd {on}; volume {stream? music|ring|alarm|notification|call, level 0-100 | change up|down|mute|unmute}. ' +
       'Part A\'s names (message {app sms|whatsapp}, play, toggle {what, value}) work too. The result has `say` (what to tell the user) and `next` (what to do now).',

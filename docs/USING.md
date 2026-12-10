@@ -183,7 +183,11 @@ PC the clicker bridge (`deploy/tv-kiosk/clicker-bridge`) holds the presenter exc
   default 5; owners and admins change it, agents pick it up within a minute). Versions with Point & say pins or a
   pending or approved approval are always kept, on top of that number, as the record; so is the one on screen. Older
   ones are deleted (folder and all). A version's own backend (a `start.sh`) stops after 5 minutes nobody looked at it
-  and starts again when you do. A tool on the canvas (`canvas_open_tool`) has one live version: its state changes in
+  and starts again when you do. **Write-sandbox rule for folder apps (`start.sh`)**: treat the app's version folder as
+  read-only (each new version is a fresh snapshot); write persistent data and databases to `$APP_DATA` (kept across
+  versions) or `/shared/<app>/`, and temporary files to `/tmp`. If `start.sh` crashes or fails to listen on `$PORT`,
+  the canvas shows a styled diagnostic error page with the last ~25 lines of secret-scrubbed logs and the writable-path
+  hint rather than a blank frame. A tool on the canvas (`canvas_open_tool`) has one live version: its state changes in
   place, and the panel shows no version picker for it.
 - **Web browser live view** (`browser_show`): the header's **grounding** dropdown picks what finds the elements the
   assistant clicks for that browser session: each vision model of Settings → Services (e.g. *LocateAnything*,

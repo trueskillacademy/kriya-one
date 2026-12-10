@@ -50,9 +50,13 @@ test('quota lines: Claude plan windows and Antigravity /usage groups', () => {
   assert.equal(q.leftPct, 66);
   assert.equal(reg.claudeQuota(null), null);
   const a = reg.agyQuota({ note: '', groups: [{ name: 'Gemini Models', models: [], buckets: [{ id: 'a', name: '5h', window: '5h', remaining: 0.93, resetsAt: null }, { id: 'b', name: 'week', window: '7d', remaining: 0.4, resetsAt: '2026-12-01T00:00:00.000Z' }] }, { name: 'Claude and GPT models', models: [], buckets: [{ id: 'c', name: '5h', window: '5h', remaining: 1, resetsAt: null }] }] })!;
-  assert.equal(a.line, 'Gemini Models 40% left · Claude and GPT models 100% left');
+  assert.equal(a.line, 'Gemini text models 40% left · Claude and GPT models 100% left · Nano Banana image-gen has a separate rate limit');
   assert.equal(a.leftPct, 40);
   assert.equal(a.resetsAt, '2026-12-01T00:00:00.000Z');
+  // When agy exposes a separate Nano Banana / image-gen bucket, surface it directly without the fallback note.
+  const withImg = reg.agyQuota({ note: '', groups: [{ name: 'Gemini Models', models: ['Gemini 4'], buckets: [{ id: 'a', name: '5h', window: '5h', remaining: 0.9, resetsAt: null }] }, { name: 'Nano Banana Image Models', models: ['Nano Banana'], buckets: [{ id: 'img', name: 'daily', window: '24h', remaining: 0.25, resetsAt: '2026-12-02T00:00:00.000Z' }] }] })!;
+  assert.equal(withImg.line, 'Gemini text models 90% left · Nano Banana Image Models 25% left');
+  assert.equal(withImg.leftPct, 25);
   assert.equal(reg.agyQuota(null), null);
 });
 

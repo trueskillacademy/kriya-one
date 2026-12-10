@@ -238,6 +238,15 @@ test('phone_action without an app, and with bad params', async () => {
   const none = await verb('phone_action', { action: 'alarm', params: { time: '06:30' } });
   assert.equal(none.body.ok, false);
   assert.equal(none.body.code, 'no_app');
+  // PH-ACT1: clearly distinguish the Kriya Android companion app from browser control-panel voice and suggest fallbacks.
+  assert.match(none.body.error, /Kriya Android companion app/);
+  assert.match(none.body.error, /browser control panel does NOT connect a phone app/);
+  assert.match(none.body.error, /Settings → Devices → Phones/);
+  assert.match(none.body.error, /automation\/reminder/);
+  const { PHONE_ACTION_VERBS } = await import('../server/phoneaction.ts');
+  assert.match(PHONE_ACTION_VERBS.phone_action.description, /Kriya Android companion app/);
+  assert.match(PHONE_ACTION_VERBS.phone_action.description, /browser control panel does NOT connect a phone app/);
+  assert.match(PHONE_ACTION_VERBS.phone_action.description, /Settings → Devices → Phones/);
   const bad = await verb('phone_action', { action: 'alarm', params: { time: 'half six' } });
   assert.equal(bad.body.code, 'bad_params');
   assert.match(bad.body.error, /HH:MM/);

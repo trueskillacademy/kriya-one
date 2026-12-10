@@ -361,18 +361,27 @@ export function claudeQuota(rl: RateLimits | null): Quota | null {
   return { line: [part('5-hour window', rl.fiveHour), part('weekly', rl.sevenDay)].filter(Boolean).join(' · '), leftPct: left.length ? Math.round(Math.min(...left)) : null, resetsAt: first?.resetsAt ? new Date(first.resetsAt * 1000).toISOString() : null };
 }
 
-/** Antigravity's /usage as one line: each model group with the least left of its buckets. */
+const IMAGE_QUOTA_GROUP = /\b(image|images|imagen|nano\s*banana)\b/i;
+
+/**
+ * Antigravity's /usage as one line: each model group with the least left of its buckets.
+ * AGY-IMG-QUOTA: "Gemini Models" is labeled "Gemini text models" because agy's /usage reports text model pools;
+ * if agy exposes a separate image-gen / Nano Banana bucket it is surfaced directly, otherwise a concise note is added.
+ */
 export function agyQuota(u: AgyUsage | null): Quota | null {
   if (!u?.groups.length) return null;
   let min: number | null = null;
   let resets: string | null = null;
+  const hasImageGroup = u.groups.some((g) => IMAGE_QUOTA_GROUP.test(g.name) || g.models.some((m) => IMAGE_QUOTA_GROUP.test(m)));
   const parts = u.groups.map((g) => {
+    const label = /^gemini models$/i.test(g.name) ? 'Gemini text models' : g.name;
     const left = g.buckets.map((b) => b.remaining).filter((x): x is number => x !== null);
-    if (!left.length) return `${g.name}: unknown`;
+    if (!left.length) return `${label}: unknown`;
     const m = Math.min(...left);
     if (min === null || m < min) (min = m), (resets = g.buckets.find((b) => b.remaining === m)?.resetsAt ?? null);
-    return `${g.name} ${Math.round(m * 100)}% left`;
+    return `${label} ${Math.round(m * 100)}% left`;
   });
+  if (!hasImageGroup) parts.push('Nano Banana image-gen has a separate rate limit');
   return { line: parts.join(' · '), leftPct: min === null ? null : Math.round(min * 100), resetsAt: resets };
 }
 

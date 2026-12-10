@@ -372,6 +372,7 @@ export class AgyParser {
 
 const AUTH = /\b(authentication (failed|required|expired)|not logged in(to Antigravity)?|not signed in|sign ?in again|log ?in again|\/logout|401|unauthenticated|invalid_grant|token (has )?expired)\b/i;
 const LIMIT = /(exhausted your (quota|capacity)|RESOURCE_EXHAUSTED|\b429\b|\bquota\b|rate.?limit|out of credits|too many requests)/i;
+const IMAGE_LIMIT = /\b(image[_ -]?gen|generate[_ -]?image|nano\s*banana|imagen)\b/i;
 
 /** "try again in 2 hours" / "resets in 3h 20m" → epoch s; null when it names no wait. */
 export function retryAt(text: string, now = Date.now()): number | null {
@@ -390,6 +391,7 @@ export function classifyFailure(message: string, stderr: string, notSignedIn = N
   if (AUTH.test(all)) return { kind: 'signed-out', error: `${notSignedIn} (Antigravity said: ${short(stderr.trim().split('\n').find((l) => AUTH.test(l)) ?? said, 300)})` };
   if (LIMIT.test(all)) {
     const at = retryAt(all, now);
+    if (IMAGE_LIMIT.test(all)) return { kind: 'limit', error: `Antigravity image-gen (Nano Banana) rate limit reached${at ? `|${at}` : ''} (separate from Gemini text model quota): ${said}` };
     return { kind: 'limit', error: `Antigravity usage limit reached${at ? `|${at}` : ''}: ${said}` };
   }
   return { kind: 'error', error: `Antigravity: ${said}` };
