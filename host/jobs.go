@@ -182,12 +182,14 @@ func emuTmux(args []string, input string) res {
 		return res{}
 	case "kill-session":
 		if _, err := jobCall(job, jobReq{Op: "kill"}); err != nil {
+			reapJobScopes(job)
 			return gone
 		}
 		// Like tmux: gone when this returns, so a new session of that name can start right after.
 		for i := 0; i < 100 && jobAlive(job); i++ {
 			time.Sleep(50 * time.Millisecond)
 		}
+		reapJobScopes(job)
 		return res{}
 	case "set-option":
 		return res{}
@@ -205,11 +207,11 @@ func paneJobd(job string, lines int) (any, error) {
 
 // startJobd: Claude Code (argv) in the job folder, in the supervisor, with the Claude token file's token (named in
 // the spec, read by the supervisor as it starts the job: the token itself is never in spec.json).
-func startJobd(job, folder string, argv []string, env []string, tokenFile string) error {
+func startJobd(job, folder string, argv []string, env []string, tokenFile string, lim *JobLimits) error {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}
-	return spawnJobd(job, jobSpec{Kind: "pty", Argv: argv, Dir: folder, Env: env, Cols: 200, Rows: 50, TokenFile: tokenFile})
+	return spawnJobd(job, jobSpec{Kind: "pty", Argv: argv, Dir: folder, Env: env, Cols: 200, Rows: 50, TokenFile: tokenFile, Limits: lim})
 }
 
 // ---------------------------------------------------------------- tasks
@@ -253,11 +255,16 @@ func opTask(c *Config, a map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	limOverride, err := limitsArg(a)
+	if err != nil {
+		return nil, err
+	}
+	effLim := resolveJobLimits(c, limOverride)
 	argv := taskShell(sp)
 	if argv, env, err = guardWrap(c, pol, guardJob{Job: job, Folder: folder, State: dir, Harness: "task", Progs: []string{argv[0]}}, argv, env); err != nil {
 		return nil, err
 	}
-	if err := spawnJobd(job, jobSpec{Kind: "task", Argv: argv, Dir: folder, Env: env, TimeoutS: timeout}); err != nil {
+	if err := spawnJobd(job, jobSpec{Kind: "task", Argv: argv, Dir: folder, Env: env, TimeoutS: timeout, Limits: &effLim}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"ok": true, "shell": taskShellName(), "timeoutS": timeout, "startedAt": time.Now().UTC().Format(time.RFC3339)}, nil
@@ -304,5 +311,6 @@ func opJobKill(a map[string]any) (any, error) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	reapJobScopes(job)
 	return map[string]any{"ok": true, "existed": err == nil}, nil
 }

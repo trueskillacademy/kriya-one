@@ -68,6 +68,8 @@ type Caps struct {
 	HarnessSetup *HarnessSetup `json:"harnessSetup,omitempty"`
 	// Whether host workers here can run inside the guard, and how (sandbox.go, HS1).
 	Guard *GuardInfo `json:"guard,omitempty"`
+	// HW-CAP: machine health telemetry (conntrack, per-worker procs/RSS, scope availability & active limits; health.go).
+	Health *MachineHealth `json:"health,omitempty"`
 }
 
 type DiskInfo struct {
@@ -134,6 +136,7 @@ func capabilities(c *Config) Caps {
 	caps.HarnessSetup = harnessSetupInfo()
 	g := guardInfo()
 	caps.Guard = &g
+	caps.Health = machineHealthInfo(c)
 	if runtime.GOOS == "linux" {
 		if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 			for _, f := range strings.Fields(string(b))[:3] {

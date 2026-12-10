@@ -19,6 +19,7 @@ import type { User } from './users.ts';
 import { cleanLaunchpadHeal, type LaunchpadHeal } from './heal.ts';
 import { cleanClickerCaps, clickerGone, clickerIn, type ClickerCaps } from './hostclicker.ts';
 import { applyGuard, cleanGuard, cleanGuardCaps, DEFAULT_GUARD, guardStatus, JOIN_GUARD, type GuardCaps, type GuardSettings } from './guard.ts';
+import { cleanHealthCaps, cleanStoredLimits, machineHealthView, parseMachineLimits, type MachineHealthCaps, type MachineLimits } from './limits.ts';
 
 // Kriya Host: machines that join this install with one command and then connect OUTWARD to the launchpad (a WebSocket
 // over the launchpad's own HTTPS address; no ssh, no inbound port on the machine). docs/HOST.md has the whole design.
@@ -71,6 +72,8 @@ export type Caps = {
   harnessSetup?: HarnessSetup;
   // HS1: whether host workers there can run inside the guard, and how (host/sandbox.go); absent from an older one.
   guard?: GuardCaps;
+  // HW-CAP: machine health telemetry (conntrack, per-worker procs/RSS, scope availability & active limits; host/health.go).
+  health?: MachineHealthCaps | null;
 };
 
 /** One install or uninstall on a machine (host/harness.go), as it reports it. */
@@ -301,6 +304,8 @@ export type Joined = {
   // HS1: the guard's settings for host workers there (guard.ts). Written at join; a record from before the guard has
   // none and is migrated to "guard pending" when loaded (migrateGuard).
   guard?: GuardSettings;
+  // HW-CAP: optional power-user per-machine worker scope limits (limits.ts); absent = liberal defaults.
+  limits?: MachineLimits | null;
   // GH2b: a stored "githubOwnLogin" (the per-machine switch, removed) is ignored: host workers use the machine's own
   // GitHub login when it has one, else Kriya's sign-in. Nothing reads or writes it now; the next save drops it.
 };
@@ -510,6 +515,7 @@ export function cleanCaps(raw: any): Caps {
     ...(Array.isArray(raw?.engines) ? { engines: cleanEngines(raw.engines) } : {}),
     ...(raw?.harnessSetup ? { harnessSetup: cleanHarnessSetup(raw.harnessSetup) } : {}),
     ...(raw?.guard ? { guard: cleanGuardCaps(raw.guard) } : {}),
+    ...(raw?.health ? { health: cleanHealthCaps(raw.health) } : {}),
   };
 }
 
@@ -560,6 +566,9 @@ export function view(m: Joined, jobs = 0) {
     harnesses: harnessesOf(m),
     harnessInventory: harnessInventory(m),
     guard: guardStatus(m),
+    // HW-CAP: machine health telemetry, warnings, and per-machine worker scope limits (limits.ts).
+    health: machineHealthView(m),
+    limits: cleanStoredLimits(m.limits),
     // HS1 rollout: "Update Kriya Host" was clicked (until the machine reports the guard, or 15 minutes).
     hostUpdate: hostUpdateOf(m.id),
   };
@@ -988,8 +997,17 @@ export function update(actor: User | 'cli', id: string, b: any) {
     }
     fields.push('guard');
   }
+  // HW-CAP: optional power-user per-machine TasksMax / MemoryMax limits (limits.ts).
+  if (b.limits !== undefined) {
+    try {
+      m.limits = b.limits === null ? null : parseMachineLimits(b.limits);
+    } catch (e) {
+      throw new HostError((e as Error).message, 400);
+    }
+    fields.push('limits');
+  }
   save();
-  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}) });
+  users.audit(actor, 'host.update', { machine: id, fields, ...(fields.includes('sudo') ? { sudo: m.sudo } : {}), ...(fields.includes('guard') ? { guard: { allowAll: m.guard!.allowAll, unguarded: m.guard!.unguarded, rw: m.guard!.rw, ro: m.guard!.ro, blocked: m.guard!.blocked } } : {}), ...(fields.includes('limits') ? { limits: m.limits ?? null } : {}) });
   publish();
   return m;
 }

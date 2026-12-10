@@ -23,27 +23,72 @@ type pipeChild struct {
 	out   io.Reader
 	once  sync.Once
 	waitc chan struct{}
+	unit  string // HW-CAP: transient systemd --user scope unit, if started in one
+}
+
+// buildScopedCommand builds an *exec.Cmd wrapped in `systemd-run --user --scope` when sp.ScopeUnit is set
+// and systemd-run is available, returning (cmd, usedUnit).
+func buildScopedCommand(sp jobSpec) (*exec.Cmd, string) {
+	if sp.ScopeUnit != "" {
+		if bin := systemdRunBin(); bin != "" {
+			lim := JobLimits{TasksMax: defaultTasksMax, MemoryMax: defaultMemoryMax}
+			if sp.Limits != nil {
+				lim = *sp.Limits
+			}
+			args := scopeCommandArgs(sp.ScopeUnit, lim, sp.Argv)
+			cmd := exec.Command(bin, args...)
+			cmd.Dir, cmd.Env = sp.Dir, sp.Env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			return cmd, sp.ScopeUnit
+		}
+	}
+	cmd := exec.Command(sp.Argv[0], sp.Argv[1:]...)
+	cmd.Dir, cmd.Env = sp.Dir, sp.Env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd, ""
 }
 
 func startPipes(sp jobSpec, stdin bool) (child, error) {
 	if len(sp.Argv) == 0 {
 		return nil, errors.New("nothing to run")
 	}
-	cmd := exec.Command(sp.Argv[0], sp.Argv[1:]...)
-	cmd.Dir, cmd.Env = sp.Dir, sp.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd, unit := buildScopedCommand(sp)
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = pw, pw
-	c := &pipeChild{cmd: cmd, out: pr, waitc: make(chan struct{})}
+	c := &pipeChild{cmd: cmd, out: pr, waitc: make(chan struct{}), unit: unit}
 	if stdin {
 		if c.in, err = cmd.StdinPipe(); err != nil {
+			pr.Close()
+			pw.Close()
 			return nil, err
 		}
 	}
 	if err := cmd.Start(); err != nil {
+		// Clean fallback: if systemd-run itself could not start, retry directly without scope.
+		if unit != "" {
+			cmd = exec.Command(sp.Argv[0], sp.Argv[1:]...)
+			cmd.Dir, cmd.Env = sp.Dir, sp.Env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd.Stdout, cmd.Stderr = pw, pw
+			c = &pipeChild{cmd: cmd, out: pr, waitc: make(chan struct{})}
+			if stdin {
+				if c.in, err = cmd.StdinPipe(); err != nil {
+					pr.Close()
+					pw.Close()
+					return nil, err
+				}
+			}
+			if err := cmd.Start(); err != nil {
+				pr.Close()
+				pw.Close()
+				return nil, err
+			}
+			pw.Close()
+			return c, nil
+		}
 		pr.Close()
 		pw.Close()
 		return nil, err
@@ -53,14 +98,12 @@ func startPipes(sp jobSpec, stdin bool) (child, error) {
 	return c, nil
 }
 
-// startEngine: an engine turn (engine.go), its stdin, stdout and stderr files; its own process group.
+// startEngine: an engine turn (engine.go), its stdin, stdout and stderr files; its own process group (and systemd scope on Linux).
 func startEngine(sp jobSpec) (child, error) {
 	if len(sp.Argv) == 0 {
 		return nil, errors.New("nothing to run")
 	}
-	cmd := exec.Command(sp.Argv[0], sp.Argv[1:]...)
-	cmd.Dir, cmd.Env = sp.Dir, sp.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd, unit := buildScopedCommand(sp)
 	in, err := os.Open(sp.Stdin)
 	if err != nil {
 		return nil, err
@@ -78,9 +121,19 @@ func startEngine(sp jobSpec) (child, error) {
 	defer errf.Close()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errf
 	if err := cmd.Start(); err != nil {
+		if unit != "" {
+			cmd = exec.Command(sp.Argv[0], sp.Argv[1:]...)
+			cmd.Dir, cmd.Env = sp.Dir, sp.Env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errf
+			if err := cmd.Start(); err != nil {
+				return nil, err
+			}
+			return &pipeChild{cmd: cmd, out: strings.NewReader(""), waitc: make(chan struct{})}, nil
+		}
 		return nil, err
 	}
-	return &pipeChild{cmd: cmd, out: strings.NewReader(""), waitc: make(chan struct{})}, nil
+	return &pipeChild{cmd: cmd, out: strings.NewReader(""), waitc: make(chan struct{}), unit: unit}, nil
 }
 
 func startPTY(sp jobSpec) (child, error)  { return startPipes(sp, true) }
@@ -101,6 +154,13 @@ func (c *pipeChild) Pid() int          { return c.cmd.Process.Pid }
 func (c *pipeChild) Wait() (int, error) {
 	err := c.cmd.Wait()
 	close(c.waitc)
+	// HW-CAP: tear down any detached/background children left in the cgroup or process group.
+	if c.unit != "" {
+		reapScope(c.unit)
+	}
+	if c.cmd.Process != nil {
+		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+	}
 	code := 0
 	if err != nil {
 		var ee *exec.ExitError
@@ -117,12 +177,18 @@ func (c *pipeChild) Wait() (int, error) {
 func (c *pipeChild) Kill() {
 	pg := -c.cmd.Process.Pid
 	_ = syscall.Kill(pg, syscall.SIGTERM)
+	if c.unit != "" {
+		go reapScope(c.unit)
+	}
 	go func() {
 		select {
 		case <-c.waitc:
 		case <-time.After(3 * time.Second):
 		}
 		_ = syscall.Kill(pg, syscall.SIGKILL)
+		if c.unit != "" {
+			reapScope(c.unit)
+		}
 	}()
 }
 
