@@ -19,7 +19,7 @@ if [ -n "$patch" ]; then mkdir "$tmp/t"; tar -xf "$tmp/src.tar" -C "$tmp/t"; (cd
 # The per-release labels (docs/WHATS-NEW.md, scripts/release-notes.mjs --labels), made here from the commit's own files
 # (the builder needs no Node) and sent as KRIYA_LABELS_B64: one KEY=VALUE per line, base64. A commit without them: none.
 mkdir "$tmp/n"
-labels=$( (tar -xf "$tmp/src.tar" -C "$tmp/n" scripts/release-notes.mjs docs/WHATS-NEW.md CHANGELOG.md release-identity.json VERSION 2>/dev/null &&
+labels=$( (tar -xf "$tmp/src.tar" -C "$tmp/n" scripts/release-notes.mjs scripts/licenses-in-image.mjs docs/WHATS-NEW.md CHANGELOG.md release-identity.json VERSION 2>/dev/null &&
   node "$tmp/n/scripts/release-notes.mjs" --labels "$version" | base64 -w0) || true)
 gzip -1 "$tmp/src.tar"
 "${SSH[@]}" 'mkdir -p ~/kriya-build && cat > ~/kriya-build/build-amd64.sh && chmod +x ~/kriya-build/build-amd64.sh' < "$here/build-amd64.sh"
