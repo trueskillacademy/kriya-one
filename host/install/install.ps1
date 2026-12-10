@@ -73,13 +73,26 @@ if (Test-Path $exe) {
 }
 Move-Item -Force "$exe.new" $exe
 if ($Join) {
-  if (-not $Root) { $Root = Join-Path $env:USERPROFILE 'kriya-jobs' }
-  $a = @('join', '--url', $Url, '--code', $Join, '--root', $Root, '--no-start')
-  if ($Name) { $a += @('--name', $Name) }
-  if ($Claude) { $a += @('--claude', $Claude) }
-  if ($ClickerOnly) { $a += @('--clicker-only') } elseif ($Clicker) { $a += @('--clicker') }
-  & $exe @a
-  if ($LASTEXITCODE -ne 0) { throw "joining failed" }
+  $skipJoin = $false
+  $cfgPath = Join-Path $khome 'config.json'
+  if (Test-Path $cfgPath) {
+    try {
+      $cfg = Get-Content -Raw $cfgPath | ConvertFrom-Json
+      if ($cfg.url -and $cfg.url.TrimEnd('/') -eq $Url -and $cfg.key -and -not $cfg.revoked) {
+        $skipJoin = $true
+        Write-Host "Already joined to $Url in $khome; skipping join."
+      }
+    } catch { }
+  }
+  if (-not $skipJoin) {
+    if (-not $Root) { $Root = Join-Path $env:USERPROFILE 'kriya-jobs' }
+    $a = @('join', '--url', $Url, '--code', $Join, '--root', $Root, '--no-start')
+    if ($Name) { $a += @('--name', $Name) }
+    if ($Claude) { $a += @('--claude', $Claude) }
+    if ($ClickerOnly) { $a += @('--clicker-only') } elseif ($Clicker) { $a += @('--clicker') }
+    & $exe @a
+    if ($LASTEXITCODE -ne 0) { throw "joining failed" }
+  }
 } elseif (-not (Test-Path (Join-Path $khome 'config.json'))) {
   throw "not joined yet: run this again with -Join <code> (Kriya -> Settings -> Machines -> Add machine)"
 }

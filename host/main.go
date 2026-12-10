@@ -404,7 +404,42 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
+// exeConfigDir: if config.json exists next to exe, or in exe's parent when exe is in a "bin" folder, return that
+// folder; else "". Used when KRIYA_HOST_HOME is unset so a custom-home kriya-host finds its own folder.
+func exeConfigDir(exe string) string {
+	check := func(p string) string {
+		if p == "" {
+			return ""
+		}
+		dir := filepath.Dir(p)
+		if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
+			return dir
+		}
+		if strings.EqualFold(filepath.Base(dir), "bin") {
+			parent := filepath.Dir(dir)
+			if _, err := os.Stat(filepath.Join(parent, "config.json")); err == nil {
+				return parent
+			}
+		}
+		return ""
+	}
+	if d := check(exe); d != "" {
+		return d
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil && r != exe {
+		return check(r)
+	}
+	return ""
+}
+
 func cmdStatus() {
+	if os.Getenv("KRIYA_HOST_HOME") == "" {
+		if exe, err := os.Executable(); err == nil {
+			if d := exeConfigDir(exe); d != "" {
+				os.Setenv("KRIYA_HOST_HOME", d)
+			}
+		}
+	}
 	c, err := loadConfig()
 	if err != nil {
 		fail("%v", err)
@@ -466,7 +501,9 @@ func cmdRun() {
 		os.Exit(0)
 	}
 	_ = os.MkdirAll(stateRoot(), 0o700)
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS == "windows" {
+		writeServicePid(os.Getpid())
+	} else {
 		syncTmuxToken(c) // a tmux server that outlived this service gets the token too
 	}
 	go healLoop(c)

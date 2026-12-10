@@ -102,3 +102,15 @@ test('install.ps1: its own folder and task with $env:KRIYA_HOST_HOME, never ends
   assert.match(code, /\[switch\]\$Replace/);
   assert.match(code, /if \(\$Replace\) \{ & \$exe install-service --replace \} else \{ & \$exe install-service \}/);
 });
+
+// WIN8: re-running the Windows one-liner after a partial install (joined, then service install failed) skips join
+// when config.json in $khome is already validly joined to the same Kriya URL, instead of burning a join code.
+test('install.ps1: idempotent join skips join when config.json already joined to same URL', () => {
+  const ps = fs.readFileSync(path.join(path.dirname(SCRIPT), 'install.ps1'), 'utf8');
+  const code = ps.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+  assert.match(code, /ConvertFrom-Json/);
+  assert.match(code, /\$cfg\.url\.TrimEnd\('\/'\) -eq \$Url/);
+  assert.match(code, /\$cfg\.key/);
+  assert.match(code, /-not \$cfg\.revoked/);
+  assert.match(code, /skipJoin\s*=\s*\$true/);
+});
