@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.17](https://img.shields.io/badge/version-0.4.17-informational)](CHANGELOG.md)
+[![Version 0.4.18](https://img.shields.io/badge/version-0.4.18-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,19 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.17
+## What's new in 0.4.18
 
-- **Put apps online, per app**: describe what you want and the **New App Wizard** opens on the canvas, picks the right data layer (browser storage, serverless Firestore, or Postgres), and gives each app its own **Publish / Status** panel (plan, local preview, approval card, live Firebase Hosting deploy, and rollback). Sign in to Firebase / Google Cloud once under **Settings → Accounts** (the image now ships `firebase-tools` out of the box).
-- **Sign in to GitHub for `git` and `gh`** (Settings → Accounts): link-and-code sign-in with a QR code, or import your Developer terminal `gh auth login`. The assistant, workers, and host workers on joined machines use GitHub through Kriya's credential broker without ever seeing the token; host workers use a machine's own GitHub login read-only when present, or Kriya's sign-in per push.
-- **Meeting Coach for any meeting**: pair a Mac app with a 6-digit code (Settings → Meeting Coach) to get live nudges during sales calls, interviews, negotiations, client meetings, or therapy. Draft and freeze Markdown context packs in chat, ask for advice on demand with **Suggest now**, and pause sessions for up to 60 minutes.
-- **Developer terminal & full key capture**: **⋯ → Agent console** keeps the assistant's console, and **⋯ → Terminal** opens an owner developer shell whose `apt` installs persist across updates. Enter, Tab completion, Esc, F8, and the clicker stay inside Terminal, Agent console, and VS Code until you click **Exit terminal keys** or press `Ctrl+Shift+Esc`.
-- **Native Antigravity and remote engine sign-in on joined machines**: install Antigravity natively on joined machines and sign in to Claude Code, Codex, and Antigravity remotely with a link and a code from **Settings → Accounts** or **Devices → Machines**.
-- **One-click phone access** (Settings → Devices → Open Kriya from other devices): enable Tailscale HTTPS with a QR code through Kriya Host on this computer without opening a terminal; Windows adds `kriya-one https on|off|status`.
-- **Hardened PATH isolation**: the container image, start script, and server resolve binaries strictly from system folders (never from assistant-writable folders), and git operations in assistant repositories run as the assistant.
+- **Reliable Voice setup & settings saving**: hidden Voice server URL fields (`tts-url`, `asr-url`) are now disabled and shielded from password-manager autofill when using Browser or Off mode, and invalid server URLs show a clear inline message instead of silently blocking Save.
+- **End-to-end Firebase provisioning & upgraded New App Wizard**: create new Google Cloud/Firebase projects and provision Hosting sites, Web App configs, Firestore databases, and Authentication behind one owner approval card. The New App Wizard lists your connected projects and sites, creates the workspace and `app.json` immediately on accept, fixes Hosting preview release payloads and missing site creation (with free-suffix suggestions), and shows actionable preview error hints in **Publish / Status**.
+- **Container workers can publish through owner approval**: trusted container workers can now plan, preview, and request live Firebase deploys through the same owner approval card without ever seeing Firebase tokens (untrusted workers stay blocked).
+- **Automatic canvas lifecycle tagging & Markdown rendering**: canvas tabs are tagged **Temporary**, **Permanent**, or **Undecided** with a one-click picker, a **Canvases** switcher drawer with filter chips, and non-destructive **Close all temporary** (keeps files and versions). Markdown files (`.md` / `.markdown`) now render inline in light/dark mode instead of downloading, and broken app `start.sh` pages show secret-scrubbed log tails with writable-path hints (`$APP_DATA`, `/shared/<app>/`, `/tmp`).
+- **Host worker scope isolation & machine health**: Linux host workers run inside per-job `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, no memory cap), clean process-tree reaping, lightweight machine health telemetry (load, conntrack, per-worker processes/memory) with warning chips, and optional **Advanced limits** under **Settings → Devices → Machines**.
+- **Worker startup recovery & clearer image-quota notices**: workers that exit immediately on startup or post-restart resume with zero output automatically retry once, and `/usage` and error messages clearly separate Gemini text quota from Nano Banana image-generation rate limits.
+- **Web browser xterm.js & heavy-app fixes**: typing, multi-line paste, and live-view `Ctrl+V` / `Cmd+V` paste now work inside xterm.js terminals, and bounded DOM/popup scans with low-RAM flags keep 30,000+ node web apps responsive without timing out.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.17 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.17) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.4.18 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.18) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short

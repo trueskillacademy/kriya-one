@@ -10,6 +10,36 @@ one `> ` line (the summary: at most 300 characters, used on the container image 
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.4.18 (2026-12-10)
+
+> Provision Firebase projects, Firestore, Auth and Hosting from the New App Wizard, let trusted workers preview and deploy via owner approval, tag canvas tabs and render Markdown inline, isolate Linux host workers with health chips, and install Kriya Host on Windows without admin rights.
+
+### Voice
+
+- **Reliable Voice setup & settings saving**: hidden Voice server URL fields (`tts-url`, `asr-url`) are now disabled and shielded from password-manager autofill when using Browser or Off mode, and invalid server URLs show a clear inline message instead of silently blocking Save.
+
+### Workers & engines
+
+- **End-to-end Firebase provisioning & upgraded New App Wizard**: create new Google Cloud/Firebase projects and provision Hosting sites, Web App configs, Firestore databases, and Authentication behind one owner approval card. The New App Wizard lists your connected projects and sites, creates the workspace and `app.json` immediately on accept, fixes Hosting preview release payloads and missing site creation (with free-suffix suggestions), and shows actionable preview error hints in **Publish / Status**.
+- **Container workers can publish through owner approval**: trusted container workers can now plan, preview, and request live Firebase deploys through the same owner approval card without ever seeing Firebase tokens (untrusted workers stay blocked).
+- **Automatic canvas lifecycle tagging & Markdown rendering**: canvas tabs are tagged **Temporary**, **Permanent**, or **Undecided** with a one-click picker, a **Canvases** switcher drawer with filter chips, and non-destructive **Close all temporary** (keeps files and versions). Markdown files (`.md` / `.markdown`) now render inline in light/dark mode instead of downloading, and broken app `start.sh` pages show secret-scrubbed log tails with writable-path hints (`$APP_DATA`, `/shared/<app>/`, `/tmp`).
+- **Host worker scope isolation & machine health**: Linux host workers run inside per-job `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, no memory cap), clean process-tree reaping, lightweight machine health telemetry (load, conntrack, per-worker processes/memory) with warning chips, and optional **Advanced limits** under **Settings → Devices → Machines**.
+- **Worker startup recovery & clearer image-quota notices**: workers that exit immediately on startup or post-restart resume with zero output automatically retry once, and `/usage` and error messages clearly separate Gemini text quota from Nano Banana image-generation rate limits.
+
+### Browser & devices
+
+- **Web browser xterm.js & heavy-app fixes**: typing, multi-line paste, and live-view `Ctrl+V` / `Cmd+V` paste now work inside xterm.js terminals, and bounded DOM/popup scans with low-RAM flags keep 30,000+ node web apps responsive without timing out.
+- **Clearer phone action guidance**: phone actions now explain clearly when no Kriya Android companion app is connected, avoiding confusion with the desktop control panel.
+
+### Security
+
+- **Release notes advisory guard**: the release pipeline preserves and checks the **Known advisories** section in GitHub Release notes automatically so open advisories are never dropped.
+- **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118, CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools` both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major updates (`CHANGELOG.md` has the details).
+
+### Install
+
+- **Non-admin Windows Kriya Host & smoother setup**: when Task Scheduler denies access, Kriya Host falls back to a hidden per-user Startup-folder launcher with PID tracking; `install.ps1` skips re-joining when already joined to the same URL; and `kriya-host status` resolves custom homes relative to the executable.
+
 ## 0.4.17 (2026-12-10)
 
 > Put apps online per app with Firebase Hosting, sign in to GitHub for git and gh without exposing tokens, get real-time Meeting Coach nudges for any meeting, open a Developer terminal with full key capture, and let container commands reach any website.

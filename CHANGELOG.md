@@ -2,15 +2,75 @@
 
 ## Unreleased
 
-- **Automatic canvas lifecycle tagging**: tag canvas items as **Temporary**, **Permanent**, or **Undecided** automatically (or explicitly via `canvas_show` / `canvas_open_tool`), with a compact lifecycle pill & one-click segmented picker in each item bar (sticky across future updates once you change it), a **Canvases** switcher drawer with filter chips, and non-destructive **Close all temporary** (closes tabs only; keeps files and versions).
-- **End-to-end Firebase project provisioning & upgraded New App Wizard**: create new GCP/Firebase projects and provision Hosting sites, Web App public SDK configs, Cloud Firestore databases, and Firebase Authentication behind one owner approval card (`publish_create_project` / `publish_provision`, available to master and trusted container workers without exposing tokens; Service Account-only keys are rejected cleanly). The New App Wizard now fetches connected Firebase projects & Hosting sites, lets you pick an existing site or create a new project/site, creates `/agent/workspaces/<slug>` and `app.json` immediately on accept, and surfaces preview errors with actionable fix hints in the Publish / Status panel.
-- **Canvas Markdown file rendering & app sandbox diagnostics**: render `.md` / `.markdown` files passed to `canvas_show({ file })` through the same light/dark Markdown HTML pipeline instead of triggering browser downloads, and show secret-scrubbed log tails plus writable-path hints (`$APP_DATA`, `/shared/<app>/`, `/tmp`) on canvas app error pages.
-- **Worker startup recovery, phone action clarity & Antigravity quota notes**: automatically retry once when a worker exits immediately on startup or post-restart resume with zero output and no tool events, clarify `phone_action` guidance when no Kriya Android companion app is connected, and distinguish Gemini text model quota from Nano Banana image-gen rate limits in `/usage` and failure notices.
-- **Web browser xterm.js & heavy-SPA fixes**: fix typing, multi-line paste, and live-view `Ctrl+V` / `Cmd+V` clipboard forwarding into xterm.js terminals, and bound DOM walks, popup scans, and CDP `Runtime.evaluate` timeouts with low-RAM container flags so 30k+ node SPAs stay responsive without wedging.
-- **Firebase Hosting previews & container-worker publishing**: omit `type` on Hosting release payloads whenever `versionName` is set, detect and create missing Hosting sites (`publish_create_site` / `create_site: true` with free-suffix suggestions when a site ID is globally taken), and allow trusted container workers to plan, preview, and request live deploys through the exact same owner approval card without exposing Firebase tokens (untrusted workers remain blocked).
-- **Host worker scope isolation, reaping & machine health**: run Linux host workers and tasks inside per-job `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, `MemoryMax` off), deterministic cgroup/process-tree reaping and stale-scope cleanup (scoped strictly to each Kriya Host instance), lightweight machine health telemetry (load, conntrack %, per-worker procs/RSS) with warning chips, and optional collapsed **Advanced limits** in Settings → Devices → Machines.
-- **Windows Kriya Host non-admin logon & installer improvements**: automatically fall back to a hidden per-user Startup-folder launcher with PID tracking when `schtasks /Create` returns Access denied, skip `join` in `install.ps1` when already joined to the same URL, and resolve custom-home `kriya-host status` relative to the executable when `KRIYA_HOST_HOME` is unset.
-- **Release notes Known advisories gate**: preserve and include Known advisories in `dist/release-notes/github.md` and fail the `--check-github` release gate if dropped from the visible top section.
+## 0.4.18 (2026-12-10)
+
+End-to-end Firebase project & service provisioning from the upgraded New App Wizard, trusted container-worker publishing,
+automatic canvas lifecycle tagging and Markdown rendering, liberal `systemd --user` scope isolation with machine health
+telemetry for Linux host workers, non-admin Windows Kriya Host setup, xterm.js and heavy-SPA browser fixes, worker
+startup retry, and clearer Voice, phone, sandbox, and image-quota feedback.
+
+### Publishing & Canvas
+
+- **End-to-end Firebase project provisioning & upgraded New App Wizard**: create new GCP/Firebase projects and provision
+  Hosting sites, Web App public SDK configs, Cloud Firestore databases, and Firebase Authentication behind one owner
+  approval card (`publish_create_project` / `publish_provision`, available to master and trusted container workers
+  without exposing tokens; Service Account-only keys are rejected cleanly). The New App Wizard fetches connected
+  Firebase projects & Hosting sites, lets you pick an existing site or create a new project/site, creates
+  `/agent/workspaces/<slug>` and `app.json` immediately on accept, and surfaces preview errors with actionable fix hints
+  in the Publish / Status panel.
+- **Firebase Hosting previews & container-worker publishing**: omit `type` on Hosting release payloads whenever
+  `versionName` is set, detect and create missing Hosting sites (`publish_create_site` / `create_site: true` with
+  free-suffix suggestions when a site ID is globally taken), and allow trusted container workers to plan, preview, and
+  request live deploys through the exact same owner approval card without exposing Firebase tokens (untrusted workers
+  remain blocked).
+- **Automatic canvas lifecycle tagging**: tag canvas items as **Temporary**, **Permanent**, or **Undecided**
+  automatically (or explicitly via `canvas_show` / `canvas_open_tool`), with a compact lifecycle pill & one-click
+  segmented picker in each item bar (sticky across future updates once you change it), a **Canvases** switcher drawer
+  with filter chips, and non-destructive **Close all temporary** (closes tabs only; keeps files and versions).
+- **Canvas Markdown file rendering & app sandbox diagnostics**: render `.md` / `.markdown` files passed to
+  `canvas_show({ file })` through the same light/dark Markdown HTML pipeline instead of triggering browser downloads,
+  and show secret-scrubbed log tails plus writable-path hints (`$APP_DATA`, `/shared/<app>/`, `/tmp`) on canvas app
+  `start.sh` crash/error pages and docs.
+
+### Workers, Voice & Devices
+
+- **Host worker scope isolation, reaping & machine health**: run Linux host workers and tasks inside per-job
+  `systemd --user` transient scopes with liberal defaults (`TasksMax=4096`, `MemoryMax` off), deterministic
+  cgroup/process-tree reaping and stale-scope cleanup (scoped strictly to each Kriya Host instance), lightweight machine
+  health telemetry (load, conntrack %, per-worker procs/RSS) with warning chips, and optional collapsed **Advanced
+  limits** in Settings → Devices → Machines.
+- **Worker startup recovery, phone action clarity & Antigravity image quota notes**: automatically retry once when a
+  worker exits immediately on startup or post-restart resume with zero output and no tool events, clarify `phone_action`
+  guidance when no Kriya Android companion app is connected (distinguishing Android actions from the desktop control
+  panel), and distinguish Gemini text model quota from Nano Banana image-generation rate limits in `/usage` and failure
+  notices.
+- **Web browser xterm.js & heavy-SPA fixes**: fix typing, multi-line paste, and live-view `Ctrl+V` / `Cmd+V` clipboard
+  forwarding into xterm.js terminals, and bound DOM walks, popup scans, and CDP `Runtime.evaluate` timeouts with low-RAM
+  container flags so 30k+ node SPAs stay responsive without wedging.
+- **Voice setup & settings hidden URL validation fix**: disable hidden server URL inputs (`tts-url`, `asr-url`) and
+  mark them to avoid password-manager autofill when Voice is set to Browser or Off, and validate server URLs visibly
+  with a clear inline error so setup and Voice settings never silently fail to save on a hidden field.
+
+### Install & Security
+
+- **Windows Kriya Host non-admin logon & installer improvements**: automatically fall back to a hidden per-user
+  Startup-folder launcher with PID tracking when `schtasks /Create` returns Access denied, skip `join` in `install.ps1`
+  when already joined to the same URL, and resolve custom-home `kriya-host status` relative to the executable when
+  `KRIYA_HOST_HOME` is unset.
+- **Release notes Known advisories gate**: preserve and include Known advisories in `dist/release-notes/github.md` and
+  fail the `--check-github` release gate if dropped from the visible top section.
+- **Known security advisories not fixed yet**:
+  - **The image's own `npm` keeps `tar` 7.5.24**: CVE-2026-140118, CVE-2026-140119, and the other advisories fixed only
+    in `tar` 8 (CVE-2026-140229 to CVE-2026-140252; 19 High and 1 Medium) remain listed for npm's copy only. npm 11/12
+    still requires `tar` 7 (installing packages fails on `tar` 8); npm unpacks only checksum-verified packages from the
+    npm registry as the non-root assistant user, and these advisories are denial-of-service (out-of-memory), not code
+    execution. Both VS Code in the browser (`code-server`) and `firebase-tools` ship `tar` 8.1.5 with these fixed.
+  - **`firebase-tools` 15.38.1 transitive Medium advisories** (no High/Critical): `@opentelemetry/core` 1.30.1
+    (CVE-2026-54285), `glob` 10.5.0 (CVE-2026-118773, CVE-2026-144291), `minimatch` 9.0.9 (CVE-2026-118764,
+    CVE-2026-140006), and `uuid` 9.0.1 (CVE-2026-41907). Each requires an upstream major upgrade in `firebase-tools`;
+    Kriya One runs only `firebase login --no-localhost` as the server and the Hosting emulator as the assistant user.
+  - Ubuntu `linux-libc-dev` (kernel headers only; the container uses the host kernel) and Ubuntu `gh` 2.45.0, as in
+    earlier releases.
 
 ## 0.4.17 (2026-12-10)
 
