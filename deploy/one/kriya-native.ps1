@@ -226,6 +226,7 @@ function Resolve-KriyaWinGuardBin([string]$root) {
   if ($env:KRIYA_WIN_GUARD_BIN) { $cands += $env:KRIYA_WIN_GUARD_BIN }
   if ($root) {
     $cands += (Join-Path $root 'bin\kriya-win-guard.exe')
+    $cands += (Join-Path $root 'host\bin\kriya-win-guard.exe')
     $cands += (Join-Path (Split-Path -Parent $root) 'bin\kriya-win-guard.exe')
     $cands += (Join-Path $root 'host-dist\kriya-win-guard-windows-amd64.exe')
     $cands += (Join-Path $root 'host-dist\kriya-win-guard.exe')
@@ -345,10 +346,11 @@ function Protect-PrivatePath([string]$targetPath) {
   $user = "$env:USERDOMAIN\$env:USERNAME"
   if ($user -eq '\') { $user = $env:USERNAME }
   if (-not $user) { return }
+  $grant = if (Test-Path -LiteralPath $targetPath -PathType Container) { "${user}:(OI)(CI)F" } else { "${user}:F" }
   $prevEap = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    $null = & icacls.exe $targetPath /inheritance:r /grant:r "${user}:(OI)(CI)F" 2>$null
+    $null = & icacls.exe $targetPath /inheritance:r /grant:r $grant 2>$null
   } finally {
     $ErrorActionPreference = $prevEap
   }
@@ -584,6 +586,7 @@ function Invoke-KriyaNative {
       $Command = 'stop'; Invoke-KriyaNative
       Uninstall-KriyaNativeAutoStart $Name
       if ($Purge) {
+        Start-Sleep -Milliseconds 250
         if (Test-Path -LiteralPath $instDir) { Remove-Item -LiteralPath $instDir -Recurse -Force }
         Say "Kriya One Native `"$Name`" uninstalled and data removed ($instDir)."
       } else {

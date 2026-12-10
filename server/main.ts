@@ -38,11 +38,21 @@ if (!local && !config.password) {
   process.exit(1);
 }
 // Kriya One installs Claude Code on first use (engineinstall.ts: it isn't in the image), so only the rest must be here.
-for (const bin of config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config.claudeBin]) {
+// Native mode (D13, KRIYA_RUNTIME=native): zero-dependency desktops (Windows, fresh macOS/Linux) may not have tmux or jq
+// installed; warn rather than refusing to boot the panel/canvas server.
+const requiredBins = config.runtime === 'native'
+  ? (config.mode === 'one' ? [] : [config.claudeBin])
+  : (config.mode === 'one' ? ['tmux', 'jq'] : ['tmux', 'jq', config.claudeBin]);
+for (const bin of requiredBins) {
   // Looked up here, nothing run (SEC-PATH: `which` from the PATH was the first program a planted file could be).
   if (!onPath(bin)) {
     console.error(`upa needs ${bin} on the PATH.`);
     process.exit(1);
+  }
+}
+if (config.runtime === 'native') {
+  for (const bin of ['tmux', 'jq']) {
+    if (!onPath(bin)) console.error(`kriya-native: optional ${bin} not found on PATH`);
   }
 }
 
