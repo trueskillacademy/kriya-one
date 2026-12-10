@@ -120,6 +120,9 @@ interface PendingApproval {
   fingerprint?: string;
   target?: 'firebase' | 'emulator';
   emulatorPort?: number;
+  createSite?: boolean;
+  /** WS-PUB1: container worker waiting on this approval card (woken via messageWorker when decided). */
+  workerId?: string | null;
   targetVersion?: string;
   at: string;
   done?: DeployExecResult | RollbackExecResult;
@@ -212,6 +215,28 @@ let storeFiles: PublishFiles | null = null;
 let apiBasesOverride: Partial<fb.ApiBases> | null = null;
 let tokenCache: { key: string; token: string; expiresAt: number } | null = null;
 const inFlight = new Map<string, Promise<unknown>>();
+
+export interface WorkerBridge {
+  awaitAnswer: (workerId: string) => void | Promise<void>;
+  messageWorker: (workerId: string, text: string, from?: string) => unknown | Promise<unknown>;
+  workerName: (workerId: string) => string | null;
+}
+
+const defaultWorkerBridge: WorkerBridge = {
+  awaitAnswer: async (workerId) => {
+    (await import('./workers.ts')).awaitAnswer(workerId);
+  },
+  messageWorker: async (workerId, text, from = 'publish') => {
+    (await import('./workers.ts')).messageWorker(workerId, text, from);
+  },
+  workerName: (workerId) => store.state.workers.find((w) => w.id === workerId)?.name ?? null,
+};
+
+let workerBridge: WorkerBridge = defaultWorkerBridge;
+/** Tests: swap the worker notification bridge (awaitAnswer / messageWorker). */
+export function _setWorkerBridge(b: Partial<WorkerBridge> | null) {
+  workerBridge = b ? { ...defaultWorkerBridge, ...b } : defaultWorkerBridge;
+}
 
 function fallbackDir() {
   const d = path.join(paths.home, '.one');
@@ -1239,6 +1264,49 @@ export function createPlan(a: {
   };
 }
 
+/**
+ * PUB-PREV1 + WS-PUB1 (c): create a missing Firebase Hosting site in `project_id` (`projects.sites.create`).
+ * Handles globally-taken site IDs cleanly by returning a 409 error with free-suffix suggestions.
+ */
+export async function createSite(a: { project_id?: string; site_id: string; app_id?: string }) {
+  const s = readState();
+  const app = a.app_id ? getApp(cleanAppId(a.app_id)) : null;
+  const projectId = String(a.project_id || app?.projectId || s.provider.defaultProjectId || '').trim();
+  const siteId = String(a.site_id || app?.siteId || '').trim();
+  if (!projectId) {
+    throw new PublishError('No Firebase project_id provided or configured. Pass project_id to create a Hosting site.');
+  }
+  if (!fb.validProjectId(projectId)) throw new PublishError(`Invalid Firebase project_id "${projectId}".`);
+  if (!fb.validSiteId(siteId)) throw new PublishError(`Invalid Firebase Hosting site_id "${siteId}".`);
+
+  const token = await getAccessToken();
+  let res: fb.CreateHostingSiteResult;
+  try {
+    res = await fb.createHostingSite({ token, projectId, siteId, bases: apiBases() });
+  } catch (e) {
+    if (e instanceof fb.PublishFirebaseError) throw new PublishError(e.message, e.status);
+    throw e;
+  }
+
+  if (app) {
+    app.projectId = projectId;
+    app.siteId = res.siteId;
+    saveApp(s, app);
+  }
+
+  return {
+    ok: true,
+    project_id: projectId,
+    site_id: res.siteId,
+    default_url: res.defaultUrl,
+    type: res.type,
+    created: res.created,
+    note: res.created
+      ? `Created Firebase Hosting site "${res.siteId}" in project "${projectId}" (${res.defaultUrl}).`
+      : `Firebase Hosting site "${res.siteId}" already exists in project "${projectId}" (${res.defaultUrl}).`,
+  };
+}
+
 export async function runPreview(a: {
   plan_id: string;
   app_id?: string;
@@ -1246,6 +1314,7 @@ export async function runPreview(a: {
   expires?: string;
   dry_run?: boolean;
   emulator_port?: number;
+  create_site?: boolean;
 }) {
   const s = readState();
   const plan = s.plans.find((p) => p.id === a.plan_id);
@@ -1312,14 +1381,23 @@ export async function runPreview(a: {
   try {
     res = await fb.deployHosting({
       token,
+      projectId: plan.projectId,
       siteId: plan.siteId,
       channelId,
       files: scanned.files,
       expiresTtl,
       message: `Preview: ${plan.title}`,
+      createSiteIfMissing: Boolean(a.create_site),
       bases: apiBases(),
     });
   } catch (e) {
+    if (e instanceof fb.PublishFirebaseError && e.code === 'SITE_NOT_FOUND') {
+      throw new PublishError(
+        `site ${plan.siteId} doesn't exist in project ${plan.projectId}; create it? ` +
+          `Re-run publish_preview with create_site: true (or call publish_create_site({ project_id: "${plan.projectId}", site_id: "${plan.siteId}", app_id: "${plan.appId}" })) to create it.`,
+        404,
+      );
+    }
     throw new PublishError((e as Error).message, e instanceof fb.PublishFirebaseError ? e.status : 502);
   }
 
@@ -1357,10 +1435,13 @@ export async function runPreview(a: {
 
 const ASKED_DEPLOY =
   'Nothing goes live until the user clicks Approve on the card. Tell the user the preview link and what the approval card asks, then end your turn; once approved, call publish_deploy again with the same plan_id and approval_id (or check publish_status).';
+const ASKED_DEPLOY_WORKER =
+  'Approval card shown to the owner. End your turn now without calling finish; when the owner approves or declines, Kriya will run the deploy and wake you with the result.';
 
 export async function requestLiveDeploy(
-  a: { plan_id: string; app_id?: string; target?: 'firebase' | 'emulator'; emulator_port?: number; approval_id?: string },
+  a: { plan_id: string; app_id?: string; target?: 'firebase' | 'emulator'; emulator_port?: number; create_site?: boolean; approval_id?: string },
   callerSession = 'master',
+  callerWorkerId: string | null = null,
 ) {
   const s = readState();
   const plan = s.plans.find((p) => p.id === a.plan_id);
@@ -1392,6 +1473,7 @@ export async function requestLiveDeploy(
   const tierSpec = rules.tierById(plan.tier)!;
   const stackSpec = rules.stackById(plan.stack);
   const liveUrl = target === 'emulator' ? `http://127.0.0.1:${a.emulator_port || 18996}` : `https://${plan.siteId}.web.app`;
+  const workerLabel = callerWorkerId ? workerBridge.workerName(callerWorkerId) || callerWorkerId : null;
   const fileLines = [
     ...plan.sampleFiles.slice(0, 10).map((f) => `  · ${f}`),
     ...(plan.fileCount > 10 ? [`  · … and ${plan.fileCount - 10} more file${plan.fileCount - 10 === 1 ? '' : 's'}`] : []),
@@ -1399,9 +1481,11 @@ export async function requestLiveDeploy(
   const details = [
     `Publish “${plan.title}” (${stackSpec?.name ?? tierSpec.short})${target === 'emulator' ? ' to the local Firebase Hosting emulator' : ' live on Firebase Hosting'}.`,
     '',
+    ...(workerLabel ? [`Requested by: worker "${workerLabel}"`] : []),
     `App:      ${plan.title} (${plan.appId})`,
     `Project:  ${plan.projectId}`,
     `Site:     ${plan.siteId} (${target === 'emulator' ? 'Firebase Hosting emulator' : liveUrl})`,
+    ...(a.create_site && target === 'firebase' ? [`Create site: yes (will create Hosting site "${plan.siteId}" in project "${plan.projectId}" if missing)`] : []),
     `Preview:  ${plan.preview.url}${plan.preview.dryRun ? ' (local emulator dry-run)' : ''}`,
     `Files:    ${plan.fileCount} file${plan.fileCount === 1 ? '' : 's'} (${fmtBytes(plan.totalBytes)})`,
     ...fileLines,
@@ -1434,9 +1518,15 @@ export async function requestLiveDeploy(
     fingerprint: plan.fingerprint,
     target,
     emulatorPort: a.emulator_port,
+    ...(a.create_site ? { createSite: true } : {}),
+    ...(callerWorkerId ? { workerId: callerWorkerId } : {}),
     at: now(),
   });
   writeState(s2);
+
+  if (callerWorkerId) {
+    await workerBridge.awaitAnswer(callerWorkerId);
+  }
 
   return {
     ok: true,
@@ -1450,7 +1540,7 @@ export async function requestLiveDeploy(
     preview_url: plan.preview.url,
     file_count: plan.fileCount,
     files: plan.sampleFiles,
-    note: ASKED_DEPLOY,
+    note: callerWorkerId ? ASKED_DEPLOY_WORKER : ASKED_DEPLOY,
   };
 }
 
@@ -1469,7 +1559,30 @@ async function followUpDeploy(approvalId: string, planId: string) {
   return executePending(ap);
 }
 
-async function executePending(approval: { id: string; status: string }): Promise<DeployExecResult | RollbackExecResult> {
+async function notifyWorkerDeployResult(
+  workerId: string | null | undefined,
+  approval: { id: string; status: string; comment?: string | null },
+  done: DeployExecResult,
+) {
+  if (!workerId) return;
+  let text: string;
+  if (done.ok && done.status === 'deployed') {
+    text = `Approval ${approval.id} approved and live deploy succeeded for "${done.app_id}": ${done.live_url} (version ${done.version_name ?? 'live'}). You can verify and call finish.`;
+  } else if (done.status === 'cancelled') {
+    text = `Approval ${approval.id} was cancelled by the owner for "${done.app_id}". Do not deploy; report back with finish.`;
+  } else if (done.status === 'changes') {
+    text = `Approval ${approval.id}: the owner requested changes for "${done.app_id}"${approval.comment ? `: ${approval.comment}` : ''}.`;
+  } else {
+    text = `Approval ${approval.id} was approved, but live deploy failed for "${done.app_id}": ${done.error || 'unknown error'}`;
+  }
+  try {
+    await workerBridge.messageWorker(workerId, text, 'publish');
+  } catch (err) {
+    console.error(`publish: notify worker ${workerId}: ${(err as Error).message}`);
+  }
+}
+
+async function executePending(approval: { id: string; status: string; comment?: string | null }): Promise<DeployExecResult | RollbackExecResult> {
   const existing = inFlight.get(approval.id);
   if (existing) return existing as Promise<DeployExecResult | RollbackExecResult>;
 
@@ -1488,6 +1601,7 @@ async function executePending(approval: { id: string; status: string }): Promise
       const p2 = s2.pending.find((x) => x.approvalId === approval.id);
       if (p2) p2.done = done;
       writeState(s2);
+      if (pend.kind === 'deploy') await notifyWorkerDeployResult(pend.workerId, approval, done);
       return done;
     }
 
@@ -1608,6 +1722,7 @@ async function executePending(approval: { id: string; status: string }): Promise
 
         store.postChat('event', `Published “${plan.title}” to the Firebase Hosting emulator at ${emu.url} (${plan.tier}, ${scanned.fileCount} files verified).`, { kind: 'publish', appId: plan.appId, url: emu.url, siteId: plan.siteId });
         enqueue('publish', `Hosting emulator deploy succeeded for "${plan.appId}" after approval ${approval.id}: ${emu.url} (${scanned.fileCount} files verified).`);
+        await notifyWorkerDeployResult(pend.workerId, approval, done);
         return done;
       }
 
@@ -1627,10 +1742,12 @@ async function executePending(approval: { id: string; status: string }): Promise
 
       const deployed = await fb.deployHosting({
         token,
+        projectId: plan.projectId,
         siteId: plan.siteId,
         channelId: 'live',
         files: scanned.files,
         message: `${plan.title} (${plan.tier})`,
+        createSiteIfMissing: Boolean(pend.createSite),
         bases: apiBases(),
       });
       const releases = await fb.listHostingReleases({ token, siteId: plan.siteId, channelId: 'live', pageSize: 10, bases: apiBases() }).catch(() => [
@@ -1695,6 +1812,7 @@ async function executePending(approval: { id: string; status: string }): Promise
 
       store.postChat('event', `Published “${plan.title}” live at ${deployed.url} (${plan.tier}, ${deployed.totalFiles} files).`, { kind: 'publish', appId: plan.appId, url: deployed.url, siteId: plan.siteId });
       enqueue('publish', `Live deploy succeeded for "${plan.appId}" after approval ${approval.id}: ${deployed.url} (version ${deployed.versionName.split('/').pop()}).`);
+      await notifyWorkerDeployResult(pend.workerId, approval, done);
       return done;
     } catch (e) {
       const done: DeployExecResult = { ok: false, status: 'failed', app_id: plan.appId, error: (e as Error).message };
@@ -1703,6 +1821,7 @@ async function executePending(approval: { id: string; status: string }): Promise
       if (pErr) pErr.done = done;
       writeState(sErr);
       enqueue('publish', `Live deploy failed for "${plan.appId}" after approval ${approval.id}: ${(e as Error).message}`);
+      await notifyWorkerDeployResult(pend.workerId, approval, done);
       return done;
     }
   })();

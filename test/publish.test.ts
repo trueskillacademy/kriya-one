@@ -154,17 +154,22 @@ function createMockFirebaseServer() {
       }
       if (method === 'POST') {
         const versionName = u.searchParams.get('versionName') || '';
+        const body = JSON.parse(raw.toString('utf8') || '{}');
+        // Real Firebase Hosting v1beta1 rule (PUB-PREV1): `type` MUST be unspecified when `versionName` is provided.
+        if (versionName && body.type !== undefined) {
+          return json(res, 400, { error: { code: 400, message: 'Release type should be unspecified when you provide a version name', status: 'INVALID_ARGUMENT' } });
+        }
         const v = m.versions.get(versionName);
         if (!v || v.status !== 'FINALIZED') return json(res, 400, { error: { message: `version ${versionName} not finalized` } });
-        const body = JSON.parse(raw.toString('utf8') || '{}');
+        const list = m.releases.get(key) ?? [];
+        const inferredType = body.type || (list.some((r) => r.version.name === v.name) ? 'ROLLBACK' : 'DEPLOY');
         const rel = {
           name: `sites/${siteId}/channels/${channelId}/releases/r${++relSeq}`,
           version: { name: v.name, status: v.status, fileCount: String(Object.keys(v.files).length) },
-          type: body.type || 'DEPLOY',
+          type: inferredType,
           message: body.message || '',
           releaseTime: new Date().toISOString(),
         };
-        const list = m.releases.get(key) ?? [];
         list.unshift(rel);
         m.releases.set(key, list);
         return json(res, 200, rel);

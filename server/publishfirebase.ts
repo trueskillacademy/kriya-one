@@ -17,11 +17,25 @@ import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
 // T2 security rules deploys use Firebase Rules REST API v1, gated by checkFirestoreRules().
 // Local dry-runs use `firebase emulators:start --only hosting` in an isolated temp folder and always shut down cleanly.
 
+export type PublishFirebaseErrorCode = 'SITE_NOT_FOUND' | 'SITE_ID_TAKEN';
+
 export class PublishFirebaseError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code?: PublishFirebaseErrorCode;
+  siteId?: string;
+  projectId?: string;
+  suggestedSiteIds?: string[];
+  constructor(
+    message: string,
+    status = 400,
+    extra?: { code?: PublishFirebaseErrorCode; siteId?: string; projectId?: string; suggestedSiteIds?: string[] },
+  ) {
     super(message);
     this.status = status;
+    if (extra?.code) this.code = extra.code;
+    if (extra?.siteId) this.siteId = extra.siteId;
+    if (extra?.projectId) this.projectId = extra.projectId;
+    if (extra?.suggestedSiteIds) this.suggestedSiteIds = extra.suggestedSiteIds;
   }
 }
 
@@ -479,7 +493,12 @@ export async function listProjects(token: string, bases: Partial<ApiBases> = {},
   return Array.isArray(r.results) ? r.results.map((p: any) => ({ projectId: String(p.projectId), displayName: String(p.displayName || p.projectId) })) : [];
 }
 
-export async function listSites(token: string, projectId: string, bases: Partial<ApiBases> = {}, fetchImpl?: typeof fetch) {
+export async function listSites(
+  token: string,
+  projectId: string,
+  bases: Partial<ApiBases> = {},
+  fetchImpl?: typeof fetch,
+): Promise<Array<{ siteId: string; defaultUrl: string; type: string }>> {
   const b = { ...DEFAULT_API_BASES, ...bases };
   const r = await apiReq(`${b.hosting}/v1beta1/projects/${encodeURIComponent(projectId)}/sites`, token, { fetchImpl });
   return Array.isArray(r.sites)
@@ -489,6 +508,131 @@ export async function listSites(token: string, projectId: string, bases: Partial
         type: String(s.type || 'DEFAULT_SITE'),
       }))
     : [];
+}
+
+/** Generate clean, valid Firebase Hosting site ID suggestions with free suffixes (<= 63 chars). */
+export function suggestFreeSiteIds(baseSiteId: string, projectId?: string, count = 3): string[] {
+  const cleanBase = baseSiteId
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 54) || 'site';
+  const out: string[] = [];
+  const push = (cand: string) => {
+    const trimmed = cand.replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+    if (trimmed !== baseSiteId && validSiteId(trimmed) && !out.includes(trimmed)) out.push(trimmed);
+  };
+  if (projectId) {
+    const projTail = projectId.toLowerCase().replace(/[^a-z0-9]/g, '').slice(-4);
+    if (projTail.length >= 2) push(`${cleanBase}-${projTail}`);
+  }
+  while (out.length < count) {
+    const rand = crypto.randomBytes(2).toString('hex');
+    push(`${cleanBase}-${rand}`);
+  }
+  return out.slice(0, count);
+}
+
+/** Probe whether a Firebase Hosting site exists in `projectId` via projects.sites.list. */
+export async function hostingSiteExists(opts: {
+  token: string;
+  projectId: string;
+  siteId: string;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+}): Promise<boolean> {
+  const sites = await listSites(opts.token, opts.projectId, opts.bases, opts.fetchImpl);
+  return sites.some((s) => s.siteId === opts.siteId);
+}
+
+export interface CreateHostingSiteResult {
+  siteId: string;
+  defaultUrl: string;
+  type: string;
+  created: boolean;
+}
+
+const SITE_TAKEN_RE = /already exists|already taken|not available|unavailable|globally|in use|ALREADY_EXISTS/i;
+
+/**
+ * Create a Firebase Hosting site (`projects.sites.create`).
+ * If the site already exists in this project, returns `created: false`.
+ * If the site ID is globally taken by another Firebase project, throws a 409 `PublishFirebaseError`
+ * (`code: 'SITE_ID_TAKEN'`) with clean `suggestedSiteIds`.
+ */
+export async function createHostingSite(opts: {
+  token: string;
+  projectId: string;
+  siteId: string;
+  bases?: Partial<ApiBases>;
+  fetchImpl?: typeof fetch;
+}): Promise<CreateHostingSiteResult> {
+  const { token, projectId, siteId, fetchImpl } = opts;
+  if (!validProjectId(projectId)) throw new PublishFirebaseError(`Invalid Firebase project ID "${projectId}".`);
+  if (!validSiteId(siteId)) throw new PublishFirebaseError(`Invalid Firebase Hosting site ID "${siteId}".`);
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+  try {
+    const created = await apiReq(
+      `${b.hosting}/v1beta1/projects/${encodeURIComponent(projectId)}/sites?siteId=${encodeURIComponent(siteId)}`,
+      token,
+      { method: 'POST', body: {}, fetchImpl },
+    );
+    const actualId = String(created.name || '').split('/').pop() || siteId;
+    return {
+      siteId: actualId,
+      defaultUrl: String(created.defaultUrl || `https://${actualId}.web.app`),
+      type: String(created.type || 'USER_SITE'),
+      created: true,
+    };
+  } catch (e) {
+    if (e instanceof PublishFirebaseError && (e.message.includes('(409)') || (e.message.includes('(400)') && SITE_TAKEN_RE.test(e.message)))) {
+      // Check if it already belongs to this project (idempotent) vs globally taken by another project.
+      try {
+        const existing = (await listSites(token, projectId, opts.bases, fetchImpl)).find((s) => s.siteId === siteId);
+        if (existing) {
+          return { siteId: existing.siteId, defaultUrl: existing.defaultUrl, type: existing.type, created: false };
+        }
+      } catch {
+        // Fall through to globally-taken error
+      }
+      const suggested = suggestFreeSiteIds(siteId, projectId);
+      throw new PublishFirebaseError(
+        `Hosting site ID "${siteId}" is already taken globally in Firebase. Try a free suffix such as "${suggested[0]}" or "${suggested[1]}".`,
+        409,
+        { code: 'SITE_ID_TAKEN', siteId, projectId, suggestedSiteIds: suggested },
+      );
+    }
+    throw e;
+  }
+}
+
+/**
+ * Build the Firebase Hosting v1beta1 `sites.channels.releases.create` URL and JSON body.
+ * PUB-PREV1: Firebase rejects requests that set `type` together with `versionName`
+ * (`400: Release type should be unspecified when you provide a version name`).
+ * Omit `type` whenever `versionName` is provided; keep `type`-only form only when `versionName` is omitted (e.g. SITE_DISABLE).
+ */
+export function buildHostingReleaseRequest(opts: {
+  siteId: string;
+  channelId: string;
+  versionName?: string;
+  type?: 'DEPLOY' | 'ROLLBACK' | 'SITE_DISABLE';
+  message?: string;
+  bases?: Partial<ApiBases>;
+}): { url: string; body: Record<string, unknown> } {
+  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
+  const baseUrl = `${b.hosting}/v1beta1/sites/${encodeURIComponent(opts.siteId)}/channels/${encodeURIComponent(opts.channelId)}/releases`;
+  const message = opts.message || 'Published from Kriya One';
+  if (opts.versionName) {
+    return {
+      url: `${baseUrl}?versionName=${encodeURIComponent(opts.versionName)}`,
+      body: { message },
+    };
+  }
+  return {
+    url: baseUrl,
+    body: { ...(opts.type ? { type: opts.type } : {}), message },
+  };
 }
 
 export interface DeployFileEntry {
@@ -526,70 +670,108 @@ export interface HostingDeployResult {
  */
 export async function deployHosting(opts: {
   token: string;
+  projectId?: string;
   siteId: string;
   channelId: string;
   files: DeployFileEntry[];
   expiresTtl?: string;
   message?: string;
   hostingConfig?: Record<string, unknown>;
+  createSiteIfMissing?: boolean;
   bases?: Partial<ApiBases>;
   fetchImpl?: typeof fetch;
 }): Promise<HostingDeployResult> {
   const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
-  const { token, siteId, channelId, files, fetchImpl } = opts;
+  const { token, projectId, siteId, channelId, files, fetchImpl } = opts;
   if (!validSiteId(siteId)) throw new PublishFirebaseError(`Invalid Firebase Hosting site ID "${siteId}".`);
   const isLive = channelId === 'live';
   if (!isLive && !validChannelId(channelId)) {
     throw new PublishFirebaseError(`Invalid preview channel ID "${channelId}" (use letters, digits, hyphens, underscores).`);
   }
 
+  // PUB-PREV1: Firebase Hosting returns a bare 403 ("caller does not have permission") when `siteId` doesn't exist in `projectId`.
+  // Probe `projects.sites.list` on 403/404 to turn that into a clear missing-site message (or auto-create when opted in).
+  const withMissingSiteCheck = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (
+        projectId &&
+        e instanceof PublishFirebaseError &&
+        (e.status === 403 || e.message.includes('(403)') || e.message.includes('(404)'))
+      ) {
+        let exists = true;
+        try {
+          exists = await hostingSiteExists({ token, projectId, siteId, bases: opts.bases, fetchImpl });
+        } catch {
+          // If listing sites also fails (real permission/auth error), rethrow the original error.
+          throw e;
+        }
+        if (!exists) {
+          if (opts.createSiteIfMissing) {
+            await createHostingSite({ token, projectId, siteId, bases: opts.bases, fetchImpl });
+            return await fn();
+          }
+          throw new PublishFirebaseError(
+            `site ${siteId} doesn't exist in project ${projectId}; create it?`,
+            404,
+            { code: 'SITE_NOT_FOUND', siteId, projectId },
+          );
+        }
+      }
+      throw e;
+    }
+  };
+
   let channelUrl = `https://${siteId}.web.app`;
   let expireTime: string | null = null;
   if (!isLive) {
     const ttl = opts.expiresTtl || '604800s'; // 7 days default
-    try {
-      const ch = await apiReq(
-        `${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/channels?channelId=${encodeURIComponent(channelId)}`,
-        token,
-        { method: 'POST', body: { ttl }, fetchImpl },
-      );
-      if (ch.url) channelUrl = String(ch.url);
-      if (ch.expireTime) expireTime = String(ch.expireTime);
-    } catch (e) {
-      // If the preview channel already exists (409), refresh its TTL and fetch URL
-      if (e instanceof PublishFirebaseError && e.message.includes('409')) {
-        const ch = await apiReq(
-          `${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/channels/${encodeURIComponent(channelId)}?updateMask=ttl`,
+    const ensureChannel = async () => {
+      try {
+        return await apiReq(
+          `${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/channels?channelId=${encodeURIComponent(channelId)}`,
           token,
-          { method: 'PATCH', body: { ttl }, fetchImpl },
+          { method: 'POST', body: { ttl }, fetchImpl },
         );
-        if (ch.url) channelUrl = String(ch.url);
-        if (ch.expireTime) expireTime = String(ch.expireTime);
-      } else {
+      } catch (e) {
+        // If the preview channel already exists (409), refresh its TTL and fetch URL
+        if (e instanceof PublishFirebaseError && e.message.includes('409')) {
+          return await apiReq(
+            `${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/channels/${encodeURIComponent(channelId)}?updateMask=ttl`,
+            token,
+            { method: 'PATCH', body: { ttl }, fetchImpl },
+          );
+        }
         throw e;
       }
-    }
+    };
+    const ch = await withMissingSiteCheck(ensureChannel);
+    if (ch.url) channelUrl = String(ch.url);
+    if (ch.expireTime) expireTime = String(ch.expireTime);
   }
 
   // 1. Create version
-  const ver = await apiReq(`${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/versions`, token, {
-    method: 'POST',
-    body: {
-      config: opts.hostingConfig ?? {
-        headers: [
-          {
-            glob: '**',
-            headers: {
-              'X-Content-Type-Options': 'nosniff',
-              'X-Frame-Options': 'SAMEORIGIN',
-              'Referrer-Policy': 'strict-origin-when-cross-origin',
+  const ver = await withMissingSiteCheck(() =>
+    apiReq(`${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/versions`, token, {
+      method: 'POST',
+      body: {
+        config: opts.hostingConfig ?? {
+          headers: [
+            {
+              glob: '**',
+              headers: {
+                'X-Content-Type-Options': 'nosniff',
+                'X-Frame-Options': 'SAMEORIGIN',
+                'Referrer-Policy': 'strict-origin-when-cross-origin',
+              },
             },
-          },
-        ],
+          ],
+        },
       },
-    },
-    fetchImpl,
-  });
+      fetchImpl,
+    }),
+  );
   const versionName = String(ver.name || '');
   if (!versionName) throw new PublishFirebaseError('Firebase Hosting did not return a version name.', 502);
 
@@ -635,12 +817,15 @@ export async function deployHosting(opts: {
     fetchImpl,
   });
 
-  // 6. Release on target channel
-  const rel = await apiReq(
-    `${b.hosting}/v1beta1/sites/${encodeURIComponent(siteId)}/channels/${encodeURIComponent(channelId)}/releases?versionName=${encodeURIComponent(versionName)}`,
-    token,
-    { method: 'POST', body: { type: 'DEPLOY', message: opts.message || 'Published from Kriya One' }, fetchImpl },
-  );
+  // 6. Release on target channel (PUB-PREV1: omit `type` when `versionName` is set)
+  const relReq = buildHostingReleaseRequest({
+    siteId,
+    channelId,
+    versionName,
+    message: opts.message || 'Published from Kriya One',
+    bases: opts.bases,
+  });
+  const rel = await apiReq(relReq.url, token, { method: 'POST', body: relReq.body, fetchImpl });
 
   return {
     siteId,
@@ -701,15 +886,18 @@ export async function rollbackHosting(opts: {
   bases?: Partial<ApiBases>;
   fetchImpl?: typeof fetch;
 }): Promise<HostingReleaseSummary> {
-  const b = { ...DEFAULT_API_BASES, ...(opts.bases ?? {}) };
   if (!opts.versionName.startsWith(`sites/${opts.siteId}/versions/`)) {
     throw new PublishFirebaseError(`Version "${opts.versionName}" does not belong to site "${opts.siteId}".`);
   }
-  const rel = await apiReq(
-    `${b.hosting}/v1beta1/sites/${encodeURIComponent(opts.siteId)}/channels/live/releases?versionName=${encodeURIComponent(opts.versionName)}`,
-    opts.token,
-    { method: 'POST', body: { type: 'ROLLBACK', message: opts.message || 'Rolled back from Kriya One' }, fetchImpl: opts.fetchImpl },
-  );
+  // PUB-PREV1: omit `type` when `versionName` is provided (Firebase Hosting infers ROLLBACK on the server).
+  const relReq = buildHostingReleaseRequest({
+    siteId: opts.siteId,
+    channelId: 'live',
+    versionName: opts.versionName,
+    message: opts.message || 'Rolled back from Kriya One',
+    bases: opts.bases,
+  });
+  const rel = await apiReq(relReq.url, opts.token, { method: 'POST', body: relReq.body, fetchImpl: opts.fetchImpl });
   return {
     releaseName: String(rel.name || ''),
     versionName: String(rel.version?.name || opts.versionName),
