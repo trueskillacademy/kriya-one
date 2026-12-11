@@ -184,6 +184,7 @@ export function sharesCard() {
       if (typeof window.kriyaDesktop?.pickFolder === 'function') {
         const res = await window.kriyaDesktop.pickFolder();
         if (typeof res === 'string' && res.trim()) picked = res.trim();
+        else if (res && res.ok === false) throw new Error(res.error ? `Could not open the folder picker (${res.error}) — type the folder path below.` : 'Could not open the folder picker — type the folder path below.');
         else if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) picked = res.path.trim();
         else return;
       } else {

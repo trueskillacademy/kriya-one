@@ -684,6 +684,8 @@ main() {
     cp "$REPO/$_f" "$app_root/$_f"
   done
   cp "$REPO/scripts/native-start.mjs" "$app_root/scripts/native-start.mjs"
+  # NAT-QA1 3-OS E2E harness (dev diagnostics; the Windows setup ships all of scripts/ too).
+  cp "$REPO/scripts/native-e2e-harness.mjs" "$app_root/scripts/native-e2e-harness.mjs"
   cp "$REPO/deploy/one/kriya-native.sh" "$app_root/deploy/one/kriya-native.sh"
   chmod 0755 \
     "$app_root/bin/kriya-native-shell.mjs" \
