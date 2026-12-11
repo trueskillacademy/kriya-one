@@ -8,6 +8,7 @@ import { HEADLINE, SUBLINE } from '../help/tagline.js';
 import { patch } from '../kit/live.js';
 import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
+import { deskArt, tour } from '../kit/tour.js';
 import { api } from './core.js';
 import { load, pending, reload, render, S, setStep, step } from './state.js';
 import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
@@ -43,7 +44,7 @@ function passwordSetup() {
   return h(
     'form',
     {
-      class: 'card',
+      class: native ? 'card ns-pw-card' : 'card',
       onsubmit: (e) => {
         e.preventDefault();
         if ($pw.value !== $pw2.value) return say($m, 'The two passwords do not match.', 'err');
@@ -69,11 +70,73 @@ function passwordSetup() {
     h('p', { class: 'muted small' }, native ? 'This password keeps Kriya private on this computer. Only a secure hash is saved locally.' : 'You sign in to this assistant with it. Kriya One keeps only a hash of it, in its own folder.'),
     needCode ? h('label', {}, 'Setup code ', h('span', { class: 'muted' }, native ? '(shown when Kriya started on this computer)' : '(you are setting this up from another device: the code is in the install output, or in Kriya’s log on the computer it runs on: kriya-native.sh logs)'), $code) : null,
     h('div', { class: 'grid2' }, h('label', {}, 'Password', pwEye($pw)), h('label', {}, native ? 'Confirm password' : 'Again', pwEye($pw2))),
-    h('p', { class: 'muted small' }, native ? 'At least 8 characters.' : '8 or more characters.'),
+    native ? passwordChecks($pw, $pw2) : h('p', { class: 'muted small' }, '8 or more characters.'),
     h('div', { class: 'row' }, $go),
     $m,
   );
 }
+
+// ---------------------------------------------------------------- NAT-UX4: the first screen people see
+
+/** A password's strength, 0–4: its length (8, 12, 16) and a mix of letters with digits or symbols. */
+function pwScore(pw) {
+  const s = String(pw ?? '');
+  if (!s) return 0;
+  let n = s.length >= 8 ? 1 : 0;
+  if (s.length >= 12) n++;
+  if (s.length >= 16) n++;
+  if (/[a-z]/i.test(s) && /[^a-z]/i.test(s)) n++;
+  return Math.min(4, n);
+}
+const PW_WORDS = ['Too short', 'Okay', 'Good', 'Strong', 'Excellent'];
+
+/** Live readiness under the native password fields: "At least 8 characters" and "Passwords match" turn green. */
+function passwordChecks($pw, $pw2) {
+  const item = (key, text) => h('li', { class: 'pw-check', 'data-pw-check': key }, h('span', { class: 'pw-mark', 'aria-hidden': 'true' }), h('span', {}, text));
+  const $len = item('length', 'At least 8 characters');
+  const $match = item('match', 'Passwords match');
+  const $fill = h('i', { class: 'pw-meter-fill' });
+  const $word = h('span', { class: 'pw-meter-word', 'data-pw-strength': '' }, '');
+  const $meter = h('div', { class: 'pw-meter', 'data-score': '0' }, h('div', { class: 'pw-meter-bar', 'aria-hidden': 'true' }, $fill), $word);
+  const $box = h('div', { class: 'pw-checks', 'aria-live': 'polite' }, $meter, h('ul', { class: 'pw-list' }, $len, $match));
+  const update = () => {
+    const okLen = $pw.value.length >= 8;
+    const okMatch = okLen && $pw.value === $pw2.value;
+    for (const [el, ok] of [[$len, okLen], [$match, okMatch]]) {
+      el.classList.toggle('ok', ok);
+      el.dataset.ok = String(ok);
+      el.firstChild.textContent = ok ? '✓' : '';
+    }
+    const score = pwScore($pw.value);
+    $meter.dataset.score = String(score);
+    $fill.style.width = `${score * 25}%`;
+    $word.textContent = $pw.value ? `Strength: ${PW_WORDS[score]}` : '';
+    $box.closest('form')?.toggleAttribute('data-pw-ready', okLen && okMatch);
+  };
+  $pw.addEventListener('input', update);
+  $pw2.addEventListener('input', update);
+  queueMicrotask(update);
+  return $box;
+}
+
+/** The native password screen's hero: the Kriya desk picture, the headline and what makes Kriya different. */
+function passwordHero() {
+  return h(
+    'div',
+    { class: 'ns-hero ns-hero--pw', 'data-pw-hero': '' },
+    h('span', { class: 'ns-kicker' }, '// YOUR AI COMMAND DESK'),
+    h('h1', {}, 'Ready to command your AI team?'),
+    h('p', { class: 'ns-hero-sub' }, 'Your AI team, run from one desk — a command layer above Claude Code, Antigravity, and Codex.'),
+    h('div', { class: 'ns-hero-art' }, deskArt()),
+    h('ul', { class: 'ns-pills', 'aria-label': 'What you get' }, ['Voice-first', 'Multi-model', 'Multi-tab canvas', '100% private on this computer'].map((t) => h('li', {}, t))),
+  );
+}
+
+// One slideshow for the whole of setup: the same element moves from the scanning screen to the voice checklist, so it
+// keeps its place (and its pause) as the screens change.
+let setupTour = null;
+const showcase = () => (setupTour ??= tour({ label: 'What Kriya excels at', compact: true }));
+const showcaseLead = () => h('p', { class: 'ns-show-lead' }, h('span', { class: 'ns-kicker' }, '// WHILE YOU WAIT'), ' What Kriya excels at');
 
 // ---------------------------------------------------------------- UX-SETUP1: Kriya Native streamlined provider setup
 
@@ -139,9 +202,9 @@ function renderNativeScanningStep() {
   $app.replaceChildren(
     h(
       'div',
-      { class: 'ns-wrap ns-scanning', 'data-native-setup': 'scanning' },
+      { class: 'ns-wrap ns-wrap--show ns-scanning', 'data-native-setup': 'scanning' },
       h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
-      $card,
+      h('div', { class: 'ns-show' }, h('div', { class: 'ns-show-tour' }, showcaseLead(), showcase()), $card),
     ),
   );
 }
@@ -174,7 +237,7 @@ function startNativeScan() {
  */
 function renderNativeFinishingStep(initial = null) {
   nativeFinishing = true;
-  const $wrap = h('div', { class: 'ns-wrap ns-finishing', 'data-native-setup': 'finishing' });
+  const $wrap = h('div', { class: 'ns-wrap ns-wrap--show ns-finishing', 'data-native-setup': 'finishing' });
   const $card = h('section', { class: 'card ns-finish-card', 'data-native-finishing': '' });
   const $title = h('h2', {}, 'Setting things up…');
   const $sub = h('p', { class: 'muted small', 'data-finish-sub': '' }, 'Preparing private on-device voice so you can talk and listen right away.');
@@ -187,20 +250,19 @@ function renderNativeFinishingStep(initial = null) {
   const $doneBanner = h(
     'div',
     { class: 'ns-done-row', 'data-finish-ready': '', hidden: true, role: 'status' },
-    h('div', { class: 'ns-detected-pill' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'Everything is ready!'),
+    h('div', { class: 'ns-detected-pill' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'All 3 voice checks passed — your AI team is standing by'),
     h(
       'button',
       {
         type: 'button',
-        class: 'primary',
-        'data-act': 'native-open-chat',
+        class: 'primary ns-cta',
+        'data-act': 'native-enter-chat',
         onclick: () => {
           stopped = true;
-          navigated = true;
           location.href = '/';
         },
       },
-      'Open Chat',
+      'Ready to experience the future →',
     ),
   );
   const $errBox = h('div', { class: 'ns-finish-err', hidden: true });
@@ -222,12 +284,12 @@ function renderNativeFinishingStep(initial = null) {
   $card.replaceChildren($title, $sub, $steps, $progWrap, $doneBanner, $errBox, $foot);
   $wrap.replaceChildren(
     h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
-    $card,
+    h('div', { class: 'ns-show' }, h('div', { class: 'ns-show-tour' }, showcaseLead(), showcase()), $card),
   );
   $app.replaceChildren($wrap);
 
   let stopped = false;
-  let navigated = false;
+  let celebrated = false;
 
   const stepRank = (state) => {
     switch (state) {
@@ -323,11 +385,12 @@ function renderNativeFinishingStep(initial = null) {
 
     $title.textContent = isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
     $sub.textContent = isReady
-      ? 'Local voice recognition and speech synthesis are installed and verified. Opening Kriya Chat…'
+      ? 'Voice recognition and speech synthesis are installed and verified. Take your time with the tour, then step in whenever you’re ready.'
       : isErr
         ? 'You can start chatting now and retry voice setup anytime in Settings → Voice.'
         : 'Preparing private on-device voice so you can talk and listen right away.';
     $doneBanner.hidden = !isReady;
+    $card.classList.toggle('ns-celebrate', isReady);
 
     if (isErr) {
       $errBox.hidden = false;
@@ -345,12 +408,15 @@ function renderNativeFinishingStep(initial = null) {
       $foot.hidden = isReady;
     }
 
-    if (isReady && !navigated && new URLSearchParams(location.search).get('preview') !== '1') {
-      navigated = true;
+    // Ready: no jump to the chat mid-read. The button above opens it when the person is done with the slides.
+    if (isReady && !celebrated) {
+      celebrated = true;
       stopped = true;
-      setTimeout(() => {
-        if ($wrap.isConnected) location.href = '/';
-      }, 1200);
+      // The button gets the focus (Enter opens the chat), unless the person is using the slides meanwhile.
+      queueMicrotask(() => {
+        const busyElsewhere = document.activeElement && document.activeElement !== document.body;
+        if ($wrap.isConnected && !busyElsewhere) $card.querySelector('[data-act="native-enter-chat"]')?.focus({ preventScroll: true });
+      });
     }
   };
 
@@ -868,9 +934,9 @@ export function renderSetup() {
       $app.replaceChildren(
         h(
           'div',
-          { class: 'ns-wrap', 'data-native-setup': 'password' },
-          h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(0)),
-          passwordSetup(),
+          { class: 'ns-wrap ns-wrap--pw', 'data-native-setup': 'password' },
+          passwordHero(),
+          h('div', { class: 'ns-pw-side' }, nativeSteps(0), passwordSetup()),
         ),
       );
       return;

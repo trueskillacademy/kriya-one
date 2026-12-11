@@ -463,6 +463,8 @@ export async function runNativeE2E(opts = {}) {
       await page.screenshot({ path: path.join(shotsDir, 'setup-finishing-dark.png'), fullPage: true });
       await page.emulateMedia({ colorScheme: 'light' });
     }
+    // NAT-UX4: ready shows the "Ready to experience the future →" button instead of jumping to Chat mid-read.
+    await page.locator('[data-act="native-enter-chat"]').click({ timeout: 20_000 });
     await page.waitForURL((u) => u.pathname === '/', { timeout: 20_000 });
     await page.unroute('**/api/one/voice/native/status', voiceRoute);
     await page.waitForSelector('#input');

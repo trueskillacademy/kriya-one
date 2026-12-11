@@ -847,7 +847,8 @@ exit 1
     assert.match(finishText, /18\.9 \/ 45\.0 MB/);
     assert.match(finishText, /42%/);
     assert.equal(await page.locator('[data-act="native-skip-voice"]').count(), 1, 'quiet Skip link present');
-    // Transitions cleanly to Chat (/) once ready!
+    // Once ready, the Ready button (NAT-UX4: no jump mid-read) opens Chat (/)
+    await page.locator('[data-act="native-enter-chat"]').click({ timeout: 15_000 });
     await page.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
     await page.waitForSelector('#input');
 

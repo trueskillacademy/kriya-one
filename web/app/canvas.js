@@ -5,6 +5,7 @@ import { syncBrowserView } from '/ui/browserscroll.js';
 import { greet, loadFrame, onCanvasOrigin } from '/ui/canvasframe.js';
 import { icon } from '/ui/icons.js';
 import { keyed, sync } from '/ui/kit/live.js';
+import { openTour } from '/ui/kit/tour.js';
 import { trusted } from '/ui/panelauth.js';
 import { syncPhoneKeys } from '/ui/phonekeys.js';
 import { attachReview, detachReview, pointButton } from '/ui/review.js';
@@ -186,18 +187,34 @@ export function renderCanvas() {
 registerPainter('canvas', renderCanvas);
 registerPainter('tabs', renderTabs);
 
+// NAT-UX4: the opening canvas is a command desk, not a prompt list: starters that put a team of agents to work, and
+// the 6-slide tour of what Kriya does that a plain chat app does not (web/kit/tour.js, in a dialog).
+const STARTERS = [
+  { id: 'team-app', icon: 'network', label: 'Orchestrate an AI team to build & publish a live micro-app…', prompt: 'Orchestrate an AI team to build and publish a live micro-app for … — plan it, build it, check it, and show it on the canvas before publishing.' },
+  { id: 'research-deck', icon: 'layers', label: 'Spin up parallel agents to research a topic and build a visual deck on the canvas…', prompt: 'Spin up parallel agents to research … and build a visual deck of what they find on the canvas.' },
+  { id: 'agent-tool', icon: 'wrench', label: 'Build an agent-ready tool Kriya can operate on my behalf…', prompt: 'Build an agent-ready tool for … that I can click and that you can operate on my behalf.' },
+  { id: 'coding-plan', icon: 'code-xml', label: 'Review my workspace folders and run a multi-step coding plan…', prompt: 'Review my workspace folders and run a multi-step coding plan for …: propose the plan first, then run it step by step.' },
+];
+const FLOW = [['mic', 'You ask once', 'by voice or text'], ['bot', 'Agents team up', 'Claude Code · Antigravity · Codex'], ['layers', 'Results land here', 'in tabs, side by side']];
+
 function emptyCanvas() {
   const ask = (t) => (($input.value = t), fitInput(), reveal('chat'), $input.focus());
-  // The brand's mark (light and dark surfaces) and its suggested first prompts.
+  // The brand's mark (light and dark surfaces) above the desk.
   const b = S.brand ?? {};
   const mark = b.logo?.mark ?? b.logo?.markDark;
-  return h('div', { class: 'empty iso' },
+  return h('div', { class: 'empty iso desk-empty', 'data-empty-desk': '' },
     mark && h('img', { class: 'empty-mark ts-on-light', src: mark, alt: '' }),
     mark && h('img', { class: `empty-mark ts-on-dark${b.logoChip ? ' on-tile' : ''}`, src: b.logo.markDark ?? mark, alt: '' }),
-    h('div', { class: 'kicker' }, h('span', { class: 'slashes' }, '//'), ' Canvas'),
-    h('h2', {}, 'Nothing on the canvas yet'),
-    h('div', {}, 'When the assistant has something to show (a design, a draft, a report, a preview), it appears here for you to review and approve.'),
-    h('div', { class: 'ex' }, (b.suggestions ?? []).map((s) => h('button', { onclick: () => ask(s.prompt) }, s.label))),
+    h('div', { class: 'kicker desk-kicker' }, h('span', { class: 'slashes' }, '//'), ' YOUR AI COMMAND DESK'),
+    h('h2', {}, 'Command your AI team from one desk'),
+    h('p', { class: 'desk-sub' }, 'Ask once. Kriya assembles the agents, runs them in parallel, and puts what they build here for you to review and approve.'),
+    h('ol', { class: 'desk-flow', 'aria-label': 'How it works' }, FLOW.map(([ic, t, sub], i) =>
+      h('li', {}, h('span', { class: 'desk-flow-ic', 'aria-hidden': 'true' }, icon(ic)), h('span', {}, h('b', {}, `${i + 1}. ${t}`), h('small', {}, sub))))),
+    h('div', { class: 'ex desk-starters', role: 'group', 'aria-label': 'Start with' }, STARTERS.map((s) =>
+      h('button', { type: 'button', 'data-starter': s.id, onclick: () => ask(s.prompt) }, h('span', { class: 'desk-st-ic', 'aria-hidden': 'true' }, icon(s.icon)), h('span', {}, s.label)))),
+    h('button', { type: 'button', class: 'desk-tour', 'data-act': 'open-tour', 'aria-haspopup': 'dialog', onclick: () => openTour() },
+      h('span', { class: 'desk-tour-ic', 'aria-hidden': 'true' }, icon('sparkles')),
+      h('span', { class: 'desk-tour-t' }, h('b', {}, 'What Kriya excels at'), h('small', {}, 'See the 6-slide tour →'))),
   );
 }
 

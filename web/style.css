@@ -591,6 +591,40 @@ body.booting > * { visibility: hidden; }
 .empty .ex button::before { content: '›'; font: 600 15px/1 var(--mono); color: var(--ts-link); }
 .empty .ex button:hover:not(:disabled) { border-color: var(--ts-primary); background: var(--ts-primary-tint); }
 
+/* NAT-UX4: the opening canvas as a command desk (web/app/canvas.js emptyCanvas): how it works, starters that put a
+   team to work, and the tour (web/kit/tour.js). */
+.canvas-body:has(> .desk-empty) { overflow: auto; }
+.empty.desk-empty { max-width: 640px; padding: 36px clamp(16px, 4vw, 48px); }
+.desk-empty .desk-kicker { color: var(--ts-link); font: 600 11px/1.4 var(--mono); letter-spacing: .1em; }
+.desk-empty h2 { font: 800 clamp(1.4rem, 2.4vw, 1.85rem)/1.2 var(--ts-font-display); text-wrap: balance; }
+.desk-sub { margin: 0 auto; max-width: 52ch; line-height: 1.55; text-wrap: pretty; }
+.desk-flow { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: left; counter-reset: none; }
+.desk-flow li { display: flex; gap: 8px; align-items: flex-start; padding: 10px; border-radius: var(--ts-radius-md); border: 1px dashed var(--ts-border-strong); background: var(--ts-surface); min-width: 0; }
+.desk-flow b { display: block; font-size: 12.5px; color: var(--ts-text); font-weight: 600; }
+.desk-flow small { display: block; font-size: 11.5px; color: var(--ts-text-muted); line-height: 1.35; }
+.desk-flow-ic, .desk-st-ic, .desk-tour-ic { flex: none; display: inline-grid; place-items: center; border-radius: var(--ts-radius-sm); background: var(--ts-primary-tint); color: var(--ts-primary); }
+.desk-flow-ic { width: 26px; height: 26px; }
+.desk-flow-ic .icon, .desk-st-ic .icon { width: 15px; height: 15px; }
+.empty .ex.desk-starters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.empty .ex.desk-starters button { align-items: flex-start; min-height: 64px; padding: 12px; gap: 10px; line-height: 1.4; font-size: 13.5px; white-space: normal; border-radius: var(--ts-radius-md); transition: border-color var(--ts-dur-micro) ease-out, background var(--ts-dur-micro) ease-out, transform var(--ts-dur-micro) ease-out; }
+.empty .ex.desk-starters button::before { content: none; }
+.empty .ex.desk-starters button:hover:not(:disabled) { transform: translateY(-1px); }
+.desk-st-ic { width: 28px; height: 28px; }
+.desk-tour {
+  margin-top: 14px; width: 100%; justify-content: flex-start; gap: 12px; padding: 12px 14px; min-height: 56px; text-align: left;
+  border: 1px solid var(--ts-primary); border-radius: var(--ts-radius-md); background: var(--ts-primary-tint); color: var(--ts-text);
+  transition: background var(--ts-dur-micro) ease-out, box-shadow var(--ts-dur-panel) ease-out;
+}
+.desk-tour:hover { background: var(--ts-surface); box-shadow: var(--ts-shadow-2); }
+.desk-tour-ic { width: 34px; height: 34px; background: var(--ts-primary); color: var(--ts-text-on-brand); }
+.desk-tour-ic .icon { width: 18px; height: 18px; }
+.desk-tour-t { display: grid; gap: 2px; }
+.desk-tour-t b { font: 700 15px/1.25 var(--ts-font-display); color: var(--ts-text); }
+.desk-tour-t small { font-size: 13px; color: var(--ts-link); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .empty .ex.desk-starters button:hover:not(:disabled) { transform: none; } }
+@container (max-width: 520px) { .desk-flow, .empty .ex.desk-starters { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .desk-flow, .empty .ex.desk-starters { grid-template-columns: 1fr; } }
+
 .view { flex: 1; overflow: auto; padding: 20px; }
 .view h3 { margin: 0 0 10px; font: 600 var(--ts-text-h5)/1.4 var(--sans); }
 .view > h3 { font: 700 1.25rem/1.3 var(--ts-font-display); }

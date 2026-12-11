@@ -749,6 +749,70 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .ns-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--ts-border); }
 .ns-foot button.primary { min-width: 180px; }
 
+/* NAT-UX4: the first impression. The password hero (picture, headline, pills) beside the password card; the 6-slide
+   tour (web/kit/tour.js) beside the scanning and voice cards; the Ready button. Brand tokens only. */
+main:has(> .ns-wrap--pw), main:has(> .ns-wrap--show) { width: min(1140px, calc(100vw - 28px)); }
+.ns-wrap--pw, .ns-wrap--show { max-width: none; margin-top: 4px; }
+.ns-kicker { font: 600 11px/1.4 var(--ts-font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ts-link); }
+
+.ns-wrap--pw { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: clamp(20px, 3vw, 40px); align-items: center; }
+.ns-hero--pw {
+  gap: 12px; padding: clamp(18px, 2.4vw, 28px); border-radius: var(--ts-radius-lg, 16px);
+  border: 1px solid var(--ts-border); background: var(--ts-surface); box-shadow: var(--ts-shadow-1, none);
+}
+.ns-hero--pw h1 { font: 800 clamp(26px, 3.2vw, 38px)/1.12 var(--ts-font-display); color: var(--ts-text); text-wrap: balance; }
+.ns-hero--pw .ns-hero-sub { font-size: 16px; line-height: 1.5; color: var(--ts-text-muted); max-width: 52ch; text-wrap: pretty; }
+.ns-hero-art { padding: 10px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-primary-tint); border: 1px solid var(--ts-border); }
+.ns-pills { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.ns-pills li {
+  padding: 4px 10px; border-radius: var(--ts-radius-full, 999px); border: 1px solid var(--ts-border);
+  background: var(--ts-bg); color: var(--ts-text); font-size: 12.5px; font-weight: 500;
+}
+.ns-pills li::before { content: '✓'; margin-right: 6px; color: var(--ts-success); font-weight: 700; }
+.ns-pw-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.ns-pw-card { gap: 14px; padding: 22px; box-shadow: var(--ts-shadow-2, none); transition: box-shadow var(--ts-dur-panel, 200ms) ease-out, border-color var(--ts-dur-panel, 200ms) ease-out; }
+.ns-pw-card:focus-within { border-color: color-mix(in srgb, var(--ts-primary) 45%, var(--ts-border)); box-shadow: var(--ts-shadow-3, var(--ts-shadow-2, none)); }
+.ns-pw-card h2 { margin: 0; font: 700 22px/1.25 var(--ts-font-display); color: var(--ts-text); }
+.ns-pw-card .grid2 { grid-template-columns: 1fr; }
+.ns-pw-card input[type=password], .ns-pw-card input[type=text] { transition: border-color var(--ts-dur-micro, 120ms) ease-out, box-shadow var(--ts-dur-micro, 120ms) ease-out; }
+.ns-pw-card input:focus { border-color: var(--ts-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ts-primary) 18%, transparent); }
+.ns-pw-card button.primary[type=submit] { width: 100%; min-height: 44px; font-weight: 600; font-size: 15px; transition: transform var(--ts-dur-micro, 120ms) ease-out, box-shadow var(--ts-dur-panel, 200ms) ease-out, background var(--ts-dur-micro, 120ms); }
+.ns-pw-card[data-pw-ready] button.primary[type=submit] { box-shadow: 0 6px 18px color-mix(in srgb, var(--ts-primary) 30%, transparent); }
+.ns-pw-card button.primary[type=submit]:active { transform: translateY(1px); }
+.ns-pw-card .row { margin: 0; }
+.pw-checks { display: grid; gap: 8px; }
+.pw-meter { display: flex; align-items: center; gap: 10px; min-height: 18px; }
+.pw-meter-bar { flex: 1; height: 6px; border-radius: var(--ts-radius-full, 999px); background: var(--ts-surface-sunken); border: 1px solid var(--ts-border); overflow: hidden; }
+.pw-meter-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--ts-border-strong); transition: width var(--ts-dur-panel, 200ms) ease-out, background var(--ts-dur-panel, 200ms); }
+.pw-meter[data-score="1"] .pw-meter-fill { background: var(--ts-warning); }
+.pw-meter[data-score="2"] .pw-meter-fill { background: var(--ts-primary); }
+.pw-meter[data-score="3"] .pw-meter-fill, .pw-meter[data-score="4"] .pw-meter-fill { background: var(--ts-success); }
+.pw-meter-word { font-size: 12px; color: var(--ts-text-muted); min-width: 12ch; text-align: right; }
+.pw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pw-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ts-text-muted); transition: color var(--ts-dur-panel, 200ms); }
+.pw-mark {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; flex: none;
+  border: 1.5px solid var(--ts-border-strong); font: 700 11px/1 var(--ts-font-mono); color: var(--ts-text-on-brand);
+  transition: background var(--ts-dur-panel, 200ms), border-color var(--ts-dur-panel, 200ms), transform var(--ts-dur-panel, 200ms);
+}
+.pw-check.ok { color: var(--ts-success); font-weight: 600; }
+.pw-check.ok .pw-mark { background: var(--ts-success); border-color: var(--ts-success); transform: scale(1.08); }
+
+.ns-show { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.ns-show-tour { display: grid; gap: 8px; min-width: 0; }
+.ns-show-lead { margin: 0; font: 700 15px/1.3 var(--ts-font-display); color: var(--ts-text); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ns-show > .card { align-self: start; }
+.ns-finish-card.ns-celebrate { border-color: color-mix(in srgb, var(--ts-success) 50%, var(--ts-border)); box-shadow: var(--ts-shadow-2, none); }
+.ns-done-row .ns-cta { flex: 1 1 100%; min-height: 48px; font-size: 16px; font-weight: 700; box-shadow: 0 8px 22px color-mix(in srgb, var(--ts-primary) 32%, transparent); }
+.ns-done-row .ns-cta:hover { transform: translateY(-1px); }
+@media (prefers-reduced-motion: no-preference) {
+  .ns-celebrate .ns-done-row:not([hidden]) { animation: ns-pop var(--ts-dur-standard, 320ms) var(--ts-ease-out, ease-out); }
+}
+@keyframes ns-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+@media (max-width: 900px) {
+  .ns-wrap--pw, .ns-show { grid-template-columns: 1fr; }
+}
+
 /* Settings → System → Backend console (cards/system.js) */
 .console-bar { align-items: center; flex-wrap: wrap; gap: 10px; }
 .console-auto { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--ts-text-muted); cursor: pointer; }
