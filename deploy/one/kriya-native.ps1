@@ -52,6 +52,7 @@ Commands:
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
   logs         Show recent logs (-Follow / -f to stream)
+  recover      Put back the previous version if an update was cut off mid-swap (start and supervise do this by themselves)
   check        Check Node >= 22.6 (24+ recommended), kriya-win-guard.exe (Job Object + Restricted Token), and Chrome/Edge/Playwright
   uninstall    Stop and remove Scheduled Task / Startup VBScript (keeps data unless -Purge)
 
@@ -94,9 +95,44 @@ function Resolve-KriyaAppRoot([string]$explicit) {
     (Join-Path (Get-KriyaLocalDataDir) 'One\app')
   )
   foreach ($c in $cands) {
-    if ($c -and (Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf)) { return $c }
+    # Run from <app>.prev (an update cut off between its two renames left only the backup): the app root is <app>.
+    if ($c -and $c.EndsWith('.prev') -and (Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $c.Substring(0, $c.Length - 5) 'server\main.ts') -PathType Leaf)) { $c = $c.Substring(0, $c.Length - 5) }
+    if ($c -and ((Test-Path -LiteralPath (Join-Path $c 'server\main.ts') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path "$c.prev" 'server\main.ts') -PathType Leaf))) { return $c }
   }
   ''
+}
+
+# NAT-FV1 F4 (specs/nativeUpdater.qnt AlwaysBootable): the self-updater moves the app root to <root>.prev, then the
+# new build to <root>. A crash between the two leaves no server\main.ts to run, so no server can roll anything back:
+# the launcher puts <root>.prev back before Node starts (start, supervise before every spawn, recover). The server
+# then marks the update interrupted (server/nativeupdater.ts recoverInterruptedSwap). $false when nothing was done.
+function Restore-KriyaInterruptedUpdate([string]$root, [string]$instDirForUpdate = '') {
+  if (-not $root) { return $false }
+  if (Test-Path -LiteralPath (Join-Path $root 'server\main.ts') -PathType Leaf) { return $false }
+  $prev = "$root.prev"
+  if (-not (Test-Path -LiteralPath (Join-Path $prev 'server\main.ts') -PathType Leaf)) { return $false }
+  if (Test-Path -LiteralPath $root) {
+    Move-Item -LiteralPath $root -Destination "$root.failed-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" -Force
+  }
+  Move-Item -LiteralPath $prev -Destination $root
+  Warn "an update was cut off mid-swap: the previous version was put back in $root"
+  # update-pending.json says so (the server would find it out at its boot too: .prev gone while pending).
+  if ($instDirForUpdate) {
+    $upf = Join-Path $instDirForUpdate 'update-pending.json'
+    if (Test-Path -LiteralPath $upf -PathType Leaf) {
+      try {
+        $st = Get-Content -LiteralPath $upf -Raw | ConvertFrom-Json
+        if ($st.status -eq 'pending') {
+          $st.status = 'interrupted'
+          $st | Add-Member -NotePropertyName interruptedAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force
+          $st | Add-Member -NotePropertyName reason -NotePropertyValue "update $($st.toVersion) was cut off mid-swap; the launcher put $($st.fromVersion) back" -Force
+          [IO.File]::WriteAllText("$upf.tmp", ($st | ConvertTo-Json -Depth 5) + "`n", [Text.UTF8Encoding]::new($false))
+          Move-Item -LiteralPath "$upf.tmp" -Destination $upf -Force
+        }
+      } catch {}
+    }
+  }
+  return $true
 }
 
 function Resolve-KriyaNodeBin([string]$root, [string]$dataBase = '') {
@@ -599,7 +635,7 @@ function Invoke-KriyaNative {
     Write-Host (Get-KriyaNativeUsage)
     return
   }
-  if ($Command -notin @('install', 'start', 'supervise', 'open', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
+  if ($Command -notin @('install', 'start', 'supervise', 'open', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall', 'recover')) {
     Die "unknown command '$Command' (run with -Help)"
   }
   if ($Name -cnotmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die "invalid -Name '$Name' (a-z, 0-9, -, up to 31 chars)" }
@@ -622,6 +658,12 @@ function Invoke-KriyaNative {
   $winGuard = Resolve-KriyaWinGuardBin $root
 
   switch ($Command) {
+    'recover' {
+      $null = Restore-KriyaInterruptedUpdate $root $instDir
+      if (-not $root -or -not (Test-Path -LiteralPath (Join-Path $root 'server\main.ts') -PathType Leaf)) { Die "no Kriya One app in $(if ($root) { $root } else { '(unknown: pass -AppRoot DIR)' }) nor in its .prev backup" }
+      Note "app: $root"
+    }
+
     'check' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
       if (-not $nodeBin) { Die "Node.js >= 24 is required (run 'kriya-native.ps1 install' to auto-download standalone Node.js 24 into $dataBase\engine\node)" }
@@ -636,6 +678,7 @@ function Invoke-KriyaNative {
       # Writes pidfiles consistently, respawns on exit 75 (requested restart) or unexpected crash with backoff,
       # and stops cleanly on exit 0 or exit 78 (duplicate instance / EADDRINUSE).
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      $null = Restore-KriyaInterruptedUpdate $root $instDir
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $logsDir = Split-Path -Parent $logFile
       if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
@@ -657,6 +700,7 @@ function Invoke-KriyaNative {
       try {
         while ($true) {
           $startedAt = Get-Date
+          $null = Restore-KriyaInterruptedUpdate $root $instDir
           $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
           [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
           $proc.WaitForExit()
@@ -679,6 +723,7 @@ function Invoke-KriyaNative {
 
     'start' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      $null = Restore-KriyaInterruptedUpdate $root $instDir
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $existing = Get-RunningPid $pidFile
       if ($existing) {

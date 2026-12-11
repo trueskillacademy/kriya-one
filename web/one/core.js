@@ -42,6 +42,10 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   else if (body !== undefined) headers['content-type'] = 'application/json';
   const r = await nativeFetch(path, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
+  // NAT-FV1 F3: the first run (no password yet) answers every signed-in route 409 'pending' (server/one.ts), never
+  // 401. Such a call fails here and the page stays where it is: no navigation, so no /setup ↔ /login cycle, by
+  // construction (specs/authTheme.qnt NoRedirectLoop). The 401 branch below is only reached once a password exists.
+  if (r.status === 409 && j.code === 'pending') throw new Error(j.error || 'Kriya One is not set up yet');
   if (r.status === 401) {
     let loop = false;
     try {
@@ -91,7 +95,8 @@ async function checkToken() {
   if (!token || document.visibilityState !== 'visible' || Date.now() - lastCheck < 10_000) return;
   lastCheck = Date.now();
   try {
-    const r = await nativeFetch('/api/one/panel', { headers: { 'x-upa-panel': token }, credentials: 'same-origin' });
+    // While pending the answer is 409 'pending': not ok, so nothing happens (and nativeFetch never navigates).
+    const r = await nativeFetch('/api/one/panel', { headers: { 'x-upa-panel': token }, credentials: 'same-origin' }); // pending-calls: allow (409 ignored)
     if (r.ok && (await r.json()).panel === false) renewToken('');
   } catch {
     // the server is away: the next look asks again

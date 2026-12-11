@@ -6,7 +6,11 @@
 // 2. go            host/: go vet and go build for linux, darwin, windows × amd64, arm64, and go test (this machine's
 //                  platform); the Windows guard (cmd/kriya-win-guard: GOOS=windows build, and its tests); a local Go,
 //                  else Go's own golang:1.26 toolchain container (no image is built)
-// 3. modern-web    the Modern Web Guidance legacy scan of web/ (the version ci.yml pins): findings are warnings
+// 3. models        NAT-FV1 Layer 2: npm run verify:models (specs/*.qnt: Quint simulation + Apalache bounded proofs; the
+//                  proof report in .ci-local/proof-report.json). A counterexample to a gate invariant, or a known bug the
+//                  specs no longer reproduce, fails the run. Without Quint / Apalache / Java 17+ on this machine it is
+//                  skipped with a warning (node scripts/verify-models.mjs --install puts them in ~/.cache/kriya-formal).
+// 3b. modern-web   the Modern Web Guidance legacy scan of web/ (the version ci.yml pins): findings are warnings
 // 4. tests         the whole suite under coverage (scripts/coverage.mjs run all: the load-aware runner, one merged
 //                  report, the baseline comparison as warnings), then the coverage floor (total lines)
 // 5. security     (advisory, only with --security or CI_LOCAL_SECURITY=1; never fails the run, never stamps or blocks a
@@ -21,7 +25,7 @@
 // Out: .ci-local/ci-local-report.md (SHA, durations, results), the step logs and the coverage report next to it.
 // When everything passes on a clean tree, HEAD's SHA is stamped as passed (<git common dir>/kriya-ci-local/<sha>):
 // the pre-push hook (scripts/install-hooks.sh) checks it for pushes to main and tags.
-// Options: --skip lint,go,modern-web,tests   --no-retry   --coverage-floor N (CI_LOCAL_COVERAGE_FLOOR, default 82)
+// Options: --skip lint,go,models,modern-web,tests   --no-retry   --coverage-floor N (CI_LOCAL_COVERAGE_FLOOR, default 82)
 //          --out DIR (.ci-local)   --check SHA (exit 0 if that SHA has passed; for scripts)
 // It waits for /tmp/kriya-fulltest.lock (flock), the machine's one-full-run-at-a-time lock (CONTRIBUTING.md).
 // Test runner knobs pass through the environment (KRIYA_TEST_JOBS, KRIYA_TEST_BROWSER_JOBS, …: scripts/test.mjs).
@@ -44,11 +48,11 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--check') opt.check = argv[++i];
   else if (a === '--security') opt.security = true;
   else {
-    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA] [--security]');
+    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,models,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA] [--security]');
     process.exit(2);
   }
 }
-for (const s of opt.skip) if (!['lint', 'go', 'modern-web', 'tests'].includes(s)) (console.error(`--skip: no step "${s}"`), process.exit(2));
+for (const s of opt.skip) if (!['lint', 'go', 'models', 'modern-web', 'tests'].includes(s)) (console.error(`--skip: no step "${s}"`), process.exit(2));
 if (!Number.isFinite(opt.floor)) (console.error('--coverage-floor: a number'), process.exit(2));
 
 const git = (...a) => spawnSync('git', a, { cwd: REPO, encoding: 'utf8' }).stdout.trim();
@@ -105,6 +109,16 @@ const step = (name, ok, ms, note = '', warn = '') => {
   steps.push({ name, ok, ms, note, warn });
   console.log(`${ok === null ? '–' : ok ? '✔' : '✖'} ${name.padEnd(12)} ${ms ? secs(ms).padStart(6) : '      '}  ${note}${warn ? `  ⚠ ${warn}` : ''}`);
 };
+
+// ---------------------------------------------------------------- 3. models (NAT-FV1)
+async function models() {
+  if (opt.skip.has('models')) return step('models', null, 0, 'skipped');
+  const report = path.join(opt.out, 'proof-report.json');
+  const r = await run('models', process.execPath, [path.join(REPO, 'scripts', 'verify-models.mjs'), '--out', report]);
+  const last = r.out.trim().split('\n').filter((l) => l.startsWith('verify-models:')).pop() ?? 'verify-models: no summary';
+  if (/not found/.test(last)) return step('models', true, r.ms, last.replace(/^verify-models: /, ''), 'the model checker did not run (no Quint / Apalache / Java 17+ on this machine)');
+  step('models', r.code === 0, r.ms, r.code === 0 ? last.replace(/^verify-models: /, '') : `failed: see logs/models.log\n${clip(r.out, 2000)}`);
+}
 
 // ---------------------------------------------------------------- 1. lint
 async function lint() {
@@ -248,14 +262,16 @@ async function tests() {
 
 // ---------------------------------------------------------------- the run
 console.log(`▶ ci:local ${sha.slice(0, 8)} (${branch})${dirty ? ' — uncommitted changes: tested, but not stamped' : ''}; load ${load0.toFixed(1)} on ${os.cpus().length} cores\n`);
-// The short ones side by side (lint, Go, the scan), then the suite on its own (it sizes itself to the load).
+// The short ones side by side (lint, Go, the scan), then the model checker and the suite, each on its own (Apalache's
+// JVM and the suite both size themselves to the machine).
 await Promise.all([lint(), go(), modernWeb(), security()]);
+await models();
 await tests();
 
 const total = Date.now() - t0;
 const ok = steps.every((s) => s.ok !== false);
 const ran = steps.filter((s) => s.ok !== null).map((s) => s.name);
-const complete = ['lint', 'go', 'modern-web', 'tests'].every((s) => !opt.skip.has(s));
+const complete = ['lint', 'go', 'models', 'modern-web', 'tests'].every((s) => !opt.skip.has(s));
 const stamped = ok && complete && !dirty;
 if (stamped) {
   fs.mkdirSync(STAMPS, { recursive: true });

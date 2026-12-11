@@ -8,7 +8,7 @@
 //       (a pre-release keeps "## Unreleased"). Commit that, then:
 //   npm run release [-- --dry-run] [--mac] [--git-tag] [--sbom]
 //       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere, the
-//       architecture map, the release notes, no placeholder pins), builds Kriya Host's portal files
+//       architecture map, the release notes, no placeholder pins, the formal proofs: scripts/verify-models.mjs), builds Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/) and the architecture map of this version (scripts/arch-map.mjs →
 //       dist/architecture/), and assembles the GitHub Release's assets in dist/release/:
 //         - the installers and native launchers: install.sh, install.ps1, kriya-native.sh, kriya-native.ps1;
@@ -143,6 +143,19 @@ if (!version.includes('-')) {
   const pins = spawnSync('node', [file('scripts/release-pins.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
   if (pins.status !== 0 && !dry) die(pins.stderr.trim());
   if (pins.status !== 0) console.log(`(dry run) would stop here: ${pins.stderr.trim()}`);
+}
+// NAT-FV1: the formal proofs (scripts/verify-models.mjs): every gate invariant of specs/*.qnt proved by Apalache and
+// every known bug still reproduced, else no release. The proof report goes to dist/proof/proof-report.json (the release
+// review deck's "Formal proofs" slide). Skipped, with a note, when Quint / Apalache / Java 17+ aren't on this machine
+// (KRIYA_RELEASE_REQUIRE_PROOFS=1 makes them required).
+{
+  const proofOut = dry ? path.join(os.tmpdir(), `kriya-proof-report-${process.pid}.json`) : file('dist/proof/proof-report.json');
+  const proofArgs = [file('scripts/verify-models.mjs'), '--out', proofOut, ...(process.env.KRIYA_RELEASE_REQUIRE_PROOFS === '1' ? ['--require'] : [])];
+  console.log(`+ node ${proofArgs.map((a) => path.relative(REPO, a) || a).join(' ')}`);
+  const proofs = spawnSync('node', proofArgs, { cwd: REPO, encoding: 'utf8' });
+  const said = `${proofs.stdout}${proofs.stderr}`.trim().split('\n').filter((l) => l.startsWith('verify-models:')).pop() ?? '';
+  if (proofs.status !== 0) die(`the formal proofs failed (npm run verify:models):\n${`${proofs.stdout}${proofs.stderr}`.trim().split('\n').filter((l) => /^(✗|verify-models:)/.test(l)).join('\n')}`);
+  console.log(said || 'verify-models: done');
 }
 const dirty = git('status', '--porcelain').stdout.trim();
 if (dirty && !o['allow-dirty'] && !dry) die(`uncommitted changes (commit them, or --allow-dirty):\n${dirty}`);

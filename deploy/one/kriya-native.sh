@@ -40,6 +40,7 @@ Commands:
   logs         Show recent logs (--follow to stream)
   unit         Print the generated Linux systemd --user unit (kriya-one-<name>.service)
   plist        Print the generated macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist)
+  recover      Put back the previous version if an update was cut off mid-swap (start does this by itself)
   check        Check Node >= 22.6 (24+ recommended), tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
   https on|off HTTPS for other devices as chosen in Settings → Devices (Tailscale serve; Caddy for a local CA or own domain)
@@ -281,10 +282,47 @@ ensure_node_strip_types() {
 default_app_root() {
   _self_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
   _cand=$(CDPATH='' cd -- "$_self_dir/../.." 2>/dev/null && pwd -P || true)
-  if [ -n "$_cand" ] && [ -f "$_cand/server/main.ts" ]; then
+  # Run from <app>.prev (an update cut off between its two renames left only the backup): the app root is <app>.
+  case "$_cand" in
+    *.prev) if [ -f "$_cand/server/main.ts" ] && [ ! -f "${_cand%.prev}/server/main.ts" ]; then _cand=${_cand%.prev}; fi ;;
+  esac
+  if [ -n "$_cand" ] && { [ -f "$_cand/server/main.ts" ] || [ -f "$_cand.prev/server/main.ts" ]; }; then
     printf '%s\n' "$_cand"
   else
     printf '%s\n' "${KRIYA_APP_ROOT:-}"
+  fi
+}
+
+# NAT-FV1 F4 (specs/nativeUpdater.qnt AlwaysBootable): the self-updater moves APP_ROOT to APP_ROOT.prev, then the new
+# build to APP_ROOT. A crash between the two leaves no server/main.ts to run, so no server can roll anything back:
+# the launcher puts APP_ROOT.prev back before Node starts. The server then marks the update interrupted
+# (server/nativeupdater.ts recoverInterruptedSwap). Nothing to do (0) when APP_ROOT has its app.
+restore_interrupted_update() {
+  [ -n "$APP_ROOT" ] || return 0
+  [ ! -f "$APP_ROOT/server/main.ts" ] || return 0
+  [ -f "$APP_ROOT.prev/server/main.ts" ] || return 0
+  if [ -e "$APP_ROOT" ]; then
+    mv -f "$APP_ROOT" "$APP_ROOT.failed-$(date +%s)" || die "cannot move the incomplete $APP_ROOT aside"
+  fi
+  mv "$APP_ROOT.prev" "$APP_ROOT" || die "cannot put the previous version back from $APP_ROOT.prev"
+  warn "an update was cut off mid-swap: the previous version was put back in $APP_ROOT"
+  # update-pending.json says so (the server would find it out at its boot too: .prev gone while pending).
+  _upf="${INSTDIR:-}/update-pending.json"
+  if [ -n "${INSTDIR:-}" ] && [ -f "$_upf" ] && command -v node >/dev/null 2>&1; then
+    # shellcheck disable=SC2016 # the JavaScript is single-quoted on purpose
+    node -e 'const fs = require("fs"); const f = process.argv[1]; const s = JSON.parse(fs.readFileSync(f, "utf8"));
+if (s.status === "pending") { s.status = "interrupted"; s.interruptedAt = new Date().toISOString();
+  s.reason = `update ${s.toVersion} was cut off mid-swap; the launcher put ${s.fromVersion} back`;
+  fs.writeFileSync(`${f}.tmp`, JSON.stringify(s, null, 2) + "\n", { mode: 0o600 }); fs.renameSync(`${f}.tmp`, f); }' "$_upf" || true
+  fi
+}
+
+cmd_recover() {
+  restore_interrupted_update
+  if [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/server/main.ts" ]; then
+    note "app: $APP_ROOT"
+  else
+    die "no Kriya One app in ${APP_ROOT:-(unknown: pass --app-root DIR)} nor in its .prev backup"
   fi
 }
 
@@ -651,6 +689,7 @@ cmd_plist() {
 
 cmd_start() {
   load_native_env || true
+  restore_interrupted_update
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   ensure_node
   ensure_node_strip_types
@@ -941,7 +980,7 @@ main() {
   shift
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
-    install|start|open|stop|restart|status|logs|uninstall|unit|plist|check) ;;
+    install|start|open|stop|restart|status|logs|uninstall|unit|plist|check|recover) ;;
     https|funnel) REACH_ARG="${1:-}"; [ "$REACH_ARG" = on ] || [ "$REACH_ARG" = off ] || die "$CMD on|off"; shift ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
@@ -1004,6 +1043,7 @@ main() {
     unit) cmd_unit ;;
     plist) cmd_plist ;;
     check) cmd_check ;;
+    recover) cmd_recover ;;
     https|funnel) cmd_reach "$CMD" "$REACH_ARG" ;;
   esac
 }
