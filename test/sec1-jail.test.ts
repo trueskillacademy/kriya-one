@@ -38,7 +38,8 @@ test("Claude Code with the jail on: --setting-sources user (a work folder's .cla
   assert.ok(on.includes('--settings'), 'Kriya’s own settings (its hooks) still load');
   assert.ok(!claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null }).includes('--setting-sources'));
   const deny = jail.claudeDenyRules('/home/agent', '/agent');
-  for (const r of ['Read(//home/agent/.claude/.credentials.json)', 'Read(//agent/.one/**)', 'Write(//home/agent/.claude/settings.json)', 'Edit(//agent/state/**)', 'Read(//agent/tool-data/**)']) assert.ok(deny.includes(r), r);
+  for (const r of ['Read(//home/agent/.claude/.credentials.json)', 'Read(//agent/.one/**)', 'Edit(//home/agent/.claude/settings.json)', 'Edit(//agent/state/**)', 'Read(//agent/tool-data/**)']) assert.ok(deny.includes(r), r);
+  assert.ok(!deny.some((r) => r.startsWith('Write(')), 'Edit(...) covers Write without redundant Write(...) warnings');
 });
 
 test("app backends: a user tool's and a canvas item's run in the jail; Kriya's bundled tools as before", () => {

@@ -50,7 +50,9 @@ export function claudeDenyRules(home = process.env.HOME || os.homedir(), upaHome
   // (CLAUDE.md, rules, output styles): readable, never written. The memory (projects/) stays the master's to edit.
   const cc = ['settings.json', 'settings.local.json', 'hooks/**', 'plugins/**', 'agents/**', 'commands/**', 'skills/**', 'output-styles/**', 'CLAUDE.md', 'rules/**'];
   const config = [...cc.map((p) => `${home}/.claude/${p}`), `${upaHome}/trash/**`, ...(opts.worker ? [`${home}/.claude/projects/**`] : [])];
-  return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].flatMap((p) => [`Edit(${abs(p)})`, `Write(${abs(p)})`])];
+  // Claude Code's Edit(...) permission rules cover all built-in file-modifying tools (Edit, Write, NotebookEdit);
+  // separate Write(...) deny rules never match and trigger startup warnings in Claude Code v2.1.345+.
+  return [...secret.map((p) => `Read(${abs(p)})`), ...[...secret, ...config].map((p) => `Edit(${abs(p)})`)];
 }
 
 /**

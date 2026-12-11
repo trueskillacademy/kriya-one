@@ -11,18 +11,21 @@ export type ScreenStatus = 'starting' | 'working' | 'attention' | 'idle' | 'exit
 export const TRUST = /Do you trust|trust (this|the files in this) folder|Is this a project you/i;
 const IMPORTS = /Allow external CLAUDE\.md file imports/i;
 // A question in a dialog (permission prompt, selection list).
-const ASK = /Do you want to|Would you like to|^[\s│]*❯\s*1\.\s/m;
-// A dialog has an option selected with ❯.
-const MENU = /^[\s│]*❯\s*\S/m;
+const ASK = /Do you want to|Would you like to|^[\s│]*[❯>]\s*1\.\s/m;
+// A dialog has an option selected with ❯ (or ASCII "> 1." under C locale).
+const MENU = /^[\s│]*(?:❯\s*\S|>\s*\d+\.\s)/m;
 // The spinner line: a glyph, a verb ending in "…", then (time · tokens · …) or nothing ("✢ Grooving… (46s · ↓ 3.6k
 // tokens)"); older Claude Code says "esc to interrupt" in the brackets. A finished turn's line has no "…" ("✻ Baked for
 // 42s · done 11:53 AM").
 const SPINNER = /^[·✢✳✶✻✽*] \S.*…(\s+\((\d+h )?(\d+m )?\d+s\b.*\))?\s*$|^[·✢✳✶✻✽*] \S.*\(.*esc to interrupt.*\)\s*$/;
 // Newer Claude Code says it in the footer under the box instead ("⏵⏵ don't ask on (shift+tab to cycle) · esc to interrupt").
 const FOOTER_BUSY = /(^|·)\s*esc to interrupt\s*$/;
-// The rules around the input box; the upper one may carry the session name ("──── assistant ─").
-const RULE = /^─{8,}(\s+\S.*─+)?\s*$/;
-const INPUT = /^❯/;
+// The rules around the input box; the upper one may carry the session name ("──── assistant ─" or ASCII "----").
+const RULE = /^[─-]{8,}(\s+\S.*[─-]+)?\s*$/;
+const INPUT = /^[❯>](?:\s|$)/;
+// Claude Code's status/mode footer right beneath the input box (fallback when no ─── rule is drawn above the prompt,
+// e.g. Claude Code v2.1.345 on macOS or under C locale).
+const FOOTER_HINT = /don't ask on|shift\+tab to cycle|context \d+%|bypass permissions|plan mode/i;
 // Claude Code without a credential: its footer (and every reply) says so. Below the last input box only, so an old
 // reply from before a sign-in doesn't count.
 const SIGNED_OUT = /Not logged in\s*·\s*(Please\s+)?run \/login/i;
@@ -55,10 +58,27 @@ export interface ScreenRead {
   staleBusy?: boolean;
 }
 
-/** Index of the last input box (a ❯ line directly under a ─── rule), or -1. */
+/** Index of the last input box (a ❯/> line directly under a ───/--- rule, or directly above a Claude Code footer), or -1. */
 function lastInputBox(lines: string[]) {
-  for (let i = lines.length - 1; i > 0; i--) if (INPUT.test(lines[i]) && RULE.test(lines[i - 1])) return i;
-  return -1;
+  let ruled = -1;
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (INPUT.test(lines[i]) && RULE.test(lines[i - 1])) {
+      ruled = i;
+      break;
+    }
+  }
+  let footed = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!INPUT.test(lines[i])) continue;
+    const below = lines.slice(i + 1, i + 5);
+    // Do not mistake a numbered dialog option ("❯ 1. Yes" / "  2. ...") for an input prompt.
+    if (/^[❯>]\s*1\.\s/.test(lines[i]) && below.some((l) => /^\s*2\.\s/.test(l))) continue;
+    if (below.some((l) => FOOTER_HINT.test(l))) {
+      footed = i;
+      break;
+    }
+  }
+  return Math.max(ruled, footed);
 }
 
 /** The dialog at the bottom of the screen (lines under its rule, with a ❯ option), or null. */
@@ -75,7 +95,8 @@ function dialog(lines: string[], box: number) {
 
 /** The live spinner line directly above the input box (past its tip, todo list and queued messages), or null. */
 function spinnerAbove(lines: string[], box: number) {
-  for (let i = box - 2, n = 0; i >= 0 && n < 40; i--, n++) {
+  const start = box > 0 && RULE.test(lines[box - 1]) ? box - 2 : box - 1;
+  for (let i = start, n = 0; i >= 0 && n < 40; i--, n++) {
     const l = lines[i];
     if (!l.trim() || /^\s/.test(l) || INPUT.test(l)) continue;
     return SPINNER.test(l) ? l : null;
@@ -95,7 +116,7 @@ export function readScreen(text: string, claudeRunning: boolean): ScreenRead {
 
   const spin = spinnerAbove(lines, box);
   const close = lines.findIndex((l, i) => i > box && RULE.test(l));
-  const footer = close === -1 ? [] : lines.slice(close + 1);
+  const footer = lines.slice(close === -1 ? box + 1 : close + 1);
   if (spin || footer.some((l) => FOOTER_BUSY.test(l))) return { status: 'working', waitingFor: null, activity: spin ? cleanSpinner(spin) : null };
   if (SIGNED_OUT.test(lines.slice(box).join('\n'))) return { status: 'idle', waitingFor: NOT_SIGNED_IN, activity: null, signedOut: true };
   const reply = lastReply(lines, box);
@@ -108,7 +129,8 @@ export function readScreen(text: string, claudeRunning: boolean): ScreenRead {
 /** The last few lines above the input box, back to the last prompt (❯ or >). */
 function lastReply(lines: string[], box: number) {
   const out: string[] = [];
-  for (let i = box - 2; i >= 0 && out.length < 8; i--) {
+  const start = box > 0 && RULE.test(lines[box - 1]) ? box - 2 : box - 1;
+  for (let i = start; i >= 0 && out.length < 8; i--) {
     const l = lines[i];
     if (!l.trim()) continue;
     if (/^\s*[❯>]\s/.test(l)) break;

@@ -20,7 +20,8 @@ afterEach(() => void (disk.lstat = realLstat));
 
 test("Claude Code's Read is denied on the server's state, .one and the browser profile", () => {
   const deny = jail.claudeDenyRules('/home/agent', '/agent');
-  for (const r of ['Read(//agent/state/**)', 'Read(//agent/.one/**)', 'Read(//agent/tool-data/web-browser/profile/**)', 'Edit(//agent/state/**)', 'Write(//agent/state/**)']) assert.ok(deny.includes(r), r);
+  for (const r of ['Read(//agent/state/**)', 'Read(//agent/.one/**)', 'Read(//agent/tool-data/web-browser/profile/**)', 'Edit(//agent/state/**)']) assert.ok(deny.includes(r), r);
+  assert.ok(!deny.some((r) => r.startsWith('Write(')), 'Edit(...) covers Write without redundant Write(...) warnings');
 });
 
 test(".one on a mount point that isn't trusted: its contents are moved aside, never the mount (EBUSY)", () => {

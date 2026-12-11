@@ -422,6 +422,7 @@ func TestEnsureAppContainerEnv(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", `C:\Users\Alice\AppData\Local`)
 	t.Setenv("USERPROFILE", `C:\Users\Alice`)
 	t.Setenv("TEMP", `C:\Users\Alice\AppData\Local\Temp`)
+	t.Setenv("TMP", "")
 	direct := envSliceToMap(ensureAppContainerEnv(withGuardLabel(nil, "probe")))
 	if direct["SystemRoot"] != `C:\Windows` || direct["LOCALAPPDATA"] != `C:\Users\Alice\AppData\Local` || direct["USERPROFILE"] != `C:\Users\Alice` || direct["TMP"] != `C:\Users\Alice\AppData\Local\Temp` {
 		t.Errorf("ensureAppContainerEnv did not read process env: %v", direct)

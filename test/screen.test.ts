@@ -139,3 +139,96 @@ test('apiError: not while Claude Code still retries, not an old one above the la
   assert.equal(login.loginExpired, true);
   assert.equal(login.apiError, undefined);
 });
+
+// macOS launchd / C locale + Claude Code v2.1.345: ASCII `>` prompt with minimal/no `────` box rule above it.
+test('macOS Claude Code v2.1.345: ASCII > prompt with no rule above it and footer right below reads as idle', () => {
+  const macScreen = [
+    'Claude Code v2.1.345',
+    'Opus 5.5 · Claude Max',
+    '~/Kriya/assistant/agent/master',
+    '',
+    '> Try "how do I log an error?"',
+    '  assistant · Opus 5.5 · $0 · context 0%',
+    "  ⏵⏵ don't ask on (shift+tab to cycle)",
+  ].join('\n');
+  assert.equal(readScreen(macScreen, true).status, 'idle');
+
+  // Same shape with Unicode ❯ and no rule above it
+  const macUnicode = [
+    'Claude Code v2.1.345',
+    '',
+    '❯ Try "how do I log an error?"',
+    '  assistant · Opus 5.5 · $0 · context 0%',
+    "  ⏵⏵ don't ask on",
+  ].join('\n');
+  assert.equal(readScreen(macUnicode, true).status, 'idle');
+
+  // ASCII ---- rules around an ASCII > prompt (even without a footer)
+  const asciiRule = '-'.repeat(60);
+  const asciiBox = [asciiRule, '> ', asciiRule].join('\n');
+  assert.equal(readScreen(`Welcome\n\n${asciiBox}`, true).status, 'idle');
+  assert.equal(promptStillPending([asciiRule, '> [Pasted text #1 +5 lines]', asciiRule].join('\n')), true);
+  assert.equal(promptStillPending(asciiBox), false);
+});
+
+test('macOS Claude Code v2.1.345: working detection (spinner above or footer esc to interrupt) with no rule around > prompt', () => {
+  const withSpinner = [
+    '● Bash(ls)',
+    '✢ Grooving… (12s · ↓ 1.2k tokens)',
+    '> ',
+    '  assistant · Opus 5.5 · $0.05 · context 2%',
+    "  ⏵⏵ don't ask on (shift+tab to cycle)",
+  ].join('\n');
+  const r1 = readScreen(withSpinner, true);
+  assert.equal(r1.status, 'working');
+  assert.equal(r1.activity, '✢ Grooving…');
+
+  const withFooterEsc = [
+    '● Bash(ls)',
+    '> ',
+    '  assistant · Opus 5.5 · $0.05 · context 2%',
+    "  ⏵⏵ don't ask on (shift+tab to cycle) · esc to interrupt",
+  ].join('\n');
+  assert.equal(readScreen(withFooterEsc, true).status, 'working');
+});
+
+test('ASCII > markdown quotes never mis-trigger idle, and dialogs with plan mode text still need attention', () => {
+  // Markdown blockquote in output with no footer and no input box stays "starting", never "idle".
+  const markdownOnly = [
+    '● Here is a quote from the docs:',
+    '> This is a markdown blockquote',
+    '> Another quoted line',
+    'Loading…',
+  ].join('\n');
+  assert.equal(readScreen(markdownOnly, true).status, 'starting');
+
+  // Earlier ASCII rule + > blockquote in scrollback does not shadow the real rule-less prompt at the bottom.
+  const scrollbackQuote = [
+    '● Summary:',
+    '----------------',
+    '> quoted markdown text',
+    '● Done.',
+    '> ',
+    '  assistant · Opus 5.5 · $0.10 · context 4%',
+    "  ⏵⏵ don't ask on (shift+tab to cycle)",
+  ].join('\n');
+  assert.equal(readScreen(scrollbackQuote, true).status, 'idle');
+  assert.equal(promptStillPending(scrollbackQuote), false);
+
+  // Numbered dialog options mentioning "plan mode" or ASCII "> 1." still read as attention, not idle.
+  const planDialog = [
+    'Do you want to proceed?',
+    '❯ 1. Yes',
+    '  2. No, switch to plan mode',
+  ].join('\n');
+  assert.equal(readScreen(planDialog, true).status, 'attention');
+
+  const asciiTrust = [
+    'Do you trust the files in this folder?',
+    '> 1. Yes, proceed',
+    '  2. No, exit',
+  ].join('\n');
+  const rTrust = readScreen(asciiTrust, true);
+  assert.equal(rTrust.status, 'attention');
+  assert.equal(rTrust.trustPrompt, true);
+});

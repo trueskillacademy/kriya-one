@@ -19,6 +19,7 @@ import {
   seatbeltArgs,
   writeSeatbeltProfileFile,
 } from '../server/nativeguard.ts';
+import { hasClaudeDescendant } from '../server/session.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { buildNativeEnv, checkNodeVersion, mergeStripTypesNodeOptions, renderLaunchdPlist, renderSystemdUnit, xmlEscape } = await import(
@@ -358,6 +359,8 @@ describe('D13 Phase 2 launchd LaunchAgent plist & XML safety', () => {
     assert.ok(plist.includes('/Users/alice/.npm-global/bin'), 'launchd plist PATH must include $HOME/.npm-global/bin');
     assert.ok(plist.includes('/Users/alice/.claude/local'), 'launchd plist PATH must include $HOME/.claude/local');
     assert.ok(plist.includes('<key>KRIYA_RUNTIME</key>\n    <string>native</string>'));
+    assert.ok(plist.includes('<key>LANG</key>\n    <string>en_US.UTF-8</string>'), 'launchd plist must set UTF-8 LANG');
+    assert.ok(plist.includes('<key>LC_ALL</key>\n    <string>en_US.UTF-8</string>'), 'launchd plist must set UTF-8 LC_ALL');
     assert.ok(plist.includes('<key>UPA_PORT</key>\n    <string>8810</string>'));
     assert.ok(plist.includes('<key>UPA_CANVAS_PORT</key>\n    <string>8910</string>'));
     assert.ok(plist.includes('<key>StandardOutPath</key>'));
@@ -1211,5 +1214,88 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
+  });
+});
+
+// ---------------------------------------------------------------- macOS Claude process tree & UTF-8 locale
+
+describe('macOS Claude Code process detection (hasClaudeDescendant) & UTF-8 locale', () => {
+  test('hasClaudeDescendant detects macOS Claude Code native binary 2.1.345 through bash + guard + sandbox-exec', () => {
+    const macPs = [
+      '  100     1 /opt/homebrew/bin/tmux tmux -L kriya-one-assistant new-session -d -s upa-master',
+      ' 2000   100 /bin/bash bash -lc . /Users/abhishek/Kriya/assistant/agent/state/sessions/master/run/env; rm -f /Users/abhishek/Kriya/assistant/agent/state/sessions/master/run/env; /opt/homebrew/bin/node /Applications/Kriya One.app/Contents/Resources/app/bin/kriya-native-shell.mjs -- claude --model opus; exec bash -l',
+      ' 2001  2000 /opt/homebrew/bin/node /opt/homebrew/bin/node /Applications/Kriya One.app/Contents/Resources/app/bin/kriya-native-shell.mjs -- claude --model opus',
+      ' 2002  2001 /usr/bin/sandbox-exec /usr/bin/sandbox-exec -f /var/folders/xx/kriya-sb.sb -- /Users/abhishek/.local/bin/claude --model opus',
+      ' 2003  2002 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --model opus --effort high',
+      ' 3000   100 /bin/bash -bash',
+      ' 3001  3000 /bin/sleep sleep 60',
+    ].join('\n');
+
+    assert.equal(hasClaudeDescendant(macPs, 2000), true, 'finds 2.1.345 descendant under tmux pane bash');
+    assert.equal(hasClaudeDescendant(macPs, 2002), true, 'finds direct 2.1.345 child under sandbox-exec');
+    assert.equal(hasClaudeDescendant(macPs, 3000), false, 'unrelated pane with only sleep returns false');
+    assert.equal(hasClaudeDescendant(macPs, 9999), false, 'missing pid returns false');
+  });
+
+  test('hasClaudeDescendant handles direct native binary, npm node claude, Linux semver comm, exited panes, and cycles', () => {
+    // Direct unguarded macOS child
+    const directMac = [
+      ' 4000   100 /bin/bash bash -lc ...',
+      ' 4001  4000 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --resume abc',
+    ].join('\n');
+    assert.equal(hasClaudeDescendant(directMac, 4000), true);
+
+    // npm-installed node running claude vs unrelated node script
+    const nodePs = [
+      ' 5000   100 /bin/bash bash -lc ...',
+      ' 5001  5000 /opt/homebrew/bin/node node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js --model opus',
+      ' 6000   100 /bin/bash bash -lc ...',
+      ' 6001  6000 /opt/homebrew/bin/node node /tmp/unrelated-script.mjs',
+    ].join('\n');
+    assert.equal(hasClaudeDescendant(nodePs, 5000), true, 'node running claude matches');
+    assert.equal(hasClaudeDescendant(nodePs, 6000), false, 'unrelated node child does not match');
+
+    // Linux procps format where comm is bare semver "2.1.345"
+    const linuxSemver = [
+      ' 7000   100 bash            bash -lc ...',
+      ' 7001  7000 2.1.345         2.1.345 --model opus',
+    ].join('\n');
+    assert.equal(hasClaudeDescendant(linuxSemver, 7000), true);
+
+    // Root bash still carries "claude" in its own args, but Claude already exited (no claude descendant!)
+    const exitedPane = [
+      ' 8000   100 /bin/bash bash -lc claude --model opus; exec bash -l',
+      ' 8001  8000 /bin/sleep sleep 5',
+      ' 9000     1 /Users/abhishek/.local/share/claude/versions/2.1.345 /Users/abhishek/.local/share/claude/versions/2.1.345 --other',
+    ].join('\n');
+    assert.equal(hasClaudeDescendant(exitedPane, 8000), false, 'root pid args and unrelated claude must not count');
+
+    // Malformed / cyclic ps output and invalid rootPid never hang
+    const cyclic = ' 10 11 /bin/sh sh\n 11 10 /bin/sh sh\n';
+    assert.equal(hasClaudeDescendant(cyclic, 10), false);
+    assert.equal(hasClaudeDescendant(cyclic, 0), false);
+    assert.equal(hasClaudeDescendant(cyclic, -5), false);
+    assert.equal(hasClaudeDescendant(cyclic, Number.NaN), false);
+  });
+
+  test('buildNativeEnv sets UTF-8 LANG and LC_ALL on POSIX when unset or C/POSIX, preserving custom UTF-8 locales', () => {
+    const baseOpts = {
+      name: 'assistant',
+      appRoot: '/Applications/Kriya One.app/Contents/Resources/app',
+      instanceDir: '/Users/alice/Kriya/assistant',
+      port: 8810,
+      bind: '127.0.0.1',
+    };
+    const unsetEnv = buildNativeEnv(baseOpts, { HOME: '/Users/alice', PATH: '/usr/bin:/bin' }, 'darwin');
+    assert.equal(unsetEnv.LANG, 'en_US.UTF-8');
+    assert.equal(unsetEnv.LC_ALL, 'en_US.UTF-8');
+
+    const cLocaleEnv = buildNativeEnv(baseOpts, { HOME: '/Users/alice', PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'POSIX' }, 'darwin');
+    assert.equal(cLocaleEnv.LANG, 'en_US.UTF-8');
+    assert.equal(cLocaleEnv.LC_ALL, 'en_US.UTF-8');
+
+    const customEnv = buildNativeEnv(baseOpts, { HOME: '/Users/alice', PATH: '/usr/bin:/bin', LANG: 'en_GB.UTF-8' }, 'darwin');
+    assert.equal(customEnv.LANG, 'en_GB.UTF-8');
+    assert.equal(customEnv.LC_ALL, 'en_GB.UTF-8');
   });
 });

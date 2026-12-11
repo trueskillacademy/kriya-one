@@ -201,6 +201,8 @@ export function renderLaunchdPlist(opts) {
     unguarded = false,
     noAgents = false,
     home = '',
+    lang = 'en_US.UTF-8',
+    lcAll = '',
     nodeVersion = process.versions.node,
   } = opts;
   const label = `in.getkriya.one.${name}`;
@@ -219,6 +221,8 @@ export function renderLaunchdPlist(opts) {
   const envEntries = [
     ['PATH', pathParts.join(':')],
     ...(home ? [['HOME', home]] : []),
+    ['LANG', lang || 'en_US.UTF-8'],
+    ['LC_ALL', lcAll || lang || 'en_US.UTF-8'],
     ...(nodeOptions ? [['NODE_OPTIONS', nodeOptions]] : []),
     ['KRIYA_RUNTIME', 'native'],
     ['KRIYA_MODE', 'one'],
@@ -379,9 +383,12 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
         ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
       ];
   const mergedPath = [...new Set([kriyaBin, ...basePathParts, ...extraPath].filter(Boolean))].join(delim);
+  const posixLang = !win && baseEnv.LANG?.trim() && !/^(?:C|POSIX)$/i.test(baseEnv.LANG.trim()) ? baseEnv.LANG.trim() : 'en_US.UTF-8';
+  const posixLcAll = !win && baseEnv.LC_ALL?.trim() && !/^(?:C|POSIX)$/i.test(baseEnv.LC_ALL.trim()) ? baseEnv.LC_ALL.trim() : posixLang;
   return {
     ...baseEnv,
     PATH: mergedPath,
+    ...(!win ? { LANG: posixLang, LC_ALL: posixLcAll } : {}),
     ...(mergedNodeOpts ? { NODE_OPTIONS: mergedNodeOpts } : {}),
     KRIYA_RUNTIME: 'native',
     KRIYA_MODE: 'one',

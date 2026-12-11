@@ -15,13 +15,14 @@ const jail = await import('../server/jail.ts');
 test('Claude Code’s own file tools: the same protected entries denied, memory left alone for the master', () => {
   const deny = jail.claudeDenyRules('/home/agent', '/agent');
   for (const p of ['/home/agent/.claude/.credentials.json', '/home/agent/.claude.json', '/home/agent/.claude/ide/**', '/home/agent/.claude/backups/**']) {
-    for (const v of ['Read', 'Edit', 'Write']) assert.ok(deny.includes(`${v}(/${p})`), `${v}(${p})`);
+    for (const v of ['Read', 'Edit']) assert.ok(deny.includes(`${v}(/${p})`), `${v}(${p})`);
   }
   for (const p of ['settings.json', 'settings.local.json', 'hooks/**', 'plugins/**', 'agents/**', 'commands/**', 'skills/**', 'output-styles/**', 'CLAUDE.md', 'rules/**']) {
-    for (const v of ['Edit', 'Write']) assert.ok(deny.includes(`${v}(//home/agent/.claude/${p})`), `${v}(${p})`);
+    assert.ok(deny.includes(`Edit(//home/agent/.claude/${p})`), `Edit(${p})`);
   }
+  assert.ok(!deny.some((r) => r.startsWith('Write(')), 'Edit(...) already covers Write; no redundant Write(...) warnings');
   assert.ok(!deny.some((r) => r.includes('/.claude/projects')), 'the master may edit its memory');
   // DT3: a worker's file tools can't write any session's memory or transcripts (the guard hides them from its commands).
   const w = jail.claudeDenyRules('/home/agent', '/agent', { worker: true });
-  for (const v of ['Edit', 'Write']) assert.ok(w.includes(`${v}(//home/agent/.claude/projects/**)`), v);
+  assert.ok(w.includes('Edit(//home/agent/.claude/projects/**)'), 'Edit');
 });

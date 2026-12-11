@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
@@ -159,22 +161,74 @@ export function transcriptPath(cwd: string, sessionId: string, configDir = proce
   return path.join(configDir, 'projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
 }
 
-/** Is a `claude` process in the foreground of the pane (directly or as a child of the bash -lc wrapper)? */
+const execFileP = promisify(execFile);
+const CLAUDE_CMD_RE = /claude|node/i;
+const SEMVER_BIN_RE = /^\d+\.\d+\.\d+$/;
+const CLAUDE_PROC_RE = /claude/i;
+
+/**
+ * Walk descendants of `rootPid` in `ps -eo pid=,ppid=,comm=,args=` output and return true if any
+ * descendant's `comm` or `args` matches Claude Code (including macOS/Linux native binaries such as
+ * `~/.local/share/claude/versions/2.1.345`, `claude`, or `node` running claude).
+ */
+export function hasClaudeDescendant(psOutput: string, rootPid: number): boolean {
+  if (!Number.isInteger(rootPid) || rootPid <= 0) return false;
+  const children = new Map<number, Array<{ pid: number; comm: string; text: string }>>();
+  for (const line of psOutput.split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)(?:\s+(.*))?$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const ppid = Number(m[2]);
+    const comm = m[3]!;
+    const text = m[4] ? `${comm} ${m[4]}` : comm;
+    let list = children.get(ppid);
+    if (!list) {
+      list = [];
+      children.set(ppid, list);
+    }
+    list.push({ pid, comm, text });
+  }
+  const queue = [...(children.get(rootPid) ?? [])];
+  const seen = new Set<number>([rootPid]);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (seen.has(cur.pid)) continue;
+    seen.add(cur.pid);
+    const base = cur.comm.split('/').pop() ?? cur.comm;
+    if (CLAUDE_PROC_RE.test(cur.text) || SEMVER_BIN_RE.test(base)) return true;
+    const next = children.get(cur.pid);
+    if (next) queue.push(...next);
+  }
+  return false;
+}
+
+/** Is a `claude` process in the foreground of the pane (directly or as a descendant of the bash -lc / guard wrapper)? */
 async function claudeRunning(tmuxName: string): Promise<boolean> {
   const host = getSessionHost();
   const info = await paneInfo(tmuxName);
   if (!info) return false;
   // DirectSessionHost spawns the engine directly (no shell wrapper); live paneInfo means it is running.
   if (host.kind === 'direct') return true;
-  if (/claude|node/.test(info.command)) return true;
-  try {
-    const children = fs.readFileSync(`/proc/${info.pid}/task/${info.pid}/children`, 'utf8');
-    for (const pid of children.trim().split(/\s+/).filter(Boolean)) {
-      const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
-      if (/claude|node/.test(comm)) return true;
+  if (CLAUDE_CMD_RE.test(info.command) || SEMVER_BIN_RE.test(info.command.trim())) return true;
+  if (process.platform === 'linux') {
+    try {
+      const children = fs.readFileSync(`/proc/${info.pid}/task/${info.pid}/children`, 'utf8').trim();
+      if (!children) return false;
+      for (const pid of children.split(/\s+/).filter(Boolean)) {
+        const comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+        if (CLAUDE_CMD_RE.test(comm) || SEMVER_BIN_RE.test(comm)) return true;
+      }
+    } catch {
+      /* /proc unavailable or process gone — fall through to ps */
     }
-  } catch {
-    /* pane gone or non-Linux (macOS has no /proc) */
+  }
+  if (process.platform !== 'win32') {
+    try {
+      const { stdout } = await execFileP('ps', ['-eo', 'pid=,ppid=,comm=,args='], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
+      if (hasClaudeDescendant(stdout, info.pid)) return true;
+    } catch {
+      /* ps unavailable or timed out */
+    }
   }
   return false;
 }

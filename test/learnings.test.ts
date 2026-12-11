@@ -242,7 +242,7 @@ test('red team: a worker can’t search or delete learnings, nor write the store
   }
   const rules = claudeDenyRules('/home/agent', paths.home);
   const inside = path.join(paths.home, '.one', 'learnings', 'learnings.json');
-  for (const kind of ['Read', 'Write', 'Edit']) assert.ok(rules.includes(`${kind}(/${paths.home}/.one/**)`), kind);
+  for (const kind of ['Read', 'Edit']) assert.ok(rules.includes(`${kind}(/${paths.home}/.one/**)`), kind);
   assert.ok(inside.startsWith(path.join(paths.home, '.one') + path.sep));
 });
 
