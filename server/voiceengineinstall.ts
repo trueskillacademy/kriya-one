@@ -424,8 +424,17 @@ export function dedupDarwinDylibs(onnxPkgDir: string): { linked: string[]; saved
       const h1 = shaDigest('sha256', fs.readFileSync(versionedPath), 'hex');
       const h2 = shaDigest('sha256', fs.readFileSync(aliasPath), 'hex');
       if (h1 !== h2) continue;
+      // On non-admin Windows (e.g. cross-platform tests), file symlinks throw EPERM; test via temp link before replacing.
+      const tmpLink = `${aliasPath}.lnk-${process.pid}`;
+      try {
+        fs.rmSync(tmpLink, { force: true });
+        fs.symlinkSync(versioned, tmpLink);
+      } catch (e: any) {
+        if (e?.code === 'EPERM' && process.platform === 'win32') continue;
+        throw e;
+      }
       fs.rmSync(aliasPath, { force: true });
-      fs.symlinkSync(versioned, aliasPath);
+      fs.renameSync(tmpLink, aliasPath);
       linked.push(`${archDir.name}/${alias} -> ${versioned}`);
       savedBytes += aStat.size;
     }

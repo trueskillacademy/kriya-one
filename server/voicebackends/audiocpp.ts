@@ -228,7 +228,7 @@ export class AudioCppVoiceBackend implements VoiceBackend {
 
     const args = this.opts.argsBuilder
       ? this.opts.argsBuilder({ port, backend: hwBackend, modelsRoot })
-      : ['--host', '127.0.0.1', '--port', String(port), '--backend', hwBackend, '--models-root', modelsRoot];
+      : ['--host', '127.0.0.1', '--port', String(port), '--backend', hwBackend, '--models-root', modelsRoot, '--ui'];
 
     // Ensure shared libraries adjacent to audiocpp_server are discoverable on POSIX.
     const binDir = path.dirname(bin);
