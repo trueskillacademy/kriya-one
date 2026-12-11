@@ -703,6 +703,8 @@ main() {
       --exclude='./typescript' \
       --exclude='./@types' \
       -cf - . | tar -C "$app_root/node_modules" -xf -
+    # Drop .bin links left dangling by the excluded packages (tsc, tsserver) so codesign --verify --deep --strict is clean.
+    [ ! -d "$app_root/node_modules/.bin" ] || find "$app_root/node_modules/.bin" -type l ! -exec test -e {} \; -delete
   fi
 
   if [ "$BUNDLE_NODE" = 1 ]; then
