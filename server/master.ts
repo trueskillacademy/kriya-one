@@ -14,7 +14,7 @@ import { hostWorkersReference, hostWorkersSection } from './hostworkers.ts';
 import { drain, formatInbox, inboxEvents, requeue, turnEvents, turnOrigin } from './inbox.ts';
 import { agentHarnessLabel, harnessInfo, newHarnessSession } from './harness.ts';
 import { instructionFile } from './instructions.ts';
-import { localLlm } from './local.ts';
+import { LocalSession, localLlm } from './local.ts';
 import { agyRunEffort } from './agyproto.ts';
 import { helpSection } from './help.ts';
 import { localModelsSection } from './onemodels.ts';
@@ -43,8 +43,23 @@ import { jailStatus, reapSession } from './jail.ts';
 // Claude Code by default, Claude Code on a local model (local), Codex, or Antigravity (agy). Its inbox is drained into one prompt per
 // turn; the final text of the turn is its reply in the chat.
 
-export const masterHarness = config.masterHarness;
-export const masterSession = newHarnessSession(masterHarness, 'master', config.masterLlmService);
+export let masterHarness = config.masterHarness;
+export let masterSession = newHarnessSession(masterHarness, 'master', config.masterLlmService);
+
+/**
+ * Synchronously align `masterHarness` and `masterSession` with `config` (e.g. after `one.init()` or native
+ * `/api/one/setup/finish` applies `.one/one.json`'s saved engine before the master starts).
+ */
+export function syncMasterConfig(): boolean {
+  const wantHarness = config.masterHarness;
+  const wantService = wantHarness === 'local' ? config.masterLlmService : '';
+  const curService = masterSession instanceof LocalSession ? masterSession.service : '';
+  if (masterHarness === wantHarness && curService === wantService) return false;
+  masterHarness = wantHarness;
+  masterSession = newHarnessSession(masterHarness, 'master', wantService);
+  warm = false;
+  return true;
+}
 
 /** The model setting (Settings → agent → model) and the user's switch over it (item 76, modelswitch.ts). */
 const claudeModel = () => modelSwitch.current({ model: config.masterModel, effort: config.masterEffort });
@@ -524,6 +539,7 @@ function writeReferenceFiles() {
 }
 
 export function writeMasterFiles() {
+  syncMasterConfig();
   // workflows/ is no longer made: its old files become skills (skills.ts, once per start) and nothing new goes there.
   for (const d of [paths.master, paths.memory, path.join(paths.master, 'drafts'), paths.userTools, paths.workspaces, paths.uploads, paths.public]) fs.mkdirSync(d, { recursive: true });
   // skills/: the bundled skills and the migration of old workflows (once), then the plugin folder Claude Code loads.
@@ -1006,6 +1022,7 @@ export function switchHarness(): boolean {
 }
 
 export function startMaster() {
+  syncMasterConfig();
   if (switchHarness()) console.log(`master: runs on ${agentHarnessLabel(masterHarness, masterModel())} now; a new conversation carries the last messages over`);
   writeMasterFiles();
   inboxEvents.on('item', kickMaster);

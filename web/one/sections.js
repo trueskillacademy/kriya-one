@@ -21,7 +21,7 @@ import { jailCard, jailState, passwordChange, secretsCard } from './cards/securi
 import { localModelsCard, servicesCard } from './cards/services.js';
 import { skillsCard } from './cards/skills.js';
 import { telegramCard } from './cards/telegram.js';
-import { deferredCard, sharesCard, systemCard } from './cards/system.js';
+import { deferredCard, logsCard, sharesCard, systemCard } from './cards/system.js';
 import { otpCard, vaultCard } from './cards/vault.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
@@ -148,10 +148,11 @@ export const SECTIONS = [
     ],
   },
   {
-    id: 'system', icon: 'settings', name: 'System', summary: 'The version and updates, and the folders shared from this machine.',
+    id: 'system', icon: 'settings', name: 'System', summary: 'Version, restart, backend console logs, and shared folders.',
     hint: () => `Kriya One ${S.oneVersion ?? ''} · ${plural(S.shares ?? 0, 'shared folder')}`,
     cards: [
-      { key: 'version', title: 'Version and updates', words: 'version update updates upgrade check new release changelog kriya-one command rollback about', make: systemCard },
+      { key: 'version', title: 'Version and updates', words: 'version update updates upgrade check new release changelog kriya-one command rollback about restart reboot', make: systemCard },
+      { key: 'logs', title: 'Backend console', words: 'logs log console stdout stderr output debug errors backend server server.log tail', make: logsCard },
       { key: 'shares', title: 'Shared folders', words: 'shared folders share mount documents read-only ro rw add folder kriya-one config add-share', make: sharesCard },
     ],
   },

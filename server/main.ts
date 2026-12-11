@@ -128,16 +128,66 @@ server.listen(config.port, config.host, () => {
   one.onSignedIn(() => one.setupDone() && void restartMaster().catch((e) => console.error(`kriya-one: master restart: ${(e as Error).message}`)));
 });
 
-function shutdown() {
+function cleanupBeforeExit() {
   // Agent sessions keep running in tmux; the next start re-attaches to them.
   store.flush();
   jobs.stop();
   voiceHost.stopSync();
   stopAllApps();
   stopCanary();
+}
+
+function closeHttpServers(done: () => void) {
+  let left = canvasServer ? 2 : 1;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(t);
+    done();
+  };
+  const onClosed = () => {
+    if (--left <= 0) finish();
+  };
+  const t = setTimeout(finish, 2000);
+  t.unref?.();
+  try {
+    server.close(onClosed);
+    server.closeAllConnections?.();
+  } catch {
+    onClosed();
+  }
+  if (canvasServer) {
+    try {
+      canvasServer.close(onClosed);
+      canvasServer.closeAllConnections?.();
+    } catch {
+      onClosed();
+    }
+  }
+}
+
+function shutdown() {
+  cleanupBeforeExit();
   server.close();
   canvasServer?.close();
   process.exit(0);
 }
+
+one.registerRestartHandler((mode) => {
+  cleanupBeforeExit();
+  closeHttpServers(() => {
+    if (mode === 'launchd' || mode === 'systemd') {
+      // Non-zero exit tells launchd (KeepAlive: SuccessfulExit=false) and systemd (Restart=on-failure) to relaunch.
+      process.exit(75);
+    } else if (mode === 'respawn') {
+      one.respawnDetachedSelf();
+      process.exit(0);
+    } else {
+      process.exit(0);
+    }
+  });
+});
+
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -107,8 +107,17 @@ export function copyBtn(text, label = 'Copy') {
 /** "Saved. Kriya One restarts…", the restart itself (unless call is false), then the page again (or `to`) once it is back. */
 export function restartNotice($m, text = 'Saved. Kriya One restarts to let the new address through its firewall…', to = null, call = true) {
   say($m, text, 'ok');
-  if (call) api('/api/one/restart', {}).catch(() => {});
   const wait = async () => {
+    if (call) {
+      try {
+        await api('/api/one/restart', {});
+      } catch (err) {
+        if (!(err instanceof TypeError)) {
+          say($m, err.message, 'err');
+          return;
+        }
+      }
+    }
     for (let i = 0; i < 120; i++) {
       await new Promise((r) => setTimeout(r, 1500));
       try {
@@ -117,9 +126,15 @@ export function restartNotice($m, text = 'Saved. Kriya One restarts to let the n
         // still restarting
       }
     }
-    say($m, 'Kriya One did not come back: check docker ps / docker logs kriya-one.', 'err');
+    say(
+      $m,
+      S?.runtime === 'native'
+        ? 'Kriya did not come back: check Settings → System → Backend console or ~/Kriya/assistant/logs/server.log.'
+        : 'Kriya One did not come back: check docker ps / docker logs kriya-one.',
+      'err',
+    );
   };
-  wait();
+  void wait();
 }
 
 /** Is this the installed app's window (not a browser tab)? */

@@ -1007,3 +1007,117 @@ test('POST /api/one/open-external allowlist, OS browser launcher commands, and c
   const blocked = await api('/api/one/open-external', { url: testUrl });
   assert.equal(blocked.status, 409, `container mode must reject /api/one/open-external: ${JSON.stringify(blocked.body)}`);
 });
+
+test('Bug 3 + Additions 4 & 5: applySavedEngineToRuntime, detectRestartMode, native restartSelf, and GET /api/one/logs redaction + tailing', async () => {
+  const {
+    applySavedEngineToRuntime,
+    canRestart,
+    detectRestartMode,
+    readBackendLogs,
+    registerRestartHandler,
+    restartSelf,
+    runningEngine,
+    scrubLogLine,
+  } = await import('../server/one.ts');
+  const { config } = await import('../server/config.ts');
+
+  // 1) applySavedEngineToRuntime updates live config & runningEngine() for agy, codex, local, and claude
+  const orig = {
+    masterHarness: config.masterHarness,
+    masterModel: config.masterModel,
+    masterHarnessModel: config.masterHarnessModel,
+    masterEffort: config.masterEffort,
+    masterLlmService: config.masterLlmService,
+  };
+  try {
+    applySavedEngineToRuntime({ id: 'agy', model: 'Gemini 4 Carbon (Medium)', effort: 'high' });
+    assert.equal(config.masterHarness, 'agy');
+    assert.equal(config.masterHarnessModel, 'Gemini 4 Carbon (Medium)');
+    assert.equal(config.masterEffort, 'high');
+    assert.deepEqual(runningEngine(), { id: 'agy', model: 'Gemini 4 Carbon (Medium)', effort: 'high' });
+
+    applySavedEngineToRuntime({ id: 'local', model: 'qwen3:30b', effort: 'low', service: 'llm' });
+    assert.equal(config.masterHarness, 'local');
+    assert.equal(config.masterLlmService, 'llm');
+    assert.deepEqual(runningEngine(), { id: 'local', model: 'qwen3:30b', effort: 'low', service: 'llm' });
+
+    applySavedEngineToRuntime({ id: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' });
+    assert.equal(config.masterHarness, 'claude');
+    assert.equal(config.masterModel, 'claude-sonnet-5-5');
+    assert.deepEqual(runningEngine(), { id: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' });
+  } finally {
+    Object.assign(config, orig);
+  }
+
+  // 2) detectRestartMode covers container, macOS launchd, Linux systemd, and Windows/unsupervised respawn
+  assert.equal(detectRestartMode({ KRIYA_ONE_CONTAINER: '1' }, 'linux', 1), 'container');
+  assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native', XPC_SERVICE_NAME: 'in.getkriya.one.assistant' }, 'darwin', 500), 'launchd');
+  assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native' }, 'darwin', 1), 'launchd');
+  assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native', INVOCATION_ID: 'abc123' }, 'linux', 1), 'systemd');
+  assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native' }, 'win32', 4242), 'respawn');
+  assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native' }, 'linux', 4242), 'respawn');
+
+  // 3) Native canRestart() + restartSelf() dispatches cleanly to registered handler
+  const keepRuntime = process.env.KRIYA_RUNTIME;
+  const keepContainer = process.env.KRIYA_ONE_CONTAINER;
+  try {
+    delete process.env.KRIYA_ONE_CONTAINER;
+    process.env.KRIYA_RUNTIME = 'native';
+    assert.equal(canRestart(), true, 'KRIYA_RUNTIME=native enables canRestart()');
+    const seen: Array<{ mode: string; why: string }> = [];
+    registerRestartHandler((mode, why) => seen.push({ mode, why }));
+    restartSelf('unit-test');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.why, 'unit-test');
+    assert.ok(['launchd', 'systemd', 'respawn'].includes(seen[0]!.mode));
+  } finally {
+    registerRestartHandler(null);
+    if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
+    else process.env.KRIYA_RUNTIME = keepRuntime;
+    if (keepContainer === undefined) delete process.env.KRIYA_ONE_CONTAINER;
+    else process.env.KRIYA_ONE_CONTAINER = keepContainer;
+  }
+
+  // 4) scrubLogLine + readBackendLogs redacts secrets and tails files/ring buffers safely
+  const dirty = [
+    'kriya-one: first-run setup code: ABCD-EFGH  (open http://127.0.0.1:8810/setup?code=ABCD-EFGH)',
+    'Authorization: Bearer super_secret_token_9876543210',
+    'Set-Cookie: kriya_one_auth_8810=cookieSecretValue123; HttpOnly',
+    'x-upa-panel: panelSecretTokenXYZ',
+    'UPA_PASSWORD=my-secret-pw OPENAI_API_KEY=sk-proj-1234567890abcdef1234567890',
+    'ghp_1234567890abcdef1234567890abcdef1234',
+  ];
+  for (const line of dirty) {
+    const clean = scrubLogLine(line);
+    assert.doesNotMatch(clean, /ABCD-EFGH|super_secret_token|cookieSecretValue123|panelSecretTokenXYZ|my-secret-pw|sk-proj-|ghp_123456/);
+    assert.match(clean, /\[REDACTED\]/);
+  }
+
+  const logDir = path.join(ROOT, 'test-native-logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(logDir, 'server.log'),
+    'line-1\nline-2\nkriya-one: first-run setup code: WXYZ-1234\nline-4\n',
+  );
+  fs.writeFileSync(path.join(logDir, 'server.err.log'), 'warn: Bearer topsecretbearer99999\n');
+  const tailed = readBackendLogs({ lines: 10, logDir, runtime: 'native' });
+  assert.equal(tailed.ok, true);
+  assert.equal(tailed.runtime, 'native');
+  assert.equal(tailed.logPath, path.join(logDir, 'server.log'));
+  assert.equal(tailed.lines.length, 4);
+  assert.doesNotMatch(tailed.lines.join('\n'), /WXYZ-1234/);
+  assert.match(tailed.lines[2]!, /\[REDACTED\]/);
+  assert.doesNotMatch(tailed.errLines.join('\n'), /topsecretbearer99999/);
+  assert.match(tailed.errLines[0]!, /\[REDACTED\]/);
+
+  // 5) Live HTTP GET /api/one/logs requires auth and returns redacted logs
+  const unauth = await fetch(`${BASE}/api/one/logs`);
+  assert.equal(unauth.status, 401);
+  const logsRes = await api('/api/one/logs?lines=50');
+  assert.equal(logsRes.status, 200);
+  assert.equal(logsRes.body.ok, true);
+  assert.ok(Array.isArray(logsRes.body.lines));
+  assert.ok(Array.isArray(logsRes.body.errLines));
+  assert.equal(typeof logsRes.body.updatedAt, 'string');
+});

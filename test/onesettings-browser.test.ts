@@ -46,7 +46,7 @@ const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'coac
 // (0.4.14 GX: Code graph savings, in Assistant after Engines.)
 // (0.4.17 DEVTERM: Developer terminal, in Code & files after VS Code.)
 // Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts', 'Firebase / Google Cloud': 'accounts', 'AI engines on your machines': 'accounts' };
+const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Backend console': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts', 'Firebase / Google Cloud': 'accounts', 'AI engines on your machines': 'accounts' };
 
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>

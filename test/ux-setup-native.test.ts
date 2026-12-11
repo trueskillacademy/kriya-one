@@ -297,17 +297,41 @@ describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargo
   const procs: Array<{ proc: ChildProcess | null; socket: string }> = [];
   let browser: Browser | null = null;
 
-  async function bootNativeServer(opts: { name: string; fakeClaudeSignedIn?: boolean; fakeClaudeLoginFlow?: boolean }) {
+  async function bootNativeServer(opts: {
+    name: string;
+    fakeClaudeSignedIn?: boolean;
+    fakeClaudeLoginFlow?: boolean;
+    fakeAgySignedIn?: boolean;
+    savedEngine?: { id: 'claude' | 'codex' | 'agy' | 'local'; model: string; effort: string };
+    seedLogs?: { out?: string; err?: string };
+  }) {
     const port = await freePort(2);
     const instDir = path.join(ROOT, opts.name);
     const homeDir = path.join(instDir, 'home');
     const agentDir = path.join(instDir, 'agent');
+    const logsDir = path.join(instDir, 'logs');
     const claudeDir = path.join(homeDir, '.claude');
     const localBin = path.join(homeDir, '.local', 'bin');
     const socket = `upa-ux-setup-${port}`;
     fs.mkdirSync(agentDir, { recursive: true });
     fs.mkdirSync(localBin, { recursive: true });
     fs.mkdirSync(claudeDir, { recursive: true });
+
+    if (opts.seedLogs) {
+      fs.mkdirSync(logsDir, { recursive: true });
+      if (opts.seedLogs.out !== undefined) fs.writeFileSync(path.join(logsDir, 'server.log'), opts.seedLogs.out);
+      if (opts.seedLogs.err !== undefined) fs.writeFileSync(path.join(logsDir, 'server.err.log'), opts.seedLogs.err);
+    }
+
+    if (opts.savedEngine) {
+      const oneDir = path.join(agentDir, '.one');
+      fs.mkdirSync(oneDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(
+        path.join(oneDir, 'one.json'),
+        JSON.stringify({ setupDone: true, engine: opts.savedEngine }),
+        { mode: 0o600 },
+      );
+    }
 
     if (opts.fakeClaudeSignedIn) {
       fs.writeFileSync(path.join(localBin, 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', { mode: 0o755 });
@@ -330,8 +354,14 @@ exit 1
       );
     }
 
-    const fakeAgy = path.join(instDir, 'fake-agy.sh');
-    fs.writeFileSync(fakeAgy, '#!/bin/sh\necho "not signed in"\nexit 1\n', { mode: 0o755 });
+    const fakeAgy = path.join(localBin, 'agy');
+    fs.writeFileSync(
+      fakeAgy,
+      opts.fakeAgySignedIn
+        ? '#!/bin/sh\nif [ "$1" = "models" ]; then echo "Gemini 4 Carbon (Medium)"; exit 0; fi\necho "1.5.16"\n'
+        : '#!/bin/sh\necho "not signed in"\nexit 1\n',
+      { mode: 0o755 },
+    );
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -354,7 +384,7 @@ exit 1
       UPA_AGY_HOME: path.join(instDir, 'agyhome'),
       CODEX_HOME: path.join(instDir, 'codexhome'),
       PATH:
-        opts.fakeClaudeSignedIn || opts.fakeClaudeLoginFlow
+        opts.fakeClaudeSignedIn || opts.fakeClaudeLoginFlow || opts.fakeAgySignedIn
           ? `${localBin}:${process.env.PATH || '/usr/bin:/bin'}`
           : `${path.dirname(process.execPath)}:/usr/bin:/bin`,
     };
@@ -596,5 +626,99 @@ exit 1
 
     assert.deepEqual(consoleErrors, [], '0 page errors');
     await ctx.close();
+  });
+
+  test('Bug 3 + Additions 4 & 5: native setup with Antigravity boots directly onto agy, saved .one/one.json engine boots on agy, and Settings → System shows Restart Kriya + scrubbed Backend console', { skip: skipBrowser, timeout: 90_000 }, async () => {
+    // Part A: Fresh native setup detects Antigravity, finishes directly onto agy (runningEngine === 'agy', NO Claude Code!)
+    const srv = await bootNativeServer({
+      name: 'agy-setup',
+      fakeAgySignedIn: true,
+      seedLogs: {
+        out: 'kriya-one: native server booted\nkriya-one: first-run setup code: ZZZZ-9999\n',
+        err: 'warn: Authorization: Bearer secret_native_token_123456\n',
+      },
+    });
+    const { chromium } = await import('playwright-core');
+    browser ??= await chromium.launch({ executablePath: CHROME });
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 860 }, colorScheme: 'light' });
+    const page = await ctx.newPage();
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (e) => consoleErrors.push(e.message));
+
+    let panelToken = '';
+    page.on('response', async (r) => {
+      if (new URL(r.url()).pathname === '/setup' && r.status() === 200) {
+        const html = await r.text().catch(() => '');
+        const m = html.match(/<meta name="upa-panel" content="([^"]+)"/);
+        if (m?.[1]) panelToken = m[1];
+      }
+    });
+
+    await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-native-setup="password"]');
+    await page.fill('input[name="password"]', 'my-simple-pass-123');
+    await page.fill('input[name="password2"]', 'my-simple-pass-123');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('[data-native-detected]');
+    assert.equal(await page.locator('[data-detected-provider="agy"]').count(), 1, 'Antigravity auto-detected');
+
+    // Click "Start using Kriya" -> setup/finish applies agy immediately before readyHooks
+    await page.click('[data-act="native-finish"]');
+    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForSelector('#input');
+
+    const statusAfter = await page.evaluate(async () => (await fetch('/api/one/status')).json());
+    assert.equal(statusAfter.engine, 'agy', 'native setup/finish immediately runs on Antigravity, not Claude Code');
+    const stateAfter = await page.evaluate(async () => (await fetch('/api/one/state')).json());
+    assert.equal(stateAfter.engine.running.id, 'agy');
+    assert.equal(stateAfter.engine.chosen.id, 'agy');
+    assert.equal(stateAfter.engine.restart, false);
+
+    // Switching engine via POST /api/one/engine in native mode reports canRestart: true
+    await page.goto(`${srv.base}/setup#settings/system/version`, { waitUntil: 'networkidle' });
+    const switchRes = await page.evaluate(async (token) => {
+      const r = await fetch('/api/one/engine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-upa-panel': token },
+        body: JSON.stringify({ id: 'claude', model: '', effort: 'medium' }),
+      });
+      return r.json();
+    }, panelToken);
+    assert.equal(switchRes.restart, true);
+    assert.equal(switchRes.canRestart, true, 'native setEngine reports canRestart: true');
+
+    // Settings → System shows explicit "Restart Kriya" button + live scrubbed "Backend console" viewer
+    await page.waitForSelector('[data-act="restart-kriya"]');
+    await page.waitForSelector('[data-logs-card]');
+    await page.waitForFunction(() => (document.querySelector('[data-logs="out"]')?.textContent ?? '').includes('native server booted'));
+    const outText = await page.textContent('[data-logs="out"]');
+    const errText = await page.textContent('[data-logs="err"]');
+    assert.match(outText ?? '', /native server booted/);
+    assert.doesNotMatch(outText ?? '', /ZZZZ-9999/, 'setup code scrubbed from Backend console');
+    assert.match(outText ?? '', /\[REDACTED\]/);
+    assert.doesNotMatch(errText ?? '', /secret_native_token_123456/, 'Bearer token scrubbed from stderr log');
+    assert.match(errText ?? '', /\[REDACTED\]/);
+
+    // Clicking "Restart Kriya" invokes POST /api/one/restart cleanly (intercepted so test server stays up)
+    let restartCalled = false;
+    await page.route('**/api/one/restart', async (route) => {
+      restartCalled = true;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, runtime: 'native' }) });
+    });
+    await page.click('[data-act="restart-kriya"]');
+    await page.waitForTimeout(250);
+    assert.equal(restartCalled, true, 'Restart Kriya button calls POST /api/one/restart');
+
+    assert.deepEqual(consoleErrors, [], '0 page errors');
+    await ctx.close();
+
+    // Part B: Fresh native process booting with saved .one/one.json engine={id:'agy'} boots directly onto agy!
+    const srvReboot = await bootNativeServer({
+      name: 'agy-reboot',
+      fakeAgySignedIn: true,
+      savedEngine: { id: 'agy', model: '', effort: 'high' },
+    });
+    const rebootStatus = (await (await fetch(`${srvReboot.base}/api/one/status`)).json()) as any;
+    assert.equal(rebootStatus.engine, 'agy', 'fresh native boot loads saved agy engine from .one/one.json');
   });
 });

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -450,6 +450,11 @@ export function init() {
   // EN1: open-source engines (a harness × a model of Models & services), Settings → Engines → Open source.
   ossEngines.init({ read: readOwn, write: writeOwn });
   applyVoice();
+  captureConsoleLogs();
+  // Bug 3: In Kriya Native, apply .one/one.json's saved engine + resolved CLI binaries before master starts.
+  if (isNativeRuntime()) {
+    applySavedEngineToRuntime(st.engine);
+  }
   // UX-SETUP1: On fresh native boot, kick off quiet, idempotent background native voice bootstrap (never blocks boot or chat).
   if (isNativeRuntime() && process.env.UPA_NO_AGENTS !== '1' && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
     setTimeout(() => void triggerAutoSetupNativeVoice(), 1500).unref();
@@ -459,9 +464,13 @@ export function init() {
   void migrateVocab().catch((e) => console.error(`kriya-one: vocabulary: ${(e as Error).message}`));
   void applyPreset();
   // A setup brought back (recoverMovedAside) after config.ts read the engine: start again on the one it chose, once.
-  if (recovered && st.setupDone && engineRestart() && inContainer()) {
-    console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
-    setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500).unref();
+  if (recovered && st.setupDone && engineRestart()) {
+    if (isNativeRuntime()) {
+      applySavedEngineToRuntime(st.engine);
+    } else if (inContainer()) {
+      console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
+      setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500).unref();
+    }
   }
   if (!st.password) {
     const given = (process.env.KRIYA_ONE_SETUP_CODE ?? '').trim().toUpperCase();
@@ -1161,6 +1170,37 @@ export function checkEngine(b: { id?: unknown; model?: unknown; effort?: unknown
   return { id: b.id, model, effort };
 }
 
+/**
+ * Apply a saved engine choice from `.one/one.json` to the live `config` (and resolved native CLI binary paths).
+ * Called at native boot (`one.init()`) and right before `readyHooks` in `POST /api/one/setup/finish` so the master
+ * immediately launches on the chosen engine (`agy`, `codex`, `claude`, `local`) without staying stuck on Claude Code.
+ */
+export function applySavedEngineToRuntime(engine: Engine | null = st?.engine ?? null): Engine {
+  const chosen = engine ?? { id: 'claude', model: '', effort: 'medium' };
+  config.masterHarness = chosen.id;
+  config.masterEffort = chosen.effort || 'medium';
+  if (chosen.id === 'claude') {
+    config.masterModel = chosen.model || (process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5');
+    config.masterHarnessModel = '';
+    config.masterLlmService = '';
+  } else if (chosen.id === 'local') {
+    config.masterHarnessModel = chosen.model || '';
+    config.masterLlmService = chosen.service || '';
+  } else {
+    config.masterHarnessModel = chosen.model || '';
+    config.masterLlmService = '';
+  }
+  if (isNativeRuntime()) {
+    const resolvedAgy = engineInstall.resolveBin('agy');
+    if (resolvedAgy && !config.agyBin.includes('/') && !config.agyBin.includes('\\')) config.agyBin = resolvedAgy;
+    const resolvedClaude = engineInstall.resolveBin('claude');
+    if (resolvedClaude && !config.claudeBin.includes('/') && !config.claudeBin.includes('\\')) config.claudeBin = resolvedClaude;
+    const resolvedCodex = engineInstall.resolveBin('codex');
+    if (resolvedCodex && !config.codexBin.includes('/') && !config.codexBin.includes('\\')) config.codexBin = resolvedCodex;
+  }
+  return runningEngine();
+}
+
 function setEngine(b: { id?: unknown; model?: unknown; effort?: unknown; service?: unknown }) {
   const s = state();
   s.engine = checkEngine(b);
@@ -1169,8 +1209,8 @@ function setEngine(b: { id?: unknown; model?: unknown; effort?: unknown; service
   const cliId = engineInstall.cliFor(s.engine.id);
   if (cliId && engineInstall.enabled() && engineInstall.status(cliId).state === 'missing') void engineInstall.install(cliId, `${engines.LABEL[s.engine.id]} picked`);
   oneModels.setMaster(s.engine.id === 'local' ? { service: s.engine.service!, model: s.engine.model } : null);
-  // Before setup is finished the master isn't running: Finish restarts onto the engine when it must.
-  return { engine: s.engine, restart: s.setupDone && engineRestart(), canRestart: inContainer() };
+  // Before setup is finished the master isn't running: Finish applies it (native) or restarts onto it (container).
+  return { engine: s.engine, restart: s.setupDone && engineRestart(), canRestart: canRestart() };
 }
 
 // ---------------------------------------------------------------- a Local model, right in the Engine step
@@ -1295,7 +1335,7 @@ export async function headerView() {
     engine: { id: running.id, label: engines.LABEL[running.id], model: running.model || null, effort: running.id === 'agy' ? agyRunEffort(running.model, running.effort) : running.effort || 'medium', ...(running.service ? { service: running.service } : {}) },
     chosen: chosenEngine(),
     restart: engineRestart(),
-    canRestart: inContainer(),
+    canRestart: canRestart(),
     models: agy ? agy.models : engineModels(running.id),
     usage: agy?.usage ?? null,
     usageWhy: agy ? agy.usageWhy : `${engines.LABEL[running.id]}: its usage shows in the chat bar when it reports one (the header's quota is Antigravity's)`,
@@ -1541,15 +1581,205 @@ async function view() {
   };
 }
 
+// ---------------------------------------------------------------- backend console logs (GET /api/one/logs)
+
+const LOG_RING_MAX = 400;
+const LOG_FILE_TAIL_BYTES = 256 * 1024;
+const stdoutRing: string[] = [];
+const stderrRing: string[] = [];
+let stdoutCarry = '';
+let stderrCarry = '';
+let consoleCaptured = false;
+
+function pushRing(ring: string[], carryRef: 'out' | 'err', chunk: string) {
+  const prev = carryRef === 'out' ? stdoutCarry : stderrCarry;
+  const combined = (prev + chunk).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const parts = combined.split('\n');
+  const tail = parts.pop() ?? '';
+  if (carryRef === 'out') stdoutCarry = tail.slice(-2000);
+  else stderrCarry = tail.slice(-2000);
+  for (const raw of parts) {
+    ring.push(raw.slice(0, 2000));
+    if (ring.length > LOG_RING_MAX) ring.shift();
+  }
+}
+
+/** Tap process.stdout / process.stderr into a bounded 400-line ring buffer (idempotent, non-intrusive). */
+export function captureConsoleLogs(): void {
+  if (consoleCaptured) return;
+  consoleCaptured = true;
+  const wrap = (stream: NodeJS.WriteStream, ring: string[], kind: 'out' | 'err') => {
+    const orig = stream.write.bind(stream) as (...a: any[]) => boolean;
+    stream.write = ((chunk: any, ...rest: any[]) => {
+      try {
+        const text = typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk ?? '');
+        if (text) pushRing(ring, kind, text);
+      } catch {
+        // never break stdout/stderr logging
+      }
+      return orig(chunk, ...rest);
+    }) as typeof stream.write;
+  };
+  wrap(process.stdout, stdoutRing, 'out');
+  wrap(process.stderr, stderrRing, 'err');
+}
+
+/** Scrub setup codes, tokens, cookies, passwords, and API keys from a backend console line before returning to UI. */
+export function scrubLogLine(line: string, extraSecrets: string[] = []): string {
+  let out = String(line ?? '');
+  for (const s of extraSecrets) {
+    if (s && s.length >= 6) out = out.split(s).join('[REDACTED]');
+  }
+  out = out
+    .replace(/(first-run setup code:\s*)[A-Z0-9]{4}-[A-Z0-9]{4}/gi, '$1[REDACTED]')
+    .replace(/([?&]code=)[A-Za-z0-9._~%+-]+/gi, '$1[REDACTED]')
+    .replace(/((?:authorization\s*[:=]\s*)?bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(/((?:set-cookie\s*:\s*[^=]+=|kriya_one_auth(?:_\d+)?=|kriya_auth=|x-upa-panel\s*[:=]\s*))([^\s;,"']+)/gi, '$1[REDACTED]')
+    .replace(/\b((?:upa_password|upa_token|anthropic_api_key|anthropic_auth_token|openai_api_key|claude_code_oauth_token|password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,&;]+)/gi, '$1[REDACTED]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED]');
+  return out;
+}
+
+/** Native instance log directory (`KRIYA_LOG_DIR`, else `~/Kriya/<name>/logs` beside `paths.home`). */
+export function resolveNativeLogDir(homeDir = paths.home, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.KRIYA_LOG_DIR?.trim()) return path.resolve(env.KRIYA_LOG_DIR.trim());
+  return path.join(path.dirname(homeDir), 'logs');
+}
+
+function readTailLines(filePath: string, limit: number): string[] | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return null;
+    if (stat.size === 0) return [];
+    const start = Math.max(0, stat.size - LOG_FILE_TAIL_BYTES);
+    const len = stat.size - start;
+    const buf = Buffer.alloc(len);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      fs.readSync(fd, buf, 0, len, start);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const raw = buf.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = raw.split('\n');
+    // Drop leading partial line if we seeked mid-file, and trailing empty string from final newline.
+    if (start > 0 && lines.length > 1) lines.shift();
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    return lines.slice(-limit);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tail the backend console logs (scrubbed): reads `~/Kriya/<name>/logs/server.log` + `server.err.log` in native mode
+ * when present, falling back to the bounded in-memory stdout/stderr ring buffer (container / dev / test mode).
+ */
+export function readBackendLogs(opts: {
+  lines?: number;
+  logDir?: string;
+  runtime?: 'native' | 'container';
+  ringOut?: string[];
+  ringErr?: string[];
+} = {}) {
+  const limit = Math.max(10, Math.min(LOG_RING_MAX, Math.floor(Number(opts.lines) || 200)));
+  const runtime = opts.runtime ?? (isNativeRuntime() ? 'native' : 'container');
+  const logDir = opts.logDir ?? (runtime === 'native' ? resolveNativeLogDir() : '');
+  const outPath = logDir ? path.join(logDir, 'server.log') : '';
+  const errPath = logDir ? path.join(logDir, 'server.err.log') : '';
+  const fileOut = outPath ? readTailLines(outPath, limit) : null;
+  const fileErr = errPath ? readTailLines(errPath, limit) : null;
+  const memOut = opts.ringOut ?? [...stdoutRing, ...(stdoutCarry ? [stdoutCarry] : [])];
+  const memErr = opts.ringErr ?? [...stderrRing, ...(stderrCarry ? [stderrCarry] : [])];
+  const extraSecrets = setupCode ? [setupCode] : [];
+  const lines = (fileOut !== null && fileOut.length > 0 ? fileOut : memOut.slice(-limit)).map((l) => scrubLogLine(l, extraSecrets));
+  const errLines = (fileErr !== null && fileErr.length > 0 ? fileErr : memErr.slice(-limit)).map((l) => scrubLogLine(l, extraSecrets));
+  return {
+    ok: true as const,
+    runtime,
+    logPath: fileOut !== null ? outPath : null,
+    errLogPath: fileErr !== null ? errPath : null,
+    lines,
+    errLines,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 // ---------------------------------------------------------------- restarts, and the settings Kriya changes itself
 
-/** Can Kriya One restart itself (the container's restart policy brings it back)? */
-export const canRestart = () => inContainer();
-/** Restart now (SIGTERM in a moment; the container comes back). Only in the container. */
+export type RestartMode = 'container' | 'launchd' | 'systemd' | 'respawn';
+
+/**
+ * How this process should restart itself cleanly:
+ * - container: SIGTERM / exit 0 (Docker restart policy brings it back)
+ * - launchd: exit 75 (macOS KeepAlive { SuccessfulExit: false } brings it back)
+ * - systemd: exit 75 (Linux Restart=on-failure brings it back)
+ * - respawn: detached self-respawn after closing sockets (Windows / unsupervised native)
+ */
+export function detectRestartMode(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  ppid: number = process.ppid,
+): RestartMode {
+  if (env.KRIYA_ONE_CONTAINER === '1' && env.KRIYA_RUNTIME !== 'native') return 'container';
+  if (platform === 'linux' && env.INVOCATION_ID) return 'systemd';
+  if (platform === 'darwin' && ((env.XPC_SERVICE_NAME && env.XPC_SERVICE_NAME.startsWith('in.getkriya.one.')) || ppid === 1)) return 'launchd';
+  return 'respawn';
+}
+
+type RestartHandler = (mode: RestartMode, why: string) => void;
+let restartHandler: RestartHandler | null = null;
+
+/** Register the process-level graceful restart executor (server/main.ts wires socket close + flush + exit/respawn). */
+export function registerRestartHandler(fn: RestartHandler | null): void {
+  restartHandler = fn;
+}
+
+/** Can Kriya One restart itself (container restart policy or Kriya Native supervisor/respawn)? */
+export const canRestart = () => inContainer() || isNativeRuntime();
+
+/** Spawn a detached replacement of this Node process (used for Windows / unsupervised native restarts). */
+export function respawnDetachedSelf(): void {
+  let stdio: 'ignore' | ['ignore', number, number] = 'ignore';
+  try {
+    const logDir = resolveNativeLogDir();
+    if (fs.existsSync(logDir)) {
+      const outFd = fs.openSync(path.join(logDir, 'server.log'), 'a');
+      const errFd = fs.openSync(path.join(logDir, 'server.err.log'), 'a');
+      stdio = ['ignore', outFd, errFd];
+    }
+  } catch {
+    stdio = 'ignore';
+  }
+  const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+    cwd: process.cwd(),
+    env: { ...process.env },
+    detached: true,
+    stdio,
+    windowsHide: true,
+  });
+  child.unref();
+}
+
+/** Restart now (container SIGTERM, launchd/systemd exit 75, or detached respawn in unsupervised native mode). */
 export function restartSelf(why: string) {
-  if (!inContainer()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
-  console.log(`kriya-one: restarting ${why}`);
-  setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300).unref();
+  if (!canRestart()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
+  const mode = detectRestartMode();
+  console.log(`kriya-one: restarting ${why} (${mode})`);
+  setTimeout(() => {
+    if (restartHandler) {
+      restartHandler(mode, why);
+      return;
+    }
+    if (mode === 'container') {
+      process.kill(process.pid, 'SIGTERM');
+    } else if (mode === 'launchd' || mode === 'systemd') {
+      process.exit(75);
+    } else {
+      respawnDetachedSelf();
+      process.exit(0);
+    }
+  }, 300).unref();
 }
 
 // Item 8 (onesettingsreg.ts): the engine and the voice mode, which the assistant may change after the user approves.
@@ -1610,7 +1840,7 @@ function cliState() {
     voice: { mode: s.voice.mode, effective: effectiveVoice(), fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), warn: voiceWarnView().warn },
     firewall: { hostPorts: fw.hostPorts, dests: fw.dests, boot: bootFirewall(), network: oneNetwork.mode() },
     restart: fwRestart(),
-    canRestart: inContainer(),
+    canRestart: canRestart(),
   };
 }
 
@@ -1955,11 +2185,16 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (!s.setupDone) {
         s.setupDone = true;
         save();
+        // Bug 3: In Kriya Native, apply the chosen engine directly to runtime config BEFORE readyHooks launch the
+        // master, so the master starts immediately on Antigravity / Codex / Local / Claude with zero restart delay.
+        if (isNativeRuntime()) {
+          applySavedEngineToRuntime(s.engine);
+        }
         // UX-SETUP1: Quietly trigger native voice bootstrap in background on setup completion (non-blocking, idempotent).
         if (isNativeRuntime() && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
           void triggerAutoSetupNativeVoice();
         }
-        // An engine other than the one this server started on: start again on it (the restart policy brings it back).
+        // An engine other than the one this server started on (container mode): restart onto it.
         if (engineRestart() && inContainer()) {
           ctx.json(res, 200, { ok: true, restart: true });
           console.log(`kriya-one: setup finished; restarting onto ${engines.LABEL[chosenEngine().id]}`);
@@ -2100,9 +2335,13 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
+    if (p === '/api/one/logs' && method === 'GET') {
+      const lines = Number(url.searchParams.get('lines') ?? 200);
+      return ctx.json(res, 200, readBackendLogs({ lines })), true;
+    }
     if (p === '/api/one/restart' && method === 'POST') {
-      if (!inContainer()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
-      ctx.json(res, 200, { ok: true });
+      if (!canRestart()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
+      ctx.json(res, 200, { ok: true, runtime: isNativeRuntime() ? 'native' : 'container' });
       restartSelf('to apply the settings');
       return true;
     }
