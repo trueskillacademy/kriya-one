@@ -730,10 +730,9 @@ main() {
     cp -R "$app_dir" "$staging/Kriya One.app"
     ln -s /Applications "$staging/Applications"
     rm -f "$dmg_path"
-    # -nobrowse/-quiet: fully headless, nothing mounts or opens in Finder while building.
+    # -quiet: fully headless, nothing opens in Finder while building.
     hdiutil create \
       -quiet \
-      -nobrowse \
       -volname "Kriya One ${VERSION}" \
       -srcfolder "$staging" \
       -ov \
@@ -748,7 +747,7 @@ main() {
     fi
     note ""
     note "Host OS is ${HOST_OS} (hdiutil requires macOS). To create ${dmg_name} on macOS:"
-    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -nobrowse -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
+    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
     note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
   fi
 }

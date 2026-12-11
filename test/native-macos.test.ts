@@ -719,7 +719,7 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     assert.ok(fs.existsSync(dmgPath), 'unsigned DMG created on Darwin');
     const hdiArgs = fs.readFileSync(hdiLog, 'utf8');
     assert.ok(hdiArgs.includes('-format UDZO'));
-    assert.ok(hdiArgs.includes('-nobrowse'), 'hdiutil stays headless (-nobrowse)');
+    assert.ok(hdiArgs.includes('-quiet'), 'hdiutil stays headless (-quiet)');
   });
 });
 
