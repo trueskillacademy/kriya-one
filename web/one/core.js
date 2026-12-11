@@ -42,7 +42,15 @@ export async function api(path, body, method = body === undefined ? 'GET' : 'POS
   else if (body !== undefined) headers['content-type'] = 'application/json';
   const r = await nativeFetch(path, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), credentials: 'same-origin' });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) location.href = '/login';
+  if (r.status === 401) {
+    let loop = false;
+    try {
+      const k = 'kriya-one-401-at';
+      loop = location.pathname === '/setup' && Date.now() - Number(sessionStorage.getItem(k) || 0) < 5000;
+      if (!loop && location.pathname === '/setup') sessionStorage.setItem(k, String(Date.now()));
+    } catch {}
+    if (!loop) location.href = '/login';
+  }
   // The server no longer knows this page's token (it restarted, or the page is a day old): load the page again for a
   // new one, once; the change is made again after (the note says so).
   if (r.status === 403 && j.code === 'panel-token' && renewToken('Your last change was not saved: make it again.')) await new Promise(() => {});

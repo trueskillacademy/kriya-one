@@ -16,7 +16,7 @@ import { keepTheme } from '../themeprefs.js';
 // The theme: web/kit/theme.js applies the user's pick (else the OS) before first paint; a pick is kept for the user
 // (server/one.ts appearance). The header's ◐ is a quick light / dark flip; every theme is in Settings → Appearance.
 document.getElementById('theme').addEventListener('click', () => flipTheme());
-keepTheme((theme) => api('/api/one/appearance', { theme }));
+keepTheme((theme) => (S ? api('/api/one/appearance', { theme }) : Promise.resolve()));
 /**
  * The ◐ flip (0.4.14): the opposite of what shows. When that is what the OS shows anyway, the pick is cleared and the
  * page follows the OS again (never a pinned copy of the OS's choice); high contrast flips to its other high contrast.
