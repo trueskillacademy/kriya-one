@@ -1,5 +1,8 @@
 // SEC-PATH: first, before anything looks a program up (server/syspath.ts).
 import './syspath.ts';
+// SET2: the console is also kept in memory, for Settings → System & diagnostics → Logs (server/onelogs.ts).
+import { capture as captureConsole, shutdownCode } from './onelogs.ts';
+captureConsole();
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllApps } from './apps.ts';
@@ -137,7 +140,8 @@ function shutdown() {
   stopCanary();
   server.close();
   canvasServer?.close();
-  process.exit(0);
+  // 75 after "Restart Kriya" under a service manager (systemd, launchd): it starts Kriya again (server/onelogs.ts).
+  process.exit(shutdownCode());
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

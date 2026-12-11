@@ -160,7 +160,7 @@ describe('HW-CAP Machines UI & limits API', { skip }, () => {
     await ctx.addCookies([{ name: k, value: v, url: BASE }]);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => pageErrors.push(e.message));
-    await page.goto(`${BASE}/setup#settings/devices`);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
     await page.waitForSelector('#machines li.mc-row');
 
     // Healthy machine has no health badge; stressed machine has critical health badge

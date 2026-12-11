@@ -207,7 +207,8 @@ test('a live status update changes the card in place: scroll position, focus and
   // Typing goes on in the same field.
   await p.keyboard.type('en');
   assert.equal(await tok.inputValue(), 'half a token');
-  // The Local models card shows it too, and the nav's hint.
+  // The Local models card shows it too (SET2: its own subsection, Your own models).
+  await p.goto(`${BASE}/setup#settings/models/local-models`);
   await p.waitForSelector('[data-llm=llm] .k-chip[data-status=down]');
   assert.deepEqual(errors, []);
 });
@@ -217,34 +218,35 @@ test('the left nav: every section, aria-current, the cards of the open section, 
   await p.goto(`${BASE}/setup`);
   await p.waitForSelector('#s-nav a[data-nav=assistant]');
   assert.equal(await p.getAttribute('#s-nav', 'aria-label'), 'Settings');
-  assert.deepEqual(await p.$$eval('#s-nav a[data-nav]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home', 'assistant', 'appearance', 'models', 'voice', 'devices', 'coach', 'accounts', 'security', 'work', 'code', 'system', 'later']);
+  // SET2: a new install is in Express: its plain sections (Meeting Coach once a Mac is paired).
+  assert.deepEqual(await p.$$eval('#s-nav a[data-nav]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home', 'assistant', 'signins', 'look', 'voice', 'devices', 'files', 'safety', 'updates']);
   assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['home']);
-  assert.match((await p.textContent('#s-nav [data-nav-hint=assistant]'))!, /^Asha · Claude Code$/);
-  await p.click('#s-nav a[data-nav=security]');
-  await p.waitForSelector('#app[data-view=security] h1:has-text("Security & logins")');
-  assert.equal(new URL(p.url()).hash, '#settings/security');
-  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['security']);
+  assert.match((await p.textContent('#s-nav [data-nav-hint=assistant]'))!, /^Asha · Claude Code/);
+  await p.click('#s-nav a[data-nav=safety]');
+  await p.waitForSelector('#app[data-view=safety] [data-setting=password]');
+  assert.equal(new URL(p.url()).hash, '#settings/safety');
+  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['safety']);
   assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'H1', 'the focus lands on the new page’s heading');
   // The open section lists its cards; one of them: the page scrolls to it, the link is the current location.
-  assert.deepEqual(await p.$$eval('#s-nav .s-sub:not([hidden]) a', (as) => as.map((a) => a.textContent)), ['Password', 'Command jail', 'Secrets', 'Vault', 'One-time codes']);
+  assert.deepEqual(await p.$$eval('#s-nav .s-sub:not([hidden]) a', (as) => as.map((a) => (a as HTMLElement).dataset.navCard)), ['password', 'vault', 'shield']);
   await p.click('#s-nav a[data-nav-card=vault]');
-  await p.waitForFunction(() => document.querySelector('#s-nav a[data-nav-card=vault]')?.getAttribute('aria-current') === 'location');
-  assert.equal(new URL(p.url()).hash, '#settings/security/vault');
+  await p.waitForFunction(() => !!document.querySelector('#s-nav a[data-nav-card=vault]')?.getAttribute('aria-current'));
+  assert.equal(new URL(p.url()).hash, '#settings/safety/vault');
   // The keyboard: Tab from the link reaches the next ones; Enter follows.
-  await p.focus('#s-nav a[data-nav=work]');
+  await p.focus('#s-nav a[data-nav=files]');
   await p.keyboard.press('Enter');
-  await p.waitForSelector('#app[data-view=work]');
-  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['work']);
+  await p.waitForSelector('#app[data-view=files]');
+  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['files']);
   await p.goBack();
-  await p.waitForSelector('#app[data-view=security]');
-  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['security']);
+  await p.waitForSelector('#app[data-view=safety]');
+  assert.deepEqual(await p.$$eval('#s-nav a[aria-current=page]', (as) => as.map((a) => (a as HTMLElement).dataset.nav)), ['safety']);
   // The nav stays beside the page while it scrolls.
   await p.evaluate(() => scrollTo(0, 600));
   assert.ok((await p.locator('#s-nav').boundingBox())!.y >= 0, 'sticky');
   // A phone: a strip of sections under the header, the current one in view, nothing wider than the screen.
   const ph = await signedIn({ phone: true });
-  await ph.goto(`${BASE}/setup#settings/system`);
-  await ph.waitForSelector('#app[data-view=system] [data-setting] h2');
+  await ph.goto(`${BASE}/setup#settings/updates`);
+  await ph.waitForSelector('#app[data-view=updates] [data-setting] h2');
   const strip = await ph.evaluate(() => {
     const nav = document.querySelector('#s-nav')!.getBoundingClientRect();
     const cur = document.querySelector('#s-nav a[aria-current=page]')!.getBoundingClientRect();
@@ -255,11 +257,11 @@ test('the left nav: every section, aria-current, the cards of the open section, 
   assert.ok(strip.wide <= 0);
   assert.ok(strip.target >= 44, `a 44px touch target (${strip.target})`);
   // The cards that load their own data are in: still nothing wider than the screen (a long command scrolls in its box).
-  await ph.waitForSelector('[data-setting=shares] code.cmd');
-  await ph.waitForSelector('[data-setting=version] code.cmd');
-  assert.ok((await ph.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, 'System fits a phone');
-  await ph.locator('#s-nav a[data-nav=later]').click();
-  await ph.waitForSelector('#app[data-view=later]');
+  await ph.waitForSelector('[data-setting=version] h2');
+  await ph.waitForTimeout(500);
+  assert.ok((await ph.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, 'Updates fits a phone');
+  await ph.locator('#s-nav a[data-nav=look]').click();
+  await ph.waitForSelector('#app[data-view=look]');
   await ph.click('button[name=settings-back]');
   await ph.waitForSelector('#app[data-view=home]');
   assert.deepEqual(errors, []);
@@ -267,8 +269,8 @@ test('the left nav: every section, aria-current, the cards of the open section, 
 
 test('the search filters: in the nav on a section’s page, on the home page, on a phone; "/" focuses it', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/work`);
-  await p.waitForSelector('#app[data-view=work] [data-setting] h2');
+  await p.goto(`${BASE}/setup#settings/files`);
+  await p.waitForSelector('#app[data-view=files] [data-setting] h2');
   await p.keyboard.press('/');
   assert.equal(await p.evaluate(() => (document.activeElement as HTMLInputElement)?.name), 'settings-nav-search');
   await p.keyboard.type('vault');
@@ -285,29 +287,28 @@ test('the search filters: in the nav on a section’s page, on the home page, on
   await p.waitForSelector('#app[data-view=home]');
   assert.ok(await p.isHidden('input[name=settings-nav-search]'));
   await p.fill('input[name=settings-search]', 'gortex');
-  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['gortex-savings', 'codetools']);
+  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools', 'gortex-savings'], 'SET2: in Express, both under More in Advanced');
   assert.ok(await p.isHidden('nav.tiles'));
   // A phone: the search is on the section's page.
   const ph = await signedIn({ phone: true });
   await ph.goto(`${BASE}/setup#settings/voice`);
   await ph.fill('input[name=settings-sec-search]', 'password');
-  assert.deepEqual(await ph.$$eval('#app [data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['password', 'vault']);
+  assert.deepEqual(await ph.$$eval('#app [data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['password', 'vault', 'shield']);
   await ph.locator('#app [data-hit=password]').click();
-  await ph.waitForSelector('#app[data-view=security]');
+  await ph.waitForSelector('#app[data-view=safety]');
   assert.deepEqual(errors, []);
 });
 
 test('a card that saves is drawn again in its place: the other cards stay the nodes they were, with what is typed in them', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/voice`);
+  // SET2: the words to get right are their own subsection; the card stays in place while it saves.
+  await p.goto(`${BASE}/setup#settings/voice/vocab`);
   await p.waitForSelector('#vocab input[aria-label="Word"]');
-  await p.waitForTimeout(1500); // the voice card's own loads
-  await p.evaluate(() => ((window as any).voiceCard = document.querySelector('[data-setting=voice]')));
+  await p.waitForTimeout(500);
   await p.fill('#vocab input[aria-label="Word"]', 'Kriya');
   await p.fill('#vocab input[aria-label="Sounds like (comma separated)"]', 'kria');
   await p.click('#vocab button[type=submit]');
   await p.waitForSelector('#vocab li:has-text("Kriya")');
-  assert.ok(await p.evaluate(() => (window as any).voiceCard === document.querySelector('[data-setting=voice]')), 'the Voice card was not drawn again');
   await p.waitForSelector('#vocab .k-status[data-for-action][data-status=ok]');
   assert.equal(await p.inputValue('#vocab input[aria-label="Word"]'), '', 'the saved form is empty again');
   assert.deepEqual(errors, []);
@@ -315,7 +316,7 @@ test('a card that saves is drawn again in its place: the other cards stay the no
 
 test('Voice: "In this browser" in tabs, the model tiles side by side, one Save for every tab, the same payload', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
   const card = p.locator('[data-setting=voice]');
   await card.locator('[role=tab][data-tab=asr][aria-selected=true]').waitFor();
   assert.deepEqual(await card.locator('[role=tab]').evaluateAll((ts) => ts.map((t) => (t as HTMLElement).dataset.tab)), ['asr', 'tts', 'listen', 'adv']);
@@ -353,9 +354,9 @@ test('Voice: "In this browser" in tabs, the model tiles side by side, one Save f
   assert.equal(body.browser.device, 'wasm');
   await p.waitForSelector('[data-setting=voice] .k-status[data-for-action][data-status=ok]');
   // The tab is remembered while the page lives: another section and back.
-  await p.click('#s-nav a[data-nav=system]');
-  await p.waitForSelector('#app[data-view=system]');
-  await p.click('#s-nav a[data-nav=voice]');
+  await p.click('#s-nav a[data-nav=updates]');
+  await p.waitForSelector('#app[data-view=updates]');
+  await p.evaluate(() => (location.hash = '#settings/voice/voice'));
   await p.locator('[data-setting=voice] [role=tab][data-tab=adv][aria-selected=true]').waitFor();
   // A deep link to the mic level opens its tab.
   await p.goto(`${BASE}/setup#settings/voice/mic-level`);

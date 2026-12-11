@@ -1,15 +1,16 @@
 // Kriya One's Settings shell (web/one.html, web/one/settings.css): the header (brand, chips, the save state, light /
 // dark, full screen), the left nav of sections (a strip on a phone) with its search, the routes in the hash, the home
-// page of categories with its search, and a category's page of cards in groups (web/one/sections.js).
+// page (At a glance, the sections), and a section's page: SET2's two levels, one subsection at a time, full width,
+// with its subsection pills on top; the Express | Advanced switch (web/one/routes.js has both modes' sections).
 import { icon } from '../icons.js';
 import { armOpenFullscreen, fullscreenButton, headerChips } from '../onechrome.js';
 import { voiceWarnChip } from '../voicechip.js';
 import { api, panelCall } from './core.js';
-import { M, S, setM } from './state.js';
+import { M, modeOf, S, setM, setMode } from './state.js';
 import { actingIn, onAction } from './feedback.js';
 import { carried, same, seed, swap } from '../kit/live.js';
-import { $app, appWindow, h } from './ui.js';
-import { cardAt, MOVED, OLD_IDS, SECTIONS } from './sections.js';
+import { $app, advancedBanner, appWindow, h, modeSwitch } from './ui.js';
+import { cardAt, hintOf, MAKERS, resolve, search, sections, switchTarget, titleOf } from './sections.js';
 import { keepTheme } from '../themeprefs.js';
 
 // The theme: web/kit/theme.js applies the user's pick (else the OS) before first paint; a pick is kept for the user
@@ -44,29 +45,32 @@ export function header(v) {
   document.getElementById('help-link').hidden = !v?.setupDone;
 }
 
-// ---------------------------------------------------------------- the settings: routes, home, a category
 
-/** The route in the hash: home, or a category and maybe a card in it. An old #<card> anchor gives that card's place. */
+// ---------------------------------------------------------------- the settings: routes
+
+let current = { home: true }; // the route on the page
+/** The route in the hash, for the mode in force (web/one/routes.js resolve); an older address is rewritten. */
 function route() {
-  const hsh = decodeURIComponent(location.hash.replace(/^#/, ''));
-  const m = hsh.match(/^settings(?:\/([\w-]+))?(?:\/([\w-]+))?$/);
-  if (m) {
-    const sec = SECTIONS.find((x) => x.id === m[1]);
-    // A card merged into another (an older link): the card it is in now, and the address says so.
-    if (sec && m[2] && MOVED[m[2]]) {
-      history.replaceState(history.state, '', `#settings/${sec.id}/${MOVED[m[2]]}`);
-      return { sec, key: MOVED[m[2]] };
-    }
-    return sec ? { sec, key: m[2] ?? null } : { sec: null, key: null };
-  }
-  const at = hsh ? cardAt(OLD_IDS[hsh] ?? hsh) : null;
-  if (at) {
-    const key = OLD_IDS[hsh] ?? hsh;
-    history.replaceState(history.state, '', `#settings/${at.sec.id}/${key}`);
-    return { sec: at.sec, key };
-  }
-  return { sec: null, key: null };
+  const r = resolve(decodeURIComponent(location.hash));
+  if (r.replace) history.replaceState(history.state, '', r.replace);
+  return r;
 }
+
+/**
+ * Switch the mode (the header's switch, the Advanced banner, a "More in Advanced" result): only the view changes. The
+ * page stays on the same subsection when the other mode has it, else the nearest (`to`: a place to go instead).
+ */
+export function pickMode(m, to = null) {
+  if (m === modeOf() && !to) return;
+  const from = current;
+  void setMode(m);
+  const target = to ?? switchTarget(from, m);
+  if (target && target !== location.hash) location.hash = target;
+  else renderSettings();
+}
+
+// A card asks for a switch (At a glance's "Open in Advanced"): cards never import the shell.
+addEventListener('one:mode', (e) => pickMode(e.detail?.mode, e.detail?.to ?? null));
 
 let query = ''; // the home page's search, kept while the page lives
 let shownRoute = '';
@@ -77,49 +81,54 @@ const pageTitle = (sec) => (appWindow() ? sec?.name ?? 'Settings' : sec ? `${sec
 
 // ---------------------------------------------------------------- the search (the home page's, the nav's, a section's on a phone)
 
-const entries = () => SECTIONS.flatMap((sec) => sec.cards.flatMap((c) => [{ sec, key: c.key, title: c.title, words: c.words }, ...(c.also ?? []).map((a) => ({ sec, key: a.key, title: a.title, words: a.words, inside: c.title }))]));
-function matches(q) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const whole = q.toLowerCase().trim();
-  return entries().filter((e) => {
-    const hay = `${e.title} ${e.words} ${e.sec.name} ${e.inside ?? ''}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  }).sort((a, b) => Number(!a.title.toLowerCase().includes(whole)) - Number(!b.title.toLowerCase().includes(whole)));
-}
 /**
  * A search box and its results: typing filters the settings (every card and what is inside it) to the ones that
- * match; Enter opens the first, Esc clears. `onFilter(on)`: what gives way to the results (the tiles, the nav's list).
+ * match; Enter opens the first, Esc clears. In Express the results come in two groups: "In Express", then "More in
+ * Advanced" (a technical word still finds its setting; following one switches to Advanced there).
+ * `onFilter(on)`: what gives way to the results (the tiles, the nav's list).
  */
-function searchBox({ name, value = '', placeholder = 'Search settings, e.g. vault, voice, phone', onQuery = () => {}, onFilter = () => {}, key = false }) {
+function searchBox({ name, value = '', placeholder = 'Search settings, e.g. voice, phone, password', onQuery = () => {}, onFilter = () => {}, key = false }) {
   const $results = h('div', { class: name === 'settings-search' ? 'results' : 's-results', hidden: true });
   const $input = h('input', { type: 'search', name, placeholder, 'aria-label': 'Search settings', autocomplete: 'off', enterkeyhint: 'search', value });
   // How many match, read out as the query changes (the list itself is not a live region: it would be read whole).
   const $count = h('span', { class: 'k-sr', role: 'status' });
+  const hit = (e, more) =>
+    h('li', {}, h('a', { href: e.href, 'data-hit': e.key, ...(more ? { 'data-more': '' } : {}), onclick: more ? (ev) => (ev.preventDefault(), pickMode('advanced', e.href)) : null },
+      h('span', { class: 'tile-ic sm' }, icon(e.sec.icon)),
+      h('span', { class: 'tile-text' }, h('b', {}, e.title), h('span', { class: 'muted small' }, [e.sec.name, e.sub.title !== e.title ? e.sub.title : null, e.inside].filter(Boolean).join(' → '))),
+      more ? h('span', { class: 'adv-tag' }, 'Advanced') : null,
+      h('span', { class: 'tile-go' }, icon('chevron-right'))));
   const show = () => {
     const q = $input.value;
     const on = !!q.trim();
     onFilter(on);
     $results.hidden = !on;
     if (!on) return void ($results.replaceChildren(), ($count.textContent = ''));
-    const found = matches(q);
-    $count.textContent = found.length ? `${found.length} setting${found.length === 1 ? '' : 's'} match` : 'No setting matches';
+    const { here, more } = search(q);
+    const n = here.length + more.length;
+    $count.textContent = n ? `${n} setting${n === 1 ? '' : 's'} match` : 'No setting matches';
+    const express = modeOf() === 'express';
     $results.replaceChildren(
-      found.length
-        ? h('ul', { class: 'list hits', 'aria-label': 'Matching settings' }, found.map((e) => h('li', {}, h('a', { href: `#settings/${e.sec.id}/${e.key}`, 'data-hit': e.key }, h('span', { class: 'tile-ic sm' }, icon(e.sec.icon)), h('span', { class: 'tile-text' }, h('b', {}, e.title), h('span', { class: 'muted small' }, e.inside ? `${e.sec.name} → ${e.inside}` : e.sec.name)), h('span', { class: 'tile-go' }, icon('chevron-right'))))))
-        : h('p', { class: 'muted small' }, `No setting matches “${q.trim()}”.`),
+      ...(n
+        ? [
+            here.length ? h('div', { class: 's-hits-group', 'data-hits': express ? 'express' : 'all' }, express ? h('p', { class: 's-hits-h' }, 'In Express') : null, h('ul', { class: 'list hits', 'aria-label': express ? 'Matching settings in Express' : 'Matching settings' }, here.map((e) => hit(e, false)))) : null,
+            more.length ? h('div', { class: 's-hits-group', 'data-hits': 'advanced' }, h('p', { class: 's-hits-h' }, 'More in Advanced'), h('ul', { class: 'list hits', 'aria-label': 'More matching settings in Advanced' }, more.map((e) => hit(e, true)))) : null,
+          ].filter(Boolean)
+        : [h('p', { class: 'muted small' }, `No setting matches “${q.trim()}”.`)]),
     );
   };
   $input.addEventListener('input', () => (onQuery($input.value), show()));
   $input.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return; // an IME's Enter picks a candidate
     if (e.key === 'Enter') {
-      const first = matches($input.value)[0];
-      if (first) location.hash = `#settings/${first.sec.id}/${first.key}`;
+      const { here, more } = search($input.value);
+      if (here[0]) location.hash = here[0].href;
+      else if (more[0]) pickMode('advanced', more[0].href);
     } else if (e.key === 'Escape') ($input.value = ''), onQuery(''), show();
   });
   show();
   const $label = h('label', { class: 'search' }, icon('search'), $input, key ? h('kbd', { 'aria-hidden': 'true', title: 'Press / to search' }, '/') : null, $count);
-  return { $label, $results, $input, clear: () => (($input.value = ''), show()) };
+  return { $label, $results, $input, clear: () => (($input.value = ''), show()), show };
 }
 // "/" puts the caret in the search that is on the page (not while typing somewhere).
 addEventListener('keydown', (e) => {
@@ -143,31 +152,43 @@ if ($top && $nav && 'ResizeObserver' in window) {
 }
 let navSearch = null;
 let navRoute = null;
+let navBuilt = ''; // the mode and sections the list was made for
+/** An Advanced-only section or subsection wears a small tag in Advanced, so a technical user learns what Express hides. */
+const advOnly = (sec, sub = null) => {
+  if (modeOf() !== 'advanced') return false;
+  const inExpress = sections('express').some((x) => x.id === sec.id);
+  // A section only Advanced has is tagged once (in the nav, on its tile); its own subsections are not.
+  return sub ? inExpress && sub.only === 'advanced' : !inExpress;
+};
 function nav(r) {
   if (!$nav) return;
-  if (!$nav.firstChild) {
+  const secs = sections();
+  const built = `${modeOf()}:${secs.map((s) => `${s.id}=${s.subs.map((x) => x.key).join(',')}`).join(';')}`;
+  if (navBuilt !== built) {
+    navBuilt = built;
     const $list = h('ol', {},
       h('li', {}, h('a', { class: 's-home', href: '#settings', 'data-nav': 'home' }, icon('layout-grid'), h('span', { class: 's-nav-text' }, h('span', {}, 'All settings')))),
-      SECTIONS.map((sec) =>
+      secs.filter((sec) => sec.id !== 'glance').map((sec) =>
         h('li', {},
-          h('a', { href: `#settings/${sec.id}`, 'data-nav': sec.id }, icon(sec.icon), h('span', { class: 's-nav-text' }, h('span', {}, sec.name), h('span', { class: 's-nav-hint', 'data-nav-hint': sec.id }))),
-          sec.cards.length > 1 ? h('ul', { class: 's-sub', hidden: true, 'aria-label': `In ${sec.name}` }, sec.cards.map((c) => h('li', {}, h('a', { href: `#settings/${sec.id}/${c.key}`, 'data-nav-card': c.key }, c.title)))) : null)));
+          h('a', { href: `#settings/${sec.id}`, 'data-nav': sec.id }, icon(sec.icon), h('span', { class: 's-nav-text' }, h('span', {}, sec.name), h('span', { class: 's-nav-hint', 'data-nav-hint': sec.id })), advOnly(sec) ? h('span', { class: 'adv-tag', title: 'Only in Advanced' }, 'Adv') : null),
+          sec.subs.length > 1 ? h('ul', { class: 's-sub', hidden: true, 'aria-label': `In ${sec.name}` }, sec.subs.map((x) => h('li', {}, h('a', { href: `#settings/${sec.id}/${x.key}`, 'data-nav-card': x.key }, x.title)))) : null)));
     navSearch = searchBox({ name: 'settings-nav-search', placeholder: 'Search settings', key: true, onFilter: (on) => ($list.hidden = on) });
     navSearch.$label.classList.add('s-nav-search');
     $nav.replaceChildren(
-      h('div', { class: 's-nav-h', 'aria-hidden': 'true' }, 'settings'),
+      h('div', { class: 's-nav-h', 'aria-hidden': 'true' }, `settings · ${modeOf()}`),
       navSearch.$label, navSearch.$results, $list,
       h('div', { class: 's-nav-foot' }, h('span', { 'data-nav-foot': 'version' }), h('span', {}, location.host)));
   }
   $nav.hidden = false;
   // The home page has its own, bigger search.
-  navSearch.$label.hidden = !r.sec;
+  navSearch.$label.hidden = !!r.home;
   // A followed result (or any other move) leaves the list showing again, with the new page highlighted.
-  const route = r.sec ? `${r.sec.id}/${r.key ?? ''}` : '';
-  if (!r.sec || route !== navRoute) navSearch.clear();
-  navRoute = route;
+  const rt = r.home ? '' : `${r.sec.id}/${r.sub.key}`;
+  if (r.home || rt !== navRoute) navSearch.clear();
+  navRoute = rt;
+  const at = r.home || r.sec.id === 'glance' ? 'home' : r.sec.id;
   for (const a of $nav.querySelectorAll('a[data-nav]')) {
-    const on = a.dataset.nav === (r.sec ? r.sec.id : 'home');
+    const on = a.dataset.nav === at;
     if (on) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
     const sub = a.nextElementSibling;
@@ -175,19 +196,14 @@ function nav(r) {
     if (on && a.getClientRects().length) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   for (const a of $nav.querySelectorAll('a[data-nav-card]')) {
-    if (r.sec && r.key && a.dataset.navCard === (cardAt(r.key)?.card.key ?? r.key) && a.closest('li:has(> a[aria-current])')) a.setAttribute('aria-current', 'location');
+    if (!r.home && a.dataset.navCard === r.sub.key && a.closest('li:has(> a[aria-current])')) a.setAttribute('aria-current', 'location');
     else a.removeAttribute('aria-current');
   }
   navHints();
 }
 function navHints() {
-  for (const el of $nav?.querySelectorAll('[data-nav-hint]') ?? []) {
-    let t = '';
-    try {
-      t = SECTIONS.find((x) => x.id === el.dataset.navHint).hint();
-    } catch {
-      // the state has not got this part yet
-    }
+  for (const el of document.querySelectorAll('[data-nav-hint], [data-hint]')) {
+    const t = hintOf(el.dataset.navHint ?? el.dataset.hint);
     if (el.textContent !== t) el.textContent = t;
   }
   const v = $nav?.querySelector('[data-nav-foot=version]');
@@ -259,76 +275,96 @@ if ($save) {
   });
 }
 
-// ---------------------------------------------------------------- the settings: home, a category
+
+// ---------------------------------------------------------------- the settings: home, a section's subsection
+
+/** The page's head: where it is, its name and line, the Express | Advanced switch, and (on a phone) the search. */
+function sechead({ sec = null, sub = null, kicker, title, summary }) {
+  const back = () => (prevRoute === 'home' ? history.back() : (location.hash = '#settings'));
+  const box = sec ? searchBox({ name: 'settings-sec-search', placeholder: 'Search settings' }) : null;
+  return h('div', { class: 'sechead' },
+    sec ? h('nav', { class: 'crumbs small', 'aria-label': 'Breadcrumb' }, h('a', { href: '#settings' }, 'Settings'), h('span', { 'aria-hidden': 'true' }, ' › '), sec.subs.length > 1 ? h('a', { href: `#settings/${sec.id}` }, sec.name) : h('span', { 'aria-current': 'page' }, sec.name), sec.subs.length > 1 ? [h('span', { 'aria-hidden': 'true' }, ' › '), h('span', { 'aria-current': 'page' }, sub.title)] : null) : null,
+    sec ? h('div', { class: 'row s-back' }, h('button', { type: 'button', class: 'backbtn', name: 'settings-back', onclick: back }, icon('chevron-left'), 'All settings')) : null,
+    h('div', { class: 's-headrow' },
+      h('div', { class: 's-headtext' }, h('p', { class: 's-kicker' }, kicker), h('h1', { tabindex: '-1' }, title), h('p', { class: 'muted' }, summary)),
+      modeSwitch((m) => pickMode(m))),
+    box ? h('div', { class: 's-sec-search' }, box.$label, box.$results) : null);
+}
 
 function settingsHome() {
+  const secs = sections();
   const tile = (sec) =>
     h('a', { class: 'tile', href: `#settings/${sec.id}`, 'data-section': sec.id },
       h('span', { class: 'tile-ic' }, icon(sec.icon)),
-      h('span', { class: 'tile-text' }, h('b', {}, sec.name), h('span', { class: 'muted small' }, sec.summary), h('span', { class: 'tile-hint small', 'data-hint': sec.id }, sec.hint())),
+      h('span', { class: 'tile-text' }, h('b', {}, sec.name), h('span', { class: 'muted small' }, sec.summary), h('span', { class: 'tile-hint small', 'data-hint': sec.id }, hintOf(sec.id))),
+      advOnly(sec) ? h('span', { class: 'adv-tag' }, 'Adv') : null,
       h('span', { class: 'tile-go' }, icon('chevron-right')));
-  const $tiles = h('nav', { class: 'tiles', 'aria-label': 'Settings categories' }, SECTIONS.map(tile));
-  const box = searchBox({ name: 'settings-search', value: query, key: true, onQuery: (q) => (query = q), onFilter: (on) => ($tiles.hidden = on) });
-  // The machines' count for the Devices tile comes from its own API.
-  if (!M) api('/api/one/machines').then((v) => (setM(v), document.querySelector('[data-hint=devices]')?.replaceChildren(SECTIONS.find((x) => x.id === 'devices').hint()), navHints()), () => {});
+  const $tiles = h('nav', { class: 'tiles', 'aria-label': 'Settings sections' }, secs.filter((x) => x.id !== 'glance').map(tile));
+  const $glance = dress(MAKERS.glance(), 'glance', secs[0], secs[0].subs[0]);
+  const box = searchBox({ name: 'settings-search', value: query, key: true, onQuery: (q) => (query = q), onFilter: (on) => (($tiles.hidden = on), ($glance.hidden = on)) });
+  // The computers' count for At a glance and the Your computers tile comes from its own API.
+  if (!M) api('/api/one/machines').then((v) => (setM(v), navHints(), $app.querySelector('[data-setting="glance"]')?.dispatchEvent(new CustomEvent('one:refresh'))), () => {});
+  const express = modeOf() === 'express';
   return [
-    h('div', { class: 'sechead' }, h('p', { class: 's-kicker' }, 'kriya one · settings'), h('h1', { tabindex: '-1' }, 'Kriya One settings'), h('p', { class: 'muted' }, 'This assistant, its look, its engine, its voice and the devices it works with. Choose a category.')),
+    sechead({ kicker: `kriya one · settings · ${modeOf()}`, title: 'Settings', summary: express ? 'How your assistant is doing, and everything you can set, in plain words.' : 'Every setting, with the technical controls. Pick a section, or search.' }),
     box.$label,
+    $glance,
+    h('h2', { class: 's-group' }, h('span', {}, express ? 'Everything you can set' : 'All sections')),
     $tiles,
     box.$results,
   ];
 }
 
-// Long cards: two columns of the category's grid on a wide window (web/one/settings.css).
-const WIDE = new Set(['engines', 'voice', 'services', 'local-models', 'network', 'machines', 'vault', 'skills', 'codetools', 'filesearch', 'automations', 'board', 'phone']);
-// The whole row, whatever the columns: the Voice card's model tiles sit three across.
-const FULL = new Set(['voice']);
-/** A card as the page shows it: its key, its category, its width; what is drawn in its fields is remembered. */
-function dress(el, c, sec) {
-  el.dataset.setting = c.key;
+/** A card as the page shows it: its key, its section and subsection; what is drawn in its fields is remembered. */
+function dress(el, key, sec, sub) {
+  el.dataset.setting = key;
   el.dataset.section = sec.id;
-  if (FULL.has(c.key)) el.dataset.wide = 'full';
-  else if (WIDE.has(c.key)) el.dataset.wide = '';
+  el.dataset.sub = sub.key;
   seed(el);
   return el;
 }
-function settingsSection(sec) {
-  const back = () => (prevRoute === 'home' ? history.back() : (location.hash = '#settings'));
-  const idx = String(SECTIONS.indexOf(sec) + 1).padStart(2, '0');
-  // On a phone the nav is a strip of sections: the search is here.
-  const box = searchBox({ name: 'settings-sec-search', placeholder: 'Search settings' });
-  let group = null;
+const make = (key) => {
+  try {
+    return MAKERS[key]();
+  } catch (err) {
+    console.warn(`settings: the ${key} card could not be drawn`, err);
+    return h('section', { class: 'card' }, h('h2', {}, titleOf(key)), h('p', { class: 'msg err' }, `This part could not be shown: ${err.message}`));
+  }
+};
+function settingsSection(r) {
+  const { sec, sub } = r;
+  const secs = sections();
+  const i = secs.findIndex((x) => x.id === sec.id);
+  const idx = i < 0 ? 'adv' : String(i + 1).padStart(2, '0');
+  const pills = sec.subs.length > 1
+    ? h('nav', { class: 's-pills', 'aria-label': `${sec.name}: parts` },
+        h('ul', {}, sec.subs.map((x) => h('li', {}, h('a', { href: `#settings/${sec.id}/${x.key}`, 'data-sub': x.key, ...(x.key === sub.key ? { 'aria-current': 'page' } : {}) }, x.title, advOnly(sec, x) ? h('span', { class: 'adv-tag' }, 'Adv') : null)))))
+    : null;
   return [
-    h('div', { class: 'sechead' },
-      h('nav', { class: 'crumbs small', 'aria-label': 'Breadcrumb' }, h('a', { href: '#settings' }, 'Settings'), h('span', { 'aria-hidden': 'true' }, ' › '), h('span', { 'aria-current': 'page' }, sec.name)),
-      h('div', { class: 'row s-back' }, h('button', { type: 'button', class: 'backbtn', name: 'settings-back', onclick: back }, icon('chevron-left'), 'All settings')),
-      h('p', { class: 's-kicker' }, `${idx} / ${String(SECTIONS.length).padStart(2, '0')} · ${sec.cards.length} ${sec.cards.length === 1 ? 'card' : 'cards'}`),
-      h('h1', { tabindex: '-1' }, sec.name),
-      h('p', { class: 'muted' }, sec.summary),
-      h('div', { class: 's-sec-search' }, box.$label, box.$results)),
-    ...sec.cards.flatMap((c) => {
-      const head = c.group && c.group !== group ? h('h2', { class: 's-group', 'data-group': c.group }, h('span', {}, c.group)) : null;
-      group = c.group ?? group;
-      return [head, dress(c.make(), c, sec)].filter(Boolean);
-    }),
-  ];
+    sechead({ sec, sub, kicker: `${idx} / ${String(secs.length).padStart(2, '0')} · ${sec.name}`, title: sec.subs.length > 1 ? sub.title : sec.name, summary: sec.subs.length > 1 ? `${sec.name} · ${sec.summary}` : sec.summary }),
+    pills,
+    r.adv ? advancedBanner(() => pickMode('advanced', `#settings/${sec.id}/${sub.key}`)) : null,
+    ...sub.cards.map((k) => dress(make(k), k, sec, sub)),
+  ].filter(Boolean);
 }
 
 /**
- * The same category again (a card saved and asked for a repaint): the cards that changed are drawn again, each in
+ * The same subsection again (a card saved and asked for a repaint): the cards that changed are drawn again, each in
  * its place; a card that is the same stays the node it was (its focus, what is typed in it, its open <details>). A card
  * that keeps itself fresh (data-live: it loads its own data) is not made again: it hears `one:refresh`.
  */
-function repaintSection(sec) {
+function repaintSub(r) {
   const olds = new Map([...$app.querySelectorAll(':scope > [data-setting]')].map((el) => [el.dataset.setting, el]));
-  if (olds.size !== sec.cards.length || sec.cards.some((c) => !olds.has(c.key))) return false;
-  for (const c of sec.cards) {
-    const old = olds.get(c.key);
+  const keys = r.home ? ['glance'] : r.sub.cards;
+  if (olds.size !== keys.length || keys.some((k) => !olds.has(k))) return false;
+  const secs = sections();
+  for (const k of keys) {
+    const old = olds.get(k);
     if (old.hasAttribute('data-live')) {
       old.dispatchEvent(new CustomEvent('one:refresh'));
       continue;
     }
-    const el = dress(c.make(), c, sec);
+    const el = dress(make(k), k, r.home ? secs[0] : r.sec, r.home ? secs[0].subs[0] : r.sub);
     if (old.classList.contains('flash')) el.classList.add('flash');
     if (same(old, el)) continue;
     el.classList.remove('flash');
@@ -338,23 +374,33 @@ function repaintSection(sec) {
 }
 
 /**
- * The settings: the home page of categories, or one category's cards (#settings/<category>[/<card>]). A card that
- * saves calls render() again: the same route redraws in place, without scrolling (repaintSection).
+ * The settings: the home page, or one section's subsection (#settings/<section>[/<subsection or card>]). A card that
+ * saves calls render() again: the same route redraws in place, without scrolling (repaintSub).
  */
 export function renderSettings() {
+  const mode = modeOf();
+  document.documentElement.dataset.settingsMode = mode;
   const r = route();
-  const now = r.sec ? `${r.sec.id}/${r.key ?? ''}` : 'home';
+  current = r;
+  // An Advanced setting opened in Express (its banner says so) shows whole: its technical parts too.
+  $app.dataset.mode = r.adv ? 'advanced' : mode;
+  const view = r.home ? 'home' : r.sec.id;
+  const page = r.home ? 'home' : `${r.sec.id}/${r.sub.key}`;
+  const now = r.home ? 'home' : `${page}/${r.key ?? ''}`;
   const moved = now !== shownRoute;
   const first = !shownRoute;
-  const sameView = $app.dataset.view === (r.sec ? r.sec.id : 'home');
+  const samePage = $app.dataset.page === `${mode}:${page}` && !!$app.querySelector(':scope > .adv-banner') === !!r.adv;
   if (moved) (prevRoute = shownRoute), (shownRoute = now);
   document.body.classList.add('s-on');
-  $app.dataset.view = r.sec ? r.sec.id : 'home';
-  document.title = pageTitle(r.sec);
+  $app.dataset.view = view;
+  $app.dataset.page = `${mode}:${page}`;
+  if (r.home) delete $app.dataset.sub;
+  else $app.dataset.sub = r.sub.key;
+  document.title = pageTitle(r.home ? null : r.sec);
   nav(r);
-  // The same page: in place. (Another card of the same category: the page stays, and scrolls to it.)
-  const kept = sameView && (r.sec ? repaintSection(r.sec) : !moved);
-  if (!kept) $app.replaceChildren(...(r.sec ? settingsSection(r.sec) : settingsHome()));
+  // The same page: in place. (Another card of the same subsection: the page stays, and scrolls to it.)
+  const kept = samePage && repaintSub(r);
+  if (!kept) $app.replaceChildren(...(r.home ? settingsHome() : settingsSection(r)));
   saveState();
   if (!moved) return;
   if (r.key) {

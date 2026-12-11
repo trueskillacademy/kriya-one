@@ -3,6 +3,7 @@
 import { icon } from '../icons.js';
 import { api, nativeFetch } from './core.js';
 import { announce, track } from './feedback.js';
+import { modeOf } from './state.js';
 
 export const $app = document.getElementById('app');
 
@@ -123,3 +124,59 @@ export function restartNotice($m, text = 'Saved. Kriya One restarts to let the n
 
 /** Is this the installed app's window (not a browser tab)? */
 export const appWindow = () => ['standalone', 'window-controls-overlay', 'fullscreen', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches);
+
+// ---------------------------------------------------------------- SET2: the two modes' shared pieces
+
+export const MODE_WHY = {
+  express: 'What a business needs, in plain words. Nothing is lost when you switch.',
+  advanced: 'Every technical control, explained. Switch back any time.',
+};
+/**
+ * The Express | Advanced switch: a fieldset of two radios (arrow keys move between them), with one plain line under
+ * it that says what the mode is. onPick(mode) runs on a change; the switch itself only shows the view.
+ */
+export function modeSwitch(onPick) {
+  const cur = modeOf();
+  const $why = h('p', { class: 'why small', 'data-mode-why': '' }, MODE_WHY[cur]);
+  const opt = (m, label) =>
+    h('label', {}, h('input', { type: 'radio', name: 'settings-mode', value: m, checked: cur === m, onchange: (e) => e.target.checked && ($why.textContent = MODE_WHY[m], onPick(m)) }), h('span', {}, label));
+  return h('div', { class: 'mode-box', 'data-mode-switch': '' },
+    h('fieldset', { class: 'mode-seg', 'aria-label': 'Settings mode' }, h('legend', { class: 'k-sr' }, 'Settings mode'), opt('express', 'Express'), opt('advanced', 'Advanced')),
+    $why);
+}
+/** The slim banner over an Advanced setting opened in Express: stay, or switch (the mode never changes by itself). */
+export function advancedBanner(onSwitch) {
+  const $b = h('div', { class: 'adv-banner', role: 'note', 'data-adv-banner': '' },
+    h('span', {}, h('b', {}, 'Advanced setting'), ' — this is a technical setting. Switch to Advanced to see everything around it.'),
+    h('span', { class: 'row' },
+      h('button', { type: 'button', class: 'small-btn', 'data-act': 'stay-express', onclick: () => $b.remove() }, 'Stay in Express'),
+      h('button', { type: 'button', class: 'small-btn primary', 'data-act': 'switch-advanced', onclick: onSwitch }, 'Switch to Advanced')));
+  return $b;
+}
+/** A status pill: ok (green), warn (amber), off (grey), down (red). */
+export const pill = (kind, text) => h('span', { class: `s2-pill ${kind}`, 'data-pill': kind }, text);
+/** A picture card: a title, a plain line, the drawing (an <svg> made with svg()), then what goes under it. */
+export function visualCard({ key, title, sub, svg, label }, ...rest) {
+  return h('section', { class: 'card visual', 'data-visual': key },
+    h('h2', {}, title),
+    sub ? h('p', { class: 'muted small' }, sub) : null,
+    h('figure', { class: 'dg-wrap', 'aria-label': label ?? title }, svg),
+    ...rest);
+}
+const SVGNS = 'http://www.w3.org/2000/svg';
+/** An SVG element (colours by class, never inline: settings.css .dg). */
+export function svg(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, String(v));
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+/**
+ * "Automatic care": settings Kriya decides by itself, folded away (closed) in Advanced and never shown in Express.
+ * Their controls, defaults and APIs are as before; only where they show changed.
+ */
+export function autoCare(...kids) {
+  return h('details', { class: 'auto-care', 'data-auto-care': '', 'data-adv': '' },
+    h('summary', {}, h('b', {}, 'Automatic care'), h('span', { class: 'muted small' }, ' · Kriya decides these by itself; change them only if something needs it')),
+    h('div', { class: 'auto-care-body' }, ...kids));
+}

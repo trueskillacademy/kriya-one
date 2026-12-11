@@ -231,7 +231,9 @@ test('U5/U7 on a phone: the chip is the logo; a tap shows the full name, a secon
 test('U12: Devices has "Desktop and clicker" (install this app, add a machine), no Kriya Desktop pairing when none is connected', { skip }, async () => {
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await page.goto(`${BASE}/setup#settings/devices/desktop`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#desktop-card h2:has-text("Desktop and clicker")', { timeout: 15_000 });
+  // SET2: "Add Kriya to your computer" in Express, "Desktop and clicker" in Advanced.
+  await page.waitForSelector('#desktop-card h2', { timeout: 15_000 });
+  assert.match((await page.textContent('#desktop-card h2'))!, /Desktop and clicker|Add Kriya to your computer/);
   const text = await page.textContent('#desktop-card');
   assert.match(text!, /Install this app/);
   assert.match(text!, /Add a machine/);
@@ -243,12 +245,13 @@ test('U12: Devices has "Desktop and clicker" (install this app, add a machine), 
   assert.deepEqual(errors, []);
 });
 
-test('U12: while a Kriya Desktop is still connected, its pairing shows (retired)', { skip }, async () => {
-  // The server's answer when a desktop's desk stream is open (server/onedesktop.ts view), stood in for here.
+test('U12 / SET2: the retired Kriya Desktop pairing is gone, even while an old Kriya Desktop is still connected', { skip }, async () => {
   await page.route('**/api/one/desktop', (r) => r.fulfill({ json: { connected: true, desktops: [{ host: 'desk-pc', version: '0.9.1', os: 'win32', up: true, at: new Date().toISOString() }], code: null } }));
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await page.goto(`${BASE}/setup#settings/devices/desktop`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#desktop-card [data-legacy="desktop"] button:has-text("Pair Kriya Desktop")', { timeout: 15_000 });
-  assert.match((await page.textContent('#desktop-card [data-legacy="desktop"]'))!, /desk-pc, Kriya Desktop 0\.9\.1.*retired/);
+  await page.waitForSelector('#desktop-card h2', { timeout: 15_000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('#desktop-card [data-legacy="desktop"]').count(), 0);
+  assert.doesNotMatch((await page.textContent('#desktop-card'))!, /Pair Kriya Desktop/);
   await page.unroute('**/api/one/desktop');
 });

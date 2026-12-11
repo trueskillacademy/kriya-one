@@ -160,18 +160,19 @@ describe('UI1 · Settings → Devices', { skip }, () => {
   let mc: Awaited<ReturnType<typeof fakeMachine>>;
 
   test('one column; Machines, Open Kriya from other devices, Network, Telegram, Phone, Desktop and clicker, This device (the nav too)', { timeout: 60_000 }, async () => {
-    await page.goto(`${BASE}/setup#settings/devices`);
-    await page.waitForSelector('#app[data-view=devices] #machines h2');
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
+    await page.waitForSelector('#machines h2');
+    // SET2: two levels: the machines are their own subsection (the map over the list), one column, full width; the
+    // older parts of Devices are each one subsection (the older addresses open them).
     const keys = await page.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting));
-    assert.deepEqual(keys, ['machines', 'https', 'network', 'telegram', 'phone', 'desktop', 'this-device']);
-    const nav = await page.$$eval('[data-nav=devices] + ul.s-sub a', (els) => els.map((e) => e.textContent));
-    assert.deepEqual(nav, ['Machines', 'Open Kriya from other devices', 'Network', 'Telegram', 'Phone', 'Desktop and clicker', 'This device']);
-    const groups = await page.$$eval('#app > .s-group', (els) => els.map((e) => e.textContent));
-    assert.deepEqual(groups, ['Machines and network', 'Your devices']);
-    // one column: every card starts at the same x and is as wide as the first
+    assert.deepEqual(keys, ['computersmap', 'machines']);
     const boxes = await page.$$eval('#app > [data-setting]', (els) => els.map((e) => e.getBoundingClientRect()).map((r) => [Math.round(r.left), Math.round(r.width)]));
     for (const b of boxes) assert.deepEqual(b, boxes[0], JSON.stringify(boxes));
-
+    for (const k of ['https', 'network', 'telegram', 'phone', 'desktop', 'this-device']) {
+      await page.goto(`${BASE}/setup#settings/devices/${k}`);
+      await page.waitForSelector(`#app > [data-setting="${k}"]`);
+    }
+    await page.goto(`${BASE}/setup#settings/devices/https`);
     // the HTTPS card, renamed, with the founder's words
     const https = page.locator('[data-setting=https]');
     assert.equal(await https.locator('h2').innerText(), 'Open Kriya from other devices');
@@ -179,6 +180,8 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     const opts = await https.locator('label.choice b').allInnerTexts();
     assert.deepEqual(opts, ['Only this computer', 'My devices, through Tailscale', 'My home or office network (own certificate)', 'Anywhere, with my own domain']);
     assert.equal(await https.locator('input[name=https][value=off]').isChecked(), true);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
+    await page.waitForSelector('#machines h2');
   });
 
   test('a newly joined machine: guard on, the job folder only (no network setting since 9 Dec 2026); a compact row with an actionable Guard button', { timeout: 60_000 }, async () => {
@@ -337,7 +340,7 @@ describe('UI1 · Settings → Devices', { skip }, () => {
     await phone.addCookies([{ name, value, url: BASE }]);
     const p = await phone.newPage();
     p.on('pageerror', (e) => errors.push(e.message));
-    await p.goto(`${BASE}/setup#settings/devices`);
+    await p.goto(`${BASE}/setup#settings/devices/machines`);
     const row = p.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
     await row.waitFor();
     assert.ok((await p.evaluate(() => document.documentElement.scrollWidth)) <= 390, 'no sideways scroll');

@@ -57,6 +57,15 @@ const emailRe = /e-?mail|user|login|address|account/i;
 const passRe = /pass|secret/i;
 const hostMatches = (host: string, site: string) => host === site || host.endsWith(`.${site}`);
 
+/** SET2: is a mailbox set up (the Secrets' IMAP user, or a Gmail vault entry)? For Settings → Sign-ins (Q1). */
+export async function mailConfigured() {
+  try {
+    return !!platformSecret('UPA_IMAP_USER') || !!(await vaultEntry());
+  } catch {
+    return false;
+  }
+}
+
 /** The vault entry for this mailbox (names, sites and fields only), or null. */
 async function vaultEntry() {
   if (!vaultEnabled()) return null;

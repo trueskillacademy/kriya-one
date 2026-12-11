@@ -267,7 +267,7 @@ const shot = async (name: string) => {
 describe('EN2 + EN3 · Machine harness install & headless engine sign-in', { skip }, () => {
   test('Antigravity Install (progress, Retry, Uninstall) + Claude/Antigravity/Codex headless Sign in with QR + audit', { timeout: 120_000 }, async () => {
     const mc = await fakeMachine('workstation-01');
-    await page.goto(`${BASE}/setup#settings/devices`);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
     const row = page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`);
     await row.waitFor();
     await row.locator('button.mc-row-trigger').click();
@@ -382,24 +382,11 @@ describe('EN2 + EN3 · Machine harness install & headless engine sign-in', { ski
     await confirmDlg.getByRole('button', { name: 'Uninstall' }).click();
     await until('agy uninstalled', async () => (await agyRow.getAttribute('data-state')) === 'missing');
 
-    // dev.5: the same engines per machine under Settings → Accounts (with GitHub), each with its sign-in state.
-    await page.goto(`${BASE}/setup#settings/accounts`);
-    const acc = page.locator('#engine-accounts');
-    await acc.waitFor();
-    await until('accounts lists the machine', async () => (await acc.locator('[data-engine-account]').count()) === 3);
-    const accRow = (id: string) => acc.locator(`[data-engine-account=${id}]`);
-    assert.match(await acc.innerText(), /workstation-01/);
-    assert.match(await accRow('claude').innerText(), /Claude Code[\s\S]*Signed in/);
-    assert.match(await accRow('codex').innerText(), /Codex[\s\S]*Signed in/);
-    assert.match(await accRow('agy').innerText(), /Antigravity[\s\S]*Not installed/);
-    assert.equal(await acc.locator('button[name=account-signin]').count(), 0, 'no Sign in for signed-in or missing engines');
-    if (SHOTS) {
-      await acc.screenshot({ path: path.join(SHOTS, 'en23-accounts-light.png') });
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await page.evaluate(() => (window as any).TSKit?.setMode?.('dark'));
-      await sleep(150);
-      await acc.screenshot({ path: path.join(SHOTS, 'en23-accounts-dark.png') });
-    }
+    // SET2: the per-machine AI sign-ins live in the machine's dialog (Harnesses, above); the older address of the
+    // separate card still opens, on Your computers.
+    await page.goto(`${BASE}/setup#settings/accounts/engine-accounts`);
+    await page.waitForFunction(() => location.hash === '#settings/computers/map');
+    await page.locator(`#machines li.mc-row[data-machine="${mc.id}"]`).waitFor();
 
     mc.close();
     assert.deepEqual(errors, [], 'no page errors');

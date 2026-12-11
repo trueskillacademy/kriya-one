@@ -104,7 +104,7 @@ test('the assistant’s browser (http://host.docker.internal): read-only, said a
     const { p, errors } = await signedIn(AGENT_BASE, scheme);
     let loads = 0;
     p.on('load', () => loads++);
-    await p.goto(`${AGENT_BASE}/setup#settings/voice`);
+    await p.goto(`${AGENT_BASE}/setup#settings/voice/vocab`);
     await p.waitForSelector('#vocab h2');
     const note = p.locator('[data-readonly]');
     await note.waitFor();
@@ -128,7 +128,7 @@ test('the assistant’s browser (http://host.docker.internal): read-only, said a
 
 test('the owner’s own browser (127.0.0.1): no read-only note, and Save works', { skip, timeout: 60_000 }, async () => {
   const { p, errors } = await signedIn(BASE, 'light');
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/vocab`);
   await p.waitForSelector('#vocab h2');
   assert.equal(await p.locator('[data-readonly]').count(), 0);
   if (SHOTS) await p.screenshot({ path: path.join(SHOTS, 'R9-owner-light.png') });

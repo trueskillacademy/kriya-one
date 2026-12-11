@@ -18,6 +18,13 @@ import { closeMachineDialog, drawMachineDialog, openMachineDialog, osOf, running
 // M (web/one/state.js): GET /api/one/machines, read again every 5 s while the card shows; a change is patched into
 // the card in place (web/kit/live.js): the rows are keyed, the fields and the message line are made once.
 let joinShown = null;
+let opener = null; // the card on the page: how its machine dialog opens (SET2: the Your computers map opens it too)
+/** Open a machine's dialog (on `tab`) through the Machines card on the page; false when there is none. */
+export function openMachine(id, tab = 'overview') {
+  if (!opener) return false;
+  opener(id, tab);
+  return true;
+}
 const TERMINAL_HW = ['done', 'failed', 'blocked', 'stalled', 'stopped'];
 
 export function machinesCard() {
@@ -247,6 +254,7 @@ export function machinesCard() {
     // The focus goes back to the row (or its Guard button) that opened the dialog, even if a redraw replaced it.
     invoker: (id, kind) => $box.querySelector(`li.mc-row[data-machine="${CSS.escape(id)}"] ${kind === 'guard' ? 'button.guard-btn' : 'button.mc-row-trigger'}`),
   };
+  opener = (id, tab) => openMachineDialog(id, tab, dctx, 'row');
   // One machine: a compact row. The whole row opens its dialog (the button stretches over it); the Guard button opens
   // it on the Guard tab.
   const machineRow = (mc) => {

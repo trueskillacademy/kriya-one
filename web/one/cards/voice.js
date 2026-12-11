@@ -21,7 +21,9 @@ export function voiceCard(next, warm = null) {
   const servers = voiceServers();
   // In the settings its fields are in tabs; the first run (next) shows them one under the other, as before.
   const panel = browserPanel({ S, h, flat: !!next });
-  const native = nativeAvail ? nativePanel({ S, h, api }) : null;
+  // SET2: in Settings the background voice's engine and models have subsections of their own (Advanced › Voice ›
+  // How voice runs here, Models): here only its listening part. The first run shows all of it, as before.
+  const native = nativeAvail ? nativePanel({ S, h, api, group: next ? null : 'listening' }) : null;
   const body = () =>
     mode === 'native' && native
       ? { mode: 'native', native: native.value() }
@@ -153,6 +155,7 @@ export function voiceCard(next, warm = null) {
     h('p', { class: 'muted small' }, nativeAvail ? 'Talk to the assistant and hear it answer. By default, Kriya Native runs speech models in a lightweight background service on this computer (0 MB RAM when idle).' : 'Talk to the assistant and hear it answer. By default the speech models run in your browser, on this computer: no voice servers to set up.'),
     native ? radio('native', 'Native background service (recommended)', 'Speech-to-text and speech run locally in a background service on this computer (ONNX Runtime or optional audio.cpp): works across all browsers and phones, sleeps to 0 MB RAM when idle.') : null,
     native ? native.el : null,
+    native && !next ? h('p', { class: 'small', 'data-voice-more': '' }, 'Its speech engine, memory and models: ', h('a', { href: '#settings/voice/how' }, 'How voice runs here'), ' · ', h('a', { href: '#settings/voice/models' }, 'Models'), '.') : null,
     radio('browser', nativeAvail ? 'In this browser' : 'In this browser (default)', 'Speech-to-text and speech run in the browser you use Kriya One in (WebGPU, or WASM without a GPU). The models download once.'),
     panel.el,
     radio('servers', 'Voice servers', 'Your speech-to-text and text-to-speech servers (Models & services), on your network or this machine (localhost works): speech-to-text over the Kriya speech protocol (POST /v1/transcribe) or an OpenAI-compatible API (POST /v1/audio/transcriptions); text-to-speech over POST /v1/tts and GET /v1/voices; GET /health.'),
