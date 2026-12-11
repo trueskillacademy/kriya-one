@@ -46,7 +46,9 @@ test('lint-pending-calls catches each hazard put back', () => {
   assert.ok(mutant('web/one/state.js', (s) => `${s}\nvoid api('/api/one/prefs');\n`).includes('gated-call-while-pending'));
   // F2: setMode writes the saved mirror again; keepTheme writes it whatever the save answered
   assert.ok(mutant('web/kit/theme.js', (s) => s.replace('    write(m);\n    emit(true);', '    write(m);\n    const saved = document.querySelector(\'meta[name="ts-theme-saved"]\');\n    if (saved) saved.content = m;\n    emit(true);')).includes('setmode-writes-saved-mirror'));
-  assert.ok(mutant('web/themeprefs.js', (s) => s.replace('if (old) Promise.resolve(save(old)).then(mirror(old)).catch(() => {});', "if (old) Promise.resolve(save(old)).then(() => document.querySelector('meta[name=\"ts-theme-saved\"]')?.setAttribute('content', old)).catch(() => {});")).includes('mirror-without-2xx'));
+  assert.ok(mutant('web/themeprefs.js', (s) => s.replace('      mirror(mode)(r);', "      document.querySelector('meta[name=\"ts-theme-saved\"]')?.setAttribute('content', mode);")).includes('mirror-without-2xx'));
+  // F12: the replay saved whatever the page's save callback answered (it still goes through mirror())
+  assert.ok(mutant('web/themeprefs.js', (s) => s.replace('  return keep(unsent);', "  document.querySelector('meta[name=\"ts-theme-saved\"]')?.setAttribute('content', unsent);\n  return keep(unsent);")).includes('mirror-without-2xx'));
   // the kit calling the server itself
   assert.ok(mutant('web/themeprefs.js', (s) => `${s}\nfetch('/api/one/appearance');\n`).includes('kit-calls-server'));
 });
