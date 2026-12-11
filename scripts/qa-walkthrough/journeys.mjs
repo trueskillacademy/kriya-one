@@ -138,6 +138,8 @@ export const JOURNEYS = [
       { do: 'waitFor', sel: '[data-act="native-finish"]' },
       { do: 'route', url: '**/api/one/voice/native/status', fixture: 'voice-ready' },
       { do: 'click', sel: '[data-act="native-finish"]' },
+      { do: 'waitFor', sel: '[data-act="native-enter-chat"]' },
+      { do: 'click', sel: '[data-act="native-enter-chat"]' },
       { do: 'waitUrl', path: '/', timeout: 20000 },
       { do: 'unroute', url: '**/api/one/voice/native/status' },
       { do: 'waitFor', sel: '#input' },

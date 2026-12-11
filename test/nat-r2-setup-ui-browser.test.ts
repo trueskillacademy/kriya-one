@@ -543,13 +543,17 @@ describe('NAT-UX2, NAT-UX3, NAT-UI3: live Playwright browser verification (Light
     await page.waitForSelector('[data-key="test"][data-step-state="done"]');
     assert.equal(await page.locator('.ns-step-row.done').count(), 3, 'all 3 stages checked green');
     assert.match(await page.evaluate(() => document.body.innerText), /Verified \(“Hello from Kriya”\)/);
-    assert.equal(await page.locator('[data-act="native-open-chat"]').count(), 1);
+    // NAT-UX4: the celebratory Ready button, no jump to Chat mid-read
+    assert.equal(await page.locator('[data-act="native-enter-chat"]').count(), 1);
+    assert.match((await page.textContent('[data-act="native-enter-chat"]')) ?? '', /Ready to experience the future/);
 
     if (SHOTS) {
       await page.screenshot({ path: path.join(SHOTS, '05-nat-ux3-checklist-ready-light.png') });
     }
 
-    // Auto-navigates cleanly to Chat (/)
+    await page.waitForTimeout(1_600);
+    assert.equal(new URL(page.url()).pathname, '/setup', 'stays on the ready screen until the person clicks');
+    await page.click('[data-act="native-enter-chat"]');
     await page.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
     await page.waitForSelector('#one-engine:not([hidden])', { timeout: 15_000 });
 
@@ -712,7 +716,8 @@ describe('NAT-UX2, NAT-UX3, NAT-UI3: live Playwright browser verification (Light
     await page.click('[data-act="native-finish"]');
     await page.waitForSelector('[data-native-finishing]');
     assert.equal(await page.locator('.ns-step-row.done').count(), 3, 'all 3 stages shown green even when already finished');
-    assert.equal(await page.locator('[data-act="native-open-chat"]').count(), 1, 'user can click Open Chat immediately');
+    assert.equal(await page.locator('[data-act="native-enter-chat"]').count(), 1, 'user can click the Ready button immediately');
+    await page.click('[data-act="native-enter-chat"]');
     await page.waitForURL((u) => u.pathname === '/', { timeout: 10_000 });
     await page.waitForSelector('#one-engine:not([hidden])');
     assert.deepEqual(pageErrors, []);
