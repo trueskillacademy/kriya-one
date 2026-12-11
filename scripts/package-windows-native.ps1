@@ -114,6 +114,17 @@ try {
   Pop-Location
 }
 
+# V2 core size gate: assert neither onnxruntime-node nor audiocpp_server is bundled in core installer.
+if (Test-Path -LiteralPath (Join-Path $StageApp 'node_modules\onnxruntime-node')) {
+  throw 'verification failed: onnxruntime-node must not be bundled in core Windows installer (downloaded on demand into %USERPROFILE%\Kriya\engine)'
+}
+$forbiddenVoiceBins = Get-ChildItem -LiteralPath $StageDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
+  $_.Name -in @('audiocpp_server.exe', 'onnxruntime.dll', 'DirectML.dll')
+}
+if ($forbiddenVoiceBins) {
+  throw ("verification failed: native voice engine binary must not be bundled in core Windows installer: " + ($forbiddenVoiceBins.FullName -join ', '))
+}
+
 # ---------------------------------------------------------------- 4. Bundle portable Node.js Windows x64 runtime
 if (-not $SkipNodeDownload) {
   $zipName = "node-v$NodeVersion-win-x64.zip"

@@ -1,6 +1,6 @@
 // Kriya One → setup step 4 and Settings → Voice & speech → Voice: in this browser (web/onevoice.js), on the user's
 // speech servers (voiceServers below: the registry's services of Models & services), or off.
-import { browserPanel } from '../../onevoice.js';
+import { browserPanel, nativePanel } from '../../onevoice.js';
 import { toggle } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
@@ -14,13 +14,22 @@ import { busy, h, live, msg, restartNotice, say } from '../ui.js';
  */
 export function voiceCard(next, warm = null) {
   const v = S.voice;
-  // Not chosen yet: in this browser, the default.
-  let mode = v.mode === 'unset' ? (v.effective === 'servers' ? 'servers' : 'browser') : v.mode;
+  const nativeAvail = v.nativeAvailable === true;
+  // Not chosen yet: native background service in Kriya Native mode, in this browser in container mode.
+  let mode = v.mode === 'unset' ? (v.effective === 'native' ? 'native' : v.effective === 'servers' ? 'servers' : 'browser') : v.mode;
   // Use my servers: the speech services of Models & services, with a Voice dropdown.
   const servers = voiceServers();
   // In the settings its fields are in tabs; the first run (next) shows them one under the other, as before.
   const panel = browserPanel({ S, h, flat: !!next });
-  const body = () => (mode === 'browser' ? { mode, browser: panel.value() } : mode === 'off' ? { mode } : { mode, ...servers.value() });
+  const native = nativeAvail ? nativePanel({ S, h, api }) : null;
+  const body = () =>
+    mode === 'native' && native
+      ? { mode: 'native', native: native.value() }
+      : mode === 'browser'
+        ? { mode, browser: panel.value() }
+        : mode === 'off'
+          ? { mode }
+          : { mode, ...servers.value() };
   // The browser fallback (0.4.7 U11): saved at once, like the services' switches. On by default.
   const $fbm = msg();
   const $fallback = h(
@@ -56,6 +65,7 @@ export function voiceCard(next, warm = null) {
     const onServers = mode === 'servers';
     $fields.hidden = !onServers;
     servers.setEnabled(onServers);
+    if (native) native.el.hidden = mode !== 'native';
     panel.el.hidden = mode !== 'browser';
     $download.hidden = mode !== 'browser';
     $test.hidden = mode === 'off';
@@ -97,7 +107,8 @@ export function voiceCard(next, warm = null) {
         const r = await api('/api/one/voice/test', body());
         const line = (what, c) => (c ? h('p', {}, h('span', { class: `pill ${c.ok ? 'ok' : ''}` }, c.ok ? 'OK' : 'Failed'), ` ${what}: `, c.ok ? `${c.ms} ms${c.text !== undefined ? ` · heard “${c.text}”` : ''}${c.note ? ` (${c.note})` : ''}` : c.error) : null);
         $result.replaceChildren(...[line('Text-to-speech', r.tts), line('Speech-to-text', r.asr)].filter(Boolean));
-        say($m, r.ok ? 'Both answered.' : 'Something didn’t answer: check the address.', r.ok ? 'ok' : 'err');
+        say($m, r.ok ? 'Both answered.' : mode === 'native' ? 'Native voice test failed: install the voice engine first or check logs.' : 'Something didn’t answer: check the address.', r.ok ? 'ok' : 'err');
+        if (mode === 'native') void native?.refreshStatus();
       } catch (err) {
         say($m, err.message, 'err');
       }
@@ -139,8 +150,10 @@ export function voiceCard(next, warm = null) {
       },
     },
     h('h2', {}, 'Voice'),
-    h('p', { class: 'muted small' }, 'Talk to the assistant and hear it answer. By default the speech models run in your browser, on this computer: no voice servers to set up.'),
-    radio('browser', 'In this browser (default)', 'Speech-to-text and speech run in the browser you use Kriya One in (WebGPU, or WASM without a GPU). The models download once.'),
+    h('p', { class: 'muted small' }, nativeAvail ? 'Talk to the assistant and hear it answer. By default, Kriya Native runs speech models in a lightweight background service on this computer (0 MB RAM when idle).' : 'Talk to the assistant and hear it answer. By default the speech models run in your browser, on this computer: no voice servers to set up.'),
+    native ? radio('native', 'Native background service (recommended)', 'Speech-to-text and speech run locally in a background service on this computer (ONNX Runtime or optional audio.cpp): works across all browsers and phones, sleeps to 0 MB RAM when idle.') : null,
+    native ? native.el : null,
+    radio('browser', nativeAvail ? 'In this browser' : 'In this browser (default)', 'Speech-to-text and speech run in the browser you use Kriya One in (WebGPU, or WASM without a GPU). The models download once.'),
     panel.el,
     radio('servers', 'Voice servers', 'Your speech-to-text and text-to-speech servers (Models & services), on your network or this machine (localhost works): speech-to-text over the Kriya speech protocol (POST /v1/transcribe) or an OpenAI-compatible API (POST /v1/audio/transcriptions); text-to-speech over POST /v1/tts and GET /v1/voices; GET /health.'),
     $fields,
@@ -149,7 +162,7 @@ export function voiceCard(next, warm = null) {
     $result,
     $m,
   );
-  return live($card, () => servers.refresh());
+  return live($card, () => (servers.refresh(), native?.refreshStatus()));
 }
 
 // ---------------------------------------------------------------- the voice card's servers

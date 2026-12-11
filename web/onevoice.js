@@ -292,6 +292,261 @@ export function browserPanel({ S, h, flat = false }) {
   return { el: h('div', { class: 'bvwrap' }, $root, $bar, $prog, $res), value: () => ({ ...cur }), download, test };
 }
 
+// ---------------------------------------------------------------- V2 Native background voice service panel
+
+const AUDIOCPP_ASR_OPTIONS = [
+  ['auto', 'Automatic (Cohere Transcribe 2.0 Nano)'],
+  ['cohere-transcribe-2-nano', 'Cohere Transcribe 2.0 Nano (544 MB Q8_0, 14 languages)'],
+  ['moonshine-tiny', 'Moonshine Streaming Tiny (60 MB Q8_0)'],
+  ['parakeet-ultra', 'Parakeet TDT 0.6B v3 (916 MB Q8_0)'],
+];
+
+const AUDIOCPP_TTS_OPTIONS = [
+  ['auto', 'Automatic (Supertonic 3 F16)'],
+  ['supertonic-3', 'Supertonic 3 (313 MB F16, Metal/Vulkan)'],
+  ['zonos3-mini', 'ZONOS3-Mini (Native GGML, streaming)'],
+  ['kokoro', 'Kokoro-82M (190 MB Q8_0)'],
+];
+
+/**
+ * V2 Native background voice service settings block for Setup step 4 and Settings -> Voice.
+ * Manages backend selection (ONNX Runtime default vs audio.cpp GGML optional), engine install/uninstall/unload,
+ * live RSS/EP/RAM profile status, and model selection (unlocking Rumble-2-Flash on >=14 GB native hosts without JSPI).
+ */
+export function nativePanel({ S, h, api }) {
+  const cur = {
+    backend: 'onnx',
+    ep: 'auto',
+    idleExitMin: 0,
+    asr: 'auto',
+    tts: 'supertonic-3',
+    ttsVoice: '',
+    language: 'en',
+    autoStop: false,
+    handsFree: false,
+    ...(S.voice.native ?? {}),
+  };
+  let eng = S.voice.engine ?? null;
+  let busyOp = false;
+
+  const $root = h('div', { class: 'nvwrap', 'data-native-voice': '' });
+  const $msg = h('p', { class: 'msg', role: 'status' });
+  const setMsg = (text, kind = '') => {
+    $msg.className = kind ? `msg ${kind}` : 'msg';
+    $msg.textContent = text;
+  };
+
+  async function refreshStatus() {
+    try {
+      const r = await api('/api/one/voice/engine');
+      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile };
+      draw();
+    } catch {}
+  }
+
+  async function runAction(fn, label) {
+    if (busyOp) return;
+    busyOp = true;
+    setMsg(label);
+    draw();
+    try {
+      await fn();
+    } catch (err) {
+      setMsg(err.message || String(err), 'err');
+    } finally {
+      busyOp = false;
+      draw();
+    }
+  }
+
+  function draw() {
+    const profile = eng?.profile ?? { id: 'std', ramGb: 16, defaultAsr: 'parakeet-110m', defaultTts: 'supertonic-3' };
+    const onnxInfo = eng?.onnx ?? { installed: false, supported: true, bytes: 0, version: 'v1.31.1' };
+    const acppInfo = eng?.audiocpp ?? { installed: false, supported: false, bytes: 0, version: 'v0.9.8', reason: '' };
+    const live = eng?.live ?? { running: false, pid: null, rssMb: 0, ep: 'auto', ramProfile: profile.id, loaded: [] };
+    const activeInfo = cur.backend === 'audiocpp' ? acppInfo : onnxInfo;
+    const isHighRam = (profile.ramGb ?? 0) >= 14;
+
+    const statusBits = [];
+    if (activeInfo.installed) {
+      statusBits.push(`Installed (${gb(activeInfo.bytes / 1e6)})`);
+      if (live.running && live.backend === cur.backend) {
+        statusBits.push(`Running · ${String(live.ep || 'cpu').toUpperCase()} · ${live.rssMb} MB RSS`);
+        if (live.loaded?.length) statusBits.push(`Loaded: ${live.loaded.join(', ')}`);
+      } else {
+        statusBits.push('Asleep (0 MB RAM — wakes automatically)');
+      }
+    } else {
+      statusBits.push('Downloaded on demand into ~/Kriya/engine/');
+    }
+    statusBits.push(`Profile: ${profile.id} (${profile.ramGb} GB RAM)`);
+
+    const $backend = h(
+      'select',
+      {
+        name: 'native-backend',
+        'aria-label': 'Native voice engine backend',
+        onchange: (e) => ((cur.backend = e.target.value), draw()),
+      },
+      [
+        h('option', { value: 'onnx', selected: cur.backend === 'onnx' }, `ONNX Runtime ${onnxInfo.version} (default — reuses all 12 pinned models)`),
+        h(
+          'option',
+          { value: 'audiocpp', selected: cur.backend === 'audiocpp', disabled: !acppInfo.supported && !acppInfo.installed ? true : undefined },
+          `audio.cpp ${acppInfo.version} (GGML — ${acppInfo.supported ? `${acppInfo.hwBackend || 'GPU'}/CPU, ZONOS3 & Cohere 2.0 Nano` : 'unavailable on this arch'})`,
+        ),
+      ],
+    );
+
+    const $ep = h(
+      'select',
+      { name: 'native-ep', 'aria-label': 'Hardware acceleration', onchange: (e) => ((cur.ep = e.target.value), draw()) },
+      [
+        ['auto', 'Automatic (CoreML / DirectML / Metal / Vulkan, CPU fallback)'],
+        ['cpu', 'CPU only (lowest VRAM / safe fallback)'],
+      ].map(([v, l]) => h('option', { value: v, selected: cur.ep === v }, l)),
+    );
+
+    const $idle = h(
+      'select',
+      { name: 'native-idle', 'aria-label': 'Idle auto-exit timeout', onchange: (e) => ((cur.idleExitMin = Number(e.target.value) || 0), draw()) },
+      [
+        [0, `Automatic (${profile.id === 'low' ? '2 min' : '10 min'} → 0 MB RAM)`],
+        [2, '2 minutes (low-RAM)'],
+        [5, '5 minutes'],
+        [10, '10 minutes'],
+        [30, '30 minutes'],
+      ].map(([v, l]) => h('option', { value: String(v), selected: Number(cur.idleExitMin || 0) === v }, l)),
+    );
+
+    // ASR options: on ONNX >=14 GB native hosts, Rumble-2-Flash is unlocked without Chrome JSPI!
+    const asrOpts =
+      cur.backend === 'audiocpp'
+        ? AUDIOCPP_ASR_OPTIONS
+        : [
+            ['auto', `Automatic (${ASR_MODELS[profile.defaultAsr]?.label ?? profile.defaultAsr})`],
+            ...Object.entries(ASR_MODELS)
+              .filter(([id]) => id !== 'rumble-2-flash' || isHighRam || cur.asr === 'rumble-2-flash')
+              .map(([id, m]) => [id, `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${id === 'rumble-2-flash' ? ' · native (no JSPI needed)' : ''}`]),
+          ];
+    const $asr = h(
+      'select',
+      { name: 'native-asr', 'aria-label': 'Native speech-to-text model', onchange: (e) => ((cur.asr = e.target.value), draw()) },
+      asrOpts.map(([v, l]) => h('option', { value: v, selected: cur.asr === v }, l)),
+    );
+
+    const ttsOpts =
+      cur.backend === 'audiocpp'
+        ? AUDIOCPP_TTS_OPTIONS
+        : [
+            ['auto', `Automatic (${TTS_MODELS[profile.defaultTts]?.label ?? profile.defaultTts})`],
+            ...Object.entries(TTS_MODELS).map(([id, m]) => [
+              id,
+              `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${m.kind === 'zonos' ? ' · browser WebGPU passthrough' : ''}`,
+            ]),
+          ];
+    const $tts = h(
+      'select',
+      { name: 'native-tts', 'aria-label': 'Native speech model', onchange: (e) => ((cur.tts = e.target.value), (cur.ttsVoice = ''), draw()) },
+      ttsOpts.map(([v, l]) => h('option', { value: v, selected: cur.tts === v }, l)),
+    );
+
+    const resolvedTts = cur.tts === 'auto' ? profile.defaultTts : cur.tts;
+    const voices = Object.entries(TTS_MODELS[resolvedTts]?.voices ?? {});
+    const $voice = voices.length
+      ? h(
+          'select',
+          { name: 'native-voice', 'aria-label': 'Native TTS voice', onchange: (e) => (cur.ttsVoice = e.target.value) },
+          [h('option', { value: '', selected: !cur.ttsVoice }, 'Default voice'), ...voices.map(([v, l]) => h('option', { value: v, selected: cur.ttsVoice === v }, l))],
+        )
+      : null;
+
+    const $lang = h(
+      'select',
+      { name: 'native-lang', 'aria-label': 'Language', onchange: (e) => ((cur.language = e.target.value), draw()) },
+      Object.entries(WHISPER_LANGUAGES).map(([v, l]) => h('option', { value: v, selected: cur.language === v }, l)),
+    );
+
+    const $installBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'small-btn',
+        name: 'native-engine-install',
+        disabled: busyOp || (!activeInfo.supported && !activeInfo.installed) || undefined,
+        onclick: () =>
+          runAction(async () => {
+            const r = await api('/api/one/voice/engine/install', { backend: cur.backend });
+            eng = { ...(r.engines ?? {}), live: r.live, profile };
+            setMsg(`Installed ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} (${gb((r.result?.bytes ?? 0) / 1e6)}).`, 'ok');
+          }, `Downloading & verifying ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} engine…`),
+      },
+      activeInfo.installed ? 'Reinstall engine' : 'Install engine',
+    );
+
+    const $uninstallBtn = activeInfo.installed
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'small-btn',
+            name: 'native-engine-uninstall',
+            disabled: busyOp || undefined,
+            onclick: () =>
+              runAction(async () => {
+                const r = await api('/api/one/voice/engine/uninstall', { backend: cur.backend });
+                eng = { ...(r.engines ?? {}), live: r.live, profile };
+                setMsg(`Uninstalled ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} engine.`, 'ok');
+              }, 'Removing native voice engine…'),
+          },
+          'Uninstall',
+        )
+      : null;
+
+    const $unloadBtn =
+      live.running && live.backend === cur.backend
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'small-btn',
+              name: 'native-engine-unload',
+              disabled: busyOp || undefined,
+              onclick: () =>
+                runAction(async () => {
+                  const r = await api('/api/one/voice/unload', { backend: cur.backend });
+                  eng = { ...(eng ?? {}), live: r.live, profile };
+                  setMsg(`Unloaded models (${r.rssMb} MB RSS).`, 'ok');
+                }, 'Unloading models…'),
+            },
+            'Unload models',
+          )
+        : null;
+
+    const check = (k, label, sub) =>
+      h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
+
+    patch($root, [
+      h(
+        'p',
+        { class: 'small', 'data-key': 'nv-status', role: 'status' },
+        h('span', { class: `pill ${activeInfo.installed ? 'ok' : ''}` }, activeInfo.installed ? (live.running ? 'Running' : 'Ready') : 'Not installed'),
+        ` ${statusBits.join(' · ')}`,
+      ),
+      h('div', { class: 'row', 'data-key': 'nv-actions' }, $installBtn, $unloadBtn, $uninstallBtn),
+      h('div', { class: 'grid2', 'data-key': 'nv-engine-grid' }, h('label', {}, 'Engine backend', $backend), h('label', {}, 'Acceleration', $ep)),
+      h('div', { class: 'grid2', 'data-key': 'nv-models-grid' }, h('label', {}, 'Speech-to-text model', $asr), h('label', {}, 'Speech (TTS) model', $tts)),
+      h('div', { class: 'grid2', 'data-key': 'nv-extra-grid' }, $voice ? h('label', {}, 'Voice', $voice) : null, h('label', {}, 'Language', $lang), h('label', {}, 'Idle auto-exit', $idle)),
+      check('autoStop', 'Stop when I stop talking', 'light mic VAD ends a take automatically after a pause'),
+      check('handsFree', 'Listen for my voice', 'hands-free wake without pressing the mic button'),
+      $msg,
+    ]);
+  }
+
+  draw();
+  return { el: $root, value: () => ({ ...cur }), refreshStatus };
+}
+
 // ---------------------------------------------------------------- the minimum mic level (hands-free's start)
 
 const METER_LO = MIC_DB_MIN; // the same scale as the slider, so the line sits under its thumb

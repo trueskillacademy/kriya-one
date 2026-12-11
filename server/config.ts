@@ -9,6 +9,32 @@ import { trustedOwner } from './ownfile.ts';
 
 export type KriyaRuntime = 'container' | 'native';
 
+export type NativeVoiceConfig = {
+  backend: 'onnx' | 'audiocpp';
+  ep: 'auto' | 'cpu';
+  idleExitMin: number;
+  asr: string;
+  tts: string;
+  ttsVoice: string;
+  language: string;
+  autoStop: boolean;
+  handsFree: boolean;
+};
+
+/** Shared host voice engine cache dir: KRIYA_VOICE_ENGINE_DIR, else ~/Kriya/engine (%USERPROFILE%\Kriya\engine). */
+export function resolveVoiceEngineDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const norm = (p: string) => (win ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p));
+  if (env.KRIYA_VOICE_ENGINE_DIR?.trim()) return norm(env.KRIYA_VOICE_ENGINE_DIR.trim());
+  const homeDir = win ? env.USERPROFILE || env.HOME || os.homedir() : env.HOME || os.homedir();
+  const kriyaBase = env.KRIYA_DIR?.trim() ? norm(env.KRIYA_DIR.trim()) : pm.join(homeDir, 'Kriya');
+  return pm.join(kriyaBase, 'engine');
+}
+
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Explicit runtime mode: 'native' (zero-Docker host execution) or 'container' (default, existing Docker/Colima path). */
@@ -207,8 +233,12 @@ export const config = {
   asrUrl: (process.env.UPA_ASR_URL ?? '').replace(/\/$/, ''),
   ttsUrl: (process.env.UPA_TTS_URL ?? '').replace(/\/$/, ''),
   ttsVoice: process.env.UPA_TTS_VOICE ?? '',
-  // Kriya One's voice in the browser (server/one.ts sets it): the models the panel runs itself, or null (the servers).
+  // Kriya One's voice in the browser (server/one.ts sets it): the models the panel runs itself, or null (the servers / native).
   browserVoice: null as null | { asr: string; tts: string; ttsVoice: string; device: string; language: string; autoStop: boolean; handsFree: boolean },
+  // V2 Native background voice service (server/one.ts sets it in native mode; always null in container mode).
+  nativeVoice: null as null | NativeVoiceConfig,
+  // Shared host voice engine directory (~/Kriya/engine, never bundled in core installers).
+  voiceEngineDir: resolveVoiceEngineDir(),
   // Kriya One on "Voice servers" with the browser fallback on (0.4.7, U11; server/one.ts): the browser settings a panel
   // uses for the half whose server is down (/api/voice/status → fallback), else null (the plain agents: no fallback).
   voiceFallback: null as null | { asr: string; tts: string; ttsVoice: string; device: string; language: string; autoStop: boolean; handsFree: boolean },

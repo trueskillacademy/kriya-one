@@ -6,13 +6,14 @@
 import { adapterProfile, sustainedCheck } from './gpucheck.js';
 import { appleSilicon, ASR_IDLE_MS, ASR_MODELS, ASR_SLOW, asrFallsBack, asrFor, asrTrap, asrWatchdogMs, BASE_ASR, dbfs, DEFAULT_ASR, DEFAULT_TTS, gpuAdapter, gpuCapable, gpuTier, jspiHere, pickDevice, recommendAsr, resample, slowAsr, speakable, speechChunks, spokenNumbers, suggestHighAccuracy, TTS_MODELS, ttsFor, VadGate, wavBytes, whisperPromptText } from './browservoicelib.js';
 
-let cfg = null; // the server's browser settings (status.browser), or null: the voice servers (or off)
+let cfg = null; // the server's browser settings (status.browser), or null: native / voice servers / off
+let nativeCfg = null; // V2 native background voice settings (status.native): skips heavy browser ASR/TTS worker, keeps light VAD + optional zonos3 passthrough
 let keywords = [];
 let revisions = {};
 let upstream = {}; // Kriya's name of a model repo → the Hugging Face repo (the server's UPSTREAM_REPOS)
 let mirror = true;
 
-// The browser fallback (Kriya One 0.4.7, U11): voice on "Voice servers" with Settings → Voice → "When a voice server is
+// The browser fallback (Kriya One 0.4.7, U11): voice on "Voice servers" (or native when unavailable) with Settings → Voice → "When a voice server is
 // down, use this browser's voice" on. The server's status carries `fallback` ({browser, keywords, revisions, mirror,
 // names: {asr, tts}, down: {asr, tts}}); a half whose server is down (or whose call just failed) is heard or spoken
 // here, with the in-browser models, until a status says the server answers again. web/voice.js asks here(kind).
@@ -22,7 +23,8 @@ const fbListeners = new Set();
 /** Called with /api/voice/status. */
 export function configure(st) {
   cfg = st?.engine === 'browser' ? { asr: DEFAULT_ASR, tts: DEFAULT_TTS, device: 'auto', language: 'en', autoStop: false, ...(st.browser ?? {}) } : null;
-  const f = !cfg && st?.engine === 'servers' && st.fallback && typeof st.fallback === 'object' ? st.fallback : null;
+  nativeCfg = st?.engine === 'native' ? { backend: 'onnx', asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false, ...(st.native ?? {}) } : null;
+  const f = !cfg && (st?.engine === 'servers' || st?.engine === 'native') && st.fallback && typeof st.fallback === 'object' ? st.fallback : null;
   keywords = Array.isArray((f ?? st)?.keywords) ? (f ?? st).keywords : [];
   revisions = (f ?? st)?.revisions ?? {};
   upstream = (f ?? st)?.upstream ?? {};
@@ -38,11 +40,17 @@ export function configure(st) {
 }
 export const browserOn = () => !!cfg;
 export const browserCfg = () => cfg;
-/** The settings the models here run with: "In this browser"'s, or the fallback's while it is in use. */
-const use = () => cfg ?? fb.cfg;
+export const nativeOn = () => !!nativeCfg;
+export const vadEnabled = () => !!cfg || !!nativeCfg;
+export const vadCfg = () => cfg ?? nativeCfg;
+/** The settings the models here run with: "In this browser"'s, ZONOS3 passthrough in native ONNX mode, or the fallback's while in use. */
+const use = () => cfg ?? (nativeCfg?.backend === 'onnx' && nativeCfg?.tts === 'zonos3-mini' ? { ...nativeCfg, device: 'auto' } : null) ?? fb.cfg;
 
-/** Is this half (asr | tts) heard or spoken here: voice in this browser, or the fallback for a server that is down. */
-export const here = (kind) => !!cfg || (!!fb.cfg && (fb.down[kind] || fb.failed[kind]));
+/** Is this half (asr | tts) heard or spoken here: voice in this browser, native ONNX ZONOS3 passthrough, or the fallback when down. */
+export const here = (kind) =>
+  !!cfg ||
+  (kind === 'tts' && nativeCfg?.backend === 'onnx' && nativeCfg?.tts === 'zonos3-mini') ||
+  (!!fb.cfg && (fb.down[kind] || fb.failed[kind]));
 /** The fallback is on (voice on servers, and Settings allows it): a failed server call may be done here instead. */
 export const fallbackOn = () => !!fb.cfg;
 /**

@@ -419,7 +419,7 @@ export async function startListening(target, hint) {
     if (rec.preroll?.rate === rec.rate) for (const c of rec.preroll.chunks) capture(c);
     rec.preroll = null;
     // In this browser, the VAD ends the take after a pause (Settings → Voice: "Stop when I stop talking").
-    if (browser.browserOn() && browser.browserCfg()?.autoStop === true) {
+    if (browser.vadEnabled() && browser.vadCfg()?.autoStop === true) {
       rec.vad = browser.createVad({ onEnd: () => voice.state === 'rec' && rec.vad && stopListening(true, 'pause') });
     }
     rec.an = rec.ctx.createAnalyser();
@@ -614,7 +614,7 @@ const PREROLL_S = 0.6;
 export const handsFree = () => listen.on;
 /** Turn hands-free listening on (start: what a take is, e.g. talking to the assistant) or off. */
 export async function setHandsFree(on, start) {
-  if (!on || !browser.browserOn() || !micAvailable()) return void stopHandsFree();
+  if (!on || !browser.vadEnabled() || !micAvailable()) return void stopHandsFree();
   listen.start = start;
   if (listen.on) return;
   listen.on = true;

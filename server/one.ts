@@ -18,7 +18,7 @@ import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
-import { config, paths } from './config.ts';
+import { config, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
@@ -36,6 +36,10 @@ import { sanitizeSvg, SvgError, svgSize } from './svgsafe.ts';
 import type { Term } from './vocabfix.ts';
 import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
+import * as voiceEngineInstall from './voiceengineinstall.ts';
+import { voiceHost } from './voicehost.ts';
+import { detectProfile } from './voicedaemon/runtime.ts';
+import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as engineInstall from './engineinstall.ts';
 import * as ossEngines from './ossengines.ts';
@@ -87,7 +91,7 @@ interface OneState {
   cookieKey: string;
   name: string | null;
   setupDone: boolean;
-  voice: { mode: 'unset' | 'off' | 'servers' | 'browser'; asr: Voice | null; tts: Voice | null; browser?: BrowserVoice };
+  voice: { mode: 'unset' | 'off' | 'servers' | 'browser' | 'native'; asr: Voice | null; tts: Voice | null; browser?: BrowserVoice; native?: NativeVoiceConfig };
   /** Words speech recognition should get right (names, products), with what they may sound like. */
   vocab?: Term[];
   /**
@@ -112,6 +116,7 @@ type Engine = { id: engines.EngineId; model: string; effort: string; service?: s
 /** Voice in the browser: the models (web/browservoicelib.js ids), where they run, and the turn-taking. */
 export type BrowserVoice = { asr: string; tts: string; ttsVoice: string; device: 'auto' | 'webgpu' | 'wasm'; language: string; autoStop: boolean; handsFree: boolean };
 export const BROWSER_DEFAULTS: BrowserVoice = { asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', device: 'auto', language: 'en', autoStop: false, handsFree: false };
+export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'onnx', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
 
 /**
  * "Stop when I stop talking" is off for a new install (0.4.4, item U2), on before: an install set up earlier that never
@@ -507,10 +512,21 @@ function applyName() {
   }
 }
 
+/** V2 Native background voice settings in effect: active only in native runtime (never in container mode). */
+export function nativeVoice(): NativeVoiceConfig | null {
+  if (!isNativeRuntime()) return null;
+  const v = state().voice;
+  if (v.mode === 'native' || (v.mode === 'unset' && !envServicesFile && !config.asrUrl && !config.ttsUrl)) {
+    return { ...NATIVE_VOICE_DEFAULTS, ...(v.native ?? {}) };
+  }
+  return null;
+}
+
 /** The browser settings in effect: saved ones over the defaults; null unless voice is in the browser. */
 export function browserVoice(): BrowserVoice | null {
+  if (nativeVoice()) return null;
   const v = state().voice;
-  // Not chosen yet: in the browser (the default), unless a services file from the environment says otherwise.
+  // Not chosen yet: in the browser (the default in container mode), unless a services file from the environment says otherwise.
   if (v.mode === 'browser' || (v.mode === 'unset' && !envServicesFile && !config.asrUrl && !config.ttsUrl)) return { ...BROWSER_DEFAULTS, ...(v.browser ?? {}) };
   return null;
 }
@@ -522,6 +538,7 @@ export function browserVoice(): BrowserVoice | null {
 export function speechUnused(v: OneState['voice'] = state().voice): string | null {
   if (v.mode === 'servers') return null;
   if (v.mode === 'off') return 'voice is off';
+  if (v.mode === 'native' || (v.mode === 'unset' && nativeVoice())) return 'voice is set to “Native background service”';
   if (v.mode === 'browser' || (v.mode === 'unset' && browserVoice())) return 'voice is set to “In this browser”';
   return null;
 }
@@ -543,8 +560,10 @@ function applyHttps() {
  */
 function applyVoice() {
   const v = state().voice;
+  config.nativeVoice = nativeVoice();
   config.browserVoice = browserVoice();
   config.voiceFallback = voiceFallbackCfg();
+  if (config.nativeVoice) voiceHost.setActiveBackend(config.nativeVoice.backend);
   const out = oneServices.servicesJson(v.mode === 'servers');
   if (v.mode === 'unset') {
     if (config.asrUrl) out.services.asr ??= { kind: 'asr', label: 'speech-to-text', url: config.asrUrl, health_path: '/health', default: true };
@@ -733,7 +752,47 @@ const TEST_TEXT = 'Hello from Kriya One.';
 type Check = { ok: boolean; ms?: number; error?: string; text?: string; bytes?: number; note?: string };
 
 /** The Test button: the TTS says a line, the ASR hears it back (or a second of silence with no TTS). */
-async function testVoice(b: { asr?: ServerIn; tts?: ServerIn }) {
+async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; native?: Partial<Record<keyof NativeVoiceConfig, unknown>> }) {
+  if (b.mode === 'native' || (!b.asr && !b.tts && effectiveVoice() === 'native')) {
+    if (!isNativeRuntime()) throw new OneError('native background voice is only available in Kriya Native mode', 409);
+    const nv = checkNativeVoice(b.native, state().voice.native);
+    let wav: Buffer | null = null;
+    let ttsCheck: Check;
+    const t0 = Date.now();
+    try {
+      const r = await voiceHost.tts(
+        {
+          text: TEST_TEXT,
+          model: nv.tts,
+          voice: nv.ttsVoice || undefined,
+          language: nv.language || 'en',
+        },
+        nv.backend,
+      );
+      wav = r.audio;
+      ttsCheck = { ok: wav.length > 44, ms: r.ms || Date.now() - t0, bytes: wav.length, ...(wav.length > 44 ? {} : { error: 'no audio returned' }) };
+    } catch (e) {
+      ttsCheck = { ok: false, error: (e as Error).message };
+    }
+    let asrCheck: Check;
+    const t1 = Date.now();
+    try {
+      const r = await voiceHost.transcribe(
+        {
+          audio: wav ?? silence(),
+          mime: 'audio/wav',
+          ext: 'wav',
+          model: nv.asr,
+          language: nv.language || 'en',
+        },
+        nv.backend,
+      );
+      asrCheck = { ok: true, ms: r.ms || Date.now() - t1, text: r.text, ...(wav ? {} : { note: 'tested with a second of silence' }) };
+    } catch (e) {
+      asrCheck = { ok: false, error: (e as Error).message };
+    }
+    return { ok: ttsCheck.ok && asrCheck.ok, tts: ttsCheck, asr: asrCheck, backend: nv.backend };
+  }
   const asr = checkServer(b.asr, 'speech-to-text', voiceOf('asr'));
   const tts = checkServer(b.tts, 'text-to-speech', voiceOf('tts'));
   if (!asr && !tts) throw new OneError('give a speech-to-text or a text-to-speech address to test');
@@ -773,6 +832,38 @@ async function testVoice(b: { asr?: ServerIn; tts?: ServerIn }) {
     }
   }
   return { ok: (!ttsCheck || ttsCheck.ok) && (!asrCheck || asrCheck.ok), tts: ttsCheck, asr: asrCheck };
+}
+
+function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> | undefined, old: NativeVoiceConfig | undefined): NativeVoiceConfig {
+  const o = { ...NATIVE_VOICE_DEFAULTS, ...(old ?? {}) };
+  if (!b || typeof b !== 'object') return o;
+  const backend = b.backend === undefined ? o.backend : b.backend === 'onnx' || b.backend === 'audiocpp' ? b.backend : (() => { throw new OneError('native voice backend is onnx or audiocpp'); })();
+  const ep = b.ep === undefined ? o.ep : b.ep === 'auto' || b.ep === 'cpu' ? b.ep : (() => { throw new OneError('native voice ep is auto or cpu'); })();
+  const idleExitMin =
+    b.idleExitMin === undefined
+      ? o.idleExitMin
+      : (() => {
+          const n = Number(b.idleExitMin);
+          if (!Number.isFinite(n) || n < 0 || n > 120) throw new OneError('idleExitMin is between 0 and 120 minutes');
+          return Math.round(n);
+        })();
+  const okAsr = ['auto', ...Object.keys(ASR_MODELS), ...Object.keys(AUDIOCPP_MODELS).filter((k) => AUDIOCPP_MODELS[k]!.kind === 'asr')];
+  const okTts = ['auto', ...Object.keys(TTS_MODELS), ...Object.keys(AUDIOCPP_MODELS).filter((k) => AUDIOCPP_MODELS[k]!.kind === 'tts')];
+  const asr = b.asr === undefined ? o.asr : okAsr.includes(String(b.asr)) ? String(b.asr) : (() => { throw new OneError(`the speech-to-text model is one of ${okAsr.join(', ')}`); })();
+  const tts = b.tts === undefined ? o.tts : okTts.includes(String(b.tts)) ? String(b.tts) : (() => { throw new OneError(`the speech model is one of ${okTts.join(', ')}`); })();
+  const ttsVoice = b.ttsVoice === undefined ? o.ttsVoice : String(b.ttsVoice ?? '').trim().slice(0, 64);
+  const language = b.language === undefined ? o.language : Object.keys(WHISPER_LANGUAGES).includes(String(b.language)) ? String(b.language) : (() => { throw new OneError(`the language is one of ${Object.keys(WHISPER_LANGUAGES).join(', ')}`); })();
+  return {
+    backend,
+    ep,
+    idleExitMin,
+    asr,
+    tts,
+    ttsVoice,
+    language,
+    autoStop: b.autoStop === undefined ? o.autoStop : b.autoStop === true,
+    handsFree: b.handsFree === undefined ? o.handsFree : b.handsFree === true,
+  };
 }
 
 function checkBrowser(b: Partial<Record<keyof BrowserVoice, unknown>> | undefined, old: BrowserVoice | undefined): BrowserVoice {
@@ -875,7 +966,7 @@ function useServer(kind: 'asr' | 'tts', b: ServerIn | undefined, what: string): 
  * Voice's mode changes only here: the panel's Voice card (POST /api/one/voice) or settings_change voice.mode after the
  * user approves it (`by` says which, in the log, so a change can be traced).
  */
-function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?: Partial<Record<keyof BrowserVoice, unknown>> }, by = 'the panel') {
+function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?: Partial<Record<keyof BrowserVoice, unknown>>; native?: Partial<Record<keyof NativeVoiceConfig, unknown>> }, by = 'the panel') {
   const s = state();
   const was = s.voice.mode;
   const logged = () => {
@@ -885,9 +976,24 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
   };
   // Off keeps the browser's choices, with its speech-to-text written as it is now ('auto' unless one was chosen), so a
   // later start never takes the missing choice for an older install's and writes a model in (settleAsr; 0.4.9 R2).
-  if (b.mode === 'off') s.voice = { mode: 'off', asr: null, tts: null, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
-  else if (b.mode === 'browser') {
-    s.voice = { mode: 'browser', asr: s.voice.asr, tts: s.voice.tts, browser: checkBrowser(b.browser, s.voice.browser) };
+  if (b.mode === 'off') {
+    s.voice = { mode: 'off', asr: null, tts: null, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice, ...(s.voice.native ? { native: s.voice.native } : {}) };
+    void voiceHost.stop().catch(() => {});
+  } else if (b.mode === 'native') {
+    if (!isNativeRuntime()) throw new OneError('native background voice is only available in Kriya Native mode', 409);
+    const nv = checkNativeVoice(b.native, s.voice.native);
+    s.voice = { mode: 'native', asr: s.voice.asr, tts: s.voice.tts, browser: s.voice.browser, native: nv };
+    save();
+    applyVoice();
+    logged();
+    if (nv.backend === 'onnx') {
+      voiceModels.prefetch({ asr: nv.asr, tts: nv.tts === 'auto' ? DEFAULT_TTS : nv.tts, device: 'wasm' });
+      if (nv.tts === 'kokoro') void voiceRuntime.ensure().catch((e) => console.error(`kriya-one: voice runtime: ${(e as Error).message}`));
+    }
+    return { restart: false };
+  } else if (b.mode === 'browser') {
+    s.voice = { mode: 'browser', asr: s.voice.asr, tts: s.voice.tts, browser: checkBrowser(b.browser, s.voice.browser), ...(s.voice.native ? { native: s.voice.native } : {}) };
+    void voiceHost.stop().catch(() => {});
     save();
     applyVoice();
     logged();
@@ -903,8 +1009,9 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     if (!asr && !tts) throw new OneError('give the speech-to-text and text-to-speech addresses, or choose Off');
     // one.json keeps the defaults too: an image from before the registry still finds them (a rollback).
     // The browser's speech-to-text written as it is now (the fallback's; 'auto' unless chosen), as for Off (R2).
-    s.voice = { mode: 'servers', asr, tts, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice };
-  } else throw new OneError('mode is browser, servers or off');
+    s.voice = { mode: 'servers', asr, tts, browser: { ...(s.voice.browser ?? {}), asr: s.voice.browser?.asr ?? DEFAULT_ASR } as BrowserVoice, ...(s.voice.native ? { native: s.voice.native } : {}) };
+    void voiceHost.stop().catch(() => {});
+  } else throw new OneError(isNativeRuntime() ? 'mode is native, browser, servers or off' : 'mode is browser, servers or off');
   save();
   applyVoice();
   logged();
@@ -914,12 +1021,13 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
 /** Is the browser fallback on (Settings → Voice: "When a voice server is down, use this browser's voice")? */
 export const voiceFallbackOn = () => state().voiceFallback !== false;
 /**
- * The browser settings the fallback uses (/api/voice/status → fallback; web/browservoice.js), or null: only while voice
- * is on "Voice servers" and the fallback is on. The models are the ones chosen under "In this browser" (or its defaults).
+ * The browser settings the fallback uses (/api/voice/status → fallback; web/browservoice.js), or null: while voice
+ * is on "Voice servers" (or native mode) and the fallback is on.
  */
 function voiceFallbackCfg(): BrowserVoice | null {
   const v = state().voice;
-  return v.mode === 'servers' && voiceFallbackOn() ? { ...BROWSER_DEFAULTS, ...(v.browser ?? {}) } : null;
+  const active = v.mode === 'servers' || !!nativeVoice();
+  return active && voiceFallbackOn() ? { ...BROWSER_DEFAULTS, ...(v.browser ?? {}) } : null;
 }
 /** The user's theme for the pages' first paint (server/brand.ts): a UI_THEMES id, '' when never picked, null before
  *  the state is loaded. From memory: no disk read on a page load. */
@@ -1158,8 +1266,8 @@ export async function headerView() {
   };
 }
 
-/** The voice in effect: 'browser', 'servers' or 'off' (what the Voice card shows as `effective`). */
-const effectiveVoice = () => (browserVoice() ? 'browser' : state().voice.mode === 'unset' ? 'servers' : state().voice.mode);
+/** The voice in effect: 'native', 'browser', 'servers' or 'off' (what the Voice card shows as `effective`). */
+const effectiveVoice = () => (nativeVoice() ? 'native' : browserVoice() ? 'browser' : state().voice.mode === 'unset' ? 'servers' : state().voice.mode);
 
 /** GET /api/one/voice/warn: the title bar's voice chip (voicewarn.ts; web/voicechip.js). {warn: null} when all is well. */
 export function voiceWarnView() {
@@ -1229,7 +1337,22 @@ async function view() {
     logo: brand.logo.mark,
     signedIn: claudeLogin.signedIn(),
     engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: await enginesView(), localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
-    voice: { mode: s.voice.mode, effective: browserVoice() ? 'browser' : s.voice.mode === 'unset' ? 'servers' : s.voice.mode, fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) }, mirror: voiceModels.mirrorView(browserVoice()), revisions: voiceModels.REVISIONS, upstream: voiceModels.UPSTREAM_REPOS },
+    voice: {
+      mode: s.voice.mode,
+      effective: effectiveVoice(),
+      nativeAvailable: isNativeRuntime(),
+      native: { ...NATIVE_VOICE_DEFAULTS, ...(s.voice.native ?? {}) },
+      engine: isNativeRuntime()
+        ? { ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir), live: await voiceHost.status(), profile: detectProfile() }
+        : null,
+      fallback: voiceFallbackOn(),
+      asr: voiceView('asr'),
+      tts: voiceView('tts'),
+      browser: { ...BROWSER_DEFAULTS, ...(s.voice.browser ?? {}) },
+      mirror: voiceModels.mirrorView(browserVoice()),
+      revisions: voiceModels.REVISIONS,
+      upstream: voiceModels.UPSTREAM_REPOS,
+    },
     secrets: Object.keys(readSecrets()).sort(),
     secretsForCommands: commandSecrets(),
     // SEC1: is the command jail on (Settings → Security & logins → Command jail).
@@ -1288,7 +1411,7 @@ registerOneSetting({
   key: 'voice.mode',
   category: 'voice',
   title: 'Where speech runs',
-  shape: '"browser" | "servers" (the default speech services) | "off"',
+  shape: '"native" (Kriya Native background service) | "browser" | "servers" (the default speech services) | "off"',
   approval: 'ask',
   get: () => (st ? state().voice.mode : undefined),
   set: (v) => setVoice({ mode: v }, 'settings_change, approved by the user'),
@@ -1559,6 +1682,52 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const server = oneDesktop.serverAddress(req.headers);
       return ctx.json(res, 200, { ...c, server, link: oneDesktop.pairingLink(server, c.code, s.name ?? undefined) }), true;
     }
+    if (p === '/api/one/voice/engine' && method === 'GET') {
+      return ctx.json(res, 200, {
+        nativeAvailable: isNativeRuntime(),
+        engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
+        live: await voiceHost.status(),
+        profile: detectProfile(),
+      }), true;
+    }
+    if (p === '/api/one/voice/engine/install' && method === 'POST') {
+      if (!isNativeRuntime()) throw new OneError('native voice engine install is only available in Kriya Native mode', 409);
+      const b = await ctx.readJson(req);
+      const backend = b?.backend === 'audiocpp' ? 'audiocpp' : 'onnx';
+      const result =
+        backend === 'audiocpp'
+          ? await voiceEngineInstall.installAudioCppEngine({ engineRoot: config.voiceEngineDir, preferGpu: b?.preferGpu !== false })
+          : await voiceEngineInstall.installOnnxEngine({ engineRoot: config.voiceEngineDir });
+      return ctx.json(res, 200, {
+        ok: true,
+        backend,
+        result,
+        engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
+        live: await voiceHost.status(),
+      }), true;
+    }
+    if (p === '/api/one/voice/engine/uninstall' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      const backend = b?.backend === 'audiocpp' ? 'audiocpp' : 'onnx';
+      await voiceHost.unload({ stop: true, backend }).catch(() => {});
+      const result =
+        backend === 'audiocpp'
+          ? voiceEngineInstall.uninstallAudioCppEngine(config.voiceEngineDir)
+          : voiceEngineInstall.uninstallOnnxEngine(config.voiceEngineDir);
+      return ctx.json(res, 200, {
+        ok: true,
+        backend,
+        result,
+        engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
+        live: await voiceHost.status(),
+      }), true;
+    }
+    if (p === '/api/one/voice/unload' && method === 'POST') {
+      const b = (await ctx.readJson(req).catch(() => ({}))) ?? {};
+      const backend = b.backend === 'audiocpp' ? 'audiocpp' : b.backend === 'onnx' ? 'onnx' : undefined;
+      const r = await voiceHost.unload({ stop: b.stop === true, backend });
+      return ctx.json(res, 200, { ...r, live: await voiceHost.status() }), true;
+    }
     if (p === '/api/one/voice/test' && method === 'POST') return ctx.json(res, 200, await testVoice(await ctx.readJson(req))), true;
     if (p === '/api/one/voice' && method === 'POST') return ctx.json(res, 200, setVoice(await ctx.readJson(req))), true;
     if (p === '/api/one/voice/fallback' && method === 'POST') return ctx.json(res, 200, setVoiceFallback((await ctx.readJson(req)).on)), true;
@@ -1750,7 +1919,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof voiceEngineInstall.VoiceEngineInstallError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }

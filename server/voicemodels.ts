@@ -62,6 +62,7 @@ const hf = () => (process.env.UPA_VOICE_MODEL_UPSTREAM || 'https://huggingface.c
 let root = '';
 /** Where the files go: a folder of the server's own (Kriya One: $UPA_HOME/.one/voice-models, the data volume). */
 export const setRoot = (dir: string) => void (root = dir);
+export const getRoot = () => root;
 export const mirrorOn = () => !!root && process.env.UPA_VOICE_MIRROR !== '0';
 
 // File names as the repos have them (ZONOS3's voices have spaces: "Mandarin Chinese/…"): no control characters or
@@ -157,6 +158,31 @@ export class MirrorError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** Return the path of a pinned repo file if already cached locally (local source or voice-models mirror), else null. */
+export function localFile(repo: string, file: string): string | null {
+  const own = localSource(repo, file);
+  if (own && fs.existsSync(own) && fs.statSync(own).isFile()) return own;
+  const pinned = REVISIONS[repo];
+  if (!pinned || !root) return null;
+  const dest = local(repo, pinned, file);
+  return fs.existsSync(dest) ? dest : null;
+}
+
+/**
+ * Resolve a pinned voice model file directly on disk (for server/voicedaemon/drivers.ts): checks localModelDir()
+ * and $UPA_HOME/.one/voice-models/<repo>/<pinned>/<file>, downloading and SHA-256 verifying via ensureFile() if absent.
+ */
+export async function resolveLocalOrEnsure(repo: string, file: string): Promise<string> {
+  const pinned = REVISIONS[repo];
+  if (!pinned) throw new MirrorError(404, `unpinned voice model repo: ${repo}`);
+  if (!SAFE.test(file) || file.split('/').some((s) => !s || s.startsWith('.'))) {
+    throw new MirrorError(400, `invalid voice model file path: ${file}`);
+  }
+  const hit = localFile(repo, file);
+  if (hit) return hit;
+  return ensureFile(repo, pinned, file);
 }
 
 const TYPES: Record<string, string> = { '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.data': 'application/octet-stream', '.onnx': 'application/octet-stream', '.bin': 'application/octet-stream', '.onnx_data': 'application/octet-stream' };

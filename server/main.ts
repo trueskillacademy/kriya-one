@@ -27,6 +27,7 @@ import * as coach from './coach.ts';
 import * as oneHosts from './onehosts.ts';
 import * as jobs from './jobs.ts';
 import * as lag from './lag.ts';
+import { voiceHost } from './voicehost.ts';
 
 // upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
 
@@ -131,6 +132,7 @@ function shutdown() {
   // Agent sessions keep running in tmux; the next start re-attaches to them.
   store.flush();
   jobs.stop();
+  voiceHost.stopSync();
   stopAllApps();
   stopCanary();
   server.close();

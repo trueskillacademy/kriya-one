@@ -809,7 +809,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
     // The panel aborts a reply's downloads on stop, Repeat or a new reply: drop the request (queued or at Magpie) too.
     const gone = new AbortController();
     res.on('close', () => res.writableFinished || gone.abort());
-    const r = await tts(text.slice(0, 4000), typeof b.voice === 'string' ? b.voice : undefined, { part, format: b.format === 'opus' ? 'opus' : 'mp3', signal: gone.signal });
+    const ra = req.socket.remoteAddress ?? '';
+    const loopback = !req.headers['x-forwarded-for'] && (ra === '127.0.0.1' || ra === '::1' || ra === '::ffff:127.0.0.1');
+    const r = await tts(text.slice(0, 4000), typeof b.voice === 'string' ? b.voice : undefined, { part, format: b.format === 'opus' ? 'opus' : 'mp3', signal: gone.signal, loopback });
     res.writeHead(200, {
       'content-type': r.type,
       'cache-control': 'no-store',

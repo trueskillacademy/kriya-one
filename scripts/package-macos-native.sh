@@ -321,6 +321,13 @@ verify_bundle() {
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
   fi
+  # V2 core size gate: never bundle on-demand native voice engines (onnxruntime-node or audiocpp_server).
+  if [ -d "$app_dir/Contents/Resources/app/node_modules/onnxruntime-node" ]; then
+    die "verification failed: onnxruntime-node must not be bundled in core Kriya One.app (downloaded on demand into ~/Kriya/engine/)"
+  fi
+  if find "$app_dir" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.dylib' \) 2>/dev/null | grep -q .; then
+    die "verification failed: native voice binary (audiocpp_server or libonnxruntime) must not be bundled in core Kriya One.app"
+  fi
 }
 
 main() {

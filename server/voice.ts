@@ -12,7 +12,10 @@ import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import { fixTranscript, refreshVocab, vocabTerms } from './vocab.ts';
 import { mirrorOn, REVISIONS, UPSTREAM_REPOS } from './voicemodels.ts';
+import { voiceHost } from './voicehost.ts';
 import { serverName, serverWhere } from './voicewarn.ts';
+// @ts-ignore shared TTS catalog for native voice list without waking an idle daemon
+import { TTS_MODELS } from '../web/browservoicelib.js';
 
 // Speech: the browser records audio and posts it here; we forward it to the speech-to-text service (the `asr` service
 // in the launchpad's Settings → Services, a Granite Speech compatible API) and send back the text. Replies are spoken
@@ -61,6 +64,43 @@ async function up(s: Endpoint | null) {
 }
 
 export async function voiceStatus() {
+  // V2 Native background voice service (KRIYA_RUNTIME=native): runs locally on 127.0.0.1 via voicehost.ts.
+  if (config.nativeVoice) {
+    await refreshVocab();
+    const nv = config.nativeVoice;
+    const live = await voiceHost.status(nv.backend);
+    const ttsModelMeta = (TTS_MODELS as Record<string, { voices?: Record<string, string> }>)[nv.tts];
+    const voices = Object.keys(ttsModelMeta?.voices ?? {});
+    const fb = config.voiceFallback;
+    const nativeDown = !live.installed || voiceHost.shouldFallbackToBrowser();
+    const fallback = fb
+      ? {
+          browser: fb,
+          keywords: keywords(),
+          revisions: REVISIONS,
+          upstream: UPSTREAM_REPOS,
+          mirror: mirrorOn(),
+          names: { asr: 'Native voice service', tts: 'Native voice service' },
+          down: { asr: nativeDown, tts: nativeDown },
+        }
+      : null;
+    return {
+      engine: 'native',
+      asr: live.installed,
+      tts: live.installed,
+      configured: { asr: true, tts: true },
+      native: { ...nv, status: live },
+      keywords: keywords(),
+      revisions: REVISIONS,
+      upstream: UPSTREAM_REPOS,
+      mirror: mirrorOn(),
+      voices,
+      voice: nv.ttsVoice || voices[0] || null,
+      httpsUrl: config.httpsUrl || null,
+      maxTakeS: config.voiceMaxTakeS,
+      ...(fallback ? { fallback } : {}),
+    };
+  }
   // Kriya One's voice in the browser: the panel runs the models itself; the server gives it the settings, the words to
   // expect (Whisper's prompt), the pinned model revisions and its mirror (voicemodels.ts).
   if (config.browserVoice) {
@@ -350,6 +390,25 @@ export async function transcribe(audio: Buffer, type: string, opts: TranscribeOp
 
 async function recognise(audio: Buffer, type: string, ext: string, opts: TranscribeOptions): Promise<{ text: string; ms: number; pieces?: number }> {
   const t0 = Date.now();
+  // V2 Native background voice service: loopback HTTP to voicehost (zero remote server latency).
+  if (config.nativeVoice) {
+    await refreshVocab();
+    try {
+      const r = await voiceHost.transcribe({
+        audio,
+        mime: baseType(type),
+        ext,
+        model: config.nativeVoice.asr,
+        language: config.nativeVoice.language,
+        keywords: keywords(),
+      });
+      return { text: r.text, ms: r.ms || Date.now() - t0, ...(r.pieces && r.pieces > 1 ? { pieces: r.pieces } : {}) };
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      const st = typeof err.status === 'number' ? err.status : /not installed|timed out|ECONNREFUSED|exited/i.test(err.message) ? 503 : 502;
+      throw new VoiceError(err.message, st);
+    }
+  }
   // Seconds of audio: exact for WAV, a generous guess for compressed (Opus at 24 kbps is ~3 KB/s).
   const secs = ext === 'wav' ? (wavSeconds(audio) ?? audio.length / WAV_BYTES_PER_S) : audio.length / 3000;
   const long = secs > LONG_S;
@@ -559,11 +618,26 @@ async function magpieOnce(text: string, format: string, voice: string | undefine
  * replies out of the cache), in a slot like every request. language: the server's language code ("en" by default).
  */
 export async function speakWav(text: string, voice: string | undefined, opts: { language?: string; signal?: AbortSignal } = {}): Promise<Buffer> {
+  if (config.nativeVoice) {
+    try {
+      const r = await voiceHost.tts({
+        text,
+        model: config.nativeVoice.tts,
+        voice: voice || config.nativeVoice.ttsVoice || undefined,
+        language: opts.language || config.nativeVoice.language || 'en',
+        signal: opts.signal,
+      });
+      return r.audio;
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      throw new VoiceError(err.message, typeof err.status === 'number' ? err.status : 503);
+    }
+  }
   return (await magpieRetry(text, 'wav', voice, opts.signal, opts.language)).audio;
 }
 
-/** Is a speech server set up for text-to-speech (the render_audio verb's "server" engine)? */
-export const serverTtsOn = () => !!service('tts');
+/** Is a speech server (or local native voice service) set up for text-to-speech? */
+export const serverTtsOn = () => !!config.nativeVoice || !!service('tts');
 
 /** Magpie's audio for `text`, retried once after 300 ms (outside the slot) on a network error or a 5xx. */
 async function magpieRetry(text: string, format: string, voice: string | undefined, signal?: AbortSignal, language = 'en'): Promise<Speech> {
@@ -650,7 +724,7 @@ export type TtsResult = { audio: Buffer; type: string; part: number; parts: numb
  * Speak `text`: all of it (part undefined), or one part of ttsParts(text). format 'opus' asks for WebM/Opus,
  * anything else gets Magpie's MP3. `signal` cancels it, waiting or at Magpie (it throws TtsCancelled).
  */
-export async function tts(text: string, voice?: string, opts: { part?: number; format?: string; signal?: AbortSignal } = {}): Promise<TtsResult> {
+export async function tts(text: string, voice?: string, opts: { part?: number; format?: string; signal?: AbortSignal; loopback?: boolean } = {}): Promise<TtsResult> {
   const parts = ttsParts(text);
   if (!parts.length) throw new VoiceError('nothing to say', 400);
   const part = opts.part ?? -1;
@@ -658,6 +732,38 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
   const say = part < 0 ? parts.join(' ') : parts[part]!;
   const n = part < 0 ? 1 : parts.length;
   const t0 = Date.now();
+  // V2 Native background voice service: loopback requests get WAV directly (skipping ffmpeg transcode latency),
+  // while remote clients (phones over LAN/Tailscale) can still receive compressed Opus when requested.
+  if (config.nativeVoice) {
+    let wav: Buffer;
+    let ttsMs: number;
+    try {
+      const r = await voiceHost.tts({
+        text: say,
+        model: config.nativeVoice.tts,
+        voice: voice || config.nativeVoice.ttsVoice || undefined,
+        language: config.nativeVoice.language || 'en',
+        signal: opts.signal,
+      });
+      wav = r.audio;
+      ttsMs = r.ms || Date.now() - t0;
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      const st = typeof err.status === 'number' ? err.status : /not installed|timed out|ECONNREFUSED|exited/i.test(err.message) ? 503 : 502;
+      throw new VoiceError(err.message, st);
+    }
+    if (opts.format === 'opus' && !opts.loopback && opusStats.use()) {
+      const t1 = Date.now();
+      const audio = await encodeOpus(wav).catch(() => null);
+      if (audio?.length) {
+        const encodeMs = Date.now() - t1;
+        const seconds = Math.max(0, wav.length - 44) / (24000 * 2);
+        opusStats.note(seconds, audio.length, encodeMs);
+        return { audio, type: 'audio/webm', part: Math.max(0, part), parts: n, ttsMs, encodeMs };
+      }
+    }
+    return { audio: wav, type: 'audio/wav', part: Math.max(0, part), parts: n, ttsMs, encodeMs: null };
+  }
   let opus = opts.format === 'opus';
   if (opus && !opusStats.use()) opus = false;
   if (opus) {
