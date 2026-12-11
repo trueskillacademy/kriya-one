@@ -20,6 +20,7 @@ const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', mi
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const ext = (href, label, attrs = {}) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...attrs }, label);
 const SCOPES = { repo: 'your repositories (read and push)', 'read:org': 'see your organisations', gist: 'gists', workflow: 'GitHub Actions workflows' };
+const PREPARING = 'Preparing GitHub sign-in…';
 const scopeWords = (s) => s.map((x) => SCOPES[x] ?? x).join(' · ');
 
 export function githubCard() {
@@ -61,11 +62,26 @@ export function githubCard() {
     h('p', { class: 'muted small', 'data-key': 'about' }, 'Let the assistant and its workers put what they build on GitHub. Pushes still go through your approvals as before.'),
     h('p', { class: 'small gh-how', 'data-key': 'how' },
       G.method === 'app' && G.org
-        ? `Signs in with your organisation’s own GitHub App (${G.org.app ? `“${G.org.app}”, ` : ''}Client ID ${G.org.clientId}). Kriya keeps the sign-in on this server. The assistant can use git and gh with it; it never sees the token.`
-        : 'Signs in with GitHub CLI (GitHub’s own app). Kriya keeps the sign-in on this server. The assistant can use git and gh with it; it never sees the token.'),
+        ? `Signs in with your organisation’s own GitHub App (${G.org.app ? `“${G.org.app}”, ` : ''}Client ID ${G.org.clientId}). Kriya keeps the sign-in on this computer. The assistant can use git and gh with it; it never sees the token.`
+        : 'Signs in with GitHub CLI (GitHub’s own app). Kriya keeps the sign-in on this computer. The assistant can use git and gh with it; it never sees the token.'),
   ];
 
-  const startBtn = (label) => h('button', { type: 'button', class: 'primary', 'data-act': 'start', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/start', null, { workflow }) }, label);
+  // NAT-GH1: with no GitHub CLI on this computer yet, the server downloads it first (pinned, checked): the button says so.
+  const startBtn = (label, preparing = false) =>
+    h('button', {
+      type: 'button',
+      class: 'primary',
+      'data-act': 'start',
+      disabled: preparing || undefined,
+      onclick: (e) => {
+        const btn = e.currentTarget;
+        const slow = setTimeout(() => btn.isConnected && (btn.textContent = PREPARING), 400);
+        void run(btn, '/api/one/accounts/github/start', null, { workflow }).finally(() => {
+          clearTimeout(slow);
+          if (btn.isConnected && btn.textContent === PREPARING) btn.textContent = label;
+        });
+      },
+    }, preparing ? PREPARING : label);
 
   const permissions = () =>
     h('fieldset', { class: 'gh-perms small', 'data-key': 'perms' },
@@ -77,14 +93,15 @@ export function githubCard() {
     h('div', { class: 'pairbox gh-import', 'data-key': 'import' },
       h('p', {}, 'GitHub CLI is signed in as ', h('b', {}, `@${G.terminal.login}`), ' in the Developer terminal.'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', 'data-act': 'import', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/import', (v) => `Kriya’s workers now use @${v.account?.login}.`) }, 'Use this GitHub sign-in for Kriya’s workers too')),
-      h('p', { class: 'muted small' }, 'Kriya copies it into its own private folder on this server. The terminal keeps its own; the assistant still never sees it.'));
+      h('p', { class: 'muted small' }, 'Kriya copies it into its own private folder on this computer. The terminal keeps its own; the assistant still never sees it.'));
 
   const signedOut = (G) => [
     h('p', { 'data-key': 'state' }, h('span', { class: 'pill' }, 'Not signed in')),
     G.error ? h('p', { class: 'msg err', 'data-key': 'error' }, G.error) : null,
     G.terminal ? importOffer(G) : null,
     G.method === 'gh' ? permissions() : null,
-    h('div', { class: 'row', 'data-key': 'actions' }, startBtn(G.terminal ? 'Sign in with another account' : 'Sign in to GitHub')),
+    h('div', { class: 'row', 'data-key': 'actions' }, startBtn(G.terminal ? 'Sign in with another account' : 'Sign in to GitHub', !!G.preparing)),
+    G.preparing ? h('p', { class: 'muted small', 'data-key': 'preparing', 'data-gh-preparing': '' }, 'Getting GitHub CLI ready on this computer (a one-time download from GitHub, checked before use). The code appears here in a moment.') : null,
   ];
 
   const waiting = (G) => {
@@ -179,7 +196,7 @@ export function githubCard() {
   void refresh(true).catch(() => {});
   void loadMachines();
   let round = 0;
-  every($card, 2000, () => (S.github?.state === 'waiting' || ++round % 15 === 0 ? (round % 15 === 0 && void loadMachines(), refresh()) : null));
+  every($card, 2000, () => (S.github?.state === 'waiting' || S.github?.preparing || ++round % 15 === 0 ? (round % 15 === 0 && void loadMachines(), refresh()) : null));
   return live($card, () => JSON.stringify(S.github) !== shown && draw());
 }
 

@@ -1425,6 +1425,8 @@ export const EXTERNAL_AUTH_HOSTS = new Set([
   'chatgpt.com',
   'accounts.google.com',
   'github.com',
+  // NAT-FB1: firebase-tools' own sign-in page (firebase login --no-localhost) on Google's auth proxy.
+  'auth.firebase.tools',
 ]);
 
 /**

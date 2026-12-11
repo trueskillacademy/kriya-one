@@ -1291,6 +1291,7 @@ export async function finishAuth(code: string, opts: { firebaseBin?: string } = 
 }
 
 export function cancelAuth(): AccountView {
+  fb.cancelFirebaseLogin();
   const s = readState();
   s.provider.loginFlow = null;
   writeState(s);
@@ -2951,7 +2952,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
   try {
     if ((p === '/api/one/accounts/firebase' || p === '/api/one/publish/auth') && method === 'GET') {
       const cli = await fb.checkFirebaseCli();
-      return ctx.json(res, 200, { ...accountView(), cli }), true;
+      // NAT-FB1: with no firebase yet, the card says Kriya sets it up on the first sign-in (and while it does).
+      return ctx.json(res, 200, { ...accountView(), cli: { ...cli, ...fb.firebaseInstallStatus() } }), true;
     }
     if ((p === '/api/one/accounts/firebase/start' || p === '/api/one/publish/auth/start') && method === 'POST') {
       return ctx.json(res, 200, await startAuth()), true;

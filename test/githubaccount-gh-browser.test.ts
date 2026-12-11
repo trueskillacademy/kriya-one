@@ -134,11 +134,26 @@ test('GitHub CLI by default: signed out, the code with Copy, Open GitHub and a Q
   const dark = await page(true);
   const text = (await card(p).textContent())!;
   assert.match(text, /Not signed in/);
-  assert.match(text, /Signs in with GitHub CLI \(GitHub’s own app\)\. Kriya keeps the sign-in on this server\. The assistant can use git and gh with it; it never sees the token\./);
+  assert.match(text, /Signs in with GitHub CLI \(GitHub’s own app\)\. Kriya keeps the sign-in on this computer\. The assistant can use git and gh with it; it never sees the token\./);
   assert.match(text, /Fewer permissions/);
   assert.doesNotMatch(text, /isn’t set up/, 'no “not set up yet” state');
   await shot(p, 'gh2-1-signed-out-light');
   await shot(dark, 'gh2-1-signed-out-dark');
+
+  // NAT-GH1: while the server downloads GitHub CLI (no gh on this computer yet) the card says so, button held.
+  await p.route('**/api/one/accounts/github', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const orig = await route.fetch();
+    await route.fulfill({ response: orig, json: { ...(await orig.json()), preparing: true } });
+  });
+  await p.reload();
+  await p.waitForSelector('#github [data-gh-preparing]');
+  assert.equal((await card(p).locator('[data-act=start]').textContent())!.trim(), 'Preparing GitHub sign-in…');
+  assert.equal(await card(p).locator('[data-act=start]').isDisabled(), true);
+  await shot(p, 'gh2-0-preparing-light');
+  await p.unroute('**/api/one/accounts/github');
+  await p.reload();
+  await p.waitForSelector('#github [data-act=start]:not([disabled])');
 
   await card(p).locator('[data-act=start]').click();
   await p.waitForSelector('#github [data-code]');
