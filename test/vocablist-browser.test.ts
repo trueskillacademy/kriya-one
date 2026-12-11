@@ -143,7 +143,7 @@ describe('(b) Settings → Vocabulary → Import a list', { skip }, () => {
       await p.fill('input[type=password]', PASSWORD);
       await p.press('input[type=password]', 'Enter');
       await p.waitForURL((u) => !u.pathname.startsWith('/login'));
-      await p.goto(`${BASE}/setup#settings/voice`);
+      await p.goto(`${BASE}/setup#settings/voice/vocab`);
       await p.waitForSelector('#vocab .vocab-import summary');
       await p.click('#vocab .vocab-import summary');
       const box = p.locator('#vocab .vocab-import textarea');

@@ -161,7 +161,7 @@ async function shots(name: string, open?: { id: string; tab: string }) {
     await ctx.addCookies([{ name: k, value: v, url: BASE }]);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${BASE}/setup#settings/devices`);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
     await page.waitForSelector('#machines li.mc-row');
     await page.waitForSelector('#machines input[name=host-auto-update]');
     if (open) {
@@ -295,7 +295,7 @@ describe('KH1 · Settings → Devices → Machines: Kriya Host updates', { skip 
     const [k, v] = [cookie.slice(0, cookie.indexOf('=')), cookie.slice(cookie.indexOf('=') + 1)];
     await page.context().addCookies([{ name: k, value: v, url: BASE }]);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${BASE}/setup#settings/devices`);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
     await page.locator('button[name=host-updates-resume]').click();
     await until('resumed', async () => !(await api('/api/one/machines')).body.updates.paused);
     await page.context().close();

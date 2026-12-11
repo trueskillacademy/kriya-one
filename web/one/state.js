@@ -30,3 +30,32 @@ let painter = () => {};
 export const onRender = (fn) => (painter = fn);
 /** Paint the page again from S: the same step or route redraws in place. */
 export const render = () => painter();
+
+// ---------------------------------------------------------------- SET2: the Settings mode (Express | Advanced)
+
+/** The key this browser keeps the mode under until the server has one (and when it can't be reached). */
+export const MODE_KEY = 'kriya-settings-mode';
+export const MODES = ['express', 'advanced'];
+const localMode = () => {
+  try {
+    const m = localStorage.getItem(MODE_KEY);
+    return MODES.includes(m) ? m : null;
+  } catch {
+    return null;
+  }
+};
+/** Which Settings the page shows: the account's choice (S.prefs), else this browser's, else Express. */
+export const modeOf = () => (MODES.includes(S?.prefs?.settingsMode) ? S.prefs.settingsMode : localMode() ?? 'express');
+/**
+ * Switch the mode: only the view changes (no setting is written, nothing resets). Kept for the account
+ * (POST /api/one/prefs, so it follows the user to the phone) and in this browser (the fallback).
+ */
+export async function setMode(m) {
+  if (!MODES.includes(m)) throw new Error(`the mode is ${MODES.join(' or ')}`);
+  try {
+    localStorage.setItem(MODE_KEY, m);
+  } catch {}
+  if (S) S.prefs = { ...(S.prefs ?? {}), settingsMode: m };
+  document.documentElement.dataset.settingsMode = m;
+  return api('/api/one/prefs', { settingsMode: m }).catch(() => null);
+}

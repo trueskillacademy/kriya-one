@@ -151,7 +151,7 @@ describe('Settings → Devices → Machines → Computer control', { skip }, () 
     for (const op of ['status', 'read', 'type', 'screenshot']) assert.equal((await link({ action: 'call', machine: 'deskpc', op, args: { text: 'hi' } })).code, 'disabled', op);
     assert.equal(pc.state.calls.length, before0);
 
-    await page.goto(`${BASE}/setup#settings/devices`);
+    await page.goto(`${BASE}/setup#settings/devices/machines`);
     // UI1 (0.4.12): a machine's settings are in its dialog; Computer control is on its Engines tab.
     const engines = async (id: string) => {
       await page.locator(`#machines li.mc-row[data-machine=${id}] button.mc-row-trigger`).click();

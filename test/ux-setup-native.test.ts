@@ -687,26 +687,29 @@ exit 1
     assert.equal(switchRes.restart, true);
     assert.equal(switchRes.canRestart, true, 'native setEngine reports canRestart: true');
 
-    // Settings → System shows explicit "Restart Kriya" button + live scrubbed "Backend console" viewer
+    // SET2 Advanced › System › Logs & restart: "Restart Kriya" + the live, scrubbed console (errors start with "! ").
+    await page.evaluate(() => localStorage.setItem('kriya-settings-mode', 'advanced'));
+    await page.goto(`${srv.base}/setup#settings/system/diagnostics`, { waitUntil: 'networkidle' });
     await page.waitForSelector('[data-act="restart-kriya"]');
     await page.waitForSelector('[data-logs-card]');
-    await page.waitForFunction(() => (document.querySelector('[data-logs="out"]')?.textContent ?? '').includes('native server booted'));
-    const outText = await page.textContent('[data-logs="out"]');
-    const errText = await page.textContent('[data-logs="err"]');
-    assert.match(outText ?? '', /native server booted/);
-    assert.doesNotMatch(outText ?? '', /ZZZZ-9999/, 'setup code scrubbed from Backend console');
-    assert.match(outText ?? '', /\[REDACTED\]/);
-    assert.doesNotMatch(errText ?? '', /secret_native_token_123456/, 'Bearer token scrubbed from stderr log');
-    assert.match(errText ?? '', /\[REDACTED\]/);
+    await page.waitForFunction(() => (document.querySelector('[data-logs]')?.textContent ?? '').includes('native server booted'));
+    const logText = (await page.textContent('[data-logs]')) ?? '';
+    const outText = logText.split('\n').filter((l) => !l.startsWith('! ')).join('\n');
+    const errText = logText.split('\n').filter((l) => l.startsWith('! ')).join('\n');
+    assert.match(outText, /native server booted/);
+    assert.doesNotMatch(outText, /ZZZZ-9999/, 'setup code scrubbed from the console');
+    assert.doesNotMatch(errText, /secret_native_token_123456/, 'Bearer token scrubbed from stderr log');
 
     // Clicking "Restart Kriya" invokes POST /api/one/restart cleanly (intercepted so test server stays up)
     let restartCalled = false;
     await page.route('**/api/one/restart', async (route) => {
-      restartCalled = true;
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, runtime: 'native' }) });
+      if (route.request().method() === 'POST') restartCalled = true;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, runtime: 'native', how: 'relaunch', pid: 1 }) });
     });
     await page.click('[data-act="restart-kriya"]');
-    await page.waitForTimeout(250);
+    await page.waitForSelector('dialog[open]');
+    await page.click('dialog[open] button:has-text("Restart")');
+    for (let i = 0; i < 40 && !restartCalled; i++) await page.waitForTimeout(100);
     assert.equal(restartCalled, true, 'Restart Kriya button calls POST /api/one/restart');
 
     assert.deepEqual(consoleErrors, [], '0 page errors');

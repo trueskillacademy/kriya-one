@@ -238,7 +238,7 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     await p.waitForURL((u) => !u.pathname.startsWith('/login'));
 
     // 1. Settings → Work must NOT have "Put it online" card
-    await p.goto(`${BASE}/setup#settings/work`);
+    await p.goto(`${BASE}/setup#settings/work/skills`);
     await p.waitForSelector('#skills, [data-setting="skills"]');
     assert.equal(await p.locator('#publish, [data-setting="publish"]').count(), 0, 'Settings → Work must not contain Put it online');
 

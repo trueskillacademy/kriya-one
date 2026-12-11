@@ -1,5 +1,8 @@
 // SEC-PATH: first, before anything looks a program up (server/syspath.ts).
 import './syspath.ts';
+// SET2: the console is also kept in memory, for Settings → System & diagnostics → Logs (server/onelogs.ts).
+import { capture as captureConsole, shutdownCode } from './onelogs.ts';
+captureConsole();
 import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllApps } from './apps.ts';
@@ -214,7 +217,9 @@ function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   cleanupBeforeExit();
-  closeHttpServers(() => process.exit(0));
+  // 75 after "Restart Kriya" under a service manager (systemd, launchd, the Windows supervisor): it starts Kriya
+  // again (server/onelogs.ts); 0 otherwise.
+  closeHttpServers(() => process.exit(shutdownCode()));
 }
 
 one.registerShutdownHandler(() => shutdown());

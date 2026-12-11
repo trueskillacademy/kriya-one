@@ -312,8 +312,11 @@ const AUDIOCPP_TTS_OPTIONS = [
  * V2 Native background voice service settings block for Setup step 4 and Settings -> Voice.
  * Manages backend selection (ONNX Runtime default vs audio.cpp GGML optional), engine install/uninstall/unload,
  * live RSS/EP/RAM profile status, and model selection (unlocking Rumble-2-Flash on >=14 GB native hosts without JSPI).
+ * SET2 `group`: one part of it per Settings subsection, without forking it ('engine': its state, the actions and the
+ * engine's automatic choices; 'models': the models, voice and language; 'listening': turn-taking). null (the setup):
+ * everything, as before. value() is always the whole configuration (what the other parts show is kept as saved).
  */
-export function nativePanel({ S, h, api }) {
+export function nativePanel({ S, h, api, group = null }) {
   const cur = {
     backend: 'auto',
     ep: 'auto',
@@ -583,7 +586,7 @@ export function nativePanel({ S, h, api }) {
           )
         : null;
 
-    patch($root, [
+    const $status = [
       h('p', { class: 'small', 'data-key': 'nv-auto-line', role: 'status' }, h('b', {}, autoLine)),
       autoSetupBadge,
       h(
@@ -593,17 +596,36 @@ export function nativePanel({ S, h, api }) {
         ` ${statusBits.join(' · ')}`,
       ),
       h('div', { class: 'row', 'data-key': 'nv-actions' }, $installBtn, $unloadBtn, $uninstallBtn),
-      h('div', { class: 'grid2', 'data-key': 'nv-engine-grid' }, h('label', {}, 'Engine backend', $backend), h('label', {}, 'Acceleration', $ep)),
-      h('div', { class: 'grid2', 'data-key': 'nv-models-grid' }, h('label', {}, 'Speech-to-text model', $asr), h('label', {}, 'Speech (TTS) model', $tts)),
-      h('div', { class: 'grid2', 'data-key': 'nv-extra-grid' }, $voice ? h('label', {}, 'Voice', $voice) : null, h('label', {}, 'Language', $lang), h('label', {}, 'Idle auto-exit', $idle)),
-      check('autoStop', 'Stop when I stop talking', 'light mic VAD ends a take automatically after a pause'),
-      check('handsFree', 'Listen for my voice', 'hands-free wake without pressing the mic button'),
-      $msg,
-    ]);
+    ];
+    // SET2: the engine's automatic choices, folded in Settings ("Automatic care": Kriya picks them; change only if needed).
+    const autoFold = (...kids) =>
+      h('details', { class: 'auto-care', 'data-auto-care': '', 'data-adv': '', 'data-key': 'nv-auto-care' }, h('summary', {}, h('b', {}, 'Automatic care'), h('span', { class: 'muted small' }, ' · speech engine, acceleration and sleep: Kriya picks them for this computer')), h('div', { class: 'auto-care-body' }, ...kids));
+    const $engineGrid = h('div', { class: 'grid2', 'data-key': 'nv-engine-grid' }, h('label', {}, 'Engine backend', $backend), h('label', {}, 'Acceleration', $ep));
+    const $modelsGrid = h('div', { class: 'grid2', 'data-key': 'nv-models-grid' }, h('label', {}, 'Speech-to-text model', $asr), h('label', {}, 'Speech (TTS) model', $tts));
+    const $autoStop = check('autoStop', 'Stop when I stop talking', 'light mic VAD ends a take automatically after a pause');
+    const $handsFree = check('handsFree', 'Listen for my voice', 'hands-free wake without pressing the mic button');
+    patch(
+      $root,
+      group === 'engine'
+        ? [...$status, autoFold($engineGrid, h('div', { class: 'grid2', 'data-key': 'nv-idle-grid' }, h('label', {}, 'Idle auto-exit', $idle))), $msg]
+        : group === 'models'
+          ? [$modelsGrid, h('div', { class: 'grid2', 'data-key': 'nv-extra-grid' }, $voice ? h('label', {}, 'Voice', $voice) : null, h('label', {}, 'Language', $lang)), $msg]
+          : group === 'listening'
+            ? [$handsFree, h('details', { class: 'auto-care', 'data-auto-care': '', 'data-adv': '', 'data-key': 'nv-auto-listen' }, h('summary', {}, h('b', {}, 'Automatic care'), h('span', { class: 'muted small' }, ' · when a turn ends')), h('div', { class: 'auto-care-body' }, $autoStop)), $msg]
+            : [
+                ...$status,
+                $engineGrid,
+                $modelsGrid,
+                h('div', { class: 'grid2', 'data-key': 'nv-extra-grid' }, $voice ? h('label', {}, 'Voice', $voice) : null, h('label', {}, 'Language', $lang), h('label', {}, 'Idle auto-exit', $idle)),
+                $autoStop,
+                $handsFree,
+                $msg,
+              ],
+    );
   }
 
   draw();
-  return { el: $root, value: () => ({ ...cur }), refreshStatus };
+  return { el: $root, value: () => ({ ...cur }), refreshStatus, status: () => eng };
 }
 
 // ---------------------------------------------------------------- the minimum mic level (hands-free's start)

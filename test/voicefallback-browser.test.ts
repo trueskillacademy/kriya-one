@@ -250,7 +250,7 @@ describe('0.4.7 U11: the browser fallback', { skip, concurrency: false }, () => 
 
   test('the switch off (Settings → Voice): a take fails as before, nothing runs here; nothing in the inbox', { timeout: 60_000 }, async () => {
     // Settings → Voice: the switch is there, on; off saves at once.
-    await page.goto(`${BASE}/setup#settings/voice`);
+    await page.goto(`${BASE}/setup#settings/voice/voice`);
     const sw = page.locator('[data-voice-fallback] [role=switch]');
     await sw.waitFor();
     assert.equal(await sw.getAttribute('aria-checked'), 'true', 'on by default');

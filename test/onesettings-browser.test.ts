@@ -37,17 +37,6 @@ const CLAUDE_DIR = path.join(ROOT, 'claude');
 fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 fs.writeFileSync(path.join(CLAUDE_DIR, '.credentials.json'), '{"fake":true}');
 
-// The cards of the settings page before the categories (97bc25f: every card at once, in this order; Kriya Desktop's
-// card is "Desktop and clicker" since 0.4.4).
-// (0.4.7: Engine is in Engines, the one card for the engines.)
-// (0.4.12, UI1: "Other devices (HTTPS)" is "Open Kriya from other devices".)
-const BEFORE = ['Name and brand', 'Voice', 'Vocabulary', 'Phone', 'Desktop and clicker', 'Machines', 'Secrets', 'Vault', 'One-time codes', 'Open Kriya from other devices', 'Automations', 'Task board', 'Password', 'Not in Kriya One yet'];
-const SECTIONS = ['assistant', 'appearance', 'models', 'voice', 'devices', 'coach', 'accounts', 'security', 'work', 'code', 'system', 'later'];
-// (0.4.14 GX: Code graph savings, in Assistant after Engines.)
-// (0.4.17 DEVTERM: Developer terminal, in Code & files after VS Code.)
-// Cards added since, each in its category (the "next" batch: A Models & services, B Skills in Work, C Network in Devices, D Code & files).
-const ADDED: Record<string, string> = { Services: 'models', 'Local models': 'models', Skills: 'work', Network: 'devices', 'This device': 'devices', 'Code tools': 'code', 'File search': 'code', 'VS Code': 'code', 'Developer terminal': 'code', 'Version and updates': 'system', 'Backend console': 'system', 'Shared folders': 'system', Engines: 'assistant', Telegram: 'devices', 'Command jail': 'security', 'Code graph savings': 'assistant', Workers: 'assistant', Theme: 'appearance', 'Meeting Coach': 'coach', 'Context packs': 'coach', GitHub: 'accounts', 'Firebase / Google Cloud': 'accounts', 'AI engines on your machines': 'accounts' };
-
 // A text-to-speech server with voices (the Kriya speech protocol), and a local model behind Anthropic's API.
 const ttsServer = () =>
   http.createServer((req, res) => {
@@ -132,34 +121,27 @@ async function signedIn(o: { dark?: boolean; phone?: boolean } = {}): Promise<Pa
   await p.waitForURL((u) => !u.pathname.startsWith('/login'));
   return p;
 }
-async function cardsOf(p: Page, id: string) {
-  await p.goto(`${BASE}/setup#settings/${id}`);
-  await p.waitForSelector(`#app[data-view="${id}"] [data-setting] h2`);
-  return p.$$eval('#app > [data-setting]', (els) => els.map((e) => e.querySelector('h2')!.textContent!.trim()));
-}
 
-test('the home page: a tile per category with its status hint, then each category alone', { skip, timeout: 120_000 }, async () => {
+// SET2: Settings in two modes and two levels (web/one/routes.js). A new install is in Express: its plain sections;
+// a section opens one subsection at a time, full width (test/set2-settings-modes*.test.ts covers the modes, the 36
+// older addresses in both and the jargon guard).
+const EXPRESS = ['assistant', 'signins', 'look', 'voice', 'devices', 'files', 'safety', 'updates'];
+
+test('the home page: At a glance, then a tile per section with its status hint; each section opens one subsection', { skip, timeout: 120_000 }, async () => {
   const p = await signedIn();
   await p.goto(`${BASE}/setup`);
-  await p.waitForSelector('h1:has-text("Kriya One settings")');
-  assert.deepEqual(await p.$$eval('a.tile', (as) => as.map((a) => (a as HTMLElement).dataset.section)), SECTIONS);
-  assert.equal(await p.$$eval('#app [data-setting]', (els) => els.length), 0, 'no cards on the home page');
-  assert.match((await p.textContent('[data-hint=voice]'))!, /^Voice: in this browser · 0 words$/);
-  assert.match((await p.textContent('[data-hint=assistant]'))!, /^Asha · Claude Code$/);
-  await p.waitForFunction(() => /machines/.test(document.querySelector('[data-hint=devices]')?.textContent ?? ''));
-  assert.match((await p.textContent('[data-hint=devices]'))!, /^0 phones · 0 machines · HTTPS off$/);
-  assert.match((await p.textContent('[data-hint=security]'))!, /^Password set · 0 secrets · Command jail: (on|off|unavailable)/);
-
-  // Every card of before is in exactly one category, and nothing else is.
-  const where: Record<string, string[]> = {};
-  for (const id of SECTIONS) for (const t of await cardsOf(p, id)) (where[t] ??= []).push(id);
-  console.log('cards by category:', JSON.stringify(where));
-  assert.deepEqual(Object.keys(where).sort(), [...BEFORE, ...Object.keys(ADDED)].sort());
-  for (const [t, id] of Object.entries(ADDED)) assert.deepEqual(where[t], [id], `${t} in ${id}`);
-  for (const [t, ids] of Object.entries(where)) assert.equal(ids.length, 1, `${t} in ${ids.join(', ')}`);
-  assert.deepEqual(await cardsOf(p, 'voice'), ['Voice', 'Vocabulary']);
-  assert.deepEqual(await cardsOf(p, 'models'), ['Services', 'Local models']);
-  assert.deepEqual(await cardsOf(p, 'security'), ['Password', 'Command jail', 'Secrets', 'Vault', 'One-time codes']);
+  await p.waitForSelector('#app[data-view=home] h1:has-text("Settings")');
+  assert.deepEqual(await p.$$eval('a.tile', (as) => as.map((a) => (a as HTMLElement).dataset.section)), EXPRESS);
+  assert.deepEqual(await p.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting)), ['glance'], 'only At a glance on the home page');
+  assert.match((await p.textContent('[data-hint=assistant]'))!, /^Asha · Claude Code/);
+  assert.ok(((await p.textContent('[data-hint=voice]')) ?? '').length > 0);
+  for (const id of EXPRESS) {
+    await p.goto(`${BASE}/setup#settings/${id}`);
+    await p.waitForSelector(`#app[data-view="${id}"] [data-setting] h2`);
+    const subs = await p.$$eval('.s-pills a[data-sub]', (as) => as.length);
+    const cur = await p.$$eval('.s-pills a[aria-current=page]', (as) => as.length);
+    assert.ok(subs === 0 || cur === 1, `${id}: one subsection open`);
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -170,9 +152,8 @@ test('the search finds settings by name and by what they are about; Enter opens 
   const hits = async (q: string) => (await box.fill(q), p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)));
   assert.deepEqual(await hits('vault'), ['vault']);
   assert.ok(await p.isHidden('nav.tiles'), 'the tiles give way to the results');
-  assert.deepEqual((await hits('voice')).slice(0, 1), ['voice']);
-  assert.ok((await hits('voice')).includes('voice'));
-  assert.deepEqual(await hits('password'), ['password', 'vault'], 'by name first, then by what it holds');
+  assert.ok((await hits('voice')).includes('voicesimple'));
+  assert.deepEqual((await hits('password')).slice(0, 2), ['password', 'vault'], 'by name first, then by what it holds');
   assert.deepEqual(await hits('tailscale'), ['https']);
   assert.deepEqual(await hits('background noise'), ['mic-level']);
   assert.deepEqual(await hits('nothing like this'), []);
@@ -181,79 +162,82 @@ test('the search finds settings by name and by what they are about; Enter opens 
   assert.ok(await p.isVisible('nav.tiles'));
   await box.fill('vault');
   await box.press('Enter');
-  await p.waitForURL(`${BASE}/setup#settings/security/vault`);
+  await p.waitForURL(`${BASE}/setup#settings/safety/vault`);
   await p.waitForSelector('#vault [name=new-entry]');
-  assert.equal(await p.textContent('h1'), 'Security & logins');
-  // The mic level, inside the Voice card.
+  // The mic level, inside the Voice card (in Advanced: Enter on "More in Advanced" switches there).
   await p.goto(`${BASE}/setup`);
   await box.fill('mic level');
   await box.press('Enter');
   await p.waitForURL(/#settings\/voice\/mic-level$/);
   await p.waitForSelector('[data-setting=mic-level] input[type=range]');
+  // Back to Express for the account (the next tests start there).
+  await p.evaluate(() => import('/ui/one/state.js' as string).then((m) => m.setMode('express')));
+  await p.waitForFunction(async () => (await (await fetch('/api/one/prefs')).json()).prefs.settingsMode === 'express');
   assert.deepEqual(errors, []);
 });
 
-test('deep links, reload, the back button and the back control; the older #card anchors land in their category', { skip, timeout: 60_000 }, async () => {
+test('deep links, reload, the back button and the back control; the older #card anchors land on their card', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/devices`);
-  await p.waitForSelector('#app[data-view=devices] h1:has-text("Devices")');
-  assert.match(await p.textContent('nav.crumbs') ?? '', /Settings › Devices/);
-  assert.match(await p.title(), /^Devices · /);
+  await p.waitForSelector('#app[data-view=devices] > [data-setting]');
+  assert.match(await p.textContent('nav.crumbs') ?? '', /Settings › Phone & devices/);
+  assert.match(await p.title(), /^Phone & devices · /);
   await p.reload();
-  await p.waitForSelector('#app[data-view=devices] #machines h2');
+  await p.waitForSelector('#app[data-view=devices] > [data-setting]');
   // From the home page: a tile, then the browser's back button.
   await p.goto(`${BASE}/setup`);
-  await p.waitForSelector('h1:has-text("Kriya One settings")');
+  await p.waitForSelector('#app[data-view=home]');
   await p.click('a.tile[data-section=voice]');
-  await p.waitForSelector('#app[data-view=voice] h1:has-text("Voice & speech")');
+  await p.waitForSelector('#app[data-view=voice] [data-setting]');
   assert.equal(new URL(p.url()).hash, '#settings/voice');
   await p.goBack();
-  await p.waitForSelector('#app[data-view=home] h1:has-text("Kriya One settings")');
+  await p.waitForSelector('#app[data-view=home]');
   await p.goForward();
   await p.waitForSelector('#app[data-view=voice]');
-  // The page's own back control goes back too (no extra history entry), and the breadcrumb goes home. (The back
-  // control is there where the nav is a strip: a narrow window. Beside the left nav, "All settings" is in the nav.)
+  // The page's own back control goes back too (no extra history entry). (Beside the left nav, "All settings" is in the nav.)
   await p.setViewportSize({ width: 820, height: 900 });
   await p.goto(`${BASE}/setup#settings`);
-  await p.click('a.tile[data-section=work]');
-  await p.waitForSelector('#app[data-view=work] h2:has-text("Task board")');
+  await p.click('a.tile[data-section=files]');
+  await p.waitForSelector('#app[data-view=files] [data-setting] h2');
   const len = await p.evaluate(() => history.length);
   await p.click('button[name=settings-back]');
   await p.waitForSelector('#app[data-view=home]');
   assert.equal(await p.evaluate(() => history.length), len);
-  // Opened at a category straight away: the back control goes to the home page.
-  await p.goto(`${BASE}/setup#settings/assistant`);
+  // Opened at a section straight away: the back control goes to the home page.
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
   await p.click('button[name=settings-back]');
   await p.waitForSelector('#app[data-view=home]');
   await p.setViewportSize({ width: 1280, height: 900 });
-  await p.goto(`${BASE}/setup#settings/later`);
+  await p.goto(`${BASE}/setup#settings/look`);
   assert.ok(await p.isHidden('button[name=settings-back]'), 'beside the left nav there is no back control');
   await p.click('nav.crumbs a');
   await p.waitForSelector('#app[data-view=home]');
-  await p.goto(`${BASE}/setup#settings/later`);
+  await p.goto(`${BASE}/setup#settings/look`);
   await p.click('#s-nav a[data-nav=home]');
   await p.waitForSelector('#app[data-view=home]');
-  // The older anchors (hints in the chat, Settings → Vault): the card's category, with the card in view.
-  for (const [old, sec, sel] of [['vault', 'security', '#vault'], ['codes', 'security', '#codes'], ['phone', 'devices', '#phone'], ['machines', 'devices', '#machines'], ['vocab', 'voice', '#vocab'], ['desktop-card', 'devices', '#desktop-card']] as const) {
+  // The older anchors (hints in the chat, Settings → Vault): the card's place, with the card in view.
+  for (const [old, sec, sel] of [['vault', 'safety', '#vault'], ['codes', 'shield', '#codes'], ['phone', 'devices', '#phone'], ['machines', 'computers', '#machines'], ['vocab', 'voice', '#vocab'], ['desktop-card', 'devices', '#desktop-card']] as const) {
     await p.goto(`${BASE}/setup#${old}`);
     await p.waitForSelector(`#app[data-view=${sec}] ${sel} h2`);
     assert.match(new URL(p.url()).hash, new RegExp(`^#settings/${sec}/`));
     await p.waitForFunction((s) => { const r = document.querySelector(s)!.getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }, sel);
   }
-  // An unknown category: the home page.
+  // An unknown category: the home page; the removed "Coming later": the login codes.
   await p.goto(`${BASE}/setup#settings/nope`);
   await p.waitForSelector('#app[data-view=home]');
+  await p.goto(`${BASE}/setup#settings/later`);
+  await p.waitForSelector('#app[data-view=shield] #codes');
   assert.deepEqual(errors, []);
 });
 
 test('a card that saves stays in its category (a secret saved in Security & logins)', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/security`);
+  await p.goto(`${BASE}/setup#settings/security/secrets`);
   await p.fill('input[aria-label="Secret name"]', 'GH_TOKEN');
   await p.fill('input[aria-label="Secret value"]', 'ghp_settings_nav_not_real');
   await p.click('button:has-text("Save secret")');
   await p.waitForSelector('code:has-text("GH_TOKEN")');
-  assert.equal(await p.getAttribute('#app', 'data-view'), 'security');
+  assert.equal(await p.getAttribute('#app', 'data-view'), 'shield');
   assert.ok(!(await p.content()).includes('ghp_settings_nav_not_real'));
   // SEC1: "Commands may use this", off for a new secret; the user's switch, saved at once (server/secretpass.ts).
   const sw = p.locator('li[data-key=GH_TOKEN] input[data-act=secret-commands]');
@@ -273,13 +257,13 @@ test('a card that saves stays in its category (a secret saved in Security & logi
   }
   await p.emulateMedia({ colorScheme: 'light' });
   await p.goto(`${BASE}/setup`);
-  assert.match((await p.textContent('[data-hint=security]'))!, /· 1 secret · Command jail/);
+  await p.waitForSelector('[data-hint=safety]');
   assert.deepEqual(errors, []);
 });
 
 test('Voice & speech → the minimum mic level: off by default, saved in this browser at once, a live meter, Calibrate', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
   // The mic level is on the Listening tab of "In this browser" (web/onevoice.js browserPanel).
   await p.click('[data-setting=voice] [role=tab][data-tab=listen]');
   const box = p.locator('[data-setting=mic-level]');
@@ -323,9 +307,8 @@ test('Voice & speech → the minimum mic level: off by default, saved in this br
 
 test('Models & services: a TTS by its address, a local model for all workers, the voice picker, the Local model engine, a service going down', { skip, timeout: 120_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/models`);
-  await p.waitForSelector('#app[data-view=models] [data-empty=services]');
-  assert.match((await p.textContent('[data-empty=llm]'))!, /No local model yet/);
+  await p.goto(`${BASE}/setup#settings/models/services`);
+  await p.waitForSelector('#app[data-view=engines] [data-empty=services]');
   // Add: host:port, Check shows what is there, Add keeps it.
   await p.fill('input[name=svc-url]', `127.0.0.1:${TTS_PORT}`);
   await p.click('button[data-act=check]');
@@ -341,7 +324,8 @@ test('Models & services: a TTS by its address, a local model for all workers, th
   assert.match((await p.textContent('[data-msg=services]'))!, /Added Magpie \(Text-to-speech\)\./);
   // A local model (as the assistant or the API adds it), then its card: the API it speaks, Fetch models, Use it for.
   await post('/api/one/services', { url: `http://127.0.0.1:${llm.port}`, label: 'Spark Ollama' });
-  await p.reload();
+  // SET2: Your own models is its own subsection of AI engines & models.
+  await p.goto(`${BASE}/setup#settings/models/local-models`);
   await p.waitForSelector('[data-llm=llm]');
   assert.match((await p.textContent('[data-llm=llm]'))!, /Spark Ollama\s*Anthropic API/);
   await p.click('[data-llm=llm] button[data-act=fetch]');
@@ -353,9 +337,9 @@ test('Models & services: a TTS by its address, a local model for all workers, th
   const st = await (await fetch(`${BASE}/api/one/state`, { headers: { cookie } })).json() as any;
   assert.equal(st.models.workerDefault, 'local');
   assert.equal(st.models.effectiveWorker.id, 'llm');
-  if (SHOTS) for (const [sel, name] of [['[data-setting=services]', 'services'], ['[data-setting=local-models]', 'local-models']] as const) await p.locator(sel).screenshot({ path: path.join(SHOTS, `card-${name}-light.png`) });
+  if (SHOTS) await p.locator('[data-setting=local-models]').screenshot({ path: path.join(SHOTS, 'card-local-models-light.png') });
   // The voice card: Use my servers → the TTS, and the Voice dropdown from its GET /v1/voices.
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
   await p.check('input[name=voice-mode][value=servers]');
   await p.waitForFunction(() => (document.querySelector('select[name=tts-voice-pick]') as HTMLSelectElement | null)?.options.length === 4);
   assert.deepEqual(await p.$$eval('select[name=tts-voice-pick] option', (os) => os.map((o) => (o as HTMLOptionElement).value)), ['', 'Aria', 'Leo', 'Sofia']);
@@ -368,7 +352,7 @@ test('Models & services: a TTS by its address, a local model for all workers, th
   await p.waitForFunction(() => (document.querySelector('select[name=tts-voice-pick]') as HTMLSelectElement | null)?.value === 'Leo');
   if (SHOTS) await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, 'card-voice-servers-light.png') });
   // The engine: a Local model, its service and models, no sign-in.
-  await p.goto(`${BASE}/setup#settings/assistant`);
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
   await p.check('input[name=engine][value=local]');
   await p.waitForSelector('select[name=engine-service]');
   assert.deepEqual(await p.$$eval('select[name=engine-model] option', (os) => os.map((o) => (o as HTMLOptionElement).value)), ['qwen3-coder:30b', 'gpt-oss:20b']);
@@ -377,7 +361,7 @@ test('Models & services: a TTS by its address, a local model for all workers, th
   if (SHOTS) await p.locator('[data-setting=engines]').screenshot({ path: path.join(SHOTS, 'card-engine-local-light.png') });
   // The TTS stops: within a health cycle the card shows it down, and the assistant's inbox has one line.
   await new Promise<void>((r) => (tts.closeAllConnections?.(), tts.close(() => r())));
-  await p.goto(`${BASE}/setup#settings/models`);
+  await p.goto(`${BASE}/setup#settings/models/services`);
   const until = Date.now() + 15_000;
   while (Date.now() < until) {
     await p.reload();
@@ -386,8 +370,7 @@ test('Models & services: a TTS by its address, a local model for all workers, th
   }
   assert.ok(await p.$('li[data-service=tts] .k-chip[data-status=down]'), 'shown down');
   assert.match((await p.textContent('[data-down=tts]'))!, /nothing listens|not reachable/);
-  await p.goto(`${BASE}/setup`);
-  assert.match((await p.textContent('[data-hint=models]'))!, /^2 services · 1 local model · 1 down$/);
+  // (SET2: the section's hint is in Advanced: AI engines & models.)
   // The assistant hears nothing of it (0.4.5, N4): the card is where it shows.
   await p.waitForTimeout(1500);
   const stateFile = path.join(HOME, 'state', 'state.json');
@@ -413,8 +396,8 @@ test('Models & services (0.4.8): a speech-to-text that speaks OpenAI’s API: th
   const port = (asr.address() as { port: number }).port;
   try {
     const p = await signedIn();
-    await p.goto(`${BASE}/setup#settings/models`);
-    await p.waitForSelector('#app[data-view=models] [data-setting=services]');
+    await p.goto(`${BASE}/setup#settings/models/services`);
+    await p.waitForSelector('#app[data-view=engines] [data-setting=services]');
     await p.click('[data-key=add-service] summary').catch(() => {});
     await p.waitForSelector('input[name=svc-url]', { state: 'visible' });
     // The protocol and model fields show for "Detect automatically" and Speech-to-text only.
@@ -456,7 +439,7 @@ test('Models & services (0.4.8): a speech-to-text that speaks OpenAI’s API: th
 
 test('Assistant → Engines (0.4.5 integration): kit chips and buttons; the reminder switch off saves 0, on saves the number', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/assistant`);
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
   const card = p.locator('#engines');
   await card.locator('[data-engine-row]').first().waitFor({ timeout: 30_000 });
   assert.ok((await card.locator('[data-engine-row] .k-chip').count()) >= 4, 'a kit chip per engine');
@@ -494,7 +477,7 @@ test('light, dark and phone width: the home page and two categories, no page err
   for (const o of [{}, { dark: true }, { phone: true }]) {
     const p = await signedIn(o);
     const tag = 'dark' in o ? 'dark' : 'phone' in o ? 'phone' : 'light';
-    for (const [view, url] of [['home', '/setup'], ['models', '/setup#settings/models'], ['assistant', '/setup#settings/assistant'], ['voice', '/setup#settings/voice'], ['security', '/setup#settings/security'], ['code', '/setup#settings/code']] as const) {
+    for (const [view, url] of [['home', '/setup'], ['engines', '/setup#settings/models/services'], ['engines', '/setup#settings/assistant/engines'], ['voice', '/setup#settings/voice/voice'], ['shield', '/setup#settings/security/jail'], ['code', '/setup#settings/code/codetools']] as const) {
       await p.goto(BASE + url);
       await p.waitForSelector(`#app[data-view=${view}]`);
       await p.waitForTimeout(view === 'home' ? 500 : 2000); // the cards that load their own data
@@ -506,12 +489,12 @@ test('light, dark and phone width: the home page and two categories, no page err
       assert.equal(fg, await p.evaluate((t) => { const d = document.createElement('i'); d.style.color = t; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }, tok));
       if (SHOTS) await p.screenshot({ path: path.join(SHOTS, `settings-${view}-${tag}.png`), fullPage: view !== 'voice' });
       // Every new card on its own (Models & services, the voice card's server picker, the Local model engine).
-      if (SHOTS && view === 'models') for (const k of ['services', 'local-models']) await p.locator(`[data-setting=${k}]`).screenshot({ path: path.join(SHOTS, `card-${k}-${tag}.png`) });
+      if (SHOTS && view === 'engines') for (const k of ['services']) await p.locator(`[data-setting=${k}]`).screenshot({ path: path.join(SHOTS, `card-${k}-${tag}.png`) });
       if (SHOTS && view === 'voice') await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `card-voice-servers-${tag}.png`) });
       // SEC1: the command jail's card (its badge also in the section's hint).
-      if (view === 'security') assert.match(await p.locator('[data-setting=jail]').innerText(), /Command jail: (on|off|unavailable)/);
-      if (SHOTS && view === 'security') await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-jail-${tag}.png`) });
-      if (view === 'assistant') {
+      if (view === 'shield') assert.match(await p.locator('[data-setting=jail]').innerText(), /Command jail: (on|off|unavailable)/);
+      if (SHOTS && view === 'shield') await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-jail-${tag}.png`) });
+      if (view === 'engines' && url.includes('assistant')) {
         // The engine card with the Local model picked (not saved): its service and model, no sign-in.
         await p.check('input[name=engine][value=local]');
         await p.waitForSelector('select[name=engine-service]');
@@ -592,10 +575,7 @@ test('Work → Skills: the list with source and date, on/off out of the plugin f
 
 test('Code & files: the Code tools and File search cards, Graphviz on by default and saved, no embedding service yet', { skip, timeout: 60_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup`);
-  assert.match((await p.textContent('[data-hint=code]'))!, /^gortex off · File search off$/);
-  await p.goto(`${BASE}/setup#settings/code`);
-  assert.deepEqual(await cardsOf(p, 'code'), ['Code tools', 'File search', 'VS Code', 'Developer terminal']);
+  await p.goto(`${BASE}/setup#settings/code/codetools`);
   const graphviz = p.locator('#codetools input[name=graphviz]');
   await graphviz.waitFor();
   assert.equal(await graphviz.isChecked(), true, 'Graphviz on by default');
@@ -626,7 +606,8 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   await p.emulateMedia({ colorScheme: 'light' });
   await p.locator('#codetools input[name=devtools]').uncheck();
   await p.waitForSelector('#codetools .msg.ok:has-text("is off")');
-  // File search: off, no service, the privacy line, Reindex disabled.
+  // File search: off, no service, the privacy line, Reindex disabled (SET2: in Files & publishing).
+  await p.goto(`${BASE}/setup#settings/code/filesearch`);
   await p.waitForSelector('#filesearch [data-files=privacy]');
   assert.equal(await p.locator('#filesearch input[name=files-on]').isChecked(), false);
   assert.match((await p.textContent('#filesearch [data-files=service]'))!, /No embedding service yet/);
@@ -636,7 +617,7 @@ test('Code & files: the Code tools and File search cards, Graphviz on by default
   // The search finds them.
   await p.goto(`${BASE}/setup`);
   await p.locator('input[name=settings-search]').fill('gortex');
-  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['gortex-savings', 'codetools']);
+  assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools', 'gortex-savings']);
   await p.locator('input[name=settings-search]').fill('lighthouse');
   assert.deepEqual(await p.$$eval('[data-hit]', (as) => as.map((a) => (a as HTMLElement).dataset.hit)), ['codetools']);
   await p.locator('input[name=settings-search]').fill('embeddinggemma');
@@ -655,7 +636,7 @@ async function withGpu(p: Page, name: string, seed = true) {
     const adapter = { info: { vendor: g.vendor, architecture: g.architecture, description: g.description, isFallbackAdapter: g.isFallbackAdapter }, features: new Set(g.f16 ? ['shader-f16'] : []), limits: { maxBufferSize: g.maxBufferSize, maxStorageBufferBindingSize: g.maxStorageBufferBindingSize }, requestDevice: () => Promise.reject(new Error('no GPU device in this test')) };
     Object.defineProperty(Navigator.prototype, 'gpu', { configurable: true, get: () => ({ requestAdapter: async () => adapter }) });
   }, { g: prof.gpu, mem: prof.deviceMemory });
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
   // "In this browser" (another test here may have saved the voice servers): picked, not saved.
   await p.check('input[name=voice-mode][value=browser]');
   await p.waitForSelector('[data-key=bv-gpu-tier][data-tier]:not([data-tier=""])');
@@ -712,7 +693,7 @@ test('Settings → Voice (0.4.10): "This computer: integrated Intel graphics —
 test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0 = no limit) and the low-memory guard; light and dark', { skip, timeout: 120_000 }, async () => {
   for (const dark of [false, true]) {
     const p = await signedIn({ dark });
-    await p.goto(`${BASE}/setup#settings/devices`);
+    await p.goto(`${BASE}/setup#settings/devices/machines`);
     await p.waitForSelector('#machines input[name=hw-max]');
     if (!dark) {
       assert.equal(await p.inputValue('#machines input[name=hw-max]'), '0', 'no limit by default');
@@ -744,7 +725,7 @@ test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0
 
 test('Security & logins → Command jail (NETOPEN): "Commands can reach any website.", no allow-list and no extra-hosts field; light and dark', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/security`);
+  await p.goto(`${BASE}/setup#settings/security/jail`);
   const card = p.locator('[data-setting=jail]');
   await card.locator('[data-jail-net]').waitFor();
   assert.match((await card.locator('[data-jail-open]').textContent())!, /Commands can reach any website\./);

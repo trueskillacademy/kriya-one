@@ -22,31 +22,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-  const token = String(process.env.KRIYA_TOOL_TOKEN ?? '');
-  const { KRIYA_TOOL_TOKEN: _token, ...inherited } = process.env;
-  const env = {
-    ...inherited,
-    EXTENSIONS_GALLERY: JSON.stringify({
-      serviceUrl: 'https://open-vsx.org/vscode/gallery',
-      itemUrl: 'https://open-vsx.org/vscode/item',
-      resourceUrlTemplate: 'https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}',
-    }),
-  };
-
-  // Where code-server listens: the socket (S10, behind the front door below) or, without a token, $PORT as before.
-  let sockDir = null;
-  let sock = null;
-  if (token) {
-    if (process.platform === 'win32') sock = `\\\\.\\pipe\\kriya-code-server-${crypto.randomBytes(16).toString('hex')}`;
-    else {
-      sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-cs-')); // 0700, the session user's
-      sock = path.join(sockDir, 'cs.sock');
-    }
-  }
-  const cleanup = () => {
-    if (sockDir) fs.rmSync(sockDir, { recursive: true, force: true });
-  };
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** Discover native desktop VS Code CLI binary across macOS, Windows, and Linux (T4). */
@@ -141,13 +116,29 @@ async function main() {
     fs.writeFileSync(configYaml, '', 'utf8');
   }
 
+  const token = String(process.env.KRIYA_TOOL_TOKEN ?? '');
+  const { KRIYA_TOOL_TOKEN: _token, ...inherited } = process.env;
   const env = {
-    ...process.env,
+    ...inherited,
     EXTENSIONS_GALLERY: JSON.stringify({
       serviceUrl: 'https://open-vsx.org/vscode/gallery',
       itemUrl: 'https://open-vsx.org/vscode/item',
       resourceUrlTemplate: 'https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}',
     }),
+  };
+
+  // Where code-server listens: the socket (S10, behind the front door below) or, without a token, $PORT as before.
+  let sockDir = null;
+  let sock = null;
+  if (token) {
+    if (process.platform === 'win32') sock = `\\\\.\\pipe\\kriya-code-server-${crypto.randomBytes(16).toString('hex')}`;
+    else {
+      sockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-cs-')); // 0700, the session user's
+      sock = path.join(sockDir, 'cs.sock');
+    }
+  }
+  const cleanup = () => {
+    if (sockDir) fs.rmSync(sockDir, { recursive: true, force: true });
   };
 
   const child = spawn(

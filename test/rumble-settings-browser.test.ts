@@ -95,7 +95,7 @@ async function voicePage(exe: string, args: string[], dark: boolean): Promise<Pa
   await p.fill('input[type=password]', PASSWORD);
   await p.press('input[type=password]', 'Enter');
   await p.waitForURL((u) => !u.pathname.startsWith('/login'));
-  await p.goto(`${BASE}/setup#settings/voice`);
+  await p.goto(`${BASE}/setup#settings/voice/voice`);
   await p.waitForSelector('[data-setting=voice] [data-model=auto]');
   return p;
 }

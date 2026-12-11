@@ -21,9 +21,11 @@ export const ENGINE_TEXT = {
  * An engine's sign-in, made once per engine and card: it keeps its own state (a link waiting for its code, Codex's
  * device code) while another engine is looked at, and draws each answer in place (patch: the code being typed, the
  * focus and the open "Or an OpenAI API key" stay). The card polls it (poll / pace) while a sign-in is going on.
+ * SET2 `plain`: the business words of Express (the engine's own program is "getting ready", never named); the other
+ * ways to sign in (Anthropic Console, an OpenAI API key) are rows Express hides (data-adv).
  * → { el, pace(), poll(), check() }
  */
-export function signInBox(e, onChange) {
+export function signInBox(e, onChange, { plain = false } = {}) {
   // data-key: the card's patch() never takes this box for another element.
   const $box = h('div', { class: 'signin', 'data-engine': e.id, 'data-key': `signin-${e.id}` });
   const $m = msg();
@@ -77,15 +79,19 @@ export function signInBox(e, onChange) {
     } else if (v.status === 'starting' || v.status === 'checking') {
       parts.push(h('p', { class: 'muted' }, v.status === 'checking' ? `Checking with ${e.label}…` : `Starting ${e.label}’s sign-in…`));
     } else {
-      if (v.status === 'finished') parts.push(h('p', { class: 'msg err' }, 'The sign-in ended without signing in.'), h('div', { class: 'url' }, (v.screen || '').split('\n').slice(-6).join('\n')));
-      if (e.id === 'claude') parts.push(h('div', { class: 'row' }, btn('start', 'Sign in with Claude.ai', { cls: 'primary', body: { method: 'claudeai' }, act: 'start-claudeai' }), btn('start', 'Anthropic Console', { body: { method: 'console' }, act: 'start-console' })));
+      if (v.status === 'finished') parts.push(h('p', { class: 'msg err' }, 'The sign-in ended without signing in.'), h('div', { class: 'url', 'data-adv': '' }, (v.screen || '').split('\n').slice(-6).join('\n')));
+      if (e.id === 'claude') {
+        const $console = btn('start', 'Anthropic Console', { body: { method: 'console' }, act: 'start-console' });
+        $console.setAttribute('data-adv', '');
+        parts.push(h('div', { class: 'row' }, btn('start', plain ? 'Sign in with Claude' : 'Sign in with Claude.ai', { cls: 'primary', body: { method: 'claudeai' }, act: 'start-claudeai' }), $console));
+      }
       if (e.id === 'agy') parts.push(h('div', { class: 'row' }, btn('start', 'Sign in with Google', { cls: 'primary' })));
       if (e.id === 'codex') {
         const $key = h('input', { type: 'password', name: 'codex-key', 'data-transient': '', autocomplete: 'off', placeholder: 'sk-…', 'aria-label': 'OpenAI API key' });
         const $use = h('button', { type: 'submit' }, 'Use this key');
         parts.push(
           h('div', { class: 'row' }, btn('start', 'Sign in with ChatGPT', { cls: 'primary' })),
-          h('details', {}, h('summary', { class: 'small' }, 'Or an OpenAI API key'), h('form', { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($use, () => act('key', { key: $key.value }, 'Checking the key…'))) }, h('div', { style: 'flex:1;min-width:200px' }, $key), $use), h('p', { class: 'muted small' }, 'Codex keeps it in its own store in this container; it is never shown again.')),
+          h('details', { 'data-adv': '' }, h('summary', { class: 'small' }, 'Or an OpenAI API key'), h('form', { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($use, () => act('key', { key: $key.value }, 'Checking the key…'))) }, h('div', { style: 'flex:1;min-width:200px' }, $key), $use), h('p', { class: 'muted small' }, 'Codex keeps it in its own store in this container; it is never shown again.')),
         );
       }
     }
@@ -94,6 +100,13 @@ export function signInBox(e, onChange) {
   };
   /** The CLI being installed (progress), offline or failed (Retry), or older than the pinned one (Update). */
   function cliBox(c) {
+    if (plain) {
+      const ready = c.state === 'installing' || c.state === 'missing';
+      if (c.state === 'outdated') return null;
+      return ready
+        ? h('div', { class: 'cli-install', 'data-cli': 'installing', role: 'status' }, h('p', {}, chip('Getting ready', 'info', { dot: true }), ` Getting ${e.label} ready on this computer. This takes a minute or two, the first time only.`))
+        : h('div', { class: 'cli-install', 'data-cli': c.state }, h('p', { class: 'msg err' }, `${e.label} couldn’t be set up on this computer.`), h('div', { class: 'row' }, btn('install', 'Try again', { cls: 'primary', note: 'Trying again…', act: 'cli-retry' })));
+    }
     const why = `it is ${String(c.licence || '').split(' (')[0].split(':')[0]}`;
     if (c.state === 'installing' || c.state === 'missing')
       return h(
@@ -144,7 +157,7 @@ export function signInBox(e, onChange) {
     const was = state.signedIn;
     const installing = ['installing', 'missing'].includes(state.cli?.state);
     draw(v);
-    if (installing && v.cli?.state === 'installed') (say($m, `${v.cli.label} ${v.cli.version ?? ''} is installed.`, 'ok'), onChange?.(v));
+    if (installing && v.cli?.state === 'installed') (say($m, plain ? `${e.label} is ready.` : `${v.cli.label} ${v.cli.version ?? ''} is installed.`, 'ok'), onChange?.(v));
     // Signed in by itself (the device code was entered at OpenAI): the card and the state hear it.
     if (v.signedIn && !was) (say($m, `Signed in to ${e.label}.`, 'ok'), onChange?.(v));
   };

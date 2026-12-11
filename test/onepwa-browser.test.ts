@@ -120,15 +120,15 @@ async function toggleAndSave(p: Page) {
 }
 
 test('under the service worker, a settings change saves (the page has its panel token)', { skip }, async () => {
-  await page.goto(`${BASE}/setup#settings/voice`);
+  await page.goto(`${BASE}/setup#settings/voice/voice`);
   assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
   assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).navigationPreload ? (await (await navigator.serviceWorker.ready).navigationPreload.getState()).enabled : null), true, 'navigation preload is on');
   assert.equal(await toggleAndSave(page), 200);
-  assert.equal(await page.title(), 'Voice & speech · Kriya One');
+  assert.equal(await page.title(), 'Voice · Kriya One');
 });
 
 test('after a server restart under the open page: refused once, the page loads again and says so, then it saves', { skip }, async () => {
-  await page.goto(`${BASE}/setup#settings/voice`);
+  await page.goto(`${BASE}/setup#settings/voice/voice`);
   await page.waitForSelector('[data-setting=voice] [role=tab][data-tab=listen]');
   assert.deepEqual(await page.evaluate(async () => (await fetch('/api/one/panel')).json()), { panel: false }, 'no token: not a panel request');
   await stop();
@@ -138,7 +138,7 @@ test('after a server restart under the open page: refused once, the page loads a
   await loaded;
   await page.waitForSelector('[data-renewed]');
   assert.match((await page.textContent('[data-renewed]'))!, /restarted since this page was opened.*not saved: make it again/);
-  assert.equal(await page.evaluate(() => location.hash), '#settings/voice', 'the same place');
+  assert.equal(await page.evaluate(() => location.hash), '#settings/voice/voice', 'the same place');
   assert.equal(await toggleAndSave(page), 200);
 });
 

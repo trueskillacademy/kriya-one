@@ -93,7 +93,7 @@ describe('Settings → Meeting Coach', { skip }, () => {
       await p.fill('input[type=password]', PASSWORD);
       await p.press('input[type=password]', 'Enter');
       await p.waitForURL((u) => !u.pathname.startsWith('/login'));
-      await p.goto(`${BASE}/setup#settings/coach`);
+      await p.goto(`${BASE}/setup#settings/coach/coach`);
       await p.waitForSelector('#coach [data-act=pair]');
       await p.click('#coach [data-act=pair]');
       await p.waitForSelector('#coach .coach-code');

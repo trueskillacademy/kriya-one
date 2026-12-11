@@ -21,6 +21,7 @@ import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
 import { config, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
 import { isContainer, isNative } from './runtime.ts';
+import * as onelogs from './onelogs.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
@@ -115,7 +116,16 @@ interface OneState {
   appearance?: { theme?: UiTheme };
   /** C2: Native shared folders persisted directly from Settings (applied live to UPA_FILE_ROOTS). */
   shares?: oneShares.NativeShare[];
+  /**
+   * SET2: the user's view preferences, per account (they follow the user to the phone). settingsMode: which Settings
+   * the page shows, Express (plain business words) or Advanced (every technical control). Only the view changes.
+   * Missing: never chosen (the page defaults to Express; an install set up since SET2 has 'express' written in).
+   */
+  prefs?: { settingsMode?: SettingsMode };
 }
+/** SET2: the two ways Settings shows itself (web/one/state.js modeOf). */
+export const SETTINGS_MODES = ['express', 'advanced'] as const;
+export type SettingsMode = (typeof SETTINGS_MODES)[number];
 /** The themes (web/kit/theme.js MODES): 'system' follows the OS light / dark. */
 export const UI_THEMES = ['system', 'light', 'dark', 'hc-light', 'hc-dark'] as const;
 export type UiTheme = (typeof UI_THEMES)[number];
@@ -446,6 +456,8 @@ export function init() {
     // The user's theme (0.4.14): kept across restarts; one that isn't a UI_THEMES id is dropped (Follow my system).
     ...((UI_THEMES as readonly unknown[]).includes(saved?.appearance?.theme) ? { appearance: { theme: saved!.appearance!.theme as UiTheme } } : {}),
     ...(Array.isArray(saved?.shares) ? { shares: saved.shares } : {}),
+    // SET2: Express or Advanced Settings, kept for the user; anything else is dropped (the page then shows Express).
+    ...((SETTINGS_MODES as readonly unknown[]).includes(saved?.prefs?.settingsMode) ? { prefs: { settingsMode: saved!.prefs!.settingsMode as SettingsMode } } : {}),
   };
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
@@ -1132,6 +1144,55 @@ export function setUiTheme(theme: unknown, by = 'the panel') {
   return { theme };
 }
 
+/** SET2 (Q1): which email / social connectors are set up: Gmail once its tool is on and a mailbox is set; Instagram
+ *  has no connector yet (no tile until one ships). */
+async function connectorsView() {
+  const { getTool } = await import('./tools.ts');
+  const gmail = !!getTool('gmail') && (await (await import('./mailbox.ts')).mailConfigured());
+  return { gmail, instagram: false };
+}
+
+/** SET2: the user's view preferences (POST /api/one/prefs): only the keys given change. */
+export function setPrefs(b: unknown, by = 'the panel') {
+  const s = state();
+  const m = (b as { settingsMode?: unknown } | null)?.settingsMode;
+  if (m !== undefined) {
+    if (typeof m !== 'string' || !(SETTINGS_MODES as readonly string[]).includes(m)) throw new OneError(`settingsMode is ${SETTINGS_MODES.join(' or ')}`);
+    if (s.prefs?.settingsMode !== m) {
+      s.prefs = { ...(s.prefs ?? {}), settingsMode: m as SettingsMode };
+      save();
+      console.log(`kriya-one: settings mode ${m} (${by})`);
+    }
+  }
+  return { prefs: { ...(s.prefs ?? {}) } };
+}
+
+// SET2: "How it should work" (Settings → Your assistant): the assistant's own INSTRUCTIONS.md (master/, from its
+// template; master.ts puts it in the assistant's context). One source of truth: the page reads and writes that file.
+export const INSTRUCTIONS_MAX = 64 * 1024;
+const instructionsFile = () => path.join(paths.master, 'INSTRUCTIONS.md');
+export function readInstructions() {
+  try {
+    return { text: fs.readFileSync(instructionsFile(), 'utf8'), exists: true, file: 'INSTRUCTIONS.md' };
+  } catch {
+    return { text: '', exists: false, file: 'INSTRUCTIONS.md' };
+  }
+}
+export function writeInstructions(b: unknown, by = 'the panel') {
+  const text = (b as { text?: unknown } | null)?.text;
+  if (typeof text !== 'string') throw new OneError('text is the instructions, as plain text');
+  const clean = text.replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
+  if (Buffer.byteLength(clean) > INSTRUCTIONS_MAX) throw new OneError(`the instructions are at most ${INSTRUCTIONS_MAX / 1024} KB`, 413);
+  const f = instructionsFile();
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  // Written next to it, then renamed: the assistant never reads half a file.
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, clean.endsWith('\n') || !clean ? clean : `${clean}\n`, { mode: 0o644 });
+  fs.renameSync(tmp, f);
+  console.log(`kriya-one: assistant instructions saved (${Buffer.byteLength(clean)} bytes, ${by})`);
+  return readInstructions();
+}
+
 function setVoiceFallback(on: unknown, by = 'the panel') {
   if (typeof on !== 'boolean') throw new OneError('the fallback is on (true) or off (false)');
   const s = state();
@@ -1623,6 +1684,10 @@ async function view() {
     oneVersion: oneVersion.version(),
     shares: oneVersion.shares().length,
     deferred: ['SMS one-time codes'],
+    // SET2: the view preferences (settingsMode only once chosen: the page falls back to this browser's, then Express).
+    prefs: { ...(s.prefs ?? {}) },
+    // SET2 (Q1): the email and social connectors that are there; Sign-ins shows a tile only for these.
+    connectors: await connectorsView(),
   };
 }
 
@@ -1685,9 +1750,10 @@ export function scrubLogLine(line: string, extraSecrets: string[] = []): string 
   return out;
 }
 
-/** Native instance log directory (`KRIYA_LOG_DIR`, else `~/Kriya/<name>/logs` beside `paths.home`). */
+/** Native instance log directory (`KRIYA_LOGS_DIR` or `KRIYA_LOG_DIR`, else `~/Kriya/<name>/logs` beside `paths.home`). */
 export function resolveNativeLogDir(homeDir = paths.home, env: NodeJS.ProcessEnv = process.env): string {
-  if (env.KRIYA_LOG_DIR?.trim()) return path.resolve(env.KRIYA_LOG_DIR.trim());
+  const dir = env.KRIYA_LOGS_DIR?.trim() || env.KRIYA_LOG_DIR?.trim();
+  if (dir) return path.resolve(dir);
   return path.join(path.dirname(homeDir), 'logs');
 }
 
@@ -2083,6 +2149,10 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/state' && method === 'GET') return ctx.json(res, 200, await view()), true;
     if (p === '/api/one/appearance' && method === 'GET') return ctx.json(res, 200, { theme: uiTheme() || 'system', chosen: !!uiTheme() }), true;
     if (p === '/api/one/appearance' && method === 'POST') return ctx.json(res, 200, setUiTheme((await ctx.readJson(req))?.theme)), true;
+    if (p === '/api/one/prefs' && method === 'GET') return ctx.json(res, 200, { prefs: { ...(s.prefs ?? {}) } }), true;
+    if (p === '/api/one/prefs' && method === 'POST') return ctx.json(res, 200, setPrefs(await ctx.readJson(req))), true;
+    if (p === '/api/one/instructions' && method === 'GET') return ctx.json(res, 200, readInstructions()), true;
+    if (p === '/api/one/instructions' && method === 'POST') return ctx.json(res, 200, writeInstructions(await ctx.readJson(req))), true;
     if (p === '/api/one/brand' && method === 'POST') return setBrand(await ctx.readJson(req)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;
@@ -2255,6 +2325,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/setup/finish' && method === 'POST') {
       if (!s.setupDone) {
         s.setupDone = true;
+        // SET2: a new install's Settings start simple (Express); Advanced is one switch away.
+        if (!s.prefs?.settingsMode) s.prefs = { ...(s.prefs ?? {}), settingsMode: 'express' };
         save();
         // Bug 3: In Kriya Native, apply the chosen engine directly to runtime config BEFORE readyHooks launch the
         // master, so the master starts immediately on Antigravity / Codex / Local / Claude with zero restart delay.
@@ -2406,15 +2478,28 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     }
     const hm = p.match(/^\/api\/one\/host-workers\/([\w.-]{1,64})\/stop$/);
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
-    if (p === '/api/one/logs' && method === 'GET') {
-      const lines = Number(url.searchParams.get('lines') ?? 200);
-      return ctx.json(res, 200, readBackendLogs({ lines })), true;
-    }
+    // SET2 "Restart Kriya" (Settings → System, Updates) and f94e10e's native restart: in the container (its restart
+    // policy), and in Kriya Native (its service manager, or a relauncher when it was started by hand): server/onelogs.ts.
+    if (p === '/api/one/restart' && method === 'GET') return ctx.json(res, 200, { how: onelogs.restartHow(inContainer()), pid: process.pid, runtime: isNativeRuntime() ? 'native' : 'container' }), true;
     if (p === '/api/one/restart' && method === 'POST') {
-      if (!canRestart()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
-      ctx.json(res, 200, { ok: true, runtime: isNativeRuntime() ? 'native' : 'container' });
-      restartSelf('to apply the settings');
+      if (inContainer()) {
+        ctx.json(res, 200, { ok: true, how: 'container', runtime: 'container' });
+        restartSelf('to apply the settings');
+        return true;
+      }
+      const how = onelogs.restartHow(false);
+      ctx.json(res, 200, { ok: true, how, runtime: 'native' });
+      onelogs.restartNow(how, 'from the settings');
       return true;
+    }
+    // SET2 Settings → System & diagnostics → Logs: the server's console, redacted; the settings page only (its panel
+    // token), as it can name accounts, folders and machines.
+    if (p === '/api/one/logs' && method === 'GET') {
+      if (!panelAuth.fromPanel(req)) throw new OneError('the logs open only on the settings page', 403);
+      const r = onelogs.readLogs(url.searchParams.get('lines'), Object.values(readSecrets()));
+      // f94e10e's shape too (ok, runtime, updatedAt, outLines / errLines as text) for older pages and scripts.
+      const text = (s: 'out' | 'err') => r.lines.filter((l) => l.stream === s).map((l) => l.text);
+      return ctx.json(res, 200, { ...r, ok: true, runtime: isNativeRuntime() ? 'native' : 'container', updatedAt: r.at, outLines: text('out'), errLines: text('err') }), true;
     }
     if (p.startsWith('/api/one/services')) { const r = await oneServices.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/models')) { const r = await oneModels.route(req, res, p, method, ctx); if (r) return true; }

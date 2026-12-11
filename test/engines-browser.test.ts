@@ -104,16 +104,17 @@ const loaded = (p: Page) => p.waitForFunction(() => !/checking…/.test(document
 
 test('one card: Assistant has Name and brand and Engines; the older links and the search land on it', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
-  await p.goto(`${BASE}/setup#settings/assistant`);
-  await p.waitForSelector('#app[data-view=assistant] [data-setting=engines] h2');
-  assert.deepEqual(await p.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting)), ['brand', 'engines', 'workers', 'gortex-savings'], '0.4.14 GX: Code graph savings after Engines (0.4.15 LRN1: Workers between)');
+  // SET2: AI engines & models is its own section (Advanced); Engines is its first subsection, full width.
+  await p.goto(`${BASE}/setup#settings/engines`);
+  await p.waitForSelector('#app[data-view=engines] [data-setting=engines] h2');
+  assert.deepEqual(await p.$$eval('#app > [data-setting]', (els) => els.map((e) => (e as HTMLElement).dataset.setting)), ['engines']);
   assert.equal(await p.locator('#app h2:text-is("Engine")').count(), 0, 'no second card');
   // #settings/assistant/engine (the top bar's link before 0.4.7, links in the chat) and #engine: the one card.
   for (const old of ['#settings/assistant/engine', '#engine']) {
     await p.goto(`${BASE}/setup#settings`);
     await p.goto(`${BASE}/setup${old}`);
-    await p.waitForSelector('#app[data-view=assistant] [data-setting=engines].flash');
-    assert.equal(new URL(p.url()).hash, '#settings/assistant/engines', old);
+    await p.waitForSelector('#app[data-view=engines] [data-setting=engines].flash');
+    assert.equal(new URL(p.url()).hash, '#settings/engines/engines', old);
   }
   // The search finds the card by the words of both cards (the old Engine's and the old Engines').
   await p.goto(`${BASE}/setup#settings`);
@@ -214,7 +215,7 @@ test('Default marked on another engine: it opens, Use this engine or Keep; anoth
   if (SHOTS) await p.locator('#engines').screenshot({ path: path.join(SHOTS, 'engines-opened-light.png') });
   // The engines stay opened when the page comes back to the card (kept while the page lives).
   await p.goto(`${BASE}/setup#settings/voice`);
-  await p.goto(`${BASE}/setup#settings/assistant`);
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
   await row(p, 'codex').locator('.eng-body').waitFor();
   // The workers' defaults per kind are the second tab of the same card.
   await p.locator('#engines [role=tab][data-tab=defaults]').click();
@@ -226,7 +227,7 @@ test('Default marked on another engine: it opens, Use this engine or Keep; anoth
 test('0.4.9 R16: "Compact by itself" in the defaults tab: the install default shown, a change saved, a bad value refused; light and dark', { skip, timeout: 90_000 }, async () => {
   for (const dark of [false, true]) {
     const p = await signedIn({ dark });
-    await p.goto(`${BASE}/setup#settings/assistant`);
+    await p.goto(`${BASE}/setup#settings/assistant/engines`);
     await p.locator('#engines [role=tab][data-tab=defaults]').click();
     const box = p.locator('#engines [data-autocompact]');
     await box.waitFor();

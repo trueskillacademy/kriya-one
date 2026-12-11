@@ -123,10 +123,10 @@ test('first run: Local model in the Engine step, Test, Test and continue, Done; 
   await p.click('button:has-text("Open the chat")');
   await p.waitForURL((u) => u.pathname === '/');
   // The registry entry Settings shows, and the engine on it.
-  await p.goto(`${BASE}/setup#settings/models`);
+  await p.goto(`${BASE}/setup#settings/models/local-models`);
   await p.waitForSelector('[data-llm]');
   assert.match((await p.textContent('[data-llm]'))!, /Anthropic API/);
-  await p.goto(`${BASE}/setup#settings/assistant`);
+  await p.goto(`${BASE}/setup#settings/assistant/engines`);
   await p.waitForSelector('input[name=engine][value=local]:checked');
   // (0.4.7) The one Engines card: the Local model marked Default; opened, its model.
   await p.click('[data-engine-row=local] button.eng-toggle');
