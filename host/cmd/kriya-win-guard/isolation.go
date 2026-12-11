@@ -29,10 +29,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 )
 
 // IsolationMode selects the Windows process isolation primitive used for the worker.
@@ -82,7 +84,168 @@ const (
 	aceFlagInheritOnly    = 0x08
 	aceFlagsInheritable   = aceFlagObjectInherit | aceFlagContainerInh
 	mandatoryNoWriteUp    = 0x1
+
+	// Win32 error 203 (0xCB): ERROR_ENVVAR_NOT_FOUND.
+	errorEnvVarNotFound = 203
 )
+
+// Win32 ABI structures shared with isolation_windows.go and layout-tested across platforms.
+type sidAndAttributes struct {
+	Sid        *byte
+	Attributes uint32
+}
+
+type securityCapabilities struct {
+	AppContainerSid *byte
+	Capabilities    *sidAndAttributes
+	CapabilityCount uint32
+	Reserved        uint32
+}
+
+type trusteeW struct {
+	MultipleTrustee          uintptr
+	MultipleTrusteeOperation uint32
+	TrusteeForm              uint32
+	TrusteeType              uint32
+	Name                     *byte
+}
+
+type explicitAccessW struct {
+	AccessPermissions uint32
+	AccessMode        uint32
+	Inheritance       uint32
+	Trustee           trusteeW
+}
+
+type tokenMandatoryLabel struct {
+	Label sidAndAttributes
+}
+
+// appContainerBaselineEnvKeys are the baseline Windows system and user-profile environment variables
+// that CreateProcessW(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES) / BasepAppContainerEnvironmentExtension
+// looks up when given a custom lpEnvironment block. Omitting them causes Win32 error 203
+// (ERROR_ENVVAR_NOT_FOUND) before the child process is even created.
+var appContainerBaselineEnvKeys = []string{
+	"SystemRoot",
+	"windir",
+	"SystemDrive",
+	"ComSpec",
+	"USERPROFILE",
+	"LOCALAPPDATA",
+	"APPDATA",
+	"TEMP",
+	"TMP",
+	"PATH",
+}
+
+// ensureAppContainerEnv guarantees that baseline Windows system/profile variables (SystemRoot, windir,
+// USERPROFILE, LOCALAPPDATA, TEMP, TMP, etc.) are present in a custom environment passed to
+// CreateProcessW(AppContainer), filling any missing or empty entries from the current process env.
+// Existing non-empty values in env (such as scoped TMP/TEMP from scrubEnv) are preserved case-insensitively.
+func ensureAppContainerEnv(env []string) []string {
+	return ensureAppContainerEnvFrom(env, os.Environ())
+}
+
+func ensureAppContainerEnvFrom(env, parent []string) []string {
+	out := make([]string, 0, len(env)+len(appContainerBaselineEnvKeys))
+	haveNonEmpty := make(map[string]bool, len(env))
+	for _, kv := range env {
+		i := strings.IndexByte(kv, '=')
+		if i <= 0 {
+			continue
+		}
+		if strings.TrimSpace(kv[i+1:]) != "" {
+			haveNonEmpty[strings.ToUpper(kv[:i])] = true
+		}
+		out = append(out, kv)
+	}
+	parentVal := make(map[string]string, len(appContainerBaselineEnvKeys))
+	for _, kv := range parent {
+		i := strings.IndexByte(kv, '=')
+		if i <= 0 {
+			continue
+		}
+		if v := kv[i+1:]; strings.TrimSpace(v) != "" {
+			up := strings.ToUpper(kv[:i])
+			if _, ok := parentVal[up]; !ok {
+				parentVal[up] = v
+			}
+		}
+	}
+	if parentVal["SYSTEMROOT"] == "" && parentVal["WINDIR"] != "" {
+		parentVal["SYSTEMROOT"] = parentVal["WINDIR"]
+	}
+	if parentVal["WINDIR"] == "" && parentVal["SYSTEMROOT"] != "" {
+		parentVal["WINDIR"] = parentVal["SYSTEMROOT"]
+	}
+	if parentVal["TEMP"] == "" && parentVal["TMP"] != "" {
+		parentVal["TEMP"] = parentVal["TMP"]
+	}
+	if parentVal["TMP"] == "" && parentVal["TEMP"] != "" {
+		parentVal["TMP"] = parentVal["TEMP"]
+	}
+
+	fill := make(map[string]string)
+	for _, k := range appContainerBaselineEnvKeys {
+		up := strings.ToUpper(k)
+		if haveNonEmpty[up] {
+			continue
+		}
+		if v := parentVal[up]; v != "" {
+			fill[up] = k + "=" + v
+		}
+	}
+	if len(fill) == 0 {
+		return out
+	}
+	// Replace any empty placeholder for keys we are about to fill so we never emit duplicate names.
+	filtered := out[:0]
+	for _, kv := range out {
+		if i := strings.IndexByte(kv, '='); i > 0 {
+			if _, replacing := fill[strings.ToUpper(kv[:i])]; replacing {
+				continue
+			}
+		}
+		filtered = append(filtered, kv)
+	}
+	out = filtered
+	for _, k := range appContainerBaselineEnvKeys {
+		if kv, ok := fill[strings.ToUpper(k)]; ok {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// encodeWinEnvBlock builds a Windows CREATE_UNICODE_ENVIRONMENT block: UTF-16LE NUL-terminated
+// KEY=VALUE strings sorted case-insensitively by key name, followed by a trailing NUL terminator.
+// Callers must pass runtime.KeepAlive(block) after any Win32 CreateProcess* call that uses &block[0].
+func encodeWinEnvBlock(env []string) []uint16 {
+	if len(env) == 0 {
+		return nil
+	}
+	e := make([]string, 0, len(env))
+	for _, kv := range env {
+		if strings.ContainsRune(kv, 0) || strings.IndexByte(kv, '=') <= 0 {
+			continue
+		}
+		e = append(e, kv)
+	}
+	if len(e) == 0 {
+		return nil
+	}
+	keyUpper := func(kv string) string {
+		return strings.ToUpper(kv[:strings.IndexByte(kv, '=')])
+	}
+	sort.SliceStable(e, func(i, j int) bool { return keyUpper(e[i]) < keyUpper(e[j]) })
+	var b []uint16
+	for _, kv := range e {
+		b = append(b, utf16.Encode([]rune(kv))...)
+		b = append(b, 0)
+	}
+	b = append(b, 0)
+	return b
+}
 
 // parseIsolationMode validates an --isolation value. Empty selects the default (appcontainer).
 func parseIsolationMode(s string) (IsolationMode, error) {

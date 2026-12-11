@@ -11,7 +11,26 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
+
+func TestWindowsStructSizes(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		t.Skip("64-bit Windows ABI layout test")
+	}
+	if got := unsafe.Sizeof(syscall.StartupInfo{}); got != 104 {
+		t.Errorf("sizeof(syscall.StartupInfo) = %d, want 104", got)
+	}
+	if got := unsafe.Sizeof(startupInfoEx{}); got != 112 {
+		t.Errorf("sizeof(startupInfoEx) = %d, want 112", got)
+	}
+	if got := unsafe.Offsetof(startupInfoEx{}.AttributeList); got != 104 {
+		t.Errorf("offsetof(startupInfoEx.AttributeList) = %d, want 104", got)
+	}
+	if got := unsafe.Sizeof(jobExtLimit{}); got != 144 {
+		t.Errorf("sizeof(jobExtLimit) = %d, want 144", got)
+	}
+}
 
 func TestWindowsProbe(t *testing.T) {
 	res := finalizeProbe(probeOS(), IsolationRestricted)

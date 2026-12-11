@@ -9,10 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
-	"unicode/utf16"
 	"unsafe"
 )
 
@@ -237,21 +235,14 @@ func probeOS() ProbeResult {
 	return res
 }
 
-func buildEnvBlock(env []string) *uint16 {
-	if len(env) == 0 {
+func buildEnvBlock(env []string) []uint16 {
+	return encodeWinEnvBlock(env)
+}
+
+func envBlockPtr(b []uint16) *uint16 {
+	if len(b) == 0 {
 		return nil
 	}
-	e := append([]string{}, env...)
-	sort.Slice(e, func(i, j int) bool { return strings.ToUpper(e[i]) < strings.ToUpper(e[j]) })
-	var b []uint16
-	for _, kv := range e {
-		if strings.ContainsRune(kv, 0) {
-			continue
-		}
-		b = append(b, utf16.Encode([]rune(kv))...)
-		b = append(b, 0)
-	}
-	b = append(b, 0)
 	return &b[0]
 }
 

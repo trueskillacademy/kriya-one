@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf16"
+	"unsafe"
 )
 
 func TestParseIsolationMode(t *testing.T) {
@@ -326,5 +328,161 @@ func TestWithGuardLabelNeverPropagatesOptIn(t *testing.T) {
 	j := strings.Join(env, "\n")
 	if strings.Contains(strings.ToLower(j), "=unguarded") || !strings.Contains(j, "KRIYA_NATIVE_GUARD=win-unguarded") {
 		t.Fatalf("withGuardLabel: %q", j)
+	}
+}
+
+func TestEnsureAppContainerEnv(t *testing.T) {
+	parent := []string{
+		"SystemRoot=C:\\Windows",
+		"windir=C:\\Windows",
+		"SystemDrive=C:",
+		"ComSpec=C:\\Windows\\System32\\cmd.exe",
+		"USERPROFILE=C:\\Users\\runneradmin",
+		"LOCALAPPDATA=C:\\Users\\runneradmin\\AppData\\Local",
+		"APPDATA=C:\\Users\\runneradmin\\AppData\\Roaming",
+		"TEMP=C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+		"TMP=C:\\Users\\runneradmin\\AppData\\Local\\Temp",
+		"PATH=C:\\Windows\\System32",
+		"AWS_SECRET_ACCESS_KEY=must-not-copy",
+		"GITHUB_TOKEN=must-not-copy-gh",
+	}
+
+	// Minimal probe env (the exact trigger for Win32 error 203 ERROR_ENVVAR_NOT_FOUND) must gain all
+	// baseline system/profile vars without pulling secrets from parent.
+	probeIn := withGuardLabel(nil, "probe")
+	origCopy := append([]string{}, probeIn...)
+	got := ensureAppContainerEnvFrom(probeIn, parent)
+	if len(probeIn) != len(origCopy) || probeIn[0] != origCopy[0] {
+		t.Fatalf("ensureAppContainerEnvFrom mutated input slice: %v", probeIn)
+	}
+	gotMap := map[string]string{}
+	for _, kv := range got {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			t.Fatalf("malformed env entry %q", kv)
+		}
+		gotMap[strings.ToUpper(k)] = v
+	}
+	for _, want := range []string{"SYSTEMROOT", "WINDIR", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP", "PATH", "KRIYA_NATIVE_GUARD"} {
+		if gotMap[want] == "" {
+			t.Errorf("missing %s in %v", want, got)
+		}
+	}
+	if gotMap["KRIYA_NATIVE_GUARD"] != "probe" {
+		t.Errorf("guard label lost: %q", gotMap["KRIYA_NATIVE_GUARD"])
+	}
+	for _, secret := range []string{"AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"} {
+		if _, leaked := gotMap[secret]; leaked {
+			t.Errorf("non-baseline secret %s leaked into AppContainer env", secret)
+		}
+	}
+
+	// Existing non-empty values (case-insensitive) must be preserved; empty placeholders replaced without duplicates.
+	custom := []string{
+		"temp=C:\\Kriya\\tmp\\w1",
+		"tmp=C:\\Kriya\\tmp\\w1",
+		"systemroot=D:\\Windows",
+		"LOCALAPPDATA=",
+		"KRIYA_NATIVE_GUARD=appcontainer",
+	}
+	got2 := ensureAppContainerEnvFrom(custom, parent)
+	seen := map[string]int{}
+	vals := map[string]string{}
+	for _, kv := range got2 {
+		k, v, _ := strings.Cut(kv, "=")
+		up := strings.ToUpper(k)
+		seen[up]++
+		vals[up] = v
+	}
+	for k, n := range seen {
+		if n != 1 {
+			t.Errorf("duplicate key %s (%d times) in %v", k, n, got2)
+		}
+	}
+	if vals["TEMP"] != `C:\Kriya\tmp\w1` || vals["TMP"] != `C:\Kriya\tmp\w1` {
+		t.Errorf("scoped TEMP/TMP overwritten: %v", vals)
+	}
+	if vals["SYSTEMROOT"] != `D:\Windows` {
+		t.Errorf("explicit systemroot overwritten: %q", vals["SYSTEMROOT"])
+	}
+	if vals["LOCALAPPDATA"] != `C:\Users\runneradmin\AppData\Local` {
+		t.Errorf("empty LOCALAPPDATA was not filled: %q", vals["LOCALAPPDATA"])
+	}
+
+	// Cross-fallback between SystemRoot<->windir and TEMP<->TMP when parent only has one of each.
+	sparseParent := []string{"SystemRoot=C:\\Windows", "TEMP=C:\\Temp"}
+	gotSparse := ensureAppContainerEnvFrom(nil, sparseParent)
+	sparseMap := envSliceToMap(gotSparse)
+	if sparseMap["windir"] != `C:\Windows` || sparseMap["TMP"] != `C:\Temp` {
+		t.Errorf("expected SystemRoot->windir and TEMP->TMP fallback, got %v", sparseMap)
+	}
+
+	// Direct ensureAppContainerEnv reads current process os.Environ().
+	t.Setenv("SystemRoot", `C:\Windows`)
+	t.Setenv("LOCALAPPDATA", `C:\Users\Alice\AppData\Local`)
+	t.Setenv("USERPROFILE", `C:\Users\Alice`)
+	t.Setenv("TEMP", `C:\Users\Alice\AppData\Local\Temp`)
+	direct := envSliceToMap(ensureAppContainerEnv(withGuardLabel(nil, "probe")))
+	if direct["SystemRoot"] != `C:\Windows` || direct["LOCALAPPDATA"] != `C:\Users\Alice\AppData\Local` || direct["USERPROFILE"] != `C:\Users\Alice` || direct["TMP"] != `C:\Users\Alice\AppData\Local\Temp` {
+		t.Errorf("ensureAppContainerEnv did not read process env: %v", direct)
+	}
+}
+
+func TestEncodeWinEnvBlock(t *testing.T) {
+	if b := encodeWinEnvBlock(nil); b != nil {
+		t.Fatalf("nil env should yield nil block, got %v", b)
+	}
+	if b := encodeWinEnvBlock([]string{"NOEQUALS", "=EMPTYKEY", "BAD=a\x00b"}); b != nil {
+		t.Fatalf("only-invalid env should yield nil block, got %v", b)
+	}
+	b := encodeWinEnvBlock([]string{"z=1", "A=2", "foo_bar=3", "FOO=4", "BAD=x\x00y"})
+	if len(b) < 2 || b[len(b)-1] != 0 || b[len(b)-2] != 0 {
+		t.Fatalf("env block must be double-NUL terminated: %v", b)
+	}
+	decoded := string(utf16.Decode(b[:len(b)-2]))
+	parts := strings.Split(decoded, "\x00")
+	want := []string{"A=2", "FOO=4", "foo_bar=3", "z=1"}
+	if strings.Join(parts, "|") != strings.Join(want, "|") {
+		t.Fatalf("encoded order = %v, want %v", parts, want)
+	}
+}
+
+func TestWin32StructSizes(t *testing.T) {
+	ptrSize := unsafe.Sizeof(uintptr(0))
+	if ptrSize != 8 {
+		t.Skipf("64-bit Windows ABI layout test (ptrSize=%d)", ptrSize)
+	}
+	if got := unsafe.Sizeof(sidAndAttributes{}); got != 16 {
+		t.Errorf("sizeof(sidAndAttributes) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(sidAndAttributes{}.Attributes); got != 8 {
+		t.Errorf("offsetof(sidAndAttributes.Attributes) = %d, want 8", got)
+	}
+	if got := unsafe.Sizeof(securityCapabilities{}); got != 24 {
+		t.Errorf("sizeof(securityCapabilities) = %d, want 24", got)
+	}
+	if got := unsafe.Offsetof(securityCapabilities{}.Capabilities); got != 8 {
+		t.Errorf("offsetof(securityCapabilities.Capabilities) = %d, want 8", got)
+	}
+	if got := unsafe.Offsetof(securityCapabilities{}.CapabilityCount); got != 16 {
+		t.Errorf("offsetof(securityCapabilities.CapabilityCount) = %d, want 16", got)
+	}
+	if got := unsafe.Offsetof(securityCapabilities{}.Reserved); got != 20 {
+		t.Errorf("offsetof(securityCapabilities.Reserved) = %d, want 20", got)
+	}
+	if got := unsafe.Sizeof(trusteeW{}); got != 32 {
+		t.Errorf("sizeof(trusteeW) = %d, want 32", got)
+	}
+	if got := unsafe.Offsetof(trusteeW{}.Name); got != 24 {
+		t.Errorf("offsetof(trusteeW.Name) = %d, want 24", got)
+	}
+	if got := unsafe.Sizeof(explicitAccessW{}); got != 48 {
+		t.Errorf("sizeof(explicitAccessW) = %d, want 48", got)
+	}
+	if got := unsafe.Offsetof(explicitAccessW{}.Trustee); got != 16 {
+		t.Errorf("offsetof(explicitAccessW.Trustee) = %d, want 16", got)
+	}
+	if got := unsafe.Sizeof(tokenMandatoryLabel{}); got != 16 {
+		t.Errorf("sizeof(tokenMandatoryLabel) = %d, want 16", got)
 	}
 }

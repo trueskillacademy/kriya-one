@@ -61,41 +61,33 @@ const (
 	hresultAlreadyExists = 0x800700B7
 )
 
-type sidAndAttributes struct {
-	Sid        *byte
-	Attributes uint32
-}
-
-type securityCapabilities struct {
-	AppContainerSid *byte
-	Capabilities    *sidAndAttributes
-	CapabilityCount uint32
-	Reserved        uint32
-}
-
 type startupInfoEx struct {
 	syscall.StartupInfo
 	AttributeList *byte
 }
 
-type trusteeW struct {
-	MultipleTrustee          uintptr
-	MultipleTrusteeOperation uint32
-	TrusteeForm              uint32
-	TrusteeType              uint32
-	Name                     *byte
-}
+// Compile-time Win32 ABI layout verification (64-bit Windows: STARTUPINFOW=104, STARTUPINFOEXW=112,
+// SECURITY_CAPABILITIES=24, SID_AND_ATTRIBUTES=16). On 32-bit Windows the pointer fields shrink by 4
+// bytes each, so we express the invariant in terms of unsafe.Sizeof(uintptr(0)).
+const (
+	_ptrSize = unsafe.Sizeof(uintptr(0))
+	// STARTUPINFOW: 68 bytes on 32-bit, 104 bytes on 64-bit (104 = 68 + 9*4).
+	_wantStartupInfoSize = 68 + 9*(_ptrSize-4)
+	_wantStartupInfoEx   = _wantStartupInfoSize + _ptrSize
+	_wantSidAndAttr      = 2 * _ptrSize
+	_wantSecCaps         = 2*_ptrSize + 8
 
-type explicitAccessW struct {
-	AccessPermissions uint32
-	AccessMode        uint32
-	Inheritance       uint32
-	Trustee           trusteeW
-}
-
-type tokenMandatoryLabel struct {
-	Label sidAndAttributes
-}
+	_ uintptr = unsafe.Sizeof(syscall.StartupInfo{}) - _wantStartupInfoSize
+	_ uintptr = _wantStartupInfoSize - unsafe.Sizeof(syscall.StartupInfo{})
+	_ uintptr = unsafe.Sizeof(startupInfoEx{}) - _wantStartupInfoEx
+	_ uintptr = _wantStartupInfoEx - unsafe.Sizeof(startupInfoEx{})
+	_ uintptr = unsafe.Offsetof(startupInfoEx{}.AttributeList) - _wantStartupInfoSize
+	_ uintptr = _wantStartupInfoSize - unsafe.Offsetof(startupInfoEx{}.AttributeList)
+	_ uintptr = unsafe.Sizeof(sidAndAttributes{}) - _wantSidAndAttr
+	_ uintptr = _wantSidAndAttr - unsafe.Sizeof(sidAndAttributes{})
+	_ uintptr = unsafe.Sizeof(securityCapabilities{}) - _wantSecCaps
+	_ uintptr = _wantSecCaps - unsafe.Sizeof(securityCapabilities{})
+)
 
 func findProc(p *syscall.LazyProc) error {
 	if err := p.Find(); err != nil {
@@ -141,6 +133,7 @@ func ensureAppContainerProfile(name string) ([]byte, error) {
 	)
 	runtime.KeepAlive(capSID)
 	runtime.KeepAlive(caps)
+	runtime.KeepAlive(descPtr)
 	step := "CreateAppContainerProfile(" + name + ")"
 	if uint32(hr) == hresultAlreadyExists {
 		step = "DeriveAppContainerSidFromAppContainerName(" + name + ")"
@@ -149,6 +142,7 @@ func ensureAppContainerProfile(name string) ([]byte, error) {
 			uintptr(unsafe.Pointer(&psid)),
 		)
 	}
+	runtime.KeepAlive(namePtr)
 	if err := hresultToError(uint32(hr)); err != nil {
 		return nil, stepErr(step, err)
 	}
@@ -230,6 +224,7 @@ func grantSIDAccess(path string, sid []byte, mask uint32, inherit bool) error {
 	}
 	var newACL *byte
 	r, _, _ = procSetEntriesInAclW.Call(1, uintptr(unsafe.Pointer(&ea)), uintptr(unsafe.Pointer(dacl)), uintptr(unsafe.Pointer(&newACL)))
+	runtime.KeepAlive(ea)
 	runtime.KeepAlive(sid)
 	if r != 0 {
 		return stepErr("SetEntriesInAclW("+path+")", syscall.Errno(r))
@@ -243,6 +238,7 @@ func grantSIDAccess(path string, sid []byte, mask uint32, inherit bool) error {
 		uintptr(unsafe.Pointer(newACL)),
 		0,
 	)
+	runtime.KeepAlive(pathPtr)
 	if r != 0 {
 		return stepErr("SetNamedSecurityInfoW(DACL, "+path+")", syscall.Errno(r))
 	}
@@ -292,6 +288,7 @@ func setLowMandatoryLabel(path string, inherit bool) error {
 		uintptr(unsafe.Pointer(&acl[0])),
 	)
 	runtime.KeepAlive(acl)
+	runtime.KeepAlive(pathPtr)
 	if r != 0 {
 		return stepErr("SetNamedSecurityInfoW(LABEL, "+path+")", syscall.Errno(r))
 	}
@@ -340,6 +337,7 @@ func createLowILToken() (syscall.Token, error) {
 		uintptr(unsafe.Pointer(&tml)),
 		unsafe.Sizeof(tml)+uintptr(len(lowSID)),
 	)
+	runtime.KeepAlive(tml)
 	runtime.KeepAlive(lowSID)
 	if r == 0 {
 		tok.Close()
@@ -368,8 +366,14 @@ func spawnPlain(sp spawnParams) (syscall.ProcessInformation, error) {
 	var pi syscall.ProcessInformation
 	si := sp.SI
 	si.Cb = uint32(unsafe.Sizeof(si))
-	envPtr := buildEnvBlock(sp.Env)
-	if err := syscall.CreateProcess(sp.App, sp.Line, nil, nil, sp.Inherit, sp.Flags, envPtr, sp.Dir, &si, &pi); err != nil {
+	envBlock := buildEnvBlock(sp.Env)
+	flags := sp.Flags
+	if len(envBlock) > 0 {
+		flags |= createUnicodeEnvironment
+	}
+	err := syscall.CreateProcess(sp.App, sp.Line, nil, nil, sp.Inherit, flags, envBlockPtr(envBlock), sp.Dir, &si, &pi)
+	runtime.KeepAlive(envBlock)
+	if err != nil {
 		return pi, stepErr("CreateProcessW", err)
 	}
 	return pi, nil
@@ -379,20 +383,25 @@ func spawnAsUser(tok syscall.Token, sp spawnParams) (syscall.ProcessInformation,
 	var pi syscall.ProcessInformation
 	si := sp.SI
 	si.Cb = uint32(unsafe.Sizeof(si))
-	envPtr := buildEnvBlock(sp.Env)
+	envBlock := buildEnvBlock(sp.Env)
+	flags := sp.Flags
+	if len(envBlock) > 0 {
+		flags |= createUnicodeEnvironment
+	}
 	r, _, callErr := procCreateProcessAsUserW.Call(
 		uintptr(tok),
 		uintptr(unsafe.Pointer(sp.App)),
 		uintptr(unsafe.Pointer(sp.Line)),
 		0, 0,
 		boolArg(sp.Inherit),
-		uintptr(sp.Flags),
-		uintptr(unsafe.Pointer(envPtr)),
+		uintptr(flags),
+		uintptr(unsafe.Pointer(envBlockPtr(envBlock))),
 		uintptr(unsafe.Pointer(sp.Dir)),
 		uintptr(unsafe.Pointer(&si)),
 		uintptr(unsafe.Pointer(&pi)),
 	)
-	runtime.KeepAlive(envPtr)
+	runtime.KeepAlive(envBlock)
+	runtime.KeepAlive(sp)
 	if r == 0 {
 		// No fallback here (audit S7): ERROR_PRIVILEGE_NOT_HELD (1314) / ACCESS_DENIED fail closed upstream.
 		return pi, stepErr("CreateProcessAsUserW", callErr)
@@ -412,7 +421,9 @@ func spawnAppContainer(sid []byte, sp spawnParams) (syscall.ProcessInformation, 
 	if size == 0 {
 		return pi, stepErr("InitializeProcThreadAttributeList", errors.New("zero attribute list size"))
 	}
-	attr := make([]byte, size)
+	// Pointer-aligned buffer for the opaque PROC_THREAD_ATTRIBUTE_LIST.
+	wordSize := unsafe.Sizeof(uintptr(0))
+	attr := make([]uintptr, (size+wordSize-1)/wordSize)
 	if r, _, e := procInitializeProcThreadAttributeList.Call(uintptr(unsafe.Pointer(&attr[0])), 1, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
 		return pi, stepErr("InitializeProcThreadAttributeList", e)
 	}
@@ -438,9 +449,18 @@ func spawnAppContainer(sid []byte, sp spawnParams) (syscall.ProcessInformation, 
 	var six startupInfoEx
 	six.StartupInfo = sp.SI
 	six.Cb = uint32(unsafe.Sizeof(six))
-	six.AttributeList = &attr[0]
-	envPtr := buildEnvBlock(sp.Env)
-	err = syscall.CreateProcess(sp.App, sp.Line, nil, nil, sp.Inherit, sp.Flags|extendedStartupInfoPresent, envPtr, sp.Dir, &six.StartupInfo, &pi)
+	six.AttributeList = (*byte)(unsafe.Pointer(&attr[0]))
+	var envBlock []uint16
+	if len(sp.Env) > 0 {
+		envBlock = buildEnvBlock(ensureAppContainerEnv(sp.Env))
+	}
+	flags := sp.Flags | extendedStartupInfoPresent
+	if len(envBlock) > 0 {
+		flags |= createUnicodeEnvironment
+	}
+	err = syscall.CreateProcess(sp.App, sp.Line, nil, nil, sp.Inherit, flags, envBlockPtr(envBlock), sp.Dir, &six.StartupInfo, &pi)
+	runtime.KeepAlive(&six)
+	runtime.KeepAlive(envBlock)
 	runtime.KeepAlive(attr)
 	runtime.KeepAlive(sc)
 	runtime.KeepAlive(caps)
@@ -477,12 +497,31 @@ func probeSpawn(launch func(spawnParams) (syscall.ProcessInformation, error)) er
 	}
 	line, _ := syscall.UTF16PtrFromString(syscall.EscapeArg(cmd) + " /d /c exit 0")
 	dir, _ := syscall.UTF16PtrFromString(filepath.Dir(cmd))
-	pi, err := launch(spawnParams{App: app, Line: line, Dir: dir, Flags: createUnicodeEnvironment | createSuspended,
-		Env: withGuardLabel(nil, "probe")})
+	sp := spawnParams{
+		App:   app,
+		Line:  line,
+		Dir:   dir,
+		Flags: createUnicodeEnvironment | createSuspended,
+		Env:   ensureAppContainerEnv(withGuardLabel(nil, "probe")),
+	}
+	pi, err := launch(sp)
+	if err != nil {
+		// If a stripped host environment still triggers ERROR_ENVVAR_NOT_FOUND (203) with a custom
+		// lpEnvironment block, retry once with nil Env so CreateProcessW inherits the parent block.
+		if code, ok := win32Code(err); ok && code == errorEnvVarNotFound {
+			sp.Env = nil
+			sp.Flags = createSuspended
+			pi, err = launch(sp)
+		}
+	}
+	runtime.KeepAlive(app)
+	runtime.KeepAlive(line)
+	runtime.KeepAlive(dir)
 	if err != nil {
 		return err
 	}
 	_ = syscall.TerminateProcess(pi.Process, 0)
+	_, _ = syscall.WaitForSingleObject(pi.Process, 1000)
 	syscall.CloseHandle(pi.Thread)
 	syscall.CloseHandle(pi.Process)
 	return nil
