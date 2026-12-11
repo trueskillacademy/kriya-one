@@ -11,6 +11,7 @@
 //                                 [--no-agents] [--check] [--print-unit] [--print-plist]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,6 +111,81 @@ export function readSavedShares(instanceDir, env = process.env) {
     }
   } catch {}
   return [];
+}
+
+/** O6: Collect panel and canvas ports already assigned to sibling instances under `dataBase`. */
+export function findUsedInstancePorts(dataBase, excludeName = '') {
+  const used = new Set();
+  if (!dataBase || !fs.existsSync(dataBase)) return used;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dataBase, { withFileTypes: true });
+  } catch {
+    return used;
+  }
+  for (const ent of entries) {
+    if (!ent.isDirectory() || ent.name === excludeName) continue;
+    const envFile = path.join(dataBase, ent.name, 'kriya-one.env');
+    if (!fs.existsSync(envFile)) continue;
+    try {
+      const raw = fs.readFileSync(envFile, 'utf8');
+      for (const line of raw.split(/\r?\n/)) {
+        const m = line.match(/^(KRIYA_ONE_PORT|UPA_PORT|KRIYA_ONE_CANVAS_PORT|UPA_CANVAS_PORT)=['"]?(\d+)['"]?/);
+        if (m) {
+          const p = Number(m[2]);
+          if (Number.isInteger(p) && p >= 1024 && p <= 65535) {
+            used.add(p);
+            if (m[1] === 'KRIYA_ONE_PORT' || m[1] === 'UPA_PORT') used.add(p + 100);
+          }
+        }
+      }
+    } catch {}
+  }
+  return used;
+}
+
+/** O6: Probe whether a TCP port is currently free on `host`. */
+export function isPortFree(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, host);
+  });
+}
+
+/**
+ * O6: Pick an available `(port, port + 100)` pair, avoiding both active TCP listeners and ports reserved
+ * by sibling instances under `dataBase`. Returns `{ port, canvasPort, collided, skipped }`.
+ */
+export async function pickAvailablePortPair({
+  startPort = 8810,
+  bind = '127.0.0.1',
+  dataBase = '',
+  excludeName = '',
+  usedPorts = null,
+  maxAttempts = 50,
+  probe = isPortFree,
+} = {}) {
+  const reserved = usedPorts instanceof Set ? usedPorts : findUsedInstancePorts(dataBase, excludeName);
+  const skipped = [];
+  for (let i = 0; i < maxAttempts; i++) {
+    const cand = startPort + i;
+    const canvas = cand + 100;
+    if (canvas > 65535) break;
+    if (reserved.has(cand) || reserved.has(canvas)) {
+      skipped.push(cand);
+      continue;
+    }
+    const panelOk = await probe(cand, bind);
+    const canvasOk = panelOk ? await probe(canvas, bind) : false;
+    if (panelOk && canvasOk) {
+      return { port: cand, canvasPort: canvas, collided: cand !== startPort, skipped };
+    }
+    skipped.push(cand);
+  }
+  throw new Error(`no free port pair (port, port+100) found starting at ${startPort} on ${bind}`);
 }
 
 /** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
@@ -346,12 +422,14 @@ Usage: node scripts/native-start.mjs [options]
   --unguarded          Explicitly allow unguarded workers if OS sandbox is unavailable
   --no-agents          Start HTTP panel/canvas only (no master/worker agent sessions)
   --check              Print prerequisites & native guard status and exit
+  --pick-port          Find and print the next free port pair (port, port+100) and exit
+  --auto-port          Automatically shift to the next free port pair on collision
   --print-unit         Print Linux systemd --user unit (kriya-one-<name>.service) and exit
   --print-plist        Print macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist) and exit
   -h, --help           Show this help`);
 }
 
-function main() {
+async function main() {
   const { values } = parseArgs({
     options: {
       name: { type: 'string', default: process.env.KRIYA_ONE_NAME || 'assistant' },
@@ -364,6 +442,8 @@ function main() {
       unguarded: { type: 'boolean', default: process.env.KRIYA_NATIVE_GUARD === 'unguarded' },
       'no-agents': { type: 'boolean', default: process.env.UPA_NO_AGENTS === '1' },
       check: { type: 'boolean', default: false },
+      'pick-port': { type: 'boolean', default: false },
+      'auto-port': { type: 'boolean', default: false },
       'print-unit': { type: 'boolean', default: false },
       'print-plist': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -380,7 +460,7 @@ function main() {
     console.error(`kriya-native: invalid --name "${name}" (use a-z, 0-9, -, up to 31 chars)`);
     process.exit(2);
   }
-  const port = Number(values.port);
+  let port = Number(values.port);
   if (!Number.isInteger(port) || port < 1024 || port > 65000) {
     console.error(`kriya-native: invalid --port "${values.port}" (must be 1024..65000)`);
     process.exit(2);
@@ -390,6 +470,12 @@ function main() {
   const instanceDir = path.join(dataBase, name);
   const memoryMax = values.memory ? validateMemoryMax(values.memory) : '';
   const tasksMax = values['tasks-max'] ? validateTasksMax(Number(values['tasks-max'])) : 0;
+
+  if (values['pick-port']) {
+    const picked = await pickAvailablePortPair({ startPort: port, bind, dataBase, excludeName: name });
+    process.stdout.write(`${picked.port}\n`);
+    process.exit(0);
+  }
 
   const shares = values.share.length ? values.share : readSavedShares(instanceDir);
 
@@ -490,6 +576,16 @@ function main() {
     }
   }
 
+  // O6: Detect port collision when launching a second named instance (or when --auto-port is enabled).
+  const autoPort = values['auto-port'] || (name !== 'assistant' && !process.env.KRIYA_ONE_PORT && !fs.existsSync(path.join(instanceDir, 'kriya-one.env')));
+  if (autoPort) {
+    const picked = await pickAvailablePortPair({ startPort: port, bind, dataBase, excludeName: name });
+    if (picked.collided) {
+      console.log(`kriya-native: port ${port} is already in use; selected free pair ${picked.port} / ${picked.canvasPort} for "${name}"`);
+      port = picked.port;
+    }
+  }
+
   // Ensure instance layout under ~/Kriya/<name>/{agent,shared,logs}
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
@@ -554,5 +650,8 @@ const isMain = () => {
 };
 
 if (isMain()) {
-  main();
+  main().catch((e) => {
+    console.error(`kriya-native: ${e?.message ?? e}`);
+    process.exit(1);
+  });
 }

@@ -1,0 +1,589 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { paths } from './config.ts';
+import { EXIT_RESTART } from './instancelock.ts';
+import { isNative } from './runtime.ts';
+import * as oneVersion from './oneversion.ts';
+
+// U2 · Atomic Native Self-Updater with SHA-256 verification and automatic boot-time rollback.
+// Lifecycle:
+//   1. checkUpdate()           — queries native release manifest (`latest.json`) for current platform/arch.
+//   2. downloadAndVerify()     — streams release asset to staging, verifies SHA-256 against manifest (refuses mismatch).
+//   3. stageAndApply()         — stages new app tree in `<instDir>/update-staging`, backs up current `appDir` to `.prev`,
+//                                writes `<instDir>/update-pending.json`, performs atomic directory swap, and triggers
+//                                exit code 75 restart (supervised by launchd / systemd / Windows supervisor).
+//   4. confirmOrRollbackOnBoot() — on boot: if `update-pending.json` is pending and previous boot crashed before
+//                                confirming `/healthz` (attempts >= maxAttempts or forced unhealthy), automatically swaps
+//                                `.prev` back into `appDir` and marks `rolled_back`. Once `/healthz` is up, confirms
+//                                healthy and cleans up staging.
+
+export class UpdaterError extends Error {
+  status: number;
+  code?: string;
+  constructor(message: string, status = 400, code?: string) {
+    super(message);
+    this.status = status;
+    if (code) this.code = code;
+  }
+}
+
+export type PendingUpdateState = {
+  fromVersion: string;
+  toVersion: string;
+  appDir: string;
+  prevDir: string;
+  stagedDir: string;
+  appliedAt: string;
+  attempts: number;
+  maxAttempts: number;
+  status: 'pending' | 'confirmed' | 'rolled_back';
+  confirmedAt?: string;
+  rolledBackAt?: string;
+  reason?: string;
+};
+
+export type UpdateCheckResult = {
+  available: boolean;
+  current: string;
+  latest: string | null;
+  platform: string;
+  asset: oneVersion.NativeManifestAsset | null;
+  notes: string | null;
+  notesUrl: string | null;
+  changes: string[];
+  checkedAt: string;
+  error: string | null;
+};
+
+export type DownloadResult = {
+  filePath: string;
+  sha256: string;
+  bytes: number;
+};
+
+export type StageAndApplyResult = {
+  ok: true;
+  fromVersion: string;
+  toVersion: string;
+  appDir: string;
+  prevDir: string;
+  pendingFile: string;
+  restartScheduled: boolean;
+  exitCode: number;
+};
+
+export type BootConfirmResult = {
+  action: 'none' | 'pending' | 'confirmed' | 'rolled_back';
+  state: PendingUpdateState | null;
+  restoredDir?: string;
+  reason?: string;
+};
+
+export const PENDING_FILE = 'update-pending.json';
+export const STAGING_DIR = 'update-staging';
+const DEFAULT_MAX_ATTEMPTS = 2;
+
+let lastCheck: UpdateCheckResult | null = null;
+let inFlight = false;
+
+/** Instance directory for the native runtime (parent of agentRoot, e.g. ~/Kriya/<name>). */
+export function resolveInstanceDir(env: NodeJS.ProcessEnv = process.env): string {
+  const agentRoot = env.KRIYA_AGENT_ROOT || env.UPA_HOME || paths.home;
+  return path.dirname(path.resolve(agentRoot));
+}
+
+/** Pending state file path (`<instDir>/update-pending.json`). */
+export function pendingStateFile(instDir = resolveInstanceDir()): string {
+  return path.join(instDir, PENDING_FILE);
+}
+
+/** Read `<instDir>/update-pending.json` or return null if absent/invalid. */
+export function readPendingState(instDir = resolveInstanceDir()): PendingUpdateState | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(pendingStateFile(instDir), 'utf8'));
+    if (!raw || typeof raw !== 'object' || typeof raw.toVersion !== 'string') return null;
+    return raw as PendingUpdateState;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingState(instDir: string, state: PendingUpdateState): string {
+  const target = pendingStateFile(instDir);
+  fs.mkdirSync(instDir, { recursive: true });
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, target);
+  return target;
+}
+
+/** Stream-compute SHA-256 of a file on disk. */
+export async function computeFileSha256(filePath: string): Promise<{ sha256: string; bytes: number }> {
+  const hash = crypto.createHash('sha256');
+  let bytes = 0;
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk: string | Buffer) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buf.length;
+      hash.update(buf);
+    });
+    stream.on('error', reject);
+    stream.on('end', resolve);
+  });
+  return { sha256: hash.digest('hex').toLowerCase(), bytes };
+}
+
+/** Verify a downloaded file matches the manifest's expected 64-char SHA-256 hex digest (timing-safe). */
+export async function verifySha256(filePath: string, expectedSha256: string): Promise<{ ok: boolean; actual: string; expected: string; bytes: number }> {
+  const expected = String(expectedSha256 || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    throw new UpdaterError('manifest SHA-256 digest is missing or malformed', 400, 'invalid_digest');
+  }
+  const { sha256: actual, bytes } = await computeFileSha256(filePath);
+  const a = Buffer.from(actual, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  return { ok, actual, expected, bytes };
+}
+
+/** Step 1: Check the native release manifest channel for updates. */
+export async function checkUpdate(opts: {
+  manifestUrl?: string;
+  currentVersion?: string;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+} = {}): Promise<UpdateCheckResult> {
+  const env = opts.env ?? process.env;
+  const current = opts.currentVersion ?? oneVersion.version(env);
+  const platformKey = oneVersion.nativePlatformKey(opts.platform ?? process.platform, opts.arch ?? process.arch);
+  const checkedAt = new Date().toISOString();
+  try {
+    const m = await oneVersion.fetchNativeManifest({
+      url: opts.manifestUrl,
+      platform: opts.platform,
+      arch: opts.arch,
+      env,
+      fetchImpl: opts.fetchImpl,
+    });
+    const available = !!m.version && oneVersion.newer(m.version, current);
+    lastCheck = {
+      available,
+      current,
+      latest: m.version,
+      platform: m.platform,
+      asset: m.asset,
+      notes: m.notes,
+      notesUrl: m.notesUrl,
+      changes: m.changes,
+      checkedAt,
+      error: null,
+    };
+    return lastCheck;
+  } catch (e) {
+    lastCheck = {
+      available: false,
+      current,
+      latest: null,
+      platform: platformKey,
+      asset: null,
+      notes: null,
+      notesUrl: null,
+      changes: [],
+      checkedAt,
+      error: (e as Error).message,
+    };
+    return lastCheck;
+  }
+}
+
+/**
+ * Step 2: Stream an update asset to disk and verify its SHA-256 against the manifest.
+ * Refuses any digest or size mismatch and deletes the partial file before throwing.
+ */
+export async function downloadAndVerify(
+  asset: oneVersion.NativeManifestAsset,
+  destDir: string,
+  opts: { fetchImpl?: typeof fetch; maxBytes?: number } = {},
+): Promise<DownloadResult> {
+  if (!asset?.url || !/^(https?:\/\/|file:\/\/)/i.test(asset.url)) {
+    throw new UpdaterError('update asset URL must be http(s):// or file://', 400, 'invalid_url');
+  }
+  const expectedSha = String(asset.sha256 || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expectedSha)) {
+    throw new UpdaterError('update asset is missing a valid SHA-256 digest', 400, 'invalid_digest');
+  }
+  const maxBytes = opts.maxBytes ?? 1024 * 1024 * 1024; // 1 GiB safety ceiling
+  if (asset.size > maxBytes) {
+    throw new UpdaterError(`update asset exceeds maximum size (${asset.size} > ${maxBytes})`, 413, 'too_large');
+  }
+
+  fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  const rawName = asset.filename || path.basename(new URL(asset.url).pathname) || 'kriya-update.tar.gz';
+  const safeName = path.basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_') || 'kriya-update.tar.gz';
+  const finalPath = path.join(destDir, safeName);
+  const partPath = `${finalPath}.${process.pid}.part`;
+
+  try {
+    if (asset.url.startsWith('file://')) {
+      const src = fileURLToPath(asset.url);
+      await pipeline(fs.createReadStream(src), fs.createWriteStream(partPath, { mode: 0o600 }));
+    } else {
+      const doFetch = opts.fetchImpl ?? fetch;
+      const res = await doFetch(asset.url, { signal: AbortSignal.timeout(10 * 60_000) });
+      if (!res.ok) throw new UpdaterError(`failed to download update asset (HTTP ${res.status})`, 502, 'download_failed');
+      if (!res.body) throw new UpdaterError('empty response body while downloading update asset', 502, 'download_failed');
+      await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(partPath, { mode: 0o600 }));
+    }
+
+    const v = await verifySha256(partPath, expectedSha);
+    if (!v.ok) {
+      throw new UpdaterError(
+        `SHA-256 mismatch for ${safeName}: expected ${v.expected}, got ${v.actual} (update refused)`,
+        422,
+        'sha256_mismatch',
+      );
+    }
+    if (asset.size > 0 && v.bytes !== asset.size) {
+      throw new UpdaterError(
+        `size mismatch for ${safeName}: expected ${asset.size} bytes, got ${v.bytes} bytes (update refused)`,
+        422,
+        'size_mismatch',
+      );
+    }
+    fs.renameSync(partPath, finalPath);
+    return { filePath: finalPath, sha256: v.actual, bytes: v.bytes };
+  } catch (e) {
+    fs.rmSync(partPath, { force: true });
+    throw e;
+  }
+}
+
+/** Locate the unpacked Kriya app root (contains package.json and server/main.ts) inside an extracted directory. */
+function findUnpackedAppRoot(dir: string): string | null {
+  const isApp = (d: string) => fs.existsSync(path.join(d, 'package.json')) && fs.existsSync(path.join(d, 'server', 'main.ts'));
+  if (isApp(dir)) return dir;
+  // Support single top-level wrapper folder (e.g. kriya-one-0.5.0/ or Kriya One.app/Contents/Resources/app)
+  const macApp = path.join(dir, 'Kriya One.app', 'Contents', 'Resources', 'app');
+  if (isApp(macApp)) return macApp;
+  try {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const sub = path.join(dir, ent.name);
+      if (isApp(sub)) return sub;
+      const subMac = path.join(sub, 'Contents', 'Resources', 'app');
+      if (isApp(subMac)) return subMac;
+    }
+  } catch {}
+  return null;
+}
+
+/** Extract a downloaded .tar.gz or .tgz archive into destDir, guarding against path traversal. */
+function extractArchive(archivePath: string, destDir: string): void {
+  fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  if (/\.(tar\.gz|tgz)$/i.test(archivePath)) {
+    // Inspect entries first to prevent tar-slip path traversal.
+    const listing = execFileSync('tar', ['-tzf', archivePath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+    for (const entry of listing.split(/\r?\n/).filter(Boolean)) {
+      const norm = entry.replace(/\\/g, '/');
+      if (norm.startsWith('/') || norm.split('/').includes('..')) {
+        throw new UpdaterError(`refused archive containing unsafe path "${entry}"`, 422, 'unsafe_archive');
+      }
+    }
+    execFileSync('tar', ['-xzf', archivePath, '-C', destDir], { stdio: 'ignore', windowsHide: true });
+    return;
+  }
+  throw new UpdaterError(`unsupported archive format: ${path.basename(archivePath)}`, 400, 'unsupported_format');
+}
+
+function moveDirAtomicOrCopy(src: string, dest: string): void {
+  try {
+    fs.renameSync(src, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+    fs.cpSync(src, dest, { recursive: true, verbatimSymlinks: true });
+    fs.rmSync(src, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Step 3: Stage a verified update into `<instDir>/update-staging`, back up `appDir` to `<appDir>.prev`,
+ * write `update-pending.json`, perform an atomic directory swap, and trigger exit code 75 restart.
+ */
+export function stageAndApply(opts: {
+  instDir: string;
+  appDir: string;
+  fromVersion: string;
+  toVersion: string;
+  /** Either an already-unpacked directory containing package.json + server/main.ts, or a verified .tar.gz archive. */
+  sourcePath: string;
+  maxAttempts?: number;
+  /** Restart callback invoked after the atomic swap (default: exits with code 75 if not overridden). */
+  onRestart?: (exitCode: number) => void;
+  /** Preserve existing node_modules if the staged update omits them (lean delta/test bundles). */
+  preserveNodeModules?: boolean;
+}): StageAndApplyResult {
+  const instDir = path.resolve(opts.instDir);
+  const appDir = path.resolve(opts.appDir);
+  const prevDir = `${appDir}.prev`;
+  const stagingRoot = path.join(instDir, STAGING_DIR);
+  const stageSlot = path.join(stagingRoot, `v-${opts.toVersion.replace(/[^a-zA-Z0-9._-]/g, '_')}-${Date.now()}`);
+
+  if (!fs.existsSync(appDir) || !fs.statSync(appDir).isDirectory()) {
+    throw new UpdaterError(`current app directory does not exist: ${appDir}`, 500, 'missing_app_dir');
+  }
+
+  fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+  const srcStat = fs.statSync(opts.sourcePath);
+  if (srcStat.isDirectory()) {
+    fs.cpSync(opts.sourcePath, stageSlot, { recursive: true, verbatimSymlinks: true });
+  } else {
+    extractArchive(opts.sourcePath, stageSlot);
+  }
+
+  const candidateRoot = findUnpackedAppRoot(stageSlot);
+  if (!candidateRoot) {
+    fs.rmSync(stageSlot, { recursive: true, force: true });
+    throw new UpdaterError('staged update does not contain a valid Kriya One app tree (missing package.json or server/main.ts)', 422, 'invalid_bundle');
+  }
+
+  // Optional node_modules carry-over when an update bundle omits node_modules.
+  const oldNm = path.join(appDir, 'node_modules');
+  const newNm = path.join(candidateRoot, 'node_modules');
+  if (opts.preserveNodeModules && fs.existsSync(oldNm) && !fs.existsSync(newNm)) {
+    fs.cpSync(oldNm, newNm, { recursive: true, verbatimSymlinks: true });
+  }
+
+  // Clean up any stale .prev backup before swapping.
+  fs.rmSync(prevDir, { recursive: true, force: true });
+
+  const pending: PendingUpdateState = {
+    fromVersion: opts.fromVersion,
+    toVersion: opts.toVersion,
+    appDir,
+    prevDir,
+    stagedDir: stageSlot,
+    appliedAt: new Date().toISOString(),
+    attempts: 0,
+    maxAttempts: opts.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    status: 'pending',
+  };
+  const pendingFile = writePendingState(instDir, pending);
+
+  // Atomic swap: appDir -> prevDir, candidateRoot -> appDir.
+  let movedCurrent = false;
+  try {
+    moveDirAtomicOrCopy(appDir, prevDir);
+    movedCurrent = true;
+    moveDirAtomicOrCopy(candidateRoot, appDir);
+  } catch (e) {
+    // Immediate rollback if the swap itself failed mid-way.
+    if (movedCurrent && fs.existsSync(prevDir) && !fs.existsSync(appDir)) {
+      try {
+        moveDirAtomicOrCopy(prevDir, appDir);
+      } catch {}
+    }
+    writePendingState(instDir, {
+      ...pending,
+      status: 'rolled_back',
+      rolledBackAt: new Date().toISOString(),
+      reason: `swap failed: ${(e as Error).message}`,
+    });
+    throw new UpdaterError(`atomic update swap failed (restored previous version): ${(e as Error).message}`, 500, 'swap_failed');
+  }
+
+  // Clean up empty staging shell if candidateRoot was moved out.
+  try {
+    fs.rmSync(stageSlot, { recursive: true, force: true });
+  } catch {}
+
+  let restartScheduled = false;
+  if (opts.onRestart) {
+    restartScheduled = true;
+    opts.onRestart(EXIT_RESTART);
+  }
+
+  return {
+    ok: true,
+    fromVersion: opts.fromVersion,
+    toVersion: opts.toVersion,
+    appDir,
+    prevDir,
+    pendingFile,
+    restartScheduled,
+    exitCode: EXIT_RESTART,
+  };
+}
+
+/** Swap `<appDir>.prev` back into `<appDir>` and record the rollback in `update-pending.json`. */
+export function rollbackUpdate(instDir = resolveInstanceDir(), reason = 'automatic rollback on failed boot'): BootConfirmResult {
+  const pending = readPendingState(instDir);
+  if (!pending) return { action: 'none', state: null };
+  if (!fs.existsSync(pending.prevDir)) {
+    const updated: PendingUpdateState = {
+      ...pending,
+      status: 'rolled_back',
+      rolledBackAt: new Date().toISOString(),
+      reason: `${reason} (backup ${pending.prevDir} missing)`,
+    };
+    writePendingState(instDir, updated);
+    return { action: 'rolled_back', state: updated, reason: updated.reason };
+  }
+
+  const failedDir = `${pending.appDir}.failed-${Date.now()}`;
+  if (fs.existsSync(pending.appDir)) {
+    moveDirAtomicOrCopy(pending.appDir, failedDir);
+  }
+  moveDirAtomicOrCopy(pending.prevDir, pending.appDir);
+
+  const updated: PendingUpdateState = {
+    ...pending,
+    status: 'rolled_back',
+    rolledBackAt: new Date().toISOString(),
+    reason,
+  };
+  writePendingState(instDir, updated);
+  return { action: 'rolled_back', state: updated, restoredDir: pending.appDir, reason };
+}
+
+/**
+ * Step 4: Boot-time confirmation / automatic rollback guard (`confirmOrRollbackOnBoot`).
+ * - Called during startup (`phase: 'boot'`): increments boot attempt counter. If attempts exceed `maxAttempts`
+ *   (a bad build crashed before confirming `/healthz`), automatically swaps `.prev` back and returns `rolled_back`.
+ * - Called once `/healthz` is listening (`phase: 'healthy'`): optionally runs `healthProbe()` and marks the
+ *   pending update `confirmed` (cleaning up `update-staging`). If `healthProbe()` returns false or throws,
+ *   immediately triggers automatic rollback to `.prev`.
+ */
+export async function confirmOrRollbackOnBoot(opts: {
+  instDir?: string;
+  phase?: 'boot' | 'healthy';
+  healthProbe?: () => boolean | Promise<boolean>;
+} = {}): Promise<BootConfirmResult> {
+  const instDir = opts.instDir ?? resolveInstanceDir();
+  const phase = opts.phase ?? 'healthy';
+  const pending = readPendingState(instDir);
+  if (!pending || pending.status !== 'pending') {
+    return { action: 'none', state: pending };
+  }
+
+  if (phase === 'boot') {
+    const nextAttempts = (pending.attempts ?? 0) + 1;
+    const maxAttempts = pending.maxAttempts || DEFAULT_MAX_ATTEMPTS;
+    if (nextAttempts > maxAttempts) {
+      return rollbackUpdate(
+        instDir,
+        `update ${pending.toVersion} failed to become healthy after ${pending.attempts} boot attempt(s); rolled back to ${pending.fromVersion}`,
+      );
+    }
+    const updated: PendingUpdateState = { ...pending, attempts: nextAttempts };
+    writePendingState(instDir, updated);
+    return { action: 'pending', state: updated };
+  }
+
+  // phase === 'healthy'
+  if (opts.healthProbe) {
+    let ok = false;
+    try {
+      ok = await opts.healthProbe();
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      return rollbackUpdate(instDir, `update ${pending.toVersion} failed /healthz check; rolled back to ${pending.fromVersion}`);
+    }
+  }
+
+  const confirmed: PendingUpdateState = {
+    ...pending,
+    status: 'confirmed',
+    confirmedAt: new Date().toISOString(),
+  };
+  writePendingState(instDir, confirmed);
+  try {
+    fs.rmSync(path.join(instDir, STAGING_DIR), { recursive: true, force: true });
+  } catch {}
+  return { action: 'confirmed', state: confirmed };
+}
+
+/** Snapshot of updater state for Settings → System. */
+export function status(instDir = resolveInstanceDir(), env: NodeJS.ProcessEnv = process.env) {
+  return {
+    supported: isNative(env),
+    current: oneVersion.version(env),
+    platform: oneVersion.nativePlatformKey(),
+    manifestUrl: oneVersion.nativeManifestUrl(env),
+    inFlight,
+    lastCheck,
+    pending: readPendingState(instDir),
+  };
+}
+
+type RouteCtx = {
+  json: (res: http.ServerResponse, status: number, body: unknown) => void;
+  readJson: (req: http.IncomingMessage, limit?: number) => Promise<any>;
+  restartSelf: (why: string) => void;
+};
+
+/** /api/one/update/* routes (authenticated + panel-token guarded via server/one.ts). */
+export async function route(req: http.IncomingMessage, res: http.ServerResponse, p: string, method: string, ctx: RouteCtx): Promise<boolean> {
+  if (!p.startsWith('/api/one/update')) return false;
+  if (p === '/api/one/update/status' && method === 'GET') {
+    return ctx.json(res, 200, status()), true;
+  }
+  if (!isNative()) {
+    throw new UpdaterError('self-updater is only available in Kriya Native mode', 409, 'native_only');
+  }
+  if (p === '/api/one/update/check' && method === 'POST') {
+    const result = await checkUpdate();
+    return ctx.json(res, 200, result), true;
+  }
+  if (p === '/api/one/update/apply' && method === 'POST') {
+    if (inFlight) throw new UpdaterError('an update is already in progress', 409, 'in_flight');
+    inFlight = true;
+    try {
+      const body = (await ctx.readJson(req).catch(() => ({}))) ?? {};
+      const chk = await checkUpdate({ manifestUrl: typeof body.manifestUrl === 'string' ? body.manifestUrl : undefined });
+      if (chk.error) throw new UpdaterError(`update check failed: ${chk.error}`, 502, 'check_failed');
+      if (!chk.available && body.force !== true) {
+        return ctx.json(res, 200, { ok: true, upToDate: true, current: chk.current, latest: chk.latest }), true;
+      }
+      if (!chk.asset) {
+        throw new UpdaterError(`no native release asset found for platform ${chk.platform}`, 404, 'no_asset');
+      }
+      const instDir = resolveInstanceDir();
+      const dl = await downloadAndVerify(chk.asset, path.join(instDir, STAGING_DIR, 'downloads'));
+      const applied = stageAndApply({
+        instDir,
+        appDir: paths.appRoot,
+        fromVersion: chk.current,
+        toVersion: chk.latest!,
+        sourcePath: dl.filePath,
+        preserveNodeModules: true,
+        onRestart: () => ctx.restartSelf(`to apply update ${chk.latest}`),
+      });
+      return ctx.json(res, 200, applied), true;
+    } finally {
+      inFlight = false;
+    }
+  }
+  if (p === '/api/one/update/rollback' && method === 'POST') {
+    const instDir = resolveInstanceDir();
+    const pending = readPendingState(instDir);
+    if (!pending || !fs.existsSync(pending.prevDir)) {
+      throw new UpdaterError('no previous version backup available to roll back to', 404, 'no_backup');
+    }
+    const rb = rollbackUpdate(instDir, 'manual rollback requested from Settings');
+    ctx.json(res, 200, { ok: true, ...rb });
+    ctx.restartSelf(`to roll back to ${pending.fromVersion}`);
+    return true;
+  }
+  return false;
+}

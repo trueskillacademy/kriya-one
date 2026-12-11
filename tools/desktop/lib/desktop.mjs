@@ -27,6 +27,31 @@ export const ANSWERS = new Set(['needs_approval', 'user_control', 'locked', 'pas
 const HOW = 'the user turns computer control on for that computer (Kriya One: Settings → Devices → Machines → Computer control; with the launchpad: `kriya-host desktop enable` on the PC)';
 const clip = (s, n = 200) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
 
+/** T7: Report clear OS capability when running off Linux GNOME (macOS, Windows, or non-GNOME Linux). */
+export function desktopOsCapability(platform = process.platform, env = process.env) {
+  if (platform === 'linux') {
+    const desk = String(env.XDG_CURRENT_DESKTOP || env.DESKTOP_SESSION || '').toLowerCase();
+    const wayland = Boolean(env.WAYLAND_DISPLAY);
+    const gnome = desk.includes('gnome') || desk.includes('ubuntu');
+    if (gnome && wayland) {
+      return { localSupported: true, platform, desktop: desk || 'gnome', message: 'Linux GNOME on Wayland desktop control supported.' };
+    }
+    return {
+      localSupported: false,
+      platform,
+      desktop: desk || 'none',
+      message: 'Local desktop control requires Linux GNOME on Wayland (AT-SPI + RemoteDesktop portal). Join a Linux GNOME machine via Kriya Host or use web-browser for web automation.',
+    };
+  }
+  const osLabel = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
+  return {
+    localSupported: false,
+    platform,
+    desktop: osLabel,
+    message: `Local desktop control requires Linux GNOME (Wayland/AT-SPI); not supported natively on ${osLabel}. Join a Linux GNOME machine via Kriya Host or use web-browser for browser tasks.`,
+  };
+}
+
 export class Desktop {
   /** upa(verb, args): the agent's upa server; state: a folder for screenshots; locate: the vision fallback. */
   constructor({ upa, state, locate = visionLocate, env = process.env, now = Date.now }) {
@@ -73,7 +98,11 @@ export class Desktop {
     }
     const usable = list.filter((d) => d.enabled && d.online);
     const m = usable.find((d) => /desk/i.test(`${d.id} ${d.label}`)) ?? usable[0] ?? list[0];
-    if (!m) throw new DesktopError('no_desktop', `no desktop: ${HOW}`);
+    if (!m) {
+      const cap = desktopOsCapability(process.platform, this.env);
+      const extra = cap.localSupported ? '' : ` (${cap.message})`;
+      throw new DesktopError('no_desktop', `no desktop: ${HOW}${extra}`);
+    }
     return m;
   }
 
@@ -331,7 +360,10 @@ export class Desktop {
 
   async status({ machine } = {}) {
     const list = await this.desktops(true);
-    if (!list.length) return `no desktops: ${HOW}`;
+    if (!list.length) {
+      const cap = desktopOsCapability(process.platform, this.env);
+      return cap.localSupported ? `no desktops: ${HOW}` : `no desktops: ${cap.message}`;
+    }
     const lines = [];
     for (const d of list) {
       let extra = '';

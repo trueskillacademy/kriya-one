@@ -16,7 +16,7 @@
 //   terminal typing only with its setting on, files only in the folders above) and written to the audit log.
 // - Folders: only those the assistant can see (roots(): /shared, its drafts, the micro apps, canvas pages, workers'
 //   folders, skills); never the server's own state or settings.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -29,6 +29,7 @@ import { apiUrl, config, paths } from './config.ts';
 import { audit } from './guard.ts';
 import { jailEnv, jailShell, jailStatus, type JailStatus } from './jail.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { findOnPath, isNative, userHomeDir } from './runtime.ts';
 import { atomicWrite, store, type CanvasItem } from './store.ts';
 import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts';
 import { getTool } from './tools.ts';
@@ -66,8 +67,94 @@ export function codeServerVersion(dir = codeServerDir()): string | null {
   }
 }
 
-/** Is VS Code there: the built-in tool loaded and a code-server release to run? */
-export const available = () => getTool(SLUG)?.source === 'builtin' && !!codeServerVersion();
+/** Candidate native desktop VS Code CLI binaries across macOS, Windows, and Linux (T4). */
+export function desktopVsCodeCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const out: string[] = [];
+  if (env.KRIYA_VSCODE_BIN?.trim()) out.push(env.KRIYA_VSCODE_BIN.trim());
+  const home = userHomeDir(env, platform);
+  if (platform === 'darwin') {
+    out.push(
+      '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code',
+      path.posix.join(home, 'Applications/Visual Studio Code.app/Contents/Resources/app/bin/code'),
+      '/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code',
+      '/usr/local/bin/code',
+      '/opt/homebrew/bin/code',
+    );
+  } else if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
+    const pf = env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    out.push(
+      path.win32.join(local, 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd'),
+      path.win32.join(pf, 'Microsoft VS Code', 'bin', 'code.cmd'),
+      path.win32.join(pf86, 'Microsoft VS Code', 'bin', 'code.cmd'),
+      path.win32.join(local, 'Programs', 'Microsoft VS Code Insiders', 'bin', 'code-insiders.cmd'),
+    );
+  } else {
+    out.push('/usr/bin/code', '/usr/local/bin/code', '/snap/bin/code');
+  }
+  return out;
+}
+
+/** Find native desktop VS Code (`code` / `code.cmd` / macOS `.app`) when `/opt/code-server` is absent (T4). */
+export function findDesktopVsCode(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  for (const cand of desktopVsCodeCandidates(env, platform)) {
+    if (cand && exists(cand)) return cand;
+  }
+  const pathVar = platform === 'win32' ? env.PATH || env.Path : env.PATH;
+  const names = platform === 'win32' ? ['code.cmd', 'code.exe'] : ['code'];
+  for (const n of names) {
+    const found = findOnPath(n, pathVar, platform, exists);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Open a folder (and optional file:line:col) in native desktop VS Code (T4). */
+export function openDesktopVsCode(
+  folder: string,
+  opts: {
+    file?: string | null;
+    line?: number;
+    column?: number;
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    exists?: (p: string) => boolean;
+    spawner?: typeof spawn;
+  } = {},
+): { mode: 'desktop'; binary: string; args: string[]; folder: string; file: string | null } {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const bin = findDesktopVsCode(env, platform, opts.exists);
+  if (!bin) {
+    throw new VsCodeError('VS Code is not installed (install Visual Studio Code and ensure `code` is on PATH)', 404);
+  }
+  const args = [folder];
+  if (opts.file) {
+    const target = opts.line ? `${opts.file}:${opts.line}${opts.column ? `:${opts.column}` : ''}` : opts.file;
+    args.push('--goto', target);
+  }
+  const doSpawn = opts.spawner ?? spawn;
+  const child = doSpawn(bin, args, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    shell: platform === 'win32' && /\.cmd$/i.test(bin),
+  });
+  child.unref?.();
+  return { mode: 'desktop', binary: bin, args, folder, file: opts.file ?? null };
+}
+
+/** Is VS Code there: built-in tool loaded with either code-server or (in native mode) desktop VS Code? */
+export const available = (env: NodeJS.ProcessEnv = process.env) =>
+  getTool(SLUG)?.source === 'builtin' && (!!codeServerVersion() || (isNative(env) && !!findDesktopVsCode(env)));
 
 // ---------------------------------------------------------------- folders
 
@@ -508,6 +595,18 @@ export async function codeOpen(a: { folder?: string; file?: string; line?: numbe
   if (a.folder && !folder) throw new VsCodeError(`${a.folder} is not a folder the assistant can see (or it doesn't exist). ${whereTo()}`, 403);
   if (file && folder && !within(file, folder)) folder = null;
   folder ??= folderFor(file!);
+  // T4: In native mode when /opt/code-server is absent, fall back cleanly to native desktop VS Code.
+  if (!codeServerVersion() && isNative()) {
+    const opened = openDesktopVsCode(folder, { file, line: a.line, column: a.column });
+    return {
+      item_id: '',
+      mode: 'desktop' as const,
+      binary: opened.binary,
+      folder,
+      ...(file ? { file, line: a.line ?? null } : {}),
+      shown: `Opened in native desktop VS Code (${opened.binary})`,
+    };
+  }
   const shown = openItem(folder);
   if (!file) return { item_id: shown.item_id, folder, shown: 'VS Code is in front on the canvas with the folder open' };
   const c = enqueue(folder, { type: 'open', file, ...(a.line ? { line: a.line } : {}), ...(a.column ? { column: a.column } : {}) });

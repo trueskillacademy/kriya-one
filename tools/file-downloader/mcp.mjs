@@ -6,13 +6,16 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { FFMPEG_MISSING_NOTE, generatePoster, probeMedia, splitFileRoots } from './lib/media.mjs';
 
 // The MCP SDK and zod: UPA_NODE_MODULES (set in the upa image), else the node_modules of the repo this copy ships in.
-const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
-const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
-const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
-const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));
+const SDK = process.env.UPA_NODE_MODULES || path.resolve(import.meta.dirname, '../../node_modules');
+const sdkImport = (rel) => import(pathToFileURL(path.join(SDK, rel)).href);
+const { McpServer } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/mcp.js');
+const { StdioServerTransport } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/stdio.js');
+const { z } = await sdkImport('zod/index.js').catch(() => sdkImport('zod/lib/index.mjs'));
 
 const SLUG = 'file-downloader';
 const TOOL_DIR = process.env.UPA_TOOL_DIR || import.meta.dirname;
@@ -108,7 +111,7 @@ function checkFile(p) {
 }
 
 // upa's /files only serves files under its home, the repo's tools and UPA_FILE_ROOTS; stage anything else here.
-const FILE_ROOTS = [HOME, ...(process.env.UPA_FILE_ROOTS ?? '').split(':').filter(Boolean)].map((r) => path.resolve(r));
+const FILE_ROOTS = [HOME, ...splitFileRoots(process.env.UPA_FILE_ROOTS)].map((r) => path.resolve(r));
 const servable = (real) => FILE_ROOTS.some((r) => real === r || real.startsWith(r + path.sep));
 
 function stage(real, st) {
@@ -142,28 +145,11 @@ const titleOf = (p) => path.basename(p).replace(/\.[^.]+$/, '').replace(/[-_]+/g
 const idOf = (p) => crypto.createHash('sha1').update(p).digest('hex').slice(0, 10);
 
 async function probe(file) {
-  try {
-    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file], { timeout: 15_000 });
-    const j = JSON.parse(stdout);
-    const v = (j.streams ?? []).find((s) => s.codec_type === 'video' && s.width);
-    const d = Number(j.format?.duration);
-    return { duration_s: Number.isFinite(d) && d > 0 ? +d.toFixed(2) : null, width: v?.width ?? null, height: v?.height ?? null, has_video: !!v };
-  } catch {
-    return {};
-  }
+  return probeMedia(file);
 }
 
 async function poster(file, st, duration) {
-  const out = path.join(THUMBS, `${crypto.createHash('sha1').update(`${file}:${st.mtimeMs}`).digest('hex').slice(0, 16)}.jpg`);
-  if (fs.existsSync(out)) return out;
-  fs.mkdirSync(THUMBS, { recursive: true });
-  const at = duration ? Math.min(1, duration / 3) : 0;
-  try {
-    await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(at), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '4', out], { timeout: 20_000 });
-    return fs.existsSync(out) ? out : null;
-  } catch {
-    return null;
-  }
+  return generatePoster(file, st, duration, THUMBS);
 }
 
 // ---------------------------------------------------------------- stable links (upa's /dl/, server/filelinks.ts)
@@ -227,7 +213,15 @@ async function describe(spec) {
     if (kind !== 'image') e.duration_s = p.duration_s ?? null;
     e.width = p.width ?? null;
     e.height = p.height ?? null;
-    if (kind === 'video' && p.has_video) e.poster = await poster(real, st, p.duration_s);
+    if (kind === 'video') {
+      if (p.has_video) {
+        const res = await poster(real, st, p.duration_s);
+        e.poster = res.poster;
+        if (res.previewNote) e.preview_note = res.previewNote;
+      } else if (p.ffprobeMissing) {
+        e.preview_note = FFMPEG_MISSING_NOTE;
+      }
+    }
   }
   if (spec.zip) e.zip = spec.zip;
   e.link = await linkFor(e.serve_path);
@@ -458,7 +452,7 @@ setInterval(() => {
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
 const fail = (e) => ({ content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true });
-const brief = (f) => ({ id: f.id, path: f.path, name: f.name, kind: f.kind, size: f.size, duration_s: f.duration_s, ...(f.link ? { link: f.link.url, link_expires: f.link.expires } : {}), ...(f.staged ? { staged: f.serve_path } : {}), ...(f.zip ? { zip_count: f.zip.count } : {}) });
+const brief = (f) => ({ id: f.id, path: f.path, name: f.name, kind: f.kind, size: f.size, duration_s: f.duration_s, ...(f.preview_note ? { preview_note: f.preview_note } : {}), ...(f.link ? { link: f.link.url, link_expires: f.link.expires } : {}), ...(f.staged ? { staged: f.serve_path } : {}), ...(f.zip ? { zip_count: f.zip.count } : {}) });
 const fileSpec = z.object({ path: z.string().describe('Absolute path of a local file'), title: z.string().optional(), note: z.string().optional() });
 
 const server = new McpServer({ name: SLUG, version: '1.0.0' });

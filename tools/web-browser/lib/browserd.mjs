@@ -86,11 +86,29 @@ function trusted(exe) {
 }
 
 // ---------------------------------------------------------------- start
+function copyFromFd(srcFd, destPath) {
+  const dstFd = fs.openSync(destPath, 'w', 0o600);
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  try {
+    let pos = 0;
+    for (;;) {
+      const n = fs.readSync(srcFd, buf, 0, buf.length, pos);
+      if (n <= 0) break;
+      fs.writeSync(dstFd, buf, 0, n);
+      pos += n;
+    }
+  } finally {
+    fs.closeSync(dstFd);
+  }
+}
+
 function main() {
   const opts = JSON.parse(process.argv[2] || '{}');
+  const hasUid = typeof process.getuid === 'function';
+  const me = hasUid ? process.getuid() : null;
+  const useTcp = process.platform === 'win32' || process.env.WEB_BROWSER_TRANSPORT === 'tcp';
   // Running as kriya-browser (through sudo): nothing from the caller is taken on trust.
-  const strict = process.getuid() === userUid() || process.env.WEB_BROWSER_STRICT === '1';
-  const me = process.getuid();
+  const strict = !useTcp && process.env.KRIYA_RUNTIME !== 'native' && ((hasUid && me === userUid()) || process.env.WEB_BROWSER_STRICT === '1');
   const state = path.resolve(String(opts.state || ''));
   const profile = path.join(state, 'profile');
   const run = strict ? (process.env.WEB_BROWSER_STRICT === '1' && opts.run ? path.resolve(opts.run) : ISOLATED_RUN) : path.resolve(opts.run || path.join(state, 'browserd'));
@@ -99,30 +117,33 @@ function main() {
   if (strict) {
     let st;
     try { st = fs.statSync(profile); } catch { die(`no profile at ${profile} (the entrypoint makes it)`); }
-    if (st.uid !== me) die(`the profile ${profile} is not this user's`);
-    try { if (fs.statSync(run).uid !== me) die(`${run} is not this user's`); } catch { die(`no ${run}`); }
+    if (hasUid && st.uid !== me) die(`the profile ${profile} is not this user's`);
+    try { if (hasUid && fs.statSync(run).uid !== me) die(`${run} is not this user's`); } catch { die(`no ${run}`); }
   } else {
-    fs.mkdirSync(profile, { recursive: true });
-    fs.mkdirSync(run, { recursive: true });
+    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(run, { recursive: true, mode: 0o700 });
   }
-  process.umask(0o007); // group agent may read what Chromium downloads; the profile itself is 0700 below
-  fs.chmodSync(profile, 0o700);
-  const sock = path.join(run, 'browserd.sock');
+  if (process.platform !== 'win32') {
+    try { process.umask(strict ? 0o007 : 0o077); } catch {}
+    try { fs.chmodSync(profile, 0o700); } catch {}
+  }
+  const sock = useTcp ? path.join(run, 'browserd.endpoint.json') : path.join(run, 'browserd.sock');
+  const token = useTcp ? crypto.randomBytes(32).toString('hex') : null;
   const transfer = path.join(run, 'transfer');
   const incoming = path.join(transfer, 'incoming');
   const uploads = path.join(transfer, 'uploads');
   const sealed = path.join(run, 'sealed'); // upload copies only this user reads
   const home = path.join(run, 'home');
-  for (const [d, m] of [[transfer, 0o770], [incoming, 0o770], [uploads, 0o770], [sealed, 0o700], [home, 0o700]]) {
+  for (const [d, m] of [[transfer, strict ? 0o770 : 0o700], [incoming, strict ? 0o770 : 0o700], [uploads, strict ? 0o770 : 0o700], [sealed, 0o700], [home, 0o700]]) {
     fs.mkdirSync(d, { recursive: true });
     try { fs.chmodSync(d, m); } catch {}
   }
-  return { opts, strict, me, state, profile, run, sock, transfer, incoming, uploads, sealed, home };
+  return { opts, strict, me, state, profile, run, sock, useTcp, token, transfer, incoming, uploads, sealed, home };
 }
 
 async function start() {
   const S = main();
-  const { opts, strict, profile, run, sock } = S;
+  const { opts, strict, profile, run, sock, useTcp, token } = S;
   // One broker per socket: one that answers is left alone.
   if (await jsonRequest(sock, '/json/version', 1500).then(() => true, () => false)) {
     console.error('browserd: already running');
@@ -132,7 +153,7 @@ async function start() {
   for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie', 'DevToolsActivePort']) fs.rmSync(path.join(profile, f), { force: true }); // left by a crash / 0.4.11
   fs.mkdirSync(path.join(profile, 'Default'), { recursive: true, mode: 0o700 });
   const prefs = path.join(profile, 'Default', 'Preferences');
-  if (!fs.existsSync(prefs)) fs.writeFileSync(prefs, JSON.stringify({ session: { restore_on_startup: 1 } })); // reopen the last tabs
+  if (!fs.existsSync(prefs)) fs.writeFileSync(prefs, JSON.stringify({ session: { restore_on_startup: 1 } }), { mode: 0o600 }); // reopen the last tabs
 
   // Chromium: a program the caller may not choose in strict mode.
   const cands = [opts.exe, '/usr/local/bin/chromium'].filter(Boolean);
@@ -151,7 +172,7 @@ async function start() {
   if (display === 'virtual') env.DISPLAY = opts.displayEnv;
   if (typeof opts.pulse === 'string' && /^unix:\/[\w./-]+$/.test(opts.pulse)) env.PULSE_SERVER = opts.pulse;
   const log = fs.openSync(path.join(run, 'chrome.log'), 'a');
-  const chrome = spawn(exe, args, { stdio: ['ignore', log, log, 'pipe', 'pipe'], env, detached: false });
+  const chrome = spawn(exe, args, { stdio: ['ignore', log, log, 'pipe', 'pipe'], env, detached: false, windowsHide: true });
   fs.closeSync(log);
   const toChrome = chrome.stdio[3], fromChrome = chrome.stdio[4];
   const broker = new Broker(S, (m) => toChrome.write(frame(m)));
@@ -162,10 +183,21 @@ async function start() {
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => { try { chrome.kill('SIGTERM'); } catch {} setTimeout(() => quit(0), 3000).unref(); });
   // Up when it answers on the pipe.
   await broker.call('Browser.getVersion', {}, 30000);
-  await new Promise((r, j) => server.listen(sock, r).on('error', j));
-  fs.chmodSync(sock, 0o660);
-  fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: process.getuid(), strict, exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }));
-  console.error(`browserd: up (pid ${process.pid}, Chromium ${chrome.pid}, ${strict ? 'strict' : 'as the caller'}) on ${sock}`);
+  if (useTcp) {
+    await new Promise((r, j) => server.listen(0, '127.0.0.1', r).on('error', j));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const tmp = `${sock}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ host: '127.0.0.1', port, token, pid: process.pid, at: Date.now() }), { mode: 0o600 });
+    fs.renameSync(tmp, sock);
+    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, transport: 'tcp', port, exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
+    console.error(`browserd: up (pid ${process.pid}, Chromium ${chrome.pid}, tcp 127.0.0.1:${port}) via ${sock}`);
+  } else {
+    await new Promise((r, j) => server.listen(sock, r).on('error', j));
+    try { fs.chmodSync(sock, strict ? 0o660 : 0o600); } catch {}
+    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, transport: 'unix', exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
+    console.error(`browserd: up (pid ${process.pid}, Chromium ${chrome.pid}, ${strict ? 'strict' : 'as the caller'}) on ${sock}`);
+  }
 }
 
 // ---------------------------------------------------------------- the multiplexer
@@ -256,7 +288,7 @@ class Broker {
       const dir = path.join(this.S.sealed, crypto.randomBytes(8).toString('hex'));
       fs.mkdirSync(dir, { mode: 0o700 });
       const dest = path.join(dir, path.basename(real));
-      fs.copyFileSync(`/proc/self/fd/${fd}`, dest);
+      copyFromFd(fd, dest);
       this.sweep();
       return dest;
     } finally { fs.closeSync(fd); }
@@ -269,6 +301,14 @@ class Broker {
   }
 
   async hello(c, m) {
+    if (this.S.token) {
+      const given = Buffer.from(String(m?.token ?? ''), 'utf8');
+      const want = Buffer.from(this.S.token, 'utf8');
+      if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+        this.send(c, { error: 'unauthorized' });
+        return c.sock.end();
+      }
+    }
     if (m.json) {
       try { this.send(c, { ok: await this.json(String(m.json)) }); } catch (e) { this.send(c, { error: e.message }); }
       return c.sock.end();

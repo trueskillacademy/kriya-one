@@ -227,6 +227,29 @@ SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../Resources/app" && pwd -P)
 BUNDLED_NODE_BIN=$(CDPATH='' cd -- "$SELF_DIR/../Resources" && pwd -P)/node/bin
 KDIR="${KRIYA_DIR:-$HOME/Kriya}"
+EFFECTIVE_SELF="${KRIYA_MACOS_SELF_DIR:-$SELF_DIR}"
+
+alert() {
+  _msg="$1"
+  printf 'Kriya One: %s\n' "$_msg" >&2
+  if [ "$(uname -s)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
+    osascript -e "display alert \"Kriya One\" message \"$_msg\" as critical" >/dev/null 2>&1 || true
+  fi
+}
+
+# U5: Detect macOS App Translocation or running directly from a mounted DMG (/Volumes/...).
+case "$EFFECTIVE_SELF" in
+  */AppTranslocation/*)
+    alert "Kriya One is running from a temporary macOS App Translocation path. Drag Kriya One.app into /Applications and open it from there."
+    exit 1
+    ;;
+  /Volumes/*)
+    if [ "${KRIYA_ALLOW_VOLUMES:-0}" != 1 ]; then
+      alert "Kriya One is running directly from a mounted disk image (/Volumes/...). Drag Kriya One.app into /Applications and open it from there."
+      exit 1
+    fi
+    ;;
+esac
 
 # Prefer bundled standalone Node.js 24 (+ npm/npx) inside Kriya One.app FIRST (zero Node.js, zero Homebrew, zero Docker required),
 # and always include user engine CLI folders (~/.local/bin, ~/.npm-global/bin, ~/.claude/local).
@@ -239,14 +262,6 @@ else
   PATH="${PATH}:$USER_CLI_PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
 fi
 export PATH
-
-alert() {
-  _msg="$1"
-  printf 'Kriya One: %s\n' "$_msg" >&2
-  if [ "$(uname -s)" = Darwin ] && command -v osascript >/dev/null 2>&1; then
-    osascript -e "display alert \"Kriya One\" message \"$_msg\" as critical" >/dev/null 2>&1 || true
-  fi
-}
 
 if command -v node >/dev/null 2>&1; then
   NODE_VER_RAW=$(node -v 2>/dev/null || true)
@@ -274,20 +289,59 @@ PORT="${KRIYA_ONE_PORT:-8810}"
 BIND="${KRIYA_ONE_BIND:-127.0.0.1}"
 INSTDIR="$KDIR/$NAME"
 ENVFILE="$INSTDIR/kriya-one.env"
+SAVED_APP_ROOT=""
 
 if [ -f "$ENVFILE" ]; then
   while IFS= read -r _line; do
     case "$_line" in ""|\#*) continue ;; esac
     _k=${_line%%=*}
     _v=${_line#*=}
+    case "$_v" in
+      \'*\') _v=${_v#\'}; _v=${_v%\'} ;;
+      \"*\") _v=${_v#\"}; _v=${_v%\"} ;;
+    esac
     case "$_k" in
       KRIYA_ONE_PORT) [ -n "${KRIYA_ONE_PORT:-}" ] || PORT="$_v" ;;
       KRIYA_ONE_BIND) [ -n "${KRIYA_ONE_BIND:-}" ] || BIND="$_v" ;;
+      KRIYA_APP_ROOT) SAVED_APP_ROOT="$_v" ;;
     esac
   done <"$ENVFILE"
 fi
 
+# O6: Multi-instance port collision check for a fresh named instance when port is already in use.
+if [ ! -f "$ENVFILE" ] && [ -z "${KRIYA_ONE_PORT:-}" ] && command -v node >/dev/null 2>&1; then
+  _picked_port=$(node "$APP_ROOT/scripts/native-start.mjs" --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --pick-port 2>/dev/null || true)
+  case "$_picked_port" in
+    ''|*[!0-9]*) ;;
+    *) PORT="$_picked_port" ;;
+  esac
+fi
+
 URL="http://$BIND:$PORT/"
+
+# U5: Always rewrite LaunchAgent plist paths whenever Kriya One.app's real bundle path changes.
+sync_launch_agent_plist() {
+  _la_dir="${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
+  _plist="$_la_dir/in.getkriya.one.$NAME.plist"
+  [ -f "$_plist" ] || return 0
+  if grep -Fq "<string>$APP_ROOT/server/main.ts</string>" "$_plist" 2>/dev/null && grep -Fq "<string>$APP_ROOT</string>" "$_plist" 2>/dev/null; then
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    _tmp_plist="$_plist.tmp.$$"
+    if node "$APP_ROOT/scripts/native-start.mjs" --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --print-plist >"$_tmp_plist" 2>/dev/null && [ -s "$_tmp_plist" ]; then
+      mv -f "$_tmp_plist" "$_plist"
+      printf 'Kriya One: updated LaunchAgent plist paths to %s\n' "$APP_ROOT" >&2
+      if [ "$(uname -s)" = Darwin ] && command -v launchctl >/dev/null 2>&1; then
+        _dom="gui/$(id -u)"
+        launchctl bootout "$_dom/in.getkriya.one.$NAME" >/dev/null 2>&1 || true
+        launchctl bootstrap "$_dom" "$_plist" >/dev/null 2>&1 || true
+      fi
+    else
+      rm -f "$_tmp_plist"
+    fi
+  fi
+}
 
 healthy() {
   if command -v curl >/dev/null 2>&1; then
@@ -355,9 +409,13 @@ open_ui() {
   fi
 }
 
+sync_launch_agent_plist
+
 if ! healthy; then
   _cmd=install
-  [ ! -f "$ENVFILE" ] || _cmd=start
+  if [ -f "$ENVFILE" ] && { [ -z "$SAVED_APP_ROOT" ] || [ "$SAVED_APP_ROOT" = "$APP_ROOT" ]; }; then
+    _cmd=start
+  fi
   if ! sh "$APP_ROOT/deploy/one/kriya-native.sh" "$_cmd" --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --app-root "$APP_ROOT"; then
     alert "Kriya One failed to start on $URL. Check logs in $INSTDIR/logs/server.log"
     exit 1

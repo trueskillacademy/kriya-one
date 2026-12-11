@@ -4,6 +4,7 @@
 // browser_screenshot, inline, since the browser's folder is private to it (lib/shots.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { act, clip, grounding, mark, normUrl, pageLine, typeText } from './lib/act.mjs';
 import { checkFile, outPath, printPdf, saveUnlocked, upload } from './lib/files.mjs';
 import { guard } from './lib/relogin.mjs';
@@ -28,10 +29,11 @@ import { frameRows } from './lib/frames.mjs';
 import { saveShot, shotPlan, shotResult } from './lib/shots.mjs';
 
 // The MCP SDK and zod: UPA_NODE_MODULES (set in the upa image), else the node_modules of the repo this copy ships in.
-const SDK = process.env.UPA_NODE_MODULES || '/opt/upa/node_modules';
-const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
-const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
-const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));
+const SDK = process.env.UPA_NODE_MODULES || path.resolve(import.meta.dirname, '../../node_modules');
+const sdkImport = (rel) => import(pathToFileURL(path.join(SDK, rel)).href);
+const { McpServer } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/mcp.js');
+const { StdioServerTransport } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/stdio.js');
+const { z } = await sdkImport('zod/index.js').catch(() => sdkImport('zod/lib/index.mjs'));
 
 async function upa(verb, args) {
   if (!process.env.UPA_API || !process.env.UPA_TOKEN) throw new Error('not running inside upa (UPA_API/UPA_TOKEN missing)');

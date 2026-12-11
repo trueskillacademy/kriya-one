@@ -204,10 +204,14 @@ const watch = setInterval(() => {
   }
   if (stallStart && gap > REPORT_MS && !reported) {
     reported = true;
-    // A Node diagnostic report of the server, with the stack where it is stuck (process.report on SIGUSR2).
-    try {
-      if (process.ppid > 1) process.kill(process.ppid, 'SIGUSR2');
-    } catch {}
+    // L8: Cross-OS diagnostic report request over IPC (parent calls process.report.writeReport());
+    // keep SIGUSR2 as an extra POSIX-only fallback if the parent event loop is completely wedged.
+    send({ ev: 'request_report', ms: gap });
+    if (process.platform !== 'win32') {
+      try {
+        if (process.ppid > 1) process.kill(process.ppid, 'SIGUSR2');
+      } catch {}
+    }
   }
 }, 1000);
 watch.unref();

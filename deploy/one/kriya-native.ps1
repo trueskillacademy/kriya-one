@@ -512,6 +512,46 @@ function Open-KriyaAppWindow([string]$url, [string]$instDir) {
   Start-Process $url
 }
 
+function Test-KriyaPortFree([string]$bindAddr, [int]$portN) {
+  try {
+    $ip = [System.Net.IPAddress]::Parse($bindAddr)
+    $listener = [System.Net.Sockets.TcpListener]::new($ip, $portN)
+    $listener.Start()
+    $listener.Stop()
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Find-FreeKriyaPortPair([string]$bindAddr, [int]$startPort, [string]$dataBase, [string]$excludeName) {
+  $used = @{}
+  if ($dataBase -and (Test-Path -LiteralPath $dataBase -PathType Container)) {
+    foreach ($dir in (Get-ChildItem -LiteralPath $dataBase -Directory -ErrorAction SilentlyContinue)) {
+      if ($dir.Name -eq $excludeName) { continue }
+      $ef = Join-Path $dir.FullName 'kriya-one.env'
+      if (Test-Path -LiteralPath $ef -PathType Leaf) {
+        $ev = Read-NativeEnvFile $ef
+        if ($ev.ContainsKey('KRIYA_ONE_PORT') -and $ev['KRIYA_ONE_PORT'] -match '^\d+$') {
+          $p = [int]$ev['KRIYA_ONE_PORT']
+          $used[$p] = $true
+          $used[$p + 100] = $true
+        }
+      }
+    }
+  }
+  for ($i = 0; $i -lt 50; $i++) {
+    $cand = $startPort + $i
+    $canvas = $cand + 100
+    if ($canvas -gt 65535) { break }
+    if ($used.ContainsKey($cand) -or $used.ContainsKey($canvas)) { continue }
+    if ((Test-KriyaPortFree $bindAddr $cand) -and (Test-KriyaPortFree $bindAddr $canvas)) {
+      return $cand
+    }
+  }
+  Die "could not find a free port pair starting at $startPort on $bindAddr"
+}
+
 function Get-RunningPid([string]$pidFile) {
   if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) { return $null }
   $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
@@ -740,6 +780,14 @@ function Invoke-KriyaNative {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $null = Enable-KriyaNodeStripTypes $nodeBin
+      # O6: Detect port collision when installing a second named instance without explicit -Port.
+      if (-not $PSBoundParameters.ContainsKey('Port') -and -not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
+        $pickedPort = Find-FreeKriyaPortPair $Bind $Port $dataBase $Name
+        if ($pickedPort -ne $Port) {
+          Note "port $Port is already in use; selected free port pair $pickedPort / $($pickedPort + 100) for $Name"
+          $Port = $pickedPort
+        }
+      }
       Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard $effectiveShares
       if (-not $NoAutoStart) {
         $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind $effectiveShares

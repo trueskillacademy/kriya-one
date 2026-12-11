@@ -10,8 +10,11 @@ import { startCanvasPrune } from './canvasprune.ts';
 import { startTrashPurge } from './deletes.ts';
 import { cancelStaleApprovals } from './canvas.ts';
 import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer } from './http.ts';
+import * as health from './health.ts';
 import { acquireInstanceLock, EXIT_ADDR_IN_USE, EXIT_ALREADY_RUNNING, EXIT_RESTART } from './instancelock.ts';
+import * as logRotate from './logrotate.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
+import * as nativeUpdater from './nativeupdater.ts';
 import { isNative } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 import { getDirectSessionHost } from './sessionhost.ts';
@@ -33,6 +36,18 @@ import * as lag from './lag.ts';
 import { voiceHost } from './voicehost.ts';
 
 // upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
+
+// O3: Automatic native log rotation on boot & periodically (copytruncate-safe on launchd/Windows/nohup).
+const logRotator = isNative() ? logRotate.startLogRotation() : null;
+
+// U2: Boot-time update confirmation / automatic rollback guard for Kriya Native self-updates.
+if (isNative()) {
+  const bootUpdate = await nativeUpdater.confirmOrRollbackOnBoot({ phase: 'boot' });
+  if (bootUpdate.action === 'rolled_back') {
+    console.error(`kriya-native: ${bootUpdate.reason ?? 'rolled back failed update to previous version'}; restarting onto restored build`);
+    process.exit(EXIT_RESTART);
+  }
+}
 
 // Kriya One (KRIYA_MODE=one): its own folder, the cookie key and the env the rest reads, before anything uses them.
 one.init();
@@ -73,16 +88,11 @@ if (instanceLock && !instanceLock.ok) {
 store.load();
 // MC1: coach workers left running by the last server are stopped (after the load: coach.ts endStaleSessions).
 if (one.isOne()) coach.endStaleSessions();
-// 0.4.14 (responsiveness, docs/RESPONSIVE.md): the event-loop lag monitor knows what the jobs process runs, and a
-// blocked event loop (seen by the jobs process: its heartbeat stops) gets a Node diagnostic report on SIGUSR2, in
-// state/diagnostics/, with the stack where it is stuck.
+// 0.4.14 (responsiveness, docs/RESPONSIVE.md) & L8 (cross-OS diagnostics): configure process.report cleanly across
+// Linux, macOS, and Windows (writes to <instDir>/logs/ via process.report.writeReport(); SIGUSR2 enabled only off Windows).
 lag.setJobsProbe(jobs.running);
 try {
-  process.report.directory = path.join(paths.state, 'diagnostics');
-  process.report.signal = 'SIGUSR2';
-  process.report.reportOnSignal = true;
-  process.report.excludeEnv = true;
-  fs.mkdirSync(process.report.directory, { recursive: true, mode: 0o700 });
+  health.configureStallDiagnostics();
 } catch (e) {
   console.error(`upa: no diagnostic reports (${(e as Error).message})`);
 }
@@ -126,6 +136,12 @@ canvasServer?.on('error', (e) => console.error(`upa: the canvas origin is off (p
 canvasServer?.listen(config.canvasPort, config.host, () => console.log(`upa: canvas origin on port ${config.canvasPort}`));
 server.listen(config.port, config.host, () => {
   console.log(`upa: http://${config.host}:${config.port}  (data: ${paths.home})`);
+  // U2: Mark pending native self-update healthy once the HTTP server (/healthz) is listening.
+  if (isNative()) {
+    void nativeUpdater.confirmOrRollbackOnBoot({ phase: 'healthy' }).catch((e) => {
+      console.error(`kriya-native: update confirm failed: ${(e as Error).message}`);
+    });
+  }
   if (process.env.UPA_NO_AGENTS === '1') {
     // Tests and demos: a canned master that answers the inbox (UPA_STUB_MASTER=1).
     if (process.env.UPA_STUB_MASTER === '1') startStubMaster();
@@ -149,6 +165,7 @@ server.listen(config.port, config.host, () => {
 
 function cleanupBeforeExit() {
   // Agent sessions keep running in tmux; DirectSessionHost child processes are stopped cleanly.
+  logRotator?.stop();
   store.flush();
   jobs.stop();
   voiceHost.stopSync();

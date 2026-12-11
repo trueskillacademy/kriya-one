@@ -5,6 +5,7 @@
 // pay, and installs, need an approved approval (outward_check), like the browser and Gmail tools.
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { act, clip, find, mark, scrollTo, setMarkDevice } from './lib/act.mjs';
 import { registerQuickActions } from './lib/actions.mjs';
 import { registerMacroVerbs } from './lib/macroverbs.mjs';
@@ -18,10 +19,11 @@ import { readOnlyTools, wrapRead } from './lib/untrusted.mjs';
 import { upa } from './lib/upa.mjs';
 import { groundingLine, options, resolve, setChoice } from './lib/vision.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
-const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
-const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
-const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));
+const SDK = process.env.UPA_NODE_MODULES || path.resolve(import.meta.dirname, '../../node_modules');
+const sdkImport = (rel) => import(pathToFileURL(path.join(SDK, rel)).href);
+const { McpServer } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/mcp.js');
+const { StdioServerTransport } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/stdio.js');
+const { z } = await sdkImport('zod/index.js').catch(() => sdkImport('zod/lib/index.mjs'));
 
 
 const LIMIT = 600;

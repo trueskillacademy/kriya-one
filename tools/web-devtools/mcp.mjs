@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { nativeStateRoot } from './lib/devtoolsd.mjs';
 import { refusal } from './lib/policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -34,19 +35,30 @@ export function hasUser(name = DEVTOOLS_USER, passwd = '/etc/passwd') {
 }
 
 /** How the server starts: isolated (its own user, through sudo) when the image has that user, else as the caller (native / dev). */
-export function placement(key, env = process.env) {
-  const native = env.KRIYA_RUNTIME === 'native';
+export function placement(key, env = process.env, platform = process.platform, getuid = process.getuid) {
+  const native = env.KRIYA_RUNTIME === 'native' || platform === 'win32';
   const isolated = !native && env.WEB_DEVTOOLS_ISOLATE !== '0' && hasUser() && fs.existsSync(DAEMON);
   if (isolated) return { isolated, command: 'sudo', args: ['-n', '-u', DEVTOOLS_USER, DAEMON, key], workspace: `/var/lib/kriya-devtools/s-${key}/files` };
-  const root = env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${process.getuid()}`);
-  return { isolated, command: process.execPath, args: [path.join(HERE, 'lib', 'devtoolsd.mjs'), key], workspace: path.join(root, `s-${key}`, 'files') };
+  const pm = platform === 'win32' ? path.win32 : path;
+  const root = nativeStateRoot(env, platform, getuid);
+  return { isolated, command: process.execPath, args: [path.join(HERE, 'lib', 'devtoolsd.mjs'), key], workspace: pm.join(root, `s-${key}`, 'files') };
 }
 
 function main() {
   const key = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   const p = placement(key);
-  if (!p.isolated) process.stderr.write('web-devtools: no kriya-devtools user here (a dev checkout): the test browser runs as this user\n');
-  const child = spawn(p.command, p.args, { stdio: ['pipe', 'pipe', 'inherit'], env: p.isolated ? { PATH: process.env.PATH || '/usr/bin:/bin' } : process.env });
+  if (!p.isolated) {
+    process.stderr.write(
+      process.env.KRIYA_RUNTIME === 'native'
+        ? 'web-devtools: native runtime: the test browser runs as this user\n'
+        : 'web-devtools: no kriya-devtools user here (a dev checkout): the test browser runs as this user\n',
+    );
+  }
+  const child = spawn(p.command, p.args, {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env: p.isolated ? { PATH: process.env.PATH || '/usr/bin:/bin' } : process.env,
+    windowsHide: true,
+  });
   const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
   const inits = new Set();
 
@@ -87,4 +99,14 @@ function main() {
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill('SIGTERM'));
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+if (isMain()) main();

@@ -24,6 +24,10 @@ import { isContainer, isNative } from './runtime.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
+import * as nativeUpdater from './nativeupdater.ts';
+import * as nativeMigrate from './nativemigrate.ts';
+import * as oneBackup from './onebackup.ts';
+import * as oneShares from './oneshares.ts';
 import * as onePhones from './onephones.ts';
 import * as coach from './coach.ts';
 import * as oneSkills from './oneskills.ts';
@@ -109,6 +113,8 @@ interface OneState {
    * that browser, is sent here once by the panel).
    */
   appearance?: { theme?: UiTheme };
+  /** C2: Native shared folders persisted directly from Settings (applied live to UPA_FILE_ROOTS). */
+  shares?: oneShares.NativeShare[];
 }
 /** The themes (web/kit/theme.js MODES): 'system' follows the OS light / dark. */
 export const UI_THEMES = ['system', 'light', 'dark', 'hc-light', 'hc-dark'] as const;
@@ -439,6 +445,7 @@ export function init() {
     engine: saved?.engine && engines.isEngine(saved.engine.id) ? { id: saved.engine.id, model: String(saved.engine.model ?? ''), effort: String(saved.engine.effort ?? ''), ...(saved.engine.id === 'local' && typeof saved.engine.service === 'string' ? { service: saved.engine.service } : {}) } : null,
     // The user's theme (0.4.14): kept across restarts; one that isn't a UI_THEMES id is dropped (Follow my system).
     ...((UI_THEMES as readonly unknown[]).includes(saved?.appearance?.theme) ? { appearance: { theme: saved!.appearance!.theme as UiTheme } } : {}),
+    ...(Array.isArray(saved?.shares) ? { shares: saved.shares } : {}),
   };
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
@@ -464,6 +471,13 @@ export function init() {
   // The registry (oneservices.ts → firewall.json) is the one source of the host ports services need; the Network card shows them.
   oneNetwork.init({ read: readOwn, write: writeOwn }, () => firewallFor(fwUrls()).hostPorts);
   applyHttps();
+  oneShares.init({
+    readShares: () => state().shares ?? [],
+    writeShares: (list) => {
+      state().shares = list;
+      save();
+    },
+  });
   voiceModels.setRoot(path.join(dir(), 'voice-models'));
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
@@ -2399,9 +2413,13 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p.startsWith('/api/one/files')) { const r = await filesearch.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/network')) { const r = await oneNetwork.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/version')) { const r = await oneVersion.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/update')) { const r = await nativeUpdater.route(req, res, p, method, { json: ctx.json, readJson: ctx.readJson, restartSelf }); if (r) return true; }
+    if (p.startsWith('/api/one/backup')) { const r = await oneBackup.route(req, res, p, method, { json: ctx.json, readJson: ctx.readJson, fromPanel: panelAuth.fromPanel }); if (r) return true; }
+    if (p.startsWith('/api/one/shares')) { const r = await oneShares.route(req, res, p, method, ctx); if (r) return true; }
+    if (p.startsWith('/api/one/migrate')) { const r = await nativeMigrate.route(req, res, p, method, ctx); if (r) return true; }
     return ctx.json(res, 404, { error: 'not found' }), true;
   } catch (e) {
-    if (e instanceof OneError || e instanceof voiceEngineInstall.VoiceEngineInstallError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
+    if (e instanceof OneError || e instanceof nativeUpdater.UpdaterError || e instanceof nativeMigrate.MigrationError || e instanceof oneBackup.BackupError || e instanceof oneShares.SharesError || e instanceof voiceEngineInstall.VoiceEngineInstallError || e instanceof engineRegistry.RegistryError || e instanceof oneServices.ServiceError || e instanceof oneModels.ModelsError || e instanceof claudeLogin.LoginError || e instanceof engines.EngineError || e instanceof oneHosts.OneHostsError || e instanceof onePhones.PhoneSetupError || e instanceof telegram.TelegramError || e instanceof githubAccount.GithubError || e instanceof publish.PublishError || e instanceof RelayError) return ctx.json(res, e.status, { error: e.message, ...(e instanceof OneError && e.code ? { code: e.code } : {}) }), true;
     throw e;
   }
 }
