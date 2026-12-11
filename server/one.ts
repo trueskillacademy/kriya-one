@@ -14,13 +14,12 @@ import * as https from './onehttps.ts';
 import * as oneModels from './onemodels.ts';
 import { postTranscribe } from './asrclient.ts';
 import * as oneServices from './oneservices.ts';
-import * as jailnet from './jailnet.ts';
 import * as oneCli from './onecli.ts';
 import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
 import { config, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
-import { isContainer, isNative } from './runtime.ts';
+import { isNative } from './runtime.ts';
 import * as onelogs from './onelogs.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
@@ -50,7 +49,7 @@ import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
 import * as engineInstall from './engineinstall.ts';
 import * as ossEngines from './ossengines.ts';
-import { fromThisMachine, isLoopback, where } from './onethismachine.ts';
+import { fromThisMachine } from './onethismachine.ts';
 import { accounts, disk, setOwnersKept, trustedOwner as ownTrusted } from './ownfile.ts';
 import { ASR_MODELS, BASE_ASR, DEFAULT_ASR, DEFAULT_TTS, TTS_MODELS, WHISPER_LANGUAGES } from '../web/browservoicelib.js';
 import { commandSecrets, setCommandSecret } from './secretpass.ts';
@@ -164,9 +163,6 @@ let readyHooks: (() => void)[] = [];
 /** The services file the environment gave (before applyVoice points UPA_SERVICES_FILE at our own). */
 let envServicesFile = '';
 let signedInHooks: (() => void)[] = [];
-// The firewall the container started with (docker/entrypoint passes what it set): Kriya One restarts to open more.
-const bootFirewall = () => ({ hostPorts: process.env.UPA_HOST_PORTS ?? 'all', dests: process.env.UPA_ALLOW_DESTS ?? '', lan: process.env.UPA_ALLOW_LAN ?? '1' });
-const inContainer = () => isContainer();
 /** L4: per-boot loopback shutdown token written to .one/shutdown.token (0600) in native mode for graceful stop. */
 let shutdownToken = '';
 let shutdownHandler: (() => void) | null = null;
@@ -266,53 +262,11 @@ export function recoverMovedAside(d: string, trust: (s: fs.Stats) => boolean = (
   return '';
 }
 
-/** A URL as the user typed it, as this server must call it: inside the container, localhost is the host; natively, host.docker.internal maps back to 127.0.0.1. */
-export function effectiveUrl(typed: string, container = inContainer()): string {
+/** A URL as the user typed it, as this server must call it: an address saved by an older version that named this computer host.docker.internal is 127.0.0.1. */
+export function effectiveUrl(typed: string): string {
   const u = new URL(typed.trim());
-  if (!container && process.env.KRIYA_RUNTIME === 'native') {
-    if (['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'].includes(u.hostname)) u.hostname = '127.0.0.1';
-    return u.toString().replace(/\/+$/, '');
-  }
-  // Host network (install.sh --network host): localhost is this machine already; host.docker.internal isn't there.
-  if (container && process.env.KRIYA_ONE_NETWORK !== 'host' && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname)) u.hostname = 'host.docker.internal';
+  if (['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'].includes(u.hostname)) u.hostname = '127.0.0.1';
   return u.toString().replace(/\/+$/, '');
-}
-
-type Firewall = { hostPorts: string[]; dests: string[] };
-/** This machine's own addresses (install.sh passes UPA_HOST_IPS): upa-firewall closes them like host.docker.internal. */
-const hostIps = () => (process.env.UPA_HOST_IPS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-/**
- * What the container's firewall must let through for these service URLs (docker/upa-firewall reads firewall.json).
- * This machine by any of its names (host.docker.internal, or one of its own addresses typed as 10.0.0.4:8892) is a
- * host port: the firewall closes every host address, so a "LAN" destination there would never open.
- */
-export function firewallFor(urls: string[], host: string[] = hostIps()): Firewall {
-  const hostPorts = new Set<string>();
-  const dests = new Set<string>();
-  for (const raw of urls) {
-    const u = new URL(raw);
-    const port = u.port || (u.protocol === 'https:' ? '443' : '80');
-    if (u.hostname === 'host.docker.internal' || host.includes(u.hostname)) hostPorts.add(port);
-    else dests.add(`${u.hostname}:${port}`);
-  }
-  return { hostPorts: [...hostPorts], dests: [...dests] };
-}
-
-const PRIVATE = [/^10\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, /^169\.254\./];
-const looksPublic = (host: string) => (/^\d+(\.\d+){3}$/.test(host) ? !PRIVATE.some((r) => r.test(host)) : host.includes('.') && !/\.(lan|local|internal|home|arpa)$/i.test(host));
-const inPorts = (port: string, list: string) =>
-  list.split(',').some((p) => {
-    const [a, b] = p.trim().split('-').map(Number);
-    const n = Number(port);
-    return b ? n >= a! && n <= b : n === a;
-  });
-
-/** Does the firewall the container started with already let these through? (false: a restart opens them) */
-export function covered(fw: Firewall, boot: { hostPorts: string; dests: string; lan: string }): boolean {
-  const hostOk = boot.hostPorts === 'all' || fw.hostPorts.every((p) => boot.hostPorts !== 'none' && inPorts(p, boot.hostPorts));
-  const listed = new Set(boot.dests.split(',').map((d) => d.trim()).filter(Boolean));
-  const destOk = fw.dests.every((d) => listed.has(d) || boot.lan === '1' || looksPublic(d.slice(0, d.lastIndexOf(':'))));
-  return hostOk && destOk;
 }
 
 // ---------------------------------------------------------------- the folder
@@ -324,7 +278,7 @@ export function covered(fw: Firewall, boot: { hostPorts: string; dests: string; 
 export function ensureDir(d = dir(), env: NodeJS.ProcessEnv = process.env): { ownersKept: boolean; recovered: string; movedAside: string } {
   ownersKept = probeOwners(path.dirname(d), myUid(), env);
   setOwnersKept(ownersKept);
-  if (!ownersKept) console.log(`kriya-one: ${path.dirname(d)} doesn't keep file owners (Docker file sharing on a Mac or Windows): ${d} is trusted without the owner check`);
+  if (!ownersKept) console.log(`kriya-one: ${path.dirname(d)} doesn't keep file owners: ${d} is trusted without the owner check`);
   const back = recoverMovedAside(d);
   recovered = !!back;
   if (back) console.log(`kriya-one: ${back} (moved aside by an earlier version at a restart) is back as ${d}: the setup made before is kept`);
@@ -481,7 +435,7 @@ export function init() {
   codetools.init({ read: readOwn, write: writeOwn });
   filesearch.init({ read: readOwn, write: writeOwn });
   // The registry (oneservices.ts → firewall.json) is the one source of the host ports services need; the Network card shows them.
-  oneNetwork.init({ read: readOwn, write: writeOwn }, () => firewallFor(fwUrls()).hostPorts);
+  oneNetwork.init({ read: readOwn, write: writeOwn });
   applyHttps();
   oneShares.init({
     readShares: () => state().shares ?? [],
@@ -493,7 +447,7 @@ export function init() {
   voiceModels.setRoot(path.join(dir(), 'voice-models'));
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
-  oneServices.init({ read: readOwn, write: writeOwn, effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: fwRestart, closed: (u) => inContainer() && !covered(firewallFor([u]), bootFirewall()), oldVoice: () => state().voice, speechUnused: () => speechUnused() });
+  oneServices.init({ read: readOwn, write: writeOwn, effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: () => false, closed: () => false, oldVoice: () => state().voice, speechUnused: () => speechUnused() });
   oneModels.init({ read: readOwn, write: writeOwn });
   // Settings → Engines (0.4.5): the engines signed in here, the machines' engines, workers' defaults per kind of task.
   engineRegistry.init({ read: readOwn, write: writeOwn, models: (id) => engineModels(id) });
@@ -522,24 +476,18 @@ export function init() {
         console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
         restartSelf('onto the recovered setup engine');
       }
-    } else if (inContainer()) {
-      console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
-      setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500).unref();
     }
   }
   if (!st.password) {
     const given = (process.env.KRIYA_ONE_SETUP_CODE ?? '').trim().toUpperCase();
     setupCode = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(given) ? given : newCode();
     // On this machine (KRIYA_ONE_URL), and from other devices when the public address is known (KRIYA_ONE_PUBLIC_URL,
-    // or the HTTPS one from an earlier reach.sh): install.sh reads the code from this line.
+    // or the HTTPS one kriya-native.sh reported): install.sh reads the code from this line.
     const url = https.localUrl();
     const pub = https.publicUrl();
-    // On this machine the setup page doesn't ask for it (onethismachine.ts) when the server can tell it is this machine:
-    // no container, the host network, or a port published on 127.0.0.1. Another device needs it.
-    const w = where();
-    const here = !w.container || w.network === 'host' || isLoopback(w.bind);
+    // On this computer the setup page doesn't ask for it (onethismachine.ts). Another device needs it.
     const other = pub !== url ? `${pub}/setup?code=${setupCode}` : `/setup?code=${setupCode}`;
-    console.log(here ? `kriya-one: first-run setup code: ${setupCode}  (open ${url}/setup on this machine: no code needed; from other devices ${other})` : `kriya-one: first-run setup code: ${setupCode}  (open ${url}/setup?code=${setupCode}; the port is open on ${w.bind || 'every interface'}, so every device needs the code)`);
+    console.log(`kriya-one: first-run setup code: ${setupCode}  (open ${url}/setup on this machine: no code needed; from other devices ${other})`);
   }
 }
 
@@ -639,10 +587,6 @@ export function speechUnused(v: OneState['voice'] = state().voice): string | nul
   return null;
 }
 
-/** Everything the container's firewall must let through: the services in use (oneservices.ts). */
-const fwUrls = () => oneServices.urls(state().voice.mode === 'servers').filter((u): u is string => !!u);
-const fwRestart = () => inContainer() && !covered(firewallFor(fwUrls()), bootFirewall());
-
 /** The HTTPS address (if any) the voice hint and the panel link to (config.httpsUrl, as UPA_HTTPS_URL does). */
 function applyHttps() {
   const u = https.panelUrl();
@@ -666,7 +610,6 @@ function applyVoice() {
     if (config.ttsUrl) out.services.tts ??= { kind: 'tts', label: 'text-to-speech', url: config.ttsUrl, health_path: '/health', default: true };
   }
   writeOwn('services.json', out);
-  writeOwn('firewall.json', firewallFor(fwUrls()));
   process.env.UPA_SERVICES_FILE = file('services.json');
   config.ttsVoice = (v.mode === 'servers' && oneServices.defaultOf('tts')?.voice) || process.env.UPA_TTS_VOICE || '';
 }
@@ -892,7 +835,7 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
   const asr = checkServer(b.asr, 'speech-to-text', voiceOf('asr'));
   const tts = checkServer(b.tts, 'text-to-speech', voiceOf('tts'));
   if (!asr && !tts) throw new OneError('give a speech-to-text or a text-to-speech address to test');
-  const hint = (x: Voice) => (covered(firewallFor([x.url]), bootFirewall()) || !inContainer() ? '' : ' Kriya One lets this address through after a restart: Save, then Restart.');
+  const hint = (_x: Voice) => '';
   let wav: Buffer | null = null;
   let ttsCheck: Check | null = null;
   if (tts) {
@@ -1112,7 +1055,7 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
   save();
   applyVoice();
   logged();
-  return { restart: fwRestart() };
+  return { restart: false };
 }
 
 /** Is the browser fallback on (Settings → Voice: "When a voice server is down, use this browser's voice")? */
@@ -1618,7 +1561,7 @@ async function view() {
     .catch(() => []);
   const hc = hooks.conf();
   const report = hooks.hostReport();
-  applyHttps(); // reach.sh may have reported the tailnet name since
+  applyHttps(); // kriya-native.sh may have reported the tailnet name since
   const engineList = await enginesView();
   const detectedProviders = detectSignedInProviders(engineList);
   // UX-SETUP1: In Kriya Native first-run setup, automatically enable the already-signed-in provider right away (0 extra clicks).
@@ -1660,9 +1603,6 @@ async function view() {
     },
     secrets: Object.keys(readSecrets()).sort(),
     secretsForCommands: commandSecrets(),
-    // SEC1: is the command jail on (Settings → Security & logins → Command jail).
-    jail: (await import('./jail.ts')).jailStatus(),
-    jailNet: jailnet.view(),
     // S8: natively, what really protects the machine (the OS guard, engines, vault key custody, egress, tool tokens).
     nativeSecurity: (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus()),
     automations,
@@ -1677,7 +1617,6 @@ async function view() {
     codetools: codetools.view(),
     files: filesearch.view(),
     hooks: { mode: hc.mode, url: hc.url, base: hooks.publicBase(hc, report), local: `${local}/hooks`, funnel: report.funnel ?? null },
-    container: inContainer(),
     skills: oneSkills.view(),
     publish: publish.summary(),
     network: oneNetwork.view(),
@@ -1818,11 +1757,10 @@ export function readBackendLogs(opts: {
 
 // ---------------------------------------------------------------- restarts, and the settings Kriya changes itself
 
-export type RestartMode = 'container' | 'launchd' | 'systemd' | 'supervisor' | 'respawn';
+export type RestartMode = 'launchd' | 'systemd' | 'supervisor' | 'respawn';
 
 /**
  * How this process should restart itself cleanly:
- * - container: SIGTERM / exit 0 (Docker restart policy brings it back)
  * - launchd: exit 75 (macOS KeepAlive { SuccessfulExit: false } brings it back)
  * - systemd: exit 75 (Linux Restart=on-failure brings it back)
  * - supervisor: exit 75 (Windows PowerShell supervisor loop brings it back)
@@ -1833,7 +1771,6 @@ export function detectRestartMode(
   platform: NodeJS.Platform = process.platform,
   ppid: number = process.ppid,
 ): RestartMode {
-  if (isContainer(env)) return 'container';
   if (platform === 'linux' && env.INVOCATION_ID) return 'systemd';
   if (platform === 'darwin' && ((env.XPC_SERVICE_NAME && env.XPC_SERVICE_NAME.startsWith('in.getkriya.one.')) || ppid === 1)) return 'launchd';
   if (env.KRIYA_WIN_SUPERVISED === '1') return 'supervisor';
@@ -1849,7 +1786,7 @@ export function registerRestartHandler(fn: RestartHandler | null): void {
 }
 
 /** Can Kriya One restart itself (container restart policy or Kriya Native supervisor/respawn)? */
-export const canRestart = () => inContainer() || isNativeRuntime();
+export const canRestart = () => isNativeRuntime();
 
 /** Spawn a detached replacement of this Node process (used for Windows / unsupervised native restarts). */
 export function respawnDetachedSelf(): void {
@@ -1874,9 +1811,9 @@ export function respawnDetachedSelf(): void {
   child.unref();
 }
 
-/** Restart now (container SIGTERM, launchd/systemd exit 75, or detached respawn in unsupervised native mode). */
+/** Restart now (launchd/systemd/supervisor exit 75, or a detached respawn when started by hand). */
 export function restartSelf(why: string) {
-  if (!canRestart()) throw new OneError('only the container restarts itself (its restart policy brings it back)', 409);
+  if (!canRestart()) throw new OneError('only an installed Kriya One restarts itself (its service manager brings it back)', 409);
   const mode = detectRestartMode();
   console.log(`kriya-one: restarting ${why} (${mode})`);
   setTimeout(() => {
@@ -1884,9 +1821,7 @@ export function restartSelf(why: string) {
       restartHandler(mode, why);
       return;
     }
-    if (mode === 'container') {
-      process.kill(process.pid, 'SIGTERM');
-    } else if (mode === 'launchd' || mode === 'systemd' || mode === 'supervisor') {
+    if (mode === 'launchd' || mode === 'systemd' || mode === 'supervisor') {
       process.exit(75);
     } else {
       respawnDetachedSelf();
@@ -1942,17 +1877,14 @@ registerOneSetting({
 // ---------------------------------------------------------------- the kriya-one command (0.4.7, U10)
 
 /**
- * What `kriya-one services` and `kriya-one voice` show besides the services: the voice mode, its default servers, the
- * fallback, and the firewall: the host ports and LAN addresses the services in use need (firewall.json), what the
- * container started with, and whether a restart is needed to let them through (as Settings → Restart says).
+ * What the local command (onecli-run.ts `services`, `voice`) shows besides the services: the voice mode, its default
+ * servers and the fallback. Kriya runs on this computer, so nothing needs a restart to reach a service.
  */
 function cliState() {
   const s = state();
-  const fw = firewallFor(fwUrls());
   return {
     voice: { mode: s.voice.mode, effective: effectiveVoice(), fallback: voiceFallbackOn(), asr: voiceView('asr'), tts: voiceView('tts'), warn: voiceWarnView().warn },
-    firewall: { hostPorts: fw.hostPorts, dests: fw.dests, boot: bootFirewall(), network: oneNetwork.mode() },
-    restart: fwRestart(),
+    restart: false,
     canRestart: canRestart(),
   };
 }
@@ -2008,9 +1940,8 @@ async function cliRoute(req: http.IncomingMessage, res: http.ServerResponse, p: 
       const out = (await importVocab({ text })) as { added: number; updated: number; total: number; terms: unknown[] };
       return ctx.json(res, 200, { terms: out.terms, imported: out.total, added: out.added, updated: out.updated, replaced: false }), true;
     }
-    // Settings → Devices → Network (kriya-one config --host-ports): its own route and answer (restart: true when the
-    // running firewall doesn't give it yet).
-    if (p === '/api/one/network' && (method === 'GET' || method === 'POST')) return oneNetwork.route(req, res, p, method, ctx);
+    // Settings → Devices → Network: its own route and answer.
+    if (p === '/api/one/network' && method === 'GET') return oneNetwork.route(req, res, p, method, ctx);
     // Settings → Brand: the name and business name (one left out stays), the logo (base64 in JSON: the socket's
     // requests are JSON), and the badge the installer set (KRIYA_ONE_DISPLAY_NAME / KRIYA_ONE_ACCENT: read-only here).
     const brandView = () => ({ name: state().name, org: readBrand().org ?? null, logo: readBrand().kriyaOne?.logo ?? null, displayName: process.env.KRIYA_ONE_DISPLAY_NAME || null, accent: process.env.KRIYA_ONE_ACCENT || null });
@@ -2135,8 +2066,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (s.password) throw new OneError('the password is set already: change it in the settings', 409);
       const b = await ctx.readJson(req);
       const code = String(b.code ?? '').trim().toUpperCase();
-      // This machine: no code. Another device: the code the installer printed (kriya-one open shows it again).
-      if (!thisMachine(req) && (!setupCode || code.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(code), Buffer.from(setupCode)))) throw new OneError(code ? 'the setup code is not right: it is in the install output (or run kriya-one open on the machine Kriya One runs on)' : 'from another device, the setup code is needed: it is in the install output (or run kriya-one open on the machine Kriya One runs on)', 403);
+      // This machine: no code. Another device: the code the installer printed (Kriya's log shows it again).
+      if (!thisMachine(req) && (!setupCode || code.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(code), Buffer.from(setupCode)))) throw new OneError(code ? 'the setup code is not right: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)' : 'from another device, the setup code is needed: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)', 403);
       setPassword(b.password);
       setupCode = '';
       res.setHeader('set-cookie', ctx.cookie(req));
@@ -2337,13 +2268,6 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         if (isNativeRuntime() && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
           void triggerAutoSetupNativeVoice();
         }
-        // An engine other than the one this server started on (container mode): restart onto it.
-        if (engineRestart() && inContainer()) {
-          ctx.json(res, 200, { ok: true, restart: true });
-          console.log(`kriya-one: setup finished; restarting onto ${engines.LABEL[chosenEngine().id]}`);
-          setTimeout(() => process.kill(process.pid, 'SIGTERM'), 300).unref();
-          return true;
-        }
         const hooks = readyHooks;
         readyHooks = [];
         for (const fn of hooks) fn();
@@ -2480,14 +2404,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (hm && method === 'POST') return ctx.json(res, 200, await oneHosts.stopFromSettings(hm[1]!)), true;
     // SET2 "Restart Kriya" (Settings → System, Updates) and f94e10e's native restart: in the container (its restart
     // policy), and in Kriya Native (its service manager, or a relauncher when it was started by hand): server/onelogs.ts.
-    if (p === '/api/one/restart' && method === 'GET') return ctx.json(res, 200, { how: onelogs.restartHow(inContainer()), pid: process.pid, runtime: isNativeRuntime() ? 'native' : 'container' }), true;
+    if (p === '/api/one/restart' && method === 'GET') return ctx.json(res, 200, { how: onelogs.restartHow(), pid: process.pid, runtime: 'native' }), true;
     if (p === '/api/one/restart' && method === 'POST') {
-      if (inContainer()) {
-        ctx.json(res, 200, { ok: true, how: 'container', runtime: 'container' });
-        restartSelf('to apply the settings');
-        return true;
-      }
-      const how = onelogs.restartHow(false);
+      const how = onelogs.restartHow();
       ctx.json(res, 200, { ok: true, how, runtime: 'native' });
       onelogs.restartNow(how, 'from the settings');
       return true;
@@ -2499,7 +2418,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const r = onelogs.readLogs(url.searchParams.get('lines'), Object.values(readSecrets()));
       // f94e10e's shape too (ok, runtime, updatedAt, outLines / errLines as text) for older pages and scripts.
       const text = (s: 'out' | 'err') => r.lines.filter((l) => l.stream === s).map((l) => l.text);
-      return ctx.json(res, 200, { ...r, ok: true, runtime: isNativeRuntime() ? 'native' : 'container', updatedAt: r.at, outLines: text('out'), errLines: text('err') }), true;
+      return ctx.json(res, 200, { ...r, ok: true, runtime: 'native', updatedAt: r.at, outLines: text('out'), errLines: text('err') }), true;
     }
     if (p.startsWith('/api/one/services')) { const r = await oneServices.route(req, res, p, method, ctx); if (r) return true; }
     if (p.startsWith('/api/one/models')) { const r = await oneModels.route(req, res, p, method, ctx); if (r) return true; }

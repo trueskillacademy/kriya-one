@@ -3,13 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { trustedOwner } from './ownfile.ts';
-import { isContainer, isNative, resolveRuntime, type KriyaRuntime } from './runtime.ts';
+import { isNative, resolveRuntime, type KriyaRuntime } from './runtime.ts';
 
 // Paths and settings. Everything the assistant keeps lives under UPA_HOME (or KRIYA_AGENT_ROOT in native mode); the
 // repo / KRIYA_APP_ROOT holds code and first-party tools.
 
 export type { KriyaRuntime };
-export { isContainer, isNative, resolveRuntime };
+export { isNative, resolveRuntime };
 
 export type NativeVoiceBackendPref = 'auto' | 'onnx' | 'audiocpp';
 
@@ -60,11 +60,7 @@ export function resolveRuntimePaths(
   const kriyaBase = env.KRIYA_DIR ? norm(env.KRIYA_DIR) : pm.join(homeDir, 'Kriya');
   const appRoot = env.KRIYA_APP_ROOT
     ? norm(env.KRIYA_APP_ROOT)
-    : runtime === 'native'
-      ? REPO
-      : isContainer(env)
-        ? '/opt/upa'
-        : REPO;
+    : REPO;
   const agentRoot = env.UPA_HOME
     ? norm(env.UPA_HOME)
     : env.KRIYA_AGENT_ROOT

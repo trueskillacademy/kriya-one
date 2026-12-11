@@ -114,7 +114,7 @@ function approvalText(s: HostWorkerSpec) {
   const kept = ALLOW.filter((k) => !s.allow.includes(k)).map((k) => ALLOW_TEXT[k]);
   const on = s.target && s.target !== 'master' ? s.target : null;
   const lines = [
-    on ? `Runs ${program(s)} directly on ${on} (${isOne() ? 'a machine joined to Kriya One with Kriya Host' : 'another machine registered in the launchpad'}) as your user (GPU, Docker, services; not in a container).` : `Runs ${program(s)} directly on the host as your user (GPU, Docker, services; not in a container).`,
+    on ? `Runs ${program(s)} directly on ${on} (${isOne() ? 'a machine joined to Kriya One with Kriya Host' : 'another machine registered in the launchpad'}) as your user (its GPU, programs and services).` : `Runs ${program(s)} directly on the host as your user (its GPU, programs and services).`,
     `Machine: ${on ?? 'master (this host)'}`,
     `Folder: ${s.folder}${s.extra_dirs.length ? ` (also ${s.extra_dirs.join(', ')})` : ''}${isOne() ? ' (copied there and back)' : ''}`,
     s.engine ? `Engine: ${s.engine} (its harness on its model endpoint)` : `Model: ${s.model || (s.harness === 'local' ? 'the local model' : s.harness === 'agy' ? 'Antigravity default' : 'Codex default')} · effort ${s.harness === 'agy' ? agyRunEffort(s.model, s.effort) : s.effort}`,
@@ -261,13 +261,13 @@ export function hostWorkersSection(machines: string[] | null = null): string {
     if (machines && !machines.length)
       return `## Machines
 
-No machine is joined with Kriya Host. For work that needs a real computer (its GPU, Docker, a service, files on a PC),
-tell the user to add one (Kriya One settings → Machines → Add machine: one command on that machine).
+No machine is joined with Kriya Host. For work on another computer (its GPU, a service, files on a PC), tell the
+user to add one (Settings → Machines → Add machine: one command there).
 
 `;
     return `## Host workers (machines joined with Kriya Host)
 
-${machines ? `Joined: ${machines.join(', ')}. ` : ''}You run in a container. For work that needs a real machine (its GPU, Docker, a service,
+${machines ? `Joined: ${machines.join(', ')}. ` : ''}For work that needs another machine (its GPU, its programs, a service,
 files on a PC): \`spawn_host_worker\` with a brief like \`spawn_worker\`'s plus \`target\` (\`list_machines\`: id, online, which
 \`harnesses\` are ok) and \`folder\` under /shared (copied there and back); \`kind: "task"\` runs a fixed script once, no AI.
 When it returns an \`approval_id\` instead of a worker, tell the user what you asked for and end your turn; on APPROVED
@@ -288,7 +288,7 @@ export function hostWorkersReference(): string {
 
 const MULTI_SECTION = `## Host workers
 
-Some work can't be done in your container: it needs the GPU, the host's Docker, or a new service on this machine,
+Some work can't be done where you run: it needs the GPU, the host's programs, or a new service on this machine,
 e.g. "set up the new TTS model as a service". For that, ask the launchpad for a **host worker**: a
 worker that runs directly on this machine (the host) as the user, with full host access.
 
@@ -317,14 +317,14 @@ Its news arrives in your inbox like a worker's: \`[host worker "tts" (hwab12cd) 
 \`[host worker … asks · …]\` (answer with \`message_host_worker\`; a message to one that is working reaches it at once), \`[host worker … stalled · …]\` and
 \`[host worker … stopped · …]\` (the user stopped it in the launchpad). \`get_host_worker\` (with \`screen: true\` for
 its terminal), \`list_host_workers\` (each with its \`machine\`), \`stop_host_worker\`. It can't read your files: put what it needs in the brief
-or in a host folder. A service it starts on a new port is reachable from your container only after the user adds
+or in a host folder. A service it starts on a new port is reachable from you only after the user adds
 that port to your host ports (launchpad → your settings → Network) and restarts you; ask for that in your reply.
 
 `;
 
 const ONE_SECTION = `## Host workers (machines joined with Kriya Host)
 
-You run in a container. For work that needs a real machine (its GPU, Docker, a service, files on a PC), the user
+For work that needs another machine (its GPU, its programs, a service, files on a PC), the user
 joins that machine to you with **Kriya Host** (Kriya One settings → Machines → Add machine: one command on the
 machine). \`list_machines\` shows them: \`id\`, \`online\`, \`os\`, \`jobs\` (claude, codex, agy, opencode, task), \`notReady\`
 (why one can't take a job now, e.g. Claude Code not signed in there), \`harnesses\` (claude / codex / agy / opencode:
@@ -352,18 +352,18 @@ user (Settings → Devices → Machines → Install), not by you.
 3. A **task job** (\`kind: "task"\`) runs a fixed \`script\` once on a joined machine (PowerShell on Windows, sh
    elsewhere) in its job folder, with \`timeout_s\` (default 3600): no AI session, no messages; it finishes with its
    exit code and the end of its output. Same approvals (the user sees the script).
-4. **The machine's guard** (\`list_machines\`: \`guard\`) limits files only: any command, the full network and Docker
-   are the worker's, with no approval (\`network\` / \`docker\` in a brief are ignored). It sees its job folder, the
+4. **The machine's guard** (\`list_machines\`: \`guard\`) limits files only: any command, the full network and Docker ${''/* native-copy: allow (a joined machine) */}
+   are the worker's, with no approval (\`network\` / \`docker\` in a brief are ignored). ${''/* native-copy: allow */} It sees its job folder, the
    folders the machine's owner allowed and the read-only system paths. A folder it needs beyond those:
    \`machine_folders\` [{path, access}] (\`"~"\` is the whole home, e.g. to install an app and set up PATH); the user
    approves it with the brief, once. The key files (SSH and GPG keys, Claude Code's sign-in, git's sign-ins, Kriya's
    own keys and tokens, browser profiles, cloud credentials, password stores) stay hidden even inside a folder given.
-   With Docker, workers can reach everything on this machine, including the hidden key files: say so if the user asks.
+   With Docker, workers can reach everything on this machine, including the hidden key files: say so if the user asks. ${''/* native-copy: allow (Docker on a joined machine) */}
 
 Its news arrives in your inbox: \`[host worker "tts" (hwab12cd) finished: done · …]\`, \`[host worker … asks · …]\`
 (answer with \`message_host_worker\`), \`[host worker … stalled · …]\`, \`[host worker … stopped · …]\`.
 \`get_host_worker\` (with \`screen: true\` for its terminal), \`list_host_workers\`, \`stop_host_worker\`. A service it
-starts on a machine is not reachable from your container: it says on which port it listens.
+starts on a machine may not be reachable from you: it says on which port it listens.
 
 `;
 

@@ -38,6 +38,7 @@ function canBind(port: number): Promise<boolean> {
 
 async function freePortPair(): Promise<number> {
   for (let i = 0; i < 60; i++) {
+    // parallel-safe: a random pair, checked with canBind before use
     const port = 22000 + Math.floor(Math.random() * 18000);
     if ((await canBind(port)) && (await canBind(port + 100))) return port;
   }
@@ -517,7 +518,7 @@ exit 0
     }
   });
 
-  test('install.sh --runtime native on Darwin skips Colima, Docker, and Homebrew completely (0 calls)', () => {
+  test('install.sh --check on Darwin never calls a VM, a container engine or Homebrew (0 calls)', () => {
     const poisonDir = path.join(tmp, 'poison-bin');
     const hitFile = path.join(tmp, 'forbidden-called.log');
     fs.mkdirSync(poisonDir, { recursive: true });
@@ -531,7 +532,7 @@ exit 99
       );
     }
 
-    const r = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'install.sh'), '--runtime', 'native', '--check'], {
+    const r = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'install.sh'), '--check'], {
       encoding: 'utf8',
       env: {
         ...process.env,
@@ -544,7 +545,7 @@ exit 99
     const parsed = JSON.parse(r.stdout);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.runtime, 'native');
-    assert.equal(fs.existsSync(hitFile), false, 'install.sh --runtime native on Darwin must NEVER invoke colima/docker/brew');
+    assert.equal(fs.existsSync(hitFile), false, 'install.sh on Darwin must NEVER invoke colima/docker/brew');
   });
 });
 

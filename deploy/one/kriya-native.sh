@@ -1,12 +1,12 @@
 #!/bin/sh
-# D13 · Kriya Native Manager (Linux + macOS — Zero Docker, Zero Colima)
+# D13 · Kriya Native Manager (Linux + macOS): Kriya One runs straight on this computer, no VM.
 # Manages native Node.js Kriya One instances under ~/Kriya/<name>/:
 #   - Linux: systemd --user service units (kriya-one-<name>.service)
 #   - macOS: launchd LaunchAgent plists (~/Library/LaunchAgents/in.getkriya.one.<name>.plist)
 # Falls back cleanly to PID + log file management when systemd/launchd GUI domain is unavailable.
 #
 # Usage:
-#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|plist|check> [options]
+#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|plist|check|https|funnel> [options]
 #   Options: --name NAME --port PORT --bind ADDR --data DIR --app-root DIR --share SPEC --memory SIZE --tasks-max N --unguarded --no-agents --no-systemd --no-launchd --follow
 set -eu
 
@@ -26,7 +26,7 @@ die() { printf 'kriya-native: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Kriya Native launcher for Linux & macOS (Zero Docker / Zero Colima).
+Kriya Native launcher for Linux & macOS (runs straight on this computer).
 Usage: sh kriya-native.sh <command> [options]
 
 Commands:
@@ -41,6 +41,8 @@ Commands:
   plist        Print the generated macOS launchd LaunchAgent plist (in.getkriya.one.<name>.plist)
   check        Check Node >= 22.6 (24+ recommended), tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
+  https on|off HTTPS for other devices as chosen in Settings → Devices (Tailscale serve; Caddy for a local CA or own domain)
+  funnel on|off  Webhooks through Tailscale Funnel (only /kriya-<name>/hooks goes public)
 
 Options:
   --name NAME        Instance name (default: assistant)
@@ -392,6 +394,9 @@ save_native_env() {
       [ -z "$TASKS_MAX" ] || echo "KRIYA_NATIVE_TASKS_MAX=$TASKS_MAX"
       [ "$UNGUARDED" != 1 ] || echo "KRIYA_NATIVE_GUARD=unguarded"
       [ "$NO_AGENTS" != 1 ] || echo "UPA_NO_AGENTS=1"
+      # The installer's --model-url / --model: the setup's Engine step offers that local model (server/one.ts).
+      [ -z "${KRIYA_ONE_MODEL_URL:-}" ] || echo "KRIYA_ONE_MODEL_URL=$(env_quote "$KRIYA_ONE_MODEL_URL")"
+      [ -z "${KRIYA_ONE_MODEL:-}" ] || echo "KRIYA_ONE_MODEL=$(env_quote "$KRIYA_ONE_MODEL")"
     } >"$ENVFILE.tmp"
   )
   chmod 600 "$ENVFILE.tmp"
@@ -753,6 +758,7 @@ cmd_install() {
   [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ] || die "cannot locate Kriya One app root (pass --app-root DIR)"
   ensure_node
   ensure_node_strip_types
+  ensure_app_deps
   # X11 & X8: tmux and jq are strictly optional in Kriya Native (built-in DirectSessionHost + pure-Node hooks).
   command -v tmux >/dev/null 2>&1 || note "tmux not found on PATH (optional — using built-in Node session host)"
   command -v jq >/dev/null 2>&1 || note "jq not found on PATH (optional — using built-in Node hooks)"
@@ -777,6 +783,99 @@ cmd_install() {
       open_app_window
     fi
   fi
+}
+
+# The app's runtime dependencies (an app unpacked by deploy/one/install.sh has none yet): npm ci, production only.
+ensure_app_deps() {
+  [ ! -d "$APP_ROOT/node_modules" ] || return 0
+  [ -f "$APP_ROOT/package-lock.json" ] || return 0
+  say "Installing Kriya One's dependencies (npm ci)…"
+  (cd "$APP_ROOT" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null) || die "npm ci failed in $APP_ROOT"
+}
+
+# ---------------------------------------------------------------- other devices: Tailscale serve / Funnel, Caddy
+# What Settings → Devices → Open Kriya from other devices chose ($UPA_HOME/.one/https.json, read through
+# server/onereach-cli.ts as this user) is applied here, on this computer, and what was done is reported back the same
+# way. tailscale serve: the panel's HTTPS port is P+10000 and the canvas's P+10100 when free, else the first free pair
+# from 18000; only entries this instance made (recorded in ~/.config/kriya-one/<name>.serve) are ever removed.
+find_tailscale() {
+  if [ -n "${KRIYA_TAILSCALE:-}" ]; then echo "$KRIYA_TAILSCALE"
+  elif command -v tailscale >/dev/null 2>&1; then echo tailscale
+  elif [ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]; then echo /Applications/Tailscale.app/Contents/MacOS/Tailscale
+  else echo tailscale; fi
+}
+reach_cli() { UPA_HOME="$INSTDIR/agent" node "$APP_ROOT/server/onereach-cli.ts" "$@"; }
+js_str() { printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/[\\"]/\\&/g' | cut -c1-300)"; }
+ts_host() {
+  _o=$("$TS" status --self --json 2>/dev/null) || return 0
+  printf '%s' "$_o" | grep -q '"BackendState": *"Running"' || return 0
+  printf '%s' "$_o" | tr -d '\n' | sed -n 's/.*"Self": *{[^}]*"DNSName": *"\([^"]*\)".*/\1/p' | sed 's/\.$//'
+}
+ts_served() { "$TS" serve status --json 2>/dev/null | tr -d ' \n\t\r' | grep -o '[":][0-9]\{1,5\}":{' | tr -cd '0-9\n' | sort -un | tr '\n' ' '; }
+port_busy() { { command -v ss >/dev/null && ss -ltn 2>/dev/null | grep -q "[:.]$1 "; } || { command -v lsof >/dev/null && lsof -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }; }
+cmd_reach() { # cmd_reach https|funnel on|off
+  load_native_env || true
+  ensure_node
+  TS=$(find_tailscale)
+  _rec="${XDG_CONFIG_HOME:-$HOME/.config}/kriya-one/$NAME.serve"
+  _cport=$((PORT + 100))
+  if [ "$1" = funnel ]; then
+    _fport="${KRIYA_FUNNEL_PORT:-10000}" _fpath="/kriya-$NAME/hooks"
+    case "$_fport" in 443|8443|10000) ;; *) die "KRIYA_FUNNEL_PORT: Tailscale Funnel serves only 443, 8443 or 10000" ;; esac
+    if [ "$2" = off ]; then
+      "$TS" funnel --yes --https="$_fport" --set-path="$_fpath" off >/dev/null 2>&1 || true
+      printf 'null' | reach_cli report funnel >/dev/null; say "Webhooks are no longer public through Funnel."; return 0
+    fi
+    _h=$(ts_host); [ -n "$_h" ] || die "Tailscale is not running or not signed in on this computer (tailscale up)"
+    _out=$("$TS" funnel --yes --bg --https="$_fport" --set-path="$_fpath" "http://127.0.0.1:$PORT/hooks" 2>&1) || { printf '{"error":%s}' "$(js_str "$_out")" | reach_cli report funnel >/dev/null; die "tailscale funnel failed: $_out"; }
+    _url="https://$_h"; [ "$_fport" = 443 ] || _url="$_url:$_fport"
+    printf '{"url":%s,"port":%s}' "$(js_str "$_url$_fpath")" "$_fport" | reach_cli report funnel >/dev/null
+    say "Webhooks are public at $_url$_fpath/<automation id>"; return 0
+  fi
+  # KRIYA_HTTPS_MODE (deploy/one/install.sh --https): save that choice first, as Settings would.
+  # tailscale | local[:HOST] | off; domain keeps what Settings saved (its DNS token is entered there only).
+  case "${KRIYA_HTTPS_MODE:-}" in
+    ''|domain) ;;
+    tailscale|off|local) reach_cli set-https "{\"mode\":\"$KRIYA_HTTPS_MODE\"}" >/dev/null || die "couldn't save the HTTPS choice" ;;
+    local:*) reach_cli set-https "{\"mode\":\"local\",\"host\":$(js_str "${KRIYA_HTTPS_MODE#local:}")}" >/dev/null || die "couldn't save the HTTPS choice" ;;
+    *) die "KRIYA_HTTPS_MODE: tailscale, local, local:HOST, domain or off" ;;
+  esac
+  _mode=$(reach_cli plan | sed -n 's/.*"https":{"mode":"\([a-z]*\)".*/\1/p')
+  [ "$2" = on ] || _mode=off
+  # Whatever this instance served before goes first.
+  if [ -f "$_rec" ]; then
+    _old=$(awk -v p="$PORT" '$1 == p { print $2; exit }' "$_rec")
+    [ -z "$_old" ] || for _hp in "$_old" $((_old + 100)); do "$TS" serve --yes --https="$_hp" off >/dev/null 2>&1 || true; done
+    rm -f "$_rec"
+  fi
+  [ ! -f "$INSTDIR/caddy.pid" ] || { kill "$(cat "$INSTDIR/caddy.pid")" 2>/dev/null || true; rm -f "$INSTDIR/caddy.pid"; }
+  case "$_mode" in
+    off) printf 'null' | reach_cli report tailscale >/dev/null; printf 'null' | reach_cli report caddy >/dev/null
+      say "HTTPS for other devices is off: Kriya One is on http://localhost:$PORT only." ;;
+    tailscale)
+      _h=$(ts_host); [ -n "$_h" ] || die "Tailscale is not running or not signed in on this computer (tailscale up)"
+      _taken=" $(ts_served) " _hp=$((PORT + 10000))
+      while case "$_taken" in *" $_hp "*|*" $((_hp + 100)) "*) true ;; *) port_busy "$_hp" || port_busy $((_hp + 100)) ;; esac; do
+        if [ "$_hp" -lt 18000 ]; then _hp=18000; else _hp=$((_hp + 1)); fi
+        [ "$_hp" -le 19899 ] || die "no free HTTPS port pair for tailscale serve"
+      done
+      for _pair in "$_hp:$PORT" "$((_hp + 100)):$_cport"; do
+        _out=$("$TS" serve --yes --bg --https="${_pair%%:*}" "http://127.0.0.1:${_pair#*:}" 2>&1) || { printf '{"error":%s}' "$(js_str "$_out")" | reach_cli report tailscale >/dev/null; die "tailscale serve failed: $_out (turn on MagicDNS and HTTPS once at https://login.tailscale.com/admin/dns)"; }
+      done
+      mkdir -p "$(dirname "$_rec")" && printf '%s %s\n' "$PORT" "$_hp" >"$_rec"
+      printf '{"host":%s,"port":%s}' "$(js_str "$_h")" "$_hp" | reach_cli report tailscale >/dev/null
+      say "Kriya One on your tailnet: https://$_h:$_hp" ;;
+    local|domain)
+      command -v caddy >/dev/null 2>&1 || die "Caddy is needed for this HTTPS choice: install it (https://caddyserver.com/docs/install), then run this again"
+      _cf="$INSTDIR/agent/.one/https/Caddyfile"
+      [ -f "$_cf" ] || die "no Caddyfile yet: save the choice in Settings → Devices → Open Kriya from other devices"
+      XDG_DATA_HOME="$INSTDIR/agent/.one/https/data" XDG_CONFIG_HOME="$INSTDIR/agent/.one/https/config" KRIYA_PANEL="127.0.0.1:$PORT" KRIYA_CANVAS="127.0.0.1:$_cport" \
+        nohup caddy run --config "$_cf" --adapter caddyfile --watch >>"$INSTDIR/logs/caddy.log" 2>&1 &
+      echo $! >"$INSTDIR/caddy.pid"
+      printf '{"ok":true,"native":true}' | reach_cli report caddy >/dev/null
+      say "Caddy serves Kriya One over HTTPS (its log: $INSTDIR/logs/caddy.log)." ;;
+    *) die "unknown HTTPS choice: $_mode" ;;
+  esac
 }
 
 cmd_uninstall() {
@@ -815,6 +914,7 @@ main() {
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
     install|start|open|stop|restart|status|logs|uninstall|unit|plist|check) ;;
+    https|funnel) REACH_ARG="${1:-}"; [ "$REACH_ARG" = on ] || [ "$REACH_ARG" = off ] || die "$CMD on|off"; shift ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
 
@@ -876,6 +976,7 @@ main() {
     unit) cmd_unit ;;
     plist) cmd_plist ;;
     check) cmd_check ;;
+    https|funnel) cmd_reach "$CMD" "$REACH_ARG" ;;
   esac
 }
 

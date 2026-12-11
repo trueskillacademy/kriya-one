@@ -424,8 +424,8 @@ async function main() {
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `engines-open-source-${theme}.webp`));
     }
     ws.close();
-    // 0.4.12: Settings → Security & logins: the Command jail card (on where the server finds a working kriya-jail:
-    // KRIYA_JAIL=on KRIYA_JAIL_BIN=<a built jail/>) and Secrets with "Commands may use this", light and dark.
+    // Settings → Security & logins: the Protection card (the native OS guard's status) and Secrets with "Commands may
+    // use this", light and dark.
     const putSecret = async (name, value) => {
       const r = await fetch(`${BASE}/api/one/secrets`, { method: 'PUT', headers: { cookie, 'x-upa-panel': await panelToken(), 'content-type': 'application/json' }, body: JSON.stringify({ name, value }) });
       if (!r.ok) throw new Error(`PUT /api/one/secrets ${name}: ${r.status} ${await r.text()}`);

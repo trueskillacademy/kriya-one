@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { tmpDir } from './harness.ts';
 
-// code_run / code_state (VSC2, server/vscode.ts, server/vscodecmds.ts, docker/vscode/kriya-control): the denylist and
+// code_run / code_state (VSC2, server/vscode.ts, server/vscodecmds.ts, tools/vscode/kriya-control): the denylist and
 // the terminal-typing setting, the file arguments (only folders the assistant may see), the bridge protocol (one
 // window, the newest with the folder open; a command nobody took is never delivered late), VS Code not on the canvas
 // (said plainly, or opened again when closed), the audit log, the verbs' short descriptions and the tool notes.

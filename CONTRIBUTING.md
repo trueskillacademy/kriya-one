@@ -1,7 +1,7 @@
 # Contributing to Kriya One
 
 Thank you for helping. Kriya One is a Node 24 TypeScript server (run directly with `node file.ts`: type stripping, no
-build step), a plain-JavaScript web panel, a small Go program (Kriya Host) and a container image. Keep the runtime
+build step), a plain-JavaScript web panel, small Go programs (Kriya Host, the Windows guard) and native installers. Keep the runtime
 dependencies small: four npm packages today (`@modelcontextprotocol/sdk`, `marked`, `playwright-core`, `zod`), no
 native modules.
 
@@ -64,7 +64,7 @@ npm ci                     # Node 24+
 npm run lint               # tsc, node --check, the panel's own rules, shellcheck
 npm test                   # unit, browser and tool tests (needs tmux; Chromium for the browser tests)
 KRIYA_MODE=one UPA_HOME=/tmp/kriya-dev node server/main.ts   # a dev server on http://127.0.0.1:7800/setup
-docker/build-one.sh        # the image: kriya-agent:one-base, then kriya-one:local
+sh deploy/one/install.sh --name dev --port 8850   # this checkout installed as a native user service (nothing downloaded)
 ```
 
 Chromium for the browser tests: `CHROMIUM_PATH`, else the newest Playwright Chromium in `~/.cache/ms-playwright`
@@ -74,7 +74,7 @@ uses the `golang` image through Docker when there is no local Go).
 ## Layout
 
 ```
-server/            the Kriya One server (runs in the container as user upa; sessions run as user agent)
+server/            the Kriya One server (runs natively as the user; sessions run in the native OS guard)
 server/hosts/      Kriya Host's server side: joining machines, their connections, host workers and task jobs on them
 web/               the panel (plain JS + CSS); web/app/ its feature modules, web/one/ the setup and Settings pages,
                    web/help/ the in-app help, web/kit/ the UI kit, web/vendor/ and web/pdfview/ bundled libraries
@@ -82,12 +82,11 @@ host/              Kriya Host, the Go program a computer runs to join (host/buil
 tools/<slug>/      the built-in tools: manifest.json + an optional MCP server (mcp.mjs) + an optional app
 templates/         the bundled skills and the instructions templates
 brands/            kriya (the product theme) and neutral (the fallback)
-bin/               upa (the CLI inside the container), upa-hook and host-worker-hook (Claude Code hooks)
-docker/            agent.Dockerfile (the base), one.Dockerfile (Kriya One), entrypoint, upa-firewall, upa-install
-deploy/one/        the installers (install.sh, install.ps1), reach.sh (HTTPS for other devices), compose.yaml
+bin/               upa (the sessions' CLI), upa-hook and host-worker-hook (Claude Code hooks), kriya-native-shell.mjs
+deploy/one/        the installers (install.sh, install.ps1) and the service managers (kriya-native.sh, kriya-native.ps1)
 npm/               the npx launchers for Kriya Host and Kriya Clicker
-scripts/           the test runner, coverage, lint, ci:local
-test/              the server and panel tests (test/e2e/: against a real image, run by hand)
+scripts/           the test runner, coverage, lint, ci:local, the release
+test/              the server and panel tests
 docs/              the user and design documentation
 ```
 
@@ -106,9 +105,8 @@ whole picture.
 | `npm run test:changed` | only the files the branch's changes reach |
 | `npm run test:failed` | only the files that failed last time |
 | `npm run coverage` | the same run under V8 coverage, one report (`coverage/index.html`; [docs/COVERAGE.md](docs/COVERAGE.md)) |
-| `npm run ci:local` | the gate before a pull request: lint, Go (vet, build for 6 targets, test), the Modern Web Guidance scan, the whole suite under coverage with the coverage floor |
-| `npm run ci:local -- --security` | adds the advisory vulnerability scan (OSV-Scanner, npm audit, govulncheck; Trivy with `--security-image <image>`): never fails the run (docs/SECURITY-SUPPLY-CHAIN.md) |
-| `npm run test:image`, `node --test test/e2e/kriya-one.test.ts` | against a built image (Docker) |
+| `npm run ci:local` | the gate before a pull request: lint (with the native copy lint, `scripts/lint-native-copy.mjs`), Go (vet, build for 6 targets, `host/cmd/kriya-win-guard`, test), the Modern Web Guidance scan, the whole suite under coverage with the coverage floor |
+| `npm run ci:local -- --security` | adds the advisory vulnerability scan (OSV-Scanner, npm audit, govulncheck): never fails the run (docs/SECURITY-SUPPLY-CHAIN.md) |
 
 **Where tests go:** server code → `test/<module>.test.ts`; a tool → `tools/<slug>/test/*-test.mjs`; anything that
 drives Chromium → a `*-browser.test.ts` name. Known environment-dependent failures are listed in

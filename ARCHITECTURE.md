@@ -1,6 +1,6 @@
 # Kriya One: architecture
 
-Kriya One is one assistant in one container. A local Node server runs a long-lived **master** session on the
+Kriya One is one assistant running natively on this computer (Linux, macOS, Windows) as a user service. A local Node server runs a long-lived **master** session on the
 user's chosen engine (Claude Code, Codex, Antigravity, or Claude Code on a local model). The user talks to it in a
 web panel: **chat on the left, canvas on the right**. Heavy work goes to **worker** sessions; work on other computers
 goes to **host workers** on machines joined with **Kriya Host**. Everything the server keeps is plain JSON and
@@ -22,7 +22,7 @@ Markdown files in one data folder: no database server, no account system.
  │ onehosts.ts  Kriya Host machines → server/hosts/ (join, connections, host workers, task jobs)         │
  │ voice*.ts    speech services and the phone's voice session   onevault.ts / onework.ts  vault, board   │
  └──────┬───────────────────────────────────────────┬──────────────────────────────────────────────────┘
-        │ tmux (sessions run as user `agent`)          │ outward WebSocket from each joined machine
+        │ tmux (sessions in the native OS guard)       │ outward WebSocket from each joined machine
  ┌──────▼─────────────┐  MCP: upa + tools  ┌──────────▼───────────┐       ┌────────────────────────────┐
  │ master session     │◀──────────────────▶│ worker sessions × N  │       │ Kriya Host (host/, Go) on   │
  │ (engine of choice) │                    │ (engine per worker)  │       │ another computer: jobs,     │
@@ -30,19 +30,24 @@ Markdown files in one data folder: no database server, no account system.
                                                                           └────────────────────────────┘
 ```
 
-## The container
+## On this computer
 
-`docker/agent.Dockerfile` is the base (Ubuntu, Node 24, tmux, Chromium through Playwright, Claude Code, uv, the
-fonts); `docker/one.Dockerfile` adds Codex, the Antigravity CLI, the Modern Web Guidance skill, Graphviz and
-poppler-utils, and builds the kriya-host binaries for every OS. `KRIYA_MODE=one` is set in the image. The panel
-listens on 7800 and its canvas origin on 7900 (published as 8810 and 8910). Volumes: `/agent` (the assistant's data),
-`/home/agent` (the engines' sign-ins and installed tools), `/shared` (files shared with the user).
+`deploy/one/install.sh` (Linux, macOS) and `deploy/one/install.ps1` (Windows) read the release manifest
+(`latest.json`), download the app, check its SHA-256, unpack it into `~/Kriya/app/<version>` and hand over to
+`deploy/one/kriya-native.sh` / `kriya-native.ps1`, which install Node.js when needed and run the server as a user
+service (systemd `--user`, a launchd LaunchAgent, a scheduled task). `KRIYA_RUNTIME=native` and `KRIYA_MODE=one` are
+in the instance's `kriya-one.env`. The panel listens on 8810 and its canvas origin on 8910 (port + 100), on
+`127.0.0.1`. Data: `~/Kriya/<name>/agent` (`$UPA_HOME`, the assistant's data), `~/Kriya/<name>/shared` (files shared
+with the user). Updates: `server/nativeupdater.ts` (download, SHA-256 check, swap, keep the previous one for rollback).
 
-The server runs as user `upa`; the sessions, their tools and the apps they write run as user `agent`
-(`safeenv.ts`, `docker/entrypoint`), so they can't read the server's secrets (the panel password key, the vault key).
-`docker/upa-firewall` closes the host and the LAN to the sessions except the addresses the user's services need.
+The server and the sessions run as the same OS user, so the sessions are held by the native guard: the engines and
+every command they run go through the OS sandbox (`nativeguard.ts`: Bubblewrap + seccomp on Linux, Seatbelt on
+macOS, a Job Object and a restricted token on Windows; `engineguard.ts` for every engine), commands reach the web
+through `egressproxy.ts` (no cloud metadata, no LAN), Claude Code's file tools get `claudeDenyRules` (`jail.ts`), and
+the vault key is in the OS keychain (`keychain.ts`). So the sessions can't read the server's secrets (the panel
+password key, the vault key). [docs/kriya-one/COMMAND-JAIL.md](docs/kriya-one/COMMAND-JAIL.md).
 
-## Data folder (`/agent`, `$UPA_HOME`)
+## Data folder (`$UPA_HOME`)
 
 ```
 master/          the master's working folder: CLAUDE.md (regenerated), memory/
@@ -59,7 +64,7 @@ state/           state.json, chat.jsonl, sessions/, logs/
 - **Engines** ([docs/HARNESSES.md](docs/HARNESSES.md)): Claude Code is driven interactively in tmux (paste the
   prompt, the Stop hook ends the turn, the status line gives cost and context); Codex and Antigravity run one
   non-interactive turn at a time; `local` is Claude Code pointed at a local model server. Each engine signs in with
-  the user's own account inside the container (`enginelogin.ts`, `claudelogin.ts`).
+  the user's own account on this computer (`enginelogin.ts`, `claudelogin.ts`).
 - **Canvas** (`canvas.ts`, `canvasorigin.ts`): pages and tool apps load from a second origin (port + 100), so a page
   can't reach the panel; approvals attach to canvas items, and outward actions must present an approved approval.
 - **Tools** (`tools.ts`, `toolguard.ts`): a folder with `manifest.json`, an MCP server and an app. The built-in ones

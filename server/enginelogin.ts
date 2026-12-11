@@ -7,7 +7,7 @@ import * as claudeLogin from './claudelogin.ts';
 import * as cli from './engineinstall.ts';
 import { CODEX_VERSION } from './codexproto.ts';
 import { config, paths } from './config.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { scrubbedEnv } from './safeenv.ts';
 
 // Kriya One's engines (server/one.ts, "Choose your agent engine"): the sign-in of each harness the master can run on,
 // inside the container, each with its CLI's own login, the agent-side twin of the launchpad's Settings → Providers
@@ -78,7 +78,7 @@ export function codexSignedIn(): boolean {
 }
 
 /**
- * Can this engine run on this machine? The CLI is in the image for both architectures (docker/one.Dockerfile); a
+ * Can this engine run on this machine? A
  * bare name not on PATH is installed on first use, which only agy can't do off x86_64 and arm64.
  */
 export function available(e: EngineId, arch = process.arch): { ok: boolean; why?: string } {
@@ -90,7 +90,7 @@ export function available(e: EngineId, arch = process.arch): { ok: boolean; why?
 
 function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<{ code: number; out: string }> {
   const resolved = (cli.CLIS as readonly string[]).includes(file) ? (cli.resolveBin(file as cli.CliId) ?? file) : file;
-  const c = asSessionUser(resolved, args, { ...sessionEnv(), ...(opts.env ?? {}) });
+  const c = { file: resolved, args: args, env: { ...sessionEnv(), ...(opts.env ?? {}) } };
   return new Promise((resolve) => {
     const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(c.file);
     const execTarget = isWinCmd ? process.env.ComSpec || 'cmd.exe' : c.file;

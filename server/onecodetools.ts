@@ -11,12 +11,12 @@ import { config, paths, splitPathList } from './config.ts';
 import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { isNative } from './runtime.ts';
-import { asSessionUser, hardenedGitArgs } from './safeenv.ts';
+import { hardenedGitArgs } from './safeenv.ts';
 import { beforeStartCheck } from './toolguard.ts';
 import { loadTools, setOptIn } from './tools.ts';
 
 // Kriya One: code tools (item 3, docs/kriya-one/CODE-TOOLS.md), each a setting in Settings → Code & files.
-// - Graphviz: in the image (docker/one.Dockerfile); the setting only says whether the master's CLAUDE.md tells it to
+// - Graphviz: the system's `dot`, when installed; the setting only says whether the master's CLAUDE.md tells it to
 //   draw diagrams with `dot`.
 // - gortex (https://github.com/zzet/gortex, Apache-2.0): a code knowledge graph as an MCP server. Downloaded only when
 //   turned on: the release pinned below, its sha256 checked, unpacked to $UPA_HOME/opt/gortex/<version>/gortex. Then a
@@ -396,10 +396,10 @@ function gxEnv(home = gortexHome()): Record<string, string> {
   };
 }
 
-/** Run gortex as the sessions' user (asSessionUser), so the daemon and its files are theirs. `home`: the shadow's. */
+/** Run gortex (the same OS user as the sessions natively), so the daemon and its files are theirs. `home`: the shadow's. */
 export async function gx(args: string[], timeout = 60_000, home = gortexHome()) {
   ensureHome(home);
-  const c = asSessionUser(gortexBin(), args, gxEnv(home));
+  const c = { file: gortexBin(), args: args, env: gxEnv(home) };
   return run(c.file, c.args, { env: c.env, timeout, cwd: home });
 }
 
@@ -414,16 +414,16 @@ function ensureHome(home = gortexHome()) {
  * git in a repository of the sessions' user, as them (SEC-PATH: its config is theirs, and git runs what it names:
  * core.fsmonitor on an ls-files, …). Nothing of the server's environment but the basics.
  */
-const gitAsUser = (args: string[]) => asSessionUser('git', [...hardenedGitArgs(), ...args], { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/tmp', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
+const gitAsUser = (args: string[]) => ({ file: 'git', args: [...hardenedGitArgs(), ...args], env: { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/tmp', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' } });
 /** A small script run as the sessions' user (their files: gortex's store, the repos). */
 const asUser = (script: string, ...args: string[]) => {
-  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  const c = { file: 'sh', args: ['-c', script, 'sh', ...args], env: { PATH: process.env.PATH || '/usr/bin:/bin' } };
   return run(c.file, c.args, { env: c.env, timeout: 30 * 60_000 });
 };
 /** A consistent copy of a live SQLite store (its WAL included), in a child process as the sessions' user. */
 const COPY_DB_JS = `const fs=require('node:fs'),p=require('node:path');const{DatabaseSync}=require('node:sqlite');const[src,dst]=process.argv.slice(1);fs.mkdirSync(p.dirname(dst),{recursive:true});fs.rmSync(dst,{force:true});const d=new DatabaseSync(src,{readOnly:true});d.exec("VACUUM INTO '"+dst.replace(/'/g,"''")+"'");d.close()`;
 async function copyDb(src: string, dst: string) {
-  const c = asSessionUser(process.execPath, ['--no-warnings', '-e', COPY_DB_JS, src, dst], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  const c = { file: process.execPath, args: ['--no-warnings', '-e', COPY_DB_JS, src, dst], env: { PATH: process.env.PATH || '/usr/bin:/bin' } };
   const r = await run(c.file, c.args, { env: c.env, timeout: 30 * 60_000 });
   if (r.code !== 0) throw new CodeToolsError(`copying gortex's store failed: ${(r.err || r.out).trim().slice(0, 200)}`, 502);
 }
@@ -529,12 +529,12 @@ export function clearStalePid(home = gortexHome(), procDir = '/proc'): boolean {
     for (const f of files) fs.rmSync(f, { force: true });
   } catch {
     // The sessions' user made them (gortex runs as that user): it removes them (a child process, not waited on here).
-    const c = asSessionUser('rm', ['-f', ...files], { PATH: process.env.PATH || '/usr/bin:/bin' });
+    const c = { file: 'rm', args: ['-f', ...files], env: { PATH: process.env.PATH || '/usr/bin:/bin' } };
     void run(c.file, c.args, { env: c.env, timeout: 15_000 });
   }
   // After Kriya's own `daemon stop` (an embedding setting, a swap) the pid is the daemon it just stopped: not news.
   if (stoppedPids.has(pid)) console.log(`codetools: gortex: removed the daemon.pid of the daemon Kriya stopped (pid ${pid})`);
-  else console.log(`codetools: gortex: removed a stale daemon.pid (pid ${pid} is not gortex here: the container was recreated)`);
+  else console.log(`codetools: gortex: removed a stale daemon.pid (pid ${pid} is not gortex here: Kriya was restarted)`);
   return true;
 }
 
@@ -663,7 +663,7 @@ async function memAvailable(): Promise<number | null> {
 
 /** As the sessions' user (the daemon is theirs): SIGKILL, and the OOM score that makes the kernel pick gortex first. */
 const asAgent = (script: string, ...args: string[]) => {
-  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  const c = { file: 'sh', args: ['-c', script, 'sh', ...args], env: { PATH: process.env.PATH || '/usr/bin:/bin' } };
   return run(c.file, c.args, { env: c.env, timeout: 10_000 });
 };
 const killPid = (pid: number) => asAgent('kill -9 "$1"', String(pid));
@@ -1390,7 +1390,7 @@ async function previewRepos(v: unknown): Promise<{ title: string; details: strin
       f.vendored.length ? `Left out as vendored or large (.gortexignore): ${f.vendored.slice(0, 8).map((x) => `${x.path} (${x.why})`).join(', ')}${f.vendored.length > 8 ? `, and ${f.vendored.length - 8} more` : ''}.` : 'Nothing left out as vendored or large.',
     );
   }
-  lines.push('gortex indexes it in this container, in the background; the assistant and workers in it (and its worktrees) get the code-graph tools.');
+  lines.push('gortex indexes it on this computer, in the background; the assistant and workers in it (and its worktrees) get the code-graph tools.');
   return { title: `Code graph: ${names.join(', ')}`, details: lines.join('\n') };
 }
 
@@ -1534,7 +1534,7 @@ export async function savings(): Promise<Savings> {
 async function savingsNow(): Promise<Savings> {
   const db = path.join(gortexHome(), '.gortex', 'sidecar.sqlite');
   const ledger = () => {
-    const c = asSessionUser(process.execPath, ['--no-warnings', '-e', LEDGER_JS, db], { PATH: process.env.PATH || '/usr/bin:/bin' });
+    const c = { file: process.execPath, args: ['--no-warnings', '-e', LEDGER_JS, db], env: { PATH: process.env.PATH || '/usr/bin:/bin' } };
     return run(c.file, c.args, { env: c.env, timeout: 15_000 });
   };
   const [totals, rows] = await Promise.all([gx(['savings', '--json'], 15_000), fs.existsSync(db) ? ledger() : Promise.resolve({ code: 0, out: '[]', err: '' })]);

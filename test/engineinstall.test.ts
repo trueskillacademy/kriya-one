@@ -29,7 +29,7 @@ const offline = (async () => {
 }) as unknown as typeof fetch;
 Object.assign(ei._test, { fetcher: online, retryMs: 10, tries: 2 });
 
-test('installs inside Kriya One container and Kriya Native by default, honoring UPA_ENGINE_INSTALL=0|1', () => {
+test('installs in Kriya Native by default, honoring UPA_ENGINE_INSTALL=0|1 (no container case any more)', () => {
   const keepInstall = process.env.UPA_ENGINE_INSTALL;
   const keepRuntime = process.env.KRIYA_RUNTIME;
   try {
@@ -38,7 +38,7 @@ test('installs inside Kriya One container and Kriya Native by default, honoring 
     process.env.KRIYA_ONE_CONTAINER = '';
     assert.equal(ei.enabled(), false);
     process.env.KRIYA_ONE_CONTAINER = '1';
-    assert.equal(ei.enabled(), true);
+    assert.equal(ei.enabled(), false, 'KRIYA_ONE_CONTAINER means nothing now');
     process.env.KRIYA_ONE_CONTAINER = '';
     process.env.KRIYA_RUNTIME = 'native';
     assert.equal(ei.enabled(), true, 'KRIYA_RUNTIME=native enables auto-install by default');
@@ -172,8 +172,9 @@ test('a configured path outside the home volume is not installed over', async ()
   }
 });
 
-test('searchPath, resolveBin, resolveNpmBin, and asSessionUser handle macOS, Linux, and Windows native paths', async () => {
-  const { asSessionUser, sessionPath } = await import('../server/safeenv.ts');
+test('searchPath, resolveBin, resolveNpmBin and sessionPath handle macOS, Linux, and Windows native paths', async () => {
+  const safeenv = await import('../server/safeenv.ts');
+  const { sessionPath } = safeenv;
 
   // POSIX searchPath includes user CLI dirs, Homebrew, /usr/local/bin, and node execPath dir
   const macDirs = ei.searchPath('darwin', { HOME: '/Users/alice', PATH: '/usr/bin:/bin', KRIYA_RUNTIME: 'native' }, '/Applications/Kriya One.app/Contents/Resources/node/bin/node');
@@ -228,17 +229,8 @@ test('searchPath, resolveBin, resolveNpmBin, and asSessionUser handle macOS, Lin
   assert.ok(macSession.includes('/Users/alice/.claude/local'));
   assert.ok(macSession.includes('/opt/homebrew/bin'));
 
-  // Native mode never invokes sudo via asSessionUser even if UPA_SESSION_USER is set
-  const keepRuntime = process.env.KRIYA_RUNTIME;
-  try {
-    process.env.KRIYA_RUNTIME = 'native';
-    const c = asSessionUser('npm', ['--version'], { PATH: '/usr/bin' }, 'some-other-user');
-    assert.equal(c.file, 'npm');
-    assert.deepEqual(c.args, ['--version']);
-  } finally {
-    if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
-    else process.env.KRIYA_RUNTIME = keepRuntime;
-  }
+  // Native only (Workstream 4): no sudo to another session user is left.
+  assert.ok(!('asSessionUser' in safeenv));
 });
 
 test('agyproto.installLines handles Darwin/arm64 + shasum -a 512 AND Linux/arm64 + sha512sum from AGY_HOST_DOWNLOADS', async () => {

@@ -188,7 +188,7 @@ test('GET /api/devterm: the owner sees it on (default), warning not yet seen; no
   assert.equal(r.status, 200);
   assert.equal(r.body.enabled, true, 'on by default for the owner');
   assert.equal(r.body.acknowledged, false, 'the warning is shown the first time');
-  assert.equal(typeof r.body.docker, 'boolean', 'says whether a Docker socket is in the container');
+  assert.ok(!('docker' in r.body), 'no Docker socket report: Kriya runs on this computer');
   assert.equal((await api('/api/devterm', undefined, { auth: false })).status, 401, 'signed out');
   // The panel's state says whether the ⋯ menu shows Terminal (web/app/canvas.js).
   const s = await api('/api/state');

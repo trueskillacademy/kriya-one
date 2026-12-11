@@ -1,6 +1,6 @@
 # Kriya One: models and services
 
-Kriya One (one assistant in one container) keeps its own registry of the services it talks to besides
+Kriya One (one assistant on this computer) keeps its own registry of the services it talks to besides
 its engine: speech-to-text (ASR), text-to-speech (TTS), local models (llm), embeddings, image generation, vision,
 video and anything else. Settings → **Models & services**; the assistant can add and change them itself, with the
 user's approval where it matters (item 8).
@@ -50,8 +50,8 @@ An asr entry has `protocol`: `kriya` (Kriya's `POST /v1/transcribe`, the default
 Kriya speech servers) or `openai` (OpenAI's `POST /v1/audio/transcriptions`: faster-whisper-server, speaches, vLLM
 audio models, Groq, OpenAI, Fluid Speech Pro, Rumble), and an optional `language` hint (`en`, `hi`, `en-IN`). Settings →
 Models & services → Add has a Protocol select (Detect automatically / Kriya / OpenAI-compatible) and a Model field
-for speech-to-text, and each asr row a Protocol select; `kriya-one services add ADDR --protocol kriya|openai|auto
---model M --language L`; the assistant's `service_add` takes `protocol` and `language`. Every take (voice.ts, dictate.ts,
+for speech-to-text, and each asr row a Protocol select; `node server/onecli-run.ts services add ADDR --protocol
+kriya|openai|auto --model M --language L`; the assistant's `service_add` takes `protocol` and `language`. Every take (voice.ts, dictate.ts,
 Settings → Voice's Test) goes through `server/asrclient.ts`, which maps Kriya's form to OpenAI's: `file`, `model` (a
 language code in `model` goes as `language` instead), `language` (ISO-639-1: `en-IN` → `en`), `prompt` (the vocabulary's
 terms, about 600 characters), `response_format=json`; the answer's `text` (json, verbose_json or a text/plain body) comes
@@ -74,7 +74,7 @@ closed then). A service the container's boot firewall still closes says so ("…
 ### The browser fallback (0.4.7, U11)
 
 With voice on **Voice servers** and Settings → Voice & speech → Voice → **When a voice server is down, use this
-browser's voice** on (the default; `voice.fallback` in settings_change, `kriya-one voice --fallback on|off`,
+browser's voice** on (the default; `voice.fallback` in settings_change, `node server/onecli-run.ts voice --fallback on|off`,
 `one.json` `voiceFallback: false` when off), `/api/voice/status` carries `fallback: {browser, keywords, revisions,
 mirror, names: {asr, tts}, down: {asr, tts}}`: the "In this browser" models and the servers' names (label and
 host:port, this machine's as localhost). The panel (web/browservoice.js `here()`, web/voice.js) hears a take, or speaks
@@ -114,16 +114,14 @@ is the entry's `voice` / `model`; the default TTS's voice is `config.ttsVoice`.
 
 ## From the command line (0.4.7)
 
-`kriya-one services list|add|test|default|remove` and `kriya-one voice` (deploy/one/install.sh) run
-`docker exec -u upa <container> node /opt/upa/server/onecli-run.ts …`, which asks the running server over a Unix socket
-(server/onecli.ts): `/run/kriya-one-cli.sock` in the container (`/run` is upa's, 0700), `$UPA_HOME/.one/cli.sock`
-elsewhere, `KRIYA_ONE_CLI_SOCK` to choose, `KRIYA_ONE_CLI=0` for none. The socket is 0600 and its folder the server's
-alone, so the Claude sessions (user `agent`) can't use it; that is its only check (no cookie or panel token). The
-server answers with the routes above (`oneservices.route`, as Settings calls them), `POST /api/one/voice` (`{mode, asr?,
-tts?}` by id: one.ts `setVoice`, logged "(the kriya-one command)") and `POST /api/one/voice/fallback` (`{on}`), each
-with the state after it (`GET /cli/state`: the voice, the firewall's host ports and LAN addresses the services in use
-need, what the container started with, `restart`). The command exits 3 when a restart is needed; install.sh then
-offers it (`docker restart`: the entrypoint reads the new firewall.json), as Settings → Restart does.
+`node server/onecli-run.ts services list|add|test|default|remove|show` and `node server/onecli-run.ts voice`, run on
+this computer with the app's Node.js (from `~/Kriya/app/current`, with the instance's `UPA_HOME`), ask the running
+server over a local socket (server/onecli.ts): `$UPA_HOME/.one/cli.sock` (a named pipe on Windows),
+`KRIYA_ONE_CLI_SOCK` to choose, `KRIYA_ONE_CLI=0` for none. The socket is 0600 in the server's own folder, which the
+native guard hides from the assistant's commands; that is its only check (no cookie or panel token). The server answers
+with the routes above (`oneservices.route`, as Settings calls them), `POST /api/one/voice` (`{mode, asr?, tts?}` by
+id: one.ts `setVoice`) and `POST /api/one/voice/fallback` (`{on}`), each with the state after it (`GET /cli/state`).
+A token goes in on stdin only (`--token-stdin`). Exit codes: 0 done, 1 refused or failed, 2 a usage mistake.
 
 ## Settings Kriya changes itself (item 8)
 
@@ -135,7 +133,7 @@ its settings `{key, category, title, shape, approval, get, set?}` at import. The
 |---|---|
 | `settings_list({category?})` | every registered setting with its value (never a secret; a gone one is left out) |
 | `settings_change({key, value, reason, approval_id?})` | `approval: 'none'` applies at once; `'ask'` creates an approval card (old → new, why) and applies by itself when the user approves; the second call with `approval_id` gives the result. `restart: true` → the agent tells the user and asks before `restart_kriya` |
-| `restart_kriya({reason})` | always an approval; only the container restarts itself |
+| `restart_kriya({reason})` | always an approval; Kriya One restarts itself |
 | `service_add({url, kind?, label?, model?, voice?, make_default?})` | probes, then asks (Kriya will send data there) unless the user typed that address in Settings within the hour; a 401/403 → "add its token in Settings → Models & services" |
 | `service_list()`, `service_test({id})` | |
 | `service_remove({id})` | asks |

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export type KriyaRuntime = 'container' | 'native';
 
-/** Explicit runtime mode: 'native' (zero-Docker host execution) or 'container' (Docker/Colima). */
+/** Explicit runtime mode: 'native' (an installed Kriya One) or 'container', the historical name of a plain source-checkout run (npm start, tests). */
 export function resolveRuntime(env: NodeJS.ProcessEnv = process.env): KriyaRuntime {
   return env.KRIYA_RUNTIME === 'native' ? 'native' : 'container';
 }
@@ -14,11 +14,6 @@ export function resolveRuntime(env: NodeJS.ProcessEnv = process.env): KriyaRunti
 /** True when running in Kriya Native mode (KRIYA_RUNTIME=native). */
 export function isNative(env: NodeJS.ProcessEnv = process.env): boolean {
   return resolveRuntime(env) === 'native';
-}
-
-/** True when running inside the Kriya One container (never true when KRIYA_RUNTIME=native). */
-export function isContainer(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1';
 }
 
 /** Resolve the user's home directory across POSIX and Windows. */

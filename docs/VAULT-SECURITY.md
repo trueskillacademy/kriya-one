@@ -69,45 +69,44 @@ the user (messages, names), not passwords.
   code (never the secret, never for a check). Otherwise the agent hands the browser to the user
   (docs/BROWSER-HANDOFF.md).
 
-## Kriya One: the key apart (0.4.12)
+## Kriya One: the key in the OS keychain
 
-In Kriya One the vault is `data/.one/vault.json` and its key `data/.one/vault.key` (uid 990, 0600): the assistant's
-sessions and every command they run can't read either (the command jail hides `.one` too, docs/kriya-one/COMMAND-JAIL.md),
-but a copy or backup of the data folder carries both. `install.sh --vault-key-dir DIR` (or `KRIYA_ONE_VAULT_KEY_FILE`
-pointing into a mounted folder or a Docker secret) keeps the key elsewhere: on the next start the server copies an
-existing key there (never over a key that is already there), reads it back and only then removes `.one/vault.key`;
-a matching key already there (a Docker secret you made from it) removes the old copy too; a different one is used and
-the old one left as it is, with a line in the log. Upgrades from 0.4.11 without the option change nothing.
+In Kriya One the vault is `~/Kriya/<name>/agent/.one/vault.json`, and its key is in the OS keychain
+(`server/keychain.ts`): the macOS login Keychain, Windows DPAPI (a blob only this Windows account can open), or the
+Linux Secret Service (GNOME Keyring / KWallet); a headless Linux box without a session keyring keeps a 0600 file and
+Settings → Security says so. The assistant's sessions and every command they run can't read `.one` or reach the
+keychain (the native guard hides both: docs/kriya-one/COMMAND-JAIL.md), and a copy or backup of the data folder alone
+can't open the vault. A key from an older install's `.one/vault.key` is moved into the keychain once (stored, read
+back, compared, only then deleted). `KRIYA_ONE_VAULT_KEY_FILE` points at a key file of your own instead; it wins over
+the keychain.
 
 ## What it does not protect against (residual risk)
 
-**Since 0.4.12 the browser is not the session's.** Chromium runs as its own user, `kriya-browser`, with
-`--remote-debugging-pipe`: it has no debugging port at all. Its profile (cookies, logins, storage) belongs to
-`kriya-browser`, mode 0700. One small broker (`tools/web-browser/lib/browserd.mjs`, also `kriya-browser`) holds the
-pipe and serves the tool and the agent server on a socket in `/var/lib/kriya-browser`, which the session user can't
-write to. That closes the two holes 0.4.11 had:
+**The browser is not the session's.** Chromium runs with `--remote-debugging-pipe`: it has no debugging port at all.
+One small broker (`tools/web-browser/lib/browserd.mjs`) holds the pipe and serves the tool and the agent server on a
+socket in its own folder. In Kriya One the native guard hides the browser profile (cookies, logins, storage) and the
+broker's folder from every command a session runs. That closes the two holes 0.4.11 had:
 
 - **Reading a filled field back.** A command the session runs can't attach to a port, because there isn't one. It
-  can't read the profile's files either. The 0.4.12 command jail hides the broker's socket from every command a
-  session runs (SEC1). Through the tool's verbs, a session never sees a vault-filled or password field's value.
-- **A fake browser endpoint.** The agent server finds the browser at the broker's socket. Its folder is
-  `kriya-browser`'s, so the session user can't put a fake browser there to report a matching site.
+  can't read the profile's files either: the native guard hides them and the broker's socket from every command a
+  session runs. Through the tool's verbs, a session never sees a vault-filled or password field's value.
+- **A fake browser endpoint.** The agent server finds the browser at the broker's socket. Its folder is hidden from
+  the session's commands, so they can't put a fake browser there to report a matching site.
 
 The broker also refuses, to every client: dumping cookies (`Network.getAllCookies`, `Network.getCookies`,
 `Storage.getCookies` of the profile), opening `file:`, `chrome:`, `devtools:` or `view-source:` pages, downloading
 into a folder other than its own transfer folder, and uploading the browser's own files. It copies each upload into
 a folder only it can read before Chromium sees it, so a link swapped in later can't point at the profile.
-`tools/web-browser/test/isolation.container.sh` proves each of these in a real container.
+`tools/web-browser/test/browserd-test.mjs` checks these refusals.
 
 What remains:
-- **Code running as `agent` outside the jail** (the engines themselves, the tool's MCP servers) can reach the
-  broker's socket. Anything that reaches it can drive the browser and run scripts in its pages, as the tool does.
-  So it can still read a field it filled, just not dump the profile. The jail keeps the commands a session runs
+- **Code outside the command guard** (the engines themselves, the tool's MCP servers) can reach the broker's
+  socket. Anything that reaches it can drive the browser and run scripts in its pages, as the tool does.
+  So it can still read a field it filled, just not dump the profile. The guard keeps the commands a session runs
   away from the socket. Approving "Use <entry>" still means handing the assistant that login for the rest of the
   conversation: approve only when you asked for the task.
-- **A data folder that doesn't keep file owners** (Docker Desktop's file sharing on a Mac or Windows). There
-  `kriya-browser` can't own the profile, so Chromium runs as `agent`, still over the pipe with no port, and the
-  jail is the only guard (`docker/browser-user` says so in the container log).
+- **Everything runs as one OS user.** Natively, programs you run yourself outside Kriya One can read the profile and
+  reach the socket like any of your files; the guard protects against the assistant's commands, not against you.
 
 Also: a backup of the data folder (`backup.sh`) contains both `vault.json` and `vault.key`. Keep backups as private as
 the machine (INSTALL.md § Backup), or set `LP_VAULT_KEY_FILE` to a key kept outside the data folder (and back it up

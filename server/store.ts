@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bus, type ChatMessage } from './bus.ts';
 import { paths } from './config.ts';
-import { isContainer, isNative } from './runtime.ts';
+import { isNative } from './runtime.ts';
 import type { Review } from './review.ts';
 import type { CanvasLifecycle, CanvasLifecycleSource } from './canvaslifecycle.ts';
 import type { WatchdogState } from './watchdog.ts';
@@ -301,7 +301,7 @@ class Store {
     // SEC1 (0.4.12) & L7: up to 0.4.11 state.json was group-readable (0664), so other processes could read
     // every session's bearer token. In both container and native modes, the first start on an exposed file replaces them
     // (the sessions restart anyway: their config changed), so any previously copied token is invalidated.
-    if (exposed && (isContainer() || isNative())) {
+    if (exposed && isNative()) {
       const n = Object.values(this.state.sessions).filter((r) => r && typeof r === 'object' && (r.token = crypto.randomBytes(24).toString('hex'))).length;
       if (n) {
         console.log(`kriya-one: state.json was readable by others: ${n} session token(s) replaced`);

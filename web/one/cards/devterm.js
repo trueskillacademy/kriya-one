@@ -32,7 +32,7 @@ export function devTermCard() {
         h('span', { style: 'display:grid;gap:2px' }, h('b', {}, 'Show ⋯ → Terminal'), h('span', { class: 'muted small', style: 'font-weight:400' }, 'On by default. Only you can open it, from your own browser: never the assistant, its workers, a canvas page or a shared link.'))),
       // (this h() prints a null child as text: a list, empty when there is nothing to say)
       ...(d.acknowledged ? [h('p', { class: 'muted small' }, 'You have seen the warning. ', h('button', { type: 'button', class: 'link', onclick: (e) => busy(e.target, async () => (draw(await api('/api/devterm', { acknowledged: false })), say($m, 'The warning shows the next time you open it.', 'ok'))) }, 'Show it again'))] : []),
-      h('p', { class: 'muted small' }, `Ubuntu packages: apt install <name> there (kept after updates). It closes after ${d.idleMinutes} minutes without use. ${d.docker ? 'A Docker socket is connected to this Kriya One: docker commands there control your computer’s Docker.' : 'No Docker here (no Docker socket is connected to this Kriya One).'}`),
+      h('p', { class: 'muted small' }, `It is a shell on this computer, as your own user: install what you need as you would in any terminal. It closes after ${d.idleMinutes} minutes without use.`),
       $m,
     );
   };

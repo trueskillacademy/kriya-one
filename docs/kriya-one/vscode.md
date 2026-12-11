@@ -1,22 +1,23 @@
 # VS Code on the canvas
 
-Kriya One ships VS Code in the browser ([code-server](https://github.com/coder/code-server), MIT) and shows it as a
-canvas item. The user opens it from the ⋯ menu → **App** → **VS Code** (a folder picker); the assistant opens it with
+Kriya One shows VS Code in the browser ([code-server](https://github.com/coder/code-server), MIT) as a canvas item
+when code-server is on this computer, and otherwise opens the desktop VS Code you have installed. The user opens it from the ⋯ menu → **App** → **VS Code** (a folder picker); the assistant opens it with
 `code_open`, `code_diff` and `code_focus`.
 
-## In the image
+## Where it comes from
 
-`docker/one.Dockerfile` downloads the code-server release for the platform (`CODE_SERVER_VERSION`, sha256 per arch),
-unpacks it into `/opt/code-server` and leaves out what Kriya doesn't use: the release's own Node (the image's Node 24
-runs it), GitHub Copilot's chat extension and agent runtime, `@vscode/copilot-api` (GitHub's proprietary terms) and
-the Mermaid preview. About 194 MB stay of 714 MB. Kriya's own extension, `kriya-control` (`docker/vscode/kriya-control/`),
-is copied into its built-in extensions. Extensions the user installs come from Open VSX only (`EXTENSIONS_GALLERY` in
-`tools/vscode/start.sh`), never Microsoft's marketplace, into the home volume. Licences: THIRD_PARTY_LICENSES.md.
+- **code-server**: the release in `KRIYA_CODE_SERVER_DIR` (default `/opt/code-server`), when it is there. Kriya One
+  doesn't download it. Kriya's own extension, `kriya-control` (`tools/vscode/kriya-control/`), is its built-in
+  extension. Extensions the user installs come from Open VSX only (`EXTENSIONS_GALLERY` in `tools/vscode/start.sh`),
+  never Microsoft's marketplace. Licences: THIRD_PARTY_LICENSES.md.
+- **Desktop VS Code**: without code-server, `code_open` opens the folder (and file:line) in the desktop VS Code found on
+  this computer (`code` / `code.cmd` on the PATH, or the macOS app; `server/vscode.ts findDesktopVsCode`). The canvas
+  item, `code_diff` and `code_run` need code-server.
 
 ## Starting, stopping, the way in
 
 - It is the built-in tool app `tools/vscode` (no MCP server). The first request for `/tools/vscode/app/` starts it
-  (`server/apps.ts ensureApp`, as the session user, like every tool app): `node /opt/code-server --bind-addr
+  (`server/apps.ts ensureApp`, like every tool app): `node <code-server> --bind-addr
   127.0.0.1:$PORT --auth none --disable-proxy --disable-telemetry --disable-update-check …`, its settings, state and
   extensions in `~/.local/share/code-server` (`KRIYA_VSCODE_DATA`). It binds to loopback only; no port is published.
 - It is stopped when nothing has used it for `UPA_VSCODE_IDLE_MIN` minutes (default 15) and no window is open (an
@@ -29,18 +30,13 @@ is copied into its built-in extensions. Extensions the user installs come from O
   Kriya's sign-in cookie is taken off every request before it reaches code-server. While a VS Code window is
   connected, its canvas token doesn't expire for idleness (24 hours at most, as for every canvas token).
 - It runs in the canvas origin as a real origin (not the opaque sandbox: VS Code needs storage and workers), like the
-  other tool apps there; it can't reach the panel (another port, another origin). What it can do is what the session
-  user can do already: VS Code's terminal and extensions run as that user.
-- **The terminal runs in the command jail** (0.4.14 JAIL2) when the jail is on, like the assistant's own commands: every
-  terminal profile is the jailed shell (`tools/vscode/enforce-settings.mjs`, on every start; the shells VS Code finds
-  in /etc/shells are hidden, and so is any other profile in the settings), and so is the profile tasks and debug
-  consoles run in. It writes the assistant's working folders, /shared and the file roots, never `master/` itself or
-  Kriya's state; sign-ins, keys and the vault are hidden; the network is the jail's proxy (any website, so a terminal can't
-  reach code-server's own port). `code_run` can't hand VS Code another shell (a profile, an executable, its arguments
-  or environment) or open VS Code's settings or keybindings. Not jailed: code-server itself and its extensions (they
-  need their own IPC sockets, which the jail refuses), and a program started under the debugger (`kriya.debug`,
-  Run and Debug: only in a folder the user trusted in VS Code; the debugger talks to it over a socket the jail would
-  refuse).
+  other tool apps there; it can't reach the panel (another port, another origin). VS Code's terminal and extensions run as
+  you, on this computer.
+- **The terminal is not in the native guard.** code-server, its extensions, its terminal and a program started under
+  the debugger run as you, like a desktop VS Code: they are not wrapped by the OS guard that holds the assistant's own
+  commands (docs/kriya-one/COMMAND-JAIL.md). Workspace trust stays on (`tools/vscode/enforce-settings.mjs`: a folder
+  the assistant opens starts in Restricted Mode, and no automatic tasks), and `code_run` can't hand VS Code another
+  shell (a profile, an executable, its arguments or environment) or open VS Code's settings or keybindings.
 - When VS Code can't open there, the panel frames it on its own port, and the server answers a page that says which check
   failed (`server/vscode.ts needsCanvasOrigin`; the panel passes `kriya-why`, 0.4.11 VSC3):
   - **Kriya restarted** (`token`): the canvas token was refused (403) because the panel page is from before a restart
@@ -66,8 +62,8 @@ is copied into its built-in extensions. Extensions the user installs come from O
 | `code_state()` | What it shows: folders, the active editor (file, language, cursor, selection up to 4 KB), visible editors, tabs, a diff showing, the active file's diagnostics, the debug session (stopped at file:line), breakpoints, terminals. Not in front. |
 
 Folders: only those the assistant can see (`server/vscode.ts roots`): the shared folder (`UPA_SHARED_DIR`,
-`UPA_FILE_ROOTS`), the master's folder (drafts, notes), the micro apps (`/agent/tools`), canvas pages
-(`/agent/canvas`), workers' folders and skills; never `/agent/state` or `/agent/.one`, also not through a link.
+`UPA_FILE_ROOTS`), the master's folder (drafts, notes), the micro apps (`$UPA_HOME/tools`), canvas pages
+(`$UPA_HOME/canvas`), workers' folders and skills; never `$UPA_HOME/state` or `$UPA_HOME/.one`, also not through a link.
 
 `base` in a git repository (the working tree, untracked files included, against):
 
@@ -76,7 +72,7 @@ Folders: only those the assistant can see (`server/vscode.ts roots`): the shared
   last commit before local midnight: everything changed today), or any commit, branch or tag;
 - a repository with no commit yet, or only one: against the empty tree (everything is new).
 
-A canvas page's version folder (`/agent/canvas/<item>/v<n>`, not a git repository) is compared with its previous
+A canvas page's version folder (`$UPA_HOME/canvas/<item>/v<n>`, not a git repository) is compared with its previous
 version (or `base: "v2"`). Any other folder without git: refused with a plain message (409), which the assistant
 passes on.
 

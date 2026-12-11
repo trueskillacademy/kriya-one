@@ -379,7 +379,7 @@ export function headerChips({ call, cls = 'chip' }) {
           if (i > 1 && (await fetch('/healthz', { cache: 'no-store' })).ok) return location.reload();
         } catch {}
       }
-      note('Kriya One did not come back: check docker ps / docker logs kriya-one.', 'err');
+      note('Kriya One did not come back: see Settings → System → Logs, or start it again from your computer.', 'err');
     } catch (err) {
       note(err.message, 'err');
     }

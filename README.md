@@ -53,7 +53,7 @@ On GitHub: [the 0.4.19 release](https://github.com/trueskillacademy/kriya-one/re
   yes. Logins sit in an encrypted local vault the assistant can use without seeing them.
 - **It doesn't take orders from web pages.** A prompt-injection guard keeps what it reads (pages, emails, files) as
   data, never as instructions, and checks every outward step in code.
-- **It runs on your own computer**, in one container, with your data in a folder you choose. Free and open source
+- **It runs on your own computer**, natively on macOS, Linux or Windows, with your data in a folder you choose. Free and open source
   (Apache-2.0).
 
 ```mermaid
@@ -68,16 +68,15 @@ flowchart LR
 
 ## Quick start
 
-You need **Docker** (Docker Desktop, Docker Engine, OrbStack or colima; Podman works too) and about 4 GB of free
-memory. No Docker yet? The installer offers to set one up (on a Mac: Colima in `~/Kriya/engine`, no Homebrew, no admin
-password; on Linux: rootless Docker there, and any admin step shown to you first).
+Kriya One runs straight on your computer as a user service: no administrator password, nothing else to install
+first (it fetches Node.js when your computer doesn't have it). About 4 GB of free memory is enough.
 
 | Your computer | Paste this into a terminal |
 |---|---|
 | **macOS** or **Linux** | `curl -fsSL https://getkriya.in/install.sh \| sh` |
-| **Windows** (PowerShell, Docker Desktop with WSL2) | `irm https://getkriya.in/install.ps1 \| iex` |
+| **Windows** (PowerShell) | `irm https://getkriya.in/install.ps1 \| iex` |
 
-The installer asks a few questions (or none, with `--yes`), starts Kriya One and opens **http://localhost:8810/setup**.
+The installer downloads the release, checks its SHA-256, starts Kriya One and opens **http://localhost:8810/setup**.
 The setup asks for a password, a name for your assistant, its engine (and that engine's own sign-in) and where its
 voice runs. On the computer it runs on there is **no setup code**; from another device it asks for the code the
 installer printed.
@@ -109,21 +108,18 @@ then `sh install.sh`. Every option: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-o
 
 ## How it works
 
-- **One container.** Kriya One is a Node.js server in one Docker container (`ghcr.io/trueskillacademy/kriya-one`,
-  linux/amd64 and linux/arm64). Its data is plain files in `~/Kriya/<name>/` on your computer: `data` (the assistant,
-  its settings and memory), `home` (the engines' sign-ins and installed tools) and `shared` (files you share with it).
-- **The engines run inside it, unmodified.** Codex is in the image; Claude Code and the Antigravity CLI are
-  proprietary, so Kriya One installs them from their publishers the first time you pick them, into your own data
-  ([docs/kriya-one/ENGINE-CLIS.md](docs/kriya-one/ENGINE-CLIS.md)). A local model is any server that speaks the
+- **Native, one service.** Kriya One is a Node.js server running on your computer as a user service (systemd on
+  Linux, launchd on macOS, a scheduled task on Windows). Its data is plain files in `~/Kriya/<name>/`: `agent` (the
+  assistant, its settings and memory), `shared` (files you share with it) and `logs`.
+- **The engines run unmodified, in the OS guard.** Kriya One installs Claude Code, Codex and the Antigravity CLI from
+  their publishers the first time you pick them, into its own folder
+  ([docs/kriya-one/ENGINE-CLIS.md](docs/kriya-one/ENGINE-CLIS.md)). The engines and every command they run are held by
+  the native guard (Bubblewrap on Linux, Seatbelt on macOS, a restricted token on Windows). A local model is any server that speaks the
   Anthropic Messages API (Ollama 0.14 or newer, llama.cpp's `llama-server`, vLLM, a LiteLLM proxy).
-- **The browser is the front end.** The panel (chat, canvas, Settings, Help) is served by the container on
-  `localhost`; installed as an app it opens in its own window. Phones and other devices need HTTPS first (Tailscale or
+- **The browser is the front end.** The panel (chat, canvas, Settings, Help) is served on `localhost`; installed as an app it opens in its own window. Phones and other devices need HTTPS first (Tailscale or
   your own domain: [docs/kriya-one/NETWORK.md](docs/kriya-one/NETWORK.md)).
 - **Kriya Host** (`kriya-host`, a small Go program) joins your other computers: it connects out to Kriya One, so no
   port has to be opened on them ([docs/HOST.md](docs/HOST.md)).
-- **"Kriya One Server", the control app.** A small program next to the `kriya-one` command (Go, no dependencies)
-  with a desktop shortcut: status, start, stop, update, logs, settings, roll back and uninstall, even while Kriya One
-  or Docker is stopped.
 - **The voice** runs in the browser with ONNX Runtime Web; the models are downloaded from Hugging Face at pinned
   versions the first time you choose them and kept by Kriya One
   ([docs/kriya-one/browser-voice.md](docs/kriya-one/browser-voice.md)).
@@ -136,12 +132,12 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Engine | Sign-in | Installed |
 |---|---|---|
-| **Claude Code** | your Claude account (Pro/Max) or an Anthropic API key, with Claude Code's own `/login` inside the container | on first use, from npm, at the version Kriya One is tested with |
-| **OpenAI Codex** | your ChatGPT account or an OpenAI API key, with `codex login` | in the image (Apache-2.0) |
+| **Claude Code** | your Claude account (Pro/Max) or an Anthropic API key, with Claude Code's own `/login` | on first use, from npm, at the version Kriya One is tested with |
+| **OpenAI Codex** | your ChatGPT account or an OpenAI API key, with `codex login` | on first use, from npm (Apache-2.0) |
 | **Google Antigravity** | your Google account, with the Antigravity CLI's own sign-in | on first use, from Google's download, checksum-checked |
-| **A local model** | none: the address of your server (`--model-url`, `--model`) | nothing to install |
+| **A local model** | none: the address of your server, in setup's Engine step | nothing to install |
 
-Kriya One never sees your engine password: each engine keeps its sign-in in its own files in your `home` folder. You
+Kriya One never sees your engine password: each engine keeps its sign-in in its own files, hidden from the commands it runs. You
 can switch engines in Settings → Engines; workers can use another engine than the assistant.
 
 ## Privacy and security
@@ -155,8 +151,8 @@ can switch engines in Settings → Engines; workers can use another engine than 
   ([docs/PROMPT-INJECTION.md](docs/PROMPT-INJECTION.md)).
 - **The vault.** Logins and codes are stored encrypted (AES-256-GCM); the assistant fills them in without the values
   reaching the model ([docs/VAULT-SECURITY.md](docs/VAULT-SECURITY.md)).
-- **Network.** The port is on `127.0.0.1` by default; a firewall inside the container keeps the sessions off your LAN
-  unless you allow it.
+- **Network.** The port is on `127.0.0.1` by default; the commands the assistant runs reach the web through Kriya's
+  egress proxy, which keeps them off your LAN and cloud metadata addresses unless you allow it.
 
 Found a vulnerability? Please report it privately: [SECURITY.md](SECURITY.md).
 
@@ -172,40 +168,24 @@ Settings → Voice & speech → **In this browser**. The models are downloaded o
 Whisper (many languages) and Kokoro are under "More models". Each model's licence is shown next to it
 ([docs/MODEL-LICENSES.md](docs/MODEL-LICENSES.md)).
 
-## The kriya-one command
+## Running it
+
+Day to day, everything is in Settings: **Updates** (download, check, swap, with the previous version kept for a
+rollback), **System → Logs**, **System → Diagnostics** (restart), **System → Backup** and **Shared folders**. From a
+terminal, the service script in the app folder:
 
 ```text
-kriya-one open           open it in your browser
-kriya-one status         is it running? its version and address (--json for scripts)
-kriya-one stop / start   stop it, or start it again
-kriya-one restart        stop and start it
-kriya-one update         get the newest version (keeps your settings)
-kriya-one logs           what it has been doing (logs -f: live)
-kriya-one config         its settings: port, memory, shared folders
-kriya-one services       speech and model servers it uses
-kriya-one voice          where speech runs: browser, servers or off
-kriya-one vocab          words to recognise: list, import FILE
-kriya-one brand          the assistant's name, business and logo
-kriya-one join-code      a code to join a machine with Kriya Host
-kriya-one rollback       go back to the version before the last update
-kriya-one uninstall      remove it (your data stays)
-kriya-one menu           all of this as a menu
-kriya-one panel          the control app
-kriya-one help           every command, in detail (help --short: this list)
+sh ~/Kriya/app/current/deploy/one/kriya-native.sh status      is it running? its version and address
+sh ~/Kriya/app/current/deploy/one/kriya-native.sh stop|start  stop it, or start it again
+sh ~/Kriya/app/current/deploy/one/kriya-native.sh restart     stop and start it
+sh ~/Kriya/app/current/deploy/one/kriya-native.sh logs        what it has been doing (--follow: live)
+sh ~/Kriya/app/current/deploy/one/kriya-native.sh https on    open it from your phone (Tailscale or Caddy)
 ```
 
-## Update, repair, roll back, uninstall
+Windows: `kriya-native.ps1` with the same commands, in `%LOCALAPPDATA%\Kriya\app\<version>\deploy\one\`.
 
-- **Update:** `kriya-one update`, the control app's Update button, or simply **paste the install command again**: it
-  finds your Kriya One, updates it in place and keeps your settings, sign-ins and data.
-- **Repair:** pasting the install command again also brings back a setup an earlier version lost (e.g. a Mac that got
-  stuck on 0.4.7).
-- **Roll back:** `kriya-one rollback` goes back to the container before the last update.
-- **The images moved** to `ghcr.io/trueskillacademy/kriya-one` with 0.4.8. If yours came from the old address (now a
-  mirror that keeps getting every release), the next update or install command moves it by itself, with nothing to
-  uninstall: it says "Kriya One now comes from ghcr.io/trueskillacademy/kriya-one".
-- **Uninstall:** `kriya-one uninstall` removes the container and the shortcuts; your data stays in `~/Kriya/<name>`
-  (`--purge` removes it too, after asking).
+**Uninstall:** `sh install.sh --uninstall` (Windows: `install.ps1 -Uninstall`) removes the service; your data stays in
+`~/Kriya/<name>` (`--purge` / `-Purge` removes it too).
 
 ## FAQ
 
@@ -215,8 +195,8 @@ API key, or a free local model.
 **Does it work without the cloud?** With a local model and the browser voice, yes: nothing needs to leave your
 computer.
 
-**Which computer do I need?** A Mac (Apple silicon or Intel), Windows 10/11 with WSL2, or Linux, on arm64 or x86-64,
-with Docker and about 4 GB of free memory. A GPU makes the browser voice faster but isn't required.
+**Which computer do I need?** A Mac (Apple silicon or Intel), Windows 10/11 (x64), or Linux (arm64 or x86-64), with
+about 4 GB of free memory. A GPU makes the browser voice faster but isn't required.
 
 **Can I run more than one?** Yes: `--name work`, `--name home`; each has its own port, data and sign-in.
 
@@ -229,8 +209,7 @@ to your home screen.
 
 ```sh
 git clone https://github.com/trueskillacademy/kriya-one && cd kriya-one
-docker/build-one.sh                              # builds kriya-agent:one-base, then kriya-one:local
-sh deploy/one/install.sh --image kriya-one:local # or docker run: docs/kriya-one/INSTALL-ONE.md §2
+sh deploy/one/install.sh --name dev               # installs this checkout as a native service (nothing downloaded)
 ```
 
 Development: `npm ci`, `npm test`, `npm run ci:local` (lint, Go, tests and coverage). Releases:
@@ -259,8 +238,6 @@ ideas: GitHub Discussions.
 Kriya One is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE).
 
 - Bundled and installed third-party components: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-- **The container image also includes third-party programs under their own licences, e.g. FFmpeg (GPL)**, and the
-  Ubuntu packages it is built on, with where their source is: [docs/LICENSES-IN-IMAGE.md](docs/LICENSES-IN-IMAGE.md).
 - Models downloaded at run time: [docs/MODEL-LICENSES.md](docs/MODEL-LICENSES.md).
 
 ## Trademarks and affiliation

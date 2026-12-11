@@ -14,25 +14,22 @@
 //                                                          the links, then the CHANGELOG section
 //   node scripts/release-notes.mjs --check-github FILE [X.Y.Z] [--existing FILE]
 //                                                          fail non-zero if FILE dropped the Known advisories section
-//   node scripts/release-notes.mjs --summary [X.Y.Z]       the short description (≤ 512 characters) for the image
-//   node scripts/release-notes.mjs --annotations [X.Y.Z]   the OCI index annotations and the image labels, and the
-//                                                          imagetools command of docs/RELEASING.md step 8 (printed)
-//   node scripts/release-notes.mjs --labels [X.Y.Z]        the per-release image labels, one KEY=VALUE per line (the
-//                                                          build scripts pass each as --label)
+//   node scripts/release-notes.mjs --summary [X.Y.Z]       the short description (≤ 512 characters) for the native
+//                                                          release manifest (latest.json) and the GitHub Release
 //   node scripts/release-notes.mjs --json                  every version, as JSON
 // Release notes say only what shipped: a "## Coming next" (roadmap) section is refused by --check.
 // X.Y.Z defaults to VERSION.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OPEN_ADVISORIES } from './licenses-in-image.mjs';
+import { OPEN_ADVISORIES } from './advisories.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFileSync(join(root, f), 'utf8');
 export const GROUPS = ['Voice', 'Workers & engines', 'Browser & devices', 'Security', 'Install'];
-export const FIRST_PUBLIC = '0.4.8'; // the first version with a GitHub Release (and an image on ghcr.io/trueskillacademy)
+export const FIRST_PUBLIC = '0.4.8'; // the first version with a GitHub Release
 export const SUMMARY_MAX = 300; // the "> " line in WHATS-NEW.md
-export const OCI_DESCRIPTION_MAX = 512; // what the ghcr package page shows of org.opencontainers.image.description
+export const DESCRIPTION_MAX = 512; // the short description (latest.json's notes)
 const WEBSITE = JSON.parse(read('release-identity.json')).website; // https://getkriya.in
 const RELEASES_PAGE = `${WEBSITE}/releases/`;
 // Words that must never reach a public summary: issue ids such as KB5, VSC2, R20, N15 (one to three capitals and a
@@ -95,7 +92,7 @@ function fit(text, max) {
   return cut.replace(/[\s,;:]+$/, '') + '…';
 }
 
-/** The image's short description: "Kriya One X.Y.Z: <summary> Release notes: getkriya.in/releases". */
+/** The release's short description: "Kriya One X.Y.Z: <summary> What's new: getkriya.in/releases". */
 export function summary(v, notes, changelog) {
   const w = notes.versions.find((x) => x.version === v);
   const c = changelog.find((x) => x.version === v);
@@ -103,7 +100,7 @@ export function summary(v, notes, changelog) {
   const head = `Kriya One ${v}: `;
   const tail = ` What's new: ${RELEASES_PAGE}`;
   const text = plain(w?.summary || c.lead).replace(/\.$/, '') + '.';
-  return head + fit(text, OCI_DESCRIPTION_MAX - head.length - tail.length) + tail;
+  return head + fit(text, DESCRIPTION_MAX - head.length - tail.length) + tail;
 }
 
 /** The README's five to seven bullets: every **bold** one (the version's headline features), then the first bullet of
@@ -132,7 +129,6 @@ export function readmeSection(w) {
 }
 
 const repo = () => JSON.parse(read('release-identity.json')).repo.replace(/^github\.com\//, '');
-const image = () => JSON.parse(read('release-identity.json')).image;
 
 /** The visible top portion of GitHub Release notes (above the folded "<details>Full changelog</details>"). */
 export function visibleGithubNotes(md) {
@@ -170,7 +166,7 @@ export function extractChangelogAdvisories(body) {
   return out.length ? `### Known advisories\n\n${out.join('\n')}` : '';
 }
 
-/** Format OPEN_ADVISORIES from scripts/licenses-in-image.mjs as a Known advisories section. */
+/** Format OPEN_ADVISORIES from scripts/advisories.mjs as a Known advisories section. */
 export function formatOpenAdvisories(openAdvisories) {
   if (!openAdvisories?.length) return '';
   const items = openAdvisories.map((a) => {
@@ -183,7 +179,7 @@ export function formatOpenAdvisories(openAdvisories) {
 /** Verify that generated GitHub Release notes did not drop a Known advisories section when one is expected. */
 export function verifyGithubNotes(v, githubMd, opts = {}) {
   const reasons = [];
-  if (opts.openAdvisories?.length) reasons.push('OPEN_ADVISORIES in scripts/licenses-in-image.mjs');
+  if (opts.openAdvisories?.length) reasons.push('OPEN_ADVISORIES in scripts/advisories.mjs');
   const w = opts.notes?.versions?.find((x) => x.version === v);
   if (w && hasKnownAdvisories(w.groups.flatMap((g) => g.items).join('\n'))) reasons.push('docs/WHATS-NEW.md');
   const c = opts.changelog?.find((x) => x.version === v);
@@ -210,8 +206,8 @@ export function githubNotes(v, notes, changelog, opts = {}) {
     if (adv) parts.push(adv, '');
   }
   parts.push(
-    `Install or update: \`curl -fsSL ${WEBSITE}/install.sh | sh\` (Windows: \`irm ${WEBSITE}/install.ps1 | iex\`), or \`kriya-one update\`. ` +
-      `Image: \`${image()}/kriya-one:${v}\`. Every version: ${RELEASES_PAGE}`,
+    `Install: \`curl -fsSL ${WEBSITE}/install.sh | sh\` (Windows: \`irm ${WEBSITE}/install.ps1 | iex\`), or the macOS app and Windows setup below. ` +
+      `Kriya One updates itself (Settings → Updates). Every version: ${RELEASES_PAGE}`,
     '',
     '<details><summary>Full changelog</summary>',
     '',
@@ -222,38 +218,6 @@ export function githubNotes(v, notes, changelog, opts = {}) {
   );
   return parts.join('\n');
 }
-
-/** The OCI annotations for the multi-arch index (what the ghcr package page shows) and the same as image labels. */
-export function annotations(v, notes, changelog, revision = 'REVISION') {
-  return {
-    'org.opencontainers.image.title': 'Kriya One',
-    'org.opencontainers.image.description': summary(v, notes, changelog),
-    'org.opencontainers.image.version': v,
-    'org.opencontainers.image.revision': revision,
-    'org.opencontainers.image.source': `https://${JSON.parse(read('release-identity.json')).repo}`,
-    'org.opencontainers.image.url': WEBSITE,
-    'org.opencontainers.image.documentation': RELEASES_PAGE,
-    'org.opencontainers.image.licenses': 'Apache-2.0',
-  };
-}
-
-/** The per-release image labels: the description, the website and the release notes. `one.kriya.notes` is the link
- *  Settings → System shows as "Release notes" when an update is available (server/oneversion.ts, web/one/cards/system.js). */
-export function labels(v, notes, changelog) {
-  const base = v.replace(/-.*$/, ''); // a release candidate (0.4.11-rc.1) carries its version's notes, when written
-  const out = {};
-  try {
-    out['org.opencontainers.image.description'] = summary(base, notes, changelog).replace(`Kriya One ${base}:`, `Kriya One ${v}:`);
-  } catch {
-    console.error(`release-notes: no notes for ${base} in docs/WHATS-NEW.md or CHANGELOG.md yet: the image keeps the Dockerfile's description`);
-  }
-  out['org.opencontainers.image.url'] = WEBSITE;
-  out['org.opencontainers.image.documentation'] = RELEASES_PAGE;
-  out['one.kriya.notes'] = notes.versions.some((w) => w.version === base) ? `${RELEASES_PAGE}#v${base}` : RELEASES_PAGE;
-  return out;
-}
-
-const sh = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 export function check(notes, changelog, readme, opts = {}) {
   const errs = [];
@@ -339,30 +303,12 @@ function main(argv) {
     for (const e of errs) console.error(`release-notes: ${e}`);
     if (errs.length) process.exit(1);
     console.log(`release-notes: ${file} for ${v} passed Known advisories check`);
-  } else if (mode === '--labels') {
-    // One --label argument per line (NUL-free), for the build scripts: mapfile -t L < <(node … --labels X.Y.Z)
-    for (const [k, val] of Object.entries(labels(arg(1), notes, changelog))) console.log(`${k}=${val}`);
   } else if (mode === '--summary') {
     console.log(summary(arg(1), notes, changelog));
-  } else if (mode === '--annotations') {
-    const v = arg(1);
-    const rev = process.env.KRIYA_REVISION || 'REVISION';
-    const a = annotations(v, notes, changelog, rev);
-    console.log(`# Kriya One ${v}: OCI annotations (org.opencontainers.image.description: ${a['org.opencontainers.image.description'].length} of ${OCI_DESCRIPTION_MAX} characters)`);
-    for (const [k, val] of Object.entries(a)) console.log(`${k}=${val}`);
-    const img = image();
-    console.log('\n# docs/RELEASING.md step 8 (publish; not run here): the index, with its annotations');
-    console.log(
-      `docker buildx imagetools create \\\n` +
-        Object.entries(a).map(([k, val]) => `  --annotation ${sh(`index:${k}=${val}`)} \\\n`).join('') +
-        `  -t ${img}/kriya-one:${v} -t ${img}/kriya-one:latest \\\n  ${img}/kriya-one:${v}-arm64 ${img}/kriya-one:${v}-amd64`,
-    );
-    console.log('\n# the image labels (scripts/build-arch.sh and scripts/amd64-builder/build-amd64.sh add these at build time)');
-    for (const [k, val] of Object.entries(labels(v, notes, changelog))) console.log(`--label ${sh(`${k}=${val}`)}`);
   } else if (mode === '--json') {
     console.log(JSON.stringify({ firstPublic: FIRST_PUBLIC, groups: GROUPS, versions: notes.versions.map((w) => ({ ...w, github: cmp(w.version, FIRST_PUBLIC) >= 0 ? `https://github.com/${repo()}/releases/tag/v${w.version}` : null })) }, null, 2));
   } else {
-    console.error('usage: node scripts/release-notes.mjs --check | --check-github FILE [X.Y.Z] | --readme [--write] | --github [X.Y.Z] [--existing FILE] | --summary [X.Y.Z] | --labels [X.Y.Z] | --annotations [X.Y.Z] | --json');
+    console.error('usage: node scripts/release-notes.mjs --check | --check-github FILE [X.Y.Z] | --readme [--write] | --github [X.Y.Z] [--existing FILE] | --summary [X.Y.Z] | --json');
     process.exit(2);
   }
 }

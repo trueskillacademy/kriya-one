@@ -157,7 +157,7 @@ test('U10: services add / list / test / default / remove and voice --mode match 
   assert.match(v.out, /Voice is now Voice servers\./);
   assert.match(v.out, /speech-to-text: asr \(http:\/\/127\.0\.0\.1:\d+\)/);
   assert.match(v.out, /when a voice server is down, use this browser’s voice: on/);
-  assert.match(v.out, /Firewall: the services in use need 127\.0\.0\.1:\d+, 127\.0\.0\.1:\d+; this machine's ports open now: all\./);
+  assert.doesNotMatch(v.out, /Firewall/);
   const state = (await api('/api/one/state')).body;
   assert.equal(state.voice.mode, 'servers');
   assert.equal(state.voice.fallback, true, 'the fallback is on by default');
@@ -329,27 +329,26 @@ test('U11: the browser fallback in /api/voice/status, the chip’s words, and th
   assert.match(out, /kriya-one: voice fallback to this browser's voice off \(the panel\)/);
 });
 
-test('the command’s words and exit codes (a stub server): restart needed → 3', async () => {
-  const { run, statusText, RESTART, Usage } = await import('../server/onecli-run.ts');
-  const st = { voice: { mode: 'servers', effective: 'servers', fallback: true, asr: { id: 'asr', url: 'localhost:8150' }, tts: null, warn: null }, firewall: { hostPorts: ['8150'], dests: [], boot: { hostPorts: 'none', dests: '', lan: '1' }, network: 'bridge' }, restart: true, canRestart: true };
-  const svc = { id: 'asr', kind: 'asr', label: 'speech-to-text', url: 'http://host.docker.internal:8150', typed: 'http://localhost:8150', default: true, enabled: true, hasToken: false };
+test('the command’s words and exit codes (a stub server): nothing needs a restart on this computer', async () => {
+  const { run, statusText, Usage } = await import('../server/onecli-run.ts');
+  const st = { voice: { mode: 'servers', effective: 'servers', fallback: true, asr: { id: 'asr', url: 'localhost:8150' }, tts: null, warn: null }, restart: false, canRestart: true };
+  const svc = { id: 'asr', kind: 'asr', label: 'speech-to-text', url: 'http://localhost:8150', typed: 'http://localhost:8150', default: true, enabled: true, hasToken: false };
   const calls: unknown[] = [];
-  const call = async (method: string, p: string, body?: unknown) => (calls.push([method, p, body]), { status: 200, body: { ...st, ok: true, service: svc, services: [svc], probe: { ok: false, ms: 3, error: 'Kriya One’s firewall closes http://localhost:8150 until it restarts', notes: [] } } });
+  const call = async (method: string, p: string, body?: unknown) => (calls.push([method, p, body]), { status: 200, body: { ...st, ok: true, service: svc, services: [svc], probe: { ok: false, ms: 3, error: 'nothing answered at http://localhost:8150' } } });
   const r = await run(['services', 'add', 'localhost:8150', '--kind=asr', '--no-test'], call);
-  assert.equal(r.code, RESTART);
-  assert.match(r.text, /Test failed: Kriya One’s firewall closes/);
-  assert.match(r.text, /Firewall: the services in use need this machine's port 8150\.\nKriya One must restart to let them through\./);
+  assert.equal(r.code, 0);
+  assert.match(r.text, /Test failed: nothing answered/);
+  assert.doesNotMatch(r.text, /firewall|restart/i);
   assert.deepEqual(calls[1], ['POST', '/api/one/services', { url: 'localhost:8150', kind: 'asr', probe: false }]);
-  assert.equal((await run(['voice', '--mode', 'servers'], call)).code, RESTART);
-  assert.equal((await run(['voice'], call)).code, RESTART);
+  assert.equal((await run(['voice', '--mode', 'servers'], call)).code, 0);
+  assert.equal((await run(['voice'], call)).code, 0);
   assert.equal((await run(['services', 'list', '--json'], call)).code, 0, 'a list is a list');
   await assert.rejects(run(['services', 'add'], call), Usage);
+  await assert.rejects(run(['network'], call), Usage, 'no network subcommand: nothing to set');
   assert.equal(statusText({ ...svc, enabled: false }), 'off');
   assert.equal(statusText({ ...svc, unused: 'voice is off' }), 'not used');
   assert.equal(statusText(svc), 'not checked yet');
   assert.equal(statusText({ ...svc, lastCheck: { ok: true, ms: 12, at: '' } }), 'up · 12 ms');
   assert.equal(statusText({ ...svc, lastCheck: { ok: false, ms: 1, at: '' } }), 'down');
-  const host = await run(['voice'], async () => ({ status: 200, body: { ...st, restart: false, firewall: { ...st.firewall, network: 'host' } } }));
-  assert.equal(host.code, 0);
-  assert.match(host.text, /Firewall: none \(host network\)/);
 });
+

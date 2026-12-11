@@ -78,7 +78,7 @@ export function restartCard() {
   }) }, 'Restart Kriya');
   return h('section', { class: `card restart-card${express ? ' quiet' : ''}`, 'data-restart': '' },
     h('h2', {}, 'Restart Kriya'),
-    h('p', { class: 'muted small' }, express ? 'If something seems stuck, a restart often helps. It takes a few seconds.' : 'Stops the server and starts it again (in the container, or as the background service on this computer). Takes a few seconds; open chats carry on.'),
+    h('p', { class: 'muted small' }, express ? 'If something seems stuck, a restart often helps. It takes a few seconds.' : 'Stops the server and starts it again (as the background service on this computer). Takes a few seconds; open chats carry on.'),
     h('div', { class: 'row' }, $btn),
     $m);
 }

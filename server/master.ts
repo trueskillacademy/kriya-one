@@ -38,7 +38,6 @@ import { isWatchdogItem, noteFailed, settleTurn, startWatchdog, watchdogReferenc
 import { pairedName } from './telegram.ts';
 import { changes, fingerprint, setup as readSetup, SETUP_TOOLS, toolApplies, type Setup } from './promptsetup.ts';
 import { onSetupChanged, setupChanged } from './setupevents.ts';
-import { jailStatus, reapSession } from './jail.ts';
 
 // The master assistant: one long-lived session in $UPA_HOME/master, on the agent's harness (item 46, harness.ts):
 // Claude Code by default, Claude Code on a local model (local), Codex, or Antigravity (agy). Its inbox is drained into one prompt per
@@ -119,34 +118,6 @@ replies; paperclip attachments reach you in the message itself.`
 reply). Never delete anything outside \`${d}/Trash\`: move it there instead. Other agents may change files here: before
 you overwrite one, check its mtime (\`stat -c %y\`) against when you read it (changed: re-read and merge, or write a new
 file); prefer new files over editing shared ones. Tell workers that write here the same rules.
-
-`;
-}
-
-/**
- * NETOPEN (0.4.17): the network commands have. Kriya One only, when the jail runs.
- */
-export function jailSection(on: boolean): string {
-  if (!on) return '';
-  const sharedPath = config.sharedDir || paths.shared || '/shared';
-  const tmpPath = os.tmpdir();
-  return `## Network for commands
-
-Commands you and your workers run go through the command jail, and they can reach any website: curl, git, npm, pip,
-APIs, downloads, any host, any port. There is no allow-list and no setting to change. The only addresses refused are the
-cloud providers' metadata services (169.254.169.254 and the like), other link-local addresses, and Kriya's own ports
-(a command reaches only the local servers its own session started). If a command can't reach something else, it is the
-other side or the network, not Kriya: don't suggest settings, and never invent ways around the jail.
-
-Files: commands may write anywhere in your workspace except a protected set (sign-ins, Kriya's state, secrets and
-vault, the browser profile, your instructions and skills, the engines' programs). A refusal says so after the error
-(\`kriya-jail: writing to X was blocked: it's protected (…)\`): write elsewhere (your folder, ${sharedPath}, $APP_DATA,
-${tmpPath}), don't get around it. \`pip install --user\`, \`npm install -g\` go to ~/.packages.
-
-GitHub works through Kriya: \`git push\`/\`fetch\` and \`gh\` (pull requests, issues, releases, \`gh api\`) both use the
-founder's sign-in from Settings → Accounts → GitHub, and you never see the token (\`gh auth token\`, \`gh auth login\` and
-\`gh api --verbose\` are refused). Check with \`gh auth status\` or \`git ls-remote\`; if it says GitHub isn't signed in, ask the
-founder to sign in there.
 
 `;
 }
@@ -372,7 +343,7 @@ Write pages into \`${paths.master}/drafts/<topic>/\` (or the project's folder); 
 **Deleting:** when the user asks to delete a canvas item (and its draft), use \`canvas_delete({item_id, delete_files})\`;
 for files or folders ("delete that folder"), \`files_delete({paths})\`. Both ask the user on an approval card and delete
 only inside your workspace (drafts, workspaces, uploads, public), to Recently deleted for 7 days. Never work around them
-(rm -r, a worker, a docker job, a host worker): when one refuses a path, tell the user why. \`canvas_close\` only closes.${webGuidanceLine() ? `\n${webGuidanceLine()}` : ''}
+(rm -r, a worker, a host worker): when one refuses a path, tell the user why. \`canvas_close\` only closes.${webGuidanceLine() ? `\n${webGuidanceLine()}` : ''}
 
 **Canvas reviews (Point & say)** arrive as ONE item \`[canvas <id> "<title>" v<n> review · …]\` (numbered pins, a
 screenshot, a note per pin): read reference/canvas.md first; change exactly what the pins name, publish a new version,
@@ -396,7 +367,7 @@ your inbox and wake you. When the user is waiting for that result, also \`watch\
 it. \`message_worker\` answers questions and sends corrections; \`stop_worker\` when no longer needed. Do small things
 (a quick answer, a short page) yourself.
 
-${enginesSection({ id: masterHarness, label: agentHarnessLabel(masterHarness, masterModel()), model: masterModel() })}${sharedFolderSection()}${jailSection(config.mode === 'one' && jailStatus().on)}${hostWorkersSection(setup ? setup.machines : null)}${watchdogSection()}${workSection(setup)}${playbooksSection()}${automationsSection()}${guardSection()}
+${enginesSection({ id: masterHarness, label: agentHarnessLabel(masterHarness, masterModel()), model: masterModel() })}${sharedFolderSection()}${hostWorkersSection(setup ? setup.machines : null)}${watchdogSection()}${workSection(setup)}${playbooksSection()}${automationsSection()}${guardSection()}
 ${localModelsSection()}${helpSection()}
 ${config.mode === 'one' ? codeToolsSection() : ''}
 ## Housekeeping
@@ -835,7 +806,6 @@ async function compact(auto = false): Promise<false | 'compacted' | 'nothing'> {
   }
   memlog.scan('assistant (compaction)');
   await masterSession.reset();
-  void reapSession('master'); // JAIL3: a new conversation; what the old one's commands left running ends
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
   store.update((s) => (s.carryOver = carryOverText(r.text, kept)));
@@ -906,7 +876,6 @@ export function requestModelSwitch(a: { model?: unknown; effort?: unknown; mode?
 /** Clear: the chat is emptied and the master starts a new conversation (blind unless `saved` by a compaction first). */
 async function clear(saved = false) {
   await masterSession.reset();
-  void reapSession('master'); // JAIL3: a new conversation; what the old one's commands left running ends
   warm = false;
   setupToldNow(); // the next session reads the instructions as they are
   store.update((s) => (s.carryOver = null));

@@ -434,7 +434,7 @@ export function enginesCard() {
   function draw() {
     const lead = 'Mark the engine the assistant runs on Default; open an engine for its model, effort and sign-in.';
     patch($list, [
-      h('p', { class: 'muted small', 'data-key': 'eng-lead' }, data ? `${ready()} of ${data.engines.length} ready inside this container · checked ${when(data.engines[0]?.checkedAt)}. ${lead}` : lead),
+      h('p', { class: 'muted small', 'data-key': 'eng-lead' }, data ? `${ready()} of ${data.engines.length} ready on this computer · checked ${when(data.engines[0]?.checkedAt)}. ${lead}` : lead),
       h('div', { class: 'eng-group-h', 'data-key': 'eng-signed-h' }, h('h3', {}, 'Signed-in engines'), h('span', { class: 'muted small' }, 'each with its own account')),
       h('ul', { class: 'eng-list', 'aria-label': 'Engines' }, E.list.map(row)),
       oss.$list,
@@ -470,7 +470,7 @@ export function enginesCard() {
   }) });
   const $card = h('div', { class: 'card', id: 'engines' },
     h('div', { class: 'row', style: 'justify-content:space-between;align-items:center' }, h('h2', {}, 'Engines'), h('span', { style: 'display:flex;flex-direction:row-reverse;align-items:center;gap:8px;min-width:0' }, $again)),
-    h('p', { class: 'muted small' }, 'The coding-agent engines your assistant and its workers run on. Claude Code, Codex and Antigravity each sign in with their own account, inside this container: Kriya never sees a password or a token. ', h('b', {}, 'Open-source engines'), ' are yours to build: an agent program (harness) on a model you run.'),
+    h('p', { class: 'muted small' }, 'The coding-agent engines your assistant and its workers run on. Claude Code, Codex and Antigravity each sign in with their own account on this computer: Kriya never sees a password or a token. ', h('b', {}, 'Open-source engines'), ' are yours to build: an agent program (harness) on a model you run.'),
     $tabs, $m);
   draw();
   oss.load().catch((err) => say($m, `Open-source engines: ${err.message}`, 'err'));

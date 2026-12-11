@@ -648,7 +648,7 @@ async function prepareRemote(w: HostWorker, m: Machine, reportUrl: string) {
 }
 
 const SYSTEM =
-  'You are a host worker of the Unified Personal Assistant: a Claude Code session running directly on the host machine (not in a container), ' +
+  'You are a host worker of the Unified Personal Assistant: a Claude Code session running directly on the host machine, ' +
   'started for one of the user\'s agents. Nobody watches this terminal, so never wait for a human. ' +
   'Report with the upa MCP tools: progress for milestones, ask_master when blocked on a decision, and finish exactly once at the end.';
 
@@ -1298,19 +1298,19 @@ export function briefText(w: HostWorker) {
   }
   if (j) return joinedBrief(w, j, who, rules, lifted);
   const where = m
-    ? `You run directly on ${m.label}, one of the other machines registered in the launchpad (not the master host where the agents and the launchpad run), as ${os.userInfo().username}, outside any container: you have ${m.label}'s GPU, Docker, services and network.${m.cxIp ? ` The master host reaches it at ${m.cxIp} over the cluster network${m.launchpadIp ? ` (and it reaches the master at ${m.launchpadIp})` : ''}.` : ''}`
-    : `You run directly on the host as ${os.userInfo().username}, outside any container: you have the host's GPUs, Docker, services and network.`;
+    ? `You run directly on ${m.label}, one of the other machines registered in the launchpad (not the master host where the agents and the launchpad run), as ${os.userInfo().username}: you have ${m.label}'s GPU, programs, services and network.${m.cxIp ? ` The master host reaches it at ${m.cxIp} over the cluster network${m.launchpadIp ? ` (and it reaches the master at ${m.launchpadIp})` : ''}.` : ''}`
+    : `You run directly on the host as ${os.userInfo().username}: you have the host's GPUs, programs, services and network.`;
   const share = !m
     ? ''
     : m.share === 'rsync'
       ? `\n- This folder is not shared with the master host: the launchpad copied it to ${m.label} (same path) before you started and copies it back (rsync --update, no deletions) when you call finish. The extra folders are not copied. List your outputs by their paths on ${m.label}.`
       : `\n- The folder is the same path on ${m.label} and on the master host (shared over NFS).`;
   const ports = m
-    ? `- A service you start on ${m.label} is not reachable from the agent's container. Say on which port it listens and how the master host reaches it (${m.cxIp ?? m.label}:port).`
-    : "- A service you start on a new port is not reachable from the agent's container until the user adds that port to the agent's host ports (launchpad → agent settings → Network). Say which port in your report.";
+    ? `- A service you start on ${m.label} may not be reachable from the agent. Say on which port it listens and how the master host reaches it (${m.cxIp ?? m.label}:port).`
+    : "- A service you start on a new port may not be reachable from the agent until the user allows that port (launchpad → agent settings → Network). Say which port in your report.";
   return `# Brief from the master assistant
 
-You are host worker "${w.name}" (${w.id}). The master assistant of the agent "${who}" (it runs in a container) delegated this work to you${w.approvalId ? ', and the user approved it' : ''}. ${where} The master is waiting for your report.
+You are host worker "${w.name}" (${w.id}). The master assistant of the agent "${who}" delegated this work to you${w.approvalId ? ', and the user approved it' : ''}. ${where} The master is waiting for your report.
 
 ## Task
 ${w.task.trim()}
@@ -1343,7 +1343,7 @@ function joinedBrief(w: HostWorker, j: Machine, who: string, rules: string[], li
   const os_ = info ? `${info.os}/${info.arch}` : 'its own OS';
   return `# Brief from the master assistant
 
-You are host worker "${w.name}" (${w.id}). The master assistant of the agent "${who}" (it runs in a container) delegated this work to you${w.approvalId ? ', and the user approved it' : ''}. You run directly on ${j.label} (${os_}), a machine joined to Kriya with Kriya Host, as its user ${info?.user ?? 'its owner'}, outside any container: you have ${j.label}'s CPU, GPU, Docker and network, whatever it has. The master is waiting for your report.
+You are host worker "${w.name}" (${w.id}). The master assistant of the agent "${who}" delegated this work to you${w.approvalId ? ', and the user approved it' : ''}. You run directly on ${j.label} (${os_}), a machine joined to Kriya with Kriya Host, as its user ${info?.user ?? 'its owner'}: you have ${j.label}'s CPU, GPU, programs and network, whatever it has. The master is waiting for your report.
 
 ## Task
 ${w.task.trim()}
@@ -1361,7 +1361,7 @@ ${w.verification.trim() || 'Check that the result does what the task asks, and s
 ## Rules on this machine
 ${rules.join('\n')}
 - Stay inside your working folder for your files. Never read, copy or print ~/.kriya-host (this machine's key for Kriya), other people's files, tokens or any credentials.${lifted}
-- A service you start on ${j.label} is not reachable from the agent's container. Say on which port it listens.
+- A service you start on ${j.label} may not be reachable from the agent. Say on which port it listens.
 
 ${codeGraphBrief(w)}## Protocol (upa MCP tools)
 - \`progress(text)\`: one-line updates at milestones, so the master can see where you are.
@@ -1396,7 +1396,7 @@ export function hostPath(a: Agent, raw: unknown, what = 'folder'): string {
   let host = p;
   const m = [...a.mounts, sharedMount()].find((m) => under(p, m.container));
   if (m) host = path.join(m.host, path.posix.relative(m.container, p));
-  else if (under(p, '/agent')) throw new HostError(`${what} ${p} is inside your container; give a host folder (e.g. one under a folder mounted into your container)`);
+  else if (under(p, '/agent')) throw new HostError(`${what} ${p} is the agent's own folder; give a host folder (e.g. one under a folder shared with the agent)`);
   host = path.resolve(host);
   if (host === HOME || !under(host, HOME)) throw new HostError(`${what} ${p} must be inside ${HOME} (not the home folder itself)`);
   if (under(host, paths.root) || under(paths.root, host)) throw new HostError(`${what} ${p} overlaps the launchpad's agents folder`);
@@ -1641,7 +1641,7 @@ function audit(w: HostWorker, a: Agent, how: string) {
  * says it may; otherwise refused with 403 and `approval_required`, and the agent asks the user first.
  */
 export async function spawn(a: Agent, body: any) {
-  const off = () => new HostError('host workers on this host are off in this install (the launchpad runs in a container); a machine joined with Kriya Host (Settings → Machines) can run them', 403);
+  const off = () => new HostError('host workers on this host are off in this install; a machine joined with Kriya Host (Settings → Machines) can run them', 403);
   // Only joined machines when the launchpad has no host of its own (in a container): told before any approval is read.
   if (!config.hostWorkers && !body?.approval_id && (body?.target === undefined || machines.find(String(body.target))?.share !== 'joined')) throw off();
   // The live setting, not the applied one: switching it off takes effect at once.

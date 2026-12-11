@@ -9,9 +9,9 @@ import path from 'node:path';
 export const DEVTOOLS_MCP_VERSION = '1.15.0';
 
 /**
- * The page under test is a dev server on this machine: loopback only. Three layers say so: the relay (refusal below:
+ * The page under test is a dev server on this machine: loopback only. Two layers say so: the relay (refusal below:
  * what the session asks to open), Chromium (a proxy that isn't there for everything not on loopback: what the page
- * itself loads) and the firewall (docker/upa-firewall: this uid reaches loopback only). Not chrome-devtools-mcp's own
+ * itself loads) (and the engine's network door, egressproxy.ts, refuses the LAN). Not chrome-devtools-mcp's own
  * --allowedUrlPattern: with it set, the server refuses network throttling (emulate networkConditions), which a
  * performance audit needs.
  */
@@ -68,8 +68,8 @@ const statOf = (f) => {
 /**
  * S11: does the test Chromium run with --no-sandbox? The same rule as the web-browser tool's
  * (tools/web-browser/lib/engine.mjs chromiumSandbox; tools are self-contained, so it is repeated here):
- * KRIYA_CHROMIUM_NO_SANDBOX=1/0 forces it; a container (KRIYA_ONE_CONTAINER=1 outside KRIYA_RUNTIME=native,
- * /.dockerenv, /run/.containerenv), root on Linux, or a Linux kernel that refuses unprivileged user namespaces with no
+ * KRIYA_CHROMIUM_NO_SANDBOX=1/0 forces it; inside a container someone runs it in (/.dockerenv, /run/.containerenv,
+ * e.g. a CI runner), root on Linux, or a Linux kernel that refuses unprivileged user namespaces with no
  * setuid chrome-sandbox beside `exe` turn it off; otherwise (a native desktop) Chromium keeps its sandbox.
  * Returns {noSandbox, reason}. `probe` (tests) replaces the file system checks: {exists(f), readText(f), stat(f)}.
  */
@@ -79,8 +79,6 @@ export function chromiumSandbox({ env = process.env, platform = process.platform
   const stat = probe.stat ?? statOf;
   if (env.KRIYA_CHROMIUM_NO_SANDBOX === '1') return { noSandbox: true, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=1' };
   if (env.KRIYA_CHROMIUM_NO_SANDBOX === '0') return { noSandbox: false, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=0' };
-  const native = env.KRIYA_RUNTIME === 'native';
-  if (!native && env.KRIYA_ONE_CONTAINER === '1') return { noSandbox: true, reason: 'container (KRIYA_ONE_CONTAINER=1)' };
   if (platform === 'linux' && (exists('/.dockerenv') || exists('/run/.containerenv'))) return { noSandbox: true, reason: 'container' };
   if (platform === 'linux' && uid === 0) return { noSandbox: true, reason: 'running as root (Chromium refuses its sandbox)' };
   if (platform === 'linux') {
@@ -92,7 +90,7 @@ export function chromiumSandbox({ env = process.env, platform = process.platform
       if (!setuid) return { noSandbox: true, reason: 'the kernel refuses unprivileged user namespaces and there is no setuid chrome-sandbox' };
     }
   }
-  return { noSandbox: false, reason: native ? 'native' : 'sandbox available' };
+  return { noSandbox: false, reason: env.KRIYA_RUNTIME === 'native' ? 'native' : 'sandbox available' };
 }
 
 const KEEP_ENV = ['PATH', 'LANG', 'LC_ALL', 'TZ'];
@@ -111,7 +109,7 @@ export function serverEnv({ home, tmp, base = process.env }) {
 }
 
 const OK_SCHEMES = new Set(['http:', 'https:']);
-/** Kriya's panel and canvas origin (docker/upa-firewall refuses them to this user as well). */
+/** Kriya's panel and canvas origin (refused to the test browser). */
 export const kriyaPorts = (env = process.env) => {
   const panel = Number(env.UPA_PORT) || 7800;
   const canvas = env.UPA_CANVAS_PORT === '0' ? 0 : Number(env.UPA_CANVAS_PORT) || panel + 100;

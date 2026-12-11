@@ -95,16 +95,15 @@ skill back in. The memory browser refuses links planted in a skill folder.
   version. One the user changed is kept, and the new version is put beside it in `skills/.updates/<name>/` with a
   notice in the chat (once per version). Changing a bundled skill: add its new fingerprint to `SHIPPED_BUNDLED`
   (`test/skills.test.ts` fails until you do).
-- The Kriya One image also bundles `modern-web-guidance` ([Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance),
-  Google Chrome's web-platform guides for coding agents; Apache-2.0). `docker/one.Dockerfile` installs its CLI in
-  `/usr/local` (pinned: `MWG_VERSION` and the tarball's sha512) and `docker/mwg-skill.mjs` writes its SKILL.md into
-  the image's `templates/skills/`, with the commands run by that CLI (`modern-web-guidance search|retrieve|legacy-scan`,
-  no `npx`, no network). So it is a skill like the others: `kriya:modern-web-guidance` in Claude Code, a link in
-  `.agents/skills` for Codex, a line in every engine's instructions (Antigravity reads it there), an on/off switch in
-  Settings. The guides stay in the image (the CLI reads them) and change with it; the SKILL.md in the data volume is
-  the one copied on the first start. The browser-support target is Baseline Widely available: the CLI's default, and
-  `~/.mwgrc` (`{"baseline": "widely"}`, written by the entrypoint when missing); a project's own `.mwgrc` wins.
-  A checkout that isn't the image has no such skill (nothing in the repository's `templates/skills/`).
+- `modern-web-guidance` ([Modern Web Guidance](https://developer.chrome.com/docs/modern-web-guidance), Google
+  Chrome's web-platform guides for coding agents; Apache-2.0) is bundled by a packaging step, not kept in the
+  repository: `scripts/mwg-skill.mjs <its installed package> <templates/skills>` writes its SKILL.md, with the commands
+  run by its CLI (`modern-web-guidance search|retrieve|legacy-scan`, no `npx`, no network). Where it is bundled it is
+  a skill like the others: `kriya:modern-web-guidance` in Claude Code, a link in `.agents/skills` for Codex, a line in
+  every engine's instructions (Antigravity reads it there), an on/off switch in Settings. The browser-support target
+  is Baseline Widely available (the CLI's default; a project's own `.mwgrc` wins). CI scans `web/` with the version
+  pinned in `.github/workflows/ci.yml` (`MWG_VERSION`). A checkout has no such skill (nothing in the repository's
+  `templates/skills/`).
 
 ## Settings (Kriya One → Work → Skills)
 

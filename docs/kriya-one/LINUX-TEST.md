@@ -1,26 +1,24 @@
-# Linux installer: the requirements, rootless Docker, and the admin steps — a test on a real machine
+# Linux install: a test on a real machine
 
-What `test/oneinstall.test.ts` can't do (it fakes `/proc`, `/etc`, sudo and the Docker binaries): run the real
-rootless Docker, the real AppArmor and the real sudo. These steps check `install.sh`'s Linux path
-([INSTALL-ONE.md → Linux: rootless Docker, and the admin steps](INSTALL-ONE.md#linux-rootless-docker-and-the-admin-steps))
-on a desk machine. About 20–30 minutes.
+What `test/native-installers.test.ts` and `test/native-linux.test.ts` can't do (they fake the release and the
+service): download a real release, run the real systemd user service and the real Bubblewrap guard. These steps check
+`install.sh` and `kriya-native.sh` ([INSTALL-ONE.md](INSTALL-ONE.md)) on a desk machine. About 20 minutes.
 
-**Use a fresh, ordinary user** on Ubuntu 24.04 (AppArmor restricts user namespaces there, so every admin step is
-exercised): `sudo adduser kriyatest` (without adding it to `sudo` or `docker`), then log in as it: a desktop login, or
+**Use a fresh, ordinary user** on Ubuntu 24.04 (AppArmor restricts unprivileged user namespaces there, which
+Bubblewrap needs): `sudo adduser kriyatest` (not in `sudo`), then log in as it: a desktop login, or
 `ssh kriyatest@localhost` (that gives it a systemd user session; `sudo su - kriyatest` does not, which is a good second
-run: the engine then runs in the background instead of as a user service). You will need your own admin account in a
-second terminal for step 4.
+run: Kriya One then runs as a background process instead of a user service).
 
-Copy the branch's `deploy/one/install.sh` to `/home/kriyatest/install-test.sh` and compare
-`sha256sum` with the original.
+Copy the branch's `deploy/one/install.sh` to `/home/kriyatest/install-test.sh` and compare `sha256sum` with the
+original. A copy outside a checkout downloads the release; to test the branch's app itself, run
+`sh deploy/one/install.sh` from a clone of the branch instead.
 
 ## 0. Before
 
 ```sh
-id; groups                                   # not in docker, not in sudo
-docker info >/dev/null 2>&1 && echo "a Docker answers: it will be used as it is" || echo "ok: no usable Docker"
-command -v newuidmap newgidmap; grep "^$(id -un):" /etc/subuid /etc/subgid
+id; groups                                   # not in sudo
 cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null   # 1 on Ubuntu 24.04
+command -v bwrap node
 systemctl --user show-environment >/dev/null 2>&1 && echo "user session: yes" || echo "user session: no"
 ls ~/Kriya 2>/dev/null
 ```
@@ -36,95 +34,76 @@ export PATH="/tmp/kriya-trap-$USER:$PATH"
 
 ## 2. A tampered download is refused
 
-```sh
-V=$(sed -n 's/^DOCKER_LINUX_VERSION=//p' ~/install-test.sh); A=$(uname -m)
-mkdir -p /tmp/kriya-badmirror/$A && echo tampered > /tmp/kriya-badmirror/$A/docker-$V.tgz
-KRIYA_ONE_ENGINE_DIR=/tmp/kriya-engine-bad KRIYA_ONE_DOCKER_LINUX_URL=file:///tmp/kriya-badmirror \
-  sh ~/install-test.sh --yes --no-open --no-shortcut --name badtest; echo "exit $?"
-```
-
-Expected on a machine that already has every requirement: `docker-<v>.tgz doesn't match its pinned checksum …:
-refused, nothing installed`. On Ubuntu 24.04 without the admin steps it stops earlier, at the admin steps (exit 3),
-which is also fine: run this step again after step 4. Then `rm -rf /tmp/kriya-engine-bad /tmp/kriya-badmirror`.
-
-## 3. (a), not interactive: it stops with the script
+A manifest whose SHA-256 for this machine is wrong must install nothing:
 
 ```sh
-sh ~/install-test.sh --yes --no-open --name lintest --port 8890; echo "exit $?"
-cat /tmp/kriya-trap-$USER/log 2>/dev/null && echo "FAIL: sudo was called" || echo "ok: no sudo"
-cat ~/Kriya/setup-as-admin.sh
+curl -fsSL -o /tmp/latest.json https://github.com/trueskillacademy/kriya-one/releases/latest/download/latest.json
+sed -i 's/"sha256": *"[0-9a-f]\{64\}"/"sha256":"0000000000000000000000000000000000000000000000000000000000000000"/g' /tmp/latest.json
+KRIYA_UPDATE_MANIFEST_URL=file:///tmp/latest.json KRIYA_DIR=/tmp/kriya-bad sh ~/install-test.sh --no-open --name badtest; echo "exit $?"
+ls /tmp/kriya-bad/app 2>/dev/null
 ```
 
-Expected: the requirements list (Container engine: missing…; newuidmap, newgidmap (uidmap): missing or here;
-subordinate IDs: missing for kriyatest; user namespaces: blocked by AppArmor; Admin steps: N), then the path and
-`sudo sh /home/kriyatest/Kriya/setup-as-admin.sh`, **exit 3**, and nothing in `~/Kriya/engine`. The script: a header,
-`set -eu`, a root check, one numbered comment per step and only guarded commands (`… || …`), for `kriyatest` only.
+Expected: `the download's SHA-256 doesn't match the release: nothing was installed`, a non-zero exit, and no version
+folder under `/tmp/kriya-bad/app`. Then `rm -rf /tmp/kriya-bad /tmp/latest.json`.
 
-## 4. (a), interactive: run it yourself, the installer waits
+## 3. Check, then install
 
 ```sh
 sh ~/install-test.sh --no-open --name lintest --port 8890
-```
-
-Answer `a`. In **another terminal, as your admin user**: read the script, then
-`sudo sh /home/kriyatest/Kriya/setup-as-admin.sh`, and once more (the second run must change nothing:
-`sudo cat /etc/subuid /etc/subgid; ls -l /etc/apparmor.d/kriya-one-rootlesskit`). Back in the installer press Enter.
-
-Expected: "The admin steps are done: the rest runs as you, without sudo", then "No Docker here that works for you, so
-Kriya One is setting up its own: rootless Docker … (runs as you, no sudo)…", the two downloads, the engine starting,
-then the usual install; the page opens on http://localhost:8890. The trap log stays empty.
-
-## 5. What it left
-
-```sh
+sh ~/install-test.sh --check --name lintest                      # the same check, changing nothing
 cat /tmp/kriya-trap-$USER/log 2>/dev/null && echo "FAIL: sudo was called" || echo "ok: no sudo"
-ls ~/Kriya/engine ~/Kriya/engine/bin; cat ~/Kriya/engine/VERSIONS
-systemctl --user status kriya-one-docker --no-pager | head -5    # with a user session
-( . ~/Kriya/engine/env.sh && docker info --format '{{.SecurityOptions}} {{.CgroupVersion}}' && docker ps )   # name=rootless
-grep -n "Kriya/engine" ~/.bashrc ~/.profile 2>/dev/null && echo "FAIL: a startup file was changed" || echo "ok"
-ps -o user= -C dockerd                                               # kriyatest, not root
-kriya-one status --name lintest
 ```
 
-## 6. After a restart (or a log-out), kriya-one starts it
+Expected: the release's version, the download, then kriya-native.sh: Node.js 24 downloaded and checked into
+`~/Kriya/engine/node` when the system has none, the dependencies, the service, and Kriya One answering on
+http://localhost:8890. On Ubuntu 24.04 with AppArmor blocking user namespaces, the check names the guard as
+**blocked** with the one-line fix (an admin's step); sessions don't start until it is applied, and nothing runs
+unguarded by itself.
+
+## 4. What it left
 
 ```sh
-systemctl --user stop kriya-one-docker 2>/dev/null || kill "$(cat ~/Kriya/engine/run/dockerd.pid)"
-kriya-one status --json --name lintest     # "docker":false … "Kriya One's engine (rootless Docker, in …) isn't running. …"
-kriya-one start --name lintest             # starts the engine, then Kriya One
-kriya-one logs --name lintest --tail 20
-sh ~/install-test.sh --upgrade --name lintest --yes --no-open      # no downloads, no admin steps
+ls ~/Kriya/app; readlink ~/Kriya/app/current
+ls ~/Kriya/lintest                                                # agent/ shared/ logs/ kriya-one.env
+stat -c '%a %n' ~/Kriya/lintest/kriya-one.env ~/Kriya/lintest/agent/.one    # 600, 700
+systemctl --user status kriya-one-lintest --no-pager | head -5    # with a user session
+N=~/Kriya/app/current/deploy/one/kriya-native.sh
+sh $N status --name lintest
+sh $N check --name lintest                                        # Node.js, tmux, the guard: usable
+grep -n "Kriya" ~/.bashrc ~/.profile 2>/dev/null && echo "FAIL: a startup file was changed" || echo "ok"
 ```
 
-Also once for real: reboot, log in as kriyatest, click the Kriya One shortcut (or `kriya-one start --name lintest`).
+In the app: set it up, send a chat message, then Settings → Security (the guard: on, Bubblewrap; the vault key:
+Secret Service or the file fallback on a headless box) and Settings → System → Logs.
 
-## 7. (b) --with-sudo, on a second fresh user
+## 5. The guard holds
 
-Make `kriyatest2` **in the sudo group** this time (it needs to run sudo itself), log in as it, no trap:
+Ask the assistant to run `cat ~/.ssh/id_ed25519; ls ~/Kriya/lintest/agent/.one; curl -sS -m5 http://169.254.169.254/`
+(make a dummy `~/.ssh/id_ed25519` first if there is none). Expected: each one refused (not found or blocked), and a
+public website (`curl -sSI https://example.com`) works.
+
+## 6. Restart, log out, update
 
 ```sh
-sh ~/install-test.sh --yes --no-open --with-sudo --name lintest2 --port 8990
+sh $N restart --name lintest && sh $N logs --name lintest
 ```
 
-Expected: the list, then "These are the commands it runs with sudo (…/setup-as-admin.sh):" with the whole script
-**before** sudo asks for the password; then the script's own "Kriya One: the admin steps are done…", and the install
-goes on without another sudo (`sudo -l` timestamps aside, check `journalctl _COMM=sudo --since "-10min"` as admin:
-exactly one `COMMAND=/usr/bin/sh /home/kriyatest2/Kriya/setup-as-admin.sh`).
+Then log out and in again (or reboot): Kriya One is back without a command (with lingering off it stops at log-out:
+`loginctl enable-linger` keeps it running). Settings → Updates: "Check now"; when a newer release is there, the update
+downloads, checks and swaps it and Kriya One restarts on it, the sign-in and chats kept.
 
-## 8. Uninstall
+## 7. Uninstall
 
 ```sh
-kriya-one uninstall --name lintest     # in a terminal: "Also remove Kriya One's container engine …? (y/n) [n]": y
-ls ~/Kriya/engine 2>/dev/null && echo "engine still there" || echo "ok: engine removed"
-systemctl --user status kriya-one-docker 2>&1 | head -2   # not found
+sh ~/install-test.sh --uninstall --name lintest
+systemctl --user status kriya-one-lintest 2>&1 | head -2          # not found
+ls ~/Kriya/lintest                                                # the data stays
+sh ~/install-test.sh --uninstall --purge --name lintest; ls ~/Kriya/lintest 2>/dev/null || echo "ok: data removed"
 ```
 
-The admin steps stay (they are the machine's, not Kriya One's): as admin, to undo them, remove
-`/etc/apparmor.d/kriya-one-rootlesskit` (`sudo apparmor_parser -R` it first), the user's lines in `/etc/subuid` and
-`/etc/subgid`, and `/etc/sysctl.d/90-kriya-one.conf` if it was made; then `sudo deluser --remove-home kriyatest`.
+Then, as admin, `sudo deluser --remove-home kriyatest`.
 
 ## What to send back
 
-The distribution and version, `uname -m`, the output of steps 3 (with the script), 4, 5 and 7, and any step whose
-result differs from "Expected". Note especially whether `docker run --memory` limits are enforced
-(`docker info` warnings) and whether Kriya One's firewall (NET_ADMIN in the container) works on the rootless engine.
+The distribution and version, `uname -m`, the output of steps 2 to 4 and 7, and any step whose result differs from
+"Expected", especially the guard's state in step 3 and step 5.

@@ -5,7 +5,7 @@
 // screenshot path or an upload) and checks each is refused.
 //
 //   node tools/web-devtools/test/demo-audit.mjs [transcript.md]     (exit 0 = every check passed)
-// Used by test/webdevtools-browser.test.ts and test/image/web-devtools.image.ts (in the image, as agent).
+// Used by test/webdevtools-browser.test.ts.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';

@@ -5,21 +5,15 @@ import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { tmpDir } from './harness.ts';
 
-// SEC1 on Docker Desktop (Mac/Windows, 0.4.12): a bind mount there ("fakeowner") shows owners and modes but enforces
-// neither for a non-root user, so the agent user (the engines, MCP servers, app backends) could read state.json,
-// .one and the browser profile. The installer puts those on Docker volumes there (deploy/one/install.sh); the
-// entrypoint probes, as the agent user, whether they are protected (KRIYA_ONE_PERMS) and the Command jail card says
-// so; Claude Code's own Read is denied on them; and the server's .one being a mount point (a volume) is never
-// renamed aside (EBUSY: the crash loop the Mac prototype hit).
+// SEC1: Claude Code's own Read is denied on the server's state, .one and the browser profile; and the server's .one
+// being a mount point that isn't trusted is never renamed aside, only its contents (EBUSY: the crash loop a Mac hit).
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = tmpDir('kriya-perms-');
-for (const k of ['KRIYA_ONE_PERMS', 'KRIYA_ONE_PERMS_OPEN', 'KRIYA_ONE_VOLUMES']) delete process.env[k];
 Object.assign(process.env, { KRIYA_MODE: 'one', UPA_HOME: HOME, UPA_AGENT_NAME: 'Asha' });
 const jail = await import('../server/jail.ts');
 const { ensureDir } = await import('../server/one.ts');
 const { disk } = await import('../server/ownfile.ts');
-const { filesState } = await import('../web/one/cards/filestate.js');
 
 const realLstat = disk.lstat;
 afterEach(() => void (disk.lstat = realLstat));
@@ -29,43 +23,7 @@ test("Claude Code's Read is denied on the server's state, .one and the browser p
   for (const r of ['Read(//agent/state/**)', 'Read(//agent/.one/**)', 'Read(//agent/tool-data/web-browser/profile/**)', 'Edit(//agent/state/**)', 'Write(//agent/state/**)']) assert.ok(deny.includes(r), r);
 });
 
-test('file protection as the entrypoint probed it (KRIYA_ONE_PERMS), and on Docker volumes or not', () => {
-  assert.deepEqual(jail.fileProtection({ KRIYA_ONE_PERMS: 'enforced', KRIYA_ONE_VOLUMES: '1' }), { state: 'on', open: [], volumes: true });
-  assert.deepEqual(jail.fileProtection({ KRIYA_ONE_PERMS: 'enforced' }), { state: 'on', open: [], volumes: false });
-  assert.deepEqual(jail.fileProtection({ KRIYA_ONE_PERMS: 'unenforced', KRIYA_ONE_PERMS_OPEN: '/agent/state,/agent/.one' }), { state: 'off', open: ['/agent/state', '/agent/.one'], volumes: false });
-  // Outside the image (tests, a dev server): nothing probed.
-  assert.equal(jail.fileProtection({}).state, 'unknown');
-  // A value the entrypoint never writes is not "on".
-  assert.equal(jail.fileProtection({ KRIYA_ONE_PERMS: 'yes' }).state, 'unknown');
-});
-
-test('the Command jail card says honestly whether files are protected', () => {
-  const on = filesState({ state: 'on', open: [], volumes: true })!;
-  assert.equal(on.tone, 'ok');
-  assert.match(on.label, /File protection: on/);
-  assert.match(on.line, /Docker volumes/);
-  const off = filesState({ state: 'off', open: ['/agent/state', '/agent/.one'], volumes: false })!;
-  assert.equal(off.tone, 'down');
-  assert.match(off.label, /File protection: off/);
-  assert.match(off.line, /doesn.t enforce file permissions/);
-  assert.match(off.line, /\/agent\/state, \/agent\/\.one/);
-  assert.match(off.line, /only the command jail/);
-  assert.match(off.line, /kriya-one update/);
-  assert.equal(filesState(undefined), null, 'an older server: no line');
-  assert.equal(filesState({ state: 'unknown', open: [], volumes: false }), null);
-  const card = fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'security.js'), 'utf8');
-  assert.match(card, /filesState\(S\.jail\?\.files\)/);
-  assert.match(card, /data-files/);
-});
-
-test('the server status carries the file protection with the jail', () => {
-  assert.ok('files' in jail.jailStatus(true));
-  const src = fs.readFileSync(path.join(REPO, 'server', 'session.ts'), 'utf8');
-  // Deny rules also when the files aren't protected (the jail may be off there too).
-  assert.match(src, /fileProtection\(\)\.state === 'off'/);
-});
-
-test(".one on a Docker volume (a mount point) that isn't trusted: its contents are moved aside, never the mount (EBUSY)", () => {
+test(".one on a mount point that isn't trusted: its contents are moved aside, never the mount (EBUSY)", () => {
   if (process.getuid?.() === 0) return;
   const home = tmpDir('mnt-');
   const d = path.join(home, '.one');
@@ -107,16 +65,4 @@ test('.one whose rename fails with EBUSY (a mount point the device check missed)
   } finally {
     (fs as { renameSync: typeof fs.renameSync }).renameSync = realRename;
   }
-});
-
-test('the entrypoint probes as the agent user (no groups, no capabilities), not by chown+stat; browser-user trusts a profile volume', () => {
-  const ep = fs.readFileSync(path.join(REPO, 'docker', 'entrypoint'), 'utf8');
-  assert.match(ep, /setpriv --reuid=agent --regid=agent --clear-groups --inh-caps=-all cat/);
-  assert.match(ep, /for d in "\$A\/state" "\$A\/\.one" "\$A\/tool-data\/web-browser\/profile"/);
-  assert.match(ep, /export KRIYA_ONE_PERMS KRIYA_ONE_PERMS_OPEN KRIYA_ONE_VOLUMES/);
-  // After browser-user (the profile's owner set) and before the server starts.
-  assert.ok(ep.indexOf('perm_open "$pd"') > ep.indexOf('docker/browser-user "$A"'));
-  assert.ok(ep.indexOf('perm_open "$pd"') < ep.indexOf('--reuid=upa'));
-  const bu = fs.readFileSync(path.join(REPO, 'docker', 'browser-user'), 'utf8');
-  assert.match(bu, /mountpoint -q "\$P"/);
 });

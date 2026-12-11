@@ -1,5 +1,3 @@
-// SEC-PATH: first, before anything looks a program up (server/syspath.ts).
-import './syspath.ts';
 // SET2: the console is also kept in memory, for Settings → System & diagnostics → Logs (server/onelogs.ts).
 import { capture as captureConsole, shutdownCode } from './onelogs.ts';
 captureConsole();
@@ -27,10 +25,9 @@ import * as memlog from './memlog.ts';
 import * as memsearch from './memsearch.ts';
 import { loadTools } from './tools.ts';
 import { guardTools } from './toolguard.ts';
-import { startJail, startOrphanReaper } from './jailboot.ts';
+import { startJail } from './jailboot.ts';
 import { ensureEgressProxy, stopEgressProxy } from './egressproxy.ts';
-import { stopCanary } from './jail.ts';
-import { liveSessionNames, resumeWorkers } from './workers.ts';
+import { resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
 import * as one from './one.ts';
 import * as coach from './coach.ts';
@@ -115,7 +112,6 @@ loadTools();
 startJail();
 // S6: natively, guarded commands and engines reach the network through the loopback egress proxy (egressproxy.ts).
 if (isNative()) await ensureEgressProxy(config.port);
-startOrphanReaper(liveSessionNames);
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts). After the
 // server listens (0.4.14): its children are asynchronous and never hold the first requests.
 setTimeout(() => void guardTools('boot'), 1000).unref();
@@ -176,7 +172,6 @@ function cleanupBeforeExit() {
   jobs.stop();
   voiceHost.stopSync();
   stopAllApps();
-  stopCanary();
   void stopEgressProxy();
   void getDirectSessionHost()?.killAll().catch(() => {});
   if (instanceLock && instanceLock.ok) instanceLock.release();

@@ -108,7 +108,7 @@ async function run(a: Action): Promise<Result> {
     }
   }
   const x = await d();
-  if (!x.canRestart?.()) return { ok: false, error: 'only the Kriya One container restarts itself (its restart policy brings it back)' };
+  if (!x.canRestart?.()) return { ok: false, error: 'only an installed Kriya One restarts itself (its service manager brings it back)' };
   x.restart?.(`because the user approved it: ${a.reason}`);
   return { ok: true, restarting: true };
 }
@@ -169,7 +169,7 @@ export async function change(a: { key: string; value?: unknown; reason?: string;
 export async function restartKriya(a: { reason: string; approval_id?: string }) {
   oneOnly();
   if (a.approval_id) return followUp(a.approval_id, (x) => x.kind === 'restart');
-  if (!(await d()).canRestart?.()) throw new SettingsError('only the Kriya One container restarts itself: ask the user to restart it', 409);
+  if (!(await d()).canRestart?.()) throw new SettingsError('only an installed Kriya One restarts itself: ask the user to restart it', 409);
   return ask({ kind: 'restart', reason: a.reason }, 'Restart Kriya One', `The assistant asks to restart Kriya One (about a minute without it). Why: ${a.reason}`);
 }
 
@@ -224,7 +224,7 @@ export async function serviceAdd(a: { url: string; kind?: string; label?: string
   // This machine's port, closed by the container's firewall as it started: it can't be checked before a restart, so it
   // is added on the user's approval with the kind the assistant names; restart_kriya then opens it (Test checks it after).
   if (!p.reachable && p.firewalled && !a.kind) return { ok: false, added: false, probe: summary(p), note: `Kriya One's firewall closes ${addr.typed} until it restarts, so it can't be checked yet. Call service_add again with its kind (${svc.KINDS.join(', ')}); the user approves, then restart_kriya opens it and service_test checks it.` };
-  if (!p.reachable && !p.firewalled) return { ok: false, added: false, probe: summary(p), note: `Nothing answers at ${addr.typed} from here: check the address and that the server runs (and, inside the container, that the host's firewall lets it through).` };
+  if (!p.reachable && !p.firewalled) return { ok: false, added: false, probe: summary(p), note: `Nothing answers at ${addr.typed} from here: check the address and that the server runs (and that no firewall closes it).` };
   if (p.needsToken) return { ok: false, added: false, probe: summary(p), note: `It wants a token. You never take tokens: tell the user to add it in Settings → Models & services, with its token.` };
   const kind = p.kind ?? 'other';
   if (a.voice && kind === 'tts' && p.voices?.length && !p.voices.includes(a.voice)) throw new SettingsError(`it has no voice “${a.voice}”: it has ${p.voices.slice(0, 20).join(', ')}`);

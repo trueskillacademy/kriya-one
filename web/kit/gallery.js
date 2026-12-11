@@ -172,7 +172,7 @@ document.getElementById('kit').replaceChildren(
       card({ title: 'Without the extras', level: 3 }, h('p', { class: 'muted' }, 'Only a title (an h3 here) and a body.')))),
   section('Field', 'field({ label, hint, error, control, optional }): the label, the control, a hint, an error (role=alert); .setError(text | null).',
     h('div', { class: 'cols' }, nameField, urlField, langField)),
-  section('Rows', 'formRow({ label, hint, control, status }) inside rows(...): a settings line; hairlines between; the control moves under the label when the container is narrow (a container query, not the screen).',
+  section('Rows', 'formRow({ label, hint, control, status }) inside rows(...): a settings line; hairlines between; the control moves under the label when the container is narrow (a container query, not the screen).', // native-copy: allow (CSS container query)
     h('div', { class: 'cols cols--wide' },
       h('div', { 'data-rows': 'wide' }, card({ title: 'Assistant', kicker: 'general', attrs: { class: 'k-card--flush' } }, demoRows())),
       h('div', { 'data-rows': 'narrow' }, card({ title: 'The same, 300 px wide', kicker: 'narrow', attrs: { class: 'k-card--flush' } }, demoRows())))),
@@ -203,7 +203,7 @@ document.getElementById('kit').replaceChildren(
     disclosure({ summary: 'Advanced', hint: '3 settings', name: 'demo-acc', attrs: { 'data-d': 'a' } }, h('p', { class: 'muted' }, 'Opens smoothly where the browser can animate to height: auto, instantly elsewhere.'), h('div', { class: 'row' }, toggle({ label: 'Verbose logs' }))),
     disclosure({ summary: 'Diagnostics', name: 'demo-acc', attrs: { 'data-d': 'b' } }, h('p', { class: 'muted' }, 'Opening this one closes the other: they share a name.')),
     disclosure({ summary: 'Plain, open from the start', open: true, attrs: { class: 'k-disclosure--plain', 'data-d': 'c' } }, h('p', { class: 'muted' }, 'k-disclosure--plain: no box.'))),
-  section('Keyed list', 'keyed(container, items, { key, create, update }) from live.js: one node per key, updated in place, moved only when its place changed; the focus and the scroll stay. sync(el, fresh) brings a node in line with a freshly drawn one. Focus a row, then press Update or Reverse.',
+  section('Keyed list', 'keyed(parent, items, { key, create, update }) from live.js: one node per key, updated in place, moved only when its place changed; the focus and the scroll stay. sync(el, fresh) brings a node in line with a freshly drawn one. Focus a row, then press Update or Reverse.',
     jobList, jobActs),
   section('Follow scroll', 'followScroll(box, { pill }) from live.js: the box follows new output only while you are at the bottom; scrolled up it stays put and a “Jump to latest” pill shows. Wrap the box in .k-follow.',
     logWrap, h('div', { class: 'row' }, button({ label: 'Add 3 lines', size: 'sm', attrs: { 'data-act': 'live-lines' }, onClick: addLines }))),

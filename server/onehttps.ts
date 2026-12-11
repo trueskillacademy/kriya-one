@@ -16,12 +16,11 @@ import { trustedOwner } from './ownfile.ts';
 //              provider's API (Cloudflare); the name points at this machine's private address
 //   local      Caddy's own certificate authority (tls internal) for a LAN name or IP; each device trusts its root
 //              once, from the public Trust page (/trust: download, QR code, per-OS steps, a self-check)
-// The container can't run tailscale or Caddy: deploy/one/reach.sh does, on the host (`reach.sh https on`). For the
-// Caddy modes this server writes the Caddyfile in $UPA_HOME/.one/https (0600: it may hold the DNS token), and reach.sh
-// runs Caddy as this server's uid with that folder as /kriya, so Caddy's local CA and its root key stay in the server's
-// own folder: neither the Claude sessions nor anyone else on the host can read the key or swap the root the Trust page
-// hands out. The upstreams in the Caddyfile are {$KRIYA_PANEL}/{$KRIYA_CANVAS}, set by reach.sh (Caddy runs on the
-// host network). Ports: the panel's port P → https P+10000, its canvas P+100 → https P+10100, the Trust page http
+// The server doesn't run tailscale or Caddy itself: deploy/one/kriya-native.sh does (`kriya-native.sh https on`). For
+// the Caddy modes this server writes the Caddyfile in $UPA_HOME/.one/https (0600: it may hold the DNS token), and
+// kriya-native.sh runs Caddy as this server's user with that folder, so Caddy's local CA and its root key stay in the
+// server's own folder: the guarded engines can't read the key or swap the root the Trust page hands out. The upstreams
+// in the Caddyfile are {$KRIYA_PANEL}/{$KRIYA_CANVAS}, set by kriya-native.sh. Ports: the panel's port P → https P+10000, its canvas P+100 → https P+10100, the Trust page http
 // P+10001.
 
 export const MODES = ['off', 'tailscale', 'domain', 'local'] as const;
@@ -67,7 +66,7 @@ export function hostPort(): number {
 type Report = { tailscale?: { host?: string; port?: number; error?: string; at?: string }; caddy?: { ok?: boolean; error?: string; at?: string } };
 const report = (): Report => own?.read<Report>('reach-host.json') ?? {};
 
-/** The HTTPS port tailscale serve uses for the panel, as reach.sh reported it (it picks a free pair when P+10000 or
+/** The HTTPS port tailscale serve uses for the panel, as kriya-native.sh reported it (it picks a free pair when P+10000 or
  *  P+10100 is served for something else), else P+10000. The canvas is always that + 100. */
 function tailscalePort(p: number, r = report()): number {
   const t = Number(r.tailscale?.port);
@@ -78,7 +77,7 @@ export const ports = (p = hostPort(), mode: Mode = load().mode) => {
   return { panel: p, canvas: p + 100, https, canvasHttps: https + 100, trust: p + HTTPS_OFFSET + 1 };
 };
 
-/** The host devices use, once known: the one set here, or (tailscale) the machine's tailnet name from reach.sh. */
+/** The host devices use, once known: the one set here, or (tailscale) the machine's tailnet name from kriya-native.sh. */
 export function linkHost(s = load(), r = report()): string | null {
   if (s.mode === 'tailscale') return r.tailscale?.host && /^[a-z0-9.-]+\.ts\.net$/i.test(r.tailscale.host) ? r.tailscale.host.toLowerCase() : null;
   return s.mode !== 'off' && s.host ? s.host : null;
@@ -171,7 +170,7 @@ const q = (s: string) => `"${s.replace(/["\\]/g, '')}"`;
 
 /** The Caddyfile for a state (pure). */
 export function caddyfile(s: State, tok: string, p = ports()): string {
-  const head = ['# Written by Kriya One (settings → Open Kriya from other devices); edits here are overwritten.', '# Caddy reloads it on change (caddy run --watch). Upstreams: {$KRIYA_PANEL}, {$KRIYA_CANVAS} (deploy/one/reach.sh).'];
+  const head = ['# Written by Kriya One (settings → Open Kriya from other devices); edits here are overwritten.', '# Caddy reloads it on change (caddy run --watch). Upstreams: {$KRIYA_PANEL}, {$KRIYA_CANVAS} (deploy/one/kriya-native.sh).'];
   if ((s.mode !== 'local' && s.mode !== 'domain') || !s.host) {
     return [...head, '{', '\tadmin off', '}', `http://:${p.trust} {`, '\trespond "HTTPS for other devices is off in Kriya One settings." 503', '}', ''].join('\n');
   }
@@ -210,7 +209,7 @@ export function caddyfile(s: State, tok: string, p = ports()): string {
   ].join('\n');
 }
 
-/** Write the Caddyfile (0600) when it changed; the folder 0700. Caddy (reach.sh) picks it up. */
+/** Write the Caddyfile (0600) when it changed; the folder 0700. Caddy (kriya-native.sh https) picks it up. */
 export function sync(s = load(), tok = token()) {
   const dir = caddyDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -243,7 +242,7 @@ export async function save(b: unknown) {
 export function rootPem(): string | null {
   try {
     const f = path.join(pkiDir(), 'root.crt');
-    // Caddy writes it as this server's uid (reach.sh runs it so); anything else isn't ours to hand out.
+    // Caddy writes it as this server's uid (kriya-native.sh runs it so); anything else isn't ours to hand out.
     if (!trustedOwner(fs.lstatSync(f)) || !fs.lstatSync(f).isFile()) return null;
     const pem = fs.readFileSync(f, 'utf8');
     return pem.includes('BEGIN CERTIFICATE') ? pem : null;
@@ -327,7 +326,7 @@ export type PhoneAccessResult = {
 
 /**
  * Turn Tailscale phone access on/off or check its host status via Kriya Host (`tsserve` op, no Terminal).
- * Reuses the exact same port-picking and tailnet-HTTPS rules as deploy/one/reach.sh.
+ * Reuses the exact same port-picking and tailnet-HTTPS rules as deploy/one/kriya-native.sh https.
  */
 export async function phoneAccess(action: 'check' | 'on' | 'off', opts: { machineId?: string } = {}): Promise<PhoneAccessResult> {
   const name = instance().name;

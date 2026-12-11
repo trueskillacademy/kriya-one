@@ -3,7 +3,6 @@ import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, msg, pwEye, say } from '../ui.js';
-import { filesState } from './filestate.js';
 
 export function passwordChange() {
   const $cur = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Current password' });
@@ -79,45 +78,17 @@ export function secretsCard() {
   );
 }
 
-/** SEC1: what the command jail says (server/jail.ts jailStatus): on (green), off on purpose or unavailable (red). */
-export function jailState(j) {
-  // S8: natively the Docker-era jail is a no-op; the badge reports the real OS guard instead.
+/** What protects this computer (server/nativesecurity.ts): the OS guard's state, as the badge and the Shield show it. */
+export function jailState() {
   const n = S.nativeSecurity;
-  if (n && n.native) return { state: n.guard.state, label: n.guard.label, tone: n.guard.tone, line: n.guard.reason };
-  if (!j || !j.wanted) return { state: 'off', label: 'Command jail: off', tone: 'down', line: j?.reason ? `Off: ${j.reason}.` : 'Off.' };
-  if (!j.on) return { state: 'unavailable', label: 'Command jail: unavailable', tone: 'down', line: `Unavailable: ${j.reason || 'this kernel can’t jail commands'}. Commands the assistant runs can read the engines’ sign-ins.` };
-  return { state: 'on', label: j.network ? 'Command jail: on' : 'Command jail: on (network open)', tone: j.network ? 'ok' : 'warn', line: j.reason || `Landlock ABI ${j.abi}: sign-ins, Kriya’s state, keys and the browser profile hidden; settings, hooks and memory read-only; commands can reach any website.` };
+  if (n && n.guard) return { state: n.guard.state, label: n.guard.label, tone: n.guard.tone, line: n.guard.reason };
+  return { state: 'unavailable', label: 'Protection: checking…', tone: 'warn', line: 'Kriya is checking what protects this computer.' };
 }
 
 export function jailCard() {
-  if (S.nativeSecurity && S.nativeSecurity.native) return nativeGuardCard(S.nativeSecurity);
-  const s = jailState(S.jail);
-  const f = filesState(S.jail?.files);
-  return h(
-    'div',
-    { class: 'card', 'data-jail': s.state },
-    h('h2', {}, 'Command jail'),
-    h('p', {}, h('span', { 'data-jail-badge': s.state }, chip(s.label, s.tone, { dot: true }))),
-    h('p', { class: 'muted small' }, s.line),
-    ...(f ? [h('p', { 'data-files': f.state }, chip(f.label, f.tone, { dot: true })), h('p', { class: 'muted small' }, f.line)] : []),
-    h('p', { class: 'muted small' }, 'Every command the assistant and its workers run (npm install, scripts, builds) runs jailed: it can write only its job folder, /shared and temporary files. The engines themselves still sign in and refresh as before.'),
-    h('p', { class: 'muted small', 'data-jail-not': '' }, 'The VS Code terminal and its tasks run jailed too (0.4.14). Not jailed: VS Code itself and its extensions, programs you start under its debugger (only in a folder you trusted), and Kriya’s bundled tools.'),
-    jailNetPart(S.jailNet, s.state),
-  );
-}
-
-/** NETOPEN (server/jailnet.ts): commands can reach any website; the few refused addresses are named. */
-function jailNetPart(n, state) {
-  if (!n) return null;
-  return h(
-    'div',
-    { 'data-jail-net': '' },
-    h('h3', {}, 'Network for commands'),
-    n.full ? h('p', {}, chip('Full network: KRIYA_JAIL_NET=full on the container', 'warn', { dot: true })) : null,
-    h('p', { 'data-jail-open': '' }, 'Commands can reach any website.'),
-    h('p', { class: 'muted small' }, 'curl, git, npm, pip and the assistant’s workers can connect to any host and port. Nothing to set up. Kept out of reach: cloud metadata services, link-local addresses and Kriya’s own ports.'),
-    state !== 'on' ? h('p', { class: 'muted small' }, 'Applies while the jail is on.') : null,
-  );
+  if (S.nativeSecurity) return nativeGuardCard(S.nativeSecurity);
+  const s = jailState();
+  return h('div', { class: 'card', 'data-native-guard': s.state }, h('h2', {}, 'Protection'), h('p', {}, h('span', { 'data-jail-badge': s.state }, chip(s.label, s.tone, { dot: true }))), h('p', { class: 'muted small' }, s.line));
 }
 
 /** S8: native protection (server/nativesecurity.ts): the OS guard, engines, vault key, egress and tool apps — no Docker words. */

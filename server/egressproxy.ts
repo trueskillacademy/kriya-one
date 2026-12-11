@@ -4,7 +4,7 @@ import net from 'node:net';
 
 // S6 · Native egress control: a small loopback HTTP / CONNECT proxy for guarded worker shells and engines.
 //
-// The container had docker/upa-firewall (iptables): no cloud metadata, no LAN, the web open (NETOPEN). Natively there
+// The rule: no cloud metadata, no LAN, the web open (NETOPEN). Without root there
 // is no per-process firewall without root, so guarded commands get HTTP_PROXY / HTTPS_PROXY / ALL_PROXY pointing here
 // (nativeguard.ts guardedEnv). Every request is resolved first and refused when ANY resolved address is:
 //   - cloud metadata / link-local (169.254.0.0/16, fe80::/10, fd00:ec2::254, metadata.google.internal …), always;

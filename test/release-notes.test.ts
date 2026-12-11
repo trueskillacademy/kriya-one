@@ -9,7 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error: a plain .mjs script, no types
-import { OPEN_ADVISORIES } from '../scripts/licenses-in-image.mjs';
+import { OPEN_ADVISORIES } from '../scripts/advisories.mjs';
 // @ts-expect-error: a plain .mjs script, no types
 import { check, githubNotes, parseChangelog, parseWhatsNew, readmeSection, verifyGithubNotes, visibleGithubNotes } from '../scripts/release-notes.mjs';
 
@@ -113,7 +113,7 @@ test('verifyGithubNotes and --check fail when Known advisories is stripped from 
   assert.match(checkErrs[0], /dropped the "Known advisories" section/);
 });
 
-test('CLI: --github includes Known advisories and --check-github fails when stripped', () => {
+test('CLI: --github includes Known advisories and --check-github fails when stripped while one is open', async () => {
   const gh = spawnSync('node', [SCRIPT, '--github'], { cwd: root, encoding: 'utf8' });
   assert.equal(gh.status, 0, gh.stderr);
   assert.match(visibleGithubNotes(gh.stdout), /Known security advisories not fixed yet/);
@@ -136,9 +136,15 @@ test('CLI: --github includes Known advisories and --check-github fails when stri
     const pass = spawnSync('node', [SCRIPT, '--check-github', okFile], { cwd: root, encoding: 'utf8' });
     assert.equal(pass.status, 0, pass.stderr);
 
-    const fail = spawnSync('node', [SCRIPT, '--check-github', badFile], { cwd: root, encoding: 'utf8' });
-    assert.notEqual(fail.status, 0);
-    assert.match(fail.stderr, /dropped the "Known advisories" section/);
+    // The gate fails a stripped file only while an advisory is open (scripts/advisories.mjs). The native release has
+    // none: the only one was the Docker image's own npm (tar 7), and that image is gone.
+    // @ts-ignore: a plain .mjs script
+    const { OPEN_ADVISORIES } = await import('../scripts/advisories.mjs');
+    const gate = spawnSync('node', [SCRIPT, '--check-github', badFile], { cwd: root, encoding: 'utf8' });
+    if (OPEN_ADVISORIES.length) {
+      assert.notEqual(gate.status, 0);
+      assert.match(gate.stderr, /dropped the "Known advisories" section/);
+    } else assert.equal(gate.status, 0, gate.stderr);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

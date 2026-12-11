@@ -513,8 +513,8 @@ export const SHIPPED_BUNDLED: Record<string, string[]> = {
   'audio-summary': ['24bef4f4bc21e7a44534e85d9401cd41a7000b8554bb8b4173e7a44969033b3a'],
   'write-a-skill': ['4c5a65661c2e3b28e89b34ce0b13a506469c525800add5d9635100ecfa7bdc71'],
   'meeting-coach-pack': ['d7c4656a53c6a1321a931517614dfea0bf67798bfce79888f05b2f2d1584c6ec'],
-  'canvas-app': ['c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb', 'e6f1b93af2eae3f7c1948acbdcef34fb58608883cb260564875d20b54c069ac2', '7ea9699fb6218a4fe64195b4776ec1a9a9ab8adb6588f2e397b5ce0add9c00f6', '54d431c83d3a393396e697dd0a3eba1eebd3774cfa65753f8221bbd529f2b5ff', 'd1e0870c2cce1efa7e14378424f2417b5c63e516b1c82e84a467d609128ec191'],
-  'put-it-online': ['ae3d957cefb2509b716bafb8ecea298f7d95fa90ef6394ad346d949e5238b015', 'b495fc7c5e1f7f540329718a051c32fb47ad6e51eebb55485008de7654c29e0a', '3395f466665b17f97e75a5521ca90cf458cea0373b1355e425c86bbea5f95f2b'],
+  'canvas-app': ['692a74cfe6fe7d2f51ed122595b543ac48c1f6dae38bef7c33b84a0af501f490', '1585a9d3b671eaa4433260340a2468b6f690a5124c681fbce8581ceadf95358b', 'c8a38d4274fed082b156d91b8a77de3e3ac984db4a59ff88b3bdd3a45b951a90', '791f46eb3bf60f3b082e1b6dc440540fad6bc7bdaa211381176e66e01fc01af2', '9bb45ae6c5ddf9268a25ce7883628ec5521aa86ba84f4c3b8cdd0c830c0f0ffb', 'e6f1b93af2eae3f7c1948acbdcef34fb58608883cb260564875d20b54c069ac2', '7ea9699fb6218a4fe64195b4776ec1a9a9ab8adb6588f2e397b5ce0add9c00f6', '54d431c83d3a393396e697dd0a3eba1eebd3774cfa65753f8221bbd529f2b5ff', 'd1e0870c2cce1efa7e14378424f2417b5c63e516b1c82e84a467d609128ec191'],
+  'put-it-online': ['e10839ccf5c7967b9a00f342765c6164d501d7d113779e1ba7e7708a13df276d', 'ae3d957cefb2509b716bafb8ecea298f7d95fa90ef6394ad346d949e5238b015', 'b495fc7c5e1f7f540329718a051c32fb47ad6e51eebb55485008de7654c29e0a', '3395f466665b17f97e75a5521ca90cf458cea0373b1355e425c86bbea5f95f2b'],
 };
 
 let notices: string[] = [];
@@ -759,7 +759,7 @@ ${lines.length ? `Your skills:\n${lines.join('\n')}` : 'No skills yet.'}
 `;
 }
 
-/** Modern Web Guidance (bundled in the Kriya One image: docker/mwg-skill.mjs, docs/SKILLS.md): while that skill is
+/** Modern Web Guidance (scripts/mwg-skill.mjs installs it, docs/SKILLS.md): while that skill is
  *  installed, loadable and on (Settings → Work → Skills), one line for the master's and the workers' instructions
  *  that web work follows it and that an app is scanned before it is published; otherwise ''. */
 export const MWG_SKILL = 'modern-web-guidance';

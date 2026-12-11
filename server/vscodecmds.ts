@@ -1,7 +1,7 @@
 // What code_run may ask VS Code to do (VSC2, server/vscode.ts, docs/kriya-one/vscode.md). Pure: no files, no clock.
 //
 // code_run({command, args?}) runs any VS Code command (vscode.commands.executeCommand) in the VS Code on the canvas,
-// through the built-in extension docker/vscode/kriya-control. Most commands only change what VS Code shows (editors,
+// through the built-in extension tools/vscode/kriya-control. Most commands only change what VS Code shows (editors,
 // views, the debugger, the diff view), and the assistant can already write the files VS Code shows. A few would reach
 // further, and are refused here, before anything is queued:
 //   - typing into a terminal (sendSequence, runSelectedText, runActiveFile, paste …): only while the setting "Let the

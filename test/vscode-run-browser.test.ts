@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, FrameLocator, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 
-// code_run / code_state end to end (VSC2: server/vscode.ts, docker/vscode/kriya-control): a real code-server through
+// code_run / code_state end to end (VSC2: server/vscode.ts, tools/vscode/kriya-control): a real code-server through
 // the canvas origin, in a Kriya One panel. The assistant opens a folder; code_state shows the active file; code_run
 // opens a file at a line, toggles a breakpoint there, starts a Node debug session that stops at it, stepOver moves the
 // line, nextChange in a diff editor moves the cursor; a denied command is refused with a clear message. The Settings
@@ -87,7 +87,7 @@ before(async () => {
   if (skip) return;
   const ext = path.join(CS, 'lib', 'vscode', 'extensions', 'kriya-control');
   fs.rmSync(ext, { recursive: true, force: true });
-  fs.cpSync(path.join(REPO, 'docker', 'vscode', 'kriya-control'), ext, { recursive: true });
+  fs.cpSync(path.join(REPO, 'tools', 'vscode', 'kriya-control'), ext, { recursive: true });
   fs.mkdirSync(PROJ, { recursive: true });
   fs.writeFileSync(path.join(PROJ, 'app.js'), APP);
   fs.writeFileSync(path.join(PROJ, 'diff.js'), DIFF_OLD);

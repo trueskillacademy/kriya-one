@@ -44,7 +44,7 @@ function warningScreen(info) {
       h('p', { class: 'devterm-warn-main' }, WARNING),
       h('ul', {},
         h('li', {}, 'Commands you type here run in this Kriya One as the assistant’s user, without the command jail that checks the assistant’s own commands.'),
-        h('li', {}, 'You can install tools (', h('code', {}, 'apt install <name>'), ' adds an Ubuntu package and keeps it after updates), sign in with ', h('code', {}, 'gh auth login'), ', gcloud or aws, and edit files. The assistant’s commands can use the tools you install; your sign-ins there (GitHub, Google Cloud, AWS, Docker) stay hidden from them.'),
+        h('li', {}, 'You can install tools (', h('code', {}, 'apt install <name>'), ' adds an Ubuntu package and keeps it after updates), sign in with ', h('code', {}, 'gh auth login'), ', gcloud or aws, and edit files. The assistant’s commands can use the tools you install; your sign-ins there (GitHub, Google Cloud, AWS) stay hidden from them.'),
         h('li', {}, `Only you can open it: not the assistant, its workers, canvas pages or anyone you share a link with. It closes after ${info?.idleMinutes ?? 30} minutes without use, and each open and close is in the audit log.`)),
       h('div', { class: 'devterm-warn-actions' },
         h('button', { type: 'button', class: 'ghost', 'data-devterm': 'cancel', onclick: () => setView(null) }, 'Cancel'),

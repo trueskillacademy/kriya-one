@@ -39,18 +39,16 @@ test('the lock file has no copy of a package below the version that fixed its ad
   assert.deepEqual(below, []);
 });
 
-test('scripts/sbom.sh: --help, an unknown argument, nothing to do', () => {
+test('scripts/sbom.sh: --help, an unknown argument, no image option', () => {
   const sh = (...args: string[]) => spawnSync('bash', [path.join(REPO, 'scripts/sbom.sh'), ...args], { encoding: 'utf8', env: { ...process.env, SYFT: process.execPath } });
   const help = sh('--help');
   assert.equal(help.status, 0);
   assert.match(help.stdout, /CycloneDX 1\.6 JSON and SPDX 2\.3 JSON/);
-  assert.match(help.stdout, /--image REF/);
+  assert.doesNotMatch(help.stdout, /--image|docker/i, 'no image SBOM: the release is native archives');
   const bad = sh('--nope');
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /unknown argument --nope/);
-  const none = sh('--no-source');
-  assert.equal(none.status, 2);
-  assert.match(none.stderr, /nothing to do/);
+  assert.equal(sh('--image', 'x').status, 2, '--image is gone');
   const missing = spawnSync('bash', [path.join(REPO, 'scripts/sbom.sh')], { encoding: 'utf8', env: { ...process.env, SYFT: '/nonexistent/syft' } });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /syft not found/);

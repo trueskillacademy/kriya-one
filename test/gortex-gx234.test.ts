@@ -13,8 +13,8 @@ import { tmpDir } from './harness.ts';
 // - GX3: turning on "gortex uses my embedding service" builds the vectors in a shadow daemon (its own HOME, a copy of
 //   the store) while the live daemon (embeddings off) keeps answering, then swaps; turned off meanwhile, the shadow
 //   goes and the live one is untouched; the card shows n/N and the minutes left. Vendored bundles (three.js & co.,
-//   *.bundle.js, vendor*/ …) and files over 256 KB are left out (.gortexignore). A deliberate stop doesn't log "the
-//   container was recreated".
+//   *.bundle.js, vendor*/ …) and files over 256 KB are left out (.gortexignore). A deliberate stop doesn't log
+//   "Kriya was restarted".
 // - GX4: a session in a worktree of a selected repo keeps its own folder (gortex overlays the worktree: the branch's
 //   own commits are found); the proxy says when an answer is not from the session's own checkout.
 // - GX2: the assistant can ask to add a repo (settings_change codetools.gortexRepos): an approval card with the path,
@@ -238,7 +238,7 @@ test('GX3 embeddings turned off during the shadow build: the shadow daemon is st
   writeServices('embeddinggemma-2');
 });
 
-test('GX3 a deliberate stop then start: no "the container was recreated" in the log', async () => {
+test('GX3 a deliberate stop then start: no "the Kriya was restarted" in the log', async () => {
   const logs: string[] = [];
   const orig = console.log;
   console.log = (...a: unknown[]) => void logs.push(a.join(' '));
@@ -250,7 +250,7 @@ test('GX3 a deliberate stop then start: no "the container was recreated" in the 
     fs.rmSync(path.join(CTRL, 'keep-pid'), { force: true });
     console.log = orig;
   }
-  assert.ok(!logs.some((l) => /container was recreated/.test(l)), logs.join('\n'));
+  assert.ok(!logs.some((l) => /Kriya was restarted/.test(l)), logs.join('\n'));
   // A pid file from before a container restart (not the daemon Kriya stopped) still says so.
   const cache = path.join(live(), '.gortex', 'cache');
   const pidNow = fs.readFileSync(path.join(cache, 'daemon.pid'), 'utf8');
@@ -261,7 +261,7 @@ test('GX3 a deliberate stop then start: no "the container was recreated" in the 
   } finally {
     console.log = orig;
   }
-  assert.match(logs.at(-1)!, /container was recreated/);
+  assert.match(logs.at(-1)!, /Kriya was restarted/);
   fs.writeFileSync(path.join(cache, 'daemon.pid'), pidNow);
 });
 

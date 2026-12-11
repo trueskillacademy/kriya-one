@@ -434,9 +434,9 @@ into their report, and from there to Memory → **Learnings**.
 ### The Fleet map
 
 At the top of ⋯ → **Workers**, the **Fleet map** button (with a line like “10 workers live · 4/5 machines online”)
-opens a map of where every running worker is: **Kriya One** in the middle (its name, version and the machine its
-container runs on, how many workers are live and how many machines are online, and the workers in its own
-container), and each computer joined with Kriya Host above and below it. **Back** (or Esc) returns to the list.
+opens a map of where every running worker is: **Kriya One** in the middle (its name, version and the computer it
+runs on, how many workers are live and how many machines are online, and the workers on that computer), and each
+computer joined with Kriya Host above and below it. **Back** (or Esc) returns to the list.
 
 - A machine's card shows its Kriya Host version, how many workers run there and an **engine badge** per kind
   (Claude, OpenAI/Codex, Gemini/Antigravity, a local model, a task job) with a count. An amber **↑ 0.4.14** means a
@@ -485,9 +485,7 @@ The engine chip in the top bar shows the engine and model; click it to switch mo
 
 - **Services**: the servers Kriya talks to: speech-to-text, text-to-speech, your own language models, embeddings
   (for file search) and image generation. Add one by its address and Kriya checks what it is. You can also just tell
-  the assistant: “the TTS runs at 10.0.0.20:8178, set it up”. Or, on the computer Kriya One runs on, without the
-  browser: `kriya-one services add 10.0.0.20:8178 --kind tts`, `kriya-one services list`, and
-  `kriya-one voice --mode servers` (`kriya-one help` lists them all).
+  the assistant: “the TTS runs at 10.0.0.20:8178, set it up”.
 - **Local models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
   Choose what they are used for: workers when you ask, all workers, or the main assistant (the engine).
 
@@ -538,12 +536,11 @@ and Antigravity: a code to paste back). The sign-in stays on that machine; insta
 ### Security and logins
 
 - **Password**: change your sign-in password.
-- **Command jail**: whether the commands the assistant and its workers run are jailed (green: on). Jailed commands
-  can't see your sign-ins, keys, vault or browser profile, can't change the assistant's settings, memory or approvals,
-  and reach only model APIs and package registries. Red: unavailable on this computer (and why); commands then run as
-  before. Below it, **File protection** says whether Kriya's own files (its state, settings and the browser profile)
-  are out of the assistant's reach. On a Mac or Windows with Docker Desktop the installer keeps them on Docker volumes
-  for that; **off** means this Docker doesn't enforce file permissions there: run `kriya-one update`.
+- **Protection**: what fences the assistant's engines and the commands they run on this computer (green: on): the
+  OS guard (Bubblewrap and seccomp on Linux, Seatbelt on macOS, a Job Object and a restricted token on Windows).
+  Guarded commands can't see your sign-ins, keys, vault or browser profile, and can't change the assistant's
+  settings, memory or approvals; their network goes through Kriya's guarded network door. Red: unavailable on this
+  computer, with why and the fix.
 - **Secrets**: tokens and keys for tools and the assistant's shell (for example `GH_TOKEN`). Values are never shown
   again and never reach the chat. **Commands may use this** (off for every secret until you tick it) lets the
   assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
@@ -574,27 +571,26 @@ board](#automations-and-the-task-board) and [Skills](#skills).
 
 ### System
 
-- **Version and updates**: the version and **Check for updates**. To update, run the command shown on your
-  computer (`kriya-one rollback` goes back), or press **Update** in **Kriya One Server**.
+- **Updates**: the version, **Check for updates** and **Update now**: Kriya One downloads the new version, checks
+  it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
+  kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). **Backup** exports
+  your Kriya data folder's settings to a file and restores one.
+- **Logs** and **Restart Kriya** (System → Diagnostics): the server's recent log lines, and a restart through this
+  computer's service manager.
 
-### Kriya One Server: start, stop and update from your desktop
+### Start and stop Kriya One on this computer
 
-**Kriya One Server** (next to **Kriya One** on your Desktop and in your apps) opens a small control page in your
-browser, even while Kriya One is stopped: is it running, its version and address, and buttons for **Open Kriya One**,
-**Start**, **Stop**, **Restart**, **Update**, **Logs**, **Settings** (its port and image), **Roll back** and
-**Uninstall** (your data stays). It works on this computer only and closes by itself a few minutes after you close
-the page.
-
-The same from a terminal: `kriya-one open`, `status`, `stop`, `start`, `restart`, `update`, `logs`, `config`,
-`services`, `voice`, `rollback`, `uninstall`, `menu` (all of it as a menu) and `help`. The installer prints this list
-at the end; `kriya-one help --short` shows it again.
+Kriya One runs as a background service of your user (launchd on macOS, systemd on Linux, a scheduled task on
+Windows) and starts with your computer. The **Kriya One** app opens it. From a terminal:
+`sh ~/Kriya/app/current/deploy/one/kriya-native.sh status|start|stop|restart|logs|uninstall` (on Windows:
+`kriya-native.ps1` with the same commands). Uninstalling keeps your data unless you ask for `--purge`.
 - **Shared folders**: see [Files and Outputs](#files-and-outputs).
 
 ## Devices
 
 ### Kriya Host: your other computers
 
-Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, Docker,
+Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, programs,
 services and files) with **host workers**. To join one: **Add a machine**, give it a name, press **Get a join code**
 and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time.
 **Ask me before each host worker** makes it ask you first. **Most host workers at once** (0, the default, means no
@@ -605,16 +601,16 @@ Each machine is one row: online or offline, its name and system, how many harnes
 there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
 row (or **Manage**) to open the machine's settings, in tabs:
 
-- **Overview**: the guard at a glance, its harnesses, GPU, Docker, the Kriya Host version, and the host
+- **Overview**: the guard at a glance, its harnesses, GPU, the Kriya Host version, and the host
   workers running there (each with **Stop**).
 - **Harnesses**: install or uninstall Claude Code, Codex, OpenCode, Pi and Qwen Code there, with the download's
   progress.
-- **Guard**: host workers there run in an OS sandbox that limits files only. Any command, the full network and Docker
+- **Guard**: host workers there run in an OS sandbox that limits files only. Any command and the full network
   are always theirs, with no approval. Files: their job folder, the folders you add (read-write, read-only or
   blocked), the harness and a private tmp; nothing else of the home. **The home folder** gives all of `~` (to install
   apps, set up PATH, edit shell start files). The **key files** stay hidden even inside a folder given: SSH and GPG
   keys, Claude Code's sign-in, git's sign-ins, Kriya's own keys and tokens, browser profiles, cloud credentials,
-  password stores. **With Docker, workers can reach everything on this machine, including the hidden key files.**
+  password stores. **With Docker, workers can reach everything on this machine, including the hidden key files.** <!-- native-copy: allow (Docker on a joined machine) -->
   **Allow everything** (every folder except the key files) asks first and turns the machine red; **Run unguarded** is
   for a machine that can't guard. The Guard button on the row opens this tab directly. (Until 0.4.17 there was a
   network choice; it is gone, and a machine's old choice is ignored.)
@@ -652,7 +648,7 @@ Settings → Devices → **Open Kriya from other devices**: press **Turn on phon
 is joined — checks Tailscale, guides you through the one-time **MagicDNS** and **Enable HTTPS** switches in Tailscale
 DNS settings, and shows your private HTTPS link and a QR code), or run
 `curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <instance> --https tailscale` (keeps your settings,
-sign-in and chats). You can also click **Turn on phone access** in the **Kriya One Server** desktop control app.
+sign-in and chats).
 
 On this computer, http://localhost and the port always works. Other modes on the card: **Only this computer** (the
 default), **My home or office network (own certificate)** (each device trusts it once), or **Anywhere, with my own
@@ -772,7 +768,7 @@ The installer opens the setup page. The steps:
 
 1. **Password**: choose one (8 characters or more). On the computer Kriya One runs on, that's all. Setting it up
    from another device (a phone, another computer)? Then the page also asks for the setup code: it is in the install
-   output, or run `kriya-one open` on the computer Kriya One runs on.
+   output, and in Settings → System → Logs on the computer Kriya One runs on.
 2. **Theme, name and brand**: the theme (see [Appearance](#appearance)), the assistant's name (default *Kriya*),
    optionally your business name and logo.
 3. **Engine**: choose one and sign in, or skip the sign-in for now (the chat says how to sign in later).
@@ -793,21 +789,9 @@ Change any of it later in ⋯ → Kriya One settings.
 - **“VS Code can't open on this address”**: the page says why. Over a plain-http LAN address (http://192.168.…),
   use Kriya's HTTPS address instead; VS Code can't run there.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
-- **Kriya One is not reachable**: it is stopped. Open **Kriya One Server** (on your Desktop, or in your apps) and press
-  **Start**, or run `kriya-one start` in a terminal. If it says Docker isn't running, start Docker first (open Docker
-  Desktop or OrbStack; with your own Colima: `colima start`). On a Mac where the installer set up Kriya One's own engine
-  (in `~/Kriya/engine`), `kriya-one start` and the Kriya One shortcut start it for you.
-- **A Mac without Docker**: the installer installs Colima (a free Docker equivalent that runs as you) into
-  `~/Kriya/engine` and starts it, without asking: no Homebrew, no administrator password. To use `docker` in your own
-  Terminal: `. ~/Kriya/engine/env.sh`. `kriya-one uninstall` offers to remove it once no Kriya One uses it. It needs
-  macOS 13 or newer.
-- **Linux without Docker**: the installer first lists what the machine needs and what is there, then sets up rootless
-  Docker in `~/Kriya/engine`, running as you. If the machine lacks something only an administrator can add, it writes
-  those steps to `~/Kriya/setup-as-admin.sh` and shows it: run it yourself (`sudo sh ~/Kriya/setup-as-admin.sh`, or
-  give it to your admin) and press Enter, or let the installer run it with sudo. Nothing else ever uses sudo.
-- **Windows without PowerShell**: run `install.cmd`. It uses Docker Desktop if it's there, otherwise Docker inside
-  your WSL Linux. Without WSL it writes `kriya-admin-steps.cmd` for you or your IT to run as administrator once, then
-  you run `install.cmd` again.
+- **Kriya One is not reachable**: it is stopped. Open the **Kriya One** app (on your Desktop, or in your apps), or
+  run `sh ~/Kriya/app/current/deploy/one/kriya-native.sh start` in a terminal (on Windows: the Kriya One shortcut).
+  Its logs: Settings → System → Logs, or `kriya-native.sh logs`.
 - **Setup started again after an update or a restart** (Kriya One 0.4.7 on a Mac): paste the same install command
   you used the first time again. It finds your Kriya One, updates it and keeps your settings; then sign in with the
   password you chose before.

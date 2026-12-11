@@ -1,11 +1,10 @@
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { defaultSystemPath } from './runtime.ts';
-import { asSessionUser } from './safeenv.ts';
 
-// The Claude Code version Kriya is built and tested against (item 82). The ONE place it is set: the agent image's
-// CLAUDE_CODE_VERSION build arg defaults to it (docker/agent.Dockerfile, checked by test/claudecode.test.ts),
-// scripts/build-arch.sh and the amd64 builder pass it, server/engineinstall.ts installs it on first use, and Kriya
+// The Claude Code version Kriya is built and tested against (item 82). The ONE place it is set: CI installs it
+// (.github/workflows/ci.yml reads it here, checked by test/claudecode.test.ts), server/engineinstall.ts installs it on
+// first use, and Kriya
 // One compares the joined machines' own Claude Code with it (Kriya Host machines run their owner's `claude`; Kriya never
 // installs it there).
 export const CLAUDE_CODE_VERSION = '2.1.322';
@@ -37,7 +36,7 @@ export async function installedVersion(bin = 'claude', now = Date.now()): Promis
   const version = await new Promise<string | null>((resolve) =>
     // SEC-PATH: as the session user (Claude Code is theirs: in the container, in their own ~/.npm-global).
     ((c) => execFile(c.file, c.args, { timeout: 10_000, env: c.env, windowsHide: true }, (err, stdout) => resolve(err ? null : parseVersion(stdout))))(
-      asSessionUser(bin, ['--version'], { PATH: defaultSystemPath(), HOME: process.env.HOME ?? process.env.USERPROFILE ?? os.tmpdir(), DISABLE_AUTOUPDATER: '1' }),
+      { file: bin, args: ['--version'], env: { PATH: defaultSystemPath(), HOME: process.env.HOME ?? process.env.USERPROFILE ?? os.tmpdir(), DISABLE_AUTOUPDATER: '1' } },
     ),
   );
   cached = { bin, at: now, version };

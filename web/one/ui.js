@@ -130,7 +130,7 @@ export function restartNotice($m, text = 'Saved. Kriya One restarts to let the n
       $m,
       S?.runtime === 'native'
         ? 'Kriya did not come back: check Settings → System → Backend console or ~/Kriya/assistant/logs/server.log.'
-        : 'Kriya One did not come back: check docker ps / docker logs kriya-one.',
+        : 'Kriya One did not come back: see Settings → System → Logs, or start it again from your computer.',
       'err',
     );
   };

@@ -58,24 +58,24 @@ export const DIAGRAMS = {
       ],
     }),
 
-  // ------------------------------------------------------------------ Kriya One: one container
+  // ------------------------------------------------------------------ Kriya One: one computer
   one: (o) =>
     boxes({
       ...o,
-      title: 'Kriya One: one person, one container',
-      desc: 'The installer makes and manages one container; inside it the agent server does everything, with the engines pre-installed.',
+      title: 'Kriya One: one person, one computer',
+      desc: 'The installer sets up a service of the user on their own computer; the agent server does everything, its engines fenced by the OS guard.',
       width: W,
       height: 400,
-      groups: [{ x: 300, y: 136, w: 880, h: 248, t: 'one container' }],
+      groups: [{ x: 300, y: 136, w: 880, h: 248, t: 'on this computer (a user service)' }],
       boxes: [
         { x: 20, y: 20, w: 250, h: 70, k: 'ui', t: 'Browser', s: 'the panel + /setup (Settings)' },
-        { x: 20, y: 150, w: 250, h: 104, k: 'ext', t: 'Installer + kriya-one', s: 'makes, updates and configures the container; Settings from a terminal', items: ['install.sh', 'install.ps1'] },
-        { x: 20, y: 284, w: 250, h: 100, k: 'ui', t: 'Kriya One Server', s: 'the control app: status and buttons, runs kriya-one', items: ['deploy/one/panel/'] },
+        { x: 20, y: 150, w: 250, h: 104, k: 'ext', t: 'Installer', s: 'downloads the release, checks its SHA-256, hands over to kriya-native', items: ['install.sh', 'install.ps1'] },
+        { x: 20, y: 284, w: 250, h: 100, k: 'ui', t: 'kriya-native', s: 'the service: install, start, stop, logs, HTTPS', items: ['kriya-native.sh', 'kriya-native.ps1'] },
         { x: 610, y: 20, w: 250, h: 70, k: 'host', t: 'Kriya Host', s: 'joins the agent directly' },
         { x: 900, y: 20, w: 280, h: 70, k: 'ext', t: 'AI providers, speech', s: 'or models on your own machines' },
         { x: 320, y: 168, w: 840, h: 80, k: 'srv', t: 'The agent server  :8810 (canvas :8910)', s: 'password sign-in; first-run setup; the Settings page', items: ['server/one.ts', 'web/one.html', 'web/one/'] },
         { x: 320, y: 264, w: 410, h: 104, k: 'srv', t: 'Built in, in this process', s: 'vault, board, vocabulary, machines, phones, webhooks, HTTPS', items: ['onevault.ts', 'onework.ts', 'onehosts.ts'] },
-        { x: 750, y: 264, w: 410, h: 104, k: 'eng', t: 'Engines pre-installed', s: 'Claude Code, Codex and Antigravity, plus your local models', items: ['engineregistry.ts'] },
+        { x: 750, y: 264, w: 410, h: 104, k: 'eng', t: 'Engines, in the OS guard', s: 'Claude Code, Codex and Antigravity, plus your local models', items: ['engineregistry.ts', 'nativeguard.ts'] },
       ],
       arrows: [
         { from: [270, 55], to: [560, 168], via: [[560, 55]], both: true, t: 'HTTP + live events', at: [480, 112], tw: 140 },
@@ -293,7 +293,7 @@ export const DIAGRAMS = {
         { x: 320, y: 46, w: 260, h: 110, k: 'srv', t: 'unit files', s: 'node --test, server modules in-process or a real server on a free port', items: ['test/*.test.ts', 'test/injection/'] },
         { x: 600, y: 46, w: 260, h: 110, k: 'srv', t: 'browser files', s: 'a real server + headless Chromium (Playwright)', items: ['*-browser.test.ts', '*.browser.mjs'] },
         { x: 320, y: 176, w: 260, h: 120, k: 'srv', t: 'tool scripts', s: 'each tool tests its own MCP server', items: ['tools/*/test/*-test.mjs'] },
-        { x: 600, y: 176, w: 260, h: 120, k: 'eng', t: 'Fakes, not clouds', s: 'a fake Claude TUI, fake Codex / agy, fake Docker, fake speech servers', items: ['test/fixtures/', 'test/harness.ts'] },
+        { x: 600, y: 176, w: 260, h: 120, k: 'eng', t: 'Fakes, not clouds', s: 'a fake Claude TUI, fake Codex / agy, fake Tailscale, fake speech servers', items: ['test/fixtures/', 'test/harness.ts'] },
         { x: 920, y: 30, w: 260, h: 110, k: 'store', t: 'Per-file sandbox', s: 'own TMPDIR, own data folder, reserved ports, own tmux socket; leftovers are killed' },
         { x: 920, y: 160, w: 260, h: 138, k: 'store', t: 'Report', s: 'a line per file, failures in full, slowest files, timings saved for the next run (longest first)' },
       ],

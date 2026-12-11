@@ -278,10 +278,8 @@ const LOCAL_HOSTS = new Set(['localhost', '0.0.0.0', '[::1]', '[::]', '::1', 'ip
  * The refusal says how; null for any other URL (https sites, the panel's own paths).
  */
 export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  // The container refuses (its localhost isn't the browser's). Natively (S9) a local URL needs the user's approval
-  // unless it is a Kriya session's own port; plain dev runs (neither) allow, as before.
-  const container = env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1';
-  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (container ? 'refuse' : env.KRIYA_RUNTIME === 'native' ? 'approve' : 'allow');
+  // Natively (S9) a local URL needs the user's approval unless it is a Kriya session's own port; plain dev runs allow.
+  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (env.KRIYA_RUNTIME === 'native' ? 'approve' : 'allow');
   if (mode !== 'refuse' && mode !== 'approve') return null;
   let host = '';
   let u: URL;
@@ -297,7 +295,7 @@ export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.en
   if (!(LOCAL_HOSTS.has(host) || host.endsWith('.localhost') || /^127\./.test(host) || /^\[?::ffff:127\./.test(host) || own.includes(host.replace(/^\[|\]$/g, '')))) return null;
   if (mode === 'approve') return nativeLocalUrlProblem(url, u, env);
   return (
-    `canvas_show refused ${url}: that is a server inside Kriya's container, which the user's browser can't reach (the canvas would be blank). ` +
+    `canvas_show refused ${url}: that is a server the user's browser may not reach (the canvas would be blank). ` +
     'Show it the Kriya way: a folder with index.html and a start.sh that starts your server on $PORT (for example `exec python3 server.py`, listening on 127.0.0.1:$PORT), ' +
     'then canvas_show({title, folder: "/that/folder"}). Kriya starts it, serves it on the canvas through its proxy and checks it answers; keep its data in $APP_DATA or /shared/<app>/. ' +
     'In the page, fetch with relative paths (fetch(\'api/items\')). Details: the canvas-app skill.'

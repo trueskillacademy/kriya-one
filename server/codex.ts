@@ -5,7 +5,6 @@ import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import type { SessionView } from './bus.ts';
 import { configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
-import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
 import { engineGuard } from './engineguard.ts';
@@ -136,7 +135,6 @@ export class CodexSession {
           UPA_HOME: paths.home,
           CODEX_HOME: this.home,
           // SEC1: Codex runs commands in the user's shell: the command jail (and agent's login shell in the image).
-          ...jailEnv(spec),
           // An open-source engine: its endpoint's key (never in config.toml).
           ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
         };

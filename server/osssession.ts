@@ -9,7 +9,6 @@ import { harnessEnv, runtime } from './ossengines.ts';
 import * as pi from './piproto.ts';
 import * as qwen from './qwenproto.ts';
 import { lockConfigDir } from './engineconf.ts';
-import { jailEnv } from './jail.ts';
 import { killTree } from './killtree.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
@@ -178,7 +177,6 @@ export class HeadlessSession {
           UPA_TOKEN: this.token,
           UPA_HOME: paths.home,
           // SEC1: the engine's commands go through its shell, the command jail.
-          ...jailEnv(spec),
           ...w.env,
           ...(this.harness === 'qwen' ? { OPENAI_API_KEY: w.env[pi.KEY_ENV] || 'none' } : {}),
         };

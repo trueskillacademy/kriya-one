@@ -491,8 +491,8 @@ test('light, dark and phone width: the home page and two categories, no page err
       // Every new card on its own (Models & services, the voice card's server picker, the Local model engine).
       if (SHOTS && view === 'engines') for (const k of ['services']) await p.locator(`[data-setting=${k}]`).screenshot({ path: path.join(SHOTS, `card-${k}-${tag}.png`) });
       if (SHOTS && view === 'voice') await p.locator('[data-setting=voice]').screenshot({ path: path.join(SHOTS, `card-voice-servers-${tag}.png`) });
-      // SEC1: the command jail's card (its badge also in the section's hint).
-      if (view === 'shield') assert.match(await p.locator('[data-setting=jail]').innerText(), /Command jail: (on|off|unavailable)/);
+      // The Protection card (the native OS guard; a source checkout run shows it as still checking).
+      if (view === 'shield') assert.match(await p.locator('[data-setting=jail]').innerText(), /Protection/);
       if (SHOTS && view === 'shield') await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-jail-${tag}.png`) });
       if (view === 'engines' && url.includes('assistant')) {
         // The engine card with the Local model picked (not saved): its service and model, no sign-in.
@@ -723,20 +723,20 @@ test('Settings → Devices → Machines (0.4.14): "Most host workers at once" (0
   assert.deepEqual(errors, []);
 });
 
-test('Security & logins → Command jail (NETOPEN): "Commands can reach any website.", no allow-list and no extra-hosts field; light and dark', { skip, timeout: 90_000 }, async () => {
+test('Security & logins → Protection: the native guard card, no container jail (no allow-list, no extra hosts); light and dark', { skip, timeout: 90_000 }, async () => {
   const p = await signedIn();
   await p.goto(`${BASE}/setup#settings/security/jail`);
   const card = p.locator('[data-setting=jail]');
-  await card.locator('[data-jail-net]').waitFor();
-  assert.match((await card.locator('[data-jail-open]').textContent())!, /Commands can reach any website\./);
-  assert.doesNotMatch(await card.innerText(), /Extra hosts|allow-list|Allowed automatically/);
+  await card.locator('[data-jail-badge], [data-native-guard]').first().waitFor();
+  assert.match(await card.innerText(), /Protection/);
+  assert.doesNotMatch(await card.innerText(), /Command jail|Extra hosts|allow-list|Allowed automatically|container|Docker/i);
   assert.equal(await card.locator('textarea[data-act=jail-hosts]').count(), 0);
   const v = await (await p.request.get(`${BASE}/api/one/state`)).json();
-  assert.equal(v.jailNet.open, true);
+  assert.equal(v.jailNet, undefined, 'no container jail network in the state');
   for (const dark of SHOTS ? [false, true] : []) {
     await p.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
     await p.waitForTimeout(300);
-    await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-jail-net-${dark ? 'dark' : 'light'}.png`) });
+    await p.locator('[data-setting=jail]').screenshot({ path: path.join(SHOTS, `card-protection-${dark ? 'dark' : 'light'}.png`) });
   }
   await p.emulateMedia({ colorScheme: 'light' });
   assert.deepEqual(errors, []);

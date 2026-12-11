@@ -63,7 +63,7 @@ function passwordSetup() {
     h('h2', {}, native ? 'Create a password' : 'Choose a password'),
     pending?.startedAgain ? h('p', { class: 'msg err', 'data-started-again': '' }, native ? 'Kriya started fresh without previous settings. Create a password to set it up again.' : 'Kriya One started again without the settings it had: it found its folder not its own and kept it aside (the log says where). Choose a password to set it up again.') : null,
     h('p', { class: 'muted small' }, native ? 'This password keeps Kriya private on this computer. Only a secure hash is saved locally.' : 'You sign in to this assistant with it. Kriya One keeps only a hash of it, in its own folder.'),
-    needCode ? h('label', {}, 'Setup code ', h('span', { class: 'muted' }, native ? '(shown when Kriya started on this computer)' : '(you are setting this up from another device: the code is in the install output, or run kriya-one open on the computer Kriya One runs on)'), $code) : null,
+    needCode ? h('label', {}, 'Setup code ', h('span', { class: 'muted' }, native ? '(shown when Kriya started on this computer)' : '(you are setting this up from another device: the code is in the install output, or in Kriya’s log on the computer it runs on: kriya-native.sh logs)'), $code) : null,
     h('div', { class: 'grid2' }, h('label', {}, 'Password', pwEye($pw)), h('label', {}, native ? 'Confirm password' : 'Again', pwEye($pw2))),
     h('p', { class: 'muted small' }, native ? 'At least 8 characters.' : '8 or more characters.'),
     h('div', { class: 'row' }, $go),
@@ -589,7 +589,7 @@ export function renderSetup() {
       );
       return;
     }
-    $app.replaceChildren(h('div', {}, h('h1', {}, 'Set up Kriya One'), h('p', { class: 'one-tagline' }, h('b', {}, HEADLINE), ' ', SUBLINE), h('p', { class: 'muted' }, 'It runs in one container on this machine.'), steps()), passwordSetup());
+    $app.replaceChildren(h('div', {}, h('h1', {}, 'Set up Kriya One'), h('p', { class: 'one-tagline' }, h('b', {}, HEADLINE), ' ', SUBLINE), h('p', { class: 'muted' }, 'It runs on this computer.'), steps()), passwordSetup());
     return;
   }
   if (isNativeSetup()) {

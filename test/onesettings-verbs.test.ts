@@ -116,7 +116,7 @@ test('settings_change: approval ask waits for the user; applies when approved (b
   assert.equal((await verb('settings_change', { key: 'network.mode', value: 'bridge', reason: 'x', approval_id: r2.approval_id })).applied, false);
   await assert.rejects(verb('settings_change', { key: 'skills.autolearn', value: 'on', reason: 'x', approval_id: r2.approval_id }), /another change/);
   // restart_kriya: only the container restarts itself.
-  await assert.rejects(verb('restart_kriya', { reason: 'apply network.mode' }), /only the Kriya One container/);
+  await assert.rejects(verb('restart_kriya', { reason: 'apply network.mode' }), /only an installed Kriya One restarts itself/);
 });
 
 test('"the TTS runs at 127.0.0.1:<port>, set it up": service_add probes, asks, adds on approval; service_set picks a voice', async () => {

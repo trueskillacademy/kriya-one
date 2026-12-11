@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { killTree } from './killtree.ts';
-import { asSessionUser, onPath, scrubbedEnv } from './safeenv.ts';
+import { onPath, scrubbedEnv } from './safeenv.ts';
 
 // Cross-OS SessionHost abstraction (X1): supports both tmux (when available on POSIX) and a pure-Node
 // DirectSessionHost (cross-platform child_process.spawn with line-buffered output ring, graceful stdin/interrupt,
@@ -221,7 +221,7 @@ export class DirectSessionHost implements SessionHost {
       spawnFile = process.env.ComSpec || 'cmd.exe';
       spawnArgs = ['/d', '/s', '/c', `${quoteWinCmdArg(spec.file)} ${spec.args.map(quoteWinCmdArg).join(' ')}`.trim()];
     } else if (!isWin) {
-      const c = asSessionUser(spawnFile, spawnArgs, baseEnv);
+      const c = { file: spawnFile, args: spawnArgs, env: baseEnv };
       spawnFile = c.file;
       spawnArgs = c.args;
       spawnEnv = c.env;

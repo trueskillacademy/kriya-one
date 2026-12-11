@@ -130,7 +130,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     description:
       'Create a new Firebase / GCP project and provision Hosting site, Web App + public SDK config, Cloud Firestore database, and Firebase Authentication end-to-end behind ONE owner approval card. ' +
       'Requires Google OAuth sign-in under Settings → Accounts → Firebase (Service Account keys cannot create top-level projects). ' +
-      'Idempotent on resume if an intermediate step fails; updates app.json automatically. Available to master and trusted container workers (never exposes tokens).',
+      'Idempotent on resume if an intermediate step fails; updates app.json automatically. Available to the master and trusted workers (never exposes tokens).',
     input: {
       app_id: z.string().max(64).optional().describe('Optional per-app ID to bind & update app.json with projectId, siteId, and public firebaseConfig'),
       project_id: z.string().min(6).max(30).describe('New GCP / Firebase project ID (6–30 lowercase letters, digits, hyphens; starts with letter, ends with letter/digit)'),
@@ -158,7 +158,7 @@ export const PUBLISH_VERBS: Record<string, Verb> = {
     description:
       'Provision Firebase resources (optional new project, Hosting site, Web App + public SDK config, Cloud Firestore database, Firebase Auth) behind ONE owner approval card. ' +
       'Use create_project: true for a brand-new Firebase/GCP project (requires Google OAuth), or omit/false to provision resources inside an existing Firebase project. ' +
-      'Idempotent on resume; updates app.json automatically. Available to master and trusted container workers (never exposes tokens).',
+      'Idempotent on resume; updates app.json automatically. Available to the master and trusted workers (never exposes tokens).',
     input: {
       app_id: z.string().max(64).optional().describe('Optional per-app ID to bind & update app.json with projectId, siteId, and public firebaseConfig'),
       project_id: z.string().min(6).max(30).describe('Target GCP / Firebase project ID (6–30 lowercase letters, digits, hyphens)'),

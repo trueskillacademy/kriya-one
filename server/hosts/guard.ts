@@ -49,7 +49,7 @@ export const JOIN_GUARD: GuardSettings = { ...DEFAULT_GUARD };
 /** The key files: hidden from every guarded worker, even inside a folder it was given (host/sandbox.go keyFiles). */
 export const KEY_FILES_TEXT = 'SSH and GPG keys, Claude Code’s sign-in, git’s sign-ins, Kriya’s own keys and tokens, browser profiles, cloud credentials, password stores';
 /** The founder's words on Docker (9 Dec 2026, 08:54): open, no switch, the trade-off said plainly. */
-export const DOCKER_NOTE = 'With Docker, workers can reach everything on this machine, including the hidden key files (Docker can do what root can).';
+export const DOCKER_NOTE = 'With Docker, workers can reach everything on this machine, including the hidden key files (Docker can do what root can).'; // native-copy: allow (Docker installed on a joined machine)
 
 export const ALLOW_ALL_WARNING =
   `Allow everything gives host workers on this machine every folder its user can open, read and write, except the key files (${KEY_FILES_TEXT}). A worker that goes wrong, or is talked into it by what it reads, can change or delete any of it.`;
@@ -211,7 +211,7 @@ export function policyFor(m: Parameters<typeof guardStatus>[0], asks: FolderAsk[
 /** HS1b: the line in a worker's brief about its machine's guard: what it is, and how to ask for more. */
 export function guardBriefLine(st: ReturnType<typeof guardStatus>): string {
   if (st.state === 'unguarded' || st.state === 'pending' || st.state === 'unavailable') return '';
-  return `- You run inside this machine's Kriya guard (${st.line}) It limits files only: any command, the full network and Docker are yours. Outside the folders it gives you, files read as "Permission denied" or "No such file"; the key files (${KEY_FILES_TEXT}) stay hidden even inside them. That is the guard, not a fault: if the task needs another folder on this machine, ask_master naming it (machine_folders; "~" is the whole home minus the key files): the master briefs you again with it and the user approves it once.`;
+  return `- You run inside this machine's Kriya guard (${st.line}) It limits files only: any command, the full network and Docker are yours. Outside the folders it gives you, files read as "Permission denied" or "No such file"; the key files (${KEY_FILES_TEXT}) stay hidden even inside them. That is the guard, not a fault: if the task needs another folder on this machine, ask_master naming it (machine_folders; "~" is the whole home minus the key files): the master briefs you again with it and the user approves it once.`; // native-copy: allow (Docker on a joined Kriya Host machine)
 }
 
 // ---------------------------------------------------------------- what was denied

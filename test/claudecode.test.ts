@@ -10,11 +10,9 @@ import { CLAUDE_CODE_VERSION, compareVersions, installedVersion, parseVersion, v
 const REPO = path.resolve(import.meta.dirname, '..');
 const read = (f: string) => fs.readFileSync(path.join(REPO, f), 'utf8');
 
-test('the agent image and CI install the pinned version', () => {
+test('CI installs the pinned version', () => {
   assert.match(CLAUDE_CODE_VERSION, /^\d+\.\d+\.\d+$/);
-  assert.equal(/^ARG CLAUDE_CODE_VERSION=(.*)$/m.exec(read('docker/agent.Dockerfile'))?.[1], CLAUDE_CODE_VERSION, 'docker/agent.Dockerfile ARG default');
-  assert.match(read('docker/agent.Dockerfile'), /npm install -g @anthropic-ai\/claude-code@\$\{CLAUDE_CODE_VERSION\}/);
-  assert.match(read('.github/workflows/ci.yml'), /ARG CLAUDE_CODE_VERSION=/, 'CI reads the Dockerfile ARG (equal to the constant, above)');
+  assert.match(read('.github/workflows/ci.yml'), /CLAUDE_CODE_VERSION = '\(\[\^'\]\+\)'/, 'CI installs the version server/claudecode.ts pins');
 });
 
 test('versions: parse, compare, and the note for an older machine', () => {

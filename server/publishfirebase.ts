@@ -9,7 +9,7 @@ import { config } from './config.ts';
 import { killTree } from './killtree.ts';
 import { checkFirestoreRules } from './publishrules.ts';
 import { defaultSystemPath, findOnPath, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
-import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
+import { SYSTEM_PATH } from './safeenv.ts';
 
 // PUB1 "Put it online" — Firebase & Google Cloud provider client.
 // Runs ONLY inside the Kriya One server process (`upa`), never as the agent user (`agent`).
@@ -122,7 +122,7 @@ const AUTH_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9/_\-.~=+]{5,511}$/;
 // ---------------------------------------------------------------- which `firebase` the server may run (dev.6 review, P1)
 // In the container the server runs as `upa` with CAP_DAC_READ_SEARCH (it reads every secret), while the agent writes
 // ~/.local/bin and ~/.npm-global/bin. SEC-PATH (dev.7) pins the server's PATH to safeenv.ts SYSTEM_PATH (root's
-// folders only), and docker/one.Dockerfile installs firebase-tools root-owned at DEFAULT_FIREBASE_BIN
+// folders only), and a system install puts firebase-tools root-owned at DEFAULT_FIREBASE_BIN
 // (`/usr/local/bin/firebase`). With server and sessions split (UPA_SESSION_USER), sign-in runs only a firebase binary
 // whose path and realpath are root-owned and not group/other-writable all the way up, with SYSTEM_PATH only.
 // Everything else the CLI does here (the Hosting emulator) runs as the session user, like the code the agent wrote.
@@ -1637,7 +1637,7 @@ function portFree(port: number): Promise<boolean> {
  * against the local Firebase Hosting emulator (`firebase emulators:start --only hosting`) with an isolated
  * HOME/XDG_CONFIG_HOME. Probes `/` and top web assets, then shuts the emulator down cleanly.
  * dev.6 review (P3): the emulator is the CLI the agent may have installed itself, so with the server and the sessions
- * split it runs as the session user (asSessionUser), never as the server; it gets a copy of the public bytes only. A
+ * split it runs as the session user, never as the server; it gets a copy of the public bytes only. A
  * port something else already listens on is refused (never probed: its answer would come back to the assistant), and
  * the answer at `/` must be the approved index.html.
  */
@@ -1694,7 +1694,7 @@ export async function dryRunHostingEmulator(opts: {
       BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
       NO_COLOR: '1',
     };
-    const cmd = asSessionUser(bin, ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], env, user);
+    const cmd = { file: bin, args: ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], env: env };
     // Its working folder is its own home: the CLI writes firebase-debug.log there first (and dies if it can't); the
     // session user may write only there (dev.6 e2e). `public` is found next to the --config file, not in the cwd.
     const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd.file);
@@ -1764,7 +1764,7 @@ export async function dryRunHostingEmulator(opts: {
         // keep its port (dev.6 e2e). So the session user stops its own emulator, found by this run's own config path.
         if (user && process.platform !== 'win32') {
           try {
-            const k = asSessionUser('pkill', ['-KILL', '-f', '--', firebaseJson], { PATH: defaultSystemPath() }, user);
+            const k = { file: 'pkill', args: ['-KILL', '-f', '--', firebaseJson], env: { PATH: defaultSystemPath() } };
             execFileSync(k.file, k.args, { env: k.env, stdio: 'ignore', timeout: 10_000, windowsHide: true });
           } catch {}
         } else {
@@ -1777,7 +1777,7 @@ export async function dryRunHostingEmulator(opts: {
     // What the session user wrote in its home there is its own: it removes that, the server the rest.
     if (user) {
       try {
-        const rm = asSessionUser('rm', ['-rf', '--', home], { PATH: SYSTEM_PATH }, user);
+        const rm = { file: 'rm', args: ['-rf', '--', home], env: { PATH: SYSTEM_PATH } };
         execFileSync(rm.file, rm.args, { env: rm.env, stdio: 'ignore', timeout: 15_000 });
       } catch {}
     }

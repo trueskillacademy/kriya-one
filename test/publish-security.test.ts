@@ -184,7 +184,7 @@ describe('P2: the bytes that go up are the bytes that were hashed', () => {
 });
 
 describe('P3: the Hosting emulator', () => {
-  test('serves exactly the scanned files (no app.json, no rules, no symlink, no later change), as the session user', { timeout: 30_000 }, async () => {
+  test('serves exactly the scanned files (no app.json, no rules, no symlink, no later change), without sudo', { timeout: 30_000 }, async () => {
     const bindir = tmpDir('upa-pubsec-bin-');
     const log = path.join(bindir, 'seen.json');
     const bin = fakeEmulator(bindir, log);
@@ -210,7 +210,7 @@ describe('P3: the Hosting emulator', () => {
       assert.deepEqual(names, ['/app.js', '/index.html']);
       assert.ok(seen.seen.every((s: any) => !s.link), 'a symlink was served');
       assert.match(seen.seen.find((s: any) => s.path === '/index.html').body, /approved emu-app/);
-      assert.match(fs.readFileSync(sudoLog, 'utf8'), /-u kriya-test-agent -- \/usr\/bin\/env/, 'the emulator must run as the session user');
+      assert.ok(!fs.existsSync(sudoLog), 'native: the emulator runs as this user, never through sudo');
     } finally {
       process.env.PATH = saved.PATH;
       if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
@@ -328,21 +328,12 @@ describe('P1: the sign-in never runs a firebase the agent can change', () => {
     await assert.rejects(() => fb.finishFirebaseLogin('--debug-everything', { firebaseHome: path.join(ROOT, 'fbh'), firebaseBin: '/bin/false' }), /authorization code/i);
   });
 
-  test('image pins firebase-tools with sha512, root-owned at DEFAULT_FIREBASE_BIN, and publishfirebase agrees with safeenv SYSTEM_PATH', () => {
+  test('firebase-tools is pinned, and publishfirebase agrees with safeenv SYSTEM_PATH', () => {
     const repo = path.resolve(import.meta.dirname, '..');
-    const df = fs.readFileSync(path.join(repo, 'docker', 'one.Dockerfile'), 'utf8');
     const src = fs.readFileSync(path.join(repo, 'server', 'publishfirebase.ts'), 'utf8');
     assert.equal(fb.DEFAULT_FIREBASE_BIN, '/usr/local/bin/firebase');
     assert.match(fb.FIREBASE_TOOLS_VERSION, /^\d+\.\d+\.\d+$/);
     assert.match(src, /import \{[^}]*\bSYSTEM_PATH\b[^}]*\} from '\.\/safeenv\.ts'/, 'publishfirebase.ts must share SYSTEM_PATH with safeenv.ts (SEC-PATH)');
-    assert.match(df, new RegExp(`^ARG FIREBASE_TOOLS_VERSION=${fb.FIREBASE_TOOLS_VERSION.replace(/\./g, '\\.')}$`, 'm'));
-    assert.match(df, /^ARG FIREBASE_TOOLS_SHA512=[0-9a-f]{128}$/m);
-    assert.match(df, /sha512sum -c/);
-    assert.match(df, /--ignore-scripts \/tmp\/firebase-tools\.tgz/);
-    assert.match(df, /chown -hR root:root \/usr\/local\/bin\/firebase \/usr\/local\/lib\/node_modules\/firebase-tools/);
-    assert.match(df, /chmod -R go-w \/usr\/local\/lib\/node_modules\/firebase-tools/);
-    assert.match(df, /one\.kriya\.firebase-tools="\$\{FIREBASE_TOOLS_VERSION\}"/);
-    assert.match(df, /UPA_FIREBASE_BIN=\/usr\/local\/bin\/firebase/);
   });
 
   test('checkFirebaseCli and startFirebaseLogin pass a writable cwd so firebase-debug.log never fails from a read-only server cwd', async () => {

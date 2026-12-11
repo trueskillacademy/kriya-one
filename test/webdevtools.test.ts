@@ -136,25 +136,10 @@ test('the tool is opt-in and never the master\'s: off by default, "workers" puts
   assert.equal(await s!.get(), 'off');
 });
 
-// ---------------------------------------------------------------- the image wiring
+// ---------------------------------------------------------------- the tool's wiring
 
-test('image: its own user (own group, not agent), one sudo target, firewall rule, its jail policy', () => {
-  const df = fs.readFileSync(path.join(ROOT, 'docker', 'agent.Dockerfile'), 'utf8');
-  assert.match(df, /useradd -r -M -d \/var\/lib\/kriya-devtools -u \$\{DEVTOOLS_UID\} -U -s \/usr\/sbin\/nologin kriya-devtools/);
-  assert.doesNotMatch(df, /useradd[^\n]*-G[^\n]*kriya-devtools/);
-  assert.match(df, /'agent ALL=\(kriya-devtools\) NOPASSWD: \/opt\/upa\/tools\/web-devtools\/bin\/kriya-devtoolsd'/);
-  assert.match(df, /Defaults>kriya-devtools [^\n]*env_reset/);
-  assert.match(df, /install -d -o kriya-devtools -g kriya-devtools -m 0711 \/var\/lib\/kriya-devtools/);
-  assert.match(df, /ln -s "\$shell" \/usr\/local\/bin\/chromium-headless-shell/, 'the headless shell (it runs in the jail)');
-  assert.match(fs.readFileSync(path.join(TOOL, 'lib', 'devtoolsd.mjs'), 'utf8'), /strict \? \[HEADLESS_SHELL\]/);
-  const fw = fs.readFileSync(path.join(ROOT, 'docker', 'upa-firewall'), 'utf8');
-  assert.match(fw, /--uid-owner kriya-devtools/);
-  const bin = fs.readFileSync(path.join(TOOL, 'bin', 'kriya-devtoolsd'), 'utf8');
-  assert.match(bin, /KRIYA_JAIL_POLICY=\/opt\/upa\/tools\/web-devtools\/jail-policy\.json/);
-  assert.match(bin, /exec env -i /, 'nothing of the caller\'s environment');
-  const jp = JSON.parse(fs.readFileSync(path.join(TOOL, 'jail-policy.json'), 'utf8'));
-  for (const h of ['/agent', '/home', '/shared', '/vault-key', '/var/lib/kriya-browser', '/run', '/root', '/tmp']) assert.ok(jp.hide.includes(h), h);
-  assert.equal(jp.net.mode, 'full', 'the network is limited by the firewall (uid) and in Chromium; the jail proxy can\'t see the agent\'s dev servers');
+test('manifest: opt-in, workers only, no services or secrets; no container daemon or jail policy left', () => {
+  assert.ok(!fs.existsSync(path.join(TOOL, 'bin', 'kriya-devtoolsd')) && !fs.existsSync(path.join(TOOL, 'jail-policy.json')));
   const m = JSON.parse(fs.readFileSync(path.join(TOOL, 'manifest.json'), 'utf8'));
   assert.equal(m.optIn, true);
   assert.equal(m.master, false);

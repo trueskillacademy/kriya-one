@@ -232,7 +232,7 @@ export async function migrateLegacyInstall(opts: {
   const sourceDir = path.resolve(opts.sourceDir);
   const parsed = inspectLegacyDir(sourceDir);
   if (!parsed) {
-    throw new MigrationError(`no legacy Docker kriya-one.env found in ${sourceDir}`, 404);
+    throw new MigrationError(`no legacy Docker kriya-one.env found in ${sourceDir}`, 404); // native-copy: allow (moving data over from the old setup)
   }
 
   const baseDir = path.resolve(opts.targetBaseDir || kriyaBaseDir(opts.env));
@@ -240,7 +240,7 @@ export async function migrateLegacyInstall(opts: {
   const targetDir = path.join(baseDir, name);
 
   if (path.resolve(targetDir) === sourceDir) {
-    throw new MigrationError('target native directory must differ from legacy Docker directory (non-destructive migration)', 400);
+    throw new MigrationError('target native directory must differ from legacy Docker directory (non-destructive migration)', 400); // native-copy: allow (moving data over from the old setup)
   }
 
   const probe = opts.probePort ?? isTcpPortFree;
@@ -286,7 +286,7 @@ export async function migrateLegacyInstall(opts: {
 
   // Write clean native kriya-one.env (never clobbering port 8810 if occupied).
   const envLines = [
-    `# Kriya One Native "${name}" — migrated from Docker (${sourceDir}) on ${new Date().toISOString()}`,
+    `# Kriya One Native "${name}" — migrated from Docker (${sourceDir}) on ${new Date().toISOString()}`, // native-copy: allow (moving data over from the old setup)
     'KRIYA_RUNTIME=native',
     'KRIYA_MODE=one',
     `KRIYA_ONE_NAME=${name}`,

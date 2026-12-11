@@ -5,7 +5,7 @@ import path from 'node:path';
 import { REPO } from './config.ts';
 import { killTree } from './killtree.ts';
 import { defaultSystemPath, findOnPath } from './runtime.ts';
-import { asSessionUser, onPath } from './safeenv.ts';
+import { onPath } from './safeenv.ts';
 
 // Settings → Accounts → GitHub: what the assistant and its workers build can be pushed to GitHub without pasting a
 // token into Secrets (docs/kriya-one/GITHUB.md). GH1 (0.4.17-dev.5) signed in with a GitHub App of Kriya's; GH2
@@ -254,7 +254,7 @@ function gh(args: string[], o: { home: string; configDir: string | null; input?:
   if (!bin) return Promise.reject(new GithubError(NO_GH, 503));
   // sessionUser: the Developer terminal's own gh, run as that terminal's user (the agent user in the container), since
   // its files are that user's (0600); never the other way round (the server's private folder is never given to it).
-  const run = o.sessionUser ? asSessionUser(bin, args, ghEnv(o.home, o.configDir)) : { file: bin, args, env: ghEnv(o.home, o.configDir) };
+  const run = o.sessionUser ? { file: bin, args: args, env: ghEnv(o.home, o.configDir) } : { file: bin, args, env: ghEnv(o.home, o.configDir) };
   return new Promise((resolve) => {
     const c = execFile(run.file, run.args, { env: run.env, cwd: fs.existsSync(o.configDir ?? o.home) ? (o.configDir ?? o.home) : os.tmpdir(), timeout: o.timeoutMs ?? 30_000, maxBuffer: 1024 * 1024, windowsHide: true }, (err, out, e) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0;
@@ -438,19 +438,12 @@ export async function probeTerminal(force = false): Promise<{ login: string } | 
     const winHosts = process.platform === 'win32' && process.env.APPDATA ? path.join(process.env.APPDATA, 'GitHub CLI', 'hosts.yml') : '';
     const f = winHosts && fs.existsSync(winHosts) ? winHosts : path.join(terminalHome(), '.config', 'gh', 'hosts.yml');
     let t = '';
-    if (splitUser() && process.platform !== 'win32') {
-      // The terminal's user's own file, in a folder that user writes (GH2 review, dev.7): read AS that user, with a time
-      // and size limit, never by this server itself (it reads anything: a FIFO there would hang it, /dev/zero fill it).
-      t = await new Promise<string>((res) => {
-        const r = asSessionUser('/bin/cat', ['--', f], { PATH: SYSTEM_PATH });
-        execFile(r.file, r.args, { env: r.env, timeout: 5_000, maxBuffer: 256 * 1024, windowsHide: true }, (err, out) => res(err ? '' : String(out)));
-      });
-    } else if (process.platform === 'win32') {
+    if (process.platform === 'win32') {
       const st = fs.lstatSync(f);
       if (!st.isFile() || st.size > 64 * 1024) return terminalSeen;
       t = fs.readFileSync(f, 'utf8');
     } else {
-      // One user (no container): our own file, but still only a plain file, opened without waiting.
+      // The user's own file, but still only a plain file, opened without waiting.
       const fd = fs.openSync(f, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
       try {
         if (!fs.fstatSync(fd).isFile()) return terminalSeen;

@@ -210,19 +210,6 @@ HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()"\n`,
   assert.match(await page.text(), /KeyError: total/);
 });
 
-test('SB1: a jail refusal in an app’s log is said in plain words, on the canvas and to the assistant', async () => {
-  const dir = appFolder('denied', {
-    'index.html': INDEX,
-    'start.sh': `#!/bin/bash\necho "PermissionError: [Errno 13] Permission denied: '/home/agent/.claude/settings.json'" >&2\nexit 1\n`,
-  });
-  const r = await agent('canvas_show', { title: 'Denied', folder: dir });
-  assert.equal(r.body.app?.ok, false);
-  assert.match(r.body.app.log, /writing to \/home\/agent\/\.claude\/settings\.json was blocked: it's protected \(Claude Code/);
-  const tok = await canvasToken(r.body.url);
-  const html = await (await fetch(`${CANVAS}/_c/${tok}${r.body.url}`, { headers: { accept: 'text/html' } })).text();
-  assert.match(html, /was blocked: it&#39;s protected \(Claude Code|was blocked: it's protected \(Claude Code/);
-});
-
 test('SB1: canvas_show of a localhost URL is refused with the right way to show it; https stays allowed', async () => {
   for (const url of ['http://localhost:8000/', 'http://127.0.0.1:5000/app', 'http://0.0.0.0:3000', 'http://[::1]:8080/', 'https://localhost:8443/', 'http://app.localhost:9000/']) {
     const r = await agent('canvas_show', { title: 'Dev server', url });

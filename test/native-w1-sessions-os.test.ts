@@ -359,11 +359,10 @@ describe('L3, L4, L12, L16, L17, L18: Launchers, Windows supervisor, graceful sh
 
 // ---------------------------------------------------------------- L5, L10, L11, L13, L15, X3, X7, X9, X13, X14, X15, X20
 describe('L5/L10/L11/L13/L15 & X3/X7/X9/X13/X14/X15/X20: Cross-OS lifecycle and runtime helpers', () => {
-  test('runtime.ts centralizes isNative/isContainer and cross-OS Chromium discovery (L5, X20)', async () => {
+  test('runtime.ts centralizes isNative and cross-OS Chromium discovery (L5, X20); no container mode is left', async () => {
     const rt = await import('../server/runtime.ts');
     assert.equal(rt.isNative({ KRIYA_RUNTIME: 'native', KRIYA_ONE_CONTAINER: '1' }), true);
-    assert.equal(rt.isContainer({ KRIYA_RUNTIME: 'native', KRIYA_ONE_CONTAINER: '1' }), false);
-    assert.equal(rt.isContainer({ KRIYA_ONE_CONTAINER: '1' }), true);
+    assert.ok(!('isContainer' in rt));
     assert.equal(rt.isNative({ KRIYA_ONE_CONTAINER: '1' }), false);
 
     // X20: macOS Chrome, Windows Edge, Linux Chromium

@@ -260,7 +260,7 @@ function patchHub(f) {
     h('span', { class: 'fm-hub-stats' },
       h('span', { class: 'fm-stat' }, h('b', { class: 'ts-num' }, String(s.live)), h('span', {}, 'workers live')),
       h('span', { class: 'fm-stat' }, h('b', { class: 'ts-num' }, `${s.online}/${s.total}`), h('span', {}, 'machines online'))),
-    h('span', { class: 'fm-hub-in' }, h('span', { class: 'fm-muted' }, 'In this container'), h('span', { class: 'fm-ebs' }, mw.length ? badges(mw, MASTER_ID) : h('span', { class: 'fm-muted' }, 'none'))),
+    h('span', { class: 'fm-hub-in' }, h('span', { class: 'fm-muted' }, 'On this computer'), h('span', { class: 'fm-ebs' }, mw.length ? badges(mw, MASTER_ID) : h('span', { class: 'fm-muted' }, 'none'))),
   );
 }
 
@@ -347,7 +347,7 @@ const closeBtn = () => h('button', { type: 'button', class: 'fm-close', 'aria-la
 const osName = (m) => (m.os === 'mac' ? 'macOS' : m.os === 'windows' ? 'Windows' : 'Linux');
 
 function popMachine(m, ws, engine, f) {
-  const facts = m.master ? `Container on ${f.master.runsOnName ?? 'its host'}${f.master.version ? ` · Kriya One v${f.master.version}` : ''}` : [`${osName(m)}${m.arch ? ` ${m.arch}` : ''}`, m.hw].filter(Boolean).join(' · ');
+  const facts = m.master ? `Kriya One on ${f.master.runsOnName ?? 'its host'}${f.master.version ? ` · Kriya One v${f.master.version}` : ''}` : [`${osName(m)}${m.arch ? ` ${m.arch}` : ''}`, m.hw].filter(Boolean).join(' · ');
   const online = m.master || m.online;
   return [
     h('div', { class: 'fm-p-head' }, m.master ? h('span', { class: 'fm-logo' }, icon('kriya-k')) : icon(machIcon(m), 'fm-lg'),

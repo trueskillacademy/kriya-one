@@ -131,8 +131,8 @@ const statOf = (f) => {
  * S11: does Chromium run with --no-sandbox? Only where its own sandbox can't start or another one stands in; on a
  * native desktop (macOS, Windows, Linux) the logged-in browser keeps Chromium's sandbox. Returns {noSandbox, reason}.
  * - KRIYA_CHROMIUM_NO_SANDBOX=1 forces it off, =0 forces it on (the operator's call, whatever follows);
- * - in a container (KRIYA_ONE_CONTAINER=1 outside KRIYA_RUNTIME=native, /.dockerenv, /run/.containerenv): no user
- *   namespaces there; the container, its own user and the jail are the sandbox (as before);
+ * - inside a container someone runs it in (/.dockerenv, /run/.containerenv, e.g. a CI runner): no user namespaces
+ *   there;
  * - as root on Linux: Chromium refuses to start sandboxed;
  * - on Linux where the kernel refuses unprivileged user namespaces (unprivileged_userns_clone=0, or Ubuntu 23.10+'s
  *   apparmor_restrict_unprivileged_userns=1) and no setuid chrome-sandbox helper is beside `exe` (CHROME_DEVEL_SANDBOX):
@@ -146,8 +146,6 @@ export function chromiumSandbox({ env = process.env, platform = process.platform
   const stat = probe.stat ?? statOf;
   if (env.KRIYA_CHROMIUM_NO_SANDBOX === '1') return { noSandbox: true, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=1' };
   if (env.KRIYA_CHROMIUM_NO_SANDBOX === '0') return { noSandbox: false, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=0' };
-  const native = env.KRIYA_RUNTIME === 'native';
-  if (!native && env.KRIYA_ONE_CONTAINER === '1') return { noSandbox: true, reason: 'container (KRIYA_ONE_CONTAINER=1)' };
   if (platform === 'linux' && (exists('/.dockerenv') || exists('/run/.containerenv'))) return { noSandbox: true, reason: 'container' };
   if (platform === 'linux' && uid === 0) return { noSandbox: true, reason: 'running as root (Chromium refuses its sandbox)' };
   if (platform === 'linux') {
@@ -159,7 +157,7 @@ export function chromiumSandbox({ env = process.env, platform = process.platform
       if (!setuid) return { noSandbox: true, reason: 'the kernel refuses unprivileged user namespaces and there is no setuid chrome-sandbox' };
     }
   }
-  return { noSandbox: false, reason: native ? 'native' : 'sandbox available' };
+  return { noSandbox: false, reason: env.KRIYA_RUNTIME === 'native' ? 'native' : 'sandbox available' };
 }
 
 /** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader).

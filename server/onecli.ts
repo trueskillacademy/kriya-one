@@ -2,20 +2,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-// The kriya-one command's way in (0.4.7, U10): `kriya-one services …` and `kriya-one voice …` (deploy/one/install.sh)
-// run `docker exec -u upa <container> node /opt/upa/server/onecli-run.ts …`, which talks to the running server over a
-// Unix socket that only the server's uid can open: /run/kriya-one-cli.sock in the container (/run is upa's, 0700:
-// docker/entrypoint), else $UPA_HOME/.one/cli.sock (the server's own 0700 folder). The Claude sessions run as `agent`
-// and can't reach it, as with onereach-cli.ts. The server answers with the very calls Settings makes
-// (oneservices.ts route, one.ts setVoice), so the registry, services.json, firewall.json and the restart it needs are
-// the same whichever way a change comes. Only node builtins here: the command imports this file too.
+// The local command's way in (0.4.7, U10): `node server/onecli-run.ts services …` and `… voice …` talk to the running
+// server over a Unix socket in $UPA_HOME/.one/cli.sock (the server's own 0700 folder; a named pipe on Windows). The
+// server answers with the very calls Settings makes (oneservices.ts route, one.ts setVoice), so the registry and
+// services.json are the same whichever way a change comes. Only node builtins here: the command imports this file too.
 
-export const SOCK_IN_CONTAINER = '/run/kriya-one-cli.sock';
-
-/** Where the socket is (KRIYA_ONE_CLI_SOCK, else Windows named pipe on win32, else container/agent socket). */
+/** Where the socket is (KRIYA_ONE_CLI_SOCK, else a named pipe on Windows, else $UPA_HOME/.one/cli.sock). */
 export function sockPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.KRIYA_ONE_CLI_SOCK) return env.KRIYA_ONE_CLI_SOCK;
-  if (env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1') return SOCK_IN_CONTAINER;
   if (platform === 'win32') {
     const inst = (env.KRIYA_ONE_NAME || 'assistant').replace(/[^a-zA-Z0-9._-]/g, '') || 'assistant';
     return `\\\\.\\pipe\\kriya-one-${inst}-cli`;

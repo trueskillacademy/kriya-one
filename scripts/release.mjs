@@ -1,21 +1,29 @@
 #!/usr/bin/env node
 // A Kriya One release (semantic versioning; the version lives in VERSION). Nothing is pushed or published here:
 // docs/RELEASING.md has the whole procedure, and the publish steps it prints need the maintainers' approval.
+// Kriya One is native-only (Workstream 4, U6): a release is native artifacts, never an image.
 //   npm run release -- --bump patch|minor|major|X.Y.Z[-rc.N]
 //       sets VERSION, package.json, package-lock.json, npm/*/package.json, the README's version badge and the /healthz
 //       literals of test/agent.test.ts and test/server.test.ts; turns CHANGELOG.md's "## Unreleased" into the release's section
 //       (a pre-release keeps "## Unreleased"). Commit that, then:
-//   npm run release [-- --dry-run] [--arch arm64|amd64] [--no-image] [--git-tag] [--sbom]
-//       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere),
-//       builds the image for this machine's arch from a clean detached worktree of HEAD (scripts/build-arch.sh),
-//       builds the control app (deploy/one/panel/build.sh → dist/panel/) and Kriya Host's portal files
-//       (scripts/portal-stage.mjs → dist/portal/), the architecture map of this version (scripts/arch-map.mjs →
-//       dist/architecture/: the portal's /docs/architecture/, scripts/portal.sh arch), and assembles the GitHub Release's assets in dist/release/:
-//       install.sh, install.ps1, install.cmd, reach.sh, kriya-one-panel-*, CHANGELOG.md, the sources
-//       (kriya-one-<version>-source.tar.gz: git archive of the tag, scripts/release-source.mjs) and SHA256SUMS.
-//       --git-tag adds the annotated tag v<version> here first (not pushed). --sbom (optional; needs syft) adds the SBOMs (scripts/sbom.sh:
-//       CycloneDX + SPDX of the source and of the image built here, kriya-one-<version>-{source,image-<arch>}.{cdx,spdx}.json)
-//       to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run prints every step and changes nothing.
+//   npm run release [-- --dry-run] [--mac] [--git-tag] [--sbom]
+//       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere, the
+//       architecture map, the release notes, no placeholder pins), builds Kriya Host's portal files
+//       (scripts/portal-stage.mjs → dist/portal/) and the architecture map of this version (scripts/arch-map.mjs →
+//       dist/architecture/), and assembles the GitHub Release's assets in dist/release/:
+//         - the installers and native launchers: install.sh, install.ps1, kriya-native.sh, kriya-native.ps1;
+//         - the app (kriya-one-<version>-source.tar.gz: git archive of the tag, scripts/release-source.mjs): what the
+//           launchers install and Kriya Native's self-updater downloads, checks (SHA-256) and swaps in;
+//         - the native bundles built for this release when they are there: dist/macos-native/ (the .app tarball and
+//           .dmg: scripts/package-macos-native.sh, --mac builds it here) and dist/windows-native/ (the setup .exe:
+//           scripts/package-windows-native.ps1, .github/workflows/build-windows-native.yml);
+//         - latest.json: the native release manifest (server/oneversion.ts DEFAULT_NATIVE_MANIFEST_URL): the version,
+//           the notes, and per platform (darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64) the app's URL,
+//           SHA-256 and size;
+//         - CHANGELOG.md and SHA256SUMS.
+//       --git-tag adds the annotated tag v<version> here first (not pushed). --sbom (optional; needs syft) adds the
+//       source SBOMs (scripts/sbom.sh) to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run
+//       prints every step and changes nothing.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,8 +38,7 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
 const { values: o } = parseArgs({
   options: {
     bump: { type: 'string' },
-    arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'amd64' },
-    'no-image': { type: 'boolean', default: false },
+    mac: { type: 'boolean', default: false },
     'git-tag': { type: 'boolean', default: false },
     'allow-dirty': { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
@@ -125,7 +132,7 @@ const id = JSON.parse(read('release-identity.json'));
 const arch = spawnSync('node', [file('scripts/arch-map.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
 if (arch.status !== 0) die(`the architecture map is out of date (scripts/arch-map/content.mjs):\n${arch.stderr}`);
 // The release notes in plain words (docs/WHATS-NEW.md: the website's /releases/, the README's "What's new", the GitHub
-// Release, the image's description): this version's section is written and the README shows it.
+// Release, latest.json's notes): this version's section is written and the README shows it.
 if (!version.includes('-')) {
   const notes = spawnSync('node', [file('scripts/release-notes.mjs'), '--check'], { cwd: REPO, encoding: 'utf8' });
   if (notes.status !== 0) die(`the release notes aren't ready (docs/WHATS-NEW.md, docs/RELEASING.md "Release notes"):\n${notes.stderr}`);
@@ -140,36 +147,28 @@ if (!version.includes('-')) {
 const dirty = git('status', '--porcelain').stdout.trim();
 if (dirty && !o['allow-dirty'] && !dry) die(`uncommitted changes (commit them, or --allow-dirty):\n${dirty}`);
 const head = git('rev-parse', '--short', 'HEAD').stdout.trim();
-console.log(`== Kriya One ${version} (${head}${dirty ? ', with uncommitted changes' : ''}); images ${id.image}/kriya-one, source ${id.repo}, portal ${id.portal}`);
+console.log(`== Kriya One ${version} (${head}${dirty ? ', with uncommitted changes' : ''}); native release, source ${id.repo}, portal ${id.portal}`);
 
-// ---------------------------------------------------------------- the image (this arch), from a clean worktree
-if (!o['no-image']) {
-  const wt = path.join(os.tmpdir(), `kriya-one-release-${head}`);
-  run('git', ['worktree', 'add', '--detach', wt, 'HEAD']);
-  try {
-    run('bash', [file('scripts/build-arch.sh'), o.arch, wt]);
-  } finally {
-    run('git', ['worktree', 'remove', '--force', wt]);
-  }
-}
-
-// ---------------------------------------------------------------- the control app, Kriya Host's portal files, the release assets
-run('sh', [file('deploy/one/panel/build.sh'), file('dist/panel')], { env: { ...process.env, KRIYA_PANEL_VERSION: version } });
+// ---------------------------------------------------------------- the native bundles, Kriya Host's portal files, the release assets
+if (o.mac) run('bash', [file('scripts/package-macos-native.sh'), '--out', file('dist/macos-native'), '--version', version, ...(process.platform === 'darwin' ? [] : ['--no-dmg'])]);
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
-const assets = ['install.sh', 'install.ps1', 'install.cmd', 'reach.sh'];
+const assets = ['install.sh', 'install.ps1', 'kriya-native.sh', 'kriya-native.ps1'];
+/** The native bundles built for this version (dist/macos-native, dist/windows-native), when they are there. */
+const nativeBundles = () =>
+  ['dist/macos-native', 'dist/windows-native'].flatMap((d) =>
+    fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|app\.tar\.gz|exe)$/.test(f)).map((f) => `${d}/${f}`) : [],
+  );
 // The tag first (--git-tag), so the sources asset is the git archive of the tag itself.
 if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
-console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, dist/panel/kriya-one-panel-*, CHANGELOG.md, kriya-one-${version}-source.tar.gz (git archive of v${version})${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, SHA256SUMS`);
-if (dry && o.sbom) run('bash', [file('scripts/sbom.sh'), '--out', file('dist/release'), '--version', version, '--image', `docker:${id.image}/kriya-one:${version}-${o.arch}`]);
+console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, the native bundles (${nativeBundles().map((b) => path.basename(b)).join(', ') || 'none built yet'}), CHANGELOG.md, kriya-one-${version}-source.tar.gz (git archive of v${version})${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, latest.json, SHA256SUMS`);
+if (dry && o.sbom) run('bash', [file('scripts/sbom.sh'), '--out', file('dist/release'), '--version', version]);
 if (!dry) {
   const out = file('dist/release');
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   for (const f of assets) fs.copyFileSync(file(`deploy/one/${f}`), path.join(out, f));
-  const panels = fs.readdirSync(file('dist/panel')).filter((f) => f.startsWith('kriya-one-panel-'));
-  if (panels.length !== 6) die(`dist/panel has ${panels.length} kriya-one-panel binaries, not 6`);
-  for (const f of panels) fs.copyFileSync(file(`dist/panel/${f}`), path.join(out, f));
+  const bundles = nativeBundles().map((b) => (fs.copyFileSync(file(b), path.join(out, path.basename(b))), path.basename(b))).sort();
   fs.copyFileSync(file('CHANGELOG.md'), path.join(out, 'CHANGELOG.md'));
   let source;
   try {
@@ -178,24 +177,32 @@ if (!dry) {
     die(e.message);
   }
   console.log(`release: ${source.name} = git archive ${source.ref}${source.note ? ` (${source.note})` : ''}`);
+  // latest.json: what Kriya Native's self-updater reads (server/oneversion.ts fetchNativeManifest, nativeupdater.ts):
+  // every platform installs the same app (Node.js runs it everywhere; the launchers keep its node_modules).
+  const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(out, f))).digest('hex');
+  const app = { url: `https://${id.repo}/releases/download/v${version}/${source.name}`, sha256: source.sha256, size: fs.statSync(path.join(out, source.name)).size, filename: source.name, format: 'tar.gz' };
+  const summary = spawnSync('node', [file('scripts/release-notes.mjs'), '--summary', version.replace(/-.*$/, '')], { cwd: REPO, encoding: 'utf8' });
+  const manifest = {
+    version,
+    revision: git('rev-parse', 'HEAD').stdout.trim(),
+    releasedAt: new Date().toISOString(),
+    notes: summary.status === 0 ? summary.stdout.trim() : null,
+    notesUrl: `${id.website ?? id.portal}/releases/#v${version.replace(/-.*$/, '')}`,
+    assets: Object.fromEntries(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'].map((k) => [k, app])),
+  };
+  fs.writeFileSync(path.join(out, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const sboms = [];
   if (o.sbom) {
-    // The image of this arch when it was built here (scripts/build-arch.sh tags it <image>/kriya-one:<version>-<arch>).
-    const ref = `${id.image}/kriya-one:${version}-${o.arch}`;
-    const have = spawnSync('docker', ['image', 'inspect', ref], { stdio: 'ignore' }).status === 0;
-    if (!have) console.log(`release: --sbom: no local image ${ref}, so the source SBOM only`);
-    run('bash', [file('scripts/sbom.sh'), '--out', out, '--version', version, ...(have ? ['--image', `docker:${ref}`] : [])]);
+    run('bash', [file('scripts/sbom.sh'), '--out', out, '--version', version]);
     sboms.push(...fs.readdirSync(out).filter((f) => /\.(cdx|spdx)\.json$/.test(f)).sort());
     fs.rmSync(path.join(out, 'SBOM-SHA256SUMS'), { force: true }); // listed in SHA256SUMS below
   }
-  const names = [...assets, ...panels.sort(), source.name, ...sboms];
-  const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(out, f))).digest('hex');
+  const names = [...assets, ...bundles, source.name, 'latest.json', ...sboms];
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), names.map((n) => `${sha(n)}  ${n}\n`).join(''));
   process.stdout.write(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8'));
 }
-// The texts the publish steps use (not Release assets): the GitHub Release notes (step 9) and the image index's
-// annotations with the imagetools command (step 8).
-console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh release create --notes-file), annotations.txt (imagetools create --annotation)`);
+// The text the publish steps use (not a Release asset): the GitHub Release notes.
+console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh release create --notes-file)`);
 {
   const notesOut = file('dist/release-notes');
   const ghPath = path.join(notesOut, 'github.md');
@@ -203,10 +210,8 @@ console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh releas
   const rn = (...a) => spawnSync('node', [file('scripts/release-notes.mjs'), ...a], { cwd: REPO, encoding: 'utf8', env: { ...process.env, KRIYA_REVISION: head } });
   const ghArgs = ['--github', baseVersion, ...(fs.existsSync(ghPath) ? ['--existing', ghPath] : [])];
   const gh = rn(...ghArgs);
-  const ann = rn('--annotations', version);
   if (gh.status !== 0 && !version.includes('-')) die(`release-notes --github failed:\n${gh.stderr.trim()}`);
-  if (dry) process.stdout.write(ann.stdout);
-  else {
+  if (!dry) {
     fs.rmSync(notesOut, { recursive: true, force: true });
     fs.mkdirSync(notesOut, { recursive: true });
     if (gh.status === 0) {
@@ -214,12 +219,10 @@ console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh releas
       const chk = rn('--check-github', ghPath, baseVersion);
       if (chk.status !== 0) die(`dist/release-notes/github.md failed Known advisories gate:\n${chk.stderr.trim()}`);
     } else console.log(`release-notes: no GitHub notes for ${version}: ${gh.stderr.trim()}`);
-    fs.writeFileSync(path.join(notesOut, 'annotations.txt'), ann.stdout);
   }
 }
-console.log(`next (docs/RELEASING.md): the other arch (scripts/amd64-builder/remote-build.sh ${head}), scripts/layer-scan.sh on both,
-  scripts/image-sources.sh IMAGE dist/sources-${version} --fetch, the throwaway checks; then, with approval only:
-  push ${id.image}/kriya-one:${version} (+ :latest)${(id.mirrors ?? []).map((m) => ` and the mirror ${m}/kriya-one`).join('')}, the tag v${version}, the GitHub Release (dist/release/*), scripts/portal.sh stage|host|arch (arch: the architecture map
-  of ${version} into the portal's site/docs/architecture/, committed there) + the portal's deploy.
-  Release notes (docs/RELEASING.md "Release notes"): the image index with dist/release-notes/annotations.txt, the GitHub Release
-  with --notes-file dist/release-notes/github.md, scripts/portal.sh notes (the portal's /releases/, committed there).`);
+console.log(`next (docs/RELEASING.md): the Windows setup (.github/workflows/build-windows-native.yml) and the macOS .dmg (on a Mac:
+  scripts/package-macos-native.sh) into dist/windows-native/ and dist/macos-native/, then npm run release again to list them;
+  then, with approval only: the tag v${version}, the GitHub Release (dist/release/*, latest.json last: installed Kriya One
+  updates from it), scripts/portal.sh stage|host|arch + the portal's deploy, and the release notes
+  (gh release create --notes-file dist/release-notes/github.md, scripts/portal.sh notes).`);

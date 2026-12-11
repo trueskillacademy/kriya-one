@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isContainer, isNative } from './runtime.ts';
+import { isNative } from './runtime.ts';
 
 // The disk soft cap the installer asked for (install.sh / install.ps1: KRIYA_ONE_DISK_GB, kept in
 // ~/Kriya/<name>/kriya-one.env). Docker can't cap a bind mount, so Kriya One watches it itself: once a day (and on
@@ -118,7 +118,7 @@ export function view(): DiskReport {
 
 export function init(o: Own) {
   own = o;
-  if (timer || (!isContainer() && !isNative())) return;
+  if (timer || !isNative()) return;
   // The first walk a few minutes after the start (not while it is busiest), then every day.
   timer = setTimeout(function tick() {
     void check(true).catch((e) => console.error(`kriya-one: disk: ${(e as Error).message}`));

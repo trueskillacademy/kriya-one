@@ -208,7 +208,7 @@ export const VERBS: Record<string, Verb> = {
       'Pass lifecycle proactively: "temporary" for one-off reviews, comparisons, daily scouts, diffs, drafts or previews; "permanent" for apps, living trackers/backlogs or persistent dashboards; "undecided" when unsure (if omitted, Kriya auto-classifies; user selections are sticky). ' +
       "A page is for a one-off view (a report, a chart, a preview, a mock-up). An app the user will keep using (a CRM, a tracker: its own data they come back to) is a Kriya tool instead: /agent/tools/<slug>/manifest.json, reload_tools, canvas_open_tool (the canvas-app skill, section 0); unsure: ask once, \"Do you want this as a tool you'll keep using, or a one-time page?\" " +
       'An app with a backend: a folder with index.html and start.sh (its server on $PORT; data in $APP_DATA or /shared/<app>/; relative fetch paths): Kriya starts it, serves it through the canvas proxy and checks it first: the answer has app.ok, and when it is false the error and app.log (fix it and show it again; never tell the user it is done then). ' +
-      'A url of a server in this container (http://localhost:…, 127.0.0.1) is refused: the user\'s browser can\'t reach it; use folder + start.sh. Skill: canvas-app.',
+      'A url of a local server (http://localhost:…, 127.0.0.1) needs the user\'s approval and may not load in their browser; prefer folder + start.sh. Skill: canvas-app.',
     input: show,
     roles: masterOnly,
     forTools: true,
@@ -304,7 +304,7 @@ export const VERBS: Record<string, Verb> = {
   files_delete: {
     description:
       'Delete files or folders when the user asks ("delete that folder"): absolute paths inside your workspace only (drafts, workspaces, uploads, public). Refused, with nothing asked: anything outside it (memory, state, tool-data, settings, skills, the canvas store, shared folders the user did not allow), a workspace folder itself, a path with "..", and anything that resolves through a symlink to outside. ' +
-      'It ALWAYS asks the user first: an approval card listing each path with its file count and size (they may untick some). Approved, exactly those go to Recently deleted (restorable for 7 days). End your turn after asking; then call again with the same paths and approval_id for the result. Use it, never rm -r or a docker job or a host worker.',
+      'It ALWAYS asks the user first: an approval card listing each path with its file count and size (they may untick some). Approved, exactly those go to Recently deleted (restorable for 7 days). End your turn after asking; then call again with the same paths and approval_id for the result. Use it, never rm -r or a host worker.',
     input: {
       paths: z.array(z.string().max(4096)).min(1).max(50),
       approval_id: z.string().max(64).optional().describe('Only on the second call: the approval it waited on'),
@@ -395,7 +395,7 @@ export const VERBS: Record<string, Verb> = {
     run: (a) => workers.spawnWorker(a),
   },
   list_engines: {
-    description: 'Kriya One: the engines signed in inside this container (account, models, effort options, quota left, what each is good for), the open-source engines (a harness on the user\'s own model: spawn_worker({engine: id}) when ready), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
+    description: 'Kriya One: the engines signed in on this computer (account, models, effort options, quota left, what each is good for), the open-source engines (a harness on the user\'s own model: spawn_worker({engine: id}) when ready), the engines on each joined machine, and the "Workers use by default" choices. refresh=true checks again now.',
     input: { refresh: z.boolean().optional() },
     roles: masterOnly,
     enabled: oneMode,
@@ -465,7 +465,7 @@ export const VERBS: Record<string, Verb> = {
   },
   spawn_host_worker: {
     description:
-      'Run a worker (a Claude Code session, or Codex / Antigravity with harness) on a computer joined with Kriya Host instead of in your container, for work that needs that computer: its GPU, its Docker, a new service on it (Claude Code, Codex or Antigravity: that computer\'s own, signed in there). ' +
+      'Run a worker (a Claude Code session, or Codex / Antigravity with harness) on a computer joined with Kriya Host instead of here, for work that needs that computer: its GPU, its Docker, a new service on it (Claude Code, Codex or Antigravity: that computer\'s own, signed in there). ' + // native-copy: allow (Docker on a joined Kriya Host machine)
       'Call it with the brief (name, task, approach, verification, folder, model, effort, allow, target): it starts at once and returns the running worker (host_worker_id, machine, status, attach). ' +
       'Unless the brief has allow, or the user turned on "Ask me before each host worker": then it asks the user and returns an approval_id instead; end your turn, and when the approval arrives APPROVED call it again with only approval_id (exactly the approved brief runs). ' +
       'Its result arrives in your inbox as [host worker "name" (id) finished: … · …].',
@@ -484,9 +484,9 @@ export const VERBS: Record<string, Verb> = {
       kind: z.enum(['claude', 'task']).optional().describe('claude (default): a Claude Code session. task: run `script` once on a machine joined with Kriya Host (target; Windows too), no AI session: it finishes with the exit code and the end of the output. Same approvals; name, folder (/shared/…), verification apply, model/effort/allow do not'),
       script: z.string().optional().describe('kind task only: the script, PowerShell on Windows machines, sh elsewhere, run in the job folder'),
       timeout_s: z.number().int().positive().optional().describe('kind task only: stop it after this many seconds (default 3600)'),
-      machine_folders: z.array(z.object({ path: z.string(), access: z.enum(['rw', 'ro']).optional() })).max(5).optional().describe('A machine joined with Kriya Host runs workers inside its guard: the job folder, plus the folders its owner allowed (list_machines: guard). A folder there it needs beyond those: its absolute path (or ~/…; "~" is the whole home folder, e.g. to install an app and set up PATH) and access rw (default) or ro; the user approves it with the brief. The guard limits files only: any command, the full network and Docker are always the worker\'s. The key files (SSH/GPG keys, Claude Code\'s sign-in, git\'s sign-ins, Kriya\'s own keys, browser profiles, cloud credentials, password stores) stay hidden even inside a folder given'),
+      machine_folders: z.array(z.object({ path: z.string(), access: z.enum(['rw', 'ro']).optional() })).max(5).optional().describe('A machine joined with Kriya Host runs workers inside its guard: the job folder, plus the folders its owner allowed (list_machines: guard). A folder there it needs beyond those: its absolute path (or ~/…; "~" is the whole home folder, e.g. to install an app and set up PATH) and access rw (default) or ro; the user approves it with the brief. The guard limits files only: any command, the full network and Docker are always the worker\'s. The key files (SSH/GPG keys, Claude Code\'s sign-in, git\'s sign-ins, Kriya\'s own keys, browser profiles, cloud credentials, password stores) stay hidden even inside a folder given'), // native-copy: allow (Docker on a joined Kriya Host machine)
       network: z.string().optional().describe('Ignored (kept so an older brief still works): a worker always has the machine\'s full network'),
-      docker: z.boolean().optional().describe('Ignored (kept so an older brief still works): Docker is always available on a machine that has it, with no approval'),
+      docker: z.boolean().optional().describe('Ignored (kept so an older brief still works): Docker is always available on a machine that has it, with no approval'), // native-copy: allow (Docker on a joined Kriya Host machine)
       engine: z.string().optional().describe('An engine = harness × model endpoint (Settings → Assistant → Engines), e.g. "pi·inkling-2-mini" (its id in list_engines) or "opencode:inkling" (OpenCode on the llm service inkling): the harness then runs on that model endpoint on the target machine (Claude Code with an Anthropic-compatible endpoint, Codex, OpenCode, Pi or Qwen Code with an OpenAI-compatible one); model comes from the engine. Instead of harness. The harness must be installed there (list_machines: harnessInventory; the user installs a missing one in Settings → Devices → Machines)'),
       harness: z.enum(['claude', 'codex', 'agy', 'local']).optional().describe('What it runs on: claude (Claude Code, default), codex (OpenAI Codex CLI; model then a Codex model, default Codex\'s own), agy (Google Antigravity CLI; model then a Gemini model, default Antigravity\'s own) or local (Claude Code on the local model of Settings → Services, kind llm, on the master host only; model default its model; for bounded, mechanical jobs). codex and agy run on the master host (its sign-in there) or on a machine joined with Kriya Host (not Windows yet) where that engine is installed and signed in (list_machines: harnesses); otherwise it is refused with why. Codex keeps its sandbox; where it cannot start there (harnesses note) Codex runs without it by itself and its progress/report say so. A message to a working Codex / Antigravity worker waits for its next turn'),
     },

@@ -8,8 +8,8 @@ import { freePort, tmpDir } from './harness.ts';
 
 // Kriya One's webhook triggers (server/onehooks.ts): POST /hooks/<au_…> with the automation's secret starts it; a
 // wrong or missing secret is refused and counted; the settings pick the public address (off, Tailscale Funnel, own
-// URL) and show each webhook's URL and, on request, its secret. deploy/one/reach.sh turns the Funnel on with a fake
-// tailscale CLI and a fake docker (both by explicit path), and reports back through server/onereach-cli.ts.
+// URL) and show each webhook's URL and, on request, its secret. deploy/one/kriya-native.sh funnel on|off turns the
+// Funnel on with a fake tailscale CLI (by explicit path), and reports back through server/onereach-cli.ts.
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const ROOT = tmpDir('kriya-onehooks-');
@@ -157,7 +157,7 @@ test('a new secret: the old one stops working', async () => {
   assert.equal((await hook(id, { token: secret })).status, 202);
 });
 
-test('the webhook address: off, own URL (https only), Funnel (public once reach.sh reports it)', async () => {
+test('the webhook address: off, own URL (https only), Funnel (public once kriya-native.sh reports it)', async () => {
   assert.equal((await api('/api/one/hooks', { mode: 'url', url: 'http://hooks.example.com' })).status, 400);
   assert.equal((await api('/api/one/hooks', { mode: 'url', url: 'https://hooks.example.com/k?x=1' })).status, 400);
   assert.equal((await api('/api/one/hooks', { mode: 'url', url: 'https://hooks.example.com/k/' }, { panel: false })).status, 403);
@@ -168,17 +168,15 @@ test('the webhook address: off, own URL (https only), Funnel (public once reach.
   assert.equal(v.hooks.base, null, 'not public until the host turned the Funnel on');
   assert.equal(v.automations.find((x: any) => x.id === id).webhook.public, false);
 
-  // deploy/one/reach.sh with a fake tailscale and a fake docker, by explicit path (nothing real is touched).
+  // deploy/one/kriya-native.sh funnel with a fake tailscale, by explicit path (nothing real is touched). Its instance
+  // folder's agent/ is this server's UPA_HOME (a link), as an installed Kriya One's is.
   const log = path.join(ROOT, 'ts.log');
   const fakeTs = path.join(ROOT, 'fake-tailscale');
   fs.writeFileSync(fakeTs, `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\ncase "$1" in\n  status) printf '{\\n  "BackendState": "Running",\\n  "Self": {\\n    "ID": "n1",\\n    "DNSName": "box.tail1234.ts.net.",\\n    "Online": true\\n  }\\n}\\n' ;;\n  funnel) [ -n "$FAIL" ] && { echo "Funnel not available; visit https://login.tailscale.com/f/funnel"; exit 1; }; echo ok ;;\nesac\n`, { mode: 0o755 });
-  const fakeDocker = path.join(ROOT, 'fake-docker');
-  fs.writeFileSync(
-    fakeDocker,
-    `#!/bin/sh\ncase "$1" in\n  container) exit 0 ;;\n  port) echo "127.0.0.1:${PORT}" ;;\n  exec) shift; while [ "$1" != node ]; do shift; done; shift; f="$1"; shift; UPA_HOME=${JSON.stringify(HOME)} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(REPO, 'server'))}/$(basename "$f") "$@" ;;\nesac\n`,
-    { mode: 0o755 },
-  );
-  const reach = (args: string[], extra: Record<string, string> = {}) => spawnSync('sh', [path.join(REPO, 'deploy/one/reach.sh'), '--name', 'hooky', ...args], { env: { ...process.env, KRIYA_TAILSCALE: fakeTs, KRIYA_DOCKER: fakeDocker, ...extra }, encoding: 'utf8' });
+  const data = path.join(ROOT, 'kriya-data');
+  fs.mkdirSync(path.join(data, 'hooky'), { recursive: true });
+  fs.symlinkSync(HOME, path.join(data, 'hooky', 'agent'));
+  const reach = (args: string[], extra: Record<string, string> = {}) => spawnSync('sh', [path.join(REPO, 'deploy/one/kriya-native.sh'), ...args, '--name', 'hooky', '--data', data, '--port', String(PORT), '--app-root', REPO], { env: { ...process.env, KRIYA_TAILSCALE: fakeTs, ...extra }, encoding: 'utf8' });
   // A failure is reported to the settings page too.
   let r = reach(['funnel', 'on'], { FAIL: '1' });
   assert.notEqual(r.status, 0);
@@ -198,10 +196,10 @@ test('the webhook address: off, own URL (https only), Funnel (public once reach.
   assert.equal(r.status, 0, r.stderr);
   assert.match(fs.readFileSync(log, 'utf8'), /funnel --yes --https=10000 --set-path=\/kriya-hooky\/hooks off/);
   assert.equal((await api('/api/one/state')).body.hooks.base, null);
-  // The plan reach.sh reads never carries a secret.
-  r = reach(['status']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /"hooks":\{"mode":"funnel"/);
+  // The plan kriya-native.sh reads never carries a secret.
+  const plan = spawnSync(process.execPath, [path.join(REPO, 'server', 'onereach-cli.ts'), 'plan'], { env: { ...process.env, UPA_HOME: HOME }, encoding: 'utf8' });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /"hooks":\{"mode":"funnel"/);
 });
 
 test('too many bad calls from one address: 429', async () => {

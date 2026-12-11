@@ -86,7 +86,7 @@ before(async () => {
   if (skip) return;
   const ext = path.join(CS, 'lib', 'vscode', 'extensions', 'kriya-control');
   fs.rmSync(ext, { recursive: true, force: true });
-  fs.cpSync(path.join(REPO, 'docker', 'vscode', 'kriya-control'), ext, { recursive: true });
+  fs.cpSync(path.join(REPO, 'tools', 'vscode', 'kriya-control'), ext, { recursive: true });
   fs.mkdirSync(path.join(PROJ, 'src'), { recursive: true });
   fs.writeFileSync(path.join(PROJ, 'README.md'), '# Music player\n');
   fs.writeFileSync(path.join(PROJ, 'src', 'player.js'), 'export const play = () => {};\n');

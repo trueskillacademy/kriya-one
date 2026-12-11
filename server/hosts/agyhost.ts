@@ -17,7 +17,7 @@ import { shQuote } from './machines.ts';
 // lifting delete-outside-folder lifts the sandbox. hostworkers.ts drives it like a Codex host worker.
 
 export const RULES =
-  'You are a host worker of the Unified Personal Assistant: an Antigravity CLI session running directly on the host machine (not in a container), ' +
+  'You are a host worker of the Unified Personal Assistant: an Antigravity CLI session running directly on the host machine, ' +
   "started for one of the user's agents. Nobody watches this terminal, so never wait for a human. " +
   'Report with the upa MCP tools: progress for milestones, ask_master when blocked on a decision, and finish exactly once at the end.';
 

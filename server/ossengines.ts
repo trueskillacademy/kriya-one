@@ -14,7 +14,7 @@ import { KEY_ENV, OPENCODE_ENV, OPENCODE_NPM, OPENCODE_SIZE, OPENCODE_VERSION, O
 import * as piProto from './piproto.ts';
 import * as qwenProto from './qwenproto.ts';
 import { defaultSystemPath } from './runtime.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { scrubbedEnv } from './safeenv.ts';
 
 // Kriya One EN1: open-source engines = a harness × a model endpoint (Settings → Assistant → Engines → Open source).
 //   Harnesses   Claude Code (installed on first use, as ever), OpenAI's Codex CLI (in the image) and OpenCode (MIT;
@@ -467,7 +467,7 @@ export const GORTEX_LINE = 'The `code-graph` MCP server (gortex) indexes the rep
 const TEST_PROMPT = 'Reply with the single word: ready';
 
 function run(file: string, args: string[], env: Record<string, string>, cwd: string, ms: number, stdinText?: string): Promise<{ code: number | null; out: string; err: string }> {
-  const c = asSessionUser(file, args, env);
+  const c = { file: file, args: args, env: env };
   return new Promise((resolve) => {
     const p = spawn(c.file, c.args, { env: c.env, cwd, stdio: [stdinText !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
     if (stdinText !== undefined) p.stdin?.end(stdinText);
@@ -488,7 +488,7 @@ async function removeTree(d: string) {
     return;
   } catch {}
   if (process.platform === 'win32') return;
-  const c = asSessionUser('rm', ['-rf', '--', d], { PATH: defaultSystemPath() });
+  const c = { file: 'rm', args: ['-rf', '--', d], env: { PATH: defaultSystemPath() } };
   await new Promise<void>((resolve) => {
     const p = spawn(c.file, c.args, { env: c.env, stdio: 'ignore', windowsHide: true });
     p.on('error', () => resolve());
@@ -683,7 +683,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const h = p.match(/^\/api\/one\/oss\/harness\/(claude|codex|opencode|pi|qwen)\/(install|uninstall)$/);
     if (h && method === 'POST') {
       const cli = HARNESS[h[1] as OssHarness].cli;
-      if (!engineInstall.enabled()) throw new OssError('downloads happen inside the Kriya One container only', 409);
+      if (!engineInstall.enabled()) throw new OssError('downloads happen in an installed Kriya One only', 409);
       if (h[2] === 'install') void engineInstall.install(cli, 'Download in Settings → Engines → Open source');
       else await engineInstall.uninstall(cli).catch((e) => Promise.reject(new OssError((e as Error).message, 409)));
       return ctx.json(res, 200, view()), true;

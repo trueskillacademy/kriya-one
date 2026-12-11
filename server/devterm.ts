@@ -11,7 +11,7 @@
 //   The first open shows a one-screen warning; "Open terminal" there records it (POST {acknowledged: true}, the panel
 //   itself only). Both live in .one/devterm.json, the server's own folder (the agent user can't write it).
 // - What runs: bin/kriya-devterm-pty (a pseudo-terminal in Python, no native module) running bash with
-//   bin/kriya-devterm.bashrc, as the session user (`agent`, through sudo: safeenv.ts asSessionUser) with the same
+//   bin/kriya-devterm.bashrc, as the same OS user as the sessions, with the same
 //   scrubbed environment as the sessions: no server secret. Not root: apt installs go through `sudo upa-install apt`
 //   (the only root command that user has), which keeps them across updates. Why: see the doc.
 // - Audit (guard-audit.jsonl, kind "terminal"): "developer terminal opened" / "closed" (with the reason), and
@@ -29,7 +29,7 @@ import { config, paths, REPO } from './config.ts';
 import { audit } from './guard.ts';
 import { killTree } from './killtree.ts';
 import * as panelAuth from './panelauth.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { scrubbedEnv } from './safeenv.ts';
 import { codeServerDir } from './vscode.ts';
 import { atomicWrite } from './store.ts';
 import { acceptUpgrade, refuseUpgrade, WsError, type WsSocket } from './ws.ts';
@@ -43,7 +43,6 @@ const idleMin = () => {
   const n = Number(process.env.UPA_DEVTERM_IDLE_MIN);
   return Number.isFinite(n) && n > 0 ? n : 30;
 };
-const DOCKER_SOCKET = '/var/run/docker.sock';
 
 export const WARNING = 'This shell is not limited: anything you run can change or break this Kriya One; your vault and sign-ins are still yours to protect.';
 
@@ -94,7 +93,7 @@ const isOne = () => config.mode === 'one';
 export function view(who: { role: string } | null, entered = false) {
   const s = getSettings();
   const available = isOne() && !entered && isOwner(who) && s.enabled;
-  return { available, enabled: s.enabled, acknowledged: !!s.acknowledgedAt, display: !!xtermFile('/vendor/xterm/xterm.mjs'), docker: fs.existsSync(DOCKER_SOCKET), idleMinutes: idleMin(), open: open.size, warning: WARNING };
+  return { available, enabled: s.enabled, acknowledged: !!s.acknowledgedAt, display: !!xtermFile('/vendor/xterm/xterm.mjs'), idleMinutes: idleMin(), open: open.size, warning: WARNING };
 }
 
 // ---------------------------------------------------------------- the screen: xterm.js
@@ -216,7 +215,7 @@ class Terminal {
       KRIYA_DEVTERM_IDLE_MIN: String(idleMin()),
       KRIYA_DEVTERM_SIZE: `${cols} ${rows}`,
     };
-    const s = asSessionUser('python3', ['-I', RELAY, '--', '/bin/bash', '--rcfile', RCFILE, '-i'], env);
+    const s = { file: 'python3', args: ['-I', RELAY, '--', '/bin/bash', '--rcfile', RCFILE, '-i'], env: env };
     this.child = spawn(s.file, s.args, { env: s.env, cwd: fs.existsSync(home) ? home : '/', stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     this.child.stdout!.on('data', (d: Buffer) => {
       this.last = Date.now();

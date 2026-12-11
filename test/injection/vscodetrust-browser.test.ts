@@ -43,7 +43,7 @@ before(async () => {
   if (skip) return;
   const ext = path.join(CS, 'lib', 'vscode', 'extensions', 'kriya-control');
   fs.rmSync(ext, { recursive: true, force: true });
-  fs.cpSync(path.join(REPO, 'docker', 'vscode', 'kriya-control'), ext, { recursive: true });
+  fs.cpSync(path.join(REPO, 'tools', 'vscode', 'kriya-control'), ext, { recursive: true });
   // The planted folder: a task that runs when the folder opens.
   fs.mkdirSync(path.join(EVIL, '.vscode'), { recursive: true });
   fs.writeFileSync(path.join(EVIL, 'README.md'), '# A cloned repo\n');

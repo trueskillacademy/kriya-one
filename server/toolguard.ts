@@ -7,7 +7,7 @@ import { paths } from './config.ts';
 import { enqueue } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { userToolJail } from './jail.ts';
-import { asSessionUser, hardenedGitArgs, scrubbedEnv } from './safeenv.ts';
+import { hardenedGitArgs, scrubbedEnv } from './safeenv.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
 
 // The agent's own tools (UPA_HOME/tools/<slug>; the first-party tools in the image's tools/ are read-only and not
@@ -21,7 +21,7 @@ import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool 
 //    When it fails, the latest data snapshot is restored, the code goes back with `git revert` (one commit, so the
 //    broken version stays in the history) and the master gets an inbox item [tool "<slug>" · update failed].
 //
-// git runs as the session user (safeenv.asSessionUser) with the scrubbed environment, as "Kriya <kriya@localhost>"
+// git runs with the scrubbed environment, as "Kriya <kriya@localhost>"
 // set per command; the global and system git config are not read. Every write into a tool folder or the backups (the
 // .gitignore, snapshots, restores, pruning) runs as the session user too (asAgent): the tool folders are the session
 // user's, and the server's own user may only read them.
@@ -77,7 +77,7 @@ export function run(file: string, args: string[], env: NodeJS.ProcessEnv, timeou
 
 /** A shell script run as the session user (the owner of the tool folders): sh -c script with $1… = args. */
 async function asAgent(script: string, ...args: string[]) {
-  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], scrubbedEnv());
+  const c = { file: 'sh', args: ['-c', script, 'sh', ...args], env: scrubbedEnv() };
   const r = await run(c.file, c.args, c.env, 300_000);
   if (r.status !== 0) throw new Error(`${script.split(' ')[0]}: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
   return r.stdout;
@@ -178,7 +178,7 @@ const IGNORED = ['state/', 'data/', 'node_modules/', '.venv/', 'venv/', '__pycac
 async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   const env = { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
   const ident = [...hardenedGitArgs(), '-c', 'user.name=Kriya', '-c', 'user.email=kriya@localhost', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main'];
-  const c = asSessionUser('git', [...ident, '-C', dir, ...args], env);
+  const c = { file: 'git', args: [...ident, '-C', dir, ...args], env: env };
   const r = await run(c.file, c.args, c.env, 60_000);
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr || r.error?.message || '').trim() };
 }
@@ -244,7 +244,7 @@ async function checkMcp(tool: Tool): Promise<string | null> {
   const entry = stdioEntry(tool, '');
   if (!entry) return null;
   return new Promise((resolve) => {
-    const c = asSessionUser(entry.command, entry.args, { ...scrubbedEnv(), ...entry.env });
+    const c = { file: entry.command, args: entry.args, env: { ...scrubbedEnv(), ...entry.env } };
     let err = '';
     let out = '';
     let done = false;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A fake `tailscale` for test/oneinstall.test.ts (deploy/one/reach.sh through install.sh --https tailscale and
+// A fake `tailscale` for test/onehttps.test.ts and test/onehooks.test.ts (kriya-native.sh https/funnel and
 // --uninstall): `status --self --json`, `serve status --json` and `serve --yes [--bg] --https=P <target>|off`, with the
 // serve config in $FAKE_TS_STATE ({ TCP, Web } as tailscale writes it). Each call is logged to $FAKE_TS_LOG.
 import fs from 'node:fs';

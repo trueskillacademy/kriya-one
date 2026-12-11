@@ -234,6 +234,20 @@ function Enable-KriyaNodeStripTypes([string]$nodeBin) {
   @()
 }
 
+# The app's runtime dependencies (an app unpacked by deploy/one/install.ps1 has none yet): npm ci, production only.
+function Install-KriyaAppDeps([string]$root, [string]$nodeBin) {
+  if (Test-Path -LiteralPath (Join-Path $root 'node_modules') -PathType Container) { return }
+  if (-not (Test-Path -LiteralPath (Join-Path $root 'package-lock.json') -PathType Leaf)) { return }
+  Say "Installing Kriya One's dependencies (npm ci)..."
+  $npmCli = Join-Path (Split-Path -Parent $nodeBin) 'node_modules\npm\bin\npm-cli.js'
+  Push-Location -LiteralPath $root
+  try {
+    if (Test-Path -LiteralPath $npmCli -PathType Leaf) { & $nodeBin $npmCli ci --omit=dev --ignore-scripts --no-audit --no-fund | Out-Null }
+    else { & npm ci --omit=dev --ignore-scripts --no-audit --no-fund | Out-Null }
+    if ($LASTEXITCODE -ne 0) { Die "npm ci failed in $root" }
+  } finally { Pop-Location }
+}
+
 function Resolve-KriyaWinGuardBin([string]$root) {
   $local = Get-KriyaLocalDataDir
   $cands = @()
@@ -445,6 +459,9 @@ function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, 
   if ($TasksMax -gt 0) { $lines += "KRIYA_NATIVE_TASKS_MAX=$TasksMax" }
   if ($Unguarded) { $lines += 'KRIYA_NATIVE_GUARD=unguarded' }
   if ($NoAgents) { $lines += 'UPA_NO_AGENTS=1' }
+  # The installer's -ModelUrl / -Model: the setup's Engine step offers that local model (server/one.ts).
+  if ($env:KRIYA_ONE_MODEL_URL) { $lines += "KRIYA_ONE_MODEL_URL=$env:KRIYA_ONE_MODEL_URL" }
+  if ($env:KRIYA_ONE_MODEL) { $lines += "KRIYA_ONE_MODEL=$env:KRIYA_ONE_MODEL" }
 
   $tmp = "$envFile.tmp"
   [IO.File]::WriteAllText($tmp, (($lines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($false))
@@ -780,6 +797,7 @@ function Invoke-KriyaNative {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $null = Enable-KriyaNodeStripTypes $nodeBin
+      Install-KriyaAppDeps $root $nodeBin
       # O6: Detect port collision when installing a second named instance without explicit -Port.
       if (-not $PSBoundParameters.ContainsKey('Port') -and -not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
         $pickedPort = Find-FreeKriyaPortPair $Bind $Port $dataBase $Name

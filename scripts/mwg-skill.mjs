@@ -1,10 +1,10 @@
-// Modern Web Guidance (Google Chrome's web-platform guides for coding agents) as a bundled Kriya skill, made at image
-// build time (docker/one.Dockerfile) from the npm package the same step installed:
+// Modern Web Guidance (Google Chrome's web-platform guides for coding agents) as a bundled Kriya skill, made by a
+// packager step from the npm package it installed:
 //   node mwg-skill.mjs <the installed package's folder> <templates/skills>
 // It writes <templates/skills>/modern-web-guidance/SKILL.md: upstream's SKILL.md with
-// - its commands run by the CLI in the image (`modern-web-guidance …`) instead of `npx -y modern-web-guidance@latest …`
+// - its commands run by the installed CLI (`modern-web-guidance …`) instead of `npx -y modern-web-guidance@latest …`
 //   (pinned, no download, works offline), without `--skill-version` (an old copy in a data volume must not make the
-//   CLI ask the user to update: the image updates it), and without upstream's "## Using npx / pnpx" section;
+//   CLI ask the user to update: a Kriya update updates it), and without upstream's "## Using npx / pnpx" section;
 // - `metadata: kriya-source: bundled` (server/skills.ts installBundled copies it into $UPA_HOME/skills once, and from
 //   there every engine sees it: docs/SKILLS.md);
 // - a note under the title saying so, and the browser-support target.
@@ -35,8 +35,8 @@ export function kriyaSkill(upstream, version) {
       /^# Modern Web Guidance$/m,
       `# Modern Web Guidance
 
-> **In Kriya**: the \`${NAME}\` CLI (${version}) is installed in the image. Run it as written below, without \`npx\`:
-> it needs no download and no network, and the image updates it. This assistant's Baseline target is **Baseline Widely
+> **In Kriya**: the \`${NAME}\` CLI (${version}) is installed with Kriya. Run it as written below, without \`npx\`:
+> it needs no download and no network, and Kriya updates it with itself. This assistant's Baseline target is **Baseline Widely
 > available** unless the user, the project's AGENTS.md / CLAUDE.md or its \`.mwgrc\` says otherwise.`,
     );
   if (NPX.test(body) || body.includes('--skill-version') || /^## Using npx/m.test(body)) throw new Error('a command was not rewritten');

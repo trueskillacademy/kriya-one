@@ -7,7 +7,7 @@ import { before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // Modern Web Guidance in the Kriya One image (docs/SKILLS.md, docs/proposals/mwg-image-preinstall): the build step
-// that turns upstream's SKILL.md into a bundled Kriya skill (docker/mwg-skill.mjs), the pin in the Dockerfile and CI,
+// that turns upstream's SKILL.md into a bundled Kriya skill (scripts/mwg-skill.mjs), the pin in CI,
 // the entrypoint's ~/.mwgrc, and the skill reaching an install that already has other skills (installBundled on the
 // first start with the new image), every engine's view of it, and the instruction line that follows its switch.
 
@@ -71,14 +71,14 @@ before(async () => {
   workers = await import('../server/workers.ts');
   paths = (await import('../server/config.ts')).paths;
   // @ts-expect-error: a plain .mjs build script
-  ({ kriyaSkill } = await import('../docker/mwg-skill.mjs'));
+  ({ kriyaSkill } = await import('../scripts/mwg-skill.mjs'));
 });
 beforeEach(() => {
   for (const d of ['skills', 'skills-plugin', 'master']) fs.rmSync(path.join(HOME, d), { recursive: true, force: true });
   skills._reset();
 });
 
-test('kriyaSkill: the commands run the CLI in the image, without npx or --skill-version, and it is a bundled skill', () => {
+test('kriyaSkill: the commands run the installed CLI, without npx or --skill-version, and it is a bundled skill', () => {
   const out = kriyaSkill(UPSTREAM.replace(/\n/g, '\r\n'), '1.0.3');
   assert.ok(!/npx -y|@latest/.test(out), out);
   assert.ok(!out.includes('--skill-version'));
@@ -90,7 +90,7 @@ test('kriyaSkill: the commands run the CLI in the image, without npx or --skill-
   assert.ok(!out.includes('## Using npx') && !out.includes('npx --offline'), 'the npx runner section is gone');
   assert.match(out, /^## Guidelines\n\n- Always search first\.\n$/m);
   assert.match(out, /\nmetadata:\n {2}kriya-source: bundled\n {2}mwg-version: "1\.0\.3"\n---\n/);
-  assert.match(out, /^> \*\*In Kriya\*\*: the `modern-web-guidance` CLI \(1\.0\.3\) is installed in the image/m);
+  assert.match(out, /^> \*\*In Kriya\*\*: the `modern-web-guidance` CLI \(1\.0\.3\) is installed with Kriya/m);
   assert.match(out, /Baseline Widely\n> available/);
   // Kriya's parser reads it, with the upstream description intact.
   const p = skills.parseSkillMd(out);
@@ -109,13 +109,13 @@ test('kriyaSkill: an upstream SKILL.md of another shape fails the build', () => 
   assert.throws(() => kriyaSkill(UPSTREAM + '\npnpx modern-web-guidance@latest list --skill-version\n', '1'), /not rewritten/);
 });
 
-test('docker/mwg-skill.mjs as the build runs it: <package> <templates/skills>', () => {
+test('scripts/mwg-skill.mjs as a packager runs it: <package> <templates/skills>', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mwg-pkg-'));
   const pkg = path.join(tmp, 'pkg');
   fs.mkdirSync(path.join(pkg, 'skills', 'modern-web-guidance'), { recursive: true });
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'modern-web-guidance', version: '9.8.7' }));
   fs.writeFileSync(path.join(pkg, 'skills', 'modern-web-guidance', 'SKILL.md'), UPSTREAM);
-  const script = path.join(REPO, 'docker', 'mwg-skill.mjs');
+  const script = path.join(REPO, 'scripts', 'mwg-skill.mjs');
   const r = spawnSync(process.execPath, [script, pkg, path.join(tmp, 'out')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const f = path.join(tmp, 'out', 'modern-web-guidance', 'SKILL.md');
@@ -129,23 +129,10 @@ test('docker/mwg-skill.mjs as the build runs it: <package> <templates/skills>', 
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test('the pin: one version in the Kriya One Dockerfile and CI, checked by sha512, labelled; the entrypoint writes ~/.mwgrc once', () => {
-  const df = fs.readFileSync(path.join(REPO, 'docker', 'one.Dockerfile'), 'utf8');
-  const version = df.match(/^ARG MWG_VERSION=(\d+\.\d+\.\d+)$/m)?.[1];
-  assert.ok(version, 'ARG MWG_VERSION');
-  assert.match(df, /^ARG MWG_SHA512=[0-9a-f]{128}$/m);
-  assert.match(df, /sha512sum -c/);
-  assert.match(df, /--ignore-scripts/);
-  assert.match(df, /node \/opt\/upa\/docker\/mwg-skill\.mjs \/usr\/local\/lib\/node_modules\/modern-web-guidance \/opt\/upa\/templates\/skills/);
-  assert.match(df, /one\.kriya\.mwg="\$\{MWG_VERSION\}"/);
-  // The skill step runs after the code is in the image (COPY into /opt/upa comes from the base image).
+test('the pin: CI scans with one pinned version; a checkout has no generated skill', () => {
   const ci = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8');
-  assert.equal(ci.match(/MWG_VERSION: (\S+)/)?.[1], version, 'CI scans with the version the image ships');
-  const ep = fs.readFileSync(path.join(REPO, 'docker', 'entrypoint'), 'utf8');
-  assert.match(ep, /command -v modern-web-guidance >\/dev\/null && \[ ! -e \/home\/agent\/\.mwgrc \]/);
-  const json = ep.match(/printf "(\{.*?\}\\n)"/)?.[1]?.replace(/\\n/g, '\n').replace(/\\"/g, '"');
-  assert.deepEqual(JSON.parse(json!), { baseline: 'widely' });
-  // A checkout has no such skill: only the image's build step makes it.
+  assert.match(ci.match(/MWG_VERSION: (\S+)/)?.[1] ?? '', /^\d+\.\d+\.\d+$/, 'CI pins the version it scans with');
+  // A checkout has no such skill: only a packager step (scripts/mwg-skill.mjs) makes it.
   assert.ok(!fs.existsSync(path.join(REPO, 'templates', 'skills', 'modern-web-guidance')));
 });
 

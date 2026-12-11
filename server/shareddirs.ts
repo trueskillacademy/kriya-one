@@ -2,14 +2,13 @@
 // Inbox/telegram. The server runs as `upa` (group agent); the shared folder and what the sessions, the host user or a
 // host worker's copy-back made in it are the session user's (`agent`), often 755 (umask 022). So the server makes a
 // folder it needs 2775 (group-writable, setgid: what goes in it stays in group agent), and, finding one it can't
-// write, has its owner open it to the group (the server may run commands as the session user, safeenv.asSessionUser),
-// the same as docker/entrypoint does for /shared/.mail. Asynchronous, with a time limit: never a stall on the server.
+// write, has its owner open it to the group,
+// as for /shared/.mail. Asynchronous, with a time limit: never a stall on the server.
 // (Found on 0.4.14-dev.1: render_audio's "Permission denied" on /shared/Outputs/<name>.mp3.part.)
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultSystemPath } from './runtime.ts';
-import { asSessionUser } from './safeenv.ts';
 
 export class SharedDirError extends Error {}
 
@@ -24,7 +23,7 @@ const statOf = (d: string) => fs.promises.stat(d).catch(() => null);
 /** sh -c script as the session user ($1… = args), at most 15 s (POSIX split-user only). */
 function asOwner(script: string, ...args: string[]): Promise<void> {
   if (process.platform === 'win32') return Promise.resolve();
-  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: defaultSystemPath() });
+  const c = { file: 'sh', args: ['-c', script, 'sh', ...args], env: { PATH: defaultSystemPath() } };
   return new Promise((resolve, reject) =>
     execFile(c.file, c.args, { env: c.env, timeout: 15_000, windowsHide: true }, (err, _o, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().slice(0, 300))) : resolve())),
   );

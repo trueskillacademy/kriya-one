@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Native equivalent of docker/seed-claude.mjs (L13): non-destructively ensures ~/.claude.json (or
+// L13: non-destructively ensures ~/.claude.json (or
 // $CLAUDE_CONFIG_DIR/.claude.json) has `hasCompletedOnboarding: true` and trusts the given folders so Claude Code
 // never blocks on first-run onboarding/theme/trust dialogs in native mode. Never touches credentials or tokens.
 

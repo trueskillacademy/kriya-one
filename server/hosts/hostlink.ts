@@ -7,7 +7,7 @@ import type { Duplex } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { CLAUDE_CODE_VERSION, versionNote } from '../claudecode.ts';
 import { HARNESS_PINS } from '../harnesspins.ts';
-import { asSessionUser, scrubbedEnv } from '../safeenv.ts';
+import { scrubbedEnv } from '../safeenv.ts';
 import { acceptUpgrade, refuseUpgrade, type WsSocket } from '../ws.ts';
 import { emit } from './bus.ts';
 import { config, paths } from './config.ts';
@@ -820,14 +820,14 @@ function ticket(machine: string, dir: 'in' | 'out', folder: string) {
  * R17: the job folder's folders writable for the copy-back. The master (in Kriya One the session user `agent`, while
  * this server is `upa`, the same group) makes the folder and sub-folders before the start, often 0755: the copy-back
  * couldn't put a single file there. Ours are opened up here; the master's by a chmod g+rwx run as the session user
- * (safeenv.asSessionUser: sudo -u agent, as for the sessions). At the start, and again before the copy-back (folders
+ * (UPA_SESSION_USER). At the start, and again before the copy-back (folders
  * made meanwhile). Returns the folders still not writable (relative), for the report.
  */
 export function openUpFolder(folder: string): string[] {
   const user = process.env.UPA_SESSION_USER || '';
   const asOwner = user
     ? (dirs: string[]) => {
-        const c = asSessionUser('chmod', ['g+rwx', '--', ...dirs], scrubbedEnv());
+        const c = { file: 'chmod', args: ['g+rwx', '--', ...dirs], env: scrubbedEnv() };
         spawnSync(c.file, c.args, { env: c.env, stdio: 'ignore', timeout: 60_000 });
         return true;
       }

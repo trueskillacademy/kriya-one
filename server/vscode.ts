@@ -1,6 +1,6 @@
-// VS Code in the browser on the canvas (T-VSC, docs/kriya-one/vscode.md): code-server (coder/code-server, MIT), shipped
-// in Kriya One's image (docker/one.Dockerfile) and shown as the built-in tool app tools/vscode.
-// - It runs inside the container on demand: the first request for /tools/vscode/app/ starts it (apps.ts ensureApp, as
+// VS Code in the browser on the canvas (T-VSC, docs/kriya-one/vscode.md): code-server (coder/code-server, MIT), shown
+// as the built-in tool app tools/vscode.
+// - It runs on this computer on demand: the first request for /tools/vscode/app/ starts it (apps.ts ensureApp, as
 //   the session user, tools/vscode/start.sh) on 127.0.0.1 only, and it is stopped once nothing has used it for
 //   UPA_VSCODE_IDLE_MIN minutes (default 15) with no window open (an open window holds its WebSocket).
 // - It is reached only through this server's proxy, like every tool app: on the canvas origin under a canvas token the
@@ -8,7 +8,7 @@
 //   its own, no password of its own (--auth none on loopback): the panel's sign-in is the gate.
 // - The assistant drives it with code_open, code_diff and code_focus (verbs.ts): the folder is the canvas item's state
 //   (its URL carries ?folder=), and a file to open or a diff to show is queued here for that folder. The built-in
-//   extension docker/vscode/kriya-control long-polls /api/vscode-ext/next with this server's key (in code-server's
+//   extension tools/vscode/kriya-control long-polls /api/vscode-ext/next with this server's key (in code-server's
 //   environment, never on a command line) and runs them with VS Code's own commands (vscode.open, vscode.diff,
 //   vscode.changes).
 // - code_run({command, args?}) runs any VS Code command there, and code_state() says what it shows (VSC2): the same
@@ -27,7 +27,6 @@ import * as canvas from './canvas.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { apiUrl, config, paths } from './config.ts';
 import { audit } from './guard.ts';
-import { jailEnv, jailShell, jailStatus, type JailStatus } from './jail.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { findOnPath, isNative, userHomeDir } from './runtime.ts';
 import { atomicWrite, store, type CanvasItem } from './store.ts';
@@ -35,7 +34,7 @@ import { argPaths, checkArgs, checkCommand, type Verdict } from './vscodecmds.ts
 import { getTool } from './tools.ts';
 import { refuseUpgrade } from './ws.ts';
 import { NOTICE_CSP } from './panelauth.ts';
-import { asSessionUser, hardenedGitArgs } from './safeenv.ts';
+import { hardenedGitArgs } from './safeenv.ts';
 
 export const SLUG = 'vscode';
 export const APP_KEY = `tool-${SLUG}`;
@@ -237,7 +236,7 @@ function git(repo: string, args: string[]): string {
   // safe.directory: the folders belong to the session user, not this server's. No optional locks: a status here must
   // not write the repository's index. SEC-PATH: run AS the session user: the repository's own config (and the home's
   // ~/.gitconfig) is theirs, and git runs what it names (core.fsmonitor on a status or diff, …).
-  const c = asSessionUser('git', [...hardenedGitArgs(), '-C', repo, ...args], { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } as Record<string, string>);
+  const c = { file: 'git', args: [...hardenedGitArgs(), '-C', repo, ...args], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } as Record<string, string> };
   return execFileSync(c.file, c.args, { encoding: 'utf8', timeout: 20_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], env: c.env });
 }
 const tryGit = (repo: string, args: string[]) => {
@@ -748,25 +747,9 @@ export async function ensure(): Promise<number> {
   const tool = getTool(SLUG);
   if (!tool || tool.source !== 'builtin' || !codeServerVersion()) throw new VsCodeError('VS Code is not in this installation', 404);
   stopWhenIdle(APP_KEY, Math.max(1, Number(process.env.UPA_VSCODE_IDLE_MIN) || 15) * 60_000);
-  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/`, ...terminalJailEnv() };
+  const env: Record<string, string> = { KRIYA_VSCODE_API: apiUrl(), KRIYA_CODE_SERVER_DIR: codeServerDir(), UPA_BASE: `/tools/${SLUG}/app/` };
   if (process.env.KRIYA_VSCODE_DATA) env.KRIYA_VSCODE_DATA = process.env.KRIYA_VSCODE_DATA;
   return ensureApp(APP_KEY, path.join(tool.dir, 'start.sh'), env, { KRIYA_VSCODE_KEY: KEY });
-}
-
-/**
- * JAIL2 (0.4.14): VS Code's terminal under the command jail, like the assistant's own commands. code-server itself
- * isn't jailed (it needs its own IPC sockets, which the jail refuses, and it is the user's IDE), but every shell it
- * starts is: start.sh hands KRIYA_VSCODE_JAIL_SHELL to enforce-settings.mjs, which makes the jailed shell every
- * terminal profile (the default, and the one tasks and debug consoles run in) and hides the shells VS Code finds in
- * /etc/shells (VS Code doesn't take $SHELL: it runs the "bash" profile, /usr/bin/bash). The jail's folders are the
- * master's (its working folders, never master/ itself) plus /shared and the file roots; the network the jail's proxy,
- * so a terminal can't reach code-server's own port (an unjailed listener) to drive VS Code from outside the jail.
- * {} when the jail is off: the terminal as before.
- */
-export function terminalJailEnv(st: JailStatus = jailStatus()): Record<string, string> {
-  if (!st.on) return {};
-  const { CLAUDE_CODE_SHELL: _c, ...env } = jailEnv({ cwd: paths.master, addDirs: [config.sharedDir, ...config.fileRoots].filter((d): d is string => !!d) }, st);
-  return { ...env, KRIYA_VSCODE_JAIL_SHELL: jailShell() };
 }
 
 /**

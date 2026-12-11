@@ -315,11 +315,10 @@ describe('S11 Chromium keeps its sandbox natively', () => {
   const setuidHelper = { ...restricted, stat: (f: string) => (f === '/opt/chrome/chrome-sandbox' ? { uid: 0, mode: 0o104755 } : null) };
 
   for (const [name, decide] of [['web-browser (lib/engine.mjs)', engine.chromiumSandbox], ['web-devtools (lib/policy.mjs)', policy.chromiumSandbox]] as const) {
-    test(`${name}: native → sandbox; container, root, asked for → --no-sandbox`, () => {
+    test(`${name}: native → sandbox; inside a container, root, asked for → --no-sandbox`, () => {
       const d = (o: Record<string, unknown>) => decide({ uid: 1000, probe: noFs, ...o }).noSandbox;
       for (const platform of ['darwin', 'win32', 'linux']) assert.equal(d({ env: { KRIYA_RUNTIME: 'native' }, platform }), false, platform);
-      assert.equal(d({ env: { KRIYA_ONE_CONTAINER: '1' }, platform: 'linux' }), true);
-      assert.equal(d({ env: { KRIYA_RUNTIME: 'native', KRIYA_ONE_CONTAINER: '1' }, platform: 'linux' }), false, 'native wins over a stray container flag');
+      assert.equal(d({ env: { KRIYA_ONE_CONTAINER: '1' }, platform: 'linux' }), false, 'the retired container flag means nothing');
       assert.equal(d({ env: {}, platform: 'linux', probe: { ...noFs, exists: (f: string) => f === '/.dockerenv' } }), true, '/.dockerenv');
       assert.equal(d({ env: {}, platform: 'linux', probe: { ...noFs, exists: (f: string) => f === '/run/.containerenv' } }), true, 'podman');
       assert.equal(d({ env: { KRIYA_RUNTIME: 'native' }, platform: 'linux', uid: 0 }), true, 'root on Linux');

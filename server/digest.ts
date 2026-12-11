@@ -5,7 +5,7 @@ import path from 'node:path';
 import { config, paths } from './config.ts';
 import { noteUntrusted, scan } from './guard.ts';
 import { localLlm } from './local.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { scrubbedEnv } from './safeenv.ts';
 import { stripHidden, looksLikeHtml } from './untrusted.ts';
 
 // The quarantined reader (item 53): digest_untrusted turns raw untrusted text (a long email, a page, a file) into
@@ -42,7 +42,7 @@ async function viaLocal(llm: NonNullable<ReturnType<typeof localLlm>>, sys: stri
 function viaHaiku(sys: string, user: string): Promise<string> {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'upa-digest-'));
   const args = ['-p', '--model', process.env.UPA_DIGEST_MODEL || 'haiku', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--permission-mode', 'dontAsk', '--output-format', 'text', '--system-prompt', sys];
-  const c = asSessionUser(config.claudeBin, args, { ...scrubbedEnv(), HOME: process.env.HOME ?? '' });
+  const c = { file: config.claudeBin, args: args, env: { ...scrubbedEnv(), HOME: process.env.HOME ?? '' } };
   return new Promise((resolve, reject) => {
     const p = execFile(c.file, c.args, { env: c.env, cwd, timeout: Number(process.env.UPA_DIGEST_TIMEOUT_MS) || 90_000, maxBuffer: 1 << 20 }, (err, stdout) => {
       fs.rmSync(cwd, { recursive: true, force: true });

@@ -121,8 +121,6 @@ const T = {
   browser: count('test', /-browser\.test\.ts$/) + count('test/injection', /-browser\.test\.ts$/),
   ...toolTests,
   go: goTests,
-  image: count('test/image', /\.image\.ts$/),
-  e2e: count('test/e2e', /\.test\.ts$/),
 };
 
 const now = webModules(null);
@@ -268,9 +266,9 @@ const html = `<!doctype html>
   </section>
 
   <section id="one">
-    <h2>Kriya One: one person, one container</h2>
-    <p>Kriya One is one Docker container per person. The installer (<code>deploy/one/install.sh</code>, or <code>install.ps1</code> on Windows) makes it, updates it and changes its options, and stays on the machine as the <code>kriya-one</code> command; the control app, “Kriya One Server”, is buttons for that command. Inside the container the agent server runs with <code>KRIYA_MODE=one</code>: it has a first-run setup and a Settings page of its own, and keeps the vault, the task board and the machines joined with Kriya Host in the same process.</p>
-    ${fig('one', 'The container publishes its panel (8810) and canvas (8910) on 127.0.0.1 by default; other devices reach it over HTTPS (Tailscale, or a Caddy in front: <code>deploy/one/reach.sh</code>). Several Kriya Ones on one machine each get their own pair of ports, data folder and network.')}
+    <h2>Kriya One: one person, one computer</h2>
+    <p>Kriya One runs natively on the person's own computer (Linux, macOS, Windows), as a service of their user: launchd, systemd --user or a scheduled task. The installer (<code>deploy/one/install.sh</code>, or <code>install.ps1</code> on Windows) downloads the release, checks its SHA-256 and hands over to <code>kriya-native.sh</code> / <code>kriya-native.ps1</code>, which install, start, stop and uninstall it; updates come from Settings (<code>nativeupdater.ts</code>). The agent server runs with <code>KRIYA_MODE=one</code> and <code>KRIYA_RUNTIME=native</code>; its engines run in the OS guard (<code>nativeguard.ts</code>): it has a first-run setup and a Settings page of its own, and keeps the vault, the task board and the machines joined with Kriya Host in the same process.</p>
+    ${fig('one', 'Kriya One listens with its panel (8810) and canvas (8910) on 127.0.0.1 by default; other devices reach it over HTTPS (Tailscale serve, or a Caddy in front: <code>kriya-native.sh https on</code>). Several Kriya Ones on one computer each get their own pair of ports and data folder.')}
     <div class="tablewrap"><table>
       <tr><th></th><th>Kriya One</th></tr>
       <tr><td>Signing in</td><td>one password, set at first run (<code>onethismachine.ts</code>: no setup code on this machine)</td></tr>
@@ -278,7 +276,7 @@ const html = `<!doctype html>
       <tr><td>Vault, board, vocabulary</td><td>in-process (<code>onevault.ts</code>, <code>onework.ts</code>, through <code>localwork.ts</code>)</td></tr>
       <tr><td>Kriya Host machines join</td><td>the agent itself (<code>onehosts.ts</code> runs <code>server/hosts/</code>)</td></tr>
       <tr><td>Engines</td><td>Claude Code, Codex and Antigravity pre-installed, or a local model</td></tr>
-      <tr><td>Where it is defined</td><td><code>docker/one.Dockerfile</code> (on top of the agent image), <code>deploy/one/</code></td></tr>
+      <tr><td>Where it is defined</td><td><code>deploy/one/</code> (installers, <code>kriya-native.sh</code>, <code>kriya-native.ps1</code>), <code>scripts/release.mjs</code> (the native release assets)</td></tr>
     </table></div>
   </section>
 
@@ -289,7 +287,7 @@ const html = `<!doctype html>
       <div class="card" data-k="ui"><span class="count">${now.files.filter((f) => /\.m?js$/.test(f.path)).length} modules · plain JS</span><h3><code>web/</code></h3><p>The control panel and the Settings page: hand-written ES modules and CSS, served as they are. <code>web/kit/</code> holds the shared building blocks.</p></div>
       <div class="card" data-k="eng"><span class="count">${TOOLS.length} tools</span><h3><code>tools/</code></h3><p>Plug-ins the agent can use. Each is a folder with a <code>manifest.json</code>, an MCP server and usually a canvas app.</p></div>
       <div class="card" data-k="host"><span class="count">Go · ${T.go} tests</span><h3><code>host/</code></h3><p>Kriya Host: one dependency-free binary for your other machines (Linux, macOS, Windows).</p></div>
-      <div class="card" data-k="ext"><span class="count">Docker, installers</span><h3><code>docker/</code> · <code>deploy/</code> · <code>npm/</code></h3><p>The images (agent, Kriya One), the entrypoint and firewall, the installers and the control app (<code>deploy/one/</code>), and the <code>npx</code> wrappers for Kriya Host.</p></div>
+      <div class="card" data-k="ext"><span class="count">installers</span><h3><code>deploy/</code> · <code>npm/</code></h3><p>The native installers and service scripts (<code>deploy/one/</code>), and the <code>npx</code> wrappers for Kriya Host.</p></div>
       <div class="card" data-k="store"><span class="count">${T.unit + T.browser} files</span><h3><code>test/</code> · <code>scripts/</code></h3><p>Tests for the agent (unit and real-browser), the fakes they use, and the scripts that run, lint and release.</p></div>
       <div class="card" data-k="ui"><span class="count">tokens, logos</span><h3><code>brands/</code> · <code>templates/</code> · <code>docs/</code></h3><p>Design tokens (<code>--ts-*</code> colours, fonts) per brand pack, starter templates, and the guides.</p></div>
     </div>
@@ -361,9 +359,8 @@ const html = `<!doctype html>
       <tr><td>Browser</td><td><code>test/*-browser.test.ts</code></td><td>${T.browser}</td><td>the panel and Settings in headless Chromium: these are the UI’s contract</td></tr>
       <tr><td>Tools</td><td><code>tools/*/test/</code></td><td>${T.scripts} + ${T.browser ? toolTests.browser : 0} browser</td><td>each tool’s MCP server and app</td></tr>
       <tr><td>Kriya Host</td><td><code>host/*_test.go</code></td><td>${T.go} tests</td><td><code>go test ./...</code> (also in the image build)</td></tr>
-      <tr><td>Image, end-to-end</td><td><code>test/image/</code>, <code>test/e2e/</code></td><td>${T.image} + ${T.e2e}</td><td>the real Docker image; real containers (run by hand before a release)</td></tr>
     </table></div>
-    <p class="small muted" style="margin-top:10px">Commands: <code>npm test</code> (everything but Docker), <code>npm run test:changed</code> (only what your branch touches), <code>npm run coverage</code> (one merged report for server and browser code), <code>npm run lint</code>. Details: CONTRIBUTING.md.</p>
+    <p class="small muted" style="margin-top:10px">Commands: <code>npm test</code> (everything), <code>npm run test:changed</code> (only what your branch touches), <code>npm run coverage</code> (one merged report for server and browser code), <code>npm run lint</code>. Details: CONTRIBUTING.md.</p>
   </section>
 
   <section id="before-after">

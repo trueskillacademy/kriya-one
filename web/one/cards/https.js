@@ -199,7 +199,7 @@ export function httpsCard() {
             { class: 'small' },
             st === 'host_outdated'
               ? `Kriya Host on ${phoneStep.machine?.label || 'this computer'} is an older version. Update it under Machines above, or run this one command in Terminal (keeps your settings, sign-in and chats):`
-              : 'To turn on phone access with one click here, join this computer under Machines above (Kriya Host) — or open the Kriya One Server app on your computer. Or run this one command in Terminal (keeps your settings, sign-in and chats):',
+              : 'To turn on phone access with one click here, join this computer under Machines above (Kriya Host) — or run this one command in Terminal (keeps your settings, sign-in and chats):',
           ),
           h('div', { class: 'row' }, h('code', { class: 'url grow sel' }, cmd), copyBtn(cmd)),
           h(

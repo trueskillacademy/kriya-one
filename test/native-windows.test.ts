@@ -38,6 +38,7 @@ function canBind(port: number): Promise<boolean> {
 
 async function freePortPair(): Promise<number> {
   for (let i = 0; i < 60; i++) {
+    // parallel-safe: a random pair, checked with canBind before use
     const port = 18000 + Math.floor(Math.random() * 20000);
     if ((await canBind(port)) && (await canBind(port + 100))) return port;
   }
@@ -357,7 +358,7 @@ describe('D13 Phase 3 Windows native guard backend & key-file deny list', () => 
 
 // ---------------------------------------------------------------- 3. PowerShell Native CLI & install.ps1 -Runtime native
 
-describe('D13 Phase 3 Windows PowerShell launcher & install.ps1 -Runtime native', () => {
+describe('D13 Phase 3 Windows PowerShell launcher & install.ps1', () => {
   test('deploy/one/kriya-native.ps1 has balanced syntax, all lifecycle commands, WIN8 auto-start & zero Docker/WSL2', () => {
     const ps = readRepoFile('deploy', 'one', 'kriya-native.ps1');
     const bal = checkPowerShellBalance(ps);
@@ -402,19 +403,14 @@ describe('D13 Phase 3 Windows PowerShell launcher & install.ps1 -Runtime native'
     );
   });
 
-  test('deploy/one/install.ps1 supports -Runtime container|native (default container) and skips Docker/WSL2 for native', () => {
+  test('deploy/one/install.ps1 is native only: it delegates to kriya-native.ps1, with no container engine or WSL', () => {
     const ps = readRepoFile('deploy', 'one', 'install.ps1');
-    assert.ok(ps.includes('[string]$Runtime'), 'install.ps1 missing -Runtime parameter');
-    assert.ok(ps.includes("if (-not $Runtime) { $Runtime = 'container' }"), 'install.ps1 must default -Runtime to container');
-    assert.ok(ps.includes("if ($Runtime -notin 'container', 'native')"), 'install.ps1 must validate -Runtime');
-    assert.ok(ps.includes("if ($Runtime -eq 'native')"), 'install.ps1 must branch on -Runtime native');
-    assert.ok(ps.includes('kriya-native.ps1'), 'install.ps1 must delegate -Runtime native to kriya-native.ps1');
-
-    // Verify -Runtime native returns BEFORE EngineHere / Docker / WSL2 checks
-    const nativeBranchIdx = ps.indexOf("if ($Runtime -eq 'native')");
-    const engineHereIdx = ps.indexOf('function EngineHere');
-    assert.ok(nativeBranchIdx > 0 && engineHereIdx > nativeBranchIdx, '-Runtime native delegation must run before Docker/WSL2 engine checks');
+    assert.ok(!ps.includes('$Runtime'), 'no -Runtime: there is only one');
+    assert.ok(ps.includes('kriya-native.ps1'), 'install.ps1 must delegate to kriya-native.ps1');
+    assert.ok(ps.includes('& $native install @p'));
+    assert.ok(!/docker|\bwsl\b|podman|ghcr\.io/i.test(ps), 'no container engine, WSL or image registry');
   });
+
 });
 
 // ---------------------------------------------------------------- 4. Unsigned Inno Setup Packager & workflow_dispatch-only Actions YAML

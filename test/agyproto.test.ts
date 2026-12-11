@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { AGY_BUILD, AGY_DOWNLOADS, AGY_VERSION, AgyParser, agyEffortArg, agyLabel, agyModelEffort, agyRunEffort, classifyFailure, mcpConfig, NOT_SIGNED_IN, parseAgyModels, parseAgyUsage, promptLine, renderEvents, retryAt, ruleFiles, sessionHome, turnOutcome, turnScript } from '../server/agyproto.ts';
+import { AGY_DOWNLOADS, AgyParser, agyEffortArg, agyLabel, agyModelEffort, agyRunEffort, classifyFailure, mcpConfig, NOT_SIGNED_IN, parseAgyModels, parseAgyUsage, promptLine, renderEvents, retryAt, ruleFiles, sessionHome, turnOutcome, turnScript } from '../server/agyproto.ts';
 import { workerInstructions, WORKER_RULES } from '../server/instructions.ts';
 import { limitHit } from '../server/limits.ts';
 import { tmpDir } from './harness.ts';
@@ -182,15 +182,6 @@ test('long instructions: GEMINI.md up to agy\'s per-file cap, then always-on rul
   assert.equal(r[0].content.length, 23_000);
   assert.match(r[1].content, /^---\ntrigger: always_on\n---\nx{99}\n/);
   assert.equal(r.map((f, i) => (i ? f.content.replace(/^---\ntrigger: always_on\n---\n/, '') : f.content)).join(''), line.repeat(500), 'nothing lost, nothing cut mid-line');
-});
-
-test('the image layer installs the same pinned build (docker/agent.Dockerfile WITH_AGY)', () => {
-  const df = fs.readFileSync(path.join(REPO, 'docker', 'agent.Dockerfile'), 'utf8');
-  assert.match(df, /^ARG WITH_AGY=0$/m);
-  assert.match(df, new RegExp(`^ARG AGY_VERSION=${AGY_VERSION.replace(/\./g, '\\.')}$`, 'm'));
-  assert.ok(df.includes(AGY_DOWNLOADS.x86_64.sha512) && df.includes(AGY_DOWNLOADS.aarch64.sha512), 'the same checksums');
-  assert.match(df, new RegExp(`^ARG AGY_BUILD=${AGY_BUILD}$`, 'm'));
-  for (const d of Object.values(AGY_DOWNLOADS)) assert.ok(d.url.endsWith(d.url.split(`${AGY_BUILD}/`)[1]) && df.includes(d.url.split(`${AGY_BUILD}/`)[1]), d.url);
 });
 
 // `agy models` and `agy -p /usage --output-format json`, as the real builds print them (test/fixtures/agy: 1.5.16 in

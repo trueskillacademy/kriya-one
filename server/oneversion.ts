@@ -4,21 +4,13 @@ import path from 'node:path';
 import { splitPathList } from './config.ts';
 import { isNative } from './runtime.ts';
 
-// Settings → System → Version and updates:
-// - Native mode (U1): checks the native release manifest (`latest.json` from GitHub Releases
-//   trueskillacademy/kriya-one or configurable KRIYA_UPDATE_MANIFEST_URL), returning version, platform-specific
-//   asset URL, SHA-256 digest, size, and release notes URL — never instructing native users to run `kriya-one update`.
-// - Container mode: checks the public OCI image registry (Docker Registry HTTP API v2) as before.
+// Settings → Updates (U1): checks the native release manifest (`latest.json` from GitHub Releases
+// trueskillacademy/kriya-one, or KRIYA_UPDATE_MANIFEST_URL), returning the version, the platform's asset URL, its
+// SHA-256 digest and size, and the release notes. server/nativeupdater.ts applies it. A source checkout (npm start)
+// is checked the same way but updates with git.
 
-const DEFAULT_IMAGE = 'ghcr.io/trueskillacademy/kriya-one:latest';
 const DOWNLOAD_BASE = (process.env.KRIYA_ONE_DOWNLOAD || 'https://getkriya.in').replace(/\/+$/, '');
 export const DEFAULT_NATIVE_MANIFEST_URL = 'https://github.com/trueskillacademy/kriya-one/releases/latest/download/latest.json';
-const ACCEPT = [
-  'application/vnd.oci.image.index.v1+json',
-  'application/vnd.docker.distribution.manifest.list.v2+json',
-  'application/vnd.oci.image.manifest.v1+json',
-  'application/vnd.docker.distribution.manifest.v2+json',
-].join(',');
 const CACHE_MS = 10 * 60_000;
 
 export type NativeManifestAsset = {
@@ -58,7 +50,7 @@ export type Check = {
   changes: string[];
   notes: string | null;
   notesUrl?: string | null;
-  channel?: 'native' | 'container';
+  channel?: 'native';
   platform?: string;
   asset?: NativeManifestAsset | null;
   error: string | null;
@@ -97,21 +89,6 @@ export function nativeManifestUrl(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 /** The image the installer ran (KRIYA_ONE_IMAGE in the container) and the tag it follows: a version tag follows latest. */
-export function parseImage(image: string): { registry: string; repo: string; tag: string; ref: string; local: boolean } {
-  let i = image.replace(/@.*$/, '');
-  let tag = 'latest';
-  const lastPart = i.slice(i.lastIndexOf('/') + 1);
-  if (lastPart.includes(':')) (tag = lastPart.slice(lastPart.indexOf(':') + 1)), (i = i.slice(0, i.lastIndexOf(':')));
-  const first = i.split('/')[0]!;
-  const hasReg = i.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost');
-  const registry = hasReg ? first : 'registry-1.docker.io';
-  let repo = hasReg ? i.slice(first.length + 1) : i;
-  if (!hasReg && !repo.includes('/')) repo = `library/${repo}`;
-  if (/^v?\d+(\.\d+)+/.test(tag)) tag = 'latest';
-  return { registry, repo, tag, ref: `${i}:${tag}`, local: !i.includes('/') };
-}
-
-/** A newer than b: dotted numbers, a leading v and anything after - left out. */
 export function newer(a: string, b: string): boolean {
   const n = (s: string) => s.replace(/^v/, '').replace(/-.*$/, '').split('.').map((x) => Number(x) || 0);
   const x = n(a);
@@ -135,7 +112,6 @@ export function changesBetween(text: string, from: string, to: string | null): s
   return out;
 }
 
-const arch = () => (process.arch === 'x64' ? 'amd64' : process.arch);
 
 function parseNativeAsset(raw: unknown): NativeManifestAsset | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -204,44 +180,6 @@ export async function fetchNativeManifest(opts: {
   return { version: ver, revision, notes, notesUrl, changes, platform: platformKey, asset, manifestUrl };
 }
 
-async function registryGet(registry: string, repo: string, what: string, auth: { token?: string }): Promise<Response> {
-  const scheme = /^(localhost|127\.0\.0\.1)(:|$)/.test(registry) ? 'http' : 'https';
-  const url = `${scheme}://${registry}/v2/${repo}/${what}`;
-  const go = () => fetch(url, { headers: { accept: ACCEPT, ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}) }, signal: AbortSignal.timeout(20_000) });
-  let r = await go();
-  if (r.status === 401 && !auth.token) {
-    const wa = r.headers.get('www-authenticate') ?? '';
-    const realm = wa.match(/realm="([^"]+)"/)?.[1];
-    if (!realm) throw new Error(`${registry} asks for a sign-in`);
-    const q = new URLSearchParams({ scope: wa.match(/scope="([^"]+)"/)?.[1] ?? `repository:${repo}:pull` });
-    const svc = wa.match(/service="([^"]+)"/)?.[1];
-    if (svc) q.set('service', svc);
-    const t = await fetch(`${realm}?${q}`, { signal: AbortSignal.timeout(20_000) });
-    if (!t.ok) throw new Error(`${registry}: no anonymous access (${t.status})`);
-    const j = (await t.json()) as { token?: string; access_token?: string };
-    auth.token = j.token ?? j.access_token;
-    r = await go();
-  }
-  if (!r.ok) throw new Error(`${registry}/${repo}: ${what.split('/')[0]} ${r.status}`);
-  return r;
-}
-
-/** The registry's newest image for the tag this one follows: its version and revision labels. */
-export async function latest(image: string): Promise<{ version: string | null; revision: string | null; notes: string | null }> {
-  const { registry, repo, tag } = parseImage(image);
-  const auth: { token?: string } = {};
-  let m = (await (await registryGet(registry, repo, `manifests/${tag}`, auth)).json()) as any;
-  if (Array.isArray(m.manifests)) {
-    const p = m.manifests.find((x: any) => x.platform?.os === 'linux' && x.platform?.architecture === arch()) ?? m.manifests.find((x: any) => x.platform?.os === 'linux');
-    if (!p) throw new Error(`no linux/${arch()} image in ${repo}:${tag}`);
-    m = await (await registryGet(registry, repo, `manifests/${p.digest}`, auth)).json();
-  }
-  if (!m.config?.digest) throw new Error(`${repo}:${tag}: no image config`);
-  const cfg = (await (await registryGet(registry, repo, `blobs/${m.config.digest}`, auth)).json()) as any;
-  const labels: Record<string, string> = cfg.config?.Labels ?? {};
-  return { version: labels['org.opencontainers.image.version'] ?? null, revision: labels['org.opencontainers.image.revision'] ?? null, notes: labels['one.kriya.notes'] ?? null };
-}
-
 export async function check(
   force = false,
   opts: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; arch?: string; fetchImpl?: typeof fetch } = {},
@@ -251,8 +189,8 @@ export async function check(
   const current = version(env);
   const at = new Date().toISOString();
 
-  // U1: Native release manifest channel (zero Docker/GHCR assumptions).
-  if (isNative(env)) {
+  // U1: the native release manifest channel.
+  {
     const platformKey = nativePlatformKey(opts.platform ?? process.platform, opts.arch ?? process.arch);
     try {
       const m = await fetchNativeManifest({ env, platform: opts.platform, arch: opts.arch, fetchImpl: opts.fetchImpl });
@@ -287,30 +225,11 @@ export async function check(
     }
   }
 
-  const image = env.KRIYA_ONE_IMAGE || DEFAULT_IMAGE;
-  if (parseImage(image).local) {
-    return (last = { at, latest: null, revision: null, newer: false, changes: [], notes: null, channel: 'container', error: `${image} is a local image: rebuild it to update` });
-  }
-  try {
-    const l = await latest(image);
-    const isNewer = !!l.version && newer(l.version, current);
-    let changes: string[] = [];
-    if (isNewer) {
-      try {
-        const r = await fetch(`${DOWNLOAD_BASE}/CHANGELOG`, { signal: AbortSignal.timeout(10_000) });
-        if (r.ok) changes = changesBetween(await r.text(), current, l.version);
-      } catch {}
-    }
-    return (last = { at, latest: l.version, revision: l.revision, newer: isNewer, changes, notes: l.notes, channel: 'container', error: null });
-  } catch (e) {
-    return (last = { at, latest: null, revision: null, newer: false, changes: [], notes: null, channel: 'container', error: (e as Error).message });
-  }
 }
 
 export type Share = { name: string; path: string; mode: 'ro' | 'rw'; host: string | null };
 /**
- * The folders mounted/shared with this instance: KRIYA_ONE_SHARES (path:name:ro|rw, |-separated), else UPA_FILE_ROOTS;
- * ro or rw from container mounts (/proc/self/mountinfo) when in a container.
+ * The folders shared with this instance: KRIYA_ONE_SHARES (path:name:ro|rw, |-separated), else UPA_FILE_ROOTS.
  */
 export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMountinfo(), platform: NodeJS.Platform = process.platform): Share[] {
   const pm = platform === 'win32' ? path.win32 : path;
@@ -356,7 +275,7 @@ function readMountinfo(): string {
   }
 }
 
-/** What Settings → System → Version shows. Never instructs native users to run `kriya-one update` or `kriya-one config`. */
+/** What Settings → Updates shows. */
 export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, cpuArch: string = process.arch) {
   const name = env.KRIYA_ONE_NAME || 'assistant';
   if (isNative(env)) {
@@ -379,20 +298,22 @@ export function view(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Plat
       last,
     };
   }
-  const opt = name === 'assistant' ? '' : ` --name ${name}`;
+  // A source checkout (npm start): it updates with git, so there is no self-update here.
   return {
-    runtime: 'container' as const,
-    channel: 'container' as const,
+    runtime: 'source' as const,
+    channel: 'native' as const,
+    platform: nativePlatformKey(platform, cpuArch),
+    manifestUrl: nativeManifestUrl(env),
     selfUpdateSupported: false,
     sharesApi: false,
-    shares: shares(env),
-    addShare: `kriya-one config${opt} --add-share PATH:NAME`,
-    removeShare: `kriya-one config${opt} --remove-share NAME`,
+    shares: shares(env, '', platform),
+    addShare: null,
+    removeShare: null,
     version: version(env),
-    image: env.KRIYA_ONE_IMAGE || DEFAULT_IMAGE,
+    image: null,
     name,
-    command: `kriya-one update${opt}`,
-    checkCommand: `kriya-one update --check${opt}`,
+    command: null,
+    checkCommand: null,
     portal: DOWNLOAD_BASE,
     last,
   };

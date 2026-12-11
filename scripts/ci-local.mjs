@@ -4,14 +4,14 @@
 //   npm run ci:local                     (= node scripts/ci-local.mjs)
 // 1. lint          npm run lint (tsc ×2, lint-js, lint-kit, lint-imports, and shellcheck: lint-sh)
 // 2. go            host/: go vet and go build for linux, darwin, windows × amd64, arm64, and go test (this machine's
-//                  platform); a local Go, else the golang:1.26 image through Docker
+//                  platform); the Windows guard (cmd/kriya-win-guard: GOOS=windows build, and its tests); a local Go,
+//                  else Go's own golang:1.26 toolchain container (no image is built)
 // 3. modern-web    the Modern Web Guidance legacy scan of web/ (the version ci.yml pins): findings are warnings
 // 4. tests         the whole suite under coverage (scripts/coverage.mjs run all: the load-aware runner, one merged
 //                  report, the baseline comparison as warnings), then the coverage floor (total lines)
 // 5. security     (advisory, only with --security or CI_LOCAL_SECURITY=1; never fails the run, never stamps or blocks a
 //                  stamp) OSV-Scanner on package-lock.json + the Go modules, npm audit of the production dependencies,
-//                  govulncheck on host/ and deploy/one/panel, and with --security-image REF (CI_LOCAL_SECURITY_IMAGE)
-//                  Trivy on that image (OS packages + app dependencies). Findings and missing scanners are warnings;
+//                  govulncheck on host/. Findings and missing scanners are warnings;
 //                  the JSON is in logs/security-*.json. Scanners from PATH, KRIYA_SECURITY_BIN first
 //                  (docs/SECURITY-SUPPLY-CHAIN.md: install them in user space).
 // Fails (exit 1) on a lint, Go or coverage-floor failure, or on a test file that failed and is not in
@@ -43,9 +43,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--out') opt.out = path.resolve(argv[++i]);
   else if (a === '--check') opt.check = argv[++i];
   else if (a === '--security') opt.security = true;
-  else if (a === '--security-image') (opt.security = true), (opt.securityImage = String(argv[++i] ?? ''));
   else {
-    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA] [--security] [--security-image REF]');
+    console.error('usage: node scripts/ci-local.mjs [--skip lint,go,modern-web,tests] [--no-retry] [--coverage-floor N] [--out DIR] [--check SHA] [--security]');
     process.exit(2);
   }
 }
@@ -112,10 +111,10 @@ async function lint() {
   if (opt.skip.has('lint')) return step('lint', null, 0, 'skipped');
   const r = await run('lint', 'npm', ['run', 'lint']);
   const sh = r.out.match(/lint-sh: [^\n]*/)?.[0] ?? 'lint-sh: no line';
-  step('lint', r.code === 0, r.ms, r.code === 0 ? sh : `failed: see logs/lint.log\n${clip(r.out, 1500)}`, /not checked/.test(sh) ? 'shellcheck did not run (no shellcheck, no Docker)' : '');
+  step('lint', r.code === 0, r.ms, r.code === 0 ? sh : `failed: see logs/lint.log\n${clip(r.out, 1500)}`, /not checked/.test(sh) ? 'shellcheck did not run (no shellcheck on this machine)' : '');
 }
 
-// ---------------------------------------------------------------- 2. go (host/, and deploy/one/panel: kriya-one-panel)
+// ---------------------------------------------------------------- 2. go (host/: kriya-host, the native sandboxes and kriya-win-guard)
 const TARGETS = ['linux/amd64', 'linux/arm64', 'darwin/amd64', 'darwin/arm64', 'windows/amd64', 'windows/arm64'];
 async function go() {
   if (opt.skip.has('go')) return step('go', null, 0, 'skipped');
@@ -125,19 +124,21 @@ async function go() {
     ...TARGETS.map((t) => { const [os_, arch] = t.split('/'); return `echo "== build ${t}"; CGO_ENABLED=0 GOOS=${os_} GOARCH=${arch} go build -trimpath -o /dev/null .`; }),
     `echo "== test ${process.platform === 'linux' ? native : 'native'}"; go test -count=1 ./...`,
   ];
-  // host/ (kriya-host) here; the panel in PANEL (its own module, the standard library only).
-  const script = ['set -e', ...one, 'cd "$PANEL"', 'echo "== kriya-one-panel"; test -z "$(gofmt -l .)" || { echo "gofmt: $(gofmt -l .)"; exit 1; }', ...one].join('\n');
+  // The Windows guard (W2/S-guard: host/cmd/kriya-win-guard) on its own: built for Windows and tested here.
+  const guard = ['echo "== kriya-win-guard windows/amd64"; CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/kriya-win-guard', 'echo "== kriya-win-guard test"; go test -count=1 ./cmd/kriya-win-guard/...'];
+  const script = ['set -e', ...one, ...guard].join('\n');
   const local = spawnSync('sh', ['-c', 'command -v go'], { encoding: 'utf8' }).status === 0;
   let r;
-  if (local) r = await run('go', 'sh', ['-c', script], { cwd: path.join(REPO, 'host'), env: { GOFLAGS: '-buildvcs=false', PANEL: path.join(REPO, 'deploy', 'one', 'panel') } });
+  if (local) r = await run('go', 'sh', ['-c', script], { cwd: path.join(REPO, 'host'), env: { GOFLAGS: '-buildvcs=false' } });
   else {
+    // No Go here: the Go toolchain from its official golang:1.26 container (a toolchain only; nothing is built into an image).
     const cache = path.join(REPO, 'node_modules', '.cache', 'ci-local-go');
     fs.mkdirSync(cache, { recursive: true });
-    r = await run('go', 'docker', ['run', '--rm', '-u', `${process.getuid()}:${process.getgid()}`, '-v', `${path.join(REPO, 'host')}:/src:ro`, '-v', `${path.join(REPO, 'deploy', 'one', 'panel')}:/panel:ro`, '-e', 'PANEL=/panel', '-v', `${cache}:/cache`, '-w', '/src',
+    r = await run('go', 'docker', ['run', '--rm', '-u', `${process.getuid()}:${process.getgid()}`, '-v', `${path.join(REPO, 'host')}:/src:ro`, '-v', `${cache}:/cache`, '-w', '/src',
       '-e', 'HOME=/tmp', '-e', 'GOCACHE=/cache/build', '-e', 'GOMODCACHE=/cache/mod', '-e', 'GOFLAGS=-buildvcs=false', '-e', 'GOTOOLCHAIN=local', 'golang:1.26', 'sh', '-c', script]);
   }
   const tests = r.out.match(/^(ok|FAIL)\s+\S+.*$/gm)?.join('; ') ?? '';
-  step('go', r.code === 0, r.ms, r.code === 0 ? `vet + build ${TARGETS.length} targets, test (${local ? 'local Go' : 'golang:1.26 in Docker'}): ${tests}` : `failed: see logs/go.log\n${clip(r.out, 2000)}`);
+  step('go', r.code === 0, r.ms, r.code === 0 ? `vet + build ${TARGETS.length} targets, kriya-win-guard (windows/amd64), test (${local ? 'local Go' : 'the golang:1.26 toolchain container'}): ${tests}` : `failed: see logs/go.log\n${clip(r.out, 2000)}`);
 }
 
 // ---------------------------------------------------------------- 3. modern-web
@@ -182,7 +183,7 @@ async function security() {
     }
   };
   if (has('osv-scanner')) {
-    const j = await json('osv', 'osv-scanner', ['scan', 'source', '-L', 'package-lock.json', '-L', 'host/go.mod', '-L', 'deploy/one/panel/go.mod', '--format', 'json']);
+    const j = await json('osv', 'osv-scanner', ['scan', 'source', '-L', 'package-lock.json', '-L', 'host/go.mod', '--format', 'json']);
     if (j) parts.push(`osv: ${fmtCounts(countSeverities('osv', j))}`);
   } else warns.push('osv-scanner not installed');
   if (has('npm')) {
@@ -190,18 +191,12 @@ async function security() {
     if (j) parts.push(`npm audit (prod): ${fmtCounts(countSeverities('npm', j))}`);
   }
   if (has('govulncheck') && has('go')) {
-    for (const [name, dir] of [['host', 'host'], ['panel', path.join('deploy', 'one', 'panel')]]) {
+    for (const [name, dir] of [['host', 'host']]) {
       const r = await run(`security-govulncheck-${name}`, 'govulncheck', ['./...'], { cwd: path.join(REPO, dir), env });
       const n = Number(r.out.match(/affected by (\d+) vulnerabilit/)?.[1] ?? (/No vulnerabilities found/.test(r.out) ? 0 : NaN));
       parts.push(`govulncheck ${name}: ${Number.isNaN(n) ? 'did not run' : `${n} reachable`}`);
     }
   } else warns.push('govulncheck (or go) not installed');
-  if (opt.securityImage) {
-    if (has('trivy')) {
-      const j = await json('trivy', 'trivy', ['image', '--quiet', '--scanners', 'vuln', '--pkg-types', 'os,library', '--format', 'json', opt.securityImage]);
-      if (j) parts.push(`trivy ${opt.securityImage}: ${fmtCounts(countSeverities('trivy', j))}`);
-    } else warns.push('trivy not installed');
-  }
   const bad = parts.some((p) => /\b\d+ (critical|high)\b|[1-9]\d* reachable/.test(p));
   step('security', true, Date.now() - start, `advisory: ${parts.join('; ') || 'no scanner ran'}`, [bad ? 'Critical/High or reachable findings (docs/SECURITY-SUPPLY-CHAIN.md)' : '', ...warns].filter(Boolean).join('; '));
 }
@@ -253,7 +248,7 @@ async function tests() {
 
 // ---------------------------------------------------------------- the run
 console.log(`▶ ci:local ${sha.slice(0, 8)} (${branch})${dirty ? ' — uncommitted changes: tested, but not stamped' : ''}; load ${load0.toFixed(1)} on ${os.cpus().length} cores\n`);
-// The short ones side by side (lint, Go in Docker, the scan), then the suite on its own (it sizes itself to the load).
+// The short ones side by side (lint, Go, the scan), then the suite on its own (it sizes itself to the load).
 await Promise.all([lint(), go(), modernWeb(), security()]);
 await tests();
 

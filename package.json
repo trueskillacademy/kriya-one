@@ -19,15 +19,11 @@
     "test:failed": "node scripts/test.mjs --failed",
     "coverage": "node scripts/coverage.mjs run",
     "ci:local": "node scripts/ci-local.mjs",
-    "test:image": "node --test test/image/session-uid.image.ts test/image/browser-engine.image.ts test/image/tools-start.image.ts test/image/web-devtools.image.ts test/image/shared-outputs.image.ts test/image/cv1-delete.image.ts test/image/tar-copies.image.ts",
-    "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/release-identity.mjs --check && node scripts/release-notes.mjs --check",
+    "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/lint-native-copy.mjs && node scripts/release-identity.mjs --check && node scripts/release-notes.mjs --check",
     "release-notes": "node scripts/release-notes.mjs",
     "check": "npm run lint",
-    "test:e2e": "node --test test/e2e/kriya-one.test.ts",
     "release": "node scripts/release.mjs",
-    "stage:portal": "node scripts/portal-stage.mjs",
-    "build:image": "bash scripts/build-arch.sh",
-    "layer-scan": "bash scripts/layer-scan.sh"
+    "stage:portal": "node scripts/portal-stage.mjs"
   },
   "engines": {
     "node": ">=24"

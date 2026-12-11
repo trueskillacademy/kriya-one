@@ -7,7 +7,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Browser, BrowserContext, FrameLocator, Page } from 'playwright-core';
 import { freePort, tmpDir } from './harness.ts';
 
-// VS Code on the canvas, end to end (server/vscode.ts, web/vscodepicker.js, docker/vscode/kriya-control, T-VSC): a
+// VS Code on the canvas, end to end (server/vscode.ts, web/vscodepicker.js, tools/vscode/kriya-control, T-VSC): a
 // Kriya One panel opens ⋯ → VS Code, picks a folder in the picker and sees VS Code (a real code-server, through the
 // canvas origin) with the folder's files; the assistant's code_diff shows the changes in VS Code's diff view and
 // code_open a file at a line; VS Code's colours follow the panel's theme (light, dark, and a dark panel on a light
@@ -73,7 +73,7 @@ before(async () => {
   // This checkout's extension in the release, as the image has it.
   const ext = path.join(CS, 'lib', 'vscode', 'extensions', 'kriya-control');
   fs.rmSync(ext, { recursive: true, force: true });
-  fs.cpSync(path.join(REPO, 'docker', 'vscode', 'kriya-control'), ext, { recursive: true });
+  fs.cpSync(path.join(REPO, 'tools', 'vscode', 'kriya-control'), ext, { recursive: true });
   // A micro app in /shared: committed, then changed (one file edited, one added) and not committed yet.
   fs.mkdirSync(path.join(PROJ, 'src'), { recursive: true });
   fs.writeFileSync(path.join(PROJ, 'src', 'app.js'), "export function streak(days) {\n  let n = 0;\n  for (const d of days) n = d ? n + 1 : 0;\n  return n;\n}\n");

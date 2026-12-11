@@ -7,11 +7,11 @@ import type http from 'node:http';
 //
 // The panel's port listens on 127.0.0.1, so a caller outside this machine needs a public URL in front of it. Kriya One
 // settings → Automations → Webhook address picks one:
-//   funnel   Tailscale Funnel on the host (deploy/one/reach.sh runs `tailscale funnel` for /kriya-<name>/hooks only,
-//            on its own port, so nothing else on the machine goes public); the host's name comes back from reach.sh
+//   funnel   Tailscale Funnel on this computer (`kriya-native.sh funnel on` runs `tailscale funnel` for
+//            /kriya-<name>/hooks only, on its own port, so nothing else goes public); the name comes back from it
 //   url      the user's own public URL: their reverse proxy forwards <url>/<id> to http://127.0.0.1:<port>/hooks/<id>
 //   off      only this machine (http://localhost:<port>/hooks/<id>)
-// The mode lives in $UPA_HOME/.one/hooks.json; what the host did (reach.sh, through `docker exec -u upa`) in
+// The mode lives in $UPA_HOME/.one/hooks.json; what kriya-native.sh did (through server/onereach-cli.ts) in
 // $UPA_HOME/.one/reach-host.json. Both are the server's own files (one.ts readOwn: a planted one is ignored).
 
 export type HooksConf = { mode: 'off' | 'funnel' | 'url'; url: string | null };

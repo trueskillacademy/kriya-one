@@ -8,18 +8,16 @@ import { jailState } from './security.js';
 
 /** The four parts and how many are on → { rows: [{ id, name, plain, ok, state, href }], on, off, total }. */
 export function shieldOf() {
-  // W2 (S8): natively jailState() reports the OS guard (bubblewrap / sandbox-exec / kriya-win-guard), not a container jail.
-  const j = jailState(S?.jail);
+  // W2 (S8): jailState() reports the OS guard (bubblewrap / sandbox-exec / kriya-win-guard).
+  const j = jailState();
   const ns = S?.nativeSecurity;
   const machines = M?.machines ?? [];
   const unguarded = machines.filter((m) => m.guard?.state && m.guard.state !== 'guarded');
   const rows = [
-    { id: 'fence', name: 'Command fence', plain: 'Commands it runs are fenced in', ok: j.state === 'on', state: j.state === 'on' ? (ns?.native ? j.label.replace(/^Protection: /, '') : 'On') : j.state === 'unavailable' ? 'Not available on this computer' : 'Off', href: '#settings/shield/jail' },
+    { id: 'fence', name: 'Command fence', plain: 'Commands it runs are fenced in', ok: j.state === 'on', state: j.state === 'on' ? j.label.replace(/^Protection: /, '') : j.state === 'unavailable' ? 'Not available on this computer' : 'Off', href: '#settings/shield/jail' },
     { id: 'folders', name: 'Folder access', plain: 'Helpers on your other computers see only their own folder', ok: !unguarded.length, state: machines.length ? (unguarded.length ? `${unguarded.length} of ${machines.length} computers open` : `All ${machines.length} computers guarded`) : 'No other computers', href: '#settings/computers/map' },
-    // W2 (S8): on this computer the network part is the egress proxy (server/egressproxy.ts, S.nativeSecurity.egress).
-    ns?.native
-      ? { id: 'network', name: 'Network for commands', plain: 'Commands go out through Kriya’s guarded network door', ok: !!ns.egress?.on, state: ns.egress?.on ? 'Guarded' : 'Not guarded', href: '#settings/shield/jail' }
-      : { id: 'network', name: 'Network for commands', plain: 'Commands can’t reach Kriya’s own private parts', ok: !S?.jailNet?.full, state: S?.jailNet?.full ? 'Fully open' : 'Websites only', href: '#settings/shield/jail' },
+    // W2 (S8): the network part is the egress proxy (server/egressproxy.ts, S.nativeSecurity.egress).
+    { id: 'network', name: 'Network for commands', plain: 'Commands go out through Kriya’s guarded network door', ok: !!ns?.egress?.on, state: ns?.egress?.on ? 'Guarded' : 'Not guarded', href: '#settings/shield/jail' },
     { id: 'admin', name: 'Admin actions', plain: 'Risky admin actions always ask you first', ok: !M?.settings?.autoAllow, state: M?.settings?.autoAllow ? 'Allowed without asking' : 'Always ask', href: '#settings/computers/map' },
   ];
   const on = rows.filter((r) => r.ok).length;

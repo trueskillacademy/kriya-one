@@ -29,8 +29,8 @@ const ALLOW = new Set([
   'UPA_PUBLIC_BASE_URL', 'UPA_HTTPS_URL', 'UPA_VERSION', 'UPA_BRAND',
   // D13 native runtime parameters (non-secret)
   'KRIYA_RUNTIME', 'KRIYA_APP_ROOT', 'KRIYA_AGENT_ROOT', 'KRIYA_SHARED_ROOT', 'KRIYA_NATIVE_GUARD',
-  // Claude Code's runtime (Bun/JSC): Malloc=1 uses the system allocator, which it needs under QEMU (an amd64 image
-  // emulated on arm64, or the reverse); docker/verify/smoke-image.sh sets it there. Never needed natively.
+  // Claude Code's runtime (Bun/JSC): Malloc=1 uses the system allocator, which it needs under QEMU (an amd64 build
+  // emulated on arm64, or the reverse). Never needed natively.
   'Malloc',
 ]);
 /** …and by prefix (feature switches such as DISABLE_TELEMETRY, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC). */
@@ -86,16 +86,11 @@ export function serviceEnv(services: ServiceLike[], every: ServiceLike[] = []): 
   return withoutSecrets(out);
 }
 
-// SEC-PATH (0.4.17): in the container the server runs as `upa` with CAP_DAC_READ_SEARCH, the sessions as `agent`, and
-// the agent's own folders (~/.local/bin, ~/.npm-global/bin) were first on everybody's PATH: a program the assistant put
-// there ran as the server (which, sudo, git, node…) and as root (the entrypoint, the health check, docker exec). Now
-// the image's PATH, the entrypoint's and the server's are the system's folders only (root's, nobody else writes them);
-// the sessions get theirs, with the agent's folders first, from UPA_SESSION_PATH, through asSessionUser.
+// SEC-PATH (0.4.17): the server looks programs up in the system's folders when it was given no PATH; the sessions get
+// theirs (sessionPath): natively the server's own, with the user's CLI folders and the bundled Node.js added.
 /** Root's folders only: what the server (and anything it runs as itself) looks programs up in. */
 export const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-/** Whether the server and the sessions are different users (the container's split): the sessions' files are not ours. */
-export const splitUser = (user = process.env.UPA_SESSION_USER || '') => !!user && user !== os.userInfo().username;
-/** The PATH the sessions get: the image's (UPA_SESSION_PATH: the agent's own folders first), else the server's own (enriched with user CLI dirs & bundled node/bin in native mode). */
+/** The PATH the sessions get: UPA_SESSION_PATH when set, else the server's own (with the user's CLI folders and the bundled node/bin in native mode). */
 export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.UPA_SESSION_PATH) return env.UPA_SESSION_PATH;
   const win = platform === 'win32';
@@ -123,20 +118,6 @@ export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: Node
       ];
   return [...new Set([...base, ...extra].filter(Boolean))].join(delim);
 }
-/** sudo, by its absolute path (never looked up on a PATH). UPA_SUDO_BIN: tests' stand-in; set by the server's starter only. */
-export const sudoBin = () => process.env.UPA_SUDO_BIN || '/usr/bin/sudo';
-
-/**
- * At the server's start, before anything is run (server/syspath.ts, main.ts's first import): when the sessions are
- * another user, this process looks programs up in the system's folders only, whatever PATH it was started with (an
- * older entrypoint passed the image's, the agent's folders first); that PATH is kept for the sessions.
- */
-export function hardenServerPath(env: NodeJS.ProcessEnv = process.env): void {
-  if (!splitUser(env.UPA_SESSION_USER || '')) return;
-  if (env.PATH && env.PATH !== SYSTEM_PATH && !env.UPA_SESSION_PATH) env.UPA_SESSION_PATH = env.PATH;
-  env.PATH = SYSTEM_PATH;
-}
-
 /** Whether `bin` is a program in one of `dirs` (a PATH): looked up here, nothing run (main.ts's start checks). */
 export function onPath(bin: string, dirs = process.env.PATH || SYSTEM_PATH): string | null {
   const isWin = process.platform === 'win32';
@@ -154,33 +135,6 @@ export function onPath(bin: string, dirs = process.env.PATH || SYSTEM_PATH): str
     }
   }
   return null;
-}
-
-/** What sudo adds to the environment it passes on; env drops it again, so the child gets exactly `env`. */
-const SUDO_ADDS = ['SUDO_COMMAND', 'SUDO_USER', 'SUDO_UID', 'SUDO_GID', 'SUDO_HOME', 'MAIL'];
-/** Set again on env's command line: sudo replaces them (secure_path; HOME by policy). Plain settings, never secrets. */
-const RESET_BY_SUDO = ['PATH', 'HOME'];
-
-/**
- * How to start a child that runs code Claude or a tool controls (tmux and so every session, app backends, tool MCP
- * checks): as UPA_SESSION_USER when that is set and isn't this process's own user. In the agent container the server
- * runs as `upa` and the sessions as `agent`, which can't read /run/upa (the platform secrets) nor this process's memory.
- * `sudo --preserve-env -u <user> env -u SUDO_… PATH=… HOME=… cmd` passes `env` through sudo's environment, never its
- * command line (a command line is in `ps` for every process in the container, and the values here are tool and user
- * secrets), and no capability. sudoers allows upa to run /usr/bin/env as agent only, with SETENV (for
- * --preserve-env); sudo still drops its env_delete list (LD_*, BASH_ENV, …). Unset (tests, a dev server): run directly.
- * SEC-PATH: sudo by its absolute path, looked up nowhere; the session's PATH is the sessions' own (UPA_SESSION_PATH)
- * when the caller passed the server's (or none), else the caller's; `cmd` is looked up by env, as the session user.
- */
-export function asSessionUser(cmd: string, args: string[], env: Record<string, string>, user = process.env.UPA_SESSION_USER || ''): { file: string; args: string[]; env: Record<string, string> } {
-  if (process.env.KRIYA_RUNTIME === 'native' || !user || user === os.userInfo().username) return { file: cmd, args, env };
-  const sessionEnv: Record<string, string> = { ...env, PATH: env.PATH === undefined || env.PATH === process.env.PATH ? sessionPath() : env.PATH };
-  const reset = RESET_BY_SUDO.filter((k) => sessionEnv[k] !== undefined).map((k) => `${k}=${sessionEnv[k]}`);
-  return {
-    file: sudoBin(),
-    args: ['-n', '--preserve-env', '-u', user, '--', '/usr/bin/env', ...SUDO_ADDS.flatMap((k) => ['-u', k]), ...reset, cmd, ...args],
-    env: { ...env, PATH: SYSTEM_PATH },
-  };
 }
 
 /**

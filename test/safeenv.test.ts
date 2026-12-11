@@ -98,16 +98,4 @@ test('tool secrets never include a platform secret or a Claude credential', () =
   assert.deepEqual(u, { GH_TOKEN: 'a' });
 });
 
-test("a tool's database password goes through the environment like every other secret, never a command line", async () => {
-  const { asSessionUser } = await import('../server/safeenv.ts');
-  const pw = `p'w ${rnd()} $HOME "x"`;
-  const env = { PATH: process.env.PATH!, KEEP: 'plain', PGPASSWORD: pw, DATABASE_URL: `postgres://u:${encodeURIComponent(pw)}@db:5432/x` };
-  const c = asSessionUser(process.execPath, ['-e', 'process.stdout.write(JSON.stringify([process.env.PGPASSWORD, process.env.DATABASE_URL, process.env.KEEP]))'], env, 'someone-else');
-  assert.equal(c.file, '/usr/bin/sudo');
-  assert.ok(c.args.includes('--preserve-env'));
-  assert.ok(!c.args.join(' ').includes(pw) && !c.args.join(' ').includes(encodeURIComponent(pw)), 'not in the arguments');
-  // Run what sudo would run (everything after --) with the environment sudo passes on.
-  const sudoRuns = c.args.slice(c.args.indexOf('--') + 1);
-  const out = execFileSync(sudoRuns[0]!, sudoRuns.slice(1), { env: c.env, encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(out), [pw, env.DATABASE_URL, 'plain']);
-});
+

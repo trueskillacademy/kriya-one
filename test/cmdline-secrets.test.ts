@@ -172,14 +172,14 @@ test("a tool's MCP server and app backend get its secret in the environment, not
   }
 });
 
-test('no secret value was on any command line: the logged sudo/tmux command lines and /proc/*/cmdline throughout', async () => {
+test('no secret value was on any command line: the logged tmux command lines and /proc/*/cmdline throughout', async () => {
   await sleep(300);
   // SIGTERM makes it write its scan count; killTracked also copes with a sampler that already exited.
   await killTracked(sampler);
   const log = fs.readFileSync(ARGV_LOG, 'utf8');
-  assert.match(log, /^sudo -n --preserve-env -u kriya-test-session-user -- \/usr\/bin\/env .*tmux .*new-session/m, 'sessions went through sudo');
-  assert.match(log, /^sudo .* node .*mcp\.mjs$/m, "the tool's MCP server went through sudo");
-  assert.match(log, /^sudo .* bash .*sec-tool\/start\.sh$/m, 'the app backend went through sudo');
+  // Native only: sessions, a tool's MCP server and app backends start directly (no sudo to a session user).
+  assert.match(log, /^tmux .*new-session/m, 'sessions started in tmux');
+  assert.doesNotMatch(log, /^sudo /m, 'nothing went through sudo');
   for (const [name, v] of Object.entries(SECRETS)) assert.ok(!log.includes(v), `${name} on a command line:\n${log.split(v).join(`<${name}>`)}`);
   const hits = fs.readFileSync(HITS, 'utf8');
   const scans = Number(hits.match(/^scans (\d+)$/m)?.[1] ?? 0);

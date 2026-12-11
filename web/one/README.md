@@ -230,7 +230,6 @@ toast when the action ended or failed. The card's own message line keeps the wor
 | httpsCard | Save (submit, now `data-act=save-https`) | Inline at the new Save button + toast: "Saved." / "Saved: this machine only." / warn "Saved. One more step on the host: the command is above." Errors inline. | Yes: it reported nothing on success. `render()` first, then `say()`. |
 | httpsCard | Mode radios (`name=https`) | Only reveal the fields; saved by Save. | No: not an action. |
 | httpsCard | "Trust this device…" | A link to `/trust`. | No. |
-| networkCard | Save (`data-act=save-network`) | Inline at Save + toast: "Saved." or warn "Saved. Kriya One restarts to apply it." | Yes: the restart message was `say()`-ed from `show()` at card build, which could toast or attach to an unrelated control on every repaint. At build it now only fills the card's line; the click reports it. |
 | networkCard | Restart now (`data-act=restart`) | Inline at the button + toast. | No: already through `busy()`+`say()`; `data-act` added. |
 | networkCard | Test (`data-act=net-probe`) | Inline at Test + toast: "Testing…", then "Yes: … answers (n ms)." or "No: …". | Yes: it wrote `textContent` into `$res`. `$res` is now a `msg()` line; its class is `msg ok/err` instead of `small ok/err`. |
 | networkCard | Check now, disk (`data-act=disk-check`) | Inline at the button: "Checking… (up to a minute)", then "Checked." or the warning; the disk line beside it updates. | Yes: errors were written into the disk line with no toast or pill. Added a `msg()` line under the row. |

@@ -8,7 +8,6 @@ import * as canvas from './canvas.ts';
 import { paths, REPO } from './config.ts';
 import { enqueue } from './inbox.ts';
 import { defaultSystemPath } from './runtime.ts';
-import { asSessionUser } from './safeenv.ts';
 import { atomicWrite, newId, now, store, type CanvasItem } from './store.ts';
 
 // CV1 (founder, 7 Dec): deleting canvas items and their files, with an approval. The master's canvas_delete and
@@ -24,8 +23,8 @@ import { atomicWrite, newId, now, store, type CanvasItem } from './store.ts';
 //   only if it is still the same file or folder (device + inode), so one swapped for a symlink after the card is left.
 //   An approval the agent asked for itself (request_approval) deletes nothing; one for item A can't delete item B.
 // - The panel's own click is the approval: POST /api/canvas/<id>/delete (the panel only, not a shared viewer).
-// - The server does it, not the jailed agent: files the sessions made are moved as the session user
-//   (UPA_SESSION_USER, through safeenv.asSessionUser), so it works on any install, with or without Kriya Host.
+// - The server does it, not the guarded agent: files the sessions made are moved by the server (the same OS user
+//   natively), so it works on any install, with or without Kriya Host.
 // - Recoverable for 7 days: what goes is moved to UPA_HOME/trash/<id>/ (the canvas item with its stored versions too);
 //   Restore (the panel's "Recently deleted" view) brings it back; the purge (hourly, and at boot) removes entries past
 //   7 days.
@@ -202,7 +201,7 @@ const sessionUser = () => {
   return u && u !== os.userInfo().username ? u : '';
 };
 function run(cmd: string, args: string[]) {
-  const c = asSessionUser(cmd, args, { PATH: defaultSystemPath() });
+  const c = { file: cmd, args: args, env: { PATH: defaultSystemPath() } };
   execFileSync(c.file, c.args, { env: c.env, timeout: 10 * 60_000, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 }
 /** Move src to dst (dst not there yet): as the session user when the server runs as another (its files are theirs). */

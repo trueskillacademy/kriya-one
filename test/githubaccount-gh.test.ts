@@ -254,11 +254,11 @@ test('a gh sign-in from the Developer terminal: offered, copied into the server�
   await assert.rejects(acct.importTerminal(), (e: any) => e.status === 409, 'already signed in');
 });
 
-test('the agent never sees it: not a session secret, not in its environment, behind the jail’s hidden .one', async () => {
+test('the agent never sees it: not a session secret, not in its environment, behind the guard’s hidden .one', async () => {
   await signIn();
   noTokenIn('the sessions’ secrets', JSON.stringify(userSecrets({ NPM_TOKEN: 'n' })));
-  const policy = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'docker', 'jail', 'policy.json'), 'utf8'));
-  assert.ok(policy.hide.includes('${UPA_HOME}/.one'), 'the jail hides the server’s folder, and with it GH_CONFIG_DIR');
+  const { alwaysBlockedPaths } = await import('../server/nativeguard.ts');
+  assert.ok(alwaysBlockedPaths(process.env, 'linux', HOME).some((p) => p === ONE || ONE.startsWith(p + path.sep)), 'the native guard hides the server’s folder, and with it GH_CONFIG_DIR');
   assert.ok(GHDIR.startsWith(ONE + path.sep));
   noTokenIn('the view', JSON.stringify(acct.view()));
 });
@@ -280,23 +280,14 @@ test('an organisation’s own GitHub App (its Client ID in Settings) instead of 
   assert.equal(acct.setOrgApp({ clientId: '' }).method, 'gh');
 });
 
-// GH2 review (dev.7): the terminal's hosts.yml is the assistant's user's file. In the container the server (upa, with
-// CAP_DAC_READ_SEARCH) read it itself, following whatever it was: a FIFO there hung the whole server (the GitHub card
-// asks on every view), a link to /dev/zero filled its memory. Now, when the sessions are another user, it is read as
-// that user (a stand-in sudo here), with a time and size limit.
-test('the terminal’s hosts.yml is read as the terminal’s user: a FIFO there can’t hang the server', { skip: process.platform === 'win32' }, async () => {
+// GH2 review (dev.7): the terminal's hosts.yml is the user's own file; a FIFO there once hung the whole server (the
+// GitHub card asks on every view). It is opened without waiting and read only when it is a plain file.
+test('the terminal’s hosts.yml: a plain file is read; a FIFO there can’t hang the server', { skip: process.platform === 'win32' }, async () => {
   const { execFileSync } = await import('node:child_process');
-  const sudoLog = path.join(ROOT, 'sudo.log');
-  const sudo = path.join(ROOT, 'sudo-standin');
-  fs.writeFileSync(sudo, `#!/bin/sh\necho "$@" >> ${JSON.stringify(sudoLog)}\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n`, { mode: 0o755 });
-  const saved = { U: process.env.UPA_SESSION_USER, S: process.env.UPA_SUDO_BIN };
-  process.env.UPA_SESSION_USER = 'kriya-test-terminal-user';
-  process.env.UPA_SUDO_BIN = sudo;
   try {
     fs.mkdirSync(path.dirname(terminalHosts), { recursive: true });
     fs.writeFileSync(terminalHosts, `github.com:\n    oauth_token: ${TERM_TOKEN}\n    user: dev-term\n`, { mode: 0o600 });
     assert.deepEqual(await acct.probeTerminal(true), { login: 'dev-term' });
-    assert.match(fs.readFileSync(sudoLog, 'utf8'), /-u kriya-test-terminal-user -- \/usr\/bin\/env .*\/bin\/cat -- \S+hosts\.yml/, 'read as the terminal’s user');
     fs.rmSync(terminalHosts);
     execFileSync('mkfifo', [terminalHosts]);
     const t0 = Date.now();
@@ -309,9 +300,5 @@ test('the terminal’s hosts.yml is read as the terminal’s user: a FIFO there 
     assert.ok(ticks >= 3 || Date.now() - t0 < 300, `the event loop kept running (${ticks} ticks in ${Date.now() - t0} ms)`);
   } finally {
     fs.rmSync(terminalHosts, { force: true });
-    if (saved.U === undefined) delete process.env.UPA_SESSION_USER;
-    else process.env.UPA_SESSION_USER = saved.U;
-    if (saved.S === undefined) delete process.env.UPA_SUDO_BIN;
-    else process.env.UPA_SUDO_BIN = saved.S;
   }
 });

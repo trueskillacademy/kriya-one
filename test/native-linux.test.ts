@@ -7,7 +7,6 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveRuntime, resolveRuntimePaths } from '../server/config.ts';
-import { jailWanted } from '../server/jail.ts';
 import {
   AUDIT_ARCH_AARCH64,
   AUDIT_ARCH_X86_64,
@@ -85,6 +84,7 @@ function canBind(port: number): Promise<boolean> {
 
 async function freePortPair(): Promise<number> {
   for (let i = 0; i < 60; i++) {
+    // parallel-safe: a random pair, checked with canBind(port) and canBind(port + 100) before use
     const port = 18000 + Math.floor(Math.random() * 20000);
     if ((await canBind(port)) && (await canBind(port + 100))) return port;
   }
@@ -116,12 +116,11 @@ function childPids(pid: number): number[] {
 // ---------------------------------------------------------------- 1. Path abstraction & native runtime mode
 
 describe('D13 native runtime path abstraction', () => {
-  test('defaults to container mode for 100% backward compatibility', () => {
+  test('a source checkout run without KRIYA_RUNTIME=native (npm start, tests): the checkout is the app, no /opt/upa', () => {
     assert.equal(resolveRuntime({}), 'container');
-    assert.equal(resolveRuntime({ KRIYA_RUNTIME: 'container' }), 'container');
     const c = resolveRuntimePaths({ HOME: '/home/tester', KRIYA_ONE_CONTAINER: '1' });
     assert.equal(c.runtime, 'container');
-    assert.equal(c.appRoot, '/opt/upa');
+    assert.notEqual(c.appRoot, '/opt/upa');
     assert.equal(c.agentRoot, '/home/tester/UnifiedAssistant');
     assert.equal(c.sharedRoot, '');
   });
@@ -159,25 +158,22 @@ describe('D13 native runtime path abstraction', () => {
     const prev = process.env.KRIYA_RUNTIME;
     try {
       process.env.KRIYA_RUNTIME = 'native';
-      assert.equal(effectiveUrl('http://localhost:11434', false), 'http://localhost:11434');
-      assert.equal(effectiveUrl('http://127.0.0.1:8080/v1', false), 'http://127.0.0.1:8080/v1');
-      assert.equal(effectiveUrl('http://host.docker.internal:11434', false), 'http://127.0.0.1:11434');
-      assert.equal(effectiveUrl('http://gateway.docker.internal:9000', false), 'http://127.0.0.1:9000');
-      // Container mode keeps localhost -> host.docker.internal
-      process.env.KRIYA_RUNTIME = 'container';
-      assert.equal(effectiveUrl('http://localhost:11434', true), 'http://host.docker.internal:11434');
+      assert.equal(effectiveUrl('http://localhost:11434'), 'http://localhost:11434');
+      assert.equal(effectiveUrl('http://127.0.0.1:8080/v1'), 'http://127.0.0.1:8080/v1');
+      assert.equal(effectiveUrl('http://host.docker.internal:11434'), 'http://127.0.0.1:11434');
+      assert.equal(effectiveUrl('http://gateway.docker.internal:9000'), 'http://127.0.0.1:9000');
     } finally {
       if (prev === undefined) delete process.env.KRIYA_RUNTIME;
       else process.env.KRIYA_RUNTIME = prev;
     }
   });
 
-  test('native mode parameterizes CLI socket, jailWanted, shares, and browser/devtools placement', () => {
+  test('native mode parameterizes CLI socket, shares, and browser/devtools placement', () => {
     assert.equal(
+      // parallel-safe: a pure path computation, nothing is created
       sockPath({ KRIYA_RUNTIME: 'native', KRIYA_ONE_CONTAINER: '1', UPA_HOME: '/tmp/native-agent' }),
       '/tmp/native-agent/.one/cli.sock',
     );
-    assert.equal(jailWanted({ KRIYA_RUNTIME: 'native', KRIYA_MODE: 'one', KRIYA_ONE_CONTAINER: '1' }), false);
 
     const nativeShares = shares(
       { KRIYA_RUNTIME: 'native', KRIYA_SHARED_ROOT: '/home/u/Kriya/a/shared', KRIYA_ONE_SHARES: '/home/u/Docs:docs:ro' },
@@ -204,6 +200,7 @@ describe('D13 native runtime path abstraction', () => {
 
     // web-devtools resolves local node_modules & dynamic panel/canvas ports
     assert.ok(serverEntry({ UPA_NODE_MODULES: path.join(REPO, 'node_modules') })?.endsWith('chrome-devtools-mcp.js'));
+    // parallel-safe: a pure computation, nothing listens
     assert.deepEqual(kriyaPorts({ UPA_PORT: '8810' }), [8810, 8910]);
     // On hosts with Playwright or system Chromium installed, findChromium discovers it cleanly
     const found = findChromium(false, process.env);
@@ -486,8 +483,11 @@ describe('D13 native launcher & systemd unit generator', () => {
     });
     assert.equal(env.KRIYA_RUNTIME, 'native');
     assert.equal(env.KRIYA_APP_ROOT, REPO);
+    // parallel-safe: pure path computations (the three lines below), nothing is created
     assert.equal(env.KRIYA_AGENT_ROOT, '/tmp/kriya-test/demo/agent');
+    // parallel-safe: pure
     assert.equal(env.UPA_HOME, '/tmp/kriya-test/demo/agent');
+    // parallel-safe: pure
     assert.equal(env.KRIYA_SHARED_ROOT, '/tmp/kriya-test/demo/shared');
     assert.equal(env.UPA_PORT, '19810');
     assert.equal(env.UPA_CANVAS_PORT, '19910');
@@ -544,9 +544,9 @@ describe('D13 native launcher & systemd unit generator', () => {
     }
   });
 
-  test('deploy/one/install.sh --runtime native --check delegates without Docker', () => {
+  test('deploy/one/install.sh --check delegates to kriya-native.sh check (native only)', () => {
     if (process.platform !== 'linux') return;
-    const r = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'install.sh'), '--runtime', 'native', '--check'], {
+    const r = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'install.sh'), '--check'], {
       encoding: 'utf8',
       timeout: 15_000,
     });
@@ -556,6 +556,7 @@ describe('D13 native launcher & systemd unit generator', () => {
     assert.equal(parsed.runtime, 'native');
     assert.equal(parsed.platform, 'linux');
   });
+
 });
 
 // ---------------------------------------------------------------- 4. Zero-Docker E2E native server boot

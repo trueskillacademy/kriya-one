@@ -6,12 +6,10 @@ import net from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { apiUrl, config, paths } from './config.ts';
-import { jailBin, jailStatus } from './jail.ts';
-import { explainText } from './jaildeny.ts';
 import { killTree } from './killtree.ts';
 import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile, requireNativeGuard } from './nativeguard.ts';
 import { isNative } from './runtime.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
 // Backends for canvas pages and tool apps: a `start.mjs` (preferred, cross-OS) or `start.sh` (POSIX fallback) that
@@ -74,7 +72,7 @@ function freePort(): Promise<number> {
   });
 }
 
-/** An app that didn't start: what happened and the last lines of its log (explained: jaildeny.ts). */
+/** An app that didn't start: what happened and the last lines of its log. */
 export class AppError extends Error {
   readonly log: string;
   constructor(message: string, log: string) {
@@ -91,7 +89,7 @@ const START_MARK = '---- kriya: start.sh started';
 
 /**
  * The last lines of an app's log since its latest start (SB1: shown on the canvas and to the assistant instead of a
- * blank page), with kriya-jail's plain words after a refused path.
+ * blank page).
  */
 export function appLogTail(key: string, lines = 40): string {
   let text = '';
@@ -109,7 +107,7 @@ export function appLogTail(key: string, lines = 40): string {
   }
   const i = text.lastIndexOf(START_MARK);
   if (i >= 0) text = text.slice(text.indexOf('\n', i) + 1);
-  return explainText(text.trimEnd().split('\n').slice(-lines).join('\n'));
+  return text.trimEnd().split('\n').slice(-lines).join('\n');
 }
 
 async function waitForPort(port: number, app: App, timeoutMs: number) {
@@ -134,7 +132,7 @@ async function waitForPort(port: number, app: App, timeoutMs: number) {
 
 /** Start (once) the backend for `key` and return its port. */
 /**
- * SEC1: an app backend the assistant wrote (a canvas item's, a user tool's) runs in the command jail: `rw` its own
+ * SEC1: an app backend the assistant wrote (a canvas item's, a user tool's) runs under the native guard: `rw` its own
  * folder, `own` its data folder under the hidden tool-data/; the env this server passes it on purpose (its secrets,
  * services) kept. Its network stays open (it serves the panel and calls the APIs its manifest names).
  */
@@ -182,38 +180,26 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   const log = fs.openSync(appLogFile(key), 'a');
   fs.writeSync(log, `${START_MARK} ${new Date().toISOString()} (PORT=${port}, entry=${path.basename(entry.script)})\n`);
   // The scrubbed environment (no platform secrets) plus UPA_TOOL_ENV; a tool's backend also gets its own secrets.
-  // It runs as the session user (safeenv.asSessionUser), like the code that wrote it.
   // `hidden` (settings a caller wants kept off the command line) is kept apart from UPA_TOOL_ENV only by name: it
-  // reaches the backend the same way, in its environment through sudo, never a command line.
+  // reaches the backend the same way, in its environment, never a command line.
   // S10: its token last, so nothing above replaces it (scrubbedEnv passes no KRIYA_TOOL_TOKEN of this server's own).
   const token = toolAppToken(key);
   const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
   (base as Record<string, string>)[TOOL_TOKEN_ENV] = token;
-  const jailed = jail && jailStatus().on;
   // S4: fail closed natively — a guarded backend whose OS guard is unusable does not start unguarded.
   let nativeGuarded = false;
-  if (!jailed && jail && isNative()) {
+  if (jail && isNative()) {
     try {
       nativeGuarded = requireNativeGuard(process.env, nativeGuardStatus()) === 'guard';
     } catch (e) {
       throw new AppError((e as Error).message, '');
     }
   }
-  for (const d of ((jailed || nativeGuarded) && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
+  for (const d of (nativeGuarded && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
   let profilePath: string | undefined;
   let c: { file: string; args: string[]; env: Record<string, string> };
-  if (jailed) {
-    c = asSessionUser(jailBin(), ['run', '--', cmdBin, ...cmdArgs], {
-      ...base,
-      KRIYA_JAIL_RW: jail.rw.join(':'),
-      KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
-      KRIYA_JAIL_NET: 'full',
-      // The jail drops names that look like secrets (…TOKEN) unless passed on: the backend's token is.
-      KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden), TOOL_TOKEN_ENV].join(','),
-      KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
-    });
-  } else if (nativeGuarded) {
+  if (nativeGuarded) {
     const ng = prepareNativeCommand(
       { id: `app-${key}`, cwd: path.dirname(entry.script), runtimeRw: jail!.own ?? [] },
       [cmdBin, ...cmdArgs],
@@ -225,7 +211,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     profilePath = ng.profilePath;
     c = { file: ng.file, args: ng.args, env: ng.env };
   } else {
-    c = asSessionUser(cmdBin, cmdArgs, base);
+    c = { file: cmdBin, args: cmdArgs, env: base };
   }
   const proc = spawn(c.file, c.args, {
     cwd: path.dirname(entry.script),

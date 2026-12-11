@@ -1,6 +1,4 @@
 {
-  "image": "ghcr.io/trueskillacademy",
-  "mirrors": ["ghcr.io/abhishekashokvkumar"],
   "repo": "github.com/trueskillacademy/kriya-one",
   "portal": "https://getkriya.in",
   "website": "https://getkriya.in",

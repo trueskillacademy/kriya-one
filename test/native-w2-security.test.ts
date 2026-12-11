@@ -643,7 +643,7 @@ describe('S8 · the Security card reports the real native guard (no Docker words
     assert.match(fs.readFileSync(path.join(REPO, 'server', 'one.ts'), 'utf8'), /nativeSecurity: \(await import\('\.\/nativesecurity\.ts'\)\)/);
     const card = fs.readFileSync(path.join(REPO, 'web', 'one', 'cards', 'security.js'), 'utf8');
     assert.match(card, /export function nativeGuardCard/);
-    assert.match(card, /if \(S\.nativeSecurity && S\.nativeSecurity\.native\) return nativeGuardCard/);
+    assert.match(card, /if \(S\.nativeSecurity\) return nativeGuardCard/, 'nativeSecurity is null unless native (nativeSecurityView)');
     const fn = card.slice(card.indexOf('export function nativeGuardCard'));
     assert.doesNotMatch(fn, /docker|container/i);
   });
@@ -698,7 +698,8 @@ describe('S10/S11 · tool apps need the per-start token; Chromium keeps its sand
     for (const platform of ['darwin', 'win32', 'linux']) {
       assert.equal(chromiumSandbox({ env: { KRIYA_RUNTIME: 'native' }, platform, uid: 1000, probe: desktop }).noSandbox, false, platform);
     }
-    assert.equal(chromiumSandbox({ env: { KRIYA_ONE_CONTAINER: '1' }, platform: 'linux', uid: 1000, probe: desktop }).noSandbox, true);
+    assert.equal(chromiumSandbox({ env: { KRIYA_ONE_CONTAINER: '1' }, platform: 'linux', uid: 1000, probe: desktop }).noSandbox, false, 'the retired container flag means nothing');
+    assert.equal(chromiumSandbox({ env: {}, platform: 'linux', uid: 1000, probe: { ...desktop, exists: (f: string) => f === '/.dockerenv' } }).noSandbox, true, 'really inside a container');
     assert.equal(chromiumSandbox({ env: { KRIYA_RUNTIME: 'native', KRIYA_CHROMIUM_NO_SANDBOX: '1' }, platform: 'darwin', uid: 501, probe: desktop }).noSandbox, true);
     assert.ok(!launchArgs({ profile: '/p', userAgent: 'ua', platform: 'darwin', noSandbox: false }).includes('--no-sandbox'));
   });

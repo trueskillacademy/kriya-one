@@ -66,7 +66,7 @@ function hooksForm() {
     H.mode === 'funnel'
       ? H.base
         ? h('p', { class: 'small' }, h('span', { class: 'pill ok' }, 'public'), ' ', h('code', { class: 'sel' }, H.base))
-        : h('p', { class: 'small' }, h('span', { class: 'pill' }, 'not on yet'), ' On the host, run ', h('code', { class: 'sel' }, 'sh deploy/one/reach.sh --name <name> funnel on'), H.funnel?.error ? h('span', { class: 'msg err' }, ` Last try: ${H.funnel.error}`) : null)
+        : h('p', { class: 'small' }, h('span', { class: 'pill' }, 'not on yet'), ' On this computer, run ', h('code', { class: 'sel' }, 'sh deploy/one/kriya-native.sh funnel on --name <name>'), H.funnel?.error ? h('span', { class: 'msg err' }, ` Last try: ${H.funnel.error}`) : null)
       : H.mode === 'url' && H.base
         ? h('p', { class: 'small' }, h('span', { class: 'pill ok' }, 'public'), ' ', h('code', { class: 'sel' }, H.base), h('span', { class: 'muted' }, ` → forward it to ${H.local}`))
         : h('p', { class: 'small muted' }, `Only programs on this machine can call the webhooks: ${H.local}/<id>`);
@@ -93,7 +93,7 @@ function hooksForm() {
     h('h3', {}, 'Webhook address'),
     h('p', { class: 'muted small' }, 'For services on the internet to start a webhook automation. Each webhook has its own secret.'),
     radio('off', 'This machine only', 'The default: nothing is public.'),
-    radio('funnel', 'Tailscale Funnel', 'Only the webhook paths go public, on a port of their own. Runs on the host (deploy/one/reach.sh).'),
+    radio('funnel', 'Tailscale Funnel', 'Only the webhook paths go public, on a port of their own. Runs on this computer (kriya-native.sh funnel on).'),
     radio('url', 'My own public address', 'Your reverse proxy or tunnel forwards it to this machine’s webhooks.'),
     $url,
     status,

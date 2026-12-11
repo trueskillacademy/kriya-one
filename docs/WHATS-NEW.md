@@ -3,10 +3,11 @@
 The short, plain-words version of [CHANGELOG.md](../CHANGELOG.md): per version, what you can now do, grouped as
 Voice, Workers & engines, Browser & devices, Security and Install. It is the one source for the website's
 [Releases page](https://getkriya.in/releases/), the README's "What's new" section, the top of each GitHub Release
-and the short description on the container image (docs/RELEASING.md, "Release notes").
+and the notes in the release manifest, `latest.json`, that Settings → Updates shows (docs/RELEASING.md, "Release
+notes").
 
 Format (read by `scripts/release-notes.mjs` and the portal's build): `## X.Y.Z (YYYY-MM-DD)` as in CHANGELOG.md, then
-one `> ` line (the summary: at most 300 characters, used on the container image and the home page), then `### Group`
+one `> ` line (the summary: at most 300 characters, used in `latest.json` and on the home page), then `### Group`
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 

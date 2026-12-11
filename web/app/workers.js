@@ -55,7 +55,7 @@ const chipOf = (e) => (e.kind === 'approval' ? { cls: 'pending', text: 'approval
 
 // The launchpad says machine: 'master' for this host; only another machine of the cluster is named.
 const machine = (w) => (w?.machine && w.machine !== 'master' ? w.machine : null);
-const hostBadge = (w) => h('span', { class: 'host-badge', title: `Runs directly on ${machine(w) ?? 'this machine'}, not in this agent's container` }, icon('server'), `on ${machine(w) ?? 'this machine'}`);
+const hostBadge = (w) => h('span', { class: 'host-badge', title: `Runs directly on ${machine(w) ?? 'this machine'}, as a host worker` }, icon('server'), `on ${machine(w) ?? 'this machine'}`);
 
 const setText = (el, t) => (el.textContent !== t ? ((el.textContent = t), true) : false);
 const setClass = (el, c) => el.className !== c && (el.className = c);

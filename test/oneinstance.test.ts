@@ -97,7 +97,7 @@ test('KRIYA_ONE_PORT is the host port; a public URL in KRIYA_ONE_URL no longer m
   withEnv({ KRIYA_ONE_PORT: undefined, KRIYA_ONE_URL: 'http://localhost:8860' }, () => assert.equal(https.hostPort(), 8860));
 });
 
-test('tailscale: the HTTPS port reach.sh reported (a free pair it picked) is the one used, the canvas at + 100', () => {
+test('tailscale: the HTTPS port kriya-native.sh reported (a free pair it picked) is the one used, the canvas at + 100', () => {
   const dir = path.join(HOME, 'own');
   fs.mkdirSync(dir, { recursive: true });
   const files: Record<string, unknown> = {
@@ -110,7 +110,7 @@ test('tailscale: the HTTPS port reach.sh reported (a free pair it picked) is the
     assert.equal(https.panelUrl(), 'https://box.tail1.ts.net:18000');
     assert.equal(https.publicUrl(), 'https://box.tail1.ts.net:18000');
   });
-  files['reach-host.json'] = { tailscale: { host: 'box.tail1.ts.net' } }; // reported by an older reach.sh: P+10000
+  files['reach-host.json'] = { tailscale: { host: 'box.tail1.ts.net' } }; // reported by an older helper: P+10000
   withEnv({ KRIYA_ONE_PORT: '8850' }, () => assert.equal(https.panelUrl(), 'https://box.tail1.ts.net:18850'));
 });
 

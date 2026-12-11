@@ -600,16 +600,14 @@ test('Models & services: the panel adds services by address (probed, kind guesse
   assert.equal(m.status, 200, JSON.stringify(m.body));
   assert.deepEqual(m.body.effectiveWorker, { id: 'llm', label: 'language model', model: 'fake-local' });
   assert.equal((await api('/api/one/models', { workerDefault: 'local', workerService: 'tts' })).status, 400);
-  // The files: services.json (services.ts reads it) and firewall.json (the container's firewall).
+  // The file: services.json (services.ts reads it); no firewall.json (no container firewall any more).
   const files = JSON.parse(fs.readFileSync(path.join(HOME, '.one', 'services.json'), 'utf8')).services;
   assert.deepEqual(Object.keys(files).sort(), ['asr', 'llm', 'tts', 'tts-2']);
   assert.equal(files['tts-2'].token, 'tts-tok-2');
   assert.equal(files['tts-2'].voice, 'aria');
   assert.equal(files['tts-2'].default, true);
   assert.deepEqual(files.llm.models, ['fake-local', 'fake-big']);
-  const fw = JSON.parse(fs.readFileSync(path.join(HOME, '.one', 'firewall.json'), 'utf8'));
-  const port = new URL(SPEECH).port;
-  assert.deepEqual(fw.dests.sort(), [`127.0.0.1:${llm.port}`, `127.0.0.1:${port}`, `localhost:${port}`].sort());
+  assert.ok(!fs.existsSync(path.join(HOME, '.one', 'firewall.json')));
   st = (await api('/api/one/state')).body;
   assert.ok(!JSON.stringify(st).includes('tts-tok-2') && !JSON.stringify(st).includes('asr-secret'), 'no token in the view');
   assert.ok(!JSON.stringify((await api('/api/one/services')).body).includes('tts-tok-2'));
@@ -912,42 +910,11 @@ test('speech-to-text in the browser: a new install gets "auto", one set up befor
   assert.deepEqual(settleAsr({ mode: 'off', asr: null, tts: null, browser: { autoStop: false } as any }, true).browser, { autoStop: false, asr: 'auto' });
 });
 
-test('voice servers on this machine: localhost means the host inside the container, and the firewall lets them through', async () => {
-  const { effectiveUrl, firewallFor, covered } = await import('../server/one.ts');
-  assert.equal(effectiveUrl('http://localhost:8150/', true), 'http://host.docker.internal:8150');
-  assert.equal(effectiveUrl('http://127.0.0.1:8150', true), 'http://host.docker.internal:8150');
-  assert.equal(effectiveUrl('http://localhost:8150', false), 'http://localhost:8150');
-  assert.equal(effectiveUrl('https://gpu.lan', true), 'https://gpu.lan');
-  const fw = firewallFor(['http://host.docker.internal:8150', 'http://10.0.0.20:8160', 'https://speech.example.com']);
-  assert.deepEqual(fw, { hostPorts: ['8150'], dests: ['10.0.0.20:8160', 'speech.example.com:443'] });
-  assert.equal(covered(fw, { hostPorts: '8150', dests: '10.0.0.20:8160,speech.example.com:443', lan: '0' }), true);
-  assert.equal(covered(fw, { hostPorts: 'none', dests: '', lan: '1' }), false); // the host port needs a restart
-  assert.equal(covered({ hostPorts: [], dests: ['10.0.0.20:8160'] }, { hostPorts: 'none', dests: '', lan: '1' }), true); // the LAN is open
-  assert.equal(covered({ hostPorts: [], dests: [] }, { hostPorts: 'all', dests: '', lan: '0' }), true);
-  // This machine typed by one of its own addresses (UPA_HOST_IPS): a host port, since the firewall closes those too.
-  const own = firewallFor(['http://10.0.0.4:8892', 'http://10.0.0.20:8160'], ['10.0.0.4', '10.0.1.1']);
-  assert.deepEqual(own, { hostPorts: ['8892'], dests: ['10.0.0.20:8160'] });
-  assert.equal(covered(own, { hostPorts: 'none', dests: '', lan: '1' }), false, 'the host port needs a restart');
-  assert.equal(covered(own, { hostPorts: '8892', dests: '', lan: '1' }), true);
-});
-
-test('the image carries the pinned Codex (Apache-2.0) and never Claude Code or agy (proprietary: installed on first use)', async () => {
-  const { CODEX_VERSION } = await import('../server/codexproto.ts');
-  const { AGY_VERSION } = await import('../server/agyproto.ts');
-  const df = fs.readFileSync(path.join(REPO, 'docker', 'one.Dockerfile'), 'utf8');
-  assert.match(df, new RegExp(`^ARG CODEX_VERSION=${CODEX_VERSION.replace(/\./g, '\\.')}$`, 'm'));
-  assert.match(df, /npm install -g --no-audit --no-fund @openai\/codex@\$\{CODEX_VERSION\}/);
-  // agy: only its pin, as a label; no download, no binary.
-  assert.match(df, new RegExp(`^ARG AGY_VERSION=${AGY_VERSION.replace(/\./g, '\\.')}$`, 'm'));
-  assert.doesNotMatch(df, /storage\.googleapis\.com|antigravity-cli\/|\/usr\/local\/bin\/agy|UPA_AGY_BIN/);
-  assert.doesNotMatch(df, /@anthropic-ai\/claude-code@/);
-  assert.match(df, /must not carry Claude Code or agy/, 'the layer refuses a base that has them');
-  assert.match(df, /KRIYA_ONE_CONTAINER=1/, 'engineinstall.ts installs only in the container');
-  // The base for Kriya One is built without Claude Code (also the Dockerfile's default).
-  assert.match(fs.readFileSync(path.join(REPO, 'docker', 'build-one.sh'), 'utf8'), /--build-arg WITH_CLAUDE_CODE=0/);
-  const agent = fs.readFileSync(path.join(REPO, 'docker', 'agent.Dockerfile'), 'utf8');
-  assert.match(agent, /if \[ "\$WITH_CLAUDE_CODE" = 1 \]; then npm install -g @anthropic-ai\/claude-code@\$\{CLAUDE_CODE_VERSION\}; fi/);
-  assert.match(agent, /^ARG WITH_CLAUDE_CODE=0$/m);
+test('voice servers on this computer: localhost is this computer (no container in between, no firewall to open)', async () => {
+  const one = await import('../server/one.ts');
+  assert.equal(one.effectiveUrl('http://localhost:8150/'), 'http://localhost:8150');
+  assert.equal(one.effectiveUrl('https://gpu.lan'), 'https://gpu.lan');
+  assert.ok(!('firewallFor' in one) && !('covered' in one), 'no container firewall left');
 });
 
 test('POST /api/one/open-external allowlist, OS browser launcher commands, and container-mode rejection', async () => {
@@ -1049,8 +1016,8 @@ test('Bug 3 + Additions 4 & 5: applySavedEngineToRuntime, detectRestartMode, nat
     Object.assign(config, orig);
   }
 
-  // 2) detectRestartMode covers container, macOS launchd, Linux systemd, and Windows/unsupervised respawn
-  assert.equal(detectRestartMode({ KRIYA_ONE_CONTAINER: '1' }, 'linux', 1), 'container');
+  // 2) detectRestartMode covers macOS launchd, Linux systemd, and Windows/unsupervised respawn (no container mode)
+  assert.equal(detectRestartMode({ KRIYA_ONE_CONTAINER: '1' }, 'linux', 1), 'respawn');
   assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native', XPC_SERVICE_NAME: 'in.getkriya.one.assistant' }, 'darwin', 500), 'launchd');
   assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native' }, 'darwin', 1), 'launchd');
   assert.equal(detectRestartMode({ KRIYA_RUNTIME: 'native', INVOCATION_ID: 'abc123' }, 'linux', 1), 'systemd');

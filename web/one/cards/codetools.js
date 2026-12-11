@@ -156,7 +156,7 @@ export function codeToolsCard() {
           checked: g.on,
           disabled: !g.supported,
           title: 'Code knowledge graph (gortex)',
-          text: `${g.supported ? '' : 'No build for this machine. '}Downloads gortex ${g.version} (Apache-2.0, about 55 MB, checksum-verified) and gives the assistant and workers a graph of how the code in their repos is organised: symbols, callers, impact, so they read fewer files. Read-only tools, no hooks; runs in this container.`,
+          text: `${g.supported ? '' : 'No build for this machine. '}Downloads gortex ${g.version} (Apache-2.0, about 55 MB, checksum-verified) and gives the assistant and workers a graph of how the code in their repos is organised: symbols, callers, impact, so they read fewer files. Read-only tools, no hooks; runs on this computer.`,
           onchange: set((on) => ({ gortex: on })),
         }),
         progress,

@@ -6,7 +6,7 @@ import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { seedClaudeOnboarding } from './claudeseed.ts';
-import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
+import { claudeDenyRules } from './jail.ts';
 import { engineGuard } from './engineguard.ts';
 import { nativeGuardStatus } from './nativeguard.ts';
 import { findOnPath, isNative } from './runtime.ts';
@@ -332,7 +332,7 @@ export class Session {
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' || isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
@@ -373,7 +373,7 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on || (isNative() && nativeGuardStatus().available) });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: isNative() && nativeGuardStatus().available });
     // L13: pre-seed Claude Code first-run onboarding & trusted folders natively (non-destructive, never touches credentials).
     if (isNative()) {
       try {
@@ -422,9 +422,6 @@ export class Session {
       CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1',
       // 0.4.14: an MCP tool call ends at the latest after this (the server's own verb deadlines come first).
       MCP_TOOL_TIMEOUT: '1200000', // verbs.ts TOOL_CALL_MS
-      // SEC1: the Bash tool's shell is the command jail (CLAUDE_CODE_SHELL); Claude Code itself is not jailed.
-      // 0.4.17: its Claude Code home's plain data (memory) for its commands, unless it keeps no memory (DT3, workers).
-      ...jailEnv({ ...spec, engineHome: this.configDir ?? path.join(process.env.HOME || os.homedir(), '.claude') }),
       ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
       ...extra,

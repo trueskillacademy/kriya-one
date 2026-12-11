@@ -222,12 +222,15 @@ test('the installer’s --model-url / --model: saved at the first start and pres
   assert.equal(st.signedIn, false);
 });
 
-test('the installer passes --model-url / --model to the container, and checks them', () => {
+test('the installer passes --model-url / --model to the native service, and checks them', () => {
   const sh = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'install.sh'), 'utf8');
   assert.match(sh, /--model-url URL/);
-  assert.match(sh, /-e KRIYA_ONE_MODEL_URL="\$MODEL_URL"/);
-  assert.match(sh, /-e KRIYA_ONE_MODEL="\$MODEL_NAME"/);
+  assert.match(sh, /KRIYA_ONE_MODEL_URL="\$MODEL_URL" KRIYA_ONE_MODEL="\$MODEL_NAME" sh "\$NATIVE" install/);
+  assert.match(sh, /--model-url: an http\(s\) address/);
+  const native = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'utf8');
+  assert.match(native, /echo "KRIYA_ONE_MODEL_URL=\$\(env_quote "\$KRIYA_ONE_MODEL_URL"\)"/);
   const ps = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'install.ps1'), 'utf8');
   assert.match(ps, /\[string\]\$ModelUrl/);
-  assert.match(ps, /KRIYA_ONE_MODEL_URL=/);
+  assert.match(ps, /\$env:KRIYA_ONE_MODEL_URL = \$ModelUrl/);
+  assert.match(fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.ps1'), 'utf8'), /KRIYA_ONE_MODEL_URL=\$env:KRIYA_ONE_MODEL_URL/);
 });

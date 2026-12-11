@@ -479,8 +479,7 @@ sessions over the one pipe. A page client sees a plain page connection, and the 
   staged in `<run>/transfer/uploads` (group agent) and copied again into `<run>/sealed` (its own) before Chromium sees
   them.
 - Logs: `state/browserd.log` (the broker's start), `<run>/chrome.log` (Chromium).
-- Tests: `test/browserd-test.mjs` (unit), `test/isolation.container.sh` (a 0.4.11 container: upgrade, uid, no
-  port, refusals).
+- Tests: `test/browserd-test.mjs` (unit).
 
 ## Files
 

@@ -10,7 +10,6 @@ import { freePort, tmpDir } from './harness.ts';
 // `services` and `voice` (onecli.test.ts), each goes through server/onecli-run.ts → the server's socket (one.ts
 // cliRoute), which only the server's uid can open, and makes the change Settings makes:
 //   vocab import FILE|- [--replace] / vocab list [--json]  Settings → Vocabulary (the owner on the machine: no approval card)
-//   network [--host-ports LIST]                           Settings → Devices → Network (kriya-one config --host-ports)
 //   brand [--assistant-name N] [--org O] [--logo -|PATH] [--no-logo] Settings → Brand
 //   join-code [--label L] [--url BASE]                    Settings → Machines → Get a join code (for Kriya Host)
 // The words and usage errors with a stub server are tested at the end.
@@ -140,24 +139,6 @@ test('R8: vocab import (lines or JSON, from a file or stdin) and list: what Sett
   assert.deepEqual((await api('/api/approvals')).body.approvals, [], 'still no approval card');
 });
 
-test('R8: network --host-ports (kriya-one config --host-ports): Settings → Devices → Network', { timeout: 60_000 }, async () => {
-  const show = await kriya(['network']);
-  assert.equal(show.code, 0, show.out);
-  assert.match(show.out, /This machine's ports the assistant may reach: none/);
-  const set = await kriya(['network', '--host-ports', '22, 11434,8000-8010']);
-  assert.equal(set.code, 0, set.out); // not in a container: nothing to restart (in one, exit 3 offers the restart)
-  assert.match(set.out, /This machine's ports the assistant may reach: 22,11434,8000-8010/);
-  assert.equal((await api('/api/one/network')).body.hostPorts, '22,11434,8000-8010');
-  const all = await kriya(['network', '--host-ports', 'all', '--json']);
-  assert.equal(JSON.parse(all.out).hostPorts, 'all');
-  const bad = await kriya(['network', '--host-ports', '99999']);
-  assert.equal(bad.code, 1, bad.out);
-  assert.match(bad.out, /"99999" is not a port/);
-  assert.equal((await api('/api/one/network')).body.hostPorts, 'all');
-  const off = await kriya(['network', '--host-ports', 'none']);
-  assert.equal(off.code, 0, off.out);
-  assert.equal((await api('/api/one/network')).body.hostPorts, 'none');
-});
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#123456"/><script>alert(1)</script></svg>';
@@ -169,7 +150,7 @@ test('R8: brand --assistant-name/--org/--logo/--no-logo: Settings → Brand', { 
   const orgOnly = await kriya(['brand', '--org', 'Example Studio']);
   assert.equal(orgOnly.code, 1, orgOnly.out);
   assert.match(orgOnly.out, /it has no name yet: give --assistant-name NAME too/);
-  assert.match(show.out, /Badge on this machine: Studio, #1971c2 \(kriya-one config --display-name \/ --accent\)/);
+  assert.match(show.out, /Badge on this machine: Studio, #1971c2 \(Settings → Appearance\)/);
   const n = await kriya(['brand', '--assistant-name', 'Aria', '--org', 'Example Studio']);
   assert.equal(n.code, 0, n.out);
   let st = (await api('/api/one/state')).body;
@@ -235,8 +216,5 @@ test('R8: the words and usage errors (a stub server)', async () => {
   await assert.rejects(run(['brand', '--logo'], call), Usage);
   await assert.rejects(run(['brand', '--logo', 'a', '--no-logo'], call), Usage);
   await assert.rejects(run(['join-code', 'x'], call), Usage);
-  // Restart needed after a host-ports change in a container: exit 3, as services/voice.
-  const n = await run(['network', '--host-ports', '22'], call);
-  assert.equal(n.code, 3);
-  assert.deepEqual(calls.at(-1), ['POST', '/api/one/network', { hostPorts: '22' }]);
+  await assert.rejects(run(['network', '--host-ports', '22'], call), Usage, 'no container firewall to set');
 });

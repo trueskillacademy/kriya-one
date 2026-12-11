@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // shellcheck on every shell script in the repo: the tracked *.sh files plus the extensionless ones that start with a
-// sh/bash shebang (bin/upa, docker/entrypoint, ...). Uses shellcheck when it is installed (CI: apt install shellcheck);
+// sh/bash shebang (bin/upa, deploy/one/kriya-native.sh, ...). Uses shellcheck when it is installed (CI: apt install shellcheck);
 // else the koalaman/shellcheck:stable Docker image when Docker is there; else it says so and checks nothing.
 // An intended split or a single-quoted $ gets a `# shellcheck disable=SCnnnn # why` line, never a blanket exclude.
 import { spawnSync } from 'node:child_process';

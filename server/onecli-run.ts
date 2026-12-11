@@ -1,16 +1,15 @@
 import fs from 'node:fs';
 import { request, sockPath } from './onecli.ts';
 
-// The kriya-one command inside the container (0.4.7, U10): deploy/one/install.sh runs
-//   docker exec [-i] -u upa <container> node /opt/upa/server/onecli-run.ts services list|add|test|default|remove|show …
-//   docker exec -u upa <container> node /opt/upa/server/onecli-run.ts voice [--mode browser|servers|off] [--fallback on|off]
-// and (0.4.9, R8) vocab list|import FILE|- [--replace], network [--host-ports LIST] (kriya-one config --host-ports),
-// brand [--assistant-name N] [--org O] [--logo FILE|-] [--no-logo], join-code [--label L] [--url BASE]: a file on the host
-// comes in on stdin (-), as install.sh redirects it.
-// and this asks the running server (server/onecli.ts's socket; one.ts cliRoute), which makes the same calls as
-// Settings → Models & services and Settings → Voice. It prints for people (or --json). Exit codes: 0 done, 1 refused or
-// failed, 2 usage, 3 done and Kriya One must restart for its firewall to let a service through (the host side offers
-// the restart, as Settings shows Restart). A token is read from stdin (--token-stdin), never from the command line.
+// Kriya One's local command (0.4.7, U10), run on this computer with the app's Node.js:
+//   node server/onecli-run.ts services list|add|test|default|remove|show …
+//   node server/onecli-run.ts voice [--mode browser|servers|off] [--fallback on|off]
+//   node server/onecli-run.ts vocab list|import FILE|- [--replace]
+//   node server/onecli-run.ts brand [--assistant-name N] [--org O] [--logo FILE|-] [--no-logo], join-code [--label L] [--url BASE]
+// It asks the running server (server/onecli.ts's socket; one.ts cliRoute), which makes the same calls as Settings →
+// Models & services and Settings → Voice. It prints for people (or --json). Exit codes: 0 done, 1 refused or failed,
+// 2 usage (3, "restart needed", is no longer used: nothing needs a restart). A token is read from stdin
+// (--token-stdin), never from the command line.
 
 export const RESTART = 3;
 const KIND_TEXT: Record<string, string> = { asr: 'speech-to-text', tts: 'text-to-speech', llm: 'language model', embedding: 'embeddings', image: 'image generation', vision: 'vision', video: 'video', other: 'other' };
@@ -20,7 +19,6 @@ const KINDS_LIST = 'asr|tts|llm|embedding|image|vision|video|other';
 type Svc = { id: string; kind: string; label: string; url: string; typed: string; default: boolean; enabled: boolean; hasToken: boolean; unused?: string; lastCheck?: { ok: boolean; ms: number; at: string; error?: string }; model?: string; voice?: string; models?: string[]; warning?: string; api?: string; protocol?: string; language?: string };
 type State = {
   voice: { mode: string; effective: string; fallback: boolean; asr: { id: string; url: string } | null; tts: { id: string; url: string } | null; warn: { text: string } | null };
-  firewall: { hostPorts: string[]; dests: string[]; boot: { hostPorts: string; dests: string; lan: string }; network: string };
   restart: boolean;
   canRestart: boolean;
   services?: Svc[];
@@ -75,16 +73,6 @@ export function voiceText(st: State): string {
   return lines.join('\n');
 }
 
-export function firewallText(st: State): string {
-  const f = st.firewall;
-  if (f.network === 'host') return 'Firewall: none (host network): the services are reachable as they are.';
-  const ports = f.hostPorts.length ? `this machine's port${f.hostPorts.length > 1 ? 's' : ''} ${f.hostPorts.join(', ')}` : '';
-  const want = [ports, ...f.dests].filter(Boolean).join(', ');
-  const lines = [`Firewall: the services in use need ${want || 'nothing on this machine'}${f.boot.hostPorts !== 'none' ? `; this machine's ports open now: ${f.boot.hostPorts}` : ''}.`];
-  if (st.restart) lines.push(st.canRestart ? 'Kriya One must restart to let them through.' : 'Restart Kriya One to let them through.');
-  return lines.join('\n');
-}
-
 function probeText(p: any): string {
   if (!p) return '';
   const head = p.ok ? `Test passed (${p.ms} ms)` : `Test failed: ${p.error ?? 'it didn’t answer as expected'}`;
@@ -115,7 +103,7 @@ type Out = { code: number; text: string };
 type Call = (method: string, p: string, body?: unknown) => Promise<{ status: number; body: any }>;
 
 const fail = (r: { status: number; body: any }): Out => ({ code: 1, text: `kriya-one: ${r.body?.error ?? `the server answered ${r.status}`}` });
-const done = (text: string, st: State, json: boolean, body: unknown): Out => ({ code: st.restart ? RESTART : 0, text: json ? JSON.stringify(body, null, 2) : [text, firewallText(st)].filter(Boolean).join('\n') });
+const done = (text: string, st: State, json: boolean, body: unknown): Out => ({ code: st.restart ? RESTART : 0, text: json ? JSON.stringify(body, null, 2) : text });
 
 /** Run one command against the server (`call`: the socket, or a stub in the tests). */
 export async function run(argv: string[], call: Call, stdin: () => string = () => fs.readFileSync(0, 'utf8'), bytes: () => Buffer = () => fs.readFileSync(0)): Promise<Out> {
@@ -131,7 +119,7 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       if (r.status !== 200) return fail(r);
       const st = r.body as State;
       if (on.has('json')) return { code: 0, text: JSON.stringify(r.body, null, 2) };
-      return { code: 0, text: [servicesTable(st.services ?? []), '', voiceText(st), firewallText(st)].join('\n') };
+      return { code: 0, text: [servicesTable(st.services ?? []), '', voiceText(st)].join('\n') };
     }
     if (sub === 'show') {
       const { pos, on } = parse(rest, [], ['--json']);
@@ -153,7 +141,7 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       const before = await call('GET', '/cli/state');
       const known = new Set(((before.body?.services ?? []) as Svc[]).map((x) => x.id));
       const r = await call('POST', '/api/one/services', body);
-      // The kind couldn't be found (nothing answered, or the firewall closes it until a restart): say how to give it.
+      // The kind couldn't be found (nothing answered): say how to give it.
       if (r.status !== 200 && /say what kind of service/.test(r.body?.error ?? '')) return { code: 1, text: `kriya-one: ${r.body.error}: add --kind ${KINDS_LIST}` };
       if (r.status !== 200) return fail(r);
       const s = r.body.service as Svc;
@@ -210,7 +198,7 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       st = r.body as State;
     }
     if (on.has('json')) return { code: st.restart ? RESTART : 0, text: JSON.stringify(st, null, 2) };
-    return { code: st.restart ? RESTART : 0, text: [...said, voiceText(st), firewallText(st)].join('\n') };
+    return { code: st.restart ? RESTART : 0, text: [...said, voiceText(st)].join('\n') };
   }
   // 0.4.9 R8: vocabulary, host ports, brand and a join code, so setup and a migration need no clicking.
   if (what === 'vocab') {
@@ -242,17 +230,6 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       return { code: 0, text: `Imported ${words(b.imported)}${how ? ` (${how})` : ''}: the vocabulary has ${words(count)}.` };
     }
     throw new Usage(`kriya-one vocab list|import (not ${sub})`);
-  }
-  if (what === 'network') {
-    const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--host-ports'], ['--json']);
-    if (pos.length) throw new Usage(`kriya-one config --host-ports none|all|LIST (e.g. 22,11434,8000-8010) (not ${pos[0]})`);
-    const r = opts['host-ports'] !== undefined ? await call('POST', '/api/one/network', { hostPorts: opts['host-ports'] }) : await call('GET', '/api/one/network');
-    if (r.status !== 200) return fail(r);
-    const code = r.body.restart ? RESTART : 0;
-    if (on.has('json')) return { code, text: JSON.stringify(r.body, null, 2) };
-    const lines = [`This machine's ports the assistant may reach: ${r.body.hostPorts}${r.body.mode === 'host' ? ' (host network: all of them, as any program)' : ''}`];
-    if (r.body.restart) lines.push('Kriya One must restart to apply it.');
-    return { code, text: lines.join('\n') };
   }
   if (what === 'brand') {
     const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--assistant-name', '--org', '--logo'], ['--no-logo', '--json']);
@@ -292,7 +269,7 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
     if (r.status !== 201 && r.status !== 200) return fail(r);
     return { code: 0, text: on.has('json') ? JSON.stringify(r.body, null, 2) : joinText(r.body) };
   }
-  throw new Usage('onecli-run.ts services … | voice … | vocab … | network … | brand … | join-code …');
+  throw new Usage('onecli-run.ts services … | voice … | vocab … | brand … | join-code …');
 }
 
 export type Term = { term: string; sounds: string[] };
@@ -314,7 +291,7 @@ export function imageType(b: Buffer): string {
 
 export function brandText(b: { name: string | null; org: string | null; logo: string | null; displayName: string | null; accent: string | null }): string {
   const badge = [b.displayName, b.accent].filter(Boolean).join(', ');
-  return [`Name: ${b.name || 'none yet (--assistant-name NAME)'}`, `Business name: ${b.org || 'none'}`, `Logo: ${b.logo || 'none'}`, `Badge on this machine: ${badge || 'none'} (kriya-one config --display-name / --accent)`].join('\n');
+  return [`Name: ${b.name || 'none yet (--assistant-name NAME)'}`, `Business name: ${b.org || 'none'}`, `Logo: ${b.logo || 'none'}`, `Badge on this machine: ${badge || 'none'} (Settings → Appearance)`].join('\n');
 }
 
 export function joinText(b: { code: string; expiresAt: string; label?: string; sh: string; ps: string; npx: string; join: string; instance?: { note: string } }): string {
@@ -344,7 +321,7 @@ if (process.argv[1] && import.meta.filename === fs.realpathSync(process.argv[1])
       process.exitCode = 2;
     } else {
       const code = (e as NodeJS.ErrnoException).code;
-      console.error(code === 'ENOENT' || code === 'ECONNREFUSED' ? `kriya-one: Kriya One's server isn't answering on ${at} (is it still starting? kriya-one status)` : `kriya-one: ${(e as Error).message}`);
+      console.error(code === 'ENOENT' || code === 'ECONNREFUSED' ? `kriya-one: Kriya One's server isn't answering on ${at} (is it still starting? kriya-native.sh status)` : `kriya-one: ${(e as Error).message}`);
       process.exitCode = 1;
     }
   }

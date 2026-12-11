@@ -91,7 +91,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
         const $use = h('button', { type: 'submit' }, 'Use this key');
         parts.push(
           h('div', { class: 'row' }, btn('start', 'Sign in with ChatGPT', { cls: 'primary' })),
-          h('details', { 'data-adv': '' }, h('summary', { class: 'small' }, 'Or an OpenAI API key'), h('form', { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($use, () => act('key', { key: $key.value }, 'Checking the key…'))) }, h('div', { style: 'flex:1;min-width:200px' }, $key), $use), h('p', { class: 'muted small' }, 'Codex keeps it in its own store in this container; it is never shown again.')),
+          h('details', { 'data-adv': '' }, h('summary', { class: 'small' }, 'Or an OpenAI API key'), h('form', { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($use, () => act('key', { key: $key.value }, 'Checking the key…'))) }, h('div', { style: 'flex:1;min-width:200px' }, $key), $use), h('p', { class: 'muted small' }, 'Codex keeps it in its own store on this computer; it is never shown again.')),
         );
       }
     }
@@ -379,7 +379,7 @@ export function engineCard(next) {
   const $m = msg();
   const $head = [
     h('h2', {}, 'Choose your agent engine'),
-    h('p', { class: 'muted small' }, 'The agent your assistant runs on. Claude Code, Codex and Antigravity each sign in with their own account, inside this container: the sign-in stays in the assistant’s volume and Kriya never sees the password or the token. A Local model needs no sign-in and no cloud account. Workers run on the same engine unless the assistant picks another for a job.'),
+    h('p', { class: 'muted small' }, 'The agent your assistant runs on. Claude Code, Codex and Antigravity each sign in with their own account on this computer: the sign-in stays in the engine’s own folder and Kriya never sees the password or the token. A Local model needs no sign-in and no cloud account. Workers run on the same engine unless the assistant picks another for a job.'),
   ];
   /** The state read again: this card with it. */
   const fresh = async () => {

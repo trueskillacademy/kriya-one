@@ -42,7 +42,7 @@ test('the release (not a --dry-run) and the pre-push guard for main and tags run
   const rel = fs.readFileSync(path.join(REPO, 'scripts/release.mjs'), 'utf8');
   const at = rel.indexOf('release-pins.mjs');
   assert.ok(at > 0, 'release.mjs runs scripts/release-pins.mjs');
-  assert.ok(at < rel.indexOf("file('scripts/build-arch.sh')"), 'before the image is built');
+  assert.ok(at < rel.indexOf("run('node', [file('scripts/portal-stage.mjs')"), 'before anything is built');
   assert.match(rel.slice(at - 300, at + 300), /!dry/);
   const hook = fs.readFileSync(path.join(REPO, 'scripts/install-hooks.sh'), 'utf8');
   assert.match(hook, /REPLACE_WITH_/);

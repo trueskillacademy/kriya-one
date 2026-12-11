@@ -513,7 +513,7 @@ export function enginesSection(running: { id: EngineId; label: string; model: st
   const signed = records.filter((r) => r.signedIn === true && r.available).map((r) => r.label);
   return `## Engines and delegation (Kriya One)
 
-Engines in this container (Settings → Assistant → Engines; last checked ${records[0]?.checkedAt?.slice(11, 16) ?? '—'} UTC):
+Engines on this computer (Settings → Assistant → Engines; last checked ${records[0]?.checkedAt?.slice(11, 16) ?? '—'} UTC):
 
 ${lines}
 ${ossLines ? `\n${ossLines}` : ''}${machines.length ? `\nOn the machines joined with Kriya Host:\n\n${mLines.join('\n')}\n` : ''}
@@ -541,13 +541,13 @@ export function enginesReference(): string {
   return `## Handing work to an engine
 
 **"Hand this to <engine> [on <model>]"** (Codex, Antigravity/agy/Gemini, Claude, the local model): \`spawn_worker\` with
-\`harness\` set to that engine and \`model\` to that model, **inside this container**. If that engine is not signed in
+\`harness\` set to that engine and \`model\` to that model, **on this computer**. If that engine is not signed in
 here, say so plainly in one line and offer to sign it in (Settings → Assistant → Engines → open the engine → Sign in);
 don't silently use another engine. Only when the user says it is signed in on a host machine (or names a joined machine
 with it signed in) run a host worker there instead: \`spawn_host_worker\` with \`target\`, \`harness\` and \`model\`. Kriya
 Host runs Claude Code, Codex and Antigravity host workers (\`harness\`: claude, codex, agy) with that machine's own
 engine, signed in there; not Codex or Antigravity on Windows machines yet. If the engine is not installed or not signed
-in on that machine (list_machines → \`harnesses\`), say so in one line and offer it inside this container or another
+in on that machine (list_machines → \`harnesses\`), say so in one line and offer it on this computer or another
 engine on that machine. Gemini CLI is not a harness Kriya runs: offer Antigravity (\`harness: "agy"\`, Gemini models)
 instead.
 

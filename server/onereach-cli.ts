@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { trustedOwner } from './ownfile.ts';
 
-// What deploy/one/reach.sh (on the host) and Kriya One's server tell each other, through the server's own folder:
-//   docker exec -u upa <container> node /opt/upa/server/onereach-cli.ts plan            → prints the wanted settings
-//   … | docker exec -i -u upa <container> node /opt/upa/server/onereach-cli.ts report <key>   (stdin: one JSON value)
+// What deploy/one/kriya-native.sh (https|funnel) and Kriya One's server tell each other, through the server's own folder:
+//   UPA_HOME=… node server/onereach-cli.ts plan                    → prints the wanted settings
+//   … | UPA_HOME=… node server/onereach-cli.ts report <key>        (stdin: one JSON value)
 // `plan` prints $UPA_HOME/.one/https.json and hooks.json (the choices made in Kriya One settings; never a secret);
 // `report` merges the value under <key> (funnel, tailscale, caddy) into $UPA_HOME/.one/reach-host.json. Only the
-// server's uid (upa) can do either: the folder is 0700, and a file not owned by it is never read or replaced, as in
-// one.ts. The Claude sessions (user agent) can't write there, so they can't fake what the host did.
+// server's own user can do either: the folder is 0700, and a file not owned by it is never read or replaced, as in
+// one.ts. The guarded engines can't write there, so they can't fake what kriya-native.sh did.
 
 const KEYS = new Set(['funnel', 'tailscale', 'caddy']);
 const dir = path.join(process.env.UPA_HOME || process.env.KRIYA_AGENT_ROOT || '/agent', '.one');
@@ -45,7 +45,7 @@ const d = (() => {
     return null;
   }
 })();
-if (!d || !d.isDirectory() || !trustedOwner(d, uid)) fail(`${dir} is not this user's Kriya One folder (run as the server's user: docker exec -u upa …)`);
+if (!d || !d.isDirectory() || !trustedOwner(d, uid)) fail(`${dir} is not this user's Kriya One folder (run it as the user Kriya One runs as)`);
 
 if (cmd === 'plan') {
   const https = own('https.json') ?? { mode: 'off' };

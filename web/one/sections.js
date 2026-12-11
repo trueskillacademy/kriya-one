@@ -108,7 +108,7 @@ const HINTS = {
   remote: () => `Phone access ${S.https.mode === 'off' ? 'off' : 'on'}`,
   devices: () => [plural(S.phones.phones.filter((x) => !x.pending).length, 'phone'), modeOf() === 'express' ? `phone access ${S.https.mode === 'off' ? 'off' : 'on'}` : null].filter(Boolean).join(' · '),
   safety: () => (shieldOf().off ? `${plural(shieldOf().off, 'safety setting')} off` : 'Protected'),
-  shield: () => `${shieldOf().on} of ${shieldOf().total} on · ${jailState(S.jail).label}`,
+  shield: () => `${shieldOf().on} of ${shieldOf().total} on · ${jailState().label}`,
   files: () => `${plural(S.shares ?? 0, 'shared folder')} · document search ${S.files?.on ? 'on' : 'off'}`,
   work: () => `${plural(S.automations.length, 'automation')}`,
   code: () => `Code map ${S.codetools?.gortex ? 'on' : 'off'}`,

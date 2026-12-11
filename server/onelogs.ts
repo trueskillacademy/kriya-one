@@ -89,10 +89,9 @@ export function readLogs(n: unknown, secrets: string[] = []) {
 
 // ---------------------------------------------------------------- restarting
 
-export type RestartHow = 'container' | 'supervisor' | 'relaunch';
+export type RestartHow = 'supervisor' | 'relaunch';
 /** How this Kriya comes back after a restart. */
-export function restartHow(inContainer: boolean): RestartHow {
-  if (inContainer) return 'container';
+export function restartHow(): RestartHow {
   // systemd sets INVOCATION_ID for a unit's processes; launchd names the job (in.getkriya.one.<name>).
   // KRIYA_WIN_SUPERVISED: deploy/one/kriya-native.ps1's supervisor loop (W1), which starts it again on exit 75.
   if (process.env.INVOCATION_ID || process.env.KRIYA_WIN_SUPERVISED === '1' || /^in\.getkriya\./.test(process.env.XPC_SERVICE_NAME ?? '')) return 'supervisor';

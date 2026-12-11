@@ -18,7 +18,7 @@ self.addEventListener('activate', (e) => e.waitUntil(Promise.all([preload()?.ena
 const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kriya One is not reachable</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#0D1C54;color:#fff}
 main{max-width:28rem;padding:2rem}button{font:inherit;padding:.6rem 1.2rem;border-radius:.5rem;border:0;cursor:pointer}</style></head>
-<body><main><h1>Kriya One is not reachable</h1><p>Its container may be stopped. Start it again (<code>docker start kriya-one-&lt;name&gt;</code>; the default is <code>kriya-one-assistant</code>), then try again.</p>
+<body><main><h1>Kriya One is not reachable</h1><p>It may be stopped on its computer. Start it again (open the Kriya One app, or <code>sh ~/Kriya/app/current/deploy/one/kriya-native.sh start</code>), then try again.</p>
 <button onclick="location.reload()">Try again</button>HELP_LINK</main></body></html>`;
 const offline = async () => {
   const help = await store()?.match('/help', { ignoreVary: true }).catch(() => null);

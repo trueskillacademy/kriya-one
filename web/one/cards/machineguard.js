@@ -12,7 +12,7 @@ import { busy, h } from '../ui.js';
 
 // The key files (server/hosts/guard.ts KEY_FILES_TEXT) and Docker's trade-off (DOCKER_NOTE), in the same words.
 export const KEY_FILES = 'SSH and GPG keys, Claude Code’s sign-in, git’s sign-ins, Kriya’s own keys and tokens, browser profiles, cloud credentials, password stores';
-export const DOCKER_NOTE = 'With Docker, workers can reach everything on this machine, including the hidden key files.';
+export const DOCKER_NOTE = 'With Docker, workers can reach everything on this machine, including the hidden key files.'; // native-copy: allow (Docker installed on a joined machine)
 const ALLOW_ALL_WARNING =
   `Host workers on this machine get every folder its user can open: they can read, change or delete any of it. Only the key files stay out of reach (${KEY_FILES}). A worker that goes wrong, or is talked into it by what it reads, can damage what is there.`;
 const UNGUARDED_WARNING =
@@ -147,7 +147,7 @@ export function guardPanel(mc, ctx) {
       h(
         'div',
         { class: 'mc-g-sec', 'data-guard-open': '' },
-        h('span', { class: 'small' }, h('b', {}, 'Always open'), h('span', { class: 'muted' }, ' · any command, the full network, Docker (no approval)')),
+        h('span', { class: 'small' }, h('b', {}, 'Always open'), h('span', { class: 'muted' }, ' · any command, the full network, Docker (no approval)')), // native-copy: allow (Docker on a joined Kriya Host machine)
         h('p', { class: 'mc-g-warn small', role: 'note', 'data-guard-docker': '' }, DOCKER_NOTE),
       ),
       h(

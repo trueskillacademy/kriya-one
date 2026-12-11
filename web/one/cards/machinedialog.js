@@ -137,7 +137,7 @@ function draw() {
         'div',
         { class: 'mc-ov-card' },
         h('div', { class: 'mc-ov-card-head' }, h('span', { class: 'mc-ov-card-title' }, 'Guard'), guardBadge(mc)),
-        g ? h('p', { class: 'small muted' }, `${s.allowAll ? 'Every folder' : extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}${s.rw.includes('~') ? ' (the home folder among them)' : ''}` : 'Job folder only'} · key files hidden · full network and Docker`) : h('p', { class: 'small muted' }, 'No guard reported.'),
+        g ? h('p', { class: 'small muted' }, `${s.allowAll ? 'Every folder' : extra ? `${extra} extra ${extra === 1 ? 'folder' : 'folders'}${s.rw.includes('~') ? ' (the home folder among them)' : ''}` : 'Job folder only'} · key files hidden · full network and Docker`) : h('p', { class: 'small muted' }, 'No guard reported.'), // native-copy: allow (Docker on a joined Kriya Host machine)
         h('div', {}, button({ label: 'Edit the guard', size: 'sm', icon: 'sliders-horizontal', attrs: { name: 'dlg-to-guard' }, onClick: () => t.select('guard', { focus: true }) })),
       ),
       h(

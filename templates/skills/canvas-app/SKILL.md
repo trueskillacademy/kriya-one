@@ -135,7 +135,7 @@ the server unless you pass `outside_origins` (https CDNs); bundle what you can. 
 ## 2. Check before you show it
 
 If it has a `start.mjs` (or `start.sh`), run it once yourself first (`PORT=$PORT APP_DATA=<tmpdir>/<app>-test node start.mjs &`),
-then `curl -s localhost:$PORT/ | head` and `curl -s localhost:$PORT/api/items`; stop it with `kriya-jail stop :$PORT`.
+then `curl -s localhost:$PORT/ | head` and `curl -s localhost:$PORT/api/items`; stop it with `kill %1` (or the pid it printed).
 Fix any traceback now.
 
 Then `canvas_show({title, folder})`. Read the answer:
@@ -154,7 +154,7 @@ and tell you what's wrong: canvas_check sees it.
 1. `canvas_check({item_id})`. Read `problem`, `app.error`, `app.log`, `errors`, `failed_requests`.
 2. App didn't start (`exited on start`, `did not listen on $PORT`): the log has the traceback. Typical: listening on a
    fixed port instead of `$PORT`; a missing package; a data file in a folder it can't create.
-3. `kriya-jail: writing to X was blocked: it's protected (…)`: X is one of the few protected places (engine sign-ins,
+3. `Permission denied` / `Operation not permitted` on a path X: X is one of the few protected places (engine sign-ins,
    Kriya's state, secrets and vault, the browser profile, the assistant's instructions and skills). Write somewhere
    else: `$APP_DATA`, `$UPA_SHARED_DIR/<app>/`, the app folder, or your OS temp dir. Everything else in your workspace is writable.
 4. `failed_requests` with `404 GET /api/...`: an absolute path; use relative ones. `403`: the page reached outside its

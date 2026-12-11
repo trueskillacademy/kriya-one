@@ -1,5 +1,4 @@
 # CI: lint and every test suite that runs without Docker, a GPU or a Claude login (CONTRIBUTING.md).
-# Not run here: npm run test:image and npm run test:e2e (they need Docker and real images).
 # By hand only (Actions → CI → Run workflow): the gate is `npm run ci:local` on the maintainers' build machine before a push, which runs
 # the same steps (docs/CI.md). This workflow is the fallback; it spends GitHub Actions minutes.
 name: CI
@@ -34,9 +33,9 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg shellcheck
       - run: npm ci
       # The agent server won't start without claude on the PATH (the tests stub the master; no login is needed).
-      # The same version as docker/agent.Dockerfile's CLAUDE_CODE_VERSION.
+      # The version Kriya is tested with: server/claudecode.ts CLAUDE_CODE_VERSION.
       - name: Claude Code
-        run: npm install -g "@anthropic-ai/claude-code@$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' docker/agent.Dockerfile)" && claude --version
+        run: npm install -g "@anthropic-ai/claude-code@$(node -p "require('fs').readFileSync('server/claudecode.ts','utf8').match(/CLAUDE_CODE_VERSION = '([^']+)'/)[1]")" && claude --version
       - name: Chromium for the browser tests
         run: npx playwright-core install --with-deps chromium
       - run: npm run lint
@@ -72,7 +71,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux ffmpeg
       - run: npm ci
       - name: Claude Code
-        run: npm install -g "@anthropic-ai/claude-code@$(sed -n 's/^ARG CLAUDE_CODE_VERSION=//p' docker/agent.Dockerfile)" && claude --version
+        run: npm install -g "@anthropic-ai/claude-code@$(node -p "require('fs').readFileSync('server/claudecode.ts','utf8').match(/CLAUDE_CODE_VERSION = '([^']+)'/)[1]")" && claude --version
       - name: Chromium for the browser tests
         run: npx playwright-core install --with-deps chromium
       - run: node scripts/coverage.mjs run browser --shard ${{ matrix.shard }}/3 --out coverage --partial coverage/partial-browser-${{ matrix.shard }}.json

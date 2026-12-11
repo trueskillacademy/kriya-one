@@ -9,8 +9,8 @@ import { config, paths } from './config.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
-import { isContainer, isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
-import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
+import { isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
+import { scrubbedEnv, sessionPath } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
 // (@anthropic-ai/claude-code) and Google's Antigravity CLI (agy) are proprietary: they are not redistributed in the
@@ -35,11 +35,10 @@ import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
 const isNative = (env: NodeJS.ProcessEnv = process.env) => (env.KRIYA_RUNTIME !== undefined ? isNativeRuntimeMode(env) : config.runtime === 'native');
 
 /**
- * Installs happen inside the Kriya One container (KRIYA_ONE_CONTAINER=1, docker/one.Dockerfile) and in Kriya Native
- * (KRIYA_RUNTIME=native), or with UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server):
+ * Installs happen in an installed Kriya One (KRIYA_RUNTIME=native), or with UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server):
  * the engines behave as before this module (their CLI is whatever is on the PATH), and nothing here is shown.
  */
-export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (isContainer() || isNative() ? '1' : '0')) === '1';
+export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (isNative() ? '1' : '0')) === '1';
 
 export type CliId = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 export const CLIS: CliId[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen'];
@@ -267,7 +266,7 @@ export function resolveBin(
 }
 
 const runAs = (cmd: string, args: string[], env: Record<string, string>) =>
-  isNative() ? { file: cmd, args, env } : asSessionUser(cmd, args, env);
+  isNative() ? { file: cmd, args, env } : { file: cmd, args: args, env: env };
 
 function enrichedPath(): string {
   const npmBin = resolveNpmBin();
@@ -466,7 +465,7 @@ export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
     const before = await probe(id);
     if (before.state === 'installed') return before;
     if (hasPathSep(configured(id)) && !configured(id).startsWith(home())) {
-      set(id, { state: 'failed', error: `${spec.label} is set to ${configured(id)}, which is not there (UPA_${id.toUpperCase()}_BIN): Kriya One installs it only under the home volume` });
+      set(id, { state: 'failed', error: `${spec.label} is set to ${configured(id)}, which is not there (UPA_${id.toUpperCase()}_BIN): Kriya One installs it only in its own folder` });
       return status(id);
     }
     console.log(`kriya-one: installing ${spec.label} ${spec.want} (${why}) into ${spec.target()}`);

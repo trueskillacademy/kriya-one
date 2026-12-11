@@ -7,10 +7,10 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { freePort, tmpDir } from './harness.ts';
 
-// Kriya One over HTTPS for other devices (server/onehttps.ts, deploy/one/reach.sh): the Caddyfile for the local CA
-// and the own-domain modes, the Cloudflare token check against a fake Cloudflare API, the public Trust page with its
-// QR code and root certificate, and reach.sh's tailscale serve with a fake tailscale CLI and a fake docker (both by
-// explicit path). The real Caddy run is in test/e2e (NOTES-extras.md: a throwaway Caddy on a high port).
+// Kriya One over HTTPS for other devices (server/onehttps.ts, deploy/one/kriya-native.sh https): the Caddyfile for
+// the local CA and the own-domain modes, the Cloudflare token check against a fake Cloudflare API, the public Trust page
+// with its QR code and root certificate, and kriya-native.sh's tailscale serve with a fake tailscale CLI (by explicit
+// path).
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const ROOT = tmpDir('kriya-onehttps-');
@@ -104,7 +104,7 @@ after(async () => {
   cf.close();
 });
 
-test('the Caddyfile (pure): local CA, own domain, off; upstreams from reach.sh with the host ports as default', async () => {
+test('the Caddyfile (pure): local CA, own domain, off; upstreams from kriya-native.sh with the ports as default', async () => {
   const h = await import('../server/onehttps.ts');
   const p = h.ports(8810);
   assert.deepEqual(p, { panel: 8810, canvas: 8910, https: 18810, canvasHttps: 18910, trust: 18811 });
@@ -174,7 +174,7 @@ test('settings: local CA saves the Caddyfile (0600, the server’s own folder); 
   r = await api('/api/one/https', { mode: 'domain', host: 'kriya.office.example.com', email: 'other@example.com' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.match(fs.readFileSync(f, 'utf8'), new RegExp(CF_TOKEN));
-  // reach.sh's plan never carries it.
+  // The plan kriya-native.sh reads never carries it.
   const plan = spawnSync(process.execPath, [path.join(REPO, 'server/onereach-cli.ts'), 'plan'], { env: { ...process.env, UPA_HOME: HOME }, encoding: 'utf8' });
   assert.equal(plan.status, 0, plan.stderr);
   assert.ok(!plan.stdout.includes(CF_TOKEN));
@@ -212,7 +212,7 @@ test('the Trust page: public, the root certificate once Caddy made it (only one 
   assert.equal((await fetch(`${BASE}/trust/ca.crt`, { method: 'POST' })).status, 405);
 });
 
-test('reach.sh https on (tailscale): tailscale serve for the panel and its canvas, then the tailnet address shows', async () => {
+test('kriya-native.sh https on (tailscale): tailscale serve for the panel and its canvas, then the tailnet address shows', async () => {
   assert.equal((await api('/api/one/https', { mode: 'tailscale' })).status, 200);
   let v = (await api('/api/one/state')).body.https;
   assert.equal(v.url, null, 'not until the host reports its tailnet name');
@@ -225,10 +225,12 @@ test('reach.sh https on (tailscale): tailscale serve for the panel and its canva
   const fakeTs = path.join(ROOT, 'fake-tailscale');
   fs.copyFileSync(path.join(REPO, 'test/fixtures/fake-tailscale.mjs'), fakeTs);
   fs.chmodSync(fakeTs, 0o755);
-  const fakeDocker = path.join(ROOT, 'fake-docker');
-  fs.writeFileSync(fakeDocker, `#!/bin/sh\ncase "$1" in\n  container) [ "$3" = kriya-one-secure ] && exit 0; exit 1 ;;\n  rm) exit 0 ;;\n  port) echo "127.0.0.1:${PORT}" ;;\n  exec) shift; while [ "$1" != node ]; do shift; done; shift; f="$1"; shift; UPA_HOME=${JSON.stringify(HOME)} KRIYA_ONE_URL=http://localhost:${PORT} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(REPO, 'server'))}/$(basename "$f") "$@" ;;\nesac\n`, { mode: 0o755 });
-  const env = { ...process.env, KRIYA_TAILSCALE: fakeTs, KRIYA_DOCKER: fakeDocker, FAKE_TS_STATE: tsState, FAKE_TS_LOG: log, XDG_CONFIG_HOME: path.join(ROOT, 'config') };
-  const reach = (args: string[]) => spawnSync('sh', [path.join(REPO, 'deploy/one/reach.sh'), '--name', 'secure', ...args], { env, encoding: 'utf8' });
+  // The instance folder's agent/ is this server's UPA_HOME (a link), as an installed Kriya One's is.
+  const data = path.join(ROOT, 'kriya-data');
+  fs.mkdirSync(path.join(data, 'secure'), { recursive: true });
+  if (!fs.existsSync(path.join(data, 'secure', 'agent'))) fs.symlinkSync(HOME, path.join(data, 'secure', 'agent'));
+  const env = { ...process.env, KRIYA_TAILSCALE: fakeTs, FAKE_TS_STATE: tsState, FAKE_TS_LOG: log, XDG_CONFIG_HOME: path.join(ROOT, 'config') };
+  const reach = (args: string[]) => spawnSync('sh', [path.join(REPO, 'deploy/one/kriya-native.sh'), ...args, '--name', 'secure', '--data', data, '--port', String(PORT), '--app-root', REPO], { env, encoding: 'utf8' });
   const web = () => Object.fromEntries(Object.entries<any>(JSON.parse(fs.readFileSync(tsState, 'utf8')).Web).map(([k, x]) => [k.split(':')[1], x.Handlers['/'].Proxy]));
   let r = reach(['https', 'on']);
   assert.equal(r.status, 0, r.stderr + r.stdout);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { config, paths } from './config.ts';
 import { killTree } from './killtree.ts';
 import * as cli from './engineinstall.ts';
-import { asSessionUser, onPath, scrubbedEnv } from './safeenv.ts';
+import { onPath, scrubbedEnv } from './safeenv.ts';
 
 // "Sign in to Claude" from inside the agent (Kriya One, server/one.ts): the agent-side twin of the launchpad's
 // launchpad/server/claudelogin.ts, without `docker exec`. Claude Code's own `claude auth login` (the flow /login runs)
@@ -193,7 +193,7 @@ const loginEnv = (): Record<string, string> => ({
 });
 
 function tmux(args: string[], stdin?: string): Promise<{ code: number; out: string }> {
-  const c = asSessionUser('tmux', ['-L', socket(), ...args], loginEnv());
+  const c = { file: 'tmux', args: ['-L', socket(), ...args], env: loginEnv() };
   return new Promise((resolve) => {
     const p = execFile(c.file, c.args, { env: c.env, timeout: 15_000, cwd: paths.master }, (err, stdout, stderr) =>
       resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0, out: String(stdout) + String(stderr) }),
