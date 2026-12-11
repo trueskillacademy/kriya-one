@@ -10,6 +10,7 @@ import http from 'node:http';
 import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -17,8 +18,8 @@ import zlib from 'node:zlib';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DESKTOP = path.join(REPO, 'desktop');
-const lib = await import(path.join(DESKTOP, 'lib.mjs'));
-const read = (...p: string[]) => fs.readFileSync(path.join(REPO, ...p), 'utf8');
+const lib = await import(pathToFileURL(path.join(DESKTOP, 'lib.mjs')).href);
+const read = (...p: string[]) => fs.readFileSync(path.join(REPO, ...p), 'utf8').replace(/\r\n/g, '\n');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-electron-shell-'));
 after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
 
@@ -443,6 +444,7 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
     });
 
   test('macOS packager end to end with a SHA-256-verified (fake) Electron release', (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX macOS packager');
     if (!haveUnzip) return t.skip('unzip not installed');
     const outDir = path.join(tmpRoot, 'mac-electron');
     const r = runMac(outDir, ['--electron-version', '0.0.1'], { KRIYA_ELECTRON_DIST_URL: fakeElectronDist('0.0.1') });
@@ -470,6 +472,7 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
   });
 
   test('macOS packager refuses a tampered Electron zip and a SHASUMS256.txt that disagrees with the pin', (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX macOS packager');
     if (!haveUnzip) return t.skip('unzip not installed');
     const bad = runMac(path.join(tmpRoot, 'mac-tampered'), ['--electron-version', '0.0.2'], { KRIYA_ELECTRON_DIST_URL: fakeElectronDist('0.0.2', { tamper: true }) });
     assert.notEqual(bad.status, 0);
