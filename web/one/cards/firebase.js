@@ -6,8 +6,10 @@ import { chip, confirm } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { api } from '../core.js';
 import { S } from '../state.js';
-import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
+import { authLink, busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 
+// NAT-FB1: a computer without the Firebase CLI gets Kriya's own (pinned firebase-tools) on the first sign-in.
+const PREPARING = 'Preparing Firebase tools…';
 const when = (iso) =>
   iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
 
@@ -94,7 +96,7 @@ export function firebaseCard() {
             const btn = e.currentTarget;
             if (await confirm({
               title: 'Sign out of Firebase / Google Cloud?',
-              message: 'Kriya One removes the saved credentials from this server. Apps you already published stay online.',
+              message: 'Kriya One removes the saved credentials from this computer. Apps you already published stay online.',
               ok: 'Sign out',
               danger: true,
             })) {
@@ -117,7 +119,7 @@ export function firebaseCard() {
             : null,
           h('li', {}, 'Open this sign-in link on this computer or your phone and sign in with Google:',
             h('div', { class: 'row', style: 'margin-top:6px' },
-              h('a', { href: lf.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, 'Open Firebase sign-in')),
+              authLink(lf.url, h('button', { type: 'button', class: 'primary' }, 'Open Firebase sign-in'), { 'data-fb-open': '' }),
               copyBtn(lf.url, 'Copy link')),
             h('div', { class: 'url', 'data-fb-auth-url': '' }, lf.url)),
           h('li', {}, 'Copy the authorization code shown at the end and paste it here:')),
@@ -143,7 +145,10 @@ export function firebaseCard() {
   };
 
   const signedOutBody = (v) => {
-    const cliMissing = v?.cli?.available === false;
+    const canInstall = v?.cli?.canInstall === true;
+    const installing = v?.cli?.installing === true;
+    const cliMissing = v?.cli?.available === false && !canInstall;
+    const willInstall = v?.cli?.available === false && canInstall;
     const $saSave = h('button', { type: 'submit', class: 'primary', 'data-act': 'fb-sa-save' }, 'Save service account');
     const $file = h('input', {
       type: 'file',
@@ -163,12 +168,23 @@ export function firebaseCard() {
           type: 'button',
           class: 'primary',
           'data-act': 'fb-auth-start',
-          disabled: cliMissing || undefined,
-          onclick: (e) => act(e.currentTarget, () => api('/api/one/accounts/firebase/start', {}), 'Sign-in link ready: open it and paste the code below.'),
-        }, 'Sign in with Google (link + code)')),
+          disabled: cliMissing || installing || undefined,
+          onclick: (e) => {
+            const btn = e.currentTarget;
+            const label = 'Sign in with Google (link + code)';
+            const slow = setTimeout(() => btn.isConnected && (btn.textContent = PREPARING), 400);
+            void act(btn, () => api('/api/one/accounts/firebase/start', {}), 'Sign-in link ready: open it and paste the code below.').finally(() => {
+              clearTimeout(slow);
+              if (btn.isConnected && btn.textContent === PREPARING) btn.textContent = label;
+            });
+          },
+        }, installing ? PREPARING : 'Sign in with Google (link + code)')),
       cliMissing
-        ? h('p', { class: 'muted small', 'data-fb-cli-missing': '', 'data-key': 'cli-missing' }, 'Google link-and-code sign-in is not available on this server because the system Firebase CLI is not installed. Update Kriya One to an image that includes it, or sign in with a service account key below.')
-        : h('p', { class: 'muted small', 'data-key': 'auth-note' }, 'Uses ', h('code', {}, 'firebase login --no-localhost'), '. Tokens stay encrypted on this server (mode 0600) — never shown again and never readable by the assistant.'),
+        ? h('p', { class: 'muted small', 'data-fb-cli-missing': '', 'data-key': 'cli-missing' }, 'Google link-and-code sign-in needs the Firebase CLI, which is not installed on this computer. Install firebase-tools, or sign in with a service account key below.')
+        : willInstall || installing
+          ? h('p', { class: 'muted small', 'data-fb-cli-install': '', 'data-key': 'cli-install' }, installing ? 'Getting the Firebase tools ready on this computer (a one-time download). The sign-in link appears here in a moment.' : 'The first sign-in sets up the Firebase tools on this computer (a one-time download, about a minute). Nothing needs installing by hand.')
+          : h('p', { class: 'muted small', 'data-key': 'auth-note' }, 'Uses ', h('code', {}, 'firebase login --no-localhost'), '. Tokens stay encrypted on this computer (mode 0600) — never shown again and never readable by the assistant.'),
+      v?.cli?.error ? h('p', { class: 'msg err', 'data-key': 'cli-error' }, v.cli.error) : null,
       h('details', { class: 'fb-sa', 'data-fb-sa': '', 'data-key': 'sa-box' },
         h('summary', { class: 'small' }, 'Or connect a least-privilege service account key (for single-project isolation)'),
         h('p', { class: 'muted small' }, 'Create a dedicated service account in your own Google Cloud project with ONLY ', h('code', {}, 'roles/firebasehosting.admin'), ', ', h('code', {}, 'roles/serviceusage.apiKeysViewer'), ', ', h('code', {}, 'roles/firebase.viewer'), ' (plus ', h('code', {}, 'roles/firebaserules.admin'), ' for Firestore apps). Never grant ', h('code', {}, 'roles/owner'), ', ', h('code', {}, 'roles/editor'), ', or ', h('code', {}, 'roles/datastore.owner'), '.'),

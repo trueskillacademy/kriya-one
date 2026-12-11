@@ -296,6 +296,19 @@ child.on('exit', (c, sig) => process.exit(c ?? (sig ? 1 : 0)));
     if (SHOTS) await p.locator('#firebase').screenshot({ path: path.join(SHOTS, 'pub1-accounts-missing-dark.png') });
     await p.emulateMedia({ colorScheme: 'light' });
     await p.unroute('**/api/one/accounts/firebase');
+    // NAT-FB1: where Kriya may set up the Firebase tools itself, the button stays on and says so ("on this computer").
+    await p.route('**/api/one/accounts/firebase', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const orig = await route.fetch();
+      const j = await orig.json();
+      await route.fulfill({ response: orig, json: { ...j, cli: { available: false, version: null, canInstall: true, installing: false, error: null } } });
+    });
+    await p.reload();
+    await p.waitForSelector('#firebase [data-fb-cli-install]');
+    assert.match(await p.locator('#firebase [data-fb-cli-install]').innerText(), /sets up the Firebase tools on this computer/);
+    assert.equal(await p.locator('#firebase [data-act="fb-auth-start"]').isDisabled(), false, 'start button on: the first sign-in installs it');
+    assert.equal(await p.locator('#firebase [data-fb-cli-missing]').count(), 0);
+    await p.unroute('**/api/one/accounts/firebase');
     await p.reload();
     await p.waitForSelector('#firebase [data-act="fb-auth-start"]');
     assert.equal(await p.locator('#firebase [data-fb-cli-missing]').count(), 0);

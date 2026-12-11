@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { REPO } from './config.ts';
 import { killTree } from './killtree.ts';
-import { defaultSystemPath, findOnPath } from './runtime.ts';
+import { installGh, managedGhDir, managedGhPath, prependPath, ToolInstallError } from './managedtools.ts';
+import { defaultSystemPath, findOnPath, isNative, userHomeDir } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 
 // Settings → Accounts → GitHub: what the assistant and its workers build can be pushed to GitHub without pasting a
@@ -90,6 +91,8 @@ export type AccountView = {
   org: OrgApp | null;
   state: 'signed-out' | 'waiting' | 'signed-in' | 'expired';
   pending?: { userCode: string; verificationUri: string; expiresAt: string };
+  /** NAT-GH1: GitHub CLI is being downloaded into Kriya's own bin folder ("Preparing GitHub sign-in…"). */
+  preparing?: boolean;
   account?: { login: string; name: string | null; kind: Kind; scopes: string[]; repos: Repos; expiresAt: string | null; refreshExpiresAt: string | null; signedInAt: string; lastUsedAt: string | null; source?: 'login' | 'terminal' };
   /** Where to choose the repositories (an app's installation page) or review / revoke the access on GitHub. */
   manageUrl: string;
@@ -108,6 +111,8 @@ let terminalAt = 0;
 
 export function init(files: Io) {
   io = files;
+  // NAT-GH1: a gh Kriya installed before is on the PATH from the start, for the assistant, its workers and their git.
+  if (!splitUser() && fs.existsSync(managedGhPath())) prependPath(managedGhDir());
 }
 
 // ---------------------------------------------------------------- which way: GitHub CLI, or the organisation's app
@@ -193,16 +198,58 @@ export function ghBin(
       ...(local ? [path.win32.join(local, 'Programs', 'GitHub CLI', 'gh.exe')] : []),
     ];
     for (const c of winCands) if (exists(c)) return c;
+    const managed = managedGhPath(env, 'win32');
+    if (exists(managed)) return managed;
     const found = findOnPath('gh.exe', env.PATH || env.Path, 'win32', exists) || findOnPath('gh', env.PATH || env.Path, 'win32', exists);
     return found || null;
   }
+  const split = !!splitUser();
   for (const d of GH_DIRS) {
     const f = path.join(d, 'gh');
-    if (exists(f) && (!splitUser() || rootOwnedChain(f))) return f;
+    if (exists(f) && (!split || rootOwnedChain(f))) return f;
   }
-  return null;
+  // NAT-GH1: one person's own computer (server and sessions the same user): also gh in Kriya's managed bin folder,
+  // ~/.local/bin and the PATH. Never with the server and the sessions split: the agent could have put those there.
+  if (split) return null;
+  const managed = managedGhPath(env, platform);
+  if (exists(managed)) return managed;
+  const local = path.join(userHomeDir(env, platform), '.local', 'bin', 'gh');
+  if (exists(local)) return local;
+  return findOnPath('gh', env.PATH, platform, exists);
 }
-const NO_GH = 'GitHub CLI (gh) isn’t installed where Kriya can use it on this server';
+const NO_GH = 'GitHub CLI (gh) isn’t installed where Kriya can use it on this computer';
+
+/**
+ * NAT-GH1: may Kriya download GitHub CLI itself? In Kriya Native (or KRIYA_GH_AUTO_INSTALL=1), never with the server
+ * and the sessions split (only a root-installed gh is trusted there), never when KRIYA_GH_BIN names one or
+ * KRIYA_GH_AUTO_INSTALL=0.
+ */
+export function canInstallGh(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.KRIYA_GH_BIN || env.KRIYA_GH_AUTO_INSTALL === '0') return false;
+  if (splitUser()) return false;
+  return env.KRIYA_GH_AUTO_INSTALL === '1' || isNative(env);
+}
+
+let installing: Promise<string> | null = null;
+/** gh's path: the one found, else (where allowed) the pinned GitHub CLI downloaded into Kriya's bin folder now. */
+export async function ensureGh(o: { install?: typeof installGh; find?: () => string | null } = {}): Promise<string> {
+  const have = (o.find ?? ghBin)();
+  if (have) return have;
+  if (!canInstallGh()) throw new GithubError(NO_GH, 503);
+  installing ??= (o.install ?? installGh)()
+    .then((bin) => {
+      prependPath(path.dirname(bin));
+      console.log(`kriya-one: installed GitHub CLI into ${path.dirname(bin)}`);
+      return bin;
+    })
+    .finally(() => (installing = null));
+  try {
+    return await installing;
+  } catch (e) {
+    const msg = e instanceof ToolInstallError ? e.message : `GitHub CLI couldn’t be installed: ${(e as Error).message}`;
+    throw new GithubError(msg, e instanceof ToolInstallError ? e.status : 502);
+  }
+}
 
 /** The server's private gh folder (.one/gh), made 0700 when missing. */
 function ghDir(make = false): string {
@@ -293,13 +340,12 @@ function ghWhy(text: string): string {
   const t = text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   if (/access_denied|denied your application/i.test(t)) return WHY.access_denied!;
   if (/expired_token|token_expired|code expired/i.test(t)) return WHY.expired_token!;
-  if (/could not resolve|dial tcp|timeout|network/i.test(t)) return 'GitHub couldn’t be reached from this server: check its internet connection and try again.';
+  if (/could not resolve|dial tcp|timeout|network/i.test(t)) return 'GitHub couldn’t be reached from this computer: check its internet connection and try again.';
   return 'GitHub CLI stopped before the sign-in finished: try again.';
 }
 
 async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
-  const bin = ghBin();
-  if (!bin) throw new GithubError(NO_GH, 503);
+  const bin = await ensureGh();
   const dir = ghDir(true);
   const args = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web', '--insecure-storage', ...(o.workflow ? ['--scopes', 'workflow'] : [])];
   // X14: On POSIX with python3, use the private PTY helper; on Windows (or POSIX without python3), spawn gh directly.
@@ -321,7 +367,7 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
       reject(e);
     };
     const firstWait = setTimeout(() => {
-      fail(new GithubError('GitHub CLI didn’t show a code within 30 seconds: check this server’s internet connection and try again', 504));
+      fail(new GithubError('GitHub CLI didn’t show a code within 30 seconds: check this computer’s internet connection and try again', 504));
       kill(child);
     }, 30_000);
     const onData = (d: Buffer) => {
@@ -358,7 +404,7 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
     };
     child.stdout!.on('data', onData);
     child.stderr!.on('data', onData);
-    child.on('error', () => fail(new GithubError('GitHub CLI couldn’t be started on this server', 503)));
+    child.on('error', () => fail(new GithubError('GitHub CLI couldn’t be started on this computer', 503)));
     child.on('close', async (code) => {
       clearTimeout(firstWait);
       if (!settled) return fail(new GithubError(ghWhy(out), 502));
@@ -500,6 +546,7 @@ export function view(): AccountView {
   const org = orgApp();
   const m: 'gh' | 'app' = s ? (s.kind === 'gh' ? 'gh' : 'app') : org ? 'app' : 'gh';
   const base = { method: m, org, manageUrl: manageUrl(m, org, s?.kind) };
+  if (installing && !pending) return { ...base, state: 'signed-out', preparing: true };
   if (pending) return { ...base, state: 'waiting', pending: { userCode: pending.userCode, verificationUri: pending.verificationUri, expiresAt: iso(pending.expiresAt) } };
   if (s && (s.kind === 'gh' || s.access)) {
     const { login, name, kind, scopes, repos, expiresAt, refreshExpiresAt, signedInAt, lastUsedAt, source } = s;

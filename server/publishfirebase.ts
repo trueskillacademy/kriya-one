@@ -5,11 +5,13 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { config } from './config.ts';
+import { config, REPO } from './config.ts';
+import { resolveNpmBin } from './engineinstall.ts';
 import { killTree } from './killtree.ts';
+import { prependPath } from './managedtools.ts';
 import { checkFirestoreRules } from './publishrules.ts';
-import { defaultSystemPath, findOnPath, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
-import { SYSTEM_PATH } from './safeenv.ts';
+import { defaultSystemPath, findOnPath, isNative, kriyaBinDir, kriyaCliPrefix, userHomeDir } from './runtime.ts';
+import { onPath, scrubbedEnv, SYSTEM_PATH } from './safeenv.ts';
 
 // PUB1 "Put it online" — Firebase & Google Cloud provider client.
 // Runs ONLY inside the Kriya One server process (`upa`), never as the agent user (`agent`).
@@ -185,7 +187,16 @@ export function loginFirebaseBin(
     for (const c of cands) if (exists(c)) return c;
     return findOnPath('firebase.cmd', env.PATH || env.Path, 'win32', exists) || findOnPath('firebase.exe', env.PATH || env.Path, 'win32', exists) || 'firebase.cmd';
   }
-  if (!splitUser()) return wanted || 'firebase';
+  if (!splitUser()) {
+    if (wanted) return wanted;
+    // NAT-FB1: Kriya's own pinned firebase-tools first (~/Kriya/cli/bin), then the PATH and the usual install folders
+    // (a macOS app started by launchd gets a short PATH without Homebrew or npm's), else the bare name.
+    const managed = managedFirebaseBin(env, platform);
+    if (exists(managed)) return managed;
+    const h = userHomeDir(env, platform);
+    const dirs = [env.PATH ?? '', path.dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', path.join(h, '.npm-global', 'bin'), path.join(h, '.local', 'bin')].join(':');
+    return findOnPath('firebase', dirs, platform, exists) || 'firebase';
+  }
   if (wanted) return isRootOwnedExecutable(wanted) ? wanted : null;
   for (const d of TRUSTED_BIN_DIRS) {
     const f = path.join(d, 'firebase');
@@ -196,6 +207,169 @@ export function loginFirebaseBin(
 
 const NOT_INSTALLED =
   'Google link-and-code sign-in requires the Firebase CLI installed on this computer. Install firebase-tools, or sign in with a service account key below.';
+
+// ---------------------------------------------------------------- NAT-FB1: Kriya's own firebase-tools, installed on demand
+// A fresh Mac, PC or Linux machine has no `firebase`. In Kriya Native the server installs the pinned firebase-tools
+// with its own bundled npm into the managed npm prefix the engines' CLIs use (~/Kriya/cli, `npm install -g --prefix`:
+// no sudo, no Homebrew, nothing global of the user's touched), and puts its bin folder on the PATH so publish/deploy
+// commands and the assistant's workers find it too. Never with the server and the sessions split (the container: only
+// a root-installed firebase is trusted there) or when UPA_FIREBASE_BIN names one.
+
+/** Kriya's own firebase: <prefix>/bin/firebase, or <prefix>\firebase.cmd on Windows. */
+export function managedFirebaseBin(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  const prefix = kriyaCliPrefix(env, platform);
+  return platform === 'win32' ? pm.join(prefix, 'firebase.cmd') : pm.join(prefix, 'bin', 'firebase');
+}
+/** The folder Kriya's own firebase is in (what goes on the PATH). */
+export const managedFirebaseDir = (env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform) =>
+  (platform === 'win32' ? path.win32 : path).dirname(managedFirebaseBin(env, platform));
+
+/** May Kriya install firebase-tools itself here? */
+export function canInstallFirebase(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.UPA_FIREBASE_BIN || env.KRIYA_FIREBASE_AUTO_INSTALL === '0' || splitUser()) return false;
+  return env.KRIYA_FIREBASE_AUTO_INSTALL === '1' || isNative(env);
+}
+
+const quoteWinCmd = (file: string, args: string[]) => `"${file}"${args.map((a) => (/[\s"&|<>^()]/.test(a) ? ` "${a.replace(/"/g, '""')}"` : ` ${a}`)).join('')}`;
+
+/** The npm command (no shell on POSIX; cmd.exe with every argument quoted for npm.cmd on Windows). */
+export function firebaseInstallCmd(
+  npmBin: string,
+  prefix: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { file: string; args: string[]; verbatim: boolean } {
+  const args = ['install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--loglevel', 'error', `firebase-tools@${FIREBASE_TOOLS_VERSION}`];
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(npmBin)) return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `"${quoteWinCmd(npmBin, args)}"`], verbatim: true };
+  return { file: npmBin, args, verbatim: false };
+}
+
+type Runner = (file: string, args: string[], o: { env: Record<string, string>; timeoutMs: number; verbatim: boolean }) => Promise<{ code: number; out: string }>;
+const runCmd: Runner = (file, args, o) =>
+  new Promise((resolve) => {
+    const c = execFile(file, args, { env: o.env, timeout: o.timeoutMs, maxBuffer: 4 << 20, windowsHide: true, windowsVerbatimArguments: o.verbatim }, (err, out, e) => {
+      resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0, out: `${out ?? ''}\n${e ?? ''}` });
+    });
+    c.stdin?.end();
+  });
+
+let fbInstalling: Promise<string> | null = null;
+let fbInstallError = '';
+/** What the Firebase card shows: may Kriya install it, is it installing now, why the last try failed. */
+export function firebaseInstallStatus(): { canInstall: boolean; installing: boolean; error: string | null } {
+  return { canInstall: canInstallFirebase(), installing: !!fbInstalling, error: fbInstallError || null };
+}
+
+/** Install the pinned firebase-tools into Kriya's managed prefix; returns the firebase it installed. */
+export function installFirebaseTools(o: { npmBin?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; run?: Runner; exists?: (p: string) => boolean } = {}): Promise<string> {
+  const env = o.env ?? process.env;
+  const platform = o.platform ?? process.platform;
+  const exists = o.exists ?? fs.existsSync;
+  fbInstalling ??= (async () => {
+    fbInstallError = '';
+    const prefix = kriyaCliPrefix(env, platform);
+    if (platform !== 'win32') fs.mkdirSync(prefix, { recursive: true });
+    const npmBin = o.npmBin ?? resolveNpmBin(platform, env);
+    const cmd = firebaseInstallCmd(npmBin, prefix, platform, env);
+    const delim = platform === 'win32' ? ';' : ':';
+    const nodeDir = (platform === 'win32' ? path.win32 : path).dirname(process.execPath);
+    const runEnv: Record<string, string> = { ...scrubbedEnv(env), PATH: [nodeDir, defaultSystemPath(platform, env)].join(delim), NPM_CONFIG_PREFIX: prefix, NPM_CONFIG_UPDATE_NOTIFIER: 'false' };
+    const r = await (o.run ?? runCmd)(cmd.file, cmd.args, { env: runEnv, timeoutMs: 10 * 60_000, verbatim: cmd.verbatim });
+    const bin = managedFirebaseBin(env, platform);
+    if (r.code !== 0 || !exists(bin)) {
+      const why = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|network/i.test(r.out) ? 'npm couldn’t reach the internet from this computer' : r.out.trim().split('\n').slice(-2).join(' ').slice(0, 200) || `npm exited with ${r.code}`;
+      throw new PublishFirebaseError(`Kriya couldn’t set up the Firebase tools on this computer (${why}). Try again, or sign in with a service account key below.`, 502);
+    }
+    prependPath(managedFirebaseDir(env, platform), env === process.env ? process.env : env, platform);
+    cliCache = null;
+    console.log(`kriya-one: installed firebase-tools ${FIREBASE_TOOLS_VERSION} into ${prefix}`);
+    return bin;
+  })()
+    .catch((e) => {
+      fbInstallError = (e as Error).message;
+      throw e;
+    })
+    .finally(() => (fbInstalling = null));
+  return fbInstalling;
+}
+
+// Installed before: on the PATH from the start (publish/deploy commands, the assistant's workers).
+if (isNative() && !splitUser() && fs.existsSync(managedFirebaseBin())) prependPath(managedFirebaseDir());
+
+// ---------------------------------------------------------------- NAT-FB1: the environment and the pseudo-terminal
+
+/** Names that make firebase-tools think nobody can answer (CI systems, AI agents: env.js detectAIAgent). Never passed. */
+export const NON_INTERACTIVE_ENV = /^(CI|CONTINUOUS_INTEGRATION|BUILD_NUMBER|RUN_ID|GITHUB_ACTIONS|GITLAB_CI|BUILDKITE|CIRCLECI|TRAVIS|JENKINS_URL|TF_BUILD|CODEBUILD_BUILD_ID|AI_AGENT|ANTIGRAVITY_AGENT|CLAUDECODE|CLAUDE_CODE|CLAUDE_CODE_.*|CLINE_ACTIVE|CODEX_.*|CURSOR_.*|GEMINI_CLI|OPENCODE.*|ANDROID_STUDIO_AGENT|KIRO_.*|FIREBASE_TOKEN|GOOGLE_APPLICATION_CREDENTIALS|NO_TTY)$/;
+
+/**
+ * The environment `firebase login` runs with: built from nothing (no CI or AI-agent markers, no tokens of the
+ * server's), its own private HOME and XDG folders, node on the PATH (firebase is a node script), no browser.
+ */
+export function firebaseEnv(
+  firebaseHome: string,
+  o: { pty?: boolean; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; execPath?: string } = {},
+): Record<string, string> {
+  const platform = o.platform ?? process.platform;
+  const base = o.env ?? process.env;
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const cfgDir = pm.join(firebaseHome, '.config');
+  const nodeDir = pm.dirname(o.execPath ?? process.execPath);
+  const sys = splitUser() && !win ? SYSTEM_PATH : defaultSystemPath(platform, base);
+  const out: Record<string, string> = {
+    PATH: splitUser() && !win ? SYSTEM_PATH : [...new Set([nodeDir, ...sys.split(win ? ';' : ':')].filter(Boolean))].join(win ? ';' : ':'),
+    HOME: firebaseHome,
+    XDG_CONFIG_HOME: cfgDir,
+    XDG_CACHE_HOME: pm.join(firebaseHome, '.cache'),
+    BROWSER: win ? 'none' : '/bin/false',
+    NO_COLOR: '1',
+    FIREBASE_SKIP_UPDATE_CHECK: '1',
+    ...(o.pty ? { TERM: 'xterm-256color', COLUMNS: '200', LINES: '50' } : {}),
+  };
+  if (win) {
+    out.USERPROFILE = firebaseHome;
+    for (const k of ['SystemRoot', 'SYSTEMROOT', 'windir', 'WINDIR', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA']) if (base[k]) out[k] = base[k]!;
+  } else if (base.LANG) out.LANG = base.LANG;
+  for (const k of Object.keys(out)) if (NON_INTERACTIVE_ENV.test(k)) delete out[k];
+  return out;
+}
+
+const shq = (a: string) => `'${a.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * How to run `bin args…` on a real pseudo-terminal, with no shell in between where the OS allows it:
+ *   darwin  /usr/bin/script -q /dev/null bin args…        (BSD script takes the command as its own arguments)
+ *   linux   python3 -I bin/kriya-devterm-pty -- bin args…  (Kriya's own PTY helper; stdin in frames), else
+ *           script -q -e -c '<each argument single-quoted>' /dev/null (util-linux script only takes a command line)
+ *   win32   null: Windows has no `script`; firebase runs on pipes with --interactive instead.
+ */
+export function ptySpawnSpec(
+  bin: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  has: { script?: string | null; python3?: string | null } = {},
+): { file: string; args: string[]; framed: boolean } | null {
+  if (platform === 'win32') return null;
+  const script = has.script !== undefined ? has.script : fs.existsSync('/usr/bin/script') ? '/usr/bin/script' : null;
+  if (platform === 'darwin') return script ? { file: script, args: ['-q', '/dev/null', bin, ...args], framed: false } : null;
+  const py = has.python3 !== undefined ? has.python3 : onPath('python3', SYSTEM_PATH);
+  if (py) return { file: py, args: ['-I', path.join(REPO, 'bin', 'kriya-devterm-pty'), '--', bin, ...args], framed: true };
+  if (script) return { file: script, args: ['-q', '-e', '-c', [bin, ...args].map(shq).join(' '), '/dev/null'], framed: false };
+  return null;
+}
+
+/** A keystroke frame for bin/kriya-devterm-pty (kind "d"). */
+const ptyFrame = (s: string) => {
+  const b = Buffer.from(s);
+  const head = Buffer.alloc(5);
+  head.write('d', 0);
+  head.writeUInt32BE(b.length, 1);
+  return Buffer.concat([head, b]);
+};
+
+/** firebase-tools before the two-step `login [auth_code]` refuse any login without a terminal. */
+export const NEEDS_TERMINAL_RE = /Cannot run login in non-interactive mode|login:ci/i;
 
 /** Parse `firebase login --no-localhost` output (v15 two-step PKCE session ID + URL, or wrapped URL). */
 export function parseFirebaseLoginOutput(raw: string): ParsedLoginPrompt {
@@ -225,17 +399,7 @@ function runFirebaseCli(
   if (!bin) return Promise.resolve({ code: 127, stdout: '', stderr: NOT_INSTALLED });
   const cfgDir = path.join(opts.firebaseHome, '.config');
   fs.mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
-  const env: NodeJS.ProcessEnv = {
-    PATH: splitUser() && process.platform !== 'win32' ? SYSTEM_PATH : defaultSystemPath(),
-    HOME: opts.firebaseHome,
-    ...(process.platform === 'win32' ? { USERPROFILE: opts.firebaseHome } : {}),
-    XDG_CONFIG_HOME: cfgDir,
-    XDG_CACHE_HOME: path.join(opts.firebaseHome, '.cache'),
-    BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
-    NO_COLOR: '1',
-    CI: '',
-    FIREBASE_SKIP_UPDATE_CHECK: '1',
-  };
+  const env = firebaseEnv(opts.firebaseHome);
   return new Promise((resolve) => {
     // firebase-tools writes firebase-debug.log in process.cwd(); use the server's private 0700 firebaseHome so it
     // never fails from a read-only server cwd (e.g. /opt/upa) and never litters the workspace.
@@ -306,11 +470,134 @@ export function readFirebaseConfigStore(firebaseHome: string): FirebaseConfigSto
   }
 }
 
+// ---------------------------------------------------------------- NAT-FB1: an older firebase-tools, on a pseudo-terminal
+// Before the two-step `firebase login [auth_code]`, firebase-tools (<= 15.x of early 2026) throw "Cannot run login in
+// non-interactive mode" when stdin is not a terminal, which is always the case for a server started by launchd,
+// systemd or Electron. Such a firebase runs on a pseudo-terminal (ptySpawnSpec) with --interactive (also what makes
+// it ask on plain pipes, Windows) and --reauth (no Gemini / usage questions first); it prints the link, waits at
+// "Enter authorization code:", and the code the person pastes is typed into it by finishFirebaseLogin.
+
+type LegacyLogin = { child: ChildProcess; home: string; send: (s: string) => void; out: () => string; closed: Promise<number>; timer: NodeJS.Timeout };
+let legacy: LegacyLogin | null = null;
+const LEGACY_MS = 15 * 60_000;
+
+function endLegacy(l: LegacyLogin | null) {
+  if (!l) return;
+  clearTimeout(l.timer);
+  if (legacy === l) legacy = null;
+  if (l.child.exitCode === null && !killTree(l.child.pid, 'SIGTERM')) {
+    try {
+      l.child.kill('SIGTERM');
+    } catch {}
+  }
+}
+
+/** Stop a sign-in that waits for its code (Cancel, a new start). */
+export function cancelFirebaseLogin() {
+  endLegacy(legacy);
+}
+
+/** The spawn of an interactive `firebase login` (PTY where there is one, else plain pipes with --interactive). */
+export function legacyLoginSpawn(
+  bin: string,
+  platform: NodeJS.Platform = process.platform,
+  has: { script?: string | null; python3?: string | null } = {},
+  env: NodeJS.ProcessEnv = process.env,
+): { file: string; args: string[]; framed: boolean; pty: boolean; verbatim: boolean } {
+  const args = ['login', '--no-localhost', '--reauth', '--interactive'];
+  const pty = ptySpawnSpec(bin, args, platform, has);
+  if (pty) return { ...pty, pty: true, verbatim: false };
+  if (platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) return { file: env.ComSpec || env.COMSPEC || 'cmd.exe', args: ['/d', '/s', '/c', `"${quoteWinCmd(bin, args)}"`], framed: false, pty: false, verbatim: true };
+  return { file: bin, args, framed: false, pty: false, verbatim: false };
+}
+
+function startLegacyLogin(bin: string, firebaseHome: string): Promise<{ sessionId: string | null; url: string }> {
+  endLegacy(legacy);
+  const spec = legacyLoginSpawn(bin);
+  const child = spawn(spec.file, spec.args, {
+    cwd: firebaseHome,
+    env: firebaseEnv(firebaseHome, { pty: spec.pty }),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    windowsVerbatimArguments: spec.verbatim,
+  });
+  let out = '';
+  const send = (s: string) => {
+    try {
+      child.stdin?.write(spec.framed ? ptyFrame(s) : s);
+    } catch {}
+  };
+  const closed = new Promise<number>((resolve) => child.on('close', (code) => resolve(typeof code === 'number' ? code : 1)));
+  const l: LegacyLogin = { child, home: firebaseHome, send, out: () => out, closed, timer: setTimeout(() => endLegacy(l), LEGACY_MS) };
+  l.timer.unref?.();
+  legacy = l;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const answered = new Set<string>();
+    const finish = (e: Error | null, v?: { sessionId: string | null; url: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(first);
+      if (e) {
+        endLegacy(l);
+        reject(e);
+      } else resolve(v!);
+    };
+    const first = setTimeout(() => finish(new PublishFirebaseError('Firebase didn’t show a sign-in link within 30 seconds: check this computer’s internet connection and try again.', 504)), 30_000);
+    const onData = (d: Buffer) => {
+      const chunk = d.toString('utf8');
+      // A prompt asks the terminal where the cursor is (ESC[6n): answer as a terminal would.
+      for (let i = 0; i < chunk.split('\x1b[6n').length - 1; i++) send('\x1b[1;1R');
+      out = (out + chunk).slice(-32_768);
+      const clean = out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+      // Older releases ask about Gemini and usage reports first when --reauth doesn't skip them: no to both.
+      for (const q of ['Enable Gemini', 'Allow Firebase to collect']) {
+        if (!answered.has(q) && clean.includes(q)) {
+          answered.add(q);
+          send('n\r');
+        }
+      }
+      const p = parseFirebaseLoginOutput(out);
+      if (p.url && /authorization code/i.test(clean.slice(clean.indexOf('https://')))) finish(null, { sessionId: p.sessionId, url: p.url });
+    };
+    child.stdout!.on('data', onData);
+    child.stderr!.on('data', onData);
+    child.on('error', () => finish(new PublishFirebaseError(NOT_INSTALLED, 503)));
+    void closed.then((code) => {
+      if (legacy === l) legacy = null;
+      clearTimeout(l.timer);
+      const snippet = out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().split('\n').slice(-3).join(' ').slice(0, 220);
+      finish(new PublishFirebaseError(code === 127 ? NOT_INSTALLED : `Could not start Firebase sign-in${snippet ? `: ${snippet}` : '.'}`, code === 127 ? 503 : 502));
+    });
+  });
+}
+
 /** Step 1 of `firebase login --no-localhost` (v15 two-step PKCE): returns session ID + sign-in URL, exits immediately. */
-export async function startFirebaseLogin(opts: { firebaseHome: string; firebaseBin?: string }): Promise<{ sessionId: string | null; url: string }> {
+export async function startFirebaseLogin(opts: { firebaseHome: string; firebaseBin?: string; install?: () => Promise<string>; find?: () => string | null; platform?: NodeJS.Platform }): Promise<{ sessionId: string | null; url: string }> {
   fs.mkdirSync(opts.firebaseHome, { recursive: true, mode: 0o700 });
-  const r = await runFirebaseCli(['login', '--no-localhost'], opts);
+  cancelFirebaseLogin();
+  const missing = { code: 127, stdout: '', stderr: NOT_INSTALLED };
+  let r = opts.find && !opts.find() ? missing : await runFirebaseCli(['login', '--no-localhost'], opts);
+  if (r.code === 127 && !opts.firebaseBin && (opts.install || canInstallFirebase())) {
+    // NAT-FB1: no firebase on this computer yet: Kriya installs its own, then tries again.
+    await (opts.install ?? installFirebaseTools)();
+    r = await runFirebaseCli(['login', '--no-localhost'], opts);
+  }
   if (r.code === 127) throw new PublishFirebaseError(NOT_INSTALLED, 503);
+  // An older firebase on Windows (no pseudo-terminal there): Kriya's own pinned, two-step firebase-tools instead,
+  // when it may install one and isn't already running it.
+  if (NEEDS_TERMINAL_RE.test(`${r.stdout}\n${r.stderr}`) && (opts.platform ?? process.platform) === 'win32' && !opts.firebaseBin && (opts.install || canInstallFirebase()) && loginFirebaseBin() !== managedFirebaseBin()) {
+    await (opts.install ?? installFirebaseTools)();
+    r = await runFirebaseCli(['login', '--no-localhost'], opts);
+  }
+  if (NEEDS_TERMINAL_RE.test(`${r.stdout}\n${r.stderr}`)) {
+    const bin = loginFirebaseBin(opts.firebaseBin);
+    if (!bin) throw new PublishFirebaseError(NOT_INSTALLED, 503);
+    scrubFirebaseHome(opts.firebaseHome);
+    fs.mkdirSync(path.join(opts.firebaseHome, '.config'), { recursive: true, mode: 0o700 });
+    return startLegacyLogin(bin, opts.firebaseHome);
+  }
   const parsed = parseFirebaseLoginOutput(`${r.stdout}\n${r.stderr}`);
   if (!parsed.url) {
     const snippet = (r.stderr || r.stdout).trim().split('\n').slice(-4).join(' ').slice(0, 220);
@@ -332,7 +619,8 @@ export async function finishFirebaseLogin(
   if (!AUTH_CODE_RE.test(code)) {
     throw new PublishFirebaseError('That does not look like the authorization code Firebase showed. Copy the full code and paste it again.');
   }
-  const r = await runFirebaseCli(['login', '--no-localhost', code], { ...opts, timeoutMs: 45_000 });
+  const l = legacy;
+  const r = l && l.home === opts.firebaseHome ? await finishLegacy(l, code) : await runFirebaseCli(['login', '--no-localhost', code], { ...opts, timeoutMs: 45_000 });
   if (r.code === 127) throw new PublishFirebaseError(NOT_INSTALLED, 503);
   const cfg = readFirebaseConfigStore(opts.firebaseHome);
   // dev.6 review (P6): the tokens leave the CLI's own file at once (the caller seals them with the vault key); nothing
@@ -349,6 +637,16 @@ export async function finishFirebaseLogin(
     refreshToken: cfg.tokens.refresh_token ?? null,
     expiresAt: typeof cfg.tokens.expires_at === 'number' ? cfg.tokens.expires_at : Date.now() + 3000_000,
   };
+}
+
+/** The waiting interactive firebase gets the code typed in; its exit (and what it said) is the result. */
+async function finishLegacy(l: LegacyLogin, code: string): Promise<{ code: number; stdout: string; stderr: string }> {
+  l.send(`${code}\r`);
+  let t: NodeJS.Timeout | undefined;
+  const exit = await Promise.race([l.closed, new Promise<number>((r) => (t = setTimeout(() => r(124), 60_000)))]);
+  clearTimeout(t);
+  endLegacy(l);
+  return { code: exit, stdout: l.out().replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''), stderr: '' };
 }
 
 /** Remove the CLI's configstore (tokens, the PKCE verifier), caches, and debug logs from its isolated home. */
@@ -1648,7 +1946,7 @@ export async function dryRunHostingEmulator(opts: {
   firebaseBin?: string;
   timeoutMs?: number;
 }): Promise<EmulatorDryRunResult> {
-  const bin = opts.firebaseBin || process.env.UPA_FIREBASE_BIN || 'firebase';
+  const bin = opts.firebaseBin || process.env.UPA_FIREBASE_BIN || (!splitUser() && fs.existsSync(managedFirebaseBin()) ? managedFirebaseBin() : 'firebase');
   const projectId = opts.projectId && opts.projectId.startsWith('demo-') ? opts.projectId : `demo-${(opts.projectId || 'kriya-dryrun').replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'kriya-dryrun'}`;
   const url = `http://127.0.0.1:${opts.port}`;
   const fail = (error: string): EmulatorDryRunResult => ({ ok: false, url, status: 0, contentType: '', bytes: 0, bodySnippet: '', checks: [], error });
