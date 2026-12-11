@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
-import { AgyParser, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { agyEffortArg, AgyParser, EXIT_NO_AGY, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
@@ -11,6 +11,7 @@ import { resolveBin } from './engineinstall.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
@@ -118,12 +119,7 @@ export class AgySession {
         atomicWrite(file('prompt.jsonl'), promptLine(prompt), 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
         const agyBin = !config.agyBin.includes('/') && !config.agyBin.includes('\\') ? (resolveBin('agy') ?? config.agyBin) : config.agyBin;
-        const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/') });
-        sentAt = Date.now();
-        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
-        store.flush();
-        sent = true;
-        await newSession(this.tmuxName, spec.cwd, {
+        const sessionEnv: Record<string, string> = {
           // The same environment as a Claude worker (safeenv.ts); HOME is the session's own only for agy itself.
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
@@ -135,7 +131,63 @@ export class AgySession {
           UPA_HOME: paths.home,
           // SEC1: the engine's commands go through its shell, the command jail.
           ...jailEnv(spec),
-        }, cmd, file('env'));
+        };
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
+        store.flush();
+        sent = true;
+        const host = getSessionHost();
+        if (host.kind === 'direct') {
+          const linkEntries = (from: string, to: string, skip: Set<string>) => {
+            if (!fs.existsSync(from)) return;
+            fs.mkdirSync(to, { recursive: true });
+            for (const ent of fs.readdirSync(from, { withFileTypes: true })) {
+              if (skip.has(ent.name)) continue;
+              const dst = path.join(to, ent.name);
+              if (fs.existsSync(dst)) continue;
+              const src = path.join(from, ent.name);
+              try {
+                fs.symlinkSync(src, dst, process.platform === 'win32' && ent.isDirectory() ? 'junction' : undefined);
+              } catch {
+                /* best effort */
+              }
+            }
+          };
+          fs.mkdirSync(path.join(this.home, '.gemini', 'config'), { recursive: true });
+          fs.mkdirSync(path.join(config.agyHome, '.gemini', 'antigravity-cli'), { recursive: true });
+          linkEntries(config.agyHome, this.home, new Set(['.gemini']));
+          linkEntries(path.join(config.agyHome, '.gemini'), path.join(this.home, '.gemini'), new Set(['config', 'GEMINI.md', 'AGENTS.md']));
+          const eff = agyEffortArg(spec.model || undefined, spec.effort);
+          const args = [
+            '--output-format', 'stream-json',
+            '--input-format', 'stream-json',
+            '--dangerously-skip-permissions',
+            ...(spec.model ? ['--model', spec.model] : []),
+            ...(eff ? ['--effort', eff] : []),
+            ...(rec.threadId ? ['--conversation', rec.threadId] : []),
+            '--print=',
+          ];
+          await host.startDirect(this.tmuxName, {
+            file: agyBin,
+            args,
+            cwd: spec.cwd,
+            env: {
+              ...sessionEnv,
+              AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+              HOME: this.home,
+              ...(process.platform === 'win32' ? { USERPROFILE: this.home } : {}),
+            },
+            stdinFile: file('prompt.jsonl'),
+            stdoutFile: file('turn.jsonl'),
+            stderrFile: file('turn.err'),
+            exitFile: file('turn.exit'),
+            missingExitCode: EXIT_NO_AGY,
+            missingMessage: `Antigravity CLI not found: ${agyBin}`,
+          });
+        } else {
+          const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/') });
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+        }
       }
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).

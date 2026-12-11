@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config, paths } from './config.ts';
+import { killTree } from './killtree.ts';
 import * as cli from './engineinstall.ts';
 import { asSessionUser, onPath, scrubbedEnv } from './safeenv.ts';
 
@@ -170,10 +171,7 @@ export class DirectLoginProc {
       p.stderr?.destroy();
       p.stdin?.destroy();
       if (p.exitCode === null) {
-        try {
-          if (process.platform !== 'win32' && p.pid) process.kill(-p.pid, 'SIGTERM');
-          else p.kill('SIGTERM');
-        } catch {
+        if (!killTree(p.pid, 'SIGTERM')) {
           try {
             p.kill('SIGTERM');
           } catch {}

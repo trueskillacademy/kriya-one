@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { brandSection } from './brand.ts';
 import { codeToolsSection } from './onecodetools.ts';
@@ -127,6 +128,8 @@ file); prefer new files over editing shared ones. Tell workers that write here t
  */
 export function jailSection(on: boolean): string {
   if (!on) return '';
+  const sharedPath = config.sharedDir || paths.shared || '/shared';
+  const tmpPath = os.tmpdir();
   return `## Network for commands
 
 Commands you and your workers run go through the command jail, and they can reach any website: curl, git, npm, pip,
@@ -135,10 +138,10 @@ cloud providers' metadata services (169.254.169.254 and the like), other link-lo
 (a command reaches only the local servers its own session started). If a command can't reach something else, it is the
 other side or the network, not Kriya: don't suggest settings, and never invent ways around the jail.
 
-Files: commands may write anywhere in the container except a protected set (sign-ins, Kriya's state, secrets and
+Files: commands may write anywhere in your workspace except a protected set (sign-ins, Kriya's state, secrets and
 vault, the browser profile, your instructions and skills, the engines' programs). A refusal says so after the error
-(\`kriya-jail: writing to X was blocked: it's protected (…)\`): write elsewhere (your folder, /shared, $APP_DATA,
-/tmp), don't get around it. \`pip install --user\`, \`npm install -g\` go to ~/.packages.
+(\`kriya-jail: writing to X was blocked: it's protected (…)\`): write elsewhere (your folder, ${sharedPath}, $APP_DATA,
+${tmpPath}), don't get around it. \`pip install --user\`, \`npm install -g\` go to ~/.packages.
 
 GitHub works through Kriya: \`git push\`/\`fetch\` and \`gh\` (pull requests, issues, releases, \`gh api\`) both use the
 founder's sign-in from Settings → Accounts → GitHub, and you never see the token (\`gh auth token\`, \`gh auth login\` and
@@ -210,6 +213,8 @@ logged-in browser (no credentials in the tool); verbs that change data need \`re
 
 /** The canvas in full: the bridge API, versions, framing, Review mode, Point & say (reference/canvas.md). */
 function canvasReference() {
+  const sharedPath = config.sharedDir || paths.shared || '/shared';
+  const tmpPath = os.tmpdir();
   return `## The canvas in detail
 
 - \`canvas_show\`: a page you write (\`html\` or \`markdown\`), a \`file\` (image, PDF, HTML, or Markdown \`.md\`/\`.markdown\`,
@@ -219,15 +224,15 @@ function canvasReference() {
   trackers/backlogs or persistent dashboards; \`"undecided"\` when unsure. If omitted, Kriya auto-classifies from
   kind/title/source. Once the user changes an item's tag in the panel, their choice is sticky across future versions.
 - **A tool or a page?** An app the user will keep using (a CRM, a tracker: its own data they come back to) is a
-  Kriya tool: \`${paths.userTools}/<slug>/\` with \`manifest.json\` (\`"app":{"start":"start.sh"}\`), its data in its
+  Kriya tool: \`${paths.userTools}/<slug>/\` with \`manifest.json\` (\`"app":{"start":"start.mjs"}\` or \`"start.sh"\`), its data in its
   \`state/\`, then \`reload_tools\` and \`canvas_open_tool({tool})\` (reference/making-tools.md, the canvas-app
   skill). A one-off view (a report, a chart, a preview, a mock-up) is a canvas page. Not sure: ask once,
   "Do you want this as a tool you'll keep using, or a one-time page?"
-- **An app with a backend** (the canvas-app skill has the full recipe): a folder with \`index.html\` and a \`start.sh\`
-  that starts its server on \`$PORT\` (127.0.0.1). **Write-sandbox rule**: treat the app's version folder as read-only
+- **An app with a backend** (the canvas-app skill has the full recipe): a folder with \`index.html\` and a \`start.mjs\`
+  (cross-OS Node, preferred) or \`start.sh\` that starts its server on \`$PORT\` (127.0.0.1). **Write-sandbox rule**: treat the app's version folder as read-only
   (it is a versioned snapshot replaced on every new version and protected by the sandbox) — write all persistent data,
-  databases, and state to \`$APP_DATA\` (the item's own writable folder, kept across versions) or \`/shared/<app>/\`,
-  and temporary files to \`/tmp\`. The page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
+  databases, and state to \`$APP_DATA\` (the item's own writable folder, kept across versions) or \`${sharedPath}/<app>/\`,
+  and temporary files to \`${tmpPath}\`. The page fetches with relative paths (\`fetch('api/items')\`). canvas_show starts
   it, serves it through the canvas proxy and checks it: \`app.ok\`, else \`app.error\` and \`app.log\` (its last
   lines; the canvas shows a diagnostic error page with the scrubbed log tail instead of a blank page). Then \`canvas_check({item_id})\` shows you the page as
   the user sees it (text, blank or not, script errors, failed requests, a screenshot). Never show your own server as
@@ -351,7 +356,7 @@ Whenever there's something to look at (a design, a draft, a report, a plan, a co
 canvas instead of pasting it into the chat:
 
 - \`canvas_show\`: \`html\`/\`markdown\`, \`file\`, \`folder\` (\`index.html\`) or \`url\`; \`item_id\` for a new version;
-  \`lifecycle\`: \`temporary\`|\`permanent\`|\`undecided\`. **Backend**: \`start.sh\` on \`$PORT\`, data in \`$APP_DATA\` or \`/shared/<app>/\`, relative fetches,
+  \`lifecycle\`: \`temporary\`|\`permanent\`|\`undecided\`. **Backend**: \`start.mjs\` (or \`start.sh\`) on \`$PORT\`, data in \`$APP_DATA\` or \`${config.sharedDir || paths.shared || '/shared'}/<app>/\`, relative fetches,
   \`canvas_check\` before done (never localhost URLs). **New app/tool**: run \`app_wizard({title, description})\` first
   (canvas-app skill). \`canvas_open_tool\` / \`canvas_set_state\` / \`canvas_get_state\`: a tool's app. Details:
   reference/canvas.md.

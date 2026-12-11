@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { REPO } from './config.ts';
-import { asSessionUser } from './safeenv.ts';
+import { killTree } from './killtree.ts';
+import { defaultSystemPath, findOnPath } from './runtime.ts';
+import { asSessionUser, onPath } from './safeenv.ts';
 
 // Settings → Accounts → GitHub: what the assistant and its workers build can be pushed to GitHub without pasting a
 // token into Secrets (docs/kriya-one/GITHUB.md). GH1 (0.4.17-dev.5) signed in with a GitHub App of Kriya's; GH2
@@ -170,16 +172,33 @@ function rootOwnedChain(file: string): boolean {
 }
 
 /**
- * The gh the server runs: KRIYA_GH_BIN (tests), else the system's. With the server and the sessions split (the
- * container), only a gh that root installed and no one else can change: one the agent could swap would run as the
- * server and see the sign-in.
+ * The gh the server runs: KRIYA_GH_BIN (tests), else the system's (POSIX + Windows GitHub CLI paths, X14).
+ * With the server and the sessions split (the container), only a gh that root installed and no one else can change:
+ * one the agent could swap would run as the server and see the sign-in.
  */
-export function ghBin(): string | null {
-  const wanted = process.env.KRIYA_GH_BIN || '';
-  if (wanted) return path.isAbsolute(wanted) && (!splitUser() || rootOwnedChain(wanted)) ? wanted : null;
+export function ghBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  const wanted = env.KRIYA_GH_BIN || '';
+  if (wanted) return (platform === 'win32' ? path.win32.isAbsolute(wanted) : path.isAbsolute(wanted)) && (platform === 'win32' || !splitUser() || rootOwnedChain(wanted)) ? wanted : null;
+  if (platform === 'win32') {
+    const pf = env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const local = env.LOCALAPPDATA || '';
+    const winCands = [
+      path.win32.join(pf, 'GitHub CLI', 'gh.exe'),
+      path.win32.join(pf86, 'GitHub CLI', 'gh.exe'),
+      ...(local ? [path.win32.join(local, 'Programs', 'GitHub CLI', 'gh.exe')] : []),
+    ];
+    for (const c of winCands) if (exists(c)) return c;
+    const found = findOnPath('gh.exe', env.PATH || env.Path, 'win32', exists) || findOnPath('gh', env.PATH || env.Path, 'win32', exists);
+    return found || null;
+  }
   for (const d of GH_DIRS) {
     const f = path.join(d, 'gh');
-    if (fs.existsSync(f) && (!splitUser() || rootOwnedChain(f))) return f;
+    if (exists(f) && (!splitUser() || rootOwnedChain(f))) return f;
   }
   return null;
 }
@@ -191,15 +210,29 @@ function ghDir(make = false): string {
   if (!d) throw new GithubError('GitHub sign-in isn’t ready yet (no private folder)', 503);
   if (make) {
     fs.mkdirSync(d, { recursive: true, mode: 0o700 });
-    fs.chmodSync(d, 0o700);
+    if (process.platform !== 'win32') fs.chmodSync(d, 0o700);
   }
   return d;
 }
 /** Where the Developer terminal's gh keeps its sign-in: the agent user's home (devterm.ts runs it with HOME). */
-const terminalHome = () => process.env.KRIYA_TERMINAL_HOME || process.env.HOME || os.homedir();
+const terminalHome = () => process.env.KRIYA_TERMINAL_HOME || (process.platform === 'win32' ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || os.homedir();
 
-/** gh's environment: exactly this, nothing of the server's (no GH_TOKEN, no proxy or CA overrides, no editor). */
-function ghEnv(home: string, configDir: string | null): Record<string, string> {
+/** gh's environment: cross-OS, minimal (no GH_TOKEN, no proxy or CA overrides, no editor). */
+export function ghEnv(home: string, configDir: string | null, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  if (platform === 'win32') {
+    return {
+      PATH: defaultSystemPath('win32', env),
+      HOME: home,
+      USERPROFILE: home,
+      ...(configDir ? { GH_CONFIG_DIR: configDir, APPDATA: configDir } : {}),
+      GH_NO_UPDATE_NOTIFIER: '1',
+      GH_SPINNER_DISABLED: '1',
+      GH_BROWSER: '',
+      BROWSER: '',
+      GH_EDITOR: '',
+      GH_PAGER: '',
+    };
+  }
   return {
     PATH: SYSTEM_PATH,
     HOME: home,
@@ -223,7 +256,7 @@ function gh(args: string[], o: { home: string; configDir: string | null; input?:
   // its files are that user's (0600); never the other way round (the server's private folder is never given to it).
   const run = o.sessionUser ? asSessionUser(bin, args, ghEnv(o.home, o.configDir)) : { file: bin, args, env: ghEnv(o.home, o.configDir) };
   return new Promise((resolve) => {
-    const c = execFile(run.file, run.args, { env: run.env, cwd: fs.existsSync(o.configDir ?? o.home) ? (o.configDir ?? o.home) : '/', timeout: o.timeoutMs ?? 30_000, maxBuffer: 1024 * 1024 }, (err, out, e) => {
+    const c = execFile(run.file, run.args, { env: run.env, cwd: fs.existsSync(o.configDir ?? o.home) ? (o.configDir ?? o.home) : os.tmpdir(), timeout: o.timeoutMs ?? 30_000, maxBuffer: 1024 * 1024, windowsHide: true }, (err, out, e) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0;
       resolve({ code, out: String(out), err: String(e) });
     });
@@ -269,8 +302,12 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
   if (!bin) throw new GithubError(NO_GH, 503);
   const dir = ghDir(true);
   const args = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web', '--insecure-storage', ...(o.workflow ? ['--scopes', 'workflow'] : [])];
-  // On a private pseudo-terminal, as the server (no sudo, no jail): gh sees a terminal as when a person runs it.
-  const child = spawn('python3', ['-I', path.join(REPO, 'bin', 'kriya-devterm-pty'), '--', bin, ...args], { env: { ...ghEnv(dir, dir), KRIYA_DEVTERM_SIZE: '120 40' }, cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  // X14: On POSIX with python3, use the private PTY helper; on Windows (or POSIX without python3), spawn gh directly.
+  const usePty = process.platform !== 'win32' && !!onPath('python3');
+  const sendInput = (text: string) => (usePty ? frame(text) : text);
+  const child = usePty
+    ? spawn('python3', ['-I', path.join(REPO, 'bin', 'kriya-devterm-pty'), '--', bin, ...args], { env: { ...ghEnv(dir, dir), KRIYA_DEVTERM_SIZE: '120 40' }, cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], detached: true, windowsHide: true })
+    : spawn(bin, args, { env: ghEnv(dir, dir), cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
   const my = ++gen;
   let out = '';
   let entered = false;
@@ -291,18 +328,18 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
       const chunk = d.toString('utf8');
       // gh's prompts ask the terminal where the cursor is (ESC[6n) and wait for the answer: a terminal's own reply.
       const asks = (tail + chunk).split('\x1b[6n').length - 1;
-      for (let i = 0; i < asks; i++) child.stdin?.write(frame('\x1b[1;1R'));
+      for (let i = 0; i < asks; i++) child.stdin?.write(sendInput('\x1b[1;1R'));
       tail = asks ? '' : (tail + chunk).slice(-3);
       out = (out + chunk).slice(-16_384);
       const p = parseGhLogin(out);
       if (p.askGit && !answeredGit && !p.code) {
         answeredGit = true;
-        child.stdin?.write(frame('n'));
-        setTimeout(() => child.stdin?.write(frame('\r')), 50).unref?.();
+        child.stdin?.write(sendInput('n'));
+        setTimeout(() => child.stdin?.write(sendInput('\r')), 50).unref?.();
       }
       if (p.pressEnter && !entered) {
         entered = true;
-        child.stdin?.write(frame('\r'));
+        child.stdin?.write(sendInput('\r'));
       }
       if (p.code && !settled && gen === my) {
         settled = true;
@@ -342,11 +379,11 @@ async function startGh(o: { workflow?: boolean }): Promise<AccountView> {
 }
 
 function kill(child: ChildProcess) {
-  // The pty helper hangs gh up (SIGHUP) when it gets SIGTERM; the group too, in case it is gone already.
-  try {
-    if (child.pid) process.kill(-child.pid, 'SIGTERM');
-  } catch {
-    child.kill('SIGTERM');
+  // X3: cross-OS process tree termination (taskkill /T /F on Windows, process group SIGTERM on POSIX).
+  if (!killTree(child.pid, 'SIGTERM')) {
+    try {
+      child.kill('SIGTERM');
+    } catch {}
   }
 }
 
@@ -398,15 +435,20 @@ export async function probeTerminal(force = false): Promise<{ login: string } | 
   terminalAt = Date.now();
   terminalSeen = null;
   try {
-    const f = path.join(terminalHome(), '.config', 'gh', 'hosts.yml');
+    const winHosts = process.platform === 'win32' && process.env.APPDATA ? path.join(process.env.APPDATA, 'GitHub CLI', 'hosts.yml') : '';
+    const f = winHosts && fs.existsSync(winHosts) ? winHosts : path.join(terminalHome(), '.config', 'gh', 'hosts.yml');
     let t = '';
-    if (splitUser()) {
+    if (splitUser() && process.platform !== 'win32') {
       // The terminal's user's own file, in a folder that user writes (GH2 review, dev.7): read AS that user, with a time
       // and size limit, never by this server itself (it reads anything: a FIFO there would hang it, /dev/zero fill it).
       t = await new Promise<string>((res) => {
         const r = asSessionUser('/bin/cat', ['--', f], { PATH: SYSTEM_PATH });
-        execFile(r.file, r.args, { env: r.env, timeout: 5_000, maxBuffer: 256 * 1024 }, (err, out) => res(err ? '' : String(out)));
+        execFile(r.file, r.args, { env: r.env, timeout: 5_000, maxBuffer: 256 * 1024, windowsHide: true }, (err, out) => res(err ? '' : String(out)));
       });
+    } else if (process.platform === 'win32') {
+      const st = fs.lstatSync(f);
+      if (!st.isFile() || st.size > 64 * 1024) return terminalSeen;
+      t = fs.readFileSync(f, 'utf8');
     } else {
       // One user (no container): our own file, but still only a plain file, opened without waiting.
       const fd = fs.openSync(f, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);

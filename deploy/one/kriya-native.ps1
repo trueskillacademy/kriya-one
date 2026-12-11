@@ -44,9 +44,10 @@ Usage: kriya-native.ps1 <command> [options]
 
 Commands:
   install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
-  start        Start a native Kriya One instance
+  start        Start a native Kriya One instance (supervised)
+  supervise    Run the lightweight foreground supervisor loop (auto-respawns on exit 75 / crash, stops on 0 / 78)
   open         Wait for /healthz and open Kriya One in a standalone app window (Chrome/Edge/Brave --app=)
-  stop         Stop a native Kriya One instance cleanly
+  stop         Stop a native Kriya One instance cleanly (graceful HTTP shutdown, taskkill fallback)
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
   logs         Show recent logs (-Follow / -f to stream)
@@ -275,17 +276,44 @@ function Get-KriyaNativeStartupVbs([string]$cmdLine) {
   "' Kriya One Native logon launcher (no admin required)`r`nCreateObject(`"WScript.Shell`").Run `"$escaped`", 0, False`r`n"
 }
 
-function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [string]$root, [string]$dataBase, [int]$portN, [string]$bindAddr) {
+function Resolve-EffectiveShares([string[]]$cliShares, [hashtable]$saved) {
+  if ($cliShares -and $cliShares.Count -gt 0) { return $cliShares }
+  if ($saved -and $saved.ContainsKey('KRIYA_ONE_SHARES') -and $saved['KRIYA_ONE_SHARES']) {
+    return @($saved['KRIYA_ONE_SHARES'].Split('|') | Where-Object { $_ -and $_.Trim() })
+  }
+  @()
+}
+
+function Invoke-GracefulShutdown([string]$bindAddr, [int]$portN, [string]$instDir) {
+  $tokenFile = Join-Path $instDir 'agent\.one\shutdown.token'
+  $headers = @{}
+  if (Test-Path -LiteralPath $tokenFile -PathType Leaf) {
+    $tok = (Get-Content -LiteralPath $tokenFile -Raw -ErrorAction SilentlyContinue)
+    if ($tok -and $tok.Trim()) { $headers['X-Kriya-Shutdown'] = $tok.Trim() }
+  }
+  try {
+    $null = Invoke-RestMethod -UseBasicParsing -Method Post -Uri "http://${bindAddr}:${portN}/api/one/shutdown" -Headers $headers -TimeoutSec 3 -ErrorAction Stop
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [string]$root, [string]$dataBase, [int]$portN, [string]$bindAddr, [string[]]$effectiveShares = @()) {
   $taskName = Get-KriyaTaskName $instName
   $vbsPath = Get-KriyaStartupVbsPath $instName
-  $entry = Join-Path $root 'scripts\native-start.mjs'
-  $stripFlags = Enable-KriyaNodeStripTypes $nodeBin
-  $stripPrefix = if ($stripFlags.Count -gt 0) { ($stripFlags -join ' ') + ' ' } else { '' }
-  $runCmd = "`"$nodeBin`" ${stripPrefix}`"$entry`" --name $instName --port $portN --bind $bindAddr --data `"$dataBase`""
-  if ($Unguarded) { $runCmd += ' --unguarded' }
-  if ($NoAgents) { $runCmd += ' --no-agents' }
-  if ($Memory) { $runCmd += " --memory $Memory" }
-  if ($TasksMax -gt 0) { $runCmd += " --tasks-max $TasksMax" }
+  $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
+  $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
+  $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
+  # L3 & L12: route logon auto-start through the lightweight supervisor loop so pidfiles are always written and exit 75 restarts cleanly.
+  $runCmd = "`"$psBin`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$selfScript`" supervise -Name $instName -Port $portN -Bind $bindAddr -Data `"$dataBase`" -AppRoot `"$root`""
+  if ($Unguarded) { $runCmd += ' -Unguarded' }
+  if ($NoAgents) { $runCmd += ' -NoAgents' }
+  if ($Memory) { $runCmd += " -Memory $Memory" }
+  if ($TasksMax -gt 0) { $runCmd += " -TasksMax $TasksMax" }
+  foreach ($s in $effectiveShares) {
+    if ($s) { $runCmd += " -Share `"$s`"" }
+  }
 
   # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED).
   $schtasksOk = $false
@@ -380,7 +408,7 @@ function Read-NativeEnvFile([string]$envFile) {
   $h
 }
 
-function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, [string]$dataBase, [string]$instDir, [int]$portN, [string]$bindAddr, [string]$winGuard) {
+function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, [string]$dataBase, [string]$instDir, [int]$portN, [string]$bindAddr, [string]$winGuard, [string[]]$effectiveShares = @()) {
   $agentDir = Join-Path $instDir 'agent'
   $sharedDir = Join-Path $instDir 'shared'
   $logsDir = Join-Path $instDir 'logs'
@@ -412,7 +440,7 @@ function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, 
     "UPA_CANVAS_PORT=$($portN + 100)"
   )
   if ($winGuard) { $lines += "KRIYA_WIN_GUARD_BIN=$winGuard" }
-  if ($Share.Count -gt 0) { $lines += "KRIYA_ONE_SHARES=$($Share -join '|')" }
+  if ($effectiveShares.Count -gt 0) { $lines += "KRIYA_ONE_SHARES=$($effectiveShares -join '|')" }
   if ($Memory) { $lines += "KRIYA_NATIVE_MEMORY_MAX=$Memory" }
   if ($TasksMax -gt 0) { $lines += "KRIYA_NATIVE_TASKS_MAX=$TasksMax" }
   if ($Unguarded) { $lines += 'KRIYA_NATIVE_GUARD=unguarded' }
@@ -501,7 +529,7 @@ function Invoke-KriyaNative {
     Write-Host (Get-KriyaNativeUsage)
     return
   }
-  if ($Command -notin @('install', 'start', 'open', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
+  if ($Command -notin @('install', 'start', 'supervise', 'open', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
     Die "unknown command '$Command' (run with -Help)"
   }
   if ($Name -cnotmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die "invalid -Name '$Name' (a-z, 0-9, -, up to 31 chars)" }
@@ -511,10 +539,12 @@ function Invoke-KriyaNative {
   $instDir = Join-Path $dataBase $Name
   $envFile = Join-Path $instDir 'kriya-one.env'
   $pidFile = Join-Path $instDir 'kriya-native.pid'
+  $supPidFile = Join-Path $instDir 'kriya-supervisor.pid'
   $logFile = Join-Path $instDir 'logs\server.log'
   $errLogFile = Join-Path $instDir 'logs\server.err.log'
 
   $saved = Read-NativeEnvFile $envFile
+  $effectiveShares = Resolve-EffectiveShares $Share $saved
   $root = Resolve-KriyaAppRoot $(if ($AppRoot) { $AppRoot } elseif ($saved.ContainsKey('KRIYA_APP_ROOT')) { $saved['KRIYA_APP_ROOT'] } else { '' })
   if (-not $PSBoundParameters.ContainsKey('Port') -and $saved.ContainsKey('KRIYA_ONE_PORT')) { $Port = [int]$saved['KRIYA_ONE_PORT'] }
   if (-not $PSBoundParameters.ContainsKey('Bind') -and $saved.ContainsKey('KRIYA_ONE_BIND')) { $Bind = $saved['KRIYA_ONE_BIND'] }
@@ -531,6 +561,52 @@ function Invoke-KriyaNative {
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
+    'supervise' {
+      # L3 & L12: lightweight foreground supervisor loop used by both `start` and logon auto-start.
+      # Writes pidfiles consistently, respawns on exit 75 (requested restart) or unexpected crash with backoff,
+      # and stops cleanly on exit 0 or exit 78 (duplicate instance / EADDRINUSE).
+      if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
+      $nodeBin = Ensure-KriyaNodeBin $root $dataBase
+      $logsDir = Split-Path -Parent $logFile
+      if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
+      foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
+      $stripFlags = Enable-KriyaNodeStripTypes $nodeBin
+      if ($winGuard) { $env:KRIYA_WIN_GUARD_BIN = $winGuard }
+      $env:KRIYA_WIN_SUPERVISED = '1'
+
+      [IO.File]::WriteAllText($supPidFile, "$PID`r`n", [Text.UTF8Encoding]::new($false))
+      $entry = Join-Path $root 'scripts\native-start.mjs'
+      $nodeArgs = @($stripFlags + @($entry, '--name', $Name, '--port', "$Port", '--bind', $Bind, '--data', $dataBase))
+      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $nodeArgs += '--unguarded' }
+      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $nodeArgs += '--no-agents' }
+      if ($Memory) { $nodeArgs += @('--memory', $Memory) }
+      if ($TasksMax -gt 0) { $nodeArgs += @('--tasks-max', "$TasksMax") }
+      foreach ($s in $effectiveShares) { $nodeArgs += @('--share', $s) }
+
+      $backoffSec = 2
+      try {
+        while ($true) {
+          $startedAt = Get-Date
+          $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
+          [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
+          $proc.WaitForExit()
+          $code = $proc.ExitCode
+          if ($code -eq 0 -or $code -eq 78) { break }
+          if ($code -eq 75) {
+            $backoffSec = 2
+            Start-Sleep -Milliseconds 300
+            continue
+          }
+          if (((Get-Date) - $startedAt).TotalSeconds -ge 60) { $backoffSec = 2 }
+          Start-Sleep -Seconds $backoffSec
+          $backoffSec = [Math]::Min(10, $backoffSec * 2)
+        }
+      } finally {
+        if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $supPidFile) { Remove-Item -LiteralPath $supPidFile -Force -ErrorAction SilentlyContinue }
+      }
+    }
+
     'start' {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
@@ -541,47 +617,61 @@ function Invoke-KriyaNative {
       }
       $logsDir = Split-Path -Parent $logFile
       if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
-      foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
-      $stripFlags = Enable-KriyaNodeStripTypes $nodeBin
-      if ($winGuard) { $env:KRIYA_WIN_GUARD_BIN = $winGuard }
 
-      $entry = Join-Path $root 'scripts\native-start.mjs'
-      $nodeArgs = @($stripFlags + @($entry, '--name', $Name, '--port', "$Port", '--bind', $Bind, '--data', $dataBase))
-      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $nodeArgs += '--unguarded' }
-      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $nodeArgs += '--no-agents' }
-      if ($Memory) { $nodeArgs += @('--memory', $Memory) }
-      if ($TasksMax -gt 0) { $nodeArgs += @('--tasks-max', "$TasksMax") }
-      foreach ($s in $Share) { $nodeArgs += @('--share', $s) }
+      $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
+      $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
+      $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
+      $supArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $selfScript, 'supervise', '-Name', $Name, '-Port', "$Port", '-Bind', $Bind, '-Data', $dataBase, '-AppRoot', $root)
+      if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $supArgs += '-Unguarded' }
+      if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $supArgs += '-NoAgents' }
+      if ($Memory) { $supArgs += @('-Memory', $Memory) }
+      if ($TasksMax -gt 0) { $supArgs += @('-TasksMax', "$TasksMax") }
+      foreach ($s in $effectiveShares) { $supArgs += @('-Share', $s) }
 
-      $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
-      [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
+      $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $root -WindowStyle Hidden -PassThru
+      [IO.File]::WriteAllText($supPidFile, "$($supProc.Id)`r`n", [Text.UTF8Encoding]::new($false))
 
       $hz = Wait-KriyaHealthz $Bind $Port
       if ($hz) {
         Say "Kriya One Native `"$Name`" is running: http://${Bind}:${Port} (canvas http://${Bind}:$($Port + 100))"
       } else {
-        Warn "started (pid $($proc.Id)), but http://${Bind}:${Port}/healthz did not answer yet (check logs: $logFile)"
+        Warn "started supervisor (pid $($supProc.Id)), but http://${Bind}:${Port}/healthz did not answer yet (check logs: $logFile)"
         exit 1
       }
     }
 
     'stop' {
       $proc = Get-RunningPid $pidFile
-      if ($proc) {
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-          if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
-            $null = & taskkill.exe /PID $proc.Id /T /F 2>$null
-          } else {
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-          }
-        } finally {
-          $ErrorActionPreference = $prevEap
+      $supProc = Get-RunningPid $supPidFile
+      # L4: request graceful HTTP shutdown first so state flushes and children exit cleanly before taskkill fallback.
+      $gracefulSent = Invoke-GracefulShutdown $Bind $Port $instDir
+      if ($gracefulSent) {
+        for ($i = 0; $i -lt 25; $i++) {
+          $stillServer = Get-RunningPid $pidFile
+          $stillSup = Get-RunningPid $supPidFile
+          if (-not $stillServer -and -not $stillSup) { break }
+          Start-Sleep -Milliseconds 200
         }
-        Note "stopped native process $($proc.Id)"
+      }
+      $prevEap = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        foreach ($p in @((Get-RunningPid $supPidFile), (Get-RunningPid $pidFile))) {
+          if (-not $p) { continue }
+          if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
+            $null = & taskkill.exe /PID $p.Id /T /F 2>$null
+          } else {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          }
+        }
+      } finally {
+        $ErrorActionPreference = $prevEap
+      }
+      if ($proc -or $supProc -or $gracefulSent) {
+        Note "stopped native instance $Name"
       }
       if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue }
+      if (Test-Path -LiteralPath $supPidFile) { Remove-Item -LiteralPath $supPidFile -Force -ErrorAction SilentlyContinue }
     }
 
     'restart' {
@@ -650,9 +740,9 @@ function Invoke-KriyaNative {
       if (-not $root) { Die 'cannot locate Kriya One app root (pass -AppRoot DIR)' }
       $nodeBin = Ensure-KriyaNodeBin $root $dataBase
       $null = Enable-KriyaNodeStripTypes $nodeBin
-      Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard
+      Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard $effectiveShares
       if (-not $NoAutoStart) {
-        $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind
+        $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind $effectiveShares
       }
       $Command = 'start'
       Invoke-KriyaNative

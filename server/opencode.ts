@@ -6,11 +6,12 @@ import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
-import { opencodeConfig, OpenCodeParser, renderEvents, turnOutcome, turnScript } from './opencodeproto.ts';
+import { EXIT_NO_OPENCODE, opencodeConfig, OpenCodeParser, renderEvents, runArgs, turnOutcome, turnScript } from './opencodeproto.ts';
 import { lockConfigDir } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
@@ -116,12 +117,7 @@ export class OpenCodeSession {
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
-        const cmd = turnScript({ bin: config.opencodeBin, dir: this.dir, cwd: spec.cwd, modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning });
-        sentAt = Date.now();
-        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
-        store.flush();
-        sent = true;
-        await newSession(this.tmuxName, spec.cwd, {
+        const sessionEnv: Record<string, string> = {
           // The same environment as a Claude worker (safeenv.ts), plus OpenCode's own folders and the endpoint's key.
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
@@ -134,7 +130,28 @@ export class OpenCodeSession {
           // SEC1: the engine's commands go through its shell, the command jail.
           ...jailEnv(spec),
           ...w.env,
-        }, cmd, file('env'));
+        };
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
+        store.flush();
+        sent = true;
+        const host = getSessionHost();
+        if (host.kind === 'direct') {
+          await host.startDirect(this.tmuxName, {
+            file: config.opencodeBin,
+            args: [...runArgs({ modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning }), '--', prompt],
+            cwd: spec.cwd,
+            env: sessionEnv,
+            stdoutFile: file('turn.jsonl'),
+            stderrFile: file('turn.err'),
+            exitFile: file('turn.exit'),
+            missingExitCode: EXIT_NO_OPENCODE,
+            missingMessage: 'OpenCode is not installed here: Settings → Assistant → Engines → Open source → Download OpenCode',
+          });
+        } else {
+          const cmd = turnScript({ bin: config.opencodeBin, dir: this.dir, cwd: spec.cwd, modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning });
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+        }
       }
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).

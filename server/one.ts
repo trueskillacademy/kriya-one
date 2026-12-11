@@ -20,6 +20,7 @@ import { voiceWarn } from './voicewarn.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { setThemeSource } from './brand.ts';
 import { config, isNativeRuntime, paths, type NativeVoiceConfig } from './config.ts';
+import { isContainer, isNative } from './runtime.ts';
 import * as oneHosts from './onehosts.ts';
 import * as oneNetwork from './onenetwork.ts';
 import * as oneVersion from './oneversion.ts';
@@ -149,7 +150,30 @@ let envServicesFile = '';
 let signedInHooks: (() => void)[] = [];
 // The firewall the container started with (docker/entrypoint passes what it set): Kriya One restarts to open more.
 const bootFirewall = () => ({ hostPorts: process.env.UPA_HOST_PORTS ?? 'all', dests: process.env.UPA_ALLOW_DESTS ?? '', lan: process.env.UPA_ALLOW_LAN ?? '1' });
-const inContainer = () => process.env.KRIYA_RUNTIME !== 'native' && process.env.KRIYA_ONE_CONTAINER === '1';
+const inContainer = () => isContainer();
+/** L4: per-boot loopback shutdown token written to .one/shutdown.token (0600) in native mode for graceful stop. */
+let shutdownToken = '';
+let shutdownHandler: (() => void) | null = null;
+export function registerShutdownHandler(fn: (() => void) | null): void {
+  shutdownHandler = fn;
+}
+function ensureShutdownToken(): string {
+  if (!shutdownToken) shutdownToken = crypto.randomBytes(24).toString('hex');
+  try {
+    const f = path.join(dir(), 'shutdown.token');
+    fs.mkdirSync(dir(), { recursive: true, mode: 0o700 });
+    const tmp = `${f}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, shutdownToken + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, f);
+  } catch {}
+  return shutdownToken;
+}
+function validShutdownToken(given: string): boolean {
+  if (!shutdownToken || !given) return false;
+  const a = Buffer.from(shutdownToken);
+  const b = Buffer.from(given.trim());
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 // ---------------------------------------------------------------- pure helpers (tests import these)
 
@@ -452,7 +476,8 @@ export function init() {
   applyVoice();
   captureConsoleLogs();
   // Bug 3: In Kriya Native, apply .one/one.json's saved engine + resolved CLI binaries before master starts.
-  if (isNativeRuntime()) {
+  if (isNative()) {
+    ensureShutdownToken();
     applySavedEngineToRuntime(st.engine);
   }
   // UX-SETUP1: On fresh native boot, kick off quiet, idempotent background native voice bootstrap (never blocks boot or chat).
@@ -463,10 +488,14 @@ export function init() {
   if (process.env.KRIYA_ONE_CLI !== '0') void oneCli.serve(cliRoute);
   void migrateVocab().catch((e) => console.error(`kriya-one: vocabulary: ${(e as Error).message}`));
   void applyPreset();
-  // A setup brought back (recoverMovedAside) after config.ts read the engine: start again on the one it chose, once.
+  // A setup brought back (recoverMovedAside) after config.ts read the engine: start again on the one it chose, once (L6).
   if (recovered && st.setupDone && engineRestart()) {
-    if (isNativeRuntime()) {
+    if (isNative()) {
       applySavedEngineToRuntime(st.engine);
+      if (engineRestart()) {
+        console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
+        restartSelf('onto the recovered setup engine');
+      }
     } else if (inContainer()) {
       console.log(`kriya-one: the setup brought back runs on ${engines.LABEL[chosenEngine().id]}: restarting onto it`);
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 1500).unref();
@@ -1707,23 +1736,25 @@ export function readBackendLogs(opts: {
 
 // ---------------------------------------------------------------- restarts, and the settings Kriya changes itself
 
-export type RestartMode = 'container' | 'launchd' | 'systemd' | 'respawn';
+export type RestartMode = 'container' | 'launchd' | 'systemd' | 'supervisor' | 'respawn';
 
 /**
  * How this process should restart itself cleanly:
  * - container: SIGTERM / exit 0 (Docker restart policy brings it back)
  * - launchd: exit 75 (macOS KeepAlive { SuccessfulExit: false } brings it back)
  * - systemd: exit 75 (Linux Restart=on-failure brings it back)
- * - respawn: detached self-respawn after closing sockets (Windows / unsupervised native)
+ * - supervisor: exit 75 (Windows PowerShell supervisor loop brings it back)
+ * - respawn: detached self-respawn after closing sockets (unsupervised native)
  */
 export function detectRestartMode(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   ppid: number = process.ppid,
 ): RestartMode {
-  if (env.KRIYA_ONE_CONTAINER === '1' && env.KRIYA_RUNTIME !== 'native') return 'container';
+  if (isContainer(env)) return 'container';
   if (platform === 'linux' && env.INVOCATION_ID) return 'systemd';
   if (platform === 'darwin' && ((env.XPC_SERVICE_NAME && env.XPC_SERVICE_NAME.startsWith('in.getkriya.one.')) || ppid === 1)) return 'launchd';
+  if (env.KRIYA_WIN_SUPERVISED === '1') return 'supervisor';
   return 'respawn';
 }
 
@@ -1773,7 +1804,7 @@ export function restartSelf(why: string) {
     }
     if (mode === 'container') {
       process.kill(process.pid, 'SIGTERM');
-    } else if (mode === 'launchd' || mode === 'systemd') {
+    } else if (mode === 'launchd' || mode === 'systemd' || mode === 'supervisor') {
       process.exit(75);
     } else {
       respawnDetachedSelf();
@@ -1998,7 +2029,21 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 
     // No sign-in (kriya-one open, the installer's wait): also whether an app was installed from this machine's browser, and
     // its name, for the desktop shortcut's launcher (appinstall.ts; deploy/one/install.sh shortcut_launcher).
-    if (p === '/api/one/status') return ctx.json(res, 200, { mode: 'one', ...(isNativeRuntime() ? { runtime: 'native' } : {}), pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
+    if (p === '/api/one/status') return ctx.json(res, 200, { mode: 'one', ...(isNative() ? { runtime: 'native' } : {}), pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
+    // L4: Loopback-only graceful shutdown endpoint for native supervisors/stop scripts (authenticated via per-boot 0600 token).
+    if (p === '/api/one/shutdown' && method === 'POST') {
+      if (!isNative()) return ctx.json(res, 404, { error: 'not available' }), true;
+      const remote = req.socket.remoteAddress ?? '';
+      const isLocal = remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+      const given = String(req.headers['x-kriya-shutdown'] ?? '');
+      if (!isLocal || !validShutdownToken(given)) return ctx.json(res, 403, { error: 'forbidden' }), true;
+      ctx.json(res, 200, { ok: true, shuttingDown: true });
+      setTimeout(() => {
+        if (shutdownHandler) shutdownHandler();
+        else process.exit(0);
+      }, 150).unref();
+      return true;
+    }
     // Every change comes from the setup page itself (its panel token), never from a canvas page with the cookie.
     // A token the server doesn't know any more (it restarted, or the page is older than a day): code 'panel-token',
     // and the page loads itself again for a new one (web/one/core.js api).

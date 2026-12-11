@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import type http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { openaiBase } from './asrclient.ts';
+import { seedClaudeOnboarding } from './claudeseed.ts';
 import { CodexParser, configToml } from './codexproto.ts';
 import { config, paths } from './config.ts';
 import * as engineInstall from './engineinstall.ts';
@@ -11,6 +13,7 @@ import * as svc from './oneservices.ts';
 import { KEY_ENV, OPENCODE_ENV, OPENCODE_NPM, OPENCODE_SIZE, OPENCODE_VERSION, OpenCodeParser, opencodeConfig, REASONING, runArgs } from './opencodeproto.ts';
 import * as piProto from './piproto.ts';
 import * as qwenProto from './qwenproto.ts';
+import { defaultSystemPath } from './runtime.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 
 // Kriya One EN1: open-source engines = a harness × a model endpoint (Settings → Assistant → Engines → Open source).
@@ -463,14 +466,15 @@ export const GORTEX_LINE = 'The `code-graph` MCP server (gortex) indexes the rep
 
 const TEST_PROMPT = 'Reply with the single word: ready';
 
-function run(file: string, args: string[], env: Record<string, string>, cwd: string, ms: number): Promise<{ code: number | null; out: string; err: string }> {
+function run(file: string, args: string[], env: Record<string, string>, cwd: string, ms: number, stdinText?: string): Promise<{ code: number | null; out: string; err: string }> {
   const c = asSessionUser(file, args, env);
   return new Promise((resolve) => {
-    const p = spawn(c.file, c.args, { env: c.env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(c.file, c.args, { env: c.env, cwd, stdio: [stdinText !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    if (stdinText !== undefined) p.stdin?.end(stdinText);
     let out = '';
     let err = '';
-    p.stdout.on('data', (d) => (out += d).length > 4_000_000 && p.kill('SIGKILL'));
-    p.stderr.on('data', (d) => (err = (err + d).slice(-20_000)));
+    p.stdout?.on('data', (d) => (out += d).length > 4_000_000 && p.kill('SIGKILL'));
+    p.stderr?.on('data', (d) => (err = (err + d).slice(-20_000)));
     const t = setTimeout(() => p.kill('SIGKILL'), ms);
     p.on('error', (e) => (clearTimeout(t), resolve({ code: 127, out, err: e.message })));
     p.on('close', (code) => (clearTimeout(t), resolve({ code, out, err })));
@@ -483,9 +487,10 @@ async function removeTree(d: string) {
     fs.rmSync(d, { recursive: true, force: true });
     return;
   } catch {}
-  const c = asSessionUser('rm', ['-rf', '--', d], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  if (process.platform === 'win32') return;
+  const c = asSessionUser('rm', ['-rf', '--', d], { PATH: defaultSystemPath() });
   await new Promise<void>((resolve) => {
-    const p = spawn(c.file, c.args, { env: c.env, stdio: 'ignore' });
+    const p = spawn(c.file, c.args, { env: c.env, stdio: 'ignore', windowsHide: true });
     p.on('error', () => resolve());
     p.on('close', () => resolve());
   });
@@ -525,11 +530,13 @@ export async function testEngine(id: string): Promise<OssEngine['test']> {
     const r = runtime(id);
     const dir = await testDir(id);
     const cwd = path.join(dir, 'work');
-    const env: Record<string, string> = { ...scrubbedEnv(), HOME: process.env.HOME || '/tmp', ...harnessEnv(id, dir) };
+    const env: Record<string, string> = { ...scrubbedEnv(), HOME: process.env.HOME || process.env.USERPROFILE || os.tmpdir(), ...harnessEnv(id, dir) };
     let res: NonNullable<OssEngine['test']>;
     if (e.harness === 'claude') {
       const cd = env.CLAUDE_CONFIG_DIR!;
-      const o = await run('bash', ['-c', `${seedScript(cd, cwd)}exec "$0" -p "$1" --output-format json --model "$2" --effort "$3"`, config.claudeBin, TEST_PROMPT, r.modelId, e.effort ?? 'medium'], env, cwd, 240_000);
+      const o = process.platform === 'win32'
+        ? (seedClaudeOnboarding([cwd], { configDir: cd, theme: 'dark' }), await run(config.claudeBin, ['-p', TEST_PROMPT, '--output-format', 'json', '--model', r.modelId, '--effort', e.effort ?? 'medium'], env, cwd, 240_000))
+        : await run('bash', ['-c', `${seedScript(cd, cwd)}exec "$0" -p "$1" --output-format json --model "$2" --effort "$3"`, config.claudeBin, TEST_PROMPT, r.modelId, e.effort ?? 'medium'], env, cwd, 240_000);
       let j: any = null;
       try {
         j = JSON.parse(o.out.slice(o.out.indexOf('{')));
@@ -577,9 +584,7 @@ async function testHeadless(e: OssEngine, dir: string, env: Record<string, strin
   const h = e.harness as 'pi' | 'qwen';
   const a = ADAPTERS[h];
   const w = a.prepare(dir, null, e.id, null);
-  const prompt = path.join(dir, 'prompt.txt');
-  fs.writeFileSync(prompt, TEST_PROMPT, { mode: 0o644 });
-  const o = await run('bash', ['-c', `exec "$0" "$@" < ${JSON.stringify(prompt)}`, a.bin(), ...w.args], { ...env, ...(h === 'qwen' ? { OPENAI_API_KEY: env.OPENAI_API_KEY ?? env[KEY_ENV] ?? 'none' } : {}) }, cwd, 240_000);
+  const o = await run(a.bin(), w.args, { ...env, ...(h === 'qwen' ? { OPENAI_API_KEY: env.OPENAI_API_KEY ?? env[KEY_ENV] ?? 'none' } : {}) }, cwd, 240_000, TEST_PROMPT);
   const p = a.parser();
   for (const l of o.out.split('\n')) p.feed(l);
   const ok = o.code === 0 && !p.failed && !!p.lastText;

@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { trustedOwner } from './ownfile.ts';
+import { isContainer, isNative, resolveRuntime, type KriyaRuntime } from './runtime.ts';
 
 // Paths and settings. Everything the assistant keeps lives under UPA_HOME (or KRIYA_AGENT_ROOT in native mode); the
 // repo / KRIYA_APP_ROOT holds code and first-party tools.
 
-export type KriyaRuntime = 'container' | 'native';
+export type { KriyaRuntime };
+export { isContainer, isNative, resolveRuntime };
 
 export type NativeVoiceBackendPref = 'auto' | 'onnx' | 'audiocpp';
 
@@ -39,12 +41,7 @@ export function resolveVoiceEngineDir(
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Explicit runtime mode: 'native' (zero-Docker host execution) or 'container' (default, existing Docker/Colima path). */
-export function resolveRuntime(env: NodeJS.ProcessEnv = process.env): KriyaRuntime {
-  return env.KRIYA_RUNTIME === 'native' ? 'native' : 'container';
-}
-
-export const isNativeRuntime = (env: NodeJS.ProcessEnv = process.env): boolean => resolveRuntime(env) === 'native';
+export const isNativeRuntime = (env: NodeJS.ProcessEnv = process.env): boolean => isNative(env);
 
 /**
  * Parameterized runtime roots (D13): zero hardcoded /agent, /opt/upa or /shared in native mode while keeping container
@@ -65,7 +62,7 @@ export function resolveRuntimePaths(
     ? norm(env.KRIYA_APP_ROOT)
     : runtime === 'native'
       ? REPO
-      : env.KRIYA_ONE_CONTAINER === '1'
+      : isContainer(env)
         ? '/opt/upa'
         : REPO;
   const agentRoot = env.UPA_HOME
@@ -193,7 +190,12 @@ export const config = {
   // Which builtin tools (repo tools/) load: 'all' or a list of slugs. Tools in UPA_HOME/tools always load.
   tools: !process.env.UPA_TOOLS || process.env.UPA_TOOLS.trim() === 'all' ? ('all' as const) : list(process.env.UPA_TOOLS, ','),
   // Folders the master may work in besides UPA_HOME (colon-separated on POSIX, semicolon-separated on Windows).
-  addDirs: process.env.UPA_ADD_DIRS !== undefined ? splitPathList(process.env.UPA_ADD_DIRS).map((p) => path.resolve(p)) : [os.homedir()],
+  // L14: in native mode, scope to the instance's own folders (agent root + shared folder), never the entire $HOME.
+  addDirs: process.env.UPA_ADD_DIRS !== undefined
+    ? splitPathList(process.env.UPA_ADD_DIRS).map((p) => path.resolve(p))
+    : RUNTIME_PATHS.runtime === 'native'
+      ? [RUNTIME_PATHS.agentRoot, ...(RUNTIME_PATHS.sharedRoot ? [RUNTIME_PATHS.sharedRoot] : [])]
+      : [os.homedir()],
   // Names of server environment variables passed on to every tool's MCP server.
   toolEnv: list(process.env.UPA_TOOL_ENV, ','),
   masterModel: (engine?.id === 'claude' && engine.model) || (process.env.UPA_MASTER_MODEL ?? 'claude-opus-5-5'),
@@ -278,6 +280,7 @@ export const paths = {
   logs: path.join(HOME, 'state', 'logs'),
   session: (name: string) => path.join(HOME, 'state', 'sessions', name),
   hook: path.join(APP_ROOT, 'bin', 'upa-hook'),
+  hookMjs: path.join(APP_ROOT, 'bin', 'upa-hook.mjs'),
   guardHook: path.join(APP_ROOT, 'bin', 'upa-guard-hook.mjs'),
   nativeShell: path.join(APP_ROOT, 'bin', 'kriya-native-shell.mjs'),
   // JAIL2: the upa MCP server over stdio for Antigravity (its token from the environment, not a file).

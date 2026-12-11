@@ -12,6 +12,7 @@ import { wrapUntrusted } from './untrusted.ts';
 import { atomicWrite, newId, store, type InboxItem, type Worker } from './store.ts';
 import * as triggers from './autotriggers.ts';
 import { workerDefaultTools } from './tools.ts';
+import { wallClock } from './wallclock.ts';
 import * as workers from './workers.ts';
 
 // Automations (docs/AUTOMATIONS.md): trigger → optional condition → job → output on the canvas + a note in the inbox.
@@ -922,11 +923,18 @@ export function startAutomations() {
   void tick();
   timer = setInterval(() => void tick().catch((e) => console.error('automations:', e)), TICK_MS);
   timer.unref();
+  // X9: laptop sleep/wake clock jumps immediately re-evaluate due/missed schedules.
+  wakeUnsub?.();
+  wakeUnsub = wallClock.onWake(() => void tick().catch((e) => console.error('automations (wake):', e)));
 }
+
+let wakeUnsub: (() => void) | null = null;
 
 export function stopAutomations() {
   if (timer) clearInterval(timer);
   timer = null;
+  wakeUnsub?.();
+  wakeUnsub = null;
 }
 
 // ---------------------------------------------------------------- HTTP: the panel
@@ -947,10 +955,11 @@ export async function panelRoute(req: http.IncomingMessage, res: http.ServerResp
 // ---------------------------------------------------------------- the master's CLAUDE.md
 
 export function automationsSection(): string {
+  const shared = config.sharedDir || paths.shared || '/shared';
   return `## Automations
 
 \`automation_create\` makes things happen by themselves: a trigger (a schedule in plain words in the user's time zone,
-${userTz()}; a file landing in /shared; a webhook; task-board events; a web page changing; an email rule; by hand, a
+${userTz()}; a file landing in ${shared}; a webhook; task-board events; a web page changing; an email rule; by hand, a
 clicker button or a spoken phrase) → optional condition → a worker job → its canvas item + \`[automation <name> ·
 done/failed]\` in your inbox (tell the user briefly when it matters; don't redo the work). If the user's message is
 exactly one of an automation's phrases, it has already started: just confirm. Calendar triggers don't exist yet: say
@@ -961,11 +970,12 @@ so. automation_list / update / pause / resume / run_now / delete / history. Deta
 
 /** The whole how-to (reference/automations.md). */
 export function automationsReference(): string {
+  const shared = config.sharedDir || paths.shared || '/shared';
   return `## Automations
 
 The user can have things happen by themselves: \`automation_create\` makes an automation = trigger → optional
 condition → job → output on the canvas + a note in your inbox. Triggers: a schedule (\`when\`: plain words like "every
-weekday 10:00" or cron; the user's time zone, ${userTz()}, unless they name one), a file landing in a /shared folder
+weekday 10:00" or cron; the user's time zone, ${userTz()}, unless they name one), a file landing in ${shared}
 (glob), a webhook (the user gets the URL and secret from ${config.mode === 'one' ? 'Kriya One settings → Automations' : "the launchpad's Automations view"}), task-board events (a card
 assigned / moved to a column / overdue), a web page changing (selector or text, with a % threshold: "tell me if gold
 moves more than 1%"; \`task: null\` makes it a notification without a job), an email rule (opt-in, IMAP), or by hand.

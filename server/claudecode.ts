@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import os from 'node:os';
+import { defaultSystemPath } from './runtime.ts';
 import { asSessionUser } from './safeenv.ts';
 
 // The Claude Code version Kriya is built and tested against (item 82). The ONE place it is set: the agent image's
@@ -34,8 +36,8 @@ export async function installedVersion(bin = 'claude', now = Date.now()): Promis
   if (cached && cached.bin === bin && now - cached.at < 3600_000) return cached.version;
   const version = await new Promise<string | null>((resolve) =>
     // SEC-PATH: as the session user (Claude Code is theirs: in the container, in their own ~/.npm-global).
-    ((c) => execFile(c.file, c.args, { timeout: 10_000, env: c.env }, (err, stdout) => resolve(err ? null : parseVersion(stdout))))(
-      asSessionUser(bin, ['--version'], { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', DISABLE_AUTOUPDATER: '1' }),
+    ((c) => execFile(c.file, c.args, { timeout: 10_000, env: c.env, windowsHide: true }, (err, stdout) => resolve(err ? null : parseVersion(stdout))))(
+      asSessionUser(bin, ['--version'], { PATH: defaultSystemPath(), HOME: process.env.HOME ?? process.env.USERPROFILE ?? os.tmpdir(), DISABLE_AUTOUPDATER: '1' }),
     ),
   );
   cached = { bin, at: now, version };

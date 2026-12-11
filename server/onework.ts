@@ -1,6 +1,7 @@
 import { setupChanged } from './setupevents.ts';
 import crypto from 'node:crypto';
 import { config } from './config.ts';
+import { isNative } from './runtime.ts';
 import { WorkError } from './localwork.ts';
 import { enqueue } from './inbox.ts';
 import { readOwn, writeOwn } from './one.ts';
@@ -96,7 +97,7 @@ function due(raw: unknown): string | null {
 /** Shared folder paths: "Inbox/x.pdf" resolves under config.sharedDir (natively) or /shared (container). */
 function links(raw: unknown): string[] {
   if (raw === undefined || raw === null) return [];
-  const base = (config.runtime === 'native' && config.sharedDir ? config.sharedDir : '/shared').replace(/\/+$/, '');
+  const base = (isNative() && config.sharedDir ? config.sharedDir : '/shared').replace(/\/+$/, '');
   const list = Array.isArray(raw) ? raw : String(raw).split(/\n/);
   const out = list.map((x) => String(x ?? '').trim()).filter(Boolean).map((x) => {
     const p = (x.startsWith(`${base}/`) || x === base ? x : `${base}/${x.replace(/^\/+/, '')}`).replace(/\/+/g, '/');

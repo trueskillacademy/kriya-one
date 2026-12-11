@@ -311,11 +311,53 @@ export function extractTar(tar: Buffer, destDir: string, opts: ExtractTarOptions
       if (resolvedLink !== resolvedRoot && !resolvedLink.startsWith(resolvedRoot + path.sep)) continue;
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.rmSync(dest, { force: true });
-      fs.symlinkSync(linkTarget, dest);
+      createTarSymlink(linkTarget, dest, resolvedLink);
       extracted.push(rel);
     }
   }
   return extracted;
+}
+
+/**
+ * Create a symlink during tar extraction with Windows NTFS junction support (X7):
+ * - On Windows, directory links use `'junction'` (requires neither Admin nor Developer Mode).
+ * - If a Windows file symlink throws EPERM (unprivileged account), copies the target file instead when present.
+ */
+export function createTarSymlink(
+  linkTarget: string,
+  dest: string,
+  resolvedTarget: string = path.resolve(path.dirname(dest), linkTarget),
+  platform: NodeJS.Platform = process.platform,
+  fsApi: Pick<typeof fs, 'statSync' | 'symlinkSync' | 'copyFileSync'> = fs,
+): 'junction' | 'symlink' | 'copy' {
+  if (platform === 'win32') {
+    let isDir = linkTarget.endsWith('/') || linkTarget.endsWith('\\');
+    if (!isDir) {
+      try {
+        isDir = fsApi.statSync(resolvedTarget).isDirectory();
+      } catch {}
+    }
+    if (isDir) {
+      fsApi.symlinkSync(resolvedTarget, dest, 'junction');
+      return 'junction';
+    }
+    try {
+      fsApi.symlinkSync(linkTarget, dest, 'file');
+      return 'symlink';
+    } catch (e: any) {
+      if (e?.code === 'EPERM') {
+        try {
+          if (fsApi.statSync(resolvedTarget).isFile()) {
+            fsApi.copyFileSync(resolvedTarget, dest);
+            return 'copy';
+          }
+        } catch {}
+      }
+      throw e;
+    }
+  }
+  fsApi.symlinkSync(linkTarget, dest);
+  return 'symlink';
 }
 
 /** Pure-JS ZIP extractor (STORED & DEFLATE) for Windows audio.cpp archives without requiring PowerShell/unzip. */

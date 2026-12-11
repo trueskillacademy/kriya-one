@@ -10,8 +10,10 @@ import * as pi from './piproto.ts';
 import * as qwen from './qwenproto.ts';
 import { lockConfigDir } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
+import { killTree } from './killtree.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
@@ -165,12 +167,7 @@ export class HeadlessSession {
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
-        const cmd = this.a.script({ bin: this.a.bin(), dir: this.dir, cwd: spec.cwd, args: w.args });
-        sentAt = Date.now();
-        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
-        store.flush();
-        sent = true;
-        await newSession(this.tmuxName, spec.cwd, {
+        const sessionEnv: Record<string, string> = {
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
           UPA_SESSION: this.name,
@@ -182,7 +179,48 @@ export class HeadlessSession {
           // SEC1: the engine's commands go through its shell, the command jail.
           ...jailEnv(spec),
           ...w.env,
-        }, cmd, file('env'));
+          ...(this.harness === 'qwen' ? { OPENAI_API_KEY: w.env[pi.KEY_ENV] || 'none' } : {}),
+        };
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
+        store.flush();
+        sent = true;
+        const host = getSessionHost();
+        if (host.kind === 'direct') {
+          let sawQwenResult = false;
+          let lingerTimer: NodeJS.Timeout | null = null;
+          await host.startDirect(this.tmuxName, {
+            file: this.a.bin(),
+            args: w.args,
+            cwd: spec.cwd,
+            env: sessionEnv,
+            stdinFile: file('prompt.txt'),
+            stdoutFile: file('turn.jsonl'),
+            stderrFile: file('turn.err'),
+            exitFile: file('turn.exit'),
+            missingExitCode: this.harness === 'pi' ? pi.EXIT_NO_PI : qwen.EXIT_NO_QWEN,
+            missingMessage: `${this.a.label} is not installed here: Settings → Assistant → Engines → Open source → Download ${this.a.label}`,
+            onStdoutLine: this.harness === 'qwen'
+              ? (line, proc) => {
+                  if (sawQwenResult || !line.includes('"type":"result"')) return;
+                  sawQwenResult = true;
+                  const delayMs = Math.max(0, Number(process.env.KRIYA_QWEN_LINGER_S ?? 5) * 1000);
+                  lingerTimer = setTimeout(() => {
+                    killTree(proc.pid, 'SIGTERM');
+                  }, delayMs);
+                  lingerTimer.unref?.();
+                }
+              : undefined,
+            onExit: (code) => {
+              if (lingerTimer) clearTimeout(lingerTimer);
+              if (this.harness === 'qwen' && sawQwenResult && code !== 0) return 0;
+              return code;
+            },
+          });
+        } else {
+          const cmd = this.a.script({ bin: this.a.bin(), dir: this.dir, cwd: spec.cwd, args: w.args });
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+        }
       }
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).

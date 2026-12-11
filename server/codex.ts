@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import type { SessionView } from './bus.ts';
-import { configToml, followTurn, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
+import { configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { getSessionHost } from './sessionhost.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import { lockConfigDir } from './engineconf.ts';
 import { portEnv } from './sessionports.ts';
@@ -122,12 +123,7 @@ export class CodexSession {
         for (const n of ['turn.exit', 'turn.jsonl', 'turn.err']) fs.rmSync(file(n), { force: true });
         atomicWrite(file('prompt.txt'), prompt, 0o640);
         fs.mkdirSync(spec.cwd, { recursive: true });
-        const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine });
-        sentAt = Date.now();
-        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
-        store.flush();
-        sent = true;
-        await newSession(this.tmuxName, spec.cwd, {
+        const sessionEnv: Record<string, string> = {
           // The same environment as a Claude worker (safeenv.ts), plus Codex's home.
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
@@ -142,7 +138,71 @@ export class CodexSession {
           ...jailEnv(spec),
           // An open-source engine: its endpoint's key (never in config.toml).
           ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
-        }, cmd, file('env'));
+        };
+        sentAt = Date.now();
+        store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
+        store.flush();
+        sent = true;
+        const host = getSessionHost();
+        if (host.kind === 'direct') {
+          const authSrc = path.join(config.codexAuthDir, 'auth.json');
+          const authDst = path.join(this.home, 'auth.json');
+          if (!this.engine) {
+            let hasAuth = false;
+            try {
+              hasAuth = fs.statSync(authSrc).size > 0;
+            } catch {}
+            if (!hasAuth) {
+              atomicWrite(file('turn.err'), `${NOT_SIGNED_IN}\n`);
+              atomicWrite(file('turn.exit'), `${EXIT_SIGNED_OUT}\n`);
+            } else {
+              fs.mkdirSync(this.home, { recursive: true });
+              try {
+                fs.rmSync(authDst, { force: true });
+                fs.symlinkSync(authSrc, authDst);
+              } catch {
+                // Non-admin Windows: copy auth.json into CODEX_HOME and sync back on exit.
+                fs.copyFileSync(authSrc, authDst);
+              }
+              await host.startDirect(this.tmuxName, {
+                file: config.codexBin,
+                args: ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
+                cwd: spec.cwd,
+                env: sessionEnv,
+                stdinFile: file('prompt.txt'),
+                stdoutFile: file('turn.jsonl'),
+                stderrFile: file('turn.err'),
+                exitFile: file('turn.exit'),
+                missingExitCode: EXIT_NO_CODEX,
+                missingMessage: `Codex CLI not found: ${config.codexBin}`,
+                onExit: () => {
+                  try {
+                    const st = fs.lstatSync(authDst);
+                    if (st.isFile() && !st.isSymbolicLink() && st.size > 0) {
+                      fs.copyFileSync(authDst, authSrc);
+                    }
+                  } catch {}
+                },
+              });
+            }
+          } else {
+            await host.startDirect(this.tmuxName, {
+              file: config.codexBin,
+              args: ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
+              cwd: spec.cwd,
+              env: sessionEnv,
+              stdinFile: file('prompt.txt'),
+              stdoutFile: file('turn.jsonl'),
+              stderrFile: file('turn.err'),
+              exitFile: file('turn.exit'),
+              missingExitCode: EXIT_NO_CODEX,
+              missingMessage: `Codex CLI not found: ${config.codexBin}`,
+            });
+          }
+        } else {
+          const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine });
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+        }
       }
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).

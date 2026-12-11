@@ -168,13 +168,13 @@ export function showPage(a: ShowArgs) {
       v.source = src;
     } else if (a.folder) {
       const src = path.resolve(a.folder);
-      if (!fs.existsSync(path.join(src, 'index.html')) && !fs.existsSync(path.join(src, 'start.sh')))
-        throw new CanvasError(`${src} needs an index.html (or a start.sh that serves on $PORT)`);
-      fs.cpSync(src, dir, { recursive: true, filter: (p) => !/(^|\/)(node_modules|\.git)(\/|$)/.test(path.relative(src, p)) });
+      if (!fs.existsSync(path.join(src, 'index.html')) && !fs.existsSync(path.join(src, 'start.mjs')) && !fs.existsSync(path.join(src, 'start.sh')))
+        throw new CanvasError(`${src} needs an index.html (or a start.mjs / start.sh that serves on $PORT)`);
+      fs.cpSync(src, dir, { recursive: true, filter: (p) => !/(^|[/\\])(node_modules|\.git)([/\\]|$)/.test(path.relative(src, p)) });
       // SB1: files the assistant wrote for itself only (0600: the CRM's blank v2–v5) are readable by the app, which
       // runs as the session user, and by the server: the copy is the group's (agent) to read and write.
       shareTree(dir);
-      v.backend = fs.existsSync(path.join(dir, 'start.sh'));
+      v.backend = fs.existsSync(path.join(dir, 'start.mjs')) || fs.existsSync(path.join(dir, 'start.sh'));
       hasAppJson = fs.existsSync(path.join(src, 'app.json'));
       v.source = src;
       v.entry = 'index.html';
@@ -321,9 +321,10 @@ export const appKey = (id: string, n: number) => `canvas-${id}-v${n}`;
 /** Start (once) the backend of item `id` version `n` and return its port. */
 export function startCanvasApp(id: string, n: number): Promise<number> {
   const v = versionDir(id, n);
-  if (!v?.backend) throw new CanvasError(`${id} v${n} has no start.sh`);
+  if (!v?.backend) throw new CanvasError(`${id} v${n} has no start.mjs or start.sh`);
   const data = appDataDir(id);
-  return ensureApp(appKey(id, n), path.join(v.dir, 'start.sh'), { UPA_ITEM: id, UPA_BASE: `/canvas/${id}/v${n}/`, APP_DATA: data }, {}, { rw: [v.dir, data] });
+  const entry = fs.existsSync(path.join(v.dir, 'start.mjs')) ? path.join(v.dir, 'start.mjs') : path.join(v.dir, 'start.sh');
+  return ensureApp(appKey(id, n), entry, { UPA_ITEM: id, UPA_BASE: `/canvas/${id}/v${n}/`, APP_DATA: data }, {}, { rw: [v.dir, data] });
 }
 
 export interface CanvasAppStatus extends AppCheck {

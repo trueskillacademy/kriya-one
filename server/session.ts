@@ -5,10 +5,13 @@ import path from 'node:path';
 import type { SessionView } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
+import { seedClaudeOnboarding } from './claudeseed.ts';
 import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
 import { nativeGuardStatus, resolveNativeGuardPlan } from './nativeguard.ts';
+import { findOnPath, isNative } from './runtime.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
+import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, sendKeys } from './tmux.ts';
@@ -75,6 +78,59 @@ function shQuote(s: string) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Shell-quote a single hook argument so paths with spaces (e.g. /Applications/Kriya One.app) work on POSIX and Windows (X10). */
+export function quoteHookArg(arg: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return `"${arg.replace(/"/g, '\\"')}"`;
+  }
+  return `"${arg.replace(/(["\\$`])/g, '\\$1')}"`;
+}
+
+/** Build a cross-OS, properly quoted Node hook command string (X10, X12). */
+export function formatHookCommand(
+  nodeBin: string,
+  scriptPath: string,
+  extraArgs: string[] = [],
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const parts = [quoteHookArg(nodeBin, platform), quoteHookArg(scriptPath, platform)];
+  for (const a of extraArgs) {
+    parts.push(/^[A-Za-z0-9._-]+$/.test(a) ? a : quoteHookArg(a, platform));
+  }
+  return parts.join(' ');
+}
+
+/** Detect Git Bash on Windows for Claude Code's CLAUDE_CODE_SHELL / CLAUDE_CODE_GIT_BASH_PATH (X12). */
+export function detectWindowsBash(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  const cands: string[] = [];
+  if (env.CLAUDE_CODE_GIT_BASH_PATH?.trim()) cands.push(env.CLAUDE_CODE_GIT_BASH_PATH.trim());
+  if (env.CLAUDE_CODE_SHELL?.trim() && /bash(\.exe)?$/i.test(env.CLAUDE_CODE_SHELL.trim())) {
+    cands.push(env.CLAUDE_CODE_SHELL.trim());
+  }
+  const pf = env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const local = env.LOCALAPPDATA || '';
+  cands.push(
+    path.win32.join(pf, 'Git', 'bin', 'bash.exe'),
+    path.win32.join(pf, 'Git', 'usr', 'bin', 'bash.exe'),
+    path.win32.join(pf86, 'Git', 'bin', 'bash.exe'),
+    path.win32.join(pf86, 'Git', 'usr', 'bin', 'bash.exe'),
+  );
+  if (local) {
+    cands.push(
+      path.win32.join(local, 'Programs', 'Git', 'bin', 'bash.exe'),
+      path.win32.join(local, 'Programs', 'Git', 'usr', 'bin', 'bash.exe'),
+    );
+  }
+  for (const c of cands) {
+    if (c && exists(c)) return c;
+  }
+  return findOnPath('bash.exe', env.PATH || env.Path, 'win32', exists);
+}
+
 /**
  * Whether a file exists, by stat(). Not fs.existsSync: that is access(2), which checks with the real uid and no
  * capabilities, so the server (user upa, CAP_DAC_READ_SEARCH only) is told "no" for a transcript in a session's
@@ -104,8 +160,11 @@ export function transcriptPath(cwd: string, sessionId: string, configDir = proce
 
 /** Is a `claude` process in the foreground of the pane (directly or as a child of the bash -lc wrapper)? */
 async function claudeRunning(tmuxName: string): Promise<boolean> {
+  const host = getSessionHost();
   const info = await paneInfo(tmuxName);
   if (!info) return false;
+  // DirectSessionHost spawns the engine directly (no shell wrapper); live paneInfo means it is running.
+  if (host.kind === 'direct') return true;
   if (/claude|node/.test(info.command)) return true;
   try {
     const children = fs.readFileSync(`/proc/${info.pid}/task/${info.pid}/children`, 'utf8');
@@ -114,7 +173,7 @@ async function claudeRunning(tmuxName: string): Promise<boolean> {
       if (/claude|node/.test(comm)) return true;
     }
   } catch {
-    /* pane gone */
+    /* pane gone or non-Linux (macOS has no /proc) */
   }
   return false;
 }
@@ -268,23 +327,24 @@ export class Session {
   }
 
   private writeConfig(spec: SessionSpec, extra: Record<string, string>) {
+    const nodeBin = process.execPath;
     const settings = {
       permissions: {
         allow: [...(spec.builtinAllow ?? BUILTIN_ALLOW), ...Object.keys(spec.mcpServers).map((s) => `mcp__${s}__*`), ...spec.allowTools],
-        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' || config.runtime === 'native' ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
+        deny: [...DENY, ...(spec.deny ?? []), ...(jailStatus().on || fileProtection().state === 'off' || isNative() ? claudeDenyRules(undefined, undefined, { worker: spec.autoMemory === false }) : [])],
         defaultMode: 'dontAsk',
         additionalDirectories: spec.addDirs,
       },
       ...(spec.autoMemory === false ? { autoMemoryEnabled: false } : {}),
-      statusLine: { type: 'command', command: `${paths.hook} statusline`, padding: 0 },
+      statusLine: { type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['statusline']), padding: 0 },
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: `${paths.hook} stop`, timeout: 5 }] }],
+        Stop: [{ hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.hookMjs, ['stop']), timeout: 5 }] }],
         // The prompt-injection guard (guard.ts toolEvent): a Read of /shared/Inbox, a write to memory/, skills/ or workflows/.
         PostToolUse: [
-          { matcher: 'Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${paths.guardHook}`, timeout: 5 }] },
-          ...(spec.nudgeHook ? [{ matcher: '*', hooks: [{ type: 'command', command: `node ${paths.guardHook} nudge`, timeout: 5 }] }] : []),
+          { matcher: 'Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] },
+          ...(spec.nudgeHook ? [{ matcher: '*', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook, ['nudge']), timeout: 5 }] }] : []),
         ],
-        PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: `node ${paths.guardHook}`, timeout: 5 }] }],
+        PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] }],
       },
     };
     const { mcpJson, settingsJson } = writeClaudeConf(this.dir, spec.mcpServers, settings);
@@ -312,11 +372,22 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on || (config.runtime === 'native' && nativeGuardStatus().available) });
+    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: jailStatus().on || (isNative() && nativeGuardStatus().available) });
+    // L13: pre-seed Claude Code first-run onboarding & trusted folders natively (non-destructive, never touches credentials).
+    if (isNative()) {
+      try {
+        seedClaudeOnboarding([spec.cwd, ...spec.addDirs], {
+          configDir: this.configDir,
+          theme: this.configDir ? 'dark' : undefined,
+        });
+      } catch {
+        /* best effort */
+      }
+    }
     // D13: in native mode, when the OS guard (bwrap) is available, write the immutable guard plan into conf/ and point
     // CLAUDE_CODE_SHELL at bin/kriya-native-shell.mjs so every worker Bash command runs inside Bubblewrap + cgroups.
     let nativeEnv: Record<string, string> = {};
-    if (config.runtime === 'native' && nativeGuardStatus().available) {
+    if (isNative() && nativeGuardStatus().available) {
       const plan = resolveNativeGuardPlan(
         { id: this.name, cwd: spec.cwd },
         { rw: [...spec.addDirs, ...(config.sharedDir ? [config.sharedDir] : [])] },
@@ -326,8 +397,14 @@ export class Session {
       atomicWrite(planFile, JSON.stringify(plan, null, 2) + '\n', 0o640);
       nativeEnv = { SHELL: paths.nativeShell, CLAUDE_CODE_SHELL: paths.nativeShell, KRIYA_NATIVE_PLAN: planFile };
     }
-    const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
-    await newSession(this.tmuxName, spec.cwd, {
+    // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.
+    if (process.platform === 'win32' && !nativeEnv.CLAUDE_CODE_SHELL) {
+      const gitBash = detectWindowsBash();
+      if (gitBash) {
+        nativeEnv = { ...nativeEnv, CLAUDE_CODE_GIT_BASH_PATH: gitBash, CLAUDE_CODE_SHELL: gitBash };
+      }
+    }
+    const sessionEnv: Record<string, string> = {
       // The user's launchpad secrets (e.g. GH_TOKEN); never a platform secret or a Claude credential (safeenv.ts).
       ...userSecrets(readSecretsFile()),
       UPA_STATE: this.dir,
@@ -350,7 +427,19 @@ export class Session {
       ...nativeEnv,
       ...(spec.autoMemory === false ? AUTO_MEMORY_OFF : {}),
       ...extra,
-    }, cmd, path.join(this.dir, 'env'));
+    };
+    const host = getSessionHost();
+    if (host.kind === 'direct') {
+      await host.startDirect(this.tmuxName, {
+        file: args[0]!,
+        args: args.slice(1),
+        cwd: spec.cwd,
+        env: sessionEnv,
+      });
+    } else {
+      const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
+      await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, path.join(this.dir, 'env'));
+    }
     store.update(() => (rec.configHash = hash));
     this.startedAt = Date.now();
     return { restarted: true };

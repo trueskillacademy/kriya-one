@@ -264,7 +264,7 @@ test('SB1: the recipe is in the assistant’s instructions and a built-in skill'
   for (const s of ['canvas-app', '$PORT', '$APP_DATA', 'canvas_check', 'relative']) assert.ok(canvas.includes(s), `canvas.md lacks ${s}`);
   const skill = fs.readFileSync(path.join(REPO, 'templates', 'skills', 'canvas-app', 'SKILL.md'), 'utf8');
   assert.match(skill, /^---\nname: canvas-app\n/);
-  for (const s of ['start.sh', '$PORT', '$APP_DATA', "fetch('api/", 'canvas_check', 'blank', '/shared/', 'never say', 'http://localhost']) assert.ok(skill.toLowerCase().includes(s.toLowerCase()), `SKILL.md lacks ${s}`);
+  for (const s of ['start.mjs', 'start.sh', '$PORT', '$APP_DATA', "fetch('api/", 'canvas_check', 'blank', '$UPA_SHARED_DIR/', 'never say', 'http://localhost']) assert.ok(skill.toLowerCase().includes(s.toLowerCase()), `SKILL.md lacks ${s}`);
 });
 
 test('SB1: an app the user keeps using becomes a Kriya tool, a one-off view a page; unsure: ask once', async () => {
@@ -275,15 +275,15 @@ test('SB1: an app the user keeps using becomes a Kriya tool, a one-off view a pa
   const skill = fs.readFileSync(path.join(REPO, 'templates', 'skills', 'canvas-app', 'SKILL.md'), 'utf8');
   for (const [name, text] of [['canvas.md', canvas], ['SKILL.md', skill]] as const) {
     assert.ok(text.includes(ask), `${name} lacks the question`);
-    for (const s of ['Kriya tool', 'manifest.json', '"app":{"start":"start.sh"}', 'reload_tools', 'canvas_open_tool', 'state/', 'one-off'])
+    for (const s of ['Kriya tool', 'manifest.json', '"app":{"start":"start.mjs"}', 'reload_tools', 'canvas_open_tool', 'state/', 'one-off'])
       assert.ok(text.includes(s), `${name} lacks ${s}`);
   }
   // The real places: the user's tools folder and the example tool.
   assert.ok(canvas.includes(`${paths.userTools}/<slug>/`), 'canvas.md names the tools folder');
-  assert.ok(skill.includes('/agent/tools/<slug>/') && fs.existsSync(path.join(REPO, 'tools', 'music-player', 'manifest.json')));
+  assert.ok(skill.includes('$UPA_HOME/tools/<slug>/') && fs.existsSync(path.join(REPO, 'tools', 'music-player', 'manifest.json')));
   // The manifest the skill shows is one the toolbox accepts (app.start).
   const m = skill.match(/manifest\.json +(\{[^\n]*\n[^\n]*\})/);
   assert.ok(m, 'the manifest example');
   const manifest = JSON.parse(m![1]!.replace(/\s+/g, ' ').replace('"description":"…"', '"description":"x"').replace(/"<slug>"/, '"expense-tracker"'));
-  assert.equal(manifest.app.start, 'start.sh');
+  assert.equal(manifest.app.start, 'start.mjs');
 });

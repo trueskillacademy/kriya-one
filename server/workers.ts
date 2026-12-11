@@ -28,6 +28,7 @@ import { pageOfLines, readPage, redactor, redactResult } from './workertranscrip
 import { ENGINE_LABEL, engineSession, isEngineHarness, NO_STEPS_NOTE } from './enginesteps.ts';
 import { summarize, timelineText, type Timeline } from './workertimeline.ts';
 import { DEVTOOLS_CHECK_LINE, DEVTOOLS_SLUG, codeGraphHint, devtoolsForWorkers, selectedFor, track as codeGraphTrack, whenIndexed } from './onecodetools.ts';
+import { wallClock, type WallTimerHandle } from './wallclock.ts';
 import { rateLimits } from './usage.ts';
 import { taskLine } from './taskline.ts';
 
@@ -212,7 +213,7 @@ const publish = () => bus.publish({ type: 'workers', workers: workersView() });
 
 const userTz = () => (process.env.TZ && validTimeZone(process.env.TZ) ? process.env.TZ : DEFAULT_TZ);
 const graceMs = () => Number(process.env.UPA_LIMIT_GRACE_MS) || limits.GRACE_MS;
-const wakeTimers = new Map<string, NodeJS.Timeout>();
+const wakeTimers = new Map<string, WallTimerHandle>();
 
 /** The plan limits as the master last reported them (the window is shared), else as this worker's session did. */
 function planLimits(w: Worker) {
@@ -236,10 +237,11 @@ function waitForReset(w: Worker, until: number, kind: 'limit' | 'hold') {
 }
 
 function armWake(w: Worker) {
-  clearTimeout(wakeTimers.get(w.id));
+  wakeTimers.get(w.id)?.clear();
   wakeTimers.delete(w.id);
   if (!w.limitWait) return;
-  wakeTimers.set(w.id, setTimeout(() => wake(w.id), Math.max(0, limits.wakeAt(w.limitWait.until, graceMs()) - Date.now())));
+  // X9: wall-clock anchored timer so laptop sleep/wake never delays worker limit-reset wakeups.
+  wakeTimers.set(w.id, wallClock.armAt(limits.wakeAt(w.limitWait.until, graceMs()), () => wake(w.id)));
 }
 
 function wake(id: string) {

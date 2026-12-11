@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { config, paths } from './config.ts';
+import { paths } from './config.ts';
 import { CanvasError, checkCanvasApp, getItem, itemUrl, type CanvasAppStatus } from './canvas.ts';
 import { getBrowser } from './review.ts';
+import { hasChromium } from './runtime.ts';
 import { newId, store } from './store.ts';
 
 // SB1 (0.4.16): the assistant can't see its own canvas (it's behind the Kriya sign-in) and couldn't read a canvas
@@ -19,10 +19,8 @@ let self: (() => SelfLoad) | null = null;
 /** How this server loads its own pages (http.ts selfLoad: its address and the sign-in cookie). */
 export const setSelfLoad = (f: () => SelfLoad) => void (self = f);
 
-const chromium = () =>
-  [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium', ...(config.runtime === 'native' ? ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'] : [])].some((p) => p && fs.existsSync(p)) ||
-  !!process.env.PLAYWRIGHT_BROWSERS_PATH ||
-  (config.runtime === 'native' && fs.existsSync(path.join(process.env.HOME || os.homedir(), '.cache', 'ms-playwright')));
+// X20: cross-OS Chromium lookup (macOS Chrome/Edge/Brave/Chromium, Windows Chrome/Edge/Brave, Linux, Playwright cache).
+const chromium = () => hasChromium();
 
 export interface CheckResult {
   item_id: string;

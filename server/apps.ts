@@ -7,12 +7,14 @@ import type { Duplex } from 'node:stream';
 import { apiUrl, config, paths } from './config.ts';
 import { jailBin, jailStatus } from './jail.ts';
 import { explainText } from './jaildeny.ts';
+import { killTree } from './killtree.ts';
 import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile } from './nativeguard.ts';
+import { isNative } from './runtime.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
 
-// Backends for canvas pages and tool apps: a `start.sh` that listens on $PORT, started on first request and
-// proxied under a path prefix. Each one logs to state/logs/<key>.log. A canvas version's backend (canvas-*) that
+// Backends for canvas pages and tool apps: a `start.mjs` (preferred, cross-OS) or `start.sh` (POSIX fallback) that
+// listens on $PORT, started on first request and proxied under a path prefix. Each one logs to state/logs/<key>.log.
 // nobody has requested for UPA_APP_IDLE_MIN minutes (default 5) and has no request open is stopped; the next request
 // starts it again. Tool app backends keep running (they may hold a tool's live state, e.g. a browser), unless they
 // ask for the same with stopWhenIdle (VS Code: server/vscode.ts). A WebSocket proxied to an app (proxyUpgrade) counts
@@ -114,6 +116,30 @@ export interface AppJail {
   own?: string[];
 }
 
+/**
+ * Resolve an app backend entrypoint cross-OS (X2):
+ * - Always prefers a sibling `start.mjs` (invoked with `process.execPath`, works on Windows, macOS & Linux) when present.
+ * - Direct `.mjs`/`.js`/`.cjs` scripts run with `process.execPath`.
+ * - Falls back to `bash` for `.sh` scripts only on POSIX (throws a clear error on Windows when only `.sh` exists).
+ */
+export function resolveAppEntry(
+  script: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): { script: string; runner: 'node' | 'bash' } {
+  if (/\.(m?js|cjs)$/i.test(script)) {
+    return { script, runner: 'node' };
+  }
+  if (/\.sh$/i.test(script)) {
+    const mjs = script.replace(/\.sh$/i, '.mjs');
+    if (exists(mjs)) return { script: mjs, runner: 'node' };
+  }
+  if (platform === 'win32') {
+    throw new AppError(`cannot run POSIX shell script ${path.basename(script)} on Windows: provide a start.mjs entrypoint`, '');
+  }
+  return { script, runner: 'bash' };
+}
+
 export async function ensureApp(key: string, script: string, env: Record<string, string> = {}, hidden: Record<string, string> = {}, jail?: AppJail): Promise<number> {
   const running = apps.get(key);
   if (running && !running.exited) {
@@ -121,23 +147,26 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     await running.ready;
     return running.port;
   }
+  const entry = resolveAppEntry(script);
+  const cmdBin = entry.runner === 'node' ? process.execPath : 'bash';
+  const cmdArgs = [entry.script];
   const port = await freePort();
   fs.mkdirSync(paths.logs, { recursive: true });
   const log = fs.openSync(appLogFile(key), 'a');
-  fs.writeSync(log, `${START_MARK} ${new Date().toISOString()} (PORT=${port})\n`);
+  fs.writeSync(log, `${START_MARK} ${new Date().toISOString()} (PORT=${port}, entry=${path.basename(entry.script)})\n`);
   // The scrubbed environment (no platform secrets) plus UPA_TOOL_ENV; a tool's backend also gets its own secrets.
   // It runs as the session user (safeenv.asSessionUser), like the code that wrote it.
   // `hidden` (settings a caller wants kept off the command line) is kept apart from UPA_TOOL_ENV only by name: it
   // reaches the backend the same way, in its environment through sudo, never a command line.
   const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
   const jailed = jail && jailStatus().on;
-  const nativeGuarded = !jailed && jail && config.runtime === 'native' && nativeGuardStatus().available;
+  const nativeGuarded = !jailed && jail && isNative() && nativeGuardStatus().available;
   for (const d of ((jailed || nativeGuarded) && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
   let profilePath: string | undefined;
   let c: { file: string; args: string[]; env: Record<string, string> };
   if (jailed) {
-    c = asSessionUser(jailBin(), ['run', '--', 'bash', script], {
+    c = asSessionUser(jailBin(), ['run', '--', cmdBin, ...cmdArgs], {
       ...base,
       KRIYA_JAIL_RW: jail.rw.join(':'),
       KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
@@ -147,8 +176,8 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     });
   } else if (nativeGuarded) {
     const ng = prepareNativeCommand(
-      { id: `app-${key}`, cwd: path.dirname(script), runtimeRw: jail.own ?? [] },
-      ['bash', script],
+      { id: `app-${key}`, cwd: path.dirname(entry.script), runtimeRw: jail.own ?? [] },
+      [cmdBin, ...cmdArgs],
       base,
       { rw: [...jail.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
     );
@@ -156,14 +185,15 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     profilePath = ng.profilePath;
     c = { file: ng.file, args: ng.args, env: ng.env };
   } else {
-    c = asSessionUser('bash', [script], base);
+    c = asSessionUser(cmdBin, cmdArgs, base);
   }
   const proc = spawn(c.file, c.args, {
-    cwd: path.dirname(script),
+    cwd: path.dirname(entry.script),
     env: c.env,
     stdio: ['ignore', log, log],
-    // Its own process group, so stopping it also stops what start.sh started without exec.
-    detached: true,
+    // Its own process group on POSIX, so stopping it also stops child servers started without exec.
+    detached: process.platform !== 'win32',
+    windowsHide: true,
   });
   const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit };
   proc.on('exit', (code) => {
@@ -223,10 +253,10 @@ export async function checkApp(key: string, start: () => Promise<number>, probe 
 export function stopApp(key: string) {
   const a = apps.get(key);
   if (a && !a.exited) {
-    try {
-      process.kill(-a.proc.pid!, 'SIGTERM');
-    } catch {
-      a.proc.kill();
+    if (!killTree(a.proc.pid, 'SIGTERM')) {
+      try {
+        a.proc.kill();
+      } catch {}
     }
   }
   if (a?.scopeUnit) void reapNativeScope(a.scopeUnit).catch(() => {});

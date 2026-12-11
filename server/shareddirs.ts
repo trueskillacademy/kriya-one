@@ -8,6 +8,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { defaultSystemPath } from './runtime.ts';
 import { asSessionUser } from './safeenv.ts';
 
 export class SharedDirError extends Error {}
@@ -20,17 +21,18 @@ const writable = (d: string) =>
   );
 const statOf = (d: string) => fs.promises.stat(d).catch(() => null);
 
-/** sh -c script as the session user ($1… = args), at most 15 s. */
+/** sh -c script as the session user ($1… = args), at most 15 s (POSIX split-user only). */
 function asOwner(script: string, ...args: string[]): Promise<void> {
-  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });
+  if (process.platform === 'win32') return Promise.resolve();
+  const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: defaultSystemPath() });
   return new Promise((resolve, reject) =>
-    execFile(c.file, c.args, { env: c.env, timeout: 15_000 }, (err, _o, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().slice(0, 300))) : resolve())),
+    execFile(c.file, c.args, { env: c.env, timeout: 15_000, windowsHide: true }, (err, _o, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().slice(0, 300))) : resolve())),
   );
 }
 
 /** Opens a folder the server can't write to the group (as its owner, the session user), if that is who owns it. */
 async function open(d: string) {
-  if (await writable(d)) return;
+  if (process.platform === 'win32' || (await writable(d))) return;
   const gid = process.getgid?.();
   // chgrp only when the group isn't the server's own (the session user is in it); then u+rwx,g+rwxs.
   await asOwner('[ -z "$2" ] || [ "$(stat -c %g "$1")" = "$2" ] || chgrp "$2" "$1"; chmod u+rwx,g+rwxs "$1"', d, gid === undefined ? '' : String(gid)).catch(() => {});
@@ -52,7 +54,7 @@ async function make(dir: string) {
   const made = await statOf(dir);
   if (!made?.isDirectory()) throw new SharedDirError(`can't make ${dir}: ${parent} isn't writable for Kriya One's server`);
   // mkdir's mode goes through the umask and drops setgid; the server owns what it just made.
-  if (made.uid === process.getuid?.() && (made.mode & 0o7777) !== MODE) await fs.promises.chmod(dir, MODE).catch(() => {});
+  if (process.platform !== 'win32' && made.uid === process.getuid?.() && (made.mode & 0o7777) !== MODE) await fs.promises.chmod(dir, MODE).catch(() => {});
 }
 
 /**

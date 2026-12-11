@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { config } from './config.ts';
+import { killTree } from './killtree.ts';
 import { checkFirestoreRules } from './publishrules.ts';
+import { defaultSystemPath, findOnPath, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
 import { asSessionUser, SYSTEM_PATH } from './safeenv.ts';
 
 // PUB1 "Put it online" — Firebase & Google Cloud provider client.
@@ -165,14 +167,29 @@ export function isRootOwnedExecutable(file: string): boolean {
   }
 }
 
-/** The firebase the server itself may run for the sign-in, or null (then: clear unavailable message + service account). */
-export function loginFirebaseBin(explicit?: string): string | null {
-  const wanted = explicit || process.env.UPA_FIREBASE_BIN || '';
+/** The firebase the server itself may run for the sign-in, or null (cross-OS discovery, X15). */
+export function loginFirebaseBin(
+  explicit?: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  const wanted = explicit || env.UPA_FIREBASE_BIN || '';
+  if (platform === 'win32') {
+    if (wanted) return wanted;
+    const cands = [
+      path.win32.join(kriyaBinDir(env, 'win32'), 'firebase.cmd'),
+      path.win32.join(kriyaCliPrefix(env, 'win32'), 'firebase.cmd'),
+      ...(env.APPDATA ? [path.win32.join(env.APPDATA, 'npm', 'firebase.cmd')] : []),
+    ];
+    for (const c of cands) if (exists(c)) return c;
+    return findOnPath('firebase.cmd', env.PATH || env.Path, 'win32', exists) || findOnPath('firebase.exe', env.PATH || env.Path, 'win32', exists) || 'firebase.cmd';
+  }
   if (!splitUser()) return wanted || 'firebase';
   if (wanted) return isRootOwnedExecutable(wanted) ? wanted : null;
   for (const d of TRUSTED_BIN_DIRS) {
     const f = path.join(d, 'firebase');
-    if (fs.existsSync(f) && isRootOwnedExecutable(f)) return f;
+    if (exists(f) && isRootOwnedExecutable(f)) return f;
   }
   return null;
 }
@@ -209,11 +226,12 @@ function runFirebaseCli(
   const cfgDir = path.join(opts.firebaseHome, '.config');
   fs.mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
   const env: NodeJS.ProcessEnv = {
-    PATH: splitUser() ? SYSTEM_PATH : process.env.PATH || SYSTEM_PATH,
+    PATH: splitUser() && process.platform !== 'win32' ? SYSTEM_PATH : defaultSystemPath(),
     HOME: opts.firebaseHome,
+    ...(process.platform === 'win32' ? { USERPROFILE: opts.firebaseHome } : {}),
     XDG_CONFIG_HOME: cfgDir,
     XDG_CACHE_HOME: path.join(opts.firebaseHome, '.cache'),
-    BROWSER: '/bin/false',
+    BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
     NO_COLOR: '1',
     CI: '',
     FIREBASE_SKIP_UPDATE_CHECK: '1',
@@ -221,7 +239,8 @@ function runFirebaseCli(
   return new Promise((resolve) => {
     // firebase-tools writes firebase-debug.log in process.cwd(); use the server's private 0700 firebaseHome so it
     // never fails from a read-only server cwd (e.g. /opt/upa) and never litters the workspace.
-    const p = execFile(bin, args, { cwd: opts.firebaseHome, env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+    const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
+    const p = execFile(bin, args, { cwd: opts.firebaseHome, env, timeout: opts.timeoutMs ?? 30_000, maxBuffer: 1 << 20, windowsHide: true, ...(isWinCmd ? { shell: true } : {}) }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0;
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
     });
@@ -1667,17 +1686,19 @@ export async function dryRunHostingEmulator(opts: {
   let logs = '';
   try {
     const env: Record<string, string> = {
-      PATH: process.env.PATH || SYSTEM_PATH,
+      PATH: defaultSystemPath(),
       HOME: home,
+      ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
       XDG_CONFIG_HOME: path.join(home, '.config'),
       XDG_CACHE_HOME: path.join(home, '.cache'),
-      BROWSER: '/bin/false',
+      BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
       NO_COLOR: '1',
     };
     const cmd = asSessionUser(bin, ['emulators:start', '--only', 'hosting', '--project', projectId, '--config', firebaseJson], env, user);
     // Its working folder is its own home: the CLI writes firebase-debug.log there first (and dies if it can't); the
     // session user may write only there (dev.6 e2e). `public` is found next to the --config file, not in the cwd.
-    child = spawn(cmd.file, cmd.args, { cwd: home, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd.file);
+    child = spawn(cmd.file, cmd.args, { cwd: home, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...(isWinCmd ? { shell: true } : {}) });
     child.stdout?.on('data', (d) => (logs += String(d)));
     child.stderr?.on('data', (d) => (logs += String(d)));
     child.once('error', (e) => (logs += `\n${e.message}`));
@@ -1741,11 +1762,13 @@ export async function dryRunHostingEmulator(opts: {
       if (c.exitCode === null) {
         // As the session user, it runs under sudo: sudo passes TERM on but a KILL only kills sudo, and the emulator would
         // keep its port (dev.6 e2e). So the session user stops its own emulator, found by this run's own config path.
-        if (user) {
+        if (user && process.platform !== 'win32') {
           try {
-            const k = asSessionUser('pkill', ['-KILL', '-f', '--', firebaseJson], { PATH: process.env.PATH || SYSTEM_PATH }, user);
-            execFileSync(k.file, k.args, { env: k.env, stdio: 'ignore', timeout: 10_000 });
+            const k = asSessionUser('pkill', ['-KILL', '-f', '--', firebaseJson], { PATH: defaultSystemPath() }, user);
+            execFileSync(k.file, k.args, { env: k.env, stdio: 'ignore', timeout: 10_000, windowsHide: true });
           } catch {}
+        } else {
+          killTree(c.pid, 'SIGKILL');
         }
         c.kill('SIGKILL');
         await Promise.race([gone, sleep(3000)]);

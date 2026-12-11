@@ -3,6 +3,7 @@ import type http from 'node:http';
 import net from 'node:net';
 import * as disk from './oneinstall.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { isContainer, isNative } from './runtime.ts';
 
 // Kriya One's network (item 4; docs/kriya-one/NETWORK.md). Settings → Devices → Network.
 //   bridge (the default): Docker NATs the container's outbound traffic, so the LAN is reachable with no port mapping
@@ -28,8 +29,7 @@ export class NetworkError extends Error {
 }
 
 let own: Own | null = null;
-export const mode = (): 'bridge' | 'host' => (process.env.KRIYA_RUNTIME === 'native' || process.env.KRIYA_ONE_NETWORK === 'host' ? 'host' : 'bridge');
-const inContainer = () => process.env.KRIYA_RUNTIME !== 'native' && process.env.KRIYA_ONE_CONTAINER === '1';
+export const mode = (): 'bridge' | 'host' => (isNative() || process.env.KRIYA_ONE_NETWORK === 'host' ? 'host' : 'bridge');
 /** What the container started with (docker/entrypoint exports what it applied). */
 export const boot = () => ({ hostPorts: process.env.UPA_HOST_PORTS ?? 'all', lan: (process.env.UPA_ALLOW_LAN ?? '1') === '1' });
 
@@ -105,7 +105,7 @@ export async function resolveTarget(host: string, lookup: (h: string) => Promise
   // In native mode, host.docker.internal is this machine (127.0.0.1); in Docker bridge, localhost is host.docker.internal.
   const h = process.env.KRIYA_RUNTIME === 'native' && ['host.docker.internal', 'host.containers.internal', 'gateway.docker.internal'].includes(host)
     ? '127.0.0.1'
-    : host === 'localhost' && inContainer() && mode() !== 'host'
+    : host === 'localhost' && isContainer() && mode() !== 'host'
       ? 'host.docker.internal'
       : host;
   if (net.isIP(h)) {
@@ -157,7 +157,7 @@ function put(next: Partial<Pick<NetworkState, 'hostPorts' | 'lan'>>): NetworkSta
   own.write('network.json', s);
   return s;
 }
-const restartNeeded = (s = get()) => inContainer() && !applied(s);
+const restartNeeded = (s = get()) => isContainer() && !applied(s);
 const resultOf = (s: NetworkState) => (restartNeeded(s) ? { restart: true, note: 'Kriya One restarts to apply it (Settings → Devices → Network → Restart now)' } : {});
 
 export function view() {
@@ -169,7 +169,7 @@ export function view() {
     boot: b,
     servicePorts: sp,
     // A service added in Models & services whose port the running firewall doesn't open yet needs the restart too.
-    restart: restartNeeded(s) || (inContainer() && sp.length > 0 && !applied({ hostPorts: sp.join(','), lan: s.lan }, b)),
+    restart: restartNeeded(s) || (isContainer() && sp.length > 0 && !applied({ hostPorts: sp.join(','), lan: s.lan }, b)),
     note: s.mode === 'host' ? 'host network: the assistant can reach this machine and the LAN like any program you run' : 'bridge: the LAN is reachable; this machine is closed except the ports you open here',
     disk: disk.view(),
   };

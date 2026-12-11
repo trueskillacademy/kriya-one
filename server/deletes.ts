@@ -7,6 +7,7 @@ import { bus } from './bus.ts';
 import * as canvas from './canvas.ts';
 import { paths, REPO } from './config.ts';
 import { enqueue } from './inbox.ts';
+import { defaultSystemPath } from './runtime.ts';
 import { asSessionUser } from './safeenv.ts';
 import { atomicWrite, newId, now, store, type CanvasItem } from './store.ts';
 
@@ -201,8 +202,8 @@ const sessionUser = () => {
   return u && u !== os.userInfo().username ? u : '';
 };
 function run(cmd: string, args: string[]) {
-  const c = asSessionUser(cmd, args, { PATH: process.env.PATH || '/usr/bin:/bin' });
-  execFileSync(c.file, c.args, { env: c.env, timeout: 10 * 60_000, stdio: ['ignore', 'ignore', 'pipe'] });
+  const c = asSessionUser(cmd, args, { PATH: defaultSystemPath() });
+  execFileSync(c.file, c.args, { env: c.env, timeout: 10 * 60_000, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 }
 /** Move src to dst (dst not there yet): as the session user when the server runs as another (its files are theirs). */
 function move(src: string, dst: string) {

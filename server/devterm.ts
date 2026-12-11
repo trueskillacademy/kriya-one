@@ -27,6 +27,7 @@ import type { Duplex } from 'node:stream';
 import * as canvasOrigin from './canvasorigin.ts';
 import { config, paths, REPO } from './config.ts';
 import { audit } from './guard.ts';
+import { killTree } from './killtree.ts';
 import * as panelAuth from './panelauth.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { codeServerDir } from './vscode.ts';
@@ -280,9 +281,7 @@ class Terminal {
     // stdin closed: the relay hangs the shell up (SIGHUP to its session), then exits; a stuck one is killed.
     this.child.stdin!.end();
     const kill = setTimeout(() => {
-      try {
-        process.kill(-this.child.pid!, 'SIGKILL');
-      } catch {}
+      killTree(this.child.pid, 'SIGKILL');
     }, 3000);
     kill.unref();
     this.child.once('exit', () => clearTimeout(kill));

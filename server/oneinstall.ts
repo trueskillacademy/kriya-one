@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isContainer, isNative } from './runtime.ts';
 
 // The disk soft cap the installer asked for (install.sh / install.ps1: KRIYA_ONE_DISK_GB, kept in
 // ~/Kriya/<name>/kriya-one.env). Docker can't cap a bind mount, so Kriya One watches it itself: once a day (and on
@@ -23,7 +24,16 @@ export const capGb = (): number | null => {
   const n = Number(process.env.KRIYA_ONE_DISK_GB ?? '');
   return Number.isFinite(n) && n > 0 ? n : null;
 };
-const roots = () => [...new Set([process.env.UPA_HOME ?? process.env.KRIYA_AGENT_ROOT ?? '/agent', process.env.HOME ?? os.homedir()].map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
+/** Disk-cap roots: in native mode, scope strictly to Kriya's own instance folders (never walk the user's entire $HOME, L15). */
+export function diskCapRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (isNative(env)) {
+    const agentRoot = env.UPA_HOME || env.KRIYA_AGENT_ROOT;
+    const sharedRoot = env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT;
+    return [...new Set([agentRoot, sharedRoot].filter((p): p is string => !!p).map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
+  }
+  return [...new Set([env.UPA_HOME ?? env.KRIYA_AGENT_ROOT ?? '/agent', env.HOME ?? os.homedir()].map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
+}
+const roots = () => diskCapRoots();
 const round = (b: number) => Math.round((b / GB) * 10) / 10;
 
 /** What the files under these folders take on disk (blocks, hard links once), stopping at the deadline. */
@@ -108,7 +118,7 @@ export function view(): DiskReport {
 
 export function init(o: Own) {
   own = o;
-  if (timer || (process.env.KRIYA_ONE_CONTAINER !== '1' && process.env.KRIYA_RUNTIME !== 'native')) return;
+  if (timer || (!isContainer() && !isNative())) return;
   // The first walk a few minutes after the start (not while it is busiest), then every day.
   timer = setTimeout(function tick() {
     void check(true).catch((e) => console.error(`kriya-one: disk: ${(e as Error).message}`));

@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { splitPathList } from './config.ts';
+import { isNative } from './runtime.ts';
 
 // Settings → System → Version and updates: the version this Kriya One runs, a "Check for updates" against the public
 // image's registry (anonymous, the Docker Registry HTTP API v2, the same check as `kriya-one update --check` in
@@ -136,9 +138,14 @@ export type Share = { name: string; path: string; mode: 'ro' | 'rw'; host: strin
  * The folders the installer mounted under /shared/<name>: KRIYA_ONE_SHARES (path:name:ro|rw, |-separated, as the
  * installer saved them), else UPA_FILE_ROOTS; ro or rw from this container's own mounts (/proc/self/mountinfo).
  */
-export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMountinfo()): Share[] {
-  const sharedBase = (env.KRIYA_RUNTIME === 'native' && (env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT) ? path.resolve(env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT!) : '/shared').replace(/\/+$/, '');
-  const prefix = `${sharedBase}/`;
+export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMountinfo(), platform: NodeJS.Platform = process.platform): Share[] {
+  const pm = platform === 'win32' ? path.win32 : path;
+  const rawBase = isNative(env) && (env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT)
+    ? (platform === 'win32' ? pm.normalize((env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT!).replace(/\//g, '\\')) : path.resolve(env.UPA_SHARED_DIR || env.KRIYA_SHARED_ROOT!))
+    : '/shared';
+  const sharedBase = rawBase.replace(/[/\\]+$/, '');
+  const sep = platform === 'win32' ? '\\' : '/';
+  const prefix = `${sharedBase}${sep}`;
   const ro = new Map<string, boolean>();
   for (const l of mountinfo.split('\n')) {
     const f = l.split(' ');
@@ -155,9 +162,14 @@ export function shares(env: NodeJS.ProcessEnv = process.env, mountinfo = readMou
     }
     return out;
   }
-  for (const r of (env.UPA_FILE_ROOTS ?? '').split(':')) {
-    if (!r.startsWith(prefix)) continue;
-    out.push({ name: r.slice(prefix.length), path: r, mode: ro.get(r) ? 'ro' : 'rw', host: null });
+  // X13: split UPA_FILE_ROOTS with path.delimiter / splitPathList (never raw ':', preserving Windows C:\... paths).
+  for (const r of splitPathList(env.UPA_FILE_ROOTS, platform)) {
+    const normR = platform === 'win32' ? pm.normalize(r.replace(/\//g, '\\')) : r;
+    if (normR.startsWith(prefix)) {
+      out.push({ name: normR.slice(prefix.length), path: normR, mode: ro.get(normR) ? 'ro' : 'rw', host: null });
+    } else if (isNative(env) && normR && normR !== sharedBase) {
+      out.push({ name: pm.basename(normR) || normR, path: normR, mode: 'rw', host: normR });
+    }
   }
   return out;
 }

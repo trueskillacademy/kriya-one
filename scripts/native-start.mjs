@@ -71,6 +71,47 @@ export function xmlEscape(value) {
     .replace(/'/g, '&apos;');
 }
 
+/** Escape a value for systemd unit directives (`Environment=`, `WorkingDirectory=`, `EnvironmentFile=`, `ExecStart=`) (L17). */
+export function systemdQuote(value) {
+  const s = String(value ?? '');
+  const escaped = s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+  if (/[\s"'$`\\;%]/.test(s)) return `"${escaped}"`;
+  return escaped;
+}
+
+/** Format a systemd `Environment=` directive safely for values with spaces, `$`, quotes, or `%` (L17). */
+export function systemdEnvLine(key, value) {
+  const s = String(value ?? '');
+  if (/[\s"'$`\\;%]/.test(s)) {
+    const escaped = s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+    return `Environment="${key}=${escaped}"`;
+  }
+  return `Environment=${key}=${s}`;
+}
+
+/** Read saved KRIYA_ONE_SHARES from an existing instance kriya-one.env when not passed on CLI (L16). */
+export function readSavedShares(instanceDir, env = process.env) {
+  if (env.KRIYA_ONE_SHARES?.trim()) {
+    return env.KRIYA_ONE_SHARES.split('|').map((s) => s.trim()).filter(Boolean);
+  }
+  try {
+    const raw = fs.readFileSync(path.join(instanceDir, 'kriya-one.env'), 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line || line.startsWith('#')) continue;
+      const idx = line.indexOf('=');
+      if (idx <= 0) continue;
+      const k = line.slice(0, idx).trim();
+      if (k !== 'KRIYA_ONE_SHARES') continue;
+      let v = line.slice(idx + 1).trim();
+      if ((v.startsWith("'") && v.endsWith("'")) || (v.startsWith('"') && v.endsWith('"'))) {
+        v = v.slice(1, -1).replace(/'\\''/g, "'");
+      }
+      return v.split('|').map((s) => s.trim()).filter(Boolean);
+    }
+  } catch {}
+  return [];
+}
+
 /** Generate a macOS launchd LaunchAgent plist (~/Library/LaunchAgents/in.getkriya.one.<name>.plist). */
 export function renderLaunchdPlist(opts) {
   const {
@@ -93,10 +134,11 @@ export function renderLaunchdPlist(opts) {
   const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => parseShareHostPath(s, 'darwin')).filter(Boolean).map((p) => expandHome(p, 'darwin', home || os.homedir()))])];
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
   const userHome = home || process.env.HOME || os.homedir();
+  const kriyaBin = path.join(path.dirname(instanceDir), 'bin');
   const userCliDirs = userHome
     ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
     : [];
-  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', ...userCliDirs].filter(Boolean))];
+  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', kriyaBin, ...userCliDirs].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const envEntries = [
     ['PATH', pathParts.join(':')],
@@ -166,16 +208,19 @@ export function renderLaunchdPlist(opts) {
 
 /** Generate a systemd --user service unit for a native Kriya One instance (kriya-one-<name>.service). */
 export function renderSystemdUnit(opts) {
-  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded, home = '', nodeVersion = process.versions.node } = opts;
+  const { name, appRoot, instanceDir, nodeBin, port, bind, shares = [], memoryMax, tasksMax, unguarded, noAgents = false, home = '', nodeVersion = process.versions.node } = opts;
   const envFile = path.join(instanceDir, 'kriya-one.env');
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
+  const kriyaBase = path.dirname(instanceDir);
+  const kriyaBin = path.join(kriyaBase, 'bin');
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
   const userHome = home || process.env.HOME || os.homedir();
+  const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => parseShareHostPath(s, 'linux')).filter(Boolean).map((p) => expandHome(p, 'linux', userHome))])];
   const userCliDirs = userHome
     ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
     : [];
-  const pathParts = [...new Set([nodeDir, ...userCliDirs, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
+  const pathParts = [...new Set([nodeDir, kriyaBin, ...userCliDirs, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const lines = [
     '[Unit]',
@@ -185,30 +230,34 @@ export function renderSystemdUnit(opts) {
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${appRoot}`,
-    `EnvironmentFile=-${envFile}`,
-    `Environment=PATH=${pathParts.join(':')}`,
+    `WorkingDirectory=${systemdQuote(appRoot)}`,
+    `EnvironmentFile=-${systemdQuote(envFile)}`,
+    systemdEnvLine('PATH', pathParts.join(':')),
     'Environment=KRIYA_RUNTIME=native',
     'Environment=KRIYA_MODE=one',
-    `Environment=KRIYA_APP_ROOT=${appRoot}`,
-    `Environment=KRIYA_ONE_NAME=${name}`,
-    `Environment=KRIYA_AGENT_ROOT=${agentRoot}`,
-    `Environment=UPA_HOME=${agentRoot}`,
-    `Environment=KRIYA_SHARED_ROOT=${sharedRoot}`,
-    `Environment=UPA_SHARED_DIR=${sharedRoot}`,
-    `Environment=KRIYA_VOICE_ENGINE_DIR=${path.join(path.dirname(instanceDir), 'engine')}`,
-    `Environment=UPA_FILE_ROOTS=${sharedRoot}`,
-    `Environment=UPA_HOST=${bind}`,
+    systemdEnvLine('KRIYA_APP_ROOT', appRoot),
+    systemdEnvLine('KRIYA_ONE_NAME', name),
+    systemdEnvLine('KRIYA_DIR', kriyaBase),
+    systemdEnvLine('KRIYA_AGENT_ROOT', agentRoot),
+    systemdEnvLine('UPA_HOME', agentRoot),
+    systemdEnvLine('KRIYA_SHARED_ROOT', sharedRoot),
+    systemdEnvLine('UPA_SHARED_DIR', sharedRoot),
+    systemdEnvLine('KRIYA_VOICE_ENGINE_DIR', path.join(kriyaBase, 'engine')),
+    systemdEnvLine('UPA_FILE_ROOTS', fileRoots.join(':')),
+    systemdEnvLine('UPA_HOST', bind),
     `Environment=UPA_PORT=${port}`,
     `Environment=UPA_CANVAS_PORT=${port + 100}`,
     `Environment=KRIYA_ONE_PORT=${port}`,
-    `Environment=KRIYA_ONE_BIND=${bind}`,
+    systemdEnvLine('KRIYA_ONE_BIND', bind),
     'Environment=KRIYA_ONE_NETWORK=host',
-    `Environment=UPA_TMUX_SOCKET=kriya-one-${name}`,
-    ...(nodeOptions ? [`Environment="NODE_OPTIONS=${nodeOptions}"`] : []),
+    systemdEnvLine('UPA_TMUX_SOCKET', `kriya-one-${name}`),
+    ...(shares.length ? [systemdEnvLine('KRIYA_ONE_SHARES', shares.join('|'))] : []),
+    ...(nodeOptions ? [systemdEnvLine('NODE_OPTIONS', nodeOptions)] : []),
     ...(unguarded ? ['Environment=KRIYA_NATIVE_GUARD=unguarded'] : []),
-    `ExecStart=${nodeBin} ${path.join(appRoot, 'server', 'main.ts')}`,
+    ...(noAgents ? ['Environment=UPA_NO_AGENTS=1'] : []),
+    `ExecStart=${systemdQuote(nodeBin)} ${systemdQuote(path.join(appRoot, 'server', 'main.ts'))}`,
     'Restart=on-failure',
+    'RestartPreventExitStatus=78',
     'RestartSec=3',
     'KillMode=control-group',
     'TimeoutStopSec=15',
@@ -235,8 +284,10 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
   const mergedNodeOpts = mergeStripTypesNodeOptions(baseEnv.NODE_OPTIONS || '', nodeVersion);
   const basePathParts = String(baseEnv.PATH || (win ? baseEnv.Path || '' : '')).split(delim).filter(Boolean);
   const nodeDir = opts.nodeBin ? pm.dirname(opts.nodeBin) : platform === process.platform ? pm.dirname(process.execPath) : '';
+  const kriyaBin = pm.join(pm.dirname(instanceDir), 'bin');
   const extraPath = win
     ? [
+        kriyaBin,
         nodeDir,
         pm.join(homeDir, '.local', 'bin'),
         pm.join(homeDir, '.npm-global'),
@@ -244,13 +295,14 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
         ...(baseEnv.APPDATA ? [pm.join(baseEnv.APPDATA, 'npm')] : []),
       ]
     : [
+        kriyaBin,
         nodeDir,
         pm.join(homeDir, '.local', 'bin'),
         pm.join(homeDir, '.npm-global', 'bin'),
         pm.join(homeDir, '.claude', 'local'),
         ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
       ];
-  const mergedPath = [...new Set([...basePathParts, ...extraPath].filter(Boolean))].join(delim);
+  const mergedPath = [...new Set([kriyaBin, ...basePathParts, ...extraPath].filter(Boolean))].join(delim);
   return {
     ...baseEnv,
     PATH: mergedPath,
@@ -339,6 +391,8 @@ function main() {
   const memoryMax = values.memory ? validateMemoryMax(values.memory) : '';
   const tasksMax = values['tasks-max'] ? validateTasksMax(Number(values['tasks-max'])) : 0;
 
+  const shares = values.share.length ? values.share : readSavedShares(instanceDir);
+
   if (values['print-unit']) {
     process.stdout.write(
       renderSystemdUnit({
@@ -348,9 +402,11 @@ function main() {
         nodeBin: process.execPath,
         port,
         bind,
+        shares,
         memoryMax,
         tasksMax: tasksMax || 4096,
         unguarded: values.unguarded,
+        noAgents: values['no-agents'],
       }),
     );
     process.exit(0);
@@ -365,7 +421,7 @@ function main() {
         nodeBin: process.execPath,
         port,
         bind,
-        shares: values.share,
+        shares,
         unguarded: values.unguarded,
         noAgents: values['no-agents'],
         home: os.homedir(),
@@ -384,7 +440,8 @@ function main() {
   const jq = isWin ? null : onPath('jq', searchPath);
   const winGuard = isWin ? winGuardBin(process.env, APP_ROOT) : null;
   const ng = nativeGuardStatus(true);
-  const prereqsOk = isWin ? nv.ok : nv.ok && !!tmux && !!jq;
+  // X11 & X8: tmux and jq are strictly optional in Kriya Native (built-in DirectSessionHost + pure-Node hooks).
+  const prereqsOk = nv.ok;
 
   if (values.check) {
     console.log(
@@ -428,9 +485,7 @@ function main() {
   if (!isWin) {
     for (const [bin, found] of [['tmux', tmux], ['jq', jq]]) {
       if (!found) {
-        const tip = process.platform === 'darwin' ? ' (macOS: brew install tmux jq)' : '';
-        console.error(`kriya-native: ${bin} is required on PATH${tip}`);
-        process.exit(1);
+        console.error(`kriya-native: optional ${bin} not found on PATH (continuing with built-in Node runtime)`);
       }
     }
   }
@@ -451,7 +506,7 @@ function main() {
     instanceDir,
     port,
     bind,
-    shares: values.share,
+    shares,
     unguarded: values.unguarded,
     noAgents: values['no-agents'],
     memoryMax,
@@ -468,6 +523,7 @@ function main() {
     cwd: APP_ROOT,
     env,
     stdio: 'inherit',
+    windowsHide: true,
   });
 
   const forward = (sig) => {
@@ -477,6 +533,8 @@ function main() {
   };
   process.on('SIGTERM', () => forward('SIGTERM'));
   process.on('SIGINT', () => forward('SIGINT'));
+  // L20: ignore SIGHUP so detaching a terminal does not kill the native server.
+  process.on('SIGHUP', () => {});
   child.on('exit', (code, sig) => process.exit(code ?? (sig ? 128 : 0)));
   child.on('error', (e) => {
     console.error(`kriya-native: failed to start server: ${e.message}`);

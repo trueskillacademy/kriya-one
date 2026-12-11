@@ -9,6 +9,7 @@ import { config, paths } from './config.ts';
 import { OPENCODE_NPM, OPENCODE_PACKAGE, OPENCODE_SIZE, OPENCODE_VERSION } from './opencodeproto.ts';
 import { PI_NPM, PI_PACKAGE, PI_SIZE, PI_VERSION } from './piproto.ts';
 import { QWEN_NPM, QWEN_PACKAGE, QWEN_PRUNE, QWEN_SIZE, QWEN_VERSION } from './qwenproto.ts';
+import { isContainer, isNative as isNativeRuntimeMode, kriyaBinDir, kriyaCliPrefix } from './runtime.ts';
 import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
 
 // The engines' CLIs that Kriya One does not ship (0.4.8-rc.3, docs/kriya-one/ENGINE-CLIS.md). Claude Code
@@ -31,14 +32,14 @@ import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
 // the install is tried again at the next start or on Retry. A newer Kriya One with a newer pin updates the CLI at its
 // first start (an older one installed here is replaced; a newer one is kept). Nothing is downloaded outside Kriya One.
 
-const isNative = () => (process.env.KRIYA_RUNTIME !== undefined ? process.env.KRIYA_RUNTIME === 'native' : config.runtime === 'native');
+const isNative = (env: NodeJS.ProcessEnv = process.env) => (env.KRIYA_RUNTIME !== undefined ? isNativeRuntimeMode(env) : config.runtime === 'native');
 
 /**
  * Installs happen inside the Kriya One container (KRIYA_ONE_CONTAINER=1, docker/one.Dockerfile) and in Kriya Native
  * (KRIYA_RUNTIME=native), or with UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server):
  * the engines behave as before this module (their CLI is whatever is on the PATH), and nothing here is shown.
  */
-export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (process.env.KRIYA_ONE_CONTAINER === '1' || isNative() ? '1' : '0')) === '1';
+export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (isContainer() || isNative() ? '1' : '0')) === '1';
 
 export type CliId = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 export const CLIS: CliId[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen'];
@@ -77,11 +78,21 @@ type Spec = {
 
 const home = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) =>
   (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
-const npmPrefix = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
+/**
+ * L18: In native mode, install Kriya-managed CLIs into a Kriya-owned prefix (~/Kriya/cli) so Kriya never clobbers the
+ * user's own global ~/.npm-global or %APPDATA%\npm installations. Container mode keeps ~/.npm-global.
+ */
+export const npmPrefix = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
   if (env.NPM_CONFIG_PREFIX) return env.NPM_CONFIG_PREFIX;
+  if (isNative(env)) return kriyaCliPrefix(env, platform);
   const win = platform === 'win32';
   const pm = win ? path.win32 : path;
   return win ? (env.APPDATA ? pm.join(env.APPDATA, 'npm') : pm.join(home(platform, env), '.npm-global')) : pm.join(home(platform, env), '.npm-global');
+};
+/** L18: Where Kriya installs agy in native mode (~/Kriya/bin) vs container mode (~/.local/bin). */
+export const agyBinDir = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return isNative(env) ? kriyaBinDir(env, platform) : pm.join(home(platform, env), '.local', 'bin');
 };
 const npmBinTarget = (name: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
   const win = platform === 'win32';
@@ -151,8 +162,8 @@ export const SPECS: Record<CliId, Spec> = {
     want: AGY_VERSION,
     licence: "proprietary (Google's terms): not in the image, installed from Google's download on first use",
     host: 'storage.googleapis.com',
-    target: () => path.join(home(), '.local', 'bin', 'agy'),
-    script: () => `echo "Downloading the Antigravity CLI ${AGY_VERSION} from Google…"\n${installLines(path.join(home(), '.local', 'bin'))}\necho "Checked against its sha512 and installed."`,
+    target: () => path.join(agyBinDir(), 'agy'),
+    script: () => `echo "Downloading the Antigravity CLI ${AGY_VERSION} from Google…"\n${installLines(agyBinDir())}\necho "Checked against its sha512 and installed."`,
   },
 };
 
@@ -174,10 +185,15 @@ export function searchPath(platform: NodeJS.Platform = process.platform, env: No
   const delim = win ? ';' : path.delimiter;
   const h = home(platform, env);
   const prefix = npmPrefix(platform, env);
+  const kBin = kriyaBinDir(env, platform);
+  const kCli = kriyaCliPrefix(env, platform);
   const base = (env === process.env && platform === process.platform ? sessionPath() : sessionPath(env, platform)).split(delim);
   const nodeDir = execPath ? pm.dirname(execPath) : '';
+  // L18: Search Kriya-owned bin dirs (~/Kriya/bin, ~/Kriya/cli) first in native mode, then fall back to user/system dirs.
+  const kriyaDirs = isNative(env) ? (win ? [kBin, kCli] : [kBin, pm.join(kCli, 'bin')]) : [];
   const extra = win
     ? [
+        ...kriyaDirs,
         prefix,
         pm.join(h, '.local', 'bin'),
         pm.join(h, '.npm-global'),
@@ -187,6 +203,7 @@ export function searchPath(platform: NodeJS.Platform = process.platform, env: No
         nodeDir,
       ]
     : [
+        ...kriyaDirs,
         pm.join(prefix, 'bin'),
         pm.join(h, '.local', 'bin'),
         pm.join(h, '.npm-global', 'bin'),
@@ -195,7 +212,7 @@ export function searchPath(platform: NodeJS.Platform = process.platform, env: No
         '/opt/homebrew/bin',
         '/usr/local/bin',
       ];
-  return [...new Set([...base, ...extra])].filter(Boolean);
+  return [...new Set([...kriyaDirs, ...base, ...extra])].filter(Boolean);
 }
 
 /** Find `npm` / `npm.cmd` next to `process.execPath` first (bundled Node 24), falling back to searchPath. */

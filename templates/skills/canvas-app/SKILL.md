@@ -33,49 +33,49 @@ Whenever the user asks to build an app, tracker, calculator, form, list, dashboa
    - **Why** (matching the 3-rule decision above)
    - **What it costs (free tier vs. paid)**
    - **Alternatives** (e.g. **"Keep it as a Kriya tool (personal, inside Kriya One)"**, or ready-today options when a proposal lands on T3-Postgres/T4/T5)
-4. End your turn briefly telling the user the wizard and proposal are open on the canvas. When they click **Accept & start building**, their choice arrives in chat and Kriya immediately creates the app folder (`/agent/workspaces/<app_id>/`) and saves `app.json` (or `"publish"` in the tool's `manifest.json`). Then run the full end-to-end flow for the chosen stack below.
+4. End your turn briefly telling the user the wizard and proposal are open on the canvas. When they click **Accept & start building**, their choice arrives in chat and Kriya immediately creates the app folder (`$UPA_HOME/workspaces/<app_id>/`) and saves `app.json` (or `"publish"` in the tool's `manifest.json`). Then run the full end-to-end flow for the chosen stack below.
 
 ### Build path A: Browser-only or static web app (T1) / Web app + Firestore (T2)
 
 - **If the user chose "Create a new Firebase project"** (or needs Hosting site / Web App SDK config / Firestore / Auth provisioned): call **`publish_create_project`** (or **`publish_provision`**) first — it asks ONE owner approval card, creates the project/site/Web App/Firestore/Auth idempotently, saves the public `webConfig` to `app.json`, and returns it so you can wire Firebase right into the app with zero manual Console steps.
-- Write the app inside `/agent/workspaces/<app_id>/` with `index.html` at the root (plus relative JS/CSS files). Keep the `app.json` Kriya created in that folder (it stores this app's choices, public `firebaseConfig`, & publish status and is never uploaded publicly).
+- Write the app inside `$UPA_HOME/workspaces/<app_id>/` with `index.html` at the root (plus relative JS/CSS files). Keep the `app.json` Kriya created in that folder (it stores this app's choices, public `firebaseConfig`, & publish status and is never uploaded publicly).
 - For **browser-only (`browser-only-hosting`)**: persist user data directly in `localStorage` or `IndexedDB`, design responsively for phone & computer, and support light and dark (`color-scheme: light dark`). No server backend needed. When the user asks for an **installable (PWA) + works offline** app (home screen / offline use), also include a web app manifest (`manifest.webmanifest`, linked via `<link rel="manifest" href="manifest.webmanifest">` — use `.webmanifest`, not `manifest.json`, because Kriya reserves `manifest.json` for local tools) with app name, `display: "standalone"`, `start_url: "./"`, and icons, plus a service worker (`sw.js`, registered with a relative path) that precaches the app shell for offline use.
 - For **Firestore + Google sign-in (`web-firestore-auth`, T2)**: wire the returned public `webConfig` and include a strict `firestore.rules` (`rules_version = '2';`, default-deny, `request.auth != null`, per-user or group membership checks) — see the `put-it-online` skill.
-- Show it on the canvas with `canvas_show({ title, folder: "/agent/workspaces/<app_id>" })` and run `canvas_check({ item_id })` before saying it works.
+- Show it on the canvas with `canvas_show({ title, folder: "<workspace_path>/<app_id>" })` and run `canvas_check({ item_id })` before saying it works.
 - The app now gets its own **Publish / Status** panel right on its canvas bar (never global in Settings). Follow the `put-it-online` skill (`publish_plan({ app_id }) → publish_preview → publish_deploy`) and hand the user their final live `https://<site>.web.app` URL!
 
 ### Build path B: As a Kriya tool (personal, inside Kriya One)
 
-Private local tool with backed-up data and NO Publish panel (reference/making-tools.md has the rest; `/opt/upa/tools/music-player` is an example):
+Private local tool with backed-up data and NO Publish panel (reference/making-tools.md has the rest; `$KRIYA_APP_ROOT/tools/music-player` is an example):
 
 ```
-/agent/tools/<slug>/              (slug: lower-case letters, digits and dashes; the folder name)
+$UPA_HOME/tools/<slug>/           (slug: lower-case letters, digits and dashes; the folder name)
   manifest.json   {"slug":"<slug>","name":"Expense Tracker","description":"…","summary":"one line for your instructions",
-                   "app":{"start":"start.sh"},"secrets":[],"workers":false}
-  start.sh        exec python3 server.py   (listens on $PORT, as below)
-  server.py, index.html, app.js …
+                   "app":{"start":"start.mjs"},"secrets":[],"workers":false}
+  start.mjs       Cross-OS Node entrypoint listening on $PORT (or start.sh on POSIX)
+  server.mjs, index.html, app.js …
   state/          its data (git leaves it out; reload_tools snapshots it first): open "$UPA_TOOL_DIR/state/…"
 ```
 
-- Then `reload_tools`: it commits the folder (each tool is a git repo) and runs the start-up check (`start.sh` must
+- Then `reload_tools`: it commits the folder (each tool is a git repo) and runs the start-up check (`start.mjs` / `start.sh` must
   listen on `$PORT`); a failure comes back as `[tool "<slug>" · update failed]` with the reason, and is rolled back.
 - Show it with `canvas_open_tool({tool: "<slug>"})`, then `canvas_check({item_id})` as in section 2.
 - A tool's app is served at `/tools/<slug>/app/`: use **relative** fetch paths (`fetch('api/items')`), never
   `'/api/…'`. It gets `$PORT`, `$UPA_TOOL_DIR` and `$UPA_BASE` (no `$APP_DATA`: keep data in `state/`, or in
-  `/shared/<app>/` when the user asks for a shared place). Add an `mcp` server (`"mcp":{"command":"node","args":["mcp.mjs"]}`)
+  `$UPA_SHARED_DIR/<app>/` when the user asks for a shared place). Add an `mcp` server (`"mcp":{"command":"node","args":["mcp.mjs"]}`)
   only when you need verbs for it in chat.
 - To change it later: edit the folder, `reload_tools`, and the canvas shows the new version.
 
 ## 1. Canvas app folder with a backend (Kriya tool or canvas page)
 
 Kriya serves canvas apps itself. Never show a server you started yourself as a URL (`http://localhost:8000`, `127.0.0.1`,
-`0.0.0.0`): the user's browser can't reach this container, so the canvas would be blank. `canvas_show` refuses such URLs.
+`0.0.0.0`): the user's browser can't reach it directly, so the canvas would be blank. `canvas_show` refuses such URLs.
 
 ```
-/agent/workspaces/<app>/        (or the master's drafts/<app>/)
+$UPA_HOME/workspaces/<app>/     (or the master's drafts/<app>/)
   index.html      the page (and app.js, style.css …)
-  start.sh        starts the server on $PORT
-  server.py       the backend
+  start.mjs       starts the server on $PORT (cross-OS Node, preferred; or start.sh on POSIX)
+  server.mjs      the backend
 ```
 
 **start.sh** (bash runs it; `exec` so stopping the app stops the server):
@@ -89,13 +89,13 @@ exec python3 server.py
 
 **The server** listens on `127.0.0.1:$PORT` (Kriya picks the port), serves the page at `/` and the API under it, and
 keeps its data **outside the app folder**: `$APP_DATA` (the item's own folder, kept across versions), or
-`/shared/<app>/data` when other agents or apps use it too. The app folder itself is a copy that a new version replaces.
+`$UPA_SHARED_DIR/<app>/data` when other agents or apps use it too. The app folder itself is a copy that a new version replaces.
 
 ```python
 import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.environ.get('APP_DATA') or os.path.join(HERE, 'data')   # or '/shared/<app>/data'
+DATA = os.environ.get('APP_DATA') or os.path.join(HERE, 'data')   # or os.path.join(os.environ['UPA_SHARED_DIR'], '<app>', 'data')
 os.makedirs(DATA, exist_ok=True)
 DB = os.path.join(DATA, 'items.json')
 def load(): return json.load(open(DB)) if os.path.exists(DB) else []
@@ -134,7 +134,7 @@ the server unless you pass `outside_origins` (https CDNs); bundle what you can. 
 
 ## 2. Check before you show it
 
-If it has a `start.sh`, run it once yourself first: `cd <folder> && PORT=$PORT APP_DATA=/tmp/<app>-test bash start.sh &`,
+If it has a `start.mjs` (or `start.sh`), run it once yourself first (`PORT=$PORT APP_DATA=<tmpdir>/<app>-test node start.mjs &`),
 then `curl -s localhost:$PORT/ | head` and `curl -s localhost:$PORT/api/items`; stop it with `kriya-jail stop :$PORT`.
 Fix any traceback now.
 
@@ -156,7 +156,7 @@ and tell you what's wrong: canvas_check sees it.
    fixed port instead of `$PORT`; a missing package; a data file in a folder it can't create.
 3. `kriya-jail: writing to X was blocked: it's protected (…)`: X is one of the few protected places (engine sign-ins,
    Kriya's state, secrets and vault, the browser profile, the assistant's instructions and skills). Write somewhere
-   else: `$APP_DATA`, `/shared/<app>/`, the app folder, `/tmp`. Everything else in the container is writable.
+   else: `$APP_DATA`, `$UPA_SHARED_DIR/<app>/`, the app folder, or your OS temp dir. Everything else in your workspace is writable.
 4. `failed_requests` with `404 GET /api/...`: an absolute path; use relative ones. `403`: the page reached outside its
    scope (Kriya's own API); call only your app.
 5. Blank with a script error: fix the JS (`errors` has the message). Blank with no error: the page renders nothing

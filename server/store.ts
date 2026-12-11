@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bus, type ChatMessage } from './bus.ts';
 import { paths } from './config.ts';
+import { isContainer, isNative } from './runtime.ts';
 import type { Review } from './review.ts';
 import type { CanvasLifecycle, CanvasLifecycleSource } from './canvaslifecycle.ts';
 import type { WatchdogState } from './watchdog.ts';
@@ -297,13 +298,13 @@ class Store {
         item.state = {};
       }
     }
-    // SEC1 (0.4.12): up to 0.4.11 state.json was group agent (0664), so every process of the agent user could read
-    // every session's bearer token. In the container, the first start on such a file replaces them (the sessions
-    // restart anyway: their config changed), so a token copied before the upgrade is worth nothing.
-    if (exposed && process.env.KRIYA_ONE_CONTAINER === '1') {
+    // SEC1 (0.4.12) & L7: up to 0.4.11 state.json was group-readable (0664), so other processes could read
+    // every session's bearer token. In both container and native modes, the first start on an exposed file replaces them
+    // (the sessions restart anyway: their config changed), so any previously copied token is invalidated.
+    if (exposed && (isContainer() || isNative())) {
       const n = Object.values(this.state.sessions).filter((r) => r && typeof r === 'object' && (r.token = crypto.randomBytes(24).toString('hex'))).length;
       if (n) {
-        console.log(`kriya-one: state.json was readable by the agent user (0.4.11): ${n} session token(s) replaced`);
+        console.log(`kriya-one: state.json was readable by others: ${n} session token(s) replaced`);
         this.flush();
       }
     }

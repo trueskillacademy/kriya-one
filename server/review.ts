@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { findChromiumPath } from './runtime.ts';
 
 // Point & say: a review of a canvas item made with pins and boxes (web/review.js). This file turns one into the
 // screenshot (headless Chromium renders the item the way the panel shows it, with the pins drawn on) and into the one
@@ -173,8 +173,7 @@ let browser: Promise<Browser> | null = null;
 let idleT: NodeJS.Timeout | null = null;
 
 function chromiumPath(): string | undefined {
-  for (const p of [process.env.CHROMIUM_PATH, '/usr/local/bin/chromium']) if (p && fs.existsSync(p)) return p;
-  return undefined; // playwright-core's own (PLAYWRIGHT_BROWSERS_PATH)
+  return findChromiumPath(); // X20: macOS Chrome/Edge, Windows Chrome/Edge, Linux, or undefined for Playwright's own
 }
 
 export async function getBrowser(): Promise<Browser> {

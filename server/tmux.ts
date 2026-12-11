@@ -5,10 +5,13 @@ import { promisify } from 'node:util';
 import { config } from './config.ts';
 import { jailWanted } from './jail.ts';
 import { asSessionUser, inheritable, scrubbedEnv } from './safeenv.ts';
+import { getSessionHost, registerTmuxHostFactory, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
 
 // All agent sessions live on one tmux server with its own socket: `tmux -L upa attach -t upa-master`.
 // Every tmux client runs with a scrubbed environment (safeenv.ts), so a tmux server this module starts has no platform
 // secret in its global environment, and sessions get only that allow-list plus what newSession passes explicitly.
+// X1: On Windows or clean macOS/Linux without tmux, session operations transparently delegate to DirectSessionHost
+// via server/sessionhost.ts (zero tmux/bash dependency).
 
 const execFileP = promisify(execFile);
 
@@ -24,17 +27,17 @@ export async function tmux(args: string[], timeoutMs = 10_000): Promise<{ code: 
   }
 }
 
-export async function hasSession(name: string) {
+async function tmuxHasSession(name: string) {
   return (await tmux(['has-session', '-t', `=${name}`])).code === 0;
 }
 
-export async function capturePane(name: string, lines = 300, ansi = false): Promise<string> {
+async function tmuxCapturePane(name: string, lines = 300, ansi = false): Promise<string> {
   const r = await tmux(['capture-pane', '-p', '-J', ...(ansi ? ['-e'] : []), '-t', `=${name}:`, '-S', `-${lines}`]);
   return r.code === 0 ? r.stdout : '';
 }
 
 /** Pane pid and the command in the foreground of the session's pane. */
-export async function paneInfo(name: string): Promise<{ pid: number; command: string } | null> {
+async function tmuxPaneInfo(name: string): Promise<PaneInfo | null> {
   const r = await tmux(['display-message', '-p', '-t', `=${name}:`, '#{pane_pid} #{pane_current_command}']);
   if (r.code !== 0) return null;
   const [pid, ...cmd] = r.stdout.trim().split(' ');
@@ -42,7 +45,7 @@ export async function paneInfo(name: string): Promise<{ pid: number; command: st
 }
 
 /** Paste text as one bracketed paste (so newlines don't submit early), then press Enter. */
-export async function pasteAndSubmit(name: string, text: string) {
+async function tmuxPasteAndSubmit(name: string, text: string) {
   const buf = `upa-${name}`;
   await tmux(['set-buffer', '-b', buf, '--', text]);
   await tmux(['paste-buffer', '-p', '-d', '-b', buf, '-t', `=${name}:`]);
@@ -50,16 +53,16 @@ export async function pasteAndSubmit(name: string, text: string) {
   await tmux(['send-keys', '-t', `=${name}:`, 'Enter']);
 }
 
-export async function sendKeys(name: string, ...keys: string[]) {
+async function tmuxSendKeys(name: string, ...keys: string[]) {
   await tmux(['send-keys', '-t', `=${name}:`, ...keys]);
 }
 
 /** Type literal text (no key-name interpretation). */
-export async function sendText(name: string, text: string) {
+async function tmuxSendText(name: string, text: string) {
   await tmux(['send-keys', '-l', '-t', `=${name}:`, text]);
 }
 
-export async function killSession(name: string) {
+async function tmuxKillSession(name: string) {
   await tmux(['kill-session', '-t', `=${name}`]);
 }
 
@@ -104,7 +107,7 @@ const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  * the session user in its group reads it), which the session's shell reads and removes before `cmd`: never on tmux's
  * command line (`-e K=V`), which `ps` shows to every process in the container.
  */
-export async function newSession(name: string, cwd: string, env: Record<string, string>, cmd: string, envFile: string) {
+async function tmuxNewSession(name: string, cwd: string, env: Record<string, string>, cmd: string, envFile: string) {
   // In run/ (group agent may delete in it), not beside it: a Claude session's folder is sticky (SEC1: session.ts
   // writeClaudeConf), where the session's shell couldn't remove the server's file once it has read it.
   const run = path.join(path.dirname(envFile), 'run');
@@ -127,3 +130,40 @@ export async function newSession(name: string, cwd: string, env: Record<string, 
   // Keep plenty of scrollback for the Terminal view.
   await tmux(['set-option', '-t', `=${name}`, 'history-limit', '20000']);
 }
+
+export const tmuxSessionHost: SessionHost = {
+  kind: 'tmux',
+  hasSession: tmuxHasSession,
+  capturePane: tmuxCapturePane,
+  paneInfo: tmuxPaneInfo,
+  pasteAndSubmit: tmuxPasteAndSubmit,
+  sendKeys: tmuxSendKeys,
+  sendText: tmuxSendText,
+  killSession: tmuxKillSession,
+  newSession: tmuxNewSession,
+  async startDirect(name: string, spec: DirectLaunchSpec) {
+    const argv = [spec.file, ...spec.args].map(shQuote).join(' ');
+    const redir = [
+      spec.stdinFile ? `< ${shQuote(spec.stdinFile)}` : '',
+      spec.stdoutFile ? `> ${shQuote(spec.stdoutFile)}` : '',
+      spec.stderrFile ? `2> ${shQuote(spec.stderrFile)}` : '',
+    ].filter(Boolean).join(' ');
+    const cmd = spec.exitFile
+      ? `${argv} ${redir}; rc=$?; echo "$rc" > ${shQuote(`${spec.exitFile}.tmp`)} && mv -f ${shQuote(`${spec.exitFile}.tmp`)} ${shQuote(spec.exitFile)}`
+      : `${argv} ${redir}`.trim();
+    const envFile = path.join(path.dirname(spec.exitFile || spec.cwd), 'env');
+    await tmuxNewSession(name, spec.cwd, spec.env, cmd, envFile);
+  },
+};
+
+registerTmuxHostFactory(() => tmuxSessionHost);
+
+export const hasSession = (name: string) => getSessionHost().hasSession(name);
+export const capturePane = (name: string, lines = 300, ansi = false) => getSessionHost().capturePane(name, lines, ansi);
+export const paneInfo = (name: string) => getSessionHost().paneInfo(name);
+export const pasteAndSubmit = (name: string, text: string) => getSessionHost().pasteAndSubmit(name, text);
+export const sendKeys = (name: string, ...keys: string[]) => getSessionHost().sendKeys(name, ...keys);
+export const sendText = (name: string, text: string) => getSessionHost().sendText(name, text);
+export const killSession = (name: string) => getSessionHost().killSession(name);
+export const newSession = (name: string, cwd: string, env: Record<string, string>, cmd: string, envFile: string) =>
+  getSessionHost().newSession(name, cwd, env, cmd, envFile);

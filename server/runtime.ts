@@ -1,0 +1,174 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Centralized runtime mode, system PATH, Kriya-owned CLI bin dir, and cross-OS Chromium discovery (L5, L18, X6, X20).
+
+export type KriyaRuntime = 'container' | 'native';
+
+/** Explicit runtime mode: 'native' (zero-Docker host execution) or 'container' (Docker/Colima). */
+export function resolveRuntime(env: NodeJS.ProcessEnv = process.env): KriyaRuntime {
+  return env.KRIYA_RUNTIME === 'native' ? 'native' : 'container';
+}
+
+/** True when running in Kriya Native mode (KRIYA_RUNTIME=native). */
+export function isNative(env: NodeJS.ProcessEnv = process.env): boolean {
+  return resolveRuntime(env) === 'native';
+}
+
+/** True when running inside the Kriya One container (never true when KRIYA_RUNTIME=native). */
+export function isContainer(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1';
+}
+
+/** Resolve the user's home directory across POSIX and Windows. */
+export function userHomeDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
+}
+
+/** Base Kriya data folder: KRIYA_DIR, else ~/Kriya (%USERPROFILE%\Kriya). */
+export function kriyaBaseDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const norm = (p: string) => (win ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p));
+  if (env.KRIYA_DIR?.trim()) return norm(env.KRIYA_DIR.trim());
+  return pm.join(userHomeDir(env, platform), 'Kriya');
+}
+
+/** Kriya-owned CLI bin directory (~/Kriya/bin) so Kriya-managed CLIs never clobber user global installs (L18). */
+export function kriyaBinDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaBaseDir(env, platform), 'bin');
+}
+
+/** Kriya-owned npm prefix for managed CLIs in native mode (~/Kriya/cli). */
+export function kriyaCliPrefix(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return pm.join(kriyaBaseDir(env, platform), 'cli');
+}
+
+/** Cross-OS fallback system PATH (never hardcodes POSIX /usr/bin:/bin on Windows). */
+export function defaultSystemPath(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform === 'win32') {
+    const existing = env.PATH || env.Path;
+    if (existing) return existing;
+    const sysRoot = env.SystemRoot || env.WINDIR || 'C:\\Windows';
+    return [path.win32.join(sysRoot, 'System32'), sysRoot, path.win32.join(sysRoot, 'System32', 'Wbem')].join(';');
+  }
+  if (env.PATH) return env.PATH;
+  return platform === 'darwin'
+    ? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+    : '/usr/local/bin:/usr/bin:/bin';
+}
+
+/** Cross-OS PATH lookup supporting both POSIX and Windows (with injectable exists for tests). */
+export function findOnPath(
+  name: string,
+  pathVar: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  if (!pathVar) return null;
+  const delim = platform === 'win32' ? ';' : ':';
+  const pm = platform === 'win32' ? path.win32 : path;
+  for (const dir of pathVar.split(delim)) {
+    const clean = dir.trim().replace(/^"|"$/g, '');
+    if (!clean) continue;
+    const cand = pm.join(clean, name);
+    if (exists(cand)) return cand;
+  }
+  return null;
+}
+
+/** Ordered list of candidate Chromium/Chrome/Edge executables for the given OS (X20). */
+export function chromiumCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const out: string[] = [];
+  if (env.CHROMIUM_PATH?.trim()) out.push(env.CHROMIUM_PATH.trim());
+
+  if (platform === 'darwin') {
+    const home = userHomeDir(env, platform);
+    for (const base of ['/Applications', path.posix.join(home, 'Applications')]) {
+      out.push(
+        path.posix.join(base, 'Google Chrome.app/Contents/MacOS/Google Chrome'),
+        path.posix.join(base, 'Microsoft Edge.app/Contents/MacOS/Microsoft Edge'),
+        path.posix.join(base, 'Brave Browser.app/Contents/MacOS/Brave Browser'),
+        path.posix.join(base, 'Chromium.app/Contents/MacOS/Chromium'),
+      );
+    }
+    out.push('/opt/homebrew/bin/chromium', '/usr/local/bin/chromium');
+    return out;
+  }
+
+  if (platform === 'win32') {
+    const pf = env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const local = env.LOCALAPPDATA || path.win32.join(userHomeDir(env, platform), 'AppData', 'Local');
+    out.push(
+      path.win32.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.win32.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.win32.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.win32.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.win32.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.win32.join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.win32.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      path.win32.join(pf86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      path.win32.join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+    );
+    return out;
+  }
+
+  out.push(
+    '/usr/local/bin/chromium',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/microsoft-edge',
+    '/usr/bin/brave-browser',
+  );
+  return out;
+}
+
+/** First existing Chromium/Chrome/Edge executable on this machine, or undefined (Playwright's own). */
+export function findChromiumPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | undefined {
+  for (const cand of chromiumCandidates(env, platform)) {
+    if (cand && exists(cand)) return cand;
+  }
+  return undefined;
+}
+
+/** Default Playwright browser cache directory per OS. */
+export function playwrightCacheDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (env.PLAYWRIGHT_BROWSERS_PATH?.trim()) return env.PLAYWRIGHT_BROWSERS_PATH.trim();
+  const home = userHomeDir(env, platform);
+  if (platform === 'darwin') return path.posix.join(home, 'Library', 'Caches', 'ms-playwright');
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
+    return path.win32.join(local, 'ms-playwright');
+  }
+  return path.posix.join(home, '.cache', 'ms-playwright');
+}
+
+/** Whether a Chromium-compatible browser (system Chrome/Edge/Chromium or Playwright cache) is available. */
+export function hasChromium(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): boolean {
+  if (findChromiumPath(env, platform, exists)) return true;
+  if (env.PLAYWRIGHT_BROWSERS_PATH?.trim()) return true;
+  return exists(playwrightCacheDir(env, platform));
+}

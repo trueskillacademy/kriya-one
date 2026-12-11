@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
 import { SKIP_DIRS } from '../tools/file-search/lib/index.mjs';
-import { config, paths } from './config.ts';
+import { config, paths, splitPathList } from './config.ts';
 import * as jobs from './jobs.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { service, type Endpoint } from './services.ts';
@@ -86,7 +86,10 @@ export function embedding(): (Endpoint & { model: string }) | null {
 }
 
 /** The mapped folders, inside which the user picks what File search indexes (UPA_FILE_ROOTS: /shared in the image). */
-export const roots = () => [...new Set((process.env.UPA_FILE_ROOTS ?? '').split(':').filter(Boolean).map((p) => path.resolve(p)))];
+export const roots = (env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform) => {
+  const pm = platform === 'win32' ? path.win32 : path;
+  return [...new Set(splitPathList(env.UPA_FILE_ROOTS, platform).map((p) => (platform === 'win32' ? pm.normalize(p.replace(/\//g, '\\')) : path.resolve(p))))];
+};
 const within = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep);
 const inMapped = (p: string) => roots().some((r) => within(p, r));
 /** The folders the user picked (and OK'd), and the ones left out. */

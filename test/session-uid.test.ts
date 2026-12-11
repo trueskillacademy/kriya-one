@@ -76,8 +76,8 @@ describe('agent image', () => {
     // One way for every secret: the child's environment through sudo --preserve-env, no second channel.
     // 0.4.12 SEC1: the same environment, whether the backend runs in the command jail or not.
     assert.match(apps, /const base = \{ \.\.\.scrubbedEnv\(\), .*\.\.\.hidden \};/);
-    assert.match(apps, /asSessionUser\('bash', \[script\], base\)/);
-    assert.match(apps, /asSessionUser\(jailBin\(\), \['run', '--', 'bash', script\], \{\s*\.\.\.base,/);
+    assert.match(apps, /asSessionUser\(cmdBin, cmdArgs, base\)/);
+    assert.match(apps, /asSessionUser\(jailBin\(\), \['run', '--', cmdBin, \.\.\.cmdArgs\], \{\s*\.\.\.base,/);
     assert.match(guard, /asSessionUser\(entry\.command, entry\.args, \{ \.\.\.scrubbedEnv\(\), \.\.\.entry\.env \}\)/);
     for (const src of [apps, guard, safeenv]) assert.doesNotMatch(src, /asSessionUserHidden|preamble/);
     assert.doesNotMatch(tmux, /execFileP\('tmux'/);

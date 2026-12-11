@@ -59,14 +59,14 @@ Never use a shared or Kriya-owned cloud project. The user owns their project and
      - **Never** grant `roles/owner`, `roles/editor`, or `roles/datastore.owner`.
 2. **End-to-end project & resource provisioning (`publish_create_project` / `publish_provision`):**
    - In the New App Wizard (`app_wizard`), the user can pick an **existing Firebase project & Hosting site** (or create a new Hosting site) OR choose **Create a new Firebase project** right inside the wizard (with Project ID, Display Name, Hosting site, Web App config, Firestore region defaulting to `asia-south1`, and Auth).
-   - Accepting the wizard immediately creates `/agent/workspaces/<app_id>/` and writes `app.json`.
+   - Accepting the wizard immediately creates `$UPA_HOME/workspaces/<app_id>/` and writes `app.json`.
    - Call **`publish_create_project`** (for a brand-new project) or **`publish_provision`** (to ensure Hosting site, Web App + SDK config, Firestore database, and Auth inside an existing project). Both run behind **ONE owner approval card** listing every cloud resource and `Free Spark tier ($0/mo)`, work for both master and trusted container workers, resume idempotently if an intermediate step fails (e.g. first-time Firebase ToS acceptance), and update `app.json` automatically with the public **`webConfig`**.
    - If Google Sign-In is enabled on a new project, share the 1-click Console `manualSteps` note returned by `publish_create_project` without blocking the rest of the build/deploy flow.
 3. Each app's Firebase **project ID**, **Hosting site ID**, and public **`firebaseConfig`** live in `<folder>/app.json` (also editable in that app's own **Publish / Status** panel).
 
 ## 4. Prepare the app folder (and T2 Google sign-in + Firestore rules)
 
-- Keep each publishable app in its own workspace folder (`/agent/workspaces/<app_id>/` or `/agent/master/drafts/<app_id>/`) with `index.html` at the root. Kriya keeps that app's choices and publish history in `<folder>/app.json` (automatically excluded from Hosting uploads).
+- Keep each publishable app in its own workspace folder (`$UPA_HOME/workspaces/<app_id>/` or `$UPA_HOME/master/drafts/<app_id>/`) with `index.html` at the root. Kriya keeps that app's choices and publish history in `<folder>/app.json` (automatically excluded from Hosting uploads).
 - **Never** leave `.env`, `.pem`, `.key`, or service account JSON files inside the folder being published (Kriya blocks folders containing secret files).
 - For **T2 (Web app + Firestore + Google sign-in)**:
   - Use Firebase Web SDK with **Google sign-in** (`GoogleAuthProvider` + `signInWithPopup`).

@@ -7,9 +7,10 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { config, paths } from './config.ts';
+import { config, paths, splitPathList } from './config.ts';
 import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
+import { isNative } from './runtime.ts';
 import { asSessionUser } from './safeenv.ts';
 import { beforeStartCheck } from './toolguard.ts';
 import { loadTools, setOptIn } from './tools.ts';
@@ -1329,7 +1330,9 @@ const realOr = (p: string) => {
  */
 export function repoRoots(): string[] {
   const env = process.env.UPA_GORTEX_REPO_ROOTS;
-  const list = env ? env.split(':') : [paths.master, paths.workspaces, config.sharedDir || (config.runtime === 'native' ? '' : '/shared'), ...(process.env.UPA_FILE_ROOTS ?? '').split(':')];
+  const list = env
+    ? splitPathList(env)
+    : [paths.master, paths.workspaces, config.sharedDir || (isNative() ? '' : '/shared'), ...splitPathList(process.env.UPA_FILE_ROOTS)];
   return [...new Set(list.filter(Boolean).map((p) => realOr(path.resolve(p))).filter((p): p is string => !!p && p !== '/'))];
 }
 /** A folder the assistant names: the repo it belongs to, when that is a git repo inside repoRoots() (else why not). */
