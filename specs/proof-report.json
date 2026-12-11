@@ -1,0 +1,1393 @@
+{
+  "kind": "kriya-formal-proof-report",
+  "version": 1,
+  "generatedAt": "2026-12-11T13:36:56.994Z",
+  "commit": "3690b894777ad2175a45ef0a58c4d981fcb54f55",
+  "dirty": false,
+  "host": "spark-master linux/arm64",
+  "tools": {
+    "quint": "0.35.0",
+    "apalache": "0.62.4",
+    "java": "21"
+  },
+  "method": {
+    "simulation": {
+      "samples": 5000,
+      "maxSteps": 12,
+      "seed": 1
+    },
+    "apalache": {
+      "bound": 12
+    }
+  },
+  "summary": {
+    "checks": 32,
+    "gates": 18,
+    "gatesProved": 18,
+    "regressions": 14,
+    "regressionsReproduced": 14,
+    "counterexamplesToGates": 0,
+    "failures": 0,
+    "seconds": 82.2,
+    "ok": true
+  },
+  "specs": [
+    {
+      "spec": "authTheme.qnt",
+      "gates": [
+        {
+          "module": "fixed",
+          "invariant": "NoRedirectLoop",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NoUnauthedWriteWhilePending",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "No401WhilePending",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "SavedMirrorTruthful",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "OnlyOnePasswordSet",
+          "status": "proved ≤ 12 steps"
+        }
+      ]
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "gates": [
+        {
+          "module": "fixed",
+          "invariant": "AlwaysBootable",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NeverKeepBadBuild",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NeverRollBackGoodBuild",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NoLostBuild",
+          "status": "proved ≤ 12 steps"
+        }
+      ]
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "gates": [
+        {
+          "module": "current",
+          "invariant": "GuardedOrRefused",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "current",
+          "invariant": "WorkerIsolated",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "current",
+          "invariant": "MasterLoadsInstructions",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "current",
+          "invariant": "EngineConsistent",
+          "status": "proved ≤ 12 steps"
+        }
+      ]
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "gates": [
+        {
+          "module": "fixed",
+          "invariant": "RemoteNeverStartsLocal",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "RemoteQuitNeverStopsLocal",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "SingleWindow",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "shipped",
+          "invariant": "RemoteQuitNeverStopsLocal",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "shipped",
+          "invariant": "SingleWindow",
+          "status": "proved ≤ 12 steps"
+        }
+      ]
+    }
+  ],
+  "results": [
+    {
+      "spec": "authTheme.qnt",
+      "module": "fixed",
+      "invariant": "NoRedirectLoop",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 789
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2394
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "fixed",
+      "invariant": "NoUnauthedWriteWhilePending",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 823
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2304
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "fixed",
+      "invariant": "No401WhilePending",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 786
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2324
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "fixed",
+      "invariant": "SavedMirrorTruthful",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 798
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2330
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "fixed",
+      "invariant": "OnlyOnePasswordSet",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 793
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2346
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "buggy",
+      "invariant": "NoRedirectLoop",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F1 the dark-mode livelock (before e09fbce)",
+      "simulation": {
+        "result": "violated",
+        "ms": 346
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 1,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 2,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 3,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 2152
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "buggy",
+      "invariant": "NoUnauthedWriteWhilePending",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F1 a theme write while pending",
+      "simulation": {
+        "result": "violated",
+        "ms": 335
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "dark",
+            "localTheme": "dark",
+            "meta": "dark",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 1990
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "shipped",
+      "invariant": "NoRedirectLoop",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F3 a 401 from any other pending call site still loops (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 346
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 1,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 2,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 3,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 2233
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "shipped",
+      "invariant": "No401WhilePending",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F3 the pending server answers 401 (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 356
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 1,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 2009
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "shipped",
+      "invariant": "SavedMirrorTruthful",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F2 <meta ts-theme-saved> drift (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 368
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "dark",
+            "meta": "dark",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 1975
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "shipped",
+      "invariant": "OnlyOnePasswordSet",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F7 two first-run password posts both succeed (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 352
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 4,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": true,
+            "claimers": 1,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": true,
+            "claimers": 2,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 1,
+            "cookie": true,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": true,
+            "passwordSets": 1,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": true
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": true,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": true,
+            "passwordSets": 2,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": true
+          }
+        ],
+        "ms": 2209
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "fixed",
+      "invariant": "AlwaysBootable",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 736
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2178
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NeverKeepBadBuild",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 760
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2158
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NeverRollBackGoodBuild",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 715
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2250
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NoLostBuild",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 699
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2155
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "shipped",
+      "invariant": "AlwaysBootable",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F4 a crash between the two renames leaves nothing to boot (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 341
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 2,
+        "trace": [
+          {
+            "alive": true,
+            "app": "old",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "none",
+            "status": "none",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "none",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "pending",
+            "swapping": true
+          },
+          {
+            "alive": false,
+            "app": "none",
+            "attempts": 0,
+            "booted": false,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          }
+        ],
+        "ms": 2000
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "shipped",
+      "invariant": "NeverKeepBadBuild",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F5 listen() alone confirms a bad build (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 374
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 4,
+        "trace": [
+          {
+            "alive": true,
+            "app": "old",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "none",
+            "status": "none",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "none",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "pending",
+            "swapping": true
+          },
+          {
+            "alive": false,
+            "app": "new",
+            "attempts": 0,
+            "booted": false,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "new",
+            "attempts": 1,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "new",
+            "attempts": 1,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": true,
+            "prev": "old",
+            "status": "confirmed",
+            "swapping": false
+          }
+        ],
+        "ms": 1990
+      },
+      "pass": true
+    },
+    {
+      "spec": "nativeUpdater.qnt",
+      "module": "shipped",
+      "invariant": "NeverRollBackGoodBuild",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F6 duplicate launches roll back a good build (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 405
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 5,
+        "trace": [
+          {
+            "alive": true,
+            "app": "old",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "none",
+            "status": "none",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "none",
+            "attempts": 0,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "old",
+            "status": "pending",
+            "swapping": true
+          },
+          {
+            "alive": false,
+            "app": "new",
+            "attempts": 0,
+            "booted": false,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "new",
+            "attempts": 1,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          },
+          {
+            "alive": true,
+            "app": "new",
+            "attempts": 2,
+            "booted": true,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "old",
+            "status": "pending",
+            "swapping": false
+          },
+          {
+            "alive": false,
+            "app": "old",
+            "attempts": 2,
+            "booted": false,
+            "kills": 0,
+            "newIsBad": false,
+            "prev": "none",
+            "status": "rolled_back",
+            "swapping": false
+          }
+        ],
+        "ms": 2088
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "current",
+      "invariant": "GuardedOrRefused",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 647
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1864
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "current",
+      "invariant": "WorkerIsolated",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 615
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1908
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "current",
+      "invariant": "MasterLoadsInstructions",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 613
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1898
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "current",
+      "invariant": "EngineConsistent",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 612
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1924
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "failOpen",
+      "invariant": "GuardedOrRefused",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "a guard that falls back to unguarded silently",
+      "simulation": {
+        "result": "violated",
+        "ms": 321
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "chosen": "claude",
+            "guardAvail": false,
+            "master": "none",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": false,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          },
+          {
+            "chosen": "claude",
+            "guardAvail": false,
+            "master": "unguarded",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": true,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          }
+        ],
+        "ms": 1789
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "preDef9387",
+      "invariant": "MasterLoadsInstructions",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "def9387: the master started with --setting-sources user",
+      "simulation": {
+        "result": "violated",
+        "ms": 315
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "chosen": "claude",
+            "guardAvail": true,
+            "master": "none",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": false,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          },
+          {
+            "chosen": "claude",
+            "guardAvail": true,
+            "master": "guarded",
+            "masterRestricted": true,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": true,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          }
+        ],
+        "ms": 1707
+      },
+      "pass": true
+    },
+    {
+      "spec": "engineGuard.qnt",
+      "module": "preF94e10e",
+      "invariant": "EngineConsistent",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "f94e10e: trapped on Claude after setup/finish",
+      "simulation": {
+        "result": "violated",
+        "ms": 349
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 2,
+        "trace": [
+          {
+            "chosen": "claude",
+            "guardAvail": true,
+            "master": "none",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": false,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          },
+          {
+            "chosen": "codex",
+            "guardAvail": true,
+            "master": "none",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": false,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          },
+          {
+            "chosen": "codex",
+            "guardAvail": true,
+            "master": "guarded",
+            "masterRestricted": false,
+            "restartOffered": false,
+            "running": "claude",
+            "setupDone": true,
+            "unguardedEnv": false,
+            "worker": "none",
+            "workerRestricted": false
+          }
+        ],
+        "ms": 1701
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "fixed",
+      "invariant": "RemoteNeverStartsLocal",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 514
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2151
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "fixed",
+      "invariant": "RemoteQuitNeverStopsLocal",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 495
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1994
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "fixed",
+      "invariant": "SingleWindow",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 502
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2003
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "shipped",
+      "invariant": "RemoteQuitNeverStopsLocal",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 486
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1984
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "shipped",
+      "invariant": "SingleWindow",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 466
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 1929
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "shipped",
+      "invariant": "RemoteNeverStartsLocal",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F11 (open, desktop/main.mjs): ensureBackend starts the local backend after a switch to Remote",
+      "simulation": {
+        "result": "violated",
+        "ms": 319
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": false,
+            "mode": "picker",
+            "pendingStart": -1,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 1,
+            "exited": false,
+            "mode": "local",
+            "pendingStart": 1,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 2,
+            "exited": false,
+            "mode": "remote",
+            "pendingStart": 1,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "running",
+            "bootSeq": 2,
+            "exited": false,
+            "mode": "remote",
+            "pendingStart": -1,
+            "startedInRemote": true,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          }
+        ],
+        "ms": 1864
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "noLock",
+      "invariant": "SingleWindow",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "no single-instance lock: a second launch opens a second window",
+      "simulation": {
+        "result": "violated",
+        "ms": 318
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": false,
+            "mode": "picker",
+            "pendingStart": -1,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": false,
+            "mode": "picker",
+            "pendingStart": -1,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 2
+          }
+        ],
+        "ms": 1645
+      },
+      "pass": true
+    }
+  ]
+}
