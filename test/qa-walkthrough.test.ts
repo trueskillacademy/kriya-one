@@ -78,7 +78,7 @@ describe('journeys.mjs manifest', () => {
   });
   test('covers the founder walkthrough the brief asks for', () => {
     const ids = new Set(JOURNEYS.map((j: any) => j.id));
-    for (const id of ['setup-password', 'setup-password-dark-toggle', 'setup-providers-detected', 'setup-providers-signedout', 'setup-voice-checklist', 'chat-empty', 'chat-topbar-audit', 'chat-spoken-turn', 'devterm', 'express-glance', 'express-signins', 'express-voice', 'express-instructions', 'express-search', 'advanced-engines', 'advanced-signins-ai', 'advanced-signins-chatapps', 'advanced-signins-github', 'advanced-signins-gcloud', 'advanced-look', 'advanced-voice-map', 'advanced-computers-map', 'advanced-safety-shield', 'advanced-files-shares', 'advanced-system-diagnostics', 'mobile-chat', 'mobile-settings'])
+    for (const id of ['setup-password', 'setup-password-dark-toggle', 'setup-providers-detected', 'setup-providers-signedout', 'setup-voice-checklist', 'setup-ready-cta', 'chat-empty', 'chat-excels-dialog', 'chat-topbar-audit', 'chat-spoken-turn', 'devterm', 'express-glance', 'express-signins', 'express-voice', 'express-instructions', 'express-search', 'advanced-engines', 'advanced-signins-ai', 'advanced-signins-chatapps', 'advanced-signins-github', 'advanced-signins-gcloud', 'advanced-look', 'advanced-voice-map', 'advanced-computers-map', 'advanced-safety-shield', 'advanced-files-shares', 'advanced-system-diagnostics', 'mobile-chat', 'mobile-settings'])
       assert.ok(ids.has(id), `missing journey ${id}`);
   });
   test('OS-Spy journeys assert openExternal (https) and pickFolder', () => {
