@@ -41,13 +41,26 @@ import { voiceHost } from './voicehost.ts';
 // O3: Automatic native log rotation on boot & periodically (copytruncate-safe on launchd/Windows/nohup).
 const logRotator = isNative() ? logRotate.startLogRotation() : null;
 
+// L10: cross-OS single-instance PID lockfile (atomic O_EXCL with stale-PID recovery) prevents duplicate starts from
+// corrupting state.json and exits with EXIT_ALREADY_RUNNING (78) so supervisors don't crash-loop.
 // U2: Boot-time update confirmation / automatic rollback guard for Kriya Native self-updates.
-if (isNative()) {
-  const bootUpdate = await nativeUpdater.confirmOrRollbackOnBoot({ phase: 'boot' });
-  if (bootUpdate.action === 'rolled_back') {
-    console.error(`kriya-native: ${bootUpdate.reason ?? 'rolled back failed update to previous version'}; restarting onto restored build`);
-    process.exit(EXIT_RESTART);
-  }
+// NAT-FV1 F6: the lock comes first and the boot attempt is counted only by the instance that holds it
+// (nativeupdater.ts bootAfterLock): a duplicate launch exits 78 without touching update-pending.json, so it can never
+// roll back a good update. Still before anything else of this build runs, so a build that crashes early is counted.
+const boot = await nativeUpdater.bootAfterLock({
+  native: isNative(),
+  acquireLock: () => (process.env.UPA_NO_INSTANCE_LOCK === '1' ? null : acquireInstanceLock(path.join(paths.state, 'kriya-one.lock'))),
+});
+const instanceLock = boot.lock;
+if (instanceLock && !instanceLock.ok) {
+  console.error(`upa: ${instanceLock.reason} (lock: ${instanceLock.lockFile})`);
+  process.exit(EXIT_ALREADY_RUNNING);
+}
+if (boot.update?.action === 'interrupted') console.error(`kriya-native: ${boot.update.reason}`);
+if (boot.update?.action === 'rolled_back') {
+  console.error(`kriya-native: ${boot.update.reason ?? 'rolled back failed update to previous version'}; restarting onto restored build`);
+  if (instanceLock?.ok) instanceLock.release();
+  process.exit(EXIT_RESTART);
 }
 
 // Kriya One (KRIYA_MODE=one): its own folder, the cookie key and the env the rest reads, before anything uses them.
@@ -74,16 +87,6 @@ if (isNative()) {
   for (const bin of ['tmux', 'jq']) {
     if (!onPath(bin)) console.error(`kriya-native: optional ${bin} not found on PATH`);
   }
-}
-
-// L10: cross-OS single-instance PID lockfile (atomic O_EXCL with stale-PID recovery) prevents duplicate starts from
-// corrupting state.json and exits with EXIT_ALREADY_RUNNING (78) so supervisors don't crash-loop.
-const instanceLock = process.env.UPA_NO_INSTANCE_LOCK === '1'
-  ? null
-  : acquireInstanceLock(path.join(paths.state, 'kriya-one.lock'));
-if (instanceLock && !instanceLock.ok) {
-  console.error(`upa: ${instanceLock.reason} (lock: ${instanceLock.lockFile})`);
-  process.exit(EXIT_ALREADY_RUNNING);
 }
 
 store.load();
@@ -138,12 +141,10 @@ canvasServer?.on('error', (e) => console.error(`upa: the canvas origin is off (p
 canvasServer?.listen(config.canvasPort, config.host, () => console.log(`upa: canvas origin on port ${config.canvasPort}`));
 server.listen(config.port, config.host, () => {
   console.log(`upa: http://${config.host}:${config.port}  (data: ${paths.home})`);
-  // U2: Mark pending native self-update healthy once the HTTP server (/healthz) is listening.
-  if (isNative()) {
-    void nativeUpdater.confirmOrRollbackOnBoot({ phase: 'healthy' }).catch((e) => {
-      console.error(`kriya-native: update confirm failed: ${(e as Error).message}`);
-    });
-  }
+  // U2 + NAT-FV1 F5: a pending native self-update is confirmed only after this server answers its own /healthz, stays
+  // up for the soak window (KRIYA_UPDATE_SOAK_MS, 60 s) and answers it again; listen() alone proves nothing. A failed
+  // self-check rolls back and restarts onto the restored build.
+  if (isNative()) void confirmUpdateAfterSoak();
   if (process.env.UPA_NO_AGENTS === '1') {
     // Tests and demos: a canned master that answers the inbox (UPA_STUB_MASTER=1).
     if (process.env.UPA_STUB_MASTER === '1') startStubMaster();
@@ -164,6 +165,26 @@ server.listen(config.port, config.host, () => {
   // A new Claude sign-in: the master starts again on it (it may have started signed out).
   one.onSignedIn(() => one.setupDone() && void restartMaster().catch((e) => console.error(`kriya-one: master restart: ${(e as Error).message}`)));
 });
+
+async function confirmUpdateAfterSoak() {
+  const host = ['0.0.0.0', '::', ''].includes(config.host) ? '127.0.0.1' : config.host.includes(':') ? `[${config.host}]` : config.host;
+  const probe = async () => {
+    const r = await fetch(`http://${host}:${config.port}/healthz`, { signal: AbortSignal.timeout(5000) });
+    return r.ok && ((await r.json()) as { ok?: unknown }).ok === true;
+  };
+  try {
+    const r = await nativeUpdater.confirmAfterSoak({ probe });
+    if (r.action === 'confirmed') console.log(`kriya-native: update ${r.state?.toVersion} confirmed healthy`);
+    if (r.action === 'rolled_back' && !shuttingDown) {
+      console.error(`kriya-native: ${r.reason}; restarting onto restored build`);
+      shuttingDown = true;
+      cleanupBeforeExit();
+      closeHttpServers(() => process.exit(EXIT_RESTART));
+    }
+  } catch (e) {
+    console.error(`kriya-native: update confirm failed: ${(e as Error).message}`);
+  }
+}
 
 function cleanupBeforeExit() {
   // Agent sessions keep running in tmux; DirectSessionHost child processes are stopped cleanly.

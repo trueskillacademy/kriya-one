@@ -78,13 +78,15 @@
   function emit(user) {
     window.dispatchEvent(new CustomEvent("ts-themechange", { detail: { mode: mode(), dark: isDark(), user: !!user } }));
   }
-  /** The viewer picks a mode (system clears the choice). The page's own code saves it for the user (user: true). */
+  /**
+   * The viewer picks a mode (system clears the choice). The page's own code saves it for the user (user: true).
+   * <meta name="ts-theme-saved"> is the server's copy: it is not touched here, only once the server kept the pick
+   * (web/themeprefs.js keepTheme, after its save answered). NAT-FV1 F2, specs/authTheme.qnt SavedMirrorTruthful.
+   */
   function setMode(m) {
     if (!valid(m)) m = "system";
     apply(m);
     write(m);
-    const saved = document.querySelector('meta[name="ts-theme-saved"]');
-    if (saved) saved.content = m;
     emit(true);
   }
   /** What this browser had picked before the server kept the choice (0.4.13 and earlier), when the server has none. */

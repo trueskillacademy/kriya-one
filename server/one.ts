@@ -2074,6 +2074,8 @@ export type Ctx = {
 };
 
 /** While no password is set, only these load (the setup page, its code and the brand it wears). */
+/** NAT-FV1 F7: a first-run POST /api/one/setup/password is between its check and setting the password. */
+let claimingPassword = false;
 const OPEN_WHILE_PENDING = (p: string) => p === '/setup' || p.startsWith('/api/one/') || p.startsWith('/ui/') || p === '/vendor/marked.js' || p === '/favicon.ico';
 
 /**
@@ -2090,7 +2092,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (p === '/setup') return ctx.page(req, res), true;
       if (p.startsWith('/ui/') || p === '/vendor/marked.js') return ctx.ui(req, res, p), true;
       if (!OPEN_WHILE_PENDING(p)) {
-        if (p.startsWith('/api/')) return ctx.json(res, 409, { error: 'Kriya One is not set up yet: open /setup' }), true;
+        if (p.startsWith('/api/')) return ctx.json(res, 409, { error: 'Kriya One is not set up yet: open /setup', code: 'pending' }), true;
         return res.writeHead(303, { location: '/setup' }).end(), true;
       }
     }
@@ -2151,15 +2153,29 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     // A token the server doesn't know any more (it restarted, or the page is older than a day): code 'panel-token',
     // and the page loads itself again for a new one (web/one/core.js api).
     // A page that never had one (the assistant's web browser, R9): 'panel-none', said plainly; the page doesn't reload.
+    // NAT-FV1 F3 (specs/authTheme.qnt NoUnauthedWriteWhilePending, NoRedirectLoop): while no password is set, every
+    // route past this line needs a sign-in nobody can have yet. It is answered 409 with code 'pending', never 401, so
+    // no page (web/one/core.js api) ever goes to /login, which the pending server sends back to /setup: the
+    // /setup ↔ /login cycle can't be built, whatever a pending page calls. Only the routes above stay open.
+    if (!s.password && p !== '/api/one/setup/password') return ctx.json(res, 409, { error: 'Kriya One is not set up yet: create the password first', code: 'pending' }), true;
     if (method !== 'GET' && !panelAuth.fromPanel(req)) throw panelAuth.hasPanelHeader(req) ? new OneError('only the Kriya One settings page itself can change this', 403, 'panel-token') : new OneError(panelAuth.SETTINGS_REFUSED, 403, 'panel-none');
     if (p === '/api/one/setup/password' && method === 'POST') {
       if (s.password) throw new OneError('the password is set already: change it in the settings', 409);
-      const b = await ctx.readJson(req);
-      const code = String(b.code ?? '').trim().toUpperCase();
-      // This machine: no code. Another device: the code the installer printed (Kriya's log shows it again).
-      if (!thisMachine(req) && (!setupCode || code.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(code), Buffer.from(setupCode)))) throw new OneError(code ? 'the setup code is not right: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)' : 'from another device, the setup code is needed: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)', 403);
-      setPassword(b.password);
-      setupCode = '';
+      // NAT-FV1 F7: the first-run claim is taken before the first await, so two concurrent first-run posts can't both
+      // pass the check above while the body is still being read (the second is refused; it may try again).
+      if (claimingPassword) throw new OneError('a password is being set right now: try again in a moment', 409, 'claiming');
+      claimingPassword = true;
+      try {
+        const b = await ctx.readJson(req);
+        if (s.password) throw new OneError('the password is set already: change it in the settings', 409);
+        const code = String(b.code ?? '').trim().toUpperCase();
+        // This machine: no code. Another device: the code the installer printed (Kriya's log shows it again).
+        if (!thisMachine(req) && (!setupCode || code.length !== setupCode.length || !crypto.timingSafeEqual(Buffer.from(code), Buffer.from(setupCode)))) throw new OneError(code ? 'the setup code is not right: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)' : 'from another device, the setup code is needed: it is in the install output (or in Kriya’s log on the computer it runs on: kriya-native.sh logs)', 403);
+        setPassword(b.password);
+        setupCode = '';
+      } finally {
+        claimingPassword = false;
+      }
       res.setHeader('set-cookie', ctx.cookie(req));
       return ctx.json(res, 200, { ok: true }), true;
     }

@@ -20,14 +20,23 @@ export const nextTheme = (mode) => THEMES[(THEMES.findIndex((t) => t.id === mode
 /** Does this page keep the pick for the user (Kriya One renders <meta name="ts-theme-saved">)? */
 export const keepsTheme = () => !!document.querySelector('meta[name="ts-theme-saved"]');
 
+/**
+ * <meta name="ts-theme-saved"> mirrors what the server keeps, so it changes only after the server kept the pick: when
+ * save() answered something (the call's 2xx body). A save that was skipped (no sign-in yet: it answers undefined) or
+ * failed leaves it as it was (NAT-FV1 F2, specs/authTheme.qnt SavedMirrorTruthful).
+ */
+const mirror = (mode) => (r) => {
+  if (r !== undefined && r !== null) document.querySelector('meta[name="ts-theme-saved"]')?.setAttribute('content', mode);
+};
+
 let kept = false;
 export function keepTheme(save) {
   if (kept || !keepsTheme() || !window.TSKit) return;
   kept = true;
   window.addEventListener('ts-themechange', (e) => {
-    if (e.detail?.user) Promise.resolve(save(e.detail.mode)).catch(() => {});
+    if (e.detail?.user) Promise.resolve(save(e.detail.mode)).then(mirror(e.detail.mode)).catch(() => {});
   });
   // Upgraded from 0.4.13: this browser's Light or Dark becomes the user's choice (the server had none).
   const old = window.TSKit.unsaved?.();
-  if (old) Promise.resolve(save(old)).then(() => document.querySelector('meta[name="ts-theme-saved"]')?.setAttribute('content', old)).catch(() => {});
+  if (old) Promise.resolve(save(old)).then(mirror(old)).catch(() => {});
 }

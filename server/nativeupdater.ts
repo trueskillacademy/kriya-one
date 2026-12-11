@@ -42,8 +42,11 @@ export type PendingUpdateState = {
   appliedAt: string;
   attempts: number;
   maxAttempts: number;
-  status: 'pending' | 'confirmed' | 'rolled_back';
+  /** 'interrupted' (NAT-FV1 F4): the swap never finished (a crash between its renames, or before them); the previous
+   * build was put back (by the launcher, or found still in place) and the update is abandoned, not rolled back. */
+  status: 'pending' | 'confirmed' | 'rolled_back' | 'interrupted';
   confirmedAt?: string;
+  interruptedAt?: string;
   rolledBackAt?: string;
   reason?: string;
 };
@@ -79,11 +82,22 @@ export type StageAndApplyResult = {
 };
 
 export type BootConfirmResult = {
-  action: 'none' | 'pending' | 'confirmed' | 'rolled_back';
+  action: 'none' | 'pending' | 'confirmed' | 'rolled_back' | 'interrupted';
   state: PendingUpdateState | null;
   restoredDir?: string;
   reason?: string;
 };
+
+/** NAT-FV1 Layer 4 fault injection: where stageAndApply stops as if the power went (tests only). */
+export type UpdateFaultPoint = 'after-pending' | 'after-rename-1' | 'after-rename-2';
+/** Thrown by an injected fault: a crash, so nothing after it runs (no catch puts anything back). */
+export class SimulatedCrash extends Error {
+  point: UpdateFaultPoint;
+  constructor(point: UpdateFaultPoint) {
+    super(`simulated crash at ${point}`);
+    this.point = point;
+  }
+}
 
 export const PENDING_FILE = 'update-pending.json';
 export const STAGING_DIR = 'update-staging';
@@ -335,7 +349,16 @@ export function stageAndApply(opts: {
   onRestart?: (exitCode: number) => void;
   /** Preserve existing node_modules if the staged update omits them (lean delta/test bundles). */
   preserveNodeModules?: boolean;
+  /**
+   * Fault injection (tests): called at each point of the swap; it may throw SimulatedCrash. The env
+   * KRIYA_UPDATE_FAULT=<point> instead kills this process there with SIGKILL (a real crash, Layer 4 drill).
+   */
+  fault?: (point: UpdateFaultPoint) => void;
 }): StageAndApplyResult {
+  const fault = (point: UpdateFaultPoint) => {
+    opts.fault?.(point);
+    if (process.env.KRIYA_UPDATE_FAULT === point) process.kill(process.pid, 'SIGKILL');
+  };
   const instDir = path.resolve(opts.instDir);
   const appDir = path.resolve(opts.appDir);
   const prevDir = `${appDir}.prev`;
@@ -382,14 +405,19 @@ export function stageAndApply(opts: {
     status: 'pending',
   };
   const pendingFile = writePendingState(instDir, pending);
+  fault('after-pending');
 
-  // Atomic swap: appDir -> prevDir, candidateRoot -> appDir.
+  // Atomic swap: appDir -> prevDir, candidateRoot -> appDir. A crash between the two renames leaves no appDir: the
+  // launcher (kriya-native.sh / .ps1 restore_interrupted_update) and recoverInterruptedSwap put .prev back (F4).
   let movedCurrent = false;
   try {
     moveDirAtomicOrCopy(appDir, prevDir);
     movedCurrent = true;
+    fault('after-rename-1');
     moveDirAtomicOrCopy(candidateRoot, appDir);
   } catch (e) {
+    if (e instanceof SimulatedCrash) throw e; // a crash runs no clean-up
+
     // Immediate rollback if the swap itself failed mid-way.
     if (movedCurrent && fs.existsSync(prevDir) && !fs.existsSync(appDir)) {
       try {
@@ -405,6 +433,7 @@ export function stageAndApply(opts: {
     throw new UpdaterError(`atomic update swap failed (restored previous version): ${(e as Error).message}`, 500, 'swap_failed');
   }
 
+  fault('after-rename-2');
   // Clean up empty staging shell if candidateRoot was moved out.
   try {
     fs.rmSync(stageSlot, { recursive: true, force: true });
@@ -480,6 +509,9 @@ export async function confirmOrRollbackOnBoot(opts: {
   }
 
   if (phase === 'boot') {
+    // F4: a swap that never finished is put right before anything is counted.
+    const recovered = recoverInterruptedSwap(instDir);
+    if (recovered.action === 'interrupted') return recovered;
     const nextAttempts = (pending.attempts ?? 0) + 1;
     const maxAttempts = pending.maxAttempts || DEFAULT_MAX_ATTEMPTS;
     if (nextAttempts > maxAttempts) {
@@ -516,6 +548,91 @@ export async function confirmOrRollbackOnBoot(opts: {
     fs.rmSync(path.join(instDir, STAGING_DIR), { recursive: true, force: true });
   } catch {}
   return { action: 'confirmed', state: confirmed };
+}
+
+/** Is `dir` a Kriya One app tree (it has server/main.ts)? */
+const isAppTree = (dir: string) => fs.existsSync(path.join(dir, 'server', 'main.ts'));
+
+/**
+ * NAT-FV1 F4 (specs/nativeUpdater.qnt AlwaysBootable): a pending update whose swap never finished.
+ * - appDir has no app (a crash between the two renames) but `.prev` has one: `.prev` goes back to appDir.
+ * - `.prev` is gone while the update is pending (the crash came before the first rename, or the launcher already put
+ *   it back): appDir holds the previous build.
+ * Either way the update is marked 'interrupted' (abandoned: never counted as a failed boot of the new build, so a good
+ * build is never reported rolled back). kriya-native.sh / kriya-native.ps1 do the first part before starting Node,
+ * since without appDir there is no server/main.ts to run this.
+ */
+export function recoverInterruptedSwap(instDir = resolveInstanceDir()): BootConfirmResult {
+  const pending = readPendingState(instDir);
+  if (!pending || pending.status !== 'pending') return { action: 'none', state: pending };
+  const appOk = isAppTree(pending.appDir);
+  const prevOk = isAppTree(pending.prevDir);
+  if (appOk && fs.existsSync(pending.prevDir)) return { action: 'none', state: pending }; // the swap finished
+  let restoredDir: string | undefined;
+  let reason: string;
+  if (!appOk && prevOk) {
+    if (fs.existsSync(pending.appDir)) moveDirAtomicOrCopy(pending.appDir, `${pending.appDir}.failed-${Date.now()}`);
+    moveDirAtomicOrCopy(pending.prevDir, pending.appDir);
+    restoredDir = pending.appDir;
+    reason = `update ${pending.toVersion} was interrupted mid-swap; ${pending.fromVersion} restored from ${pending.prevDir}`;
+  } else if (appOk) {
+    reason = `update ${pending.toVersion} was interrupted before its swap finished; ${pending.fromVersion} kept`;
+  } else {
+    return { action: 'none', state: pending, reason: 'no app tree in appDir nor in its .prev backup' };
+  }
+  const updated: PendingUpdateState = { ...pending, status: 'interrupted', interruptedAt: new Date().toISOString(), reason };
+  writePendingState(instDir, updated);
+  return { action: 'interrupted', state: updated, ...(restoredDir ? { restoredDir } : {}), reason };
+}
+
+/**
+ * NAT-FV1 F6 (specs/nativeUpdater.qnt NeverRollBackGoodBuild): the single-instance lock first, then the boot attempt.
+ * A duplicate launch (the lock is held) returns before anything is counted, so launching Kriya twice can never use up a
+ * good update's attempts and roll it back. server/main.ts boots through this.
+ */
+export async function bootAfterLock<L extends { ok: boolean }>(opts: {
+  acquireLock: () => L | null;
+  native: boolean;
+  instDir?: string;
+}): Promise<{ lock: L | null; locked: boolean; update: BootConfirmResult | null }> {
+  const lock = opts.acquireLock();
+  if (lock && !lock.ok) return { lock, locked: false, update: null };
+  const update = opts.native ? await confirmOrRollbackOnBoot({ instDir: opts.instDir, phase: 'boot' }) : null;
+  return { lock, locked: true, update };
+}
+
+/** The soak window before a pending update is confirmed: KRIYA_UPDATE_SOAK_MS (ms), else 60 s. */
+export function soakMs(env: NodeJS.ProcessEnv = process.env): number {
+  const v = Number(env.KRIYA_UPDATE_SOAK_MS);
+  return env.KRIYA_UPDATE_SOAK_MS !== undefined && env.KRIYA_UPDATE_SOAK_MS !== '' && Number.isFinite(v) && v >= 0 ? v : 60_000;
+}
+
+/**
+ * NAT-FV1 F5 (specs/nativeUpdater.qnt NeverKeepBadBuild): "healthy" is not "listen() fired". The new build must answer
+ * its own /healthz (`probe`) at once, stay up for the soak window and answer it again; only then is the update
+ * confirmed. A failed probe rolls back at once (the caller restarts onto the restored build); a crash during the soak
+ * confirms nothing, so the next boots count it and roll back after maxAttempts.
+ */
+export async function confirmAfterSoak(opts: {
+  instDir?: string;
+  probe: () => boolean | Promise<boolean>;
+  soakMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<BootConfirmResult> {
+  const instDir = opts.instDir ?? resolveInstanceDir();
+  const pending = readPendingState(instDir);
+  if (!pending || pending.status !== 'pending') return { action: 'none', state: pending };
+  const ok = async () => {
+    try {
+      return (await opts.probe()) === true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await ok())) return rollbackUpdate(instDir, `update ${pending.toVersion} failed its /healthz self-check; rolled back to ${pending.fromVersion}`);
+  const wait = opts.soakMs ?? soakMs();
+  await (opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(wait);
+  return confirmOrRollbackOnBoot({ instDir, phase: 'healthy', healthProbe: ok });
 }
 
 /** Snapshot of updater state for Settings → System. */
