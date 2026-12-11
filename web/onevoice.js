@@ -315,7 +315,7 @@ const AUDIOCPP_TTS_OPTIONS = [
  */
 export function nativePanel({ S, h, api }) {
   const cur = {
-    backend: 'onnx',
+    backend: 'auto',
     ep: 'auto',
     idleExitMin: 0,
     asr: 'auto',
@@ -339,7 +339,7 @@ export function nativePanel({ S, h, api }) {
   async function refreshStatus() {
     try {
       const r = await api('/api/one/voice/engine');
-      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile };
+      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile, caps: r.caps };
       draw();
     } catch {}
   }
@@ -359,25 +359,42 @@ export function nativePanel({ S, h, api }) {
     }
   }
 
+  const backendLabel = (id) => (id === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime');
+
   function draw() {
     const profile = eng?.profile ?? { id: 'std', ramGb: 16, defaultAsr: 'parakeet-110m', defaultTts: 'supertonic-3' };
+    const caps = eng?.caps ?? {
+      os: '',
+      arch: '',
+      ramGb: profile.ramGb,
+      ramProfile: profile.id,
+      gpu: { available: false, kind: 'none', name: 'CPU' },
+      recommendedBackend: 'onnx',
+      reason: `${profile.ramGb} GB RAM`,
+    };
     const onnxInfo = eng?.onnx ?? { installed: false, supported: true, bytes: 0, version: 'v1.31.1' };
     const acppInfo = eng?.audiocpp ?? { installed: false, supported: false, bytes: 0, version: 'v0.9.8', reason: '' };
     const live = eng?.live ?? { running: false, pid: null, rssMb: 0, ep: 'auto', ramProfile: profile.id, loaded: [] };
-    const activeInfo = cur.backend === 'audiocpp' ? acppInfo : onnxInfo;
+    const effectiveBackend = cur.backend === 'auto' ? caps.recommendedBackend : cur.backend;
+    const activeInfo = effectiveBackend === 'audiocpp' ? acppInfo : onnxInfo;
     const isHighRam = (profile.ramGb ?? 0) >= 14;
+
+    const autoLine =
+      cur.backend === 'auto'
+        ? `Auto → ${backendLabel(caps.recommendedBackend)} (${caps.reason})`
+        : `Manual override: ${backendLabel(cur.backend)} (auto would pick ${backendLabel(caps.recommendedBackend)} — ${caps.reason})`;
 
     const statusBits = [];
     if (activeInfo.installed) {
-      statusBits.push(`Installed (${gb(activeInfo.bytes / 1e6)})`);
-      if (live.running && live.backend === cur.backend) {
+      statusBits.push(`${backendLabel(effectiveBackend)} installed (${gb(activeInfo.bytes / 1e6)})`);
+      if (live.running && live.backend === effectiveBackend) {
         statusBits.push(`Running · ${String(live.ep || 'cpu').toUpperCase()} · ${live.rssMb} MB RSS`);
         if (live.loaded?.length) statusBits.push(`Loaded: ${live.loaded.join(', ')}`);
       } else {
         statusBits.push('Asleep (0 MB RAM — wakes automatically)');
       }
     } else {
-      statusBits.push('Downloaded on demand into ~/Kriya/engine/');
+      statusBits.push(`${backendLabel(effectiveBackend)} downloaded on demand into ~/Kriya/engine/`);
     }
     statusBits.push(`Profile: ${profile.id} (${profile.ramGb} GB RAM)`);
 
@@ -389,11 +406,12 @@ export function nativePanel({ S, h, api }) {
         onchange: (e) => ((cur.backend = e.target.value), draw()),
       },
       [
-        h('option', { value: 'onnx', selected: cur.backend === 'onnx' }, `ONNX Runtime ${onnxInfo.version} (default — reuses all 12 pinned models)`),
+        h('option', { value: 'auto', selected: cur.backend === 'auto' }, `Auto (recommended — picks ${backendLabel(caps.recommendedBackend)} here)`),
+        h('option', { value: 'onnx', selected: cur.backend === 'onnx' }, `ONNX Runtime ${onnxInfo.version} (2A — reuses all 12 pinned ONNX models)`),
         h(
           'option',
           { value: 'audiocpp', selected: cur.backend === 'audiocpp', disabled: !acppInfo.supported && !acppInfo.installed ? true : undefined },
-          `audio.cpp ${acppInfo.version} (GGML — ${acppInfo.supported ? `${acppInfo.hwBackend || 'GPU'}/CPU, ZONOS3 & Cohere 2.0 Nano` : 'unavailable on this arch'})`,
+          `audio.cpp ${acppInfo.version} (2B — ${acppInfo.supported ? `${acppInfo.hwBackend || 'GPU'}/CPU GGML, ZONOS3 & Cohere 2.0 Nano` : 'no prebuilt for this arch'})`,
         ),
       ],
     );
@@ -419,32 +437,41 @@ export function nativePanel({ S, h, api }) {
       ].map(([v, l]) => h('option', { value: String(v), selected: Number(cur.idleExitMin || 0) === v }, l)),
     );
 
-    // ASR options: on ONNX >=14 GB native hosts, Rumble-2-Flash is unlocked without Chrome JSPI!
+    // ASR options: under auto->audiocpp offer audio.cpp models + ONNX-only models (routed seamlessly via ONNX).
+    const onnxAsrOpts = Object.entries(ASR_MODELS)
+      .filter(([id]) => id !== 'rumble-2-flash' || isHighRam || cur.asr === 'rumble-2-flash')
+      .map(([id, m]) => [
+        id,
+        `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${id === 'rumble-2-flash' ? ' · native (no JSPI needed)' : ''}`,
+      ]);
     const asrOpts =
-      cur.backend === 'audiocpp'
-        ? AUDIOCPP_ASR_OPTIONS
-        : [
-            ['auto', `Automatic (${ASR_MODELS[profile.defaultAsr]?.label ?? profile.defaultAsr})`],
-            ...Object.entries(ASR_MODELS)
-              .filter(([id]) => id !== 'rumble-2-flash' || isHighRam || cur.asr === 'rumble-2-flash')
-              .map(([id, m]) => [id, `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${id === 'rumble-2-flash' ? ' · native (no JSPI needed)' : ''}`]),
-          ];
+      effectiveBackend === 'audiocpp'
+        ? cur.backend === 'auto'
+          ? [
+              ...AUDIOCPP_ASR_OPTIONS,
+              ...onnxAsrOpts.filter(([id]) => !AUDIOCPP_ASR_OPTIONS.some(([a]) => a === id)).map(([id, l]) => [id, `${l} · ONNX`]),
+            ]
+          : AUDIOCPP_ASR_OPTIONS
+        : [['auto', `Automatic (${ASR_MODELS[profile.defaultAsr]?.label ?? profile.defaultAsr})`], ...onnxAsrOpts];
     const $asr = h(
       'select',
       { name: 'native-asr', 'aria-label': 'Native speech-to-text model', onchange: (e) => ((cur.asr = e.target.value), draw()) },
       asrOpts.map(([v, l]) => h('option', { value: v, selected: cur.asr === v }, l)),
     );
 
+    const onnxTtsOpts = Object.entries(TTS_MODELS).map(([id, m]) => [
+      id,
+      `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${m.kind === 'zonos' ? ' · browser WebGPU passthrough' : ''}`,
+    ]);
     const ttsOpts =
-      cur.backend === 'audiocpp'
-        ? AUDIOCPP_TTS_OPTIONS
-        : [
-            ['auto', `Automatic (${TTS_MODELS[profile.defaultTts]?.label ?? profile.defaultTts})`],
-            ...Object.entries(TTS_MODELS).map(([id, m]) => [
-              id,
-              `${m.label} (${gb(m.mb.wasm ?? m.mb.webgpu)})${m.kind === 'zonos' ? ' · browser WebGPU passthrough' : ''}`,
-            ]),
-          ];
+      effectiveBackend === 'audiocpp'
+        ? cur.backend === 'auto'
+          ? [
+              ...AUDIOCPP_TTS_OPTIONS,
+              ...onnxTtsOpts.filter(([id]) => !AUDIOCPP_TTS_OPTIONS.some(([a]) => a === id)).map(([id, l]) => [id, `${l} · ONNX`]),
+            ]
+          : AUDIOCPP_TTS_OPTIONS
+        : [['auto', `Automatic (${TTS_MODELS[profile.defaultTts]?.label ?? profile.defaultTts})`], ...onnxTtsOpts];
     const $tts = h(
       'select',
       { name: 'native-tts', 'aria-label': 'Native speech model', onchange: (e) => ((cur.tts = e.target.value), (cur.ttsVoice = ''), draw()) },
@@ -476,12 +503,12 @@ export function nativePanel({ S, h, api }) {
         disabled: busyOp || (!activeInfo.supported && !activeInfo.installed) || undefined,
         onclick: () =>
           runAction(async () => {
-            const r = await api('/api/one/voice/engine/install', { backend: cur.backend });
-            eng = { ...(r.engines ?? {}), live: r.live, profile };
-            setMsg(`Installed ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} (${gb((r.result?.bytes ?? 0) / 1e6)}).`, 'ok');
-          }, `Downloading & verifying ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} engine…`),
+            const r = await api('/api/one/voice/engine/install', { backend: effectiveBackend });
+            eng = { ...(r.engines ?? {}), live: r.live, profile, caps: r.caps ?? caps };
+            setMsg(`Installed ${backendLabel(effectiveBackend)} (${gb((r.result?.bytes ?? 0) / 1e6)}).`, 'ok');
+          }, `Downloading & verifying ${backendLabel(effectiveBackend)} engine…`),
       },
-      activeInfo.installed ? 'Reinstall engine' : 'Install engine',
+      activeInfo.installed ? `Reinstall ${backendLabel(effectiveBackend)}` : `Install ${backendLabel(effectiveBackend)}`,
     );
 
     const $uninstallBtn = activeInfo.installed
@@ -494,9 +521,9 @@ export function nativePanel({ S, h, api }) {
             disabled: busyOp || undefined,
             onclick: () =>
               runAction(async () => {
-                const r = await api('/api/one/voice/engine/uninstall', { backend: cur.backend });
-                eng = { ...(r.engines ?? {}), live: r.live, profile };
-                setMsg(`Uninstalled ${cur.backend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime'} engine.`, 'ok');
+                const r = await api('/api/one/voice/engine/uninstall', { backend: effectiveBackend });
+                eng = { ...(r.engines ?? {}), live: r.live, profile, caps: r.caps ?? caps };
+                setMsg(`Uninstalled ${backendLabel(effectiveBackend)} engine.`, 'ok');
               }, 'Removing native voice engine…'),
           },
           'Uninstall',
@@ -504,7 +531,7 @@ export function nativePanel({ S, h, api }) {
       : null;
 
     const $unloadBtn =
-      live.running && live.backend === cur.backend
+      live.running && live.backend === effectiveBackend
         ? h(
             'button',
             {
@@ -514,8 +541,8 @@ export function nativePanel({ S, h, api }) {
               disabled: busyOp || undefined,
               onclick: () =>
                 runAction(async () => {
-                  const r = await api('/api/one/voice/unload', { backend: cur.backend });
-                  eng = { ...(eng ?? {}), live: r.live, profile };
+                  const r = await api('/api/one/voice/unload', { backend: effectiveBackend });
+                  eng = { ...(eng ?? {}), live: r.live, profile, caps: r.caps ?? caps };
                   setMsg(`Unloaded models (${r.rssMb} MB RSS).`, 'ok');
                 }, 'Unloading models…'),
             },
@@ -527,6 +554,7 @@ export function nativePanel({ S, h, api }) {
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
 
     patch($root, [
+      h('p', { class: 'small', 'data-key': 'nv-auto-line', role: 'status' }, h('b', {}, autoLine)),
       h(
         'p',
         { class: 'small', 'data-key': 'nv-status', role: 'status' },

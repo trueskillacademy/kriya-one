@@ -7,7 +7,16 @@ import { config, resolveRuntime } from '../server/config.ts';
 import { detectProfile, selectExecutionProviders } from '../server/voicedaemon/runtime.ts';
 import { startVoiceDaemon } from '../server/voicedaemon/server.ts';
 import { decodeTo16k, encodeWav, parseWav, resampleMono } from '../server/voicedaemon/wav.ts';
-import { VoiceHost, type VoiceBackend, type VoiceBackendStartOptions } from '../server/voicehost.ts';
+import {
+  detectVoiceCapabilities,
+  isAudioCppSupportedModel,
+  parseLinuxVulkanSummary,
+  parseWindowsGpuNames,
+  resolveAutoBackend,
+  VoiceHost,
+  type VoiceBackend,
+  type VoiceBackendStartOptions,
+} from '../server/voicehost.ts';
 
 describe('V2 voicedaemon pure helpers (wav + hardware profiles)', () => {
   test('encodeWav / parseWav / resampleMono roundtrip cleanly', async () => {
@@ -295,6 +304,235 @@ describe('V2 VoiceHost supervisor (coalescing, Tier-2 0 MB idle exit + respawn, 
     assert.equal(starts[0]!.forceCpu, false, 'first start uses auto GPU EP');
     assert.equal(starts[1]!.forceCpu, true, 'retry forces CPU EP');
     assert.equal(host.isForcedCpu('onnx'), true);
+    await host.stop();
+  });
+});
+
+describe('V2 automatic hardware-capability detection & auto backend routing (2A + 2B)', () => {
+  const GiB = 1024 ** 3;
+
+  test('detectVoiceCapabilities covers Apple Silicon Metal, Win10/Linux Vulkan, 3.5 GB Win10 low-RAM, CPU-only, and Linux arm64 GB10', () => {
+    // 1. macOS Apple Silicon (darwin/arm64) 16 GB -> audiocpp (Metal)
+    const mac16 = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+    assert.equal(mac16.recommendedBackend, 'audiocpp');
+    assert.equal(mac16.gpu.kind, 'metal');
+    assert.equal(mac16.ramProfile, 'high');
+    assert.match(mac16.reason, /Apple Silicon Metal/);
+
+    // 2. Windows 10 x64 16 GB with RTX Vulkan -> audiocpp (Vulkan)
+    const winRtx = detectVoiceCapabilities({
+      platform: 'win32',
+      arch: 'x64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'vulkan', name: 'NVIDIA GeForce RTX 4060' }),
+    });
+    assert.equal(winRtx.recommendedBackend, 'audiocpp');
+    assert.equal(winRtx.gpu.kind, 'vulkan');
+    assert.match(winRtx.reason, /RTX 4060.*Vulkan/);
+
+    // 3. Linux x64 16 GB with AMD Vulkan -> audiocpp (Vulkan)
+    const linVk = detectVoiceCapabilities({
+      platform: 'linux',
+      arch: 'x64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'vulkan', name: 'AMD Radeon RX 7800 XT' }),
+    });
+    assert.equal(linVk.recommendedBackend, 'audiocpp');
+    assert.equal(linVk.gpu.kind, 'vulkan');
+
+    // 4. Windows 10 3.5 GB CPU (low-RAM) -> onnx low-RAM mode (even if GPU present, <6 GB picks onnx!)
+    const winLow = detectVoiceCapabilities({
+      platform: 'win32',
+      arch: 'x64',
+      env: { KRIYA_VOICE_RAM_GB: '3.5' },
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: false, kind: 'none', name: 'CPU only' }),
+    });
+    assert.equal(winLow.recommendedBackend, 'onnx');
+    assert.equal(winLow.ramProfile, 'low');
+    assert.equal(winLow.ramGb, 3.5);
+    assert.match(winLow.reason, /3\.5 GB low-RAM/);
+
+    // 5. Windows/Linux x64 16 GB CPU-only (or DirectML-only without Vulkan) -> onnx
+    const winCpu = detectVoiceCapabilities({
+      platform: 'win32',
+      arch: 'x64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: false, kind: 'none', name: 'CPU only' }),
+    });
+    assert.equal(winCpu.recommendedBackend, 'onnx');
+    const winDmlOnly = detectVoiceCapabilities({
+      platform: 'win32',
+      arch: 'x64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'directml', name: 'Intel UHD Graphics' }),
+    });
+    assert.equal(winDmlOnly.recommendedBackend, 'onnx');
+
+    // 6. Linux arm64 GB10 (128 GB) -> onnx (no upstream v0.9.8 arm64 prebuilt)
+    const gb10 = detectVoiceCapabilities({
+      platform: 'linux',
+      arch: 'arm64',
+      totalMemBytes: 128 * GiB,
+      probeGpu: () => ({ available: true, kind: 'cuda', name: 'NVIDIA GB10' }),
+    });
+    assert.equal(gb10.recommendedBackend, 'onnx');
+    assert.equal(gb10.ramProfile, 'high');
+  });
+
+  test('Windows & Linux GPU parsers exclude software adapters and identify hardware GPUs', () => {
+    assert.equal(parseWindowsGpuNames('Name\r\nMicrosoft Basic Render Driver\r\nNVIDIA GeForce RTX 3060\r\n'), 'NVIDIA GeForce RTX 3060');
+    assert.equal(parseWindowsGpuNames('Name\r\nMicrosoft Basic Display Adapter\r\nVMware SVGA 3D\r\n'), null);
+
+    const vkSw = `
+GPU0:
+\tdeviceType = PHYSICAL_DEVICE_TYPE_CPU
+\tdeviceName = llvmpipe (LLVM 19.1.0, 256 bits)
+`;
+    assert.equal(parseLinuxVulkanSummary(vkSw), null);
+
+    const vkHw = `
+GPU0:
+\tdeviceType = PHYSICAL_DEVICE_TYPE_CPU
+\tdeviceName = llvmpipe
+GPU1:
+\tdeviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+\tdeviceName = NVIDIA GeForce RTX 4090
+`;
+    assert.equal(parseLinuxVulkanSummary(vkHw), 'NVIDIA GeForce RTX 4090');
+  });
+
+  test('resolveAutoBackend routes audio.cpp-supported models to audiocpp and ONNX-only models to onnx on Apple Silicon 16 GB', () => {
+    const mac16 = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+
+    // Supported by audio.cpp -> audiocpp
+    for (const [model, kind] of [
+      ['auto', 'asr'],
+      ['cohere-transcribe-2-nano', 'asr'],
+      ['moonshine-tiny', 'asr'],
+      ['whisper-base', 'asr'],
+      ['supertonic-3', 'tts'],
+      ['zonos3-mini', 'tts'],
+      ['kokoro', 'tts'],
+    ] as const) {
+      assert.equal(isAudioCppSupportedModel(model, kind), true, `${model} should be audio.cpp-supported`);
+      const r = resolveAutoBackend({ preference: 'auto', caps: mac16, model, kind });
+      assert.equal(r.backend, 'audiocpp', `auto on Mac 16 GB should route ${model} to audiocpp`);
+    }
+
+    // ONNX-only models -> seamlessly route to onnx!
+    for (const [model, kind] of [
+      ['parakeet-110m', 'asr'],
+      ['rumble-2-flash', 'asr'],
+      ['kitten-nano', 'tts'],
+    ] as const) {
+      assert.equal(isAudioCppSupportedModel(model, kind), false, `${model} is ONNX-only`);
+      const r = resolveAutoBackend({ preference: 'auto', caps: mac16, model, kind });
+      assert.equal(r.backend, 'onnx', `auto on Mac 16 GB must route ONNX-only ${model} to onnx`);
+      assert.equal(r.fallbackFrom, 'audiocpp');
+    }
+
+    // Explicit manual overrides always win
+    assert.equal(resolveAutoBackend({ preference: 'onnx', caps: mac16, model: 'supertonic-3', kind: 'tts' }).backend, 'onnx');
+    assert.equal(resolveAutoBackend({ preference: 'audiocpp', caps: mac16, model: 'supertonic-3', kind: 'tts' }).backend, 'audiocpp');
+
+    // Runtime audioCppFailed flag under auto falls back to onnx
+    const failed = resolveAutoBackend({ preference: 'auto', caps: mac16, model: 'supertonic-3', kind: 'tts', audioCppFailed: true });
+    assert.equal(failed.backend, 'onnx');
+    assert.equal(failed.fallbackFrom, 'audiocpp');
+  });
+
+  test('VoiceHost under auto transparently falls back from failing audio.cpp to onnx and routes ONNX-only models directly to onnx', async () => {
+    const mac16 = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * GiB,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+
+    const calls: string[] = [];
+    let acppFail = false;
+
+    const makeMock = (id: 'onnx' | 'audiocpp'): VoiceBackend => {
+      let running = false;
+      return {
+        id,
+        label: id,
+        version: 'test',
+        isInstalled: () => true,
+        isRunning: () => running,
+        pid: () => (running ? (id === 'onnx' ? 1111 : 2222) : null),
+        url: () => 'http://127.0.0.1:0',
+        start: async () => {
+          if (id === 'audiocpp' && acppFail) throw new Error('audiocpp Metal pipeline init failed');
+          running = true;
+        },
+        health: async () => ({
+          ok: true,
+          running,
+          backend: id,
+          version: 'test',
+          pid: running ? (id === 'onnx' ? 1111 : 2222) : null,
+          rssMb: 50,
+          ep: id === 'audiocpp' ? 'metal' : 'cpu',
+          ramProfile: 'high',
+          loaded: [],
+          idleExitInS: 600,
+        }),
+        models: async () => [],
+        voices: async () => ({ voices: [], default: null }),
+        transcribe: async (req) => {
+          calls.push(`${id}:asr:${req.model}`);
+          return { text: `heard by ${id}`, ms: 5, model: req.model, ep: id === 'audiocpp' ? 'metal' : 'cpu' };
+        },
+        tts: async (req) => {
+          if (id === 'audiocpp' && acppFail) throw new Error('audiocpp Metal crash');
+          calls.push(`${id}:tts:${req.model}`);
+          return { audio: Buffer.from('RIFF....WAVE'), type: 'audio/wav', ms: 5, model: req.model, ep: id === 'audiocpp' ? 'metal' : 'cpu' };
+        },
+        warmup: async () => ({ ok: true, loaded: [], rssMb: 50 }),
+        unload: async () => ({ ok: true, unloaded: [], rssMb: 40 }),
+        stop: async () => {
+          running = false;
+        },
+        stopSync: () => {
+          running = false;
+        },
+      };
+    };
+
+    const host = new VoiceHost({
+      softIdleMs: 60_000,
+      hardIdleMs: 120_000,
+      detectCaps: () => mac16,
+    });
+    host.registerBackend(makeMock('onnx'));
+    host.registerBackend(makeMock('audiocpp'));
+
+    // 1. supertonic-3 under auto on Mac 16 GB -> uses audiocpp
+    const r1 = await host.tts({ text: 'Hello Metal', model: 'supertonic-3' }, 'auto');
+    assert.equal(r1.ep, 'metal');
+
+    // 2. parakeet-110m (ONNX-only) under auto on Mac 16 GB -> routes straight to onnx
+    const r2 = await host.transcribe({ audio: Buffer.from('RIFF....WAVE'), mime: 'audio/wav', ext: 'wav', model: 'parakeet-110m' }, 'auto');
+    assert.equal(r2.text, 'heard by onnx');
+
+    // 3. audio.cpp runtime failure under auto -> transparent fallback to onnx!
+    acppFail = true;
+    const r3 = await host.tts({ text: 'Recover via ONNX', model: 'supertonic-3' }, 'auto');
+    assert.equal(r3.ep, 'cpu');
+    assert.deepEqual(calls, ['audiocpp:tts:supertonic-3', 'onnx:asr:parakeet-110m', 'onnx:tts:supertonic-3']);
+
     await host.stop();
   });
 });

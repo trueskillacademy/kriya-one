@@ -9,8 +9,10 @@ import { trustedOwner } from './ownfile.ts';
 
 export type KriyaRuntime = 'container' | 'native';
 
+export type NativeVoiceBackendPref = 'auto' | 'onnx' | 'audiocpp';
+
 export type NativeVoiceConfig = {
-  backend: 'onnx' | 'audiocpp';
+  backend: NativeVoiceBackendPref;
   ep: 'auto' | 'cpu';
   idleExitMin: number;
   asr: string;

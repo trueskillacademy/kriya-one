@@ -43,13 +43,16 @@ export const browserCfg = () => cfg;
 export const nativeOn = () => !!nativeCfg;
 export const vadEnabled = () => !!cfg || !!nativeCfg;
 export const vadCfg = () => cfg ?? nativeCfg;
+/** Effective native backend id ('onnx' | 'audiocpp') when native mode is active. */
+const nativeEffectiveBackend = () =>
+  !nativeCfg ? null : nativeCfg.backend === 'auto' ? (nativeCfg.resolvedBackend ?? nativeCfg.caps?.recommendedBackend ?? 'onnx') : nativeCfg.backend;
 /** The settings the models here run with: "In this browser"'s, ZONOS3 passthrough in native ONNX mode, or the fallback's while in use. */
-const use = () => cfg ?? (nativeCfg?.backend === 'onnx' && nativeCfg?.tts === 'zonos3-mini' ? { ...nativeCfg, device: 'auto' } : null) ?? fb.cfg;
+const use = () => cfg ?? (nativeEffectiveBackend() === 'onnx' && nativeCfg?.tts === 'zonos3-mini' ? { ...nativeCfg, device: 'auto' } : null) ?? fb.cfg;
 
 /** Is this half (asr | tts) heard or spoken here: voice in this browser, native ONNX ZONOS3 passthrough, or the fallback when down. */
 export const here = (kind) =>
   !!cfg ||
-  (kind === 'tts' && nativeCfg?.backend === 'onnx' && nativeCfg?.tts === 'zonos3-mini') ||
+  (kind === 'tts' && nativeEffectiveBackend() === 'onnx' && nativeCfg?.tts === 'zonos3-mini') ||
   (!!fb.cfg && (fb.down[kind] || fb.failed[kind]));
 /** The fallback is on (voice on servers, and Settings allows it): a failed server call may be done here instead. */
 export const fallbackOn = () => !!fb.cfg;

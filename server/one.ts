@@ -116,7 +116,7 @@ type Engine = { id: engines.EngineId; model: string; effort: string; service?: s
 /** Voice in the browser: the models (web/browservoicelib.js ids), where they run, and the turn-taking. */
 export type BrowserVoice = { asr: string; tts: string; ttsVoice: string; device: 'auto' | 'webgpu' | 'wasm'; language: string; autoStop: boolean; handsFree: boolean };
 export const BROWSER_DEFAULTS: BrowserVoice = { asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', device: 'auto', language: 'en', autoStop: false, handsFree: false };
-export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'onnx', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
+export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'auto', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
 
 /**
  * "Stop when I stop talking" is off for a new install (0.4.4, item U2), on before: an install set up earlier that never
@@ -837,7 +837,7 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
 function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> | undefined, old: NativeVoiceConfig | undefined): NativeVoiceConfig {
   const o = { ...NATIVE_VOICE_DEFAULTS, ...(old ?? {}) };
   if (!b || typeof b !== 'object') return o;
-  const backend = b.backend === undefined ? o.backend : b.backend === 'onnx' || b.backend === 'audiocpp' ? b.backend : (() => { throw new OneError('native voice backend is onnx or audiocpp'); })();
+  const backend = b.backend === undefined ? o.backend : b.backend === 'auto' || b.backend === 'onnx' || b.backend === 'audiocpp' ? b.backend : (() => { throw new OneError('native voice backend is auto, onnx or audiocpp'); })();
   const ep = b.ep === undefined ? o.ep : b.ep === 'auto' || b.ep === 'cpu' ? b.ep : (() => { throw new OneError('native voice ep is auto or cpu'); })();
   const idleExitMin =
     b.idleExitMin === undefined
@@ -986,7 +986,8 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     save();
     applyVoice();
     logged();
-    if (nv.backend === 'onnx') {
+    const effectiveBackend = nv.backend === 'auto' ? voiceHost.capabilities().recommendedBackend : nv.backend;
+    if (effectiveBackend === 'onnx') {
       voiceModels.prefetch({ asr: nv.asr, tts: nv.tts === 'auto' ? DEFAULT_TTS : nv.tts, device: 'wasm' });
       if (nv.tts === 'kokoro') void voiceRuntime.ensure().catch((e) => console.error(`kriya-one: voice runtime: ${(e as Error).message}`));
     }
@@ -1343,7 +1344,7 @@ async function view() {
       nativeAvailable: isNativeRuntime(),
       native: { ...NATIVE_VOICE_DEFAULTS, ...(s.voice.native ?? {}) },
       engine: isNativeRuntime()
-        ? { ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir), live: await voiceHost.status(), profile: detectProfile() }
+        ? { ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir), live: await voiceHost.status(), profile: detectProfile(), caps: voiceHost.capabilities() }
         : null,
       fallback: voiceFallbackOn(),
       asr: voiceView('asr'),
@@ -1688,12 +1689,19 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
         profile: detectProfile(),
+        caps: voiceHost.capabilities(),
       }), true;
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('native voice engine install is only available in Kriya Native mode', 409);
       const b = await ctx.readJson(req);
-      const backend = b?.backend === 'audiocpp' ? 'audiocpp' : 'onnx';
+      const caps = voiceHost.capabilities();
+      const backend =
+        b?.backend === 'audiocpp'
+          ? 'audiocpp'
+          : b?.backend === 'onnx'
+            ? 'onnx'
+            : caps.recommendedBackend;
       const result =
         backend === 'audiocpp'
           ? await voiceEngineInstall.installAudioCppEngine({ engineRoot: config.voiceEngineDir, preferGpu: b?.preferGpu !== false })
@@ -1704,11 +1712,18 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         result,
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
+        caps,
       }), true;
     }
     if (p === '/api/one/voice/engine/uninstall' && method === 'POST') {
       const b = await ctx.readJson(req);
-      const backend = b?.backend === 'audiocpp' ? 'audiocpp' : 'onnx';
+      const caps = voiceHost.capabilities();
+      const backend =
+        b?.backend === 'audiocpp'
+          ? 'audiocpp'
+          : b?.backend === 'onnx'
+            ? 'onnx'
+            : caps.recommendedBackend;
       await voiceHost.unload({ stop: true, backend }).catch(() => {});
       const result =
         backend === 'audiocpp'
@@ -1720,13 +1735,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         result,
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
+        caps,
       }), true;
     }
     if (p === '/api/one/voice/unload' && method === 'POST') {
       const b = (await ctx.readJson(req).catch(() => ({}))) ?? {};
-      const backend = b.backend === 'audiocpp' ? 'audiocpp' : b.backend === 'onnx' ? 'onnx' : undefined;
+      const backend = b.backend === 'audiocpp' || b.backend === 'onnx' || b.backend === 'auto' ? b.backend : undefined;
       const r = await voiceHost.unload({ stop: b.stop === true, backend });
-      return ctx.json(res, 200, { ...r, live: await voiceHost.status() }), true;
+      return ctx.json(res, 200, { ...r, live: await voiceHost.status(), caps: voiceHost.capabilities() }), true;
     }
     if (p === '/api/one/voice/test' && method === 'POST') return ctx.json(res, 200, await testVoice(await ctx.readJson(req))), true;
     if (p === '/api/one/voice' && method === 'POST') return ctx.json(res, 200, setVoice(await ctx.readJson(req))), true;

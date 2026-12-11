@@ -68,11 +68,13 @@ export async function voiceStatus() {
   if (config.nativeVoice) {
     await refreshVocab();
     const nv = config.nativeVoice;
+    const caps = voiceHost.capabilities();
     const live = await voiceHost.status(nv.backend);
+    const installedAny = live.installed || (nv.backend === 'auto' && voiceHost.getBackend('onnx').isInstalled(config.voiceEngineDir));
     const ttsModelMeta = (TTS_MODELS as Record<string, { voices?: Record<string, string> }>)[nv.tts];
     const voices = Object.keys(ttsModelMeta?.voices ?? {});
     const fb = config.voiceFallback;
-    const nativeDown = !live.installed || voiceHost.shouldFallbackToBrowser();
+    const nativeDown = !installedAny || voiceHost.shouldFallbackToBrowser();
     const fallback = fb
       ? {
           browser: fb,
@@ -86,10 +88,11 @@ export async function voiceStatus() {
       : null;
     return {
       engine: 'native',
-      asr: live.installed,
-      tts: live.installed,
+      asr: installedAny,
+      tts: installedAny,
       configured: { asr: true, tts: true },
-      native: { ...nv, status: live },
+      caps,
+      native: { ...nv, resolvedBackend: live.backend, caps, status: live },
       keywords: keywords(),
       revisions: REVISIONS,
       upstream: UPSTREAM_REPOS,

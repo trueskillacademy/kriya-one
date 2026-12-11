@@ -1,13 +1,17 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { config, paths } from './config.ts';
-import { AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
+import { config, paths, type NativeVoiceBackendPref } from './config.ts';
+import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
-import { detectProfile } from './voicedaemon/runtime.ts';
-import { voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { detectProfile, type RamProfileId } from './voicedaemon/runtime.ts';
+import { audioCppAssetFor, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
-// Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime default + Stage 2B audio.cpp optional).
-// Handles lazy spawn coalescing, loopback routing, Tier-1 idle soft-unload, Tier-2 hard process exit (0 MB RAM),
-// DirectML/CoreML/GPU crash -> automatic CPU EP retry, and clean SIGTERM shutdown.
+// Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
+// Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
+// automatically ('auto' default): Metal/Vulkan >=8 GB -> audio.cpp for supported models, ONNX Runtime for ONNX-only
+// models, <6 GB low-RAM (e.g. 3.5 GB Win10), CPU-only hosts, linux-arm64, or transparent audio.cpp failure fallback.
 
 export interface VoiceBackendStartOptions {
   engineRoot: string;
@@ -33,7 +37,7 @@ export interface VoiceHealth {
   pid: number | null;
   rssMb: number;
   ep: string;
-  ramProfile: 'low' | 'std' | 'high';
+  ramProfile: RamProfileId;
   loaded: string[];
   idleExitInS: number | null;
 }
@@ -96,6 +100,288 @@ export interface VoiceBackend {
   stopSync(): void;
 }
 
+// ---------------------------------------------------------------- automatic hardware capability detection
+
+export interface VoiceGpuInfo {
+  available: boolean;
+  kind: 'metal' | 'vulkan' | 'directml' | 'cuda' | 'none';
+  name: string;
+}
+
+export interface VoiceCapabilities {
+  os: NodeJS.Platform;
+  arch: string;
+  ramGb: number;
+  ramProfile: RamProfileId;
+  gpu: VoiceGpuInfo;
+  recommendedBackend: VoiceEngineBackendId;
+  reason: string;
+}
+
+export interface DetectCapabilitiesOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  totalMemBytes?: number;
+  cpuCount?: number;
+  /** Injectable GPU probe for deterministic cross-OS unit tests. */
+  probeGpu?: (platform: NodeJS.Platform, arch: string, env: NodeJS.ProcessEnv) => VoiceGpuInfo;
+}
+
+const SOFTWARE_GPU_RE = /microsoft basic|swiftshader|llvmpipe|lavapipe|software|virtualbox|vmware svga|qxl|bochs|basic render/i;
+
+/** Parse Windows Win32_VideoController adapter names and pick the first non-software hardware GPU, else null. */
+export function parseWindowsGpuNames(output: string): string | null {
+  const names = output
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^Name\s*=\s*/i, '').trim())
+    .filter((l) => l && !/^name$/i.test(l) && !SOFTWARE_GPU_RE.test(l));
+  return names[0] ?? null;
+}
+
+/** Parse Linux `vulkaninfo --summary` output and return the first non-CPU/non-software hardware GPU name, else null. */
+export function parseLinuxVulkanSummary(output: string): string | null {
+  const blocks = output.split(/GPU\d+:/);
+  for (const block of blocks.slice(1)) {
+    const devType = block.match(/deviceType\s*=\s*(\S+)/)?.[1] ?? '';
+    const devName = block.match(/deviceName\s*=\s*(.+)/)?.[1]?.trim() ?? '';
+    if (!devName || SOFTWARE_GPU_RE.test(devName) || /CPU|OTHER/i.test(devType)) continue;
+    return devName;
+  }
+  return null;
+}
+
+let cachedHostGpu: { key: string; info: VoiceGpuInfo } | null = null;
+
+/** Probe real host GPU capability (cached per platform/arch for fast status endpoints). */
+export function probeHostGpu(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  env: NodeJS.ProcessEnv = process.env,
+): VoiceGpuInfo {
+  const cacheKey = `${platform}:${arch}:${env.KRIYA_VOICE_GPU ?? ''}`;
+  if (cachedHostGpu && cachedHostGpu.key === cacheKey) return cachedHostGpu.info;
+
+  const store = (info: VoiceGpuInfo): VoiceGpuInfo => {
+    cachedHostGpu = { key: cacheKey, info };
+    return info;
+  };
+
+  if (env.KRIYA_VOICE_GPU === 'none' || env.KRIYA_VOICE_GPU === 'cpu') {
+    return store({ available: false, kind: 'none', name: 'CPU only' });
+  }
+
+  // macOS Apple Silicon: Metal GPU is always natively available.
+  if (platform === 'darwin' && arch === 'arm64') {
+    return store({ available: true, kind: 'metal', name: 'Apple Silicon Metal' });
+  }
+  if (platform === 'darwin') {
+    return store({ available: false, kind: 'none', name: 'Intel Mac CPU' });
+  }
+
+  // Windows x64: check Win32_VideoController (excluding software adapters) + vulkan-1.dll.
+  if (platform === 'win32') {
+    let gpuName: string | null = null;
+    try {
+      const ps = spawnSync(
+        'powershell.exe',
+        ['-NoLogo', '-NoProfile', '-Command', '(Get-CimInstance Win32_VideoController).Name'],
+        { encoding: 'utf8', timeout: 3000, windowsHide: true },
+      );
+      if (ps.status === 0 && ps.stdout) gpuName = parseWindowsGpuNames(ps.stdout);
+    } catch {}
+    if (!gpuName) {
+      try {
+        const wm = spawnSync('wmic', ['path', 'win32_VideoController', 'get', 'name'], {
+          encoding: 'utf8',
+          timeout: 3000,
+          windowsHide: true,
+        });
+        if (wm.status === 0 && wm.stdout) gpuName = parseWindowsGpuNames(wm.stdout);
+      } catch {}
+    }
+    const sysRoot = env.SystemRoot || env.WINDIR || 'C:\\Windows';
+    const hasVulkanDll = fs.existsSync(path.win32.join(sysRoot, 'System32', 'vulkan-1.dll'));
+    if (gpuName && hasVulkanDll) return store({ available: true, kind: 'vulkan', name: gpuName });
+    if (gpuName) return store({ available: true, kind: 'directml', name: gpuName });
+    return store({ available: false, kind: 'none', name: 'CPU only' });
+  }
+
+  // Linux: check /dev/dri/renderD* + vulkaninfo (excluding llvmpipe/lavapipe/swiftshader) or /dev/nvidia0.
+  if (platform === 'linux') {
+    let hasDriRender = false;
+    try {
+      hasDriRender = fs.readdirSync('/dev/dri').some((f) => /^renderD\d+$/.test(f));
+    } catch {}
+    const hasNvidia = fs.existsSync('/dev/nvidia0');
+    if (hasDriRender || hasNvidia) {
+      try {
+        const vi = spawnSync('vulkaninfo', ['--summary'], { encoding: 'utf8', timeout: 3000 });
+        if (vi.status === 0 && vi.stdout) {
+          const vkName = parseLinuxVulkanSummary(vi.stdout);
+          if (vkName) return store({ available: true, kind: 'vulkan', name: vkName });
+        }
+      } catch {}
+      if (hasNvidia) return store({ available: true, kind: 'cuda', name: 'NVIDIA GPU' });
+      if (hasDriRender) return store({ available: true, kind: 'vulkan', name: 'Linux DRI GPU' });
+    }
+    return store({ available: false, kind: 'none', name: 'CPU only' });
+  }
+
+  return store({ available: false, kind: 'none', name: 'CPU only' });
+}
+
+/**
+ * Detect host OS, arch, RAM profile, and real GPU capability, and recommend the optimal V2 native voice backend:
+ *  - Low-RAM (< 6 GB, e.g. 3.5 GB Win10): 'onnx' (low-RAM single-model moonshine-tiny + kitten-nano)
+ *  - linux/arm64 (no upstream audio.cpp v0.9.8 prebuilt): 'onnx' (CPU NEON)
+ *  - macOS arm64 + >= 8 GB RAM + Metal GPU: 'audiocpp' (Metal)
+ *  - Windows x64 / Linux x64 + >= 8 GB RAM + real hardware Vulkan GPU: 'audiocpp' (Vulkan)
+ *  - Otherwise (CPU-only, software GPU, DirectML-only, or 6-8 GB RAM): 'onnx'
+ */
+export function detectVoiceCapabilities(opts: DetectCapabilitiesOptions = {}): VoiceCapabilities {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const totalMemBytes = opts.totalMemBytes ?? os.totalmem();
+  const cpuCount = opts.cpuCount ?? (os.cpus().length || 2);
+
+  const profile = detectProfile(env, totalMemBytes, cpuCount, platform, arch);
+  const gpu = opts.probeGpu ? opts.probeGpu(platform, arch, env) : probeHostGpu(platform, arch, env);
+  const hasAudioCppPrebuilt = !!audioCppAssetFor(platform, arch, true);
+
+  // 1. Low-RAM (< 6 GB, e.g. 3.5 GB Win10): ONNX low-RAM single-model mode wins cleanly (~185-260 MB RSS, 0 eSpeak).
+  if (profile.ramGb < 6) {
+    return {
+      os: platform,
+      arch,
+      ramGb: profile.ramGb,
+      ramProfile: profile.id,
+      gpu,
+      recommendedBackend: 'onnx',
+      reason: `${profile.ramGb} GB low-RAM mode`,
+    };
+  }
+
+  // 2. Platforms without upstream audio.cpp v0.9.8 prebuilts (e.g. linux/arm64 GB10 / Raspberry Pi).
+  if (!hasAudioCppPrebuilt) {
+    return {
+      os: platform,
+      arch,
+      ramGb: profile.ramGb,
+      ramProfile: profile.id,
+      gpu,
+      recommendedBackend: 'onnx',
+      reason: `${platform}/${arch}, ${profile.ramGb} GB RAM (ONNX Runtime native)`,
+    };
+  }
+
+  // 3. macOS Apple Silicon (darwin/arm64) + >= 8 GB RAM + Metal GPU -> audio.cpp Metal!
+  if (platform === 'darwin' && arch === 'arm64' && profile.ramGb >= 8 && gpu.available && gpu.kind === 'metal') {
+    return {
+      os: platform,
+      arch,
+      ramGb: profile.ramGb,
+      ramProfile: profile.id,
+      gpu,
+      recommendedBackend: 'audiocpp',
+      reason: `${gpu.name}, ${profile.ramGb} GB RAM`,
+    };
+  }
+
+  // 4. Windows x64 / Linux x64 + >= 8 GB RAM + hardware Vulkan GPU -> audio.cpp Vulkan!
+  if (
+    (platform === 'win32' || platform === 'linux') &&
+    arch === 'x64' &&
+    profile.ramGb >= 8 &&
+    gpu.available &&
+    gpu.kind === 'vulkan'
+  ) {
+    return {
+      os: platform,
+      arch,
+      ramGb: profile.ramGb,
+      ramProfile: profile.id,
+      gpu,
+      recommendedBackend: 'audiocpp',
+      reason: `${gpu.name} Vulkan, ${profile.ramGb} GB RAM`,
+    };
+  }
+
+  // 5. Fallback: CPU-only, DirectML-only without Vulkan, or < 8 GB RAM -> ONNX Runtime.
+  const hwDesc = gpu.available ? `${gpu.name} (${gpu.kind.toUpperCase()})` : 'CPU-only';
+  return {
+    os: platform,
+    arch,
+    ramGb: profile.ramGb,
+    ramProfile: profile.id,
+    gpu,
+    recommendedBackend: 'onnx',
+    reason: `${hwDesc}, ${profile.ramGb} GB RAM`,
+  };
+}
+
+/** Models natively supported by Stage 2B audio.cpp (ONNX-only models like parakeet-110m, rumble-2-flash, kitten-nano return false). */
+const ONNX_ONLY_MODELS = new Set(['parakeet-110m', 'rumble-2-flash', 'kitten-nano']);
+
+export function isAudioCppSupportedModel(model: string | undefined, kind?: 'asr' | 'tts'): boolean {
+  const id = (model || '').trim();
+  if (!id || id === 'auto') return true;
+  if (ONNX_ONLY_MODELS.has(id)) return false;
+  const entry = AUDIOCPP_MODELS[id];
+  if (entry) return !kind || entry.kind === kind;
+  // Also allow raw audio.cpp family/GGUF names (e.g. moonshine-*, whisper-*, cohere-*, supertonic-*, zonos*, kokoro*).
+  return /^(cohere|moonshine|whisper|supertonic|zonos|kokoro|parakeet-tdt|fluid-speech)/i.test(id);
+}
+
+export interface ResolveAutoBackendOptions {
+  preference: NativeVoiceBackendPref;
+  caps: VoiceCapabilities;
+  model?: string;
+  kind?: 'asr' | 'tts';
+  audioCppFailed?: boolean;
+}
+
+export interface AutoBackendResolution {
+  backend: VoiceEngineBackendId;
+  reason: string;
+  fallbackFrom?: VoiceEngineBackendId;
+}
+
+/**
+ * Resolve the concrete backend ('onnx' | 'audiocpp') for a preference ('auto' | 'onnx' | 'audiocpp'),
+ * host capabilities, optional model id, and runtime failure state.
+ */
+export function resolveAutoBackend(opts: ResolveAutoBackendOptions): AutoBackendResolution {
+  if (opts.preference === 'onnx') {
+    return { backend: 'onnx', reason: 'user selected ONNX Runtime' };
+  }
+  if (opts.preference === 'audiocpp') {
+    return { backend: 'audiocpp', reason: 'user selected audio.cpp' };
+  }
+  // preference === 'auto'
+  if (opts.caps.recommendedBackend === 'onnx') {
+    return { backend: 'onnx', reason: opts.caps.reason };
+  }
+  if (opts.audioCppFailed) {
+    return {
+      backend: 'onnx',
+      reason: 'audio.cpp unavailable; fell back to ONNX Runtime',
+      fallbackFrom: 'audiocpp',
+    };
+  }
+  if (opts.model && opts.model !== 'auto' && !isAudioCppSupportedModel(opts.model, opts.kind)) {
+    return {
+      backend: 'onnx',
+      reason: `${opts.model} runs on ONNX Runtime`,
+      fallbackFrom: 'audiocpp',
+    };
+  }
+  return { backend: 'audiocpp', reason: opts.caps.reason };
+}
+
+// ---------------------------------------------------------------- VoiceHost supervisor
+
 const GPU_CRASH_RE = /directml|\bdml\b|dxgi_error_device|coreml|metal|vulkan|cuda|tdr|device.*removed|exited early|ECONNRESET|socket hang up|fetch failed/i;
 
 export interface VoiceHostOptions {
@@ -105,13 +391,16 @@ export interface VoiceHostOptions {
   softIdleMs?: number;
   hardIdleMs?: number;
   env?: NodeJS.ProcessEnv;
+  /** Injectable capabilities override for tests. */
+  detectCaps?: () => VoiceCapabilities;
 }
 
 export class VoiceHost {
   private backends = new Map<VoiceEngineBackendId, VoiceBackend>();
-  private activeId: VoiceEngineBackendId = 'onnx';
+  private activePref: NativeVoiceBackendPref = 'auto';
   private starting: Promise<VoiceBackend> | null = null;
   private forceCpuFallback = new Set<VoiceEngineBackendId>();
+  private audioCppAutoFailed = false;
   private consecutiveFailures = 0;
   private softTimer: ReturnType<typeof setTimeout> | null = null;
   private hardTimer: ReturnType<typeof setTimeout> | null = null;
@@ -135,15 +424,42 @@ export class VoiceHost {
     return b;
   }
 
-  activeBackendId(): VoiceEngineBackendId {
-    return config.nativeVoice?.backend ?? this.activeId;
+  capabilities(): VoiceCapabilities {
+    if (this.opts.detectCaps) return this.opts.detectCaps();
+    return detectVoiceCapabilities({ env: this.opts.env ?? process.env });
   }
 
-  setActiveBackend(id: VoiceEngineBackendId): void {
-    if (this.activeId !== id) {
-      const prev = this.backends.get(this.activeId);
-      if (prev?.isRunning()) void prev.stop().catch(() => {});
-      this.activeId = id;
+  activePreference(): NativeVoiceBackendPref {
+    return config.nativeVoice?.backend ?? this.activePref;
+  }
+
+  /** Concrete backend id for the current preference (resolves 'auto' via detectVoiceCapabilities + resolveAutoBackend). */
+  activeBackendId(model?: string, kind?: 'asr' | 'tts'): VoiceEngineBackendId {
+    const pref = this.activePreference();
+    const res = resolveAutoBackend({
+      preference: pref,
+      caps: this.capabilities(),
+      model,
+      kind,
+      audioCppFailed: this.audioCppAutoFailed,
+    });
+    return res.backend;
+  }
+
+  setActiveBackend(pref: NativeVoiceBackendPref): void {
+    if (this.activePref !== pref) {
+      const prevConcrete = resolveAutoBackend({
+        preference: this.activePref,
+        caps: this.capabilities(),
+        audioCppFailed: this.audioCppAutoFailed,
+      }).backend;
+      this.activePref = pref;
+      this.audioCppAutoFailed = false;
+      const nextConcrete = this.activeBackendId();
+      if (prevConcrete !== nextConcrete) {
+        const prev = this.backends.get(prevConcrete);
+        if (prev?.isRunning()) void prev.stop().catch(() => {});
+      }
     }
   }
 
@@ -237,10 +553,50 @@ export class VoiceHost {
   }
 
   /**
-   * Run a backend operation with activity tracking and automatic DirectML/CoreML/GPU crash -> CPU EP retry.
-   * If a GPU EP crashes on the first attempt while ep === 'auto', restarts the backend on CPU EP and retries once.
+   * Run a backend operation with activity tracking, GPU->CPU EP crash retry, and
+   * automatic transparent audio.cpp -> onnx fallback when preference is 'auto'.
    */
   private async runWithRetry<T>(
+    prefOrId: NativeVoiceBackendPref,
+    model: string | undefined,
+    kind: 'asr' | 'tts' | undefined,
+    fn: (b: VoiceBackend) => Promise<T>,
+  ): Promise<T> {
+    const caps = this.capabilities();
+    const resolved = resolveAutoBackend({
+      preference: prefOrId,
+      caps,
+      model,
+      kind,
+      audioCppFailed: this.audioCppAutoFailed,
+    });
+    const backendId = resolved.backend;
+
+    // Under 'auto', if audio.cpp is recommended but not yet installed while onnx IS installed, use onnx seamlessly.
+    if (
+      prefOrId === 'auto' &&
+      backendId === 'audiocpp' &&
+      !this.getBackend('audiocpp').isInstalled(this.engineRoot()) &&
+      this.getBackend('onnx').isInstalled(this.engineRoot())
+    ) {
+      return this.runConcreteWithRetry('onnx', fn);
+    }
+
+    try {
+      return await this.runConcreteWithRetry(backendId, fn);
+    } catch (e) {
+      // Under 'auto', if audio.cpp fails at runtime, transparently fall back to onnx!
+      if (prefOrId === 'auto' && backendId === 'audiocpp' && this.getBackend('onnx').isInstalled(this.engineRoot())) {
+        console.error(`voicehost: auto audio.cpp failed (${(e as Error).message}); falling back to ONNX Runtime`);
+        this.audioCppAutoFailed = true;
+        await this.getBackend('audiocpp').stop().catch(() => {});
+        return this.runConcreteWithRetry('onnx', fn);
+      }
+      throw e;
+    }
+  }
+
+  private async runConcreteWithRetry<T>(
     backendId: VoiceEngineBackendId,
     fn: (b: VoiceBackend) => Promise<T>,
   ): Promise<T> {
@@ -287,36 +643,41 @@ export class VoiceHost {
 
   resetFailures(): void {
     this.consecutiveFailures = 0;
+    this.audioCppAutoFailed = false;
   }
 
-  async transcribe(req: VoiceTranscribeRequest, backendId: VoiceEngineBackendId = this.activeBackendId()): Promise<VoiceTranscribeResult> {
-    return this.runWithRetry(backendId, (b) => b.transcribe(req));
+  async transcribe(req: VoiceTranscribeRequest, pref: NativeVoiceBackendPref = this.activePreference()): Promise<VoiceTranscribeResult> {
+    return this.runWithRetry(pref, req.model, 'asr', (b) => b.transcribe(req));
   }
 
-  async tts(req: VoiceTtsRequest, backendId: VoiceEngineBackendId = this.activeBackendId()): Promise<VoiceTtsResult> {
-    return this.runWithRetry(backendId, (b) => b.tts(req));
+  async tts(req: VoiceTtsRequest, pref: NativeVoiceBackendPref = this.activePreference()): Promise<VoiceTtsResult> {
+    return this.runWithRetry(pref, req.model, 'tts', (b) => b.tts(req));
   }
 
-  async warmup(opts: { asr?: string; tts?: string }, backendId: VoiceEngineBackendId = this.activeBackendId()) {
-    return this.runWithRetry(backendId, (b) => b.warmup(opts));
+  async warmup(opts: { asr?: string; tts?: string }, pref: NativeVoiceBackendPref = this.activePreference()) {
+    return this.runWithRetry(pref, opts.asr ?? opts.tts, undefined, (b) => b.warmup(opts));
   }
 
-  async models(backendId: VoiceEngineBackendId = this.activeBackendId()) {
-    const b = this.getBackend(backendId);
+  async models(pref: NativeVoiceBackendPref = this.activePreference()) {
+    const id = resolveAutoBackend({ preference: pref, caps: this.capabilities(), audioCppFailed: this.audioCppAutoFailed }).backend;
+    const b = this.getBackend(id);
     if (!b.isRunning()) return [];
     return b.models();
   }
 
-  async voices(model?: string, backendId: VoiceEngineBackendId = this.activeBackendId()) {
-    const b = this.getBackend(backendId);
+  async voices(model?: string, pref: NativeVoiceBackendPref = this.activePreference()) {
+    const id = resolveAutoBackend({ preference: pref, caps: this.capabilities(), model, kind: 'tts', audioCppFailed: this.audioCppAutoFailed }).backend;
+    const b = this.getBackend(id);
     if (b.isRunning()) return b.voices(model);
-    if (backendId === 'audiocpp') return b.voices(model);
+    if (id === 'audiocpp') return b.voices(model);
     return { voices: [], default: null };
   }
 
   /** Tier-1 soft unload (or full stop when `{ stop: true }`). */
-  async unload(opts: { stop?: boolean; backend?: VoiceEngineBackendId } = {}) {
-    const b = this.getBackend(opts.backend ?? this.activeBackendId());
+  async unload(opts: { stop?: boolean; backend?: NativeVoiceBackendPref } = {}) {
+    const pref = opts.backend ?? this.activePreference();
+    const id = resolveAutoBackend({ preference: pref, caps: this.capabilities(), audioCppFailed: this.audioCppAutoFailed }).backend;
+    const b = this.getBackend(id);
     if (opts.stop) {
       await b.stop();
       this.clearIdleTimers();
@@ -327,11 +688,15 @@ export class VoiceHost {
     return { ...r, stopped: false };
   }
 
-  /** Live health/RSS/EP summary without spawning the daemon if it is currently asleep (0 MB RAM). */
-  async status(backendId: VoiceEngineBackendId = this.activeBackendId()): Promise<VoiceHealth & { installed: boolean; forcedCpu: boolean }> {
-    const b = this.getBackend(backendId);
+  /** Live health/RSS/EP/caps summary without spawning the daemon if it is currently asleep (0 MB RAM). */
+  async status(pref: NativeVoiceBackendPref = this.activePreference()): Promise<
+    VoiceHealth & { installed: boolean; forcedCpu: boolean; preference: NativeVoiceBackendPref; caps: VoiceCapabilities }
+  > {
+    const caps = this.capabilities();
+    const resolved = resolveAutoBackend({ preference: pref, caps, audioCppFailed: this.audioCppAutoFailed });
+    const b = this.getBackend(resolved.backend);
     const installed = b.isInstalled(this.engineRoot());
-    const forcedCpu = this.isForcedCpu(backendId);
+    const forcedCpu = this.isForcedCpu(resolved.backend);
     if (!b.isRunning()) {
       const profile = detectProfile(this.opts.env ?? process.env);
       return {
@@ -339,6 +704,8 @@ export class VoiceHost {
         running: false,
         installed,
         forcedCpu,
+        preference: pref,
+        caps,
         backend: b.id,
         version: b.version,
         pid: null,
@@ -351,7 +718,7 @@ export class VoiceHost {
     }
     try {
       const h = await b.health();
-      return { ...h, installed, forcedCpu };
+      return { ...h, installed, forcedCpu, preference: pref, caps };
     } catch {
       const profile = detectProfile(this.opts.env ?? process.env);
       return {
@@ -359,6 +726,8 @@ export class VoiceHost {
         running: b.isRunning(),
         installed,
         forcedCpu,
+        preference: pref,
+        caps,
         backend: b.id,
         version: b.version,
         pid: b.pid(),
