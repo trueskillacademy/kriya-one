@@ -29,7 +29,7 @@ import { ASR_MODELS, DEFAULT_ASR, DEFAULT_TTS, dtypeKey, TTS_MODELS } from './br
 
 const PART_NAMES = { asr: 'speech recognition', vad: 'voice detector', tts: 'voice' };
 const fresh = () => ({ state: 'waiting', loaded: 0, total: 0, expected: 0, ms: null, device: null });
-const status = { engine: null, phase: 'idle', progress: null, loaded: 0, total: 0, cold: false, parts: { asr: fresh(), vad: fresh(), tts: fresh() }, text: '', short: '', detail: '', why: '', ms: null, timings: {}, error: null, bootstrap: null };
+const status = { engine: null, phase: 'idle', progress: null, loaded: 0, total: 0, cold: false, parts: { asr: fresh(), vad: fresh(), tts: fresh() }, text: '', short: '', detail: '', why: '', ms: null, timings: {}, error: null, bootstrap: null, downloading: null };
 const listeners = new Set();
 let running = null; // the warm-up in progress (or done), for its configuration
 let runKey = '';
@@ -66,13 +66,18 @@ export function asrLoadingText(p = status.parts.asr, now = performance.now()) {
 }
 let voiceDevice = null; // the engine's device, for asrLoadingText
 
-/** Update native background voice bootstrap state from /api/voice/status (NAT-UX1). */
-export function setNativeBootstrap(bs) {
-  if (!bs || typeof bs !== 'object') return;
+/** Update native background voice bootstrap & on-demand model download state from /api/voice/status (NAT-UX1 / NAT-UX3). */
+export function setNativeBootstrap(bs, downloading = undefined) {
+  if (!bs && downloading === undefined) return;
   status.engine = 'native';
-  status.bootstrap = bs;
-  const st = bs.state || 'idle';
-  if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
+  if (bs && typeof bs === 'object') status.bootstrap = bs;
+  const dl = downloading !== undefined ? downloading : bs?.downloading ?? null;
+  status.downloading = dl && typeof dl === 'object' ? dl : null;
+  const st = status.bootstrap?.state || 'idle';
+  if (status.downloading) {
+    status.phase = 'loading';
+    status.error = null;
+  } else if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
     status.phase = 'loading';
     status.error = null;
   } else if (st === 'ready') {
@@ -80,7 +85,7 @@ export function setNativeBootstrap(bs) {
     status.error = null;
   } else if (st === 'error') {
     status.phase = 'error';
-    status.error = bs.error || 'Voice setup paused';
+    status.error = status.bootstrap?.error || 'Voice setup paused';
   } else {
     status.phase = 'idle';
     status.error = null;
@@ -88,10 +93,33 @@ export function setNativeBootstrap(bs) {
   emit();
 }
 
+/** Format a live native on-demand model download line: "Downloading speech model… 42% · 12.3/30.0 MB". */
+export function nativeDownloadText(dl = status.downloading) {
+  if (!dl || typeof dl !== 'object') return '';
+  const what = dl.kind === 'tts' ? 'voice model' : 'speech model';
+  const pctNum = typeof dl.pct === 'number' && Number.isFinite(dl.pct) ? Math.max(0, Math.min(100, Math.round(dl.pct))) : null;
+  const hasMb = typeof dl.totalMb === 'number' && dl.totalMb > 0;
+  const mbStr = hasMb ? `${Number(dl.downloadedMb ?? 0).toFixed(1)}/${Number(dl.totalMb).toFixed(1)} MB` : '';
+  const pctStr = pctNum !== null ? `${pctNum}%` : '';
+  const suffix = [pctStr, mbStr].filter(Boolean).join(' · ');
+  return suffix ? `Downloading ${what}… ${suffix}` : `Downloading ${what}…`;
+}
+
 function compute() {
   const s = status;
   const { asr, vad, tts } = s.parts;
   if (s.engine === 'native') {
+    const dl = s.downloading;
+    if (dl && typeof dl === 'object') {
+      const pctNum = typeof dl.pct === 'number' && Number.isFinite(dl.pct) ? Math.max(0, Math.min(100, Math.round(dl.pct))) : null;
+      s.progress = pctNum !== null ? pctNum / 100 : null;
+      const line = nativeDownloadText(dl);
+      s.text = line;
+      s.short = pctNum !== null ? `Model ${pctNum}%` : 'Downloading…';
+      s.detail = line;
+      s.why = line;
+      return;
+    }
     const bs = s.bootstrap;
     const st = bs?.state || 'idle';
     if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
@@ -101,9 +129,10 @@ function compute() {
       const mbStr = hasMb ? `${Number(bs.downloadedMb ?? 0).toFixed(1)}/${Number(bs.totalMb).toFixed(1)} MB` : '';
       const pctStr = pctNum !== null ? `${pctNum}%` : '';
       const suffix = [pctStr, mbStr].filter(Boolean).join(' · ');
-      s.text = suffix ? `Setting up voice… ${suffix}` : bs?.label || 'Setting up voice…';
-      s.short = pctStr ? `Voice ${pctStr}` : 'Setting up voice…';
-      s.detail = bs?.label || 'Setting up voice…';
+      const prefix = st === 'downloading_models' ? 'Downloading speech model…' : 'Setting up voice…';
+      s.text = suffix ? `${prefix} ${suffix}` : bs?.label || prefix;
+      s.short = pctStr ? `Voice ${pctStr}` : prefix;
+      s.detail = bs?.label || prefix;
       s.why = `Voice is still setting up${pctStr ? ` (${pctStr})` : ''} — ready in a moment`;
     } else if (st === 'ready') {
       s.progress = 1;

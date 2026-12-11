@@ -5,7 +5,7 @@ import path from 'node:path';
 import { config, paths, type NativeVoiceBackendPref } from './config.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
-import { detectProfile, type RamProfileId } from './voicedaemon/runtime.ts';
+import { detectProfile, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
@@ -40,6 +40,8 @@ export interface VoiceHealth {
   ramProfile: RamProfileId;
   loaded: string[];
   idleExitInS: number | null;
+  /** Active on-demand or bootstrap model download progress, if any (NAT-UX3). */
+  downloading?: ModelDownloadProgress | null;
 }
 
 export interface VoiceTranscribeRequest {
@@ -426,6 +428,32 @@ export type VoiceBootstrapState =
   | 'ready'
   | 'error';
 
+export type VoiceBootstrapStepStatus = 'pending' | 'active' | 'done' | 'error';
+
+export interface VoiceBootstrapStep {
+  status: VoiceBootstrapStepStatus;
+  label: string;
+  detail: string;
+}
+
+export interface VoiceBootstrapSteps {
+  engine: VoiceBootstrapStep;
+  models: VoiceBootstrapStep;
+  test: VoiceBootstrapStep;
+}
+
+export interface VoiceSelfTestResult {
+  ok: boolean;
+  skipped?: boolean;
+  phrase?: string;
+  transcript?: string;
+  ttsModel?: string;
+  asrModel?: string;
+  audioBytes?: number;
+  ms?: number;
+  error?: string;
+}
+
 export interface VoiceBootstrapStatus {
   state: VoiceBootstrapState;
   engineSummary?: string;
@@ -436,7 +464,19 @@ export interface VoiceBootstrapStatus {
   downloadedMb?: number;
   totalMb?: number;
   error?: string;
+  /** Structured per-stage checklist status for Setup UI (NAT-UX3). */
+  steps?: VoiceBootstrapSteps;
+  /** Active ASR and TTS models ensured by voice bootstrap (NAT-UX3). */
+  models?: { asr: string; tts: string };
+  /** Live TTS -> ASR round-trip self-test result (NAT-UX3). */
+  selfTest?: VoiceSelfTestResult;
+  /** True when fast-pathed in automated tests (KRIYA_VOICE_AUTO_SETUP=0 or UPA_NO_AGENTS=1). */
+  fastPath?: boolean;
+  /** Active on-demand model download progress (NAT-UX3). */
+  downloading?: ModelDownloadProgress | null;
 }
+
+export const VOICE_SELF_TEST_PHRASE = 'Hello from Kriya';
 
 /** Friendly, jargon-free 1-line summary of how local voice runs on this computer (NAT-UX1). */
 export function voiceEngineSummary(caps: VoiceCapabilities): string {
@@ -449,10 +489,74 @@ export function voiceEngineSummary(caps: VoiceCapabilities): string {
   return 'Using local background voice (runs privately on this computer)';
 }
 
+/** Concise label naming which local voice engine was enabled (NAT-UX3). */
+export function voiceEngineEnabledLabel(backend: VoiceEngineBackendId, caps: VoiceCapabilities): string {
+  if (backend === 'audiocpp') {
+    if (caps.os === 'darwin' && caps.arch === 'arm64' && caps.gpu.kind === 'metal') {
+      return 'audio.cpp (Apple Silicon Metal)';
+    }
+    if (caps.gpu.available && caps.gpu.kind === 'vulkan') {
+      return 'audio.cpp (Vulkan GPU)';
+    }
+    return 'audio.cpp';
+  }
+  return 'ONNX voice server';
+}
+
+/** Resolve the exact active ASR & TTS models that voicehost / voicedaemon use on the first turn (NAT-UX3). */
+export function resolveActiveVoiceModels(
+  env: NodeJS.ProcessEnv = process.env,
+  caps?: VoiceCapabilities,
+): { asr: string; tts: string } {
+  const totalBytes = caps ? Math.round(caps.ramGb * 1024 ** 3) : os.totalmem();
+  const profile = detectProfile(env, totalBytes, undefined, caps?.os, caps?.arch);
+  const asrCfg = config.nativeVoice?.asr?.trim();
+  const ttsCfg = config.nativeVoice?.tts?.trim();
+  const asr = asrCfg && asrCfg !== 'auto' ? asrCfg : profile.defaultAsr;
+  const tts = ttsCfg && ttsCfg !== 'auto' ? ttsCfg : profile.defaultTts;
+  return { asr, tts };
+}
+
+function buildReadySteps(
+  saved: Partial<NativeVoiceAutoSetupStatus> | null,
+  caps: VoiceCapabilities,
+  models: { asr: string; tts: string },
+): VoiceBootstrapSteps {
+  const engineDetail = saved?.engineLabel || voiceEngineEnabledLabel(saved?.backend ?? caps.recommendedBackend, caps);
+  const m = saved?.models ?? models;
+  const testDetail = saved?.selfTest?.ok
+    ? saved.selfTest.skipped
+      ? 'Local voice ready'
+      : saved.selfTest.transcript
+        ? `Verified (“${saved.selfTest.transcript.slice(0, 48)}”)`
+        : 'Speech synthesis & recognition verified'
+    : 'Local voice ready';
+  return {
+    engine: {
+      status: 'done',
+      label: 'Installing & enabling local voice engine',
+      detail: engineDetail,
+    },
+    models: {
+      status: 'done',
+      label: 'Downloading voice recognition & synthesis models',
+      detail: `${m.asr} & ${m.tts} ready`,
+    },
+    test: {
+      status: 'done',
+      label: 'Testing voice recognition & speech synthesis',
+      detail: testDetail,
+    },
+  };
+}
+
 export interface NativeVoiceAutoSetupStatus {
   state: NativeVoiceAutoSetupState;
   note?: string;
   backend?: VoiceEngineBackendId;
+  engineLabel?: string;
+  models?: { asr: string; tts: string };
+  selfTest?: VoiceSelfTestResult;
   startedAt?: string;
   finishedAt?: string;
 }
@@ -468,8 +572,13 @@ export interface AutoSetupNativeVoiceOptions {
   onEnableNative?: (info: { backend: VoiceEngineBackendId; caps: VoiceCapabilities }) => void | Promise<void>;
   /** Injectable backend installer for deterministic unit tests (optionally emits InstallProgress). */
   installBackend?: (id: VoiceEngineBackendId, engineRoot: string, onProgress?: (p: InstallProgress) => void) => Promise<void>;
-  /** Warm up lightweight default speech models during setup (defaults to true in real runs when no custom installer is injected). */
+  /** Warm up active ASR + TTS speech models during setup (defaults to true in real runs when no custom installer is injected). */
   warmupModels?: boolean;
+  /** Run live TTS -> ASR round-trip self-test before marking ready (defaults to same as warmupModels; skipped in fast test env). */
+  runSelfTest?: boolean;
+  /** Optional explicit ASR / TTS model ids (mainly for deterministic tests). */
+  asrModel?: string;
+  ttsModel?: string;
   /** Stop the daemon immediately after the /health self-check (default false; idle timers sleep it automatically). */
   stopAfterCheck?: boolean;
 }
@@ -493,6 +602,7 @@ export class VoiceHost {
   private opts: VoiceHostOptions;
   private autoSetupState: NativeVoiceAutoSetupStatus = { state: 'idle' };
   private bootstrapState: VoiceBootstrapStatus = { state: 'idle', label: 'Preparing local voice…', pct: null };
+  private activeDownload: ModelDownloadProgress | null = null;
   private autoSetupPromise: Promise<NativeVoiceAutoSetupStatus> | null = null;
   private autoSetupStateFile: string | null = null;
 
@@ -848,6 +958,22 @@ export class VoiceHost {
     return { ...r, stopped: false };
   }
 
+  /** Fetch live model download progress from a running ONNX voicedaemon /health endpoint (NAT-UX3). */
+  private async probeDaemonDownloading(b: VoiceBackend, h?: VoiceHealth): Promise<ModelDownloadProgress | null> {
+    if (h && h.downloading !== undefined) return h.downloading ?? null;
+    if (!(b instanceof OnnxVoiceBackend) || !b.isRunning()) return null;
+    const base = b.url();
+    if (!base) return null;
+    try {
+      const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) });
+      if (!r.ok) return null;
+      const j = (await r.json()) as { downloading?: ModelDownloadProgress | null };
+      return j?.downloading ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Live health/RSS/EP/caps summary without spawning the daemon if it is currently asleep (0 MB RAM). */
   async status(pref: NativeVoiceBackendPref = this.activePreference()): Promise<
     VoiceHealth & { installed: boolean; forcedCpu: boolean; preference: NativeVoiceBackendPref; caps: VoiceCapabilities }
@@ -858,6 +984,31 @@ export class VoiceHost {
     const installed = b.isInstalled(this.engineRoot());
     const forcedCpu = this.isForcedCpu(resolved.backend);
     if (!b.isRunning()) {
+      // Also check if ONNX daemon is running (e.g. under 'auto' when audio.cpp is recommended but ONNX handles ASR/TTS).
+      const onnxB = this.backends.get('onnx');
+      if (onnxB && onnxB !== b && onnxB.isRunning()) {
+        const dl = await this.probeDaemonDownloading(onnxB);
+        this.activeDownload = dl;
+        const profile = detectProfile(this.opts.env ?? process.env);
+        return {
+          ok: installed,
+          running: false,
+          installed,
+          forcedCpu,
+          preference: pref,
+          caps,
+          backend: b.id,
+          version: b.version,
+          pid: null,
+          rssMb: 0,
+          ep: forcedCpu ? 'cpu' : 'auto',
+          ramProfile: profile.id,
+          loaded: [],
+          idleExitInS: null,
+          downloading: dl,
+        };
+      }
+      this.activeDownload = null;
       const profile = detectProfile(this.opts.env ?? process.env);
       return {
         ok: installed,
@@ -874,11 +1025,14 @@ export class VoiceHost {
         ramProfile: profile.id,
         loaded: [],
         idleExitInS: null,
+        downloading: null,
       };
     }
     try {
       const h = await b.health();
-      return { ...h, installed, forcedCpu, preference: pref, caps };
+      const dl = await this.probeDaemonDownloading(b, h);
+      this.activeDownload = dl;
+      return { ...h, downloading: dl, installed, forcedCpu, preference: pref, caps };
     } catch {
       const profile = detectProfile(this.opts.env ?? process.env);
       return {
@@ -896,6 +1050,7 @@ export class VoiceHost {
         ramProfile: profile.id,
         loaded: [],
         idleExitInS: null,
+        downloading: null,
       };
     }
   }
@@ -923,6 +1078,9 @@ export class VoiceHost {
         state: st,
         ...(typeof raw.note === 'string' ? { note: raw.note } : {}),
         ...(raw.backend === 'onnx' || raw.backend === 'audiocpp' ? { backend: raw.backend } : {}),
+        ...(typeof raw.engineLabel === 'string' ? { engineLabel: raw.engineLabel } : {}),
+        ...(raw.models && typeof raw.models.asr === 'string' && typeof raw.models.tts === 'string' ? { models: { asr: raw.models.asr, tts: raw.models.tts } } : {}),
+        ...(raw.selfTest && typeof raw.selfTest === 'object' && typeof raw.selfTest.ok === 'boolean' ? { selfTest: raw.selfTest } : {}),
         ...(typeof raw.startedAt === 'string' ? { startedAt: raw.startedAt } : {}),
         ...(typeof raw.finishedAt === 'string' ? { finishedAt: raw.finishedAt } : {}),
       };
@@ -956,13 +1114,38 @@ export class VoiceHost {
     return { state: 'idle' };
   }
 
-  /** Live user-friendly bootstrap progress for Setup ("Setting things up…") and Chat mic pill (NAT-UX1). */
+  /** Live user-friendly bootstrap progress for Setup ("Setting things up…") and Chat mic pill (NAT-UX1 / NAT-UX3). */
   bootstrapStatus(stateFile?: string): VoiceBootstrapStatus {
     const env = this.opts.env ?? process.env;
     const caps = this.capabilities();
     const engineSummary = voiceEngineSummary(caps);
+    const activeModels = resolveActiveVoiceModels(env, caps);
+
+    // Mid-chat on-demand model download takes immediate precedence so the Chat pill never looks frozen (NAT-UX3).
+    if (this.activeDownload && this.bootstrapState.state !== 'downloading_engine' && this.bootstrapState.state !== 'downloading_models') {
+      const dl = this.activeDownload;
+      const what = dl.kind === 'tts' ? 'voice model' : 'speech model';
+      return {
+        state: 'downloading_models',
+        engineSummary,
+        label: `Downloading ${what} (${dl.label})…`,
+        pct: dl.pct,
+        downloadedBytes: dl.downloadedBytes,
+        totalBytes: dl.totalBytes,
+        downloadedMb: dl.downloadedMb,
+        totalMb: dl.totalMb,
+        downloading: dl,
+        models: activeModels,
+        steps: {
+          engine: { status: 'done', label: 'Installing & enabling local voice engine', detail: voiceEngineEnabledLabel(caps.recommendedBackend, caps) },
+          models: { status: 'active', label: 'Downloading voice recognition & synthesis models', detail: `Downloading ${dl.label}…` },
+          test: { status: 'done', label: 'Testing voice recognition & speech synthesis', detail: 'Local voice ready' },
+        },
+      };
+    }
+
     if (this.bootstrapState.state !== 'idle') {
-      return { engineSummary, ...this.bootstrapState };
+      return { engineSummary, models: activeModels, ...this.bootstrapState };
     }
     // Fast-path in automated tests / disabled auto-setup so existing setup flows never hang.
     if (env.KRIYA_VOICE_AUTO_SETUP === '0' || env.UPA_NO_AGENTS === '1') {
@@ -971,13 +1154,24 @@ export class VoiceHost {
         engineSummary,
         label: 'Everything is ready!',
         pct: 100,
+        fastPath: true,
+        models: activeModels,
+        steps: buildReadySteps({ selfTest: { ok: true, skipped: true } }, caps, activeModels),
       };
     }
     const sf = stateFile ?? this.autoSetupStateFile;
     if (sf) {
       const saved = this.readPersistedAutoSetup(sf);
       if (saved?.state === 'ready') {
-        return { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 };
+        return {
+          state: 'ready',
+          engineSummary,
+          label: 'Everything is ready!',
+          pct: 100,
+          models: saved.models ?? activeModels,
+          selfTest: saved.selfTest,
+          steps: buildReadySteps(saved, caps, activeModels),
+        };
       }
       if (saved?.state === 'error') {
         return {
@@ -986,22 +1180,59 @@ export class VoiceHost {
           label: 'Voice setup paused — you can retry in Settings',
           pct: null,
           error: saved.note,
+          models: saved.models ?? activeModels,
+          selfTest: saved.selfTest,
+          steps: {
+            engine: {
+              status: saved.engineLabel ? 'done' : 'error',
+              label: 'Installing & enabling local voice engine',
+              detail: saved.engineLabel || saved.note || 'Could not install voice engine',
+            },
+            models: {
+              status: saved.selfTest?.ok === false ? 'done' : saved.engineLabel ? 'error' : 'pending',
+              label: 'Downloading voice recognition & synthesis models',
+              detail: saved.selfTest?.ok === false ? `${(saved.models ?? activeModels).asr} & ${(saved.models ?? activeModels).tts} ready` : saved.note || 'Waiting…',
+            },
+            test: {
+              status: saved.selfTest?.ok === false ? 'error' : 'pending',
+              label: 'Testing voice recognition & speech synthesis',
+              detail: saved.selfTest?.error || 'Waiting…',
+            },
+          },
         };
       }
     }
     // If an engine is already installed on disk (e.g. pre-installed or upgrading), report ready cleanly.
     const root = this.engineRoot();
     if (this.getBackend(caps.recommendedBackend).isInstalled(root) || this.getBackend('onnx').isInstalled(root)) {
-      return { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 };
+      return {
+        state: 'ready',
+        engineSummary,
+        label: 'Everything is ready!',
+        pct: 100,
+        models: activeModels,
+        steps: buildReadySteps(null, caps, activeModels),
+      };
     }
-    return { state: 'idle', engineSummary, label: 'Preparing local voice…', pct: null };
+    return {
+      state: 'idle',
+      engineSummary,
+      label: 'Preparing local voice…',
+      pct: null,
+      models: activeModels,
+      steps: {
+        engine: { status: 'pending', label: 'Installing & enabling local voice engine', detail: engineSummary },
+        models: { status: 'pending', label: 'Downloading voice recognition & synthesis models', detail: 'Waiting…' },
+        test: { status: 'pending', label: 'Testing voice recognition & speech synthesis', detail: 'Waiting…' },
+      },
+    };
   }
 
   /**
-   * Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1 / NAT-UX1):
+   * Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1 / NAT-UX1 / NAT-UX3):
    * detects CPU/GPU/RAM capabilities, sets backend='auto', installs the optimal engine(s) if absent
-   * with live byte-level download progress, warms up default lightweight speech models, enables native voice,
-   * and runs a real /health readiness check.
+   * with live byte-level download progress, downloads & warms BOTH active ASR and TTS models with live progress,
+   * enables native voice, and runs a real TTS -> ASR round-trip self-test before marking ready.
    */
   autoSetup(opts: AutoSetupNativeVoiceOptions = {}): Promise<NativeVoiceAutoSetupStatus> {
     const rt = opts.runtime ?? (process.env.KRIYA_RUNTIME === 'native' || config.runtime === 'native' ? 'native' : 'container');
@@ -1019,13 +1250,31 @@ export class VoiceHost {
         const { attempted: _a, ...pub } = saved;
         this.autoSetupState = pub;
         const caps = this.capabilities();
+        const env = this.opts.env ?? process.env;
         const engineSummary = voiceEngineSummary(caps);
+        const models = pub.models ?? resolveActiveVoiceModels(env, caps);
         this.bootstrapState =
           pub.state === 'ready'
-            ? { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 }
+            ? {
+                state: 'ready',
+                engineSummary,
+                label: 'Everything is ready!',
+                pct: 100,
+                models,
+                selfTest: pub.selfTest,
+                steps: buildReadySteps(pub, caps, models),
+              }
             : pub.state === 'error'
-              ? { state: 'error', engineSummary, label: 'Voice setup paused — you can retry in Settings', pct: null, error: pub.note }
-              : { state: 'idle', engineSummary, label: 'Preparing local voice…', pct: null };
+              ? {
+                  state: 'error',
+                  engineSummary,
+                  label: 'Voice setup paused — you can retry in Settings',
+                  pct: null,
+                  error: pub.note,
+                  models,
+                  selfTest: pub.selfTest,
+                }
+              : { state: 'idle', engineSummary, label: 'Preparing local voice…', pct: null, models };
         return Promise.resolve({ ...pub });
       }
     }
@@ -1037,12 +1286,45 @@ export class VoiceHost {
       const target = caps.recommendedBackend;
       const root = this.engineRoot();
       const env = this.opts.env ?? process.env;
+      const resolvedDefaults = resolveActiveVoiceModels(env, caps);
+      const activeAsr = opts.asrModel?.trim() || resolvedDefaults.asr;
+      const activeTts = opts.ttsModel?.trim() || resolvedDefaults.tts;
+      const activeModels = { asr: activeAsr, tts: activeTts };
+
+      const steps: VoiceBootstrapSteps = {
+        engine: {
+          status: 'active',
+          label: 'Installing & enabling local voice engine',
+          detail: engineSummary,
+        },
+        models: {
+          status: 'pending',
+          label: 'Downloading voice recognition & synthesis models',
+          detail: 'Waiting…',
+        },
+        test: {
+          status: 'pending',
+          label: 'Testing voice recognition & speech synthesis',
+          detail: 'Waiting…',
+        },
+      };
+
+      let enabledEngineLabel = voiceEngineEnabledLabel(target, caps);
+      let selfTestResult: VoiceSelfTestResult | undefined;
+
+      const cloneSteps = (): VoiceBootstrapSteps => ({
+        engine: { ...steps.engine },
+        models: { ...steps.models },
+        test: { ...steps.test },
+      });
 
       const setBootstrap = (patch: Partial<VoiceBootstrapStatus> & { state: VoiceBootstrapState; label: string }) => {
         this.bootstrapState = {
           engineSummary,
+          models: activeModels,
           pct: null,
           ...patch,
+          steps: cloneSteps(),
         };
       };
 
@@ -1052,9 +1334,11 @@ export class VoiceHost {
         const downloadedMb = p.downloadedMb ?? Math.round((downloadedBytes / 1_000_000) * 10) / 10;
         const totalMb = p.totalMb ?? Math.round((totalBytes / 1_000_000) * 10) / 10;
         const rawPct = p.pct ?? (totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null);
-        // Map engine download smoothly into 10..78% of overall bootstrap progress.
-        const pct = rawPct !== null ? Math.max(10, Math.min(78, Math.round(10 + rawPct * 0.68))) : 15;
-        const verb = p.state === 'extracting' ? 'Unpacking voice files…' : p.state === 'verifying' ? 'Verifying voice files…' : 'Downloading voice engine…';
+        // Map engine download smoothly into 10..45% of overall bootstrap progress.
+        const pct = rawPct !== null ? Math.max(10, Math.min(45, Math.round(10 + rawPct * 0.35))) : 15;
+        const verb = p.state === 'extracting' ? 'Unpacking voice engine…' : p.state === 'verifying' ? 'Verifying voice engine…' : 'Downloading voice engine…';
+        steps.engine.status = 'active';
+        steps.engine.detail = totalMb > 0 ? `${verb} (${downloadedMb.toFixed(1)} / ${totalMb.toFixed(1)} MB)` : verb;
         setBootstrap({
           state: 'downloading_engine',
           label: verb,
@@ -1111,14 +1395,15 @@ export class VoiceHost {
         this.autoSetupState = {
           state: 'testing',
           backend: target,
-          note: 'Checking voice readiness…',
+          note: 'Checking voice engine…',
           startedAt,
         };
 
         let readyBackend: VoiceEngineBackendId = target;
         let checked: VoiceBackend | null = null;
         try {
-          setBootstrap({ state: 'testing', label: 'Testing voice readiness…', pct: 82 });
+          steps.engine.detail = `Starting ${voiceEngineEnabledLabel(target, caps)}…`;
+          setBootstrap({ state: 'downloading_engine', label: 'Starting local voice engine…', pct: 46 });
           checked = await this.ensureRunning(target);
           const h = await checked.health();
           if (!h?.ok) throw new Error(`${target} health check returned not ok`);
@@ -1135,37 +1420,234 @@ export class VoiceHost {
           }
         }
 
-        // Warm up default lightweight speech models (ASR + TTS) in production runs so the first voice turn is instant.
+        enabledEngineLabel = voiceEngineEnabledLabel(readyBackend, caps);
+        steps.engine.status = 'done';
+        steps.engine.detail = enabledEngineLabel;
+
+        // Stage 2 (NAT-UX3): Download & warm BOTH active ASR and TTS models with live byte-level progress.
         const shouldWarmup =
           opts.warmupModels !== undefined
             ? opts.warmupModels
             : !opts.installBackend && env.UPA_NO_AGENTS !== '1' && env.KRIYA_VOICE_AUTO_SETUP !== '0';
+        const shouldSelfTest =
+          opts.runSelfTest !== undefined
+            ? opts.runSelfTest
+            : shouldWarmup;
+
+        // Resolve the exact backends voicehost will route ASR and TTS to on the very first turn.
+        const resolveTurnBackend = async (modelId: string, kind: 'asr' | 'tts'): Promise<VoiceBackend> => {
+          const res = resolveAutoBackend({
+            preference: 'auto',
+            caps,
+            model: modelId,
+            kind,
+            audioCppFailed: this.audioCppAutoFailed,
+            audioCppHasLocalModel: this.audioCppHasLocalModel(modelId, kind),
+          });
+          if (res.backend === 'onnx' && this.getBackend('onnx').isInstalled(root)) {
+            return this.ensureRunning('onnx');
+          }
+          if (res.backend === 'audiocpp' && this.getBackend('audiocpp').isInstalled(root)) {
+            return this.ensureRunning('audiocpp');
+          }
+          return checked!;
+        };
+
+        let asrBackend: VoiceBackend = checked!;
+        let ttsBackend: VoiceBackend = checked!;
+
         if (shouldWarmup && checked) {
+          steps.models.status = 'active';
+          steps.models.detail = `Preparing ${activeAsr} & ${activeTts}…`;
           setBootstrap({
             state: 'downloading_models',
-            label: 'Downloading lightweight speech models…',
-            pct: 86,
+            label: 'Downloading voice recognition & synthesis models…',
+            pct: 50,
           });
-          // Prefer ONNX for initial lightweight model warm-up if audio.cpp has no local GGUF yet.
-          const warmupTarget =
-            readyBackend === 'audiocpp' &&
-            this.getBackend('onnx').isInstalled(root) &&
-            !this.audioCppHasLocalModel(config.nativeVoice?.asr || 'moonshine-tiny', 'asr')
-              ? await this.ensureRunning('onnx').catch(() => checked!)
-              : checked;
-          await warmupTarget
-            .warmup({
-              asr: config.nativeVoice?.asr && config.nativeVoice.asr !== 'auto' ? config.nativeVoice.asr : 'moonshine-tiny',
-              tts: config.nativeVoice?.tts && config.nativeVoice.tts !== 'auto' ? config.nativeVoice.tts : 'kitten-nano',
-            })
-            .catch((err) => {
-              console.error(`voicehost: background speech model warm-up skipped (${(err as Error).message})`);
-            });
-          setBootstrap({ state: 'testing', label: 'Testing voice readiness…', pct: 95 });
+
+          asrBackend = await resolveTurnBackend(activeAsr, 'asr');
+          ttsBackend = asrBackend.id === 'onnx' && resolveAutoBackend({
+            preference: 'auto',
+            caps,
+            model: activeTts,
+            kind: 'tts',
+            audioCppFailed: this.audioCppAutoFailed,
+            audioCppHasLocalModel: this.audioCppHasLocalModel(activeTts, 'tts'),
+          }).backend === 'onnx'
+            ? asrBackend
+            : await resolveTurnBackend(activeTts, 'tts');
+
+          // Poll voicedaemon /health while models download so Setup & Chat show real byte-level MB / %.
+          let pollTimer: ReturnType<typeof setInterval> | null = null;
+          const pollTargets = [...new Set([asrBackend, ttsBackend])];
+          const startModelPoll = (stageIndex: 0 | 1, totalStages: 1 | 2) => {
+            if (pollTimer) clearInterval(pollTimer);
+            pollTimer = setInterval(async () => {
+              for (const b of pollTargets) {
+                const dl = await this.probeDaemonDownloading(b);
+                if (!dl) continue;
+                this.activeDownload = dl;
+                const rawPct = dl.pct ?? 0;
+                const base = totalStages === 2 ? (stageIndex === 0 ? 50 : 68) : 50;
+                const span = totalStages === 2 ? 18 : 36;
+                const overallPct = Math.max(base, Math.min(86, Math.round(base + (rawPct / 100) * span)));
+                const what = dl.kind === 'tts' ? 'speech synthesis model' : 'speech recognition model';
+                const detail =
+                  dl.totalMb > 0
+                    ? `Downloading ${what} (${dl.label}) · ${dl.downloadedMb.toFixed(1)} / ${dl.totalMb.toFixed(1)} MB`
+                    : `Downloading ${what} (${dl.label})…`;
+                steps.models.detail = detail;
+                setBootstrap({
+                  state: 'downloading_models',
+                  label: `Downloading ${what}…`,
+                  pct: overallPct,
+                  downloadedBytes: dl.downloadedBytes,
+                  totalBytes: dl.totalBytes,
+                  downloadedMb: dl.downloadedMb,
+                  totalMb: dl.totalMb,
+                  downloading: dl,
+                });
+                break;
+              }
+            }, 400);
+            pollTimer.unref();
+          };
+
+          const warmWithFallback = async (b: VoiceBackend, req: { asr?: string; tts?: string }): Promise<VoiceBackend> => {
+            try {
+              await b.warmup(req);
+              return b;
+            } catch (warmErr) {
+              if (b.id === 'audiocpp' && this.getBackend('onnx').isInstalled(root)) {
+                this.audioCppAutoFailed = true;
+                const onnxB = await this.ensureRunning('onnx');
+                await onnxB.warmup(req);
+                return onnxB;
+              }
+              throw warmErr;
+            }
+          };
+
+          try {
+            if (asrBackend === ttsBackend) {
+              startModelPoll(0, 2);
+              asrBackend = await warmWithFallback(asrBackend, { asr: activeAsr });
+              ttsBackend = asrBackend;
+              steps.models.detail = `${activeAsr} ready · preparing ${activeTts}…`;
+              setBootstrap({
+                state: 'downloading_models',
+                label: 'Downloading speech synthesis model…',
+                pct: 68,
+              });
+              startModelPoll(1, 2);
+              ttsBackend = await warmWithFallback(ttsBackend, { tts: activeTts });
+              asrBackend = ttsBackend;
+            } else {
+              startModelPoll(0, 2);
+              asrBackend = await warmWithFallback(asrBackend, { asr: activeAsr });
+              steps.models.detail = `${activeAsr} ready · preparing ${activeTts}…`;
+              setBootstrap({
+                state: 'downloading_models',
+                label: 'Downloading speech synthesis model…',
+                pct: 68,
+              });
+              startModelPoll(1, 2);
+              ttsBackend = await warmWithFallback(ttsBackend, { tts: activeTts });
+            }
+          } finally {
+            if (pollTimer) clearInterval(pollTimer);
+            this.activeDownload = null;
+          }
+
+          steps.models.status = 'done';
+          steps.models.detail = `${activeAsr} & ${activeTts} ready`;
+          if (asrBackend.id === 'onnx' && ttsBackend.id === 'onnx' && readyBackend === 'audiocpp' && this.audioCppAutoFailed) {
+            readyBackend = 'onnx';
+            enabledEngineLabel = voiceEngineEnabledLabel(readyBackend, caps);
+            steps.engine.detail = enabledEngineLabel;
+          }
+        } else {
+          steps.models.status = 'done';
+          steps.models.detail = `${activeAsr} & ${activeTts} ready`;
         }
 
-        if (opts.stopAfterCheck && checked) {
-          await checked.stop().catch(() => {});
+        // Stage 3 (NAT-UX3): Real live sample TTS -> ASR round-trip self-test before marking ready.
+        if (shouldSelfTest && checked) {
+          steps.test.status = 'active';
+          steps.test.detail = 'Synthesizing & recognizing test sample…';
+          setBootstrap({
+            state: 'testing',
+            label: 'Testing voice recognition & speech synthesis…',
+            pct: 90,
+          });
+          const t0 = Date.now();
+          try {
+            const ttsRes = await ttsBackend.tts({
+              text: VOICE_SELF_TEST_PHRASE,
+              model: activeTts,
+              language: config.nativeVoice?.language || 'en',
+            });
+            const audio = ttsRes?.audio;
+            const isBareWavHeader =
+              Buffer.isBuffer(audio) &&
+              audio.length >= 44 &&
+              audio.subarray(0, 4).toString('ascii') === 'RIFF' &&
+              audio.length <= 44;
+            if (!Buffer.isBuffer(audio) || audio.length === 0 || isBareWavHeader) {
+              throw new Error('speech synthesis self-test returned empty audio');
+            }
+            steps.test.detail = 'Verifying speech recognition on test sample…';
+            setBootstrap({
+              state: 'testing',
+              label: 'Testing voice recognition & speech synthesis…',
+              pct: 95,
+            });
+            const asrRes = await asrBackend.transcribe({
+              audio,
+              mime: ttsRes.type || 'audio/wav',
+              ext: 'wav',
+              model: activeAsr,
+              language: config.nativeVoice?.language || 'en',
+            });
+            const transcript = String(asrRes?.text ?? '').trim();
+            if (!transcript) {
+              throw new Error('speech recognition self-test returned empty transcript');
+            }
+            selfTestResult = {
+              ok: true,
+              phrase: VOICE_SELF_TEST_PHRASE,
+              transcript,
+              ttsModel: ttsRes.model || activeTts,
+              asrModel: asrRes.model || activeAsr,
+              audioBytes: audio.length,
+              ms: Date.now() - t0,
+            };
+            steps.test.status = 'done';
+            steps.test.detail = `Verified (“${transcript.slice(0, 48)}”)`;
+          } catch (testErr) {
+            const msg = (testErr as Error)?.message || String(testErr);
+            selfTestResult = {
+              ok: false,
+              phrase: VOICE_SELF_TEST_PHRASE,
+              ttsModel: activeTts,
+              asrModel: activeAsr,
+              error: msg,
+              ms: Date.now() - t0,
+            };
+            steps.test.status = 'error';
+            steps.test.detail = msg;
+            throw testErr;
+          }
+        } else {
+          selfTestResult = { ok: true, skipped: true };
+          steps.test.status = 'done';
+          steps.test.detail = 'Local voice readiness check passed';
+        }
+
+        if (opts.stopAfterCheck) {
+          for (const b of new Set([checked, asrBackend, ttsBackend].filter(Boolean) as VoiceBackend[])) {
+            await b.stop().catch(() => {});
+          }
         }
 
         const finishedAt = new Date().toISOString();
@@ -1173,20 +1655,42 @@ export class VoiceHost {
         const done: NativeVoiceAutoSetupStatus = {
           state: 'ready',
           backend: readyBackend,
+          engineLabel: enabledEngineLabel,
+          models: activeModels,
+          selfTest: selfTestResult,
           note: `Ready (${label} · ${caps.reason})`,
           startedAt,
           finishedAt,
         };
         this.autoSetupState = done;
-        setBootstrap({ state: 'ready', label: 'Everything is ready!', pct: 100 });
+        setBootstrap({
+          state: 'ready',
+          label: 'Everything is ready!',
+          pct: 100,
+          models: activeModels,
+          selfTest: selfTestResult,
+        });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
         return { ...done };
       } catch (err) {
         const finishedAt = new Date().toISOString();
         const errMsg = (err as Error)?.message || String(err);
+        if (steps.test.status === 'active') {
+          steps.test.status = 'error';
+          steps.test.detail = errMsg;
+        } else if (steps.models.status === 'active') {
+          steps.models.status = 'error';
+          steps.models.detail = errMsg;
+        } else if (steps.engine.status !== 'done') {
+          steps.engine.status = 'error';
+          steps.engine.detail = errMsg;
+        }
         const fail: NativeVoiceAutoSetupStatus = {
           state: 'error',
           backend: target,
+          ...(steps.engine.status === 'done' ? { engineLabel: enabledEngineLabel } : {}),
+          models: activeModels,
+          ...(selfTestResult ? { selfTest: selfTestResult } : {}),
           note: errMsg,
           startedAt,
           finishedAt,
@@ -1197,6 +1701,8 @@ export class VoiceHost {
           label: 'Voice setup paused — you can retry in Settings',
           pct: null,
           error: errMsg,
+          models: activeModels,
+          ...(selfTestResult ? { selfTest: selfTestResult } : {}),
         });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...fail });
         return { ...fail };

@@ -249,7 +249,23 @@ function resumed() {
 function mountOneChrome() {
   if (S.mode !== 'one' || document.getElementById('one-engine')) return;
   // The voice warning (web/voicechip.js) is there only while the default voice server is down.
-  setOneChips(h('span', { id: 'one-chips', class: 'chips' }, ...headerChips({ call: panelFetch }), voiceWarnChip({ call: panelFetch })));
+  // NAT-UI3: pass chatModel so `#one-engine` unifies Engine + Model/Effort + Chat carry-over + Phone mode into ONE chip.
+  setOneChips(
+    h(
+      'span',
+      { id: 'one-chips', class: 'chips' },
+      ...headerChips({
+        call: panelFetch,
+        chatModel: {
+          master: () => S.master,
+          choices: () => S.config?.modelChoices ?? [],
+          api,
+          toast,
+        },
+      }),
+      voiceWarnChip({ call: panelFetch }),
+    ),
+  );
   renderMaster();
   document.getElementById('btn-theme')?.after(fullscreenButton('ghost icon-btn'));
   // Talk is the mic in the message box (the bar's Talk button is hidden: web/onechrome.css).

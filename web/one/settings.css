@@ -699,7 +699,18 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .ns-more > summary { font-weight: 600; font-size: 14px; color: var(--ts-text); cursor: pointer; }
 .ns-more-body { display: grid; gap: 14px; margin-top: 12px; }
 
-/* NAT-UX1: post-sign-in "Setting things up…" voice bootstrap screen (strictly --ts-* tokens) */
+/* NAT-UX2: instant post-password scanning card (strictly --ts-* tokens) */
+.ns-scan-card { display: grid; gap: 12px; }
+.ns-scan-card h2 { margin: 0; color: var(--ts-text); }
+.ns-scan-card p { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ns-wrap > .card {
+    transition: opacity var(--ts-dur-standard, 200ms) ease-out, translate var(--ts-dur-standard, 200ms) ease-out;
+    @starting-style { opacity: 0; translate: 0 4px; }
+  }
+}
+
+/* NAT-UX1 / NAT-UX3: post-sign-in "Setting things up…" voice bootstrap screen (strictly --ts-* tokens) */
 .ns-finish-card { display: grid; gap: 14px; }
 .ns-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .ns-step-row {
@@ -726,6 +737,8 @@ table.gx-savings .num { text-align: end; font-variant-numeric: tabular-nums; whi
 .ns-prog-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ns-skip-row { display: flex; justify-content: flex-end; padding-top: 2px; }
 .ns-skip-link { color: var(--ts-text-muted); }
+.ns-done-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ns-done-row .ns-detected-pill { flex: 1 1 220px; }
 .ns-finish-err { display: grid; gap: 10px; }
 @media (prefers-reduced-motion: reduce) {
   .ns-step-mark { animation: none !important; }

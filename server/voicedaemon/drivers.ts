@@ -598,6 +598,8 @@ async function createSupertonicTts(id: string, m: any, runtime: VoiceRuntimeMana
     }
     return styles.get(vid)!;
   };
+  // Pre-load default voice style during warmup so the very first synthesis has zero downloads (NAT-UX3).
+  await loadStyle().catch(() => {});
 
   const inferChunk = async (chunk: string, lang: string, style: { ttl: any; dp: any }, speed: number): Promise<Float32Array> => {
     const processed = preprocessSupertonic(chunk, lang);
@@ -799,6 +801,26 @@ export function listVoicesForModel(modelId: string, runtime: VoiceRuntimeManager
   };
 }
 
+function trackModelDownload(kind: 'asr' | 'tts', id: string, m: any, runtime: VoiceRuntimeManager): () => void {
+  const files = (modelFiles(m, 'wasm') as string[]) ?? [];
+  const needsDownload =
+    files.length > 0 &&
+    files.some((f) => !f.endsWith('/') && !f.includes('*') && !voiceModels.localFile(m.repo, f));
+  if (!needsDownload) return () => {};
+  const rev = voiceModels.REVISIONS[m.repo] ?? '';
+  const root = voiceModels.getRoot();
+  const dir = root && rev ? path.join(root, m.repo, rev) : '';
+  const mb = Number(m?.mb?.wasm ?? m?.mb?.webgpu ?? 0);
+  runtime.beginDownload({
+    kind,
+    model: id,
+    label: String(m?.label ?? id),
+    dir,
+    expectedBytes: Math.max(0, Math.round(mb * 1_000_000)),
+  });
+  return () => runtime.endDownload();
+}
+
 export async function getOrLoadAsr(requestedId: string | undefined, runtime: VoiceRuntimeManager): Promise<AsrDriver> {
   const id = resolveAsrModelId(requestedId, runtime);
   const hit = runtime.get<AsrDriver>('asr', id);
@@ -810,13 +832,18 @@ export async function getOrLoadAsr(requestedId: string | undefined, runtime: Voi
   const m = (ASR_MODELS as Record<string, any>)[id];
   if (!m) throw new Error(`unknown ASR model: ${id}`);
 
-  let driver: AsrDriver;
-  if (m.kind === 'moonshine' || m.kind === 'whisper') driver = await createTransformersAsr(id, m, runtime);
-  else if (m.kind === 'tdt') driver = await createTdtAsr(id, m, runtime);
-  else if (m.kind === 'rumble') driver = await createRumbleAsr(id, m, runtime);
-  else throw new Error(`unsupported ONNX ASR driver kind: ${m.kind}`);
+  const doneDownload = trackModelDownload('asr', id, m, runtime);
+  try {
+    let driver: AsrDriver;
+    if (m.kind === 'moonshine' || m.kind === 'whisper') driver = await createTransformersAsr(id, m, runtime);
+    else if (m.kind === 'tdt') driver = await createTdtAsr(id, m, runtime);
+    else if (m.kind === 'rumble') driver = await createRumbleAsr(id, m, runtime);
+    else throw new Error(`unsupported ONNX ASR driver kind: ${m.kind}`);
 
-  return runtime.register(driver);
+    return runtime.register(driver);
+  } finally {
+    doneDownload();
+  }
 }
 
 export async function getOrLoadTts(requestedId: string | undefined, runtime: VoiceRuntimeManager): Promise<TtsDriver> {
@@ -830,13 +857,18 @@ export async function getOrLoadTts(requestedId: string | undefined, runtime: Voi
   const m = (TTS_MODELS as Record<string, any>)[id];
   if (!m) throw new Error(`unknown TTS model: ${id}`);
 
-  let driver: TtsDriver;
-  if (m.kind === 'kitten') driver = await createKittenTts(id, m, runtime);
-  else if (m.kind === 'supertonic') driver = await createSupertonicTts(id, m, runtime);
-  else if (m.kind === 'kokoro') driver = await createKokoroTts(id, m, runtime);
-  else throw new Error(`TTS model ${id} (${m.kind}) is not an ONNX model`);
+  const doneDownload = trackModelDownload('tts', id, m, runtime);
+  try {
+    let driver: TtsDriver;
+    if (m.kind === 'kitten') driver = await createKittenTts(id, m, runtime);
+    else if (m.kind === 'supertonic') driver = await createSupertonicTts(id, m, runtime);
+    else if (m.kind === 'kokoro') driver = await createKokoroTts(id, m, runtime);
+    else throw new Error(`TTS model ${id} (${m.kind}) is not an ONNX model`);
 
-  return runtime.register(driver);
+    return runtime.register(driver);
+  } finally {
+    doneDownload();
+  }
 }
 
 export async function getOrLoadVad(runtime: VoiceRuntimeManager): Promise<VadDriver> {
