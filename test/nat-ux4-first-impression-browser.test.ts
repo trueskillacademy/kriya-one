@@ -184,10 +184,10 @@ describe('NAT-UX4: first impression, setup tour, Ready button, opening canvas (L
 
       // ---- 2. the tour beside the scanning card: auto-advance, then the controls
       // The first scan after the password is held, so the scanning screen stays up while the tour is checked.
-      let release: (() => void) | null = null;
+      const scan: { release: (() => void) | null } = { release: null };
       let held = 0;
       await page.route('**/api/one/state', async (route) => {
-        if (held++ === 0) await new Promise<void>((go) => (release = go));
+        if (held++ === 0) await new Promise<void>((go) => (scan.release = go));
         await route.continue().catch(() => {});
       });
       await page.click('button[type="submit"]');
@@ -215,18 +215,18 @@ describe('NAT-UX4: first impression, setup tour, Ready button, opening canvas (L
       assert.equal(await tourIndex(page), '5');
       await page.click('[data-tour-dot="0"]');
       await clean(page, 'scanning');
-      while (!release) await page.waitForTimeout(50);
-      release!();
+      while (!scan.release) await page.waitForTimeout(50);
+      scan.release();
       await page.waitForSelector('[data-native-detected]');
       await page.unroute('**/api/one/state');
       await page.waitForSelector('[data-native-detected]');
 
       // ---- 3. the voice checklist with the same tour, then the Ready button
       let polls = 0;
-      let readyGate: (() => void) | null = null;
+      const voice: { ready: (() => void) | null } = { ready: null };
       await page.route('**/api/one/voice/native/status', async (route) => {
         polls++;
-        if (polls >= 2) await new Promise<void>((go) => (readyGate = go));
+        if (polls >= 2) await new Promise<void>((go) => (voice.ready = go));
         const bootstrap =
           polls === 1
             ? { state: 'downloading_models', engineSummary: 'Using local background voice (Apple Silicon)', label: 'Downloading speech recognition model…', pct: 58, downloadedMb: 196.4, totalMb: 338.6, steps: STEPS }
@@ -248,8 +248,8 @@ describe('NAT-UX4: first impression, setup tour, Ready button, opening canvas (L
       await page.mouse.move(1, 1);
       await clean(page, 'voice checklist');
       await shot(page, `03-setup-voice-checklist-tour-${scheme}.png`);
-      while (!readyGate) await page.waitForTimeout(50);
-      readyGate!();
+      while (!voice.ready) await page.waitForTimeout(50);
+      voice.ready();
       await page.waitForSelector('[data-act="native-enter-chat"]:visible');
       assert.equal(await page.locator('.ns-step-row.done').count(), 3);
       assert.equal((await page.textContent('[data-act="native-enter-chat"]'))?.trim(), 'Ready to experience the future →');
