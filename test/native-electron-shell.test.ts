@@ -112,6 +112,19 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.ok(show.includes('restore()') && show.includes('show()') && show.includes('focus()'));
   });
 
+  test('F11: ensureBackend(seq) re-checks bootSeq and Local mode after its health wait, before run(\'start\') (RemoteNeverStartsLocal)', () => {
+    const main = read('desktop', 'main.mjs');
+    const fn = main.slice(main.indexOf('async function ensureBackend('), main.indexOf('\n}\n', main.indexOf('async function ensureBackend(')));
+    assert.match(fn, /^async function ensureBackend\(seq\)/);
+    const wait = fn.indexOf('lib.waitHealthy(');
+    const guard = fn.indexOf("if (seq !== bootSeq || activeMode !== 'local') return false;");
+    const start = fn.indexOf("run('start')");
+    assert.ok(wait > 0 && guard > wait && start > guard, 'the guard sits between the 3 s health wait and run(\'start\')');
+    // every caller passes the boot sequence it was started under
+    assert.ok(!/ensureBackend\(\)/.test(main), 'no caller of ensureBackend drops its seq');
+    assert.equal((main.match(/ensureBackend\(seq\)/g) || []).length, 3, 'definition + bootLocal + restartBackend');
+  });
+
   test('tray menu, close-to-tray, remote unreachable dialog and full quit (NAT-TRAY1 & NAT-REMOTE1)', () => {
     const main = read('desktop', 'main.mjs');
     assert.match(main, /lib\.buildTrayTemplate\(/);

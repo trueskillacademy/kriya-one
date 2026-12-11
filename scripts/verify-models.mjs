@@ -49,7 +49,7 @@ export const CHECKS = [
   // ---- specs/electronLifecycle.qnt: Local vs Remote, single instance, tray close / quit
   ...['RemoteNeverStartsLocal', 'RemoteQuitNeverStopsLocal', 'SingleWindow'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'fixed', inv, role: 'gate' })),
   ...['RemoteQuitNeverStopsLocal', 'SingleWindow'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'shipped', inv, role: 'gate' })),
-  { spec: 'electronLifecycle.qnt', module: 'shipped', inv: 'RemoteNeverStartsLocal', role: 'regression', bug: 'F11 (open, desktop/main.mjs): ensureBackend starts the local backend after a switch to Remote' },
+  { spec: 'electronLifecycle.qnt', module: 'shipped', inv: 'RemoteNeverStartsLocal', role: 'regression', bug: 'F11 ensureBackend starts the local backend after a switch to Remote (285c5ff)' },
   { spec: 'electronLifecycle.qnt', module: 'noLock', inv: 'SingleWindow', role: 'regression', bug: 'no single-instance lock: a second launch opens a second window' },
 ];
 

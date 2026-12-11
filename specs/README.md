@@ -10,7 +10,7 @@ invariant must still break, or the model no longer sees the bug it was written f
 | `authTheme.qnt` | password / setup / cookie / theme / redirect, server and page | NoUnauthedWriteWhilePending, NoRedirectLoop, No401WhilePending, SavedMirrorTruthful, OnlyOnePasswordSet | `buggy` (F1 livelock), `shipped` = 285c5ff (F2, F3, F7) |
 | `nativeUpdater.qnt` | the self-updater's swap, launcher, boot count, soak, rollback | AlwaysBootable, NeverKeepBadBuild, NeverRollBackGoodBuild, NoLostBuild | `shipped` = 285c5ff (F4, F5, F6) |
 | `engineGuard.qnt` | engine choice, OS guard, master/worker instructions | GuardedOrRefused, WorkerIsolated, MasterLoadsInstructions, EngineConsistent | `failOpen`, `preDef9387`, `preF94e10e` |
-| `electronLifecycle.qnt` | desktop shell: Local/Remote, tray, quit, single instance | RemoteNeverStartsLocal, RemoteQuitNeverStopsLocal, SingleWindow | `shipped` (**F11, open**), `noLock` |
+| `electronLifecycle.qnt` | desktop shell: Local/Remote, tray, quit, single instance | RemoteNeverStartsLocal, RemoteQuitNeverStopsLocal, SingleWindow | `shipped` = 285c5ff (F11), `noLock` |
 
 ```sh
 npm run verify:models                 # Quint simulation + Apalache bounded proof (≤ 12 steps) of all 32 checks

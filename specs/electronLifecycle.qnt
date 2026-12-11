@@ -2,13 +2,15 @@
 // NAT-FV1 Layer 2. Mirrors desktop/main.mjs (ws/native-only-ga 285c5ff):
 //   app.requestSingleInstanceLock() else quit; 'second-instance' → showMain() (no new window)
 //   boot() → resolveStartupMode → bootLocal | bootRemote | openModePicker; each bumps bootSeq
-//   bootLocal → ensureBackend(): healthy? else waitHealthy(3 s), then run('start') (the local backend, detached)
-//     bootLocal re-checks `seq !== bootSeq` around ensureBackend, but ensureBackend itself does not before
-//     run('start') — F11: a switch to Remote during that wait still starts the local backend
+//   bootLocal → ensureBackend(seq): healthy? else waitHealthy(3 s), then run('start') (the local backend, detached)
+//     F11 (found here, fixed in ws/native-only-ga after 285c5ff): ensureBackend(seq) re-checks
+//     `seq !== bootSeq || activeMode !== 'local'` after the wait, before run('start'); at 285c5ff it did not, so a
+//     switch to Remote during that wait still started the local backend
 //   tray: local → 'Quit Kriya completely' (quitPlan('local'): stop the backend, confirm) · remote / picker →
 //     'Quit Kriya' (quitPlan('remote'): no stop) · window close → hide while a tray exists and the mode is not picker
-// SEQ_GUARD = true is the proposed one-line fix (ensureBackend(seq) returns before run('start') when seq !== bootSeq).
-// Module `shipped` = today's desktop/main.mjs; `fixed` = with SEQ_GUARD; `noLock` drops the single-instance lock.
+// SEQ_GUARD = true is the F11 fix (ensureBackend(seq) returns before run('start') when seq !== bootSeq).
+// Module `fixed` = today's desktop/main.mjs (with SEQ_GUARD); `shipped` = 285c5ff, before F11; `noLock` drops the
+// single-instance lock.
 module electronLifecycle {
   const SEQ_GUARD: bool
   const SINGLE_LOCK: bool

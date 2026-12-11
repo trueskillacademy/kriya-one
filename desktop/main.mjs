@@ -94,9 +94,11 @@ function refreshPorts(out = '') {
 }
 
 /** /healthz answers? Else start Kriya (an in-flight start by launchd / the installer gets a few seconds first). */
-async function ensureBackend() {
+async function ensureBackend(seq) {
   if (await lib.healthy(ports.base)) return true;
   if (await lib.waitHealthy(ports.base, { timeoutMs: 3000 })) return true;
+  // F11 (specs/electronLifecycle.qnt RemoteNeverStartsLocal): the user may have picked Remote during the wait.
+  if (seq !== bootSeq || activeMode !== 'local') return false;
   if (!paths.appRoot) return false;
   setSplash('Starting Kriya…');
   const started = run('start');
@@ -136,7 +138,7 @@ async function bootLocal() {
   await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Starting Kriya…' } }).catch(() => {});
   for (;;) {
     if (seq !== bootSeq) return;
-    if (await ensureBackend()) {
+    if (await ensureBackend(seq)) {
       if (seq !== bootSeq) return;
       await mainWindow?.loadURL(ports.base).catch(() => {});
       return;
@@ -224,8 +226,9 @@ async function restartBackend() {
   try {
     showMain();
     await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Restarting Kriya…' } });
+    const seq = bootSeq;
     refreshPorts((await run('restart')).out);
-    const ok = (await lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS })) || (await ensureBackend());
+    const ok = (await lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS })) || (await ensureBackend(seq));
     if (ok) await mainWindow?.loadURL(ports.base).catch(() => {});
     else setSplash('Kriya did not come back. Try “Restart Kriya” again from the tray.');
     return { ok };
