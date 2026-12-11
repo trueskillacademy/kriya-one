@@ -307,12 +307,12 @@ export function machinesCard() {
     const joinedNow = join && M.machines.some((mc) => Date.parse(mc.createdAt) > Date.parse(join.expiresAt) - 3600_000);
     patch($box, [
       h('div', { class: 'row mc-card-head' }, h('h2', {}, 'Machines'), M.machines.length ? h('span', { class: 'mc-summary-stats' }, chip(`${online} of ${M.machines.length} online`, online ? 'ok' : 'neutral', { dot: true }), workers ? chip(`${workers} ${workers === 1 ? 'worker' : 'workers'} running`, 'info', { dot: true }) : null) : null),
-      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, Docker, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). The machine connects out to this Kriya One; nothing is opened on it. Click a machine to open its settings, or its Guard button to change the folders its workers get.'), // native-copy: allow (Docker on a joined Kriya Host machine)
+      h('p', { class: 'muted small' }, 'Computers your assistant can work on directly with Kriya Host: their GPU, installed tools, services and files, for host workers (Claude Code, Codex or Antigravity signed in there, or OpenCode, Pi or Qwen Code on a model of yours) and task jobs (a script). The machine connects out to this Kriya One; nothing is opened on it. Click a machine to open its settings, or its Guard button to change the folders its workers get.'),
       M.machines.length ? h('ul', { class: 'mc-rows', 'aria-label': 'Joined machines' }, M.machines.map(machineRow)) : h('p', { class: 'muted small' }, 'No machine yet.'),
       h('h3', {}, 'Add a machine'),
       $fields,
       /^(localhost|127\.|\[::1\])/.test(location.hostname) ? h('p', { class: 'note' }, 'localhost works for this computer only. For another computer, put an address of this one that it can reach (e.g. its LAN or Tailscale address); Kriya One must listen there too (by default it listens on this computer only).') : '',
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', name: 'join-code', onclick: add }, join ? 'New join code' : 'Get a join code'), h('span', { class: 'muted small' }, 'A new machine starts guarded: its job folder only, the key files hidden; any command, the full network and Docker.')), // native-copy: allow (Docker on a joined Kriya Host machine)
+      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'button', name: 'join-code', onclick: add }, join ? 'New join code' : 'Get a join code'), h('span', { class: 'muted small' }, 'A new machine starts guarded: its job folder only, the key files hidden; any command, the full network and the tools installed there.')),
       join
         ? h(
             'div',

@@ -106,7 +106,7 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     const lock = main.indexOf('app.requestSingleInstanceLock()');
     assert.ok(lock > 0 && lock < main.indexOf('new BrowserWindow('), 'the lock is taken before any window exists');
     assert.match(main, /if \(!app\.requestSingleInstanceLock\(\)\) \{\s*app\.quit\(\);\s*process\.exit\(0\);/);
-    assert.match(main, /app\.on\('second-instance', \(\) => showMain\(\)\)/);
+    assert.match(main, /app\.on\('second-instance', \(\) => \((?:lib\.osSpy\('secondInstance', \{\}\), )?showMain\(\)\)\)/);
     assert.match(main, /app\.on\('activate', \(\) => showMain\(\)\)/);
     const show = main.slice(main.indexOf('function showMain'), main.indexOf("app.on('second-instance'"));
     assert.ok(show.includes('restore()') && show.includes('show()') && show.includes('focus()'));
@@ -137,7 +137,7 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.match(main, /setWindowOpenHandler\(/);
     assert.match(main, /contents\.on\('will-navigate'/);
     assert.match(main, /shell\.openExternal\(url\)/);
-    assert.match(main, /if \(lib\.isSafeExternal\(url\)\) shell\.openExternal/, 'openExternal only after the protocol check');
+    assert.match(main, /if \(!lib\.isSafeExternal\(url\)\) return;\n[^\n]*osSpy\('openExternal'[^\n]*\n\s*shell\.openExternal\(url\)/, 'openExternal (and its QA-only OS-Spy record) only after the protocol check');
     assert.match(main, /return \{ action: 'deny' \}/);
   });
 

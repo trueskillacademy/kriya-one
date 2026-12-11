@@ -52,7 +52,7 @@ function showMain(hash = '') {
   if (hash && activeMode === 'local') mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
 }
 
-app.on('second-instance', () => showMain());
+app.on('second-instance', () => (lib.osSpy('secondInstance', {}), showMain()));
 app.on('activate', () => showMain()); // macOS: clicking the Dock icon brings the window back
 
 // ---------------------------------------------------------------- backend lifecycle (local mode only)
@@ -295,8 +295,10 @@ function createTray() {
   try {
     tray = new Tray(trayIcon());
   } catch {
+    lib.osSpy('createTray', { ok: false });
     return; // no tray on this desktop (some Linux sessions): the window still works, and quits normally
   }
+  lib.osSpy('createTray', { ok: true, platform: process.platform });
   updateTrayMenu();
   if (process.platform !== 'darwin') tray.on('click', () => showMain());
 }
@@ -349,7 +351,9 @@ function saveState() {
 }
 
 function openExternal(url) {
-  if (lib.isSafeExternal(url)) shell.openExternal(url).catch(() => {});
+  if (!lib.isSafeExternal(url)) return;
+  lib.osSpy('openExternal', { via: 'shell.openExternal', url: lib.osSpyRedact(url) }); // QA only (NAT-QA2), no-op unless KRIYA_QA_OS_SPY
+  shell.openExternal(url).catch(() => {});
 }
 
 /** Every web page (the window, a popup, a canvas frame): links stay in Kriya or go to the default browser; nothing else. */
@@ -403,6 +407,14 @@ ipcMain.on('kriya:preload-info', (ev) => {
 
 ipcMain.handle('kriya:pick-folder', async (ev) => {
   if (!fromLocalPanel(ev)) return { ok: false, error: 'not allowed' };
+  if (lib.osSpyDry()) {
+    // QA only (NAT-QA2): KRIYA_QA_OS_SPY + KRIYA_QA_OS_SPY_DRY=1 return a fixed QA folder instead of a modal dialog
+    const qa = path.join(app.getPath('temp'), 'kriya-qa-picked-folder');
+    fs.mkdirSync(qa, { recursive: true });
+    lib.osSpy('pickFolder', { via: 'dialog.showOpenDialog', dry: true, path: qa });
+    return { ok: true, path: qa };
+  }
+  lib.osSpy('pickFolder', { via: 'dialog.showOpenDialog' });
   const owner = BrowserWindow.fromWebContents(ev.sender) || mainWindow;
   const r = await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder to share with Kriya' });
   return r.canceled || !r.filePaths[0] ? { ok: true, cancelled: true } : { ok: true, path: r.filePaths[0] };

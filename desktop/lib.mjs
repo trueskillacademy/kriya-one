@@ -531,3 +531,38 @@ export async function waitHealthy(base, { timeoutMs = HEALTH_TIMEOUT_MS, interva
   }
   return false;
 }
+
+// ---------------------------------------------------------------- QA only (NAT-QA2): OS-Spy
+// KRIYA_QA_OS_SPY=/abs/path.jsonl records OS-boundary calls (openExternal, pickFolder, createTray, secondInstance) as
+// one JSON line each; unset, empty, relative or not .jsonl = no-op. Same contract as server/osspy.ts.
+
+/** The spy file, or '' when the spy is off. */
+export function osSpyFile(env = process.env) {
+  const f = String(env.KRIYA_QA_OS_SPY || '');
+  return f && path.isAbsolute(f) && f.endsWith('.jsonl') ? f : '';
+}
+
+/** URL with its query reduced to parameter names (no OAuth secrets), unless KRIYA_QA_OS_SPY_FULL_URL=1. */
+export function osSpyRedact(u, env = process.env) {
+  if (env.KRIYA_QA_OS_SPY_FULL_URL === '1') return String(u);
+  try {
+    const x = new URL(u);
+    const keys = [...x.searchParams.keys()];
+    return x.origin + x.pathname + (keys.length ? '?' + keys.join('&') : '');
+  } catch {
+    return '(unparsable)';
+  }
+}
+
+export function osSpy(kind, data, env = process.env) {
+  const f = osSpyFile(env);
+  if (!f) return;
+  try {
+    fs.appendFileSync(f, JSON.stringify({ ts: new Date().toISOString(), source: 'desktop', kind, pid: process.pid, ...data }) + '\n', { mode: 0o600 });
+  } catch {
+    // a broken spy never breaks the app
+  }
+}
+
+/** Folder-picker dry mode: only with the spy on AND KRIYA_QA_OS_SPY_DRY=1. */
+export const osSpyDry = (env = process.env) => !!osSpyFile(env) && env.KRIYA_QA_OS_SPY_DRY === '1';

@@ -68,6 +68,9 @@ function tail(file: string, n: number): string[] | null {
 }
 
 const SETUP_CODE = /(setup code:?\s*)[\w-]{6,}/gi;
+// The setup link Kriya prints (`…/setup?code=ABCD-EFGH`), and any other `?code=` / `&code=` (OAuth): same rule as
+// one.ts scrubLogLine, so the setup code never shows in Settings → System → Logs (NAT-QA2).
+const QUERY_CODE = /([?&]code=)[A-Za-z0-9._~%+-]+/gi;
 /**
  * The console's last lines → { source: 'files' | 'memory', files?, lines: [{ stream, text }] }. `secrets`: values
  * never to show (the Secrets').
@@ -75,7 +78,7 @@ const SETUP_CODE = /(setup code:?\s*)[\w-]{6,}/gi;
 export function readLogs(n: unknown, secrets: string[] = []) {
   const want = Math.max(1, Math.min(2000, Math.floor(Number(n)) || 200));
   const redact = redactor(secrets);
-  const clean = (t: string) => redact(t).replace(SETUP_CODE, '$1[hidden]');
+  const clean = (t: string) => redact(t).replace(SETUP_CODE, '$1[hidden]').replace(QUERY_CODE, '$1[hidden]');
   const dir = logsDir();
   const out = tail(path.join(dir, 'server.log'), want);
   const err = tail(path.join(dir, 'server.err.log'), want);

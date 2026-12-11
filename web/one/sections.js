@@ -99,7 +99,9 @@ const HINTS = {
   engines: () => {
     const l = S.services ?? [];
     const down = l.filter((x) => x.enabled && x.lastCheck && !x.lastCheck.ok).length;
-    return `${plural((S.engine.list ?? []).filter((e) => e.signedIn).length, 'engine')} signed in${down ? ` · ${down} service${down === 1 ? '' : 's'} down` : ''}`;
+    // The local engine needs no sign-in: it counts once a local model is set up (as Engines' "N of M ready" does).
+    const on = (S.engine.list ?? []).filter((e) => (e.id === 'local' ? (e.services ?? []).length > 0 : e.signedIn)).length;
+    return `${plural(on, 'engine')} signed in${down ? ` · ${down} service${down === 1 ? '' : 's'} down` : ''}`;
   },
   signins: () => `${plural((S.engine.list ?? []).filter((e) => e.signedIn && e.id !== 'local').length, 'AI account')}${S.telegram?.owner && S.telegram.on ? ' · Telegram' : ''}`,
   look: () => themeOf(window.TSKit?.mode() ?? 'system').label,

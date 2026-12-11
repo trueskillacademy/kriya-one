@@ -21,6 +21,24 @@ import { onPath, scrubbedEnv } from './safeenv.ts';
 export type Status = 'signed-in' | 'idle' | 'starting' | 'waiting-code' | 'finished';
 export type Login = { status: Status; url: string | null; signedIn: boolean; screen: string };
 
+/**
+ * A sign-in that couldn't start, in plain English for the person setting Kriya up (NAT-QA2): never tmux's or the
+ * socket's own words ("error connecting to /tmp/tmux-1000/…", "no server running on …"). The raw output goes to the
+ * server log (Settings → System → Logs, redacted) for whoever diagnoses it.
+ */
+export function plainStartError(label: string, raw: string): string {
+  const out = String(raw ?? '').trim();
+  if (out) console.warn(`kriya-one: ${label} sign-in didn't start: ${out.slice(-300)}`);
+  const why = /permission denied|EACCES|operation not permitted|EPERM/i.test(out)
+    ? 'this computer refused Kriya a private connection it needs for the sign-in'
+    : /no such file|ENOENT|not found/i.test(out)
+      ? 'a helper Kriya uses for the sign-in is missing on this computer'
+      : /no space|ENOSPC/i.test(out)
+        ? 'this computer is out of disk space'
+        : 'something on this computer stopped it';
+  return `${label} sign-in couldn't start: ${why}. Try again in a moment; if it keeps happening, restart Kriya (Settings → System → Restart Kriya).`;
+}
+
 export class LoginError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -263,7 +281,7 @@ export async function start(method: unknown = 'claudeai'): Promise<Login> {
     await tmux(['kill-session', '-t', `=${SESSION}`]);
     const cmd = buildStartCommand(method, bin);
     const r = await tmux(['new-session', '-d', '-s', SESSION, '-x', '200', '-y', '50', 'bash', '-c', cmd]);
-    if (r.code !== 0) throw new LoginError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
+    if (r.code !== 0) throw new LoginError(plainStartError('Claude', r.out), 500);
   }
   for (let i = 0; i < 20; i++) {
     const v = await poll(i === 0);

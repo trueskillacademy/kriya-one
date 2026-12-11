@@ -115,7 +115,7 @@ async function newSession(s: string, cmd: string, w = 200) {
   fs.mkdirSync(paths.master, { recursive: true });
   await tmux(['kill-session', '-t', `=${s}`]);
   const r = await tmux(['new-session', '-d', '-s', s, '-x', String(w), '-y', '60', 'bash', '-c', cmd]);
-  if (r.code !== 0) throw new EngineError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
+  if (r.code !== 0) throw new EngineError(claudeLogin.plainStartError(s === CODEX_SESSION ? LABEL.codex : LABEL.agy, r.out), 500);
 }
 const tail = (screen: string, n = 20) => screen.trimEnd().split('\n').slice(-n).join('\n');
 const codexProc = new claudeLogin.DirectLoginProc();

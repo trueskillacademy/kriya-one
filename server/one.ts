@@ -38,6 +38,7 @@ import * as githubAccount from './githubaccount.ts';
 import { RelayError } from './phonerelay.ts';
 import * as panelAuth from './panelauth.ts';
 import { NEVER_PASSED } from './safeenv.ts';
+import { osSpy, osSpyDry, redactUrl } from './osspy.ts';
 import { agyRunEffort } from './agyproto.ts';
 import { sanitizeSvg, SvgError, svgSize } from './svgsafe.ts';
 import type { Term } from './vocabfix.ts';
@@ -1481,6 +1482,7 @@ export async function openExternalAuthUrl(
 ): Promise<{ ok: true; url: string }> {
   const safeUrl = validateExternalAuthUrl(rawUrl, opts.activeUrls ?? engines.activeLoginUrls());
   const { file, args } = buildExternalBrowserCmd(safeUrl, opts.platform);
+  osSpy('openExternal', { file, url: redactUrl(safeUrl), via: 'POST /api/one/open-external' }); // QA only (NAT-QA2), no-op unless KRIYA_QA_OS_SPY
   if (opts.launcher) {
     await opts.launcher(file, args);
     return { ok: true, url: safeUrl };
@@ -1536,6 +1538,15 @@ export async function pickNativeFolder(opts: {
 } = {}): Promise<{ ok: true; path: string } | { ok: true; cancelled: true }> {
   const platform = opts.platform ?? process.platform;
   const cmds = buildPickFolderCommands(platform, opts.prompt);
+  // QA only (NAT-QA2): no-op unless KRIYA_QA_OS_SPY is set; the dry mode (a fixed QA folder instead of a modal) also
+  // needs KRIYA_QA_OS_SPY_DRY=1 and never replaces an injected runner.
+  if (osSpyDry() && !opts.runner) {
+    const qa = path.join(os.tmpdir(), 'kriya-qa-picked-folder');
+    fs.mkdirSync(qa, { recursive: true });
+    osSpy('pickFolder', { file: cmds[0]?.file, dry: true, path: qa, via: 'POST /api/one/pick-folder' });
+    return { ok: true, path: qa };
+  }
+  osSpy('pickFolder', { file: cmds[0]?.file, candidates: cmds.map((c) => c.file), via: 'POST /api/one/pick-folder' });
   const runCmd =
     opts.runner ??
     ((file: string, args: string[]) =>
