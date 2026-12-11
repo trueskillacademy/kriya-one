@@ -3,6 +3,7 @@
 import { icon } from '../icons.js';
 import { api, nativeFetch } from './core.js';
 import { announce, track } from './feedback.js';
+import { S } from './state.js';
 
 export const $app = document.getElementById('app');
 
@@ -123,3 +124,32 @@ export function restartNotice($m, text = 'Saved. Kriya One restarts to let the n
 
 /** Is this the installed app's window (not a browser tab)? */
 export const appWindow = () => ['standalone', 'window-controls-overlay', 'fullscreen', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches);
+
+const isLoopbackPage = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
+/**
+ * OAuth sign-in link: in Kriya Native on this computer, asks the server to open the user's real OS default browser
+ * (POST /api/one/open-external) so the isolated --app= ui-profile does not open an empty unauthenticated tab.
+ * Automatically falls back to normal target="_blank" in container/remote mode or if the native call fails.
+ */
+export function authLink(url, child, attrs = {}) {
+  return h(
+    'a',
+    {
+      href: url,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      ...attrs,
+      onclick: (ev) => {
+        const href = ev.currentTarget.getAttribute('href') || '';
+        if (!href || S?.runtime !== 'native' || !isLoopbackPage()) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+        ev.preventDefault();
+        api('/api/one/open-external', { url: href }).catch(() => {
+          window.open(href, '_blank', 'noopener,noreferrer');
+        });
+      },
+    },
+    child,
+  );
+}

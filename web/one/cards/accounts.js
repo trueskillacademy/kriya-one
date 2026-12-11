@@ -3,7 +3,7 @@ import { button, chip, confirm, statusDot } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { S } from '../state.js';
-import { busy, copyBtn, every, h, live, msg, say } from '../ui.js';
+import { authLink, busy, copyBtn, every, h, live, msg, say } from '../ui.js';
 import { qrLib, qrSvg } from './phone.js';
 import { canHostSignIn, openMachineSignin, signinPanelEl, SIGNIN_ENGINES } from './machinesignin.js';
 
@@ -98,7 +98,7 @@ export function githubCard() {
           h('li', {}, 'Copy this code:',
             h('div', { class: 'row' }, h('p', { class: 'devcode', 'aria-label': 'One-time code', 'data-code': '' }, p.userCode), copyBtn(p.userCode, 'Copy'))),
           h('li', {}, 'Open GitHub, on this computer or your phone, and enter it there:',
-            h('div', { class: 'row gh-open' }, ext(p.verificationUri, h('button', { type: 'button', class: 'primary' }, 'Open GitHub'), { 'data-link': '' }), $qr)),
+            h('div', { class: 'row gh-open' }, authLink(p.verificationUri, h('button', { type: 'button', class: 'primary' }, 'Open GitHub'), { 'data-link': '' }), $qr)),
           h('li', {}, 'Press ', h('b', {}, 'Authorize github'), ' (that is GitHub CLI).')),
         h('p', { class: 'muted small' }, `This page sees the sign-in finish by itself. The code works until ${time(p.expiresAt)}.`),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'link', 'data-act': 'cancel', onclick: (e) => run(e.currentTarget, '/api/one/accounts/github/cancel', 'Cancelled: nothing was signed in.') }, 'Cancel'))),

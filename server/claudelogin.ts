@@ -39,13 +39,15 @@ const home = () => (process.platform === 'win32' ? process.env.USERPROFILE || pr
 /** Claude Code's config folder for the session user (CLAUDE_CONFIG_DIR, else ~/.claude of the agent's home). */
 export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude');
 
-export function signedIn(): boolean {
-  try {
-    return fs.statSync(path.join(claudeDir(), '.credentials.json')).size > 0;
-  } catch {
-    return false;
-  }
+export function signedIn(fresh = false): boolean {
+  return cli.hasClaudeCredentials({ fresh });
 }
+
+export const invalidateSignedInCache = cli.invalidateClaudeSignInCache;
+
+let lastActiveUrl: string | null = null;
+/** Active sign-in URL shown by the current Claude login flow, if any (used by /api/one/open-external allowlist). */
+export const activeUrl = (): string | null => lastActiveUrl;
 
 /** Resolved full path to the Claude Code CLI (falls back to config.claudeBin if not yet on PATH). */
 export const claudeBin = () => cli.resolveBin('claude') ?? config.claudeBin;
@@ -229,7 +231,7 @@ export function extractUrl(screen: string): string | null {
   return null;
 }
 
-export async function poll(): Promise<Login> {
+export async function poll(fresh = false): Promise<Login> {
   const direct = directProc.isLive() || useDirectSpawn();
   const live = direct ? directProc.isLive() : (await tmux(['has-session', '-t', `=${SESSION}`])).code === 0;
   const screen = !live
@@ -238,14 +240,17 @@ export async function poll(): Promise<Login> {
       ? directProc.screen(30)
       : (await tmux(['capture-pane', '-p', '-J', '-t', `=${SESSION}:`, '-S', '-60'])).out.trimEnd().split('\n').slice(-30).join('\n');
   const url = extractUrl(screen);
-  const ok = signedIn();
+  const ok = signedIn(fresh);
   if (ok && direct && live) directProc.kill();
   const status: Status = ok ? 'signed-in' : !live ? 'idle' : /\[sign-in finished/.test(screen) ? 'finished' : url ? 'waiting-code' : 'starting';
+  lastActiveUrl = status === 'waiting-code' ? url : null;
   return { status, url, signedIn: ok, screen };
 }
 
 export async function start(method: unknown = 'claudeai'): Promise<Login> {
   fs.mkdirSync(paths.master, { recursive: true });
+  invalidateSignedInCache();
+  lastActiveUrl = null;
   if (cli.enabled() && !cli.resolveBin('claude')) {
     const ensured = await cli.ensure('claude', 'Claude sign-in');
     if (ensured.state !== 'installed' && ensured.state !== 'outdated') {
@@ -263,20 +268,43 @@ export async function start(method: unknown = 'claudeai'): Promise<Login> {
     if (r.code !== 0) throw new LoginError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
   }
   for (let i = 0; i < 20; i++) {
-    const v = await poll();
+    const v = await poll(i === 0);
     if (v.status !== 'starting') return v;
     await sleep(500);
   }
-  return poll();
+  return poll(true);
 }
 
 export async function sendCode(raw: unknown): Promise<Login> {
   const c = String(raw ?? '').trim();
   if (!CODE_RE.test(c)) throw new LoginError("that doesn't look like the code claude.ai shows");
+  invalidateSignedInCache();
+  if (signedIn(true)) {
+    lastActiveUrl = null;
+    directProc.kill();
+    if (!useDirectSpawn()) await tmux(['kill-session', '-t', `=${SESSION}`]);
+    return { status: 'signed-in', url: null, signedIn: true, screen: '' };
+  }
   if (directProc.isLive() || useDirectSpawn()) {
-    if (!directProc.write(`${c}\n`)) throw new LoginError('the sign-in is not running any more: start it again', 409);
-    for (let i = 0; i < 30 && !signedIn(); i++) await sleep(500);
-    const v = await poll();
+    if (!directProc.write(`${c}\n`)) {
+      if (signedIn(true)) {
+        lastActiveUrl = null;
+        directProc.kill();
+        return { status: 'signed-in', url: null, signedIn: true, screen: '' };
+      }
+      throw new LoginError('the sign-in is not running any more: start it again', 409);
+    }
+    for (let i = 0; i < 30 && !signedIn(true); i++) {
+      if (!directProc.isRunning()) {
+        // Process already exited (e.g. wrote macOS Keychain and exited 0, or rejected code with exit 1):
+        // allow a brief Keychain commit grace window, check once more, then return promptly.
+        await sleep(150);
+        break;
+      }
+      await sleep(500);
+    }
+    invalidateSignedInCache();
+    const v = await poll(true);
     if (v.signedIn) directProc.kill();
     return v.signedIn ? { ...v, screen: '' } : v;
   }
@@ -284,8 +312,9 @@ export async function sendCode(raw: unknown): Promise<Login> {
   if (load.code !== 0) throw new LoginError('the sign-in is not running any more: start it again', 409);
   await tmux(['paste-buffer', '-d', '-b', 'kriya-code', '-t', `=${SESSION}:`]);
   await tmux(['send-keys', '-t', `=${SESSION}:`, 'Enter']);
-  for (let i = 0; i < 30 && !signedIn(); i++) await sleep(500);
-  const v = await poll();
+  for (let i = 0; i < 30 && !signedIn(true); i++) await sleep(500);
+  invalidateSignedInCache();
+  const v = await poll(true);
   if (v.signedIn) await tmux(['kill-session', '-t', `=${SESSION}`]);
   return v.signedIn ? { ...v, screen: '' } : v;
 }
@@ -302,7 +331,9 @@ export async function key(k: unknown): Promise<Login> {
 }
 
 export async function cancel(): Promise<Login> {
+  lastActiveUrl = null;
+  invalidateSignedInCache();
   directProc.kill();
   if (!useDirectSpawn()) await tmux(['kill-session', '-t', `=${SESSION}`]);
-  return poll();
+  return poll(true);
 }

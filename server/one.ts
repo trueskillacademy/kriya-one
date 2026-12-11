@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
@@ -1327,6 +1328,95 @@ export function detectSignedInProviders(
   return out;
 }
 
+/** Trusted OAuth hosts permitted for POST /api/one/open-external in Kriya Native mode. */
+export const EXTERNAL_AUTH_HOSTS = new Set([
+  'claude.ai',
+  'console.anthropic.com',
+  'platform.claude.com',
+  'auth.openai.com',
+  'chatgpt.com',
+  'accounts.google.com',
+  'github.com',
+]);
+
+/**
+ * Validate a URL for POST /api/one/open-external: strict https: only, no control chars or userinfo,
+ * and host must be in EXTERNAL_AUTH_HOSTS or exact-match an active sign-in flow URL.
+ */
+export function validateExternalAuthUrl(raw: unknown, activeUrls: string[] = []): string {
+  if (typeof raw !== 'string') throw new OneError('missing sign-in URL', 400);
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4096 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new OneError('invalid sign-in URL', 400);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new OneError('invalid sign-in URL', 400);
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new OneError('only https sign-in URLs are allowed', 400);
+  }
+  const host = parsed.hostname.toLowerCase();
+  const matchesActive = activeUrls.some((u) => {
+    try {
+      const a = new URL(u);
+      return a.protocol === 'https:' && a.href === parsed.href;
+    } catch {
+      return false;
+    }
+  });
+  if (!EXTERNAL_AUTH_HOSTS.has(host) && !matchesActive) {
+    throw new OneError(`sign-in host "${host}" is not allowed`, 400);
+  }
+  return parsed.href;
+}
+
+/** Build the OS-native execFile command (no shell) to open a validated URL in the user's real default browser. */
+export function buildExternalBrowserCmd(url: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  if (platform === 'darwin') return { file: 'open', args: [url] };
+  if (platform === 'win32') return { file: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] };
+  return { file: 'xdg-open', args: [url] };
+}
+
+/** Open a validated OAuth sign-in URL in the OS default browser via execFile (never invokes a shell). */
+export async function openExternalAuthUrl(
+  rawUrl: unknown,
+  opts: {
+    platform?: NodeJS.Platform;
+    activeUrls?: string[];
+    launcher?: (file: string, args: string[]) => Promise<void>;
+  } = {},
+): Promise<{ ok: true; url: string }> {
+  const safeUrl = validateExternalAuthUrl(rawUrl, opts.activeUrls ?? engines.activeLoginUrls());
+  const { file, args } = buildExternalBrowserCmd(safeUrl, opts.platform);
+  if (opts.launcher) {
+    await opts.launcher(file, args);
+    return { ok: true, url: safeUrl };
+  }
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const done = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const p = execFile(file, args, { windowsHide: true }, (err) => {
+      if (err) done(new OneError(`could not open system browser: ${err.message}`, 500));
+      else done();
+    });
+    const timer = setTimeout(() => {
+      p.unref?.();
+      done();
+    }, 1500);
+    timer.unref?.();
+  });
+  return { ok: true, url: safeUrl };
+}
+
 async function enginesView() {
   return Promise.all(
     engines.ENGINES.map(async (id) => {
@@ -1706,6 +1796,12 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     if (p === '/api/one/logo' && method === 'PUT') return setLogo(String(req.headers['content-type'] ?? ''), await ctx.readBody(req, LOGO_MAX + 1)), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/logo' && method === 'DELETE') return writeBrand(readBrand().org ?? null, null), ctx.json(res, 200, await view()), true;
     if (p === '/api/one/claude' && method === 'GET') return ctx.json(res, 200, await claudeLogin.poll()), true;
+    if (p === '/api/one/open-external' && method === 'POST') {
+      if (!isNativeRuntime()) throw new OneError('opening the system browser is only available in Kriya Native mode', 409);
+      if (!fromThisMachine(req).local) throw new OneError('opening the system browser is only available on this computer', 403);
+      const b = await ctx.readJson(req);
+      return ctx.json(res, 200, await openExternalAuthUrl(b?.url)), true;
+    }
     const cm = p.match(/^\/api\/one\/claude\/(start|code|key|cancel)$/);
     if (cm && method === 'POST') {
       const b = await ctx.readJson(req);

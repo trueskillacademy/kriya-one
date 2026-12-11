@@ -5,7 +5,7 @@
 import { button, chip } from '../../kit/kit.js';
 import { patch } from '../../kit/live.js';
 import { api } from '../core.js';
-import { busy, copyBtn, h, msg, say } from '../ui.js';
+import { authLink, busy, copyBtn, h, msg, say } from '../ui.js';
 
 export const SIGNIN_ENGINES = ['claude', 'codex', 'agy'];
 export const canHostSignIn = (id) => SIGNIN_ENGINES.includes(id);
@@ -172,7 +172,7 @@ function createController(mcInit, engineInit, ctxInit, onClose) {
             h(
               'div',
               { class: 'row' },
-              h('a', { href: flow.url, target: '_blank', rel: 'noopener noreferrer', class: 'mc-signin-open' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel)),
+              authLink(flow.url, h('button', { type: 'button', class: 'primary' }, meta.openLabel), { class: 'mc-signin-open' }),
               copyBtn(flow.url, 'Copy link'),
             ),
             h('div', { class: 'url mc-signin-url', 'data-signin-url': engine.id, title: 'Sign-in URL' }, flow.url),
@@ -204,7 +204,7 @@ function createController(mcInit, engineInit, ctxInit, onClose) {
             h(
               'div',
               { class: 'row' },
-              h('a', { href: flow.url, target: '_blank', rel: 'noopener noreferrer', class: 'mc-signin-open' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel)),
+              authLink(flow.url, h('button', { type: 'button', class: 'primary' }, meta.openLabel), { class: 'mc-signin-open' }),
               copyBtn(flow.url, 'Copy link'),
             ),
             h('div', { class: 'url mc-signin-url', 'data-signin-url': engine.id, title: 'Sign-in URL' }, flow.url),

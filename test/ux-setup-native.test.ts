@@ -297,7 +297,7 @@ describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargo
   const procs: Array<{ proc: ChildProcess | null; socket: string }> = [];
   let browser: Browser | null = null;
 
-  async function bootNativeServer(opts: { name: string; fakeClaudeSignedIn?: boolean }) {
+  async function bootNativeServer(opts: { name: string; fakeClaudeSignedIn?: boolean; fakeClaudeLoginFlow?: boolean }) {
     const port = await freePort(2);
     const instDir = path.join(ROOT, opts.name);
     const homeDir = path.join(instDir, 'home');
@@ -312,6 +312,22 @@ describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargo
     if (opts.fakeClaudeSignedIn) {
       fs.writeFileSync(path.join(localBin, 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', { mode: 0o755 });
       fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"test"}}\n', { mode: 0o600 });
+    } else if (opts.fakeClaudeLoginFlow) {
+      fs.writeFileSync(
+        path.join(localBin, 'claude'),
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.100 (Claude Code)"; exit 0; fi
+echo "Opening browser to sign in..."
+echo "https://claude.ai/oauth/authorize?code=true&client_id=native-ui-test"
+read -r code
+if [ "$code" = "UI_VALID_CODE_1234" ]; then
+  printf '{"claudeAiOauth":{"accessToken":"ok"}}' > "${path.join(claudeDir, '.credentials.json')}"
+  exit 0
+fi
+exit 1
+`,
+        { mode: 0o755 },
+      );
     }
 
     const fakeAgy = path.join(instDir, 'fake-agy.sh');
@@ -337,9 +353,10 @@ describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargo
       UPA_AGY_BIN: fakeAgy,
       UPA_AGY_HOME: path.join(instDir, 'agyhome'),
       CODEX_HOME: path.join(instDir, 'codexhome'),
-      PATH: opts.fakeClaudeSignedIn
-        ? `${localBin}:${process.env.PATH || '/usr/bin:/bin'}`
-        : `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH:
+        opts.fakeClaudeSignedIn || opts.fakeClaudeLoginFlow
+          ? `${localBin}:${process.env.PATH || '/usr/bin:/bin'}`
+          : `${path.dirname(process.execPath)}:/usr/bin:/bin`,
     };
     for (const k of [
       'UPA_MASTER_HARNESS',
@@ -503,6 +520,80 @@ describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargo
     await page.click('[data-act="native-finish"]');
     await page.waitForURL((u) => u.pathname === '/');
     await page.waitForSelector('#input');
+    assert.deepEqual(consoleErrors, [], '0 page errors');
+    await ctx.close();
+  });
+
+  test('native mode sign-in link calls POST /api/one/open-external (no isolated popup tab) and server enforces strict https: allowlist', { skip: skipBrowser, timeout: 90_000 }, async () => {
+    const srv = await bootNativeServer({ name: 'open-external', fakeClaudeLoginFlow: true });
+    const { chromium } = await import('playwright-core');
+    browser ??= await chromium.launch({ executablePath: CHROME });
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 860 }, colorScheme: 'light' });
+    const page = await ctx.newPage();
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (e) => consoleErrors.push(e.message));
+
+    let panelToken = '';
+    page.on('response', async (r) => {
+      if (new URL(r.url()).pathname === '/setup' && r.status() === 200) {
+        const html = await r.text().catch(() => '');
+        const m = html.match(/<meta name="upa-panel" content="([^"]+)"/);
+        if (m?.[1]) panelToken = m[1];
+      }
+    });
+
+    await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-native-setup="password"]');
+    await page.fill('input[name="password"]', 'my-simple-pass-123');
+    await page.fill('input[name="password2"]', 'my-simple-pass-123');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('[data-native-providers]');
+    assert.ok(panelToken, 'captured panel token from /setup navigation');
+
+    // 1) Verify real native server rejects bad/untrusted URLs on POST /api/one/open-external (400)
+    const panelRes = await page.evaluate(async (token) => {
+      const call = async (url: string) => {
+        const r = await fetch('/api/one/open-external', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-upa-panel': token },
+          body: JSON.stringify({ url }),
+        });
+        return r.status;
+      };
+      return {
+        http: await call('http://claude.ai/oauth/authorize'),
+        file: await call('file:///etc/passwd'),
+        js: await call('javascript:alert(1)'),
+        evil: await call('https://evil.example.com/oauth'),
+      };
+    }, panelToken);
+    assert.deepEqual(panelRes, { http: 400, file: 400, js: 400, evil: 400 });
+
+    // 2) Intercept POST /api/one/open-external, start Claude sign-in, click "Open Claude sign-in" -> calls endpoint, ZERO popup tab!
+    const openedUrls: string[] = [];
+    await page.route('**/api/one/open-external', async (route) => {
+      const body = route.request().postDataJSON() as { url?: string };
+      if (body?.url) openedUrls.push(body.url);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, url: body?.url }) });
+    });
+
+    let popups = 0;
+    ctx.on('page', () => popups++);
+
+    await page.click('[data-act="native-signin-claude"]');
+    const openLink = page.locator('[data-provider="claude"] a[href^="https://claude.ai/oauth/authorize"]');
+    await openLink.waitFor({ timeout: 15_000 });
+    await openLink.click();
+    await page.waitForTimeout(300);
+
+    assert.deepEqual(openedUrls, ['https://claude.ai/oauth/authorize?code=true&client_id=native-ui-test']);
+    assert.equal(popups, 0, 'native click must NOT open a blank popup tab in the isolated --app profile');
+
+    // 3) Paste valid code and complete sign-in cleanly -> auto-transitions to detected ready state
+    await page.fill('input[name="claude-code"]', 'UI_VALID_CODE_1234');
+    await page.click('[data-provider="claude"] button[type="submit"]');
+    await page.waitForSelector('[data-native-detected]', { timeout: 15_000 });
+
     assert.deepEqual(consoleErrors, [], '0 page errors');
     await ctx.close();
   });

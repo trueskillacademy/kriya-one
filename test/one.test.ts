@@ -949,3 +949,61 @@ test('the image carries the pinned Codex (Apache-2.0) and never Claude Code or a
   assert.match(agent, /if \[ "\$WITH_CLAUDE_CODE" = 1 \]; then npm install -g @anthropic-ai\/claude-code@\$\{CLAUDE_CODE_VERSION\}; fi/);
   assert.match(agent, /^ARG WITH_CLAUDE_CODE=0$/m);
 });
+
+test('POST /api/one/open-external allowlist, OS browser launcher commands, and container-mode rejection', async () => {
+  const { buildExternalBrowserCmd, openExternalAuthUrl, validateExternalAuthUrl } = await import('../server/one.ts');
+
+  // Allowed trusted OAuth https: URLs
+  for (const good of [
+    'https://claude.ai/oauth/authorize?code=true&client_id=abc&state=123',
+    'https://console.anthropic.com/oauth/authorize?client_id=xyz',
+    'https://platform.claude.com/oauth/authorize?client_id=xyz',
+    'https://auth.openai.com/codex/device',
+    'https://chatgpt.com/auth/login',
+    'https://accounts.google.com/o/oauth2/auth?client_id=demo',
+    'https://github.com/login/device',
+  ]) {
+    assert.equal(validateExternalAuthUrl(good), good);
+  }
+
+  // Active sign-in URL exact match is allowed even on another https: host; mismatched URL is rejected
+  const customActive = 'https://sso.partner.example/oauth/start?nonce=42';
+  assert.equal(validateExternalAuthUrl(customActive, [customActive]), customActive);
+  assert.throws(() => validateExternalAuthUrl('https://sso.partner.example/other', [customActive]), /not allowed/);
+
+  // Rejected schemes, untrusted hosts, spoofed subdomains, credentials, control chars
+  for (const bad of [
+    '',
+    'http://claude.ai/oauth/authorize?code=true',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'https://evil.example.com/oauth/authorize',
+    'https://claude.ai.evil.com/oauth/authorize',
+    'https://user:pass@claude.ai/oauth/authorize',
+    'https://claude.ai/oauth\n/evil',
+  ]) {
+    assert.throws(() => validateExternalAuthUrl(bad), /sign-in|https|not allowed/i, `expected reject: ${bad}`);
+  }
+
+  // OS-native execFile commands (zero shell invocation)
+  const testUrl = 'https://claude.ai/oauth/authorize?code=true&state=a&b=c';
+  assert.deepEqual(buildExternalBrowserCmd(testUrl, 'darwin'), { file: 'open', args: [testUrl] });
+  assert.deepEqual(buildExternalBrowserCmd(testUrl, 'win32'), { file: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', testUrl] });
+  assert.deepEqual(buildExternalBrowserCmd(testUrl, 'linux'), { file: 'xdg-open', args: [testUrl] });
+
+  const calls: Array<{ file: string; args: string[] }> = [];
+  const res = await openExternalAuthUrl(testUrl, {
+    platform: 'darwin',
+    launcher: async (file, args) => {
+      calls.push({ file, args });
+    },
+  });
+  assert.deepEqual(res, { ok: true, url: testUrl });
+  assert.deepEqual(calls, [{ file: 'open', args: [testUrl] }]);
+
+  // Live container-mode server rejects POST /api/one/open-external with 409 (and 403 without panel token)
+  await freshToken('/setup');
+  const blocked = await api('/api/one/open-external', { url: testUrl });
+  assert.equal(blocked.status, 409, `container mode must reject /api/one/open-external: ${JSON.stringify(blocked.body)}`);
+});

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -350,8 +350,14 @@ const set = (id: CliId, patch: Partial<NonNullable<ReturnType<typeof st.get>>>) 
   emit(id);
 };
 
-/** Tests: the download check and the pause between tries. */
-export const _test = { fetcher: fetch as typeof fetch, retryMs: 5_000, tries: 2 };
+/** Tests: the download check, pause between tries, and optional macOS Keychain check overrides. */
+export const _test: {
+  fetcher: typeof fetch;
+  retryMs: number;
+  tries: number;
+  platform?: NodeJS.Platform;
+  checkMacKeychain?: () => boolean;
+} = { fetcher: fetch as typeof fetch, retryMs: 5_000, tries: 2 };
 
 const WIN_NPM_SPECS: Partial<Record<CliId, { pkg: string; extra?: string[] }>> = {
   claude: { pkg: `@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}` },
@@ -485,6 +491,67 @@ export async function ensure(id: CliId, why = 'needed'): Promise<CliStatus> {
 /** The CLI an engine runs on: Claude Code for claude and local (Claude Code on a local model). */
 export const cliFor = (engine: string): CliId | null => (engine === 'claude' || engine === 'local' ? 'claude' : engine === 'codex' ? 'codex' : engine === 'agy' ? 'agy' : null);
 
+export const CLAUDE_KEYCHAIN_SERVICE = 'Claude Code-credentials';
+const KEYCHAIN_CACHE_TTL_MS = 1_500;
+let claudeKeychainCache: { at: number; ok: boolean } | null = null;
+
+/**
+ * Metadata-only macOS Keychain check for Claude Code's OAuth item ("Claude Code-credentials").
+ * NEVER passes `-w`, so the secret is never read and macOS never pops a Keychain password prompt.
+ */
+function defaultCheckMacKeychain(): boolean {
+  try {
+    execFileSync('security', ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE], {
+      stdio: 'ignore',
+      timeout: 2_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isCustomClaudeConfigDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const cfg = env.CLAUDE_CONFIG_DIR?.trim();
+  if (!cfg) return false;
+  let realHome = '';
+  try {
+    realHome = os.userInfo().homedir || '';
+  } catch {
+    realHome = home(platform, env);
+  }
+  if (!realHome) return true;
+  return path.resolve(cfg) !== path.resolve(path.join(realHome, '.claude'));
+}
+
+/** Clear the short-lived macOS Keychain existence cache (called on sign-in start/code/cancel/logout). */
+export function invalidateClaudeSignInCache(): void {
+  claudeKeychainCache = null;
+}
+
+/**
+ * Has Claude Code stored a login? Fast path: `~/.claude/.credentials.json` (Linux, Windows, Docker, or custom
+ * `CLAUDE_CONFIG_DIR`). On macOS with the default config dir, also checks Keychain metadata existence for service
+ * "Claude Code-credentials" (no `-w` secret read), cached briefly (1.5s) unless `fresh` is true.
+ */
+export function hasClaudeCredentials(opts: { fresh?: boolean; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {}): boolean {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? _test.platform ?? process.platform;
+  const dir = env.CLAUDE_CONFIG_DIR || path.join(home(platform, env), '.claude');
+  try {
+    if (fs.statSync(path.join(dir, '.credentials.json')).size > 0) return true;
+  } catch {
+    // file absent: fall through to macOS Keychain check when applicable
+  }
+  if (platform !== 'darwin' || isCustomClaudeConfigDir(env, platform)) return false;
+  const now = Date.now();
+  const useCache = !opts.fresh && !opts.platform && !opts.env;
+  if (useCache && claudeKeychainCache && now - claudeKeychainCache.at < KEYCHAIN_CACHE_TTL_MS) return claudeKeychainCache.ok;
+  const ok = (_test.checkMacKeychain ?? defaultCheckMacKeychain)();
+  if (useCache) claudeKeychainCache = { at: now, ok };
+  return ok;
+}
+
 /** Was this CLI signed in here before (its own store in the home volume: never read, only looked for)? */
 export function signedInBefore(id: CliId): boolean {
   const has = (p: string) => {
@@ -494,7 +561,7 @@ export function signedInBefore(id: CliId): boolean {
       return false;
     }
   };
-  if (id === 'claude') return has(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude'), '.credentials.json'));
+  if (id === 'claude') return hasClaudeCredentials();
   if (id === 'codex') return has(path.join(config.codexAuthDir, 'auth.json'));
   if (id === 'opencode' || id === 'pi' || id === 'qwen') return false;
   // agy keeps its sign-in and conversations in ~/.gemini/antigravity-cli (its file storage in a container): anything

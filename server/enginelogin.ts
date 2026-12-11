@@ -120,6 +120,13 @@ async function newSession(s: string, cmd: string, w = 200) {
 const tail = (screen: string, n = 20) => screen.trimEnd().split('\n').slice(-n).join('\n');
 const codexProc = new claudeLogin.DirectLoginProc();
 const agyProc = new claudeLogin.DirectLoginProc();
+let lastCodexUrl: string | null = null;
+let lastAgyUrl: string | null = null;
+
+/** Active sign-in URLs currently shown by Claude/Codex/Antigravity login flows (for /api/one/open-external). */
+export function activeLoginUrls(): string[] {
+  return [claudeLogin.activeUrl(), lastCodexUrl, lastAgyUrl].filter((u): u is string => !!u);
+}
 
 /** Build the shell command for tmux-backed Codex sign-in with resolved binary and exported enriched PATH. */
 export const buildCodexStartCmd = (bin = resolveEngineBin('codex'), pathEnv = loginPath()) =>
@@ -144,6 +151,7 @@ async function codexPoll(): Promise<Flow> {
   const direct = codexProc.isLive() || claudeLogin.useDirectSpawn();
   const l = direct ? codexProc.isLive() : await live(CODEX_SESSION);
   const f = readCodex(l ? (direct ? codexProc.screen(60) : await capture(CODEX_SESSION)) : '', codexSignedIn(), l);
+  lastCodexUrl = f.status === 'waiting-user' ? f.url : null;
   if (f.signedIn && l) {
     if (direct) codexProc.kill();
     else await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
@@ -152,6 +160,7 @@ async function codexPoll(): Promise<Flow> {
 }
 
 async function codexStart(): Promise<Flow> {
+  lastCodexUrl = null;
   fs.mkdirSync(paths.master, { recursive: true });
   const bin = resolveEngineBin('codex');
   if (claudeLogin.useDirectSpawn()) {
@@ -279,10 +288,13 @@ async function agyPoll(fresh = false): Promise<Flow> {
     else await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
     agyCodeSent = false;
   }
-  return readAgy(ok ? '' : screen, ok, ok ? false : l, agyCodeSent);
+  const flow = readAgy(ok ? '' : screen, ok, ok ? false : l, agyCodeSent);
+  lastAgyUrl = flow.status === 'waiting-code' || flow.status === 'checking' ? flow.url : null;
+  return flow;
 }
 
 async function agyStart(): Promise<Flow> {
+  lastAgyUrl = null;
   agyCodeSent = false;
   agyPicked = false;
   fs.mkdirSync(paths.master, { recursive: true });
@@ -362,8 +374,9 @@ const fromClaude = (l: claudeLogin.Login): Flow => ({ engine: 'claude', status: 
 async function claudeLogout(): Promise<Flow> {
   await claudeLogin.cancel();
   const r = await run(resolveEngineBin('claude'), ['auth', 'logout'], { timeoutMs: 30_000 });
-  if (claudeLogin.signedIn()) throw new EngineError(`Claude is still signed in (${r.out.trim().slice(0, 200)})`, 500);
-  return fromClaude(await claudeLogin.poll());
+  claudeLogin.invalidateSignedInCache();
+  if (claudeLogin.signedIn(true)) throw new EngineError(`Claude is still signed in (${r.out.trim().slice(0, 200)})`, 500);
+  return fromClaude(await claudeLogin.poll(true));
 }
 
 // ---------------------------------------------------------------- one door for all three
@@ -432,21 +445,29 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
     if (what === 'start') return codexStart();
     if (what === 'key') return codexKey(b.key);
     if (what === 'cancel') {
+      lastCodexUrl = null;
       codexProc.kill();
       if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
       return codexPoll();
     }
-    if (what === 'logout') return codexLogout();
+    if (what === 'logout') {
+      lastCodexUrl = null;
+      return codexLogout();
+    }
   } else {
     if (what === 'start') return agyStart();
     if (what === 'code') return agyCode(b.code);
     if (what === 'cancel') {
+      lastAgyUrl = null;
       agyCodeSent = false;
       agyProc.kill();
       if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
       return agyPoll();
     }
-    if (what === 'logout') return agyLogout();
+    if (what === 'logout') {
+      lastAgyUrl = null;
+      return agyLogout();
+    }
   }
   throw new EngineError(`${LABEL[e]} has no ${what}`, 404);
 }

@@ -425,4 +425,134 @@ test('engineinstall.ensure auto-installs missing CLI when enabled', async () => 
   }
 });
 
+test('macOS Keychain Claude signedIn() detection: metadata-only (no -w), respects custom CLAUDE_CONFIG_DIR, caches briefly, and completes direct sendCode()', async () => {
+  const claudeLogin = await import('../server/claudelogin.ts');
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'server', 'engineinstall.ts'), 'utf8');
+  assert.match(
+    src,
+    /execFileSync\('security',\s*\['find-generic-password',\s*'-s',\s*CLAUDE_KEYCHAIN_SERVICE\]/,
+    'must use metadata-only security find-generic-password without -w secret read',
+  );
+  assert.doesNotMatch(src, /find-generic-password[^)]*'-w'/, 'must NEVER pass -w to security find-generic-password');
+
+  const keepCfg = process.env.CLAUDE_CONFIG_DIR;
+  const keepPlatform = ei._test.platform;
+  const keepCheck = ei._test.checkMacKeychain;
+  const credFile = path.join(HOME, '.claude', '.credentials.json');
+  fs.rmSync(credFile, { force: true });
+  try {
+    let keychainCalls = 0;
+    let keychainHasItem = false;
+    ei._test.platform = 'darwin';
+    ei._test.checkMacKeychain = () => {
+      keychainCalls++;
+      return keychainHasItem;
+    };
+
+    // 1) Custom CLAUDE_CONFIG_DIR set -> skips macOS Keychain completely so isolated configs/tests stay clean
+    const customDir = path.join(ROOT, 'custom-claude-cfg');
+    fs.mkdirSync(customDir, { recursive: true });
+    process.env.CLAUDE_CONFIG_DIR = customDir;
+    ei.invalidateClaudeSignInCache();
+    keychainHasItem = true;
+    assert.equal(claudeLogin.signedIn(), false);
+    assert.equal(ei.signedInBefore('claude'), false);
+    assert.equal(keychainCalls, 0, 'custom CLAUDE_CONFIG_DIR must not query default macOS Keychain');
+
+    // 2) Default config dir (CLAUDE_CONFIG_DIR unset) on darwin -> checks Keychain metadata (positive & negative + cache)
+    delete process.env.CLAUDE_CONFIG_DIR;
+    ei.invalidateClaudeSignInCache();
+    keychainHasItem = false;
+    assert.equal(claudeLogin.signedIn(), false);
+    assert.equal(ei.signedInBefore('claude'), false, 'second call within 1.5s uses cache');
+    assert.equal(keychainCalls, 1);
+
+    // Cache invalidation immediately reflects newly written Keychain item
+    keychainHasItem = true;
+    assert.equal(claudeLogin.signedIn(), false, 'cached negative still held before invalidation');
+    ei.invalidateClaudeSignInCache();
+    assert.equal(claudeLogin.signedIn(), true);
+    assert.equal(ei.signedInBefore('claude'), true);
+    assert.equal(keychainCalls, 2);
+
+    // 3) Fast path: ~/.claude/.credentials.json present returns true without hitting Keychain
+    fs.mkdirSync(path.dirname(credFile), { recursive: true });
+    fs.writeFileSync(credFile, '{"claudeAiOauth":{"accessToken":"file"}}\n');
+    ei.invalidateClaudeSignInCache();
+    assert.equal(claudeLogin.signedIn(), true);
+    assert.equal(keychainCalls, 2, 'file fast path must not shell out to security');
+    fs.rmSync(credFile, { force: true });
+
+    // 4) Non-darwin platform never queries macOS Keychain
+    ei._test.platform = 'linux';
+    ei.invalidateClaudeSignInCache();
+    assert.equal(claudeLogin.signedIn(), false);
+    assert.equal(keychainCalls, 2);
+
+    // 5) Direct sendCode() on macOS where `claude auth login` writes to Keychain (NOT .credentials.json) and exits 0
+    ei._test.platform = 'darwin';
+    keychainHasItem = false;
+    ei.invalidateClaudeSignInCache();
+    const markerFile = path.join(ROOT, 'keychain-written.flag');
+    fs.rmSync(markerFile, { force: true });
+    ei._test.checkMacKeychain = () => {
+      keychainCalls++;
+      return fs.existsSync(markerFile);
+    };
+
+    const fakeClaude = ei.SPECS.claude.target();
+    fs.mkdirSync(path.dirname(fakeClaude), { recursive: true });
+    fs.writeFileSync(
+      fakeClaude,
+      `#!/bin/sh
+echo "Opening browser to sign in..."
+echo "https://claude.ai/oauth/authorize?code=true&client_id=mac-keychain-test"
+read -r code
+if [ "$code" = "MAC_KEYCHAIN_CODE_999" ]; then
+  printf 'ok' > "${markerFile}"
+  echo "Signed in!"
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    const noTmuxDir = path.join(ROOT, 'no-tmux-mac-test');
+    fs.mkdirSync(noTmuxDir, { recursive: true });
+    for (const cmd of ['sh', 'printf']) {
+      const found = ['/usr/bin', '/bin'].map((d) => path.join(d, cmd)).find((p) => fs.existsSync(p));
+      if (found) fs.symlinkSync(found, path.join(noTmuxDir, cmd));
+    }
+    const keepPath = process.env.PATH;
+    const keepRuntime = process.env.KRIYA_RUNTIME;
+    try {
+      process.env.KRIYA_RUNTIME = 'native';
+      process.env.PATH = noTmuxDir;
+      if (claudeLogin.useDirectSpawn()) {
+        const started = await claudeLogin.start('claudeai');
+        assert.equal(started.status, 'waiting-code');
+        assert.equal(started.url, 'https://claude.ai/oauth/authorize?code=true&client_id=mac-keychain-test');
+        assert.equal(claudeLogin.activeUrl(), 'https://claude.ai/oauth/authorize?code=true&client_id=mac-keychain-test');
+
+        const done = await claudeLogin.sendCode('MAC_KEYCHAIN_CODE_999');
+        assert.equal(done.signedIn, true, 'sendCode detects macOS Keychain write on exit-0 without .credentials.json');
+        assert.equal(done.status, 'signed-in');
+        assert.equal(done.screen, '');
+        assert.equal(claudeLogin.activeUrl(), null, 'activeUrl cleared once signed in');
+      }
+    } finally {
+      await claudeLogin.cancel().catch(() => {});
+      process.env.PATH = keepPath;
+      if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
+      else process.env.KRIYA_RUNTIME = keepRuntime;
+    }
+  } finally {
+    ei._test.platform = keepPlatform;
+    ei._test.checkMacKeychain = keepCheck;
+    ei.invalidateClaudeSignInCache();
+    if (keepCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = keepCfg;
+  }
+});
+
 test.after(() => fs.rmSync(ROOT, { recursive: true, force: true }));

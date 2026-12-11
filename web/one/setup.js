@@ -10,7 +10,7 @@ import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { api } from './core.js';
 import { load, pending, reload, render, S, setStep, step } from './state.js';
-import { $app, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
+import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
 import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
@@ -115,7 +115,7 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
   let lastJson = '';
 
   const isPreparing = (v) => v.cli && (v.cli.state === 'missing' || v.cli.state === 'installing');
-  const isWaiting = () => wantAutoStart || isPreparing(state) || (!state.signedIn && ['starting', 'checking', 'waiting-user'].includes(state.status));
+  const isWaiting = () => wantAutoStart || isPreparing(state) || (!state.signedIn && ['starting', 'checking', 'waiting-user', 'waiting-code'].includes(state.status));
 
   const startSignIn = async (method) => {
     seq++;
@@ -231,7 +231,7 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
       const $send = h('button', { class: 'primary', type: 'submit' }, 'Finish sign-in');
       parts.push(
         h('p', { class: 'small' }, `1. Open ${meta.site} and sign in with your account:`),
-        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
+        h('div', { class: 'row' }, authLink(v.url, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
         h('p', { class: 'small' }, '2. Copy the code shown after signing in and paste it here:'),
         h(
           'form',
@@ -244,7 +244,7 @@ function nativeProviderCard(id, { compact = false, onSignedIn }) {
     } else if (v.status === 'waiting-user') {
       parts.push(
         h('p', { class: 'small' }, '1. Open OpenAI and sign in with your ChatGPT account:'),
-        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
+        h('div', { class: 'row' }, authLink(v.url, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
         h('p', { class: 'small' }, '2. Enter this one-time code on that page:'),
         h('p', { class: 'devcode', 'aria-label': 'One-time code' }, v.code),
         h('p', { class: 'muted small' }, 'This page updates automatically as soon as sign-in finishes.'),

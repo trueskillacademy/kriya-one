@@ -5,7 +5,7 @@ import { chip } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { reload, S } from '../state.js';
-import { busy, every, h, live, msg, say } from '../ui.js';
+import { authLink, busy, every, h, live, msg, say } from '../ui.js';
 
 // The engine: which agent the assistant runs on (Claude Code, Codex or Antigravity), its model and effort, and each
 // engine's own sign-in inside the container (server/enginelogin.ts). The choice applies at the next start: first run
@@ -57,7 +57,7 @@ export function signInBox(e, onChange) {
       const site = e.id === 'agy' ? 'Google' : 'claude.ai';
       parts.push(
         h('p', {}, `1. Open the sign-in page and sign in with your ${ENGINE_TEXT[e.id].who} account:`),
-        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, `Open the ${site} sign-in`))),
+        h('div', { class: 'row' }, authLink(v.url, h('button', { type: 'button', class: 'primary' }, `Open the ${site} sign-in`))),
         h('div', { class: 'url', title: 'The sign-in address' }, v.url),
         h('p', {}, `2. ${site} shows a code at the end. Paste it here:`),
         h('form', { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($send, () => act('code', { code: $code.value }, 'Checking the code…'))) }, h('div', { style: 'flex:1;min-width:200px' }, $code), $send),
@@ -67,7 +67,7 @@ export function signInBox(e, onChange) {
       // Codex's device code: the user enters the code at OpenAI; Codex finishes by itself, the page keeps asking.
       parts.push(
         h('p', {}, '1. Open OpenAI’s sign-in page and sign in with your ChatGPT account:'),
-        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, 'Open the OpenAI sign-in'))),
+        h('div', { class: 'row' }, authLink(v.url, h('button', { type: 'button', class: 'primary' }, 'Open the OpenAI sign-in'))),
         h('div', { class: 'url', title: 'The sign-in address' }, v.url),
         h('p', {}, '2. Enter this one-time code there:'),
         h('p', { class: 'devcode', 'aria-label': 'One-time code' }, v.code),
@@ -134,8 +134,8 @@ export function signInBox(e, onChange) {
       api(base).then(draw).catch(() => {});
     }
   };
-  // Is a sign-in going on that ends by itself (Codex's device code), or on its way?
-  const waiting = () => ['installing', 'missing'].includes(state.cli?.state) || (!state.signedIn && ['waiting-user', 'starting', 'checking'].includes(state.status));
+  // Is a sign-in going on that can finish by itself (Codex device code, Claude localhost callback), or on its way?
+  const waiting = () => ['installing', 'missing'].includes(state.cli?.state) || (!state.signedIn && (['waiting-user', 'starting', 'checking'].includes(state.status) || (e.id === 'claude' && state.status === 'waiting-code')));
   /** The state again from the server, drawn unless an action ran meanwhile. */
   const ask = async () => {
     const mine = seq;
