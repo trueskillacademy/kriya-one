@@ -11,7 +11,7 @@ import { config, paths, splitPathList } from './config.ts';
 import { embedding } from './onefilesearch.ts';
 import { registerOneSetting } from './onesettingsreg.ts';
 import { isNative } from './runtime.ts';
-import { asSessionUser } from './safeenv.ts';
+import { asSessionUser, hardenedGitArgs } from './safeenv.ts';
 import { beforeStartCheck } from './toolguard.ts';
 import { loadTools, setOptIn } from './tools.ts';
 
@@ -414,7 +414,7 @@ function ensureHome(home = gortexHome()) {
  * git in a repository of the sessions' user, as them (SEC-PATH: its config is theirs, and git runs what it names:
  * core.fsmonitor on an ls-files, …). Nothing of the server's environment but the basics.
  */
-const gitAsUser = (args: string[]) => asSessionUser('git', ['-c', 'safe.directory=*', ...args], { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/tmp', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
+const gitAsUser = (args: string[]) => asSessionUser('git', [...hardenedGitArgs(), ...args], { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/tmp', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
 /** A small script run as the sessions' user (their files: gortex's store, the repos). */
 const asUser = (script: string, ...args: string[]) => {
   const c = asSessionUser('sh', ['-c', script, 'sh', ...args], { PATH: process.env.PATH || '/usr/bin:/bin' });

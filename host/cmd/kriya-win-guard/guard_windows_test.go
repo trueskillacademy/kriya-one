@@ -14,9 +14,53 @@ import (
 )
 
 func TestWindowsProbe(t *testing.T) {
-	res := probeOS()
+	res := finalizeProbe(probeOS(), IsolationRestricted)
 	if !res.OK || !res.JobObject || !res.KillOnJobClose {
 		t.Fatalf("expected Windows Job Object probe ok, got: %+v", res)
+	}
+	if res.FileIsolation {
+		t.Fatalf("restricted mode must never report fileIsolation: %+v", res)
+	}
+}
+
+func TestWindowsAppContainerDeniesUserProfileRead(t *testing.T) {
+	probe := finalizeProbe(probeOS(), IsolationAppContainer)
+	if !probe.AppContainer {
+		t.Skipf("AppContainer unavailable: %s", probe.Reason)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	// A secret in the user profile (outside any grant) must be unreadable from the AppContainer.
+	secretDir, err := os.MkdirTemp(home, ".kriya-s7-secret-")
+	if err != nil {
+		t.Skipf("cannot create secret dir in home: %v", err)
+	}
+	defer os.RemoveAll(secretDir)
+	secret := filepath.Join(secretDir, "id_rsa")
+	if err := os.WriteFile(secret, []byte("TOPSECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	out := filepath.Join(work, "out.txt")
+	cfg := LaunchConfig{
+		Cwd:                work,
+		TmpDir:             filepath.Join(work, "tmp"),
+		Argv:               []string{"cmd.exe", "/d", "/c", "type " + secret + " > " + out + " 2>&1"},
+		Env:                scrubEnv(os.Environ(), filepath.Join(work, "tmp"), guardLabel(IsolationAppContainer)),
+		MemoryMaxBytes:     1 << 30,
+		ActiveProcessLimit: 64,
+		Isolation:          IsolationAppContainer,
+		Home:               home,
+	}
+	_, err = runGuarded(cfg)
+	if err != nil {
+		t.Fatalf("runGuarded: %v", err)
+	}
+	b, _ := os.ReadFile(out)
+	if strings.Contains(string(b), "TOPSECRET") {
+		t.Fatalf("AppContainer worker read a same-user secret outside its grants: %q", string(b))
 	}
 }
 
@@ -33,10 +77,10 @@ func TestWindowsJobObjectKillsOrphanGrandchild(t *testing.T) {
 		Cwd:                tmp,
 		TmpDir:             tmp,
 		Argv:               []string{"powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", psScript},
-		Env:                scrubEnv(os.Environ(), tmp),
+		Env:                scrubEnv(os.Environ(), tmp, guardLabel(IsolationRestricted)),
 		MemoryMaxBytes:     2 << 30,
 		ActiveProcessLimit: 256,
-		UseRestrictedToken: true,
+		Isolation:          IsolationRestricted,
 	}
 	code, err := runGuarded(cfg)
 	if err != nil || code != 0 {

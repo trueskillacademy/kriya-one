@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { marked } from 'marked';
 import { bus } from './bus.ts';
-import { paths } from './config.ts';
+import { config, paths } from './config.ts';
+import { PORT_BLOCK, PORT_BLOCKS, PORT_FIRST } from './sessionports.ts';
 import { enqueue, turnOrigin } from './inbox.ts';
 import { newId, now, store, type Approval, type CanvasItem, type CanvasVersion, type HostWorkerSpec } from './store.ts';
 import { afterNewVersion } from './canvasprune.ts';
@@ -277,12 +278,15 @@ const LOCAL_HOSTS = new Set(['localhost', '0.0.0.0', '[::1]', '[::]', '::1', 'ip
  * The refusal says how; null for any other URL (https sites, the panel's own paths).
  */
 export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  // Only in Kriya One's container: Kriya natively on the user's own machine shares its localhost with their browser.
-  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1' ? 'refuse' : 'allow');
-  if (mode !== 'refuse') return null;
+  // The container refuses (its localhost isn't the browser's). Natively (S9) a local URL needs the user's approval
+  // unless it is a Kriya session's own port; plain dev runs (neither) allow, as before.
+  const container = env.KRIYA_RUNTIME !== 'native' && env.KRIYA_ONE_CONTAINER === '1';
+  const mode = env.KRIYA_CANVAS_LOCAL_URLS ?? (container ? 'refuse' : env.KRIYA_RUNTIME === 'native' ? 'approve' : 'allow');
+  if (mode !== 'refuse' && mode !== 'approve') return null;
   let host = '';
+  let u: URL;
   try {
-    const u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `http://${url}`);
+    u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `http://${url}`);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
     if (url.startsWith('/')) return null;
     host = u.hostname.toLowerCase();
@@ -291,11 +295,72 @@ export function localUrlProblem(url: string, env: NodeJS.ProcessEnv = process.en
   }
   const own = [os.hostname().toLowerCase(), ...Object.values(os.networkInterfaces()).flat().map((i) => i?.address?.toLowerCase() ?? '')].filter(Boolean);
   if (!(LOCAL_HOSTS.has(host) || host.endsWith('.localhost') || /^127\./.test(host) || /^\[?::ffff:127\./.test(host) || own.includes(host.replace(/^\[|\]$/g, '')))) return null;
+  if (mode === 'approve') return nativeLocalUrlProblem(url, u, env);
   return (
     `canvas_show refused ${url}: that is a server inside Kriya's container, which the user's browser can't reach (the canvas would be blank). ` +
     'Show it the Kriya way: a folder with index.html and a start.sh that starts your server on $PORT (for example `exec python3 server.py`, listening on 127.0.0.1:$PORT), ' +
     'then canvas_show({title, folder: "/that/folder"}). Kriya starts it, serves it on the canvas through its proxy and checks it answers; keep its data in $APP_DATA or /shared/<app>/. ' +
     'In the page, fetch with relative paths (fetch(\'api/items\')). Details: the canvas-app skill.'
+  );
+}
+
+// ---- S9: native local URLs (the user's own machine: printers, routers' admin pages, other dev servers) ----
+
+const SESSION_PORTS = { first: PORT_FIRST, last: PORT_FIRST + PORT_BLOCK * PORT_BLOCKS - 1 };
+const localOriginsFile = () => path.join(paths.home, '.one', 'canvas-local-origins.json');
+
+/** `http://localhost:631` style origin of a local URL (scheme + host + port, the default port spelled out). */
+export function localOrigin(u: URL): string {
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  return `${u.protocol}//${u.hostname.toLowerCase()}:${port}`;
+}
+
+/** The local origins the user approved for the canvas (panel only: POST /api/one/canvas/local-origins), + the env's. */
+export function approvedLocalOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const out = new Set((env.KRIYA_CANVAS_LOCAL_ORIGINS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  try {
+    const f = localOriginsFile();
+    const st = fs.lstatSync(f);
+    if (st.isFile() && (typeof process.getuid !== 'function' || st.uid === process.getuid())) {
+      const list = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (Array.isArray(list)) for (const o of list) if (typeof o === 'string') out.add(o.toLowerCase());
+    }
+  } catch {}
+  return [...out];
+}
+
+/** The user's approval of a local origin for the canvas (the panel's switch; never an agent verb). */
+export function setLocalOriginApproved(origin: unknown, on: boolean): string[] {
+  let u: URL;
+  try {
+    u = new URL(String(origin ?? ''));
+  } catch {
+    throw new CanvasError('not a URL');
+  }
+  const o = localOrigin(u);
+  if (Number(o.split(':').pop()) === config.port) throw new CanvasError('the panel itself is never shown in the canvas');
+  const set = new Set(approvedLocalOrigins({}));
+  if (on) set.add(o);
+  else set.delete(o);
+  const list = [...set].sort();
+  fs.mkdirSync(path.dirname(localOriginsFile()), { recursive: true, mode: 0o700 });
+  const tmp = `${localOriginsFile()}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmp, localOriginsFile());
+  return list;
+}
+
+function nativeLocalUrlProblem(url: string, u: URL, env: NodeJS.ProcessEnv): string | null {
+  const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+  const panelPort = Number(env.UPA_PORT ?? config.port);
+  if (port === panelPort) return `canvas_show refused ${url}: that is Kriya's own panel, which is never shown inside the canvas.`;
+  // A Kriya session's own ports (JAIL4, sessionports.ts): a worker's dev server shows without asking.
+  if (port >= SESSION_PORTS.first && port <= SESSION_PORTS.last) return null;
+  const origin = localOrigin(u);
+  if (approvedLocalOrigins(env).includes(origin)) return null;
+  return (
+    `canvas_show needs the user's approval for ${origin}: it is a local service on the user's own machine (not one of Kriya's), and a canvas page may not frame it unasked. ` +
+    `Ask the user to approve it in Settings → Security → Local pages for the canvas (or serve your app the Kriya way: a folder with index.html and start.mjs on $PORT, then canvas_show({title, folder})).`
   );
 }
 

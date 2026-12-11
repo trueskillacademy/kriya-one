@@ -7,7 +7,8 @@ import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { seedClaudeOnboarding } from './claudeseed.ts';
 import { claudeDenyRules, fileProtection, jailEnv, jailStatus } from './jail.ts';
-import { nativeGuardStatus, resolveNativeGuardPlan } from './nativeguard.ts';
+import { engineGuard } from './engineguard.ts';
+import { nativeGuardStatus } from './nativeguard.ts';
 import { findOnPath, isNative } from './runtime.ts';
 import { userSecrets } from './safeenv.ts';
 import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, ScreenAge, unstick, type ScreenRead } from './screen.ts';
@@ -384,19 +385,19 @@ export class Session {
         /* best effort */
       }
     }
-    // D13: in native mode, when the OS guard (bwrap) is available, write the immutable guard plan into conf/ and point
-    // CLAUDE_CODE_SHELL at bin/kriya-native-shell.mjs so every worker Bash command runs inside Bubblewrap + cgroups.
-    let nativeEnv: Record<string, string> = {};
-    if (isNative() && nativeGuardStatus().available) {
-      const plan = resolveNativeGuardPlan(
-        { id: this.name, cwd: spec.cwd },
-        { rw: [...spec.addDirs, ...(config.sharedDir ? [config.sharedDir] : [])] },
-      );
-      fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
-      const planFile = path.join(claudeConfDir(this.dir), 'native-guard.json');
-      atomicWrite(planFile, JSON.stringify(plan, null, 2) + '\n', 0o640);
-      nativeEnv = { SHELL: paths.nativeShell, CLAUDE_CODE_SHELL: paths.nativeShell, KRIYA_NATIVE_PLAN: planFile };
-    }
+    // D13 + W2 (S2/S4): natively every start goes through the engine guard — fail closed when the OS guard is unusable
+    // (NativeGuardUnavailableError, unless KRIYA_NATIVE_GUARD=unguarded), the Claude Code process itself in its own
+    // 'engine' sandbox, and every Bash command in a stricter nested 'shell' sandbox (CLAUDE_CODE_SHELL).
+    const guard = engineGuard({
+      engine: 'claude',
+      name: this.name,
+      cwd: spec.cwd,
+      addDirs: spec.addDirs,
+      stateDir: this.dir,
+      engineDirs: this.configDir ? [this.configDir] : [],
+      bin: args[0],
+    });
+    let nativeEnv: Record<string, string> = guard.env;
     // X12: on Windows, supply Git Bash for Claude Code's shell when no guard shell already overrides CLAUDE_CODE_SHELL.
     if (process.platform === 'win32' && !nativeEnv.CLAUDE_CODE_SHELL) {
       const gitBash = detectWindowsBash();
@@ -430,14 +431,15 @@ export class Session {
     };
     const host = getSessionHost();
     if (host.kind === 'direct') {
+      const argv = guard.wrapArgv(args);
       await host.startDirect(this.tmuxName, {
-        file: args[0]!,
-        args: args.slice(1),
+        file: argv[0]!,
+        args: argv.slice(1),
         cwd: spec.cwd,
         env: sessionEnv,
       });
     } else {
-      const cmd = `${this.startPrefix()}${args.map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
+      const cmd = `${this.startPrefix()}${guard.wrapArgv(args).map(shQuote).join(' ')}; echo; echo '[claude exited; upa restarts it before the next turn]'; exec bash -l`;
       await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, path.join(this.dir, 'env'));
     }
     store.update(() => (rec.configHash = hash));

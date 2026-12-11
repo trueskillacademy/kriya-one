@@ -182,3 +182,13 @@ export function asSessionUser(cmd: string, args: string[], env: Record<string, s
     env: { ...env, PATH: SYSTEM_PATH },
   };
 }
+
+/**
+ * S16: config overrides for git the server runs in a worker's repository. Natively the server is the same OS user as
+ * the workers but runs outside their guard, so nothing a worker wrote into .git/ may execute here: hooks
+ * (core.hooksPath → the null device), core.fsmonitor, an external diff, a pager. Usage: git [...hardenedGitArgs(), ...].
+ */
+export function hardenedGitArgs(platform: NodeJS.Platform = process.platform): string[] {
+  const nul = platform === 'win32' ? 'NUL' : '/dev/null';
+  return ['-c', `core.hooksPath=${nul}`, '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'diff.external=', '-c', 'protocol.ext.allow=never', '-c', 'safe.directory=*'];
+}

@@ -31,7 +31,15 @@ export interface DirectLaunchSpec {
   onExit?: (code: number) => number | void | Promise<number | void>;
   /** Called for each complete stdout line in headless mode (e.g. Qwen linger guard). */
   onStdoutLine?: (line: string, proc: ChildProcess) => void;
+  /**
+   * W2 (S2/S3): wrap the engine argv in the native guard (engineguard.ts wrapArgv). A wrapped engine that is not
+   * installed exits 127 from the guard wrapper, mapped back to missingExitCode / missingMessage.
+   */
+  wrap?: (argv: string[]) => string[];
 }
+
+/** Exit code of bin/kriya-native-shell.mjs when the wrapped engine binary is not installed. */
+export const GUARD_EXIT_NOT_FOUND = 127;
 
 export interface SessionHost {
   readonly kind: SessionHostKind;
@@ -204,15 +212,16 @@ export class DirectSessionHost implements SessionHost {
 
     const baseEnv = { ...scrubbedEnv(), ...spec.env };
     const isWin = process.platform === 'win32';
-    let spawnFile = spec.file;
-    let spawnArgs = spec.args;
+    const wrapped = spec.wrap ? spec.wrap([spec.file, ...spec.args]) : null;
+    let spawnFile = wrapped ? wrapped[0]! : spec.file;
+    let spawnArgs = wrapped ? wrapped.slice(1) : spec.args;
     let spawnEnv: Record<string, string> = baseEnv;
 
-    if (isWin && /\.(cmd|bat)$/i.test(spec.file)) {
+    if (isWin && !wrapped && /\.(cmd|bat)$/i.test(spec.file)) {
       spawnFile = process.env.ComSpec || 'cmd.exe';
       spawnArgs = ['/d', '/s', '/c', `${quoteWinCmdArg(spec.file)} ${spec.args.map(quoteWinCmdArg).join(' ')}`.trim()];
     } else if (!isWin) {
-      const c = asSessionUser(spec.file, spec.args, baseEnv);
+      const c = asSessionUser(spawnFile, spawnArgs, baseEnv);
       spawnFile = c.file;
       spawnArgs = c.args;
       spawnEnv = c.env;
@@ -295,6 +304,14 @@ export class DirectSessionHost implements SessionHost {
       let rc = rawCode ?? (spawnError?.code === 'ENOENT' && spec.missingExitCode !== undefined ? spec.missingExitCode : 1);
       if (spawnError?.code === 'ENOENT' && spec.missingExitCode !== undefined) {
         rc = spec.missingExitCode;
+      }
+      if (wrapped && rc === GUARD_EXIT_NOT_FOUND && spec.missingExitCode !== undefined) {
+        rc = spec.missingExitCode;
+        if (spec.missingMessage && spec.stderrFile) {
+          try {
+            fs.appendFileSync(spec.stderrFile, `${spec.missingMessage}\n`, 'utf8');
+          } catch {}
+        }
       }
       entry.exitCode = rc;
 

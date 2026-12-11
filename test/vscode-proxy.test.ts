@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(CS, 'package.json'), JSON.stringify({ name: 'code-ser
 fs.writeFileSync(
   path.join(CS, 'out', 'node', 'entry.js'),
   `const http = require('http'), crypto = require('crypto');
-const args = process.argv.slice(2), bind = args[args.indexOf('--bind-addr') + 1], [host, port] = bind.split(':');
+const args = process.argv.slice(2), sockp = args.includes('--socket') ? args[args.indexOf('--socket') + 1] : null, bind = sockp ? '127.0.0.1:0' : args[args.indexOf('--bind-addr') + 1], [host, port] = bind.split(':');
 const s = http.createServer((q, r) => {
   r.setHeader('content-type', 'application/json');
   if (q.url === '/__env') return r.end(JSON.stringify({ args, key: process.env.KRIYA_VSCODE_KEY || null, api: process.env.KRIYA_VSCODE_API || null, gallery: process.env.EXTENSIONS_GALLERY || null }));
@@ -44,7 +44,7 @@ s.on('upgrade', (q, sock) => {
   sock.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\nX-Path: ' + q.url + '\\r\\nX-Cookie: ' + (q.headers.cookie || '-') + '\\r\\n\\r\\n');
   sock.on('data', (d) => sock.write(d));
 });
-s.listen(Number(port), host);
+if (sockp) s.listen(sockp); else s.listen(Number(port), host);
 `,
 );
 
@@ -167,7 +167,8 @@ describe('with it', () => {
     assert.equal(j.cookie, 'other=1', 'the sign-in cookie never reaches code-server');
     assert.match(r.headers.get('content-security-policy') ?? '', /connect-src 'self' data: blob: https:\/\/open-vsx\.org/);
     const env = (await (await get(`${CANVAS}/_c/${t}/tools/vscode/app/__env`)).json()) as any;
-    assert.equal(env.args[env.args.indexOf('--bind-addr') + 1].split(':')[0], '127.0.0.1');
+    // S10: code-server listens on a private unix socket behind start.mjs's token-checking proxy (no TCP --bind-addr).
+    assert.ok(env.args.includes('--socket') && !env.args.includes('--bind-addr'));
     for (const f of ['--auth', '--disable-telemetry', '--disable-update-check', '--disable-proxy']) assert.ok(env.args.includes(f), f);
     assert.equal(env.args[env.args.indexOf('--auth') + 1], 'none');
     assert.match(env.gallery, /open-vsx\.org/);

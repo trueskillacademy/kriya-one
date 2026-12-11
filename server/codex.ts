@@ -8,6 +8,7 @@ import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { engineGuard } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import { lockConfigDir } from './engineconf.ts';
@@ -139,6 +140,9 @@ export class CodexSession {
           // An open-source engine: its endpoint's key (never in config.toml).
           ...(this.engine ? { KRIYA_ENGINE_KEY: harnessEnv(this.engine, this.dir).KRIYA_ENGINE_KEY! } : {}),
         };
+        // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
+        const guard = engineGuard({ engine: 'codex', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: config.codexBin });
+        Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();
@@ -165,6 +169,7 @@ export class CodexSession {
                 fs.copyFileSync(authSrc, authDst);
               }
               await host.startDirect(this.tmuxName, {
+                wrap: guard.wrapArgv,
                 file: config.codexBin,
                 args: ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
                 cwd: spec.cwd,
@@ -187,6 +192,7 @@ export class CodexSession {
             }
           } else {
             await host.startDirect(this.tmuxName, {
+              wrap: guard.wrapArgv,
               file: config.codexBin,
               args: ['exec', '--json', '--skip-git-repo-check', ...(rec.threadId ? ['resume', rec.threadId] : []), '-'],
               cwd: spec.cwd,
@@ -201,7 +207,7 @@ export class CodexSession {
           }
         } else {
           const cmd = turnScript({ bin: config.codexBin, dir: this.dir, cwd: spec.cwd, authDir: config.codexAuthDir, threadId: rec.threadId ?? null, install: !config.codexBin.includes('/'), ownProvider: !!this.engine });
-          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
 

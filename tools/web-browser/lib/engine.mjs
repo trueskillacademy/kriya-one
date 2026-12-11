@@ -112,12 +112,63 @@ export function displayWanted(settings = {}, env = process.env, haveXvfb = true)
   return want === 'virtual' && !haveXvfb ? 'headless' : want;
 }
 
-/** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader). */
-export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null, platform = process.platform }) {
+const readText = (f) => {
+  try {
+    return fs.readFileSync(f, 'utf8').trim();
+  } catch {
+    return null;
+  }
+};
+const statOf = (f) => {
+  try {
+    return fs.statSync(f);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * S11: does Chromium run with --no-sandbox? Only where its own sandbox can't start or another one stands in; on a
+ * native desktop (macOS, Windows, Linux) the logged-in browser keeps Chromium's sandbox. Returns {noSandbox, reason}.
+ * - KRIYA_CHROMIUM_NO_SANDBOX=1 forces it off, =0 forces it on (the operator's call, whatever follows);
+ * - in a container (KRIYA_ONE_CONTAINER=1 outside KRIYA_RUNTIME=native, /.dockerenv, /run/.containerenv): no user
+ *   namespaces there; the container, its own user and the jail are the sandbox (as before);
+ * - as root on Linux: Chromium refuses to start sandboxed;
+ * - on Linux where the kernel refuses unprivileged user namespaces (unprivileged_userns_clone=0, or Ubuntu 23.10+'s
+ *   apparmor_restrict_unprivileged_userns=1) and no setuid chrome-sandbox helper is beside `exe` (CHROME_DEVEL_SANDBOX):
+ *   a sandboxed launch crashes ("No usable sandbox"), so it would be no browser at all; the reason says so, and
+ *   KRIYA_CHROMIUM_NO_SANDBOX=0 (with an AppArmor profile for the binary) keeps it on.
+ * `probe` (tests) replaces the file system checks: {exists(f), readText(f), stat(f)}.
+ */
+export function chromiumSandbox({ env = process.env, platform = process.platform, uid = typeof process.getuid === 'function' ? process.getuid() : -1, exe = null, probe = {} } = {}) {
+  const exists = probe.exists ?? fs.existsSync;
+  const read = probe.readText ?? readText;
+  const stat = probe.stat ?? statOf;
+  if (env.KRIYA_CHROMIUM_NO_SANDBOX === '1') return { noSandbox: true, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=1' };
+  if (env.KRIYA_CHROMIUM_NO_SANDBOX === '0') return { noSandbox: false, reason: 'KRIYA_CHROMIUM_NO_SANDBOX=0' };
+  const native = env.KRIYA_RUNTIME === 'native';
+  if (!native && env.KRIYA_ONE_CONTAINER === '1') return { noSandbox: true, reason: 'container (KRIYA_ONE_CONTAINER=1)' };
+  if (platform === 'linux' && (exists('/.dockerenv') || exists('/run/.containerenv'))) return { noSandbox: true, reason: 'container' };
+  if (platform === 'linux' && uid === 0) return { noSandbox: true, reason: 'running as root (Chromium refuses its sandbox)' };
+  if (platform === 'linux') {
+    const restricted = read('/proc/sys/kernel/unprivileged_userns_clone') === '0' || read('/proc/sys/kernel/apparmor_restrict_unprivileged_userns') === '1';
+    if (restricted) {
+      const helper = env.CHROME_DEVEL_SANDBOX || (exe ? `${String(exe).replace(/[/\\][^/\\]*$/, '')}/chrome-sandbox` : null);
+      const st = helper ? stat(helper) : null;
+      const setuid = !!st && st.uid === 0 && (st.mode & 0o4000) !== 0;
+      if (!setuid) return { noSandbox: true, reason: 'the kernel refuses unprivileged user namespaces and there is no setuid chrome-sandbox' };
+    }
+  }
+  return { noSandbox: false, reason: native ? 'native' : 'sandbox available' };
+}
+
+/** Chromium's command line. `display` = 'headless' | 'virtual'; `gpu` = use the GPU (else Chromium's default, SwiftShader).
+ *  `noSandbox`: chromiumSandbox() decides when not given (S11). */
+export function launchArgs({ profile, viewport = { width: 1280, height: 800 }, userAgent, display = 'headless', gpu = false, gpuMemMb = null, platform = process.platform, exe = null, noSandbox = chromiumSandbox({ platform, exe }).noSandbox }) {
   const args = [
     ...(display === 'headless' ? ['--headless=new'] : platform === 'win32' ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : ['--ozone-platform=x11', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']),
     // No debugging port (SEC1): lib/browserd.mjs drives it over fds 3/4, so no other local program can reach it.
-    '--no-sandbox', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
+    ...(noSandbox ? ['--no-sandbox'] : []), '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     `--window-size=${viewport.width},${viewport.height}`, '--force-device-scale-factor=1', '--no-first-run', '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled', `--user-agent=${userAgent}`, '--lang=en-US', '--disable-dev-shm-usage', '--hide-scrollbars',
     '--password-store=basic',

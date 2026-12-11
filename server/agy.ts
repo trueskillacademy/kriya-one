@@ -11,6 +11,7 @@ import { resolveBin } from './engineinstall.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { engineGuard } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -132,6 +133,9 @@ export class AgySession {
           // SEC1: the engine's commands go through its shell, the command jail.
           ...jailEnv(spec),
         };
+        // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
+        const guard = engineGuard({ engine: 'agy', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [this.home], bin: agyBin });
+        Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();
@@ -168,6 +172,7 @@ export class AgySession {
             '--print=',
           ];
           await host.startDirect(this.tmuxName, {
+            wrap: guard.wrapArgv,
             file: agyBin,
             args,
             cwd: spec.cwd,
@@ -186,7 +191,7 @@ export class AgySession {
           });
         } else {
           const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/') });
-          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
 

@@ -81,12 +81,16 @@ export function secretsCard() {
 
 /** SEC1: what the command jail says (server/jail.ts jailStatus): on (green), off on purpose or unavailable (red). */
 export function jailState(j) {
+  // S8: natively the Docker-era jail is a no-op; the badge reports the real OS guard instead.
+  const n = S.nativeSecurity;
+  if (n && n.native) return { state: n.guard.state, label: n.guard.label, tone: n.guard.tone, line: n.guard.reason };
   if (!j || !j.wanted) return { state: 'off', label: 'Command jail: off', tone: 'down', line: j?.reason ? `Off: ${j.reason}.` : 'Off.' };
   if (!j.on) return { state: 'unavailable', label: 'Command jail: unavailable', tone: 'down', line: `Unavailable: ${j.reason || 'this kernel can’t jail commands'}. Commands the assistant runs can read the engines’ sign-ins.` };
   return { state: 'on', label: j.network ? 'Command jail: on' : 'Command jail: on (network open)', tone: j.network ? 'ok' : 'warn', line: j.reason || `Landlock ABI ${j.abi}: sign-ins, Kriya’s state, keys and the browser profile hidden; settings, hooks and memory read-only; commands can reach any website.` };
 }
 
 export function jailCard() {
+  if (S.nativeSecurity && S.nativeSecurity.native) return nativeGuardCard(S.nativeSecurity);
   const s = jailState(S.jail);
   const f = filesState(S.jail?.files);
   return h(
@@ -113,5 +117,30 @@ function jailNetPart(n, state) {
     h('p', { 'data-jail-open': '' }, 'Commands can reach any website.'),
     h('p', { class: 'muted small' }, 'curl, git, npm, pip and the assistant’s workers can connect to any host and port. Nothing to set up. Kept out of reach: cloud metadata services, link-local addresses and Kriya’s own ports.'),
     state !== 'on' ? h('p', { class: 'muted small' }, 'Applies while the jail is on.') : null,
+  );
+}
+
+/** S8: native protection (server/nativesecurity.ts): the OS guard, engines, vault key, egress and tool apps — no Docker words. */
+export function nativeGuardCard(n) {
+  const g = n.guard;
+  const engineChip = (e) => chip(`${e.label}: ${e.process === 'guarded' ? 'guarded' : e.process === 'commands-only' ? 'commands guarded' : e.process === 'refused' ? 'not started' : 'unguarded'}`, e.process === 'guarded' ? 'ok' : e.process === 'commands-only' ? 'warn' : 'down', { dot: true });
+  return h(
+    'div',
+    { class: 'card', 'data-native-guard': g.state },
+    h('h2', {}, 'Protection'),
+    h('p', {}, h('span', { 'data-jail-badge': g.state }, chip(g.label, g.tone, { dot: true }))),
+    h('p', { class: 'muted small' }, g.reason),
+    g.state === 'unavailable' && g.hint ? h('p', { class: 'small', 'data-guard-fix': '' }, 'Fix: ', h('code', {}, g.hint)) : null,
+    g.state === 'unguarded' ? h('p', { class: 'small', 'data-guard-amber': '' }, 'Workers run without protection because KRIYA_NATIVE_GUARD=unguarded is set. Remove it and restart Kriya to turn protection back on.') : null,
+    h('p', { class: 'muted small' }, `Hidden from the assistant’s engines and commands: ${g.blockedPaths} key paths (SSH/GPG keys, cloud and git credentials, browser profiles, password stores, Kriya’s vault and state).${g.seccomp ? ' Dangerous system calls are filtered (seccomp).' : ''}`),
+    h('h3', {}, 'Engines'),
+    h('ul', { class: 'list', 'data-native-engines': '' }, n.engines.map((e) => h('li', { 'data-engine': e.id }, engineChip(e), h('span', { class: 'muted small' }, ` ${e.note}`)))),
+    h('h3', {}, 'Vault key'),
+    h('p', { 'data-vault-key': n.vaultKey.kind }, chip(n.vaultKey.osProtected ? 'In the OS keyring' : 'In a file', n.vaultKey.tone, { dot: true }), h('span', { class: 'muted small' }, ` ${n.vaultKey.note}`)),
+    h('h3', {}, 'Network for commands'),
+    h('p', { 'data-egress': n.egress.on ? 'on' : 'off' }, chip(n.egress.on ? 'Egress proxy: on' : 'Egress proxy: off', n.egress.tone, { dot: true }), h('span', { class: 'muted small' }, ` ${n.egress.note}`)),
+    h('h3', {}, 'Tool apps'),
+    h('p', { class: 'muted small', 'data-tool-token': '' }, n.toolApps.note),
+    n.limits.length ? h('div', { 'data-native-limits': '' }, h('h3', {}, 'Not covered'), h('ul', { class: 'muted small' }, n.limits.map((l) => h('li', {}, l)))) : null,
   );
 }

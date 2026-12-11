@@ -6,6 +6,9 @@
 #                          image's Node 24 (its own bundled node is left out of the image)
 #   KRIYA_VSCODE_DATA      its settings, state and extensions (default ~/.local/share/code-server: the home volume)
 set -euo pipefail
+# S10: with KRIYA_TOOL_TOKEN (the Kriya server always sets it) code-server goes on a private unix socket behind
+# start.mjs's token-checking front door on $PORT; never `--auth none` on a loopback port any local program can reach.
+if [ -n "${KRIYA_TOOL_TOKEN:-}" ]; then exec node "$(dirname "$0")/start.mjs"; fi
 root="${KRIYA_CODE_SERVER_DIR:-/opt/code-server}"
 data="${KRIYA_VSCODE_DATA:-$HOME/.local/share/code-server}"
 mkdir -p "$data/User" "$data/extensions"

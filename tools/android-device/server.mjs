@@ -16,6 +16,7 @@
 // phone through the agent's upa server (/api/phone-link/<id>/…) with the ticket the MCP server keeps in
 // state/phones/<id>.json; the launchpad relays them to the phone. No sound, no power, no snapshots for a real phone.
 // Standalone: PORT=8240 ANDROID_ADB=127.0.0.1:6520 node server.mjs, then open http://127.0.0.1:8240/.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -311,5 +312,33 @@ async function handle(req, res) {
   return sendFile(res, f);
 }
 
-http.createServer((req, res) => handle(req, res).catch((e) => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); }))
+// S10: every route answers the Kriya server's proxy only. The server starts this backend with KRIYA_TOOL_TOKEN and its
+// proxy (server/apps.ts) adds `X-Kriya-Tool-Token: <token>` to what it forwards; `Authorization: Bearer <token>` also
+// passes. No token set (standalone): open, as before. The same few lines as tools/web-browser/lib/toolauth.mjs (tools
+// are self-contained).
+const TOOL_TOKEN = String(process.env.KRIYA_TOOL_TOKEN ?? '');
+delete process.env.KRIYA_TOOL_TOKEN; // kept from what this backend starts (adb, scrcpy)
+const sameToken = (a) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(TOOL_TOKEN);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+function toolTokenOk(req) {
+  if (!TOOL_TOKEN) return true;
+  const h = req.headers['x-kriya-tool-token'];
+  if (typeof h === 'string' && sameToken(h)) return true;
+  const m = /^Bearer\s+(\S+)\s*$/i.exec(String(req.headers.authorization ?? ''));
+  return !!m && sameToken(m[1]);
+}
+const server = http.createServer((req, res) => {
+  if (!toolTokenOk(req)) return json(res, 401, { error: 'this tool app answers the Kriya server only' });
+  handle(req, res).catch((e) => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); });
+});
+// No WebSockets here: an upgrade without the token is a 401, any other is closed.
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => {});
+  if (toolTokenOk(req)) return void socket.destroy();
+  socket.end('HTTP/1.1 401 Unauthorized\r\ncontent-type: text/plain\r\ncontent-length: 0\r\nconnection: close\r\n\r\n', () => socket.destroy());
+});
+server
   .listen(Number(process.env.PORT) || 8240, process.env.ANDROID_APP_BIND || '127.0.0.1', () => log(`android-device app on :${process.env.PORT || 8240}`));

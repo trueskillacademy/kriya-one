@@ -11,6 +11,7 @@ import { lockConfigDir } from './engineconf.ts';
 import { jailEnv } from './jail.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { engineGuard } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -131,6 +132,9 @@ export class OpenCodeSession {
           ...jailEnv(spec),
           ...w.env,
         };
+        // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
+        const guard = engineGuard({ engine: 'opencode', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: config.opencodeBin });
+        Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();
@@ -138,6 +142,7 @@ export class OpenCodeSession {
         const host = getSessionHost();
         if (host.kind === 'direct') {
           await host.startDirect(this.tmuxName, {
+            wrap: guard.wrapArgv,
             file: config.opencodeBin,
             args: [...runArgs({ modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning }), '--', prompt],
             cwd: spec.cwd,
@@ -150,7 +155,7 @@ export class OpenCodeSession {
           });
         } else {
           const cmd = turnScript({ bin: config.opencodeBin, dir: this.dir, cwd: spec.cwd, modelId: w.model, sessionId: rec.threadId ?? null, reasoning: w.reasoning });
-          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
 

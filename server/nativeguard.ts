@@ -29,6 +29,11 @@ export type NativeGuardBackendId = 'bwrap' | 'seatbelt' | 'appcontainer' | 'none
 export type BwrapProbeState = 'usable' | 'blocked' | 'missing' | 'unsupported';
 export type SeatbeltProbeState = 'usable' | 'blocked' | 'missing' | 'unsupported';
 export type NativeGuardMode = 'guard' | 'unguarded';
+/**
+ * S2: 'shell' guards one command shell (strictest, env scrubbed); 'engine' wraps a whole engine process (its
+ * auth/config allowed, its MCP token kept); 'app' a Kriya tool-app backend (shell filesystem rules, its env kept).
+ */
+export type NativeGuardRole = 'shell' | 'engine' | 'app';
 
 export interface NativeGuardCapabilities {
   platform: NativeGuardPlatform;
@@ -41,6 +46,10 @@ export interface NativeGuardCapabilities {
   systemdScope: boolean;
   jobObject?: boolean;
   restrictedToken?: boolean;
+  /** S7 (Windows): the strongest isolation kriya-win-guard can start (appcontainer | lowil | restricted | none). */
+  winIsolation?: string;
+  /** S7 (Windows): same-user file reads of non-granted files are actually denied (AppContainer only). */
+  fileIsolation?: boolean;
   reason: string;
   hint: string;
   blockedPaths: string[];
@@ -61,6 +70,20 @@ export interface NativeGuardPolicy {
   seccomp?: boolean;
   /** Wrap in systemd-run --user --scope when available on Linux. Default: true. */
   useScope?: boolean;
+  /** S2: what is guarded (default 'shell'). */
+  role?: NativeGuardRole;
+  /** S5: macOS only — let the sandbox reach securityd (an engine whose own sign-in is in the Keychain). Never for shells. */
+  keychain?: boolean;
+  /** S15: process-count cap applied with RLIMIT_NPROC inside the guard (0: platform default). */
+  nproc?: number;
+  /** S13: env names guarded commands may keep although they look like secrets (Settings → Secrets → "Commands may use this"). */
+  passEnv?: string[];
+  /** S13: env names that are always removed from guarded commands (the user's secrets by name). */
+  scrubEnv?: string[];
+  /** S16: the worker folder itself is read-only (the master's folder: CLAUDE.md, memory/); rw subfolders come via rw. */
+  cwdReadOnly?: boolean;
+  /** S2: an engine plan's own sign-in files/folders, taken off the blocked list for that engine only (role 'engine'). */
+  allowSecrets?: string[];
 }
 
 export interface NativeGuardJob {
@@ -90,6 +113,21 @@ export interface NativeGuardPlan {
   seccomp: boolean;
   useScope: boolean;
   scopeUnit?: string;
+  /** S16: the worker folder is read-only (master). */
+  cwdReadOnly?: boolean;
+  /** S7: the strongest kriya-win-guard isolation probed when the plan was made (Windows). */
+  winIsolation?: string;
+  /** S2: 'shell' (default) or 'engine'. */
+  role?: NativeGuardRole;
+  /** S5: macOS Seatbelt may reach securityd (engine plans that need their Keychain sign-in only). */
+  keychain?: boolean;
+  /** S15: RLIMIT_NPROC soft cap applied inside the guard (0: none). */
+  nproc?: number;
+  /** S14: per-worker writable cache root (inside tmpDir). */
+  cacheDir?: string;
+  /** S13: env names kept / always removed for guarded commands. */
+  passEnv?: string[];
+  scrubEnv?: string[];
 }
 
 export interface NativeGuardCommand {
@@ -508,9 +546,18 @@ const SECCOMP_TABLE: Record<string, { arch: number; ioctl: number; denied: numbe
  * denies wrong-arch calls, x32 syscalls (x64), mount/pivot_root/open_by_handle_at/keyring/io_uring syscalls, and
  * terminal-injection ioctls (TIOCSTI / TIOCLINUX). Returns null on unsupported CPU architectures.
  */
-export function buildSeccompFilter(arch: string = process.arch): Buffer | null {
-  const t = SECCOMP_TABLE[arch];
-  if (!t) return null;
+/** Mount-family syscalls (mount, umount2, pivot_root, mount_setattr, open_tree..fspick): same numbers on both arches' tables. */
+const MOUNT_FAMILY: Record<string, number[]> = { arm64: [40, 39, 41, 442, 428, 429, 430, 431, 432], x64: [165, 166, 155, 442, 428, 429, 430, 431, 432] };
+
+/**
+ * profile 'shell' (default): the full deny list. profile 'engine' (S2: a whole engine process): the mount family stays
+ * allowed so the engine's own guarded shell can build its nested bwrap sandbox inside it (mount works only inside that
+ * new user namespace); keyring, open_by_handle_at, io_uring and terminal injection stay denied.
+ */
+export function buildSeccompFilter(arch: string = process.arch, profile: NativeGuardRole = 'shell'): Buffer | null {
+  const base = SECCOMP_TABLE[arch];
+  if (!base) return null;
+  const t = profile === 'engine' ? { ...base, denied: base.denied.filter((n) => !MOUNT_FAMILY[arch]!.includes(n)) } : base;
   const insns: SockFilter[] = [];
   const stmt = (code: number, k: number) => insns.push({ code, jt: 0, jf: 0, k });
   const jeq = (k: number, jt: number, jf: number) => insns.push({ code: BPF_JMP | BPF_JEQ | BPF_K, jt, jf, k });
@@ -673,6 +720,9 @@ export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: num
   const ro = liveAllowed(plan.ro, plan.blocked);
   const rw = liveAllowed(plan.rw, plan.blocked);
   const args: string[] = ['--die-with-parent', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try'];
+  // S12: a guarded shell gets its own session (setsid): no controlling terminal to inject keystrokes into (TIOCSTI on
+  // kernels < 6.2), even when seccomp is not applied. An engine keeps the pane's terminal (its TUI needs SIGWINCH).
+  if ((plan.role ?? 'shell') !== 'engine') args.push('--new-session');
 
   for (const p of ro) {
     if (p === '/dev' || p.startsWith('/proc') || within(p, plan.home)) continue;
@@ -736,9 +786,138 @@ export function bwrapArgs(plan: NativeGuardPlan, argv: string[], seccompFd?: num
   args.push('--remount-ro', plan.home);
 
   args.push('--chdir', plan.cwd, '--setenv', 'TMPDIR', plan.tmpDir, '--setenv', 'TMP', plan.tmpDir, '--setenv', 'KRIYA_NATIVE_GUARD', 'bwrap');
+  // S14: caches go to the worker's own writable folder ($HOME stays read-only).
+  for (const [k, v] of Object.entries(cacheEnv(plan))) args.push('--setenv', k, v);
   if (seccompFd !== undefined) args.push('--seccomp', String(seccompFd));
   args.push('--', ...argv);
   return args;
+}
+
+// ---------------------------------------------------------------- S13/S14/S15/S6: what a guarded process gets
+
+/** S14: toolchains installed in the user's home, made visible read-only to guarded commands. */
+export const HOME_TOOLCHAINS = ['~/.nvm', '~/.volta', '~/.bun', '~/.deno', '~/.cargo/bin', '~/.rustup', '~/.local/bin', '~/.local/share/pnpm', '~/go/bin', '~/.pyenv', '~/.sdkman', '~/.npm-global'];
+
+/** S14: per-worker writable caches under its own tmp folder (npm, pip, go, yarn, pnpm, XDG). */
+export function cacheEnv(plan: Pick<NativeGuardPlan, 'tmpDir' | 'cacheDir' | 'platform'>): Record<string, string> {
+  const pm = plan.platform === 'win32' ? path.win32 : path;
+  const c = plan.cacheDir || pm.join(plan.tmpDir, '.cache');
+  return {
+    XDG_CACHE_HOME: c,
+    npm_config_cache: pm.join(c, 'npm'),
+    PIP_CACHE_DIR: pm.join(c, 'pip'),
+    GOCACHE: pm.join(c, 'go-build'),
+    GOMODCACHE: pm.join(c, 'go-mod'),
+    YARN_CACHE_FOLDER: pm.join(c, 'yarn'),
+    npm_config_store_dir: pm.join(c, 'pnpm-store'),
+    CARGO_TARGET_DIR: pm.join(c, 'cargo-target'),
+    PYTHONPYCACHEPREFIX: pm.join(c, 'pycache'),
+  };
+}
+
+/** S13: env names never passed to a guarded shell (Kriya's own tokens, platform and engine credentials). */
+export const GUARD_SCRUB_ALWAYS = [
+  'UPA_TOKEN',
+  'KRIYA_TOOL_TOKEN',
+  'KRIYA_ENGINE_KEY',
+  'UPA_PASSWORD',
+  'UPA_SSO_KEY',
+  'UPA_LAUNCHPAD_TOKEN',
+  'UPA_INBOUND_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_API_KEY',
+  'CODEX_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_API_KEY',
+  'KRIYA_ONE_VAULT_KEY_FILE',
+  'KRIYA_HOST_CLAUDE_TOKEN_FILE',
+];
+const RE_SECRETISH = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH_KEY|ACCESS_KEY|SESSION_KEY)/i;
+const SECRETISH_EXEMPT = new Set(['KRIYA_NATIVE_PLAN', 'KRIYA_NATIVE_GUARD', 'SSH_AUTH_SOCK', 'GPG_AGENT_INFO', 'GIT_ASKPASS', 'SSH_ASKPASS']);
+
+/**
+ * S13: the environment a guarded shell's commands get: Kriya's tokens, engine credentials, the user's secrets (by
+ * name, plan.scrubEnv) and anything named like a secret are removed, except the names the user let commands use
+ * (plan.passEnv). Kriya's own panel token never passes, whatever is allowed.
+ */
+export function scrubGuardedEnv(env: Record<string, string | undefined>, plan: Pick<NativeGuardPlan, 'passEnv' | 'scrubEnv'>): Record<string, string> {
+  const pass = new Set((plan.passEnv ?? []).filter((n) => !['UPA_TOKEN', 'KRIYA_TOOL_TOKEN', 'KRIYA_ENGINE_KEY'].includes(n)));
+  const always = new Set([...GUARD_SCRUB_ALWAYS, ...(plan.scrubEnv ?? [])]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    if (pass.has(k)) {
+      out[k] = v;
+      continue;
+    }
+    if (always.has(k) || GUARD_SCRUB_ALWAYS.includes(k)) continue;
+    if (RE_SECRETISH.test(k) && !SECRETISH_EXEMPT.has(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** S6: egress proxy env for a guarded process (loopback stays direct; the proxy refuses metadata / LAN / off-list). */
+export function proxyEnv(url: string | undefined = process.env.KRIYA_EGRESS_PROXY_URL): Record<string, string> {
+  if (!url) return {};
+  const noProxy = 'localhost,127.0.0.1,::1';
+  return { HTTP_PROXY: url, HTTPS_PROXY: url, ALL_PROXY: url, http_proxy: url, https_proxy: url, all_proxy: url, NO_PROXY: noProxy, no_proxy: noProxy, KRIYA_EGRESS_PROXY_URL: url };
+}
+
+/**
+ * The full env for a guarded process: S13 scrub (shells only — an engine needs its own MCP token and endpoint key),
+ * S14 caches, S6 proxy, and the guard's TMPDIR.
+ */
+export function guardedEnv(env: Record<string, string | undefined>, plan: NativeGuardPlan, proxyUrl: string | undefined = process.env.KRIYA_EGRESS_PROXY_URL): Record<string, string> {
+  const role = plan.role ?? 'shell';
+  const base: Record<string, string> = role === 'shell' ? scrubGuardedEnv(env, plan) : Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined));
+  // An engine keeps the cache/config dirs its harness chose (e.g. OpenCode's XDG dirs); a shell always gets its own.
+  const merged = role === 'engine' ? { ...cacheEnv(plan), ...base } : { ...base, ...cacheEnv(plan) };
+  // An AppContainer shell can't reach the loopback proxy (its internetClient capability already keeps it off the LAN).
+  const proxy = plan.platform === 'win32' && role === 'shell' ? {} : proxyEnv(proxyUrl);
+  return { ...merged, ...proxy, TMPDIR: plan.tmpDir, TMP: plan.tmpDir, ...(plan.platform === 'win32' ? { TEMP: plan.tmpDir } : {}) };
+}
+
+/** S15: default process cap inside the guard. Linux counts per user namespace (bwrap's own), macOS per user. */
+export function defaultNproc(platform: NativeGuardPlatform, env: NodeJS.ProcessEnv = process.env, tasksMax = DEFAULT_TASKS_MAX): number {
+  const raw = (env.KRIYA_NATIVE_NPROC ?? '').trim();
+  const n = Number(raw);
+  if (raw && Number.isInteger(n) && n >= 0 && n <= MAX_TASKS_MAX) return n;
+  if (platform === 'linux') return tasksMax;
+  if (platform === 'darwin') return 512; // headroom over the user's current processes (nprocLimitFor)
+  return 0; // Windows: the Job Object caps active processes (--max-procs)
+}
+
+/**
+ * S15: the RLIMIT_NPROC soft cap to apply. Linux: bwrap's user namespace counts only the sandbox's processes, so the
+ * cap is absolute. macOS counts every process of the user, so the cap is the user's current count + headroom.
+ */
+export function nprocLimitFor(plan: Pick<NativeGuardPlan, 'platform' | 'nproc'>, currentUserProcs?: number): number {
+  const n = plan.nproc ?? 0;
+  if (!n) return 0;
+  if (plan.platform === 'darwin') return (currentUserProcs ?? countUserProcs()) + n;
+  return n;
+}
+
+function countUserProcs(): number {
+  try {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : -1;
+    if (uid < 0) return 0;
+    const r = spawnSync('/bin/ps', ['-U', String(uid), '-o', 'pid='], { encoding: 'utf8', timeout: 3000 });
+    return r.status === 0 ? r.stdout.split('\n').filter((l) => l.trim()).length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** S15: run argv under a process-count cap (POSIX sh `ulimit -u`; falls back to the hard limit, never fails the run). */
+export function nprocWrap(argv: string[], limit: number): string[] {
+  if (!limit || limit < 1 || process.platform === 'win32') return argv;
+  const n = Math.floor(limit);
+  // bash/zsh spell RLIMIT_NPROC `-u`, dash (Debian/Ubuntu /bin/sh) `-p`.
+  return ['/bin/sh', '-c', `ulimit -S -u ${n} 2>/dev/null || ulimit -S -p ${n} 2>/dev/null || ulimit -S -u "$(ulimit -H -u)" 2>/dev/null; exec "$@"`, 'kriya-nproc', ...argv];
 }
 
 // ---------------------------------------------------------------- plan resolution
@@ -787,11 +966,13 @@ export function resolveNativeGuardPlan(
   const homeDir = win ? pm.normalize(homeRaw.replace(/\//g, '\\')) : path.resolve(homeRaw);
   const mode: NativeGuardMode = policy.mode ?? (env.KRIYA_NATIVE_GUARD === 'unguarded' ? 'unguarded' : 'guard');
   const ownBlocked = (policy.blocked ?? []).map((p) => expandHome(p, homeDir, platform)).filter(Boolean);
+  // S2: an engine may read its own sign-in (e.g. ~/.claude/.credentials.json for Claude Code); nothing else is unblocked.
+  const unblock = policy.role === 'engine' ? (policy.allowSecrets ?? []).map((p) => expandHome(p, homeDir, platform)).filter(Boolean) : [];
   const blocked = dedupeSorted([
     ...alwaysBlockedPaths(env, platform, agentHome),
     ...ownBlocked,
     ...(win && process.platform !== 'win32' ? [] : ownBlocked.map((p) => realPathSafe(p))),
-  ]);
+  ]).filter((b) => !unblock.some((u) => within(b, u)));
 
   const links: Record<string, string> = {};
   const addLink = (p: string, r: string) => {
@@ -809,8 +990,8 @@ export function resolveNativeGuardPlan(
   addLink(cwdRaw, cwdReal);
 
   const tmpDir = normAbs(job.tmpDir || pm.join(agentHome, 'state', 'native-tmp', job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
-  const rw: string[] = [cwdReal, tmpDir];
-  const ro: string[] = [...systemRoPaths(platform)];
+  const rw: string[] = policy.cwdReadOnly ? [tmpDir] : [cwdReal, tmpDir];
+  const ro: string[] = [...systemRoPaths(platform), ...(policy.cwdReadOnly ? [cwdReal] : [])];
 
   for (const p of (policy.rw ?? []).map((x) => expandHome(x, homeDir, platform)).filter(Boolean)) {
     const r = resolveReal(p);
@@ -837,8 +1018,22 @@ export function resolveNativeGuardPlan(
     }
   }
 
-  const runtimeRw = dedupeSorted((job.runtimeRw ?? []).map((p) => resolveReal(normAbs(p))));
+  // S14: toolchains in the user's home stay usable (read-only) so guarded builds find node/cargo/go/pyenv.
+  if (!win) {
+    for (const t of HOME_TOOLCHAINS) {
+      const p = expandHome(t, homeDir, platform);
+      if (!p || !fs.existsSync(p)) continue;
+      const r = resolveReal(p);
+      if (isBlockedPath(p, blocked) || isBlockedPath(r, blocked)) continue;
+      addLink(p, r);
+      ro.push(r);
+    }
+  }
+
+  // The worker's own tmp folder sits under state/ (blocked): bound explicitly so TMPDIR and the S14 caches exist.
+  const runtimeRw = dedupeSorted([...(job.runtimeRw ?? []), tmpDir].map((p) => resolveReal(normAbs(p))));
   const limits = resolveNativeLimits(policy.limits, env);
+  const role: NativeGuardRole = policy.role ?? 'shell';
   const useScope = platform === 'linux' && policy.useScope !== false && probeSystemdScope(env);
   const backend: NativeGuardBackendId = platform === 'linux' ? 'bwrap' : platform === 'darwin' ? 'seatbelt' : platform === 'win32' ? 'appcontainer' : 'none';
 
@@ -860,7 +1055,47 @@ export function resolveNativeGuardPlan(
     seccomp: platform === 'linux' && policy.seccomp !== false && buildSeccompFilter() !== null,
     useScope,
     ...(useScope ? { scopeUnit: scopeUnitName(job.id) } : {}),
+    role,
+    // S5: only an engine plan that asks for it (its own Keychain sign-in) may reach securityd; never a shell.
+    keychain: role === 'engine' && policy.keychain === true,
+    nproc: policy.nproc ?? defaultNproc(platform, env, limits.tasksMax),
+    cacheDir: pm.join(tmpDir, '.cache'),
+    passEnv: [...new Set(policy.passEnv ?? [])],
+    scrubEnv: [...new Set(policy.scrubEnv ?? [])],
+    ...(policy.cwdReadOnly ? { cwdReadOnly: true } : {}),
+    ...(platform === 'win32' && process.platform === 'win32' ? { winIsolation: nativeGuardStatus(false, env).winIsolation } : {}),
   };
+}
+
+/** Create the worker's tmp and cache folders (0700) before a guarded start. */
+export function ensurePlanDirs(plan: Pick<NativeGuardPlan, 'tmpDir' | 'cacheDir'>): void {
+  fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+  if (plan.cacheDir) fs.mkdirSync(plan.cacheDir, { recursive: true, mode: 0o700 });
+}
+
+/** S4: thrown when a guarded run is wanted but the OS guard cannot run (never a silent unguarded fallback). */
+export class NativeGuardUnavailableError extends Error {
+  readonly hint: string;
+  constructor(caps: Pick<NativeGuardCapabilities, 'reason' | 'hint'>) {
+    super(
+      `Kriya's native guard is unavailable (${caps.reason}), so workers are not started unprotected. ` +
+        `${caps.hint ? `Fix: ${caps.hint} ` : ''}` +
+        'To run without protection anyway, set KRIYA_NATIVE_GUARD=unguarded (Settings → Security shows it in amber).',
+    );
+    this.name = 'NativeGuardUnavailableError';
+    this.hint = caps.hint;
+  }
+}
+
+/**
+ * S4: fail closed. 'guard' when the OS guard is usable, 'unguarded' only on the explicit KRIYA_NATIVE_GUARD=unguarded
+ * opt-in; otherwise throws NativeGuardUnavailableError with the exact fix.
+ */
+export function requireNativeGuard(env: NodeJS.ProcessEnv = process.env, caps?: NativeGuardCapabilities): NativeGuardMode {
+  if (env.KRIYA_NATIVE_GUARD === 'unguarded') return 'unguarded';
+  const c = caps ?? nativeGuardStatus(false, env);
+  if (!c.available) throw new NativeGuardUnavailableError(c);
+  return 'guard';
 }
 
 // ---------------------------------------------------------------- platform backend registry
@@ -918,14 +1153,9 @@ const linuxBwrapBackend: NativeGuardBackend = {
   buildCommand(plan, argv, env, seccompFd): NativeGuardCommand {
     const bw = bwrapBin(env);
     if (!bw) throw new Error('bwrap is not installed on PATH');
-    const seccompBuf = plan.seccomp ? buildSeccompFilter() ?? undefined : undefined;
-    const bwArgs = bwrapArgs(plan, argv, seccompBuf && seccompFd !== undefined ? seccompFd : undefined);
-    const childEnv: Record<string, string> = {
-      ...env,
-      TMPDIR: plan.tmpDir,
-      TMP: plan.tmpDir,
-      KRIYA_NATIVE_GUARD: 'bwrap',
-    };
+    const seccompBuf = plan.seccomp ? buildSeccompFilter(process.arch, plan.role ?? 'shell') ?? undefined : undefined;
+    const bwArgs = bwrapArgs(plan, nprocWrap(argv, nprocLimitFor(plan)), seccompBuf && seccompFd !== undefined ? seccompFd : undefined);
+    const childEnv: Record<string, string> = { ...guardedEnv(env, plan), KRIYA_NATIVE_GUARD: 'bwrap' };
     if (plan.useScope && plan.scopeUnit) {
       const sd = systemdRunBin(env);
       if (sd) {
@@ -995,14 +1225,17 @@ function darwinCanonicalVariants(p: string): string[] {
   return out;
 }
 
-const SEATBELT_MACH_SERVICES = [
+// S5: no com.apple.SecurityServer / com.apple.securityd.xpc here — securityd is the Keychain's door: a guarded shell
+// that reaches it can read items made by the `security` CLI (Claude Code's sign-in, Kriya's vault key) without a
+// prompt. TLS keeps working: certificate trust is trustd (com.apple.trustd.agent), not securityd.
+export const SEATBELT_MACH_SERVICES = [
   'com.apple.system.opendirectoryd.libinfo',
   'com.apple.system.notification_center',
   'com.apple.logd',
   'com.apple.system.logger',
   'com.apple.coreservices.launchservicesd',
-  'com.apple.SecurityServer',
   'com.apple.trustd.agent',
+  'com.apple.trustd',
   'com.apple.ocspd',
   'com.apple.cfprefsd.daemon',
   'com.apple.cfprefsd.agent',
@@ -1013,6 +1246,11 @@ const SEATBELT_MACH_SERVICES = [
   'com.apple.mDNSResponder',
   'com.apple.system.DirectoryService.libinfo_v1',
 ];
+
+/** S5: the Keychain's mach services: only for an engine plan whose own sign-in lives in the Keychain (plan.keychain). */
+export const SEATBELT_KEYCHAIN_SERVICES = ['com.apple.SecurityServer', 'com.apple.securityd.xpc'];
+/** S5: Keychain CLIs a guarded shell may never run. */
+export const SEATBELT_DENIED_EXEC = ['/usr/bin/security'];
 
 /**
  * Generate a macOS Seatbelt SBPL `(version 1)` profile enforcing:
@@ -1026,6 +1264,7 @@ const SEATBELT_MACH_SERVICES = [
  */
 export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfileOptions): string {
   const isPlan = 'platform' in planOrOpts && 'backend' in planOrOpts;
+  const keychain = isPlan && planOrOpts.keychain === true && planOrOpts.role === 'engine';
   const env = isPlan ? process.env : (planOrOpts.env ?? process.env);
   const homeDir = path.resolve(planOrOpts.home || env.HOME || os.homedir());
   const agentHome = isPlan ? paths.home : (planOrOpts.agentHome ?? paths.home);
@@ -1060,8 +1299,9 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   ]);
   const rwGeneral = rwRaw.filter((p) => !tmpDir || !tmpVariants.has(path.resolve(p)));
   const roAllowed = dedupeSorted(liveAllowed(roRaw, blocked).flatMap(darwinCanonicalVariants));
+  const cwdRo = isPlan && planOrOpts.cwdReadOnly === true;
   const rwAllowed = dedupeSorted(
-    liveAllowed([cwdReal, ...rwGeneral], blocked).flatMap(darwinCanonicalVariants),
+    liveAllowed([...(cwdRo ? [] : [cwdReal]), ...rwGeneral.filter((p) => !cwdRo || realPathSafe(path.resolve(p)) !== cwdReal)], blocked).flatMap(darwinCanonicalVariants),
   );
   const runtimeRoAllowed = dedupeSorted(liveAllowed(runtimeRoRaw, blocked).flatMap(darwinCanonicalVariants));
   const runtimeRwAllowed = dedupeSorted(
@@ -1079,7 +1319,9 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
     '(allow file-read-metadata)',
     '(allow pseudo-tty)',
     '(allow ipc-posix-sem ipc-posix-shm)',
-    `(allow mach-lookup (global-name ${SEATBELT_MACH_SERVICES.map(sbplQuote).join(' ')}))`,
+    `(allow mach-lookup (global-name ${[...SEATBELT_MACH_SERVICES, ...(keychain ? SEATBELT_KEYCHAIN_SERVICES : [])].map(sbplQuote).join(' ')}))`,
+    // S5: explicit, last-match-wins denies for the Keychain's doors (unless this is a Keychain-signed-in engine).
+    ...(keychain ? [] : [`(deny mach-lookup (global-name ${SEATBELT_KEYCHAIN_SERVICES.map(sbplQuote).join(' ')}))`, `(deny process-exec (literal ${SEATBELT_DENIED_EXEC.map(sbplQuote).join(') (literal ')}))`]),
     '(allow file-read* (literal "/") (literal "/private") (literal "/var") (literal "/tmp") (literal "/private/tmp") (literal "/Users") (literal "/Applications"))',
     '(allow file-read* file-write-data file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))',
     '(allow file-read* (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/autofs_nowait"))',
@@ -1242,10 +1484,10 @@ const darwinSeatbeltBackend: NativeGuardBackend = {
     const profile = buildSeatbeltProfile(plan);
     const inline = env.KRIYA_NATIVE_SEATBELT_INLINE === '1';
     const profilePath = inline ? undefined : writeSeatbeltProfileFile(profile);
-    const args = seatbeltArgs(plan, argv, { inline, profilePath, profile });
+    const args = seatbeltArgs(plan, nprocWrap(argv, nprocLimitFor(plan)), { inline, profilePath, profile });
     const resolvedTmpDir = plan.tmpDir ? realPathSafe(path.resolve(plan.tmpDir)) : plan.tmpDir;
     const childEnv: Record<string, string> = {
-      ...env,
+      ...guardedEnv(env, plan),
       TMPDIR: resolvedTmpDir,
       TMP: resolvedTmpDir,
       KRIYA_NATIVE_GUARD: 'seatbelt',
@@ -1272,6 +1514,9 @@ export interface WinGuardProbeResult {
   killOnJobClose: boolean;
   jobMemoryLimit: boolean;
   restrictedToken: boolean;
+  appContainer?: boolean;
+  isolation?: string;
+  fileIsolation?: boolean;
   detail: string;
 }
 
@@ -1339,7 +1584,7 @@ export function probeWinGuard(
       detail: 'cannot execute Windows helper binary on non-Windows host',
     };
   }
-  const r = spawnSync(bin, ['--probe'], { encoding: 'utf8', timeout: 5000, env });
+  const r = spawnSync(bin, ['--probe', '--isolation', 'appcontainer'], { encoding: 'utf8', timeout: 15000, env });
   if (r.status === 0 && !r.error) {
     try {
       const parsed = JSON.parse((r.stdout || '').trim()) as {
@@ -1348,9 +1593,14 @@ export function probeWinGuard(
         killOnJobClose?: boolean;
         jobMemoryLimit?: boolean;
         restrictedToken?: boolean;
+        appContainer?: boolean;
+        isolation?: string;
+        fileIsolation?: boolean;
         reason?: string;
       };
-      if (parsed.ok && parsed.jobObject && parsed.killOnJobClose) {
+      // S7: usable when the Job Object works and SOME isolation can start; the label below says which (honestly).
+      const isolation = parsed.isolation || (parsed.restrictedToken ? 'restricted' : 'none');
+      if (parsed.jobObject && parsed.killOnJobClose && isolation !== 'none') {
         return {
           state: 'usable',
           bin,
@@ -1358,7 +1608,10 @@ export function probeWinGuard(
           killOnJobClose: Boolean(parsed.killOnJobClose),
           jobMemoryLimit: Boolean(parsed.jobMemoryLimit),
           restrictedToken: Boolean(parsed.restrictedToken),
-          detail: '',
+          appContainer: Boolean(parsed.appContainer),
+          isolation,
+          fileIsolation: Boolean(parsed.fileIsolation),
+          detail: parsed.ok ? '' : parsed.reason || '',
         };
       }
       return {
@@ -1395,8 +1648,18 @@ export function probeWinGuard(
 }
 
 /** Build deterministic CLI arguments for kriya-win-guard.exe from a resolved NativeGuardPlan. */
-export function winGuardArgs(plan: NativeGuardPlan, argv: string[], planFile?: string): string[] {
-  const args: string[] = [];
+export function winGuardIsolation(plan: Pick<NativeGuardPlan, 'role' | 'winIsolation'>, env: NodeJS.ProcessEnv = process.env, caps?: Pick<NativeGuardCapabilities, 'winIsolation'>): string {
+  // An engine / app backend must reach loopback (the panel API, the Kriya proxy), which an AppContainer can't: they
+  // run under the restricted token + Job Object. A shell gets the strongest isolation the probe found.
+  if ((plan.role ?? 'shell') !== 'shell') return 'restricted';
+  const forced = (env.KRIYA_WIN_ISOLATION || '').trim();
+  if (forced === 'appcontainer' || forced === 'lowil' || forced === 'restricted') return forced;
+  const best = caps?.winIsolation || plan.winIsolation;
+  return best === 'appcontainer' || best === 'lowil' || best === 'restricted' ? best : 'appcontainer';
+}
+
+export function winGuardArgs(plan: NativeGuardPlan, argv: string[], planFile?: string, isolation: string = winGuardIsolation(plan)): string[] {
+  const args: string[] = ['--isolation', isolation];
   if (planFile) {
     args.push('--plan', planFile);
   } else {
@@ -1428,9 +1691,12 @@ const win32NativeGuardBackend: NativeGuardBackend = {
         systemdScope: false,
         jobObject: p.jobObject,
         restrictedToken: p.restrictedToken,
-        reason: p.restrictedToken
-          ? 'Windows Job Object (KILL_ON_JOB_CLOSE) + Restricted Token + path guard ready'
-          : 'Windows Job Object (KILL_ON_JOB_CLOSE) + path guard ready (standard token)',
+        winIsolation: p.isolation,
+        fileIsolation: !!p.fileIsolation,
+        // S7: honest — only an AppContainer stops same-user file reads; anything else is process limits only.
+        reason: p.fileIsolation
+          ? 'Windows AppContainer (file isolation) + Job Object (KILL_ON_JOB_CLOSE) ready'
+          : `Windows Job Object + ${p.isolation === 'lowil' ? 'Low Integrity token' : 'restricted token'}: process limits only — same-user file reads are NOT blocked${p.detail ? ` (AppContainer: ${p.detail})` : ''}`,
         hint: '',
         blockedPaths,
       };
@@ -1485,14 +1751,8 @@ const win32NativeGuardBackend: NativeGuardBackend = {
   buildCommand(plan, argv, env): NativeGuardCommand {
     const bin = winGuardBin(env);
     if (!bin) throw new Error('kriya-win-guard.exe is not installed (set KRIYA_WIN_GUARD_BIN or bundle bin/kriya-win-guard.exe)');
-    const args = winGuardArgs(plan, argv);
-    const childEnv: Record<string, string> = {
-      ...env,
-      TMPDIR: plan.tmpDir,
-      TMP: plan.tmpDir,
-      TEMP: plan.tmpDir,
-      KRIYA_NATIVE_GUARD: 'appcontainer',
-    };
+    const args = winGuardArgs(plan, argv, undefined, winGuardIsolation(plan, process.env, nativeGuardStatus()));
+    const childEnv: Record<string, string> = { ...guardedEnv(env, plan), KRIYA_NATIVE_GUARD: 'appcontainer' };
     return { file: bin, args, env: childEnv, plan };
   },
 };
@@ -1553,7 +1813,7 @@ export function prepareNativeCommand(
 ): NativeGuardCommand {
   const plan = resolveNativeGuardPlan(job, policy, procEnv);
   if (plan.mode === 'unguarded') {
-    fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+    ensurePlanDirs(plan);
     return {
       file: argv[0]!,
       args: argv.slice(1),
@@ -1570,7 +1830,7 @@ export function prepareNativeCommand(
   }
   const backend = getNativeGuardBackend(plan.platform);
   if (!backend) throw new Error(`no native guard backend for ${plan.platform}`);
-  fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+  ensurePlanDirs(plan);
   return backend.buildCommand(plan, argv, env);
 }
 
@@ -1600,16 +1860,16 @@ export function spawnNativeGuarded(
   }
   const backend = getNativeGuardBackend(plan.platform);
   if (!backend) throw new Error(`no native guard backend for ${plan.platform}`);
-  fs.mkdirSync(plan.tmpDir, { recursive: true, mode: 0o700 });
+  ensurePlanDirs(plan);
 
   let seccompFd: number | undefined;
-  // Pass seccomp FD 3 directly when bwrap is the direct child (systemd-run closes extra FDs above 2 unless wrapped).
-  const directBwrap = plan.platform === 'linux' && !plan.useScope && plan.seccomp;
-  if (directBwrap) {
-    const buf = buildSeccompFilter();
+  // S12: `systemd-run --scope` execs bwrap in place and keeps inherited FDs, so the seccomp filter goes on FD 3 with or
+  // without the scope (it used to be dropped whenever the scope was used — the default on desktops).
+  if (plan.platform === 'linux' && plan.seccomp) {
+    const buf = buildSeccompFilter(process.arch, plan.role ?? 'shell');
     if (buf) seccompFd = openSeccompFd(buf);
   }
-  const command = backend.buildCommand(plan, argv, env, seccompFd);
+  const command = backend.buildCommand(plan, argv, env, seccompFd !== undefined ? 3 : undefined);
   const stdio = Array.isArray(spawnOpts.stdio) ? [...spawnOpts.stdio] : ['ignore', 'pipe', 'pipe'];
   if (seccompFd !== undefined) stdio[3] = seccompFd;
   try {

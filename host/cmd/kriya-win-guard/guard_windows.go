@@ -16,16 +16,23 @@ import (
 	"unsafe"
 )
 
-// Pure-stdlib Win32 Job Object + Restricted Token launcher (zero external Go deps).
-// Enforces:
+// Pure-stdlib Win32 launcher (zero external Go deps). Enforces:
 //   1. Windows Job Object (CreateJobObjectW + SetInformationJobObject):
 //      - JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (0x2000): zero orphan child processes survive guard exit
 //      - Optional JOB_OBJECT_LIMIT_JOB_MEMORY (0x0200): hard commit memory cap across the process tree
 //      - Optional JOB_OBJECT_LIMIT_ACTIVE_PROCESS (0x0008): active process cap
 //      - JobObjectBasicUIRestrictions: blocks desktop hijack, ExitWindows, system/display parameter changes
-//   2. Restricted / Low-Privilege Token (advapi32.dll CreateRestrictedToken):
-//      - DISABLE_MAX_PRIVILEGE | LUA_TOKEN: strips elevated privileges before spawning child via CreateProcessAsUserW
+//   2. Process isolation selected by --isolation (see isolation.go for the honest security model):
+//      - appcontainer (default): AppContainer/LowBox token, capability internetClient only, explicit ACL
+//        grants on cwd/tmp/rw (RWX) and ro (RX). Same-user files outside the grants are denied.
+//      - lowil: restricted token lowered to Low IL + low mandatory labels on writable dirs (write
+//        isolation only; same-user reads are NOT blocked).
+//      - restricted: CreateRestrictedToken(DISABLE_MAX_PRIVILEGE|LUA_TOKEN) only (privilege stripping;
+//        same-user reads and writes are NOT blocked).
 //   3. Suspended spawn + AssignProcessToJobObject BEFORE ResumeThread (eliminates fork-before-assign race).
+//   4. Fail closed (audit S7): any failed Job Object / token / AppContainer / ACL / spawn step exits 126
+//      with the failing step + Win32 error, unless KRIYA_NATIVE_GUARD=unguarded or
+//      --allow-unguarded-fallback explicitly allows a loud unguarded fallback.
 
 var (
 	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
@@ -110,7 +117,7 @@ func totalPhysicalMemory() uint64 {
 func createGuardJob(memBytes uint64, activeProcs uint32) (syscall.Handle, bool, bool, error) {
 	h, _, err := procCreateJobObjectW.Call(0, 0)
 	if h == 0 {
-		return 0, false, false, fmt.Errorf("CreateJobObjectW: %w", err)
+		return 0, false, false, stepErr("CreateJobObjectW", err)
 	}
 	job := syscall.Handle(h)
 
@@ -133,7 +140,7 @@ func createGuardJob(memBytes uint64, activeProcs uint32) (syscall.Handle, bool, 
 		unsafe.Sizeof(ext),
 	); r == 0 {
 		syscall.CloseHandle(job)
-		return 0, false, false, fmt.Errorf("SetInformationJobObject(ExtendedLimit): %w", err)
+		return 0, false, false, stepErr("SetInformationJobObject(ExtendedLimit)", err)
 	}
 
 	ui := jobUIRestrictions{
@@ -159,12 +166,12 @@ func createGuardJob(memBytes uint64, activeProcs uint32) (syscall.Handle, bool, 
 func createRestrictedUserToken() (syscall.Token, error) {
 	self, err := syscall.GetCurrentProcess()
 	if err != nil {
-		return 0, err
+		return 0, stepErr("GetCurrentProcess", err)
 	}
 	var cur syscall.Token
 	access := uint32(tokenDuplicate | tokenAssignPrimary | tokenQuery | tokenAdjustDefault)
 	if err := syscall.OpenProcessToken(self, access, &cur); err != nil {
-		return 0, fmt.Errorf("OpenProcessToken: %w", err)
+		return 0, stepErr("OpenProcessToken", err)
 	}
 	defer cur.Close()
 
@@ -189,12 +196,14 @@ func createRestrictedUserToken() (syscall.Token, error) {
 			uintptr(unsafe.Pointer(&restricted)),
 		)
 		if r == 0 {
-			return 0, fmt.Errorf("CreateRestrictedToken: %w", err)
+			return 0, stepErr("CreateRestrictedToken", err)
 		}
 	}
 	return restricted, nil
 }
 
+// probeOS tests every primitive by actually creating it (and, for tokens/AppContainer, a suspended
+// cmd.exe that is immediately terminated). main() runs finalizeProbe for ok/isolation/fileIsolation/reason.
 func probeOS() ProbeResult {
 	res := ProbeResult{
 		Platform: "windows",
@@ -202,22 +211,28 @@ func probeOS() ProbeResult {
 	}
 	job, memOK, uiOK, err := createGuardJob(MinMemoryBytes, DefaultActiveProcs)
 	if err != nil {
-		res.Reason = err.Error()
-		return res
+		res.Failures = append(res.Failures, "jobObject: "+describeFailure(err))
+	} else {
+		syscall.CloseHandle(job)
+		res.JobObject = true
+		res.KillOnJobClose = true
+		res.JobMemoryLimit = memOK
+		res.UIRestrictions = uiOK
 	}
-	syscall.CloseHandle(job)
-	res.JobObject = true
-	res.KillOnJobClose = true
-	res.JobMemoryLimit = memOK
-	res.UIRestrictions = uiOK
-
-	if tok, err := createRestrictedUserToken(); err == nil {
+	if err := probeRestricted(); err != nil {
+		res.Failures = append(res.Failures, "restrictedToken: "+describeFailure(err))
+	} else {
 		res.RestrictedToken = true
-		tok.Close()
 	}
-	res.OK = res.JobObject && res.KillOnJobClose
-	if !res.OK {
-		res.Reason = "Windows Job Object unavailable"
+	if err := probeLowIL(); err != nil {
+		res.Failures = append(res.Failures, "lowIntegrity: "+describeFailure(err))
+	} else {
+		res.LowIntegrity = true
+	}
+	if err := probeAppContainer(); err != nil {
+		res.Failures = append(res.Failures, "appContainer: "+describeFailure(err))
+	} else {
+		res.AppContainer = true
 	}
 	return res
 }
@@ -240,17 +255,22 @@ func buildEnvBlock(env []string) *uint16 {
 	return &b[0]
 }
 
-func resolveWinCommand(argv []string, env []string) (app, line string, err error) {
+// resolveWinCommand returns the image to launch, its command line, and the target executable/script
+// (the .cmd/.bat file for batch scripts) used for the executable-directory ACL grant.
+func resolveWinCommand(argv []string, env []string) (app, line, target string, err error) {
 	if len(argv) == 0 {
-		return "", "", errors.New("empty argv")
+		return "", "", "", errors.New("empty argv")
 	}
 	exe := argv[0]
 	if !filepath.IsAbs(exe) {
 		p, err := exec.LookPath(exe)
 		if err != nil {
-			return "", "", fmt.Errorf("lookup %s: %w", exe, err)
+			return "", "", "", fmt.Errorf("lookup %s: %w", exe, err)
 		}
 		exe = p
+	}
+	if abs, err := filepath.Abs(exe); err == nil {
+		exe = abs
 	}
 	args := argv[1:]
 	switch strings.ToLower(filepath.Ext(exe)) {
@@ -260,49 +280,126 @@ func resolveWinCommand(argv []string, env []string) (app, line string, err error
 		for _, a := range args {
 			parts = append(parts, syscall.EscapeArg(a))
 		}
-		return comspec, syscall.EscapeArg(comspec) + ` /d /s /c "` + strings.Join(parts, " ") + `"`, nil
+		return comspec, syscall.EscapeArg(comspec) + ` /d /s /c "` + strings.Join(parts, " ") + `"`, exe, nil
 	}
 	parts := []string{syscall.EscapeArg(exe)}
 	for _, a := range args {
 		parts = append(parts, syscall.EscapeArg(a))
 	}
-	return exe, strings.Join(parts, " "), nil
+	return exe, strings.Join(parts, " "), exe, nil
+}
+
+// launchIsolated prepares the requested isolation (grants, labels, token / AppContainer profile) and
+// spawns the suspended child. Any error is a *StepError naming the failing Win32 step; the caller
+// applies the fail-closed decision. There is NO internal fallback to a weaker mode.
+func launchIsolated(cfg LaunchConfig, cwd, target string, sp spawnParams) (syscall.ProcessInformation, error) {
+	var none syscall.ProcessInformation
+	sp.Env = withGuardLabel(cfg.Env, guardLabel(cfg.Isolation))
+	grantInput := GrantPlanInput{
+		Cwd: cwd, TmpDir: cfg.TmpDir, RW: cfg.RW, RO: cfg.RO,
+		Home: cfg.Home, Blocked: cfg.Blocked, ExePath: target, SystemDirs: systemDirs(),
+	}
+	switch cfg.Isolation {
+	case IsolationRestricted:
+		tok, err := createRestrictedUserToken()
+		if err != nil {
+			return none, err
+		}
+		defer tok.Close()
+		return spawnAsUser(tok, sp)
+	case IsolationLowIL:
+		grants, err := buildGrantPlan(grantInput)
+		if err != nil {
+			return none, stepErr("Low-IL grant plan", err)
+		}
+		if err := applyGrants(lowILLabelPlan(grants), func(g ACLGrant) error { return setLowMandatoryLabel(g.Path, g.Inherit) }); err != nil {
+			return none, err
+		}
+		tok, err := createLowILToken()
+		if err != nil {
+			return none, err
+		}
+		defer tok.Close()
+		return spawnAsUser(tok, sp)
+	case IsolationAppContainer:
+		grants, err := buildGrantPlan(grantInput)
+		if err != nil {
+			return none, stepErr("AppContainer grant plan", err)
+		}
+		sid, err := ensureAppContainerProfile(appContainerNameFor(appContainerSeed(cfg.Home, cwd)))
+		if err != nil {
+			return none, err
+		}
+		if err := applyGrants(grants, func(g ACLGrant) error { return grantSIDAccess(g.Path, sid, g.Mask(), g.Inherit) }); err != nil {
+			return none, err
+		}
+		return spawnAppContainer(sid, sp)
+	case IsolationNone:
+		return spawnPlain(sp)
+	}
+	return none, stepErr("isolation", fmt.Errorf("unknown isolation mode %q", cfg.Isolation))
 }
 
 func runGuarded(cfg LaunchConfig) (int, error) {
+	if cfg.Isolation == "" {
+		cfg.Isolation = DefaultIsolation
+	}
 	if cfg.TmpDir != "" {
 		if err := os.MkdirAll(cfg.TmpDir, 0o700); err != nil {
-			return 126, fmt.Errorf("mkdir tmpDir: %w", err)
+			return ExitGuardFailure, fmt.Errorf("mkdir tmpDir: %w", err)
 		}
 	}
-	app, line, err := resolveWinCommand(cfg.Argv, cfg.Env)
+	app, line, target, err := resolveWinCommand(cfg.Argv, cfg.Env)
 	if err != nil {
-		return 126, err
+		return ExitGuardFailure, err
 	}
 	appPtr, err := syscall.UTF16PtrFromString(app)
 	if err != nil {
-		return 126, err
+		return ExitGuardFailure, err
 	}
 	linePtr, err := syscall.UTF16PtrFromString(line)
 	if err != nil {
-		return 126, err
+		return ExitGuardFailure, err
+	}
+	cwd := cfg.Cwd
+	if cwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			cwd = wd
+		}
 	}
 	var dirPtr *uint16
 	if cfg.Cwd != "" {
 		dirPtr, err = syscall.UTF16PtrFromString(cfg.Cwd)
 		if err != nil {
-			return 126, err
+			return ExitGuardFailure, err
 		}
 	}
 
-	job, _, _, err := createGuardJob(cfg.MemoryMaxBytes, cfg.ActiveProcessLimit)
-	if err != nil {
-		return 126, err
+	// fail applies the S7 fail-closed rule. It returns proceed=true only with the explicit opt-in.
+	fail := func(stepError error) (proceed bool, code int, err error) {
+		d := decideGuardFailure(stepError, cfg.Isolation, cfg.AllowUnguarded, cfg.OptInSource)
+		if d.Fallback {
+			fmt.Fprintf(os.Stderr, "kriya-win-guard: %s\n", d.Message)
+			return true, 0, nil
+		}
+		return false, d.ExitCode, errors.New(d.Message)
 	}
-	defer syscall.CloseHandle(job)
+
+	if cfg.Isolation == IsolationNone {
+		fmt.Fprintf(os.Stderr, "kriya-win-guard: WARNING: running the command UNGUARDED (isolation none) because %s is set\n", cfg.OptInSource)
+	}
+
+	job, _, _, jobErr := createGuardJob(cfg.MemoryMaxBytes, cfg.ActiveProcessLimit)
+	if jobErr != nil {
+		if ok, code, ferr := fail(jobErr); !ok {
+			return code, ferr
+		}
+		job = 0
+	} else {
+		defer syscall.CloseHandle(job)
+	}
 
 	var si syscall.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = startfUseStdHandles
 	si.StdInput = syscall.Handle(os.Stdin.Fd())
 	si.StdOutput = syscall.Handle(os.Stdout.Fd())
@@ -315,38 +412,19 @@ func runGuarded(cfg LaunchConfig) (int, error) {
 		}
 	}
 
-	var pi syscall.ProcessInformation
-	flags := uint32(createUnicodeEnvironment | createSuspended)
-	envPtr := buildEnvBlock(cfg.Env)
-
-	started := false
-	if cfg.UseRestrictedToken {
-		if tok, tokErr := createRestrictedUserToken(); tokErr == nil {
-			defer tok.Close()
-			r, _, callErr := procCreateProcessAsUserW.Call(
-				uintptr(tok),
-				uintptr(unsafe.Pointer(appPtr)),
-				uintptr(unsafe.Pointer(linePtr)),
-				0,
-				0,
-				1, // bInheritHandles = TRUE
-				uintptr(flags),
-				uintptr(unsafe.Pointer(envPtr)),
-				uintptr(unsafe.Pointer(dirPtr)),
-				uintptr(unsafe.Pointer(&si)),
-				uintptr(unsafe.Pointer(&pi)),
-			)
-			if r != 0 {
-				started = true
-			} else if !errors.Is(callErr, syscall.Errno(1314)) && !errors.Is(callErr, syscall.ERROR_ACCESS_DENIED) {
-				// Unexpected error other than ERROR_PRIVILEGE_NOT_HELD (1314) / ACCESS_DENIED.
-				return 126, fmt.Errorf("CreateProcessAsUserW %s: %w", app, callErr)
-			}
-		}
+	sp := spawnParams{
+		App: appPtr, Line: linePtr, Dir: dirPtr, SI: si, Inherit: true,
+		Flags: uint32(createUnicodeEnvironment | createSuspended),
 	}
-	if !started {
-		if err := syscall.CreateProcess(appPtr, linePtr, nil, nil, true, flags, envPtr, dirPtr, &si, &pi); err != nil {
-			return 126, fmt.Errorf("CreateProcess %s: %w", app, err)
+	pi, spawnErr := launchIsolated(cfg, cwd, target, sp)
+	if spawnErr != nil {
+		if ok, code, ferr := fail(spawnErr); !ok {
+			return code, ferr
+		}
+		sp.Env = withGuardLabel(cfg.Env, guardLabel(IsolationNone))
+		pi, err = spawnPlain(sp)
+		if err != nil {
+			return ExitGuardFailure, fmt.Errorf("%s", describeFailure(err))
 		}
 	}
 
@@ -354,11 +432,28 @@ func runGuarded(cfg LaunchConfig) (int, error) {
 	defer syscall.CloseHandle(pi.Thread)
 
 	// Assign suspended child to Job Object BEFORE resuming its main thread.
-	if r, _, assignErr := procAssignProcessToJobObject.Call(uintptr(job), uintptr(pi.Process)); r == 0 {
-		_ = syscall.TerminateProcess(pi.Process, 1)
-		return 126, fmt.Errorf("AssignProcessToJobObject: %w", assignErr)
+	if job != 0 {
+		if r, _, assignErr := procAssignProcessToJobObject.Call(uintptr(job), uintptr(pi.Process)); r == 0 {
+			if ok, code, ferr := fail(stepErr("AssignProcessToJobObject", assignErr)); !ok {
+				_ = syscall.TerminateProcess(pi.Process, 1)
+				return code, ferr
+			}
+			syscall.CloseHandle(job)
+			job = 0
+		}
 	}
-	procResumeThread.Call(uintptr(pi.Thread))
+	if r, _, resumeErr := procResumeThread.Call(uintptr(pi.Thread)); r == ^uintptr(0) || int32(r) == -1 {
+		_ = syscall.TerminateProcess(pi.Process, 1)
+		return ExitGuardFailure, fmt.Errorf("%s", describeFailure(stepErr("ResumeThread", resumeErr)))
+	}
+
+	terminate := func(code uint32) {
+		if job != 0 {
+			procTerminateJobObject.Call(uintptr(job), uintptr(code))
+		} else {
+			_ = syscall.TerminateProcess(pi.Process, code)
+		}
+	}
 
 	// Forward termination signals to TerminateJobObject so the entire process tree is reaped.
 	sigCh := make(chan os.Signal, 2)
@@ -367,7 +462,7 @@ func runGuarded(cfg LaunchConfig) (int, error) {
 	go func() {
 		select {
 		case <-sigCh:
-			procTerminateJobObject.Call(uintptr(job), 130)
+			terminate(130)
 		case <-doneCh:
 		}
 	}()
@@ -376,7 +471,7 @@ func runGuarded(cfg LaunchConfig) (int, error) {
 	close(doneCh)
 	signal.Stop(sigCh)
 	if waitErr != nil {
-		procTerminateJobObject.Call(uintptr(job), 1)
+		terminate(1)
 		return 1, fmt.Errorf("WaitForSingleObject: %w", waitErr)
 	}
 
@@ -385,6 +480,8 @@ func runGuarded(cfg LaunchConfig) (int, error) {
 		return 1, err
 	}
 	// Terminate any surviving detached grandchildren in the Job Object before returning.
-	procTerminateJobObject.Call(uintptr(job), uintptr(exitCode))
+	if job != 0 {
+		procTerminateJobObject.Call(uintptr(job), uintptr(exitCode))
+	}
 	return int(int32(exitCode)), nil
 }

@@ -22,6 +22,7 @@ import * as memsearch from './memsearch.ts';
 import { loadTools } from './tools.ts';
 import { guardTools } from './toolguard.ts';
 import { startJail, startOrphanReaper } from './jailboot.ts';
+import { ensureEgressProxy, stopEgressProxy } from './egressproxy.ts';
 import { stopCanary } from './jail.ts';
 import { liveSessionNames, resumeWorkers } from './workers.ts';
 import { resume as resumeBrowserHandoffs } from './browserhandoff.ts';
@@ -99,6 +100,8 @@ startAudioJobs();
 loadTools();
 // SEC1: the command jail's state (Settings badge, a notice when the kernel can't) and the canary watch.
 startJail();
+// S6: natively, guarded commands and engines reach the network through the loopback egress proxy (egressproxy.ts).
+if (isNative()) await ensureEgressProxy(config.port);
 startOrphanReaper(liveSessionNames);
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts). After the
 // server listens (0.4.14): its children are asynchronous and never hold the first requests.
@@ -154,6 +157,7 @@ function cleanupBeforeExit() {
   voiceHost.stopSync();
   stopAllApps();
   stopCanary();
+  void stopEgressProxy();
   void getDirectSessionHost()?.killAll().catch(() => {});
   if (instanceLock && instanceLock.ok) instanceLock.release();
 }

@@ -12,7 +12,7 @@
 // browser_audio (lib/sound.mjs): the agent's request turns a session's sound on (state/sound[-<session>].json, sent to
 // the views as state {sound}); each view says whether it plays or waits for a tap (POST /api/sound), kept in
 // state/soundview[-<session>].json for the verb.
-// Standalone: PORT=8231 node server.mjs, then open http://127.0.0.1:8231/?session=main.
+// Standalone: PORT=8231 node server.mjs, then open http://127.0.0.1:8231/?session=main (no KRIYA_TOOL_TOKEN set: open).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -27,6 +27,7 @@ import { Downloads, logged } from './lib/downloads.mjs';
 import { groundingState, setChoice } from './lib/ground.mjs';
 import { readSettings } from './lib/settings.mjs';
 import { audioOn, deviceName, readSound, writeViews } from './lib/sound.mjs';
+import { guardServer, refuseHttp, toolToken } from './lib/toolauth.mjs';
 
 const APP = path.join(TOOL_DIR, 'app');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
@@ -568,5 +569,13 @@ async function handle(req, res) {
   return sendFile(res, f);
 }
 
-http.createServer((req, res) => handle(req, res).catch((e) => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); }))
+// S10: every route (the live view's stream, input and control, the static page) answers the Kriya server's proxy
+// only: KRIYA_TOOL_TOKEN (lib/toolauth.mjs); no WebSockets here, so an upgrade is refused or closed.
+// Read once and kept from what this backend starts (browserd, Chromium): they never need it.
+const TOOL_TOKEN = toolToken();
+delete process.env.KRIYA_TOOL_TOKEN;
+guardServer(http.createServer((req, res) => {
+  if (refuseHttp(req, res, TOOL_TOKEN)) return;
+  handle(req, res).catch((e) => { if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); });
+}), { token: TOOL_TOKEN })
   .listen(Number(process.env.PORT) || 8231, '127.0.0.1', () => console.log(`web-browser app on :${process.env.PORT || 8231}`));

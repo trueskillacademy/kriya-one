@@ -4,6 +4,7 @@ import type http from 'node:http';
 import path from 'node:path';
 import { WorkError } from './localwork.ts';
 import { config } from './config.ts';
+import { _resetKeyStoreStatus, describeKeyStore, osKeyStore, recordKeyStoreStatus, vaultKeyStoreStatus, type KeyStore } from './keychain.ts';
 import { oneFile, readOwn, trustedOwner, writeOwn } from './one.ts';
 import { setupChanged } from './setupevents.ts';
 import { parseTotp, totpNow } from './totp.ts';
@@ -59,6 +60,18 @@ function key(): Buffer {
   const f = keyFile();
   if (keyCache?.file === f) return keyCache.key;
   moveKeyApart();
+  // S1: natively the key lives in the OS keyring (keychain.ts), not in a file the engines' user can read.
+  if (!process.env.KRIYA_ONE_VAULT_KEY_FILE) {
+    const store = osKeyStore(dpapiBlobFile());
+    if (store) {
+      const k = keyFromStore(store, f);
+      if (k) {
+        keyCache = { file: f, key: k };
+        return k;
+      }
+    }
+  }
+  recordKeyStoreStatus(describeKeyStore(process.env.KRIYA_ONE_VAULT_KEY_FILE ? 'env-file' : 'file', keyStoreFallbackNote));
   let k: Buffer;
   try {
     const s = fs.lstatSync(f);
@@ -74,6 +87,88 @@ function key(): Buffer {
   keyCache = { file: f, key: k };
   return k;
 }
+
+const dpapiBlobFile = () => oneFile('vault.key.dpapi');
+let keyStoreFallbackNote = '';
+
+/** Does `k` open the first sealed value (true when nothing is sealed yet)? */
+function opensVault(k: Buffer): boolean {
+  const e = read().find((x) => x.fields.length);
+  if (!e) return true;
+  const f = e.fields[0]!;
+  try {
+    const d = crypto.createDecipheriv('aes-256-gcm', k, Buffer.from(f.iv, 'base64'));
+    d.setAAD(Buffer.from(`kriya-vault:${e.id}:${f.label}`));
+    d.setAuthTag(Buffer.from(f.tag, 'base64'));
+    Buffer.concat([d.update(Buffer.from(f.ct, 'base64')), d.final()]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function storeVerified(store: KeyStore, k: Buffer): void {
+  store.set(k);
+  const back = store.get();
+  if (!back || !back.equals(k)) throw new Error('the key read back from the OS store differs');
+}
+
+/**
+ * S1: the vault key from the OS store (Keychain / DPAPI / Secret Service). A key still in .one/vault.key is migrated
+ * once (stored, read back, compared) and only then deleted. Returns null when the OS store fails, so the caller falls
+ * back to the file custody (reported as such in Settings → Security), never to a new key over sealed values.
+ */
+function keyFromStore(store: KeyStore, legacyFile: string): Buffer | null {
+  let legacy: Buffer | null = null;
+  try {
+    const s = fs.lstatSync(legacyFile);
+    if (s.isFile() && trustedOwner(s)) {
+      const b = fs.readFileSync(legacyFile);
+      if (b.length === 32) legacy = b;
+    }
+  } catch {}
+  let k: Buffer | null;
+  try {
+    k = store.get();
+    if (k && legacy && !k.equals(legacy) && !opensVault(k) && opensVault(legacy)) {
+      // The OS store holds a stale key; the file's key is the one that opens the saved values.
+      storeVerified(store, legacy);
+      k = legacy;
+    }
+    if (!k) {
+      if (legacy) k = legacy;
+      else {
+        if (read().some((x) => x.fields.length)) throw new VaultStoreError(`the vault key is missing from the ${store.kind} store, so the saved values can't be opened: restore it from a backup`, 500);
+        k = crypto.randomBytes(32);
+      }
+      storeVerified(store, k);
+    }
+  } catch (e) {
+    if (e instanceof VaultStoreError) throw e;
+    keyStoreFallbackNote = `${store.kind} unavailable: ${(e as Error).message}`;
+    console.error(`kriya-one: vault key: ${keyStoreFallbackNote}; using the file custody`);
+    return null;
+  }
+  if (legacy) {
+    if (legacy.equals(k)) {
+      try {
+        fs.rmSync(legacyFile);
+        audit({ action: 'key-moved', to: store.kind });
+        console.log(`kriya-one: the vault key moved into the OS store (${store.kind}); ${legacyFile} removed`);
+      } catch (e) {
+        console.error(`kriya-one: could not remove ${legacyFile}: ${(e as Error).message}`);
+      }
+    } else {
+      console.error(`kriya-one: two different vault keys: the ${store.kind} one (used) and ${legacyFile} (left as it is)`);
+    }
+  }
+  keyStoreFallbackNote = '';
+  recordKeyStoreStatus(describeKeyStore(store.kind));
+  return k;
+}
+
+/** S1/S8: the vault key's custody for Settings → Security and /api/one/state. */
+export const vaultKeyStatus = () => vaultKeyStoreStatus(dpapiBlobFile());
 
 /**
  * SEC1: the key kept apart from the vault (KRIYA_ONE_VAULT_KEY_FILE: a folder of its own on the host, mounted by
@@ -510,6 +605,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 }
 
 /** Tests: forget the cached key. */
-export const _resetKey = () => void (keyCache = null);
+export const _resetKey = () => {
+  keyCache = null;
+  _resetKeyStoreStatus();
+};
 /** Tests and the e2e: where the files are. */
 export const _files = () => ({ vault: oneFile('vault.json'), key: keyFile(), audit: auditFile(), otp: oneFile('otp.json'), dir: path.dirname(oneFile('x')) });

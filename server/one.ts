@@ -1588,6 +1588,8 @@ async function view() {
     // SEC1: is the command jail on (Settings → Security & logins → Command jail).
     jail: (await import('./jail.ts')).jailStatus(),
     jailNet: jailnet.view(),
+    // S8: natively, what really protects the machine (the OS guard, engines, vault key custody, egress, tool tokens).
+    nativeSecurity: (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus()),
     automations,
     vocab: (await import('./onework.ts')).readVocab().terms,
     phones: onePhones.list(),
@@ -2209,6 +2211,16 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const b = await ctx.readJson(req);
       try {
         return ctx.json(res, 200, { secretsForCommands: setCommandSecret(b.name, b.on === true) }), true;
+      } catch (e) {
+        throw new OneError((e as Error).message);
+      }
+    }
+    // S9: local pages the user lets the canvas frame (http://localhost:<port>): the user's switch, here only.
+    if (p === '/api/one/canvas/local-origins' && method === 'POST') {
+      const b = await ctx.readJson(req);
+      const { setLocalOriginApproved } = await import('./canvas.ts');
+      try {
+        return ctx.json(res, 200, { localOrigins: setLocalOriginApproved(b.origin, b.on !== false) }), true;
       } catch (e) {
         throw new OneError((e as Error).message);
       }

@@ -24,6 +24,8 @@ function own<T>(f: string): T | null {
 }
 
 const savedSecrets = () => Object.keys(own<Record<string, unknown>>(path.join(dir(), 'secrets.json')) ?? {});
+/** S13: the names of the user's saved secrets (scrubbed from guarded commands unless passed on). */
+export const savedSecretNames = (): string[] => savedSecrets();
 const passable = (n: string) => !PLATFORM.test(n) && !NEVER_PASSED.has(n);
 
 /** The secrets the user lets commands use: switched on and still saved. */

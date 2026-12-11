@@ -7,7 +7,7 @@ import { paths } from './config.ts';
 import { enqueue } from './inbox.ts';
 import * as jobs from './jobs.ts';
 import { userToolJail } from './jail.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import { asSessionUser, hardenedGitArgs, scrubbedEnv } from './safeenv.ts';
 import { listTools, loadTools, stdioEntry, toolSecrets, toolServices, type Tool } from './tools.ts';
 
 // The agent's own tools (UPA_HOME/tools/<slug>; the first-party tools in the image's tools/ are read-only and not
@@ -177,7 +177,7 @@ const IGNORED = ['state/', 'data/', 'node_modules/', '.venv/', 'venv/', '__pycac
 
 async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
   const env = { ...scrubbedEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
-  const ident = ['-c', 'user.name=Kriya', '-c', 'user.email=kriya@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'init.defaultBranch=main', '-c', 'safe.directory=*'];
+  const ident = [...hardenedGitArgs(), '-c', 'user.name=Kriya', '-c', 'user.email=kriya@localhost', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main'];
   const c = asSessionUser('git', [...ident, '-C', dir, ...args], env);
   const r = await run(c.file, c.args, c.env, 60_000);
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr || r.error?.message || '').trim() };

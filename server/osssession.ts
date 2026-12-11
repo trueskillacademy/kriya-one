@@ -13,6 +13,7 @@ import { jailEnv } from './jail.ts';
 import { killTree } from './killtree.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
+import { engineGuard } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -181,6 +182,9 @@ export class HeadlessSession {
           ...w.env,
           ...(this.harness === 'qwen' ? { OPENAI_API_KEY: w.env[pi.KEY_ENV] || 'none' } : {}),
         };
+        // W2 (S3/S4): the engine and its commands in the native guard (fail closed when it is unusable).
+        const guard = engineGuard({ engine: 'oss', name: this.name, cwd: spec.cwd, addDirs: spec.addDirs, stateDir: this.dir, engineDirs: [], bin: this.a.bin() });
+        Object.assign(sessionEnv, guard.env);
         sentAt = Date.now();
         store.update(() => (rec.turn = { sentAt, transcriptOffset: 0 }));
         store.flush();
@@ -190,6 +194,7 @@ export class HeadlessSession {
           let sawQwenResult = false;
           let lingerTimer: NodeJS.Timeout | null = null;
           await host.startDirect(this.tmuxName, {
+            wrap: guard.wrapArgv,
             file: this.a.bin(),
             args: w.args,
             cwd: spec.cwd,
@@ -219,7 +224,7 @@ export class HeadlessSession {
           });
         } else {
           const cmd = this.a.script({ bin: this.a.bin(), dir: this.dir, cwd: spec.cwd, args: w.args });
-          await newSession(this.tmuxName, spec.cwd, sessionEnv, cmd, file('env'));
+          await newSession(this.tmuxName, spec.cwd, sessionEnv, guard.wrapCmd(cmd), file('env'));
         }
       }
 

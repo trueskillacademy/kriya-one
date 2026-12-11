@@ -111,7 +111,8 @@ func TestMemoryLimitAndActiveProcsAndScrubEnv(t *testing.T) {
 		"SSH_AUTH_SOCK=\\\\.\\pipe\\openssh-ssh-agent",
 		"UPA_PASSWORD=pw",
 		"TMP=C:\\Windows\\Temp",
-	}, `C:\Users\Alice\Kriya\tmp\w1`)
+		"KRIYA_NATIVE_GUARD=unguarded",
+	}, `C:\Users\Alice\Kriya\tmp\w1`, guardLabel(IsolationAppContainer))
 	joined := strings.Join(scrubbed, "\n")
 	for _, leak := range []string{"super-secret", "openssh-ssh-agent", "UPA_PASSWORD"} {
 		if strings.Contains(joined, leak) {
@@ -123,5 +124,15 @@ func TestMemoryLimitAndActiveProcsAndScrubEnv(t *testing.T) {
 	}
 	if !strings.Contains(joined, "KRIYA_NATIVE_GUARD=appcontainer") {
 		t.Errorf("scrubEnv missing KRIYA_NATIVE_GUARD:\n%s", joined)
+	}
+	if strings.Contains(joined, "KRIYA_NATIVE_GUARD=unguarded") {
+		t.Errorf("scrubEnv propagated the unguarded opt-in to the worker:\n%s", joined)
+	}
+	// Honest labels: restricted / lowil must not claim appcontainer.
+	for mode, want := range map[IsolationMode]string{IsolationRestricted: "win-restricted", IsolationLowIL: "win-lowil", IsolationNone: "win-unguarded"} {
+		env := strings.Join(scrubEnv([]string{"PATH=x"}, "", guardLabel(mode)), "\n")
+		if !strings.Contains(env, "KRIYA_NATIVE_GUARD="+want) || strings.Contains(env, "=appcontainer") {
+			t.Errorf("mode %s: wrong label in %q", mode, env)
+		}
 	}
 }

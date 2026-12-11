@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { launchArgs } from './engine.mjs';
+import { chromiumSandbox, launchArgs } from './engine.mjs';
 import { ISOLATED_RUN, frame, framer, jsonRequest, userUid } from './sockcdp.mjs';
 
 const REFUSED_SCHEMES = new Set(['file:', 'chrome:', 'chrome-untrusted:', 'devtools:', 'view-source:', 'chrome-extension:', 'chrome-search:']);
@@ -142,7 +142,9 @@ async function start() {
   const userAgent = String(opts.userAgent || '').replace(/[\0-\x1f]/g, ' ').slice(0, 400);
   const display = opts.display === 'virtual' && /^:\d{1,4}$/.test(opts.displayEnv || '') ? 'virtual' : 'headless';
   const gpuMemMb = Number.isInteger(opts.gpuMemMb) && opts.gpuMemMb > 0 ? opts.gpuMemMb : null;
-  const args = launchArgs({ profile, viewport: vp, userAgent, display, gpu: opts.gpu === true, gpuMemMb });
+  const sandbox = chromiumSandbox({ exe });
+  if (sandbox.noSandbox) console.error(`browserd: Chromium without its sandbox (${sandbox.reason})`);
+  const args = launchArgs({ profile, viewport: vp, userAgent, display, gpu: opts.gpu === true, gpuMemMb, exe, noSandbox: sandbox.noSandbox });
   // Tests only (never in strict mode): extra switches such as --host-resolver-rules.
   if (!strict && Array.isArray(opts.extraArgs)) args.push(...opts.extraArgs.map(String).filter((x) => /^--[a-z][\w-]*(=.*)?$/.test(x) && !/remote-debugging|user-data-dir/.test(x)));
   const base = strict ? { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: process.env.LANG || 'C.UTF-8', ...(process.env.TZ ? { TZ: process.env.TZ } : {}) } : { ...process.env };

@@ -1,0 +1,197 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { config, paths, readSecretsFile } from './config.ts';
+import { jailRw } from './jail.ts';
+import { nativeGuardStatus, requireNativeGuard, resolveNativeGuardPlan, ensurePlanDirs, type NativeGuardPlan, type NativeGuardPolicy } from './nativeguard.ts';
+import { isNative } from './runtime.ts';
+import { commandSecrets, savedSecretNames } from './secretpass.ts';
+import { atomicWrite } from './store.ts';
+
+// S2 / S3 / S4 · One guard path for every engine (Claude Code, Codex, Antigravity, OpenCode, the OSS harnesses).
+//
+// Natively, before this, only Claude Code's Bash tool ran in the OS guard (CLAUDE_CODE_SHELL), only when the guard
+// was available, and the other engines got nothing. Now every engine session start goes through engineGuard():
+//
+//   - fail closed (S4): guard wanted but bwrap / Seatbelt / kriya-win-guard unusable → NativeGuardUnavailableError
+//     (the session does not start; the message carries the exact fix). Only KRIYA_NATIVE_GUARD=unguarded skips it.
+//   - the engine process itself (S2/S3) runs inside the guard with an 'engine' plan: the same blocked secrets as a
+//     shell, plus read-write on its session state and its own config/sign-in folders (the per-engine allowlist below).
+//     Its file tools, MCP clients and web fetches can no longer read ~/.ssh, browser profiles or Kriya's vault.
+//   - its shell (SHELL / CLAUDE_CODE_SHELL → bin/kriya-native-shell.mjs) runs each command in a stricter 'shell' plan:
+//     no engine sign-in, env scrubbed (S13), caches in its tmp (S14), egress proxy (S6), process cap (S15), the master's
+//     own folder read-only (S16). On Linux it is a nested bwrap; where a sandbox can't nest (macOS Seatbelt, Windows
+//     AppContainer) the command runs in the engine's sandbox with the same env scrub.
+//
+// macOS + Claude Code: Claude Code keeps its sign-in in the login Keychain, and an engine Seatbelt profile that can
+// reach securityd would let every command it runs read Keychain items too (S5). So on macOS Claude Code's process is
+// not wrapped: its commands are (strict shell profile, no securityd), and its own file tools are fenced by the
+// permission deny rules (claudeDenyRules) — reported honestly in Settings → Security. KRIYA_NATIVE_ENGINE_GUARD=off
+// turns the engine-level wrap off everywhere (shell guard stays).
+
+export type EngineId = 'claude' | 'codex' | 'agy' | 'opencode' | 'oss';
+
+export interface EngineGuardContext {
+  engine: EngineId;
+  /** Session name (plan id). */
+  name: string;
+  cwd: string;
+  addDirs: string[];
+  /** The session's own state folder (conf, hooks' status, turn files): read-write for the engine. */
+  stateDir: string;
+  /** Extra folders the engine itself must write (its CODEX_HOME, HOME override, Claude config dir…). */
+  engineDirs?: string[];
+  /** Engine binary (its install root becomes read-only visible). */
+  bin?: string;
+  /** The master's session: its own folder is read-only to commands (S16). */
+  master?: boolean;
+}
+
+export interface EngineGuard {
+  /** 'off': not native (the container's kriya-jail applies). 'unguarded': explicit opt-in. 'guard': both plans active. */
+  mode: 'off' | 'unguarded' | 'guard';
+  /** Env to add to the session's environment (SHELL / CLAUDE_CODE_SHELL / KRIYA_NATIVE_PLAN). */
+  env: Record<string, string>;
+  /** Wrap an engine argv so the engine process runs in its guard (identity when not wrapped). */
+  wrapArgv(argv: string[]): string[];
+  /** Wrap a POSIX shell command line (tmux turn scripts) the same way. */
+  wrapCmd(cmd: string): string;
+  /** Is the engine process itself wrapped (S2), or only its commands? */
+  engineWrapped: boolean;
+  shellPlan?: NativeGuardPlan;
+  enginePlan?: NativeGuardPlan;
+  shellPlanFile?: string;
+  enginePlanFile?: string;
+}
+
+const shQ = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+function homeDir(): string {
+  return process.platform === 'win32' ? process.env.USERPROFILE || os.homedir() : process.env.HOME || os.homedir();
+}
+
+/**
+ * Per-engine allowlist: the folders/files the engine process writes in the user's home (config, cache, sign-in)
+ * and the sign-in paths taken off the blocked list for that engine only. Never the user's other secrets.
+ */
+export function engineAllowlist(engine: EngineId, home = homeDir()): { rw: string[]; secrets: string[]; keychain: boolean } {
+  const h = (...p: string[]) => path.join(home, ...p);
+  switch (engine) {
+    case 'claude':
+      return {
+        rw: [h('.claude'), h('.claude.json'), h('.claude.json.backup'), h('.cache', 'claude'), h('.cache', 'claude-cli-nodejs'), h('.local', 'share', 'claude'), h('.local', 'state', 'claude'), h('.config', 'claude')],
+        secrets: [h('.claude', '.credentials.json'), h('.config', 'claude-token.env')],
+        keychain: process.platform === 'darwin',
+      };
+    case 'codex':
+      return { rw: [config.codexAuthDir, h('.cache', 'codex')], secrets: [path.join(config.codexAuthDir, 'auth.json')], keychain: false };
+    case 'agy':
+      return { rw: [h('.gemini'), h('.antigravity'), h('.cache', 'antigravity'), h('.config', 'antigravity')], secrets: [], keychain: false };
+    case 'opencode':
+      return { rw: [h('.local', 'share', 'opencode'), h('.cache', 'opencode'), h('.config', 'opencode'), h('.local', 'state', 'opencode')], secrets: [], keychain: false };
+    case 'oss':
+      return { rw: [h('.cache', 'qwen'), h('.qwen'), h('.pi')], secrets: [], keychain: false };
+  }
+}
+
+/** S2: is the engine process itself wrapped on this platform (see the macOS + Claude Code note above)? */
+export function engineWrapWanted(engine: EngineId, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.KRIYA_NATIVE_ENGINE_GUARD === 'off') return false;
+  if (platform === 'darwin' && engine === 'claude') return false;
+  return true;
+}
+
+/** S13: which env names commands keep (the admin's + the user's "Commands may use this") and which are scrubbed. */
+export function commandEnvPolicy(): Pick<NativeGuardPolicy, 'passEnv' | 'scrubEnv'> {
+  let pass: string[] = [];
+  let saved: string[] = [];
+  try {
+    pass = commandSecrets();
+    saved = savedSecretNames();
+  } catch {}
+  const admin = (process.env.KRIYA_JAIL_PASS_ENV ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  return {
+    passEnv: [...new Set([...admin, ...pass])],
+    scrubEnv: [...new Set([...saved, ...Object.keys(readSecretsFile())])],
+  };
+}
+
+function nodeAndShell(): { node: string; shell: string } {
+  return { node: process.execPath, shell: paths.nativeShell };
+}
+
+/**
+ * The guard for one engine session start. Throws NativeGuardUnavailableError (S4) when the guard is wanted but
+ * unusable; callers let it surface (the worker does not start, the master shows the fix).
+ */
+export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = process.env): EngineGuard {
+  const identity: EngineGuard = { mode: 'off', env: {}, wrapArgv: (a) => a, wrapCmd: (c) => c, engineWrapped: false };
+  if (!isNative(env)) return identity;
+  const mode = requireNativeGuard(env, nativeGuardStatus(false, env));
+  if (mode === 'unguarded') return { ...identity, mode: 'unguarded', env: { KRIYA_NATIVE_GUARD: 'unguarded' } };
+
+  const confDir = path.join(ctx.stateDir, 'conf');
+  fs.mkdirSync(confDir, { recursive: true, mode: 0o750 });
+  const envPolicy = commandEnvPolicy();
+  const shared = config.sharedDir ? [config.sharedDir] : [];
+
+  // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
+  const master = ctx.master ?? path.resolve(ctx.cwd) === path.resolve(paths.master);
+  const shellRw = [...jailRw({ cwd: ctx.cwd, addDirs: ctx.addDirs }), ...shared].filter((d) => path.resolve(d) !== path.resolve(ctx.cwd));
+  const shellPlan = resolveNativeGuardPlan(
+    { id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] },
+    { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy },
+    env,
+  );
+  ensurePlanDirs(shellPlan);
+  const shellPlanFile = path.join(confDir, 'native-guard.json');
+  atomicWrite(shellPlanFile, JSON.stringify(shellPlan, null, 2) + '\n', 0o640);
+  const { node, shell } = nodeAndShell();
+  const guardEnv: Record<string, string> = { SHELL: shell, CLAUDE_CODE_SHELL: shell, KRIYA_NATIVE_PLAN: shellPlanFile };
+
+  if (!engineWrapWanted(ctx.engine, process.platform, env)) {
+    return { mode: 'guard', env: guardEnv, wrapArgv: (a) => a, wrapCmd: (c) => c, engineWrapped: false, shellPlan, shellPlanFile };
+  }
+
+  // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.
+  const allow = engineAllowlist(ctx.engine);
+  const existing = (ps: string[]) => ps.filter((p) => {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  const engineRw = [...new Set([...ctx.addDirs, ...shared])];
+  const enginePlan = resolveNativeGuardPlan(
+    {
+      id: `${ctx.name}-engine`,
+      cwd: ctx.cwd,
+      tmpDir: shellPlan.tmpDir,
+      progs: ctx.bin ? [ctx.bin] : [],
+      runtimeRw: existing([ctx.stateDir, paths.logs, ...(ctx.engineDirs ?? []), ...allow.rw]),
+    },
+    { role: 'engine', rw: engineRw, allowSecrets: allow.secrets, keychain: allow.keychain, ...envPolicy },
+    env,
+  );
+  const enginePlanFile = path.join(confDir, 'native-guard-engine.json');
+  atomicWrite(enginePlanFile, JSON.stringify(enginePlan, null, 2) + '\n', 0o640);
+  const prefix = [node, shell, '--plan', enginePlanFile, '--exec', '--'];
+  return {
+    mode: 'guard',
+    env: guardEnv,
+    engineWrapped: true,
+    wrapArgv: (a) => [...prefix, ...a],
+    wrapCmd: (c) => `${[node, shell, '--plan', enginePlanFile].map(shQ).join(' ')} -c ${shQ(c)}`,
+    shellPlan,
+    enginePlan,
+    shellPlanFile,
+    enginePlanFile,
+  };
+}
+
+/** S4: a session start refused because the guard is missing — the text the master / UI show. */
+export function guardRefusalText(e: unknown): string | null {
+  return e instanceof Error && e.name === 'NativeGuardUnavailableError' ? e.message : null;
+}

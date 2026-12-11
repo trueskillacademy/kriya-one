@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const GuardVersion = "d13-phase3"
+const GuardVersion = "d13-phase3-s7"
 
 // Plan describes the guard policy passed via --plan JSON (matching server/nativeguard.ts NativeGuardPlan)
 // or assembled from CLI flags.
@@ -39,20 +39,42 @@ type LaunchConfig struct {
 	Blocked            []string
 	MemoryMaxBytes     uint64
 	ActiveProcessLimit uint32
-	UseRestrictedToken bool
+	// Isolation is the requested process isolation mode (appcontainer | lowil | restricted | none).
+	Isolation IsolationMode
+	// AllowUnguarded is the explicit opt-in (KRIYA_NATIVE_GUARD=unguarded or --allow-unguarded-fallback)
+	// permitting a loud fallback to an unguarded process when an isolation step fails. Without it the
+	// guard fails closed.
+	AllowUnguarded bool
+	OptInSource    string
+	// Home, RW and RO feed the AppContainer / Low-IL ACL grant plan.
+	Home string
+	RW   []string
+	RO   []string
 }
 
 // ProbeResult is emitted as JSON by `kriya-win-guard --probe`.
+//
+// ok / jobObject / killOnJobClose / jobMemoryLimit / restrictedToken / reason are read by the Node side
+// (server/nativeguard.ts probeWinGuard) and keep their names. ok is true only when the Job Object works
+// AND the requested isolation mode (default appcontainer) is usable, because a run in that mode would
+// otherwise fail closed.
 type ProbeResult struct {
-	OK              bool   `json:"ok"`
-	Platform        string `json:"platform"`
-	Version         string `json:"version"`
-	JobObject       bool   `json:"jobObject"`
-	KillOnJobClose  bool   `json:"killOnJobClose"`
-	JobMemoryLimit  bool   `json:"jobMemoryLimit"`
-	UIRestrictions  bool   `json:"uiRestrictions"`
-	RestrictedToken bool   `json:"restrictedToken"`
-	Reason          string `json:"reason,omitempty"`
+	OK                 bool     `json:"ok"`
+	Platform           string   `json:"platform"`
+	Version            string   `json:"version"`
+	JobObject          bool     `json:"jobObject"`
+	KillOnJobClose     bool     `json:"killOnJobClose"`
+	JobMemoryLimit     bool     `json:"jobMemoryLimit"`
+	UIRestrictions     bool     `json:"uiRestrictions"`
+	RestrictedToken    bool     `json:"restrictedToken"`
+	LowIntegrity       bool     `json:"lowIntegrity"`
+	AppContainer       bool     `json:"appContainer"`
+	Isolation          string   `json:"isolation"`
+	RequestedIsolation string   `json:"requestedIsolation"`
+	FileIsolation      bool     `json:"fileIsolation"`
+	WriteIsolation     bool     `json:"writeIsolation"`
+	Failures           []string `json:"failures,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
 }
 
 const (
@@ -402,6 +424,11 @@ func extractPathCandidates(arg, cwd, home string, envLookup func(string) string)
 }
 
 // validateLaunch enforces strict path policy on cwd, grants, and argv before spawning the child process.
+//
+// NOTE (audit S7): the argv key-file scan below is DEFENCE IN DEPTH ONLY. It is a string scan and is
+// trivially bypassed by indirection (`cd %USERPROFILE%\.ssh && type id_rsa`, scripts, env expansion at
+// runtime, etc.). The file-isolation boundary is the AppContainer (LowBox) token selected by
+// --isolation appcontainer (see isolation.go); restricted / lowil tokens do not stop same-user reads.
 func validateLaunch(plan Plan, argv []string, envMap map[string]string) ([]string, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("missing command to execute (pass -- <cmd> [args...])")
@@ -500,8 +527,9 @@ func clampActiveProcesses(n int) (uint32, error) {
 	return uint32(n), nil
 }
 
-// scrubEnv returns a child environment with credential secrets stripped and TMP/TEMP scoped to tmpDir.
-func scrubEnv(base []string, tmpDir string) []string {
+// scrubEnv returns a child environment with credential secrets stripped, TMP/TEMP scoped to tmpDir and
+// KRIYA_NATIVE_GUARD set to the honest label of the isolation actually in force.
+func scrubEnv(base []string, tmpDir string, label string) []string {
 	out := make([]string, 0, len(base)+4)
 	for _, kv := range base {
 		i := strings.IndexByte(kv, '=')
@@ -516,7 +544,7 @@ func scrubEnv(base []string, tmpDir string) []string {
 		if tmpDir != "" && (up == "TMP" || up == "TEMP" || up == "TMPDIR") {
 			continue
 		}
-		if up == "KRIYA_NATIVE_GUARD" {
+		if up == UnguardedEnvName {
 			continue
 		}
 		out = append(out, kv)
@@ -524,8 +552,23 @@ func scrubEnv(base []string, tmpDir string) []string {
 	if tmpDir != "" {
 		out = append(out, "TMP="+tmpDir, "TEMP="+tmpDir, "TMPDIR="+tmpDir)
 	}
-	out = append(out, "KRIYA_NATIVE_GUARD=appcontainer")
-	return out
+	return withGuardLabel(out, label)
+}
+
+// withGuardLabel replaces KRIYA_NATIVE_GUARD in env with label. The opt-in value "unguarded" is never
+// propagated to the worker (nested launches must not inherit the opt-in).
+func withGuardLabel(env []string, label string) []string {
+	if strings.EqualFold(label, UnguardedEnvValue) || strings.TrimSpace(label) == "" {
+		label = guardLabel(IsolationNone)
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if i := strings.IndexByte(kv, '='); i > 0 && strings.EqualFold(kv[:i], UnguardedEnvName) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, UnguardedEnvName+"="+label)
 }
 
 func envSliceToMap(env []string) map[string]string {

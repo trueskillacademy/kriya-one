@@ -200,15 +200,17 @@ describe("git in the assistant's repositories runs as the assistant (its config 
       const base = vscode.resolveBase(repo, 'auto');
       vscode.gitPairs(repo, base.sha);
     });
-    assert.ok(m.includes('fsmonitor'), `the repository's fsmonitor was asked (git ran): ${m}`);
-    assert.doesNotMatch(m, /as-the-server/, `git ran the repository's program as the server:\n${m}`);
+    // S16: the server's git never runs what the repository's config names (core.fsmonitor=false); it still runs as them.
+    assert.doesNotMatch(m, /fsmonitor/, `S16: the repository's fsmonitor ran: ${m}`);
+    assert.match(read(sudoLog), /git/, 'git ran as the session user');
   });
 
   test("the code graph's file list (ls-files) as the session user", async () => {
     const ct = await import('../server/onecodetools.ts');
     const m = await asOther(() => ct.repoFacts(repo));
-    assert.ok(m.includes('fsmonitor'), `the repository's fsmonitor was asked (git ran): ${m}`);
-    assert.doesNotMatch(m, /as-the-server/, `git ran the repository's program as the server:\n${m}`);
+    // S16: the server's git never runs what the repository's config names (core.fsmonitor=false); it still runs as them.
+    assert.doesNotMatch(m, /fsmonitor/, `S16: the repository's fsmonitor ran: ${m}`);
+    assert.match(read(sudoLog), /git/, 'git ran as the session user');
   });
 
   test("Claude Code's version is asked as the session user (it is theirs)", async () => {

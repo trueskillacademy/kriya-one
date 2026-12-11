@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -8,7 +9,7 @@ import { apiUrl, config, paths } from './config.ts';
 import { jailBin, jailStatus } from './jail.ts';
 import { explainText } from './jaildeny.ts';
 import { killTree } from './killtree.ts';
-import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile } from './nativeguard.ts';
+import { nativeGuardStatus, prepareNativeCommand, reapNativeScope, removeSeatbeltProfileFile, requireNativeGuard } from './nativeguard.ts';
 import { isNative } from './runtime.ts';
 import { asSessionUser, scrubbedEnv } from './safeenv.ts';
 import { toolEnv } from './tools.ts';
@@ -31,9 +32,35 @@ interface App {
   lastUsed: number;
   open: number;
   scopeUnit?: string;
+  /** S10: what its proxied requests carry (toolAppToken). */
+  token: string;
 }
 
 const apps = new Map<string, App>();
+
+/**
+ * S10: a backend on loopback answers this server only. Each one is started with KRIYA_TOOL_TOKEN, a secret of its own
+ * (an HMAC of its key under a random key made at boot: a canvas app the assistant wrote never learns a tool's), and
+ * this server's proxy adds `X-Kriya-Tool-Token: <token>` to every request and WebSocket upgrade it forwards (one a
+ * client sent is dropped first). The tools check it (tools/web-browser/lib/toolauth.mjs, android-device's server.mjs,
+ * VS Code's front door in tools/vscode/start.mjs): another local program reaching the port gets 401.
+ */
+export const TOOL_TOKEN_HEADER = 'x-kriya-tool-token';
+export const TOOL_TOKEN_ENV = 'KRIYA_TOOL_TOKEN';
+const BOOT_SECRET = crypto.randomBytes(32);
+/** The token of the backend `key` for this server's run (stable across its restarts until this server restarts). */
+export const toolAppToken = (key: string) => crypto.createHmac('sha256', BOOT_SECRET).update(`kriya-tool-app\0${key}`).digest('hex');
+
+/** The headers forwarded to a backend: the client's copy of the token header dropped, the backend's own added. */
+export function upstreamHeaders(headers: http.IncomingHttpHeaders, token: string | null | undefined): http.OutgoingHttpHeaders {
+  const out: http.OutgoingHttpHeaders = {};
+  for (const [k, v] of Object.entries(headers)) if (k.toLowerCase() !== TOOL_TOKEN_HEADER && v !== undefined) out[k] = v;
+  if (token) out[TOOL_TOKEN_HEADER] = token;
+  return out;
+}
+
+/** The running backend at `port`. */
+const appAt = (port: number) => [...apps.values()].find((a) => a.port === port && !a.exited);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function freePort(): Promise<number> {
@@ -158,9 +185,20 @@ export async function ensureApp(key: string, script: string, env: Record<string,
   // It runs as the session user (safeenv.asSessionUser), like the code that wrote it.
   // `hidden` (settings a caller wants kept off the command line) is kept apart from UPA_TOOL_ENV only by name: it
   // reaches the backend the same way, in its environment through sudo, never a command line.
+  // S10: its token last, so nothing above replaces it (scrubbedEnv passes no KRIYA_TOOL_TOKEN of this server's own).
+  const token = toolAppToken(key);
   const base = { ...scrubbedEnv(), ...toolEnv(), ...env, PORT: String(port), UPA_API: apiUrl(), UPA_HOME: paths.home, ...hidden };
+  (base as Record<string, string>)[TOOL_TOKEN_ENV] = token;
   const jailed = jail && jailStatus().on;
-  const nativeGuarded = !jailed && jail && isNative() && nativeGuardStatus().available;
+  // S4: fail closed natively — a guarded backend whose OS guard is unusable does not start unguarded.
+  let nativeGuarded = false;
+  if (!jailed && jail && isNative()) {
+    try {
+      nativeGuarded = requireNativeGuard(process.env, nativeGuardStatus()) === 'guard';
+    } catch (e) {
+      throw new AppError((e as Error).message, '');
+    }
+  }
   for (const d of ((jailed || nativeGuarded) && jail?.own) || []) fs.mkdirSync(d, { recursive: true });
   let scopeUnit: string | undefined;
   let profilePath: string | undefined;
@@ -171,15 +209,17 @@ export async function ensureApp(key: string, script: string, env: Record<string,
       KRIYA_JAIL_RW: jail.rw.join(':'),
       KRIYA_JAIL_OWN: (jail.own ?? []).join(':'),
       KRIYA_JAIL_NET: 'full',
-      KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden)].join(','),
+      // The jail drops names that look like secrets (…TOKEN) unless passed on: the backend's token is.
+      KRIYA_JAIL_PASS_ENV: [...Object.keys(env), ...Object.keys(hidden), TOOL_TOKEN_ENV].join(','),
       KRIYA_JAIL_LOG: path.join(paths.logs, 'jail.jsonl'),
     });
   } else if (nativeGuarded) {
     const ng = prepareNativeCommand(
-      { id: `app-${key}`, cwd: path.dirname(entry.script), runtimeRw: jail.own ?? [] },
+      { id: `app-${key}`, cwd: path.dirname(entry.script), runtimeRw: jail!.own ?? [] },
       [cmdBin, ...cmdArgs],
       base,
-      { rw: [...jail.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
+      // 'app': a shell's filesystem rules, but its env (the backend's own KRIYA_TOOL_TOKEN) is kept.
+      { role: 'app', rw: [...jail!.rw, ...(config.sharedDir ? [config.sharedDir] : [])] },
     );
     scopeUnit = ng.scopeUnit;
     profilePath = ng.profilePath;
@@ -195,7 +235,7 @@ export async function ensureApp(key: string, script: string, env: Record<string,
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit };
+  const app: App = { key, port, proc, ready: Promise.resolve(), exited: false, lastUsed: Date.now(), open: 0, scopeUnit, token };
   proc.on('exit', (code) => {
     app.exited = true;
     app.code = code;
@@ -234,7 +274,7 @@ export async function checkApp(key: string, start: () => Promise<number>, probe 
     return { ok: false, status: 0, error: (e as Error).message, log: e instanceof AppError ? e.log : appLogTail(key) };
   }
   const r = await new Promise<{ status: number; body: string; error?: string }>((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: probe, headers: { accept: 'text/html,*/*', 'sec-fetch-dest': 'iframe' }, timeout: 10_000 }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: probe, headers: upstreamHeaders({ accept: 'text/html,*/*', 'sec-fetch-dest': 'iframe' }, appAt(port)?.token ?? toolAppToken(key)), timeout: 10_000 }, (res) => {
       let body = '';
       res.on('data', (d: Buffer) => body.length < 65536 && (body += d.toString()));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
@@ -297,7 +337,7 @@ function idleSweep() {
 
 /** Count a request (or a WebSocket) to the app at `port` as open until `closed` emits 'close'. */
 function track(port: number, closed: { once(e: 'close', f: () => void): unknown }) {
-  const app = [...apps.values()].find((a) => a.port === port && !a.exited);
+  const app = appAt(port);
   if (!app) return;
   app.open++;
   app.lastUsed = Date.now();
@@ -326,7 +366,7 @@ export const isNavigation = (req: http.IncomingMessage) => {
 
 export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port: number, upstreamPath: string, keepHost = false, opts: ProxyOptions = {}) {
   track(port, res);
-  const headers = keepHost ? { ...req.headers } : { ...req.headers, host: `127.0.0.1:${port}` };
+  const headers = upstreamHeaders(keepHost ? req.headers : { ...req.headers, host: `127.0.0.1:${port}` }, appAt(port)?.token);
   const nav = isNavigation(req);
   // Its HTML whole (to change it), so not compressed.
   if (opts.html) delete headers['accept-encoding'];
@@ -382,7 +422,7 @@ export function proxy(req: http.IncomingMessage, res: http.ServerResponse, port:
  * app's answer goes back as it is, and on a 101 both sockets are piped into each other until either closes.
  */
 export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer, port: number, upstreamPath: string) {
-  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers: req.headers });
+  const up = http.request({ host: '127.0.0.1', port, method: req.method, path: upstreamPath, headers: upstreamHeaders(req.headers, appAt(port)?.token) });
   const rawHead = (status: number, msg: string, raw: string[]) => {
     let s = `HTTP/1.1 ${status} ${msg}\r\n`;
     for (let i = 0; i < raw.length; i += 2) s += `${raw[i]}: ${raw[i + 1]}\r\n`;
