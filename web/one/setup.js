@@ -21,7 +21,7 @@ const code = new URLSearchParams(location.search).get('code') || '';
 const STEPS = ['Password', 'Name & brand', 'Engine', 'Voice', 'Done'];
 const NATIVE_STEPS = ['Password', 'AI provider'];
 
-const isNativeSetup = () => S?.runtime === 'native' || S?.voice?.nativeAvailable === true || pending?.runtime === 'native';
+const isNativeSetup = () => S?.runtime === 'native' || S?.voice?.nativeAvailable === true || pending?.runtime === 'native' || nativeScanning;
 
 function steps() {
   return h('ol', { class: 'steps', 'aria-label': 'Steps' }, STEPS.map((s, i) => h('li', { class: i === step ? 'on' : i < step ? 'done' : '' }, `${i + 1}. ${s}`)));
@@ -51,6 +51,10 @@ function passwordSetup() {
           try {
             await api('/api/one/setup/password', { code: $code?.value ?? '', password: $pw.value });
             history.replaceState(null, '', '/setup');
+            if (native) {
+              startNativeScan();
+              return;
+            }
             await load();
             setStep(1);
             render();
@@ -99,6 +103,69 @@ const PROVIDER_META = {
 
 let nativePick = '';
 let nativeFinishing = false;
+let nativeScanning = false;
+let nativeScanError = '';
+let nativeScanSeq = 0;
+
+/**
+ * NAT-UX2: Instant transition after Password into Step 2 with a calm scanning card while GET /api/one/state
+ * probes Claude, Antigravity, ChatGPT, and local models on this computer.
+ */
+function renderNativeScanningStep() {
+  const $card = nativeScanError
+    ? h(
+        'section',
+        { class: 'card ns-scan-card', 'data-native-scanning': 'error' },
+        h('h2', {}, 'Couldn’t finish checking right now'),
+        h('p', { class: 'msg err', role: 'alert' }, nativeScanError),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { type: 'button', class: 'primary', 'data-act': 'native-scan-retry', onclick: () => startNativeScan() }, 'Try again'),
+        ),
+      )
+    : h(
+        'section',
+        { class: 'card ns-scan-card', 'data-native-scanning': '' },
+        h('h2', {}, 'Checking for AI assistants on this computer…'),
+        h(
+          'div',
+          { class: 'ns-prog indeterminate', role: 'progressbar', 'aria-label': 'Checking for AI assistants', 'aria-busy': 'true' },
+          h('i', { class: 'ns-prog-fill' }),
+        ),
+        h('p', { class: 'muted small', role: 'status', 'aria-live': 'polite' }, 'Looking for Claude, Antigravity, ChatGPT, and local models you’re already signed into…'),
+      );
+
+  $app.replaceChildren(
+    h(
+      'div',
+      { class: 'ns-wrap ns-scanning', 'data-native-setup': 'scanning' },
+      h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
+      $card,
+    ),
+  );
+}
+
+function startNativeScan() {
+  nativeScanning = true;
+  nativeScanError = '';
+  setStep(1);
+  renderNativeScanningStep();
+  const mine = ++nativeScanSeq;
+  load()
+    .then(() => {
+      if (mine !== nativeScanSeq) return;
+      nativeScanning = false;
+      nativeScanError = '';
+      setStep(1);
+      render();
+    })
+    .catch((err) => {
+      if (mine !== nativeScanSeq) return;
+      nativeScanError = err?.message || 'Could not finish checking for AI assistants right now.';
+      renderNativeScanningStep();
+    });
+}
 
 /**
  * NAT-UX1: Post-sign-in "Setting things up…" voice setup screen.
@@ -117,7 +184,25 @@ function renderNativeFinishingStep(initial = null) {
   const $progBar = h('div', { class: 'ns-prog', role: 'progressbar', 'aria-label': 'Voice setup progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, $progFill);
   const $progMeta = h('div', { class: 'ns-prog-meta small muted' });
   $progWrap.append($progBar, $progMeta);
-  const $doneBanner = h('div', { class: 'ns-detected-pill', 'data-finish-ready': '', hidden: true, role: 'status' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'Everything is ready!');
+  const $doneBanner = h(
+    'div',
+    { class: 'ns-done-row', 'data-finish-ready': '', hidden: true, role: 'status' },
+    h('div', { class: 'ns-detected-pill' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'Everything is ready!'),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'primary',
+        'data-act': 'native-open-chat',
+        onclick: () => {
+          stopped = true;
+          navigated = true;
+          location.href = '/';
+        },
+      },
+      'Open Chat',
+    ),
+  );
   const $errBox = h('div', { class: 'ns-finish-err', hidden: true });
   const $skip = h(
     'button',
@@ -167,30 +252,44 @@ function renderNativeFinishingStep(initial = null) {
     const isErr = state === 'error';
     const isReady = state === 'ready';
     const summary = bs?.engineSummary || 'Using local background voice (runs privately on this computer)';
+    const s = bs?.steps ?? null;
+
+    const engineStatus =
+      s?.engine?.status ?? (isErr && rank <= 1 && state === 'downloading_engine' ? 'error' : state === 'downloading_models' || rank >= 2 ? 'done' : 'active');
+    const modelsStatus =
+      s?.models?.status ?? (isErr && state !== 'testing' ? 'error' : rank >= 2 ? 'done' : state === 'downloading_models' ? 'active' : 'pending');
+    const testStatus = s?.test?.status ?? (isReady ? 'done' : state === 'testing' ? 'active' : isErr && rank >= 2 ? 'error' : 'pending');
 
     const items = [
       {
-        id: 'check',
-        title: 'Checking your computer for voice input & output',
-        detail: summary,
-        status: rank > 0 ? 'done' : 'active',
+        id: 'engine',
+        title: s?.engine?.label || 'Installing & enabling local voice engine',
+        detail: s?.engine?.detail || summary,
+        status: engineStatus,
       },
       {
-        id: 'download',
-        title: 'Downloading voice engine & speech models',
+        id: 'models',
+        title: s?.models?.label || 'Downloading voice recognition & synthesis models',
         detail:
-          state === 'downloading_engine' || state === 'downloading_models'
-            ? bs.label || 'Downloading voice files…'
-            : rank > 1
-              ? 'Voice files downloaded'
-              : 'Waiting…',
-        status: isErr ? 'error' : rank > 1 ? 'done' : rank === 1 ? 'active' : 'pending',
+          s?.models?.detail ||
+          (state === 'downloading_models'
+            ? bs?.label || 'Downloading speech recognition & voice models…'
+            : rank >= 2
+              ? 'Voice recognition & synthesis models ready'
+              : 'Waiting…'),
+        status: modelsStatus,
       },
       {
         id: 'test',
-        title: 'Testing voice readiness',
-        detail: isReady ? 'Local voice passed readiness check' : state === 'testing' ? bs.label || 'Testing voice readiness…' : 'Waiting…',
-        status: isReady ? 'done' : rank === 2 ? 'active' : 'pending',
+        title: s?.test?.label || 'Testing voice recognition & speech synthesis',
+        detail:
+          s?.test?.detail ||
+          (isReady
+            ? 'Speech synthesis & recognition verified'
+            : state === 'testing'
+              ? bs?.label || 'Running live speech test…'
+              : 'Waiting…'),
+        status: testStatus,
       },
     ];
 
@@ -224,7 +323,7 @@ function renderNativeFinishingStep(initial = null) {
 
     $title.textContent = isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
     $sub.textContent = isReady
-      ? 'Opening Kriya Chat…'
+      ? 'Local voice recognition and speech synthesis are installed and verified. Opening Kriya Chat…'
       : isErr
         ? 'You can start chatting now and retry voice setup anytime in Settings → Voice.'
         : 'Preparing private on-device voice so you can talk and listen right away.';
@@ -251,7 +350,7 @@ function renderNativeFinishingStep(initial = null) {
       stopped = true;
       setTimeout(() => {
         if ($wrap.isConnected) location.href = '/';
-      }, 350);
+      }, 1200);
     }
   };
 
@@ -272,7 +371,7 @@ function renderNativeFinishingStep(initial = null) {
     }
     if (!stopped && $wrap.isConnected) setTimeout(poll, 700);
   };
-  if (new URLSearchParams(location.search).get('preview') !== '1') {
+  if (new URLSearchParams(location.search).get('preview') !== '1' && !stopped) {
     setTimeout(poll, 500);
   }
 }
@@ -546,7 +645,7 @@ function renderNativeProviderStep() {
       }
       await api('/api/one/setup/finish', {});
       const nativeStatus = await api('/api/one/voice/native/status').catch(() => null);
-      if (nativeStatus?.bootstrap && nativeStatus.bootstrap.state !== 'ready') {
+      if (nativeStatus?.bootstrap && !nativeStatus.bootstrap.fastPath) {
         renderNativeFinishingStep(nativeStatus);
         return;
       }
@@ -757,6 +856,10 @@ function doneCard() {
 
 /** The first run's page: the password while there is none (S is null), then the step's card. */
 export function renderSetup() {
+  if (nativeScanning) {
+    renderNativeScanningStep();
+    return;
+  }
   if (!S) {
     // No password yet: always the first step, whatever step this tab remembers (never "5. Done" over the password).
     if (step !== 0) setStep(0);

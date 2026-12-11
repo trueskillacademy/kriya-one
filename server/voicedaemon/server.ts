@@ -140,6 +140,7 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
           singleModelOnly: profile.singleModelOnly,
           loaded: runtime.loadedKeys(),
           idleExitInS: runtime.idleExitInS(),
+          downloading: runtime.downloadProgress(),
         });
       }
 
@@ -162,6 +163,7 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
           limits: { max_audio_s: 1200 },
           loaded: runtime.loadedKeys(),
           idleExitInS: runtime.idleExitInS(),
+          downloading: runtime.downloadProgress(),
         });
       }
 

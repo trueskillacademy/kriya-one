@@ -81,7 +81,12 @@ export function renderMaster() {
   const ctx = m.contextPct !== null && m.contextPct !== undefined ? Math.round(m.contextPct) : null;
   const usage = usageView(m.rateLimits);
   const limitWait = limitWaitLine([...S.workers, ...S.hostWorkers.workers]);
-  if (compactBar) return paintChips(el, [...compactChips(m, label, running, ctx, usage, limitWait), ['one', $oneChips]]);
+  const unifiedOne = S.mode === 'one';
+  if (compactBar) {
+    paintChips(el, [...compactChips(m, label, running, ctx, usage, limitWait, unifiedOne), ['one', $oneChips]]);
+    document.getElementById('one-engine')?.syncMaster?.();
+    return;
+  }
   paintChips(el, [
     ['state', h('span', { class: `pill ${m.status} dot-only`, title: label, role: 'img', 'aria-label': label }, h('span', { class: 'dot' }))],
     ['op', m.op ? h('span', { class: 'pill op' }, h('span', { class: 'dot' }), opLabel(m.op)) : null],
@@ -89,10 +94,10 @@ export function renderMaster() {
     ['workers', h('button', { class: `chip link${running ? ' live' : ''}`, title: `${workersTitle()} (open the workers view)`, onclick: () => (setView('workers'), reveal('canvas')) }, h('span', { class: 'k' }, icon('bot')), h('b', {}, `${running}`), h('span', { class: 'k' }, running === 1 ? 'worker' : 'workers'),
       onHost ? h('span', { class: 'k host-count' }, icon('server'), `${onHost} on host`) : null)],
     ['limitwait', limitWait ? h('span', { class: 'chip warn limitwait', title: 'The Claude plan\'s usage limit: they go on by themselves a minute after the reset' }, h('b', {}, limitWait)) : null],
-    // The agent's harness (item 46): "Claude", "Codex · <model>", "Antigravity · <model>", "Local · <model>"; the model chip is Claude's.
-    ['harness', m.harnessLabel ? chip('on', m.harnessLabel, m.midTurn ?? 'what this assistant runs on', `harness${m.harness && m.harness !== 'claude' ? ' harness-alt' : ''}`) : null],
-    // Claude: the model chip opens the model menu (item 76: switch model and effort).
-    ['model', (!m.harness || m.harness === 'claude') && m.model ? modelChip(m, 'model', [h('span', { class: 'k' }, 'model'), h('b', {}, m.model)], 'model') : null],
+    // NAT-UI3: in Kriya One mode, `#one-engine` unifies Engine + Model/Effort + Chat + Phone mode into ONE chip (no duplicate pill).
+    ['harness', !unifiedOne && m.harnessLabel ? chip('on', m.harnessLabel, m.midTurn ?? 'what this assistant runs on', `harness${m.harness && m.harness !== 'claude' ? ' harness-alt' : ''}`) : null],
+    // Claude (non-Kriya-One / standalone): the model chip opens the model menu (item 76: switch model and effort).
+    ['model', !unifiedOne && (!m.harness || m.harness === 'claude') && m.model ? modelChip(m, 'model', [h('span', { class: 'k' }, 'model'), h('b', {}, m.model)], 'model') : null],
     ['ctx-unknown', m.harness && m.harness !== 'claude' && ctx === null ? chip('ctx', 'unknown', 'this harness does not report its context use', 'ctx unknown') : null],
     ['midturn', m.midTurn && m.status === 'working' ? h('span', { class: 'chip midturn', title: m.midTurn }, h('span', { class: 'k' }, 'next turn'), h('b', {}, 'messages wait')) : null],
     ['ctx', ctx !== null ? h('span', { class: `chip ctx${ctxLevel(m, ctx) ? ' hot' : ''}`, title: ctxTitle(m, ctx), 'aria-label': `Context ${ctx}%` }, h('span', { class: 'k' }, 'ctx'), h('span', { class: 'meter', style: `--v:${Math.min(100, ctx)}%` }), h('b', {}, `${ctx}%`)) : null],
@@ -103,13 +108,14 @@ export function renderMaster() {
     ['act', m.activity || m.waitingFor ? h('span', { class: 'act', title: m.activity ?? m.waitingFor }, m.activity ?? m.waitingFor) : null],
     ['one', $oneChips],
   ]);
+  document.getElementById('one-engine')?.syncMaster?.();
 }
 registerPainter('master', renderMaster);
 
 // The compact top bar (Settings → Display, on by default; item 71): the robot and one number for all running workers
 // (host workers included; the tooltip has the split), no harness chip, the model's name alone, and the three usage
 // figures as plain percentages in their own colours (context, 5-hour limit, weekly limit; amber / red when high).
-function compactChips(m, label, running, ctx, usage, limitWait) {
+function compactChips(m, label, running, ctx, usage, limitWait, unifiedOne = false) {
   const pct = (cls, name, v, level, title = `${name} ${v}%`) => h('b', { class: `pct ${cls}${level ? ` ${level}` : ''}`, title, 'aria-label': `${name} ${v}%` }, `${v}%`);
   const win = (key) => usage?.items.find((i) => i.key === key) ?? null;
   const five = win('5h');
@@ -130,8 +136,8 @@ function compactChips(m, label, running, ctx, usage, limitWait) {
     ['inbox', m.inbox ? h('span', { class: 'chip warn', title: 'messages waiting for the assistant' }, h('b', {}, `${m.inbox} waiting`)) : null],
     ['workers', h('button', { class: `chip link workers-n${running ? ' live' : ''}`, title: `${workersTitle()} (open the workers view)`, 'aria-label': `${workersTitle()}. Open the workers view`, onclick: () => (setView('workers'), reveal('canvas')) }, h('span', { class: 'k' }, icon('bot')), h('b', {}, `${running}`))],
     ['limitwait', limitWait ? h('span', { class: 'chip warn limitwait', title: 'The Claude plan\'s usage limit: they go on by themselves a minute after the reset' }, h('b', {}, limitWait)) : null],
-    ['model', model && claude ? modelChip(m, 'model bare', [h('b', {}, model)], `model ${model}${m.effort ? ` (${m.effort})` : ''}`) : null],
-    ['harness', model && !claude ? h('span', { class: 'chip model bare harness-alt', title: m.midTurn ?? 'what this assistant runs on' }, h('b', {}, model)) : null],
+    ['model', !unifiedOne && model && claude ? modelChip(m, 'model bare', [h('b', {}, model)], `model ${model}${m.effort ? ` (${m.effort})` : ''}`) : null],
+    ['harness', !unifiedOne && model && !claude ? h('span', { class: 'chip model bare harness-alt', title: m.midTurn ?? 'what this assistant runs on' }, h('b', {}, model)) : null],
     ['midturn', m.midTurn && m.status === 'working' ? h('span', { class: 'chip midturn', title: m.midTurn }, h('b', {}, 'messages wait')) : null],
     ['usage', pcts.length ? h('span', { class: 'chip pcts', title, role: 'group', 'aria-label': said }, ...pcts) : m.costUsd ? h('span', { class: 'chip cost', title: 'session cost' }, h('b', {}, `$${m.costUsd.toFixed(2)}`)) : null],
     ['pace', paceChip(m.rateLimits?.sevenDay)],

@@ -5,7 +5,7 @@ import { micVoiceState, setMicState } from '/ui/composermic.js';
 import { icon } from '/ui/icons.js';
 import { handsFree, holdFlash, micAvailable, onSpeaking, onVoice, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
 import { disclosure } from '/ui/kit/kit.js';
-import { micState, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
+import { micState, nativeDownloadText, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
 import { frame } from '/ui/app/canvas.js';
 import { $body, h, toast } from '/ui/app/dom.js';
@@ -59,7 +59,33 @@ const $vo = document.getElementById('voice-overlay');
 /** A touch screen without a keyboard or mouse (a phone): no "Press Esc" there. */
 const touchOnly = () => matchMedia('(hover: none) and (pointer: coarse)').matches;
 let voTick = null;
+let busyPollT = null;
+function syncBusyNativePoll(state) {
+  const want = voiceEngine === 'native' && state === 'busy';
+  if (want && !busyPollT) {
+    const tick = async () => {
+      if (voice.state !== 'busy' || voiceEngine !== 'native') return void stopBusyNativePoll();
+      try {
+        const st = await api('/api/voice/status');
+        if (st?.engine === 'native') {
+          const dl = st?.native?.status?.downloading ?? st?.bootstrap?.downloading ?? null;
+          setNativeBootstrap(st?.bootstrap ?? null, dl);
+        }
+      } catch {}
+      if (voice.state === 'busy' && voiceEngine === 'native') busyPollT = setTimeout(tick, 750);
+      else busyPollT = null;
+    };
+    busyPollT = setTimeout(tick, 350);
+  } else if (!want && busyPollT) {
+    stopBusyNativePoll();
+  }
+}
+function stopBusyNativePoll() {
+  clearTimeout(busyPollT);
+  busyPollT = null;
+}
 function renderOverlay(v) {
+  syncBusyNativePoll(v.state);
   $talk.classList.toggle('rec', v.state === 'rec');
   micVoiceState(v.state);
   renderBlob();
@@ -84,6 +110,19 @@ function renderOverlay(v) {
   }
   const secs = v.state === 'rec' ? (performance.now() - v.startedAt) / 1000 : 0;
   const live = v.live.length > 260 ? '…' + v.live.slice(-260).replace(/^\S*\s/, '') : v.live;
+  // NAT-UX3: surface live on-demand native model download progress inside the Transcribing… pill.
+  const vs = voiceStatusNow();
+  const nativeDl =
+    v.state === 'busy' && voiceEngine === 'native' && vs.engine === 'native'
+      ? vs.downloading || (vs.bootstrap?.state === 'downloading_models' ? vs.bootstrap : null)
+      : null;
+  const statusLine =
+    v.state === 'rec'
+      ? `● ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}${v.warn ? ` · ${v.warn}` : ''}`
+      : nativeDl
+        ? nativeDownloadText(nativeDl) || vs.text || v.status
+        : v.status;
+  const progressVal = v.progress != null ? v.progress : nativeDl && typeof vs.progress === 'number' ? vs.progress : null;
   $vo.hidden = false;
   $vo.className = `voice-overlay${v.target?.kind === 'item' ? ' item' : ''}`;
   // In review mode, above the bars under the item (approval, Point & say), so they stay readable.
@@ -93,14 +132,14 @@ function renderOverlay(v) {
     h('div', { class: 'vo-row' },
       h('div', { class: `vo-dot${v.state === 'rec' ? ' rec' : ''}` }, v.state === 'busy' ? '…' : icon(v.target?.kind === 'item' ? 'panel-top' : 'mic')),
       h('div', { class: 'vo-main' },
-        h('div', { class: 'vo-status' }, v.state === 'rec' ? `● ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}${v.warn ? ` · ${v.warn}` : ''}` : v.status, v.target ? h('span', { class: 'to' }, `→ ${v.target.label}`) : null),
+        h('div', { class: 'vo-status' }, statusLine, v.target ? h('span', { class: 'to' }, `→ ${v.target.label}`) : null),
         v.hint ? h('div', { class: 'vo-hint' }, v.hint) : null,
         // A failure's technical words (0.4.9 R10b): behind a small "details"; open, the line stays until it is closed.
         v.state === 'idle' && v.detail ? disclosure({ summary: 'details', attrs: { class: 'k-disclosure--plain vo-details' }, onToggle: holdFlash }, h('code', { class: 'vo-detail-text' }, v.detail)) : null,
         // Esc stops and drops the take (web/clicker.js escCancel); a clicker button only when the user mapped cancel to one.
         v.state === 'rec' && !touchOnly() ? h('div', { class: 'vo-cancel' }, cancelHint()) : null),
       v.state === 'rec' ? h('div', { class: 'vo-bars' }, (v.level.length ? v.level : new Array(28).fill(0)).map((l) => h('i', { style: `height:${Math.max(4, l * 32)}px` }))) : null),
-    v.progress != null ? h('div', { class: 'vo-progress', role: 'progressbar', 'aria-valuenow': String(Math.round(v.progress * 100)) }, h('i', { style: `width:${(v.progress * 100).toFixed(1)}%` })) : null,
+    progressVal != null ? h('div', { class: 'vo-progress', role: 'progressbar', 'aria-valuenow': String(Math.round(progressVal * 100)) }, h('i', { style: `width:${(progressVal * 100).toFixed(1)}%` })) : null,
     live ? h('div', { class: 'vo-live', style: v.state === 'rec' ? 'opacity:.8' : '' }, live) : null,
   ].filter(Boolean));
 }
@@ -198,9 +237,10 @@ async function checkVoice() {
     voiceProblems = problems;
     voiceProblemTitle = st?.httpsUrl ? `Open ${st.httpsUrl}` : 'Open Kriya One on localhost or over HTTPS';
     const bs = st?.bootstrap ?? null;
-    if (bs) setNativeBootstrap(bs);
+    const dl = st?.native?.status?.downloading ?? bs?.downloading ?? null;
+    if (bs || dl) setNativeBootstrap(bs, dl);
     const activeStates = new Set(['checking', 'downloading_engine', 'downloading_models', 'testing']);
-    if (bs && activeStates.has(bs.state)) {
+    if ((bs && activeStates.has(bs.state)) || dl) {
       nativePollT = setTimeout(checkVoice, 1500);
       renderVoiceChip();
       return;
@@ -231,7 +271,10 @@ async function checkVoice() {
 export function wireVoice() {
   onVoice(renderOverlay);
   onSpeaking((on) => ($speakBtn.classList.toggle('speaking', on), renderBlob()));
-  onVoiceStatus(renderVoiceChip);
+  onVoiceStatus((st) => {
+    renderVoiceChip(st);
+    if (voice.state === 'busy' && voiceEngine === 'native') renderOverlay(voice);
+  });
   onVoice(() => renderVoiceChip());
   // Back to the app (another app or tab was in front): the models are still loaded in this page; if the worker went
   // (the GPU was lost) or loading failed, it starts again and the chip says so.

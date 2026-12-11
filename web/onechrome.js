@@ -236,9 +236,11 @@ export function engineLogo(id) {
 
 /**
  * The two chips for a header. `call(path, init)` is the page's own fetch with its panel token; `cls`: the page's chip
- * classes. Returns the elements; they keep themselves up to date.
+ * classes. Optional `chatModel` ({ master, choices, api, toast }) enables the unified Claude model/effort/chat/phone
+ * dropdown directly inside `#one-engine` on the chat page (NAT-UI3), eliminating any duplicate model chip.
+ * Returns the elements; they keep themselves up to date.
  */
-export function headerChips({ call, cls = 'chip' }) {
+export function headerChips({ call, cls = 'chip', chatModel = null }) {
   const $engine = document.createElement('button');
   $engine.type = 'button';
   $engine.className = `${cls} one-engine`;
@@ -254,25 +256,58 @@ export function headerChips({ call, cls = 'chip' }) {
   let v = null;
   let menu = null;
 
+  const EFFORTS = ['low', 'medium', 'high'];
+  const CHAT_MODES = [
+    ['compact', 'Compact', 'memory saved, summary kept (default)'],
+    ['keep', 'Keep the chat', 'the conversation as it is'],
+    ['clear', 'Fresh chat', 'memory saved, chat cleared'],
+  ];
+  const WAITS = { approval: 'an approval', review: 'the review', awaited: 'a result you wait for' };
+  const MODEL_DESC = { opus: 'the most capable', fable: 'the newest Fable', sonnet: 'faster and cheaper', haiku: 'fastest, for simple errands' };
+  const usd = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  const priceLine = (p) => (p && typeof p.input === 'number' ? `${usd(p.input)} / ${usd(p.output)} per MTok` : '');
+
   const get = async (path) => {
     const r = await call(path, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) throw new Error(`${path}: ${r.status}`);
     return r.json();
   };
+  const liveMaster = () => (typeof chatModel?.master === 'function' ? chatModel.master() : null);
+  const effectiveEngine = () => {
+    if (!v) return null;
+    const m = liveMaster();
+    if (v.engine.id === 'claude' && m && (!m.harness || m.harness === 'claude') && (m.modelId || m.model)) {
+      return {
+        ...v.engine,
+        model: m.modelId || m.model,
+        effort: m.effort || v.engine.effort,
+      };
+    }
+    return v.engine;
+  };
+  const useUnifiedClaudeMenu = () => {
+    if (!v || !chatModel || v.engine.id !== 'claude') return false;
+    const m = liveMaster();
+    const choices = typeof chatModel.choices === 'function' ? chatModel.choices() : [];
+    return !!m && (!m.harness || m.harness === 'claude') && Array.isArray(choices) && choices.length > 0;
+  };
   const draw = () => {
     if (!v) return;
+    const eng = effectiveEngine();
+    const m = liveMaster();
+    const pendingSwitch = v.engine.id === 'claude' && !!m?.switchPending;
     $engine.hidden = false;
-    $engine.dataset.engine = v.engine.id;
+    $engine.dataset.engine = eng.id;
+    $engine.classList.toggle('pending', pendingSwitch);
     // The engine's logo and a short name ("Hydrogen · low"); the full "Antigravity · gemini-4-hydrogen-low" slides out
     // on hover or focus, and on a first tap on a touch screen (web/onechrome.css).
-    const sm = shortModel(v.engine);
+    const sm = shortModel(eng);
     const short = `${sm.name}${sm.effort ? ` · ${sm.effort}` : ''}`;
-    $engine.replaceChildren(
-      engineLogo(v.engine.id),
-      Object.assign(document.createElement('b'), { className: 'eng-short', textContent: short }),
-    );
-    $engine.title = `${engineText(v.engine)}${v.engine.effort ? ` (effort ${v.engine.effort})` : ''}${v.restart ? ' · a change waits for a restart' : ''} · click to switch models`;
-    $engine.setAttribute('aria-label', `Engine ${engineText(v.engine)}${v.engine.effort ? `, effort ${v.engine.effort}` : ''}. Switch models`);
+    const $short = Object.assign(document.createElement('b'), { className: 'eng-short', textContent: short });
+    if (pendingSwitch) $short.style.color = 'var(--ts-amber)';
+    $engine.replaceChildren(engineLogo(eng.id), $short);
+    $engine.title = `${engineText(eng)}${eng.effort ? ` (effort ${eng.effort})` : ''}${pendingSwitch ? ` · switching to ${m.switchPending.label}` : v.restart ? ' · a change waits for a restart' : ''} · click to switch models`;
+    $engine.setAttribute('aria-label', `Engine ${engineText(eng)}${eng.effort ? `, effort ${eng.effort}` : ''}. Switch models`);
     const q = quotaText(v);
     // Only Antigravity has a quota here (Claude's limits are in the chat bar): no chip for another engine.
     $quota.hidden = v.engine.id !== 'agy';
@@ -291,6 +326,8 @@ export function headerChips({ call, cls = 'chip' }) {
       $quota.setAttribute('aria-label', $quota.title);
     }
   };
+  // Allow master-status.js to keep the unified chip in sync on live Claude model switches / pending state.
+  $engine.syncMaster = draw;
   const load = async (refresh = false) => {
     try {
       v = await get('/api/one/header');
@@ -349,8 +386,158 @@ export function headerChips({ call, cls = 'chip' }) {
       note(err.message, 'err');
     }
   }
+  function openUnifiedClaude() {
+    const m = liveMaster();
+    const choices = chatModel.choices();
+    let effort = EFFORTS.includes(m?.effort) ? m.effort : EFFORTS.includes(v.engine.effort) ? v.engine.effort : 'medium';
+    let mode = 'compact';
+
+    const el = (tag, attrs = {}, ...kids) => {
+      const node = document.createElement(tag);
+      for (const [k, val] of Object.entries(attrs)) {
+        if (val === null || val === undefined || val === false) continue;
+        if (k === 'class') node.className = val;
+        else if (k.startsWith('on')) node.addEventListener(k.slice(2), val);
+        else node.setAttribute(k, val === true ? '' : String(val));
+      }
+      for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+      return node;
+    };
+
+    const go = async (body, label) => {
+      close();
+      try {
+        const r = await chatModel.api('/api/master/model', body);
+        if (r.already) return chatModel.toast(r.line, 2200);
+        const wait = r.waitsFor ? ` after ${WAITS[r.waitsFor] ?? r.waitsFor}` : r.afterTurn ? ' after this turn' : '';
+        chatModel.toast(`Switching to ${label}${wait}…`, 2600);
+      } catch (e) {
+        chatModel.toast(`Couldn't switch: ${e.message}`, 4000);
+      }
+    };
+
+    const efforts = el(
+      'div',
+      { class: 'mm-seg', role: 'group', 'aria-label': 'Effort' },
+      EFFORTS.map((x) =>
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'mm-seg-b',
+            'data-effort': x,
+            'aria-pressed': String(x === effort),
+            onclick: (e) => {
+              e.stopPropagation();
+              effort = x;
+              sync();
+            },
+          },
+          x,
+        ),
+      ),
+    );
+
+    const modes = CHAT_MODES.map(([val, label, sub]) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitemradio',
+          'aria-checked': String(val === mode),
+          class: 'vo-opt mm-opt',
+          'data-group': 'mode',
+          'data-value': val,
+          onclick: (e) => {
+            e.stopPropagation();
+            mode = val;
+            sync();
+          },
+        },
+        icon('check', 'tick'),
+        el('span', { class: 'lp-label' }, label, el('small', {}, sub)),
+      ),
+    );
+
+    const models = choices.map((c) => {
+      const cur = c.id === m.modelId;
+      return el(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitemradio',
+          'aria-checked': String(cur),
+          class: `vo-opt mm-model${cur ? ' current' : ''}`,
+          'data-model': c.alias,
+          onclick: () => go({ model: c.alias, effort, mode }, `${c.label} (${effort})`),
+        },
+        icon(cur ? 'check' : 'sparkles', 'mm-ic'),
+        el(
+          'span',
+          { class: 'lp-label' },
+          c.label,
+          el('small', {}, [cur ? `now · effort ${m.effort ?? effort}` : MODEL_DESC[c.alias] ?? c.id, priceLine(c.price)].filter(Boolean).join(' · ')),
+        ),
+      );
+    });
+
+    function sync() {
+      for (const b of efforts.children) b.setAttribute('aria-pressed', String(b.dataset.effort === effort));
+      for (const b of modes) b.setAttribute('aria-checked', String(b.dataset.value === mode));
+    }
+
+    const phoneBtn = el(
+      'button',
+      {
+        type: 'button',
+        role: 'menuitem',
+        class: 'vo-opt mm-phone',
+        onclick: () => go({ preset: 'phone', mode }, 'phone mode (Sonnet 5.5, low)'),
+      },
+      icon('smartphone', 'mm-ic'),
+      el('span', { class: 'lp-label' }, 'Phone mode', el('small', {}, "Sonnet 5.5, low effort, and the phone's live view")),
+    );
+
+    const more = el(
+      'a',
+      { href: '/setup#settings/assistant/engines', class: 'one-menu-more', role: 'menuitem' },
+      'Switch AI engine, sign-in & settings…',
+    );
+
+    menu = el(
+      'div',
+      { class: 'one-menu lp-menu vo-menu model-menu', role: 'menu', 'aria-label': 'Engine and model' },
+      el('div', { class: 'lp-h' }, `${v.engine.label} · now ${m.model ?? '—'}${m.effort ? ` (${m.effort})` : ''}`),
+      m.switchPending
+        ? el(
+            'div',
+            { class: 'mm-note' },
+            `Switching to ${m.switchPending.label} (${m.switchPending.effort})${m.switchPending.waitsFor ? `, after ${WAITS[m.switchPending.waitsFor] ?? m.switchPending.waitsFor}` : m.status === 'working' ? ' after this turn' : ''}`,
+          )
+        : null,
+      ...models,
+      el('div', { class: 'lp-h' }, 'Effort'),
+      efforts,
+      el('div', { class: 'lp-h' }, 'The chat'),
+      ...modes,
+      el('hr'),
+      phoneBtn,
+      more,
+    );
+    document.body.append(menu);
+    const r = $engine.getBoundingClientRect();
+    menu.style.top = `${Math.round(r.bottom + 6)}px`;
+    menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)))}px`;
+    menu.style.maxHeight = `${Math.max(240, innerHeight - r.bottom - 12)}px`;
+    $engine.setAttribute('aria-expanded', 'true');
+    syncFull();
+    addEventListener('pointerdown', outside, true);
+    addEventListener('keydown', onKey, true);
+  }
+
   async function open() {
     if (menu) return close();
+    if (useUnifiedClaudeMenu()) return openUnifiedClaude();
     menu = document.createElement('div');
     menu.className = 'one-menu';
     menu.setAttribute('role', 'menu');
@@ -398,7 +585,7 @@ export function headerChips({ call, cls = 'chip' }) {
   // menu or a first tap (.peek). It is its own element in <body>, at the chip's place, so the bar's overflow and mask
   // (phones) don't cut it; it takes the bar's colours.
   let $full = null;
-  const peeking = () => $engine.classList.contains('peek') || $engine.matches(':hover, :focus-visible') || !!menu;
+  const peeking = () => !menu && ($engine.classList.contains('peek') || $engine.matches(':hover, :focus-visible'));
   const syncFull = () => {
     if (!v || !peeking() || $engine.hidden) return $full?.classList.remove('show');
     if (!$full) {
@@ -412,7 +599,8 @@ export function headerChips({ call, cls = 'chip' }) {
     const cs = getComputedStyle($engine);
     const bar = $engine.closest('header');
     const bg = bar ? getComputedStyle(bar).backgroundColor : '';
-    $full.replaceChildren(engineLogo(v.engine.id), Object.assign(document.createElement('span'), { textContent: engineText(v.engine) }));
+    const eng = effectiveEngine();
+    $full.replaceChildren(engineLogo(eng.id), Object.assign(document.createElement('span'), { textContent: engineText(eng) }));
     Object.assign($full.style, { left: `${Math.round(r.left)}px`, top: `${Math.round(r.top)}px`, height: `${Math.round(r.height)}px`, paddingLeft: cs.paddingLeft, color: cs.color, ...(bg && bg !== 'rgba(0, 0, 0, 0)' ? { backgroundColor: bg } : {}) });
     // Kept on screen: where the chip is near the edge (a phone), it slides out to the left.
     const w = $full.offsetWidth;

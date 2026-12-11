@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 // Hardware profile detection, ONNX Runtime Execution Provider selection, serial queue,
 // single-model low-RAM eviction (3.5 GB Win10 budget), and 2-tier idle memory release.
@@ -138,6 +140,53 @@ export interface LoadedModelHandle {
   release: () => Promise<void>;
 }
 
+export interface ActiveModelDownloadSpec {
+  kind: 'asr' | 'tts';
+  model: string;
+  label: string;
+  dir: string;
+  expectedBytes: number;
+}
+
+export interface ModelDownloadProgress {
+  kind: 'asr' | 'tts';
+  model: string;
+  label: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  downloadedMb: number;
+  totalMb: number;
+  pct: number | null;
+}
+
+function measureDirBytes(dir: string): number {
+  if (!dir || !fs.existsSync(dir)) return 0;
+  let total = 0;
+  const walk = (d: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isSymbolicLink()) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory() && depth < 4) {
+        walk(full, depth + 1);
+      } else if (e.isFile()) {
+        try {
+          total += fs.statSync(full).size;
+        } catch {}
+      }
+    }
+  };
+  walk(dir, 0);
+  return total;
+}
+
+const toMb1 = (bytes: number): number => Math.round((Math.max(0, bytes) / 1_000_000) * 10) / 10;
+
 /**
  * Manages loaded models, single-model low-RAM eviction, Tier-1 soft unload, and Tier-2 hard idle exit.
  */
@@ -151,6 +200,7 @@ export class VoiceRuntimeManager {
   private lastActivity = Date.now();
   private activeRequests = 0;
   private onHardIdle: (() => void) | null = null;
+  private activeDownload: ActiveModelDownloadSpec | null = null;
 
   constructor(profile: VoiceProfile, opts: { forceCpu?: boolean; onHardIdle?: () => void } = {}) {
     this.profile = profile;
@@ -174,6 +224,34 @@ export class VoiceRuntimeManager {
   /** Loaded model keys (`asr:<id>`, `tts:<id>`). */
   loadedKeys(): string[] {
     return [...this.models.keys()];
+  }
+
+  /** Track an active on-demand or bootstrap model download so /health reports live byte-level progress (NAT-UX3). */
+  beginDownload(spec: ActiveModelDownloadSpec): void {
+    this.activeDownload = spec;
+  }
+
+  endDownload(): void {
+    this.activeDownload = null;
+  }
+
+  /** Live byte-level progress for the currently downloading model (reads completed + .part files on disk). */
+  downloadProgress(): ModelDownloadProgress | null {
+    const cur = this.activeDownload;
+    if (!cur) return null;
+    const downloadedBytes = measureDirBytes(cur.dir);
+    const totalBytes = Math.max(cur.expectedBytes, downloadedBytes);
+    const pct = totalBytes > 0 ? Math.max(0, Math.min(99, Math.round((downloadedBytes / totalBytes) * 100))) : null;
+    return {
+      kind: cur.kind,
+      model: cur.model,
+      label: cur.label,
+      downloadedBytes,
+      totalBytes,
+      downloadedMb: toMb1(downloadedBytes),
+      totalMb: toMb1(totalBytes),
+      pct,
+    };
   }
 
   /** Primary EP label for status reporting. */
