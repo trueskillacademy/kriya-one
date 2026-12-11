@@ -32,6 +32,7 @@ Usage: sh kriya-native.sh <command> [options]
 Commands:
   install      Create ~/Kriya/<name>/, write kriya-one.env & systemd unit (Linux) / launchd plist (macOS), and start Kriya One
   start        Start a native Kriya One instance
+  open         Wait for /healthz and open Kriya One in a standalone app window (Chrome/Chromium/Brave/Edge --app=)
   stop         Stop a native Kriya One instance cleanly
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, and idle RSS
@@ -54,6 +55,7 @@ Options:
   --no-agents        Start panel/canvas server only (no agent sessions)
   --no-systemd       Manage via PID/log file instead of systemd --user (Linux)
   --no-launchd       Manage via PID/log file instead of launchd LaunchAgent (macOS)
+  --no-open          With install: do not open the app window automatically
   --follow, -f       Follow logs
   --purge            With uninstall: also remove ~/Kriya/<name>
 EOF
@@ -398,8 +400,9 @@ write_launchd_plist() {
 }
 
 wait_healthz() {
+  _max="${1:-25}"
   _w=0
-  while [ "$_w" -lt 25 ]; do
+  while [ "$_w" -lt "$_max" ]; do
     if command -v curl >/dev/null 2>&1; then
       if curl -fsS "http://$BIND:$PORT/healthz" >/dev/null 2>&1; then
         return 0
@@ -411,6 +414,109 @@ wait_healthz() {
     _w=$((_w + 1))
   done
   return 1
+}
+
+find_chromium_linux() {
+  if [ -n "${KRIYA_APP_BROWSER:-}" ] && [ -x "$KRIYA_APP_BROWSER" ]; then
+    printf '%s\n' "$KRIYA_APP_BROWSER"
+    return 0
+  fi
+  for _bin in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge; do
+    if command -v "$_bin" >/dev/null 2>&1; then
+      command -v "$_bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_chromium_darwin() {
+  if [ -n "${KRIYA_APP_BROWSER:-}" ] && [ -x "$KRIYA_APP_BROWSER" ]; then
+    printf '%s\n' "$KRIYA_APP_BROWSER"
+    return 0
+  fi
+  for _dir in "${KRIYA_MACOS_APP_DIR:-/Applications}" "${KRIYA_MACOS_USER_APP_DIR:-$HOME/Applications}"; do
+    [ -d "$_dir" ] || continue
+    for _rel in \
+      "Google Chrome.app/Contents/MacOS/Google Chrome" \
+      "Brave Browser.app/Contents/MacOS/Brave Browser" \
+      "Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+      "Chromium.app/Contents/MacOS/Chromium"; do
+      if [ -x "$_dir/$_rel" ]; then
+        printf '%s\n' "$_dir/$_rel"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+open_app_window() {
+  _url="http://$BIND:$PORT/"
+  _profile="$INSTDIR/ui-profile"
+  if [ "${KRIYA_NO_OPEN:-0}" = 1 ] || [ "${NO_OPEN:-0}" = 1 ]; then
+    printf 'Kriya One is running at %s\n' "$_url"
+    return 0
+  fi
+  if [ "$OS_NAME" = Darwin ]; then
+    if [ "${KRIYA_OPEN_BROWSER:-app}" != "default" ]; then
+      _browser=$(find_chromium_darwin || true)
+      if [ -n "$_browser" ]; then
+        mkdir -p "$_profile"
+        nohup "$_browser" \
+          "--app=$_url" \
+          "--user-data-dir=$_profile" \
+          --no-first-run \
+          --no-default-browser-check \
+          >/dev/null 2>&1 &
+        return 0
+      fi
+    fi
+    if [ -x "${KRIYA_OPEN_BIN:-/usr/bin/open}" ]; then
+      "${KRIYA_OPEN_BIN:-/usr/bin/open}" "$_url" >/dev/null 2>&1 || true
+    elif command -v open >/dev/null 2>&1; then
+      open "$_url" >/dev/null 2>&1 || true
+    else
+      printf 'Kriya One is running at %s\n' "$_url"
+    fi
+    return 0
+  fi
+  # Linux: skip browser launch cleanly on headless hosts (no DISPLAY and no WAYLAND_DISPLAY).
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    printf 'Kriya One is running at %s (no GUI display detected; open it in your browser)\n' "$_url"
+    return 0
+  fi
+  if [ "${KRIYA_OPEN_BROWSER:-app}" != "default" ]; then
+    _browser=$(find_chromium_linux || true)
+    if [ -n "$_browser" ]; then
+      mkdir -p "$_profile"
+      nohup "$_browser" \
+        "--app=$_url" \
+        "--user-data-dir=$_profile" \
+        --class=KriyaOne \
+        --no-first-run \
+        --no-default-browser-check \
+        >/dev/null 2>&1 &
+      return 0
+    fi
+  fi
+  if command -v xdg-open >/dev/null 2>&1; then
+    nohup xdg-open "$_url" >/dev/null 2>&1 &
+  else
+    printf 'Kriya One is running at %s\n' "$_url"
+  fi
+}
+
+cmd_open() {
+  load_native_env || true
+  if ! wait_healthz 5; then
+    if [ -f "$ENVFILE" ] && [ -n "$APP_ROOT" ] && [ -f "$APP_ROOT/scripts/native-start.mjs" ]; then
+      cmd_start
+    elif ! wait_healthz 75; then
+      die "Kriya One is not answering at http://$BIND:$PORT/healthz"
+    fi
+  fi
+  open_app_window
 }
 
 read_pid_rss() {
@@ -602,6 +708,11 @@ cmd_install() {
     note "systemd --user unavailable; using PID/log management under $INSTDIR"
   fi
   cmd_start
+  if [ "$OS_NAME" = Linux ] && [ "$NO_AGENTS" != 1 ] && [ "$NO_OPEN" != 1 ] && [ "${KRIYA_NO_OPEN:-0}" != 1 ]; then
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+      open_app_window
+    fi
+  fi
 }
 
 cmd_uninstall() {
@@ -639,7 +750,7 @@ main() {
   shift
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
-    install|start|stop|restart|status|logs|uninstall|unit|plist|check) ;;
+    install|start|open|stop|restart|status|logs|uninstall|unit|plist|check) ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
 
@@ -655,6 +766,7 @@ main() {
   NO_AGENTS=0
   NO_SYSTEMD=0
   NO_LAUNCHD=0
+  NO_OPEN=0
   FOLLOW=0
   PURGE=0
 
@@ -673,6 +785,7 @@ main() {
       --no-agents) NO_AGENTS=1; shift ;;
       --no-systemd) NO_SYSTEMD=1; shift ;;
       --no-launchd) NO_LAUNCHD=1; shift ;;
+      --no-open) NO_OPEN=1; shift ;;
       --follow|-f) FOLLOW=1; shift ;;
       --purge) PURGE=1; shift ;;
       -h|--help) usage; exit 0 ;;
@@ -690,6 +803,7 @@ main() {
   case "$CMD" in
     install) cmd_install ;;
     start) cmd_start ;;
+    open) cmd_open ;;
     stop) cmd_stop ;;
     restart) cmd_stop; cmd_start ;;
     status) cmd_status ;;

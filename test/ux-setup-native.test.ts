@@ -1,0 +1,509 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { Browser } from 'playwright-core';
+import { detectSignedInProviders } from '../server/one.ts';
+import {
+  VoiceHost,
+  detectVoiceCapabilities,
+  type NativeVoiceAutoSetupStatus,
+  type VoiceBackend,
+  type VoiceHealth,
+} from '../server/voicehost.ts';
+import { freePort, tmpDir } from './harness.ts';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FORBIDDEN_JARGON_RE = /\b(container|docker|volume|engine|harness|cli|daemon|tmux|onnx)\b/i;
+
+function resolveChromium(): string {
+  if (process.env.CHROMIUM_PATH && fs.existsSync(process.env.CHROMIUM_PATH)) return process.env.CHROMIUM_PATH;
+  const cacheDir = path.join(os.homedir(), '.cache', 'ms-playwright');
+  try {
+    const dirs = fs.readdirSync(cacheDir).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse();
+    for (const d of dirs) {
+      for (const rel of ['chrome-linux64/chrome', 'chrome-linux-arm64/chrome', 'chrome-linux/chrome']) {
+        const p = path.join(cacheDir, d, rel);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+const CHROME = resolveChromium();
+const skipBrowser = !CHROME ? 'no Chromium found' : false;
+
+function makeStubBackend(
+  id: 'onnx' | 'audiocpp',
+  opts: { installed?: boolean; healthOk?: boolean; startThrows?: Error } = {},
+): VoiceBackend & { installedFlag: boolean; startCount: number; healthCount: number; stopCount: number } {
+  const b = {
+    id,
+    label: id === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime',
+    version: id === 'audiocpp' ? 'v0.9.8' : 'v1.31.1',
+    installedFlag: opts.installed ?? false,
+    running: false,
+    startCount: 0,
+    healthCount: 0,
+    stopCount: 0,
+    isInstalled() {
+      return b.installedFlag;
+    },
+    isRunning() {
+      return b.running;
+    },
+    pid() {
+      return b.running ? 4242 : null;
+    },
+    url() {
+      return 'http://127.0.0.1:19999';
+    },
+    async start() {
+      b.startCount++;
+      if (opts.startThrows) throw opts.startThrows;
+      b.running = true;
+    },
+    async health(): Promise<VoiceHealth> {
+      b.healthCount++;
+      return {
+        ok: opts.healthOk ?? true,
+        running: b.running,
+        backend: id,
+        version: b.version,
+        pid: 4242,
+        rssMb: 48,
+        ep: 'cpu',
+        ramProfile: 'std',
+        loaded: [],
+        idleExitInS: 600,
+      };
+    },
+    async models() {
+      return [];
+    },
+    async voices() {
+      return { voices: [], default: null };
+    },
+    async transcribe() {
+      return { text: 'ok', ms: 10 };
+    },
+    async tts() {
+      return { audio: Buffer.from('RIFF'), type: 'audio/wav', ms: 10 };
+    },
+    async warmup() {
+      return { ok: true, loaded: [], rssMb: 48 };
+    },
+    async unload() {
+      return { ok: true, unloaded: [], rssMb: 12 };
+    },
+    async stop() {
+      b.stopCount++;
+      b.running = false;
+    },
+    stopSync() {
+      b.running = false;
+    },
+  };
+  return b;
+}
+
+// ---------------------------------------------------------------- 1. autoSetupNativeVoice() state machine & idempotency
+
+describe('UX-SETUP1: autoSetupNativeVoice() silent background bootstrap & idempotency', () => {
+  const tmp = tmpDir('kriya-ux-autosetup-');
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  test('does nothing in container mode and returns idle without installing', async () => {
+    const host = new VoiceHost({ softIdleMs: 60_000, hardIdleMs: 120_000 });
+    const onnx = makeStubBackend('onnx', { installed: false });
+    host.registerBackend(onnx);
+    let installs = 0;
+    const st = await host.autoSetup({
+      runtime: 'container',
+      stateFile: path.join(tmp, 'container-auto.json'),
+      installBackend: async () => {
+        installs++;
+      },
+    });
+    assert.equal(st.state, 'idle');
+    assert.equal(installs, 0);
+    assert.equal(onnx.startCount, 0);
+  });
+
+  test('detects Metal/Vulkan capabilities, installs audio.cpp + ONNX fallback, enables native voice, checks /health, and is idempotent', async () => {
+    const macCaps = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * 1024 ** 3,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+    assert.equal(macCaps.recommendedBackend, 'audiocpp');
+
+    const host = new VoiceHost({
+      detectCaps: () => macCaps,
+      softIdleMs: 60_000,
+      hardIdleMs: 120_000,
+    });
+    const onnx = makeStubBackend('onnx', { installed: false });
+    const acpp = makeStubBackend('audiocpp', { installed: false });
+    host.registerBackend(onnx);
+    host.registerBackend(acpp);
+
+    const installedOrder: string[] = [];
+    let enabledCalls = 0;
+    const stateFile = path.join(tmp, 'mac-autosetup.json');
+
+    // Coalesced concurrent calls run only once
+    const [r1, r2] = await Promise.all([
+      host.autoSetup({
+        runtime: 'native',
+        stateFile,
+        stopAfterCheck: true,
+        installBackend: async (id) => {
+          installedOrder.push(id);
+          await new Promise((r) => setTimeout(r, 20));
+          if (id === 'audiocpp') acpp.installedFlag = true;
+          if (id === 'onnx') onnx.installedFlag = true;
+        },
+        onEnableNative: () => {
+          enabledCalls++;
+        },
+      }),
+      host.autoSetup({
+        runtime: 'native',
+        stateFile,
+        stopAfterCheck: true,
+        installBackend: async () => {
+          installedOrder.push('duplicate');
+        },
+      }),
+    ]);
+
+    assert.equal(r1.state, 'ready');
+    assert.equal(r2.state, 'ready');
+    assert.equal(r1.backend, 'audiocpp');
+    assert.deepEqual(installedOrder, ['audiocpp', 'onnx'], 'Metal host installs audio.cpp + ONNX fallback');
+    assert.equal(enabledCalls, 1, 'enables native voice once');
+    assert.equal(acpp.healthCount, 1, 'runs /health readiness check once');
+    assert.equal(host.autoSetupStatus(stateFile).state, 'ready');
+    assert.ok(fs.existsSync(stateFile), 'persisted guard file created');
+
+    // Subsequent boot / fresh VoiceHost reads persisted guard and does NOT re-install or re-check
+    const host2 = new VoiceHost({ detectCaps: () => macCaps, softIdleMs: 60_000, hardIdleMs: 120_000 });
+    const acpp2 = makeStubBackend('audiocpp', { installed: true });
+    host2.registerBackend(acpp2);
+    let secondInstalls = 0;
+    const r3 = await host2.autoSetup({
+      runtime: 'native',
+      stateFile,
+      installBackend: async () => {
+        secondInstalls++;
+      },
+    });
+    assert.equal(r3.state, 'ready');
+    assert.equal(secondInstalls, 0, 'idempotent: skips install on subsequent boot');
+    assert.equal(acpp2.healthCount, 0, 'idempotent: skips redundant /health check on subsequent boot');
+  });
+
+  test('error is caught cleanly (non-blocking), persisted so retries are not spammed, and audiocpp failure falls back to ONNX', async () => {
+    const linCaps = detectVoiceCapabilities({
+      platform: 'linux',
+      arch: 'arm64',
+      totalMemBytes: 16 * 1024 ** 3,
+      probeGpu: () => ({ available: false, kind: 'none', name: 'CPU only' }),
+    });
+    const hostErr = new VoiceHost({ detectCaps: () => linCaps, softIdleMs: 60_000, hardIdleMs: 120_000 });
+    hostErr.registerBackend(makeStubBackend('onnx', { installed: false }));
+
+    const errFile = path.join(tmp, 'err-autosetup.json');
+    let attempts = 0;
+    const failed: NativeVoiceAutoSetupStatus = await hostErr.autoSetup({
+      runtime: 'native',
+      stateFile: errFile,
+      installBackend: async () => {
+        attempts++;
+        throw new Error('offline: network unreachable');
+      },
+    });
+    assert.equal(failed.state, 'error');
+    assert.match(failed.note ?? '', /offline/i);
+    assert.equal(attempts, 1);
+
+    // Calling again without force does NOT spam retries
+    const cached = await hostErr.autoSetup({
+      runtime: 'native',
+      stateFile: errFile,
+      installBackend: async () => {
+        attempts++;
+      },
+    });
+    assert.equal(cached.state, 'error');
+    assert.equal(attempts, 1, 'persisted error guard prevents retry spam');
+
+    // Metal host where audio.cpp health fails transparently falls back to ONNX and still reaches ready
+    const macCaps = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * 1024 ** 3,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+    const hostFb = new VoiceHost({ detectCaps: () => macCaps, softIdleMs: 60_000, hardIdleMs: 120_000 });
+    const badAcpp = makeStubBackend('audiocpp', { installed: true, startThrows: new Error('metal shader error') });
+    const goodOnnx = makeStubBackend('onnx', { installed: true, healthOk: true });
+    hostFb.registerBackend(badAcpp);
+    hostFb.registerBackend(goodOnnx);
+    const fbRes = await hostFb.autoSetup({
+      runtime: 'native',
+      stateFile: path.join(tmp, 'fb-autosetup.json'),
+      stopAfterCheck: true,
+    });
+    assert.equal(fbRes.state, 'ready');
+    assert.equal(fbRes.backend, 'onnx');
+    assert.equal(goodOnnx.healthCount, 1);
+  });
+});
+
+// ---------------------------------------------------------------- 2. detectSignedInProviders() priority & install check
+
+describe('UX-SETUP1: detectSignedInProviders()', () => {
+  test('orders Claude > Antigravity > Codex and requires both installed and signedIn', () => {
+    const res = detectSignedInProviders([
+      { id: 'codex', label: 'Codex', signedIn: true, installed: true },
+      { id: 'agy', label: 'Antigravity', signedIn: true, installed: true },
+      { id: 'claude', label: 'Claude Code', signedIn: true, installed: false },
+      { id: 'local', label: 'Local model', signedIn: true, installed: true },
+    ]);
+    assert.deepEqual(res, [
+      { id: 'agy', label: 'Antigravity' },
+      { id: 'codex', label: 'ChatGPT (Codex)' },
+    ]);
+
+    const withClaude = detectSignedInProviders([
+      { id: 'claude', label: 'Claude Code', signedIn: true, installed: true },
+      { id: 'agy', label: 'Antigravity', signedIn: false, installed: true },
+    ]);
+    assert.deepEqual(withClaude, [{ id: 'claude', label: 'Claude' }]);
+  });
+});
+
+// ---------------------------------------------------------------- 3. Live Kriya Native /setup browser verification
+
+describe('UX-SETUP1: live Kriya Native first-run setup (Light & Dark, zero jargon, auto-detected provider)', () => {
+  const ROOT = tmpDir('kriya-ux-setup-live-');
+  const procs: Array<{ proc: ChildProcess | null; socket: string }> = [];
+  let browser: Browser | null = null;
+
+  async function bootNativeServer(opts: { name: string; fakeClaudeSignedIn?: boolean }) {
+    const port = await freePort(2);
+    const instDir = path.join(ROOT, opts.name);
+    const homeDir = path.join(instDir, 'home');
+    const agentDir = path.join(instDir, 'agent');
+    const claudeDir = path.join(homeDir, '.claude');
+    const localBin = path.join(homeDir, '.local', 'bin');
+    const socket = `upa-ux-setup-${port}`;
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(localBin, { recursive: true });
+    fs.mkdirSync(claudeDir, { recursive: true });
+
+    if (opts.fakeClaudeSignedIn) {
+      fs.writeFileSync(path.join(localBin, 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(claudeDir, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"test"}}\n', { mode: 0o600 });
+    }
+
+    const fakeAgy = path.join(instDir, 'fake-agy.sh');
+    fs.writeFileSync(fakeAgy, '#!/bin/sh\necho "not signed in"\nexit 1\n', { mode: 0o755 });
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: homeDir,
+      KRIYA_MODE: 'one',
+      KRIYA_RUNTIME: 'native',
+      KRIYA_VOICE_AUTO_SETUP: '0',
+      UPA_HOME: agentDir,
+      UPA_PORT: String(port),
+      UPA_CANVAS_PORT: String(port + 1),
+      KRIYA_ONE_PORT: String(port),
+      UPA_COOKIE_NAME: 'kriya_one_auth',
+      UPA_NO_AGENTS: '1',
+      UPA_TOOLS: 'none',
+      UPA_TMUX_SOCKET: socket,
+      KRIYA_ONE_HEALTH_MS: '0',
+      KRIYA_ONE_CLI: '0',
+      CLAUDE_CONFIG_DIR: claudeDir,
+      UPA_AGY_BIN: fakeAgy,
+      UPA_AGY_HOME: path.join(instDir, 'agyhome'),
+      CODEX_HOME: path.join(instDir, 'codexhome'),
+      PATH: opts.fakeClaudeSignedIn
+        ? `${localBin}:${process.env.PATH || '/usr/bin:/bin'}`
+        : `${path.dirname(process.execPath)}:/usr/bin:/bin`,
+    };
+    for (const k of [
+      'UPA_MASTER_HARNESS',
+      'UPA_MASTER_HARNESS_MODEL',
+      'UPA_MASTER_MODEL',
+      'UPA_PASSWORD',
+      'UPA_SECRETS_FILE',
+      'UPA_SERVICES_FILE',
+      'UPA_AGENT_NAME',
+      'UPA_ASR_URL',
+      'UPA_TTS_URL',
+      'UPA_LAUNCHPAD_URL',
+      'UPA_LAUNCHPAD_TOKEN',
+      'KRIYA_ONE_MODEL_URL',
+      'KRIYA_ONE_MODEL',
+      'KRIYA_ONE_CONTAINER',
+      'KRIYA_ONE_BIND',
+    ]) {
+      delete env[k];
+    }
+
+    let out = '';
+    const proc = spawn(process.execPath, [path.join(REPO, 'server', 'main.ts')], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const rec = { proc, socket };
+    procs.push(rec);
+    proc.stderr!.on('data', (d) => (out += d.toString()));
+    await new Promise<void>((resolve, reject) => {
+      proc.stdout!.on('data', (d) => {
+        out += d.toString();
+        if (out.includes('upa: http')) resolve();
+      });
+      proc.on('exit', (c) => reject(new Error(`native server exited ${c}:\n${out}`)));
+    });
+    return { port, base: `http://127.0.0.1:${port}`, rec };
+  }
+
+  after(async () => {
+    await browser?.close().catch(() => {});
+    for (const p of procs) {
+      if (p.proc && p.proc.exitCode === null) {
+        await new Promise<void>((r) => {
+          p.proc!.once('exit', () => r());
+          p.proc!.kill('SIGTERM');
+        });
+      }
+      spawnSync('tmux', ['-L', p.socket, 'kill-server']);
+    }
+    fs.rmSync(ROOT, { recursive: true, force: true });
+  });
+
+  test('fresh native setup: OS Light/Dark auto-follow, zero Theme/Audio steps, zero jargon, Claude/Antigravity primary cards + collapsible More AI providers', { skip: skipBrowser, timeout: 90_000 }, async () => {
+    const srv = await bootNativeServer({ name: 'fresh', fakeClaudeSignedIn: false });
+    const statusRes = await fetch(`${srv.base}/api/one/status`);
+    const statusJson = (await statusRes.json()) as any;
+    assert.equal(statusJson.runtime, 'native');
+
+    const { chromium } = await import('playwright-core');
+    browser ??= await chromium.launch({ executablePath: CHROME });
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 860 }, colorScheme: 'light' });
+    const page = await ctx.newPage();
+    const consoleErrors: string[] = [];
+    const failedReqs: string[] = [];
+    page.on('pageerror', (e) => consoleErrors.push(e.message));
+    page.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(m.text());
+    });
+    page.on('requestfailed', (r) => failedReqs.push(`${r.method()} ${r.url()}: ${r.failure()?.errorText}`));
+
+    await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-native-setup="password"]');
+
+    // 1. OS theme auto-follow: starts system/light, switches live to dark without reload
+    const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    assert.equal(lightBg, 'rgb(246, 248, 252)', 'light OS theme follows prefers-color-scheme: light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(8, 9, 12)');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // 2. Password screen: zero jargon, no Theme picker, no Voice setup, no setup code on localhost
+    const pwText = await page.evaluate(() => document.body.innerText);
+    assert.doesNotMatch(pwText, FORBIDDEN_JARGON_RE, `Password screen leaked jargon: ${pwText}`);
+    assert.equal(await page.locator('[data-setting="theme"]').count(), 0, 'no Theme step in native setup');
+    assert.equal(await page.locator('input[name="voice-mode"]').count(), 0, 'no Voice step in native setup');
+    assert.equal(await page.locator('input[name="code"]').count(), 0, 'no setup code on localhost');
+
+    // Submit password -> goes straight to Connect your AI provider (skips Theme & Name & Voice)
+    await page.fill('input[name="password"]', 'my-simple-pass-123');
+    await page.fill('input[name="password2"]', 'my-simple-pass-123');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('[data-native-providers]');
+
+    // 3. Connect your AI provider screen: primary Claude + Antigravity cards, collapsible More AI providers
+    assert.equal(await page.locator('[data-setting="theme"]').count(), 0, 'no Theme picker after password');
+    assert.equal(await page.locator('input[name="voice-mode"]').count(), 0, 'no Audio/Voice step');
+    assert.equal(await page.locator('[data-act="native-signin-claude"]').count(), 1, 'Claude primary sign-in button');
+    assert.equal(await page.locator('[data-act="native-signin-agy"]').count(), 1, 'Antigravity primary sign-in button');
+    assert.equal(await page.locator('[data-more-providers]').getAttribute('open'), null, 'More AI providers starts collapsed');
+
+    // Expand More AI providers and verify ZERO forbidden jargon across the entire page!
+    await page.click('[data-more-providers] > summary');
+    await page.waitForSelector('[data-provider="codex"]');
+    await page.waitForSelector('[data-provider="local"]');
+    const providerText = await page.evaluate(() => document.body.innerText);
+    assert.doesNotMatch(providerText, FORBIDDEN_JARGON_RE, `Provider screen leaked jargon: ${providerText}`);
+
+    // Verify /api/one/voice/native/status exposes autoSetup cleanly
+    const nativeStatus = await page.evaluate(async () => (await fetch('/api/one/voice/native/status')).json());
+    assert.equal(nativeStatus.nativeAvailable, true);
+    assert.ok(nativeStatus.autoSetup && typeof nativeStatus.autoSetup.state === 'string');
+
+    // 4. Single primary "Start using Kriya" button finishes setup and lands directly on chat (/)
+    await page.click('[data-act="native-finish"]');
+    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForSelector('#input');
+
+    // 5. Settings -> Appearance and Settings -> Voice remain accessible after setup
+    await page.goto(`${srv.base}/setup#settings/appearance/theme`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-setting="theme"] [data-theme-option="system"]');
+    await page.goto(`${srv.base}/setup#settings/voice/voice`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-native-voice]');
+
+    assert.deepEqual(consoleErrors, [], '0 console/page errors');
+    assert.deepEqual(failedReqs, [], '0 failed network requests');
+    await ctx.close();
+  });
+
+  test('already-signed-in Claude is auto-detected, auto-enabled, shows green pill, and skips sign-in straight to Start using Kriya', { skip: skipBrowser, timeout: 90_000 }, async () => {
+    const srv = await bootNativeServer({ name: 'autodetect', fakeClaudeSignedIn: true });
+    const { chromium } = await import('playwright-core');
+    browser ??= await chromium.launch({ executablePath: CHROME });
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 860 }, colorScheme: 'dark' });
+    const page = await ctx.newPage();
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (e) => consoleErrors.push(e.message));
+
+    await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-native-setup="password"]');
+    // Dark OS theme auto-followed on first paint
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(8, 9, 12)');
+
+    await page.fill('input[name="password"]', 'my-simple-pass-123');
+    await page.fill('input[name="password2"]', 'my-simple-pass-123');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('[data-native-detected]');
+
+    const pillText = await page.textContent('[data-detected-provider="claude"]');
+    assert.match(pillText ?? '', /Claude is already signed in on this computer/i);
+
+    // Server automatically enabled Claude with zero extra clicks
+    const st = await page.evaluate(async () => (await fetch('/api/one/state')).json());
+    assert.equal(st.engine.chosen?.id, 'claude');
+    assert.deepEqual(st.detectedProviders, [{ id: 'claude', label: 'Claude' }]);
+
+    const pageText = await page.evaluate(() => document.body.innerText);
+    assert.doesNotMatch(pageText, FORBIDDEN_JARGON_RE, `Detected screen leaked jargon: ${pageText}`);
+
+    // Click single primary finish button -> straight to chat
+    await page.click('[data-act="native-finish"]');
+    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForSelector('#input');
+    assert.deepEqual(consoleErrors, [], '0 page errors');
+    await ctx.close();
+  });
+});

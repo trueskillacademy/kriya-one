@@ -45,6 +45,7 @@ Usage: kriya-native.ps1 <command> [options]
 Commands:
   install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
   start        Start a native Kriya One instance
+  open         Wait for /healthz and open Kriya One in a standalone app window (Chrome/Edge/Brave --app=)
   stop         Stop a native Kriya One instance cleanly
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
@@ -435,6 +436,54 @@ function Wait-KriyaHealthz([string]$bindAddr, [int]$portN, [int]$maxTries = 30) 
   $null
 }
 
+function Resolve-KriyaAppBrowser {
+  if ($env:KRIYA_APP_BROWSER -and (Test-Path -LiteralPath $env:KRIYA_APP_BROWSER -PathType Leaf)) {
+    return $env:KRIYA_APP_BROWSER
+  }
+  $pf = [Environment]::GetEnvironmentVariable('ProgramFiles')
+  $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+  $local = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')
+  $cands = @()
+  # 1. Google Chrome
+  if ($pf) { $cands += (Join-Path $pf 'Google\Chrome\Application\chrome.exe') }
+  if ($pf86) { $cands += (Join-Path $pf86 'Google\Chrome\Application\chrome.exe') }
+  if ($local) { $cands += (Join-Path $local 'Google\Chrome\Application\chrome.exe') }
+  # 2. Microsoft Edge (pre-installed on every Windows 10/11 PC)
+  if ($pf86) { $cands += (Join-Path $pf86 'Microsoft\Edge\Application\msedge.exe') }
+  if ($pf) { $cands += (Join-Path $pf 'Microsoft\Edge\Application\msedge.exe') }
+  if ($local) { $cands += (Join-Path $local 'Microsoft\Edge\Application\msedge.exe') }
+  # 3. Brave
+  if ($pf) { $cands += (Join-Path $pf 'BraveSoftware\Brave-Browser\Application\brave.exe') }
+  if ($pf86) { $cands += (Join-Path $pf86 'BraveSoftware\Brave-Browser\Application\brave.exe') }
+  if ($local) { $cands += (Join-Path $local 'BraveSoftware\Brave-Browser\Application\brave.exe') }
+  foreach ($c in $cands) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+  }
+  ''
+}
+
+function Open-KriyaAppWindow([string]$url, [string]$instDir) {
+  if ($env:KRIYA_OPEN_BROWSER -ne 'default') {
+    $browser = Resolve-KriyaAppBrowser
+    if ($browser) {
+      $uiProfile = Join-Path $instDir 'ui-profile'
+      if (-not (Test-Path -LiteralPath $uiProfile)) {
+        $null = New-Item -ItemType Directory -Force -Path $uiProfile
+      }
+      $argsList = @(
+        "--app=$url",
+        "--user-data-dir=$uiProfile",
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--new-window'
+      )
+      Start-Process -FilePath $browser -ArgumentList $argsList
+      return
+    }
+  }
+  Start-Process $url
+}
+
 function Get-RunningPid([string]$pidFile) {
   if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) { return $null }
   $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
@@ -583,7 +632,7 @@ function Invoke-KriyaNative {
     }
 
     'open' {
-      # Wait until an in-flight install/start answers /healthz (or start it if not running yet), then open the browser.
+      # Wait until an in-flight install/start answers /healthz (or start it if not running yet), then open standalone app window.
       $hz = Wait-KriyaHealthz $Bind $Port 5
       if (-not $hz) {
         $existing = Get-RunningPid $pidFile
@@ -594,7 +643,7 @@ function Invoke-KriyaNative {
           $hz = Wait-KriyaHealthz $Bind $Port 110
         }
       }
-      Start-Process "http://${Bind}:${Port}/"
+      Open-KriyaAppWindow "http://${Bind}:${Port}/" $instDir
     }
 
     'install' {

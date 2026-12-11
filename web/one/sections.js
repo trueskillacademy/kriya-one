@@ -34,7 +34,7 @@ import { workersCard } from './cards/workers.js';
 // it), the group it is under on the category's page (a header between the cards; cards of a group are listed together), its title as its h2 says it, more words the search finds it by, and the function that makes it. `also`: what
 // else inside a card the search finds (a sub-setting), and the element (data-setting) it scrolls to.
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const voiceText = () => (S.voice.effective === 'browser' ? 'in this browser' : S.voice.effective === 'servers' && S.voice.mode === 'servers' ? 'your servers' : 'off');
+const voiceText = () => (S.voice.effective === 'native' ? 'native background service' : S.voice.effective === 'browser' ? 'in this browser' : S.voice.effective === 'servers' && S.voice.mode === 'servers' ? 'your servers' : 'off');
 export const SECTIONS = [
   {
     id: 'assistant', icon: 'bot', name: 'Assistant', summary: 'Its name, the business, the logo and the engine it runs on.',

@@ -297,6 +297,64 @@ healthy() {
   fi
 }
 
+wait_healthy() {
+  _tries=0
+  _max="${1:-60}"
+  while [ "$_tries" -lt "$_max" ]; do
+    if healthy; then
+      return 0
+    fi
+    sleep 0.5
+    _tries=$((_tries + 1))
+  done
+  return 1
+}
+
+find_chromium_macos() {
+  if [ -n "${KRIYA_APP_BROWSER:-}" ] && [ -x "$KRIYA_APP_BROWSER" ]; then
+    printf '%s\n' "$KRIYA_APP_BROWSER"
+    return 0
+  fi
+  for _dir in "${KRIYA_MACOS_APP_DIR:-/Applications}" "${KRIYA_MACOS_USER_APP_DIR:-$HOME/Applications}"; do
+    [ -d "$_dir" ] || continue
+    for _rel in \
+      "Google Chrome.app/Contents/MacOS/Google Chrome" \
+      "Brave Browser.app/Contents/MacOS/Brave Browser" \
+      "Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+      "Chromium.app/Contents/MacOS/Chromium"; do
+      if [ -x "$_dir/$_rel" ]; then
+        printf '%s\n' "$_dir/$_rel"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+open_ui() {
+  _profile="$INSTDIR/ui-profile"
+  if [ "${KRIYA_OPEN_BROWSER:-app}" != "default" ]; then
+    _browser=$(find_chromium_macos || true)
+    if [ -n "$_browser" ]; then
+      mkdir -p "$_profile"
+      nohup "$_browser" \
+        "--app=$URL" \
+        "--user-data-dir=$_profile" \
+        --no-first-run \
+        --no-default-browser-check \
+        >/dev/null 2>&1 &
+      return 0
+    fi
+  fi
+  if [ -x "${KRIYA_OPEN_BIN:-/usr/bin/open}" ]; then
+    "${KRIYA_OPEN_BIN:-/usr/bin/open}" "$URL" >/dev/null 2>&1 || true
+  elif command -v open >/dev/null 2>&1; then
+    open "$URL" >/dev/null 2>&1 || true
+  else
+    printf 'Kriya One is running at %s\n' "$URL"
+  fi
+}
+
 if ! healthy; then
   _cmd=install
   [ ! -f "$ENVFILE" ] || _cmd=start
@@ -306,8 +364,13 @@ if ! healthy; then
   fi
 fi
 
-if [ "${KRIYA_NO_OPEN:-0}" != 1 ] && [ -x /usr/bin/open ]; then
-  /usr/bin/open "$URL" >/dev/null 2>&1 || true
+if [ "${KRIYA_NO_OPEN:-0}" != 1 ]; then
+  # Wait cleanly for /healthz 200 (up to 30s) before opening the UI so users never see connection refused.
+  if ! wait_healthy 60; then
+    alert "Kriya One did not become ready on $URL. Check logs in $INSTDIR/logs/server.log"
+    exit 1
+  fi
+  open_ui
 else
   printf 'Kriya One is running at %s\n' "$URL"
 fi

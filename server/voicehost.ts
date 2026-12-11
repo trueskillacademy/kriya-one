@@ -6,7 +6,7 @@ import { config, paths, type NativeVoiceBackendPref } from './config.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { detectProfile, type RamProfileId } from './voicedaemon/runtime.ts';
-import { audioCppAssetFor, installOnnxEngine, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
@@ -397,6 +397,35 @@ export interface VoiceHostOptions {
   ensureBackend?: (id: VoiceEngineBackendId, engineRoot: string) => Promise<void>;
 }
 
+export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'ready' | 'error';
+
+export interface NativeVoiceAutoSetupStatus {
+  state: NativeVoiceAutoSetupState;
+  note?: string;
+  backend?: VoiceEngineBackendId;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface AutoSetupNativeVoiceOptions {
+  /** Persisted guard file path so auto-setup runs once and never spams retries across boots. */
+  stateFile?: string;
+  /** Re-run even if previously attempted. */
+  force?: boolean;
+  /** Override runtime detection for tests. */
+  runtime?: 'native' | 'container';
+  /** Callback to enable native voice in persisted settings (mode: 'native', backend: 'auto'). */
+  onEnableNative?: (info: { backend: VoiceEngineBackendId; caps: VoiceCapabilities }) => void | Promise<void>;
+  /** Injectable backend installer for deterministic unit tests. */
+  installBackend?: (id: VoiceEngineBackendId, engineRoot: string) => Promise<void>;
+  /** Stop the daemon immediately after the /health self-check (default false; idle timers sleep it automatically). */
+  stopAfterCheck?: boolean;
+}
+
+interface PersistedAutoSetupRecord extends NativeVoiceAutoSetupStatus {
+  attempted: boolean;
+}
+
 export class VoiceHost {
   private backends = new Map<VoiceEngineBackendId, VoiceBackend>();
   private activePref: NativeVoiceBackendPref = 'auto';
@@ -410,6 +439,9 @@ export class VoiceHost {
   private activeRequests = 0;
   private lastActivity = 0;
   private opts: VoiceHostOptions;
+  private autoSetupState: NativeVoiceAutoSetupStatus = { state: 'idle' };
+  private autoSetupPromise: Promise<NativeVoiceAutoSetupStatus> | null = null;
+  private autoSetupStateFile: string | null = null;
 
   constructor(opts: VoiceHostOptions = {}) {
     this.opts = opts;
@@ -801,6 +833,181 @@ export class VoiceHost {
     this.clearIdleTimers();
     for (const b of this.backends.values()) b.stopSync();
   }
+
+  // ---------------------------------------------------------------- UX-SETUP1: silent background auto-bootstrap
+
+  private readPersistedAutoSetup(stateFile: string): PersistedAutoSetupRecord | null {
+    try {
+      const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as Partial<PersistedAutoSetupRecord>;
+      if (!raw || typeof raw !== 'object') return null;
+      const validStates: NativeVoiceAutoSetupState[] = ['idle', 'installing', 'testing', 'ready', 'error'];
+      const st = validStates.includes(raw.state as NativeVoiceAutoSetupState) ? (raw.state as NativeVoiceAutoSetupState) : 'idle';
+      return {
+        attempted: raw.attempted === true,
+        state: st,
+        ...(typeof raw.note === 'string' ? { note: raw.note } : {}),
+        ...(raw.backend === 'onnx' || raw.backend === 'audiocpp' ? { backend: raw.backend } : {}),
+        ...(typeof raw.startedAt === 'string' ? { startedAt: raw.startedAt } : {}),
+        ...(typeof raw.finishedAt === 'string' ? { finishedAt: raw.finishedAt } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writePersistedAutoSetup(stateFile: string, rec: PersistedAutoSetupRecord): void {
+    try {
+      fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
+      const tmp = `${stateFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, stateFile);
+    } catch {
+      // Never block or crash on persistence failures.
+    }
+  }
+
+  /** Current status of background native voice auto-bootstrap (never triggers work or spawns daemons). */
+  autoSetupStatus(stateFile?: string): NativeVoiceAutoSetupStatus {
+    if (this.autoSetupState.state !== 'idle') return { ...this.autoSetupState };
+    const sf = stateFile ?? this.autoSetupStateFile;
+    if (sf) {
+      const saved = this.readPersistedAutoSetup(sf);
+      if (saved && saved.state !== 'idle') {
+        const { attempted: _a, ...pub } = saved;
+        return pub;
+      }
+    }
+    return { state: 'idle' };
+  }
+
+  /**
+   * Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1):
+   * detects CPU/GPU/RAM capabilities, sets backend='auto', installs the optimal engine(s) if absent
+   * (ONNX Runtime + audio.cpp on capable Metal/Vulkan hosts), enables native voice, and runs a lightweight /health check.
+   */
+  autoSetup(opts: AutoSetupNativeVoiceOptions = {}): Promise<NativeVoiceAutoSetupStatus> {
+    const rt = opts.runtime ?? (process.env.KRIYA_RUNTIME === 'native' || config.runtime === 'native' ? 'native' : 'container');
+    if (rt !== 'native') {
+      return Promise.resolve({ state: 'idle' });
+    }
+    if (this.autoSetupPromise) return this.autoSetupPromise;
+
+    const stateFile = opts.stateFile ?? this.autoSetupStateFile ?? path.join(paths.home, '.one', 'voice-autosetup.json');
+    this.autoSetupStateFile = stateFile;
+
+    if (!opts.force) {
+      const saved = this.readPersistedAutoSetup(stateFile);
+      if (saved?.attempted) {
+        const { attempted: _a, ...pub } = saved;
+        this.autoSetupState = pub;
+        return Promise.resolve({ ...pub });
+      }
+    }
+
+    const doInstall = async (id: VoiceEngineBackendId, root: string): Promise<void> => {
+      if (opts.installBackend) {
+        await opts.installBackend(id, root);
+        return;
+      }
+      if (id === 'audiocpp') {
+        await installAudioCppEngine({ engineRoot: root, preferGpu: true });
+      } else {
+        await installOnnxEngine({ engineRoot: root });
+      }
+    };
+
+    const run = (async (): Promise<NativeVoiceAutoSetupStatus> => {
+      const startedAt = new Date().toISOString();
+      const caps = this.capabilities();
+      const target = caps.recommendedBackend;
+      const root = this.engineRoot();
+
+      try {
+        this.setActiveBackend('auto');
+        this.autoSetupState = {
+          state: 'installing',
+          backend: target,
+          note: 'Preparing local voice in the background…',
+          startedAt,
+        };
+
+        if (!this.getBackend(target).isInstalled(root)) {
+          await doInstall(target, root);
+        }
+        // On Metal/Vulkan machines where audio.cpp is recommended, also quietly install ONNX Runtime
+        // so ONNX-only models and transparent fallbacks work seamlessly.
+        if (target === 'audiocpp' && !this.getBackend('onnx').isInstalled(root)) {
+          await doInstall('onnx', root).catch((err) => {
+            console.error(`voicehost: background ONNX fallback install skipped (${(err as Error).message})`);
+          });
+        }
+
+        if (opts.onEnableNative) {
+          await opts.onEnableNative({ backend: target, caps });
+        }
+
+        this.autoSetupState = {
+          state: 'testing',
+          backend: target,
+          note: 'Checking voice readiness…',
+          startedAt,
+        };
+
+        let readyBackend: VoiceEngineBackendId = target;
+        let checked: VoiceBackend | null = null;
+        try {
+          checked = await this.ensureRunning(target);
+          const h = await checked.health();
+          if (!h?.ok) throw new Error(`${target} health check returned not ok`);
+        } catch (primaryErr) {
+          if (target === 'audiocpp' && this.getBackend('onnx').isInstalled(root)) {
+            this.audioCppAutoFailed = true;
+            await this.getBackend('audiocpp').stop().catch(() => {});
+            checked = await this.ensureRunning('onnx');
+            const h = await checked.health();
+            if (!h?.ok) throw primaryErr;
+            readyBackend = 'onnx';
+          } else {
+            throw primaryErr;
+          }
+        }
+
+        if (opts.stopAfterCheck && checked) {
+          await checked.stop().catch(() => {});
+        }
+
+        const finishedAt = new Date().toISOString();
+        const label = readyBackend === 'audiocpp' ? 'audio.cpp' : 'ONNX Runtime';
+        const done: NativeVoiceAutoSetupStatus = {
+          state: 'ready',
+          backend: readyBackend,
+          note: `Ready (${label} · ${caps.reason})`,
+          startedAt,
+          finishedAt,
+        };
+        this.autoSetupState = done;
+        this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
+        return { ...done };
+      } catch (err) {
+        const finishedAt = new Date().toISOString();
+        const fail: NativeVoiceAutoSetupStatus = {
+          state: 'error',
+          backend: target,
+          note: (err as Error)?.message || String(err),
+          startedAt,
+          finishedAt,
+        };
+        this.autoSetupState = fail;
+        this.writePersistedAutoSetup(stateFile, { attempted: true, ...fail });
+        return { ...fail };
+      } finally {
+        this.autoSetupPromise = null;
+      }
+    })();
+
+    this.autoSetupPromise = run;
+    return run;
+  }
 }
 
 export const voiceHost = new VoiceHost({
@@ -809,6 +1016,11 @@ export const voiceHost = new VoiceHost({
     if (id === 'onnx') await installOnnxEngine({ engineRoot });
   },
 });
+
+/** Trigger quiet, idempotent background native voice bootstrap on the singleton VoiceHost. */
+export function autoSetupNativeVoice(opts: AutoSetupNativeVoiceOptions = {}): Promise<NativeVoiceAutoSetupStatus> {
+  return voiceHost.autoSetup(opts);
+}
 
 // Guarantee zero orphan voice daemons when the main server exits.
 process.on('exit', () => voiceHost.stopSync());

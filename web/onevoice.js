@@ -336,11 +336,20 @@ export function nativePanel({ S, h, api }) {
     $msg.textContent = text;
   };
 
+  let autoTimer = null;
+
   async function refreshStatus() {
     try {
-      const r = await api('/api/one/voice/engine');
-      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile, caps: r.caps };
+      const r = await api('/api/one/voice/native/status');
+      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile, caps: r.caps, autoSetup: r.autoSetup ?? null };
       draw();
+      if (autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+      if ((r.autoSetup?.state === 'installing' || r.autoSetup?.state === 'testing') && $root.isConnected) {
+        autoTimer = setTimeout(() => void refreshStatus(), 2500);
+      }
     } catch {}
   }
 
@@ -553,8 +562,30 @@ export function nativePanel({ S, h, api }) {
     const check = (k, label, sub) =>
       h('label', { class: 'choice' }, h('input', { type: 'checkbox', checked: !!cur[k], onchange: (e) => (cur[k] = e.target.checked) }), h('span', {}, h('b', {}, label), h('span', { class: 'muted small' }, sub)));
 
+    const autoSetup = eng?.autoSetup ?? null;
+    const autoSetupBadge =
+      autoSetup && autoSetup.state && autoSetup.state !== 'idle'
+        ? h(
+            'p',
+            { class: 'small', 'data-key': 'nv-autosetup', 'data-autosetup-state': autoSetup.state, role: 'status' },
+            h(
+              'span',
+              { class: `pill ${autoSetup.state === 'ready' ? 'ok' : autoSetup.state === 'error' ? 'down' : ''}` },
+              autoSetup.state === 'installing'
+                ? 'Auto-setup: installing…'
+                : autoSetup.state === 'testing'
+                  ? 'Auto-setup: checking…'
+                  : autoSetup.state === 'ready'
+                    ? 'Auto-setup: ready'
+                    : 'Auto-setup: attention needed',
+            ),
+            autoSetup.note ? ` ${autoSetup.note}` : '',
+          )
+        : null;
+
     patch($root, [
       h('p', { class: 'small', 'data-key': 'nv-auto-line', role: 'status' }, h('b', {}, autoLine)),
+      autoSetupBadge,
       h(
         'p',
         { class: 'small', 'data-key': 'nv-status', role: 'status' },

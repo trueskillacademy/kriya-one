@@ -1,13 +1,16 @@
-// Kriya One's first run (web/one.html, server/one.ts): the steps password (on another device with the setup code
-// the installer printed; on the machine Kriya One runs on without it: server/onethismachine.ts) → name
-// and brand → the engine and its sign-in → voice (and its models' warm-up) → done. The cards of steps 2 to 4 are the
-// settings' own (cards/brand.js, cards/engine.js, cards/voice.js, cards/vocab.js), made with a "next".
+// Kriya One's first run (web/one.html, server/one.ts):
+// - Kriya Native (runtime === 'native', UX-SETUP1): Apple-simple, zero-jargon 2-step flow:
+//     1. Create a password -> 2. Connect your AI provider (auto-detected & auto-enabled if already signed in!).
+//     Theme auto-follows the OS light/dark preference; local voice bootstraps quietly in the background.
+// - Container mode: classic 5-step flow (Password -> Name & brand + Theme -> Engine -> Voice -> Done) preserved
+//   100% backward-compatible with all existing container setup tests.
 import { HEADLINE, SUBLINE } from '../help/tagline.js';
+import { patch } from '../kit/live.js';
 import { configureBrowserVoice } from '../onevoice.js';
 import { onVoiceStatus, warmVoice } from '../voicestatus.js';
 import { api } from './core.js';
-import { load, pending, render, S, setStep, step } from './state.js';
-import { $app, busy, h, msg, pwEye, restartNotice, say } from './ui.js';
+import { load, pending, reload, render, S, setStep, step } from './state.js';
+import { $app, busy, every, h, msg, pwEye, restartNotice, say } from './ui.js';
 import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
@@ -16,26 +19,34 @@ import { voiceCard } from './cards/voice.js';
 
 const code = new URLSearchParams(location.search).get('code') || '';
 const STEPS = ['Password', 'Name & brand', 'Engine', 'Voice', 'Done'];
+const NATIVE_STEPS = ['Password', 'AI provider'];
+
+const isNativeSetup = () => S?.runtime === 'native' || S?.voice?.nativeAvailable === true || pending?.runtime === 'native';
 
 function steps() {
   return h('ol', { class: 'steps', 'aria-label': 'Steps' }, STEPS.map((s, i) => h('li', { class: i === step ? 'on' : i < step ? 'done' : '' }, `${i + 1}. ${s}`)));
 }
 
+function nativeSteps(current) {
+  return h('ol', { class: 'steps', 'aria-label': 'Setup steps' }, NATIVE_STEPS.map((s, i) => h('li', { class: i === current ? 'on' : i < current ? 'done' : '' }, `${i + 1}. ${s}`)));
+}
+
 function passwordSetup() {
   // The setup code only from another device (the server decides, and checks it again on Set password).
   const needCode = pending?.codeNeeded !== false;
+  const native = isNativeSetup();
   const $code = needCode ? h('input', { name: 'code', autocomplete: 'off', placeholder: 'ABCD-EFGH', value: code, required: true, 'aria-label': 'Setup code' }) : null;
   const $pw = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', minlength: '8', required: true, 'aria-label': 'Password' });
-  const $pw2 = h('input', { type: 'password', name: 'password2', autocomplete: 'new-password', required: true, 'aria-label': 'Password again' });
+  const $pw2 = h('input', { type: 'password', name: 'password2', autocomplete: 'new-password', required: true, 'aria-label': native ? 'Confirm password' : 'Password again' });
   const $m = msg();
-  const $go = h('button', { class: 'primary', type: 'submit' }, 'Set password');
+  const $go = h('button', { class: 'primary', type: 'submit' }, native ? 'Continue' : 'Set password');
   return h(
     'form',
     {
       class: 'card',
       onsubmit: (e) => {
         e.preventDefault();
-        if ($pw.value !== $pw2.value) return say($m, 'The two passwords are not the same.', 'err');
+        if ($pw.value !== $pw2.value) return say($m, 'The two passwords do not match.', 'err');
         busy($go, async () => {
           try {
             await api('/api/one/setup/password', { code: $code?.value ?? '', password: $pw.value });
@@ -49,14 +60,427 @@ function passwordSetup() {
         });
       },
     },
-    h('h2', {}, 'Choose a password'),
-    pending?.startedAgain ? h('p', { class: 'msg err', 'data-started-again': '' }, 'Kriya One started again without the settings it had: it found its folder not its own and kept it aside (the log says where). Choose a password to set it up again.') : null,
-    h('p', { class: 'muted small' }, 'You sign in to this assistant with it. Kriya One keeps only a hash of it, in its own folder.'),
-    needCode ? h('label', {}, 'Setup code ', h('span', { class: 'muted' }, '(you are setting this up from another device: the code is in the install output, or run kriya-one open on the computer Kriya One runs on)'), $code) : null,
-    h('div', { class: 'grid2' }, h('label', {}, 'Password', pwEye($pw)), h('label', {}, 'Again', pwEye($pw2))),
-    h('p', { class: 'muted small' }, '8 or more characters.'),
+    h('h2', {}, native ? 'Create a password' : 'Choose a password'),
+    pending?.startedAgain ? h('p', { class: 'msg err', 'data-started-again': '' }, native ? 'Kriya started fresh without previous settings. Create a password to set it up again.' : 'Kriya One started again without the settings it had: it found its folder not its own and kept it aside (the log says where). Choose a password to set it up again.') : null,
+    h('p', { class: 'muted small' }, native ? 'This password keeps Kriya private on this computer. Only a secure hash is saved locally.' : 'You sign in to this assistant with it. Kriya One keeps only a hash of it, in its own folder.'),
+    needCode ? h('label', {}, 'Setup code ', h('span', { class: 'muted' }, native ? '(shown when Kriya started on this computer)' : '(you are setting this up from another device: the code is in the install output, or run kriya-one open on the computer Kriya One runs on)'), $code) : null,
+    h('div', { class: 'grid2' }, h('label', {}, 'Password', pwEye($pw)), h('label', {}, native ? 'Confirm password' : 'Again', pwEye($pw2))),
+    h('p', { class: 'muted small' }, native ? 'At least 8 characters.' : '8 or more characters.'),
     h('div', { class: 'row' }, $go),
     $m,
+  );
+}
+
+// ---------------------------------------------------------------- UX-SETUP1: Kriya Native streamlined provider setup
+
+const PROVIDER_META = {
+  claude: {
+    name: 'Claude',
+    desc: 'Sign in with your Claude (Anthropic) account',
+    btn: 'Sign in with Claude',
+    site: 'Claude',
+    openLabel: 'Open Claude sign-in',
+  },
+  agy: {
+    name: 'Antigravity',
+    desc: 'Sign in with your Google Antigravity account',
+    btn: 'Sign in with Antigravity',
+    site: 'Google',
+    openLabel: 'Open Google sign-in',
+  },
+  codex: {
+    name: 'ChatGPT (Codex)',
+    desc: 'Sign in with your ChatGPT account or an OpenAI API key',
+    btn: 'Sign in with ChatGPT',
+    site: 'OpenAI',
+    openLabel: 'Open OpenAI sign-in',
+  },
+};
+
+let nativePick = '';
+
+/** Friendly plain-English sign-in flow for one AI provider in Kriya Native setup (zero technical jargon). */
+function nativeProviderCard(id, { compact = false, onSignedIn }) {
+  const meta = PROVIDER_META[id];
+  const info = () => (S?.engine?.list ?? []).find((x) => x.id === id) ?? { id, label: meta.name, available: true, signedIn: false };
+  const base = `/api/one/engine/${id}`;
+  const $card = h('div', { class: compact ? 'ns-subcard' : 'ns-provider', 'data-provider': id });
+  const $flow = h('div', { class: 'ns-flow' });
+  const $m = msg();
+
+  let state = { status: 'idle', signedIn: info().signedIn === true, cli: info().cli ?? null };
+  let wantAutoStart = false;
+  let wantMethod = id === 'claude' ? 'claudeai' : undefined;
+  let seq = 0;
+  let lastJson = '';
+
+  const isPreparing = (v) => v.cli && (v.cli.state === 'missing' || v.cli.state === 'installing');
+  const isWaiting = () => wantAutoStart || isPreparing(state) || (!state.signedIn && ['starting', 'checking', 'waiting-user'].includes(state.status));
+
+  const startSignIn = async (method) => {
+    seq++;
+    wantMethod = method;
+    say($m, '');
+    try {
+      const cur = await api(base);
+      seq++;
+      state = cur;
+      if (cur.signedIn) {
+        draw(cur);
+        await onSignedIn(id);
+        return;
+      }
+      if (cur.cli && (cur.cli.state === 'missing' || cur.cli.state === 'installing')) {
+        wantAutoStart = true;
+        if (cur.cli.state === 'missing') await api(`${base}/install`, {}).catch(() => {});
+        draw({ ...cur, cli: { ...cur.cli, state: 'installing' } });
+        return;
+      }
+      if (cur.cli && (cur.cli.state === 'failed' || cur.cli.state === 'offline')) {
+        wantAutoStart = true;
+        await api(`${base}/install`, {});
+        draw({ ...cur, cli: { ...cur.cli, state: 'installing' } });
+        return;
+      }
+      draw({ ...cur, status: 'starting', signedIn: false });
+      const started = await api(`${base}/start`, method ? { method } : {});
+      seq++;
+      draw(started);
+      if (started.signedIn) await onSignedIn(id);
+    } catch (err) {
+      wantAutoStart = false;
+      say($m, err.message, 'err');
+      api(base).then(draw).catch(() => {});
+    }
+  };
+
+  const act = async (what, body = {}, note = '') => {
+    seq++;
+    say($m, note);
+    try {
+      const r = await api(`${base}/${what}`, body);
+      seq++;
+      draw(r);
+      if (r.error) say($m, r.error, 'err');
+      else if (what === 'code' && !r.signedIn) say($m, 'That code did not complete sign-in. Double-check the code or try again.', 'err');
+      else if (what === 'cancel') {
+        wantAutoStart = false;
+        say($m, 'Sign-in cancelled.');
+      } else if (r.signedIn) {
+        wantAutoStart = false;
+        say($m, `${meta.name} is signed in — ready to go.`, 'ok');
+        await onSignedIn(id);
+      }
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  };
+
+  const poll = async () => {
+    if (!isWaiting()) return;
+    const mine = seq;
+    try {
+      const v = await api(base);
+      if (mine !== seq) return;
+      const wasSignedIn = state.signedIn;
+      draw(v);
+      if (v.signedIn && !wasSignedIn) {
+        wantAutoStart = false;
+        await onSignedIn(id);
+        return;
+      }
+      if (wantAutoStart && (!v.cli || v.cli.state === 'installed' || v.cli.state === 'outdated')) {
+        wantAutoStart = false;
+        const started = await api(`${base}/start`, wantMethod ? { method: wantMethod } : {});
+        seq++;
+        draw(started);
+        if (started.signedIn) await onSignedIn(id);
+      } else if (wantAutoStart && v.cli && (v.cli.state === 'failed' || v.cli.state === 'offline')) {
+        wantAutoStart = false;
+        say($m, `Couldn’t prepare ${meta.name} right now. Check your internet connection and try again.`, 'err');
+      }
+    } catch {
+      // transient poll error; try again next tick
+    }
+  };
+
+  const draw = (v) => {
+    state = v;
+    const key = JSON.stringify([v.status, v.signedIn, v.url, v.code, v.cli?.state, wantAutoStart]);
+    if (key === lastJson) return;
+    lastJson = key;
+
+    $card.classList.toggle('ready', v.signedIn === true);
+    $card.classList.toggle('active', !v.signedIn && (wantAutoStart || ['starting', 'waiting-code', 'waiting-user', 'checking'].includes(v.status)));
+
+    const parts = [];
+    if (v.signedIn) {
+      parts.push(h('div', { class: 'ns-detected-pill', 'data-provider-ready': id }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), `${meta.name} is signed in — ready to go`));
+    } else if (wantAutoStart && isPreparing(v)) {
+      parts.push(
+        h(
+          'div',
+          { class: 'ns-prep', role: 'status', 'data-preparing': id },
+          h('p', { class: 'small' }, h('b', {}, `Preparing ${meta.name}…`)),
+          h('div', { class: 'ns-bar', 'aria-hidden': 'true' }, h('i', {})),
+          h('p', { class: 'muted small' }, 'This happens once and only takes a moment.'),
+        ),
+      );
+    } else if (v.status === 'waiting-code') {
+      const $codeInput = h('input', { name: `${id}-code`, 'data-transient': '', autocomplete: 'off', placeholder: 'Paste your sign-in code here', 'aria-label': `${meta.name} sign-in code` });
+      const $send = h('button', { class: 'primary', type: 'submit' }, 'Finish sign-in');
+      parts.push(
+        h('p', { class: 'small' }, `1. Open ${meta.site} and sign in with your account:`),
+        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
+        h('p', { class: 'small' }, '2. Copy the code shown after signing in and paste it here:'),
+        h(
+          'form',
+          { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($send, () => act('code', { code: $codeInput.value }, 'Checking your code…'))) },
+          h('div', { style: 'flex:1;min-width:180px' }, $codeInput),
+          $send,
+        ),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'link', onclick: (ev) => busy(ev.currentTarget, () => act('cancel')) }, 'Cancel')),
+      );
+    } else if (v.status === 'waiting-user') {
+      parts.push(
+        h('p', { class: 'small' }, '1. Open OpenAI and sign in with your ChatGPT account:'),
+        h('div', { class: 'row' }, h('a', { href: v.url, target: '_blank', rel: 'noopener noreferrer' }, h('button', { type: 'button', class: 'primary' }, meta.openLabel))),
+        h('p', { class: 'small' }, '2. Enter this one-time code on that page:'),
+        h('p', { class: 'devcode', 'aria-label': 'One-time code' }, v.code),
+        h('p', { class: 'muted small' }, 'This page updates automatically as soon as sign-in finishes.'),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'link', onclick: (ev) => busy(ev.currentTarget, () => act('cancel')) }, 'Cancel')),
+      );
+    } else if (v.status === 'starting' || v.status === 'checking') {
+      parts.push(
+        h(
+          'div',
+          { class: 'ns-prep', role: 'status' },
+          h('p', { class: 'small' }, v.status === 'checking' ? `Finishing ${meta.name} sign-in…` : `Starting ${meta.name} sign-in…`),
+          h('div', { class: 'ns-bar', 'aria-hidden': 'true' }, h('i', {})),
+        ),
+      );
+    } else {
+      const $btn = h('button', { type: 'button', class: compact ? '' : 'primary', 'data-act': `native-signin-${id}`, onclick: (ev) => busy(ev.currentTarget, () => startSignIn(id === 'claude' ? 'claudeai' : undefined)) }, meta.btn);
+      parts.push(h('div', { class: 'row' }, $btn));
+      if (id === 'claude') {
+        parts.push(
+          h('button', { type: 'button', class: 'link small', onclick: (ev) => busy(ev.currentTarget, () => startSignIn('console')) }, 'Use an Anthropic Console account instead'),
+        );
+      }
+      if (id === 'codex') {
+        const $key = h('input', { type: 'password', name: 'native-codex-key', 'data-transient': '', autocomplete: 'off', placeholder: 'sk-…', 'aria-label': 'OpenAI API key' });
+        const $useKey = h('button', { type: 'submit' }, 'Connect key');
+        parts.push(
+          h(
+            'details',
+            {},
+            h('summary', { class: 'small' }, 'Or use an OpenAI API key'),
+            h(
+              'form',
+              { class: 'row', onsubmit: (ev) => (ev.preventDefault(), busy($useKey, () => act('key', { key: $key.value }, 'Checking your key…'))) },
+              h('div', { style: 'flex:1;min-width:180px' }, $key),
+              $useKey,
+            ),
+          ),
+        );
+      }
+    }
+    parts.push($m);
+    patch($flow, parts);
+  };
+
+  $card.replaceChildren(
+    h(compact ? 'h4' : 'h3', {}, meta.name),
+    h('p', { class: 'ns-desc' }, meta.desc),
+    $flow,
+  );
+  draw(state);
+  every($card, () => (state.status === 'waiting-user' ? 2200 : 1200), poll);
+  return $card;
+}
+
+/** Compact local / custom AI server form inside "More AI providers" (plain English, zero jargon). */
+function nativeLocalBox(onConnected) {
+  const $url = h('input', { name: 'native-local-url', placeholder: 'http://localhost:11434', autocomplete: 'off', 'aria-label': 'Server address' });
+  const $model = h('input', { name: 'native-local-model', placeholder: 'e.g. qwen3-coder:30b', autocomplete: 'off', 'aria-label': 'Model name' });
+  const $token = h('input', { type: 'password', name: 'native-local-token', placeholder: 'Optional API key', autocomplete: 'off', 'aria-label': 'API key' });
+  const $btn = h('button', { type: 'submit' }, 'Connect local AI');
+  const $m = msg();
+  return h(
+    'div',
+    { class: 'ns-subcard', 'data-provider': 'local' },
+    h('h4', {}, 'Local or custom AI (Ollama, LM Studio, OpenCode, Pi, Qwen)'),
+    h('p', { class: 'ns-desc' }, 'Connect a local model running on this computer or your network, or configure OpenCode, Pi, and Qwen anytime in Settings.'),
+    h(
+      'form',
+      {
+        style: 'display:grid;gap:8px',
+        onsubmit: (ev) => {
+          ev.preventDefault();
+          busy($btn, async () => {
+            say($m, 'Testing connection…');
+            try {
+              const r = await api('/api/one/engine/local/test', {
+                url: $url.value.trim(),
+                protocol: 'anthropic',
+                model: $model.value.trim(),
+                ...($token.value ? { token: $token.value } : {}),
+                effort: 'medium',
+                save: true,
+              });
+              if (!r.ok) return say($m, r.error || 'Could not reach that server.', 'err');
+              say($m, `Connected to ${r.model}.`, 'ok');
+              await onConnected('local');
+            } catch (err) {
+              say($m, err.message, 'err');
+            }
+          });
+        },
+      },
+      h('div', { class: 'grid2' }, h('label', {}, 'Server address', $url), h('label', {}, 'Model name', $model)),
+      h('div', { class: 'row' }, h('div', { style: 'flex:1;min-width:180px' }, $token), $btn),
+      $m,
+    ),
+  );
+}
+
+/** Streamlined Kriya Native setup screen after password: auto-detected ready state OR clean Claude/Antigravity cards. */
+function renderNativeProviderStep() {
+  const detected =
+    S.detectedProviders && S.detectedProviders.length
+      ? S.detectedProviders
+      : (S.engine?.list ?? [])
+          .filter((e) => ['claude', 'agy', 'codex'].includes(e.id) && e.signedIn === true)
+          .map((e) => ({ id: e.id, label: PROVIDER_META[e.id]?.name ?? e.label }));
+
+  const hasLocalChosen = S.engine?.chosen?.id === 'local';
+  const hasReady = detected.length > 0 || hasLocalChosen;
+  if (!nativePick || (hasReady && !detected.some((d) => d.id === nativePick) && !hasLocalChosen)) {
+    nativePick = S.engine?.chosen?.id || detected[0]?.id || 'claude';
+  }
+
+  const $finishMsg = msg();
+  const finishSetup = async () => {
+    try {
+      const targetId = hasReady ? nativePick : S.engine?.chosen?.id;
+      if (targetId && targetId !== 'local' && targetId !== S.engine?.chosen?.id) {
+        await api('/api/one/engine', { id: targetId, model: '', effort: 'medium' });
+      }
+      await api('/api/one/setup/finish', {});
+      location.href = '/';
+    } catch (err) {
+      say($finishMsg, err.message, 'err');
+    }
+  };
+
+  const onSignedIn = async (id) => {
+    nativePick = id;
+    if (id !== 'local') {
+      await api('/api/one/engine', { id, model: '', effort: 'medium' }).catch(() => {});
+    }
+    await reload();
+    render();
+  };
+
+  const $startBtn = h(
+    'button',
+    { class: 'primary', type: 'button', 'data-act': 'native-finish', onclick: (ev) => busy(ev.currentTarget, finishSetup) },
+    'Start using Kriya',
+  );
+
+  const primaryCards = h(
+    'div',
+    { class: 'ns-providers' },
+    nativeProviderCard('claude', { onSignedIn }),
+    nativeProviderCard('agy', { onSignedIn }),
+  );
+
+  const moreDisclosure = h(
+    'details',
+    { class: 'ns-more', 'data-more-providers': '' },
+    h('summary', {}, 'More AI providers'),
+    h('div', { class: 'ns-more-body' }, nativeProviderCard('codex', { compact: true, onSignedIn }), nativeLocalBox(onSignedIn)),
+  );
+
+  const cards = [];
+  if (hasReady) {
+    const readyItems = detected.map((d) =>
+      detected.length > 1
+        ? h(
+            'label',
+            { class: 'ns-detected-pill', 'data-detected-provider': d.id },
+            h('input', {
+              type: 'radio',
+              name: 'native-provider',
+              value: d.id,
+              checked: nativePick === d.id,
+              onchange: () => (nativePick = d.id),
+            }),
+            h('span', { class: 'ns-dot', 'aria-hidden': 'true' }),
+            `${d.label} is already signed in on this computer — ready to go`,
+          )
+        : h(
+            'div',
+            { class: 'ns-detected-pill', 'data-detected-provider': d.id, role: 'status' },
+            h('span', { class: 'ns-dot', 'aria-hidden': 'true' }),
+            `${d.label} is already signed in on this computer — ready to go`,
+          ),
+    );
+    if (!detected.length && hasLocalChosen) {
+      readyItems.push(
+        h(
+          'div',
+          { class: 'ns-detected-pill', 'data-detected-provider': 'local', role: 'status' },
+          h('span', { class: 'ns-dot', 'aria-hidden': 'true' }),
+          `Local AI (${S.engine.chosen.model || 'connected'}) is ready to go`,
+        ),
+      );
+    }
+
+    cards.push(
+      h(
+        'section',
+        { class: 'card', 'data-native-detected': '' },
+        h('h2', {}, 'You’re all set'),
+        h('p', { class: 'muted small' }, 'We found your AI account on this computer and enabled it for you automatically.'),
+        h('div', { class: 'ns-detected-list' }, ...readyItems),
+        h('div', { class: 'ns-foot' }, $startBtn, h('span', { class: 'muted small' }, 'You can switch providers or customize preferences anytime in Settings.')),
+        $finishMsg,
+      ),
+      h(
+        'details',
+        { class: 'ns-more', 'data-switch-provider': '' },
+        h('summary', {}, 'Use a different AI provider'),
+        h('div', { class: 'ns-more-body' }, primaryCards, moreDisclosure),
+      ),
+    );
+  } else {
+    cards.push(
+      h(
+        'section',
+        { class: 'card', 'data-native-providers': '' },
+        h('h2', {}, 'Connect your AI provider'),
+        h('p', { class: 'muted small' }, 'Choose an account to power Kriya. Your sign-in stays private on this computer.'),
+        primaryCards,
+        moreDisclosure,
+        h(
+          'div',
+          { class: 'ns-foot' },
+          $startBtn,
+          h('span', { class: 'muted small' }, 'Sign in above, or start now and connect anytime in Settings.'),
+        ),
+        $finishMsg,
+      ),
+    );
+  }
+
+  $app.replaceChildren(
+    h(
+      'div',
+      { class: 'ns-wrap', 'data-native-setup': 'providers' },
+      h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
+      ...cards,
+    ),
   );
 }
 
@@ -154,7 +578,22 @@ export function renderSetup() {
     // No password yet: always the first step, whatever step this tab remembers (never "5. Done" over the password).
     if (step !== 0) setStep(0);
     sessionStorage.removeItem('kriya-one-step');
+    if (isNativeSetup()) {
+      $app.replaceChildren(
+        h(
+          'div',
+          { class: 'ns-wrap', 'data-native-setup': 'password' },
+          h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(0)),
+          passwordSetup(),
+        ),
+      );
+      return;
+    }
     $app.replaceChildren(h('div', {}, h('h1', {}, 'Set up Kriya One'), h('p', { class: 'one-tagline' }, h('b', {}, HEADLINE), ' ', SUBLINE), h('p', { class: 'muted' }, 'It runs in one container on this machine.'), steps()), passwordSetup());
+    return;
+  }
+  if (isNativeSetup()) {
+    renderNativeProviderStep();
     return;
   }
   const go = (n) => () => (setStep(n), render());

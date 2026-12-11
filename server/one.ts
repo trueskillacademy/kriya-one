@@ -37,7 +37,7 @@ import type { Term } from './vocabfix.ts';
 import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
 import * as voiceEngineInstall from './voiceengineinstall.ts';
-import { voiceHost } from './voicehost.ts';
+import { autoSetupNativeVoice, voiceHost } from './voicehost.ts';
 import { detectProfile } from './voicedaemon/runtime.ts';
 import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
@@ -449,6 +449,10 @@ export function init() {
   // EN1: open-source engines (a harness × a model of Models & services), Settings → Engines → Open source.
   ossEngines.init({ read: readOwn, write: writeOwn });
   applyVoice();
+  // UX-SETUP1: On fresh native boot, kick off quiet, idempotent background native voice bootstrap (never blocks boot or chat).
+  if (isNativeRuntime() && process.env.UPA_NO_AGENTS !== '1' && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
+    setTimeout(() => void triggerAutoSetupNativeVoice(), 1500).unref();
+  }
   // The kriya-one command (services, voice): the same calls as Settings, over a socket only this uid can open.
   if (process.env.KRIYA_ONE_CLI !== '0') void oneCli.serve(cliRoute);
   void migrateVocab().catch((e) => console.error(`kriya-one: vocabulary: ${(e as Error).message}`));
@@ -520,6 +524,33 @@ export function nativeVoice(): NativeVoiceConfig | null {
     return { ...NATIVE_VOICE_DEFAULTS, ...(v.native ?? {}) };
   }
   return null;
+}
+
+/** Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1). */
+export function triggerAutoSetupNativeVoice(opts: { force?: boolean } = {}) {
+  if (!isNativeRuntime() || process.env.KRIYA_VOICE_AUTO_SETUP === '0') {
+    return Promise.resolve(voiceHost.autoSetupStatus(st ? file('voice-autosetup.json') : undefined));
+  }
+  return autoSetupNativeVoice({
+    stateFile: file('voice-autosetup.json'),
+    force: opts.force,
+    onEnableNative: () => {
+      if (!st) return;
+      // Respect explicit user choice (off / browser / servers); auto-enable when unset or already native.
+      if (st.voice.mode === 'unset' || st.voice.mode === 'native') {
+        st.voice = {
+          ...st.voice,
+          mode: 'native',
+          native: { ...NATIVE_VOICE_DEFAULTS, ...(st.voice.native ?? {}), backend: 'auto' },
+        };
+        save();
+        applyVoice();
+      }
+    },
+  }).catch((e) => {
+    console.error(`kriya-one: native voice auto-setup: ${(e as Error).message}`);
+    return voiceHost.autoSetupStatus(file('voice-autosetup.json'));
+  });
 }
 
 /** The browser settings in effect: saved ones over the defaults; null unless voice is in the browser. */
@@ -1056,6 +1087,10 @@ function setVoiceFallback(on: unknown, by = 'the panel') {
   else s.voiceFallback = false;
   save();
   applyVoice();
+  // UX-SETUP1: On fresh native boot, kick off quiet, idempotent background native voice bootstrap (never blocks boot or chat).
+  if (isNativeRuntime() && process.env.UPA_NO_AGENTS !== '1' && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
+    setTimeout(() => void triggerAutoSetupNativeVoice(), 1500).unref();
+  }
   console.log(`kriya-one: voice fallback to this browser's voice ${on ? 'on' : 'off'} (${by})`);
   return { fallback: on };
 }
@@ -1275,19 +1310,39 @@ export function voiceWarnView() {
   return { warn: voiceWarn(effectiveVoice(), oneServices.defaultOf('asr'), oneServices.defaultOf('tts'), voiceFallbackOn()) };
 }
 
+const PROVIDER_PRIORITY: engines.EngineId[] = ['claude', 'agy', 'codex'];
+const FRIENDLY_PROVIDER_LABEL: Record<string, string> = { claude: 'Claude', agy: 'Antigravity', codex: 'ChatGPT (Codex)' };
+
+/** Already-installed and signed-in AI providers on this computer, ordered by priority (UX-SETUP1). */
+export function detectSignedInProviders(
+  list: Array<{ id: string; label: string; signedIn: boolean | null; installed?: boolean }>,
+): Array<{ id: engines.EngineId; label: string }> {
+  const out: Array<{ id: engines.EngineId; label: string }> = [];
+  for (const id of PROVIDER_PRIORITY) {
+    const item = list.find((e) => e.id === id);
+    if (item && item.signedIn === true && item.installed !== false) {
+      out.push({ id, label: FRIENDLY_PROVIDER_LABEL[id] ?? item.label });
+    }
+  }
+  return out;
+}
+
 async function enginesView() {
   return Promise.all(
     engines.ENGINES.map(async (id) => {
       const a = engines.available(id);
+      const cliId = engineInstall.cliFor(id);
+      const installed = id === 'local' ? true : Boolean(cliId ? engineInstall.resolveBin(cliId) : false);
       return {
         id,
         label: engines.LABEL[id],
         version: engines.VERSION[id] || null,
         available: a.ok,
         ...(a.why ? { why: a.why } : {}),
+        installed,
         signedIn: id === 'agy' ? engines.agyKnown() ?? (await engines.signedIn(id).catch(() => null)) : await engines.signedIn(id),
         // The CLI it runs on: in the image (Codex), or installed on first use (Claude Code, Antigravity: engineinstall.ts).
-        ...(engineInstall.enabled() && engineInstall.cliFor(id) ? { cli: engineInstall.status(engineInstall.cliFor(id)!) } : {}),
+        ...(engineInstall.enabled() && cliId ? { cli: engineInstall.status(cliId) } : {}),
         models: engineModels(id),
         // A Local model: the llm services it can run on (no sign-in).
         ...(id === 'local' ? { services: oneServices.anthropicLlms().map((x) => ({ id: x.id, label: x.label, url: x.typed, model: x.model ?? x.models?.[0] ?? '', models: x.models ?? [], hasToken: !!x.token, ...(x.context ? { context: x.context } : {}) })) } : {}),
@@ -1330,21 +1385,36 @@ async function view() {
   const hc = hooks.conf();
   const report = hooks.hostReport();
   applyHttps(); // reach.sh may have reported the tailnet name since
+  const engineList = await enginesView();
+  const detectedProviders = detectSignedInProviders(engineList);
+  // UX-SETUP1: In Kriya Native first-run setup, automatically enable the already-signed-in provider right away (0 extra clicks).
+  if (isNativeRuntime() && !s.setupDone && !s.engine && detectedProviders.length > 0) {
+    s.engine = { id: detectedProviders[0]!.id, model: '', effort: 'medium' };
+    save();
+  }
   return {
     mode: 'one',
+    runtime: isNativeRuntime() ? 'native' : 'container',
     setupDone: s.setupDone,
     name: s.name,
     org: brand.org,
     logo: brand.logo.mark,
     signedIn: claudeLogin.signedIn(),
-    engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: await enginesView(), localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
+    detectedProviders,
+    engine: { chosen: s.engine, running: runningEngine(), restart: engineRestart(), efforts: EFFORTS, list: engineList, localNotes: LOCAL_NOTES, openaiNote: OPENAI_NOTE, ...(!s.setupDone && localPreset() ? { preset: localPreset() } : {}) },
     voice: {
       mode: s.voice.mode,
       effective: effectiveVoice(),
       nativeAvailable: isNativeRuntime(),
       native: { ...NATIVE_VOICE_DEFAULTS, ...(s.voice.native ?? {}) },
       engine: isNativeRuntime()
-        ? { ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir), live: await voiceHost.status(), profile: detectProfile(), caps: voiceHost.capabilities() }
+        ? {
+            ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
+            live: await voiceHost.status(),
+            profile: detectProfile(),
+            caps: voiceHost.capabilities(),
+            autoSetup: voiceHost.autoSetupStatus(file('voice-autosetup.json')),
+          }
         : null,
       fallback: voiceFallbackOn(),
       asr: voiceView('asr'),
@@ -1608,7 +1678,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
 
     // No sign-in (kriya-one open, the installer's wait): also whether an app was installed from this machine's browser, and
     // its name, for the desktop shortcut's launcher (appinstall.ts; deploy/one/install.sh shortcut_launcher).
-    if (p === '/api/one/status') return ctx.json(res, 200, { mode: 'one', pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
+    if (p === '/api/one/status') return ctx.json(res, 200, { mode: 'one', ...(isNativeRuntime() ? { runtime: 'native' } : {}), pending: !s.password, ...(!s.password ? { codeNeeded: !thisMachine(req), ...(movedAside ? { startedAgain: true } : {}) } : {}), setupDone: s.setupDone, signedIn: claudeLogin.signedIn(), engine: runningEngine().id, appInstalled: appInstall.installedHere(), appName: (await import('./brand.ts')).webManifest().name }), true;
     // Every change comes from the setup page itself (its panel token), never from a canvas page with the cookie.
     // A token the server doesn't know any more (it restarted, or the page is older than a day): code 'panel-token',
     // and the page loads itself again for a new one (web/one/core.js api).
@@ -1683,13 +1753,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const server = oneDesktop.serverAddress(req.headers);
       return ctx.json(res, 200, { ...c, server, link: oneDesktop.pairingLink(server, c.code, s.name ?? undefined) }), true;
     }
-    if (p === '/api/one/voice/engine' && method === 'GET') {
+    if ((p === '/api/one/voice/engine' || p === '/api/one/voice/native/status') && method === 'GET') {
       return ctx.json(res, 200, {
         nativeAvailable: isNativeRuntime(),
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
         profile: detectProfile(),
         caps: voiceHost.capabilities(),
+        autoSetup: voiceHost.autoSetupStatus(file('voice-autosetup.json')),
       }), true;
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {
@@ -1788,6 +1859,10 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (!s.setupDone) {
         s.setupDone = true;
         save();
+        // UX-SETUP1: Quietly trigger native voice bootstrap in background on setup completion (non-blocking, idempotent).
+        if (isNativeRuntime() && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
+          void triggerAutoSetupNativeVoice();
+        }
         // An engine other than the one this server started on: start again on it (the restart policy brings it back).
         if (engineRestart() && inContainer()) {
           ctx.json(res, 200, { ok: true, restart: true });

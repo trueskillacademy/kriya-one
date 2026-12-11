@@ -382,6 +382,24 @@ describe('D13 Phase 3 Windows PowerShell launcher & install.ps1 -Runtime native'
     assert.ok(!/\bdocker(\.exe)?\s+(run|info|pull|start|stop|exec)\b/i.test(nonComments), 'kriya-native.ps1 must not invoke docker');
     assert.ok(!/\bwsl(\.exe)?\s+(-d|--install|--status)\b/i.test(nonComments), 'kriya-native.ps1 must not invoke wsl.exe');
     assert.ok(!/\bpodman(\.exe)?\s+/i.test(nonComments), 'kriya-native.ps1 must not invoke podman');
+
+    // WIN-APP1: standalone --app= window discovery (Chrome -> Edge -> Brave), isolated ui-profile, /healthz wait, & default fallback
+    assert.ok(ps.includes('function Resolve-KriyaAppBrowser'), 'missing Resolve-KriyaAppBrowser helper');
+    assert.ok(ps.includes('function Open-KriyaAppWindow'), 'missing Open-KriyaAppWindow helper');
+    const chromeIdx = ps.indexOf('Google\\Chrome\\Application\\chrome.exe');
+    const edgeIdx = ps.indexOf('Microsoft\\Edge\\Application\\msedge.exe');
+    const braveIdx = ps.indexOf('BraveSoftware\\Brave-Browser\\Application\\brave.exe');
+    assert.ok(chromeIdx > 0 && edgeIdx > chromeIdx && braveIdx > edgeIdx, 'browser priority must be Chrome -> Edge -> Brave');
+    assert.ok(ps.includes("'--app=$url'") || ps.includes('"--app=$url"'), 'missing --app= flag');
+    assert.ok(ps.includes('"--user-data-dir=$uiProfile"'), 'missing isolated ui-profile --user-data-dir flag');
+    assert.ok(ps.includes("'--no-first-run'") && ps.includes("'--no-default-browser-check'") && ps.includes("'--new-window'"));
+    assert.ok(ps.includes("$env:KRIYA_OPEN_BROWSER -ne 'default'"), 'missing KRIYA_OPEN_BROWSER=default escape hatch');
+    assert.ok(ps.includes('Start-Process $url'), 'missing default browser fallback Start-Process $url');
+    const openBlock = ps.slice(ps.indexOf("'open' {"), ps.indexOf("'install' {"));
+    assert.ok(
+      openBlock.indexOf('Wait-KriyaHealthz') < openBlock.indexOf('Open-KriyaAppWindow'),
+      'Windows open command must wait for /healthz BEFORE opening standalone app window',
+    );
   });
 
   test('deploy/one/install.ps1 supports -Runtime container|native (default container) and skips Docker/WSL2 for native', () => {

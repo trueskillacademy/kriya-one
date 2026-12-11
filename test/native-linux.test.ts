@@ -674,3 +674,108 @@ describe('D13 zero-Docker E2E native server boot', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- 5. WIN-APP1 Linux standalone --app= window launcher
+
+describe('WIN-APP1: Linux kriya-native.sh open standalone --app= window & fallback', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-winapp1-linux-'));
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  test('kriya-native.sh open waits for /healthz, launches Chromium --app= with --class=KriyaOne, falls back to xdg-open, and skips headless', async () => {
+    if (process.platform !== 'linux') return;
+    const http = await import('node:http');
+    const port = await freePortPair();
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/healthz') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>((resolve) => srv.listen(port, '127.0.0.1', () => resolve()));
+
+    try {
+      const script = path.join(REPO, 'deploy', 'one', 'kriya-native.sh');
+      const kdir = path.join(tmp, 'Kriya');
+      const binWithChrome = path.join(tmp, 'bin-chrome');
+      const binOnlyXdg = path.join(tmp, 'bin-xdg');
+      const chromeLog = path.join(tmp, 'chrome.log');
+      const xdgLog = path.join(tmp, 'xdg.log');
+      fs.mkdirSync(binWithChrome, { recursive: true });
+      fs.mkdirSync(binOnlyXdg, { recursive: true });
+
+      const mkExec = (p: string, src: string) => {
+        fs.writeFileSync(p, src, { mode: 0o755 });
+        fs.chmodSync(p, 0o755);
+      };
+      mkExec(path.join(binWithChrome, 'google-chrome'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${chromeLog}"\n`);
+      mkExec(path.join(binWithChrome, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${xdgLog}"\n`);
+      mkExec(path.join(binOnlyXdg, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${xdgLog}"\n`);
+
+      // Minimal system PATH containing sh/curl/mkdir/nohup/node without real desktop browsers
+      const minimalSysPath = `${path.dirname(process.execPath)}:/usr/bin:/bin`;
+      const common = ['open', '--name', 'assistant', '--port', String(port), '--bind', '127.0.0.1', '--data', kdir];
+
+      const runAsync = (args: string[], env: NodeJS.ProcessEnv) =>
+        new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+          const p = spawn('sh', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+          let stdout = '';
+          let stderr = '';
+          p.stdout!.on('data', (d) => (stdout += d.toString()));
+          p.stderr!.on('data', (d) => (stderr += d.toString()));
+          p.on('close', (status) => resolve({ status, stdout, stderr }));
+        });
+
+      // 1) Discovers google-chrome and launches --app= + --user-data-dir + --class=KriyaOne
+      const r1 = await runAsync([script, ...common], { HOME: tmp, DISPLAY: ':0', PATH: `${binWithChrome}:${minimalSysPath}` });
+      assert.equal(r1.status, 0, `open failed: ${r1.stderr}`);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(fs.existsSync(chromeLog), 'google-chrome must be invoked in --app= mode');
+      const args1 = fs.readFileSync(chromeLog, 'utf8').trim().split('\n');
+      assert.ok(args1.includes(`--app=http://127.0.0.1:${port}/`));
+      assert.ok(args1.includes(`--user-data-dir=${path.join(kdir, 'assistant', 'ui-profile')}`));
+      assert.ok(args1.includes('--class=KriyaOne'));
+      assert.ok(args1.includes('--no-first-run'));
+      assert.ok(args1.includes('--no-default-browser-check'));
+      assert.equal(fs.existsSync(xdgLog), false);
+
+      // 2) KRIYA_OPEN_BROWSER=default falls back to xdg-open
+      fs.rmSync(chromeLog, { force: true });
+      const r2 = await runAsync([script, ...common], {
+        HOME: tmp,
+        DISPLAY: ':0',
+        KRIYA_OPEN_BROWSER: 'default',
+        PATH: `${binWithChrome}:${minimalSysPath}`,
+      });
+      assert.equal(r2.status, 0, `default fallback failed: ${r2.stderr}`);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(fs.existsSync(chromeLog), false);
+      assert.equal(fs.readFileSync(xdgLog, 'utf8').trim(), `http://127.0.0.1:${port}/`);
+
+      // 3) No Chromium browser on PATH -> falls back to xdg-open (when neither google-chrome nor chromium is in minimalSysPath)
+      fs.rmSync(xdgLog, { force: true });
+      const hasSysChromium = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'brave-browser', 'microsoft-edge'].some(
+        (b) => fs.existsSync(`/usr/bin/${b}`) || fs.existsSync(`/bin/${b}`),
+      );
+      if (!hasSysChromium) {
+        const r3 = await runAsync([script, ...common], { HOME: tmp, DISPLAY: ':0', PATH: `${binOnlyXdg}:${minimalSysPath}` });
+        assert.equal(r3.status, 0, `xdg fallback failed: ${r3.stderr}`);
+        await new Promise((r) => setTimeout(r, 300));
+        assert.equal(fs.readFileSync(xdgLog, 'utf8').trim(), `http://127.0.0.1:${port}/`);
+      }
+
+      // 4) Headless (no DISPLAY and no WAYLAND_DISPLAY) -> skips browser cleanly
+      fs.rmSync(chromeLog, { force: true });
+      fs.rmSync(xdgLog, { force: true });
+      const r4 = await runAsync([script, ...common], { HOME: tmp, PATH: `${binWithChrome}:${minimalSysPath}` });
+      assert.equal(r4.status, 0, `headless open failed: ${r4.stderr}`);
+      assert.equal(fs.existsSync(chromeLog), false, 'headless must not launch chrome');
+      assert.equal(fs.existsSync(xdgLog), false, 'headless must not launch xdg-open');
+      assert.match(r4.stdout, new RegExp(`http://127\\.0\\.0\\.1:${port}/`));
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});

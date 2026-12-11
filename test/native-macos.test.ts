@@ -1112,3 +1112,103 @@ exec "${realNode}" "$@"
     assert.ok(nativePs1.includes('SHA-256 mismatch'));
   });
 });
+
+// ---------------------------------------------------------------- 8. WIN-APP1 macOS standalone --app= window launcher
+
+describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-winapp1-mac-'));
+  after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  test('packaged KriyaOne launcher waits for /healthz, launches Chrome --app= with isolated ui-profile, and falls back to open', async () => {
+    const outDir = path.join(tmp, 'pkg');
+    const pkgRun = spawnSync(
+      'bash',
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
+      { encoding: 'utf8', timeout: 30_000 },
+    );
+    assert.equal(pkgRun.status, 0, `packager failed:\n${pkgRun.stderr}`);
+    const launcher = path.join(outDir, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
+
+    // Start a tiny local HTTP server answering /healthz 200
+    const http = await import('node:http');
+    const port = await freePortPair();
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/healthz') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise<void>((resolve) => srv.listen(port, '127.0.0.1', () => resolve()));
+
+    try {
+      const kdir = path.join(tmp, 'Kriya');
+      const appsDir = path.join(tmp, 'FakeApps');
+      const emptyAppsDir = path.join(tmp, 'EmptyApps');
+      const chromeLog = path.join(tmp, 'chrome.log');
+      const openLog = path.join(tmp, 'open.log');
+      const chromeBin = path.join(appsDir, 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome');
+      const fakeOpen = path.join(tmp, 'fake-open');
+      fs.mkdirSync(path.dirname(chromeBin), { recursive: true });
+      fs.mkdirSync(emptyAppsDir, { recursive: true });
+      writeExecutable(chromeBin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${chromeLog}"\n`);
+      writeExecutable(fakeOpen, `#!/bin/sh\nprintf '%s\\n' "$@" > "${openLog}"\n`);
+
+      const baseEnv = {
+        ...process.env,
+        KRIYA_DIR: kdir,
+        KRIYA_ONE_NAME: 'assistant',
+        KRIYA_ONE_PORT: String(port),
+        KRIYA_ONE_BIND: '127.0.0.1',
+        KRIYA_MACOS_APP_DIR: appsDir,
+        KRIYA_MACOS_USER_APP_DIR: emptyAppsDir,
+        KRIYA_OPEN_BIN: fakeOpen,
+      };
+
+      const runAsync = async (args: string[], env: NodeJS.ProcessEnv) => {
+        const { spawn } = await import('node:child_process');
+        return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) => {
+          const p = spawn('sh', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+          let stdout = '';
+          let stderr = '';
+          p.stdout!.on('data', (d) => (stdout += d.toString()));
+          p.stderr!.on('data', (d) => (stderr += d.toString()));
+          p.on('close', (status) => resolve({ status, stdout, stderr }));
+        });
+      };
+
+      // 1) Discovers Google Chrome.app and launches --app= + --user-data-dir=<instDir>/ui-profile
+      const r1 = await runAsync([launcher], baseEnv);
+      assert.equal(r1.status, 0, `launcher failed: ${r1.stderr}`);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.ok(fs.existsSync(chromeLog), 'Chrome must be launched in --app= mode');
+      const args1 = fs.readFileSync(chromeLog, 'utf8').trim().split('\n');
+      assert.ok(args1.includes(`--app=http://127.0.0.1:${port}/`), `missing --app arg: ${args1}`);
+      assert.ok(args1.includes(`--user-data-dir=${path.join(kdir, 'assistant', 'ui-profile')}`), `missing ui-profile arg: ${args1}`);
+      assert.ok(args1.includes('--no-first-run'));
+      assert.ok(args1.includes('--no-default-browser-check'));
+      assert.equal(fs.existsSync(openLog), false, 'open fallback must not run when Chrome --app= launched');
+
+      // 2) KRIYA_OPEN_BROWSER=default bypasses --app= and uses fallback open
+      fs.rmSync(chromeLog, { force: true });
+      const r2 = await runAsync([launcher], { ...baseEnv, KRIYA_OPEN_BROWSER: 'default' });
+      assert.equal(r2.status, 0, `default fallback failed: ${r2.stderr}`);
+      assert.equal(fs.existsSync(chromeLog), false, 'Chrome --app= skipped when KRIYA_OPEN_BROWSER=default');
+      assert.equal(fs.readFileSync(openLog, 'utf8').trim(), `http://127.0.0.1:${port}/`);
+
+      // 3) No Chromium browser installed -> falls back cleanly to open
+      fs.rmSync(openLog, { force: true });
+      const r3 = await runAsync([launcher], {
+        ...baseEnv,
+        KRIYA_MACOS_APP_DIR: emptyAppsDir,
+        KRIYA_MACOS_USER_APP_DIR: emptyAppsDir,
+      });
+      assert.equal(r3.status, 0, `no-browser fallback failed: ${r3.stderr}`);
+      assert.equal(fs.readFileSync(openLog, 'utf8').trim(), `http://127.0.0.1:${port}/`);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
+});
