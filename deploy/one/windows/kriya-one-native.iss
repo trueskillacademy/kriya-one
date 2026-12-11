@@ -73,8 +73,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powe
 
 [Run]
 ; Register per-user native instance (with logon Scheduled Task / WIN8 Startup VBScript fallback) and start Kriya One.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden waituntilterminated; Tasks: autostart
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden waituntilterminated; Tasks: not autostart
+; Use nowait so silent installs never block on the background Node daemon process tree.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: autostart
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: not autostart
 Filename: "http://127.0.0.1:8810/"; Description: "Open Kriya One in your browser"; Flags: shellexec postinstall skipifsilent nowait
 
 [UninstallRun]

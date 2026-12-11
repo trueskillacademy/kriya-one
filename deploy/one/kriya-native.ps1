@@ -415,7 +415,7 @@ function Wait-KriyaHealthz([string]$bindAddr, [int]$portN, [int]$maxTries = 30) 
   $url = "http://${bindAddr}:${portN}/healthz"
   for ($i = 0; $i -lt $maxTries; $i++) {
     try {
-      $resp = Invoke-RestMethod -Uri $url -TimeoutSec 2 -ErrorAction Stop
+      $resp = Invoke-RestMethod -UseBasicParsing -Uri $url -TimeoutSec 2 -ErrorAction Stop
       if ($resp -and $resp.ok -eq $true) { return $resp }
     } catch {}
     Start-Sleep -Milliseconds 400
@@ -532,7 +532,7 @@ function Invoke-KriyaNative {
       $proc = Get-RunningPid $pidFile
       $autoStart = Get-KriyaAutoStartMode $Name
       $hz = $null
-      try { $hz = Invoke-RestMethod -Uri "http://${Bind}:${Port}/healthz" -TimeoutSec 2 -ErrorAction Stop } catch {}
+      try { $hz = Invoke-RestMethod -UseBasicParsing -Uri "http://${Bind}:${Port}/healthz" -TimeoutSec 2 -ErrorAction Stop } catch {}
       $rssMb = if ($proc) { [math]::Round($proc.WorkingSet64 / 1MB, 1) } else { $null }
       if ($Json) {
         [ordered]@{

@@ -469,18 +469,24 @@ export function syncPlugin(): string[] {
   return want;
 }
 
-/** `dir` holds exactly a relative link per skill in `want`; anything else in it goes. */
+/** `dir` holds exactly one link per skill in `want`; anything else in it goes. Uses NTFS junctions on Windows (no admin/dev-mode needed). */
 function linkSkills(dir: string, want: string[]) {
-  const target = (n: string) => path.relative(dir, skillDir(n));
+  const isWin = process.platform === 'win32';
+  const target = (n: string) => (isWin ? skillDir(n) : path.relative(dir, skillDir(n)));
   for (const e of fs.readdirSync(dir)) {
     const f = path.join(dir, e);
     let keep = false;
     try {
-      keep = want.includes(e) && fs.lstatSync(f).isSymbolicLink() && fs.readlinkSync(f) === target(e);
+      if (want.includes(e) && fs.lstatSync(f).isSymbolicLink()) {
+        const cur = fs.readlinkSync(f);
+        keep = isWin ? path.resolve(dir, cur).toLowerCase() === path.resolve(dir, target(e)).toLowerCase() : cur === target(e);
+      }
     } catch {}
     if (!keep) fs.rmSync(f, { recursive: true, force: true });
   }
-  for (const n of want) if (!fs.existsSync(path.join(dir, n))) fs.symlinkSync(target(n), path.join(dir, n));
+  for (const n of want) {
+    if (!fs.existsSync(path.join(dir, n))) fs.symlinkSync(target(n), path.join(dir, n), isWin ? 'junction' : undefined);
+  }
 }
 
 // ---------------------------------------------------------------- bundled skills, migration, start
