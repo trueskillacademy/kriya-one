@@ -3,24 +3,38 @@
 #   1. Portable Node.js Windows x64 runtime (verified against official nodejs.org SHASUMS256.txt)
 #   2. Kriya One app + production node_modules
 #   3. Go Win32 guard helper (kriya-win-guard.exe)
-#   4. Start Menu / Desktop shortcuts via Inno Setup (ISCC.exe)
+#   4. Kriya One desktop shell (NAT-SHELL1): the pinned Electron win32-x64 release (MIT, SHA-256 verified against the
+#      pin below AND the release's SHASUMS256.txt) as shell\KriyaOne.exe, with desktop\ in shell\resources\app
+#   5. Start Menu / Desktop shortcuts to shell\KriyaOne.exe via Inno Setup (ISCC.exe)
+#
+# Staging layout ({app} after install):
+#   shell\KriyaOne.exe, shell\resources\app\   the desktop shell (taskbar + system tray icon, single window)
+#   app\                                       the Kriya One server + production node_modules
+#   runtime\node\                              Node.js 24 + npm for the server and workers
+#   bin\kriya-win-guard.exe, bin\kriya-one-native.cmd
 #
 # Output:
 #   <OutDir>\KriyaOne-Setup-<version>-x64-unsigned.exe
 #   <OutDir>\SHA256SUMS
 #
 # Usage:
-#   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.19] [-NodeVersion 24.24.0] [-OutDir dist\windows-native]
+#   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.19] [-NodeVersion 24.24.0] [-ElectronVersion 45.7.0] [-OutDir dist\windows-native]
 
 [CmdletBinding()]
 param(
   [string]$Version = '',
   [string]$NodeVersion = '',
+  [string]$ElectronVersion = '',
   [string]$OutDir = '',
   [string]$WinGuardBin = '',
   [switch]$SkipNodeDownload,
+  [switch]$SkipElectronDownload,
   [switch]$SkipIscc
 )
+
+# Electron pin: the official v45.7.0 release's SHASUMS256.txt line for electron-v45.7.0-win32-x64.zip.
+$DefaultElectronVersion = '45.7.0'
+$ElectronSha256Win32X64 = '911cf1d9f6f0af55971f53a3e316b5c22706eaba6c54095f976446932c3cfd82'
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -41,17 +55,24 @@ if (-not $NodeVersion) {
   }
   $NodeVersion = if ($nv) { $nv } else { '24.24.0' }
 }
+if (-not $ElectronVersion) { $ElectronVersion = $DefaultElectronVersion }
+$ElectronVersion = $ElectronVersion.TrimStart('v')
+if ($ElectronVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+  throw "package-windows-native: invalid Electron version '$ElectronVersion'"
+}
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'dist\windows-native' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $StageDir = Join-Path $OutDir 'stage'
 $StageApp = Join-Path $StageDir 'app'
 $StageBin = Join-Path $StageDir 'bin'
 $StageNode = Join-Path $StageDir 'runtime\node'
+$StageShell = Join-Path $StageDir 'shell'
+$StageShellApp = Join-Path $StageShell 'resources\app'
 
-Write-Host "== Packaging Kriya One Native Windows x64 (unsigned) v$Version (Node v$NodeVersion)" -ForegroundColor Cyan
+Write-Host "== Packaging Kriya One Native Windows x64 (unsigned) v$Version (Node v$NodeVersion, Electron v$ElectronVersion)" -ForegroundColor Cyan
 
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
-foreach ($d in @($OutDir, $StageApp, $StageBin, $StageNode)) {
+foreach ($d in @($OutDir, $StageApp, $StageBin, $StageNode, $StageShell)) {
   $null = New-Item -ItemType Directory -Force -Path $d
 }
 
@@ -174,7 +195,68 @@ if (-not $SkipNodeDownload) {
   Remove-Item -LiteralPath $extractTmp -Recurse -Force
 }
 
-# ---------------------------------------------------------------- 5. Compile unsigned .exe with Inno Setup (ISCC.exe)
+# ---------------------------------------------------------------- 5. Kriya One desktop shell (pinned Electron win32-x64)
+if (-not $SkipElectronDownload) {
+  $ezipName = "electron-v$ElectronVersion-win32-x64.zip"
+  $edistBase = if ($env:KRIYA_ELECTRON_DIST_URL) { $env:KRIYA_ELECTRON_DIST_URL.TrimEnd('/') } else { 'https://github.com/electron/electron/releases/download' }
+  $ebaseUrl = "$edistBase/v$ElectronVersion"
+  $ecacheDir = Join-Path $OutDir '.cache'
+  $null = New-Item -ItemType Directory -Force -Path $ecacheDir
+  $ezipPath = Join-Path $ecacheDir $ezipName
+  $esumsPath = Join-Path $ecacheDir "SHASUMS256-electron-v$ElectronVersion.txt"
+
+  Write-Host "+ Fetching Electron $ezipName + SHASUMS256.txt..."
+  Invoke-WebRequest -UseBasicParsing -Uri "$ebaseUrl/SHASUMS256.txt" -OutFile $esumsPath
+  if (-not (Test-Path -LiteralPath $ezipPath -PathType Leaf)) {
+    Invoke-WebRequest -UseBasicParsing -Uri "$ebaseUrl/$ezipName" -OutFile $ezipPath
+  }
+
+  # SHASUMS256.txt lines are "<sha256> *<file>" (binary-mode marker).
+  $eline = (Get-Content -LiteralPath $esumsPath | Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+\*?$([regex]::Escape($ezipName))$" } | Select-Object -First 1)
+  if (-not $eline) { throw "could not find $ezipName in Electron SHASUMS256.txt" }
+  $eexpected = ($eline -split '\s+')[0].ToLowerInvariant()
+  if ($ElectronVersion -eq $DefaultElectronVersion) {
+    if ($eexpected -ne $ElectronSha256Win32X64) {
+      throw "Electron SHASUMS256.txt for $ezipName ($eexpected) does not match the pinned SHA-256 ($ElectronSha256Win32X64)"
+    }
+  } else {
+    Write-Warning "Electron v$ElectronVersion is not the pinned v$DefaultElectronVersion; checking SHASUMS256.txt only"
+  }
+  $eactual = (Get-FileHash -LiteralPath $ezipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($eactual -ne $eexpected) {
+    Remove-Item -LiteralPath $ezipPath -Force -ErrorAction SilentlyContinue
+    throw "SHA-256 mismatch for ${ezipName}: expected $eexpected, got $eactual"
+  }
+  Write-Host "  verified Electron SHA-256: $eactual"
+
+  Expand-Archive -LiteralPath $ezipPath -DestinationPath $StageShell -Force
+  $electronExe = Join-Path $StageShell 'electron.exe'
+  if (-not (Test-Path -LiteralPath $electronExe -PathType Leaf)) { throw "$ezipName has no electron.exe" }
+  Move-Item -LiteralPath $electronExe -Destination (Join-Path $StageShell 'KriyaOne.exe') -Force
+  $defaultApp = Join-Path $StageShell 'resources\default_app.asar'
+  if (Test-Path -LiteralPath $defaultApp) { Remove-Item -LiteralPath $defaultApp -Force }
+  if (Test-Path -LiteralPath (Join-Path $StageShell 'LICENSE') -PathType Leaf) {
+    Move-Item -LiteralPath (Join-Path $StageShell 'LICENSE') -Destination (Join-Path $StageShell 'LICENSE.electron.txt') -Force
+  }
+}
+
+# The shell's own files (Electron loads resources\app): plain JS, no build step; version stamped from VERSION.
+$null = New-Item -ItemType Directory -Force -Path $StageShellApp
+foreach ($f in @('main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html')) {
+  Copy-Item -LiteralPath (Join-Path $RepoRoot "desktop\$f") -Destination (Join-Path $StageShellApp $f) -Force
+}
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'desktop\icons') -Destination (Join-Path $StageShellApp 'icons') -Recurse -Force
+$shellPkg = Get-Content -LiteralPath (Join-Path $RepoRoot 'desktop\package.json') -Raw | ConvertFrom-Json
+$shellPkg.version = $Version
+[IO.File]::WriteAllText((Join-Path $StageShellApp 'package.json'), (($shellPkg | ConvertTo-Json -Depth 5) + "`n"), [Text.UTF8Encoding]::new($false))
+foreach ($req in @('package.json', 'main.mjs', 'preload.cjs', 'icons\kriya.ico')) {
+  if (-not (Test-Path -LiteralPath (Join-Path $StageShellApp $req) -PathType Leaf)) { throw "verification failed: missing shell\resources\app\$req" }
+}
+if (-not $SkipElectronDownload -and -not (Test-Path -LiteralPath (Join-Path $StageShell 'KriyaOne.exe') -PathType Leaf)) {
+  throw 'verification failed: missing shell\KriyaOne.exe'
+}
+
+# ---------------------------------------------------------------- 6. Compile unsigned .exe with Inno Setup (ISCC.exe)
 $exeName = "KriyaOne-Setup-$Version-x64-unsigned.exe"
 $exePath = Join-Path $OutDir $exeName
 $issFile = Join-Path $RepoRoot 'deploy\one\windows\kriya-one-native.iss'

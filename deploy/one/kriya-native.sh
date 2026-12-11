@@ -32,7 +32,8 @@ Usage: sh kriya-native.sh <command> [options]
 Commands:
   install      Create ~/Kriya/<name>/, write kriya-one.env & systemd unit (Linux) / launchd plist (macOS), and start Kriya One
   start        Start a native Kriya One instance
-  open         Wait for /healthz and open Kriya One in a standalone app window (Chrome/Chromium/Brave/Edge --app=)
+  open         Wait for /healthz and open Kriya One: the Kriya One desktop app when installed, else a standalone
+               browser app window (Chrome/Chromium/Brave/Edge --app=)
   stop         Stop a native Kriya One instance cleanly
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, and idle RSS
@@ -496,11 +497,38 @@ find_chromium_darwin() {
   return 1
 }
 
+# The Kriya One desktop shell, when there is one: KRIYA_DESKTOP_BIN, or the Kriya One.app this Kriya came in (its
+# Contents/Resources/kriya) when that app carries the Electron shell. Opening it again only focuses its window.
+desktop_shell() {
+  if [ -n "${KRIYA_DESKTOP_BIN:-}" ] && [ -x "$KRIYA_DESKTOP_BIN" ]; then
+    printf '%s\n' "$KRIYA_DESKTOP_BIN"
+    return 0
+  fi
+  case "${APP_ROOT:-}" in
+    *.app/Contents/Resources/kriya)
+      _bundle=${APP_ROOT%/Contents/Resources/kriya}
+      if [ -d "$_bundle/Contents/Frameworks/Electron Framework.framework" ] && [ -x "$_bundle/Contents/MacOS/KriyaOne" ]; then
+        printf '%s\n' "$_bundle"
+        return 0
+      fi
+      ;;
+  esac
+  return 1
+}
+
 open_app_window() {
   _url="http://$BIND:$PORT/"
   _profile="$INSTDIR/ui-profile"
   if [ "${KRIYA_NO_OPEN:-0}" = 1 ] || [ "${NO_OPEN:-0}" = 1 ]; then
     printf 'Kriya One is running at %s\n' "$_url"
+    return 0
+  fi
+  _shell=$(desktop_shell || true)
+  if [ -n "$_shell" ] && [ "${KRIYA_OPEN_BROWSER:-app}" != "default" ]; then
+    case "$_shell" in
+      *.app) "${KRIYA_OPEN_BIN:-/usr/bin/open}" "$_shell" >/dev/null 2>&1 || true ;;
+      *) nohup "$_shell" >/dev/null 2>&1 & ;;
+    esac
     return 0
   fi
   if [ "$OS_NAME" = Darwin ]; then

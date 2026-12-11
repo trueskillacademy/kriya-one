@@ -304,13 +304,13 @@ describe('U4 & U5: Docker-to-Native migration & macOS App Translocation / Launch
     const outDir = path.join(tmpRoot, 'u5-macos-out');
     const pkg = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(pkg.status, 0, `packager failed:\n${pkg.stdout}\n${pkg.stderr}`);
 
     const launcher = path.join(outDir, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
-    const realAppRoot = fs.realpathSync(path.join(outDir, 'Kriya One.app', 'Contents', 'Resources', 'app'));
+    const realAppRoot = fs.realpathSync(path.join(outDir, 'Kriya One.app', 'Contents', 'Resources', 'kriya'));
 
     // 1. App Translocation detection
     const transRes = spawnSync('sh', [launcher], {
