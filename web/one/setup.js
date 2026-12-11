@@ -98,6 +98,184 @@ const PROVIDER_META = {
 };
 
 let nativePick = '';
+let nativeFinishing = false;
+
+/**
+ * NAT-UX1: Post-sign-in "Setting things up…" voice setup screen.
+ * Shows hardware detection summary, live byte-level download progress (% and MB / MB),
+ * real voice readiness check, and a quiet "Skip for now — finish in background" link.
+ */
+function renderNativeFinishingStep(initial = null) {
+  nativeFinishing = true;
+  const $wrap = h('div', { class: 'ns-wrap ns-finishing', 'data-native-setup': 'finishing' });
+  const $card = h('section', { class: 'card ns-finish-card', 'data-native-finishing': '' });
+  const $title = h('h2', {}, 'Setting things up…');
+  const $sub = h('p', { class: 'muted small', 'data-finish-sub': '' }, 'Preparing private on-device voice so you can talk and listen right away.');
+  const $steps = h('ol', { class: 'ns-checklist', 'aria-label': 'Voice setup progress' });
+  const $progWrap = h('div', { class: 'ns-prog-wrap', hidden: true });
+  const $progFill = h('i', { class: 'ns-prog-fill', style: 'width:0%' });
+  const $progBar = h('div', { class: 'ns-prog', role: 'progressbar', 'aria-label': 'Voice setup progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, $progFill);
+  const $progMeta = h('div', { class: 'ns-prog-meta small muted' });
+  $progWrap.append($progBar, $progMeta);
+  const $doneBanner = h('div', { class: 'ns-detected-pill', 'data-finish-ready': '', hidden: true, role: 'status' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'Everything is ready!');
+  const $errBox = h('div', { class: 'ns-finish-err', hidden: true });
+  const $skip = h(
+    'button',
+    {
+      type: 'button',
+      class: 'link small ns-skip-link',
+      'data-act': 'native-skip-voice',
+      onclick: () => {
+        stopped = true;
+        location.href = '/';
+      },
+    },
+    'Skip for now — finish in background',
+  );
+  const $foot = h('div', { class: 'ns-skip-row' }, $skip);
+
+  $card.replaceChildren($title, $sub, $steps, $progWrap, $doneBanner, $errBox, $foot);
+  $wrap.replaceChildren(
+    h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
+    $card,
+  );
+  $app.replaceChildren($wrap);
+
+  let stopped = false;
+  let navigated = false;
+
+  const stepRank = (state) => {
+    switch (state) {
+      case 'idle':
+      case 'checking':
+        return 0;
+      case 'downloading_engine':
+      case 'downloading_models':
+        return 1;
+      case 'testing':
+        return 2;
+      case 'ready':
+        return 3;
+      default:
+        return 1;
+    }
+  };
+
+  const renderBootstrap = (bs) => {
+    const state = bs?.state || 'checking';
+    const rank = stepRank(state);
+    const isErr = state === 'error';
+    const isReady = state === 'ready';
+    const summary = bs?.engineSummary || 'Using local background voice (runs privately on this computer)';
+
+    const items = [
+      {
+        id: 'check',
+        title: 'Checking your computer for voice input & output',
+        detail: summary,
+        status: rank > 0 ? 'done' : 'active',
+      },
+      {
+        id: 'download',
+        title: 'Downloading voice engine & speech models',
+        detail:
+          state === 'downloading_engine' || state === 'downloading_models'
+            ? bs.label || 'Downloading voice files…'
+            : rank > 1
+              ? 'Voice files downloaded'
+              : 'Waiting…',
+        status: isErr ? 'error' : rank > 1 ? 'done' : rank === 1 ? 'active' : 'pending',
+      },
+      {
+        id: 'test',
+        title: 'Testing voice readiness',
+        detail: isReady ? 'Local voice passed readiness check' : state === 'testing' ? bs.label || 'Testing voice readiness…' : 'Waiting…',
+        status: isReady ? 'done' : rank === 2 ? 'active' : 'pending',
+      },
+    ];
+
+    patch(
+      $steps,
+      items.map((it) =>
+        h(
+          'li',
+          { class: `ns-step-row ${it.status}`, 'data-key': it.id, 'data-step-state': it.status },
+          h('span', { class: 'ns-step-mark', 'aria-hidden': 'true' }, it.status === 'done' ? '✓' : it.status === 'error' ? '!' : it.status === 'active' ? '•' : ''),
+          h('span', { class: 'ns-step-text' }, h('b', {}, it.title), h('span', { class: 'muted small' }, it.detail)),
+        ),
+      ),
+    );
+
+    const showBar = !isReady && !isErr && (state === 'downloading_engine' || state === 'downloading_models' || state === 'checking' || state === 'testing');
+    $progWrap.hidden = !showBar;
+    if (showBar) {
+      const pctVal = typeof bs?.pct === 'number' && Number.isFinite(bs.pct) ? Math.max(0, Math.min(100, Math.round(bs.pct))) : null;
+      $progBar.classList.toggle('indeterminate', pctVal === null);
+      $progFill.style.width = pctVal !== null ? `${pctVal}%` : '40%';
+      $progBar.setAttribute('aria-valuenow', String(pctVal ?? 0));
+      const hasMb = typeof bs?.totalMb === 'number' && bs.totalMb > 0;
+      const mbText = hasMb ? `${Number(bs.downloadedMb ?? 0).toFixed(1)} / ${Number(bs.totalMb).toFixed(1)} MB` : '';
+      const pctText = pctVal !== null ? `${pctVal}%` : '';
+      $progMeta.replaceChildren(
+        h('span', {}, bs?.label || 'Preparing voice…'),
+        h('span', { class: 'mono' }, [mbText, pctText].filter(Boolean).join(' · ')),
+      );
+    }
+
+    $title.textContent = isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
+    $sub.textContent = isReady
+      ? 'Opening Kriya Chat…'
+      : isErr
+        ? 'You can start chatting now and retry voice setup anytime in Settings → Voice.'
+        : 'Preparing private on-device voice so you can talk and listen right away.';
+    $doneBanner.hidden = !isReady;
+
+    if (isErr) {
+      $errBox.hidden = false;
+      $errBox.replaceChildren(
+        h('p', { class: 'msg warn' }, bs?.error || 'Could not finish downloading voice files right now.'),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { type: 'button', class: 'primary', 'data-act': 'native-open-chat', onclick: () => (location.href = '/') }, 'Open Chat'),
+        ),
+      );
+      $foot.hidden = true;
+    } else {
+      $errBox.hidden = true;
+      $foot.hidden = isReady;
+    }
+
+    if (isReady && !navigated && new URLSearchParams(location.search).get('preview') !== '1') {
+      navigated = true;
+      stopped = true;
+      setTimeout(() => {
+        if ($wrap.isConnected) location.href = '/';
+      }, 350);
+    }
+  };
+
+  renderBootstrap(initial?.bootstrap ?? { state: 'checking', label: 'Checking your computer for voice input & output…', pct: 5 });
+
+  const poll = async () => {
+    if (stopped || !$wrap.isConnected) return;
+    try {
+      const r = await api('/api/one/voice/native/status');
+      if (stopped || !$wrap.isConnected) return;
+      renderBootstrap(r?.bootstrap);
+      if (r?.bootstrap?.state === 'ready' || r?.bootstrap?.state === 'error') {
+        stopped = true;
+        return;
+      }
+    } catch {
+      // Transient fetch failure; keep polling calmly
+    }
+    if (!stopped && $wrap.isConnected) setTimeout(poll, 700);
+  };
+  if (new URLSearchParams(location.search).get('preview') !== '1') {
+    setTimeout(poll, 500);
+  }
+}
 
 /** Friendly plain-English sign-in flow for one AI provider in Kriya Native setup (zero technical jargon). */
 function nativeProviderCard(id, { compact = false, onSignedIn }) {
@@ -367,6 +545,11 @@ function renderNativeProviderStep() {
         await api('/api/one/engine', { id: targetId, model: '', effort: 'medium' });
       }
       await api('/api/one/setup/finish', {});
+      const nativeStatus = await api('/api/one/voice/native/status').catch(() => null);
+      if (nativeStatus?.bootstrap && nativeStatus.bootstrap.state !== 'ready') {
+        renderNativeFinishingStep(nativeStatus);
+        return;
+      }
       location.href = '/';
     } catch (err) {
       say($finishMsg, err.message, 'err');
@@ -593,6 +776,10 @@ export function renderSetup() {
     return;
   }
   if (isNativeSetup()) {
+    if (nativeFinishing || new URLSearchParams(location.search).get('step') === 'finishing') {
+      renderNativeFinishingStep();
+      return;
+    }
     renderNativeProviderStep();
     return;
   }

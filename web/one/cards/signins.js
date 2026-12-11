@@ -62,14 +62,14 @@ export function signinsCard() {
       ...(S.connectors?.instagram ? [tile({ id: 'instagram', mark: 'sparkles', name: 'Instagram', line: 'Post and schedule from chat.', state: 'Connected', kind: 'ok', action: h('a', { class: 'small', href: '#settings/signins/email' }, 'Details ›') })] : []),
     ];
     const e = open ? ai.find((x) => x.id === open) : null;
-    $card.replaceChildren(
+    $card.replaceChildren(...[
       h('h2', {}, 'Sign-ins'),
       h('p', { class: 'muted small' }, 'Sign in once to the accounts your assistant uses. Pick the AI you already pay for: Claude, ChatGPT or Google Gemini.'),
       h('ul', { class: 'signin-grid', 'aria-label': 'Accounts' }, tiles),
       e ? h('div', { class: 'signin-open', 'data-signin-open': e.id }, h('h3', {}, `${AI_NAMES[e.id]} sign-in`), boxOf(e).el) : null,
       adv ? h('p', { class: 'muted small' }, 'Each computer’s own AI sign-ins are in its dialog under Your computers; the engines’ models and limits are under AI engines & models.') : null,
       $m,
-    );
+    ].filter(Boolean));
   };
   draw();
   // A sign-in that finishes by itself (ChatGPT's device code) is heard here.
@@ -85,7 +85,7 @@ export function brainCard() {
     const cur = chosenId();
     const ai = aiList();
     const local = cur === 'local' || !AI_IDS.includes(cur);
-    $card.replaceChildren(
+    $card.replaceChildren(...[
       h('h2', {}, 'Its AI brain'),
       h('p', { class: 'muted small' }, 'Which AI should your assistant use? You can switch any time; it restarts in a few seconds.'),
       local ? h('p', { class: 'note', 'data-brain': 'own' }, 'Your assistant uses your own model (set up under Advanced).') : null,
@@ -105,7 +105,7 @@ export function brainCard() {
               : h('a', { class: 'small', href: '#settings/signins/accounts' }, 'Sign in ›'),
         }))),
       $m,
-    );
+    ].filter(Boolean));
   };
   const use = async (e) => {
     try {

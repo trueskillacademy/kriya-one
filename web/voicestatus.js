@@ -29,7 +29,7 @@ import { ASR_MODELS, DEFAULT_ASR, DEFAULT_TTS, dtypeKey, TTS_MODELS } from './br
 
 const PART_NAMES = { asr: 'speech recognition', vad: 'voice detector', tts: 'voice' };
 const fresh = () => ({ state: 'waiting', loaded: 0, total: 0, expected: 0, ms: null, device: null });
-const status = { engine: null, phase: 'idle', progress: null, loaded: 0, total: 0, cold: false, parts: { asr: fresh(), vad: fresh(), tts: fresh() }, text: '', short: '', detail: '', why: '', ms: null, timings: {}, error: null };
+const status = { engine: null, phase: 'idle', progress: null, loaded: 0, total: 0, cold: false, parts: { asr: fresh(), vad: fresh(), tts: fresh() }, text: '', short: '', detail: '', why: '', ms: null, timings: {}, error: null, bootstrap: null };
 const listeners = new Set();
 let running = null; // the warm-up in progress (or done), for its configuration
 let runKey = '';
@@ -66,9 +66,63 @@ export function asrLoadingText(p = status.parts.asr, now = performance.now()) {
 }
 let voiceDevice = null; // the engine's device, for asrLoadingText
 
+/** Update native background voice bootstrap state from /api/voice/status (NAT-UX1). */
+export function setNativeBootstrap(bs) {
+  if (!bs || typeof bs !== 'object') return;
+  status.engine = 'native';
+  status.bootstrap = bs;
+  const st = bs.state || 'idle';
+  if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
+    status.phase = 'loading';
+    status.error = null;
+  } else if (st === 'ready') {
+    status.phase = 'ready';
+    status.error = null;
+  } else if (st === 'error') {
+    status.phase = 'error';
+    status.error = bs.error || 'Voice setup paused';
+  } else {
+    status.phase = 'idle';
+    status.error = null;
+  }
+  emit();
+}
+
 function compute() {
   const s = status;
   const { asr, vad, tts } = s.parts;
+  if (s.engine === 'native') {
+    const bs = s.bootstrap;
+    const st = bs?.state || 'idle';
+    if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
+      const pctNum = typeof bs?.pct === 'number' && Number.isFinite(bs.pct) ? Math.max(0, Math.min(100, Math.round(bs.pct))) : null;
+      s.progress = pctNum !== null ? pctNum / 100 : null;
+      const hasMb = typeof bs?.totalMb === 'number' && bs.totalMb > 0;
+      const mbStr = hasMb ? `${Number(bs.downloadedMb ?? 0).toFixed(1)}/${Number(bs.totalMb).toFixed(1)} MB` : '';
+      const pctStr = pctNum !== null ? `${pctNum}%` : '';
+      const suffix = [pctStr, mbStr].filter(Boolean).join(' · ');
+      s.text = suffix ? `Setting up voice… ${suffix}` : bs?.label || 'Setting up voice…';
+      s.short = pctStr ? `Voice ${pctStr}` : 'Setting up voice…';
+      s.detail = bs?.label || 'Setting up voice…';
+      s.why = `Voice is still setting up${pctStr ? ` (${pctStr})` : ''} — ready in a moment`;
+    } else if (st === 'ready') {
+      s.progress = 1;
+      s.text = 'Voice ready';
+      s.short = 'Voice ready';
+      s.detail = 'Everything is ready!';
+      s.why = '';
+    } else if (st === 'error') {
+      s.progress = null;
+      s.text = 'Voice setup paused';
+      s.short = 'Voice paused';
+      s.detail = bs?.error || 'Voice setup paused';
+      s.why = 'Voice setup paused — open Settings → Voice to retry';
+    } else {
+      s.progress = null;
+      s.text = s.short = s.detail = s.why = '';
+    }
+    return;
+  }
   if (s.engine !== 'browser') {
     s.progress = null;
     s.text = s.short = s.detail = s.why = '';
@@ -310,6 +364,7 @@ bv.onAsr((e) => {
 export function micState(s = status, v = { state: 'idle' }) {
   if (v?.state === 'rec') return { state: 'listening', progress: null, why: '' };
   if (v?.state === 'busy') return { state: 'transcribing', progress: s.engine === 'browser' && !asrReady() ? s.progress : null, why: s.why };
+  if (s.engine === 'native' && s.phase === 'loading') return { state: 'loading', progress: s.progress, why: s.why };
   // The mic is ready once speech recognition is (the voice may still be loading: replies wait for it, a take doesn't).
   const hears = s.parts.asr.state === 'ready' && s.parts.vad.state === 'ready';
   if (s.engine === 'browser' && (s.phase === 'loading' || s.phase === 'error') && !hears) return { state: 'loading', progress: s.progress, why: s.why };

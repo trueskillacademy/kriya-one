@@ -88,7 +88,7 @@ export const HARNESS = {
     by: 'OpenAI',
     cli: 'codex' as engineInstall.CliId,
     licence: 'Apache-2.0',
-    src: 'npm @openai/codex (in the Kriya One image)',
+    src: 'npm @openai/codex (included with Kriya One)',
     link: 'https://github.com/openai/codex',
     apis: ['responses'],
     knobs: ['effort'],
@@ -108,7 +108,7 @@ export const HARNESS = {
     knobs: ['temperature', 'reasoning'],
     packaged: false,
     assistant: false,
-    what: 'The open-source coding agent for the terminal (formerly sst/opencode). Any OpenAI- or Anthropic-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
+    what: 'The open-source coding agent for the terminal (formerly sst/opencode). Any OpenAI- or Anthropic-compatible endpoint. Downloaded on demand when you ask.',
   },
   pi: {
     label: 'Pi',
@@ -122,7 +122,7 @@ export const HARNESS = {
     knobs: ['temperature', 'reasoning'],
     packaged: false,
     assistant: false,
-    what: 'A minimal, extensible coding agent (Mario Zechner’s pi, now Earendil’s). Any OpenAI- or Anthropic-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
+    what: 'A minimal, extensible coding agent (Mario Zechner’s pi, now Earendil’s). Any OpenAI- or Anthropic-compatible endpoint. Downloaded on demand when you ask.',
   },
   qwen: {
     label: 'Qwen Code',
@@ -136,7 +136,7 @@ export const HARNESS = {
     knobs: ['temperature'],
     packaged: false,
     assistant: false,
-    what: 'Qwen’s coding agent for the terminal (a Gemini CLI fork), tuned for Qwen3-Coder but fine with any OpenAI-compatible endpoint. Not in the Kriya One image: downloaded when you ask.',
+    what: 'Qwen’s coding agent for the terminal (a Gemini CLI fork), tuned for Qwen3-Coder but fine with any OpenAI-compatible endpoint. Downloaded on demand when you ask.',
   },
 } as const;
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -339,7 +339,7 @@ export function statusOf(e: OssEngine): Status {
   if (!m) return { state: 'model-missing', text: 'model removed', why: 'Its model is not in Models & services any more.', fix: null };
   const cli = cliState(e.harness);
   if (cli?.state === 'installing') return { state: 'downloading', text: `downloading ${H.label}`, why: `${H.label} is being downloaded: the engine is ready when it finishes.`, fix: null };
-  if (!harnessReady(e.harness)) return { state: 'harness-missing', text: 'harness not installed', why: `${H.label} isn’t installed here yet${H.packaged ? '' : ' (it isn’t part of the Kriya One image)'}.${cli?.error ? ` ${cli.error}` : ''}`, fix: 'download' };
+  if (!harnessReady(e.harness)) return { state: 'harness-missing', text: 'harness not installed', why: `${H.label} isn’t installed here yet${H.packaged ? '' : ' (downloaded on demand)'}.${cli?.error ? ` ${cli.error}` : ''}`, fix: 'download' };
   const clash = apiClash(e.harness, m);
   if (clash) return { state: 'api', text: e.harness === 'claude' ? 'needs Anthropic API' : 'API not spoken', why: `${clash}.`, fix: 'api' };
   if (e.harness === 'codex' && apisOf(m)?.responses === false) return { state: 'needs-responses', text: 'needs Responses API', why: `${NEEDS_RESPONSES}.`, fix: 'api' };

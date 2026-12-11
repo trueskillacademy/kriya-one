@@ -6,10 +6,11 @@ import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { Browser } from 'playwright-core';
-import { detectSignedInProviders } from '../server/one.ts';
+import { buildPickFolderCommands, detectSignedInProviders, pickNativeFolder } from '../server/one.ts';
 import {
   VoiceHost,
   detectVoiceCapabilities,
+  voiceEngineSummary,
   type NativeVoiceAutoSetupStatus,
   type VoiceBackend,
   type VoiceHealth,
@@ -723,5 +724,178 @@ exit 1
     });
     const rebootStatus = (await (await fetch(`${srvReboot.base}/api/one/status`)).json()) as any;
     assert.equal(rebootStatus.engine, 'agy', 'fresh native boot loads saved agy engine from .one/one.json');
+  });
+
+  test('NAT-UX1 & NAT-SHARE1: bootstrap byte-level progress, "Setting things up…" voice screen, Chat mic progress pill, and native folder picker', { skip: skipBrowser, timeout: 90_000 }, async () => {
+    // 1. Unit assertions for NAT-UX1 bootstrap progress & NAT-SHARE1 folder picker commands
+    const macCaps = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * 1024 ** 3,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+    assert.equal(voiceEngineSummary(macCaps), 'Using local background voice (Apple Silicon)');
+    const cpuCaps = detectVoiceCapabilities({
+      platform: 'linux',
+      arch: 'arm64',
+      totalMemBytes: 8 * 1024 ** 3,
+      probeGpu: () => ({ available: false, kind: 'none', name: 'CPU only' }),
+    });
+    assert.equal(voiceEngineSummary(cpuCaps), 'Using local background voice (runs privately on this computer)');
+
+    // Track byte-level progress inside VoiceHost.autoSetup()
+    const progHost = new VoiceHost({ detectCaps: () => cpuCaps, env: {}, softIdleMs: 60_000, hardIdleMs: 120_000 });
+    const progOnnx = makeStubBackend('onnx', { installed: false });
+    progHost.registerBackend(progOnnx);
+    const seenStates: string[] = [];
+    let sawMb = false;
+    await progHost.autoSetup({
+      runtime: 'native',
+      stateFile: path.join(ROOT, 'prog-auto.json'),
+      stopAfterCheck: true,
+      warmupModels: false,
+      installBackend: async (_id, _root, onProgress) => {
+        onProgress?.({
+          backend: 'onnx',
+          state: 'downloading',
+          step: 'onnxruntime-node@1.31.1',
+          loaded: 25_000_000,
+          total: 50_000_000,
+          downloadedBytes: 25_000_000,
+          totalBytes: 50_000_000,
+          pct: 50,
+          downloadedMb: 25,
+          totalMb: 50,
+        });
+        const bs = progHost.bootstrapStatus(path.join(ROOT, 'prog-auto.json'));
+        seenStates.push(bs.state);
+        if (bs.downloadedMb === 25 && bs.totalMb === 50 && typeof bs.pct === 'number') sawMb = true;
+        progOnnx.installedFlag = true;
+      },
+    });
+    assert.ok(seenStates.includes('downloading_engine'), 'bootstrap reports downloading_engine');
+    assert.equal(sawMb, true, 'bootstrap tracks live downloadedMb / totalMb / pct');
+    assert.equal(progHost.bootstrapStatus(path.join(ROOT, 'prog-auto.json')).state, 'ready');
+
+    // NAT-SHARE1: cross-OS folder picker command building & cancellation handling
+    assert.equal(buildPickFolderCommands('darwin')[0]?.file, 'osascript');
+    assert.equal(buildPickFolderCommands('win32')[0]?.file, 'powershell.exe');
+    assert.equal(buildPickFolderCommands('linux')[0]?.file, 'zenity');
+    assert.equal(buildPickFolderCommands('linux')[1]?.file, 'kdialog');
+    assert.deepEqual(
+      await pickNativeFolder({
+        platform: 'darwin',
+        runner: async () => ({ ok: true, stdout: '/Users/me/Documents/\n', stderr: '', code: 0 }),
+      }),
+      { ok: true, path: '/Users/me/Documents' },
+    );
+    assert.deepEqual(
+      await pickNativeFolder({
+        platform: 'darwin',
+        runner: async () => ({ ok: false, stdout: '', stderr: 'execution error: User canceled. (-128)', code: 1 }),
+      }),
+      { ok: true, cancelled: true },
+    );
+    assert.deepEqual(
+      await pickNativeFolder({
+        platform: 'linux',
+        runner: async (file) =>
+          file === 'zenity'
+            ? { ok: false, stdout: '', stderr: 'ENOENT', code: null, enoent: true }
+            : { ok: true, stdout: '/home/me/Projects\n', stderr: '', code: 0 },
+      }),
+      { ok: true, path: '/home/me/Projects' },
+    );
+
+    // 2. Live browser check: "Setting things up…" voice setup screen + Chat mic progress pill + Shared Folders Choose folder… button
+    const srv = await bootNativeServer({ name: 'ux1-share1', fakeClaudeSignedIn: true });
+    const { chromium } = await import('playwright-core');
+    browser ??= await chromium.launch({ executablePath: CHROME });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: 'light' });
+    const page = await ctx.newPage();
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (e) => consoleErrors.push(e.message));
+
+    await page.goto(`${srv.base}/setup`, { waitUntil: 'networkidle' });
+    await page.fill('input[name="password"]', 'my-simple-pass-123');
+    await page.fill('input[name="password2"]', 'my-simple-pass-123');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('[data-native-detected]');
+
+    // Simulate live downloading_engine -> testing -> ready on GET /api/one/voice/native/status
+    let polls = 0;
+    await page.route('**/api/one/voice/native/status', async (route) => {
+      polls++;
+      const bootstrap =
+        polls === 1
+          ? { state: 'downloading_engine', engineSummary: 'Using local background voice (Apple Silicon)', label: 'Downloading voice engine…', pct: 42, downloadedMb: 18.9, totalMb: 45.0 }
+          : polls === 2
+            ? { state: 'testing', engineSummary: 'Using local background voice (Apple Silicon)', label: 'Testing voice readiness…', pct: 95 }
+            : { state: 'ready', engineSummary: 'Using local background voice (Apple Silicon)', label: 'Everything is ready!', pct: 100 };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ nativeAvailable: true, bootstrap, autoSetup: { state: bootstrap.state === 'ready' ? 'ready' : 'installing' } }),
+      });
+    });
+
+    await page.click('[data-act="native-finish"]');
+    await page.waitForSelector('[data-native-finishing]');
+    const finishText = await page.evaluate(() => document.body.innerText);
+    assert.match(finishText, /Setting things up/);
+    assert.match(finishText, /Using local background voice \(Apple Silicon\)/);
+    assert.match(finishText, /18\.9 \/ 45\.0 MB/);
+    assert.match(finishText, /42%/);
+    assert.equal(await page.locator('[data-act="native-skip-voice"]').count(), 1, 'quiet Skip link present');
+    // Transitions cleanly to Chat (/) once ready!
+    await page.waitForURL((u) => u.pathname === '/', { timeout: 15_000 });
+    await page.waitForSelector('#input');
+
+    // Chat mic progress pill when /api/voice/status reports downloading_engine
+    await page.route('**/api/voice/status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          engine: 'native',
+          asr: false,
+          tts: false,
+          configured: { asr: true, tts: true },
+          bootstrap: { state: 'downloading_engine', engineSummary: 'Using local background voice (Apple Silicon)', label: 'Downloading voice engine…', pct: 55, downloadedMb: 24.8, totalMb: 45.0 },
+        }),
+      });
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForFunction(() => (document.getElementById('voice-status')?.textContent ?? '').includes('55%'));
+    assert.equal(await page.locator('#voice-status.loading').count(), 1, 'Chat mic progress pill visible while downloading');
+
+    // Settings -> Shared Folders: "Choose folder…" calls window.kriyaDesktop.pickFolder() first, else POST /api/one/pick-folder
+    await page.goto(`${srv.base}/setup#settings/files/shares`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('button[name="share-pick"]');
+    assert.equal(await page.locator('details[data-share-manual]').getAttribute('open'), null, 'manual path input starts collapsed');
+
+    const pickedDir = path.join(ROOT, 'picked-share');
+    fs.mkdirSync(pickedDir, { recursive: true });
+    let pickCalls = 0;
+    await page.route('**/api/one/pick-folder', async (route) => {
+      pickCalls++;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, path: pickedDir }) });
+    });
+    await page.click('button[name="share-pick"]');
+    await page.waitForSelector('[data-share="picked-share"]');
+    assert.equal(pickCalls, 1, 'Choose folder… called POST /api/one/pick-folder');
+
+    // Verify Electron window.kriyaDesktop.pickFolder() takes priority when present
+    const electronDir = path.join(ROOT, 'electron-share');
+    fs.mkdirSync(electronDir, { recursive: true });
+    await page.evaluate((dir) => {
+      (window as any).kriyaDesktop = { pickFolder: async () => ({ ok: true, path: dir }) };
+    }, electronDir);
+    await page.click('button[name="share-pick"]');
+    await page.waitForSelector('[data-share="electron-share"]');
+    assert.equal(pickCalls, 1, 'window.kriyaDesktop.pickFolder() took priority over HTTP /api/one/pick-folder');
+
+    assert.deepEqual(consoleErrors, [], '0 page errors');
+    await ctx.close();
   });
 });

@@ -11,10 +11,12 @@ import { RULES, filesToCheck, stringsOf, checkText, lint } from '../scripts/lint
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ids = (file: string, src: string) => checkText(file, src).map((f: { rule: string }) => f.rule);
 
-test('the repo has no Docker-era words in what people see', () => {
-  const found = lint();
+test('the repo has no Docker-era words in what people see (including web/app/)', () => {
+  const files = filesToCheck();
+  const found = lint(files);
   assert.deepEqual(found.map((f: any) => `${f.file}:${f.line} ${f.word}`), []);
-  assert.ok(filesToCheck().length > 100, 'it scans web/ and server/');
+  assert.ok(files.length > 100, 'it scans web/ and server/');
+  assert.ok(files.some((f: string) => f === 'web/app/devterm.js'), 'NAT-TERM1: web/app/ files are covered by native copy lint');
 });
 
 test('npm run lint runs the copy lint, and its CLI exits 0 on the repo', () => {
@@ -26,7 +28,7 @@ test('npm run lint runs the copy lint, and its CLI exits 0 on the repo', () => {
 
 test('every banned idea has a rule with a native replacement', () => {
   const have = new Set(RULES.map((r: { id: string }) => r.id));
-  for (const id of ['docker', 'container', 'volume', 'colima', 'wsl', 'registry', 'cli-update', 'cli-logs']) assert.ok(have.has(id), id);
+  for (const id of ['docker', 'container', 'volume', 'colima', 'wsl', 'registry', 'cli-update', 'cli-logs', 'image', 'jail']) assert.ok(have.has(id), id);
   for (const r of RULES) assert.ok(r.use.length > 5, `${r.id} says what to write instead`);
 });
 
@@ -57,8 +59,10 @@ test('the native wording passes; the Docker wording does not', () => {
     ["'To update, run kriya-one update in a terminal.'", 'cli-update'],
     ["'See kriya-one logs for why.'", 'cli-logs'],
     ["'Or press Update in Kriya One Server.'", 'cli'],
+    ["'It comes with VS Code in the Kriya One image.'", 'image'],
+    ["'not limited by the command jail'", 'jail'],
   ];
-  for (const [lit, rule] of bad) assert.ok(ids('x.ts', `const s = ${lit};`).includes(rule), `${lit} → ${rule}`);
+  for (const [lit, rule] of bad) assert.ok(ids('web/app/x.js', `const s = ${lit};`).includes(rule), `${lit} → ${rule}`);
   for (const ok of [
     "'Kriya runs on this computer.'",
     "'Your chats stay in the Kriya data folder.'",

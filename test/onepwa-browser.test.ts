@@ -222,18 +222,16 @@ async function wcoPage(o: { visible: boolean; rect?: { x: number; y: number; wid
   return p;
 }
 
-test('the installed app: a one-time tip to hide the title bar; with it hidden the header keeps clear of the window buttons', { skip }, async () => {
-  // A fresh browser profile for the tip's once-only memory.
+test('the installed app: obsolete ⌃ titlebar tip is never shown; with WCO active the header keeps clear of the window buttons', { skip }, async () => {
   await page.evaluate(() => localStorage.removeItem('kriya-one.wco-tip'));
   // Windows / Linux: the window's buttons on the right (the title bar area ends 140 px before the edge).
   const p = await wcoPage({ visible: false, rect: { x: 0, y: 0, width: 1060, height: 33 } });
   await p.goto(`${BASE}/setup`);
-  await p.waitForSelector('#one-wco-tip');
-  assert.equal((await p.textContent('#one-wco-tip span'))!.trim(), 'Tip: click ⌃ in the title bar to hide it and give Kriya more room');
+  await p.waitForSelector('#one-engine:not([hidden])');
+  assert.equal(await p.locator('#one-wco-tip').count(), 0, 'NAT-UI2: obsolete ⌃ titlebar tip must not render');
   assert.equal(await p.evaluate(() => document.documentElement.dataset.wco), 'off');
-  // The user hides the title bar: the tip goes, the header takes the title bar's place, clear of the buttons.
+  // The user hides the title bar: the header takes the title bar's place, clear of the buttons.
   await p.evaluate(() => (window as any).__wco(true));
-  await p.waitForSelector('#one-wco-tip', { state: 'detached' });
   const right = await p.evaluate(() => {
     const hd = document.querySelector('header.top')!;
     const cs = getComputedStyle(hd);
@@ -250,27 +248,12 @@ test('the installed app: a one-time tip to hide the title bar; with it hidden th
   const left = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('header.top')!).paddingLeft));
   assert.ok(left >= 78, `padding-left ${left} clears the traffic lights`);
   await p.close();
-  // Once: the next start shows no tip.
-  const q = await wcoPage({ visible: false, rect: { x: 0, y: 0, width: 1060, height: 33 } });
-  await q.goto(`${BASE}/setup`);
-  await q.waitForSelector('#one-engine:not([hidden])');
-  assert.equal(await q.locator('#one-wco-tip').count(), 0, 'shown once');
-  await q.close();
-  // Dismissible: × removes it.
-  await page.evaluate(() => localStorage.removeItem('kriya-one.wco-tip'));
+  // Chat view also shows no obsolete tip.
   const d = await wcoPage({ visible: false });
   await d.goto(`${BASE}/`);
-  await d.waitForSelector('#one-wco-tip');
-  await d.click('#one-wco-tip .one-wco-tip-x');
-  await d.waitForSelector('#one-wco-tip', { state: 'detached' });
+  await d.waitForSelector('#input');
+  assert.equal(await d.locator('#one-wco-tip').count(), 0);
   await d.close();
-  // Not an installed app (a browser tab: no WCO): never a tip.
-  await page.evaluate(() => localStorage.removeItem('kriya-one.wco-tip'));
-  const t = await ctx.newPage();
-  await t.goto(`${BASE}/setup`);
-  await t.waitForSelector('#one-engine:not([hidden])');
-  assert.equal(await t.locator('#one-wco-tip').count(), 0);
-  await t.close();
 });
 
 test('the server down: a page load shows the offline page', { skip }, async () => {

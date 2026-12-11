@@ -24,6 +24,8 @@ export const RULES = [
   { id: 'cli-update', re: /\bkriya-one\s+update\b/i, use: 'say “Settings → Updates”' },
   { id: 'cli-logs', re: /\bkriya-one\s+logs\b/i, use: 'say “Settings → System → Logs”' },
   { id: 'cli', re: /\bkriya-one\s+(?:open|start|stop|restart|status|config|rollback|uninstall|menu)\b|Kriya One Server\b/, use: 'the Kriya One app, or kriya-native.sh / kriya-native.ps1' },
+  { id: 'image', re: /\bKriya One images?\b|\bcontainer images?\b/i, use: 'say “Kriya One” or “Kriya One app”' },
+  { id: 'jail', re: /\bcommand jail\b/i, prose: true, use: 'say “safety fence” or “runs commands in your account”' },
 ];
 
 /** Names that look like the words above but are addresses or file names, not copy. */

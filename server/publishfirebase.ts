@@ -195,7 +195,7 @@ export function loginFirebaseBin(
 }
 
 const NOT_INSTALLED =
-  'Google link-and-code sign-in requires the Firebase CLI installed for the system on this machine. Update to a Kriya One image that includes it, or sign in with a service account key below.';
+  'Google link-and-code sign-in requires the Firebase CLI installed on this computer. Install firebase-tools, or sign in with a service account key below.';
 
 /** Parse `firebase login --no-localhost` output (v15 two-step PKCE session ID + URL, or wrapped URL). */
 export function parseFirebaseLoginOutput(raw: string): ParsedLoginPrompt {

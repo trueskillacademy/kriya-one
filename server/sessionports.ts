@@ -58,4 +58,4 @@ export function portEnv(session: string): Record<string, string> {
 /** One line for a worker's standing rules. */
 export const PORTS_LINE =
   'Test servers: start them on $PORT (or $KRIYA_PORT_BASE+n, n from 0 to 19): those localhost ports are yours alone. ' +
-  'Another worker\'s localhost server is not yours: the command jail refuses it, and the page there is not your work.';
+  'Another worker\'s localhost server is not yours: the safety fence refuses it, and the page there is not your work.';

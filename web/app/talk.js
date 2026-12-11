@@ -3,6 +3,7 @@
 import { isDictatePhrase, openDictation } from '/ui/dictate.js';
 import { parseDecision, speak, startListening, stopListening, voice } from '/ui/voice.js';
 import { approvalFromChat } from '/ui/voiceapprove.js';
+import { voiceStatusNow } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
 import { renderAttachments, takeAttachments } from '/ui/app/composer.js';
 import { sent } from '/ui/app/cues.js';
@@ -13,6 +14,12 @@ import { viaOf } from '/ui/app/via.js';
 export const $talk = document.getElementById('btn-talk');
 
 export function talkToAssistant() {
+  const vs = voiceStatusNow();
+  if (vs.engine === 'native' && vs.phase === 'loading') {
+    const pct = typeof vs.bootstrap?.pct === 'number' ? ` (${Math.round(vs.bootstrap.pct)}%)` : '';
+    toast(`Voice is still setting up${pct} — ready in a moment, or type your message below.`, 3500);
+    return;
+  }
   void startListening(
     {
       label: 'Assistant',

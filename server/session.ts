@@ -271,8 +271,19 @@ export function writeClaudeConf(dir: string, mcpServers: Record<string, unknown>
   return { mcpJson, settingsJson };
 }
 
+/**
+ * NAT-CLAUDE1: only untrusted worker sessions pass `--setting-sources user`.
+ * `master/` is Kriya's own protected folder (and `claudeDenyRules` already guards `master/.claude/settings*.json`);
+ * passing `--setting-sources user` to `master` makes Claude Code ignore `master/CLAUDE.md` (no `SAY:` spoken replies,
+ * no Kriya identity, no memory/canvas/worker rules).
+ */
+export function sessionJailed(name: string, native = isNative(), guardAvailable = nativeGuardStatus().available): boolean {
+  return name !== 'master' && native && guardAvailable;
+}
+
 /** The claude command line of a session (its settings and MCP config in `dir`). */
-export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean }): string[] {
+export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: string; resume: boolean; pluginDir: string | null; jailed?: boolean; name?: string }): string[] {
+  const restrictSources = Boolean(o.jailed) && o.name !== 'master';
   return [
     config.claudeBin,
     '--model', spec.model,
@@ -281,10 +292,9 @@ export function claudeArgs(spec: SessionSpec, o: { dir: string; sessionId: strin
     '--settings', path.join(claudeConfDir(o.dir), 'settings.json'),
     '--mcp-config', path.join(claudeConfDir(o.dir), 'mcp.json'),
     '--strict-mcp-config',
-    // SEC1: with the command jail on, a work folder's own .claude/settings*.json (a cloned repo's hooks, or one a
-    // command planted: the jail can't protect a file that doesn't exist yet in a writable folder) is not loaded;
-    // Kriya's settings come from --settings, which this keeps.
-    ...(o.jailed ? ['--setting-sources', 'user'] : []),
+    // SEC1 / NAT-CLAUDE1: on untrusted workers, a work folder's own .claude/settings*.json (a cloned repo's hooks) is
+    // not loaded; Kriya's settings come from --settings. Never set on master so master/CLAUDE.md always loads.
+    ...(restrictSources ? ['--setting-sources', 'user'] : []),
     '--name', spec.label,
     ...spec.addDirs.flatMap((d) => ['--add-dir', d]),
     // Skills: kriya:<name>, whatever CLAUDE_CONFIG_DIR and cwd the session has (the local harness has its own).
@@ -427,7 +437,14 @@ export class Session {
     const resume = fileExists(transcriptPath(spec.cwd, rec.sessionId, this.configDir));
     fs.rmSync(path.join(this.dir, 'stop.json'), { force: true });
     fs.mkdirSync(spec.cwd, { recursive: true });
-    const args = claudeArgs(spec, { dir: this.dir, sessionId: rec.sessionId, resume, pluginDir: skillsPluginDir(), jailed: isNative() && nativeGuardStatus().available });
+    const args = claudeArgs(spec, {
+      dir: this.dir,
+      sessionId: rec.sessionId,
+      resume,
+      pluginDir: skillsPluginDir(),
+      name: this.name,
+      jailed: sessionJailed(this.name),
+    });
     // L13: pre-seed Claude Code first-run onboarding & trusted folders natively (non-destructive, never touches credentials).
     if (isNative()) {
       try {

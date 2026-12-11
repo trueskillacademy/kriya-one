@@ -50,12 +50,12 @@ export function shieldCard() {
     const express = modeOf() === 'express';
     $card.dataset.shieldOn = String(s.on);
     if (express) {
-      $card.replaceChildren(
+      $card.replaceChildren(...[
         h('h2', {}, 'Safety'),
         h('p', { class: 'shield-verdict', 'data-shield-verdict': s.off ? 'off' : 'ok' }, s.off ? pill('warn', `${s.off} safety setting${s.off === 1 ? ' is' : 's are'} off`) : pill('ok', 'Your assistant is protected ✓')),
         h('ul', { class: 'shield-rows' }, s.rows.map((x) => h('li', { 'data-shield-row': x.id }, pill(x.ok ? 'ok' : 'warn', x.ok ? 'On' : 'Off'), h('span', {}, x.plain)))),
         s.off ? h('p', { class: 'muted small' }, 'A technical person can look at this under Advanced › Safety Shield.') : null,
-      );
+      ].filter(Boolean));
       return;
     }
     $card.replaceChildren(...[

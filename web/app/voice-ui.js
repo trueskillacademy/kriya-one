@@ -5,7 +5,7 @@ import { micVoiceState, setMicState } from '/ui/composermic.js';
 import { icon } from '/ui/icons.js';
 import { handsFree, holdFlash, micAvailable, onSpeaking, onVoice, setHandsFree, stopListening, stopSpeaking, voice, voiceStatusSeen } from '/ui/voice.js';
 import { disclosure } from '/ui/kit/kit.js';
-import { micState, onVoiceStatus, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
+import { micState, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from '/ui/voicestatus.js';
 import { api } from '/ui/app/api.js';
 import { frame } from '/ui/app/canvas.js';
 import { $body, h, toast } from '/ui/app/dom.js';
@@ -131,26 +131,35 @@ let voiceProblemTitle = '';
 let readyUntil = 0;
 let readyT = null;
 let lastPhase = '';
+let nativePollT = null;
 const TALK_TITLE = $talk.title;
 function renderVoiceChip(st = voiceStatusNow()) {
   const el = document.getElementById('voice-status');
   const browserVoice = voiceEngine === 'browser' && st.engine === 'browser';
-  if (browserVoice && st.phase === 'ready' && lastPhase && lastPhase !== 'ready') {
-    readyUntil = Date.now() + 2500;
+  const nativeVoice = voiceEngine === 'native' && st.engine === 'native';
+  const managed = browserVoice || nativeVoice;
+  if (managed && st.phase === 'ready' && lastPhase && lastPhase !== 'ready') {
+    readyUntil = Date.now() + 2800;
     clearTimeout(readyT);
-    readyT = setTimeout(() => renderVoiceChip(), 2600);
+    readyT = setTimeout(() => renderVoiceChip(), 2900);
   }
-  lastPhase = browserVoice ? st.phase : '';
-  const loading = browserVoice && (st.phase === 'loading' || st.phase === 'error');
-  const ready = browserVoice && st.phase === 'ready' && Date.now() < readyUntil;
+  lastPhase = managed ? st.phase : '';
+  const loading = managed && (st.phase === 'loading' || st.phase === 'error');
+  const ready = managed && st.phase === 'ready' && Date.now() < readyUntil;
   const say = loading || ready ? st.text : '';
   el.hidden = !voiceProblems.length && !say;
   el.classList.toggle('loading', loading);
   el.classList.toggle('ready', ready && !loading && !voiceProblems.length);
-  el.classList.toggle('failed', browserVoice && st.phase === 'error');
+  el.classList.toggle('failed', managed && st.phase === 'error');
   el.style.setProperty('--vprog', `${Math.round((st.progress ?? 0) * 100)}%`);
   el.replaceChildren(h('span', { class: 'vs-long' }, [...voiceProblems, say].filter(Boolean).join(' · ')));
-  el.title = say ? `${st.text}${st.ms !== null && ready ? ` (${(st.ms / 1000).toFixed(1)} s${st.cold ? ', downloaded' : ', from this browser’s cache'})` : ''}` : voiceProblemTitle;
+  el.title = say
+    ? nativeVoice
+      ? st.bootstrap?.engineSummary
+        ? `${st.text} · ${st.bootstrap.engineSummary}`
+        : st.text
+      : `${st.text}${st.ms !== null && ready ? ` (${(st.ms / 1000).toFixed(1)} s${st.cold ? ', downloaded' : ', from this browser’s cache'})` : ''}`
+    : voiceProblemTitle;
   const mic = micState(st, voice);
   $talk.dataset.mic = mic.state;
   $talk.classList.toggle('loading', mic.state === 'loading');
@@ -164,6 +173,8 @@ function renderVoiceChip(st = voiceStatusNow()) {
 }
 
 async function checkVoice() {
+  clearTimeout(nativePollT);
+  nativePollT = null;
   const st = await api('/api/voice/status').catch(() => null);
   voiceStatusSeen(st);
   const el = document.getElementById('voice-status');
@@ -179,6 +190,24 @@ async function checkVoice() {
     void warmVoice({ lazyAsr: true });
     renderVoiceChip();
     if (handsFreeWanted(st) && !handsFree()) void setHandsFree(true, talkToAssistant);
+    return;
+  }
+  if (voiceEngine === 'native') {
+    if (handsFree()) void setHandsFree(false);
+    if (!micAvailable()) problems.push('mic needs HTTPS or localhost');
+    voiceProblems = problems;
+    voiceProblemTitle = st?.httpsUrl ? `Open ${st.httpsUrl}` : 'Open Kriya One on localhost or over HTTPS';
+    const bs = st?.bootstrap ?? null;
+    if (bs) setNativeBootstrap(bs);
+    const activeStates = new Set(['checking', 'downloading_engine', 'downloading_models', 'testing']);
+    if (bs && activeStates.has(bs.state)) {
+      nativePollT = setTimeout(checkVoice, 1500);
+      renderVoiceChip();
+      return;
+    }
+    if (st && !st.asr && !bs) problems.push('voice not installed yet');
+    voiceProblems = problems;
+    renderVoiceChip();
     return;
   }
   voiceProblems = [];

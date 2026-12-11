@@ -70,10 +70,10 @@ function renderTerminal() {
       keysBtn.title = inside
         ? 'All keys go to the Agent console. Click here, click outside, or press Ctrl+Shift+Esc to use Kriya shortcuts again.'
         : 'Kriya shortcuts are active. Click inside the console to scroll it with the keyboard.';
-      keysBtn.replaceChildren(
+      keysBtn.replaceChildren(...[
         inside ? 'Exit console keys' : 'Kriya shortcuts on',
         inside ? h('kbd', { class: 'k-kbd' }, 'Ctrl+Shift+Esc') : null,
-      );
+      ].filter(Boolean));
     };
     box.term.addEventListener('focus', syncKeys);
     box.term.addEventListener('blur', () => queueMicrotask(syncKeys));

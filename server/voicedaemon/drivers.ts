@@ -552,6 +552,7 @@ async function createKittenTts(id: string, m: any, runtime: VoiceRuntimeManager)
         out.push(await kittenLib.synth(ort, session, kittenLib.tokenize(r.trim(), vocab), pack, speed));
       }
       const n = out.reduce((a, x) => a + x.length, 0);
+      if (n === 0) return { audio: new Float32Array(Math.round(kittenLib.SAMPLE_RATE * 0.1)), rate: kittenLib.SAMPLE_RATE };
       const audio = new Float32Array(n);
       let o = 0;
       for (const x of out) {
@@ -669,6 +670,7 @@ async function createSupertonicTts(id: string, m: any, runtime: VoiceRuntimeMana
         parts.push(await inferChunk(chunks[i]!, lang, style, speed));
       }
       const total = parts.reduce((a, p) => a + p.length, 0);
+      if (total === 0) return { audio: new Float32Array(Math.round(sampleRate * 0.1)), rate: sampleRate };
       const audio = new Float32Array(total);
       let off = 0;
       for (const p of parts) {

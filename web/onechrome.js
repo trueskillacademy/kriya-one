@@ -107,7 +107,8 @@ export function armOpenFullscreen() {
 const WCO_TIP = 'kriya-one.wco-tip';
 const wco = () => navigator.windowControlsOverlay;
 /** Installed, in its own window with the title bar shown, where Chrome/Edge could hide it (WCO available, not on). */
-export const titlebarTipWanted = () => !!wco() && !wco().visible && matchMedia('(display-mode: standalone)').matches && window.top === window;
+/** Obsolete browser-PWA titlebar hide tip removed (NAT-UI2): always returns false. */
+export const titlebarTipWanted = () => false;
 
 /**
  * The header as the title bar: html[data-wco="on"] and the title bar area's place (--tb-x, --tb-w, --tb-h, from
@@ -130,45 +131,9 @@ function watchTitlebar() {
   o.addEventListener?.('geometrychange', sync);
   addEventListener('resize', sync);
   sync();
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showTip, { once: true });
-  else showTip();
 }
 
-let tip = null;
-function dropTip(done) {
-  if (done) {
-    try {
-      localStorage.setItem(WCO_TIP, '1');
-    } catch {}
-  }
-  tip?.remove();
-  tip = null;
-}
-/** "Tip: click ⌃ in the title bar…": once per browser (shown, dismissed, or the title bar hidden ends it). */
-function showTip() {
-  try {
-    if (localStorage.getItem(WCO_TIP) === '1') return;
-  } catch {
-    return;
-  }
-  if (tip || !titlebarTipWanted()) return;
-  tip = document.createElement('div');
-  tip.className = 'one-wco-tip';
-  tip.id = 'one-wco-tip';
-  tip.setAttribute('role', 'status');
-  const x = document.createElement('button');
-  x.type = 'button';
-  x.className = 'one-wco-tip-x';
-  x.setAttribute('aria-label', 'Dismiss the tip');
-  x.textContent = '×';
-  x.addEventListener('click', () => dropTip(true));
-  tip.append(Object.assign(document.createElement('span'), { textContent: 'Tip: click ⌃ in the title bar to hide it and give Kriya more room' }), x);
-  document.body.append(tip);
-  // Shown once: it doesn't come back on the next start, dismissed or not.
-  try {
-    localStorage.setItem(WCO_TIP, '1');
-  } catch {}
-}
+function dropTip() {}
 
 // ---------------------------------------------------------------- engine and quota
 

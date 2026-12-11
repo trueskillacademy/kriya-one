@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import * as appInstall from './appinstall.ts';
 import * as claudeLogin from './claudelogin.ts';
@@ -1504,6 +1505,82 @@ export async function openExternalAuthUrl(
   return { ok: true, url: safeUrl };
 }
 
+/** NAT-SHARE1: OS-native folder picker command candidates (execFile only, never invokes a shell). */
+export function buildPickFolderCommands(
+  platform: NodeJS.Platform = process.platform,
+  prompt = 'Choose a folder to share with Kriya',
+): Array<{ file: string; args: string[] }> {
+  const safePrompt = prompt.replace(/["'\\`\r\n]/g, '');
+  if (platform === 'darwin') {
+    return [{ file: 'osascript', args: ['-e', `POSIX path of (choose folder with prompt "${safePrompt}")`] }];
+  }
+  if (platform === 'win32') {
+    const psScript = `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '${safePrompt}'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }`;
+    return [{ file: 'powershell.exe', args: ['-NoLogo', '-NoProfile', '-STA', '-Command', psScript] }];
+  }
+  return [
+    { file: 'zenity', args: ['--file-selection', '--directory', `--title=${safePrompt}`] },
+    { file: 'kdialog', args: ['--getexistingdirectory', os.homedir(), '--title', safePrompt] },
+  ];
+}
+
+export type PickFolderRunResult = { ok: boolean; stdout: string; stderr: string; code: number | null; enoent?: boolean };
+
+/** NAT-SHARE1: Launch the native OS folder picker and return `{ ok: true, path }` or `{ ok: true, cancelled: true }`. */
+export async function pickNativeFolder(opts: {
+  platform?: NodeJS.Platform;
+  prompt?: string;
+  runner?: (file: string, args: string[]) => Promise<PickFolderRunResult>;
+} = {}): Promise<{ ok: true; path: string } | { ok: true; cancelled: true }> {
+  const platform = opts.platform ?? process.platform;
+  const cmds = buildPickFolderCommands(platform, opts.prompt);
+  const runCmd =
+    opts.runner ??
+    ((file: string, args: string[]) =>
+      new Promise<PickFolderRunResult>((resolve) => {
+        execFile(file, args, { encoding: 'utf8', timeout: 120_000, windowsHide: true }, (err, stdout, stderr) => {
+          if (!err) return resolve({ ok: true, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), code: 0 });
+          const e = err as NodeJS.ErrnoException & { code?: number | string };
+          if (e.code === 'ENOENT') {
+            return resolve({ ok: false, stdout: '', stderr: e.message, code: null, enoent: true });
+          }
+          resolve({
+            ok: false,
+            stdout: String(stdout ?? ''),
+            stderr: String(stderr ?? e.message ?? ''),
+            code: typeof e.code === 'number' ? e.code : 1,
+          });
+        });
+      }));
+
+  let sawNotFound = 0;
+  let lastErr = '';
+  for (const cmd of cmds) {
+    const r = await runCmd(cmd.file, cmd.args);
+    if (r.enoent) {
+      sawNotFound++;
+      continue;
+    }
+    if (r.ok) {
+      let chosen = r.stdout.trim();
+      if (!chosen) return { ok: true, cancelled: true };
+      if (platform !== 'win32' && chosen.length > 1) chosen = chosen.replace(/\/+$/, '');
+      return { ok: true, path: chosen };
+    }
+    if (platform === 'darwin' && (r.code === 1 || /-128|user canceled/i.test(r.stderr))) {
+      return { ok: true, cancelled: true };
+    }
+    if (platform === 'linux' && r.code === 1 && !/cannot open display|gtk-warning.*display/i.test(r.stderr)) {
+      return { ok: true, cancelled: true };
+    }
+    lastErr = r.stderr.trim() || `folder picker exited with code ${r.code ?? 'unknown'}`;
+  }
+  if (sawNotFound === cmds.length) {
+    throw new OneError('No graphical folder picker is available on this computer — enter the folder path below.', 409);
+  }
+  throw new OneError(`Could not open folder picker: ${lastErr || 'unknown error'}`, 500);
+}
+
 async function enginesView() {
   return Promise.all(
     engines.ENGINES.map(async (id) => {
@@ -2094,6 +2171,11 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const b = await ctx.readJson(req);
       return ctx.json(res, 200, await openExternalAuthUrl(b?.url)), true;
     }
+    if (p === '/api/one/pick-folder' && method === 'POST') {
+      if (!isNativeRuntime()) throw new OneError('native folder picker is only available in Kriya Native mode', 409);
+      if (!fromThisMachine(req).local) throw new OneError('native folder picker is only available on this computer', 403);
+      return ctx.json(res, 200, await pickNativeFolder()), true;
+    }
     const cm = p.match(/^\/api\/one\/claude\/(start|code|key|cancel)$/);
     if (cm && method === 'POST') {
       const b = await ctx.readJson(req);
@@ -2142,13 +2224,15 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       return ctx.json(res, 200, { ...c, server, link: oneDesktop.pairingLink(server, c.code, s.name ?? undefined) }), true;
     }
     if ((p === '/api/one/voice/engine' || p === '/api/one/voice/native/status') && method === 'GET') {
+      const stateFile = file('voice-autosetup.json');
       return ctx.json(res, 200, {
         nativeAvailable: isNativeRuntime(),
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
         profile: detectProfile(),
         caps: voiceHost.capabilities(),
-        autoSetup: voiceHost.autoSetupStatus(file('voice-autosetup.json')),
+        autoSetup: voiceHost.autoSetupStatus(stateFile),
+        bootstrap: voiceHost.bootstrapStatus(stateFile),
       }), true;
     }
     if (p === '/api/one/voice/engine/install' && method === 'POST') {

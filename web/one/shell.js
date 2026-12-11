@@ -333,15 +333,15 @@ const make = (key) => {
 };
 function settingsSection(r) {
   const { sec, sub } = r;
-  const secs = sections();
-  const i = secs.findIndex((x) => x.id === sec.id);
+  const numbered = sections().filter((x) => x.id !== 'glance');
+  const i = numbered.findIndex((x) => x.id === sec.id);
   const idx = i < 0 ? 'adv' : String(i + 1).padStart(2, '0');
   const pills = sec.subs.length > 1
     ? h('nav', { class: 's-pills', 'aria-label': `${sec.name}: parts` },
         h('ul', {}, sec.subs.map((x) => h('li', {}, h('a', { href: `#settings/${sec.id}/${x.key}`, 'data-sub': x.key, ...(x.key === sub.key ? { 'aria-current': 'page' } : {}) }, x.title, advOnly(sec, x) ? h('span', { class: 'adv-tag' }, 'Adv') : null)))))
     : null;
   return [
-    sechead({ sec, sub, kicker: `${idx} / ${String(secs.length).padStart(2, '0')} · ${sec.name}`, title: sec.subs.length > 1 ? sub.title : sec.name, summary: sec.subs.length > 1 ? `${sec.name} · ${sec.summary}` : sec.summary }),
+    sechead({ sec, sub, kicker: `${idx} / ${String(numbered.length).padStart(2, '0')} · ${sec.name}`, title: sec.subs.length > 1 ? sub.title : sec.name, summary: sec.subs.length > 1 ? `${sec.name} · ${sec.summary}` : sec.summary }),
     pills,
     r.adv ? advancedBanner(() => pickMode('advanced', `#settings/${sec.id}/${sub.key}`)) : null,
     ...sub.cards.map((k) => dress(make(k), k, sec, sub)),

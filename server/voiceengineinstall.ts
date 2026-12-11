@@ -19,6 +19,8 @@ export interface PinnedNpmPackage {
   tarball: string;
   /** Base64 SHA-512 digest (npm dist.integrity without the "sha512-" prefix). */
   sha512: string;
+  /** Optional approximate compressed tarball size in bytes (for smooth aggregate download progress). */
+  bytes?: number;
   /** Optional relative subpaths inside the package to skip during extraction. */
   skipPrefixes?: string[];
 }
@@ -34,36 +36,42 @@ export const ONNX_PACKAGES: PinnedNpmPackage[] = [
     version: '1.31.1',
     tarball: 'https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.31.1.tgz',
     sha512: 'ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==',
+    bytes: 185_000_000,
   },
   {
     name: 'onnxruntime-common',
     version: '1.31.1',
     tarball: 'https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.31.1.tgz',
     sha512: 'F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==',
+    bytes: 45_000,
   },
   {
     name: '@huggingface/transformers',
     version: '4.3.2',
     tarball: 'https://registry.npmjs.org/@huggingface/transformers/-/transformers-4.3.2.tgz',
     sha512: 'V3+dqf3iWlRYJ9I9GreM3zGQd0lAXnnoPeddmkOQYWAEE4l/+Fi6p7tx/qVUJlKQgLXGim2W76rTOzz+eC0i7g==',
+    bytes: 1_800_000,
   },
   {
     name: '@huggingface/jinja',
     version: '0.5.10',
     tarball: 'https://registry.npmjs.org/@huggingface/jinja/-/jinja-0.5.10.tgz',
     sha512: 'SgS1D1bglQ94ceD4ZCL6eayUDy9uV1xuyk61OjgSxU5GJh7upqZCKII0JoTYMc6wWsg3JUgaPRX0ElQzXPk3Cw==',
+    bytes: 25_000,
   },
   {
     name: '@huggingface/tokenizers',
     version: '0.2.0',
     tarball: 'https://registry.npmjs.org/@huggingface/tokenizers/-/tokenizers-0.2.0.tgz',
     sha512: 'LidMHe1FpcSYH4vcSjXooda34pC0M8m1gmDOv7SQi6Iv+ib1zX7J3sHBCC9/3FPCkn2k1b55FneVqMRxrr99pg==',
+    bytes: 1_200_000,
   },
   {
     name: 'kokoro-js',
     version: '1.2.1',
     tarball: 'https://registry.npmjs.org/kokoro-js/-/kokoro-js-1.2.1.tgz',
     sha512: 'oq0HZJWis3t8lERkMJh84WLU86dpYD0EuBPtqYnLlQzyFP1OkyBRDcweAqCfhNOpltyN9j/azp1H6uuC47gShw==',
+    bytes: 1_200_000,
   },
 ];
 
@@ -662,8 +670,18 @@ export interface InstallProgress {
   step: string;
   loaded: number;
   total: number;
+  /** Aggregate byte-level progress across all packages/archives in this install (NAT-UX1). */
+  downloadedBytes?: number;
+  totalBytes?: number;
+  pct?: number | null;
+  downloadedMb?: number;
+  totalMb?: number;
   error?: string;
 }
+
+const toMb = (bytes: number): number => Math.round((Math.max(0, bytes) / 1_000_000) * 10) / 10;
+const toPct = (loaded: number, total: number): number | null =>
+  total > 0 ? Math.max(0, Math.min(100, Math.round((loaded / total) * 100))) : null;
 
 const progressMap = new Map<VoiceEngineBackendId, InstallProgress>();
 const inflightMap = new Map<string, Promise<unknown>>();
@@ -722,7 +740,17 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
   if (inflightMap.has(lockKey)) return inflightMap.get(lockKey) as Promise<OnnxInstallResult>;
 
   const report = (p: Omit<InstallProgress, 'backend'>) => {
-    const full: InstallProgress = { backend: 'onnx', ...p };
+    const downloadedBytes = p.downloadedBytes ?? p.loaded;
+    const totalBytes = p.totalBytes ?? p.total;
+    const full: InstallProgress = {
+      backend: 'onnx',
+      ...p,
+      downloadedBytes,
+      totalBytes,
+      pct: p.pct !== undefined ? p.pct : toPct(downloadedBytes, totalBytes),
+      downloadedMb: toMb(downloadedBytes),
+      totalMb: toMb(totalBytes),
+    };
     progressMap.set('onnx', full);
     opts.onProgress?.(full);
   };
@@ -731,12 +759,37 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
     const tmp = `${dest}.${process.pid}.${Date.now()}.part`;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(path.join(tmp, 'node_modules'), { recursive: true, mode: 0o755 });
+    const pkgSizes = packages.map((pkg) => Math.max(0, pkg.bytes ?? 0));
+    let completedBytes = 0;
     try {
-      for (const pkg of packages) {
-        report({ state: 'downloading', step: `${pkg.name}@${pkg.version}`, loaded: 0, total: 0 });
-        const tgz = await fetchBuffer(pkg.tarball, fetcher, (loaded, total) => {
-          report({ state: 'downloading', step: `${pkg.name}@${pkg.version}`, loaded, total });
+      for (let idx = 0; idx < packages.length; idx++) {
+        const pkg = packages[idx]!;
+        const remainingEst = () => pkgSizes.slice(idx + 1).reduce((a, b) => a + b, 0);
+        const startTotal = completedBytes + (pkgSizes[idx] || 0) + remainingEst();
+        report({
+          state: 'downloading',
+          step: `${pkg.name}@${pkg.version}`,
+          loaded: 0,
+          total: pkgSizes[idx] || 0,
+          downloadedBytes: completedBytes,
+          totalBytes: startTotal,
         });
+        const tgz = await fetchBuffer(pkg.tarball, fetcher, (loaded, total) => {
+          const curTotal = Math.max(loaded, total || pkgSizes[idx] || 0);
+          pkgSizes[idx] = curTotal;
+          const aggLoaded = completedBytes + loaded;
+          const aggTotal = completedBytes + curTotal + remainingEst();
+          report({
+            state: 'downloading',
+            step: `${pkg.name}@${pkg.version}`,
+            loaded,
+            total: curTotal,
+            downloadedBytes: aggLoaded,
+            totalBytes: aggTotal,
+          });
+        });
+        completedBytes += tgz.length;
+        pkgSizes[idx] = tgz.length;
         const actualSha512 = shaDigest('sha512', tgz, 'base64');
         const expectedSha512 = normalizeSha512(pkg.sha512);
         if (actualSha512 !== expectedSha512) {
@@ -746,7 +799,15 @@ export async function installOnnxEngine(opts: OnnxInstallOptions = {}): Promise<
           );
         }
 
-        report({ state: 'extracting', step: `${pkg.name}@${pkg.version}`, loaded: tgz.length, total: tgz.length });
+        const aggAfter = completedBytes + remainingEst();
+        report({
+          state: 'extracting',
+          step: `${pkg.name}@${pkg.version}`,
+          loaded: tgz.length,
+          total: tgz.length,
+          downloadedBytes: completedBytes,
+          totalBytes: Math.max(completedBytes, aggAfter),
+        });
         const tar = zlib.gunzipSync(tgz);
         const pkgDest = path.join(tmp, 'node_modules', ...pkg.name.split('/'));
         const hostPrefix = `bin/napi-v6/${platform}/${arch}/`;
@@ -914,7 +975,17 @@ export async function installAudioCppEngine(opts: AudioCppInstallOptions = {}): 
   if (inflightMap.has(lockKey)) return inflightMap.get(lockKey) as Promise<AudioCppInstallResult>;
 
   const report = (p: Omit<InstallProgress, 'backend'>) => {
-    const full: InstallProgress = { backend: 'audiocpp', ...p };
+    const downloadedBytes = p.downloadedBytes ?? p.loaded;
+    const totalBytes = p.totalBytes ?? p.total;
+    const full: InstallProgress = {
+      backend: 'audiocpp',
+      ...p,
+      downloadedBytes,
+      totalBytes,
+      pct: p.pct !== undefined ? p.pct : toPct(downloadedBytes, totalBytes),
+      downloadedMb: toMb(downloadedBytes),
+      totalMb: toMb(totalBytes),
+    };
     progressMap.set('audiocpp', full);
     opts.onProgress?.(full);
   };

@@ -225,8 +225,8 @@ VS Code runs right on the canvas, for reading and editing code and files. Open i
 a folder (your shared files, the assistant's drafts, its micro apps, canvas pages, workers' folders) and press
 **Open**. Its colours follow Kriya's light or dark theme. It starts when you first open it and stops by itself after
 15 minutes with no VS Code window open; it uses your Kriya sign-in, so there is no password of its own. Extensions come
-from Open VSX. Its terminal, tasks and debug consoles run in the [command jail](#security-and-logins), like the
-assistant's own commands: they can't read your sign-ins, keys or the vault, and reach only the jail's network.
+from Open VSX. Its terminal, tasks and debug consoles run inside the [safety fence](#security-and-logins), like the
+assistant's own commands: they can't read your sign-ins, keys or the vault, and reach only allowed hosts.
 
 Or ask the assistant:
 
@@ -387,7 +387,7 @@ assistant decides. When one finishes, its result arrives in the chat.
 - its **progress** notes and a live view of its session (**Screen**),
 - its **Transcript** (the switch above the screen): the whole session step by step, read-only: what it was asked,
   what it said, each tool it used with what it passed and got back. Steps that were **denied** (by the worker's
-  permissions or the command jail) are marked red, steps that **failed** amber; **Denied & failed** shows only those.
+  permissions or the safety fence) are marked red, steps that **failed** amber; **Denied & failed** shows only those.
   Passwords, keys and tokens are shown as [REDACTED]. You can also ask the assistant (“why is that worker stuck?”):
   it reads the same transcript. Workers can't read each other's transcripts.
 - **How it was done**: a whole page with the steps the worker took, as a timeline you scroll from top to bottom
@@ -404,7 +404,7 @@ assistant decides. When one finishes, its result arrives in the chat.
   ran before Kriya One 0.4.15 on another engine you see only its last turn.
 - **Its own test servers.** Each worker (and the assistant) gets its own block of 20 localhost ports, from `$PORT`
   (`$KRIYA_PORT_BASE` to `+19`), and is told to start its test servers there, so two workers' servers never collide.
-  With the command jail on, a worker's commands reach only the servers its own commands started: another worker's
+  With the safety fence on, a worker's commands reach only the servers its own commands started: another worker's
   test server answers "not a server this session's commands started". The test browser still opens the worker's own.
 - its **result**: a summary, how it was checked, links to its **Outputs**, and the **learnings it reported** for later
   workers,
@@ -720,12 +720,11 @@ it to add, move or comment on cards.
   (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
 - ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. (It was called
   Terminal before 0.4.17.)
-- ⋯ → **Terminal** is a shell in your Kriya One for you, not limited by the command jail: install tools
-  (`apt install <name>` adds an Ubuntu package and keeps it after updates), sign in with `gh auth login`, `gcloud` or
-  `aws`, edit files. The first time, it warns you: "This shell is not limited: anything you run can change or break
-  this Kriya One; your vault and sign-ins are still yours to protect." Only you can open it (never the assistant, its
-  workers or a canvas page); it closes after 30 minutes without use, and Settings → Code & files → Developer terminal
-  turns it off. Your sign-ins there stay hidden from the assistant's commands.
+- ⋯ → **Terminal** is a shell on this computer for you, running commands in your account: install tools, sign in with
+  `gh auth login`, `gcloud` or `aws`, edit files. The first time, it warns you: "This shell is not limited: anything
+  you run can change or break this Kriya One; your vault and sign-ins are still yours to protect." Only you can open
+  it (never the assistant, its workers or a canvas page); it closes after 30 minutes without use, and Settings → Code
+  tools → Terminal turns it off. Your sign-ins stay yours to protect.
 - ⋯ → **VS Code** opens a folder in VS Code on the canvas (see [VS Code](#vs-code)).
 
 ## Keyboard shortcuts

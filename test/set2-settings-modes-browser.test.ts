@@ -34,6 +34,7 @@ const NAV = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-f
 /** The words Express never shows (the brief's list; CLI, EP and RSS only as capitals, so "click" is fine). */
 const JARGON = /\b(containers?|volumes?|daemons?|harness(es)?|onnx|mcp|tmux|jail(s|ed)?|gortex)\b|\b(CLI|EP|RSS)\b/i;
 const JARGON_CASE = /\b(CLI|EP|RSS)\b/;
+const STRAY_NULL_RE = /\bnull\b|\bundefined\b|nullnull|onnull/i;
 const jargonIn = (t: string) => {
   const m = t.match(JARGON);
   if (!m) return null;
@@ -360,4 +361,49 @@ test('screenshots: light and dark, 1440 and 390 px, of seven pages, with no cons
   }
   await setMode('express');
   assert.equal(fs.readdirSync(SHOTS).filter((f) => f.endsWith('.png')).length >= 28, true);
+});
+
+test('NAT-UI1 & NAT-UI2: zero stray null/undefined across EVERY Express & Advanced Settings screen and Chat view; eyebrow numbering matches sidebar', { skip, timeout: 300_000 }, async () => {
+  const { p, watch, ctx } = await signedIn({ width: 1440, height: 900 });
+  await setMode('express');
+  await p.goto(`${BASE}/setup#settings`, { waitUntil: 'networkidle' });
+  for (const mode of ['express', 'advanced'] as const) {
+    if (mode === 'advanced') {
+      await p.click('[data-mode-switch] label:has(input[value="advanced"])');
+    }
+    await p.waitForFunction((m) => document.documentElement.dataset.settingsMode === m, mode);
+    const secs = R.sectionsFor(mode, {}) as Array<{ id: string; name: string; subs: Array<{ key: string }> }>;
+    const numbered = secs.filter((s) => s.id !== 'glance');
+    const pages = ['#settings', ...secs.flatMap((s) => s.subs.map((x) => `#settings/${s.id}/${x.key}`))];
+    for (const h of pages) {
+      await go(p, h);
+      await p.waitForLoadState('networkidle').catch(() => {});
+      await p.waitForTimeout(100);
+      const text = await visibleText(p);
+      const m = text.match(STRAY_NULL_RE);
+      assert.equal(m, null, `${mode} ${h}: stray "${m?.[0]}" in visible text: …${m ? text.slice(Math.max(0, (m.index ?? 0) - 80), (m.index ?? 0) + 80) : ''}…`);
+    }
+    // Eyebrow numbering matches the sidebar numbering (02 Sign-ins -> 02 / 08 · Sign-ins in Express, etc.)
+    await go(p, '#settings/signins/accounts');
+    const signinsIdx = numbered.findIndex((s) => s.id === 'signins') + 1;
+    const expectedPrefix = `${String(signinsIdx).padStart(2, '0')} / ${String(numbered.length).padStart(2, '0')}`;
+    const kicker = (await p.textContent('.sechead .s-kicker')) ?? '';
+    assert.ok(kicker.includes(expectedPrefix), `${mode} Sign-ins kicker "${kicker}" should match sidebar number "${expectedPrefix}"`);
+  }
+  // Chat view + Console bar + no obsolete ⌃ titlebar tip
+  await p.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+  await p.waitForSelector('#input');
+  const chatText = await visibleText(p);
+  assert.equal(chatText.match(STRAY_NULL_RE), null, `Chat view leaked stray null/undefined: ${chatText}`);
+  assert.equal(await p.locator('#one-wco-tip').count(), 0, 'obsolete ⌃ titlebar tip must not exist');
+  // Open Agent console to verify terminal bar says "Kriya shortcuts on" without "onnull"
+  await p.click('#btn-more');
+  await p.locator('.lp-menu [data-view="console"]').click();
+  await p.locator('.term-wrap').waitFor();
+  const termText = await visibleText(p);
+  assert.equal(termText.match(STRAY_NULL_RE), null, `Agent console leaked stray null/undefined: ${termText}`);
+  watch.on = false;
+  assert.deepEqual(watch.errors, []);
+  await ctx.close();
+  await setMode('express');
 });

@@ -172,7 +172,7 @@ export function codeToolsCard() {
           name: 'devtools',
           checked: d.devtools?.mode === 'workers',
           title: 'Web DevTools for workers',
-          text: `Workers building or checking a web app get Chrome DevTools on a clean test browser of its own: chrome-devtools-mcp ${d.devtools?.version ?? ''} (Google, Apache-2.0), in this image. Performance traces (LCP, CLS), console errors, network requests, Lighthouse, slow CPU, network and phone emulation, on pages of this machine only (their dev server). It has no logins, never sees your web browser, its profile or the vault, and runs as its own user in the command jail. Workers only, never the master (its ~30 tools would cost every chat tokens).`,
+          text: `Workers building or checking a web app get Chrome DevTools on a clean test browser of its own: chrome-devtools-mcp ${d.devtools?.version ?? ''} (Google, Apache-2.0). Performance traces (LCP, CLS), console errors, network requests, Lighthouse, slow CPU, network and phone emulation, on pages of this machine only (their dev server). It has no logins, never sees your web browser, its profile or the vault, and runs inside the safety fence. Workers only, never the master (its ~30 tools would cost every chat tokens).`,
           onchange: set((on) => ({ devtools: on ? 'workers' : 'off' })),
         }),
         $m,
