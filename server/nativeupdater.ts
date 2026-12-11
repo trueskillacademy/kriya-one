@@ -271,16 +271,21 @@ export async function downloadAndVerify(
 function findUnpackedAppRoot(dir: string): string | null {
   const isApp = (d: string) => fs.existsSync(path.join(d, 'package.json')) && fs.existsSync(path.join(d, 'server', 'main.ts'));
   if (isApp(dir)) return dir;
-  // Support single top-level wrapper folder (e.g. kriya-one-0.5.0/ or Kriya One.app/Contents/Resources/app)
-  const macApp = path.join(dir, 'Kriya One.app', 'Contents', 'Resources', 'app');
-  if (isApp(macApp)) return macApp;
+  // Support single top-level wrapper folder (e.g. kriya-one-0.5.0/ or Kriya One.app/Contents/Resources/kriya; before
+  // the desktop shell, the Kriya app sat in Contents/Resources/app, which is now the shell's own folder)
+  for (const sub of ['kriya', 'app']) {
+    const macApp = path.join(dir, 'Kriya One.app', 'Contents', 'Resources', sub);
+    if (isApp(macApp)) return macApp;
+  }
   try {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
       const sub = path.join(dir, ent.name);
       if (isApp(sub)) return sub;
-      const subMac = path.join(sub, 'Contents', 'Resources', 'app');
-      if (isApp(subMac)) return subMac;
+      for (const res of ['kriya', 'app']) {
+        const subMac = path.join(sub, 'Contents', 'Resources', res);
+        if (isApp(subMac)) return subMac;
+      }
     }
   } catch {}
   return null;

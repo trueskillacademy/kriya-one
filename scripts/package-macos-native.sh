@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
 # D13 Phase 2 · Unsigned macOS Kriya One.app & .dmg Packager (Zero Docker / Zero Colima)
-# Builds an unsigned `Kriya One.app` bundle containing the Kriya Native runtime, launchd-backed launcher, and app icon.
-#   - On macOS (Darwin): also builds `Kriya-One-<version>-<arch>-unsigned.dmg` with an `/Applications` symlink via hdiutil.
+# Builds an unsigned `Kriya One.app`: the Kriya One desktop shell (NAT-SHELL1: a pinned, SHA-256-verified prebuilt
+# Electron release from github.com/electron/electron, MIT) around the Kriya Native runtime. Bundle layout:
+#   Contents/MacOS/KriyaOne               the Electron executable (renamed)
+#   Contents/Frameworks/                  Electron's frameworks and helper apps (unchanged)
+#   Contents/Resources/app/               the desktop shell (desktop/: main.mjs, preload.cjs, splash.html, icons/)
+#   Contents/Resources/kriya/             the Kriya One server (server/, web/, ... + node_modules)
+#   Contents/Resources/node/              standalone Node.js 24 + npm/npx (SHA-256-verified) for the server and workers
+#   Contents/Resources/kriya-launcher     starts Kriya (launchd LaunchAgent install/kickstart); the shell runs it
+#   Contents/Resources/kriya.icns         the app icon
+#   - On macOS (Darwin): ad-hoc re-signs the bundle (codesign --sign -) and builds `Kriya-One-<version>-<arch>-unsigned.dmg`
+#     with an `/Applications` symlink via a headless hdiutil (-nobrowse: nothing opens in Finder).
 #   - On Linux: builds & verifies `Kriya One.app` + `Kriya-One-<version>-<arch>-unsigned.app.tar.gz` and prints the exact
 #     1-line `hdiutil create` command to produce the DMG on macOS.
 #
 # Usage:
-#   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
+#   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
+#        [--electron-version 45.7.0] [--no-electron] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
 set -euo pipefail
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=$(CDPATH='' cd -- "$SELF_DIR/.." && pwd -P)
 DEFAULT_NODE_VERSION="24.24.0"
+# Electron pin: the official release's SHASUMS256.txt lines for these zips (checked again against SHASUMS256.txt).
+DEFAULT_ELECTRON_VERSION="45.7.0"
+ELECTRON_SHA256_DARWIN_ARM64="6ccded869a1211225ae94258a0988429fe02aedbdafd979e09fb91c9445a01b3"
+ELECTRON_SHA256_DARWIN_X64="1c1610dd4f2176690ad8b89a4db62f1beef155c05db372bd5c5c4493f5bc3091"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
@@ -27,8 +41,11 @@ Options:
   --version VER       Override version string (default: contents of VERSION)
   --arch ARCH         Target architecture label: arm64 (default) or x64
   --node-version VER  Standalone Node.js 24 LTS version to bundle (default: 24.24.0)
+  --electron-version VER  Electron release for the desktop shell (default: 45.7.0, SHA-256 pinned)
+  --no-electron       Omit the Electron shell (fast test builds: Contents/MacOS/KriyaOne runs kriya-launcher and
+                      opens Kriya in a browser window instead)
   --no-node-bundle    Omit standalone Node.js binary from Contents/Resources/node (fast test builds)
-  --no-node-modules   Omit node_modules from Contents/Resources/app (fast test builds)
+  --no-node-modules   Omit node_modules from Contents/Resources/kriya (fast test builds)
   --no-tar            Skip writing Kriya-One-<ver>-<arch>-unsigned.app.tar.gz
   --no-dmg            Skip writing .dmg even when running on macOS
   -h, --help          Show this help
@@ -47,7 +64,7 @@ sha256_file() {
   elif command -v openssl >/dev/null 2>&1; then
     openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
   else
-    die "need sha256sum, shasum, or openssl to verify Node.js SHA-256"
+    die "need sha256sum, shasum, or openssl to verify SHA-256"
   fi
 }
 
@@ -124,6 +141,68 @@ bundle_node() {
   rm -rf "$extract_tmp"
 }
 
+# Download the pinned Electron darwin zip, check its SHA-256 against the pin above AND the release's SHASUMS256.txt,
+# and turn Electron.app into Kriya One.app: Contents/MacOS/Electron -> KriyaOne, Frameworks as they are, default_app
+# and Electron's icon removed. The shell itself (Resources/app) and Info.plist are written by main().
+bundle_electron() {
+  local app_dir="$1"
+  local cache_dir="$2"
+  local ver="${ELECTRON_VERSION#v}"
+  local dist_url="${KRIYA_ELECTRON_DIST_URL:-https://github.com/electron/electron/releases/download}"
+  local base_url="${dist_url%/}/v${ver}"
+  local zip_name="electron-v${ver}-darwin-${ARCH}.zip"
+  local zip_path="$cache_dir/$zip_name"
+  local sums_path="$cache_dir/SHASUMS256-electron-v${ver}.txt"
+  local pinned=""
+  if [ "$ver" = "$DEFAULT_ELECTRON_VERSION" ]; then
+    case "$ARCH" in
+      arm64) pinned="$ELECTRON_SHA256_DARWIN_ARM64" ;;
+      x64) pinned="$ELECTRON_SHA256_DARWIN_X64" ;;
+    esac
+  fi
+
+  mkdir -p "$cache_dir"
+  note "Fetching Electron v${ver} (${zip_name}) + SHASUMS256.txt..."
+  download_url "$base_url/SHASUMS256.txt" "$sums_path"
+  if [ ! -f "$zip_path" ]; then
+    download_url "$base_url/$zip_name" "$zip_path"
+  fi
+
+  local expected actual
+  expected=$(awk -v f="$zip_name" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$sums_path")
+  [ -n "$expected" ] || die "could not find $zip_name in Electron SHASUMS256.txt"
+  if [ -n "$pinned" ] && [ "$expected" != "$pinned" ]; then
+    die "Electron SHASUMS256.txt for $zip_name ($expected) does not match the pinned SHA-256 ($pinned)"
+  fi
+  [ -n "$pinned" ] || note "warning: Electron v${ver} is not the pinned v${DEFAULT_ELECTRON_VERSION}; checking SHASUMS256.txt only"
+  actual=$(sha256_file "$zip_path")
+  if [ "$actual" != "$expected" ]; then
+    rm -f "$zip_path"
+    die "SHA-256 mismatch for $zip_name: expected $expected, got $actual"
+  fi
+  note "Verified Electron SHA-256: $actual"
+
+  local extract_tmp
+  extract_tmp=$(mktemp -d "${TMPDIR:-/tmp}/kriya-mac-electron.XXXXXX")
+  if [ "$HOST_OS" = Darwin ] && command -v ditto >/dev/null 2>&1; then
+    ditto -x -k "$zip_path" "$extract_tmp"
+  elif command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip_path" -d "$extract_tmp"
+  else
+    rm -rf "$extract_tmp"
+    die "need unzip (or ditto on macOS) to unpack $zip_name"
+  fi
+  [ -x "$extract_tmp/Electron.app/Contents/MacOS/Electron" ] || { rm -rf "$extract_tmp"; die "$zip_name has no Electron.app/Contents/MacOS/Electron"; }
+  rm -rf "$app_dir"
+  mv "$extract_tmp/Electron.app" "$app_dir"
+  mv "$app_dir/Contents/MacOS/Electron" "$app_dir/Contents/MacOS/KriyaOne"
+  rm -f "$app_dir/Contents/Resources/default_app.asar" "$app_dir/Contents/Resources/electron.icns"
+  mkdir -p "$app_dir/Contents/Resources/licenses"
+  [ ! -f "$extract_tmp/LICENSE" ] || cp "$extract_tmp/LICENSE" "$app_dir/Contents/Resources/licenses/electron-LICENSE"
+  [ ! -f "$extract_tmp/LICENSES.chromium.html" ] || cp "$extract_tmp/LICENSES.chromium.html" "$app_dir/Contents/Resources/licenses/LICENSES.chromium.html"
+  rm -rf "$extract_tmp"
+}
+
 build_icns() {
   local src_png="$1"
   local out_icns="$2"
@@ -187,7 +266,7 @@ write_info_plist() {
   <key>CFBundleExecutable</key>
   <string>KriyaOne</string>
   <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
+  <string>kriya.icns</string>
   <key>CFBundleIdentifier</key>
   <string>in.getkriya.one</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -209,8 +288,29 @@ write_info_plist() {
   </array>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSEnvironment</key>
+  <dict>
+    <key>MallocNanoZone</key>
+    <string>0</string>
+  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMainNibFile</key>
+  <string>MainMenu</string>
+  <key>NSPrincipalClass</key>
+  <string>AtomApplication</string>
+  <key>NSRequiresAquaSystemAppearance</key>
+  <false/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>NSQuitAlwaysKeepsWindows</key>
+  <false/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Kriya One uses the microphone when you talk to your assistant by voice.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Kriya One uses audio capture when you talk to your assistant by voice.</string>
 </dict>
 </plist>
 EOF
@@ -220,12 +320,13 @@ write_launcher() {
   local launcher_path="$1"
   cat >"$launcher_path" <<'EOF'
 #!/bin/sh
-# Kriya One macOS Native App Launcher (unsigned bundle — zero Docker / zero Colima).
+# Kriya One macOS backend launcher (Contents/Resources/kriya-launcher). The desktop shell runs it with KRIYA_NO_OPEN=1
+# to install/start Kriya (launchd LaunchAgent) and reads the "running at" line; run by hand, it also opens a window.
 set -eu
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../Resources/app" && pwd -P)
-BUNDLED_NODE_BIN=$(CDPATH='' cd -- "$SELF_DIR/../Resources" && pwd -P)/node/bin
+APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/kriya" && pwd -P)
+BUNDLED_NODE_BIN="$SELF_DIR/node/bin"
 KDIR="${KRIYA_DIR:-$HOME/Kriya}"
 EFFECTIVE_SELF="${KRIYA_MACOS_SELF_DIR:-$SELF_DIR}"
 
@@ -436,23 +537,50 @@ EOF
   chmod 0755 "$launcher_path"
 }
 
+# --no-electron test builds: Contents/MacOS/KriyaOne hands over to kriya-launcher (browser window, no desktop shell).
+write_shell_stub() {
+  cat >"$1" <<'EOF'
+#!/bin/sh
+# Kriya One (build without the desktop shell): start Kriya and open it in a browser window.
+set -eu
+SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+KRIYA_MACOS_SELF_DIR="${KRIYA_MACOS_SELF_DIR:-$SELF_DIR}"
+export KRIYA_MACOS_SELF_DIR
+exec /bin/sh "$SELF_DIR/../Resources/kriya-launcher" "$@"
+EOF
+  chmod 0755 "$1"
+}
+
 verify_bundle() {
   local app_dir="$1"
   for _req in \
     "$app_dir/Contents/Info.plist" \
     "$app_dir/Contents/PkgInfo" \
     "$app_dir/Contents/MacOS/KriyaOne" \
-    "$app_dir/Contents/Resources/AppIcon.icns" \
-    "$app_dir/Contents/Resources/app/server/main.ts" \
-    "$app_dir/Contents/Resources/app/server/nativeguard.ts" \
-    "$app_dir/Contents/Resources/app/bin/kriya-native-shell.mjs" \
-    "$app_dir/Contents/Resources/app/scripts/native-start.mjs" \
-    "$app_dir/Contents/Resources/app/deploy/one/kriya-native.sh" \
+    "$app_dir/Contents/Resources/kriya.icns" \
+    "$app_dir/Contents/Resources/kriya-launcher" \
     "$app_dir/Contents/Resources/app/package.json" \
-    "$app_dir/Contents/Resources/app/VERSION"; do
+    "$app_dir/Contents/Resources/app/main.mjs" \
+    "$app_dir/Contents/Resources/app/lib.mjs" \
+    "$app_dir/Contents/Resources/app/preload.cjs" \
+    "$app_dir/Contents/Resources/app/splash.html" \
+    "$app_dir/Contents/Resources/app/icons/trayTemplate.png" \
+    "$app_dir/Contents/Resources/kriya/server/main.ts" \
+    "$app_dir/Contents/Resources/kriya/server/nativeguard.ts" \
+    "$app_dir/Contents/Resources/kriya/bin/kriya-native-shell.mjs" \
+    "$app_dir/Contents/Resources/kriya/scripts/native-start.mjs" \
+    "$app_dir/Contents/Resources/kriya/deploy/one/kriya-native.sh" \
+    "$app_dir/Contents/Resources/kriya/package.json" \
+    "$app_dir/Contents/Resources/kriya/VERSION"; do
     [ -e "$_req" ] || die "verification failed: missing $_req"
   done
   [ -x "$app_dir/Contents/MacOS/KriyaOne" ] || die "verification failed: Contents/MacOS/KriyaOne is not executable"
+  [ -x "$app_dir/Contents/Resources/kriya-launcher" ] || die "verification failed: Contents/Resources/kriya-launcher is not executable"
+  if [ "$BUNDLE_ELECTRON" = 1 ]; then
+    [ -d "$app_dir/Contents/Frameworks/Electron Framework.framework" ] || die "verification failed: missing Contents/Frameworks/Electron Framework.framework"
+    [ ! -e "$app_dir/Contents/Resources/default_app.asar" ] || die "verification failed: Electron default_app.asar must be removed"
+  fi
+  grep -q '<key>NSMicrophoneUsageDescription</key>' "$app_dir/Contents/Info.plist" || die "verification failed: Info.plist lacks NSMicrophoneUsageDescription"
   if [ "$BUNDLE_NODE" = 1 ]; then
     [ -x "$app_dir/Contents/Resources/node/bin/node" ] || die "verification failed: missing bundled Contents/Resources/node/bin/node"
     [ -e "$app_dir/Contents/Resources/node/bin/npm" ] || [ -L "$app_dir/Contents/Resources/node/bin/npm" ] || die "verification failed: missing bundled Contents/Resources/node/bin/npm"
@@ -463,7 +591,7 @@ verify_bundle() {
     plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"
   fi
   # V2 core size gate: never bundle on-demand native voice engines (onnxruntime-node or audiocpp_server).
-  if [ -d "$app_dir/Contents/Resources/app/node_modules/onnxruntime-node" ]; then
+  if [ -d "$app_dir/Contents/Resources/kriya/node_modules/onnxruntime-node" ]; then
     die "verification failed: onnxruntime-node must not be bundled in core Kriya One.app (downloaded on demand into ~/Kriya/engine/)"
   fi
   if find "$app_dir" \( -name 'audiocpp_server' -o -name 'libonnxruntime*.dylib' \) 2>/dev/null | grep -q .; then
@@ -476,6 +604,8 @@ main() {
   VERSION=$(tr -d ' \t\r\n' <"$REPO/VERSION")
   ARCH="arm64"
   NODE_VERSION="${KRIYA_NODE_VERSION:-$DEFAULT_NODE_VERSION}"
+  ELECTRON_VERSION="${KRIYA_ELECTRON_VERSION:-$DEFAULT_ELECTRON_VERSION}"
+  BUNDLE_ELECTRON=1
   BUNDLE_NODE=1
   INCLUDE_NM=1
   MAKE_TAR=1
@@ -489,6 +619,8 @@ main() {
       --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
       --arch) [ $# -ge 2 ] || die "--arch needs arm64 or x64"; ARCH="$2"; shift 2 ;;
       --node-version) [ $# -ge 2 ] || die "--node-version needs a value"; NODE_VERSION="$2"; shift 2 ;;
+      --electron-version) [ $# -ge 2 ] || die "--electron-version needs a value"; ELECTRON_VERSION="$2"; shift 2 ;;
+      --no-electron) BUNDLE_ELECTRON=0; shift ;;
       --no-node-bundle) BUNDLE_NODE=0; shift ;;
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-tar) MAKE_TAR=0; shift ;;
@@ -509,19 +641,37 @@ main() {
 
   local app_dir="$OUT_DIR/Kriya One.app"
   local contents="$app_dir/Contents"
-  local app_root="$contents/Resources/app"
+  local app_root="$contents/Resources/kriya"
+  local shell_root="$contents/Resources/app"
 
   say "Building unsigned Kriya One.app (v${VERSION}, ${ARCH}) in ${OUT_DIR}"
   rm -rf "$app_dir"
-  mkdir -p "$contents/MacOS" "$contents/Resources" "$app_root/scripts" "$app_root/deploy/one"
+  if [ "$BUNDLE_ELECTRON" = 1 ]; then
+    bundle_electron "$app_dir" "${KRIYA_ELECTRON_CACHE:-$OUT_DIR/.cache}"
+  fi
+  mkdir -p "$contents/MacOS" "$contents/Resources" "$app_root/scripts" "$app_root/deploy/one" "$shell_root"
 
   write_info_plist "$contents/Info.plist"
   printf 'APPL????' >"$contents/PkgInfo"
-  write_launcher "$contents/MacOS/KriyaOne"
+  write_launcher "$contents/Resources/kriya-launcher"
+  [ "$BUNDLE_ELECTRON" = 1 ] || write_shell_stub "$contents/MacOS/KriyaOne"
 
-  local icon_src="$REPO/brands/neutral/icon-512.png"
-  [ -f "$icon_src" ] || die "brand icon missing at $icon_src"
-  build_icns "$icon_src" "$contents/Resources/AppIcon.icns" "$contents/Resources/AppIcon.png"
+  # The desktop shell (Electron loads Resources/app): plain files, no build step; version stamped from VERSION.
+  for _f in main.mjs lib.mjs preload.cjs splash.html; do
+    cp "$REPO/desktop/$_f" "$shell_root/$_f"
+  done
+  cp -R "$REPO/desktop/icons" "$shell_root/icons"
+  node -e '
+    const fs = require("node:fs");
+    const [src, dst, version] = process.argv.slice(1);
+    const pkg = JSON.parse(fs.readFileSync(src, "utf8"));
+    pkg.version = version;
+    fs.writeFileSync(dst, JSON.stringify(pkg, null, 2) + "\n");
+  ' "$REPO/desktop/package.json" "$shell_root/package.json" "$VERSION"
+
+  local icon_src="$REPO/desktop/icons/icon.png"
+  [ -f "$icon_src" ] || die "app icon missing at $icon_src"
+  build_icns "$icon_src" "$contents/Resources/kriya.icns" "$contents/Resources/kriya.png"
 
   for _dir in server web bin tools brands templates; do
     [ -d "$REPO/$_dir" ] || continue
@@ -560,6 +710,12 @@ main() {
   verify_bundle "$app_dir"
   note "Verified bundle: $app_dir"
 
+  # Changing Info.plist and the executable's name breaks Electron's own signature: re-sign ad hoc so Apple silicon runs it.
+  if [ "$HOST_OS" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || die "ad-hoc codesign of $app_dir failed"
+    note "Ad-hoc signed: $app_dir"
+  fi
+
   local dmg_name="Kriya-One-${VERSION}-${ARCH}-unsigned.dmg"
   local dmg_path="$OUT_DIR/$dmg_name"
   local tar_name="Kriya-One-${VERSION}-${ARCH}-unsigned.app.tar.gz"
@@ -572,7 +728,10 @@ main() {
     cp -R "$app_dir" "$staging/Kriya One.app"
     ln -s /Applications "$staging/Applications"
     rm -f "$dmg_path"
+    # -nobrowse/-quiet: fully headless, nothing mounts or opens in Finder while building.
     hdiutil create \
+      -quiet \
+      -nobrowse \
       -volname "Kriya One ${VERSION}" \
       -srcfolder "$staging" \
       -ov \
@@ -587,7 +746,7 @@ main() {
     fi
     note ""
     note "Host OS is ${HOST_OS} (hdiutil requires macOS). To create ${dmg_name} on macOS:"
-    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
+    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -nobrowse -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
     note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
   fi
 }

@@ -12,6 +12,10 @@ on:
         description: Optional Node.js 24.x Windows x64 runtime version to bundle (empty = runner Node 24)
         type: string
         default: ''
+      electron_version:
+        description: Optional Electron version for the desktop shell (empty = the SHA-256-pinned default in package-windows-native.ps1)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -61,17 +65,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Windows native unit + zero-Docker E2E tests (healthz, RSS, Job Object kill-on-close)
+      - name: Run Windows native unit + zero-Docker E2E tests (healthz, RSS, Job Object kill-on-close) + desktop shell tests
         env:
           KRIYA_WIN_GUARD_BIN: ${{ github.workspace }}\host-dist\kriya-win-guard-windows-amd64.exe
         run: |
-          node --test test/native-windows.test.ts
+          node --test test/native-windows.test.ts test/native-electron-shell.test.ts
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Package unsigned Inno Setup installer (.exe + SHA256SUMS)
         run: |
           $argsList = @('-File', 'scripts\package-windows-native.ps1', '-WinGuardBin', 'host-dist\kriya-win-guard-windows-amd64.exe')
           if ('${{ inputs.node_version }}') { $argsList += @('-NodeVersion', '${{ inputs.node_version }}') }
+          if ('${{ inputs.electron_version }}') { $argsList += @('-ElectronVersion', '${{ inputs.electron_version }}') }
           pwsh @argsList
           if ($LASTEXITCODE) { exit 1 }
 

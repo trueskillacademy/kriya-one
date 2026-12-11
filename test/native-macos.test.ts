@@ -618,21 +618,30 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     const ver = fs.readFileSync(path.join(REPO, 'VERSION'), 'utf8').trim();
     const r = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(r.status, 0, `packager failed:\n${r.stdout}\n${r.stderr}`);
 
     const appDir = path.join(outDir, 'Kriya One.app');
     const plistPath = path.join(appDir, 'Contents', 'Info.plist');
-    const launcherPath = path.join(appDir, 'Contents', 'MacOS', 'KriyaOne');
-    const icnsPath = path.join(appDir, 'Contents', 'Resources', 'AppIcon.icns');
-    const appRoot = path.join(appDir, 'Contents', 'Resources', 'app');
+    const launcherPath = path.join(appDir, 'Contents', 'Resources', 'kriya-launcher');
+    const icnsPath = path.join(appDir, 'Contents', 'Resources', 'kriya.icns');
+    const appRoot = path.join(appDir, 'Contents', 'Resources', 'kriya');
+    const shellRoot = path.join(appDir, 'Contents', 'Resources', 'app');
 
-    // Bundle structure
+    // Bundle structure: Kriya in Resources/kriya, the desktop shell (Electron's app folder) in Resources/app
     assert.ok(fs.existsSync(plistPath));
     assert.equal(fs.readFileSync(path.join(appDir, 'Contents', 'PkgInfo'), 'utf8'), 'APPL????');
-    assert.ok((fs.statSync(launcherPath).mode & 0o111) !== 0, 'KriyaOne launcher must be executable');
+    assert.ok((fs.statSync(launcherPath).mode & 0o111) !== 0, 'kriya-launcher must be executable');
+    assert.ok((fs.statSync(path.join(appDir, 'Contents', 'MacOS', 'KriyaOne')).mode & 0o111) !== 0, 'KriyaOne must be executable');
+    for (const f of ['main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html', 'icons/trayTemplate.png', 'icons/icon.png']) {
+      assert.ok(fs.existsSync(path.join(shellRoot, f)), `desktop shell file ${f} must be in Contents/Resources/app`);
+    }
+    const shellPkg = JSON.parse(fs.readFileSync(path.join(shellRoot, 'package.json'), 'utf8'));
+    assert.equal(shellPkg.main, 'main.mjs');
+    assert.equal(shellPkg.version, ver, 'desktop shell package.json is stamped with VERSION');
+    assert.ok(!fs.existsSync(path.join(shellRoot, 'server')), 'the Kriya server is not inside the shell folder');
     assert.ok(fs.existsSync(path.join(appRoot, 'server', 'main.ts')));
     assert.ok(fs.existsSync(path.join(appRoot, 'server', 'nativeguard.ts')));
     assert.ok(fs.existsSync(path.join(appRoot, 'bin', 'kriya-native-shell.mjs')));
@@ -646,7 +655,9 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     assert.ok(plist.includes('<key>CFBundleIdentifier</key>\n  <string>in.getkriya.one</string>'));
     assert.ok(plist.includes('<key>CFBundleExecutable</key>\n  <string>KriyaOne</string>'));
     assert.ok(plist.includes(`<key>CFBundleShortVersionString</key>\n  <string>${ver}</string>`));
-    assert.ok(plist.includes('<key>CFBundleIconFile</key>\n  <string>AppIcon</string>'));
+    assert.ok(plist.includes('<key>CFBundleIconFile</key>\n  <string>kriya.icns</string>'));
+    assert.match(plist, /<key>NSMicrophoneUsageDescription<\/key>\n {2}<string>[^<]*voice[^<]*<\/string>/);
+    assert.ok(plist.includes('<key>NSPrincipalClass</key>\n  <string>AtomApplication</string>'), 'Electron needs AtomApplication');
     assert.ok(plist.includes('<string>arm64</string>'));
 
     // ICNS container header ('icns' + total length + 'ic09' 512x512 PNG chunk)
@@ -654,6 +665,13 @@ describe('D13 Phase 2 unsigned Kriya One.app & .dmg packager', () => {
     assert.equal(icns.subarray(0, 4).toString('ascii'), 'icns');
     assert.equal(icns.readUInt32BE(4), icns.length);
     assert.equal(icns.subarray(8, 12).toString('ascii'), 'ic09');
+
+    // NAT-SHELL1: the packager pins Electron (darwin arm64 + x64 SHA-256) and verifies it before unpacking
+    const pkgSh = fs.readFileSync(path.join(REPO, 'scripts', 'package-macos-native.sh'), 'utf8');
+    assert.match(pkgSh, /^DEFAULT_ELECTRON_VERSION="\d+\.\d+\.\d+"$/m);
+    assert.match(pkgSh, /^ELECTRON_SHA256_DARWIN_ARM64="[0-9a-f]{64}"$/m);
+    assert.match(pkgSh, /^ELECTRON_SHA256_DARWIN_X64="[0-9a-f]{64}"$/m);
+    assert.ok(pkgSh.indexOf('Verified Electron SHA-256') < pkgSh.indexOf('unzip -q "$zip_path"'), 'hash is checked before unzip');
 
     // Launcher script syntax check via sh -n
     const shSyntax = spawnSync('sh', ['-n', launcherPath], { encoding: 'utf8' });
@@ -689,7 +707,7 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     );
     const dmgRun = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', dmgOut, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', dmgOut, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules'],
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_PACKAGE_OS: 'Darwin', PATH: `${mockBin}:${process.env.PATH || '/usr/bin:/bin'}` },
@@ -699,7 +717,9 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     assert.equal(dmgRun.status, 0, `mock Darwin DMG failed:\n${dmgRun.stdout}\n${dmgRun.stderr}`);
     const dmgPath = path.join(dmgOut, `Kriya-One-${ver}-arm64-unsigned.dmg`);
     assert.ok(fs.existsSync(dmgPath), 'unsigned DMG created on Darwin');
-    assert.ok(fs.readFileSync(hdiLog, 'utf8').includes('-format UDZO'));
+    const hdiArgs = fs.readFileSync(hdiLog, 'utf8');
+    assert.ok(hdiArgs.includes('-format UDZO'));
+    assert.ok(hdiArgs.includes('-nobrowse'), 'hdiutil stays headless (-nobrowse)');
   });
 });
 
@@ -824,12 +844,12 @@ exit 0
     const pkgOut = path.join(tmp, 'pkg-22');
     const pkg = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', pkgOut, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(pkg.status, 0, `packager failed: ${pkg.stderr}`);
     const launcher = path.join(pkgOut, 'Kriya One.app', 'Contents', 'MacOS', 'KriyaOne');
-    const bundledNativeSh = path.join(pkgOut, 'Kriya One.app', 'Contents', 'Resources', 'app', 'deploy', 'one', 'kriya-native.sh');
+    const bundledNativeSh = path.join(pkgOut, 'Kriya One.app', 'Contents', 'Resources', 'kriya', 'deploy', 'one', 'kriya-native.sh');
     const launcherLog = path.join(tmp, 'launcher22.log');
     writeExecutable(
       bundledNativeSh,
@@ -925,7 +945,7 @@ exec "${process.execPath}" "$@"
     const outDir = path.join(tmp, 'mac-bundled');
     const pkg = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
@@ -950,7 +970,7 @@ exec "${process.execPath}" "$@"
     // 2) KriyaOne launcher prepends Contents/Resources/node/bin FIRST, includes ~/.local/bin & ~/.npm-global/bin, and runs with ZERO system Node
     const zeroPath = createZeroNodePath();
     const launcher = path.join(appDir, 'Contents', 'MacOS', 'KriyaOne');
-    const bundledSh = path.join(appDir, 'Contents', 'Resources', 'app', 'deploy', 'one', 'kriya-native.sh');
+    const bundledSh = path.join(appDir, 'Contents', 'Resources', 'kriya', 'deploy', 'one', 'kriya-native.sh');
     const probeLog = path.join(tmp, 'mac-launcher-zero-node.log');
     writeExecutable(
       bundledSh,
@@ -990,7 +1010,7 @@ exit 0
     const badOut = path.join(tmp, 'mac-bad-sha');
     const badPkg = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', badOut, '--arch', 'arm64', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', badOut, '--arch', 'arm64', '--no-electron', '--node-version', ver, '--no-node-modules', '--no-tar', '--no-dmg'],
       {
         encoding: 'utf8',
         env: { ...process.env, KRIYA_NODE_DIST_URL: distUrl },
@@ -1127,7 +1147,7 @@ describe('WIN-APP1: macOS KriyaOne standalone --app= window discovery & fallback
     const outDir = path.join(tmp, 'pkg');
     const pkgRun = spawnSync(
       'bash',
-      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
+      [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', outDir, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules', '--no-tar', '--no-dmg'],
       { encoding: 'utf8', timeout: 30_000 },
     );
     assert.equal(pkgRun.status, 0, `packager failed:\n${pkgRun.stderr}`);

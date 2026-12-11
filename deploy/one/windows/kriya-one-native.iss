@@ -3,7 +3,9 @@
 ;   - Embedded Node.js Windows x64 runtime (runtime\node\)
 ;   - Kriya One application + production node_modules (app\)
 ;   - Win32 Job-Object + Restricted-Token guard helper (bin\kriya-win-guard.exe)
-;   - Start Menu & optional Desktop shortcuts + optional non-admin logon auto-start
+;   - Kriya One desktop shell (shell\KriyaOne.exe: pinned Electron + desktop\ in shell\resources\app): its own window,
+;     taskbar and system tray icon, single instance, sign-in links in the default browser. No Chrome/Edge needed.
+;   - Start Menu & optional Desktop shortcuts to shell\KriyaOne.exe + optional non-admin logon auto-start
 ;
 ; Build with Inno Setup 6 (pre-installed on GitHub windows-latest):
 ;   ISCC.exe /DMyAppVersion=0.4.18 /DStageDir=dist\windows-native\stage /DOutputDir=dist\windows-native deploy\one\windows\kriya-one-native.iss
@@ -47,6 +49,8 @@ Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#MyAppName} (Native Windows)
+UninstallDisplayIcon={app}\shell\KriyaOne.exe
+SetupIconFile={#StageDir}\shell\resources\app\icons\kriya.ico
 CloseApplications=yes
 
 [Languages]
@@ -64,21 +68,26 @@ Source: "{#StageDir}\bin\kriya-win-guard.exe"; DestDir: "{app}\bin"; Flags: igno
 Source: "{#StageDir}\bin\kriya-one-native.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; Built Kriya One application + production node_modules
 Source: "{#StageDir}\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Kriya One desktop shell: KriyaOne.exe (Electron) + resources\app (desktop\)
+Source: "{#StageDir}\shell\*"; DestDir: "{app}\shell"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Comment: "Start and open Kriya One (Native Windows)"
+; KriyaOne.exe starts Kriya itself when it is not running (splash while it comes up); opening it again focuses its window.
+Name: "{group}\{#MyAppName}"; Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; IconFilename: "{app}\shell\resources\app\icons\kriya.ico"; AppUserModelID: "in.getkriya.one"; Comment: "Open Kriya One"
 Name: "{group}\{#MyAppName} Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" status -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Comment: "Show Kriya One Native status"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Tasks: desktopicon; Comment: "Start and open Kriya One (Native Windows)"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; IconFilename: "{app}\shell\resources\app\icons\kriya.ico"; AppUserModelID: "in.getkriya.one"; Tasks: desktopicon; Comment: "Open Kriya One"
 
 [Run]
 ; Register per-user native instance (with logon Scheduled Task / WIN8 Startup VBScript fallback) and start Kriya One.
 ; Use nowait so silent installs never block on the background Node daemon process tree.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: autostart
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: not autostart
-; Wait until http://127.0.0.1:8810/healthz answers 200 before opening the browser (prevents premature "not active" errors on slower CPUs).
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; Description: "Open Kriya One in your browser once ready"; Flags: runhidden postinstall skipifsilent nowait
+; Open the Kriya One app: it shows its splash until http://127.0.0.1:<port>/healthz answers 200, then Kriya's window.
+Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait
 
 [UninstallRun]
+; Close the Kriya One app (it lives in the system tray) so its files can be removed.
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM KriyaOne.exe /FI ""USERNAME eq {username}"""; Flags: runhidden waituntilterminated; RunOnceId: "KriyaOneDesktopClose"
 ; Stop Kriya One Native and remove Scheduled Task / Startup VBScript; user data in %USERPROFILE%\Kriya\ is preserved.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" uninstall -AppRoot ""{app}\app"""; Flags: runhidden waituntilterminated; RunOnceId: "KriyaOneNativeUninstall"

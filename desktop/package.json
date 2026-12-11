@@ -1,0 +1,10 @@
+{
+  "name": "kriya-one-desktop",
+  "productName": "Kriya One",
+  "version": "0.4.19",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Kriya One desktop shell: a thin Electron window, menu bar / tray icon and folder picker around the local Kriya server",
+  "main": "main.mjs",
+  "electronVersion": "45.7.0"
+}

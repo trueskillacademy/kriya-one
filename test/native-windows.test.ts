@@ -447,6 +447,38 @@ describe('D13 Phase 3 Inno Setup packager & workflow_dispatch-only GitHub Action
     assert.ok(psNative.includes("'npm.cmd'") && psNative.includes("'npx.cmd'") && psNative.includes('node_modules\\npm'), 'kriya-native.ps1 must keep npm.cmd, npx.cmd, and node_modules\\npm in engine\\node');
   });
 
+  test('NAT-SHELL1: Windows installer ships the Kriya One desktop shell (pinned Electron as shell\\KriyaOne.exe)', () => {
+    const pkg = readRepoFile('scripts', 'package-windows-native.ps1');
+    // SHA-256-pinned official Electron win32-x64 zip, checked against the pin AND the release's SHASUMS256.txt
+    const ver = pkg.match(/^\$DefaultElectronVersion = '(\d+\.\d+\.\d+)'/m)?.[1];
+    assert.ok(ver, 'packager pins an Electron version');
+    assert.match(pkg, /^\$ElectronSha256Win32X64 = '[0-9a-f]{64}'/m);
+    assert.ok(pkg.includes('electron-v$ElectronVersion-win32-x64.zip'));
+    assert.ok(pkg.includes("'https://github.com/electron/electron/releases/download'"));
+    assert.ok(pkg.includes('KRIYA_ELECTRON_DIST_URL'));
+    const pinCheck = pkg.indexOf('-ne $ElectronSha256Win32X64');
+    const hashCheck = pkg.indexOf('Get-FileHash -LiteralPath $ezipPath');
+    const expand = pkg.indexOf('Expand-Archive -LiteralPath $ezipPath');
+    assert.ok(pinCheck > 0 && hashCheck > pinCheck && expand > hashCheck, 'verify the pin and the zip hash before unpacking');
+    assert.ok(pkg.includes("'KriyaOne.exe'") && pkg.includes("'resources\\app'"), 'electron.exe -> shell\\KriyaOne.exe, desktop\\ -> shell\\resources\\app');
+    assert.ok(pkg.includes('-SkipElectronDownload') || pkg.includes('[switch]$SkipElectronDownload'));
+    assert.ok(pkg.includes("Join-Path $StageDir 'runtime\\node'") && pkg.includes("Join-Path $StageDir 'app'") && pkg.includes("Join-Path $StageDir 'bin'"), 'layout keeps app\\, runtime\\node\\, bin\\');
+
+    const iss = readRepoFile('deploy', 'one', 'windows', 'kriya-one-native.iss');
+    assert.ok(iss.includes('Source: "{#StageDir}\\shell\\*"; DestDir: "{app}\\shell"'), 'installer bundles shell\\');
+    const icons = iss.slice(iss.indexOf('[Icons]'), iss.indexOf('[Run]'));
+    assert.ok(icons.includes('Name: "{group}\\{#MyAppName}"; Filename: "{app}\\shell\\KriyaOne.exe"'), 'Start Menu shortcut opens KriyaOne.exe');
+    assert.ok(icons.includes('Name: "{autodesktop}\\{#MyAppName}"; Filename: "{app}\\shell\\KriyaOne.exe"'), 'Desktop shortcut opens KriyaOne.exe');
+    assert.ok(!/chrome\.exe|msedge\.exe/i.test(iss), 'no Chrome/Edge dependency in the installer');
+    const run = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[UninstallRun]'));
+    assert.ok(/Filename: "\{app\}\\shell\\KriyaOne\.exe";[^\n]*Flags: postinstall skipifsilent nowait/.test(run), 'Finish page launches KriyaOne.exe');
+    assert.ok(iss.includes('/IM KriyaOne.exe'), 'uninstall closes the tray app first');
+
+    const wf = readRepoFile('.github', 'workflows', 'build-windows-native.yml');
+    assert.ok(wf.includes('electron_version') && wf.includes("'-ElectronVersion'"));
+    assert.ok(wf.includes('test/native-electron-shell.test.ts'));
+  });
+
   test('Windows native sign-in uses direct child_process (no tmux) and includes %APPDATA%\\npm in sessionPath', async () => {
     const { useDirectSpawn } = await import('../server/claudelogin.ts');
     const { sessionPath } = await import('../server/safeenv.ts');

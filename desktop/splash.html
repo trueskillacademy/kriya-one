@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="color-scheme" content="light dark">
+<title>Kriya One</title>
+<style>
+  :root {
+    --ts-bg: #f7f8fb;
+    --ts-fg: #0d1c54;
+    --ts-muted: #5b6585;
+    --ts-accent: #1c3eba;
+    --ts-warm: #f5a524;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ts-bg: #0b1020; --ts-fg: #e8ebf7; --ts-muted: #98a1c0; --ts-accent: #7d97ff; }
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; background: var(--ts-bg); color: var(--ts-fg);
+    font: 15px/1.5 "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-user-select: none; user-select: none; cursor: default;
+  }
+  main { display: grid; justify-items: center; gap: 18px; text-align: center; }
+  img { width: 88px; height: 88px; border-radius: 22px; animation: breathe 2.4s ease-in-out infinite; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  p { margin: 0; color: var(--ts-muted); min-height: 1.5em; }
+  .bar { width: 160px; height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--ts-accent) 18%, transparent); overflow: hidden; }
+  .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--ts-accent); animation: slide 1.3s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.04); } }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @media (prefers-reduced-motion: reduce) { img, .bar::after { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <img src="icons/icon.png" alt="">
+  <h1>Kriya One</h1>
+  <div class="bar" role="progressbar" aria-label="Starting"></div>
+  <p id="status" role="status" aria-live="polite">Opening Kriya…</p>
+</main>
+<script>
+  const el = document.getElementById('status');
+  window.setStatus = (t) => { el.textContent = String(t); };
+  const q = new URLSearchParams(location.search).get('status');
+  if (q) window.setStatus(q);
+</script>
+</body>
+</html>

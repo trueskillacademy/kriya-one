@@ -46,7 +46,8 @@ Commands:
   install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
   start        Start a native Kriya One instance (supervised)
   supervise    Run the lightweight foreground supervisor loop (auto-respawns on exit 75 / crash, stops on 0 / 78)
-  open         Wait for /healthz and open Kriya One in a standalone app window (Chrome/Edge/Brave --app=)
+  open         Open the Kriya One desktop app (shell\KriyaOne.exe) when installed, else wait for /healthz and open a
+               standalone browser app window (Chrome/Edge/Brave --app=)
   stop         Stop a native Kriya One instance cleanly (graceful HTTP shutdown, taskkill fallback)
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, WorkingSet RSS, and auto-start mode (-Json for JSON)
@@ -507,6 +508,18 @@ function Resolve-KriyaAppBrowser {
   ''
 }
 
+# The Kriya One desktop shell (Electron) the installer puts at {app}\shell\KriyaOne.exe, next to {app}\app.
+function Resolve-KriyaDesktopExe([string]$root) {
+  $cands = @()
+  if ($env:KRIYA_DESKTOP_EXE) { $cands += $env:KRIYA_DESKTOP_EXE }
+  if ($root) { $cands += (Join-Path (Split-Path -Parent $root) 'shell\KriyaOne.exe') }
+  $cands += (Join-Path (Get-KriyaLocalDataDir) 'One\shell\KriyaOne.exe')
+  foreach ($c in $cands) {
+    if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+  }
+  ''
+}
+
 function Open-KriyaAppWindow([string]$url, [string]$instDir) {
   if ($env:KRIYA_OPEN_BROWSER -ne 'default') {
     $browser = Resolve-KriyaAppBrowser
@@ -779,6 +792,13 @@ function Invoke-KriyaNative {
     }
 
     'open' {
+      # Installed desktop app: KriyaOne.exe starts Kriya itself (splash while it comes up) and is single-instance, so
+      # opening it again only brings its window back. CLI-only installs fall back to a browser app window below.
+      $desktopExe = Resolve-KriyaDesktopExe $root
+      if ($desktopExe -and $env:KRIYA_OPEN_BROWSER -ne 'default') {
+        Start-Process -FilePath $desktopExe -WorkingDirectory (Split-Path -Parent $desktopExe)
+        return
+      }
       # Wait until an in-flight install/start answers /healthz (or start it if not running yet), then open standalone app window.
       $hz = Wait-KriyaHealthz $Bind $Port 5
       if (-not $hz) {
