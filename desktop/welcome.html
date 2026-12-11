@@ -1,0 +1,1023 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="color-scheme" content="light dark">
+<title>Kriya One</title>
+<style>
+  :root,
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --ts-font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --ts-font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --ts-bg: #F6F8FC;
+    --ts-surface: #FFFFFF;
+    --ts-surface-raised: #FFFFFF;
+    --ts-surface-sunken: #EEF1F8;
+    --ts-border: #D5DBEA;
+    --ts-border-strong: #868DA3;
+    --ts-text: #0B1433;
+    --ts-text-muted: #5B6478;
+    --ts-text-subtle: #666D7E;
+    --ts-text-on-brand: #FFFFFF;
+    --ts-primary: #112672;
+    --ts-primary-hover: #152F8E;
+    --ts-primary-tint: #F2F4FC;
+    --ts-primary-ring: rgba(28, 62, 186, .16);
+    --ts-link: #1C3EBA;
+    --ts-focus: #4868DA;
+    --ts-accent: #F5A524;
+    --ts-accent-bg: #FEF3DC;
+    --ts-success: #16784F;
+    --ts-success-bg: #E6F3EC;
+    --ts-success-border: rgba(22, 120, 79, .28);
+    --ts-danger: #C8323B;
+    --ts-danger-bg: #FBEAEB;
+    --ts-danger-border: rgba(200, 50, 59, .28);
+    --ts-warning: #8A5300;
+    --ts-warning-bg: #FEF3DC;
+    --ts-shadow-1: 0 1px 2px rgba(17, 38, 114, .06);
+    --ts-shadow-2: 0 4px 16px rgba(17, 38, 114, .08), 0 1px 3px rgba(17, 38, 114, .05);
+    --ts-shadow-3: 0 14px 36px rgba(17, 38, 114, .12), 0 2px 8px rgba(17, 38, 114, .06);
+    --ts-glow: radial-gradient(720px 360px at 50% -80px, rgba(28, 62, 186, .09), transparent 70%);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ts-bg: #08090C;
+      --ts-surface: #111318;
+      --ts-surface-raised: #191C23;
+      --ts-surface-sunken: #040506;
+      --ts-border: #2A2E38;
+      --ts-border-strong: #535A6A;
+      --ts-text: #EDEFF4;
+      --ts-text-muted: #A3A9B6;
+      --ts-text-subtle: #858B9A;
+      --ts-text-on-brand: #FFFFFF;
+      --ts-primary: #4868DA;
+      --ts-primary-hover: #3B5BCC;
+      --ts-primary-tint: #151B30;
+      --ts-primary-ring: rgba(72, 104, 218, .28);
+      --ts-link: #9DB0F0;
+      --ts-focus: #F5A524;
+      --ts-accent: #F5A524;
+      --ts-accent-bg: #261C09;
+      --ts-success: #2CC483;
+      --ts-success-bg: #0C2118;
+      --ts-success-border: rgba(44, 196, 131, .32);
+      --ts-danger: #F08087;
+      --ts-danger-bg: #2A1316;
+      --ts-danger-border: rgba(240, 128, 135, .32);
+      --ts-warning: #FAC96E;
+      --ts-warning-bg: #261C09;
+      --ts-shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
+      --ts-shadow-2: 0 6px 20px rgba(0, 0, 0, .40);
+      --ts-shadow-3: 0 18px 44px rgba(0, 0, 0, .55);
+      --ts-glow: radial-gradient(720px 360px at 50% -80px, rgba(72, 104, 218, .16), transparent 70%);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ts-bg: #08090C;
+    --ts-surface: #111318;
+    --ts-surface-raised: #191C23;
+    --ts-surface-sunken: #040506;
+    --ts-border: #2A2E38;
+    --ts-border-strong: #535A6A;
+    --ts-text: #EDEFF4;
+    --ts-text-muted: #A3A9B6;
+    --ts-text-subtle: #858B9A;
+    --ts-text-on-brand: #FFFFFF;
+    --ts-primary: #4868DA;
+    --ts-primary-hover: #3B5BCC;
+    --ts-primary-tint: #151B30;
+    --ts-primary-ring: rgba(72, 104, 218, .28);
+    --ts-link: #9DB0F0;
+    --ts-focus: #F5A524;
+    --ts-accent: #F5A524;
+    --ts-accent-bg: #261C09;
+    --ts-success: #2CC483;
+    --ts-success-bg: #0C2118;
+    --ts-success-border: rgba(44, 196, 131, .32);
+    --ts-danger: #F08087;
+    --ts-danger-bg: #2A1316;
+    --ts-danger-border: rgba(240, 128, 135, .32);
+    --ts-warning: #FAC96E;
+    --ts-warning-bg: #261C09;
+    --ts-shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
+    --ts-shadow-2: 0 6px 20px rgba(0, 0, 0, .40);
+    --ts-shadow-3: 0 18px 44px rgba(0, 0, 0, .55);
+    --ts-glow: radial-gradient(720px 360px at 50% -80px, rgba(72, 104, 218, .16), transparent 70%);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 36px 24px 40px;
+    background: var(--ts-glow), var(--ts-bg);
+    color: var(--ts-text);
+    font: 15px/1.55 var(--ts-font-sans);
+    -webkit-font-smoothing: antialiased;
+    cursor: default;
+  }
+
+  .shell {
+    width: 100%;
+    max-width: 780px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 60px;
+    height: 60px;
+    border-radius: 16px;
+    box-shadow: var(--ts-shadow-2);
+    margin-bottom: 4px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+  .hero p {
+    margin: 0;
+    font-size: 15px;
+    color: var(--ts-text-muted);
+    max-width: 52ch;
+  }
+
+  /* Two-card chooser */
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  @media (max-width: 660px) {
+    .cards { grid-template-columns: 1fr; }
+  }
+
+  .mode-card {
+    appearance: none;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    gap: 14px;
+    padding: 26px 24px 22px;
+    border-radius: 16px;
+    border: 1.5px solid var(--ts-border);
+    background: var(--ts-surface);
+    color: var(--ts-text);
+    font: inherit;
+    box-shadow: var(--ts-shadow-1);
+    cursor: pointer;
+    transition: border-color 160ms ease, box-shadow 180ms ease, transform 160ms ease, background 160ms ease;
+  }
+  .mode-card:hover:not(:disabled) {
+    border-color: var(--ts-primary);
+    box-shadow: var(--ts-shadow-3), 0 0 0 3px var(--ts-primary-ring);
+    transform: translateY(-2px);
+  }
+  .mode-card:active:not(:disabled) {
+    transform: translateY(0);
+  }
+  .mode-card:focus-visible {
+    outline: 2px solid var(--ts-focus);
+    outline-offset: 3px;
+  }
+  .mode-card:disabled {
+    opacity: .65;
+    cursor: progress;
+  }
+
+  .card-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .illus {
+    width: 60px;
+    height: 60px;
+    border-radius: 14px;
+    background: var(--ts-primary-tint);
+    border: 1px solid color-mix(in srgb, var(--ts-primary) 16%, transparent);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .illus svg {
+    width: 38px;
+    height: 38px;
+    display: block;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: var(--ts-link);
+    background: var(--ts-primary-tint);
+    border: 1px solid color-mix(in srgb, var(--ts-primary) 18%, transparent);
+  }
+  .tag--warm {
+    color: var(--ts-warning);
+    background: var(--ts-accent-bg);
+    border-color: color-mix(in srgb, var(--ts-accent) 30%, transparent);
+  }
+
+  .card-title {
+    margin: 2px 0 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+  }
+  .card-desc {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ts-text-muted);
+    flex: 1;
+  }
+  .card-cta {
+    margin-top: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ts-link);
+  }
+  .card-cta svg {
+    width: 16px;
+    height: 16px;
+    transition: transform 150ms ease;
+  }
+  .mode-card:hover .card-cta svg { transform: translateX(3px); }
+
+  /* Saved servers section */
+  .saved-box {
+    background: var(--ts-surface);
+    border: 1px solid var(--ts-border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: var(--ts-shadow-1);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .saved-heading {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--ts-text-subtle);
+  }
+  .saved-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .saved-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--ts-border);
+    background: var(--ts-bg);
+  }
+  .saved-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .saved-name-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .saved-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ts-success);
+    flex: none;
+  }
+  .saved-url {
+    font: 12.5px/1.4 var(--ts-font-mono);
+    color: var(--ts-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .saved-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  /* Connect to Server panel */
+  .remote-panel {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    background: var(--ts-surface);
+    border: 1px solid var(--ts-border);
+    border-radius: 18px;
+    padding: 24px 26px 26px;
+    box-shadow: var(--ts-shadow-2);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    animation: fadeSlide 180ms ease;
+  }
+  @keyframes fadeSlide {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .panel-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .back-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px 5px 6px;
+    margin-left: -6px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ts-text-muted);
+    font: 500 13.5px/1.2 var(--ts-font-sans);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .back-btn:hover { background: var(--ts-surface-sunken); color: var(--ts-text); }
+  .back-btn:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+  .back-btn svg { width: 16px; height: 16px; }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .panel-header .illus { width: 48px; height: 48px; border-radius: 12px; }
+  .panel-header .illus svg { width: 30px; height: 30px; }
+  .panel-header h2 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+  }
+  .panel-header p {
+    margin: 3px 0 0;
+    font-size: 13.5px;
+    color: var(--ts-text-muted);
+  }
+
+  .chips-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .server-chip {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--ts-border);
+    background: var(--ts-bg);
+    color: var(--ts-text);
+    font: 500 12.5px/1.2 var(--ts-font-sans);
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+  }
+  .server-chip:hover { border-color: var(--ts-primary); background: var(--ts-primary-tint); }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .field label {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ts-text);
+  }
+  .optional {
+    font-weight: 400;
+    font-size: 12.5px;
+    color: var(--ts-text-subtle);
+  }
+  .field input {
+    width: 100%;
+    height: 42px;
+    padding: 0 13px;
+    border-radius: 10px;
+    border: 1.5px solid var(--ts-border);
+    background: var(--ts-bg);
+    color: var(--ts-text);
+    font: 14px/1.3 var(--ts-font-sans);
+    transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+  }
+  .field input.mono { font-family: var(--ts-font-mono); font-size: 13.5px; }
+  .field input::placeholder { color: var(--ts-text-subtle); }
+  .field input:focus {
+    outline: none;
+    border-color: var(--ts-focus);
+    background: var(--ts-surface);
+    box-shadow: 0 0 0 3px var(--ts-primary-ring);
+  }
+  .field-hint {
+    font-size: 12.5px;
+    color: var(--ts-text-subtle);
+  }
+
+  /* Verified pill & status box */
+  .status-slot:empty { display: none; }
+
+  .verified-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: var(--ts-success-bg);
+    border: 1px solid var(--ts-success-border);
+    color: var(--ts-success);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .verified-pill svg { width: 18px; height: 18px; flex: none; }
+  .verified-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  .verified-sub {
+    font: 400 12px/1.3 var(--ts-font-mono);
+    opacity: .86;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .error-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--ts-danger-bg);
+    border: 1px solid var(--ts-danger-border);
+    color: var(--ts-danger);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .error-box .trust-link {
+    align-self: flex-start;
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--ts-danger-border);
+    background: var(--ts-surface);
+    color: var(--ts-text);
+    font: 600 12.5px/1.2 var(--ts-font-sans);
+    cursor: pointer;
+  }
+  .error-box .trust-link:hover { border-color: var(--ts-primary); color: var(--ts-link); }
+
+  .testing-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 13px;
+    border-radius: 10px;
+    background: var(--ts-primary-tint);
+    color: var(--ts-link);
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 2px;
+  }
+
+  .btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1.5px solid var(--ts-border-strong);
+    background: var(--ts-surface);
+    color: var(--ts-text);
+    font: 600 14px/1.2 var(--ts-font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 120ms ease, border-color 120ms ease, transform 100ms ease, opacity 120ms ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--ts-surface-sunken); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+  .btn:disabled { opacity: .48; cursor: not-allowed; }
+  .btn--sm { min-height: 32px; padding: 0 12px; font-size: 13px; border-radius: 8px; }
+  .btn--ghost { border-color: transparent; background: transparent; color: var(--ts-text-muted); padding: 0 8px; }
+  .btn--ghost:hover:not(:disabled) { color: var(--ts-danger); background: var(--ts-danger-bg); }
+  .btn--primary {
+    background: var(--ts-primary);
+    border-color: var(--ts-primary);
+    color: var(--ts-text-on-brand);
+  }
+  .btn--primary:hover:not(:disabled) {
+    background: var(--ts-primary-hover);
+    border-color: var(--ts-primary-hover);
+  }
+
+  .spin {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    display: inline-block;
+    animation: k-spin 680ms linear infinite;
+  }
+  @keyframes k-spin { to { transform: rotate(1turn); } }
+
+  .panel-footer {
+    border-top: 1px solid var(--ts-border);
+    padding-top: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .link-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--ts-link);
+    font: 500 13.5px/1.3 var(--ts-font-sans);
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 6px;
+  }
+  .link-btn:hover { text-decoration: underline; }
+  .link-btn:focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; }
+
+  .hidden { display: none !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="hero">
+    <img class="brand-mark" src="icons/icon.png" alt="Kriya One">
+    <h1 id="hero-title">Welcome to Kriya One</h1>
+    <p id="hero-sub">Choose how you’d like to use Kriya on this computer. You can switch anytime from the menu bar.</p>
+  </header>
+
+  <!-- View 1: Two-card visual mode chooser -->
+  <section id="view-chooser" aria-label="Choose a mode">
+    <div class="cards">
+      <button type="button" class="mode-card" id="card-local">
+        <div class="card-top">
+          <div class="illus" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <rect x="6" y="8" width="28" height="19" rx="3" stroke="var(--ts-primary)" stroke-width="2.2" fill="var(--ts-surface)"/>
+              <path d="M3.5 29.5H36.5" stroke="var(--ts-primary)" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M16 29.5H24" stroke="var(--ts-accent)" stroke-width="2.6" stroke-linecap="round"/>
+              <path d="M20 12.5L21.5 16L25 17.5L21.5 19L20 22.5L18.5 19L15 17.5L18.5 16L20 12.5Z" fill="var(--ts-accent)"/>
+            </svg>
+          </div>
+          <span class="tag">On this computer</span>
+        </div>
+        <h2 class="card-title">Run Kriya on this computer</h2>
+        <p class="card-desc">Install and run your private AI assistant locally on this laptop. Works offline with local voice.</p>
+        <span class="card-cta" id="local-cta">
+          <span>Use this computer</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h9M9 4.5L12.5 8 9 11.5"/></svg>
+        </span>
+      </button>
+
+      <button type="button" class="mode-card" id="card-remote">
+        <div class="card-top">
+          <div class="illus" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <rect x="7" y="7" width="26" height="9" rx="2.5" stroke="var(--ts-primary)" stroke-width="2.1" fill="var(--ts-surface)"/>
+              <rect x="7" y="19" width="26" height="9" rx="2.5" stroke="var(--ts-primary)" stroke-width="2.1" fill="var(--ts-surface)"/>
+              <circle cx="12.5" cy="11.5" r="1.5" fill="var(--ts-accent)"/>
+              <circle cx="12.5" cy="23.5" r="1.5" fill="var(--ts-success)"/>
+              <path d="M18 11.5H28M18 23.5H28" stroke="var(--ts-primary)" stroke-width="1.8" stroke-linecap="round" opacity=".55"/>
+              <path d="M20 28V33M13 33H27" stroke="var(--ts-primary)" stroke-width="2.1" stroke-linecap="round"/>
+              <circle cx="20" cy="33" r="2.2" fill="var(--ts-accent)"/>
+            </svg>
+          </div>
+          <span class="tag tag--warm">Thin client</span>
+        </div>
+        <h2 class="card-title">Connect to a Kriya server</h2>
+        <p class="card-desc">Use this computer as a native window to a Kriya server running on another computer (Ubuntu, DGX Spark, Mac Mini, or office server). Nothing is installed locally.</p>
+        <span class="card-cta">
+          <span>Connect to a server</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h9M9 4.5L12.5 8 9 11.5"/></svg>
+        </span>
+      </button>
+    </div>
+
+    <div id="saved-section" class="saved-box hidden" style="margin-top: 18px;">
+      <h3 class="saved-heading">Saved servers</h3>
+      <div id="saved-list" class="saved-list"></div>
+    </div>
+  </section>
+
+  <!-- View 2: Connect to a Kriya Server form -->
+  <section id="view-remote" class="remote-panel hidden" aria-label="Connect to a Kriya server">
+    <div class="panel-top">
+      <button type="button" class="back-btn" id="btn-back">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 8h-9M7 4.5L3.5 8 7 11.5"/></svg>
+        <span>Back</span>
+      </button>
+    </div>
+
+    <div class="panel-header">
+      <div class="illus" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none">
+          <rect x="7" y="7" width="26" height="9" rx="2.5" stroke="var(--ts-primary)" stroke-width="2.1" fill="var(--ts-surface)"/>
+          <rect x="7" y="19" width="26" height="9" rx="2.5" stroke="var(--ts-primary)" stroke-width="2.1" fill="var(--ts-surface)"/>
+          <circle cx="12.5" cy="11.5" r="1.5" fill="var(--ts-accent)"/>
+          <circle cx="12.5" cy="23.5" r="1.5" fill="var(--ts-success)"/>
+          <path d="M20 28V33M13 33H27" stroke="var(--ts-primary)" stroke-width="2.1" stroke-linecap="round"/>
+          <circle cx="20" cy="33" r="2.2" fill="var(--ts-accent)"/>
+        </svg>
+      </div>
+      <div>
+        <h2>Connect to a Kriya server</h2>
+        <p>Nothing is installed locally. You’ll sign in on your server.</p>
+      </div>
+    </div>
+
+    <div id="quick-chips" class="chips-row hidden" aria-label="Previously saved servers"></div>
+
+    <div class="field">
+      <label for="server-url">Server address</label>
+      <input id="server-url" class="mono" type="url" autocomplete="off" spellcheck="false" placeholder="https://my-server.ts.net:18814 or http://192.168.1.4:8810">
+      <span class="field-hint">Use your server’s Tailscale HTTPS URL or local network IP address.</span>
+    </div>
+
+    <div class="field">
+      <label for="server-name">Nickname <span class="optional">(optional)</span></label>
+      <input id="server-name" type="text" autocomplete="off" maxlength="80" placeholder="e.g. DGX Spark, Office Mac Mini">
+    </div>
+
+    <div id="status-slot" class="status-slot" role="status" aria-live="polite"></div>
+
+    <div class="actions">
+      <button type="button" class="btn" id="btn-test">Test connection</button>
+      <button type="button" class="btn btn--primary" id="btn-connect" disabled>Connect</button>
+    </div>
+
+    <div class="panel-footer">
+      <button type="button" class="link-btn" id="btn-local-instead">Run locally on this computer instead</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const api = window.kriyaDesktop;
+  const params = new URLSearchParams(location.search);
+  const switching = params.get('switch') === '1';
+
+  const heroTitle = document.getElementById('hero-title');
+  const heroSub = document.getElementById('hero-sub');
+  const viewChooser = document.getElementById('view-chooser');
+  const viewRemote = document.getElementById('view-remote');
+  const cardLocal = document.getElementById('card-local');
+  const cardRemote = document.getElementById('card-remote');
+  const localCta = document.getElementById('local-cta');
+  const savedSection = document.getElementById('saved-section');
+  const savedList = document.getElementById('saved-list');
+  const quickChips = document.getElementById('quick-chips');
+  const btnBack = document.getElementById('btn-back');
+  const urlInput = document.getElementById('server-url');
+  const nameInput = document.getElementById('server-name');
+  const statusSlot = document.getElementById('status-slot');
+  const btnTest = document.getElementById('btn-test');
+  const btnConnect = document.getElementById('btn-connect');
+  const btnLocalInstead = document.getElementById('btn-local-instead');
+
+  let shellConfig = { mode: null, servers: [] };
+  let verified = null; // { url, name, version, suggestedName }
+  let testing = false;
+
+  if (switching) {
+    heroTitle.textContent = 'Switch server or mode';
+    heroSub.textContent = 'Run Kriya on this computer or connect to any Kriya server.';
+  }
+
+  function clearEl(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function showChooser() {
+    viewRemote.classList.add('hidden');
+    viewChooser.classList.remove('hidden');
+  }
+
+  function showRemote(prefill) {
+    viewChooser.classList.add('hidden');
+    viewRemote.classList.remove('hidden');
+    if (prefill) {
+      urlInput.value = prefill.url || '';
+      nameInput.value = prefill.name || '';
+      clearVerification();
+    }
+    urlInput.focus();
+  }
+
+  function clearVerification() {
+    verified = null;
+    btnConnect.disabled = true;
+    clearEl(statusSlot);
+  }
+
+  function renderTesting() {
+    clearEl(statusSlot);
+    const pill = document.createElement('div');
+    pill.className = 'testing-pill';
+    const sp = document.createElement('span');
+    sp.className = 'spin';
+    const txt = document.createElement('span');
+    txt.textContent = 'Testing connection…';
+    pill.append(sp, txt);
+    statusSlot.appendChild(pill);
+  }
+
+  function renderVerified(res) {
+    clearEl(statusSlot);
+    const pill = document.createElement('div');
+    pill.className = 'verified-pill';
+    const dot = document.createElement('span');
+    dot.className = 'saved-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const detail = document.createElement('div');
+    detail.className = 'verified-detail';
+    const line1 = document.createElement('span');
+    const ver = res.version ? ` · v${res.version}` : '';
+    line1.textContent = `✓ Connected to ${res.name || 'Kriya One'}${ver}`;
+    const line2 = document.createElement('span');
+    line2.className = 'verified-sub';
+    line2.textContent = res.url;
+    detail.append(line1, line2);
+    pill.append(dot, detail);
+    statusSlot.appendChild(pill);
+  }
+
+  function renderError(res) {
+    clearEl(statusSlot);
+    const box = document.createElement('div');
+    box.className = 'error-box';
+    const msg = document.createElement('div');
+    msg.textContent = res.error || 'Could not connect to that server.';
+    box.appendChild(msg);
+    if (res.trustUrl) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'trust-link';
+      btn.textContent = `Open ${res.trustUrl} to trust certificate ↗`;
+      btn.addEventListener('click', () => api?.openExternal?.(res.trustUrl));
+      box.appendChild(btn);
+    }
+    statusSlot.appendChild(box);
+  }
+
+  function renderSavedServers() {
+    const servers = Array.isArray(shellConfig?.servers) ? shellConfig.servers : [];
+    clearEl(savedList);
+    clearEl(quickChips);
+    if (!servers.length) {
+      savedSection.classList.add('hidden');
+      quickChips.classList.add('hidden');
+      return;
+    }
+    savedSection.classList.remove('hidden');
+    quickChips.classList.remove('hidden');
+
+    for (const s of servers) {
+      const row = document.createElement('div');
+      row.className = 'saved-row';
+      const meta = document.createElement('div');
+      meta.className = 'saved-meta';
+      const nameLine = document.createElement('div');
+      nameLine.className = 'saved-name-line';
+      const dot = document.createElement('span');
+      dot.className = 'saved-dot';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = s.name;
+      nameLine.append(dot, nameSpan);
+      if (shellConfig.mode === 'remote' && shellConfig.activeServerId === s.id) {
+        const badge = document.createElement('span');
+        badge.className = 'tag';
+        badge.textContent = 'Current';
+        nameLine.appendChild(badge);
+      }
+      const urlSpan = document.createElement('div');
+      urlSpan.className = 'saved-url';
+      urlSpan.textContent = s.url;
+      meta.append(nameLine, urlSpan);
+
+      const acts = document.createElement('div');
+      acts.className = 'saved-actions';
+      const conn = document.createElement('button');
+      conn.type = 'button';
+      conn.className = 'btn btn--primary btn--sm';
+      conn.textContent = 'Connect';
+      conn.addEventListener('click', () => connectSaved(s));
+      const rem = document.createElement('button');
+      rem.type = 'button';
+      rem.className = 'btn btn--ghost btn--sm';
+      rem.textContent = 'Remove';
+      rem.setAttribute('aria-label', `Remove ${s.name}`);
+      rem.addEventListener('click', async () => {
+        if (!api?.removeServer) return;
+        const r = await api.removeServer(s.id);
+        if (r?.ok && r.config) {
+          shellConfig = r.config;
+          renderSavedServers();
+        }
+      });
+      acts.append(conn, rem);
+      row.append(meta, acts);
+      savedList.appendChild(row);
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'server-chip';
+      chip.textContent = s.name;
+      chip.title = s.url;
+      chip.addEventListener('click', () => {
+        urlInput.value = s.url;
+        nameInput.value = s.name;
+        clearVerification();
+        runTest();
+      });
+      quickChips.appendChild(chip);
+    }
+  }
+
+  async function pickLocal() {
+    cardLocal.disabled = true;
+    cardRemote.disabled = true;
+    btnLocalInstead.disabled = true;
+    localCta.textContent = 'Starting Kriya…';
+    if (api?.pickModeLocal) await api.pickModeLocal();
+  }
+
+  async function connectSaved(s) {
+    if (!api?.connectRemote) return;
+    await api.connectRemote({ id: s.id, name: s.name, url: s.url });
+  }
+
+  async function runTest() {
+    if (testing) return;
+    const raw = urlInput.value.trim();
+    testing = true;
+    verified = null;
+    btnConnect.disabled = true;
+    btnTest.disabled = true;
+    renderTesting();
+    try {
+      const res = api?.testServer ? await api.testServer(raw) : { ok: false, error: 'Desktop bridge unavailable.' };
+      if (res?.ok) {
+        verified = res;
+        urlInput.value = res.url;
+        if (!nameInput.value.trim() && res.suggestedName) nameInput.placeholder = res.suggestedName;
+        renderVerified(res);
+        btnConnect.disabled = false;
+      } else {
+        renderError(res || { error: 'Could not reach server.' });
+      }
+    } catch (err) {
+      renderError({ error: String(err?.message || err || 'Connection test failed.') });
+    } finally {
+      testing = false;
+      btnTest.disabled = false;
+    }
+  }
+
+  async function doConnect() {
+    if (!verified || !api?.connectRemote) return;
+    btnConnect.disabled = true;
+    btnTest.disabled = true;
+    btnConnect.textContent = 'Connecting…';
+    const res = await api.connectRemote({
+      url: verified.url,
+      name: nameInput.value.trim() || verified.suggestedName || verified.name,
+    });
+    if (!res?.ok) {
+      btnConnect.textContent = 'Connect';
+      btnConnect.disabled = false;
+      btnTest.disabled = false;
+      renderError(res || { error: 'Could not connect to server.' });
+    }
+  }
+
+  cardLocal.addEventListener('click', pickLocal);
+  cardRemote.addEventListener('click', () => showRemote());
+  btnBack.addEventListener('click', showChooser);
+  btnLocalInstead.addEventListener('click', pickLocal);
+  btnTest.addEventListener('click', runTest);
+  btnConnect.addEventListener('click', doConnect);
+
+  urlInput.addEventListener('input', () => {
+    if (verified && urlInput.value.trim() !== verified.url) clearVerification();
+  });
+
+  for (const el of [urlInput, nameInput]) {
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (verified && urlInput.value.trim() === verified.url) doConnect();
+        else runTest();
+      }
+    });
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && !viewRemote.classList.contains('hidden')) showChooser();
+  });
+
+  // Expose minimal render hook for visual preview tests (no privileges).
+  window.__kriyaWelcomePreview = { showChooser, showRemote, renderVerified, renderError };
+
+  (async () => {
+    if (!api?.getShellConfig) return;
+    const r = await api.getShellConfig();
+    if (r?.ok && r.config) {
+      shellConfig = r.config;
+      renderSavedServers();
+    }
+  })();
+})();
+</script>
+</body>
+</html>

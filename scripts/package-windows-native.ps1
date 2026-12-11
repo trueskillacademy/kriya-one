@@ -242,14 +242,14 @@ if (-not $SkipElectronDownload) {
 
 # The shell's own files (Electron loads resources\app): plain JS, no build step; version stamped from VERSION.
 $null = New-Item -ItemType Directory -Force -Path $StageShellApp
-foreach ($f in @('main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html')) {
+foreach ($f in @('main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html', 'welcome.html')) {
   Copy-Item -LiteralPath (Join-Path $RepoRoot "desktop\$f") -Destination (Join-Path $StageShellApp $f) -Force
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'desktop\icons') -Destination (Join-Path $StageShellApp 'icons') -Recurse -Force
 $shellPkg = Get-Content -LiteralPath (Join-Path $RepoRoot 'desktop\package.json') -Raw | ConvertFrom-Json
 $shellPkg.version = $Version
 [IO.File]::WriteAllText((Join-Path $StageShellApp 'package.json'), (($shellPkg | ConvertTo-Json -Depth 5) + "`n"), [Text.UTF8Encoding]::new($false))
-foreach ($req in @('package.json', 'main.mjs', 'preload.cjs', 'icons\kriya.ico')) {
+foreach ($req in @('package.json', 'main.mjs', 'preload.cjs', 'splash.html', 'welcome.html', 'icons\kriya.ico')) {
   if (-not (Test-Path -LiteralPath (Join-Path $StageShellApp $req) -PathType Leaf)) { throw "verification failed: missing shell\resources\app\$req" }
 }
 if (-not $SkipElectronDownload -and -not (Test-Path -LiteralPath (Join-Path $StageShell 'KriyaOne.exe') -PathType Leaf)) {

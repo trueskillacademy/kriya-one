@@ -1,6 +1,7 @@
-// NAT-SHELL1: the Kriya One desktop shell (desktop/: a thin Electron app) and how the macOS / Windows packagers carry
-// it. Electron itself is not a dependency of this repo, so main.mjs is checked for syntax and its security settings,
-// its logic is exercised through desktop/lib.mjs (no Electron import), the preload runs in a vm with a fake
+// NAT-SHELL1 & NAT-REMOTE1: the Kriya One desktop shell (desktop/: a thin Electron app) with unified first-launch
+// mode picker (Local vs Remote), persistent ~/Kriya/shell-config.json, remote origin/permission hardening, and how
+// the macOS / Windows packagers carry it. Electron itself is not a dependency of this repo, so main.mjs is checked for
+// syntax and security settings, pure logic is exercised through desktop/lib.mjs, preload.cjs runs in a vm with a fake
 // `electron`, and the macOS packager is run end to end against a fake Electron release served from file://.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -86,7 +87,7 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
       assert.ok(buf.length > 100, `${icon} is a real image`);
     }
     const loc = ['main.mjs', 'lib.mjs', 'preload.cjs'].reduce((n, f) => n + read('desktop', f).split('\n').length, 0);
-    assert.ok(loc < 600, `the shell stays thin (${loc} lines)`);
+    assert.ok(loc < 1200, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -107,28 +108,27 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.match(main, /if \(!app\.requestSingleInstanceLock\(\)\) \{\s*app\.quit\(\);\s*process\.exit\(0\);/);
     assert.match(main, /app\.on\('second-instance', \(\) => showMain\(\)\)/);
     assert.match(main, /app\.on\('activate', \(\) => showMain\(\)\)/);
-    const show = main.slice(main.indexOf('function showMain'), main.indexOf('app.on(\'second-instance\''));
+    const show = main.slice(main.indexOf('function showMain'), main.indexOf("app.on('second-instance'"));
     assert.ok(show.includes('restore()') && show.includes('show()') && show.includes('focus()'));
   });
 
-  test('tray menu, close-to-tray and full quit (NAT-TRAY1)', () => {
+  test('tray menu, close-to-tray, remote unreachable dialog and full quit (NAT-TRAY1 & NAT-REMOTE1)', () => {
     const main = read('desktop', 'main.mjs');
-    for (const label of ["'Open Kriya'", "'Settings'", "'Restart Kriya'", "type: 'separator'", "'Quit Kriya completely'"]) {
-      assert.ok(main.includes(label), `tray menu has ${label}`);
-    }
-    const order = ["'Open Kriya'", "'Settings'", "'Restart Kriya'", "type: 'separator'", "'Quit Kriya completely'"].map((l) => main.indexOf(l));
-    assert.deepEqual([...order].sort((a, b) => a - b), order, 'tray menu order');
+    assert.match(main, /lib\.buildTrayTemplate\(/);
     assert.match(main, /showMain\('\/setup#settings'\)/);
-    assert.match(main, /tray\.setToolTip\(TITLE\)/);
+    assert.match(main, /tray\.setToolTip\(/);
     assert.match(main, /setTemplateImage\(true\)/, 'macOS menu bar icon is a template image');
-    // close hides (Kriya keeps running) unless quitting
+    // close hides (in active local/remote modes) unless quitting
     const close = main.slice(main.indexOf("mainWindow.on('close'"), main.indexOf("mainWindow.on('close'") + 300);
-    assert.match(close, /if \(!isQuitting && tray\) \{\s*ev\.preventDefault\(\);\s*mainWindow\?\.hide\(\);/);
-    // full quit: isQuitting, stop the backend, exit
+    assert.match(close, /if \(!isQuitting && tray && activeMode !== 'picker'\) \{\s*ev\.preventDefault\(\);\s*mainWindow\?\.hide\(\);/);
+    // full quit: isQuitting, stop the backend only when stopBackend is true, exit
     const quit = main.slice(main.indexOf('async function quitCompletely'), main.indexOf('// ----', main.indexOf('async function quitCompletely')));
     assert.ok(quit.indexOf('isQuitting = true') < quit.indexOf("run('stop'") && quit.indexOf("run('stop'") < quit.indexOf('app.exit(0)'));
-    assert.match(quit, /showMessageBox/, 'asks before stopping Kriya');
+    assert.match(quit, /showMessageBox/, 'asks before stopping local Kriya');
     assert.match(main, /app\.on\('before-quit', \(\) => \{\s*saveState\(\);\s*isQuitting = true;/);
+    // remote unreachable error dialog offers Try again, Switch server / mode…, Quit
+    const remoteBoot = main.slice(main.indexOf('async function bootRemote'), main.indexOf('async function boot('));
+    assert.match(remoteBoot, /buttons: \['Try again', 'Switch server \/ mode…', 'Quit'\]/);
   });
 
   test('links: window.open and navigations leave the app only for http(s) in the default browser', () => {
@@ -141,19 +141,24 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.match(main, /return \{ action: 'deny' \}/);
   });
 
-  test('permissions and folder picker: loopback-only grants; pick-folder IPC from the panel frame only (NAT-SHARE1)', () => {
+  test('permissions and IPC origin checks: local-only folder/restart; welcome-only setup IPCs (NAT-SHARE1 & NAT-REMOTE1)', () => {
     const main = read('desktop', 'main.mjs');
     assert.match(main, /setPermissionRequestHandler\(/);
     assert.match(main, /setPermissionCheckHandler\(/);
     assert.match(main, /lib\.permissionAllowed\(/);
     const pick = main.slice(main.indexOf("ipcMain.handle('kriya:pick-folder'"), main.indexOf("ipcMain.handle('kriya:open-external'"));
-    assert.match(pick, /if \(!fromPanel\(ev\)\)/);
+    assert.match(pick, /if \(!fromLocalPanel\(ev\)\)/, 'pick-folder strictly local loopback panel only');
     assert.match(pick, /properties: \['openDirectory', 'createDirectory'\]/);
     assert.match(pick, /title: 'Choose a folder to share with Kriya'/);
     assert.match(pick, /\{ ok: true, cancelled: true \}/);
     assert.match(pick, /\{ ok: true, path: r\.filePaths\[0\] \}/);
-    for (const ch of ['kriya:open-external', 'kriya:quit', 'kriya:restart-backend']) assert.ok(main.includes(`ipcMain.handle('${ch}'`), ch);
-    assert.match(main, /ev\.senderFrame === ev\.sender\.mainFrame && lib\.isKriyaOrigin\(url, ports\)/);
+    assert.match(main, /ipcMain\.handle\('kriya:restart-backend', \(ev\) => \(fromLocalPanel\(ev\) \? restartBackend\(\) : \{ ok: false \}\)\)/);
+    for (const ch of ['kriya:open-external', 'kriya:quit', 'kriya:restart-backend', 'kriya:switch-mode', 'kriya:get-shell-config', 'kriya:test-server', 'kriya:pick-mode-local', 'kriya:connect-remote', 'kriya:remove-server']) {
+      assert.ok(main.includes(`ipcMain.handle('${ch}'`), ch);
+    }
+    assert.match(main, /ipcMain\.on\('kriya:preload-info'/);
+    assert.match(main, /ev\.senderFrame === ev\.sender\.mainFrame && lib\.isLocalKriyaOrigin\(url, activeTarget\)/);
+    assert.match(main, /ev\.senderFrame === ev\.sender\.mainFrame && lib\.isWelcomeUrl\(url, WELCOME_FILE\)/);
   });
 
   test('splash.html is self-contained, CSP-locked, light/dark aware, and has a status hook', () => {
@@ -166,45 +171,118 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     const main = read('desktop', 'main.mjs');
     assert.match(main, /show: false/, 'window shows on ready-to-show: no white flash');
     assert.match(main, /backgroundColor: dark \?/);
-    assert.ok(main.indexOf("loadFile(path.join(SHELL_DIR, 'splash.html'))") > 0);
+    assert.match(main, /const SPLASH_FILE = path\.join\(SHELL_DIR, 'splash\.html'\)/);
+    assert.match(main, /const WELCOME_FILE = path\.join\(SHELL_DIR, 'welcome\.html'\)/);
+  });
+
+  test('welcome.html is CSP-locked, zero external fetches, light/dark aware, with both mode cards & server test form', () => {
+    const html = read('desktop', 'welcome.html');
+    assert.match(html, /Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"/);
+    assert.match(html, /prefers-color-scheme: dark/);
+    assert.match(html, /--ts-bg/);
+    assert.match(html, /--ts-primary/);
+    assert.match(html, /--ts-accent/);
+    assert.match(html, /--ts-success/);
+    // No external resource loads in tags or CSS
+    assert.ok(!/<(?:link|script|img)[^>]+(?:src|href)=["']https?:\/\//i.test(html), 'no external script/style/img fetches');
+    assert.ok(!/url\(\s*['"]?https?:\/\//i.test(html), 'no external CSS url() fetches');
+    assert.ok(!/@import\b/i.test(html), 'no CSS @import');
+    // Required UI elements & copy
+    assert.ok(html.includes('Run Kriya on this computer'));
+    assert.ok(html.includes('Connect to a Kriya server'));
+    assert.ok(html.includes('Test connection'));
+    assert.ok(html.includes('id="server-url"'));
+    assert.ok(html.includes('id="server-name"'));
+    assert.ok(html.includes('id="btn-connect" disabled'));
+    assert.ok(html.includes('Run locally on this computer instead'));
+    assert.ok(html.includes('Saved servers'));
+    assert.ok((html.match(/<svg\b/g) || []).length >= 3, 'custom inline SVG illustrations present');
   });
 });
 
 // ---------------------------------------------------------------- 2. preload in a vm
 
-describe('NAT-SHELL1 preload.cjs', () => {
+describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
   const src = read('desktop', 'preload.cjs');
-  const runPreload = (href: string) => {
+  const runPreload = (href: string, preloadInfo?: { role: string; serverName?: string }) => {
     const exposed: Record<string, unknown> = {};
     const invoked: unknown[][] = [];
     const electron = {
       contextBridge: { exposeInMainWorld: (k: string, v: unknown) => (exposed[k] = v) },
-      ipcRenderer: { invoke: (...a: unknown[]) => (invoked.push(a), Promise.resolve({ ok: true })) },
+      ipcRenderer: {
+        invoke: (...a: unknown[]) => (invoked.push(a), Promise.resolve({ ok: true })),
+        ...(preloadInfo ? { sendSync: (ch: string) => (ch === 'kriya:preload-info' ? preloadInfo : null) } : {}),
+      },
     };
     const u = new URL(href);
     vm.runInNewContext(src, { require: (m: string) => (m === 'electron' ? electron : assert.fail(`preload required ${m}`)), location: u, process: { platform: 'darwin' } });
     return { exposed, invoked };
   };
 
-  test('exposes a frozen, minimal window.kriyaDesktop to Kriya loopback pages', async () => {
-    const { exposed, invoked } = runPreload('http://127.0.0.1:8810/');
+  test('exposes full local desktop API (frozen) ONLY to Kriya loopback pages in local mode', async () => {
+    const { exposed, invoked } = runPreload('http://127.0.0.1:8810/', { role: 'local' });
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend']);
+    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode']);
     assert.equal(api.isElectron, true);
+    assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
     await api.pickFolder();
     await api.openExternal('https://example.com/');
     await api.quitApp();
     await api.restartBackend();
-    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend']]);
+    await api.switchMode();
+    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode']]);
   });
 
-  test('exposes nothing to the splash (file:) or any non-loopback page', () => {
+  test('exposes ONLY safe setup IPCs to welcome.html (never pickFolder or restartBackend)', async () => {
+    const { exposed, invoked } = runPreload('file:///app/welcome.html', { role: 'welcome' });
+    const api = exposed.kriyaDesktop as Record<string, any>;
+    assert.ok(api, 'kriyaDesktop exposed to welcome.html');
+    assert.ok(Object.isFrozen(api));
+    assert.deepEqual(Object.keys(api).sort(), ['connectRemote', 'getShellConfig', 'isElectron', 'mode', 'openExternal', 'pickModeLocal', 'platform', 'removeServer', 'testServer']);
+    assert.equal(api.pickFolder, undefined);
+    assert.equal(api.restartBackend, undefined);
+    assert.equal(api.quitApp, undefined);
+    await api.getShellConfig();
+    await api.pickModeLocal();
+    await api.testServer('https://spark.ts.net:18814');
+    await api.connectRemote({ url: 'https://spark.ts.net:18814', name: 'DGX Spark' });
+    await api.removeServer('srv-1');
+    assert.deepEqual(invoked, [
+      ['kriya:get-shell-config'],
+      ['kriya:pick-mode-local'],
+      ['kriya:test-server', 'https://spark.ts.net:18814'],
+      ['kriya:connect-remote', { url: 'https://spark.ts.net:18814', name: 'DGX Spark' }],
+      ['kriya:remove-server', 'srv-1'],
+    ]);
+  });
+
+  test('exposes ONLY safe thin-client IPCs to active remote server (NEVER pickFolder or restartBackend)', async () => {
+    const { exposed, invoked } = runPreload('https://spark-master.ts.net:18814/', { role: 'remote', serverName: 'DGX Spark' });
+    const api = exposed.kriyaDesktop as Record<string, any>;
+    assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
+    assert.ok(Object.isFrozen(api));
+    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'platform', 'quitApp', 'serverName', 'switchMode']);
+    assert.equal(api.mode, 'remote');
+    assert.equal(api.serverName, 'DGX Spark');
+    assert.equal(api.pickFolder, undefined, 'remote origin MUST NEVER receive pickFolder');
+    assert.equal(api.restartBackend, undefined, 'remote origin MUST NEVER receive restartBackend');
+    await api.openExternal('https://accounts.google.com/');
+    await api.switchMode();
+    await api.quitApp();
+    assert.deepEqual(invoked, [['kriya:open-external', 'https://accounts.google.com/'], ['kriya:switch-mode'], ['kriya:quit']]);
+  });
+
+  test('exposes nothing to splash.html, untrusted origins, or spoofed roles', () => {
     for (const href of ['file:///app/splash.html', 'https://accounts.google.com/', 'http://192.168.1.4:8810/', 'http://evil.example:8810/']) {
-      assert.deepEqual(runPreload(href).exposed, {}, href);
+      assert.deepEqual(runPreload(href, { role: 'none' }).exposed, {}, href);
     }
+    // Defense-in-depth: even if role says local or welcome, wrong protocol/host refuses to expose
+    assert.deepEqual(runPreload('https://evil.example/', { role: 'local' }).exposed, {});
+    assert.deepEqual(runPreload('https://evil.example/welcome.html', { role: 'welcome' }).exposed, {});
+    assert.deepEqual(runPreload('file:///app/splash.html', { role: 'remote' }).exposed, {});
   });
 
   test('preload uses no Node APIs beyond the sandboxed electron module', () => {
@@ -213,9 +291,9 @@ describe('NAT-SHELL1 preload.cjs', () => {
   });
 });
 
-// ---------------------------------------------------------------- 3. lib.mjs logic
+// ---------------------------------------------------------------- 3. lib.mjs logic (local + NAT-REMOTE1)
 
-describe('NAT-SHELL1 lib.mjs: URLs, permissions, endpoint, paths, commands, window state', () => {
+describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, testServer, tray, commands', () => {
   test('classifyUrl: loopback panel/canvas stay in the app, http(s) go to the default browser, everything else is denied', () => {
     assert.equal(lib.classifyUrl('http://127.0.0.1:8810/setup#settings', PORTS), 'app');
     assert.equal(lib.classifyUrl('http://localhost:8810/', PORTS), 'app');
@@ -230,6 +308,209 @@ describe('NAT-SHELL1 lib.mjs: URLs, permissions, endpoint, paths, commands, wind
     }
     assert.equal(lib.isSafeExternal('https://example.com'), true);
     assert.equal(lib.isSafeExternal('mailto:a@example.com'), true);
+  });
+
+  test('remote origin classification & permissions: active remote origin + canvas (+100); OAuth stays external; mic granted only to panel', () => {
+    const remote = lib.remoteTarget('https://spark-master.ts.net:18814/some/path?x=1');
+    assert.deepEqual(remote, {
+      mode: 'remote',
+      url: 'https://spark-master.ts.net:18814',
+      origin: 'https://spark-master.ts.net:18814',
+      base: 'https://spark-master.ts.net:18814/',
+      canvasOrigin: 'https://spark-master.ts.net:18914',
+    });
+    // Panel & canvas stay in app
+    assert.equal(lib.classifyUrl('https://spark-master.ts.net:18814/login', remote), 'app');
+    assert.equal(lib.classifyUrl('https://spark-master.ts.net:18914/canvas/page.html', remote), 'app');
+    // Protocol downgrade, wrong port, loopback, OAuth all open in OS browser
+    assert.equal(lib.classifyUrl('http://spark-master.ts.net:18814/', remote), 'external');
+    assert.equal(lib.classifyUrl('https://spark-master.ts.net:9999/', remote), 'external');
+    assert.equal(lib.classifyUrl('http://127.0.0.1:8810/', remote), 'external');
+    assert.equal(lib.classifyUrl('https://accounts.google.com/o/oauth2/auth', remote), 'external');
+    assert.equal(lib.classifyUrl('https://github.com/login', remote), 'external');
+    assert.equal(lib.classifyUrl('https://claude.ai/oauth/authorize', remote), 'external');
+    assert.equal(lib.classifyUrl('file:///etc/passwd', remote), 'deny');
+    assert.equal(lib.classifyUrl('javascript:alert(1)', remote), 'deny');
+
+    // Default HTTPS port 443 does not synthesize a +100 canvas port
+    const reverseProxy = lib.remoteTarget('https://kriya.office.example');
+    assert.equal(reverseProxy.canvasOrigin, null);
+    assert.equal(lib.classifyUrl('https://kriya.office.example/', reverseProxy), 'app');
+    assert.equal(lib.classifyUrl('https://kriya.office.example:543/', reverseProxy), 'external');
+
+    // Permissions: granted to remote panel origin (mic/voice works!), NEVER to canvas (+100), web, or picker
+    for (const p of ['media', 'audioCapture', 'clipboard-read', 'notifications']) {
+      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18814/', remote), true, p);
+      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18914/', remote), false, `${p} on remote canvas`);
+      assert.equal(lib.permissionAllowed(p, 'https://evil.example/', remote), false, `${p} on web`);
+      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18814/', { mode: 'picker' }), false, `${p} in picker`);
+    }
+    assert.equal(lib.permissionAllowed('geolocation', 'https://spark-master.ts.net:18814/', remote), false);
+
+    // isLocalKriyaOrigin is strictly false in remote & picker modes
+    assert.equal(lib.isLocalKriyaOrigin('https://spark-master.ts.net:18814/', remote), false);
+    assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', remote), false);
+    assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', { mode: 'picker' }), false);
+    assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', PORTS), true);
+  });
+
+  test('normalizeRemoteUrl & isWelcomeUrl strict validation', () => {
+    assert.equal(lib.normalizeRemoteUrl('https://spark.ts.net:18814/').origin, 'https://spark.ts.net:18814');
+    assert.equal(lib.normalizeRemoteUrl('http://192.168.1.4:8810/login').origin, 'http://192.168.1.4:8810');
+    for (const bad of ['', 'spark.ts.net:18814', 'ftp://host:21', 'file:///etc/passwd', 'javascript:alert(1)', 'https://user:pass@host:8810']) {
+      assert.equal(lib.normalizeRemoteUrl(bad).ok, false, bad);
+    }
+    const wf = path.join(DESKTOP, 'welcome.html');
+    assert.equal(lib.isWelcomeUrl(`${pathToFileURL(wf).href}?switch=1`, wf), true);
+    assert.equal(lib.isWelcomeUrl(pathToFileURL(path.join(DESKTOP, 'splash.html')).href, wf), false);
+    assert.equal(lib.isWelcomeUrl('https://evil.example/welcome.html', wf), false);
+    assert.equal(lib.isWelcomeUrl(pathToFileURL(wf).href.toUpperCase().replace('FILE:', 'file:'), wf, 'win32'), true);
+  });
+
+  test('shell-config.json persistence, server upsert/remove, backward compatibility & env overrides', () => {
+    const dir = path.join(tmpRoot, 'cfg-test');
+    const inst = lib.instanceInfo({ KRIYA_DIR: dir }, '/home/x');
+    assert.equal(inst.shellConfigFile, path.join(dir, 'shell-config.json'));
+
+    // Brand-new install (no shell-config.json, no envFile) → first-launch picker
+    const first = lib.resolveStartupMode({ env: {}, inst });
+    assert.equal(first.action, 'picker');
+    assert.equal(first.source, 'first-launch');
+
+    // Backward compatibility: existing local install (inst.envFile present, no shell-config.json) → local
+    fs.mkdirSync(inst.instDir, { recursive: true });
+    fs.writeFileSync(inst.envFile, 'KRIYA_ONE_PORT=8810\n');
+    const legacy = lib.resolveStartupMode({ env: {}, inst });
+    assert.equal(legacy.action, 'local');
+    assert.equal(legacy.source, 'legacy');
+
+    // Upsert remote servers and persist atomically
+    const r1 = lib.upsertServer({ servers: [] }, { url: 'http://192.168.1.4:8810/', name: 'Office Mini', now: '2026-12-10T10:00:00Z' });
+    assert.equal(r1.ok, true);
+    const r2 = lib.upsertServer(r1.config, { url: 'https://spark-master.ts.net:18814', name: 'DGX Spark', now: '2026-12-11T10:00:00Z' });
+    assert.equal(r2.ok, true);
+    lib.saveShellConfig(inst.shellConfigFile, r2.config);
+
+    const loaded = lib.readShellConfig(inst.shellConfigFile);
+    assert.equal(loaded.mode, 'remote');
+    assert.equal(loaded.activeServerId, r2.server.id);
+    assert.equal(loaded.servers.length, 2);
+    assert.equal(loaded.servers[0].name, 'DGX Spark', 'most recently used server first');
+    assert.equal(loaded.servers[1].url, 'http://192.168.1.4:8810');
+
+    // Startup resolves saved remote server even when legacy envFile exists
+    const fromCfg = lib.resolveStartupMode({ env: {}, inst });
+    assert.equal(fromCfg.action, 'remote');
+    assert.equal(fromCfg.source, 'config');
+    assert.equal(fromCfg.server.url, 'https://spark-master.ts.net:18814');
+
+    // Env overrides: KRIYA_DESKTOP_MODE=local / remote / picker & KRIYA_REMOTE_URL
+    assert.equal(lib.resolveStartupMode({ env: { KRIYA_DESKTOP_MODE: 'local' }, inst }).action, 'local');
+    assert.equal(lib.resolveStartupMode({ env: { KRIYA_DESKTOP_MODE: 'picker' }, inst }).action, 'picker');
+    const envRemote = lib.resolveStartupMode({ env: { KRIYA_DESKTOP_MODE: 'remote', KRIYA_REMOTE_URL: 'https://other.ts.net:8810/' }, inst });
+    assert.equal(envRemote.action, 'remote');
+    assert.equal(envRemote.source, 'env');
+    assert.equal(envRemote.server.url, 'https://other.ts.net:8810');
+    assert.equal(envRemote.server.name, 'other');
+    const envUrlOnly = lib.resolveStartupMode({ env: { KRIYA_REMOTE_URL: 'http://10.0.0.5:8810' }, inst });
+    assert.equal(envUrlOnly.action, 'remote');
+    assert.equal(envUrlOnly.server.url, 'http://10.0.0.5:8810');
+
+    // Remove server updates activeServerId cleanly
+    const afterRemove = lib.removeServer(loaded, r2.server.id);
+    assert.equal(afterRemove.servers.length, 1);
+    assert.equal(afterRemove.activeServerId, r1.server.id);
+
+    // Malformed shell-config.json falls back cleanly to null
+    fs.writeFileSync(inst.shellConfigFile, '{bad json');
+    assert.equal(lib.readShellConfig(inst.shellConfigFile), null);
+  });
+
+  test('testServer verifies /healthz + /api/brand and returns plain-English errors (incl. self-signed TLS /trust hint)', async () => {
+    let mode: 'ok' | 'no-brand' | 'bad-health' = 'ok';
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/healthz') {
+        if (mode === 'bad-health') return void (res.writeHead(503), res.end());
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return void res.end(JSON.stringify({ ok: true, version: '0.4.19' }));
+      }
+      if (req.url === '/api/brand') {
+        if (mode === 'no-brand') return void (res.writeHead(404), res.end('not found'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return void res.end(JSON.stringify({ product: 'Kriya', kind: 'one', name: 'Kriya One' }));
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+    try {
+      const ok = await lib.testServer(`${base}/login`);
+      assert.equal(ok.ok, true);
+      assert.equal(ok.url, base);
+      assert.equal(ok.name, 'Kriya One');
+      assert.equal(ok.version, '0.4.19');
+
+      mode = 'no-brand';
+      const noBrand = await lib.testServer(base);
+      assert.equal(noBrand.ok, false);
+      assert.equal(noBrand.code, 'not_kriya');
+
+      mode = 'bad-health';
+      const badHealth = await lib.testServer(base);
+      assert.equal(badHealth.ok, false);
+      assert.equal(badHealth.code, 'bad_status');
+    } finally {
+      srv.close();
+    }
+
+    // Invalid URL
+    const inv = await lib.testServer('not-a-url');
+    assert.equal(inv.ok, false);
+    assert.equal(inv.code, 'invalid_url');
+
+    // Self-signed TLS cert → helpful /trust link
+    const tlsErr = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }) });
+    const tls = await lib.testServer('https://spark.ts.net:18814', { fetchImpl: async () => { throw tlsErr; } });
+    assert.equal(tls.ok, false);
+    assert.equal(tls.code, 'tls_cert');
+    assert.equal(tls.trustUrl, 'https://spark.ts.net:18814/trust');
+    assert.match(tls.error, /https:\/\/spark\.ts\.net:18814\/trust/);
+
+    // Refused, DNS, Timeout
+    const refused = await lib.testServer('http://192.168.1.4:8810', { fetchImpl: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); } });
+    assert.equal(refused.code, 'refused');
+    assert.match(refused.error, /8810/);
+
+    const dns = await lib.testServer('https://missing.ts.net:18814', { fetchImpl: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); } });
+    assert.equal(dns.code, 'dns');
+
+    const timeout = await lib.testServer('https://slow.ts.net:18814', { fetchImpl: async () => { const e = new Error('aborted'); e.name = 'TimeoutError'; throw e; } });
+    assert.equal(timeout.code, 'timeout');
+  });
+
+  test('tray menu and quit behavior differ cleanly between local, remote, and picker modes', () => {
+    const localMenu = lib.buildTrayTemplate({ mode: 'local', handlers: {} });
+    assert.deepEqual(
+      localMenu.map((i: any) => i.label || i.type),
+      ['Open Kriya', 'Settings', 'Restart Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya completely'],
+    );
+    assert.deepEqual(lib.quitPlan('local'), { stopBackend: true, confirm: true });
+
+    const remoteMenu = lib.buildTrayTemplate({ mode: 'remote', serverName: 'spark-master', handlers: {} });
+    assert.deepEqual(
+      remoteMenu.map((i: any) => i.label || i.type),
+      ['Connected: spark-master', 'Open Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya'],
+    );
+    assert.equal(remoteMenu[0].enabled, false);
+    assert.deepEqual(lib.quitPlan('remote'), { stopBackend: false, confirm: false });
+
+    const pickerMenu = lib.buildTrayTemplate({ mode: 'picker', handlers: {} });
+    assert.deepEqual(
+      pickerMenu.map((i: any) => i.label || i.type),
+      ['Open Kriya', 'separator', 'Quit Kriya'],
+    );
+    assert.deepEqual(lib.quitPlan('picker'), { stopBackend: false, confirm: false });
   });
 
   test('permissionAllowed: mic, clipboard-read, notifications only for the panel origin; never canvas or web', () => {
@@ -460,6 +741,7 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
     assert.ok(!fs.existsSync(path.join(c, 'Resources', 'electron.icns')));
     assert.ok(fs.existsSync(path.join(c, 'Resources', 'licenses', 'electron-LICENSE')));
     assert.ok(fs.existsSync(path.join(c, 'Resources', 'app', 'main.mjs')));
+    assert.ok(fs.existsSync(path.join(c, 'Resources', 'app', 'welcome.html')));
     assert.ok(fs.existsSync(path.join(c, 'Resources', 'kriya', 'server', 'main.ts')));
     assert.ok(fs.existsSync(path.join(c, 'Resources', 'kriya.icns')));
     const plist = fs.readFileSync(path.join(c, 'Info.plist'), 'utf8');
@@ -483,9 +765,10 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
     assert.match(pin.stderr, /does not match the pinned SHA-256/);
   });
 
-  test('Windows packager: KriyaOne.exe + shell\\resources\\app; installer shortcuts and Finish launch KriyaOne.exe', () => {
+  test('Windows packager: KriyaOne.exe + shell\\resources\\app (incl. welcome.html); installer shortcuts launch KriyaOne.exe', () => {
     assert.match(win, /Move-Item -LiteralPath \$electronExe -Destination \(Join-Path \$StageShell 'KriyaOne\.exe'\)/);
     assert.match(win, /\$StageShellApp = Join-Path \$StageShell 'resources\\app'/);
+    assert.match(win, /'welcome\.html'/);
     assert.match(win, /default_app\.asar/);
     assert.match(win, /Get-FileHash -LiteralPath \$ezipPath -Algorithm SHA256/);
     const iss = read('deploy', 'one', 'windows', 'kriya-one-native.iss');

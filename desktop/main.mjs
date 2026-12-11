@@ -1,10 +1,9 @@
-// Kriya One desktop shell (Electron main process). A thin, owned window around the local Kriya server:
-//   - one instance only: opening Kriya One again focuses the window that is already there (NAT-WIN1)
-//   - starts the Kriya backend when /healthz does not answer, with a branded splash while it comes up
-//   - lives in the menu bar / system tray: closing the window hides it, "Quit Kriya completely" stops Kriya (NAT-TRAY1)
-//   - native folder picker for shared folders over IPC (NAT-SHARE1)
-//   - sign-in and other web links open in the person's own default browser; nothing else leaves the loopback origin
-// Pure logic (paths, URL rules, permissions, commands) lives in lib.mjs so it is unit-tested without Electron.
+// Kriya One desktop shell (Electron main process). One thin window for both modes (NAT-REMOTE1):
+//   - Local mode: starts the local Kriya backend when /healthz does not answer, opens http://127.0.0.1:<port>/
+//   - Remote mode: thin client window to a Kriya server on another computer (zero local backend install/start)
+//   - First launch (no ~/Kriya/shell-config.json and no existing local install): shows welcome.html mode picker
+//   - One instance only (NAT-WIN1), menu bar / system tray (NAT-TRAY1), native folder picker in local mode (NAT-SHARE1)
+// Pure logic (paths, shell-config, testServer, URL/permission rules, tray, commands) lives in lib.mjs.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +13,8 @@ import * as lib from './lib.mjs';
 
 const SHELL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ICONS = path.join(SHELL_DIR, 'icons');
+const WELCOME_FILE = path.join(SHELL_DIR, 'welcome.html');
+const SPLASH_FILE = path.join(SHELL_DIR, 'splash.html');
 const TITLE = 'Kriya One';
 
 app.setName(TITLE);
@@ -37,19 +38,24 @@ let tray = null;
 let isQuitting = false;
 let busy = false;
 let lastStartOutput = '';
+let bootSeq = 0;
+let activeMode = 'picker'; // 'picker' | 'local' | 'remote'
+let activeTarget = { mode: 'picker' };
+let activeServer = null;
+let shellConfig = lib.readShellConfig(inst.shellConfigFile) || { mode: null, servers: [] };
 
 function showMain(hash = '') {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-  if (hash) mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
+  if (hash && activeMode === 'local') mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
 }
 
 app.on('second-instance', () => showMain());
 app.on('activate', () => showMain()); // macOS: clicking the Dock icon brings the window back
 
-// ---------------------------------------------------------------- backend lifecycle
+// ---------------------------------------------------------------- backend lifecycle (local mode only)
 
 function run(action, { timeoutMs = 120_000 } = {}) {
   const cmd = lib.backendCommand(action, {
@@ -84,6 +90,7 @@ function run(action, { timeoutMs = 120_000 } = {}) {
 function refreshPorts(out = '') {
   const picked = lib.parseRunningUrl(out);
   ports = picked ? { ...ports, port: picked.port, canvasPort: picked.port + 100, base: picked.base } : lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
+  if (activeMode === 'local') activeTarget = { ...ports, mode: 'local' };
 }
 
 /** /healthz answers? Else start Kriya (an in-flight start by launchd / the installer gets a few seconds first). */
@@ -109,37 +116,116 @@ function setSplash(text) {
   mainWindow.webContents.executeJavaScript(`window.setStatus && window.setStatus(${JSON.stringify(String(text))})`).catch(() => {});
 }
 
-async function boot() {
+async function openModePicker({ switching = false } = {}) {
+  bootSeq++;
+  activeMode = 'picker';
+  activeTarget = { mode: 'picker' };
+  activeServer = null;
+  updateTrayMenu();
+  if (switching) showMain();
+  await mainWindow?.loadFile(WELCOME_FILE, switching ? { query: { switch: '1' } } : undefined).catch(() => {});
+}
+
+async function bootLocal() {
+  const seq = ++bootSeq;
+  activeMode = 'local';
+  activeServer = null;
+  refreshPorts();
+  activeTarget = { ...ports, mode: 'local' };
+  updateTrayMenu();
+  await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Starting Kriya…' } }).catch(() => {});
   for (;;) {
+    if (seq !== bootSeq) return;
     if (await ensureBackend()) {
+      if (seq !== bootSeq) return;
       await mainWindow?.loadURL(ports.base).catch(() => {});
       return;
     }
+    if (seq !== bootSeq) return;
     setSplash('Kriya did not start.');
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'error',
       title: TITLE,
       message: 'Kriya did not start',
       detail: `${lastStartOutput ? `${lastStartOutput}\n\n` : ''}Nothing answered on ${ports.base}. Logs: ${path.join(inst.instDir, 'logs', 'server.log')}`,
-      buttons: ['Try again', 'Open logs folder', 'Quit'],
+      buttons: ['Try again', 'Open logs folder', 'Switch server / mode…', 'Quit'],
       defaultId: 0,
-      cancelId: 2,
+      cancelId: 3,
     });
     if (response === 1) shell.openPath(path.join(inst.instDir, 'logs'));
-    if (response === 2) return quitCompletely({ stopBackend: false, confirm: false });
+    if (response === 2) return openModePicker({ switching: true });
+    if (response === 3) return quitCompletely({ stopBackend: false, confirm: false });
     lastStartOutput = '';
     setSplash('Starting Kriya…');
   }
 }
 
+async function bootRemote(server) {
+  const target = lib.remoteTarget(server?.url);
+  if (!target) return openModePicker({ switching: true });
+  const seq = ++bootSeq;
+  activeMode = 'remote';
+  activeTarget = target;
+  activeServer = { ...server, url: target.origin };
+  updateTrayMenu();
+  await mainWindow?.loadFile(SPLASH_FILE, { query: { status: `Connecting to ${activeServer.name}…` } }).catch(() => {});
+  for (;;) {
+    if (seq !== bootSeq) return;
+    const probe = await lib.testServer(target.origin);
+    if (seq !== bootSeq) return;
+    if (probe.ok) {
+      try {
+        await mainWindow?.loadURL(target.base);
+        return;
+      } catch (err) {
+        if (seq !== bootSeq) return;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'error',
+          title: TITLE,
+          message: `Could not open ${activeServer.name}`,
+          detail: `${target.origin} could not be loaded: ${err?.message || 'connection interrupted'}.`,
+          buttons: ['Try again', 'Switch server / mode…', 'Quit'],
+          defaultId: 0,
+          cancelId: 2,
+        });
+        if (response === 1) return openModePicker({ switching: true });
+        if (response === 2) return quitCompletely({ stopBackend: false, confirm: false });
+        continue;
+      }
+    }
+    setSplash(`Could not reach ${activeServer.name}.`);
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'error',
+      title: TITLE,
+      message: `Could not reach ${activeServer.name}`,
+      detail: probe.error,
+      buttons: ['Try again', 'Switch server / mode…', 'Quit'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    if (response === 1) return openModePicker({ switching: true });
+    if (response === 2) return quitCompletely({ stopBackend: false, confirm: false });
+    setSplash(`Connecting to ${activeServer.name}…`);
+  }
+}
+
+async function boot() {
+  const decision = lib.resolveStartupMode({ env: process.env, inst, shellConfig: lib.readShellConfig(inst.shellConfigFile) });
+  shellConfig = decision.config || { mode: null, servers: [] };
+  if (decision.action === 'local') return bootLocal();
+  if (decision.action === 'remote' && decision.server) return bootRemote(decision.server);
+  return openModePicker({ switching: false });
+}
+
 async function restartBackend() {
+  if (activeMode !== 'local') return { ok: false, error: 'not in local mode' };
   if (busy) return { ok: false, busy: true };
   busy = true;
   try {
     showMain();
-    await mainWindow?.loadFile(path.join(SHELL_DIR, 'splash.html'), { query: { status: 'Restarting Kriya…' } });
+    await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Restarting Kriya…' } });
     refreshPorts((await run('restart')).out);
-    const ok = await lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS }) || (await ensureBackend());
+    const ok = (await lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS })) || (await ensureBackend());
     if (ok) await mainWindow?.loadURL(ports.base).catch(() => {});
     else setSplash('Kriya did not come back. Try “Restart Kriya” again from the tray.');
     return { ok };
@@ -162,9 +248,14 @@ async function quitCompletely({ stopBackend = true, confirm = true } = {}) {
     if (response !== 0) return;
   }
   isQuitting = true;
-  tray?.setToolTip(`${TITLE}: stopping…`);
+  saveState();
+  if (stopBackend) tray?.setToolTip(`${TITLE}: stopping…`);
   if (stopBackend && paths.appRoot) await run('stop', { timeoutMs: 20_000 });
   app.exit(0);
+}
+
+function quitForActiveMode() {
+  return quitCompletely(lib.quitPlan(activeMode));
 }
 
 // ---------------------------------------------------------------- window, tray, links, permissions
@@ -178,6 +269,27 @@ function trayIcon() {
   return nativeImage.createFromPath(path.join(ICONS, 'tray.png'));
 }
 
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setToolTip(activeMode === 'remote' && activeServer?.name ? `${TITLE} — ${activeServer.name}` : TITLE);
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      lib.buildTrayTemplate({
+        mode: activeMode,
+        serverName: activeServer?.name || '',
+        handlers: {
+          open: () => showMain(),
+          settings: () => showMain('/setup#settings'),
+          restart: () => restartBackend(),
+          switchMode: () => openModePicker({ switching: true }),
+          quitLocal: () => quitCompletely(lib.quitPlan('local')),
+          quitRemote: () => quitCompletely(lib.quitPlan('remote')),
+        },
+      }),
+    ),
+  );
+}
+
 function createTray() {
   if (process.env.KRIYA_DESKTOP_NO_TRAY === '1') return; // desktops without a tray (and headless smoke tests)
   try {
@@ -185,16 +297,7 @@ function createTray() {
   } catch {
     return; // no tray on this desktop (some Linux sessions): the window still works, and quits normally
   }
-  tray.setToolTip(TITLE);
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open Kriya', click: () => showMain() },
-      { label: 'Settings', click: () => showMain('/setup#settings') },
-      { label: 'Restart Kriya', click: () => restartBackend() },
-      { type: 'separator' },
-      { label: 'Quit Kriya completely', click: () => quitCompletely() },
-    ]),
-  );
+  updateTrayMenu();
   if (process.platform !== 'darwin') tray.on('click', () => showMain());
 }
 
@@ -211,7 +314,7 @@ function createWindow() {
     minWidth: 480,
     minHeight: 360,
     show: false,
-    backgroundColor: dark ? '#0b1020' : '#f7f8fb',
+    backgroundColor: dark ? '#08090c' : '#f6f8fc',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(SHELL_DIR, 'preload.cjs'),
@@ -226,10 +329,10 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('page-title-updated', (ev) => ev.preventDefault()); // the window is always "Kriya One"
 
-  // Close = hide to the menu bar / tray; Kriya keeps running. Only "Quit Kriya completely" (or Cmd+Q) quits.
+  // Close = hide to the menu bar / tray in active local/remote modes; quit cleanly if still on initial setup picker.
   mainWindow.on('close', (ev) => {
     saveState();
-    if (!isQuitting && tray) {
+    if (!isQuitting && tray && activeMode !== 'picker') {
       ev.preventDefault();
       mainWindow?.hide();
     }
@@ -238,7 +341,6 @@ function createWindow() {
   const later = () => (clearTimeout(t), (t = setTimeout(saveState, 500)));
   mainWindow.on('resize', later);
   mainWindow.on('move', later);
-  mainWindow.loadFile(path.join(SHELL_DIR, 'splash.html'));
 }
 
 function saveState() {
@@ -253,7 +355,7 @@ function openExternal(url) {
 /** Every web page (the window, a popup, a canvas frame): links stay in Kriya or go to the default browser; nothing else. */
 app.on('web-contents-created', (_ev, contents) => {
   contents.setWindowOpenHandler(({ url }) => {
-    const kind = lib.classifyUrl(url, ports);
+    const kind = lib.classifyUrl(url, activeTarget);
     if (kind === 'app') {
       return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: path.join(ICONS, 'icon.png') } };
     }
@@ -261,7 +363,7 @@ app.on('web-contents-created', (_ev, contents) => {
     return { action: 'deny' };
   });
   contents.on('will-navigate', (ev, url) => {
-    const kind = lib.classifyUrl(url, ports);
+    const kind = lib.classifyUrl(url, activeTarget);
     if (kind === 'app') return;
     ev.preventDefault();
     if (kind === 'external') openExternal(url); // OAuth sign-in uses the person's own, signed-in browser
@@ -271,39 +373,86 @@ app.on('web-contents-created', (_ev, contents) => {
 
 function guardPermissions() {
   const ses = session.defaultSession;
-  ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details?.requestingUrl || wc?.getURL(), ports)));
-  ses.setPermissionCheckHandler((wc, permission, origin) => lib.permissionAllowed(permission, origin || wc?.getURL() || '', ports));
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details?.requestingUrl || wc?.getURL(), activeTarget)));
+  ses.setPermissionCheckHandler((wc, permission, origin) => lib.permissionAllowed(permission, origin || wc?.getURL() || '', activeTarget));
 }
 
-// ---------------------------------------------------------------- IPC (only from the Kriya panel's own frame)
+// ---------------------------------------------------------------- IPC (strictly scoped by active origin / welcome.html)
 
-function fromPanel(ev) {
+function fromLocalPanel(ev) {
   const url = ev.senderFrame?.url || '';
-  return ev.senderFrame === ev.sender.mainFrame && lib.isKriyaOrigin(url, ports);
+  return ev.senderFrame === ev.sender.mainFrame && lib.isLocalKriyaOrigin(url, activeTarget);
 }
+
+function fromActivePanel(ev) {
+  const url = ev.senderFrame?.url || '';
+  return ev.senderFrame === ev.sender.mainFrame && lib.isKriyaOrigin(url, activeTarget);
+}
+
+function fromWelcome(ev) {
+  const url = ev.senderFrame?.url || '';
+  return ev.senderFrame === ev.sender.mainFrame && lib.isWelcomeUrl(url, WELCOME_FILE);
+}
+
+ipcMain.on('kriya:preload-info', (ev) => {
+  if (fromWelcome(ev)) return (ev.returnValue = { role: 'welcome', serverName: '' });
+  if (fromLocalPanel(ev)) return (ev.returnValue = { role: 'local', serverName: '' });
+  if (activeMode === 'remote' && fromActivePanel(ev)) return (ev.returnValue = { role: 'remote', serverName: activeServer?.name || '' });
+  ev.returnValue = { role: 'none', serverName: '' };
+});
 
 ipcMain.handle('kriya:pick-folder', async (ev) => {
-  if (!fromPanel(ev)) return { ok: false, error: 'not allowed' };
+  if (!fromLocalPanel(ev)) return { ok: false, error: 'not allowed' };
   const owner = BrowserWindow.fromWebContents(ev.sender) || mainWindow;
   const r = await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder to share with Kriya' });
   return r.canceled || !r.filePaths[0] ? { ok: true, cancelled: true } : { ok: true, path: r.filePaths[0] };
 });
 ipcMain.handle('kriya:open-external', (ev, url) => {
-  if (!fromPanel(ev) || !lib.isSafeExternal(url)) return { ok: false };
+  if ((!fromActivePanel(ev) && !fromWelcome(ev)) || !lib.isSafeExternal(url)) return { ok: false };
   openExternal(url);
   return { ok: true };
 });
-ipcMain.handle('kriya:quit', (ev) => (fromPanel(ev) ? quitCompletely().then(() => ({ ok: true })) : { ok: false }));
-ipcMain.handle('kriya:restart-backend', (ev) => (fromPanel(ev) ? restartBackend() : { ok: false }));
+ipcMain.handle('kriya:quit', (ev) => (fromActivePanel(ev) ? quitForActiveMode().then(() => ({ ok: true })) : { ok: false }));
+ipcMain.handle('kriya:restart-backend', (ev) => (fromLocalPanel(ev) ? restartBackend() : { ok: false }));
+ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
+
+ipcMain.handle('kriya:get-shell-config', (ev) => {
+  if (!fromWelcome(ev)) return { ok: false };
+  const saved = lib.readShellConfig(inst.shellConfigFile) || shellConfig || { mode: null, servers: [] };
+  return { ok: true, config: saved, hasLocalInstall: fs.existsSync(inst.envFile) };
+});
+ipcMain.handle('kriya:test-server', (ev, url) => (fromWelcome(ev) ? lib.testServer(url) : { ok: false, error: 'not allowed' }));
+ipcMain.handle('kriya:pick-mode-local', async (ev) => {
+  if (!fromWelcome(ev)) return { ok: false, error: 'not allowed' };
+  const prev = lib.readShellConfig(inst.shellConfigFile) || shellConfig;
+  shellConfig = lib.saveShellConfig(inst.shellConfigFile, { ...prev, mode: 'local' });
+  bootLocal();
+  return { ok: true };
+});
+ipcMain.handle('kriya:connect-remote', async (ev, payload) => {
+  if (!fromWelcome(ev)) return { ok: false, error: 'not allowed' };
+  const prev = lib.readShellConfig(inst.shellConfigFile) || shellConfig;
+  const res = lib.upsertServer(prev, { id: payload?.id, name: payload?.name, url: payload?.url });
+  if (!res.ok) return res;
+  shellConfig = lib.saveShellConfig(inst.shellConfigFile, res.config);
+  bootRemote(res.server);
+  return { ok: true, server: res.server };
+});
+ipcMain.handle('kriya:remove-server', (ev, id) => {
+  if (!fromWelcome(ev)) return { ok: false };
+  const prev = lib.readShellConfig(inst.shellConfigFile) || shellConfig;
+  shellConfig = lib.saveShellConfig(inst.shellConfigFile, lib.removeServer(prev, String(id || '')));
+  return { ok: true, config: shellConfig };
+});
 
 // ---------------------------------------------------------------- start
 
 app.on('before-quit', () => {
   saveState();
-  isQuitting = true; // Cmd+Q / app menu Quit closes the window for real (Kriya keeps running in the background)
+  isQuitting = true; // Cmd+Q / app menu Quit closes the window for real
 });
 app.on('window-all-closed', () => {
-  if (!tray || isQuitting) app.quit();
+  if (!tray || isQuitting || activeMode === 'picker') app.quit();
 });
 
 app.whenReady().then(() => {
