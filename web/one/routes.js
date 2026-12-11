@@ -60,10 +60,11 @@ export const CARDS = {
   filesearch: { title: 'Search my documents', words: 'file search semantic search files index embedding embeddinggemma gemma vector folders shared reindex pdf docx documents' },
   vscode: { title: 'VS Code', words: 'vscode code-server editor debugger terminal type keystrokes commands code_run assistant' },
   devterm: { title: 'Terminal', words: 'developer terminal shell console bash command line apt install sudo gh gcloud aws docker developer power user jail' },
-  version: { title: 'Version and updates', words: 'version update updates upgrade check new release changelog kriya-one command rollback about', express: { title: 'Updates', words: 'update updates version up to date check' } },
+  version: { title: 'Version and updates', words: 'version update updates upgrade check new release changelog update now apply rollback go back previous about', express: { title: 'Updates', words: 'update updates version up to date check' } },
   logs: { title: 'Logs', words: 'logs console server log errors output debug diagnostics troubleshoot stdout stderr' },
   restart: { title: 'Restart Kriya', words: 'restart reboot start again stuck reload server' },
-  shares: { title: 'Shared folders', words: 'shared folders share mount documents read-only ro rw add folder kriya-one config add-share', express: { title: 'Shared folders', words: 'shared folders documents open edit' } },
+  shares: { title: 'Shared folders', words: 'shared folders share documents read-only ro rw add folder remove stop sharing', express: { title: 'Shared folders', words: 'shared folders documents open edit add remove' } },
+  backup: { title: 'Backup', words: 'backup back up export restore download move another computer settings skills memory instructions' },
 };
 
 // ---------------------------------------------------------------- the older Settings: its 36 cards, by category
@@ -188,13 +189,17 @@ export const SECTIONS = [
     subs: [
       { key: 'coach', title: 'Your Macs & meeting briefs', cards: ['coach', 'coach-packs'], when: (ctx, mode) => mode === 'advanced' || !!ctx.coach, near: 'glance/glance' },
     ] },
-  { id: 'updates', icon: 'download', name: 'Updates', summary: 'Is Kriya up to date?',
-    subs: [{ key: 'version', title: 'Updates', cards: ['version', 'restart'], only: 'express', near: 'system/version' }] },
-  { id: 'system', icon: 'settings', name: 'System & diagnostics', summary: 'The exact version and how to update, the server’s logs, Restart Kriya, and the shared folders’ commands.',
+  { id: 'updates', icon: 'download', name: 'Updates & backup', summary: 'Is Kriya up to date? And a backup of your assistant.',
+    subs: [
+      { key: 'version', title: 'Updates', cards: ['version', 'restart'], only: 'express', near: 'system/version' },
+      { key: 'backup', title: 'Backup', cards: ['backup'], only: 'express', near: 'system/backup' },
+    ] },
+  { id: 'system', icon: 'settings', name: 'System & diagnostics', summary: 'The exact version and updates, the server’s logs, Restart Kriya, shared folders and backup.',
     subs: [
       { key: 'version', title: 'Version', cards: ['version', 'restart'], only: 'advanced', near: 'updates/version' },
       { key: 'diagnostics', title: 'Logs & restart', cards: ['logs', 'restart'], only: 'advanced', near: 'updates/version' },
       { key: 'shares', title: 'Shared folders', cards: ['shares'], only: 'advanced', near: 'files/shares' },
+      { key: 'backup', title: 'Backup', cards: ['backup'], only: 'advanced', near: 'updates/backup' },
     ] },
 ];
 /** The order of the sections in each mode (Express: 10 at most; Advanced: 15). */

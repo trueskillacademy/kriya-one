@@ -1,17 +1,16 @@
-// Kriya One settings → System (server/oneversion.ts): the version and "Check for updates", and the folders shared
-// with the assistant. A container can't update itself or mount a folder: both cards give the exact kriya-one command
-// to run on the machine Kriya One runs on (deploy/one/install.sh, installed as kriya-one). SET2: in Express they are
-// "Updates" and "Shared folders" in plain words, with the command behind "Copy instructions" for a technical person
-// (the technical rows carry data-adv, the plain ones data-express). "Coming later" is gone (SMS codes: Login codes).
+// Kriya One settings → System: the version and updates, the folders shared with the assistant, and a backup.
+// Native-only (Workstream 4): Kriya runs on this computer, so it updates itself (W3 U1/U2: POST /api/one/update/check
+// and /apply, server/nativeupdater.ts: the release is downloaded, its SHA-256 checked, swapped in atomically, and
+// rolled back by itself if the new version doesn't start), shares folders itself (W3 C2: /api/one/shares,
+// server/oneshares.ts) and exports a backup of its settings, skills and memory (W3 O5: /api/one/backup/*,
+// server/onebackup.ts). Run from a source checkout (no Kriya Native install), it says so: there it updates with git.
+// SET2: in Express they are "Updates" and "Shared folders" in plain words (data-express); the technical rows carry
+// data-adv.
+import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { modeOf } from '../state.js';
 import { patch } from '../../kit/live.js';
-import { busy, copyBtn, h, live, msg, say } from '../ui.js';
-
-// One unit with a key (web/kit/live.js): Copy copies the command it stands next to, so a changed command replaces both.
-function cmdRow(text, name) {
-  return h('div', { class: 'row cmdrow', 'data-cmd': name, 'data-key': `cmd-${name}`, 'data-unit': '' }, h('code', { class: 'cmd' }, text), copyBtn(text));
-}
+import { busy, h, live, msg, say } from '../ui.js';
 
 /** The server's lag in the last minute and what its jobs process does, in one line. */
 function respLine(hz) {
@@ -21,52 +20,109 @@ function respLine(hz) {
   return `${hz.degraded ? 'Slow' : 'Good'}: answers within ${Math.max(1, Math.round(l.p99Ms ?? 0))} ms (worst ${Math.round(l.maxMs ?? 0)} ms, last minute) · ${jobs}${hz.stateWrite === 'failing' ? ' · saving the state is failing: it is kept in memory and retried' : ''}`;
 }
 
+const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+/** After an update or a rollback: wait for Kriya to answer again, then load the page again. */
+async function comeBack($m) {
+  const t0 = Date.now();
+  await new Promise((r) => setTimeout(r, 2000));
+  while (Date.now() - t0 < 180_000) {
+    try {
+      if ((await fetch('/healthz', { cache: 'no-store' })).ok) return location.reload();
+    } catch {
+      // still restarting
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  say($m, 'Kriya has not come back yet. Check that the computer it runs on is on, then load this page again.', 'err');
+}
+
 export function systemCard() {
   const $m = msg();
   const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
+  const express = modeOf() === 'express';
   let v = null;
+  let up = null; // GET /api/one/update/status (Kriya Native)
   let shown = ''; // what is drawn now (JSON): the same again draws nothing
-  const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const native = () => v?.selfUpdateSupported === true;
+
+  const $apply = h('button', { type: 'button', class: 'primary', name: 'apply-update', onclick: () => busy($apply, async () => {
+    const latest = up?.lastCheck?.latest ?? '';
+    if (!(await confirm({ title: `Update to Kriya One ${latest}?`, message: 'Kriya downloads the new version, checks it, and restarts with it (a few seconds). If it doesn’t start, the version you have now comes back by itself.', ok: 'Update' }))) return;
+    say($m, 'Downloading and checking the update…');
+    try {
+      const r = await api('/api/one/update/apply', {});
+      if (r.upToDate) return say($m, 'Already up to date.', 'ok');
+      say($m, 'Updated: Kriya is restarting with the new version. This page comes back by itself.', 'ok');
+      await comeBack($m);
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Update now');
+  const $applyRow = h('div', { class: 'row', 'data-key': 'apply-row' }, $apply);
+  const $rollback = h('button', { type: 'button', name: 'rollback-update', onclick: () => busy($rollback, async () => {
+    if (!(await confirm({ title: 'Go back to the previous version?', message: 'Kriya restarts with the version it had before the last update.', ok: 'Go back' }))) return;
+    try {
+      await api('/api/one/update/rollback', {});
+      say($m, 'Going back: Kriya is restarting.', 'ok');
+      await comeBack($m);
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Go back to the previous version');
 
   function result() {
-    const c = v.last;
+    // Kriya Native: the updater's last check (server/nativeupdater.ts); a source checkout: the version check's.
+    const c = native() ? up?.lastCheck : v.last;
     if (!c) return h('p', { class: 'muted small', 'data-update': 'unchecked', 'data-key': 'update-result' }, 'Not checked yet.');
     if (c.error) return h('p', { class: 'msg err', 'data-update': 'error', 'data-key': 'update-result' }, `Couldn’t check: ${c.error}`);
-    if (!c.newer) return h('p', { class: 'msg ok', 'data-update': 'current', 'data-key': 'update-result' }, modeOf() === 'express' ? `Kriya is up to date. Checked ${when(c.at)}.` : `Up to date: ${v.version} is the newest${c.latest && c.latest !== v.version ? ` (the registry has ${c.latest})` : ''}. Checked ${when(c.at)}.`);
+    const newer = native() ? c.available : c.newer;
+    const at = c.checkedAt ?? c.at;
+    if (!newer) return h('p', { class: 'msg ok', 'data-update': 'current', 'data-key': 'update-result' }, express ? `Kriya is up to date. Checked ${when(at)}.` : `Up to date: ${v.version} is the newest${c.latest && c.latest !== v.version ? ` (the release channel has ${c.latest})` : ''}. Checked ${when(at)}.`);
+    const notes = c.notesUrl ?? c.notes;
     return h('div', { 'data-update': 'newer', 'data-key': 'update-result' },
-      h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${c.latest} is available`), ` (this one is ${v.version}). Checked ${when(c.at)}.`),
-      c.changes.length ? h('pre', { class: 'changes small' }, c.changes.join('\n')) : null,
-      c.notes ? h('p', { class: 'small' }, h('a', { href: c.notes, target: '_blank', rel: 'noopener' }, 'Release notes')) : null);
+      h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${c.latest} is available`), ` (this one is ${v.version}). Checked ${when(at)}.`),
+      c.changes?.length ? h('pre', { class: 'changes small' }, c.changes.join('\n')) : null,
+      notes && /^https?:/.test(notes) ? h('p', { class: 'small' }, h('a', { href: notes, target: '_blank', rel: 'noopener' }, 'Release notes')) : null,
+      native() ? $applyRow : null);
   }
+
   // Made once (the card is drawn in place, web/kit/live.js): the button, and the row it sits in.
   const $check = h('button', { type: 'button', name: 'check-updates', onclick: () => busy($check, async () => {
     say($m, 'Checking…');
     try {
-      v = await api('/api/one/version/check', {});
+      if (native()) {
+        await api('/api/one/update/check', {});
+        up = await api('/api/one/update/status');
+      } else {
+        v = { ...(await api('/api/one/version/check', {})), health: v?.health };
+      }
       draw();
-      const c = v.last;
+      const c = native() ? up.lastCheck : v.last;
       if (c?.error) say($m, `Couldn’t check: ${c.error}`, 'err');
-      else if (c?.newer) say($m, `Kriya One ${c.latest} is available.`, 'warn');
+      else if (native() ? c?.available : c?.newer) say($m, `Kriya One ${c.latest} is available.`, 'warn');
       else say($m, 'Up to date.', 'ok');
     } catch (err) {
       say($m, err.message, 'err');
     }
-  }) }, modeOf() === 'express' ? 'Check now' : 'Check for updates');
+  }) }, express ? 'Check now' : 'Check for updates');
   const $checkRow = h('div', { class: 'row' }, $check);
+
   function draw() {
-    shown = JSON.stringify(v);
+    shown = JSON.stringify([v, up]);
+    const pending = up?.pending;
     patch($body, [
       h('dl', { class: 'kv small' },
         h('dt', {}, 'Version'), h('dd', { 'data-version': v.version }, h('b', {}, v.version)),
-        h('dt', { 'data-adv': '' }, 'Image'), h('dd', { 'data-adv': '' }, h('code', {}, v.image)),
+        h('dt', { 'data-adv': '' }, 'Runs'), h('dd', { 'data-adv': '', 'data-runtime': native() ? 'native' : 'source' }, native() ? `On this computer (${v.platform})` : 'From a source checkout'),
         // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
         v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null),
       $checkRow,
       result(),
-      h('p', { class: 'small', 'data-express': '', 'data-key': 'update-plain' }, 'Updates are installed on the computer Kriya runs on. Ask your technical person to do it, or copy the instructions for them: ', copyBtn(`Update Kriya One: run this on the computer it runs on\n${v.command}`, 'Copy instructions')),
-      h('p', { class: 'small', 'data-adv': '' }, 'Kriya One runs in a container, which can’t replace itself. To update, run this on the machine it runs on (the old version is kept: ', h('code', {}, 'kriya-one rollback'), ' goes back):'),
-      h('div', { 'data-adv': '', 'data-key': 'update-cmd' }, cmdRow(v.command, 'update')),
-      h('p', { class: 'muted small', 'data-adv': '' }, 'Only check: ', h('code', {}, v.checkCommand), '. No kriya-one command yet? Install once more from ', h('a', { href: v.portal, target: '_blank', rel: 'noopener' }, v.portal.replace(/^https?:\/\//, '')), ': it adds it.'),
+      native()
+        ? h('p', { class: 'muted small', 'data-key': 'update-how' }, express ? 'Kriya updates itself on this computer. Your chats, settings and files stay.' : 'Updates come from the Kriya One release channel: the download is checked (SHA-256) before it is swapped in, and the previous version is kept, so a failed start goes back by itself.')
+        : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
+      native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
     ]);
   }
   // At first, and when the page asks for a repaint: the version again, drawn only if something changed.
@@ -74,39 +130,75 @@ export function systemCard() {
     try {
       const r = await api('/api/one/version');
       r.health = await fetch('/healthz', { cache: 'no-store' }).then((x) => x.json(), () => null);
-      if (JSON.stringify(r) === shown) return;
+      const u = r.selfUpdateSupported ? await api('/api/one/update/status').catch(() => null) : null;
+      if (JSON.stringify([r, u]) === shown) return;
       v = r;
+      up = u;
       draw();
     } catch (err) {
       if (!v) patch($body, [h('p', { class: 'msg err' }, err.message)]);
     }
   };
   refresh();
-  return live(h('div', { class: 'card' }, h('h2', {}, modeOf() === 'express' ? 'Updates' : 'Version and updates'), $body, $m), refresh);
+  return live(h('div', { class: 'card', 'data-system': '' }, h('h2', {}, express ? 'Updates' : 'Version and updates'), $body, $m), refresh);
 }
 
 export function sharesCard() {
+  const $m = msg();
   const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
   let shown = '';
+  const $path = h('input', { type: 'text', name: 'share-path', placeholder: 'A folder on this computer, e.g. /Users/me/Documents or C:\\Users\\me\\Documents', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Folder to share' });
+  const $name = h('input', { type: 'text', name: 'share-name', placeholder: 'Name (optional)', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name for the folder' });
+  const $ro = h('input', { type: 'checkbox', name: 'share-ro' });
+  const $add = h('button', { type: 'button', class: 'primary', name: 'share-add', onclick: () => busy($add, async () => {
+    const p = $path.value.trim();
+    if (!p) return say($m, 'Type the folder’s full path first.', 'err');
+    try {
+      const r = await api('/api/one/shares', { path: p, ...($name.value.trim() ? { name: $name.value.trim() } : {}), mode: $ro.checked ? 'ro' : 'rw' });
+      $path.value = '';
+      $name.value = '';
+      $ro.checked = false;
+      say($m, `Shared “${r.share?.name ?? p}”. The assistant can open it now.`, 'ok');
+      shown = '';
+      await refresh();
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Share folder');
+  const $form = h('div', { class: 'share-add', 'data-share-form': '' },
+    h('div', { class: 'row' }, $path),
+    h('div', { class: 'row' }, $name, h('label', { class: 'small' }, $ro, ' Read-only'), $add));
+
+  const remove = (s, $btn) => busy($btn, async () => {
+    if (!(await confirm({ title: `Stop sharing “${s.name}”?`, message: 'The folder and its files stay on this computer; the assistant just can’t open it any more.', ok: 'Stop sharing' }))) return;
+    try {
+      await api(`/api/one/shares/${encodeURIComponent(s.name)}`, undefined, 'DELETE');
+      say($m, `Stopped sharing “${s.name}”.`, 'ok');
+      shown = '';
+      await refresh();
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  });
+
   // In place (web/kit/live.js), and only when the folders changed.
   const draw = (v) => {
-    const rows = v.shares.map((s) => h('li', { 'data-key': s.name, 'data-share': s.name },
-      h('code', {}, s.path), ' ', h('span', { class: `pill ${s.mode}` }, s.mode === 'ro' ? 'read-only' : 'read & write'),
-      s.host ? h('span', { class: 'muted small' }, ` ← ${s.host}`) : null));
+    const rows = v.shares.map((s) => {
+      const $rm = v.editable ? h('button', { type: 'button', class: 'small-btn', name: 'share-remove', 'data-share-remove': s.name }, 'Stop sharing') : null;
+      if ($rm) $rm.onclick = () => remove(s, $rm);
+      return h('li', { 'data-key': s.name, 'data-share': s.name },
+        h('b', {}, s.name), ' ', h('code', {}, s.host || s.path), ' ', h('span', { class: `pill ${s.mode}` }, s.mode === 'ro' ? 'read-only' : 'read & write'), ' ', $rm);
+    });
     patch($body, [
-      h('p', { class: 'muted small', 'data-adv': '' }, 'Folders on this machine the assistant sees under /shared (and ~/Kriya/shared at /shared itself).'),
-      h('p', { class: 'muted small', 'data-express': '' }, 'Folders on this computer your assistant can open: read-only, or it can also edit them.'),
+      h('p', { class: 'muted small' }, 'Folders on this computer your assistant can open: read-only, or it can also edit them. The shared folder in your Kriya data folder is always there.'),
       rows.length ? h('ul', { class: 'list shares' }, rows) : h('p', { class: 'small', 'data-share': 'none' }, 'No other folders are shared.'),
-      h('p', { class: 'small', 'data-express': '', 'data-key': 'share-plain' }, 'To add a folder, ask your technical person, or copy the instructions for them: ', copyBtn(`Share a folder with Kriya One: run this on the computer it runs on (add :ro for read-only)\n${v.addShare}`, 'Copy instructions')),
-      h('p', { class: 'small', 'data-adv': '' }, 'The container can’t mount a folder itself. To share one, run this on the machine Kriya One runs on (it restarts with the folder; your data stays). Add ', h('code', {}, ':ro'), ' for read-only:'),
-      h('div', { 'data-adv': '', 'data-key': 'share-cmd' }, cmdRow(v.addShare, 'add-share')),
-      h('p', { class: 'muted small', 'data-adv': '' }, 'To stop sharing one: ', h('code', {}, v.removeShare), '. On Windows a path like C:\\Users\\me\\Documents works as it is.'),
+      v.editable ? $form : h('p', { class: 'muted small', 'data-share': 'source' }, 'This Kriya runs from a source checkout: its folders come from UPA_FILE_ROOTS when it starts.'),
     ]);
   };
   const refresh = async () => {
     try {
-      const v = await api('/api/one/version');
-      const now = JSON.stringify([v.shares, v.addShare, v.removeShare]);
+      const v = await api('/api/one/shares');
+      const now = JSON.stringify([v.shares, v.editable]);
       if (now === shown) return;
       shown = now;
       draw(v);
@@ -115,5 +207,44 @@ export function sharesCard() {
     }
   };
   refresh();
-  return live(h('div', { class: 'card' }, h('h2', {}, 'Shared folders'), $body), refresh);
+  return live(h('div', { class: 'card', 'data-shares': '' }, h('h2', {}, 'Shared folders'), $body, $m), refresh);
+}
+
+/** W3 O5: a backup of the settings, skills, memory and instructions (never passwords, keys or sign-ins). */
+export function backupCard() {
+  const $m = msg();
+  const $export = h('button', { type: 'button', class: 'primary', name: 'backup-export', onclick: () => busy($export, async () => {
+    try {
+      const bundle = await api('/api/one/backup/export');
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const a = h('a', { href: URL.createObjectURL(blob), download: `kriya-backup-${new Date().toISOString().slice(0, 10)}.json` });
+      document.body.append(a);
+      a.click();
+      setTimeout(() => (URL.revokeObjectURL(a.href), a.remove()), 1000);
+      say($m, `Saved a backup (${bundle.entries?.length ?? 0} files).`, 'ok');
+    } catch (err) {
+      say($m, err.message, 'err');
+    }
+  }) }, 'Download a backup');
+  const $file = h('input', { type: 'file', accept: 'application/json,.json', name: 'backup-file', hidden: true });
+  const $restore = h('button', { type: 'button', name: 'backup-restore', onclick: () => $file.click() }, 'Restore from a backup…');
+  $file.onchange = () => busy($restore, async () => {
+    const f = $file.files?.[0];
+    $file.value = '';
+    if (!f) return;
+    try {
+      const bundle = JSON.parse(await f.text());
+      const dry = await api('/api/one/backup/restore', { dryRun: true, bundle });
+      if (!(await confirm({ title: 'Restore this backup?', message: `${dry.restored.length} files are put back (settings, skills, memory, instructions)${dry.skipped.length ? `; ${dry.skipped.length} are skipped` : ''}. Passwords, keys and sign-ins are never in a backup. Restart Kriya afterwards.`, ok: 'Restore' }))) return;
+      const r = await api('/api/one/backup/restore', { bundle });
+      say($m, `Restored ${r.restored.length} files. Restart Kriya to use them.`, 'ok');
+    } catch (err) {
+      say($m, err instanceof SyntaxError ? 'That file is not a Kriya backup.' : err.message, 'err');
+    }
+  });
+  return h('div', { class: 'card', 'data-backup': '' },
+    h('h2', {}, 'Backup'),
+    h('p', { class: 'muted small' }, 'A file with your assistant’s settings, skills, memory and instructions, to keep or to move to another computer. Passwords, keys and sign-ins are never in it.'),
+    h('div', { class: 'row' }, $export, $restore, $file),
+    $m);
 }
