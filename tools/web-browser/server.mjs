@@ -249,14 +249,16 @@ function readEvent(name) {
     broadcast(S, 'mark', ev);
   } catch {}
 }
-fs.watch(STATE, (_, f) => {
-  const m = /^event(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
-  if (m) readEvent(m[1] ?? 'main');
-  const snd = /^sound(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
-  const SS = snd && streams.get(snd[1] ?? 'main');
-  if (SS) broadcast(SS, 'state', { audio: audioFor(SS.name), sound: readSound(STATE, SS.name) });
-  if (f === 'downloads.jsonl') for (const S of streams.values()) sendDownloads(S);
-});
+try {
+  fs.watch(STATE, (_, f) => {
+    const m = /^event(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
+    if (m) readEvent(m[1] ?? 'main');
+    const snd = /^sound(?:-([a-z0-9][a-z0-9_-]*))?\.json$/.exec(f ?? '');
+    const SS = snd && streams.get(snd[1] ?? 'main');
+    if (SS) broadcast(SS, 'state', { audio: audioFor(SS.name), sound: readSound(STATE, SS.name) });
+    if (f === 'downloads.jsonl') for (const S of streams.values()) sendDownloads(S);
+  }).on('error', () => {});
+} catch {}
 
 // Downloads: the chip shows the count, the last file and what is in progress.
 const downloads = new Downloads();

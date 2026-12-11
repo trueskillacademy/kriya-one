@@ -2,12 +2,14 @@
 // Wayland) through that machine's Kriya Host. The verbs are in lib/desktop.mjs; this file registers them. Results are
 // one short line; screen text is untrusted; send / pay / delete / install need an approved approval.
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Desktop, DesktopError, ANSWERS } from './lib/desktop.mjs';
 
-const SDK = process.env.UPA_NODE_MODULES || new URL('../../node_modules', import.meta.url).pathname;
-const { McpServer } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/mcp.js`);
-const { StdioServerTransport } = await import(`${SDK}/@modelcontextprotocol/sdk/dist/esm/server/stdio.js`);
-const { z } = await import(`${SDK}/zod/index.js`).catch(() => import(`${SDK}/zod/lib/index.mjs`));
+const SDK = process.env.UPA_NODE_MODULES || path.resolve(import.meta.dirname, '../../node_modules');
+const sdkImport = (rel) => import(pathToFileURL(path.join(SDK, rel)).href);
+const { McpServer } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/mcp.js');
+const { StdioServerTransport } = await sdkImport('@modelcontextprotocol/sdk/dist/esm/server/stdio.js');
+const { z } = await sdkImport('zod/index.js').catch(() => sdkImport('zod/lib/index.mjs'));
 
 async function upa(verb, args) {
   if (!process.env.UPA_API || !process.env.UPA_TOKEN) throw new Error('not running inside upa (UPA_API/UPA_TOKEN missing)');

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import * as health from './health.ts';
 import * as lag from './lag.ts';
 
 // The server's side of its jobs process (0.4.14, docs/RESPONSIVE.md; jobsworker.ts is the process). The founder's
@@ -85,6 +86,12 @@ function start(): ChildProcess {
       return;
     }
     if (m?.ev) {
+      if (m.ev === 'request_report') {
+        // L8: Cross-OS diagnostic report written via process.report.writeReport() (works on Windows/macOS/Linux).
+        const rep = health.writeStallReport({ reason: 'jobs watchdog stall', stallMs: Number(m.ms) || 0 });
+        if (rep.ok) console.error(`kriya: wrote stall diagnostic report to ${rep.file}`);
+        return;
+      }
       if (m.ev === 'stall') {
         lastStall = { at: Date.now(), ms: m.ms, report: !!m.report };
         lag.noteStall(m.ms);

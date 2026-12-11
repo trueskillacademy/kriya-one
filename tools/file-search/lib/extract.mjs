@@ -1,9 +1,11 @@
 // File search (tools/file-search): which files it reads and how it turns each into plain text. Text, markdown,
-// code, csv, json and html (tags stripped) directly; PDF through `pdftotext` (poppler-utils) when it is installed;
-// docx from its word/document.xml (through `unzip`). Everything else, and binaries, are skipped.
+// code, csv, json and html (tags stripped) directly; PDF through `pdftotext` (poppler-utils) when available with a
+// pure-Node PDF stream fallback (T7); docx via built-in `node:zlib` ZIP XML extraction (zero external `unzip` needed).
+// Everything else, and binaries, are skipped.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 export const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -27,7 +29,7 @@ export const SEARCH_KINDS = ['text', 'markdown', 'code', 'csv', 'json', 'html', 
 
 const run = (cmd, args, max = 32 * 1024 * 1024) =>
   new Promise((resolve, reject) =>
-    execFile(cmd, args, { maxBuffer: max, timeout: 60_000, encoding: 'utf8' }, (e, out) => (e ? reject(e) : resolve(out))),
+    execFile(cmd, args, { maxBuffer: max, timeout: 60_000, encoding: 'utf8', windowsHide: true }, (e, out) => (e ? reject(e) : resolve(out))),
   );
 
 let pdftotext = null;
@@ -61,15 +63,240 @@ export function docxText(xml) {
     .trim();
 }
 
+/**
+ * T7: Pure-Node ZIP entry reader using built-in `node:zlib` (no external `unzip` binary required).
+ * Reads the Central Directory (EOCD) to handle both stored (0) and deflated (8) entries, including
+ * entries written with data descriptors (GP flag bit 3).
+ */
+export function readZipEntry(buf, entryName) {
+  const want = entryName.replace(/\\/g, '/');
+  // Locate End of Central Directory signature 0x06054b50 from the tail (max comment 65535 + 22 bytes).
+  const minOffset = Math.max(0, buf.length - 65557);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return null;
+  const cdSize = buf.readUInt32LE(eocd + 12);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  let p = cdOffset;
+  const cdEnd = Math.min(buf.length, cdOffset + cdSize);
+
+  while (p + 46 <= cdEnd) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localHeaderOffset = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8').replace(/\\/g, '/');
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name !== want) continue;
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) return null;
+    const lhNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const lhExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buf.length) return null;
+    const slice = buf.subarray(dataStart, dataEnd);
+    if (method === 0) return slice;
+    if (method === 8) return zlib.inflateRawSync(slice);
+    return null;
+  }
+  return null;
+}
+
+/** T7: Pure-Node DOCX text extraction via `readZipEntry` + `docxText` (works on Windows, macOS, and Linux). */
+export function extractDocxPureNode(buf) {
+  const xmlBuf = readZipEntry(buf, 'word/document.xml');
+  if (!xmlBuf) return null;
+  return docxText(xmlBuf.toString('utf8'));
+}
+
+/** Decode PDF literal string escapes (\n, \r, \t, \(, \), \\, octal \ddd). */
+function decodePdfLiteral(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const next = s[++i];
+    if (next === undefined) break;
+    if (next === 'n') out += '\n';
+    else if (next === 'r') out += '\r';
+    else if (next === 't') out += '\t';
+    else if (next === 'b') out += '\b';
+    else if (next === 'f') out += '\f';
+    else if (next === '(' || next === ')' || next === '\\') out += next;
+    else if (next === '\r' || next === '\n') {
+      if (next === '\r' && s[i + 1] === '\n') i++;
+    } else if (/[0-7]/.test(next)) {
+      let oct = next;
+      if (/[0-7]/.test(s[i + 1] ?? '')) oct += s[++i];
+      if (/[0-7]/.test(s[i + 1] ?? '')) oct += s[++i];
+      out += String.fromCharCode(parseInt(oct, 8));
+    } else {
+      out += next;
+    }
+  }
+  return out;
+}
+
+function decodePdfHex(hex) {
+  const clean = hex.replace(/\s+/g, '');
+  const padded = clean.length % 2 === 1 ? `${clean}0` : clean;
+  const bytes = Buffer.from(padded, 'hex');
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    // UTF-16BE BOM
+    let out = '';
+    for (let i = 2; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes.readUInt16BE(i));
+    return out;
+  }
+  return bytes.toString('latin1');
+}
+
+/** Extract text from PDF content-stream BT..ET blocks (`(...) Tj`, `[...] TJ`, `<...> Tj`, `'`, `"`). */
+function extractTextFromPdfContent(content) {
+  const chunks = [];
+  const btRe = /BT\b([\s\S]*?)\bET/g;
+  let m;
+  while ((m = btRe.exec(content)) !== null) {
+    const block = m[1];
+    const parts = [];
+    let i = 0;
+    while (i < block.length) {
+      const c = block[i];
+      if (c === '(') {
+        let depth = 1;
+        let raw = '';
+        i++;
+        while (i < block.length && depth > 0) {
+          const ch = block[i];
+          if (ch === '\\') {
+            raw += ch + (block[i + 1] ?? '');
+            i += 2;
+            continue;
+          }
+          if (ch === '(') depth++;
+          else if (ch === ')') {
+            depth--;
+            if (depth === 0) {
+              i++;
+              break;
+            }
+          }
+          raw += ch;
+          i++;
+        }
+        parts.push(decodePdfLiteral(raw));
+        continue;
+      }
+      if (c === '<' && block[i + 1] !== '<') {
+        const end = block.indexOf('>', i + 1);
+        if (end > i) {
+          parts.push(decodePdfHex(block.slice(i + 1, end)));
+          i = end + 1;
+          continue;
+        }
+      }
+      if (block.startsWith('T*', i) || block.startsWith('Td', i) || block.startsWith('TD', i)) {
+        if (parts.length && !parts[parts.length - 1].endsWith('\n')) parts.push(' ');
+        i += 2;
+        continue;
+      }
+      i++;
+    }
+    const line = parts.join('').replace(/[ \t]+/g, ' ').trim();
+    if (line) chunks.push(line);
+  }
+  return chunks.join('\n');
+}
+
+/**
+ * T7: Pure-Node PDF stream text extraction fallback (zero external `pdftotext` dependency).
+ * Inflates `/FlateDecode` streams with built-in `node:zlib` and extracts text from `BT ... ET` blocks.
+ */
+export function extractPdfPureNode(buf) {
+  if (!buf || !buf.length) return null;
+  const latin = buf.toString('latin1');
+  if (!latin.includes('%PDF')) return null;
+
+  const texts = [];
+  const streamRe = /stream\r?\n/g;
+  let match;
+  while ((match = streamRe.exec(latin)) !== null) {
+    const start = match.index + match[0].length;
+    const endIdx = latin.indexOf('endstream', start);
+    if (endIdx < 0) break;
+    const dictStart = Math.max(0, match.index - 512);
+    const dict = latin.slice(dictStart, match.index);
+    let rawStream = buf.subarray(start, endIdx);
+    // Trim trailing CR/LF before endstream
+    while (rawStream.length > 0 && (rawStream[rawStream.length - 1] === 0x0a || rawStream[rawStream.length - 1] === 0x0d)) {
+      rawStream = rawStream.subarray(0, rawStream.length - 1);
+    }
+
+    let decoded = null;
+    if (/\/FlateDecode\b/.test(dict)) {
+      try {
+        decoded = zlib.inflateSync(rawStream).toString('latin1');
+      } catch {
+        try {
+          decoded = zlib.inflateRawSync(rawStream).toString('latin1');
+        } catch {
+          decoded = null;
+        }
+      }
+    } else if (!/\/DCTDecode|\/JPXDecode|\/CCITTFaxDecode/.test(dict)) {
+      decoded = rawStream.toString('latin1');
+    }
+    if (decoded && decoded.includes('BT')) {
+      const t = extractTextFromPdfContent(decoded);
+      if (t) texts.push(t);
+    }
+    streamRe.lastIndex = endIdx + 9;
+  }
+
+  // Fallback for uncompressed inline BT..ET blocks outside stream markers (minimal test PDFs)
+  if (!texts.length && latin.includes('BT')) {
+    const t = extractTextFromPdfContent(latin);
+    if (t) texts.push(t);
+  }
+  const joined = texts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return joined || null;
+}
+
 const looksBinary = (buf) => buf.subarray(0, 8192).includes(0);
 
-/** The text of a file of a known kind; null when it can't be read (a binary, no pdftotext). */
-export async function extract(file, kind) {
+/** The text of a file of a known kind; null when it can't be read (a binary, unreadable PDF). */
+export async function extract(file, kind, opts = {}) {
   if (kind === 'pdf') {
-    if (!(await hasPdftotext())) return null;
-    return (await run('pdftotext', ['-q', '-enc', 'UTF-8', file, '-'])).replace(/\f/g, '\n').trim();
+    const tryPdftotext = opts.usePdftotext !== false && (await hasPdftotext());
+    if (tryPdftotext) {
+      try {
+        return (await run('pdftotext', ['-q', '-enc', 'UTF-8', file, '-'])).replace(/\f/g, '\n').trim();
+      } catch {}
+    }
+    const buf = await fs.promises.readFile(file);
+    return extractPdfPureNode(buf);
   }
-  if (kind === 'docx') return docxText(await run('unzip', ['-p', file, 'word/document.xml']));
+  if (kind === 'docx') {
+    const buf = await fs.promises.readFile(file);
+    const pure = extractDocxPureNode(buf);
+    if (pure !== null) return pure;
+    try {
+      return docxText(await run('unzip', ['-p', file, 'word/document.xml']));
+    } catch {
+      return null;
+    }
+  }
   const buf = await fs.promises.readFile(file);
   if (looksBinary(buf)) return null;
   const text = buf.toString('utf8');

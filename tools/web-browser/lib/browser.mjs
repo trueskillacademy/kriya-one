@@ -47,7 +47,7 @@ export function chromePath(env = process.env, platform = process.platform, exist
       const dirs = entries.filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
       for (const d of dirs) for (const s of ['chrome-win64\\chrome.exe', 'chrome-win\\chrome.exe']) cands.push(pm.join(root, d, s));
     }
-    // System Chrome and Microsoft Edge (Chromium) on Windows (real DirectX/ANGLE GPU support)
+    // System Chrome, Microsoft Edge, and Brave (Chromium) on Windows (real DirectX/ANGLE GPU support)
     cands.push(
       pm.join(progFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
       pm.join(progFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
@@ -55,6 +55,9 @@ export function chromePath(env = process.env, platform = process.platform, exist
       pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
       pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
       ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
+      pm.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      pm.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
     );
     return cands.find((f) => f && exists(f)) ?? null;
   }
@@ -99,10 +102,21 @@ export function chromePath(env = process.env, platform = process.platform, exist
         '/opt/homebrew/bin/chromium',
       );
     } else {
-      cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
+      cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/snap/bin/chromium');
     }
   }
   return cands.find((f) => f && exists(f)) ?? null;
+}
+
+/** Helpful guidance when no Chromium-compatible browser is installed (including Safari-only Macs, T6). */
+export function browserMissingHint(platform = process.platform) {
+  if (platform === 'darwin') {
+    return 'no Chromium-based browser found on macOS (Safari does not support CDP). Install Google Chrome, Brave, or Microsoft Edge, or run `npx playwright-core install chromium`.';
+  }
+  if (platform === 'win32') {
+    return 'no Chromium-based browser found on Windows. Install Google Chrome, Microsoft Edge, or Brave, or run `npx playwright-core install chromium`.';
+  }
+  return 'no Chromium found (set CHROMIUM_PATH, install Chromium/Chrome/Edge/Brave, or run `npx playwright-core install chromium`).';
 }
 
 // ---------------------------------------------------------------- CDP client (Node's built-in WebSocket)
@@ -194,12 +208,22 @@ export function engineState() {
 /** The guard (lib/guard.mjs) for the running browser: started if it isn't alive. */
 export async function ensureGuard(fresh = false) {
   const pidFile = path.join(STATE, 'guard.pid');
-  // Alive, and really the guard (the state outlives container restarts, and pids are reused).
-  try { if (fs.readFileSync(`/proc/${Number(fs.readFileSync(pidFile, 'utf8'))}/cmdline`, 'utf8').includes('guard.mjs')) return; } catch {}
+  // Alive, and really the guard (on Linux check /proc/cmdline; on macOS/Windows verify PID liveness with signal 0).
+  try {
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    if (Number.isInteger(pid) && pid > 0) {
+      if (process.platform === 'linux') {
+        if (fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('guard.mjs')) return;
+      } else {
+        process.kill(pid, 0);
+        return;
+      }
+    }
+  } catch {}
   if (!engineState()) return;
   fs.rmSync(pidFile, { force: true });
   const log = fs.openSync(path.join(STATE, 'guard.log'), 'a');
-  const p = spawn(process.execPath, [path.join(TOOL_DIR, 'lib', 'guard.mjs')], { detached: true, stdio: ['ignore', log, log], env: { ...process.env, WEB_BROWSER_STATE: STATE, GUARD_FRESH: fresh ? '1' : '' } });
+  const p = spawn(process.execPath, [path.join(TOOL_DIR, 'lib', 'guard.mjs')], { detached: true, stdio: ['ignore', log, log], env: { ...process.env, WEB_BROWSER_STATE: STATE, GUARD_FRESH: fresh ? '1' : '' }, windowsHide: true });
   p.unref();
   fs.closeSync(log);
   for (let i = 0; i < 50 && !fs.existsSync(pidFile) && p.exitCode === null; i++) await sleep(100);
@@ -224,7 +248,7 @@ export function ensureBrowser() {
   starting ??= (async () => {
     if (await running()) return void (await ensureGuard());
     const exe = chromePath();
-    if (!exe) throw new Error('no Chromium found (set CHROMIUM_PATH)');
+    if (!exe) throw new Error(browserMissingHint());
     let fd = null;
     for (let i = 0; i < 100 && fd === null; i++) {
       try { fd = fs.openSync(LOCK, 'wx'); } catch {
@@ -286,7 +310,7 @@ async function launch(exe, { display, gpu, reason }, settings) {
   const opts = { state: STATE, run: place.isolated ? undefined : place.run, exe, display, displayEnv, gpu, gpuMemMb, userAgent: id.userAgent, viewport: VIEWPORT, pulse };
   const [cmd, args] = brokerCommand(opts, place);
   const log = fs.openSync(path.join(STATE, 'browserd.log'), 'a');
-  const p = spawn(cmd, args, { detached: true, stdio: ['ignore', log, log], env: { ...process.env } });
+  const p = spawn(cmd, args, { detached: true, stdio: ['ignore', log, log], env: { ...process.env }, windowsHide: true });
   p.unref();
   fs.closeSync(log);
   fs.writeFileSync(ENGINE, JSON.stringify({ display, gpu, reason, gpuMemMb, identity: id, pid: p.pid, isolated: place.isolated, isolation: place.reason, at: Date.now() }));

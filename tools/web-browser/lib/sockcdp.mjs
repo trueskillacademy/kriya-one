@@ -32,23 +32,56 @@ export function userUid(name = BROWSER_USER, passwd = '/etc/passwd') {
   return null;
 }
 
-/** How the browser runs for this state folder: { isolated, uid, run, socket, reason }.
- *  Isolated when the user exists and the profile is its own (the entrypoint moved it over: docker/entrypoint). */
-export function placement(state, env = process.env) {
+/** How the browser runs for this state folder: { isolated, uid, run, transport, socket, endpointFile?, reason }.
+ *  - Windows (or WEB_BROWSER_TRANSPORT=tcp): loopback TCP 127.0.0.1:<port> authenticated by a per-boot token in
+ *    `browserd.endpoint.json` (T2: never fails on POSIX Unix domain socket paths on Windows).
+ *  - POSIX native: Unix domain socket in `<state>/browserd/browserd.sock` with 0600 permissions.
+ *  - Container isolated: Unix domain socket in /var/lib/kriya-browser owned by `kriya-browser`. */
+export function placement(state, env = process.env, platform = process.platform) {
+  const pm = platform === 'win32' ? path.win32 : path;
+  const useTcp = platform === 'win32' || env.WEB_BROWSER_TRANSPORT === 'tcp';
+  if (useTcp) {
+    const run = env.WEB_BROWSER_RUN || pm.join(state, 'browserd');
+    const endpointFile = pm.join(run, 'browserd.endpoint.json');
+    return {
+      isolated: false,
+      uid: null,
+      run,
+      transport: 'tcp',
+      socket: endpointFile,
+      endpointFile,
+      reason: platform === 'win32' ? 'windows native runtime: loopback TCP + token' : 'loopback TCP + token transport',
+    };
+  }
   if (env.KRIYA_RUNTIME === 'native') {
     const run = env.WEB_BROWSER_RUN || path.join(state, 'browserd');
-    return { isolated: false, uid: null, run, socket: path.join(run, 'browserd.sock'), reason: 'native runtime: Chromium runs as this user' };
+    return { isolated: false, uid: null, run, transport: 'unix', socket: path.join(run, 'browserd.sock'), reason: 'native runtime: Chromium runs as this user' };
   }
   const uid = env.WEB_BROWSER_USER_UID != null ? Number(env.WEB_BROWSER_USER_UID) : userUid(env.WEB_BROWSER_USER || BROWSER_USER);
   let owner = null;
   try { owner = fs.statSync(path.join(state, 'profile')).uid; } catch {}
-  const isolated = uid != null && env.WEB_BROWSER_ISOLATE !== '0' && owner === uid && owner !== process.getuid?.();
+  const myUid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const isolated = uid != null && env.WEB_BROWSER_ISOLATE !== '0' && owner === uid && owner !== myUid;
   const run = env.WEB_BROWSER_RUN || (isolated ? ISOLATED_RUN : path.join(state, 'browserd'));
   const reason = isolated ? `Chromium runs as ${env.WEB_BROWSER_USER || BROWSER_USER}`
     : uid == null ? `no ${BROWSER_USER} user here: Chromium runs as this user`
       : env.WEB_BROWSER_ISOLATE === '0' ? 'isolation off (WEB_BROWSER_ISOLATE=0)'
         : owner == null ? 'no profile yet' : `the profile still belongs to uid ${owner} (not moved to ${BROWSER_USER}: this data folder may not keep file owners)`;
-  return { isolated, uid, run, socket: path.join(run, 'browserd.sock'), reason };
+  return { isolated, uid, run, transport: 'unix', socket: path.join(run, 'browserd.sock'), reason };
+}
+
+/** Resolve a socket path, `.endpoint.json` file, or `{ host, port, token }` descriptor into a net.connect target + optional auth token. */
+export function resolveEndpoint(socket) {
+  if (socket && typeof socket === 'object' && typeof socket.port === 'number') {
+    return { connectOpts: { host: socket.host || '127.0.0.1', port: socket.port }, token: socket.token || null };
+  }
+  const s = String(socket || '');
+  if (s.endsWith('.endpoint.json')) {
+    const raw = JSON.parse(fs.readFileSync(s, 'utf8'));
+    if (!raw || typeof raw.port !== 'number' || !raw.token) throw Object.assign(new Error('browser not running'), { code: 'ENOENT' });
+    return { connectOpts: { host: raw.host || '127.0.0.1', port: raw.port }, token: String(raw.token) };
+  }
+  return { connectOpts: s, token: null };
 }
 
 /** Split a byte stream into NUL-terminated frames. */
@@ -66,10 +99,16 @@ export function framer(onFrame) {
 }
 export const frame = (v) => Buffer.from(`${typeof v === 'string' ? v : JSON.stringify(v)}\0`);
 
-/** One request to the broker's JSON endpoints. */
+/** One request to the broker's JSON endpoints (Unix domain socket on POSIX, loopback TCP + token on Windows). */
 export function jsonRequest(socket, p, timeout = 3000) {
   return new Promise((resolve, reject) => {
-    const s = net.connect(socket);
+    let ep;
+    try {
+      ep = resolveEndpoint(socket);
+    } catch {
+      return reject(new Error('browser not running'));
+    }
+    const s = net.connect(ep.connectOpts);
     let done = false;
     const end = (fn, v) => { if (done) return; done = true; clearTimeout(t); s.destroy(); fn(v); };
     const t = setTimeout(() => end(reject, new Error(`browser ${p}: timed out`)), timeout);
@@ -80,7 +119,7 @@ export function jsonRequest(socket, p, timeout = 3000) {
       try { m = JSON.parse(f); } catch { return end(reject, new Error('browser: bad answer')); }
       m.error ? end(reject, new Error(m.error)) : end(resolve, m.ok);
     }));
-    s.on('connect', () => s.write(frame({ json: p })));
+    s.on('connect', () => s.write(frame({ json: p, ...(ep.token ? { token: ep.token } : {}) })));
   });
 }
 
@@ -89,14 +128,23 @@ export function jsonRequest(socket, p, timeout = 3000) {
 export function connectUrl(socket, url) {
   const rest = String(url).slice(SCHEME.length);
   const hello = rest === 'browser' || rest.startsWith('browser/') ? { connect: 'browser' } : { connect: 'page', targetId: decodeURIComponent(rest.replace(/^page\//, '')) };
-  const s = net.connect(socket);
   const ws = { readyState: 0, onopen: null, onmessage: null, onclose: null, onerror: null };
   let open = false, closed = false;
   const fire = (k, v) => { try { ws[k]?.(v); } catch (e) { queueMicrotask(() => { throw e; }); } };
+  let ep;
+  try {
+    ep = resolveEndpoint(socket);
+  } catch {
+    ws.send = () => {};
+    ws.close = () => { closed = true; ws.readyState = 3; };
+    queueMicrotask(() => { fire('onerror', new Error('CDP connect failed')); closed = true; ws.readyState = 3; fire('onclose', {}); });
+    return ws;
+  }
+  const s = net.connect(ep.connectOpts);
   const shut = () => { if (closed) return; closed = true; ws.readyState = 3; fire('onclose', {}); };
   ws.send = (data) => { if (open && !closed) s.write(frame(String(data))); };
   ws.close = () => { s.end(); s.destroy(); shut(); };
-  s.on('connect', () => s.write(frame(hello)));
+  s.on('connect', () => s.write(frame({ ...hello, ...(ep.token ? { token: ep.token } : {}) })));
   s.on('error', () => { if (!open) fire('onerror', new Error('CDP connect failed')); shut(); });
   s.on('close', shut);
   s.on('data', framer((f) => {

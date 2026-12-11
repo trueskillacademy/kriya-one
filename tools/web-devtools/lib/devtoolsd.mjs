@@ -18,6 +18,46 @@ export const ISOLATED_ROOT = '/var/lib/kriya-devtools';
 export const HEADLESS_SHELL = '/usr/local/bin/chromium-headless-shell';
 const KEEP_FILES_MS = 24 * 3600_000;
 
+/** Cross-OS user tag (never calls process.getuid() unguarded on Windows). */
+export function uidTag(getuid = process.getuid) {
+  return typeof getuid === 'function' ? String(getuid()) : 'native';
+}
+
+/** Resolve the native state/temp directory for web-devtools (prefers <instDir>/devtools-tmp, else os.tmpdir()). */
+export function nativeStateRoot(env = process.env, platform = process.platform, getuid = process.getuid) {
+  if (env.WEB_DEVTOOLS_STATE?.trim()) return env.WEB_DEVTOOLS_STATE.trim();
+  const pm = platform === 'win32' ? path.win32 : path;
+  if (env.KRIYA_RUNTIME === 'native') {
+    const agentRoot = env.KRIYA_AGENT_ROOT || env.UPA_HOME;
+    if (agentRoot?.trim()) {
+      return pm.join(pm.dirname(agentRoot.trim()), 'devtools-tmp');
+    }
+  }
+  return pm.join(os.tmpdir(), `kriya-devtools-${uidTag(getuid)}`);
+}
+
+/** Helpful OS-specific guidance when no Chrome/Edge/Brave/Chromium/Playwright binary is installed (T1/T6). */
+export function missingBrowserGuidance(platform = process.platform, env = process.env) {
+  const pwCmd = env.KRIYA_RUNTIME === 'native'
+    ? 'npx playwright-core install chromium-headless-shell'
+    : 'npx playwright install chromium-headless-shell';
+  if (platform === 'darwin') {
+    return (
+      `No Chromium-based browser found on macOS (Safari does not support Chrome DevTools Protocol). ` +
+      `Install Google Chrome, Brave, or Microsoft Edge, or download Playwright's lightweight headless shell on demand with: ${pwCmd}`
+    );
+  }
+  if (platform === 'win32') {
+    return (
+      `No Chromium-based browser found on Windows. ` +
+      `Install Google Chrome, Microsoft Edge, or Brave, or run: ${pwCmd}`
+    );
+  }
+  return (
+    `No Chromium-based browser found (set WEB_DEVTOOLS_CHROMIUM or CHROMIUM_PATH, install Chromium/Chrome/Brave/Edge, or run: ${pwCmd})`
+  );
+}
+
 /** A root-owned file nobody else can change, in root-owned folders (strict: no program of the caller's choice). */
 function trusted(exe) {
   try {
@@ -78,6 +118,9 @@ function nativeChromiumCandidates(env = process.env, platform = process.platform
       pm.join(progFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
       pm.join(progFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
       ...(localAppData ? [pm.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe')] : []),
+      pm.join(progFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      pm.join(progFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      ...(localAppData ? [pm.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
     );
     return cands;
   }
@@ -133,7 +176,7 @@ function nativeChromiumCandidates(env = process.env, platform = process.platform
       '/opt/homebrew/bin/chromium',
     );
   } else {
-    cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/snap/bin/chromium');
+    cands.push('/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/microsoft-edge', '/usr/bin/brave-browser', '/snap/bin/chromium');
   }
   return cands;
 }
@@ -162,9 +205,10 @@ function main() {
   };
   const key = String(process.argv[2] || '');
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(key)) die('a session key ([a-z0-9-]) is the one argument');
-  const strict = process.env.WEB_DEVTOOLS_STRICT === '1';
-  const myUid = typeof process.getuid === 'function' ? process.getuid() : 'win';
-  const root = strict ? ISOLATED_ROOT : process.env.WEB_DEVTOOLS_STATE || path.join(os.tmpdir(), `kriya-devtools-${myUid}`);
+  const strict = process.env.KRIYA_RUNTIME !== 'native' && process.env.WEB_DEVTOOLS_STRICT === '1';
+  const hasUid = typeof process.getuid === 'function';
+  const myUid = hasUid ? process.getuid() : null;
+  const root = strict ? ISOLATED_ROOT : nativeStateRoot(process.env, process.platform);
   if (strict) {
     let st;
     try {
@@ -172,31 +216,34 @@ function main() {
     } catch {
       die(`no ${root} (the image makes it)`);
     }
-    if (st.uid !== myUid) die(`${root} is not this user's`);
+    if (hasUid && st.uid !== myUid) die(`${root} is not this user's`);
   } else fs.mkdirSync(root, { recursive: true, mode: 0o711 });
   const dir = path.join(root, `s-${key}`);
   try {
     fs.mkdirSync(dir, { mode: 0o711 });
   } catch (e) {
-    if (e.code !== 'EEXIST' || (typeof process.getuid === 'function' && fs.lstatSync(dir).uid !== process.getuid()) || !fs.lstatSync(dir).isDirectory()) die(`can't make ${dir}: ${e.message}`);
+    if (e.code !== 'EEXIST' || (hasUid && fs.lstatSync(dir).uid !== myUid) || !fs.lstatSync(dir).isDirectory()) die(`can't make ${dir}: ${e.message}`);
   }
   const home = path.join(dir, 'home'), tmp = path.join(dir, 'tmp'), files = path.join(dir, 'files');
   for (const [d, m] of [[home, 0o700], [tmp, 0o700], [files, 0o755]]) {
     fs.mkdirSync(d, { recursive: true });
-    fs.chmodSync(d, m);
+    try { fs.chmodSync(d, m); } catch {}
   }
   // Playwright's headless shell (in the image beside Chromium): full Chromium's process-singleton needs a new unix
   // socket, which the jail's seccomp filter refuses; the shell has none and renders and traces the same.
   const exe = findChromium(strict, process.env);
-  if (!exe) die(`no Chromium${strict ? ' (a root-owned one)' : ''} found (set WEB_DEVTOOLS_CHROMIUM, CHROMIUM_PATH, or install Playwright chromium)`);
+  if (!exe) die(strict ? 'no Chromium (a root-owned one) found' : missingBrowserGuidance(process.platform, process.env));
   const entry = serverEntry();
   if (!entry) die('chrome-devtools-mcp is not installed (npm ci)');
   void sweep(root);
-  process.umask(0o022);
+  if (process.platform !== 'win32') {
+    try { process.umask(0o022); } catch {}
+  }
   const child = spawn(process.execPath, serverArgs({ entry, exe, workspace: files }), {
     stdio: 'inherit',
     cwd: files,
     env: serverEnv({ home, tmp, base: process.env }),
+    windowsHide: true,
   });
   const done = (code) => {
     // The throwaway profile goes with the browser (--isolated); what's left of tmp and home goes now, files stay a day.
@@ -208,4 +255,14 @@ function main() {
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => child.kill(s));
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(process.argv[1]);
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+};
+if (isMain()) main();
