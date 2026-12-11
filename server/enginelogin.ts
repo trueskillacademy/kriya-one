@@ -51,12 +51,19 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // ---------------------------------------------------------------- where each CLI keeps its sign-in
 
-const home = () => process.env.HOME || os.homedir();
+const home = () => (process.platform === 'win32' ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || os.homedir();
 const codexHome = () => config.codexAuthDir;
+const loginPath = () => cli.searchPath().join(path.delimiter);
+
+/** Resolved full binary path for a built-in engine CLI (falls back to configured binary name/path). */
+export const resolveEngineBin = (e: 'claude' | 'codex' | 'agy'): string =>
+  cli.resolveBin(e) ?? (e === 'claude' ? config.claudeBin : e === 'codex' ? config.codexBin : config.agyBin);
+
 const sessionEnv = (): Record<string, string> => ({
   ...scrubbedEnv(),
+  PATH: loginPath(),
   HOME: home(),
-  BROWSER: '/bin/false',
+  BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
   AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
   ...(codexHome() !== path.join(home(), '.codex') ? { CODEX_HOME: codexHome() } : {}),
   ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
@@ -82,10 +89,18 @@ export function available(e: EngineId, arch = process.arch): { ok: boolean; why?
 // ---------------------------------------------------------------- tmux and processes as the session user
 
 function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<{ code: number; out: string }> {
-  const c = asSessionUser(file, args, { ...sessionEnv(), ...(opts.env ?? {}) });
+  const resolved = (cli.CLIS as readonly string[]).includes(file) ? (cli.resolveBin(file as cli.CliId) ?? file) : file;
+  const c = asSessionUser(resolved, args, { ...sessionEnv(), ...(opts.env ?? {}) });
   return new Promise((resolve) => {
-    const p = execFile(c.file, c.args, { env: c.env, timeout: opts.timeoutMs ?? 15_000, cwd: paths.master, maxBuffer: 1 << 20 }, (err, stdout, stderr) =>
-      resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0, out: String(stdout ?? '') + String(stderr ?? '') }),
+    const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(c.file);
+    const execTarget = isWinCmd ? process.env.ComSpec || 'cmd.exe' : c.file;
+    const execArgs = isWinCmd ? ['/d', '/s', '/c', claudeLogin.quoteWinCmd(c.file, c.args)] : c.args;
+    const p = execFile(
+      execTarget,
+      execArgs,
+      { env: c.env, timeout: opts.timeoutMs ?? 15_000, cwd: paths.master, maxBuffer: 1 << 20, ...(isWinCmd ? { windowsVerbatimArguments: true } : {}) },
+      (err, stdout, stderr) =>
+        resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0, out: String(stdout ?? '') + String(stderr ?? '') }),
     );
     if (opts.stdin !== undefined) p.stdin!.end(opts.stdin);
     else p.stdin?.end();
@@ -103,6 +118,16 @@ async function newSession(s: string, cmd: string, w = 200) {
   if (r.code !== 0) throw new EngineError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
 }
 const tail = (screen: string, n = 20) => screen.trimEnd().split('\n').slice(-n).join('\n');
+const codexProc = new claudeLogin.DirectLoginProc();
+const agyProc = new claudeLogin.DirectLoginProc();
+
+/** Build the shell command for tmux-backed Codex sign-in with resolved binary and exported enriched PATH. */
+export const buildCodexStartCmd = (bin = resolveEngineBin('codex'), pathEnv = loginPath()) =>
+  `export PATH=${q(pathEnv)}; ${q(bin)} login --device-auth; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
+
+/** Build the shell command for tmux-backed Antigravity sign-in with resolved binary and exported enriched PATH. */
+export const buildAgyStartCmd = (bin = resolveEngineBin('agy'), pathEnv = loginPath()) =>
+  `export PATH=${q(pathEnv)}; HOME=${q(config.agyHome)} ${q(bin)}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
 
 // ---------------------------------------------------------------- Codex
 
@@ -116,14 +141,25 @@ export function readCodex(screen: string, signedIn: boolean, isLive: boolean): F
 }
 
 async function codexPoll(): Promise<Flow> {
-  const l = await live(CODEX_SESSION);
-  const f = readCodex(l ? await capture(CODEX_SESSION) : '', codexSignedIn(), l);
-  if (f.signedIn && l) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+  const direct = codexProc.isLive() || claudeLogin.useDirectSpawn();
+  const l = direct ? codexProc.isLive() : await live(CODEX_SESSION);
+  const f = readCodex(l ? (direct ? codexProc.screen(60) : await capture(CODEX_SESSION)) : '', codexSignedIn(), l);
+  if (f.signedIn && l) {
+    if (direct) codexProc.kill();
+    else await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+  }
   return f;
 }
 
 async function codexStart(): Promise<Flow> {
-  await newSession(CODEX_SESSION, `${q(config.codexBin)} login --device-auth; echo; echo "[sign-in finished: exit $?]"; sleep 600`);
+  fs.mkdirSync(paths.master, { recursive: true });
+  const bin = resolveEngineBin('codex');
+  if (claudeLogin.useDirectSpawn()) {
+    codexProc.start(bin, ['login', '--device-auth'], sessionEnv(), paths.master);
+  } else {
+    codexProc.kill();
+    await newSession(CODEX_SESSION, buildCodexStartCmd(bin));
+  }
   let f = await codexPoll();
   for (let i = 0; i < 40 && f.status === 'starting'; i++) await sleep(500), (f = await codexPoll());
   return f;
@@ -132,15 +168,17 @@ async function codexStart(): Promise<Flow> {
 async function codexKey(raw: unknown): Promise<Flow> {
   const key = String(raw ?? '').trim();
   if (!KEY_RE.test(key)) throw new EngineError("that doesn't look like an OpenAI API key (sk-…)");
-  const r = await run(config.codexBin, ['login', '--with-api-key'], { stdin: key + '\n', timeoutMs: 60_000 });
+  const r = await run(resolveEngineBin('codex'), ['login', '--with-api-key'], { stdin: key + '\n', timeoutMs: 60_000 });
   if (!codexSignedIn()) throw new EngineError(`Codex didn't take the key: ${r.out.split(key).join('[key]').trim().split('\n').pop()?.slice(0, 200) || `exit ${r.code}`}`);
-  await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+  codexProc.kill();
+  if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
   return codexPoll();
 }
 
 async function codexLogout(): Promise<Flow> {
-  await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
-  const r = await run(config.codexBin, ['logout'], { timeoutMs: 30_000 });
+  codexProc.kill();
+  if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+  const r = await run(resolveEngineBin('codex'), ['logout'], { timeoutMs: 30_000 });
   if (codexSignedIn()) throw new EngineError(`Codex is still signed in (${r.out.trim().slice(0, 200)})`, 500);
   return codexPoll();
 }
@@ -176,7 +214,7 @@ let agyPicked = false;
 export const AGY_ENV = () => ({ HOME: config.agyHome, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
 async function agySignedIn(fresh = false): Promise<boolean | null> {
   if (!fresh && agyProbe && Date.now() - agyProbe.at < 60_000) return agyProbe.signedIn;
-  agyProbing ??= run(config.agyBin, ['models'], { timeoutMs: 30_000, env: AGY_ENV() })
+  agyProbing ??= run(resolveEngineBin('agy'), ['models'], { timeoutMs: 30_000, env: AGY_ENV() })
     .then((r) => {
       const signedIn = readProbe(r.code, r.out);
       // Unknown (agy hung or broke): keep the models of the last good answer.
@@ -210,7 +248,7 @@ export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null;
   const signedOut = { usage: null, why: 'Sign in to Antigravity to see its usage limits.', at: null };
   const signedIn = agyProbe?.signedIn === true ? true : await agySignedIn(fresh);
   if (signedIn !== true) return signedIn === false ? signedOut : { usage: null, why: `${AGY_USAGE_NONE}: agy did not answer`, at: null };
-  agyUsing ??= run(config.agyBin, ['-p', '/usage', '--output-format', 'json'], { timeoutMs: 25_000, env: AGY_ENV() })
+  agyUsing ??= run(resolveEngineBin('agy'), ['-p', '/usage', '--output-format', 'json'], { timeoutMs: 25_000, env: AGY_ENV() })
     .then((r) => {
       const usage = parseAgyUsage(r.out);
       agyUsageCache = { at: Date.now(), usage, why: usage ? null : `${AGY_USAGE_NONE}: its /usage gave no quota${r.code ? ` (exit ${r.code})` : ''}` };
@@ -226,28 +264,36 @@ export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null;
 }
 
 async function agyPoll(fresh = false): Promise<Flow> {
-  const l = await live(AGY_SESSION);
-  const screen = l ? await capture(AGY_SESSION, 80) : '';
+  const direct = agyProc.isLive() || claudeLogin.useDirectSpawn();
+  const l = direct ? agyProc.isLive() : await live(AGY_SESSION);
+  const screen = l ? (direct ? agyProc.screen(80) : await capture(AGY_SESSION, 80)) : '';
   // "Select login method: > 1. Google OAuth": Enter picks it, once per flow.
   if (l && !agyPicked && /Select login method/i.test(screen)) {
     agyPicked = true;
-    await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
+    if (direct) agyProc.sendKey('Enter');
+    else await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
   }
   const ok = (await agySignedIn(fresh || agyCodeSent)) === true;
   if (ok && l) {
-    await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
+    if (direct) agyProc.kill();
+    else await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
     agyCodeSent = false;
   }
   return readAgy(ok ? '' : screen, ok, ok ? false : l, agyCodeSent);
 }
 
-const agyCmd = () => `HOME=${q(config.agyHome)} ${q(config.agyBin)}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
-
 async function agyStart(): Promise<Flow> {
   agyCodeSent = false;
   agyPicked = false;
-  // Wide, so the link wraps as little as possible.
-  await newSession(AGY_SESSION, agyCmd(), 400);
+  fs.mkdirSync(paths.master, { recursive: true });
+  const bin = resolveEngineBin('agy');
+  if (claudeLogin.useDirectSpawn()) {
+    agyProc.start(bin, [], { ...sessionEnv(), ...AGY_ENV() }, paths.master);
+  } else {
+    agyProc.kill();
+    // Wide, so the link wraps as little as possible.
+    await newSession(AGY_SESSION, buildAgyStartCmd(bin), 400);
+  }
   let f = await agyPoll(true);
   for (let i = 0; i < 40 && f.status === 'starting'; i++) await sleep(500), (f = await agyPoll());
   return f;
@@ -256,11 +302,16 @@ async function agyStart(): Promise<Flow> {
 async function agyCode(raw: unknown): Promise<Flow> {
   const c = String(raw ?? '').trim();
   if (!AGY_CODE_RE.test(c)) throw new EngineError("that doesn't look like the code Google showed (copy all of it)");
-  if (!(await live(AGY_SESSION))) throw new EngineError('the sign-in is not running any more: start it again', 409);
-  const load = await tmux(['load-buffer', '-b', 'agy-code', '-'], c);
-  if (load.code !== 0) throw new EngineError('the sign-in is not running any more: start it again', 409);
-  await tmux(['paste-buffer', '-d', '-b', 'agy-code', '-t', `=${AGY_SESSION}:`]);
-  await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
+  const direct = agyProc.isLive() || claudeLogin.useDirectSpawn();
+  if (direct) {
+    if (!agyProc.write(`${c}\n`)) throw new EngineError('the sign-in is not running any more: start it again', 409);
+  } else {
+    if (!(await live(AGY_SESSION))) throw new EngineError('the sign-in is not running any more: start it again', 409);
+    const load = await tmux(['load-buffer', '-b', 'agy-code', '-'], c);
+    if (load.code !== 0) throw new EngineError('the sign-in is not running any more: start it again', 409);
+    await tmux(['paste-buffer', '-d', '-b', 'agy-code', '-t', `=${AGY_SESSION}:`]);
+    await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
+  }
   agyCodeSent = true;
   let f = await agyPoll(true);
   for (let i = 0; i < 20 && !f.signedIn; i++) {
@@ -269,23 +320,37 @@ async function agyCode(raw: unknown): Promise<Flow> {
     f = await agyPoll(true);
   }
   agyCodeSent = false;
-  return f.signedIn ? f : { ...readAgy(f.screen, false, await live(AGY_SESSION)), error: 'Antigravity did not take the code: open the link again (New link) and paste the new code' };
+  const stillLive = direct ? agyProc.isLive() : await live(AGY_SESSION);
+  return f.signedIn ? f : { ...readAgy(f.screen, false, stillLive), error: 'Antigravity did not take the code: open the link again (New link) and paste the new code' };
 }
 
 async function agyLogout(): Promise<Flow> {
-  await newSession(AGY_SESSION, agyCmd());
+  fs.mkdirSync(paths.master, { recursive: true });
+  const bin = resolveEngineBin('agy');
+  const direct = claudeLogin.useDirectSpawn();
+  if (direct) {
+    agyProc.start(bin, [], { ...sessionEnv(), ...AGY_ENV() }, paths.master);
+  } else {
+    agyProc.kill();
+    await newSession(AGY_SESSION, buildAgyStartCmd(bin));
+  }
   let screen = '';
   for (let i = 0; i < 40; i++) {
-    screen = await capture(AGY_SESSION, 40);
+    screen = direct ? agyProc.screen(40) : await capture(AGY_SESSION, 40);
     if (/Select login method/i.test(screen) || /Ask anything|>\s*$/m.test(screen)) break;
     await sleep(500);
   }
   if (!/Select login method/i.test(screen)) {
-    await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, '-l', '/logout']);
-    await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
+    if (direct) {
+      agyProc.write('/logout\n');
+    } else {
+      await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, '-l', '/logout']);
+      await tmux(['send-keys', '-t', `=${AGY_SESSION}:`, 'Enter']);
+    }
     await sleep(2000);
   }
-  await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
+  if (direct) agyProc.kill();
+  else await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
   if ((await agySignedIn(true)) === true) throw new EngineError('Antigravity is still signed in (sign out in agy itself with /logout)', 500);
   return agyPoll();
 }
@@ -296,7 +361,7 @@ const fromClaude = (l: claudeLogin.Login): Flow => ({ engine: 'claude', status: 
 
 async function claudeLogout(): Promise<Flow> {
   await claudeLogin.cancel();
-  const r = await run(config.claudeBin, ['auth', 'logout'], { timeoutMs: 30_000 });
+  const r = await run(resolveEngineBin('claude'), ['auth', 'logout'], { timeoutMs: 30_000 });
   if (claudeLogin.signedIn()) throw new EngineError(`Claude is still signed in (${r.out.trim().slice(0, 200)})`, 500);
   return fromClaude(await claudeLogin.poll());
 }
@@ -330,12 +395,17 @@ async function withCli(e: EngineId, f: Flow | Promise<Flow>): Promise<Flow> {
   }
   return { ...flow, cli: s };
 }
-/** Is the engine's CLI here (Kriya One)? If not, why not, for a sign-in that needs it. */
-function needCli(e: EngineId) {
+/** Is the engine's CLI here (Kriya One)? If missing, kick off auto-install so setup UI shows progress. */
+async function needCli(e: EngineId) {
   const id = cli.cliFor(e);
   if (config.mode !== 'one' || !id || !cli.enabled()) return;
-  const s = cli.status(id);
+  let s = cli.status(id);
+  if (s.state === 'missing') s = await cli.check(id, true);
   if (s.state === 'installed' || s.state === 'outdated') return;
+  if (s.state === 'missing') {
+    void cli.ensure(id, `${LABEL[e]} sign-in`);
+    throw new EngineError(`${s.label} is being installed: sign in when it is done`, 409);
+  }
   throw new EngineError(s.state === 'installing' ? `${s.label} is still being installed: sign in when it is done` : `${s.label} is not installed yet${s.error ? `: ${s.error}` : ''}`, 409);
 }
 
@@ -351,7 +421,7 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
     return poll(e);
   }
   if (e === 'local') throw new EngineError('a local model needs no sign-in');
-  if (what === 'start' || what === 'code' || what === 'key') needCli(e);
+  if (what === 'start' || what === 'code' || what === 'key') await needCli(e);
   if (e === 'claude') {
     if (what === 'start') return fromClaude(await claudeLogin.start(b.method));
     if (what === 'code') return fromClaude(await claudeLogin.sendCode(b.code));
@@ -361,12 +431,21 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
   } else if (e === 'codex') {
     if (what === 'start') return codexStart();
     if (what === 'key') return codexKey(b.key);
-    if (what === 'cancel') return await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]), codexPoll();
+    if (what === 'cancel') {
+      codexProc.kill();
+      if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+      return codexPoll();
+    }
     if (what === 'logout') return codexLogout();
   } else {
     if (what === 'start') return agyStart();
     if (what === 'code') return agyCode(b.code);
-    if (what === 'cancel') return (agyCodeSent = false), await tmux(['kill-session', '-t', `=${AGY_SESSION}`]), agyPoll();
+    if (what === 'cancel') {
+      agyCodeSent = false;
+      agyProc.kill();
+      if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${AGY_SESSION}`]);
+      return agyPoll();
+    }
     if (what === 'logout') return agyLogout();
   }
   throw new EngineError(`${LABEL[e]} has no ${what}`, 404);

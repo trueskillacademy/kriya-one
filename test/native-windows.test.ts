@@ -167,6 +167,9 @@ describe('D13 Phase 3 Windows native path abstraction', () => {
     assert.equal(env.UPA_FILE_ROOTS, 'C:\\Users\\Alice\\Kriya\\work\\shared;C:\\Users\\Alice\\Documents');
     assert.equal(env.UPA_PORT, '8810');
     assert.equal(env.UPA_CANVAS_PORT, '8910');
+    assert.ok(env.PATH.includes('C:\\Users\\Alice\\.local\\bin'), 'win32 buildNativeEnv PATH includes %USERPROFILE%\\.local\\bin');
+    assert.ok(env.PATH.includes('C:\\Users\\Alice\\.npm-global'), 'win32 buildNativeEnv PATH includes %USERPROFILE%\\.npm-global');
+    assert.ok(env.PATH.includes('C:\\Users\\Alice\\.claude\\local'), 'win32 buildNativeEnv PATH includes %USERPROFILE%\\.claude\\local');
 
     // Named pipe IPC path on win32
     assert.equal(
@@ -425,6 +428,27 @@ describe('D13 Phase 3 Inno Setup packager & workflow_dispatch-only GitHub Action
     assert.ok(pkg.includes('ISCC.exe'), 'packager must invoke Inno Setup ISCC.exe');
     assert.ok(pkg.includes('KriyaOne-Setup-$Version-x64-unsigned.exe'), 'packager must produce KriyaOne-Setup-<ver>-x64-unsigned.exe');
     assert.ok(pkg.includes('SHA256SUMS'), 'packager must emit SHA256SUMS');
+    // Zero-Node Windows bundle keeps npm.cmd, npx.cmd, and node_modules\npm for CLI auto-install
+    assert.ok(pkg.includes("'npm.cmd'") && pkg.includes("'npx.cmd'") && pkg.includes('node_modules\\npm'), 'package-windows-native.ps1 must bundle npm.cmd, npx.cmd, and node_modules\\npm');
+    assert.ok(psNative.includes("'npm.cmd'") && psNative.includes("'npx.cmd'") && psNative.includes('node_modules\\npm'), 'kriya-native.ps1 must keep npm.cmd, npx.cmd, and node_modules\\npm in engine\\node');
+  });
+
+  test('Windows native sign-in uses direct child_process (no tmux) and includes %APPDATA%\\npm in sessionPath', async () => {
+    const { useDirectSpawn } = await import('../server/claudelogin.ts');
+    const { sessionPath } = await import('../server/safeenv.ts');
+    assert.equal(useDirectSpawn('win32', { KRIYA_RUNTIME: 'native' }), true, 'Windows sign-in must spawn directly without tmux');
+    const sp = sessionPath(
+      {
+        KRIYA_RUNTIME: 'native',
+        USERPROFILE: 'C:\\Users\\Alice',
+        APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming',
+        PATH: 'C:\\Windows\\System32',
+      },
+      'win32',
+    );
+    assert.ok(sp.includes('C:\\Users\\Alice\\AppData\\Roaming\\npm'));
+    assert.ok(sp.includes('C:\\Users\\Alice\\.local\\bin'));
+    assert.ok(sp.includes('C:\\Users\\Alice\\.claude\\local'));
   });
 
   test('.github/workflows/build-windows-native.yml is STRICTLY workflow_dispatch-only with zero automatic triggers', () => {

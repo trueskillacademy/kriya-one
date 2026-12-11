@@ -199,15 +199,17 @@ export const promptLine = (prompt: string) => JSON.stringify({ event: 'user', me
 
 /**
  * Shell lines that install the pinned agy into `binDir` (as the official installer does: its tar.gz, the sha512 of
- * its manifest, the one binary). They leave `$?` non-zero on failure and say why on stderr. `binDir` is a path, or
- * with `word` a shell word as it is (`"$HOME/.local/bin"`).
+ * its manifest, the one binary). Supports Linux and macOS (x86_64/arm64) via AGY_HOST_DOWNLOADS, verifying with
+ * `sha512sum -c` if available else `shasum -a 512 -c` (macOS standard). Leaves `$?` non-zero on failure and says why
+ * on stderr. `binDir` is a path, or with `word` a shell word as it is (`"$HOME/.local/bin"`).
  */
 export function installLines(binDir: string, word = false): string {
-  const a = AGY_DOWNLOADS;
+  const d = AGY_HOST_DOWNLOADS;
   const sh = word ? (s: string) => s : shq;
+  const verify = '(if command -v sha512sum >/dev/null 2>&1; then echo "$agy_s  $agy_t/agy.tgz" | sha512sum -c --quiet -; elif command -v shasum >/dev/null 2>&1; then echo "$agy_s  $agy_t/agy.tgz" | shasum -a 512 -c - >/dev/null; else echo "Antigravity CLI: need sha512sum or shasum" >&2; false; fi)';
   return [
-    `case "$(uname -m)" in x86_64|amd64) agy_u=${sh(a.x86_64.url)}; agy_s=${a.x86_64.sha512};; aarch64|arm64) agy_u=${sh(a.aarch64.url)}; agy_s=${a.aarch64.sha512};; *) agy_u=;; esac`,
-    `if [ -z "$agy_u" ]; then echo "Antigravity CLI: no build for $(uname -m)" >&2; false; else agy_t=$(mktemp -d) && curl -fsSL -o "$agy_t/agy.tgz" "$agy_u" && echo "$agy_s  $agy_t/agy.tgz" | sha512sum -c --quiet - && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${sh(binDir)} && mv -f "$agy_t/antigravity" ${sh(binDir)}/agy && chmod 755 ${sh(binDir)}/agy; agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]; fi`,
+    `case "$(uname -s)/$(uname -m)" in Linux/x86_64|Linux/amd64) agy_u=${sh(d['linux/amd64'].url)}; agy_s=${d['linux/amd64'].sha512};; Linux/aarch64|Linux/arm64) agy_u=${sh(d['linux/arm64'].url)}; agy_s=${d['linux/arm64'].sha512};; Darwin/x86_64|Darwin/amd64) agy_u=${sh(d['darwin/amd64'].url)}; agy_s=${d['darwin/amd64'].sha512};; Darwin/aarch64|Darwin/arm64) agy_u=${sh(d['darwin/arm64'].url)}; agy_s=${d['darwin/arm64'].sha512};; *) agy_u=;; esac`,
+    `if [ -z "$agy_u" ]; then echo "Antigravity CLI: no build for $(uname -s)/$(uname -m)" >&2; false; else agy_t=$(mktemp -d) && curl -fsSL -o "$agy_t/agy.tgz" "$agy_u" && ${verify} && tar -xzf "$agy_t/agy.tgz" -C "$agy_t" antigravity && mkdir -p ${sh(binDir)} && mv -f "$agy_t/antigravity" ${sh(binDir)}/agy && chmod 755 ${sh(binDir)}/agy && ([ "$(uname -s)" != Darwin ] || xattr -d com.apple.quarantine ${sh(binDir)}/agy 2>/dev/null || true); agy_rc=$?; rm -rf "$agy_t"; [ "$agy_rc" = 0 ]; fi`,
   ].join('\n');
 }
 

@@ -353,6 +353,9 @@ describe('D13 Phase 2 launchd LaunchAgent plist & XML safety', () => {
     assert.ok(plist.includes('<key>RunAtLoad</key>\n  <true/>'));
     assert.ok(plist.includes('<key>KeepAlive</key>'));
     assert.ok(plist.includes('/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'));
+    assert.ok(plist.includes('/Users/alice/.local/bin'), 'launchd plist PATH must include $HOME/.local/bin');
+    assert.ok(plist.includes('/Users/alice/.npm-global/bin'), 'launchd plist PATH must include $HOME/.npm-global/bin');
+    assert.ok(plist.includes('/Users/alice/.claude/local'), 'launchd plist PATH must include $HOME/.claude/local');
     assert.ok(plist.includes('<key>KRIYA_RUNTIME</key>\n    <string>native</string>'));
     assert.ok(plist.includes('<key>UPA_PORT</key>\n    <string>8810</string>'));
     assert.ok(plist.includes('<key>UPA_CANVAS_PORT</key>\n    <string>8910</string>'));
@@ -732,6 +735,9 @@ describe('D13 Node 22.6-22.17 --experimental-strip-types auto-support', () => {
       'darwin',
     );
     assert.equal(env24.NODE_OPTIONS, undefined);
+    assert.ok(env24.PATH.includes(path.join(tmp, '.local', 'bin')), 'buildNativeEnv PATH includes $HOME/.local/bin');
+    assert.ok(env24.PATH.includes(path.join(tmp, '.npm-global', 'bin')), 'buildNativeEnv PATH includes $HOME/.npm-global/bin');
+    assert.ok(env24.PATH.includes(path.join(tmp, '.claude', 'local')), 'buildNativeEnv PATH includes $HOME/.claude/local');
 
     const plist22 = renderLaunchdPlist({
       name: 'n22',
@@ -861,7 +867,7 @@ describe('D13 zero-dependency standalone Node.js 24 bundling (macOS, Linux & Win
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kriya-d13-zeronode-'));
   after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  /** Build a real .tar.gz matching official nodejs.org layout (node-v<ver>-<os>-<arch>/bin/node + LICENSE) and SHASUMS256.txt. */
+  /** Build a real .tar.gz matching official nodejs.org layout (bin/node, bin/npm, bin/npx, lib/node_modules/npm, LICENSE) and SHASUMS256.txt. */
   function createMockNodeDist(ver: string, targets: Array<{ osTag: string; archTag: string; script: string }>) {
     const distRoot = path.join(tmp, `dist-${ver}-${Math.random().toString(36).slice(2, 7)}`);
     const verDir = path.join(distRoot, `v${ver}`);
@@ -872,7 +878,13 @@ describe('D13 zero-dependency standalone Node.js 24 bundling (macOS, Linux & Win
       const inner = `node-v${ver}-${t.osTag}-${t.archTag}`;
       const stage = path.join(tmp, `stage-${inner}-${Math.random().toString(36).slice(2, 7)}`);
       fs.mkdirSync(path.join(stage, inner, 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(stage, inner, 'lib', 'node_modules', 'npm', 'bin'), { recursive: true });
       writeExecutable(path.join(stage, inner, 'bin', 'node'), t.script);
+      writeExecutable(path.join(stage, inner, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), '#!/bin/sh\necho "11.0.0-bundled"\n');
+      writeExecutable(path.join(stage, inner, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'), '#!/bin/sh\necho "11.0.0-bundled"\n');
+      fs.writeFileSync(path.join(stage, inner, 'lib', 'node_modules', 'npm', 'package.json'), '{"name":"npm","version":"11.0.0"}\n');
+      fs.symlinkSync('../lib/node_modules/npm/bin/npm-cli.js', path.join(stage, inner, 'bin', 'npm'));
+      fs.symlinkSync('../lib/node_modules/npm/bin/npx-cli.js', path.join(stage, inner, 'bin', 'npx'));
       fs.writeFileSync(path.join(stage, inner, 'LICENSE'), 'MIT License (mock Node.js)\n');
       const tgzName = `${inner}.tar.gz`;
       const tgzPath = path.join(verDir, tgzName);
@@ -921,11 +933,17 @@ exec "${process.execPath}" "$@"
 
     const appDir = path.join(outDir, 'Kriya One.app');
     const bundledNode = path.join(appDir, 'Contents', 'Resources', 'node', 'bin', 'node');
+    const bundledNpm = path.join(appDir, 'Contents', 'Resources', 'node', 'bin', 'npm');
+    const bundledNpx = path.join(appDir, 'Contents', 'Resources', 'node', 'bin', 'npx');
+    const bundledNpmLib = path.join(appDir, 'Contents', 'Resources', 'node', 'lib', 'node_modules', 'npm');
     assert.ok(fs.existsSync(bundledNode), 'Contents/Resources/node/bin/node must exist');
     assert.ok((fs.statSync(bundledNode).mode & 0o111) !== 0, 'bundled node must be executable');
+    assert.ok(fs.existsSync(bundledNpm), 'Contents/Resources/node/bin/npm must be bundled');
+    assert.ok(fs.existsSync(bundledNpx), 'Contents/Resources/node/bin/npx must be bundled');
+    assert.ok(fs.existsSync(path.join(bundledNpmLib, 'bin', 'npm-cli.js')), 'Contents/Resources/node/lib/node_modules/npm must be bundled');
     assert.ok(fs.existsSync(path.join(appDir, 'Contents', 'Resources', 'node', 'LICENSE')));
 
-    // 2) KriyaOne launcher prepends Contents/Resources/node/bin FIRST and runs on a machine with ZERO system Node
+    // 2) KriyaOne launcher prepends Contents/Resources/node/bin FIRST, includes ~/.local/bin & ~/.npm-global/bin, and runs with ZERO system Node
     const zeroPath = createZeroNodePath();
     const launcher = path.join(appDir, 'Contents', 'MacOS', 'KriyaOne');
     const bundledSh = path.join(appDir, 'Contents', 'Resources', 'app', 'deploy', 'one', 'kriya-native.sh');
@@ -934,16 +952,20 @@ exec "${process.execPath}" "$@"
       bundledSh,
       `#!/bin/sh
 echo "WHICH_NODE=$(command -v node)" > "${probeLog}"
+echo "WHICH_NPM=$(command -v npm)" >> "${probeLog}"
 echo "NODE_VER=$(node -v)" >> "${probeLog}"
+echo "NPM_VER=$(npm -v)" >> "${probeLog}"
+echo "LAUNCHER_PATH=$PATH" >> "${probeLog}"
 exit 0
 `,
     );
     writeExecutable(path.join(zeroPath, 'curl'), '#!/bin/sh\nexit 7\n');
 
+    const zeroHome = path.join(tmp, 'zero-home');
     const runZero = spawnSync('sh', [launcher], {
       encoding: 'utf8',
       env: {
-        HOME: path.join(tmp, 'zero-home'),
+        HOME: zeroHome,
         KRIYA_DIR: path.join(tmp, 'zero-kriya'),
         KRIYA_NO_OPEN: '1',
         PATH: zeroPath,
@@ -953,7 +975,11 @@ exit 0
     assert.equal(runZero.status, 0, `KriyaOne launcher failed with zero system Node:\n${runZero.stdout}\n${runZero.stderr}`);
     const logOut = fs.readFileSync(probeLog, 'utf8');
     assert.ok(logOut.includes(`WHICH_NODE=${fs.realpathSync(bundledNode)}`), `expected bundled node first on PATH, got:\n${logOut}`);
+    assert.ok(logOut.includes('NPM_VER=11.0.0-bundled'), `expected bundled npm runnable with zero system Node, got:\n${logOut}`);
     assert.ok(logOut.includes(`NODE_VER=v${ver}`), `expected v${ver}, got:\n${logOut}`);
+    assert.ok(logOut.includes(`${zeroHome}/.local/bin`), `KriyaOne launcher PATH must include $HOME/.local/bin:\n${logOut}`);
+    assert.ok(logOut.includes(`${zeroHome}/.npm-global/bin`), `KriyaOne launcher PATH must include $HOME/.npm-global/bin:\n${logOut}`);
+    assert.ok(logOut.includes(`${zeroHome}/.claude/local`), `KriyaOne launcher PATH must include $HOME/.claude/local:\n${logOut}`);
 
     // 3) SHA-256 mismatch is strictly rejected and never embeds an unverified binary
     fs.writeFileSync(path.join(verDir, 'SHASUMS256.txt'), `${'0'.repeat(64)}  node-v${ver}-darwin-arm64.tar.gz\n`);
@@ -1004,6 +1030,9 @@ exec "${realNode}" "$@"
     assert.equal(uRes.status, 0, `kriya-native.sh unit failed with zero system Node:\n${uRes.stdout}\n${uRes.stderr}`);
     const linuxEngineNode = path.join(linuxData, 'engine', 'node', 'bin', 'node');
     assert.ok(fs.existsSync(linuxEngineNode), 'expected standalone Node installed in $KDIR/engine/node/bin/node');
+    assert.ok(fs.existsSync(path.join(linuxData, 'engine', 'node', 'bin', 'npm')), 'expected bundled npm in $KDIR/engine/node/bin/npm');
+    assert.ok(fs.existsSync(path.join(linuxData, 'engine', 'node', 'bin', 'npx')), 'expected bundled npx in $KDIR/engine/node/bin/npx');
+    assert.ok(fs.existsSync(path.join(linuxData, 'engine', 'node', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')), 'expected lib/node_modules/npm in $KDIR/engine/node');
     assert.ok(uRes.stderr.includes('verified Node.js SHA-256:'), `expected SHA-256 log on stderr, got: ${uRes.stderr}`);
     assert.ok(uRes.stdout.startsWith('[Unit]\n'), 'stdout must be pure systemd unit without download logs');
     assert.ok(uRes.stdout.includes('ExecStart='), 'expected systemd ExecStart');
@@ -1041,6 +1070,8 @@ exec "${realNode}" "$@"
     });
     assert.equal(pRes.status, 0, `kriya-native.sh plist failed with zero system Node:\n${pRes.stdout}\n${pRes.stderr}`);
     assert.ok(fs.existsSync(path.join(macData, 'engine', 'node', 'bin', 'node')));
+    assert.ok(fs.existsSync(path.join(macData, 'engine', 'node', 'bin', 'npm')), 'expected macOS bundled npm in $KDIR/engine/node/bin/npm');
+    assert.ok(fs.existsSync(path.join(macData, 'engine', 'node', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')));
     assert.ok(pRes.stdout.startsWith('<?xml version="1.0"'), 'stdout must be pure plist XML without download logs');
     assert.ok(pRes.stdout.includes('<string>in.getkriya.one.zeromac</string>'));
 

@@ -103,6 +103,21 @@ bundle_node() {
   tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/bin/node"
   cp "$extract_tmp/$inner/bin/node" "$dest_node_dir/bin/node"
   chmod 0755 "$dest_node_dir/bin/node"
+  if tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/lib/node_modules/npm" >/dev/null 2>&1; then
+    mkdir -p "$dest_node_dir/lib/node_modules"
+    rm -rf "$dest_node_dir/lib/node_modules/npm"
+    cp -R -P "$extract_tmp/$inner/lib/node_modules/npm" "$dest_node_dir/lib/node_modules/npm"
+    for _cli in npm-cli.js npx-cli.js; do
+      [ ! -f "$dest_node_dir/lib/node_modules/npm/bin/$_cli" ] || chmod 0755 "$dest_node_dir/lib/node_modules/npm/bin/$_cli"
+    done
+  fi
+  for _nb in npm npx; do
+    if tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/bin/$_nb" >/dev/null 2>&1; then
+      rm -f "$dest_node_dir/bin/$_nb"
+      cp -P "$extract_tmp/$inner/bin/$_nb" "$dest_node_dir/bin/$_nb"
+      [ -L "$dest_node_dir/bin/$_nb" ] || chmod 0755 "$dest_node_dir/bin/$_nb"
+    fi
+  done
   if tar -xzf "$tgz_path" -C "$extract_tmp" "$inner/LICENSE" >/dev/null 2>&1; then
     cp "$extract_tmp/$inner/LICENSE" "$dest_node_dir/LICENSE"
   fi
@@ -213,13 +228,15 @@ APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/../Resources/app" && pwd -P)
 BUNDLED_NODE_BIN=$(CDPATH='' cd -- "$SELF_DIR/../Resources" && pwd -P)/node/bin
 KDIR="${KRIYA_DIR:-$HOME/Kriya}"
 
-# Prefer bundled standalone Node.js 24 inside Kriya One.app FIRST (zero Node.js, zero Homebrew, zero Docker required).
+# Prefer bundled standalone Node.js 24 (+ npm/npx) inside Kriya One.app FIRST (zero Node.js, zero Homebrew, zero Docker required),
+# and always include user engine CLI folders (~/.local/bin, ~/.npm-global/bin, ~/.claude/local).
+USER_CLI_PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.claude/local"
 if [ -x "$BUNDLED_NODE_BIN/node" ]; then
-  PATH="$BUNDLED_NODE_BIN:${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+  PATH="$BUNDLED_NODE_BIN:${PATH}:$USER_CLI_PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
 elif [ -x "$KDIR/engine/node/bin/node" ]; then
-  PATH="$KDIR/engine/node/bin:${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+  PATH="$KDIR/engine/node/bin:${PATH}:$USER_CLI_PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
 else
-  PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
+  PATH="${PATH}:$USER_CLI_PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin"
 fi
 export PATH
 
@@ -317,6 +334,9 @@ verify_bundle() {
   [ -x "$app_dir/Contents/MacOS/KriyaOne" ] || die "verification failed: Contents/MacOS/KriyaOne is not executable"
   if [ "$BUNDLE_NODE" = 1 ]; then
     [ -x "$app_dir/Contents/Resources/node/bin/node" ] || die "verification failed: missing bundled Contents/Resources/node/bin/node"
+    [ -e "$app_dir/Contents/Resources/node/bin/npm" ] || [ -L "$app_dir/Contents/Resources/node/bin/npm" ] || die "verification failed: missing bundled Contents/Resources/node/bin/npm"
+    [ -e "$app_dir/Contents/Resources/node/bin/npx" ] || [ -L "$app_dir/Contents/Resources/node/bin/npx" ] || die "verification failed: missing bundled Contents/Resources/node/bin/npx"
+    [ -d "$app_dir/Contents/Resources/node/lib/node_modules/npm" ] || die "verification failed: missing bundled Contents/Resources/node/lib/node_modules/npm"
   fi
   if command -v plutil >/dev/null 2>&1; then
     plutil -lint "$app_dir/Contents/Info.plist" >/dev/null || die "Info.plist failed plutil -lint"

@@ -14,9 +14,11 @@ export const NEVER_PASSED = new Set([...PLATFORM_SECRETS, ...CLAUDE_CREDENTIALS]
 
 /** Plain settings children may inherit, by name. */
 const ALLOW = new Set([
-  // the basics of a login shell
-  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'TMPDIR',
+  // the basics of a login shell (POSIX + Windows)
+  'PATH', 'Path', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM', 'TMPDIR',
   'TMUX_TMPDIR', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
+  'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'TEMP', 'TMP',
+  'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'COMSPEC', 'PATHEXT', 'WINDIR', 'ProgramData',
   // browsers, node and package managers in the image
   'PLAYWRIGHT_BROWSERS_PATH', 'CHROMIUM_PATH', 'NPM_CONFIG_PREFIX', 'NODE_EXTRA_CA_CERTS',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
@@ -93,8 +95,34 @@ export function serviceEnv(services: ServiceLike[], every: ServiceLike[] = []): 
 export const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 /** Whether the server and the sessions are different users (the container's split): the sessions' files are not ours. */
 export const splitUser = (user = process.env.UPA_SESSION_USER || '') => !!user && user !== os.userInfo().username;
-/** The PATH the sessions get: the image's (UPA_SESSION_PATH: the agent's own folders first), else the server's own. */
-export const sessionPath = () => process.env.UPA_SESSION_PATH || process.env.PATH || SYSTEM_PATH;
+/** The PATH the sessions get: the image's (UPA_SESSION_PATH: the agent's own folders first), else the server's own (enriched with user CLI dirs & bundled node/bin in native mode). */
+export function sessionPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  if (env.UPA_SESSION_PATH) return env.UPA_SESSION_PATH;
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const delim = win ? ';' : ':';
+  const raw = env.PATH || (win ? env.Path || '' : SYSTEM_PATH);
+  const base = raw.split(delim).filter(Boolean);
+  if (env.KRIYA_RUNTIME !== 'native') return base.join(delim) || (win ? '' : SYSTEM_PATH);
+  const h = (win ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
+  const nodeDir = platform === process.platform ? pm.dirname(process.execPath) : '';
+  const extra = win
+    ? [
+        nodeDir,
+        pm.join(h, '.local', 'bin'),
+        pm.join(h, '.npm-global'),
+        pm.join(h, '.claude', 'local'),
+        ...(env.APPDATA ? [pm.join(env.APPDATA, 'npm')] : []),
+      ]
+    : [
+        nodeDir,
+        pm.join(h, '.local', 'bin'),
+        pm.join(h, '.npm-global', 'bin'),
+        pm.join(h, '.claude', 'local'),
+        ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
+      ];
+  return [...new Set([...base, ...extra].filter(Boolean))].join(delim);
+}
 /** sudo, by its absolute path (never looked up on a PATH). UPA_SUDO_BIN: tests' stand-in; set by the server's starter only. */
 export const sudoBin = () => process.env.UPA_SUDO_BIN || '/usr/bin/sudo';
 
@@ -145,7 +173,7 @@ const RESET_BY_SUDO = ['PATH', 'HOME'];
  * when the caller passed the server's (or none), else the caller's; `cmd` is looked up by env, as the session user.
  */
 export function asSessionUser(cmd: string, args: string[], env: Record<string, string>, user = process.env.UPA_SESSION_USER || ''): { file: string; args: string[]; env: Record<string, string> } {
-  if (!user || user === os.userInfo().username) return { file: cmd, args, env };
+  if (process.env.KRIYA_RUNTIME === 'native' || !user || user === os.userInfo().username) return { file: cmd, args, env };
   const sessionEnv: Record<string, string> = { ...env, PATH: env.PATH === undefined || env.PATH === process.env.PATH ? sessionPath() : env.PATH };
   const reset = RESET_BY_SUDO.filter((k) => sessionEnv[k] !== undefined).map((k) => `${k}=${sessionEnv[k]}`);
   return {

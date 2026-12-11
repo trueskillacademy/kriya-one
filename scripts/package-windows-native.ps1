@@ -155,9 +155,21 @@ if (-not $SkipNodeDownload) {
   if (Test-Path -LiteralPath $extractTmp) { Remove-Item -LiteralPath $extractTmp -Recurse -Force }
   Expand-Archive -LiteralPath $zipPath -DestinationPath $extractTmp -Force
   $inner = Join-Path $extractTmp "node-v$NodeVersion-win-x64"
-  Copy-Item -Path (Join-Path $inner 'node.exe') -Destination (Join-Path $StageNode 'node.exe') -Force
-  if (Test-Path -LiteralPath (Join-Path $inner 'LICENSE')) {
-    Copy-Item -Path (Join-Path $inner 'LICENSE') -Destination (Join-Path $StageNode 'LICENSE') -Force
+  Copy-Item -LiteralPath (Join-Path $inner 'node.exe') -Destination (Join-Path $StageNode 'node.exe') -Force
+  foreach ($shim in @('npm.cmd', 'npx.cmd', 'npm', 'npx', 'npm.ps1', 'npx.ps1')) {
+    $srcShim = Join-Path $inner $shim
+    if (Test-Path -LiteralPath $srcShim -PathType Leaf) {
+      Copy-Item -LiteralPath $srcShim -Destination (Join-Path $StageNode $shim) -Force
+    }
+  }
+  $npmModSrc = Join-Path $inner 'node_modules\npm'
+  if (Test-Path -LiteralPath $npmModSrc -PathType Container) {
+    $npmModDst = Join-Path $StageNode 'node_modules\npm'
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $npmModDst)
+    Copy-Item -LiteralPath $npmModSrc -Destination $npmModDst -Recurse -Force
+  }
+  if (Test-Path -LiteralPath (Join-Path $inner 'LICENSE') -PathType Leaf) {
+    Copy-Item -LiteralPath (Join-Path $inner 'LICENSE') -Destination (Join-Path $StageNode 'LICENSE') -Force
   }
   Remove-Item -LiteralPath $extractTmp -Recurse -Force
 }

@@ -13,8 +13,11 @@ set -eu
 OS_NAME=${KRIYA_NATIVE_OS:-$(uname -s)}
 if [ "$OS_NAME" = Darwin ]; then
   PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin"
-  export PATH
 fi
+if [ -n "${HOME:-}" ]; then
+  PATH="${PATH}:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.claude/local"
+fi
+export PATH
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 note() { printf '%s\n' "$*"; }
@@ -214,6 +217,19 @@ ensure_node() {
   fi
   cp "$_tmp_dir/$_inner/bin/node" "$_tmp_dir/stage/bin/node"
   chmod 0755 "$_tmp_dir/stage/bin/node"
+  if tar -xzf "$_archive" -C "$_tmp_dir" "$_inner/lib/node_modules/npm" >/dev/null 2>&1; then
+    mkdir -p "$_tmp_dir/stage/lib/node_modules"
+    cp -R -P "$_tmp_dir/$_inner/lib/node_modules/npm" "$_tmp_dir/stage/lib/node_modules/npm"
+    for _cli in npm-cli.js npx-cli.js; do
+      [ ! -f "$_tmp_dir/stage/lib/node_modules/npm/bin/$_cli" ] || chmod 0755 "$_tmp_dir/stage/lib/node_modules/npm/bin/$_cli"
+    done
+  fi
+  for _nb in npm npx; do
+    if tar -xzf "$_archive" -C "$_tmp_dir" "$_inner/bin/$_nb" >/dev/null 2>&1; then
+      cp -P "$_tmp_dir/$_inner/bin/$_nb" "$_tmp_dir/stage/bin/$_nb"
+      [ -L "$_tmp_dir/stage/bin/$_nb" ] || chmod 0755 "$_tmp_dir/stage/bin/$_nb"
+    fi
+  done
   if tar -xzf "$_archive" -C "$_tmp_dir" "$_inner/LICENSE" >/dev/null 2>&1; then
     cp "$_tmp_dir/$_inner/LICENSE" "$_tmp_dir/stage/LICENSE"
   fi

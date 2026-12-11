@@ -1,16 +1,18 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config, paths } from './config.ts';
-import { asSessionUser, scrubbedEnv } from './safeenv.ts';
+import * as cli from './engineinstall.ts';
+import { asSessionUser, onPath, scrubbedEnv } from './safeenv.ts';
 
 // "Sign in to Claude" from inside the agent (Kriya One, server/one.ts): the agent-side twin of the launchpad's
 // launchpad/server/claudelogin.ts, without `docker exec`. Claude Code's own `claude auth login` (the flow /login runs)
-// in a tmux session of its own socket, as the session user (`agent`, whose home keeps the login). Claude Code prints a
-// sign-in URL; the user opens it, signs in at claude.ai and gets a code, which goes back to Claude Code's prompt
-// through `tmux load-buffer -` (stdin: never an argv, a log or a file of ours). Claude Code keeps the credential in
-// its own store; this module only checks that the file exists and never reads it.
+// in a tmux session of its own socket (or directly via child_process on Windows / native hosts without tmux), as the
+// session user (`agent`, whose home keeps the login). Claude Code prints a sign-in URL; the user opens it, signs in at
+// claude.ai and gets a code, which goes back to Claude Code's prompt through `tmux load-buffer -` or child stdin (never
+// an argv, a log or a file of ours). Claude Code keeps the credential in its own store; this module only checks that
+// the file exists and never reads it.
 //
 // Login = { status, url, signedIn, screen }: status is 'signed-in' | 'idle' (no flow) | 'starting' (no URL yet) |
 // 'waiting-code' (URL shown, waiting for the code) | 'finished' (the CLI ended without a login: see screen).
@@ -30,10 +32,12 @@ const SESSION = 'login';
 const URL_RE = /https:\/\/\S*\/oauth\/authorize\?\S+/;
 const CODE_RE = /^[A-Za-z0-9_\-#.~]{8,1024}$/;
 const KEYS = new Set(['Enter', 'Up', 'Down', 'Escape', '1', '2', '3']);
+const KEY_BYTES: Record<string, string> = { Enter: '\n', Escape: '\x1b', Up: '\x1b[A', Down: '\x1b[B', '1': '1', '2': '2', '3': '3' };
 const socket = () => `kriya-signin-${config.tmuxSocket}`;
+const home = () => (process.platform === 'win32' ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || os.homedir();
 
 /** Claude Code's config folder for the session user (CLAUDE_CONFIG_DIR, else ~/.claude of the agent's home). */
-export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || os.homedir(), '.claude');
+export const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(home(), '.claude');
 
 export function signedIn(): boolean {
   try {
@@ -43,9 +47,153 @@ export function signedIn(): boolean {
   }
 }
 
+/** Resolved full path to the Claude Code CLI (falls back to config.claudeBin if not yet on PATH). */
+export const claudeBin = () => cli.resolveBin('claude') ?? config.claudeBin;
+
+/** Enriched PATH for sign-in shells (includes ~/.local/bin, ~/.npm-global/bin, ~/.claude/local, bundled node/bin). */
+export const loginPath = () => cli.searchPath().join(path.delimiter);
+
+/** Quote a Windows cmd.exe /d /s /c command line for .cmd/.bat shims. */
+export const quoteWinCmd = (file: string, args: string[]) =>
+  `"${file}"${args.map((a) => (/[\s"&|<>^()]/.test(a) ? ` "${a.replace(/"/g, '""')}"` : ` ${a}`)).join('')}`;
+
+/** Strip ANSI CSI/OSC sequences and normalize CR/CRLF for direct child_process sign-in output. */
+export const stripAnsi = (raw: string) =>
+  raw
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+/**
+ * Use direct child_process spawn instead of tmux on Windows (no tmux) or on native macOS/Linux hosts where tmux is
+ * absent. Container mode always uses tmux.
+ */
+export function useDirectSpawn(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  findOnPath: (bin: string, dirs?: string) => string | null = onPath,
+): boolean {
+  if (platform === 'win32') return true;
+  const native = env.KRIYA_RUNTIME !== undefined ? env.KRIYA_RUNTIME === 'native' : config.runtime === 'native';
+  if (!native) return false;
+  const dirs = env === process.env && platform === process.platform ? loginPath() : env.PATH || '';
+  return !findOnPath('tmux', dirs);
+}
+
+/** Direct child_process sign-in runner (used when tmux is unavailable: Windows or zero-dep native macOS/Linux). */
+export class DirectLoginProc {
+  private child: ChildProcess | null = null;
+  private buf = '';
+  private active = false;
+  private exited = false;
+  private cleanupTimer: NodeJS.Timeout | null = null;
+
+  start(file: string, args: string[], env: Record<string, string>, cwd: string): void {
+    this.kill();
+    this.buf = '';
+    this.active = true;
+    this.exited = false;
+    const isWin = process.platform === 'win32';
+    const p =
+      isWin && /\.(cmd|bat)$/i.test(file)
+        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', quoteWinCmd(file, args)], {
+            env,
+            cwd,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          })
+        : spawn(file, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: !isWin });
+    this.child = p;
+    const take = (d: Buffer) => {
+      if (this.child !== p) return;
+      this.buf = (this.buf + stripAnsi(String(d))).slice(-65536);
+    };
+    p.stdout!.on('data', take);
+    p.stderr!.on('data', take);
+    const finish = (code: number, errMsg?: string) => {
+      if (this.child !== p || this.exited) return;
+      this.exited = true;
+      if (errMsg) this.buf = (this.buf + `\n${errMsg}`).slice(-65536);
+      this.buf = (this.buf + `\n[sign-in finished: exit ${code}]\n`).slice(-65536);
+      this.cleanupTimer = setTimeout(() => {
+        if (this.child === p) this.kill();
+      }, 600_000);
+      this.cleanupTimer.unref?.();
+    };
+    p.on('error', (e) => finish(127, e.message));
+    p.on('close', (code) => finish(code ?? 1));
+  }
+
+  isLive(): boolean {
+    return this.active;
+  }
+
+  isRunning(): boolean {
+    return this.active && !this.exited && !!this.child && this.child.exitCode === null;
+  }
+
+  screen(maxLines = 30): string {
+    return this.buf.trimEnd().split('\n').slice(-maxLines).join('\n');
+  }
+
+  write(data: string): boolean {
+    if (!this.isRunning() || !this.child?.stdin?.writable) return false;
+    try {
+      this.child.stdin.write(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendKey(k: string): boolean {
+    const seq = KEY_BYTES[k];
+    return seq ? this.write(seq) : false;
+  }
+
+  kill(): void {
+    if (this.cleanupTimer) {
+      clearTimeout(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+    const p = this.child;
+    this.child = null;
+    this.active = false;
+    this.exited = false;
+    this.buf = '';
+    if (p) {
+      p.stdout?.destroy();
+      p.stderr?.destroy();
+      p.stdin?.destroy();
+      if (p.exitCode === null) {
+        try {
+          if (process.platform !== 'win32' && p.pid) process.kill(-p.pid, 'SIGTERM');
+          else p.kill('SIGTERM');
+        } catch {
+          try {
+            p.kill('SIGTERM');
+          } catch {}
+        }
+      }
+      p.unref?.();
+    }
+  }
+}
+
+const directProc = new DirectLoginProc();
+
+const loginEnv = (): Record<string, string> => ({
+  ...scrubbedEnv(),
+  PATH: loginPath(),
+  HOME: home(),
+  BROWSER: process.platform === 'win32' ? 'none' : '/bin/false',
+  ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
+});
+
 function tmux(args: string[], stdin?: string): Promise<{ code: number; out: string }> {
-  const env = { ...scrubbedEnv(), HOME: process.env.HOME || os.homedir(), BROWSER: '/bin/false', ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}) };
-  const c = asSessionUser('tmux', ['-L', socket(), ...args], env);
+  const c = asSessionUser('tmux', ['-L', socket(), ...args], loginEnv());
   return new Promise((resolve) => {
     const p = execFile(c.file, c.args, { env: c.env, timeout: 15_000, cwd: paths.master }, (err, stdout, stderr) =>
       resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : 1) : 0, out: String(stdout) + String(stderr) }),
@@ -57,6 +205,11 @@ function tmux(args: string[], stdin?: string): Promise<{ code: number; out: stri
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** Build the shell command for tmux-backed Claude sign-in with resolved binary and exported enriched PATH. */
+export function buildStartCommand(method: unknown = 'claudeai', bin = claudeBin(), pathEnv = loginPath()): string {
+  return `export PATH=${q(pathEnv)}; ${q(bin)} auth login${method === 'console' ? ' --console' : ''}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
+}
 
 /**
  * The sign-in URL on the screen. Claude Code may wrap it over several lines itself (tmux -J only joins the terminal's
@@ -77,20 +230,38 @@ export function extractUrl(screen: string): string | null {
 }
 
 export async function poll(): Promise<Login> {
-  const live = (await tmux(['has-session', '-t', `=${SESSION}`])).code === 0;
-  const screen = live ? (await tmux(['capture-pane', '-p', '-J', '-t', `=${SESSION}:`, '-S', '-60'])).out.trimEnd().split('\n').slice(-30).join('\n') : '';
+  const direct = directProc.isLive() || useDirectSpawn();
+  const live = direct ? directProc.isLive() : (await tmux(['has-session', '-t', `=${SESSION}`])).code === 0;
+  const screen = !live
+    ? ''
+    : direct
+      ? directProc.screen(30)
+      : (await tmux(['capture-pane', '-p', '-J', '-t', `=${SESSION}:`, '-S', '-60'])).out.trimEnd().split('\n').slice(-30).join('\n');
   const url = extractUrl(screen);
   const ok = signedIn();
+  if (ok && direct && live) directProc.kill();
   const status: Status = ok ? 'signed-in' : !live ? 'idle' : /\[sign-in finished/.test(screen) ? 'finished' : url ? 'waiting-code' : 'starting';
   return { status, url, signedIn: ok, screen };
 }
 
 export async function start(method: unknown = 'claudeai'): Promise<Login> {
   fs.mkdirSync(paths.master, { recursive: true });
-  await tmux(['kill-session', '-t', `=${SESSION}`]);
-  const cmd = `${q(config.claudeBin)} auth login${method === 'console' ? ' --console' : ''}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
-  const r = await tmux(['new-session', '-d', '-s', SESSION, '-x', '200', '-y', '50', 'bash', '-c', cmd]);
-  if (r.code !== 0) throw new LoginError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
+  if (cli.enabled() && !cli.resolveBin('claude')) {
+    const ensured = await cli.ensure('claude', 'Claude sign-in');
+    if (ensured.state !== 'installed' && ensured.state !== 'outdated') {
+      throw new LoginError(ensured.error || `Claude Code is not installed (${ensured.state})`, 409);
+    }
+  }
+  const bin = claudeBin();
+  if (useDirectSpawn()) {
+    directProc.start(bin, ['auth', 'login', ...(method === 'console' ? ['--console'] : [])], loginEnv(), paths.master);
+  } else {
+    directProc.kill();
+    await tmux(['kill-session', '-t', `=${SESSION}`]);
+    const cmd = buildStartCommand(method, bin);
+    const r = await tmux(['new-session', '-d', '-s', SESSION, '-x', '200', '-y', '50', 'bash', '-c', cmd]);
+    if (r.code !== 0) throw new LoginError(`couldn't start the sign-in: ${r.out.slice(-300)}`, 500);
+  }
   for (let i = 0; i < 20; i++) {
     const v = await poll();
     if (v.status !== 'starting') return v;
@@ -102,6 +273,13 @@ export async function start(method: unknown = 'claudeai'): Promise<Login> {
 export async function sendCode(raw: unknown): Promise<Login> {
   const c = String(raw ?? '').trim();
   if (!CODE_RE.test(c)) throw new LoginError("that doesn't look like the code claude.ai shows");
+  if (directProc.isLive() || useDirectSpawn()) {
+    if (!directProc.write(`${c}\n`)) throw new LoginError('the sign-in is not running any more: start it again', 409);
+    for (let i = 0; i < 30 && !signedIn(); i++) await sleep(500);
+    const v = await poll();
+    if (v.signedIn) directProc.kill();
+    return v.signedIn ? { ...v, screen: '' } : v;
+  }
   const load = await tmux(['load-buffer', '-b', 'kriya-code', '-'], c);
   if (load.code !== 0) throw new LoginError('the sign-in is not running any more: start it again', 409);
   await tmux(['paste-buffer', '-d', '-b', 'kriya-code', '-t', `=${SESSION}:`]);
@@ -114,12 +292,17 @@ export async function sendCode(raw: unknown): Promise<Login> {
 
 export async function key(k: unknown): Promise<Login> {
   if (!KEYS.has(String(k))) throw new LoginError('unknown key');
-  await tmux(['send-keys', '-t', `=${SESSION}:`, String(k)]);
+  if (directProc.isLive() || useDirectSpawn()) {
+    directProc.sendKey(String(k));
+  } else {
+    await tmux(['send-keys', '-t', `=${SESSION}:`, String(k)]);
+  }
   await sleep(400);
   return poll();
 }
 
 export async function cancel(): Promise<Login> {
-  await tmux(['kill-session', '-t', `=${SESSION}`]);
+  directProc.kill();
+  if (!useDirectSpawn()) await tmux(['kill-session', '-t', `=${SESSION}`]);
   return poll();
 }

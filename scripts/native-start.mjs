@@ -92,7 +92,11 @@ export function renderLaunchdPlist(opts) {
   const logsDir = path.join(instanceDir, 'logs');
   const fileRoots = [...new Set([sharedRoot, ...shares.map((s) => parseShareHostPath(s, 'darwin')).filter(Boolean).map((p) => expandHome(p, 'darwin', home || os.homedir()))])];
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
-  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))];
+  const userHome = home || process.env.HOME || os.homedir();
+  const userCliDirs = userHome
+    ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
+    : [];
+  const pathParts = [...new Set([nodeDir, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', ...userCliDirs].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const envEntries = [
     ['PATH', pathParts.join(':')],
@@ -162,12 +166,16 @@ export function renderLaunchdPlist(opts) {
 
 /** Generate a systemd --user service unit for a native Kriya One instance (kriya-one-<name>.service). */
 export function renderSystemdUnit(opts) {
-  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded, nodeVersion = process.versions.node } = opts;
+  const { name, appRoot, instanceDir, nodeBin, port, bind, memoryMax, tasksMax, unguarded, home = '', nodeVersion = process.versions.node } = opts;
   const envFile = path.join(instanceDir, 'kriya-one.env');
   const agentRoot = path.join(instanceDir, 'agent');
   const sharedRoot = path.join(instanceDir, 'shared');
   const nodeDir = nodeBin ? path.dirname(nodeBin) : '';
-  const pathParts = [...new Set([nodeDir, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
+  const userHome = home || process.env.HOME || os.homedir();
+  const userCliDirs = userHome
+    ? [path.join(userHome, '.local', 'bin'), path.join(userHome, '.npm-global', 'bin'), path.join(userHome, '.claude', 'local')]
+    : [];
+  const pathParts = [...new Set([nodeDir, ...userCliDirs, '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean))];
   const nodeOptions = mergeStripTypesNodeOptions('', nodeVersion);
   const lines = [
     '[Unit]',
@@ -225,8 +233,27 @@ export function buildNativeEnv(opts, baseEnv = process.env, platform = process.p
   const sharedRoot = pm.join(instanceDir, 'shared');
   const fileRoots = [sharedRoot, ...shares.map((s) => parseShareHostPath(s, platform)).filter(Boolean).map((p) => expandHome(p, platform, homeDir))];
   const mergedNodeOpts = mergeStripTypesNodeOptions(baseEnv.NODE_OPTIONS || '', nodeVersion);
+  const basePathParts = String(baseEnv.PATH || (win ? baseEnv.Path || '' : '')).split(delim).filter(Boolean);
+  const nodeDir = opts.nodeBin ? pm.dirname(opts.nodeBin) : platform === process.platform ? pm.dirname(process.execPath) : '';
+  const extraPath = win
+    ? [
+        nodeDir,
+        pm.join(homeDir, '.local', 'bin'),
+        pm.join(homeDir, '.npm-global'),
+        pm.join(homeDir, '.claude', 'local'),
+        ...(baseEnv.APPDATA ? [pm.join(baseEnv.APPDATA, 'npm')] : []),
+      ]
+    : [
+        nodeDir,
+        pm.join(homeDir, '.local', 'bin'),
+        pm.join(homeDir, '.npm-global', 'bin'),
+        pm.join(homeDir, '.claude', 'local'),
+        ...(platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []),
+      ];
+  const mergedPath = [...new Set([...basePathParts, ...extraPath].filter(Boolean))].join(delim);
   return {
     ...baseEnv,
+    PATH: mergedPath,
     ...(mergedNodeOpts ? { NODE_OPTIONS: mergedNodeOpts } : {}),
     KRIYA_RUNTIME: 'native',
     KRIYA_MODE: 'one',

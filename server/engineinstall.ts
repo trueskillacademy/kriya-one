@@ -31,12 +31,14 @@ import { asSessionUser, scrubbedEnv, sessionPath } from './safeenv.ts';
 // the install is tried again at the next start or on Retry. A newer Kriya One with a newer pin updates the CLI at its
 // first start (an older one installed here is replaced; a newer one is kept). Nothing is downloaded outside Kriya One.
 
+const isNative = () => (process.env.KRIYA_RUNTIME !== undefined ? process.env.KRIYA_RUNTIME === 'native' : config.runtime === 'native');
+
 /**
- * Installs happen only inside the Kriya One container (KRIYA_ONE_CONTAINER=1, docker/one.Dockerfile), or with
- * UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server): the engines behave as before
- * this module (their CLI is whatever is on the PATH), and nothing here is shown.
+ * Installs happen inside the Kriya One container (KRIYA_ONE_CONTAINER=1, docker/one.Dockerfile) and in Kriya Native
+ * (KRIYA_RUNTIME=native), or with UPA_ENGINE_INSTALL=1; UPA_ENGINE_INSTALL=0 turns them off. Off (tests, a dev server):
+ * the engines behave as before this module (their CLI is whatever is on the PATH), and nothing here is shown.
  */
-export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (process.env.KRIYA_ONE_CONTAINER === '1' ? '1' : '0')) === '1';
+export const enabled = () => (process.env.UPA_ENGINE_INSTALL ?? (process.env.KRIYA_ONE_CONTAINER === '1' || isNative() ? '1' : '0')) === '1';
 
 export type CliId = 'claude' | 'codex' | 'agy' | 'opencode' | 'pi' | 'qwen';
 export const CLIS: CliId[] = ['claude', 'codex', 'agy', 'opencode', 'pi', 'qwen'];
@@ -73,10 +75,24 @@ type Spec = {
   script: () => string;
 };
 
-const home = () => process.env.HOME || os.homedir();
-const npmPrefix = () => process.env.NPM_CONFIG_PREFIX || path.join(home(), '.npm-global');
+const home = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) =>
+  (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
+const npmPrefix = (platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
+  if (env.NPM_CONFIG_PREFIX) return env.NPM_CONFIG_PREFIX;
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  return win ? (env.APPDATA ? pm.join(env.APPDATA, 'npm') : pm.join(home(platform, env), '.npm-global')) : pm.join(home(platform, env), '.npm-global');
+};
+const npmBinTarget = (name: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) => {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  return win ? pm.join(npmPrefix(platform, env), `${name}.cmd`) : pm.join(npmPrefix(platform, env), 'bin', name);
+};
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const npm = (pkg: string) => `npm install -g --no-audit --no-fund --loglevel http --prefix ${q(npmPrefix())} ${q(pkg)}`;
+const hasPathSep = (b: string, platform: NodeJS.Platform = process.platform) => b.includes('/') || (platform === 'win32' && b.includes('\\'));
+const quoteWinCmd = (file: string, args: string[]) =>
+  `"${file}"${args.map((a) => (/[\s"&|<>^()]/.test(a) ? ` "${a.replace(/"/g, '""')}"` : ` ${a}`)).join('')}`;
 
 export const SPECS: Record<CliId, Spec> = {
   claude: {
@@ -84,7 +100,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: CLAUDE_CODE_VERSION,
     licence: "proprietary (Anthropic's terms): not in the image, installed from npm on first use",
     host: 'registry.npmjs.org',
-    target: () => path.join(npmPrefix(), 'bin', 'claude'),
+    target: () => npmBinTarget('claude'),
     script: () => `echo "Downloading Claude Code ${CLAUDE_CODE_VERSION} from npm…"\n${npm(`@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`)}`,
   },
   codex: {
@@ -92,7 +108,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: CODEX_VERSION,
     licence: 'Apache-2.0: in the image',
     host: 'registry.npmjs.org',
-    target: () => path.join(npmPrefix(), 'bin', 'codex'),
+    target: () => npmBinTarget('codex'),
     script: () => `echo "Downloading Codex ${CODEX_VERSION} from npm…"\n${npm(CODEX_PACKAGE)}`,
   },
   opencode: {
@@ -100,7 +116,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: OPENCODE_VERSION,
     licence: `MIT: not in the image, downloaded when you ask (about ${OPENCODE_SIZE.downloadMb} MB, ${OPENCODE_SIZE.installedMb} MB installed)`,
     host: 'registry.npmjs.org',
-    target: () => path.join(npmPrefix(), 'bin', 'opencode'),
+    target: () => npmBinTarget('opencode'),
     // Its postinstall links the native binary for this machine into bin/ (allowed by name: npm 11 asks); npm also
     // fetches the other libc's native package, which nothing uses: removed (≈ 245 MB).
     script: () => {
@@ -113,7 +129,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: PI_VERSION,
     licence: `MIT: not in the image, downloaded when you ask (about ${PI_SIZE.downloadMb} MB, ${PI_SIZE.installedMb} MB installed)`,
     host: 'registry.npmjs.org',
-    target: () => path.join(npmPrefix(), 'bin', 'pi'),
+    target: () => npmBinTarget('pi'),
     script: () => `echo "Downloading Pi ${PI_VERSION} from npm…"\n${npm(PI_PACKAGE)}`,
   },
   qwen: {
@@ -121,7 +137,7 @@ export const SPECS: Record<CliId, Spec> = {
     want: QWEN_VERSION,
     licence: `Apache-2.0: not in the image, downloaded when you ask (about ${QWEN_SIZE.downloadMb} MB, ${QWEN_SIZE.installedMb} MB installed)`,
     host: 'registry.npmjs.org',
-    target: () => path.join(npmPrefix(), 'bin', 'qwen'),
+    target: () => npmBinTarget('qwen'),
     // Its optional native packages (Bun ≈ 103 MB, sharp and its libvips, clipboard, node-pty, audio capture) are for the
     // interactive TUI; headless runs don't use them (shell commands fall back to child_process). npm 11 ignores
     // --omit=optional on a global install, so they are removed after it (295 MB → 164 MB installed).
@@ -142,23 +158,117 @@ export const SPECS: Record<CliId, Spec> = {
 
 const configured = (id: CliId) => (id === 'claude' ? config.claudeBin : id === 'codex' ? config.codexBin : id === 'opencode' ? config.opencodeBin : id === 'pi' ? config.piBin : id === 'qwen' ? config.qwenBin : config.agyBin);
 
-/** The session's PATH (the image's: ~/.local/bin and ~/.npm-global/bin first), and the install folders. */
-const searchPath = () => [...new Set([...sessionPath().split(':'), path.join(npmPrefix(), 'bin'), path.join(home(), '.local', 'bin')])].filter(Boolean);
-const executable = (f: string) => {
+const executable = (f: string, platform: NodeJS.Platform = process.platform) => {
   try {
-    fs.accessSync(f, fs.constants.X_OK);
+    fs.accessSync(f, platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
     return fs.statSync(f).isFile();
   } catch {
     return false;
   }
 };
 
+/** The session's PATH plus standard native & user CLI install folders (macOS, Linux, Windows). */
+export function searchPath(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string[] {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const delim = win ? ';' : path.delimiter;
+  const h = home(platform, env);
+  const prefix = npmPrefix(platform, env);
+  const base = (env === process.env && platform === process.platform ? sessionPath() : sessionPath(env, platform)).split(delim);
+  const nodeDir = execPath ? pm.dirname(execPath) : '';
+  const extra = win
+    ? [
+        prefix,
+        pm.join(h, '.local', 'bin'),
+        pm.join(h, '.npm-global'),
+        pm.join(h, '.npm-global', 'bin'),
+        pm.join(h, '.claude', 'local'),
+        ...(env.APPDATA ? [pm.join(env.APPDATA, 'npm')] : []),
+        nodeDir,
+      ]
+    : [
+        pm.join(prefix, 'bin'),
+        pm.join(h, '.local', 'bin'),
+        pm.join(h, '.npm-global', 'bin'),
+        pm.join(h, '.claude', 'local'),
+        nodeDir,
+        '/opt/homebrew/bin',
+        '/usr/local/bin',
+      ];
+  return [...new Set([...base, ...extra])].filter(Boolean);
+}
+
+/** Find `npm` / `npm.cmd` next to `process.execPath` first (bundled Node 24), falling back to searchPath. */
+export function resolveNpmBin(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  execPath = process.execPath,
+  checkExec: (f: string) => boolean = (f) => executable(f, platform),
+): string {
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const names = win ? ['npm.cmd', 'npm.exe', 'npm'] : ['npm'];
+  const nodeDir = execPath ? pm.dirname(execPath) : '';
+  if (nodeDir) {
+    for (const n of names) {
+      const cand = pm.join(nodeDir, n);
+      if (checkExec(cand)) return cand;
+    }
+  }
+  for (const d of searchPath(platform, env, execPath)) {
+    for (const n of names) {
+      const cand = pm.join(d, n);
+      if (checkExec(cand)) return cand;
+    }
+  }
+  return win ? 'npm.cmd' : 'npm';
+}
+
 /** The CLI's binary here: the configured path, or the bare name on the PATH; null when there is none. */
-export function resolveBin(id: CliId): string | null {
+export function resolveBin(
+  id: CliId,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  execPath = process.execPath,
+  checkExec: (f: string) => boolean = (f) => executable(f, platform),
+): string | null {
   const b = configured(id);
-  if (b.includes('/')) return executable(b) ? b : null;
-  for (const d of searchPath()) if (executable(path.join(d, b))) return path.join(d, b);
+  const win = platform === 'win32';
+  const pm = win ? path.win32 : path;
+  const names = win && !/\.(exe|cmd|bat|com)$/i.test(b) ? [`${b}.cmd`, `${b}.exe`, `${b}.bat`, b] : [b];
+  if (hasPathSep(b, platform)) {
+    for (const n of names) if (checkExec(n)) return n;
+    return null;
+  }
+  for (const d of searchPath(platform, env, execPath)) {
+    for (const n of names) {
+      const cand = pm.join(d, n);
+      if (checkExec(cand)) return cand;
+    }
+  }
   return null;
+}
+
+const runAs = (cmd: string, args: string[], env: Record<string, string>) =>
+  isNative() ? { file: cmd, args, env } : asSessionUser(cmd, args, env);
+
+function enrichedPath(): string {
+  const npmBin = resolveNpmBin();
+  const npmDir = hasPathSep(npmBin) ? path.dirname(npmBin) : '';
+  const nodeDir = path.dirname(process.execPath);
+  const dirs = isNative() ? [npmDir, nodeDir, ...searchPath()] : [...searchPath(), npmDir, nodeDir];
+  return [...new Set(dirs.filter(Boolean))].join(path.delimiter);
+}
+
+function spawnSpec(file: string, args: string[], opts: { env: Record<string, string>; cwd?: string; stdio: ['ignore', 'pipe', 'pipe'] | 'ignore' }) {
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(file)) {
+    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', quoteWinCmd(file, args)], {
+      ...opts,
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+  }
+  return spawn(file, args, { ...opts, windowsHide: true });
 }
 
 // ---------------------------------------------------------------- state
@@ -178,11 +288,11 @@ const logFile = (id: CliId) => path.join(paths.home, '.one', 'engine-install', `
 
 function versionOf(bin: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const c = asSessionUser(bin, ['--version'], { ...scrubbedEnv(), HOME: home(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
-    const p = spawn(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = runAs(bin, ['--version'], { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
+    const p = spawnSpec(c.file, c.args, { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
+    p.stdout!.on('data', (d) => (out += d));
+    p.stderr!.on('data', (d) => (out += d));
     const t = setTimeout(() => p.kill('SIGKILL'), 20_000);
     p.on('error', () => (clearTimeout(t), resolve(null)));
     p.on('close', (code) => (clearTimeout(t), resolve(code === 0 ? parseVersion(out) : null)));
@@ -217,7 +327,7 @@ export function status(id: CliId): CliStatus {
     version: s?.version ?? null,
     want: spec.want,
     licence: spec.licence,
-    bin: resolveBin(id) ?? (configured(id).includes('/') ? configured(id) : spec.target()),
+    bin: resolveBin(id) ?? (hasPathSep(configured(id)) ? configured(id) : spec.target()),
     progress: s?.progress ?? null,
     startedAt: s?.startedAt ?? null,
     error: s?.error ?? null,
@@ -243,14 +353,63 @@ const set = (id: CliId, patch: Partial<NonNullable<ReturnType<typeof st.get>>>) 
 /** Tests: the download check and the pause between tries. */
 export const _test = { fetcher: fetch as typeof fetch, retryMs: 5_000, tries: 2 };
 
+const WIN_NPM_SPECS: Partial<Record<CliId, { pkg: string; extra?: string[] }>> = {
+  claude: { pkg: `@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}` },
+  codex: { pkg: CODEX_PACKAGE },
+  opencode: { pkg: OPENCODE_PACKAGE, extra: [`--allow-scripts=${OPENCODE_NPM}`] },
+  pi: { pkg: PI_PACKAGE },
+  qwen: { pkg: QWEN_PACKAGE, extra: ['--omit=optional'] },
+};
+
 function runScript(id: CliId): Promise<{ code: number; tail: string }> {
   fs.mkdirSync(path.dirname(logFile(id)), { recursive: true, mode: 0o700 });
   const log = fs.createWriteStream(logFile(id), { flags: 'a', mode: 0o600 });
   log.write(`\n[${new Date().toISOString()}] installing ${SPECS[id].label} ${SPECS[id].want}\n`);
-  const env = { ...scrubbedEnv(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
-  const c = asSessionUser('bash', ['-c', `set -o pipefail\n${SPECS[id].script()}`], env);
+  const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix(), DISABLE_AUTOUPDATER: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  const cwd = fs.existsSync(home()) ? home() : process.platform === 'win32' ? os.tmpdir() : '/';
+  if (process.platform === 'win32') {
+    const winNpm = WIN_NPM_SPECS[id];
+    if (!winNpm) {
+      log.end('[unsupported on win32]\n');
+      return Promise.resolve({ code: 1, tail: `${SPECS[id].label} has no automated Windows installer yet (Linux and macOS arm64/x64 builds are supported)` });
+    }
+    const npmBin = resolveNpmBin();
+    const args = ['install', '-g', '--no-audit', '--no-fund', '--loglevel', 'http', '--prefix', npmPrefix(), ...(winNpm.extra ?? []), winNpm.pkg];
+    return new Promise((resolve) => {
+      const p = spawnSpec(npmBin, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      const lines: string[] = [];
+      const take = (d: Buffer) => {
+        log.write(d);
+        for (const l of String(d).split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
+          lines.push(l);
+          if (lines.length > 40) lines.shift();
+          const f = /npm http fetch GET (\d+) (\S+)/.exec(l);
+          const shown = f ? `Downloading ${decodeURIComponent(f[2]!.replace(/^https:\/\/[^/]+\//, '').replace(/\/-\/.*$/, ''))}` : /^npm (warn|notice)/i.test(l) ? null : l.slice(0, 200);
+          if (shown) set(id, { progress: shown });
+        }
+      };
+      p.stdout!.on('data', take);
+      p.stderr!.on('data', take);
+      const t = setTimeout(() => p.kill('SIGKILL'), 15 * 60_000);
+      p.on('error', (e) => (clearTimeout(t), log.end(), resolve({ code: 127, tail: e.message })));
+      p.on('close', (code) => {
+        clearTimeout(t);
+        if (code === 0 && id === 'qwen') {
+          const nm = path.join(npmPrefix(), 'node_modules', QWEN_NPM, 'node_modules');
+          for (const drop of QWEN_PRUNE) {
+            try {
+              fs.rmSync(path.join(nm, drop), { recursive: true, force: true });
+            } catch {}
+          }
+        }
+        log.end(`[exit ${code}]\n`);
+        resolve({ code: code ?? 1, tail: lines.slice(-5).join('\n') });
+      });
+    });
+  }
+  const c = runAs('bash', ['-c', `set -o pipefail\n${SPECS[id].script()}`], env);
   return new Promise((resolve) => {
-    const p = spawn(c.file, c.args, { env: c.env, cwd: fs.existsSync(home()) ? home() : '/', stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(c.file, c.args, { env: c.env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     const lines: string[] = [];
     const take = (d: Buffer) => {
       log.write(d);
@@ -283,7 +442,7 @@ export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
     const spec = SPECS[id];
     const before = await probe(id);
     if (before.state === 'installed') return before;
-    if (configured(id).includes('/') && !configured(id).startsWith(home())) {
+    if (hasPathSep(configured(id)) && !configured(id).startsWith(home())) {
       set(id, { state: 'failed', error: `${spec.label} is set to ${configured(id)}, which is not there (UPA_${id.toUpperCase()}_BIN): Kriya One installs it only under the home volume` });
       return status(id);
     }
@@ -314,6 +473,13 @@ export function install(id: CliId, why = 'asked'): Promise<CliStatus> {
   })().finally(() => running.delete(id));
   running.set(id, p);
   return p;
+}
+
+/** Ensure the CLI is installed when auto-install is enabled (checks fresh if missing, then installs if needed). */
+export async function ensure(id: CliId, why = 'needed'): Promise<CliStatus> {
+  const cur = await check(id, !resolveBin(id));
+  if (cur.state === 'installed' || cur.state === 'outdated' || !enabled()) return cur;
+  return install(id, why);
 }
 
 /** The CLI an engine runs on: Claude Code for claude and local (Claude Code on a local model). */
@@ -373,10 +539,16 @@ export async function uninstall(id: CliId): Promise<CliStatus> {
   if (!ON_DEMAND.includes(id)) throw new Error(`${SPECS[id].label} comes with Kriya One: it is not uninstalled here`);
   if (running.has(id)) throw new Error(`${SPECS[id].label} is being installed: wait for it to finish`);
   const pkg = id === 'opencode' ? OPENCODE_NPM : id === 'pi' ? PI_NPM : id === 'qwen' ? QWEN_NPM : id;
-  const env = { ...scrubbedEnv(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix() };
-  const c = asSessionUser('bash', ['-c', `npm uninstall -g --no-audit --no-fund --prefix ${q(npmPrefix())} ${q(pkg)}`], env);
+  const env = { ...scrubbedEnv(), PATH: enrichedPath(), HOME: home(), NPM_CONFIG_PREFIX: npmPrefix() };
+  const cwd = fs.existsSync(home()) ? home() : process.platform === 'win32' ? os.tmpdir() : '/';
   await new Promise<void>((resolve) => {
-    const p = spawn(c.file, c.args, { env: c.env, cwd: fs.existsSync(home()) ? home() : '/', stdio: 'ignore' });
+    const p =
+      process.platform === 'win32'
+        ? spawnSpec(resolveNpmBin(), ['uninstall', '-g', '--no-audit', '--no-fund', '--prefix', npmPrefix(), pkg], { env, cwd, stdio: 'ignore' })
+        : (() => {
+            const c = runAs('bash', ['-c', `npm uninstall -g --no-audit --no-fund --prefix ${q(npmPrefix())} ${q(pkg)}`], env);
+            return spawn(c.file, c.args, { env: c.env, cwd, stdio: 'ignore' });
+          })();
     const t = setTimeout(() => p.kill('SIGKILL'), 5 * 60_000);
     p.on('error', () => (clearTimeout(t), resolve()));
     p.on('close', () => (clearTimeout(t), resolve()));

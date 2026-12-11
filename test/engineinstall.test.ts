@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,17 +29,31 @@ const offline = (async () => {
 }) as unknown as typeof fetch;
 Object.assign(ei._test, { fetcher: online, retryMs: 10, tries: 2 });
 
-test('installs only inside the Kriya One container unless asked (tests and dev servers: off)', () => {
-  const keep = process.env.UPA_ENGINE_INSTALL;
-  delete process.env.UPA_ENGINE_INSTALL;
-  process.env.KRIYA_ONE_CONTAINER = '';
-  assert.equal(ei.enabled(), false);
-  process.env.KRIYA_ONE_CONTAINER = '1';
-  assert.equal(ei.enabled(), true);
-  process.env.UPA_ENGINE_INSTALL = '0';
-  assert.equal(ei.enabled(), false);
-  process.env.UPA_ENGINE_INSTALL = keep;
-  delete process.env.KRIYA_ONE_CONTAINER;
+test('installs inside Kriya One container and Kriya Native by default, honoring UPA_ENGINE_INSTALL=0|1', () => {
+  const keepInstall = process.env.UPA_ENGINE_INSTALL;
+  const keepRuntime = process.env.KRIYA_RUNTIME;
+  try {
+    delete process.env.UPA_ENGINE_INSTALL;
+    delete process.env.KRIYA_RUNTIME;
+    process.env.KRIYA_ONE_CONTAINER = '';
+    assert.equal(ei.enabled(), false);
+    process.env.KRIYA_ONE_CONTAINER = '1';
+    assert.equal(ei.enabled(), true);
+    process.env.KRIYA_ONE_CONTAINER = '';
+    process.env.KRIYA_RUNTIME = 'native';
+    assert.equal(ei.enabled(), true, 'KRIYA_RUNTIME=native enables auto-install by default');
+    process.env.UPA_ENGINE_INSTALL = '0';
+    assert.equal(ei.enabled(), false, 'explicit UPA_ENGINE_INSTALL=0 overrides native default');
+    process.env.KRIYA_RUNTIME = '';
+    process.env.UPA_ENGINE_INSTALL = '1';
+    assert.equal(ei.enabled(), true, 'explicit UPA_ENGINE_INSTALL=1 enables anywhere');
+  } finally {
+    if (keepInstall === undefined) delete process.env.UPA_ENGINE_INSTALL;
+    else process.env.UPA_ENGINE_INSTALL = keepInstall;
+    if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
+    else process.env.KRIYA_RUNTIME = keepRuntime;
+    delete process.env.KRIYA_ONE_CONTAINER;
+  }
 });
 
 test('the pins and where each goes: Claude Code into the npm prefix in the home volume, agy into ~/.local/bin', () => {
@@ -153,6 +169,259 @@ test('a configured path outside the home volume is not installed over', async ()
     assert.match(s.error!, /not there/);
   } finally {
     config.codexBin = keep;
+  }
+});
+
+test('searchPath, resolveBin, resolveNpmBin, and asSessionUser handle macOS, Linux, and Windows native paths', async () => {
+  const { asSessionUser, sessionPath } = await import('../server/safeenv.ts');
+
+  // POSIX searchPath includes user CLI dirs, Homebrew, /usr/local/bin, and node execPath dir
+  const macDirs = ei.searchPath('darwin', { HOME: '/Users/alice', PATH: '/usr/bin:/bin', KRIYA_RUNTIME: 'native' }, '/Applications/Kriya One.app/Contents/Resources/node/bin/node');
+  assert.ok(macDirs.includes('/Users/alice/.local/bin'));
+  assert.ok(macDirs.includes('/Users/alice/.npm-global/bin'));
+  assert.ok(macDirs.includes('/Users/alice/.claude/local'));
+  assert.ok(macDirs.includes('/opt/homebrew/bin'));
+  assert.ok(macDirs.includes('/usr/local/bin'));
+  assert.ok(macDirs.includes('/Applications/Kriya One.app/Contents/Resources/node/bin'));
+
+  // Windows searchPath uses ';' delimiter and includes %APPDATA%\\npm, %USERPROFILE%\\.local\\bin, node dir
+  const winEnv = {
+    KRIYA_RUNTIME: 'native',
+    USERPROFILE: 'C:\\Users\\Alice',
+    APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming',
+    PATH: 'C:\\Windows\\System32;C:\\Tools',
+  };
+  const winDirs = ei.searchPath('win32', winEnv, 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\runtime\\node\\node.exe');
+  assert.ok(winDirs.includes('C:\\Windows\\System32'));
+  assert.ok(winDirs.includes('C:\\Tools'));
+  assert.ok(winDirs.includes('C:\\Users\\Alice\\AppData\\Roaming\\npm'));
+  assert.ok(winDirs.includes('C:\\Users\\Alice\\.local\\bin'));
+  assert.ok(winDirs.includes('C:\\Users\\Alice\\.claude\\local'));
+  assert.ok(winDirs.includes('C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\runtime\\node'));
+
+  // resolveBin prefers .cmd over extensionless POSIX sh shim on win32
+  const winFiles = new Set([
+    'C:\\Users\\Alice\\AppData\\Roaming\\npm\\claude',
+    'C:\\Users\\Alice\\AppData\\Roaming\\npm\\claude.cmd',
+  ]);
+  assert.equal(
+    ei.resolveBin('claude', 'win32', winEnv, 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\runtime\\node\\node.exe', (f) => winFiles.has(f)),
+    'C:\\Users\\Alice\\AppData\\Roaming\\npm\\claude.cmd',
+  );
+
+  // resolveNpmBin finds npm / npm.cmd next to process.execPath first
+  const macNpm = '/Applications/Kriya One.app/Contents/Resources/node/bin/npm';
+  assert.equal(
+    ei.resolveNpmBin('darwin', { HOME: '/Users/alice', PATH: '/usr/bin:/bin' }, '/Applications/Kriya One.app/Contents/Resources/node/bin/node', (f) => f === macNpm || f === '/usr/bin/npm'),
+    macNpm,
+  );
+  const winNpm = 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\runtime\\node\\npm.cmd';
+  assert.equal(
+    ei.resolveNpmBin('win32', winEnv, 'C:\\Users\\Alice\\AppData\\Local\\Kriya\\One\\runtime\\node\\node.exe', (f) => f === winNpm),
+    winNpm,
+  );
+
+  // sessionPath enriches PATH in native mode without breaking container mode
+  const macSession = sessionPath({ HOME: '/Users/alice', PATH: '/usr/bin:/bin', KRIYA_RUNTIME: 'native' }, 'darwin');
+  assert.ok(macSession.includes('/Users/alice/.local/bin'));
+  assert.ok(macSession.includes('/Users/alice/.npm-global/bin'));
+  assert.ok(macSession.includes('/Users/alice/.claude/local'));
+  assert.ok(macSession.includes('/opt/homebrew/bin'));
+
+  // Native mode never invokes sudo via asSessionUser even if UPA_SESSION_USER is set
+  const keepRuntime = process.env.KRIYA_RUNTIME;
+  try {
+    process.env.KRIYA_RUNTIME = 'native';
+    const c = asSessionUser('npm', ['--version'], { PATH: '/usr/bin' }, 'some-other-user');
+    assert.equal(c.file, 'npm');
+    assert.deepEqual(c.args, ['--version']);
+  } finally {
+    if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
+    else process.env.KRIYA_RUNTIME = keepRuntime;
+  }
+});
+
+test('agyproto.installLines handles Darwin/arm64 + shasum -a 512 AND Linux/arm64 + sha512sum from AGY_HOST_DOWNLOADS', async () => {
+  const { AGY_HOST_DOWNLOADS, installLines } = await import('../server/agyproto.ts');
+  const script = installLines(path.join(ROOT, 'agy-dest'));
+
+  // Contains all 4 pinned OS/arch download specs + both sha512sum and shasum -a 512
+  for (const key of ['linux/amd64', 'linux/arm64', 'darwin/amd64', 'darwin/arm64'] as const) {
+    assert.ok(script.includes(AGY_HOST_DOWNLOADS[key].url), `missing URL for ${key}`);
+    assert.ok(script.includes(AGY_HOST_DOWNLOADS[key].sha512), `missing sha512 for ${key}`);
+  }
+  assert.match(script, /uname -s.*uname -m/);
+  assert.match(script, /sha512sum -c/);
+  assert.match(script, /shasum -a 512 -c/);
+
+  // Dry-run execution for BOTH Darwin/arm64 (with shasum only, no sha512sum!) and Linux/arm64 (with sha512sum)
+  const fixtureDir = path.join(ROOT, 'agy-fixture');
+  fs.mkdirSync(fixtureDir, { recursive: true });
+  const fakeBin = path.join(fixtureDir, 'antigravity');
+  fs.writeFileSync(fakeBin, '#!/bin/sh\necho "1.5.16"\n', { mode: 0o755 });
+  const fakeTgz = path.join(fixtureDir, 'agy.tgz');
+  assert.equal(spawnSync('tar', ['-C', fixtureDir, '-czf', fakeTgz, 'antigravity']).status, 0);
+  const actualSha512 = crypto.createHash('sha512').update(fs.readFileSync(fakeTgz)).digest('hex');
+
+  for (const tc of [
+    { name: 'darwin-arm64', osName: 'Darwin', arch: 'arm64', expectedUrl: AGY_HOST_DOWNLOADS['darwin/arm64'].url, realSha: AGY_HOST_DOWNLOADS['darwin/arm64'].sha512, hideSha512sum: true },
+    { name: 'linux-arm64', osName: 'Linux', arch: 'aarch64', expectedUrl: AGY_HOST_DOWNLOADS['linux/arm64'].url, realSha: AGY_HOST_DOWNLOADS['linux/arm64'].sha512, hideSha512sum: false },
+  ]) {
+    const mockBin = path.join(ROOT, `mock-${tc.name}`);
+    const outDir = path.join(ROOT, `out-${tc.name}`);
+    const urlLog = path.join(ROOT, `url-${tc.name}.log`);
+    fs.mkdirSync(mockBin, { recursive: true });
+    for (const cmd of ['sh', 'bash', 'mktemp', 'tar', 'gzip', 'mkdir', 'mv', 'chmod', 'rm', 'cp', ...(tc.hideSha512sum ? [] : ['sha512sum'])]) {
+      const found = ['/usr/bin', '/bin'].map((d) => path.join(d, cmd)).find((p) => fs.existsSync(p));
+      if (found) fs.symlinkSync(found, path.join(mockBin, cmd));
+    }
+    fs.writeFileSync(
+      path.join(mockBin, 'uname'),
+      `#!/bin/sh\nif [ "$1" = "-s" ]; then echo "${tc.osName}"; else echo "${tc.arch}"; fi\n`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(mockBin, 'curl'),
+      `#!/bin/sh\nout=""; url=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done\necho "$url" > "${urlLog}"\ncp "${fakeTgz}" "$out"\n`,
+      { mode: 0o755 },
+    );
+    if (tc.hideSha512sum) {
+      // Provide a shasum stand-in (mirrors macOS /usr/bin/shasum -a 512 -c -)
+      fs.writeFileSync(
+        path.join(mockBin, 'shasum'),
+        `#!/bin/sh\n[ "$1" = "-a" ] && [ "$2" = "512" ] && [ "$3" = "-c" ] || exit 99\nread -r want file\ngot=$(/usr/bin/sha512sum "$file" | /usr/bin/awk '{print $1}')\n[ "$got" = "$want" ] && echo "$file: OK" || exit 1\n`,
+        { mode: 0o755 },
+      );
+    }
+    const patched = installLines(outDir).replaceAll(tc.realSha, actualSha512);
+    const r = spawnSync('/bin/bash', ['-c', patched], { env: { PATH: mockBin }, encoding: 'utf8', timeout: 10_000 });
+    assert.equal(r.status, 0, `${tc.name} installLines failed:\n${r.stdout}\n${r.stderr}`);
+    assert.equal(fs.readFileSync(urlLog, 'utf8').trim(), tc.expectedUrl);
+    assert.ok(fs.existsSync(path.join(outDir, 'agy')), `${tc.name} installed agy binary`);
+  }
+});
+
+test('claudelogin and enginelogin resolve full binary paths, export enriched PATH, and run cleanly without tmux in native mode', async () => {
+  const claudeLogin = await import('../server/claudelogin.ts');
+  const engineLogin = await import('../server/enginelogin.ts');
+
+  // 1) Resolve full paths and export enriched PATH in tmux start commands
+  const fakeClaude = ei.SPECS.claude.target();
+  fs.mkdirSync(path.dirname(fakeClaude), { recursive: true });
+  fs.writeFileSync(fakeClaude, '#!/bin/sh\necho "2.1.322"\n', { mode: 0o755 });
+  assert.equal(claudeLogin.claudeBin(), fakeClaude);
+  assert.equal(engineLogin.resolveEngineBin('claude'), fakeClaude);
+
+  const claudeCmd = claudeLogin.buildStartCommand('claudeai');
+  assert.ok(claudeCmd.includes('export PATH='), 'must export enriched PATH inside tmux bash command');
+  assert.ok(claudeCmd.includes(path.join(HOME, '.npm-global', 'bin')), 'must keep ~/.npm-global/bin in exported PATH');
+  assert.ok(claudeCmd.includes(path.join(HOME, '.local', 'bin')), 'must keep ~/.local/bin in exported PATH');
+  assert.ok(claudeCmd.includes(fakeClaude), 'must invoke resolved full claude binary path');
+
+  const codexCmd = engineLogin.buildCodexStartCmd();
+  assert.ok(codexCmd.includes('export PATH='));
+  const agyCmd = engineLogin.buildAgyStartCmd();
+  assert.ok(agyCmd.includes('export PATH='));
+
+  // 2) useDirectSpawn logic: win32 always true; native without tmux true; container false
+  assert.equal(claudeLogin.useDirectSpawn('win32', { KRIYA_RUNTIME: 'container' }), true);
+  assert.equal(claudeLogin.useDirectSpawn('darwin', { KRIYA_RUNTIME: 'native', PATH: '/empty' }, () => null), true);
+  assert.equal(claudeLogin.useDirectSpawn('darwin', { KRIYA_RUNTIME: 'native', PATH: '/opt/homebrew/bin' }, () => '/opt/homebrew/bin/tmux'), false);
+  assert.equal(claudeLogin.useDirectSpawn('linux', { KRIYA_RUNTIME: 'container', PATH: '/empty' }, () => null), false);
+
+  // 3) Live direct child_process sign-in (NO tmux on PATH) for Claude Code AND Codex via claudelogin & enginelogin!
+  const noTmuxDir = path.join(ROOT, 'no-tmux-path');
+  fs.mkdirSync(noTmuxDir, { recursive: true });
+  for (const cmd of ['sh', 'mkdir', 'dirname', 'sleep']) {
+    const found = ['/usr/bin', '/bin'].map((d) => path.join(d, cmd)).find((p) => fs.existsSync(p));
+    if (found) fs.symlinkSync(found, path.join(noTmuxDir, cmd));
+  }
+  const credFile = path.join(process.env.CLAUDE_CONFIG_DIR!, '.credentials.json');
+  fs.rmSync(credFile, { force: true });
+  fs.writeFileSync(
+    fakeClaude,
+    `#!/bin/sh
+echo "Open this link to sign in:"
+echo "https://claude.ai/oauth/authorize?code=true&client_id=test-native"
+read -r code
+if [ "$code" = "VALID_TEST_CODE_1234" ]; then
+  mkdir -p "$(dirname "${credFile}")"
+  printf '{"ok":true}' > "${credFile}"
+  echo "Signed in!"
+  exit 0
+fi
+echo "Invalid code"
+exit 1
+`,
+    { mode: 0o755 },
+  );
+  const fakeCodex = ei.SPECS.codex.target();
+  fs.mkdirSync(path.dirname(fakeCodex), { recursive: true });
+  fs.writeFileSync(
+    fakeCodex,
+    `#!/bin/sh
+echo "Open https://auth.openai.com/codex/device"
+echo "Enter this one-time code: ABCD-12345"
+sleep 30
+`,
+    { mode: 0o755 },
+  );
+
+  const keepPath = process.env.PATH;
+  const keepRuntime = process.env.KRIYA_RUNTIME;
+  try {
+    process.env.KRIYA_RUNTIME = 'native';
+    process.env.PATH = noTmuxDir;
+    if (claudeLogin.useDirectSpawn()) {
+      // Full claudelogin.start -> waiting-code -> sendCode -> signed-in (zero tmux!)
+      const started = await claudeLogin.start('claudeai');
+      assert.equal(started.status, 'waiting-code');
+      assert.equal(started.url, 'https://claude.ai/oauth/authorize?code=true&client_id=test-native');
+      const done = await claudeLogin.sendCode('VALID_TEST_CODE_1234');
+      assert.equal(done.signedIn, true);
+      assert.equal(done.status, 'signed-in');
+
+      // Full enginelogin.act('codex', 'start') -> waiting-user -> cancel -> idle (zero tmux!)
+      const codexFlow = await engineLogin.act('codex', 'start', {});
+      assert.equal(codexFlow.status, 'waiting-user');
+      assert.equal(codexFlow.url, 'https://auth.openai.com/codex/device');
+      assert.equal(codexFlow.code, 'ABCD-12345');
+      const cancelled = await engineLogin.act('codex', 'cancel', {});
+      assert.equal(cancelled.status, 'idle');
+    } else {
+      // Fallback if host happens to install tmux in /usr/local/bin or /opt/homebrew/bin: exercise DirectLoginProc directly
+      const proc = new claudeLogin.DirectLoginProc();
+      proc.start(fakeClaude, ['auth', 'login'], { ...process.env, PATH: `${noTmuxDir}:${path.dirname(fakeClaude)}` }, ROOT);
+      let screen = '';
+      for (let i = 0; i < 40; i++) {
+        screen = proc.screen(30);
+        if (claudeLogin.extractUrl(screen)) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.equal(claudeLogin.extractUrl(screen), 'https://claude.ai/oauth/authorize?code=true&client_id=test-native');
+      assert.equal(proc.write('VALID_TEST_CODE_1234\n'), true);
+      for (let i = 0; i < 40 && !claudeLogin.signedIn(); i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(claudeLogin.signedIn(), true);
+      proc.kill();
+    }
+  } finally {
+    await claudeLogin.cancel().catch(() => {});
+    process.env.PATH = keepPath;
+    if (keepRuntime === undefined) delete process.env.KRIYA_RUNTIME;
+    else process.env.KRIYA_RUNTIME = keepRuntime;
+  }
+});
+
+test('engineinstall.ensure auto-installs missing CLI when enabled', async () => {
+  const real = ei.SPECS.codex.script;
+  fs.rmSync(ei.SPECS.codex.target(), { force: true });
+  ei.SPECS.codex.script = () => fakeCli(ei.SPECS.codex.target(), ei.SPECS.codex.want);
+  try {
+    const ensured = await ei.ensure('codex', 'test');
+    assert.equal(ensured.state, 'installed');
+    assert.equal(ensured.bin, ei.SPECS.codex.target());
+  } finally {
+    ei.SPECS.codex.script = real;
   }
 });
 

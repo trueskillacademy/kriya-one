@@ -174,6 +174,18 @@ function Ensure-KriyaNodeBin([string]$root, [string]$dataBase) {
     $stageDir = Join-Path $tmpDir 'stage'
     $null = New-Item -ItemType Directory -Force -Path $stageDir
     Copy-Item -LiteralPath (Join-Path $inner 'node.exe') -Destination (Join-Path $stageDir 'node.exe') -Force
+    foreach ($shim in @('npm.cmd', 'npx.cmd', 'npm', 'npx', 'npm.ps1', 'npx.ps1')) {
+      $srcShim = Join-Path $inner $shim
+      if (Test-Path -LiteralPath $srcShim -PathType Leaf) {
+        Copy-Item -LiteralPath $srcShim -Destination (Join-Path $stageDir $shim) -Force
+      }
+    }
+    $npmModSrc = Join-Path $inner 'node_modules\npm'
+    if (Test-Path -LiteralPath $npmModSrc -PathType Container) {
+      $npmModDst = Join-Path $stageDir 'node_modules\npm'
+      $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $npmModDst)
+      Copy-Item -LiteralPath $npmModSrc -Destination $npmModDst -Recurse -Force
+    }
     if (Test-Path -LiteralPath (Join-Path $inner 'LICENSE') -PathType Leaf) {
       Copy-Item -LiteralPath (Join-Path $inner 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
     }
