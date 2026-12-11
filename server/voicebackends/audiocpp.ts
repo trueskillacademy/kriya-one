@@ -10,6 +10,7 @@ import {
   voiceEngineRoot,
 } from '../voiceengineinstall.ts';
 import { detectProfile } from '../voicedaemon/runtime.ts';
+import { decodeTo16k, encodeWav, parseWav } from '../voicedaemon/wav.ts';
 import type {
   VoiceBackend,
   VoiceBackendStartOptions,
@@ -179,6 +180,48 @@ export function resolveAudioCppHwBackend(
   return asset?.backend ?? 'cpu';
 }
 
+/** True if `buf` is a valid RIFF/WAVE PCM/float audio buffer accepted directly by audiocpp_server. */
+export const isWavBuffer = (buf: Buffer): boolean => parseWav(buf) !== null;
+
+/**
+ * Server-side WAV defense for audiocpp_server: audiocpp_server v0.9.8 only accepts WAV uploads.
+ * If a non-WAV buffer arrives (e.g. WebM/Opus from a phone, curl, or browser fallback), transcode it to
+ * 16 kHz mono 16-bit PCM WAV via server/voicedaemon/wav.ts before posting to audiocpp_server.
+ */
+export async function ensureAudioCppWav(audio: Buffer, mime = '', ext = ''): Promise<Buffer> {
+  if (isWavBuffer(audio)) return audio;
+  const pcm16k = await decodeTo16k(audio, mime, ext ? `speech.${ext}` : '');
+  return encodeWav(pcm16k, 16000);
+}
+
+/** Find a local .gguf file for `model` inside `modelsRoot` (up to 2 directory levels deep). */
+export function findLocalGguf(modelsRoot: string, model: string): string | null {
+  if (!modelsRoot || !model || !fs.existsSync(modelsRoot)) return null;
+  const needle = model.toLowerCase().replace(/\.gguf$/i, '');
+  const scan = (dir: string, depth: number): string | null => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isFile() && /\.gguf$/i.test(e.name)) {
+        const stem = e.name.toLowerCase().replace(/\.gguf$/i, '');
+        if (stem === needle || stem.includes(needle)) return full;
+      } else if (e.isDirectory() && depth < 2) {
+        const nested = scan(full, depth + 1);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+  return scan(modelsRoot, 0);
+}
+
+const MODEL_MISSING_RE = /model.*not\s*(found|loaded|available)|no\s*models?\s*(loaded|available|found)|unknown\s*model|not\s*loaded/i;
+
 export class AudioCppVoiceBackend implements VoiceBackend {
   readonly id = 'audiocpp' as const;
   readonly label = 'audio.cpp (GGML)';
@@ -186,6 +229,7 @@ export class AudioCppVoiceBackend implements VoiceBackend {
 
   private proc: ChildProcess | null = null;
   private baseUrl = '';
+  private modelsRoot = '';
   private hwBackend: 'metal' | 'vulkan' | 'cpu' = 'cpu';
   private stderrTail = '';
   private opts: AudioCppBackendOptions;
@@ -222,6 +266,7 @@ export class AudioCppVoiceBackend implements VoiceBackend {
     const port = await freeLoopbackPort();
     const modelsRoot = opts.ggufModelsDir || path.join(path.dirname(opts.modelsDir), 'voice-models-gguf');
     fs.mkdirSync(modelsRoot, { recursive: true });
+    this.modelsRoot = modelsRoot;
 
     const hwBackend = resolveAudioCppHwBackend(engineRoot, !!opts.forceCpu || opts.ep === 'cpu');
     this.hwBackend = hwBackend;
@@ -343,28 +388,58 @@ export class AudioCppVoiceBackend implements VoiceBackend {
     };
   }
 
+  /** Attempt to load a local GGUF file from modelsRoot via audiocpp_server POST /v1/tasks/load_model. */
+  private async tryLoadModel(model: string): Promise<boolean> {
+    const ggufPath = findLocalGguf(this.modelsRoot, model);
+    if (!ggufPath || !this.baseUrl) return false;
+    try {
+      const r = await fetch(`${this.baseUrl}/v1/tasks/load_model`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, path: ggufPath }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async transcribe(req: VoiceTranscribeRequest): Promise<VoiceTranscribeResult> {
     const t0 = Date.now();
-    const form = new FormData();
-    const ext = req.ext || 'wav';
-    form.set('file', new Blob([new Uint8Array(req.audio)], { type: req.mime || 'audio/wav' }), `speech.${ext}`);
+    // audiocpp_server v0.9.8 only accepts WAV uploads; convert any non-WAV buffer to 16 kHz mono WAV first.
+    const wavBuf = await ensureAudioCppWav(req.audio, req.mime, req.ext);
     const model = resolveAudioCppModel(req.model, 'asr');
-    form.set('model', model);
-    if (req.language) form.set('language', req.language.split('-')[0]!.toLowerCase());
+    const lang = req.language ? req.language.split('-')[0]!.toLowerCase() : '';
     const prompt = req.prompt || (req.keywords?.length ? req.keywords.join(', ').slice(0, 600) : '');
-    if (prompt) form.set('prompt', prompt);
-    form.set('response_format', 'json');
 
-    const r = await fetch(`${this.baseUrl}/v1/audio/transcriptions`, {
-      method: 'POST',
-      body: form,
-      signal: req.signal
-        ? AbortSignal.any([req.signal, AbortSignal.timeout(req.timeoutMs ?? 180_000)])
-        : AbortSignal.timeout(req.timeoutMs ?? 180_000),
-    });
+    const post = async () => {
+      const form = new FormData();
+      form.set('file', new Blob([new Uint8Array(wavBuf)], { type: 'audio/wav' }), 'speech.wav');
+      form.set('model', model);
+      if (lang) form.set('language', lang);
+      if (prompt) form.set('prompt', prompt);
+      form.set('response_format', 'json');
+      return fetch(`${this.baseUrl}/v1/audio/transcriptions`, {
+        method: 'POST',
+        body: form,
+        signal: req.signal
+          ? AbortSignal.any([req.signal, AbortSignal.timeout(req.timeoutMs ?? 180_000)])
+          : AbortSignal.timeout(req.timeoutMs ?? 180_000),
+      });
+    };
+
+    let r = await post();
     if (!r.ok) {
-      const body = (await r.text().catch(() => '')).slice(0, 300);
-      throw Object.assign(new Error(`audiocpp transcribe failed (${r.status}): ${body}`), { status: r.status });
+      let body = (await r.text().catch(() => '')).slice(0, 300);
+      if ((r.status === 400 || r.status === 404) && (await this.tryLoadModel(model))) {
+        r = await post();
+        if (!r.ok) body = (await r.text().catch(() => '')).slice(0, 300);
+      }
+      if (!r.ok) {
+        const modelMissing = (r.status === 400 || r.status === 404) && (MODEL_MISSING_RE.test(body) || !findLocalGguf(this.modelsRoot, model));
+        throw Object.assign(new Error(`audiocpp transcribe failed (${r.status}): ${body}`), { status: r.status, modelMissing });
+      }
     }
     const j = (await r.json()) as { text?: string };
     return {
@@ -378,23 +453,33 @@ export class AudioCppVoiceBackend implements VoiceBackend {
   async tts(req: VoiceTtsRequest): Promise<VoiceTtsResult> {
     const t0 = Date.now();
     const model = resolveAudioCppModel(req.model, 'tts');
-    const r = await fetch(`${this.baseUrl}/v1/audio/speech`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        input: req.text,
-        voice: req.voice || 'F1',
-        ...(req.speed ? { speed: req.speed } : {}),
-        response_format: 'wav',
-      }),
-      signal: req.signal
-        ? AbortSignal.any([req.signal, AbortSignal.timeout(req.timeoutMs ?? 120_000)])
-        : AbortSignal.timeout(req.timeoutMs ?? 120_000),
-    });
+    const post = () =>
+      fetch(`${this.baseUrl}/v1/audio/speech`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          input: req.text,
+          voice: req.voice || 'F1',
+          ...(req.speed ? { speed: req.speed } : {}),
+          response_format: 'wav',
+        }),
+        signal: req.signal
+          ? AbortSignal.any([req.signal, AbortSignal.timeout(req.timeoutMs ?? 120_000)])
+          : AbortSignal.timeout(req.timeoutMs ?? 120_000),
+      });
+
+    let r = await post();
     if (!r.ok) {
-      const body = (await r.text().catch(() => '')).slice(0, 300);
-      throw Object.assign(new Error(`audiocpp tts failed (${r.status}): ${body}`), { status: r.status });
+      let body = (await r.text().catch(() => '')).slice(0, 300);
+      if ((r.status === 400 || r.status === 404) && (await this.tryLoadModel(model))) {
+        r = await post();
+        if (!r.ok) body = (await r.text().catch(() => '')).slice(0, 300);
+      }
+      if (!r.ok) {
+        const modelMissing = (r.status === 400 || r.status === 404) && (MODEL_MISSING_RE.test(body) || !findLocalGguf(this.modelsRoot, model));
+        throw Object.assign(new Error(`audiocpp tts failed (${r.status}): ${body}`), { status: r.status, modelMissing });
+      }
     }
     const audio = Buffer.from(await r.arrayBuffer());
     return {

@@ -71,11 +71,14 @@ export const micAvailable = () => window.isSecureContext && !!navigator.mediaDev
 let httpsUrl = null;
 let statusAsked = null;
 let servers = null; // {asr: {label, machine}, tts: …}: the voice servers, named when one fails (0.4.9 R10b)
+let voiceEngine = 'servers'; // 'native' | 'browser' | 'servers' (from /api/voice/status)
 /** The voice servers and their machines, as the last /api/voice/status said (web/voicefailed.js names them too). */
 export const voiceServers = () => servers;
+export const currentVoiceEngine = () => voiceEngine;
 function applyStatus(j) {
   browser.configure(j);
   servers = j?.servers && typeof j.servers === 'object' ? j.servers : null;
+  if (typeof j?.engine === 'string' && j.engine) voiceEngine = j.engine;
   httpsUrl = j.httpsUrl ?? '';
   if (Number(j.maxTakeS) > 0) maxTakeS = Number(j.maxTakeS);
 }
@@ -158,6 +161,51 @@ export function encodeWav(chunks, rate, out = 16000) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
+/** Mix an AudioBuffer (mono or multi-channel) down to a mono Float32Array in [-1, 1]. */
+export function audioBufferToMono(ab) {
+  const chs = Math.max(1, Number(ab?.numberOfChannels) || 1);
+  const ch0 = ab.getChannelData(0);
+  if (chs === 1) return ch0;
+  const out = new Float32Array(ch0.length);
+  for (let c = 0; c < chs; c++) {
+    const data = ab.getChannelData(c);
+    for (let i = 0; i < out.length; i++) out[i] += data[i] / chs;
+  }
+  return out;
+}
+
+const isWavBlob = (blob) => /^audio\/(wav|wave|x-wav)\b/i.test(String(blob?.type || '').trim());
+
+/**
+ * Ensure a browser audio Blob is 16 kHz mono 16-bit PCM WAV (`audio/wav`) before uploading to native voice.
+ * Uses AudioContext.decodeAudioData (zero server-side ffmpeg needed); falls back to the original blob if decoding fails.
+ */
+export async function blobToWav16k(blob, { decode } = {}) {
+  if (!blob || isWavBlob(blob)) return blob;
+  try {
+    const raw = await blob.arrayBuffer();
+    let decoded;
+    if (typeof decode === 'function') {
+      decoded = await decode(raw);
+    } else {
+      const AC = typeof globalThis !== 'undefined' && (globalThis.AudioContext || globalThis.webkitAudioContext);
+      if (!AC) return blob;
+      const ctx = new AC();
+      try {
+        decoded = await ctx.decodeAudioData(raw.slice(0));
+      } finally {
+        await ctx.close?.().catch?.(() => {});
+      }
+    }
+    if (!decoded || !decoded.sampleRate || typeof decoded.getChannelData !== 'function') return blob;
+    const mono = audioBufferToMono(decoded);
+    if (!mono.length) return blob;
+    return encodeWav([mono], decoded.sampleRate, 16000);
+  } catch {
+    return blob;
+  }
+}
+
 /** 4.2 s, 3:07, 20:00 */
 const clock = (s) => (s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`);
 const kb = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -178,7 +226,9 @@ export async function transcribe(audio, { onProgress, onSent, detached } = {}) {
     });
   };
   if (browser.here('asr')) return here();
-  return toServer(audio, { onProgress, onSent, detached }).catch((e) => {
+  // Native background voice (audio.cpp / ONNX daemon) accepts 16 kHz mono WAV natively with zero ffmpeg dependency.
+  const payload = voiceEngine === 'native' ? await blobToWav16k(audio) : audio;
+  return toServer(payload, { onProgress, onSent, detached }).catch((e) => {
     // The speech-to-text server is down (0.4.7 U11): with the fallback on, this take is heard here instead.
     if (e.down && browser.serverFailed('asr')) return here();
     throw e;
@@ -446,8 +496,8 @@ function startRecorder(id) {
   rec.mr = null;
   rec.parts = [];
   rec.stopped = null;
-  // In this browser nothing uploads: the PCM capture is the recording.
-  const mime = format === 'compressed' && !browser.here('asr') && compressedMime();
+  // In this browser nothing uploads, and native voice expects 16 kHz mono WAV directly (zero ffmpeg on Mac/Windows).
+  const mime = format === 'compressed' && !browser.here('asr') && voiceEngine !== 'native' && compressedMime();
   if (!mime) return; // WAV from the PCM capture
   try {
     const mr = new MediaRecorder(rec.stream, { mimeType: mime, audioBitsPerSecond: OPUS_BPS });

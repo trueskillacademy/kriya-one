@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,10 +7,16 @@ import { after, describe, test } from 'node:test';
 import {
   AUDIOCPP_MODELS,
   AudioCppVoiceBackend,
+  ensureAudioCppWav,
+  findLocalGguf,
+  isWavBuffer,
   resolveAudioCppHwBackend,
   resolveAudioCppModel,
 } from '../server/voicebackends/audiocpp.ts';
-import { VoiceHost } from '../server/voicehost.ts';
+import { encodeWav as encodeServerWav, parseWav } from '../server/voicedaemon/wav.ts';
+import { VoiceHost, detectVoiceCapabilities, type VoiceBackend } from '../server/voicehost.ts';
+// @ts-ignore browser ESM helper imported directly for Node unit tests
+import { audioBufferToMono, blobToWav16k, currentVoiceEngine, voiceStatusSeen } from '../web/voice.js';
 
 // Fake audiocpp_server script (Node.js) implementing 0xShug0/audio.cpp v0.9.8's exact loopback HTTP API:
 //   GET  /health
@@ -88,13 +95,35 @@ const server = http.createServer(async (req, res) => {
     const ct = req.headers['content-type'] || '';
     const r = new Request('http://127.0.0.1/t', { method: 'POST', headers: { 'content-type': ct }, body: new Uint8Array(body) });
     const form = await r.formData();
+    const file = form.get('file');
+    const fileBytes = file && typeof file !== 'string' ? Buffer.from(await file.arrayBuffer()) : Buffer.alloc(0);
+    const fileName = file && typeof file !== 'string' ? file.name : '';
+    if (fileBytes.length < 12 || fileBytes.toString('ascii', 0, 4) !== 'RIFF' || fileBytes.toString('ascii', 8, 12) !== 'WAVE') {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'only WAV audio uploads are currently supported for transcription; MP3 support is planned', type: 'invalid_request_error' } }));
+    }
     const model = String(form.get('model') || '');
     const language = String(form.get('language') || '');
     const prompt = String(form.get('prompt') || '');
+    if (arg('--require-load', '') === '1' && !loaded.has(model)) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'model not loaded: ' + model, type: 'invalid_request_error' } }));
+    }
     loaded.add(model);
-    log({ route: '/v1/audio/transcriptions', model, language, prompt, backend });
+    log({ route: '/v1/audio/transcriptions', model, language, prompt, backend, fileName });
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ text: 'audiocpp heard ' + model }));
+  }
+  if (url.pathname === '/v1/tasks/load_model' && req.method === 'POST') {
+    const j = JSON.parse(body.toString('utf8'));
+    if (j.model && j.path && fs.existsSync(j.path)) {
+      loaded.add(j.model);
+      log({ route: '/v1/tasks/load_model', model: j.model, path: j.path });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, model: j.model }));
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ error: { message: 'gguf not found' } }));
   }
   if (url.pathname === '/v1/tasks/unload_all_models' && req.method === 'POST') {
     const unloaded = [...loaded];
@@ -218,6 +247,209 @@ describe('V2 Stage 2B audio.cpp backend plugin', () => {
       assert.ok(events.some((e) => e.route === '/v1/audio/speech' && e.model === 'zonos3-mini-q4_0'));
       assert.ok(events.some((e) => e.route === '/v1/audio/transcriptions' && e.model === 'cohere-transcribe-2.0-nano-q8_0' && e.language === 'en'));
       assert.ok(events.some((e) => e.route === '/v1/tasks/unload_all_models'));
+    } finally {
+      await host.stop();
+    }
+  });
+
+  test('web/voice.js browser WAV helper converts non-WAV blobs to 16 kHz mono WAV and falls back safely on decode error', async () => {
+    voiceStatusSeen({ engine: 'native', maxTakeS: 1200 });
+    assert.equal(currentVoiceEngine(), 'native');
+
+    // Stereo 48 kHz fake AudioBuffer (0.5 s = 24000 samples per channel)
+    const chL = new Float32Array(24000).fill(0.5);
+    const chR = new Float32Array(24000).fill(-0.1);
+    const fakeAudioBuf = {
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      getChannelData: (c: number) => (c === 0 ? chL : chR),
+    };
+    const mono = audioBufferToMono(fakeAudioBuf);
+    assert.equal(mono.length, 24000);
+    assert.ok(Math.abs(mono[0]! - 0.2) < 1e-5, 'stereo mixes down to (L+R)/2');
+
+    // Non-WAV WebM blob -> decoded & encoded as 16 kHz mono 16-bit PCM WAV
+    const webmBlob = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 1, 2])], { type: 'audio/webm' });
+    const wavBlob = await blobToWav16k(webmBlob, { decode: async () => fakeAudioBuf });
+    assert.equal(wavBlob.type, 'audio/wav');
+    const wavBuf = Buffer.from(await wavBlob.arrayBuffer());
+    const parsed = parseWav(wavBuf);
+    assert.ok(parsed, 'blobToWav16k must produce a valid RIFF/WAVE buffer');
+    assert.equal(parsed.sampleRate, 16000);
+    assert.equal(parsed.channels, 1);
+    assert.equal(parsed.samples.length, 8000, '0.5 s at 16 kHz = 8000 samples');
+
+    // Already-WAV blob is passed through without calling decode
+    let decodedCalled = false;
+    const same = await blobToWav16k(wavBlob, {
+      decode: async () => {
+        decodedCalled = true;
+        return fakeAudioBuf;
+      },
+    });
+    assert.equal(same, wavBlob);
+    assert.equal(decodedCalled, false);
+
+    // Decode failure gracefully falls back to original blob
+    const fallback = await blobToWav16k(webmBlob, {
+      decode: async () => {
+        throw new Error('decodeAudioData failed');
+      },
+    });
+    assert.equal(fallback, webmBlob);
+  });
+
+  test('server-side WAV defense rejects/converts non-WAV buffers before audiocpp_server ever sees raw WebM', async () => {
+    const validWav = encodeServerWav(new Float32Array(1600).fill(0.1), 16000);
+    assert.equal(isWavBuffer(validWav), true);
+    assert.equal(await ensureAudioCppWav(validWav, 'audio/wav', 'wav'), validWav);
+
+    const bogusWebm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x03]);
+    assert.equal(isWavBuffer(bogusWebm), false);
+    await assert.rejects(
+      () => ensureAudioCppWav(bogusWebm, 'audio/webm', 'webm'),
+      /could not decode|requires ffmpeg|unsupported/i,
+    );
+
+    // When ffmpeg is installed on this host, prove real WebM/Opus is transcoded cleanly to 16 kHz mono WAV!
+    let hasFfmpeg = false;
+    try {
+      execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+      hasFfmpeg = true;
+    } catch {}
+    if (hasFfmpeg) {
+      const wavIn = path.join(tmp, 'in.wav');
+      const webmOut = path.join(tmp, 'in.webm');
+      fs.writeFileSync(wavIn, validWav);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', wavIn, '-c:a', 'libopus', webmOut], { stdio: 'ignore' });
+      const realWebm = fs.readFileSync(webmOut);
+      assert.equal(isWavBuffer(realWebm), false);
+      const converted = await ensureAudioCppWav(realWebm, 'audio/webm', 'webm');
+      assert.equal(isWavBuffer(converted), true);
+      const dec = parseWav(converted);
+      assert.ok(dec && dec.sampleRate === 16000 && dec.channels === 1);
+    }
+  });
+
+  test('audiocpp loads local GGUF via /v1/tasks/load_model when present, and VoiceHost auto falls back to ONNX (auto-installing ONNX if needed) when GGUF is missing', async () => {
+    const ggufDir = path.join(tmp, 'gguf-models');
+    fs.mkdirSync(ggufDir, { recursive: true });
+    const fakeGguf = path.join(ggufDir, 'moonshine-streaming-tiny-q8_0.gguf');
+    fs.writeFileSync(fakeGguf, 'GGUF_FAKE');
+    assert.equal(findLocalGguf(ggufDir, 'moonshine-streaming-tiny-q8_0'), fakeGguf);
+    assert.equal(findLocalGguf(ggufDir, 'nonexistent-model'), null);
+
+    // 1) Local GGUF exists -> audiocpp_server 404 triggers POST /v1/tasks/load_model and retry succeeds!
+    const loadLog = path.join(tmp, 'load-calls.jsonl');
+    const backendWithGguf = new AudioCppVoiceBackend({
+      binaryOverride: process.execPath,
+      argsBuilder: ({ port, backend: hw, modelsRoot }) => [
+        fakeScript,
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(port),
+        '--backend',
+        hw,
+        '--models-root',
+        modelsRoot,
+        '--log-file',
+        loadLog,
+        '--require-load',
+        '1',
+      ],
+    });
+    const wav = encodeServerWav(new Float32Array(1600), 16000);
+    try {
+      await backendWithGguf.start({
+        engineRoot: path.join(tmp, 'engine'),
+        modelsDir: path.join(tmp, 'voice-models'),
+        runtimeDir: path.join(tmp, 'voice-runtime'),
+        ggufModelsDir: ggufDir,
+        ep: 'auto',
+      });
+      const r = await backendWithGguf.transcribe({ audio: wav, mime: 'audio/wav', ext: 'wav', model: 'moonshine-tiny' });
+      assert.equal(r.text, 'audiocpp heard moonshine-streaming-tiny-q8_0');
+      const evs = fs.readFileSync(loadLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.ok(evs.some((e) => e.route === '/v1/tasks/load_model' && e.model === 'moonshine-streaming-tiny-q8_0'));
+    } finally {
+      await backendWithGguf.stop();
+    }
+
+    // 2) Empty modelsRoot (no GGUF on disk) -> audiocpp returns 404 modelMissing -> VoiceHost under 'auto'
+    //    auto-installs ONNX via ensureBackend and transparently falls back to ONNX Runtime on the first try!
+    const emptyGgufDir = path.join(tmp, 'empty-gguf');
+    fs.mkdirSync(emptyGgufDir, { recursive: true });
+    const acppNoModels = new AudioCppVoiceBackend({
+      binaryOverride: process.execPath,
+      argsBuilder: ({ port, backend: hw }) => [
+        fakeScript,
+        '--host',
+        '127.0.0.1',
+        '--port',
+        String(port),
+        '--backend',
+        hw,
+        '--models-root',
+        emptyGgufDir,
+        '--require-load',
+        '1',
+      ],
+    });
+
+    const mac16 = detectVoiceCapabilities({
+      platform: 'darwin',
+      arch: 'arm64',
+      totalMemBytes: 16 * 1024 ** 3,
+      probeGpu: () => ({ available: true, kind: 'metal', name: 'Apple Silicon Metal' }),
+    });
+    let onnxInstalled = false;
+    let onnxRunning = false;
+    let ensureCalls = 0;
+    const mockOnnx: VoiceBackend = {
+      id: 'onnx',
+      label: 'ONNX Mock',
+      version: 'test',
+      isInstalled: () => onnxInstalled,
+      isRunning: () => onnxRunning,
+      pid: () => (onnxRunning ? 4321 : null),
+      url: () => 'http://127.0.0.1:0',
+      start: async () => {
+        onnxRunning = true;
+      },
+      health: async () => ({ ok: true, running: onnxRunning, backend: 'onnx', version: 'test', pid: 4321, rssMb: 80, ep: 'cpu', ramProfile: 'high', loaded: [], idleExitInS: 600 }),
+      models: async () => [],
+      voices: async () => ({ voices: [], default: null }),
+      transcribe: async (req) => ({ text: `onnx fallback heard ${req.model}`, ms: 12, model: req.model, ep: 'cpu' }),
+      tts: async () => ({ audio: wav, type: 'audio/wav', ms: 10, ep: 'cpu' }),
+      warmup: async () => ({ ok: true, loaded: [], rssMb: 80 }),
+      unload: async () => ({ ok: true, unloaded: [], rssMb: 60 }),
+      stop: async () => {
+        onnxRunning = false;
+      },
+      stopSync: () => {
+        onnxRunning = false;
+      },
+    };
+
+    const host = new VoiceHost({
+      engineRoot: () => path.join(tmp, 'engine-auto'),
+      modelsDir: () => path.join(tmp, 'voice-models-auto'),
+      runtimeDir: () => path.join(tmp, 'voice-runtime-auto'),
+      detectCaps: () => mac16,
+      ensureBackend: async (id) => {
+        ensureCalls++;
+        if (id === 'onnx') onnxInstalled = true;
+      },
+    });
+    host.registerBackend(acppNoModels);
+    host.registerBackend(mockOnnx);
+    try {
+      const r = await host.transcribe({ audio: wav, mime: 'audio/wav', ext: 'wav', model: 'moonshine-tiny' }, 'auto');
+      assert.equal(r.text, 'onnx fallback heard moonshine-tiny');
+      assert.equal(ensureCalls, 1, 'VoiceHost must auto-install ONNX when audiocpp fails under auto');
+      assert.equal(host.activeBackendId('moonshine-tiny', 'asr'), 'onnx', 'subsequent auto calls stay on ONNX');
+      assert.equal(host.shouldFallbackToBrowser(), false, 'successful ONNX fallback must reset consecutiveFailures');
     } finally {
       await host.stop();
     }

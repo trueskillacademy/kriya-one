@@ -6,7 +6,7 @@ import { config, paths, type NativeVoiceBackendPref } from './config.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { detectProfile, type RamProfileId } from './voicedaemon/runtime.ts';
-import { audioCppAssetFor, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { audioCppAssetFor, installOnnxEngine, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
@@ -393,12 +393,15 @@ export interface VoiceHostOptions {
   env?: NodeJS.ProcessEnv;
   /** Injectable capabilities override for tests. */
   detectCaps?: () => VoiceCapabilities;
+  /** Optional on-demand backend installer (e.g. auto-install ONNX Runtime when audio.cpp fails under 'auto'). */
+  ensureBackend?: (id: VoiceEngineBackendId, engineRoot: string) => Promise<void>;
 }
 
 export class VoiceHost {
   private backends = new Map<VoiceEngineBackendId, VoiceBackend>();
   private activePref: NativeVoiceBackendPref = 'auto';
   private starting: Promise<VoiceBackend> | null = null;
+  private installing = new Map<VoiceEngineBackendId, Promise<void>>();
   private forceCpuFallback = new Set<VoiceEngineBackendId>();
   private audioCppAutoFailed = false;
   private consecutiveFailures = 0;
@@ -552,6 +555,28 @@ export class VoiceHost {
     return p;
   }
 
+  /** Ensure a backend is installed (uses opts.ensureBackend when provided, coalesced per backend id). */
+  private async ensureInstalled(id: VoiceEngineBackendId): Promise<boolean> {
+    const b = this.getBackend(id);
+    const root = this.engineRoot();
+    if (b.isInstalled(root)) return true;
+    if (!this.opts.ensureBackend) return false;
+    let p = this.installing.get(id);
+    if (!p) {
+      p = this.opts
+        .ensureBackend(id, root)
+        .catch((err) => {
+          console.error(`voicehost: auto-install ${id} failed (${(err as Error).message})`);
+        })
+        .finally(() => {
+          if (this.installing.get(id) === p) this.installing.delete(id);
+        });
+      this.installing.set(id, p);
+    }
+    await p;
+    return b.isInstalled(root);
+  }
+
   /**
    * Run a backend operation with activity tracking, GPU->CPU EP crash retry, and
    * automatic transparent audio.cpp -> onnx fallback when preference is 'auto'.
@@ -584,22 +609,27 @@ export class VoiceHost {
     if (
       prefOrId === 'auto' &&
       backendId === 'onnx' &&
-      isAudioCppSupportedModel(model, kind) &&
-      !this.getBackend('onnx').isInstalled(this.engineRoot()) &&
-      this.getBackend('audiocpp').isInstalled(this.engineRoot())
+      !this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
-      return this.runConcreteWithRetry('audiocpp', fn);
+      if (isAudioCppSupportedModel(model, kind) && this.getBackend('audiocpp').isInstalled(this.engineRoot())) {
+        return this.runConcreteWithRetry('audiocpp', fn);
+      }
+      await this.ensureInstalled('onnx');
     }
 
     try {
       return await this.runConcreteWithRetry(backendId, fn);
     } catch (e) {
-      // Under 'auto', if audio.cpp fails at runtime, transparently fall back to onnx!
-      if (prefOrId === 'auto' && backendId === 'audiocpp' && this.getBackend('onnx').isInstalled(this.engineRoot())) {
-        console.error(`voicehost: auto audio.cpp failed (${(e as Error).message}); falling back to ONNX Runtime`);
-        this.audioCppAutoFailed = true;
-        await this.getBackend('audiocpp').stop().catch(() => {});
-        return this.runConcreteWithRetry('onnx', fn);
+      // Under 'auto', ANY runtime failure from audio.cpp (400/404 missing GGUF model, WAV error, Metal/Vulkan crash)
+      // transparently falls back to ONNX Runtime (auto-installing ONNX Runtime on demand if not yet present)!
+      if (prefOrId === 'auto' && backendId === 'audiocpp') {
+        const onnxReady = await this.ensureInstalled('onnx');
+        if (onnxReady) {
+          console.error(`voicehost: auto audio.cpp failed (${(e as Error).message}); falling back to ONNX Runtime`);
+          this.audioCppAutoFailed = true;
+          await this.getBackend('audiocpp').stop().catch(() => {});
+          return this.runConcreteWithRetry('onnx', fn);
+        }
       }
       // Symmetric fallback: if onnx crashes natively (e.g. ORT access violation on older pre-AVX CPUs), fall back to audio.cpp!
       if (
@@ -631,8 +661,10 @@ export class VoiceHost {
         this.consecutiveFailures = 0;
         return res;
       } catch (e) {
-        const msg = String((e as Error)?.message ?? e);
-        const crashed = !backend?.isRunning() || GPU_CRASH_RE.test(msg);
+        const err = e as Error & { modelMissing?: boolean; status?: number };
+        const msg = String(err?.message ?? e);
+        const isClientModelErr = err?.modelMissing === true || err?.status === 400 || err?.status === 404;
+        const crashed = !isClientModelErr && (!backend?.isRunning() || GPU_CRASH_RE.test(msg));
         if (crashed && canCpuRetry()) {
           console.error(`voicehost: ${backendId} failed (${msg}); retrying once with CPU execution provider`);
           this.forceCpuFallback.add(backendId);
@@ -771,7 +803,12 @@ export class VoiceHost {
   }
 }
 
-export const voiceHost = new VoiceHost();
+export const voiceHost = new VoiceHost({
+  ensureBackend: async (id, engineRoot) => {
+    if (config.runtime !== 'native' && process.env.KRIYA_RUNTIME !== 'native') return;
+    if (id === 'onnx') await installOnnxEngine({ engineRoot });
+  },
+});
 
 // Guarantee zero orphan voice daemons when the main server exits.
 process.on('exit', () => voiceHost.stopSync());

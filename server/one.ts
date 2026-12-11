@@ -1696,6 +1696,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (!isNativeRuntime()) throw new OneError('native voice engine install is only available in Kriya Native mode', 409);
       const b = await ctx.readJson(req);
       const caps = voiceHost.capabilities();
+      const autoMode = !b?.backend || b?.backend === 'auto' || b?.auto === true;
       const backend =
         b?.backend === 'audiocpp'
           ? 'audiocpp'
@@ -1706,10 +1707,20 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         backend === 'audiocpp'
           ? await voiceEngineInstall.installAudioCppEngine({ engineRoot: config.voiceEngineDir, preferGpu: b?.preferGpu !== false })
           : await voiceEngineInstall.installOnnxEngine({ engineRoot: config.voiceEngineDir });
+      // Under Auto on Metal/Vulkan hosts, also ensure ONNX Runtime is installed so ONNX-only models and
+      // audio.cpp missing-GGUF fallbacks work instantaneously without a mid-utterance install pause.
+      let fallbackResult: unknown = null;
+      if (autoMode && backend === 'audiocpp' && !voiceHost.getBackend('onnx').isInstalled(config.voiceEngineDir)) {
+        fallbackResult = await voiceEngineInstall.installOnnxEngine({ engineRoot: config.voiceEngineDir }).catch((err) => {
+          console.error(`kriya-one: optional ONNX fallback install failed: ${(err as Error).message}`);
+          return null;
+        });
+      }
       return ctx.json(res, 200, {
         ok: true,
         backend,
         result,
+        ...(fallbackResult ? { fallbackResult } : {}),
         engines: voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
         live: await voiceHost.status(),
         caps,

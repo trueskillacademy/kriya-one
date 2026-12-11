@@ -503,7 +503,7 @@ export function nativePanel({ S, h, api }) {
         disabled: busyOp || (!activeInfo.supported && !activeInfo.installed) || undefined,
         onclick: () =>
           runAction(async () => {
-            const r = await api('/api/one/voice/engine/install', { backend: effectiveBackend });
+            const r = await api('/api/one/voice/engine/install', { backend: cur.backend === 'auto' ? 'auto' : effectiveBackend });
             eng = { ...(r.engines ?? {}), live: r.live, profile, caps: r.caps ?? caps };
             setMsg(`Installed ${backendLabel(effectiveBackend)} (${gb((r.result?.bytes ?? 0) / 1e6)}).`, 'ok');
           }, `Downloading & verifying ${backendLabel(effectiveBackend)} engine…`),
