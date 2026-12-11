@@ -12,7 +12,7 @@ import { micMinDb, onMicMinDb } from './miclevel.js';
 import { onHidden, panelShown } from './onscreen.js';
 import { keepChunk, keepDrop, keepSeal, keepStart, keepUpdate, pcm16 } from './voicekeep.js';
 import { tagVoice, voiceProblem } from './voiceerror.js';
-import { asrLoadingText, asrReady, heavyAsrNow, onVoiceStatus, voiceStatusNow, warmVoice } from './voicestatus.js';
+import { asrLoadingText, asrReady, heavyAsrNow, onVoiceStatus, setNativeBootstrap, voiceStatusNow, warmVoice } from './voicestatus.js';
 
 // progress: 0…1 while the final recording uploads, else null. warn: '2 minutes left' near the end of a long take.
 // detail: a failure's technical words, behind "details" in the overlay (0.4.9 R10b: status and hint are plain words).
@@ -79,6 +79,7 @@ function applyStatus(j) {
   browser.configure(j);
   servers = j?.servers && typeof j.servers === 'object' ? j.servers : null;
   if (typeof j?.engine === 'string' && j.engine) voiceEngine = j.engine;
+  if (j?.engine === 'native' && j?.bootstrap) setNativeBootstrap(j.bootstrap);
   httpsUrl = j.httpsUrl ?? '';
   if (Number(j.maxTakeS) > 0) maxTakeS = Number(j.maxTakeS);
 }

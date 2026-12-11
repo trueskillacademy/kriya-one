@@ -243,6 +243,17 @@ export class AudioCppVoiceBackend implements VoiceBackend {
     return !!findAudioCppBinary(engineRoot);
   }
 
+  /**
+   * NAT-VOICE1: check whether the required local .gguf file exists before routing an 'auto' ASR/TTS call
+   * to audiocpp_server, avoiding wasted HTTP 400 round-trips when GGUFs have not been downloaded yet.
+   */
+  hasLocalModel(model: string | undefined, kind: 'asr' | 'tts', modelsDir?: string): boolean {
+    const root = this.modelsRoot || (modelsDir ? path.join(path.dirname(modelsDir), 'voice-models-gguf') : '');
+    if (!root) return false;
+    const ggufModel = resolveAudioCppModel(model, kind);
+    return !!findLocalGguf(root, ggufModel);
+  }
+
   isRunning(): boolean {
     return !!this.proc && this.proc.exitCode === null && !this.proc.killed && !!this.baseUrl;
   }

@@ -150,24 +150,60 @@ export function sharesCard() {
   const $path = h('input', { type: 'text', name: 'share-path', placeholder: 'A folder on this computer, e.g. /Users/me/Documents or C:\\Users\\me\\Documents', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Folder to share' });
   const $name = h('input', { type: 'text', name: 'share-name', placeholder: 'Name (optional)', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name for the folder' });
   const $ro = h('input', { type: 'checkbox', name: 'share-ro' });
-  const $add = h('button', { type: 'button', class: 'primary', name: 'share-add', onclick: () => busy($add, async () => {
+  const $pickRo = h('input', { type: 'checkbox', name: 'share-pick-ro' });
+
+  const sharePath = async (p, name = '', ro = false) => {
+    const r = await api('/api/one/shares', { path: p, ...(name ? { name } : {}), mode: ro ? 'ro' : 'rw' });
+    say($m, `Shared “${r.share?.name ?? p}”. The assistant can open it now.`, 'ok');
+    shown = '';
+    await refresh();
+  };
+
+  const $add = h('button', { type: 'button', name: 'share-add', onclick: () => busy($add, async () => {
     const p = $path.value.trim();
     if (!p) return say($m, 'Type the folder’s full path first.', 'err');
     try {
-      const r = await api('/api/one/shares', { path: p, ...($name.value.trim() ? { name: $name.value.trim() } : {}), mode: $ro.checked ? 'ro' : 'rw' });
+      await sharePath(p, $name.value.trim(), $ro.checked);
       $path.value = '';
       $name.value = '';
       $ro.checked = false;
-      say($m, `Shared “${r.share?.name ?? p}”. The assistant can open it now.`, 'ok');
-      shown = '';
-      await refresh();
     } catch (err) {
       say($m, err.message, 'err');
     }
   }) }, 'Share folder');
+
+  const $manual = h('details', { class: 'share-manual', 'data-share-manual': '' },
+    h('summary', { class: 'small muted' }, 'Or enter a folder path manually'),
+    h('div', { class: 'share-manual-body' },
+      h('div', { class: 'row' }, $path),
+      h('div', { class: 'row' }, $name, h('label', { class: 'small' }, $ro, ' Read-only'), $add)));
+
+  const $pick = h('button', { type: 'button', class: 'primary', name: 'share-pick', 'data-act': 'share-pick', onclick: () => busy($pick, async () => {
+    try {
+      let picked = null;
+      if (typeof window.kriyaDesktop?.pickFolder === 'function') {
+        const res = await window.kriyaDesktop.pickFolder();
+        if (typeof res === 'string' && res.trim()) picked = res.trim();
+        else if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) picked = res.path.trim();
+        else return;
+      } else {
+        const res = await api('/api/one/pick-folder', {});
+        if (res?.cancelled || !res?.path) return;
+        picked = String(res.path).trim();
+      }
+      if (!picked) return;
+      await sharePath(picked, '', $pickRo.checked);
+      $pickRo.checked = false;
+    } catch (err) {
+      $manual.open = true;
+      $path.focus();
+      say($m, err.message || 'Could not open the folder picker — type the folder path below.', 'err');
+    }
+  }) }, 'Choose folder…');
+
   const $form = h('div', { class: 'share-add', 'data-share-form': '' },
-    h('div', { class: 'row' }, $path),
-    h('div', { class: 'row' }, $name, h('label', { class: 'small' }, $ro, ' Read-only'), $add));
+    h('div', { class: 'row' }, $pick, h('label', { class: 'small' }, $pickRo, ' Read-only')),
+    $manual);
 
   const remove = (s, $btn) => busy($btn, async () => {
     if (!(await confirm({ title: `Stop sharing “${s.name}”?`, message: 'The folder and its files stay on this computer; the assistant just can’t open it any more.', ok: 'Stop sharing' }))) return;

@@ -6,7 +6,7 @@ import { config, paths, type NativeVoiceBackendPref } from './config.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { detectProfile, type RamProfileId } from './voicedaemon/runtime.ts';
-import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type VoiceEngineBackendId } from './voiceengineinstall.ts';
+import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
 // Pluggable Native Background Voice Host supervisor (Stage 2A ONNX Runtime + Stage 2B audio.cpp).
 // Automatic hardware-capability detection (detectVoiceCapabilities + resolveAutoBackend) selects the best backend
@@ -85,6 +85,8 @@ export interface VoiceBackend {
   readonly label: string;
   readonly version: string;
   isInstalled(engineRoot?: string): boolean;
+  /** Optional local model presence probe (used under backend='auto' to skip audio.cpp when GGUF is absent). */
+  hasLocalModel?(model: string | undefined, kind: 'asr' | 'tts', modelsDir?: string): boolean;
   isRunning(): boolean;
   pid(): number | null;
   url(): string;
@@ -340,6 +342,8 @@ export interface ResolveAutoBackendOptions {
   model?: string;
   kind?: 'asr' | 'tts';
   audioCppFailed?: boolean;
+  /** NAT-VOICE1: false when audio.cpp's required local GGUF is absent -> route directly to ONNX under 'auto'. */
+  audioCppHasLocalModel?: boolean;
 }
 
 export interface AutoBackendResolution {
@@ -377,7 +381,21 @@ export function resolveAutoBackend(opts: ResolveAutoBackendOptions): AutoBackend
       fallbackFrom: 'audiocpp',
     };
   }
+  if (opts.audioCppHasLocalModel === false) {
+    return {
+      backend: 'onnx',
+      reason: 'GGUF model not downloaded locally; using ONNX Runtime',
+      fallbackFrom: 'audiocpp',
+    };
+  }
   return { backend: 'audiocpp', reason: opts.caps.reason };
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: string };
+  return e.name === 'AbortError' || e.code === 'ABORT_ERR';
 }
 
 // ---------------------------------------------------------------- VoiceHost supervisor
@@ -399,6 +417,38 @@ export interface VoiceHostOptions {
 
 export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'ready' | 'error';
 
+export type VoiceBootstrapState =
+  | 'idle'
+  | 'checking'
+  | 'downloading_engine'
+  | 'downloading_models'
+  | 'testing'
+  | 'ready'
+  | 'error';
+
+export interface VoiceBootstrapStatus {
+  state: VoiceBootstrapState;
+  engineSummary?: string;
+  label: string;
+  pct: number | null;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  downloadedMb?: number;
+  totalMb?: number;
+  error?: string;
+}
+
+/** Friendly, jargon-free 1-line summary of how local voice runs on this computer (NAT-UX1). */
+export function voiceEngineSummary(caps: VoiceCapabilities): string {
+  if (caps.os === 'darwin' && caps.arch === 'arm64' && caps.gpu.kind === 'metal') {
+    return 'Using local background voice (Apple Silicon)';
+  }
+  if (caps.gpu.available && caps.recommendedBackend === 'audiocpp') {
+    return 'Using local background voice (hardware accelerated)';
+  }
+  return 'Using local background voice (runs privately on this computer)';
+}
+
 export interface NativeVoiceAutoSetupStatus {
   state: NativeVoiceAutoSetupState;
   note?: string;
@@ -416,8 +466,10 @@ export interface AutoSetupNativeVoiceOptions {
   runtime?: 'native' | 'container';
   /** Callback to enable native voice in persisted settings (mode: 'native', backend: 'auto'). */
   onEnableNative?: (info: { backend: VoiceEngineBackendId; caps: VoiceCapabilities }) => void | Promise<void>;
-  /** Injectable backend installer for deterministic unit tests. */
-  installBackend?: (id: VoiceEngineBackendId, engineRoot: string) => Promise<void>;
+  /** Injectable backend installer for deterministic unit tests (optionally emits InstallProgress). */
+  installBackend?: (id: VoiceEngineBackendId, engineRoot: string, onProgress?: (p: InstallProgress) => void) => Promise<void>;
+  /** Warm up lightweight default speech models during setup (defaults to true in real runs when no custom installer is injected). */
+  warmupModels?: boolean;
   /** Stop the daemon immediately after the /health self-check (default false; idle timers sleep it automatically). */
   stopAfterCheck?: boolean;
 }
@@ -440,6 +492,7 @@ export class VoiceHost {
   private lastActivity = 0;
   private opts: VoiceHostOptions;
   private autoSetupState: NativeVoiceAutoSetupStatus = { state: 'idle' };
+  private bootstrapState: VoiceBootstrapStatus = { state: 'idle', label: 'Preparing local voice…', pct: null };
   private autoSetupPromise: Promise<NativeVoiceAutoSetupStatus> | null = null;
   private autoSetupStateFile: string | null = null;
 
@@ -468,6 +521,14 @@ export class VoiceHost {
     return config.nativeVoice?.backend ?? this.activePref;
   }
 
+  /** Probe whether audio.cpp has the required GGUF locally (undefined if kind is omitted or backend has no probe). */
+  private audioCppHasLocalModel(model: string | undefined, kind?: 'asr' | 'tts'): boolean | undefined {
+    if (!kind) return undefined;
+    const acpp = this.backends.get('audiocpp');
+    if (!acpp || typeof acpp.hasLocalModel !== 'function') return undefined;
+    return acpp.hasLocalModel(model, kind, this.modelsDir());
+  }
+
   /** Concrete backend id for the current preference (resolves 'auto' via detectVoiceCapabilities + resolveAutoBackend). */
   activeBackendId(model?: string, kind?: 'asr' | 'tts'): VoiceEngineBackendId {
     const pref = this.activePreference();
@@ -477,6 +538,7 @@ export class VoiceHost {
       model,
       kind,
       audioCppFailed: this.audioCppAutoFailed,
+      audioCppHasLocalModel: this.audioCppHasLocalModel(model, kind),
     });
     return res.backend;
   }
@@ -618,14 +680,20 @@ export class VoiceHost {
     model: string | undefined,
     kind: 'asr' | 'tts' | undefined,
     fn: (b: VoiceBackend) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+    }
     const caps = this.capabilities();
+    const hasLocalGguf = this.audioCppHasLocalModel(model, kind);
     const resolved = resolveAutoBackend({
       preference: prefOrId,
       caps,
       model,
       kind,
       audioCppFailed: this.audioCppAutoFailed,
+      audioCppHasLocalModel: hasLocalGguf,
     });
     const backendId = resolved.backend;
 
@@ -636,22 +704,24 @@ export class VoiceHost {
       !this.getBackend('audiocpp').isInstalled(this.engineRoot()) &&
       this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
-      return this.runConcreteWithRetry('onnx', fn);
+      return this.runConcreteWithRetry('onnx', fn, signal);
     }
     if (
       prefOrId === 'auto' &&
       backendId === 'onnx' &&
       !this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
-      if (isAudioCppSupportedModel(model, kind) && this.getBackend('audiocpp').isInstalled(this.engineRoot())) {
-        return this.runConcreteWithRetry('audiocpp', fn);
+      if (hasLocalGguf !== false && isAudioCppSupportedModel(model, kind) && this.getBackend('audiocpp').isInstalled(this.engineRoot())) {
+        return this.runConcreteWithRetry('audiocpp', fn, signal);
       }
       await this.ensureInstalled('onnx');
     }
 
     try {
-      return await this.runConcreteWithRetry(backendId, fn);
+      return await this.runConcreteWithRetry(backendId, fn, signal);
     } catch (e) {
+      // Never count caller cancellations / aborts as backend crashes or trigger fallback!
+      if (isAbortError(e, signal)) throw e;
       // Under 'auto', ANY runtime failure from audio.cpp (400/404 missing GGUF model, WAV error, Metal/Vulkan crash)
       // transparently falls back to ONNX Runtime (auto-installing ONNX Runtime on demand if not yet present)!
       if (prefOrId === 'auto' && backendId === 'audiocpp') {
@@ -660,19 +730,20 @@ export class VoiceHost {
           console.error(`voicehost: auto audio.cpp failed (${(e as Error).message}); falling back to ONNX Runtime`);
           this.audioCppAutoFailed = true;
           await this.getBackend('audiocpp').stop().catch(() => {});
-          return this.runConcreteWithRetry('onnx', fn);
+          return this.runConcreteWithRetry('onnx', fn, signal);
         }
       }
       // Symmetric fallback: if onnx crashes natively (e.g. ORT access violation on older pre-AVX CPUs), fall back to audio.cpp!
       if (
         prefOrId === 'auto' &&
         backendId === 'onnx' &&
+        hasLocalGguf !== false &&
         isAudioCppSupportedModel(model, kind) &&
         this.getBackend('audiocpp').isInstalled(this.engineRoot())
       ) {
         console.error(`voicehost: auto onnx failed (${(e as Error).message}); falling back to audio.cpp`);
         await this.getBackend('onnx').stop().catch(() => {});
-        return this.runConcreteWithRetry('audiocpp', fn);
+        return this.runConcreteWithRetry('audiocpp', fn, signal);
       }
       throw e;
     }
@@ -681,7 +752,11 @@ export class VoiceHost {
   private async runConcreteWithRetry<T>(
     backendId: VoiceEngineBackendId,
     fn: (b: VoiceBackend) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+    }
     this.activeRequests++;
     this.clearIdleTimers();
     let backend: VoiceBackend | null = null;
@@ -693,6 +768,7 @@ export class VoiceHost {
         this.consecutiveFailures = 0;
         return res;
       } catch (e) {
+        if (isAbortError(e, signal)) throw e;
         const err = e as Error & { modelMissing?: boolean; status?: number };
         const msg = String(err?.message ?? e);
         const isClientModelErr = err?.modelMissing === true || err?.status === 400 || err?.status === 404;
@@ -731,11 +807,11 @@ export class VoiceHost {
   }
 
   async transcribe(req: VoiceTranscribeRequest, pref: NativeVoiceBackendPref = this.activePreference()): Promise<VoiceTranscribeResult> {
-    return this.runWithRetry(pref, req.model, 'asr', (b) => b.transcribe(req));
+    return this.runWithRetry(pref, req.model, 'asr', (b) => b.transcribe(req), req.signal);
   }
 
   async tts(req: VoiceTtsRequest, pref: NativeVoiceBackendPref = this.activePreference()): Promise<VoiceTtsResult> {
-    return this.runWithRetry(pref, req.model, 'tts', (b) => b.tts(req));
+    return this.runWithRetry(pref, req.model, 'tts', (b) => b.tts(req), req.signal);
   }
 
   async warmup(opts: { asr?: string; tts?: string }, pref: NativeVoiceBackendPref = this.activePreference()) {
@@ -880,10 +956,52 @@ export class VoiceHost {
     return { state: 'idle' };
   }
 
+  /** Live user-friendly bootstrap progress for Setup ("Setting things up…") and Chat mic pill (NAT-UX1). */
+  bootstrapStatus(stateFile?: string): VoiceBootstrapStatus {
+    const env = this.opts.env ?? process.env;
+    const caps = this.capabilities();
+    const engineSummary = voiceEngineSummary(caps);
+    if (this.bootstrapState.state !== 'idle') {
+      return { engineSummary, ...this.bootstrapState };
+    }
+    // Fast-path in automated tests / disabled auto-setup so existing setup flows never hang.
+    if (env.KRIYA_VOICE_AUTO_SETUP === '0' || env.UPA_NO_AGENTS === '1') {
+      return {
+        state: 'ready',
+        engineSummary,
+        label: 'Everything is ready!',
+        pct: 100,
+      };
+    }
+    const sf = stateFile ?? this.autoSetupStateFile;
+    if (sf) {
+      const saved = this.readPersistedAutoSetup(sf);
+      if (saved?.state === 'ready') {
+        return { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 };
+      }
+      if (saved?.state === 'error') {
+        return {
+          state: 'error',
+          engineSummary,
+          label: 'Voice setup paused — you can retry in Settings',
+          pct: null,
+          error: saved.note,
+        };
+      }
+    }
+    // If an engine is already installed on disk (e.g. pre-installed or upgrading), report ready cleanly.
+    const root = this.engineRoot();
+    if (this.getBackend(caps.recommendedBackend).isInstalled(root) || this.getBackend('onnx').isInstalled(root)) {
+      return { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 };
+    }
+    return { state: 'idle', engineSummary, label: 'Preparing local voice…', pct: null };
+  }
+
   /**
-   * Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1):
+   * Quiet, non-blocking, idempotent background native voice bootstrap (UX-SETUP1 / NAT-UX1):
    * detects CPU/GPU/RAM capabilities, sets backend='auto', installs the optimal engine(s) if absent
-   * (ONNX Runtime + audio.cpp on capable Metal/Vulkan hosts), enables native voice, and runs a lightweight /health check.
+   * with live byte-level download progress, warms up default lightweight speech models, enables native voice,
+   * and runs a real /health readiness check.
    */
   autoSetup(opts: AutoSetupNativeVoiceOptions = {}): Promise<NativeVoiceAutoSetupStatus> {
     const rt = opts.runtime ?? (process.env.KRIYA_RUNTIME === 'native' || config.runtime === 'native' ? 'native' : 'container');
@@ -900,30 +1018,73 @@ export class VoiceHost {
       if (saved?.attempted) {
         const { attempted: _a, ...pub } = saved;
         this.autoSetupState = pub;
+        const caps = this.capabilities();
+        const engineSummary = voiceEngineSummary(caps);
+        this.bootstrapState =
+          pub.state === 'ready'
+            ? { state: 'ready', engineSummary, label: 'Everything is ready!', pct: 100 }
+            : pub.state === 'error'
+              ? { state: 'error', engineSummary, label: 'Voice setup paused — you can retry in Settings', pct: null, error: pub.note }
+              : { state: 'idle', engineSummary, label: 'Preparing local voice…', pct: null };
         return Promise.resolve({ ...pub });
       }
     }
 
-    const doInstall = async (id: VoiceEngineBackendId, root: string): Promise<void> => {
-      if (opts.installBackend) {
-        await opts.installBackend(id, root);
-        return;
-      }
-      if (id === 'audiocpp') {
-        await installAudioCppEngine({ engineRoot: root, preferGpu: true });
-      } else {
-        await installOnnxEngine({ engineRoot: root });
-      }
-    };
-
     const run = (async (): Promise<NativeVoiceAutoSetupStatus> => {
       const startedAt = new Date().toISOString();
       const caps = this.capabilities();
+      const engineSummary = voiceEngineSummary(caps);
       const target = caps.recommendedBackend;
       const root = this.engineRoot();
+      const env = this.opts.env ?? process.env;
+
+      const setBootstrap = (patch: Partial<VoiceBootstrapStatus> & { state: VoiceBootstrapState; label: string }) => {
+        this.bootstrapState = {
+          engineSummary,
+          pct: null,
+          ...patch,
+        };
+      };
+
+      const onInstallProgress = (p: InstallProgress) => {
+        const downloadedBytes = p.downloadedBytes ?? p.loaded ?? 0;
+        const totalBytes = p.totalBytes ?? p.total ?? 0;
+        const downloadedMb = p.downloadedMb ?? Math.round((downloadedBytes / 1_000_000) * 10) / 10;
+        const totalMb = p.totalMb ?? Math.round((totalBytes / 1_000_000) * 10) / 10;
+        const rawPct = p.pct ?? (totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null);
+        // Map engine download smoothly into 10..78% of overall bootstrap progress.
+        const pct = rawPct !== null ? Math.max(10, Math.min(78, Math.round(10 + rawPct * 0.68))) : 15;
+        const verb = p.state === 'extracting' ? 'Unpacking voice files…' : p.state === 'verifying' ? 'Verifying voice files…' : 'Downloading voice engine…';
+        setBootstrap({
+          state: 'downloading_engine',
+          label: verb,
+          pct,
+          downloadedBytes,
+          totalBytes,
+          downloadedMb,
+          totalMb,
+        });
+      };
+
+      const doInstall = async (id: VoiceEngineBackendId, engineRoot: string): Promise<void> => {
+        if (opts.installBackend) {
+          await opts.installBackend(id, engineRoot, onInstallProgress);
+          return;
+        }
+        if (id === 'audiocpp') {
+          await installAudioCppEngine({ engineRoot, preferGpu: true, onProgress: onInstallProgress });
+        } else {
+          await installOnnxEngine({ engineRoot, onProgress: onInstallProgress });
+        }
+      };
 
       try {
         this.setActiveBackend('auto');
+        setBootstrap({
+          state: 'checking',
+          label: 'Checking your computer for voice input & output…',
+          pct: 5,
+        });
         this.autoSetupState = {
           state: 'installing',
           backend: target,
@@ -932,6 +1093,7 @@ export class VoiceHost {
         };
 
         if (!this.getBackend(target).isInstalled(root)) {
+          setBootstrap({ state: 'downloading_engine', label: 'Downloading voice engine…', pct: 10 });
           await doInstall(target, root);
         }
         // On Metal/Vulkan machines where audio.cpp is recommended, also quietly install ONNX Runtime
@@ -956,6 +1118,7 @@ export class VoiceHost {
         let readyBackend: VoiceEngineBackendId = target;
         let checked: VoiceBackend | null = null;
         try {
+          setBootstrap({ state: 'testing', label: 'Testing voice readiness…', pct: 82 });
           checked = await this.ensureRunning(target);
           const h = await checked.health();
           if (!h?.ok) throw new Error(`${target} health check returned not ok`);
@@ -972,6 +1135,35 @@ export class VoiceHost {
           }
         }
 
+        // Warm up default lightweight speech models (ASR + TTS) in production runs so the first voice turn is instant.
+        const shouldWarmup =
+          opts.warmupModels !== undefined
+            ? opts.warmupModels
+            : !opts.installBackend && env.UPA_NO_AGENTS !== '1' && env.KRIYA_VOICE_AUTO_SETUP !== '0';
+        if (shouldWarmup && checked) {
+          setBootstrap({
+            state: 'downloading_models',
+            label: 'Downloading lightweight speech models…',
+            pct: 86,
+          });
+          // Prefer ONNX for initial lightweight model warm-up if audio.cpp has no local GGUF yet.
+          const warmupTarget =
+            readyBackend === 'audiocpp' &&
+            this.getBackend('onnx').isInstalled(root) &&
+            !this.audioCppHasLocalModel(config.nativeVoice?.asr || 'moonshine-tiny', 'asr')
+              ? await this.ensureRunning('onnx').catch(() => checked!)
+              : checked;
+          await warmupTarget
+            .warmup({
+              asr: config.nativeVoice?.asr && config.nativeVoice.asr !== 'auto' ? config.nativeVoice.asr : 'moonshine-tiny',
+              tts: config.nativeVoice?.tts && config.nativeVoice.tts !== 'auto' ? config.nativeVoice.tts : 'kitten-nano',
+            })
+            .catch((err) => {
+              console.error(`voicehost: background speech model warm-up skipped (${(err as Error).message})`);
+            });
+          setBootstrap({ state: 'testing', label: 'Testing voice readiness…', pct: 95 });
+        }
+
         if (opts.stopAfterCheck && checked) {
           await checked.stop().catch(() => {});
         }
@@ -986,18 +1178,26 @@ export class VoiceHost {
           finishedAt,
         };
         this.autoSetupState = done;
+        setBootstrap({ state: 'ready', label: 'Everything is ready!', pct: 100 });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
         return { ...done };
       } catch (err) {
         const finishedAt = new Date().toISOString();
+        const errMsg = (err as Error)?.message || String(err);
         const fail: NativeVoiceAutoSetupStatus = {
           state: 'error',
           backend: target,
-          note: (err as Error)?.message || String(err),
+          note: errMsg,
           startedAt,
           finishedAt,
         };
         this.autoSetupState = fail;
+        setBootstrap({
+          state: 'error',
+          label: 'Voice setup paused — you can retry in Settings',
+          pct: null,
+          error: errMsg,
+        });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...fail });
         return { ...fail };
       } finally {

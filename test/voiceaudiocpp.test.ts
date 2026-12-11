@@ -447,9 +447,24 @@ describe('V2 Stage 2B audio.cpp backend plugin', () => {
     try {
       const r = await host.transcribe({ audio: wav, mime: 'audio/wav', ext: 'wav', model: 'moonshine-tiny' }, 'auto');
       assert.equal(r.text, 'onnx fallback heard moonshine-tiny');
-      assert.equal(ensureCalls, 1, 'VoiceHost must auto-install ONNX when audiocpp fails under auto');
+      assert.equal(ensureCalls, 1, 'VoiceHost must auto-install ONNX when GGUF is missing under auto');
+      assert.equal(acppNoModels.isRunning(), false, 'NAT-VOICE1: audio.cpp must NOT even be spawned when local GGUF is absent');
       assert.equal(host.activeBackendId('moonshine-tiny', 'asr'), 'onnx', 'subsequent auto calls stay on ONNX');
       assert.equal(host.shouldFallbackToBrowser(), false, 'successful ONNX fallback must reset consecutiveFailures');
+
+      // NAT-VOICE1: as soon as the GGUF file IS downloaded locally, audio.cpp becomes automatically active again!
+      const autoGgufDir = path.join(tmp, 'voice-models-gguf');
+      fs.mkdirSync(autoGgufDir, { recursive: true });
+      fs.writeFileSync(path.join(autoGgufDir, 'moonshine-streaming-tiny-q8_0.gguf'), 'GGUF_FAKE');
+      assert.equal(host.activeBackendId('moonshine-tiny', 'asr'), 'audiocpp', 'downloading GGUF re-activates audio.cpp under auto');
+      fs.rmSync(autoGgufDir, { recursive: true, force: true });
+
+      // NAT-VOICE1: caller abort on native TTS never increments consecutiveFailures or trips browser fallback
+      const ctl = new AbortController();
+      ctl.abort();
+      await assert.rejects(() => host.tts({ text: 'cancelled', model: 'kitten-nano', signal: ctl.signal }, 'auto'), /aborted/i);
+      await assert.rejects(() => host.tts({ text: 'cancelled 2', model: 'kitten-nano', signal: ctl.signal }, 'auto'), /aborted/i);
+      assert.equal(host.shouldFallbackToBrowser(), false, 'aborted TTS must not trigger browser fallback');
     } finally {
       await host.stop();
     }

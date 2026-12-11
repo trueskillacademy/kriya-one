@@ -88,7 +88,7 @@ export function voiceSimpleCard() {
       h('input', { type: 'checkbox', name: 'simple-handsfree', checked: !!c.v.handsFree, disabled: !c.key || undefined, onchange: (e) => save({ handsFree: e.target.checked }, e.target.checked ? 'Hands-free is on.' : 'Hands-free is off.') }),
       h('span', {}, h('b', {}, 'Hands-free'), h('span', { class: 'muted small' }, 'Start listening when I speak, without pressing the mic button.')));
     const $test = h('button', { type: 'button', name: 'simple-voice-test', onclick: (e) => busy(e.currentTarget, test) }, 'Try it');
-    $card.replaceChildren(
+    $card.replaceChildren(...[
       h('h2', {}, 'Voice'),
       h('p', { class: 'muted small' }, 'Talk to your assistant and hear it answer. Changes are saved at once.'),
       toggle({ label: 'Talk to your assistant', checked: on, name: 'simple-voice-on', onChange: setOn }),
@@ -99,7 +99,7 @@ export function voiceSimpleCard() {
       on ? h('div', { class: 'row' }, $test) : null,
       $result,
       $m,
-    );
+    ].filter(Boolean));
   }
   draw();
   return live($card, draw);

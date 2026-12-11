@@ -86,12 +86,14 @@ export async function voiceStatus() {
           down: { asr: nativeDown, tts: nativeDown },
         }
       : null;
+    const bootstrap = voiceHost.bootstrapStatus(path.join(paths.home, '.one', 'voice-autosetup.json'));
     return {
       engine: 'native',
       asr: installedAny,
       tts: installedAny,
       configured: { asr: true, tts: true },
       caps,
+      bootstrap,
       native: { ...nv, resolvedBackend: live.backend, caps, status: live },
       keywords: keywords(),
       revisions: REVISIONS,
@@ -632,6 +634,7 @@ export async function speakWav(text: string, voice: string | undefined, opts: { 
       });
       return r.audio;
     } catch (e) {
+      if (opts.signal?.aborted || (e as Error)?.name === 'AbortError') throw new TtsCancelled();
       const err = e as Error & { status?: number };
       throw new VoiceError(err.message, typeof err.status === 'number' ? err.status : 503);
     }
@@ -751,6 +754,7 @@ export async function tts(text: string, voice?: string, opts: { part?: number; f
       wav = r.audio;
       ttsMs = r.ms || Date.now() - t0;
     } catch (e) {
+      if (opts.signal?.aborted || (e as Error)?.name === 'AbortError') throw new TtsCancelled();
       const err = e as Error & { status?: number };
       const st = typeof err.status === 'number' ? err.status : /not installed|timed out|ECONNREFUSED|exited/i.test(err.message) ? 503 : 502;
       throw new VoiceError(err.message, st);

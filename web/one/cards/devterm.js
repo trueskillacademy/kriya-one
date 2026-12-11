@@ -10,7 +10,7 @@ export function devTermCard() {
   const draw = (d) => {
     box.replaceChildren(
       h('h2', {}, title),
-      h('p', { class: 'muted small' }, '⋯ → Terminal opens a shell in this Kriya One for you: install tools, sign in to command-line tools (gh, gcloud, aws), edit files. It is not limited by the command jail. ⋯ → Agent console only shows what the assistant is doing.'),
+      h('p', { class: 'muted small' }, '⋯ → Terminal opens a shell on this computer for you: install tools, sign in to command-line tools (gh, gcloud, aws), edit files. Commands run directly in your account. ⋯ → Agent console only shows what the assistant is doing.'),
       h('label', { class: 'choice' },
         h('input', {
           type: 'checkbox',

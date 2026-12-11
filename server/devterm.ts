@@ -29,7 +29,7 @@ import { config, paths, REPO } from './config.ts';
 import { audit } from './guard.ts';
 import { killTree } from './killtree.ts';
 import * as panelAuth from './panelauth.ts';
-import { scrubbedEnv } from './safeenv.ts';
+import { onPath, scrubbedEnv } from './safeenv.ts';
 import { codeServerDir } from './vscode.ts';
 import { atomicWrite } from './store.ts';
 import { acceptUpgrade, refuseUpgrade, WsError, type WsSocket } from './ws.ts';
@@ -93,7 +93,9 @@ const isOne = () => config.mode === 'one';
 export function view(who: { role: string } | null, entered = false) {
   const s = getSettings();
   const available = isOne() && !entered && isOwner(who) && s.enabled;
-  return { available, enabled: s.enabled, acknowledged: !!s.acknowledgedAt, display: !!xtermFile('/vendor/xterm/xterm.mjs'), idleMinutes: idleMin(), open: open.size, warning: WARNING };
+  // NAT-TERM1: built-in lightweight ANSI terminal display is always available (no code-server dependency),
+  // while xterm.js is used automatically when installed.
+  return { available, enabled: s.enabled, acknowledged: !!s.acknowledgedAt, display: true, xterm: !!xtermFile('/vendor/xterm/xterm.mjs'), idleMinutes: idleMin(), open: open.size, warning: WARNING };
 }
 
 // ---------------------------------------------------------------- the screen: xterm.js
@@ -187,26 +189,56 @@ function auditRefusal(req: http.IncomingMessage, v: { status: number; error: str
 const open = new Set<Terminal>();
 
 /**
- * The shell's PATH: the image's own folders first, then the tools in the home. (The jail puts ~/.packages/bin first for
- * the assistant's commands; here the system's own gh, git, python… can't be shadowed by a file the assistant's user
- * wrote, since this is where you sign in.)
+ * The shell's PATH: system folders first, then the tools in the user's home (on macOS, Homebrew too).
+ * On Windows, keep the user's system PATH intact.
  */
-const shellPath = (home: string) => ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin', `${home}/.packages/bin`, `${home}/.local/bin`, `${home}/.npm-global/bin`].join(':');
+const shellPath = (home: string) => {
+  if (process.platform === 'win32') return process.env.PATH || process.env.Path || '';
+  const base = [
+    ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/opt/homebrew/sbin'] : []),
+    '/usr/local/sbin',
+    '/usr/local/bin',
+    '/usr/sbin',
+    '/usr/bin',
+    '/sbin',
+    '/bin',
+    `${home}/.packages/bin`,
+    `${home}/.local/bin`,
+    `${home}/.npm-global/bin`,
+  ];
+  return base.join(':');
+};
+
+function resolveShellLaunch(home: string, env: Record<string, string>): { file: string; args: string[]; framed: boolean } {
+  if (process.platform === 'win32') {
+    const ps = onPath('powershell.exe') || 'powershell.exe';
+    return { file: ps, args: ['-NoLogo', '-NoProfile'], framed: false };
+  }
+  const hasBash = fs.existsSync('/bin/bash');
+  const shellBin = hasBash ? '/bin/bash' : process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/sh';
+  const shellArgs = hasBash && fs.existsSync(RCFILE) ? ['--rcfile', RCFILE, '-i'] : ['-i'];
+  const py3 = onPath('python3', env.PATH) || (fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : null);
+  if (py3 && fs.existsSync(RELAY)) {
+    return { file: py3, args: ['-I', RELAY, '--', shellBin, ...shellArgs], framed: true };
+  }
+  return { file: shellBin, args: shellArgs, framed: false };
+}
 
 class Terminal {
   private ws: WsSocket;
   private child: ChildProcess;
+  private framed: boolean;
   private last = Date.now();
   private timer: NodeJS.Timeout;
   private ended = false;
 
   constructor(ws: WsSocket, cols: number, rows: number) {
     this.ws = ws;
-    const home = process.env.HOME || os.homedir();
+    const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
     const env: Record<string, string> = {
       ...scrubbedEnv(),
       HOME: home,
-      SHELL: '/bin/bash',
+      ...(process.platform === 'win32' ? { USERPROFILE: home } : { SHELL: fs.existsSync('/bin/bash') ? '/bin/bash' : process.env.SHELL || '/bin/sh' }),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       LANG: process.env.LANG || 'C.UTF-8',
@@ -215,8 +247,15 @@ class Terminal {
       KRIYA_DEVTERM_IDLE_MIN: String(idleMin()),
       KRIYA_DEVTERM_SIZE: `${cols} ${rows}`,
     };
-    const s = { file: 'python3', args: ['-I', RELAY, '--', '/bin/bash', '--rcfile', RCFILE, '-i'], env: env };
-    this.child = spawn(s.file, s.args, { env: s.env, cwd: fs.existsSync(home) ? home : '/', stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const s = resolveShellLaunch(home, env);
+    this.framed = s.framed;
+    this.child = spawn(s.file, s.args, {
+      env,
+      cwd: fs.existsSync(home) ? home : process.cwd(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
     this.child.stdout!.on('data', (d: Buffer) => {
       this.last = Date.now();
       this.ws.send(d);
@@ -265,8 +304,13 @@ class Terminal {
     }
     if (typeof m?.i === 'string' && m.i) {
       this.last = Date.now();
-      this.frame('d', Buffer.from(m.i, 'utf8'));
-    } else if (Array.isArray(m?.r) && m.r.length === 2 && m.r.every((n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) <= 1000)) {
+      if (this.framed) {
+        this.frame('d', Buffer.from(m.i, 'utf8'));
+      } else {
+        const chunk = process.platform === 'win32' ? m.i.replace(/\r(?!\n)/g, '\r\n') : m.i.replace(/\r/g, '\n');
+        this.child.stdin!.write(chunk, 'utf8');
+      }
+    } else if (this.framed && Array.isArray(m?.r) && m.r.length === 2 && m.r.every((n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) <= 1000)) {
       this.frame('r', Buffer.from(`${m.r[0]} ${m.r[1]}`));
     }
   }

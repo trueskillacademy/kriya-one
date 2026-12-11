@@ -112,7 +112,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       return h(
         'div',
         { class: 'cli-install', 'data-cli': 'installing', role: 'status' },
-        h('p', {}, chip('Installing', 'info', { dot: true }), ` ${c.label} ${c.want} is being installed in this Kriya One. It isn’t part of the Kriya One image (${why}), so it is downloaded the first time it’s needed. This takes a minute or two.`),
+        h('p', {}, chip('Installing', 'info', { dot: true }), ` ${c.label} ${c.want} is being installed in this Kriya One. It isn’t bundled with Kriya One (${why}), so it is downloaded the first time it’s needed. This takes a minute or two.`),
         h('p', { class: 'muted small', 'data-cli-progress': '' }, c.progress || 'Starting…'),
       );
     if (c.state === 'outdated')

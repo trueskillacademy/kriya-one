@@ -30,13 +30,23 @@ test("the master's commands write its working folders, never master/ itself (CLA
 });
 
 test("Claude Code with the jail on: --setting-sources user (a work folder's .claude hooks never load) and deny rules", async () => {
-  const { claudeArgs } = await import('../server/session.ts');
+  const { claudeArgs, sessionJailed } = await import('../server/session.ts');
   const spec = { label: 'w', cwd: '/w', model: 'm', effort: 'high', mcpServers: {}, allowTools: [], addDirs: [] };
-  const on = claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null, jailed: true });
+  const on = claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null, name: 'w-1', jailed: true });
   const i = on.indexOf('--setting-sources');
   assert.ok(i > 0 && on[i + 1] === 'user', on.join(' '));
   assert.ok(on.includes('--settings'), 'Kriya’s own settings (its hooks) still load');
   assert.ok(!claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null }).includes('--setting-sources'));
+  // NAT-CLAUDE1: master NEVER passes --setting-sources user (so master/CLAUDE.md and SAY: rules ALWAYS load!),
+  // while untrusted workers DO pass --setting-sources user when native guard is available.
+  assert.equal(sessionJailed('master', true, true), false, 'master is never restricted with --setting-sources user');
+  assert.equal(sessionJailed('w-123', true, true), true, 'worker keeps --setting-sources user when native guard is available');
+  assert.equal(sessionJailed('w-123', false, true), false);
+  const masterArgs = claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null, name: 'master', jailed: true });
+  assert.ok(!masterArgs.includes('--setting-sources'), `master must never pass --setting-sources user: ${masterArgs.join(' ')}`);
+  const workerArgs = claudeArgs(spec, { dir: '/s', sessionId: 'id', resume: false, pluginDir: null, name: 'w-abc', jailed: sessionJailed('w-abc', true, true) });
+  const wi = workerArgs.indexOf('--setting-sources');
+  assert.ok(wi > 0 && workerArgs[wi + 1] === 'user', `worker must pass --setting-sources user: ${workerArgs.join(' ')}`);
   const deny = jail.claudeDenyRules('/home/agent', '/agent');
   for (const r of ['Read(//home/agent/.claude/.credentials.json)', 'Read(//agent/.one/**)', 'Edit(//home/agent/.claude/settings.json)', 'Edit(//agent/state/**)', 'Read(//agent/tool-data/**)']) assert.ok(deny.includes(r), r);
   assert.ok(!deny.some((r) => r.startsWith('Write(')), 'Edit(...) covers Write without redundant Write(...) warnings');

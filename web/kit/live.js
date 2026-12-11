@@ -224,7 +224,8 @@ function merge(old, next, forms = true) {
  * A kid that already is a child of `parent` stays where it is, untouched.
  */
 export function patch(parent, kids, { forms = true } = {}) {
-  const want = kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false && k !== '').map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
+  const list = Array.isArray(kids) ? kids : [kids];
+  const want = list.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false && k !== '').map((k) => (k instanceof Node ? k : document.createTextNode(String(k))));
   const olds = [...parent.childNodes].filter((n) => !sticky(n));
   const free = new Set(olds);
   for (const k of want) if (k.parentNode === parent) (free.delete(k), stable.add(k));

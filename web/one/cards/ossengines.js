@@ -306,7 +306,7 @@ export function ossEngines(ctx) {
     if (s === 'installing')
       acts = h('div', { class: 'h-prog' }, h('progress', { class: 'dl', 'aria-label': `${x.label} download` }), h('span', { role: 'status', 'data-dl-text': x.id }, x.cli?.progress ?? 'Downloading…'));
     else if (x.ready)
-      acts = h('div', { class: 'h-acts' }, x.packaged ? h('span', { class: 'muted small' }, x.id === 'claude' ? 'Comes with Kriya One (installed on first use).' : 'In the Kriya One image.') : button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', attrs: fk(`uninstall-${x.id}`), onClick: () => uninstall(x) }),
+      acts = h('div', { class: 'h-acts' }, x.packaged ? h('span', { class: 'muted small' }, x.id === 'claude' ? 'Comes with Kriya One (installed on first use).' : 'Included with Kriya One.') : button({ label: 'Uninstall', size: 'sm', variant: 'danger-quiet', icon: 'trash-2', attrs: fk(`uninstall-${x.id}`), onClick: () => uninstall(x) }),
         h('span', { class: 'muted small' }, x.usedBy ? `${x.usedBy} engine${x.usedBy === 1 ? ' uses' : 's use'} it` : 'No engine uses it yet'));
     else
       acts = h('div', { class: 'h-acts' },
