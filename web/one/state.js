@@ -2,6 +2,7 @@
 // step) live and change them only through the setters here. render() repaints the page: web/one.js registers the
 // painter (onRender), so a card can ask for a repaint without importing the shell.
 import { api, nativeFetch } from './core.js';
+import { replayTheme } from '../themeprefs.js';
 
 export let S = null; // /api/one/state
 export const setS = (v) => (S = v);
@@ -14,7 +15,9 @@ export async function load() {
   const st = await (await nativeFetch('/api/one/status', { credentials: 'same-origin' })).json();
   pending = st.pending ? st : null;
   if (st.pending) return (S = null);
-  return reload();
+  await reload();
+  if (S) replayTheme(); // NAT-FV1 F12: a theme picked on /setup before the password is saved now
+  return S;
 }
 
 // The machines joined with Kriya Host (GET /api/one/machines): the Machines card keeps it fresh, the Devices tile counts it.

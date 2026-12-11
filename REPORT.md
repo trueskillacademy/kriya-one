@@ -26,16 +26,19 @@ shrunk 1-step counterexample where it applies.
 | F6 | Boot attempts were counted **before** the instance lock, so 2 duplicate launches rolled back a **good** update | `nativeUpdater.bootAfterLock`: the lock first; a duplicate exits 78 and touches nothing | `NeverRollBackGoodBuild` (5 steps), drill: 3 duplicates, attempts stay 1, then confirmed |
 | F7 | `/api/one/setup/password` checked, `await`ed the body, then set the password: a TOCTOU race. **Confirmed real**: on 285c5ff, two concurrent first-run posts both got 200 (the second password replaced the first). | A claim flag set before the first `await`; a concurrent post gets `409 'claiming'`; the check is repeated after the body is read | `OnlyOnePasswordSet` (4 steps), MBT (raw concurrent posts), Playwright (two tabs: exactly one wins, the loser shows why), lint `password-claim-not-atomic` |
 
-### Open, needs a decision (outside this workstream's file scope)
+### Fixed at integration on ws/native-only-ga (after the merge of NAT-FV1 + NAT-UX4)
 
-- **F11 (medium), `desktop/main.mjs`.** `ensureBackend()` does not re-check `bootSeq` after its 3 s health wait.
-  If the user switches to **Remote** during that wait, the local backend is still started (`run('start')`).
-  `electronLifecycle.qnt` `shipped` violates `RemoteNeverStartsLocal` in 3 steps. The proposed fix is proved in
-  module `fixed`: pass `seq` into `ensureBackend(seq)` and add `if (seq !== bootSeq) return false;` right before
-  `run('start')`. Patch: `F11-desktop-main.patch` (not applied).
-- **F12 (low, page UX).** A theme picked on /setup before the password is set is not replayed to the server
-  after sign-in (`keepTheme` replays it while `S` is still null). It is now honest (F2), but the pick is lost.
-  It belongs to the setup/shell owners (Workstream 2 scope).
+- **F11 (medium), `desktop/main.mjs`.** `ensureBackend()` did not re-check `bootSeq` after its 3 s health wait: a
+  switch to **Remote** during that wait still started the local backend (`run('start')`); `electronLifecycle.qnt`
+  `shipped` (285c5ff) violates `RemoteNeverStartsLocal` in 3 steps. Fixed: `ensureBackend(seq)` returns false when
+  `seq !== bootSeq || activeMode !== 'local'` after the wait, and every caller (bootLocal, restartBackend) passes its
+  seq. Module `fixed` is the gate (proved); `shipped` stays as the regression. Static check in
+  `test/native-electron-shell.test.ts`.
+- **F12 (low, page UX).** A theme picked on /setup before the password was set was never saved for the user (its
+  save was skipped: no sign-in yet). Fixed: `web/themeprefs.js` remembers the last skipped pick and `replayTheme()`
+  saves it through the page's own save callback once `web/one/state.js load()` has the signed-in state; the meta
+  still mirrors only a save that answered (SavedMirrorTruthful), and no call runs while pending (lint-pending-calls
+  0 findings). `test/formal-f12-theme-replay-browser.test.ts` (fails without the fix).
 
 ## What runs where
 
