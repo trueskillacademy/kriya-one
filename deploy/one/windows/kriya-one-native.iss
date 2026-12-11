@@ -66,17 +66,18 @@ Source: "{#StageDir}\bin\kriya-one-native.cmd"; DestDir: "{app}\bin"; Flags: ign
 Source: "{#StageDir}\app\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command ""& '{app}\app\deploy\one\kriya-native.ps1' start -AppRoot '{app}\app'; Start-Process 'http://127.0.0.1:8810/'"""; WorkingDir: "{app}\app"; Comment: "Start and open Kriya One (Native Windows)"
+Name: "{group}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Comment: "Start and open Kriya One (Native Windows)"
 Name: "{group}\{#MyAppName} Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" status -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Comment: "Show Kriya One Native status"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command ""& '{app}\app\deploy\one\kriya-native.ps1' start -AppRoot '{app}\app'; Start-Process 'http://127.0.0.1:8810/'"""; WorkingDir: "{app}\app"; Tasks: desktopicon; Comment: "Start and open Kriya One (Native Windows)"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; WorkingDir: "{app}\app"; Tasks: desktopicon; Comment: "Start and open Kriya One (Native Windows)"
 
 [Run]
 ; Register per-user native instance (with logon Scheduled Task / WIN8 Startup VBScript fallback) and start Kriya One.
 ; Use nowait so silent installs never block on the background Node daemon process tree.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: autostart
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: not autostart
-Filename: "http://127.0.0.1:8810/"; Description: "Open Kriya One in your browser"; Flags: shellexec postinstall skipifsilent nowait
+; Wait until http://127.0.0.1:8810/healthz answers 200 before opening the browser (prevents premature "not active" errors on slower CPUs).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" open -AppRoot ""{app}\app"""; Description: "Open Kriya One in your browser once ready"; Flags: runhidden postinstall skipifsilent nowait
 
 [UninstallRun]
 ; Stop Kriya One Native and remove Scheduled Task / Startup VBScript; user data in %USERPROFILE%\Kriya\ is preserved.

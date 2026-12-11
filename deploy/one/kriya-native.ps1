@@ -440,7 +440,7 @@ function Invoke-KriyaNative {
     Write-Host (Get-KriyaNativeUsage)
     return
   }
-  if ($Command -notin @('install', 'start', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
+  if ($Command -notin @('install', 'start', 'open', 'stop', 'restart', 'status', 'logs', 'check', 'uninstall')) {
     Die "unknown command '$Command' (run with -Help)"
   }
   if ($Name -cnotmatch '^[a-z0-9][a-z0-9-]{0,30}$') { Die "invalid -Name '$Name' (a-z, 0-9, -, up to 31 chars)" }
@@ -568,6 +568,21 @@ function Invoke-KriyaNative {
       }
       if ($Follow) { Get-Content -LiteralPath $logFile -Tail 100 -Wait }
       else { Get-Content -LiteralPath $logFile -Tail 100 }
+    }
+
+    'open' {
+      # Wait until an in-flight install/start answers /healthz (or start it if not running yet), then open the browser.
+      $hz = Wait-KriyaHealthz $Bind $Port 5
+      if (-not $hz) {
+        $existing = Get-RunningPid $pidFile
+        if (-not $existing) {
+          $Command = 'start'
+          Invoke-KriyaNative
+        } else {
+          $hz = Wait-KriyaHealthz $Bind $Port 110
+        }
+      }
+      Start-Process "http://${Bind}:${Port}/"
     }
 
     'install' {

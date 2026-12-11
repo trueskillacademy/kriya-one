@@ -572,7 +572,7 @@ export class VoiceHost {
     });
     const backendId = resolved.backend;
 
-    // Under 'auto', if audio.cpp is recommended but not yet installed while onnx IS installed, use onnx seamlessly.
+    // Under 'auto', if the recommended backend isn't installed yet while the other IS installed and supports the model, use it seamlessly.
     if (
       prefOrId === 'auto' &&
       backendId === 'audiocpp' &&
@@ -580,6 +580,15 @@ export class VoiceHost {
       this.getBackend('onnx').isInstalled(this.engineRoot())
     ) {
       return this.runConcreteWithRetry('onnx', fn);
+    }
+    if (
+      prefOrId === 'auto' &&
+      backendId === 'onnx' &&
+      isAudioCppSupportedModel(model, kind) &&
+      !this.getBackend('onnx').isInstalled(this.engineRoot()) &&
+      this.getBackend('audiocpp').isInstalled(this.engineRoot())
+    ) {
+      return this.runConcreteWithRetry('audiocpp', fn);
     }
 
     try {
@@ -591,6 +600,17 @@ export class VoiceHost {
         this.audioCppAutoFailed = true;
         await this.getBackend('audiocpp').stop().catch(() => {});
         return this.runConcreteWithRetry('onnx', fn);
+      }
+      // Symmetric fallback: if onnx crashes natively (e.g. ORT access violation on older pre-AVX CPUs), fall back to audio.cpp!
+      if (
+        prefOrId === 'auto' &&
+        backendId === 'onnx' &&
+        isAudioCppSupportedModel(model, kind) &&
+        this.getBackend('audiocpp').isInstalled(this.engineRoot())
+      ) {
+        console.error(`voicehost: auto onnx failed (${(e as Error).message}); falling back to audio.cpp`);
+        await this.getBackend('onnx').stop().catch(() => {});
+        return this.runConcreteWithRetry('audiocpp', fn);
       }
       throw e;
     }
