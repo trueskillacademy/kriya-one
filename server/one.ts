@@ -142,6 +142,33 @@ export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'auto', ep: '
 // Kitten TTS nano there and Supertonic 3 elsewhere, as before. A model chosen in Settings → Voice wins.
 export const nativeVoiceDefaults = (): NativeVoiceConfig => NATIVE_VOICE_DEFAULTS;
 
+/** The native speaking model every native build before 0.5.0 saved as its default (the browser's DEFAULT_TTS then). */
+export const OLD_NATIVE_TTS_DEFAULT = 'supertonic-3';
+export const LOW_RAM_TTS_NOTICE = "Kriya switched the speaking voice to Kitten nano (23 MB) to suit this computer's memory; change it in Settings → Voice → Models.";
+
+/**
+ * RC 0.5.0 residual 3: a native install set up before 0.5.0 saved tts 'supertonic-3' (399 MB) once its voice settings
+ * were written, the old default, so the new 'auto' (Kitten TTS nano, 23 MB, on a low-memory PC) never reached it. On
+ * a low-memory PC (the voice daemon's "low" profile, under 6 GB) that saved old default goes back to 'auto', once,
+ * unless the user picked it (ttsPicked, recorded from 0.5.0 on; one.json had no record before, so an unmarked
+ * 'supertonic-3' is the old default). 'auto' afterwards: it never fires again; a later pick of Supertonic 3 is marked.
+ */
+export function settleLowRamTts(voice: OneState['voice'], lowRam: boolean): { voice: OneState['voice']; switched: boolean } {
+  const n = voice.native;
+  if (!lowRam || !n || n.tts !== OLD_NATIVE_TTS_DEFAULT || n.ttsPicked) return { voice, switched: false };
+  return { voice: { ...voice, native: { ...n, tts: 'auto' } }, switched: true };
+}
+
+/** Things to say once in the chat when the server starts (main.ts posts them after the chat store is loaded). */
+let startNotices: string[] = [];
+export function takeNotices(): string[] {
+  const n = startNotices;
+  startNotices = [];
+  return n;
+}
+/** The voice models changed at this start (settleLowRamTts): the setup runs again for them, once. */
+let voiceSetupAgain = false;
+
 /**
  * "Stop when I stop talking" is off for a new install (0.4.4, item U2), on before: an install set up earlier that never
  * chose keeps it on, one still in setup gets the new default. Written into one.json once, so it stays as chosen.
@@ -420,6 +447,15 @@ export function init() {
     // SET2: Express or Advanced Settings, kept for the user; anything else is dropped (the page then shows Express).
     ...((SETTINGS_MODES as readonly unknown[]).includes(saved?.prefs?.settingsMode) ? { prefs: { settingsMode: saved!.prefs!.settingsMode as SettingsMode } } : {}),
   };
+  if (isNativeRuntime()) {
+    const low = settleLowRamTts(st.voice, detectProfile().id === 'low');
+    if (low.switched) {
+      st.voice = low.voice;
+      voiceSetupAgain = true;
+      console.log(`kriya-one: voice: the speaking model saved as the old default (${OLD_NATIVE_TTS_DEFAULT}) is now auto (Kitten TTS nano) on this low-memory computer`);
+      if (st.voice.mode === 'native') startNotices.push(LOW_RAM_TTS_NOTICE);
+    }
+  }
   envServicesFile = process.env.UPA_SERVICES_FILE ?? '';
   save();
   onePhones.init({ read: readOwn, write: writeOwn });
@@ -469,7 +505,9 @@ export function init() {
   }
   // UX-SETUP1: On fresh native boot, kick off quiet, idempotent background native voice bootstrap (never blocks boot or chat).
   if (isNativeRuntime() && process.env.UPA_NO_AGENTS !== '1' && process.env.KRIYA_VOICE_AUTO_SETUP !== '0') {
-    setTimeout(() => void triggerAutoSetupNativeVoice(), 1500).unref();
+    const force = voiceSetupAgain;
+    voiceSetupAgain = false;
+    setTimeout(() => void triggerAutoSetupNativeVoice({ force }), 1500).unref();
   }
   // The kriya-one command (services, voice): the same calls as Settings, over a socket only this uid can open.
   if (process.env.KRIYA_ONE_CLI !== '0') void oneCli.serve(cliRoute);
@@ -880,7 +918,7 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
   return { ok: (!ttsCheck || ttsCheck.ok) && (!asrCheck || asrCheck.ok), tts: ttsCheck, asr: asrCheck };
 }
 
-function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> | undefined, old: NativeVoiceConfig | undefined): NativeVoiceConfig {
+export function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> | undefined, old: NativeVoiceConfig | undefined): NativeVoiceConfig {
   const o = { ...nativeVoiceDefaults(), ...(old ?? {}) };
   if (!b || typeof b !== 'object') return o;
   const backend = b.backend === undefined ? o.backend : b.backend === 'auto' || b.backend === 'onnx' || b.backend === 'audiocpp' ? b.backend : (() => { throw new OneError('native voice backend is auto, onnx or audiocpp'); })();
@@ -909,6 +947,8 @@ function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> |
     language,
     autoStop: b.autoStop === undefined ? o.autoStop : b.autoStop === true,
     handsFree: b.handsFree === undefined ? o.handsFree : b.handsFree === true,
+    // The panel posts every field, the unchanged model too: only a model other than the saved one is a choice.
+    ...(o.ttsPicked || (b.tts !== undefined && tts !== o.tts) ? { ttsPicked: true } : {}),
   };
 }
 

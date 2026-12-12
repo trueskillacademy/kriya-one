@@ -43,6 +43,13 @@ Docker, no VM and no container.
 - **Codex in the macOS sandbox** reaches the internet (it now reads the system's certificates), and its sign-in is
   kept in a file Kriya can use instead of the Keychain.
 
+### Voice
+
+- **Voice fits a low-memory PC.** On a computer with less than 6 GB of memory, voice sets up the smallest models
+  (Moonshine tiny for listening, Kitten TTS nano, 23 MB, for speaking) and names them with their sizes. A native
+  install that saved the earlier default (Supertonic 3, 399 MB) switches to Kitten nano once, says so in the chat,
+  and from then on keeps the model you pick in Settings → Voice → Models.
+
 ### Security
 
 - **Linux: Kriya's sandbox on Ubuntu 24.04 and later.** Ubuntu's AppArmor rule stopped bubblewrap, so no assistant

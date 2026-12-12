@@ -24,6 +24,11 @@ export type NativeVoiceConfig = {
   language: string;
   autoStop: boolean;
   handsFree: boolean;
+  /**
+   * 0.5.0: the user chose the speaking model in Settings → Voice (the panel posted a model other than the saved one).
+   * Missing: never chosen there, so a 'supertonic-3' saved without it is the old default (one.ts settleLowRamTts).
+   */
+  ttsPicked?: boolean;
 };
 
 /** Shared host voice engine cache dir: KRIYA_VOICE_ENGINE_DIR, else ~/Kriya/engine (%USERPROFILE%\Kriya\engine). */

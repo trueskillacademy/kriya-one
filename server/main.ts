@@ -95,6 +95,8 @@ if (isNative()) {
 }
 
 store.load();
+// Kriya One: what this start changed for the user, said once in the chat (one.ts takeNotices: the low-RAM voice switch).
+for (const t of one.takeNotices()) store.postChat('event', t, { kind: 'notice' });
 // MC1: coach workers left running by the last server are stopped (after the load: coach.ts endStaleSessions).
 if (one.isOne()) coach.endStaleSessions();
 // 0.4.14 (responsiveness, docs/RESPONSIVE.md) & L8 (cross-OS diagnostics): configure process.report cleanly across
