@@ -101,6 +101,27 @@ export function engineWrapWanted(engine: EngineId, platform: NodeJS.Platform = p
   return true;
 }
 
+/** NAT-CDX1: macOS's own CA bundle (the system roots as a PEM file, part of the OS). */
+export const DARWIN_CA_FILE = '/etc/ssl/cert.pem';
+
+/**
+ * NAT-CDX1 · CA certificates for an engine whose process runs in the macOS Seatbelt guard. The guard never lets an
+ * engine reach com.apple.SecurityServer (S5: that is the Keychain's door), and Codex (Rust, native-tls) reads the
+ * system trust settings through it: with no answer it trusts nothing, so every HTTPS call fails ("workspace routing
+ * discovery failed", "Failed to refresh token: error sending request"), and the turn was called a sign-out. With
+ * SSL_CERT_FILE it reads the roots from the file instead (checked with `codex doctor` under the guard on a Mac).
+ *
+ * Only Codex: Claude Code's process is not wrapped on macOS (engineWrapWanted), Antigravity is a Go program
+ * (Security.framework's verifier, which asks trustd, allowed), and the Node harnesses carry their own roots. A bundle the
+ * user set (SSL_CERT_FILE / CODEX_CA_CERTIFICATE, e.g. a company's proxy CA) wins. Elsewhere nothing: on Linux the
+ * guard (bwrap) shows /etc read-only and Codex finds the system bundle there; Windows has no Seatbelt.
+ */
+export function engineTlsEnv(engine: EngineId, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): Record<string, string> {
+  if (platform !== 'darwin' || engine !== 'codex') return {};
+  if (env.SSL_CERT_FILE || env.CODEX_CA_CERTIFICATE) return {};
+  return exists(DARWIN_CA_FILE) ? { SSL_CERT_FILE: DARWIN_CA_FILE } : {};
+}
+
 /** S13: which env names commands keep (the admin's + the user's "Commands may use this") and which are scrubbed. */
 export function commandEnvPolicy(): Pick<NativeGuardPolicy, 'passEnv' | 'scrubEnv'> {
   let pass: string[] = [];
@@ -180,7 +201,8 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
   const prefix = [node, shell, '--plan', enginePlanFile, '--exec', '--'];
   return {
     mode: 'guard',
-    env: guardEnv,
+    // NAT-CDX1: the CA bundle an engine in the macOS guard needs for HTTPS (Codex).
+    env: { ...guardEnv, ...engineTlsEnv(ctx.engine, process.platform, env) },
     engineWrapped: true,
     wrapArgv: (a) => [...prefix, ...a],
     wrapCmd: (c) => `${[node, shell, '--plan', enginePlanFile].map(shQ).join(' ')} -c ${shQ(c)}`,

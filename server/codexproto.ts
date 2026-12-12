@@ -186,8 +186,21 @@ export class CodexParser {
   }
 }
 
-const AUTH = /\b(401|unauthori[sz]ed|not (logged|signed) in|log ?in (again|required)|sign ?in again|authentication (failed|required|expired)|refresh token|token (has )?expired|invalid api key|incorrect api key)\b/i;
+// NAT-CDX1: what each failure means. Order matters: a sign-in the server refused (401, an expired or reused refresh
+// token) is a sign-in problem even when other lines say more; a request that never reached a server (DNS, TCP, TLS:
+// "error sending request", "invalid peer certificate", the macOS guard without SSL_CERT_FILE) is a network problem,
+// even when what failed was the refresh of the token ("Failed to refresh token: error sending request …"), and only
+// then does a bare "refresh token" mean the sign-in.
+const AUTH = /\b(401|unauthori[sz]ed|not (logged|signed) in|log ?in (again|required)|sign ?in again|authentication (failed|required|expired)|token (has )?expired|invalid api key|incorrect api key|refresh[_ ]token[_ ](was )?(already used|reused|expired|invalid|revoked)|invalid_grant)\b/i;
+const AUTH_WEAK = /\b(refresh token|refresh_token)\b/i;
+const NETWORK = /(error sending request|error trying to connect|dns error|failed to lookup address|name or service not known|nodename nor servname|no such host|could not resolve|temporary failure in name resolution|connection (refused|reset|closed|aborted|timed out)|connect(ion)? error|network (is )?unreachable|no route to host|operation timed out|timed out|\btls\b|\bssl\b|handshake|certificate|unknownissuer|unknown issuer|peer certificate|trust settings|SecTrust|SecurityServer|routing discovery failed|stream disconnected|os error (54|60|61|65|8|51)\b|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)/i;
+const PLAN = /\b(insufficient_quota|exceeded your current quota|not (available|included) (on|in|with) your (plan|subscription)|upgrade your plan|requires a (paid|plus|pro|team|business) (plan|subscription)|billing|plan does not (include|support)|model is not supported when using codex with a chatgpt account)\b/i;
 const LIMIT = /\b(usage limit|rate limit|429|quota|too many requests)\b/i;
+
+/** NAT-CDX1: the user-facing words for a Codex that never reached its servers. */
+export const CODEX_NETWORK = "Codex can't reach its servers (network/TLS): check the internet connection, a VPN or proxy, or a firewall. Codex's sign-in is not the problem";
+/** NAT-CDX1: the user-facing words for a request the Codex plan or quota doesn't allow. */
+export const CODEX_PLAN = "Codex's plan or quota doesn't allow this request: check the ChatGPT plan, or the API key's billing";
 
 /** "try again in 2 hours 5 minutes" → epoch s; null when it names no wait. */
 export function retryAt(text: string, now = Date.now()): number | null {
@@ -201,14 +214,19 @@ export function retryAt(text: string, now = Date.now()): number | null {
  * What a turn that did not complete means: a sign-in problem (shown as the sign-in hint), a usage limit (worded so
  * server/limits.ts limitHit() reads it, with the reset as `|epoch` when Codex names one), or another error.
  */
-export function classifyFailure(message: string, stderr: string, notSignedIn = NOT_SIGNED_IN, now = Date.now()): { kind: 'signed-out' | 'limit' | 'error'; error: string } {
+export function classifyFailure(message: string, stderr: string, notSignedIn = NOT_SIGNED_IN, now = Date.now()): { kind: 'signed-out' | 'limit' | 'network' | 'plan' | 'error'; error: string } {
   const all = `${message}\n${stderr}`.trim();
   const said = short(message || stderr.trim().split('\n').filter(Boolean).slice(-3).join(' ') || 'Codex exited without an answer', 400);
+  // The line that says it, when a long stderr has it somewhere in the middle.
+  const line = (re: RegExp) => short(all.split('\n').find((l) => re.test(l)) ?? said, 300);
+  if (PLAN.test(all)) return { kind: 'plan', error: `${CODEX_PLAN} (Codex said: ${line(PLAN)})` };
   if (LIMIT.test(all)) {
     const at = retryAt(all, now);
     return { kind: 'limit', error: `Codex usage limit reached${at ? `|${at}` : ''}: ${said}` };
   }
-  if (AUTH.test(all)) return { kind: 'signed-out', error: `${notSignedIn} (Codex said: ${said})` };
+  if (AUTH.test(all)) return { kind: 'signed-out', error: `${notSignedIn} (Codex said: ${line(AUTH)})` };
+  if (NETWORK.test(all)) return { kind: 'network', error: `${CODEX_NETWORK} (Codex said: ${line(NETWORK)})` };
+  if (AUTH_WEAK.test(all)) return { kind: 'signed-out', error: `${notSignedIn} (Codex said: ${line(AUTH_WEAK)})` };
   return { kind: 'error', error: `Codex: ${said}` };
 }
 
@@ -332,7 +350,7 @@ export async function followTurn<P extends EventParser = CodexParser>(o: { dir: 
  * What a followed turn means: ok with the last message; a usage limit is a turn that ended, its text worded for
  * limits.ts; a sign-in problem says to sign in (`notSignedIn`); anything else is Codex's error.
  */
-export function turnOutcome(f: Followed, notSignedIn = NOT_SIGNED_IN): { ok: boolean; reached: boolean; text: string; kind: 'done' | 'limit' | 'signed-out' | 'error' | Followed['reason']; error?: string } {
+export function turnOutcome(f: Followed, notSignedIn = NOT_SIGNED_IN): { ok: boolean; reached: boolean; text: string; kind: 'done' | 'limit' | 'signed-out' | 'network' | 'plan' | 'error' | Followed['reason']; error?: string } {
   const p = f.parser;
   if (f.reason !== 'done') return { ok: false, reached: true, text: p.lastText, kind: f.reason, error: f.reason === 'exited' ? 'codex exited' : f.reason };
   if (f.code === EXIT_SIGNED_OUT) return { ok: false, reached: false, text: '', kind: 'signed-out', error: notSignedIn };
