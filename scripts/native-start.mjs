@@ -564,6 +564,8 @@ async function main() {
             ...(ng.restrictedToken !== undefined ? { restrictedToken: ng.restrictedToken } : {}),
             reason: ng.reason,
             hint: ng.hint,
+            // NAT-LNX1: the Linux sandbox diagnosis (the userns sysctl, the AppArmor profile, the probe, the fix).
+            ...(ng.linux ? { linux: ng.linux } : {}),
           },
         },
         null,

@@ -3,6 +3,7 @@ import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { reload, render, S } from '../state.js';
 import { busy, h, msg, pwEye, say } from '../ui.js';
+import { sandboxStep } from './sandbox.js';
 
 export function passwordChange() {
   const $cur = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Current password' });
@@ -101,7 +102,8 @@ export function nativeGuardCard(n) {
     h('h2', {}, 'Protection'),
     h('p', {}, h('span', { 'data-jail-badge': g.state }, chip(g.label, g.tone, { dot: true }))),
     h('p', { class: 'muted small' }, g.reason),
-    g.state === 'unavailable' && g.hint ? h('p', { class: 'small', 'data-guard-fix': '' }, 'Fix: ', h('code', {}, g.hint)) : null,
+    // NAT-LNX1: on Linux the full step (why, the command, Check again, what works meanwhile); elsewhere the hint.
+    g.state === 'unavailable' && g.linux ? sandboxStep(g.linux, { where: 'settings' }) : g.state === 'unavailable' && g.hint ? h('p', { class: 'small', 'data-guard-fix': '' }, 'Fix: ', h('code', {}, g.hint)) : null,
     g.state === 'unguarded' ? h('p', { class: 'small', 'data-guard-amber': '' }, 'Workers run without protection because KRIYA_NATIVE_GUARD=unguarded is set. Remove it and restart Kriya to turn protection back on.') : null,
     h('p', { class: 'muted small' }, `Hidden from the assistant’s engines and commands: ${g.blockedPaths} key paths (SSH/GPG keys, cloud and git credentials, browser profiles, password stores, Kriya’s vault and state).${g.seccomp ? ' Dangerous system calls are filtered (seccomp).' : ''}`),
     h('h3', {}, 'Engines'),

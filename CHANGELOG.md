@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Linux: Kriya chats on a default Ubuntu 24.04+ desktop (NAT-LNX1).** Ubuntu's AppArmor restriction on unprivileged
+  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`) stopped bubblewrap, so Kriya's sandbox, and every
+  assistant in it, couldn't start. Kriya now says exactly why (the switch, the profile, bubblewrap's own error) at start,
+  in setup and in Settings → Protection, with the one command that fixes it and a **Check again** button.
+  `kriya-native.sh sandbox-enable` (sudo, once, asked; never silent) installs a root-owned copy of bubblewrap for Kriya
+  and an AppArmor profile that allows only that copy: the rest of the computer keeps the restriction.
+  `sandbox-status` and `sandbox-disable` check and remove it; the installer offers it, uninstall offers to remove it.
+  Kriya still never runs an assistant unprotected. See docs/install.md.
+
 ## 0.4.19 (2026-12-10)
 
 Patch release improving macOS Colima reliability and default memory sizing in `install.sh`, plus fixing OCI label

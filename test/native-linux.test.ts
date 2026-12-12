@@ -390,7 +390,7 @@ describe('D13 nativeguard Linux sandbox & platform hooks', () => {
       assert.equal(status.hint, BWRAP_APPARMOR_FIX);
       assert.throws(
         () => prepareNativeCommand({ id: 'blocked-test', cwd: workDir, tmpDir }, ['/bin/true'], { PATH: process.env.PATH || '/usr/bin:/bin' }),
-        /native guard unavailable.*apparmor\.d\/bwrap/s,
+        /native guard unavailable.*sandbox-enable/s,
       );
       // Explicit KRIYA_NATIVE_GUARD=unguarded opts in honestly without silent lie.
       const unguarded = prepareNativeCommand(
