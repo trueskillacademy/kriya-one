@@ -1,10 +1,12 @@
 // The Agent console view (⋯ → Agent console; "Terminal" before 0.4.17, which is now the developer terminal,
-// web/app/devterm.js): a read-only mirror of the assistant's Claude Code session, and the screen box and its poller
+// web/app/devterm.js): a read-only mirror of the assistant's session (its engine by name: Claude Code, Antigravity,
+// Codex, …, web/app/engine-name.js), and the screen box and its poller
 // that the workers' detail uses too (termBox, termPoller).
 import { followScroll } from '/ui/kit/live.js';
 import { api } from '/ui/app/api.js';
 import { registerView, setViewTimer } from '/ui/app/canvas.js';
 import { $body, h } from '/ui/app/dom.js';
+import { consoleBanner } from '/ui/app/engine-name.js';
 import { S } from '/ui/app/state.js';
 
 /**
@@ -41,7 +43,7 @@ export function termPoller(box, fetchScreen, empty = '(no session)') {
 
 // The view stays mounted while it is open: a repaint of the canvas (new state, a reconnect) keeps the box, its text
 // and where the reader is.
-let view = null; // { el, box, poll, tmux }
+let view = null; // { el, box, poll, tmux, lead }
 function renderTerminal() {
   const tmux = S.config.tmux ?? '';
   if (!view || view.tmux !== tmux) {
@@ -86,17 +88,23 @@ function renderTerminal() {
       }
     });
     syncKeys();
+    const lead = h('span', { 'data-console-lead': '' });
     view = {
       tmux,
       box,
+      lead,
       el: h('div', { class: 'view term-wrap' },
         h('div', { class: 'term-bar' },
-          h('div', { class: 'small muted' }, 'The assistant\'s Claude Code session (read-only mirror). To type into it: ', h('code', {}, tmux)),
+          h('div', { class: 'small muted', 'data-console-banner': '' }, lead, h('code', {}, tmux)),
           keysBtn),
         box.el),
       poll: termPoller(box, async () => (await api('/api/master/screen').catch(() => null))?.screen ?? null, '(not running)'),
     };
   }
+  // The engine can change while the view is open (Settings → Assistant): the banner follows it on every repaint.
+  const banner = consoleBanner(S.master?.harness);
+  if (view.lead.textContent !== banner) view.lead.textContent = banner;
+  view.lead.dataset.harness = S.master?.harness ?? '';
   if (view.el.parentNode !== $body) {
     $body.replaceChildren(view.el);
     view.box.follow.toBottom(); // back in the page: at the newest output again
