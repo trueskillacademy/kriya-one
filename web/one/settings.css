@@ -937,6 +937,24 @@ details.auto-care > summary b { font-weight: 600; }
 details.auto-care[open] > summary { margin-bottom: 10px; }
 .auto-care-body { display: grid; gap: 10px; }
 
+/* NAT-VOX2: How voice runs here → This computer (hardware, the speed test, the automatic models and why). */
+.vhw { display: grid; gap: 8px; margin-block-start: 14px; }
+.vhw h3 { margin: 6px 0 0; }
+.vhw-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.vhw-facts dt { color: var(--ts-text-muted); }
+.vhw-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.vhw-chosen { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; }
+.vhw-why { margin: 0; padding: 8px 12px; border-radius: var(--ts-radius-md, 10px); background: var(--ts-primary-tint); border: 1px solid color-mix(in srgb, var(--ts-primary) 40%, transparent); }
+.vhw-more > summary { cursor: pointer; color: var(--ts-text); }
+.vhw-table { overflow: auto; max-inline-size: 100%; margin-block-start: 8px; }
+.vhw-table table { border-collapse: separate; border-spacing: 0; inline-size: 100%; font-size: 13px; }
+.vhw-table caption { text-align: start; color: var(--ts-text-muted); padding-block-end: 6px; }
+.vhw-table :is(th, td) { text-align: start; padding: 4px 10px; border-block-end: 1px solid var(--ts-border); white-space: nowrap; }
+.vhw-table td:last-child { white-space: normal; min-inline-size: 16ch; }
+.vhw-table thead th { color: var(--ts-text-muted); font-weight: 600; }
+.vhw-table tbody th { position: sticky; inset-inline-start: 0; background: var(--ts-surface); font-weight: 600; }
+.vhw-table tr.picked :is(th, td) { background: var(--ts-success-bg); }
+
 /* Picture cards: the diagrams (inline SVG, colours by class). */
 .dg-wrap { margin: 0; min-width: 0; }
 .dg { width: 100%; height: auto; display: block; max-height: 560px; }

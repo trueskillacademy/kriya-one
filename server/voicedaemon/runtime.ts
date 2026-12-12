@@ -84,6 +84,22 @@ export function detectProfile(
   };
 }
 
+/**
+ * NAT-VOX2: what 'auto' runs, as the main server chose it (server/voiceselect.ts: hardware + the micro-benchmark),
+ * passed in KRIYA_VOICE_AUTO_ASR / KRIYA_VOICE_AUTO_TTS. Only models the daemon knows (known), and never on the
+ * low-RAM profile: there the smallest models stay (the 0.5.0 rule), whatever the variables say.
+ */
+export function withAutoModels(profile: VoiceProfile, env: NodeJS.ProcessEnv, known: { asr: string[]; tts: string[] }): VoiceProfile {
+  if (profile.id === 'low') return profile;
+  const asr = env.KRIYA_VOICE_AUTO_ASR?.trim();
+  const tts = env.KRIYA_VOICE_AUTO_TTS?.trim();
+  return {
+    ...profile,
+    ...(asr && known.asr.includes(asr) ? { defaultAsr: asr } : {}),
+    ...(tts && known.tts.includes(tts) ? { defaultTts: tts } : {}),
+  };
+}
+
 export interface EpSelectOptions {
   /** Force CPU execution provider (e.g. user setting or post-DirectML/CoreML crash fallback). */
   forceCpu?: boolean;
