@@ -2,14 +2,70 @@
 
 ## Unreleased
 
-- **Linux: Kriya chats on a default Ubuntu 24.04+ desktop (NAT-LNX1).** Ubuntu's AppArmor restriction on unprivileged
-  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`) stopped bubblewrap, so Kriya's sandbox, and every
-  assistant in it, couldn't start. Kriya now says exactly why (the switch, the profile, bubblewrap's own error) at start,
-  in setup and in Settings → Protection, with the one command that fixes it and a **Check again** button.
-  `kriya-native.sh sandbox-enable` (sudo, once, asked; never silent) installs a root-owned copy of bubblewrap for Kriya
-  and an AppArmor profile that allows only that copy: the rest of the computer keeps the restriction.
-  `sandbox-status` and `sandbox-disable` check and remove it; the installer offers it, uninstall offers to remove it.
-  Kriya still never runs an assistant unprotected. See docs/install.md.
+## 0.5.0 (2026-12-12)
+
+The first public native-only release: Kriya One now runs straight on your Mac, Windows PC or Linux computer, with no
+Docker, no VM and no container.
+
+### Install
+
+- **Native only: no Docker.** Kriya One is a desktop app on macOS and Windows and a background service on Linux. It
+  runs on the computer itself with its own Node.js; Docker, Colima, Podman and WSL are no longer needed or used.
+- **Install or update in one line.** macOS: `curl -fsSL https://getkriya.in/install-app.sh | bash`. Windows
+  (PowerShell): `irm https://getkriya.in/install-app.ps1 | iex`. Linux: `curl -fsSL https://getkriya.in/install.sh | sh`.
+  Each one downloads only over HTTPS from Kriya's release hosts (a redirect to any other host is refused), checks the
+  download against the release's `SHA256SUMS` before anything on your computer changes, and can be run again at any
+  time: it updates when there is a newer version and does nothing otherwise.
+- **Or download it.** The macOS `.zip`/`.dmg` and the Windows `Setup.exe` are listed with their SHA-256 next to the
+  links, and docs/install.md shows how to get past the "unsigned app" warning once (macOS: Open Anyway; Windows: More
+  info → Run anyway). The first time an unsigned app is opened from the download, it shows the same steps.
+- **Updating is safe over a running Kriya.** A reply in progress is waited for, Kriya restarts on the new version
+  (the server and the window, not just one of them), and if the new version doesn't answer, the one you had comes
+  back by itself. Your chats, settings, sign-ins and files are never touched.
+- **Linux: the one-liner has the same guarantees as Mac and Windows** (pinned HTTPS hosts, the `SHA256SUMS` check,
+  the restart over a running instance with the old version put back if the new one fails), and it still asks once to
+  set up Kriya's sandbox on Ubuntu 24.04 and later.
+- **Windows: Kriya starts reliably**, also on slow PCs: the window waits for the server with a clear "Starting Kriya…"
+  note instead of giving up, and the server is always started with Windows' own PowerShell.
+- **An older Kriya One 0.4 on the same computer is left alone.** If `~/Kriya/<name>` still belongs to Kriya One 0.4,
+  the new installers, the app and `kriya-native.sh` refuse to reuse its settings file or port and say how to move
+  over (or to install the new one under another name).
+
+### Workers & engines
+
+- **Sign-in status you can trust.** Settings shows an engine as signed in only when an assistant can really use that
+  sign-in, checked the same way a chat runs (same sandbox, same home folder). When Kriya can't check, it says why
+  and how to fix it, instead of guessing. Codex and Antigravity sign-ins are checked correctly on a working Mac again.
+- **Switching engines mid-conversation works.** The master and workers can move between Claude Code, Codex and
+  Antigravity: the conversation is carried over, the console marks the switch, and the chat says "Now on …".
+- **A verbose console for every engine.** Each turn shows the engine, the model and effort, every tool call and its
+  result, and a clear end of turn; earlier turns stay readable after a switch.
+- **Codex in the macOS sandbox** reaches the internet (it now reads the system's certificates), and its sign-in is
+  kept in a file Kriya can use instead of the Keychain.
+
+### Security
+
+- **Linux: Kriya's sandbox on Ubuntu 24.04 and later.** Ubuntu's AppArmor rule stopped bubblewrap, so no assistant
+  could start. Setup and Settings → Protection now say why, give the one command that fixes it (`sudo sh …/kriya-native.sh
+  sandbox-enable`, asked once, never silent) and a **Check again** button. The fix covers only Kriya's own copy of
+  bubblewrap; the rest of the computer keeps the restriction. `sandbox-status` and `sandbox-disable` check and undo it.
+- **The release app can't be turned into a debugger.** Electron's "run as Node", `NODE_OPTIONS` and `--inspect`
+  switches are fused off in release builds, the app refuses `--remote-debugging-port`, and every release bundle is
+  checked for test hooks before it ships.
+- Kriya still never runs an assistant outside its sandbox: when the sandbox can't start, chats wait and Settings says
+  what to do.
+
+### Known limitations
+
+- **No automatic move from the Docker version (0.4.x).** 0.4 keeps its files in `~/Kriya/<name>/data` (your memory in
+  `data/master/memory`). Remove it (`kriya-one uninstall`, its files stay), move its folder aside, install 0.5.0,
+  bring over what you want to keep, and sign in to your engines again. From 0.5.0 on, Settings → System → Backup
+  saves and restores your settings, skills and memory.
+- **The apps are not signed by Apple or Microsoft yet.** The first time, macOS asks you to choose **Open Anyway**
+  (System Settings → Privacy & Security) and Windows SmartScreen asks you to choose **More info → Run anyway**
+  (docs/install.md). The one-line installers do this for you.
+- **No Update button in the app yet** (0.5.1). To update, run the same one-line installer again.
+- **No VS Code in the native app yet.**
 
 ## 0.4.19 (2026-12-10)
 

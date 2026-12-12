@@ -11,6 +11,31 @@ one `> ` line (the summary: at most 300 characters, used in `latest.json` and on
 headings from the five above (only those that apply) with one-line bullets. No issue ids, no internal names, no
 hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-notes.mjs --check` refuses them).
 
+## 0.5.0 (2026-12-12)
+
+> Kriya One now runs natively on your Mac, Windows PC or Linux computer with no Docker: install or update it in one checked line, sign-in status you can trust, engine switching with a verbose console, and the Linux sandbox set up on Ubuntu 24.04.
+
+### Install
+
+- **Native only, no Docker**: a desktop app on macOS and Windows and a background service on Linux, running on the computer itself; Docker, Colima, Podman and WSL are no longer used.
+- **One line to install or update**: `curl -fsSL https://getkriya.in/install-app.sh | bash` (macOS), `irm https://getkriya.in/install-app.ps1 | iex` (Windows), `curl -fsSL https://getkriya.in/install.sh | sh` (Linux). HTTPS from Kriya's release hosts only, checked against the release's `SHA256SUMS` before anything changes; run it again any time.
+- **Safe updates over a running Kriya**: a reply in progress is waited for, Kriya restarts on the new version, and if it doesn't answer the previous version comes back by itself; your data is never touched.
+- **Plain downloads with their checksums** and the one-time steps past the unsigned-app warning (macOS Open Anyway, Windows Run anyway), also shown by the app the first time.
+- **Windows starts reliably**, also on slow PCs, with a clear "Starting Kriya…" note.
+- **An older Kriya One 0.4 on the same computer is left alone**: the installers and the app say how to move over instead of reusing its folder or port.
+- **Known limitations**: no automatic move from the Docker version (0.4.x): remove it, move its folder aside and sign in again; the apps are not yet signed by Apple or Microsoft; the in-app Update button comes in 0.5.1 (run the one line again to update); no VS Code in the native app yet.
+
+### Workers & engines
+
+- **Sign-in status you can trust**: an engine shows as signed in only when an assistant can really use it, checked the way a chat runs; otherwise Settings says why and how to fix it.
+- **Switch engines mid-conversation**: Claude Code, Codex and Antigravity hand the conversation over, the console marks the switch and the chat says "Now on …".
+- **A verbose console for every engine**: the engine, model and effort, each tool call and its result, and a clear end of every turn.
+
+### Security
+
+- **Linux sandbox on Ubuntu 24.04 and later**: setup and Settings → Protection give the one command that fixes Ubuntu's AppArmor block for Kriya's own copy of bubblewrap only, with **Check again**; Kriya still never runs an assistant unprotected.
+- **Release apps can't be turned into a debugger**: Electron's run-as-Node, `NODE_OPTIONS` and `--inspect` switches are fused off and the app refuses `--remote-debugging-port`.
+
 ## 0.4.19 (2026-12-10)
 
 > macOS installs now recover automatically from a stale or wedged Colima VM and keep the default Colima VM within half of the Mac's memory, and remote x86-64 release builds attach image release labels automatically.

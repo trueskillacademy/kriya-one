@@ -14,7 +14,7 @@ Free and open source (Apache-2.0).
 
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
-[![Version 0.4.19](https://img.shields.io/badge/version-0.4.19-informational)](CHANGELOG.md)
+[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-informational)](CHANGELOG.md)
 
 by [True Skill Academy](https://trueskillacademy.com)
 
@@ -28,16 +28,19 @@ by [True Skill Academy](https://trueskillacademy.com)
 </p>
 
 <!-- whats-new: written by scripts/release-notes.mjs --readme --write from docs/WHATS-NEW.md -->
-## What's new in 0.4.19
+## What's new in 0.5.0
 
-- **Automatic macOS Colima VM recovery**: if Colima says it is already running after a hard shutdown while Docker is unresponsive, `install.sh` automatically forces a clean Colima restart and clears any stale socket instead of stopping with an error.
-- **Safer default macOS memory sizing**: Kriya One's own Colima setup now keeps the container plus its 2 GB VM overhead within half of your Mac's memory by default (for example, a 6 GB container and 8 GB VM on a 16 GB Mac instead of 10 GB).
-- **Reliable x86-64 release image labels**: the remote `linux/amd64` release build script now bundles the licence module needed to compute per-release OCI image labels automatically.
-- **Known security advisories not fixed yet**: the image's own `npm` stays on `tar` 7.5.24 (CVE-2026-140118, CVE-2026-140119, and CVE-2026-140229 to CVE-2026-140252) because npm still requires `tar` 7; it unpacks only checksum-verified registry packages as the non-root assistant user, while VS Code in the browser and `firebase-tools` both use `tar` 8.1.5. `firebase-tools` 15.38.1 also carries four transitive Medium advisories awaiting upstream major updates (`CHANGELOG.md` has the details).
+- **Native only, no Docker**: a desktop app on macOS and Windows and a background service on Linux, running on the computer itself; Docker, Colima, Podman and WSL are no longer used.
+- **One line to install or update**: `curl -fsSL https://getkriya.in/install-app.sh | bash` (macOS), `irm https://getkriya.in/install-app.ps1 | iex` (Windows), `curl -fsSL https://getkriya.in/install.sh | sh` (Linux). HTTPS from Kriya's release hosts only, checked against the release's `SHA256SUMS` before anything changes; run it again any time.
+- **Safe updates over a running Kriya**: a reply in progress is waited for, Kriya restarts on the new version, and if it doesn't answer the previous version comes back by itself; your data is never touched.
+- **Plain downloads with their checksums** and the one-time steps past the unsigned-app warning (macOS Open Anyway, Windows Run anyway), also shown by the app the first time.
+- **Windows starts reliably**, also on slow PCs, with a clear "Starting Kriya…" note.
+- **An older Kriya One 0.4 on the same computer is left alone**: the installers and the app say how to move over instead of reusing its folder or port.
+- **Known limitations**: no automatic move from the Docker version (0.4.x): remove it, move its folder aside and sign in again; the apps are not yet signed by Apple or Microsoft; the in-app Update button comes in 0.5.1 (run the one line again to update); no VS Code in the native app yet.
 
 Every version: **[getkriya.in/releases](https://getkriya.in/releases/)** <!-- website -->
 
-On GitHub: [the 0.4.19 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.4.19) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
+On GitHub: [the 0.5.0 release](https://github.com/trueskillacademy/kriya-one/releases/tag/v0.5.0) · [all releases](https://github.com/trueskillacademy/kriya-one/releases) · every detail in [CHANGELOG.md](CHANGELOG.md).
 <!-- /whats-new -->
 
 ## In short
