@@ -1,0 +1,11 @@
+kriya-native: starting "assistant" on http://127.0.0.1:8810 (canvas :8910, data: C:\Users\Admin\Kriya\assistant)
+kriya-one: Kriya Host machines on (0 joined; state in C:\Users\Admin\Kriya\assistant\agent\.one\hosts)
+kriya-one: native guard on (appcontainer, job-object=on, restricted-token=on)
+upa: canvas origin on port 8910
+upa: http://127.0.0.1:8810  (data: C:\Users\Admin\Kriya\assistant\agent)
+agy probe: the native guard is not usable (worker folder C:\Users\Admin\Kriya\assistant\agent\state\sessions\.agy-probe is inside a blocked secret path): not asking agy outside it
+agy probe: the native guard is not usable (worker folder C:\Users\Admin\Kriya\assistant\agent\state\sessions\.agy-probe is inside a blocked secret path): not asking agy outside it
+master: runs on Antigravity · default model now (was Claude Code); a new conversation carries 0 messages over
+kriya-one: engines checked (start): claude not signed in, codex not signed in, agy unknown, local not signed in
+agy probe: the native guard is not usable (worker folder C:\Users\Admin\Kriya\assistant\agent\state\sessions\.agy-probe is inside a blocked secret path): not asking agy outside it
+agy probe: the native guard is not usable (worker folder C:\Users\Admin\Kriya\assistant\agent\state\sessions\.agy-probe is inside a blocked secret path): not asking agy outside it

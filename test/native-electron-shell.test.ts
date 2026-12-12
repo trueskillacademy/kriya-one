@@ -89,7 +89,8 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     const loc = ['main.mjs', 'lib.mjs', 'preload.cjs'].reduce((n, f) => n + read('desktop', f).split('\n').length, 0);
     // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs;
     // NAT-UPG2 the check of a backend left running by an upgrade (identity, process, turn wait, restart): ~290 lines
-    assert.ok(loc < 1650, `the shell stays thin (${loc} lines)`);
+    // NAT-VOX1 the restart of a backend that runs but does not answer (on open, and the watchdog): ~110 lines
+    assert.ok(loc < 1760, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -126,7 +127,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.match(fn, /shouldStop: \(\) => seq !== bootSeq \|\| activeMode !== 'local'/);
     // every caller passes the boot sequence it was started under
     assert.ok(!/ensureBackend\(\)/.test(main), 'no caller of ensureBackend drops its seq');
-    assert.equal((main.match(/ensureBackend\(seq[,)]/g) || []).length, 3, 'definition + bootLocal + restartBackend');
+    // (NAT-VOX1: ensureBackend restarts an unresponsive backend itself, under the same seq / Local-mode guard)
+    assert.equal((main.match(/ensureBackend\(seq[,)]/g) || []).length, 4, 'definition + bootLocal + restartBackend + the unresponsive restart');
+    assert.match(main, /if \(res\.reason === 'unresponsive' && action === 'start' && seq === bootSeq && activeMode === 'local'\) \{/);
   });
 
   test('tray menu, close-to-tray, remote unreachable dialog and full quit (NAT-TRAY1 & NAT-REMOTE1)', () => {

@@ -88,6 +88,44 @@ export function parseModelPath(p: string): { repo: string; rev: string; file: st
 
 const local = (repo: string, rev: string, file: string) => path.join(root, repo, rev, file);
 
+/**
+ * NAT-VOX1: sized for a slow PC on a slow link (oldwindows: Windows 10, 3.6 GB RAM, ~1 GB free). There is no total
+ * time limit on a file any more (a 300 MB model on a slow link takes as long as it takes): a download is given up only
+ * when no byte came for `stallMs`, and a dropped connection resumes where it stopped (HTTP Range), up to `attempts`
+ * times. Read when used, so a test can shrink them.
+ */
+export const limits = { listingTimeoutMs: 60_000, stallMs: 90_000, attempts: 4, retryBaseMs: 2_000 };
+
+export class MirrorError extends Error {
+  status: number;
+  /** What failed, for the logs and voice-autosetup.json: the URL asked for, the file, the HTTP status, the error code. */
+  url?: string;
+  file?: string;
+  code?: string;
+  /** Worth another try (a network error, a 5xx, a stall, a short body). */
+  retryable: boolean;
+  constructor(status: number, message: string, more: { url?: string; file?: string; code?: string; retryable?: boolean } = {}) {
+    super(message);
+    this.status = status;
+    if (more.url) this.url = more.url;
+    if (more.file) this.file = more.file;
+    if (more.code) this.code = more.code;
+    this.retryable = more.retryable ?? false;
+  }
+}
+
+/** undici's "fetch failed" says nothing: its cause has the code (ECONNRESET, UND_ERR_SOCKET, ENOTFOUND …). */
+export function netDetail(e: unknown): { message: string; code?: string } {
+  const err = e as Error & { code?: string; cause?: Error & { code?: string; errors?: (Error & { code?: string })[] } };
+  const cause = err?.cause;
+  const code = err?.code || cause?.code || cause?.errors?.find((x) => x?.code)?.code;
+  const why = cause?.message && cause.message !== err?.message ? `: ${cause.message}` : '';
+  return { message: `${err?.message || String(e)}${why}`, ...(code ? { code } : {}) };
+}
+
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms).unref());
+const retryableStatus = (s: number) => s === 408 || s === 429 || s >= 500;
+
 type Entry = { size: number; sha256?: string };
 const listings = new Map<string, Promise<Map<string, Entry>>>();
 /** The repo's files at the revision, with sizes and the SHA-256 of the large (LFS) ones. */
@@ -96,10 +134,22 @@ function listing(repo: string, rev: string): Promise<Map<string, Entry>> {
   if (!listings.has(key)) {
     const p = (async () => {
       const out = new Map<string, Entry>();
+      const get = async (url: string) => {
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const r = await fetch(url, { signal: AbortSignal.timeout(limits.listingTimeoutMs) });
+            if (!r.ok) throw new MirrorError(r.status === 404 ? 404 : 502, `listing ${repo}: HTTP ${r.status} (${url})`, { url, retryable: retryableStatus(r.status) });
+            return (await r.json()) as { type: string; path: string; size: number; lfs?: { oid: string } }[];
+          } catch (e) {
+            const me = e instanceof MirrorError ? e : new MirrorError(502, `listing ${repo}: ${netDetail(e).message} (${url})`, { url, code: netDetail(e).code, retryable: true });
+            if (!me.retryable || attempt >= limits.attempts) throw me;
+            console.error(`voice-models: ${me.message}; trying again (${attempt}/${limits.attempts})`);
+            await sleep(limits.retryBaseMs * attempt);
+          }
+        }
+      };
       const walk = async (dir: string) => {
-        const r = await fetch(`${hf()}/api/models/${upstreamRepo(repo)}/tree/${rev}${dir ? `/${dir.split('/').map(encodeURIComponent).join('/')}` : ''}`, { signal: AbortSignal.timeout(20_000) });
-        if (!r.ok) throw new Error(`listing ${repo}: HTTP ${r.status}`);
-        for (const f of (await r.json()) as { type: string; path: string; size: number; lfs?: { oid: string } }[]) {
+        for (const f of await get(`${hf()}/api/models/${upstreamRepo(repo)}/tree/${rev}${dir ? `/${dir.split('/').map(encodeURIComponent).join('/')}` : ''}`)) {
           if (f.type === 'directory') await walk(f.path);
           else out.set(f.path, { size: f.size, ...(f.lfs?.oid ? { sha256: f.lfs.oid } : {}) });
         }
@@ -111,6 +161,133 @@ function listing(repo: string, rev: string): Promise<Map<string, Entry>> {
     p.catch(() => listings.delete(key));
   }
   return listings.get(key)!;
+}
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * NAT-VOX1: a download a process left behind (`<dest>.<pid>.part`: the voice daemon was stopped mid-file, the PC
+ * restarted) is picked up where it stopped instead of starting over. Only the part of a process that is gone (or one
+ * untouched for 10 minutes), so two live processes never write the same file. Returns the bytes already there.
+ */
+export function adoptPart(dest: string, tmp: string): number {
+  const dir = path.dirname(dest);
+  const base = path.basename(dest);
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)\\.part$`);
+  let best = '';
+  let bestSize = -1;
+  for (const n of names) {
+    const m = n.match(re);
+    if (!m) continue;
+    const f = path.join(dir, n);
+    if (f === tmp) continue;
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(f);
+    } catch {
+      continue;
+    }
+    const owner = Number(m[1]);
+    if (owner !== process.pid && pidAlive(owner) && Date.now() - st.mtimeMs < 10 * 60_000) continue;
+    if (st.size > bestSize) {
+      if (best) fs.rmSync(best, { force: true });
+      best = f;
+      bestSize = st.size;
+    } else fs.rmSync(f, { force: true });
+  }
+  if (best) {
+    try {
+      fs.rmSync(tmp, { force: true });
+      fs.renameSync(best, tmp);
+    } catch {
+      return fs.existsSync(tmp) ? fs.statSync(tmp).size : 0;
+    }
+  }
+  try {
+    return fs.statSync(tmp).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** Windows: an antivirus scan holds a just-written file for a moment (EPERM/EBUSY/EACCES on rename): try again. */
+async function renameRetry(from: string, to: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code ?? '';
+      if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) throw e;
+      await sleep(250 * (i + 1));
+    }
+  }
+}
+
+/** One attempt: the rest of the file from `tmp`'s size on (Range), into `tmp`. Never blocks the event loop. */
+async function downloadOnce(url: string, tmp: string, want: Entry, label: string): Promise<void> {
+  let have = 0;
+  try {
+    have = fs.statSync(tmp).size;
+  } catch {}
+  if (have > want.size) {
+    fs.rmSync(tmp, { force: true });
+    have = 0;
+  }
+  if (have === want.size) return;
+  const ac = new AbortController();
+  let stall: NodeJS.Timeout | null = null;
+  const arm = () => {
+    if (stall) clearTimeout(stall);
+    stall = setTimeout(() => ac.abort(new MirrorError(504, `${label}: no data for ${Math.round(limits.stallMs / 1000)} s (${url})`, { url, code: 'STALLED', retryable: true })), limits.stallMs);
+    stall.unref();
+  };
+  arm();
+  try {
+    let r: Response;
+    try {
+      r = await fetch(url, { signal: ac.signal, headers: have > 0 ? { range: `bytes=${have}-` } : {} });
+    } catch (e) {
+      if (ac.signal.aborted && ac.signal.reason instanceof MirrorError) throw ac.signal.reason;
+      const d = netDetail(e);
+      throw new MirrorError(502, `${label}: ${d.message} (${url})`, { url, code: d.code, retryable: true });
+    }
+    if (have > 0 && r.status === 200) have = 0; // the server ignored the Range: from the start
+    if (!(r.status === 200 || (have > 0 && r.status === 206)) || !r.body) {
+      if (r.status === 416) fs.rmSync(tmp, { force: true });
+      throw new MirrorError(r.status === 404 ? 404 : 502, `${label}: Hugging Face answered HTTP ${r.status} (${url})`, { url, retryable: retryableStatus(r.status) || r.status === 416 });
+    }
+    const body = Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
+    body.on('data', arm);
+    try {
+      await pipeline(body, fs.createWriteStream(tmp, { mode: 0o600, flags: have > 0 ? 'a' : 'w' }));
+    } catch (e) {
+      if (ac.signal.aborted && ac.signal.reason instanceof MirrorError) throw ac.signal.reason;
+      const d = netDetail(e);
+      throw new MirrorError(502, `${label}: the download broke off: ${d.message} (${url})`, { url, code: d.code, retryable: true });
+    }
+  } finally {
+    if (stall) clearTimeout(stall);
+  }
+}
+
+/** SHA-256 of a file, read as a stream (a 300 MB model never blocks the server). */
+async function sha256File(f: string): Promise<string> {
+  const h = crypto.createHash('sha256');
+  for await (const c of fs.createReadStream(f)) h.update(c as Buffer);
+  return h.digest('hex');
 }
 
 const inflight = new Map<string, Promise<string>>();
@@ -126,38 +303,50 @@ export function ensureFile(repo: string, rev: string, file: string): Promise<str
   if (!inflight.has(key)) {
     const p = (async () => {
       const want = (await listing(repo, rev)).get(file);
-      if (!want) throw new MirrorError(404, `${file} is not in ${repo}`);
-      const r = await fetch(`${hf()}/${upstreamRepo(repo)}/resolve/${rev}/${file.split('/').map(encodeURIComponent).join('/')}`, { signal: AbortSignal.timeout(30 * 60_000) });
-      if (!r.ok || !r.body) throw new MirrorError(502, `Hugging Face: HTTP ${r.status} for ${repo}/${file}`);
+      if (!want) throw new MirrorError(404, `${file} is not in ${repo}`, { file });
+      const url = `${hf()}/${upstreamRepo(repo)}/resolve/${rev}/${file.split('/').map(encodeURIComponent).join('/')}`;
+      const label = `${repo}/${file}`;
       fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
       const tmp = `${dest}.${process.pid}.part`;
-      const hash = crypto.createHash('sha256');
-      let size = 0;
-      const body = Readable.fromWeb(r.body as import('node:stream/web').ReadableStream);
-      body.on('data', (c: Buffer) => (hash.update(c), (size += c.length)));
-      try {
-        await pipeline(body, fs.createWriteStream(tmp, { mode: 0o600 }));
-        if (size !== want.size) throw new MirrorError(502, `${file}: got ${size} bytes, the repo says ${want.size}`);
-        if (want.sha256 && hash.digest('hex') !== want.sha256) throw new MirrorError(502, `${file}: its SHA-256 is not the repo's`);
-        fs.renameSync(tmp, dest);
-      } catch (e) {
-        fs.rmSync(tmp, { force: true });
-        throw e;
+      const resumed = adoptPart(dest, tmp);
+      if (resumed > 0) console.log(`voice-models: ${label}: resuming at ${resumed} of ${want.size} bytes`);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await downloadOnce(url, tmp, want, label);
+          const size = fs.statSync(tmp).size;
+          if (size < want.size) throw new MirrorError(502, `${label}: got ${size} bytes, the repo says ${want.size} (${url})`, { url, retryable: true });
+          if (size > want.size) {
+            fs.rmSync(tmp, { force: true });
+            throw new MirrorError(502, `${label}: got ${size} bytes, the repo says ${want.size} (${url})`, { url, retryable: true });
+          }
+          if (want.sha256 && (await sha256File(tmp)) !== want.sha256) {
+            fs.rmSync(tmp, { force: true });
+            throw new MirrorError(502, `${label}: its SHA-256 is not the repo's (${url})`, { url, code: 'SHA256', retryable: true });
+          }
+          await renameRetry(tmp, dest);
+          return dest;
+        } catch (e) {
+          const me = e instanceof MirrorError ? e : new MirrorError(502, `${label}: ${netDetail(e).message} (${url})`, { url, code: netDetail(e).code });
+          me.file ??= file;
+          me.url ??= url;
+          if (!me.retryable || attempt >= limits.attempts) {
+            // A part that may resume later stays (a stall, a dropped connection); a wrong one is gone already.
+            console.error(`voice-models: ${me.message}${me.code ? ` [${me.code}]` : ''}; giving up after ${attempt} attempt${attempt === 1 ? '' : 's'}`);
+            throw me;
+          }
+          let have = 0;
+          try {
+            have = fs.statSync(tmp).size;
+          } catch {}
+          console.error(`voice-models: ${me.message}${me.code ? ` [${me.code}]` : ''}; trying again from byte ${have} (${attempt}/${limits.attempts})`);
+          await sleep(limits.retryBaseMs * attempt);
+        }
       }
-      return dest;
     })();
     inflight.set(key, p);
     p.finally(() => inflight.delete(key)).catch(() => {});
   }
   return inflight.get(key)!;
-}
-
-export class MirrorError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
 }
 
 /** Return the path of a pinned repo file if already cached locally (local source or voice-models mirror), else null. */

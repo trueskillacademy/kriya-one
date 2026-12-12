@@ -1,0 +1,7 @@
+2026-12-12T09:33:53.485Z KriyaOne 0.4.19 pid 6024 (win32/x64) appRoot=C:\Users\Admin\AppData\Local\Kriya\One\app instance=C:\Users\Admin\Kriya\assistant cwd=C:\Users\Admin\Kriya\assistant
+2026-12-12T09:33:54.360Z boot local: http://127.0.0.1:8810/
+2026-12-12T09:33:56.121Z backend: version 0.4.19 build 0.4.19+752c2beb9ab8.20261212T084800Z pid 4028; this app: version 0.4.19 build 0.4.19+752c2beb9ab8.20261212T084800Z
+2026-12-12T09:43:17.160Z run restart: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 restart -NoWait -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app (cwd C:\Users\Admin\Kriya\assistant)
+2026-12-12T09:43:17.688Z run restart: exit 0
+2026-12-12T09:43:19.719Z waiting 2 s: start command ended (0), supervisor up, server up, logs 690 B
+2026-12-12T09:43:24.458Z healthz answered after 7 s

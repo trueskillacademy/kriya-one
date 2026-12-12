@@ -469,23 +469,60 @@ export function syncPlugin(): string[] {
   return want;
 }
 
-/** `dir` holds exactly one link per skill in `want`; anything else in it goes. Uses NTFS junctions on Windows (no admin/dev-mode needed). */
-function linkSkills(dir: string, want: string[]) {
-  const isWin = process.platform === 'win32';
+/** Windows readlink of a junction may carry the \\?\ (or \??\) prefix and a trailing backslash; compare without them. */
+export function sameLinkTarget(cur: string, want: string, dir: string, isWin = process.platform === 'win32'): boolean {
+  if (!isWin) return cur === want;
+  const p = path.win32;
+  const norm = (x: string) => p.resolve(dir, x.replace(/^(\\\\\?\\|\\\?\?\\)/, '')).replace(/[\\/]+$/, '').toLowerCase();
+  return norm(cur) === norm(want);
+}
+
+/**
+ * `dir` holds exactly one link per skill in `want`; anything else in it goes. Uses NTFS junctions on Windows (no
+ * admin/dev-mode needed). NAT-VOX1 (oldwindows server.err.log: "EEXIST: file already exists, symlink …"): idempotent.
+ * A link already there is looked at with lstat (existsSync follows it, and says false when its target can't be
+ * stat'ed through the junction), and an EEXIST from a link that is already right is fine.
+ */
+export function linkSkills(dir: string, want: string[], isWin = process.platform === 'win32') {
   const target = (n: string) => (isWin ? skillDir(n) : path.relative(dir, skillDir(n)));
+  const linkOk = (f: string, n: string) => {
+    try {
+      return fs.lstatSync(f).isSymbolicLink() && sameLinkTarget(fs.readlinkSync(f), target(n), dir, isWin);
+    } catch {
+      return false;
+    }
+  };
+  // A junction is removed as a directory entry (rmdir), never through it: the skill folder it points at stays.
+  const unlinkEntry = (f: string) => {
+    try {
+      if (fs.lstatSync(f).isSymbolicLink()) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          fs.rmdirSync(f);
+        }
+        return;
+      }
+    } catch {
+      return;
+    }
+    fs.rmSync(f, { recursive: true, force: true });
+  };
   for (const e of fs.readdirSync(dir)) {
     const f = path.join(dir, e);
-    let keep = false;
-    try {
-      if (want.includes(e) && fs.lstatSync(f).isSymbolicLink()) {
-        const cur = fs.readlinkSync(f);
-        keep = isWin ? path.resolve(dir, cur).toLowerCase() === path.resolve(dir, target(e)).toLowerCase() : cur === target(e);
-      }
-    } catch {}
-    if (!keep) fs.rmSync(f, { recursive: true, force: true });
+    if (!(want.includes(e) && linkOk(f, e))) unlinkEntry(f);
   }
   for (const n of want) {
-    if (!fs.existsSync(path.join(dir, n))) fs.symlinkSync(target(n), path.join(dir, n), isWin ? 'junction' : undefined);
+    const f = path.join(dir, n);
+    if (linkOk(f, n)) continue;
+    try {
+      fs.symlinkSync(target(n), f, isWin ? 'junction' : undefined);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      if (linkOk(f, n)) continue;
+      unlinkEntry(f);
+      fs.symlinkSync(target(n), f, isWin ? 'junction' : undefined);
+    }
   }
 }
 

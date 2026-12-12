@@ -369,6 +369,53 @@ function Invoke-GracefulShutdown([string]$bindAddr, [int]$portN, [string]$instDi
   }
 }
 
+# NAT-VOX1: Start-Process -RedirectStandardOutput truncates its file, so each supervised start wiped the run before it
+# (oldwindows: the server.log of the run that hung was gone after Restart server). Before every start the previous
+# run's logs move to server.1.log / server.err.1.log (and those to .2): the last two runs always survive a restart.
+function Get-KriyaRunLogName([string]$file, [int]$n) {
+  $dir = Split-Path -Parent $file
+  $leaf = Split-Path -Leaf $file
+  $stem = [IO.Path]::GetFileNameWithoutExtension($leaf)
+  $ext = [IO.Path]::GetExtension($leaf)
+  Join-Path $dir "$stem.$n$ext"
+}
+
+function Move-KriyaRunLog([string]$file, [int]$keep = 2) {
+  if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+  if ((Get-Item -LiteralPath $file).Length -eq 0) { return }
+  try {
+    $oldest = Get-KriyaRunLogName $file $keep
+    if (Test-Path -LiteralPath $oldest) { Remove-Item -LiteralPath $oldest -Force -ErrorAction Stop }
+    for ($i = $keep - 1; $i -ge 1; $i--) {
+      $from = Get-KriyaRunLogName $file $i
+      if (Test-Path -LiteralPath $from) { Move-Item -LiteralPath $from -Destination (Get-KriyaRunLogName $file ($i + 1)) -Force -ErrorAction Stop }
+    }
+    Move-Item -LiteralPath $file -Destination (Get-KriyaRunLogName $file 1) -Force -ErrorAction Stop
+  } catch {
+    # A file held open by a process that outlived its server (an antivirus scan): keep it, appended to, never lost.
+    try {
+      [IO.File]::AppendAllText((Get-KriyaRunLogName $file 1), [IO.File]::ReadAllText($file))
+      [IO.File]::WriteAllText($file, '')
+    } catch {
+      Write-KriyaNativeLog "warning: could not keep the previous run's $(Split-Path -Leaf $file): $($_.Exception.Message)"
+    }
+  }
+}
+
+# NAT-VOX1: schtasks /TR takes at most 261 characters, and the full supervise command (powershell.exe's path, the
+# script's, -Data, -AppRoot) is about 300 on a normal PC (oldwindows: "ERROR: Value for '/TR' option cannot be more than
+# 261 character(s)"), so the logon task always fell back to the Startup folder. The task now runs a short launcher in
+# the instance folder (wscript.exe, hidden, the same VBScript the Startup fallback uses).
+$script:KriyaTaskTrMax = 261
+function Get-KriyaAutoStartWrapperPath([string]$instDir) { Join-Path $instDir 'kriya-autostart.vbs' }
+function Get-KriyaTaskCommand([string]$wrapperPath) {
+  $sysRoot = if ($env:SystemRoot) { $env:SystemRoot.TrimEnd('\') } else { 'C:\Windows' }
+  $wscript = "$sysRoot\System32\wscript.exe"
+  $cmd = "`"$wscript`" //B //NoLogo `"$wrapperPath`""
+  if ($cmd.Length -gt $script:KriyaTaskTrMax) { $cmd = "wscript.exe //B //NoLogo `"$wrapperPath`"" }
+  $cmd
+}
+
 function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [string]$root, [string]$dataBase, [int]$portN, [string]$bindAddr, [string[]]$effectiveShares = @()) {
   $taskName = Get-KriyaTaskName $instName
   $vbsPath = Get-KriyaStartupVbsPath $instName
@@ -385,14 +432,19 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
     if ($s) { $runCmd += " -Share `"$s`"" }
   }
 
-  # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED).
+  # 1. Try non-admin Windows Scheduled Task first (ONLOGON, /RL LIMITED), through the short launcher (see above).
   $schtasksOk = $false
   $schtasksErr = ''
-  if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) {
+  $wrapperPath = Get-KriyaAutoStartWrapperPath (Join-Path $dataBase $instName)
+  $taskCmd = Get-KriyaTaskCommand $wrapperPath
+  if ((Get-Command schtasks.exe -ErrorAction SilentlyContinue) -and $taskCmd.Length -le $script:KriyaTaskTrMax) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $runCmd 2>&1
+      $wrapperDir = Split-Path -Parent $wrapperPath
+      if (-not (Test-Path -LiteralPath $wrapperDir)) { $null = New-Item -ItemType Directory -Force -Path $wrapperDir }
+      [IO.File]::WriteAllText($wrapperPath, (Get-KriyaNativeStartupVbs $runCmd), [Text.UTF8Encoding]::new($false))
+      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $taskName /TR $taskCmd 2>&1
       if ($LASTEXITCODE -eq 0) { $schtasksOk = $true } else { $schtasksErr = ($out | Out-String).Trim() }
     } catch {
       $schtasksErr = $_.Exception.Message
@@ -402,9 +454,11 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
   }
   if ($schtasksOk) {
     if (Test-Path -LiteralPath $vbsPath) { Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue }
-    Note "registered Windows logon Scheduled Task: $taskName (no admin required)"
+    Note "registered Windows logon Scheduled Task: $taskName -> $taskCmd (no admin required)"
     return 'ScheduledTask'
   }
+  if (-not $schtasksErr -and $taskCmd.Length -gt $script:KriyaTaskTrMax) { $schtasksErr = "the task command is $($taskCmd.Length) characters, over the $($script:KriyaTaskTrMax) schtasks allows" }
+  if (Test-Path -LiteralPath $wrapperPath) { Remove-Item -LiteralPath $wrapperPath -Force -ErrorAction SilentlyContinue }
 
   # 2. WIN8 fallback: Startup folder VBScript (works under restricted non-admin Windows policies).
   $startupDir = Split-Path -Parent $vbsPath
@@ -415,7 +469,7 @@ function Install-KriyaNativeAutoStart([string]$instName, [string]$nodeBin, [stri
   return 'StartupVBS'
 }
 
-function Uninstall-KriyaNativeAutoStart([string]$instName) {
+function Uninstall-KriyaNativeAutoStart([string]$instName, [string]$instDirForWrapper = '') {
   $taskName = Get-KriyaTaskName $instName
   $vbsPath = Get-KriyaStartupVbsPath $instName
   if (Get-Command schtasks.exe -ErrorAction SilentlyContinue) {
@@ -431,6 +485,10 @@ function Uninstall-KriyaNativeAutoStart([string]$instName) {
   if (Test-Path -LiteralPath $vbsPath) {
     Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue
     Note "removed Startup launcher: $vbsPath"
+  }
+  if ($instDirForWrapper) {
+    $wrapperPath = Get-KriyaAutoStartWrapperPath $instDirForWrapper
+    if (Test-Path -LiteralPath $wrapperPath) { Remove-Item -LiteralPath $wrapperPath -Force -ErrorAction SilentlyContinue }
   }
 }
 
@@ -743,11 +801,20 @@ function Invoke-KriyaNative {
           $null = Restore-KriyaInterruptedUpdate $root $instDir
           # NAT-UPG1: run from the instance folder, never the app folder an upgrade replaces (Windows would refuse to
           # move a folder a process runs in, so the updater's swap would fail).
-          $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $instDir -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
+          # NAT-VOX1: the redirect below truncates: the previous run's logs move aside first (server.1.log).
+          Move-KriyaRunLog $logFile
+          Move-KriyaRunLog $errLogFile
+          # (-WindowStyle exists only on Windows; pwsh on Linux/macOS runs this loop in the tests.)
+          $hide = if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) { @{ WindowStyle = 'Hidden' } } else { @{} }
+          $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $instDir @hide -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
+          # NAT-VOX1: without its handle taken now, a Start-Process process's ExitCode reads empty once it has exited
+          # (oldwindows: "exited with code  after 2610 s"), and 75 (a requested restart) looked like a crash.
+          $null = $proc.Handle
           [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
           Write-KriyaNativeLog "supervisor: started node (pid $($proc.Id)): $nodeBin $($nodeArgs -join ' ')"
           $proc.WaitForExit()
           $code = $proc.ExitCode
+          if ($null -eq $code) { $code = 'unknown' }
           Write-KriyaNativeLog "supervisor: node (pid $($proc.Id)) exited with code $code after $([int]((Get-Date) - $startedAt).TotalSeconds) s"
           if ($code -eq 0 -or $code -eq 78) { break }
           if ($code -eq 75) {
@@ -949,7 +1016,7 @@ function Invoke-KriyaNative {
 
     'uninstall' {
       $Command = 'stop'; Invoke-KriyaNative
-      Uninstall-KriyaNativeAutoStart $Name
+      Uninstall-KriyaNativeAutoStart $Name $instDir
       if ($Purge) {
         $script:KriyaNativeLog = '' # the log lives in the folder about to go
         Start-Sleep -Milliseconds 250

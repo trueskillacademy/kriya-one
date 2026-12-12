@@ -289,9 +289,12 @@ export async function startVoiceDaemon(opts: DaemonOptions = {}): Promise<Runnin
 
       return json(res, 404, { error: 'not found' });
     } catch (e) {
-      const err = e as Error & { status?: number };
+      const err = e as Error & { status?: number; url?: string; file?: string; code?: string; retryable?: boolean };
       const status = err instanceof AudioDecodeError ? err.status : typeof err.status === 'number' ? err.status : 500;
-      if (!res.headersSent) json(res, status, { error: err.message || 'internal error' });
+      // NAT-VOX1: a model download's URL, file, error code and whether to retry go back to the server (voice-autosetup.json).
+      const net = err instanceof voiceModels.MirrorError ? {} : voiceModels.netDetail(err);
+      if (status >= 500) process.stderr.write(`voicedaemon: ${req.url ?? ""}: ${err.message}${err.code ? ` [${err.code}]` : ''}\n`);
+      if (!res.headersSent) json(res, status, { error: ('message' in net ? net.message : err.message) || 'internal error', ...(err.url ? { url: err.url } : {}), ...(err.file ? { file: err.file } : {}), ...(err.code || ('code' in net && net.code) ? { code: err.code || (net as { code?: string }).code } : {}), ...(typeof err.retryable === 'boolean' ? { retryable: err.retryable } : {}) });
     }
   });
 

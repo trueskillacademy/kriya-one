@@ -1,0 +1,13 @@
+{
+  "attempted": true,
+  "state": "error",
+  "backend": "onnx",
+  "engineLabel": "ONNX voice server",
+  "models": {
+    "asr": "moonshine-tiny",
+    "tts": "supertonic-3"
+  },
+  "note": "fetch failed",
+  "startedAt": "2026-12-12T06:12:09.223Z",
+  "finishedAt": "2026-12-12T06:12:52.894Z"
+}
