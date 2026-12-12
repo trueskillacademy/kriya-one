@@ -19,6 +19,8 @@ function blobState() {
   if (m.status === 'attention' || m.status === 'exited') return ['error', m.status === 'exited' ? 'Exited' : 'Needs attention'];
   if (m.status === 'working' || m.status === 'starting' || m.op) return ['thinking', m.op === 'compacting' ? 'Compacting' : m.op ? 'Clearing' : m.status === 'starting' ? 'Starting' : 'Thinking'];
   if (pendingApprovals().length) return ['approval', 'Waiting for your approval'];
+  // The server answers but the assistant can't start (no engine signed in, …): say that, not "Not running".
+  if (m.problem && (m.status === 'stopped' || m.status === 'idle' || m.status === 'exited')) return ['error', m.problem];
   if (m.status === 'stopped') return ['off', 'Not running'];
   return ['idle', 'Ready'];
 }

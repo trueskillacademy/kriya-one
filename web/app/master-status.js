@@ -74,7 +74,9 @@ export function renderMaster() {
   renderThinking();
   renderBlob();
   if (!m) return paintChips(el, [['one', $oneChips]]);
-  const label = { idle: 'Ready', working: 'Working', starting: 'Starting', attention: 'Needs attention', exited: 'Exited', stopped: 'Not running' }[m.status] ?? m.status;
+  const stateLabel = { idle: 'Ready', working: 'Working', starting: 'Starting', attention: 'Needs attention', exited: 'Exited', stopped: 'Not running' }[m.status] ?? m.status;
+  // The server answers but the assistant can't start (no engine signed in, …): say that, not "Not running".
+  const label = m.problem && ['stopped', 'idle', 'exited'].includes(m.status) ? m.problem : stateLabel;
   const running = activeWorkers();
   const onHost = activeHostWorkers();
   const chip = (k, v, title, cls = '') => h('span', { class: `chip ${cls}`, title }, h('span', { class: 'k' }, k), h('b', {}, v));

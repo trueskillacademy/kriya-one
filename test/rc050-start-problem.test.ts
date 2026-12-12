@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { tmpDir } from './harness.ts';
+
+// The founder's chat said "Not running" while the server was fine and no engine was usable (none signed in, the agy
+// probe blocked). The status now says what is wrong; "Not running" stays for a session that really isn't there.
+process.env.UPA_HOME = path.join(tmpDir('upa-rc050-problem-'), 'home');
+process.env.UPA_NO_AGENTS = '1';
+const master = await import('../server/master.ts');
+
+test('a turn that could not start because no engine is signed in reads "No AI engine is ready …"', () => {
+  assert.equal(master.startProblemOf('signed-out', 'Not signed in to Claude: …'), master.NO_ENGINE_READY);
+  assert.equal(master.startProblemOf('error', 'Codex is not signed in'), master.NO_ENGINE_READY);
+  assert.match(master.NO_ENGINE_READY, /^No AI engine is ready: sign in to one in Settings → AI engines$/);
+  assert.equal(master.startProblemOf('error', 'Kriya’s sandbox (bubblewrap) is blocked here'), 'The assistant can’t start: Kriya’s sandbox (bubblewrap) is blocked here');
+  assert.equal(master.startProblemOf('done', undefined), null);
+});
+
+test('the status shows the problem instead of "Not running"; with no problem, "Not running" stays', () => {
+  const dot = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'status-dot.js'), 'utf8');
+  assert.match(dot, /if \(m\.problem && \(m\.status === 'stopped'[^\n]*return \['error', m\.problem\]/);
+  assert.ok(dot.indexOf("m.problem &&") < dot.indexOf("return ['off', 'Not running']"));
+  const bar = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'app', 'master-status.js'), 'utf8');
+  assert.match(bar, /const label = m\.problem && \['stopped', 'idle', 'exited'\]\.includes\(m\.status\) \? m\.problem : stateLabel;/);
+});
+
+test('masterView carries the problem (null while nothing is wrong)', async () => {
+  const v = await master.masterView();
+  assert.equal(v.problem, null);
+});

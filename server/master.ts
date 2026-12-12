@@ -726,6 +726,7 @@ async function loop() {
         } catch (e) {
           console.error(`memory log: ${(e as Error).message}`);
         }
+        startProblem = r.sent ? null : startProblemOf(r.reason, r.error);
         if (!r.sent) {
           requeue(items);
           // Don't spin on a session that won't start; the next inbox item (or Restart) tries again.
@@ -745,9 +746,18 @@ async function loop() {
     }
   } catch (e) {
     console.error('master loop:', e);
+    startProblem = startProblemOf('error', (e as Error)?.message);
   } finally {
     running = false;
   }
+}
+
+/** Why the assistant could not start its turn, for the status (masterView.problem); null when nothing is known. */
+let startProblem: string | null = null;
+export const NO_ENGINE_READY = 'No AI engine is ready: sign in to one in Settings → AI engines';
+export function startProblemOf(reason: string | undefined, error: string | undefined): string | null {
+  if (reason === 'signed-out' || (error && /not (?:signed|logged) in|sign in (?:again|to)/i.test(error))) return NO_ENGINE_READY;
+  return error ? `The assistant can’t start: ${error}` : null;
 }
 
 async function runTurn(prompt: string | null, opts: { quiet?: boolean; items?: InboxItem[] } = {}) {
@@ -973,6 +983,7 @@ export async function masterView(): Promise<SessionView> {
   return {
     ...(await masterSession.view()),
     inbox: store.state.inbox.length,
+    problem: startProblem,
     // The context % (contextPct, from the session) and the level the server compacts at (0: off), with why a compaction
     // over it waits (an approval, a review, an awaited watch, the last one minutes ago), for the top bar's tooltip.
     autoCompactPct: autoCompactLevel(),
