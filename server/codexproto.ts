@@ -56,6 +56,8 @@ export function configToml(c: CodexConfig): string {
     if (c.provider.context && c.provider.context > 0) out.push(`model_context_window = ${Math.floor(c.provider.context)}`);
   }
   out.push(`approval_policy = "never"`, `sandbox_mode = ${q(c.sandbox)}`, 'check_for_update_on_startup = false');
+  // NAT-CDX2: the sign-in Kriya links in is a file; never the OS keyring the guarded session can't reach.
+  if (!c.provider) out.push('cli_auth_credentials_store = "file"');
   if (c.provider) out.push('', `[model_providers.${OWN_PROVIDER}]`, `name = ${q(c.provider.name)}`, `base_url = ${q(c.provider.baseUrl)}`, 'wire_api = "responses"', `env_key = ${q(c.provider.envKey)}`);
   if (c.sandbox === 'workspace-write') {
     out.push('', '[sandbox_workspace_write]', `writable_roots = [${(c.writableRoots ?? []).map(q).join(', ')}]`, 'network_access = true');

@@ -21,10 +21,10 @@ const chosenId = () => (S.engine.chosen ?? S.engine.running)?.id;
 const aiList = () => AI_IDS.map((id) => S.engine.list.find((e) => e.id === id)).filter(Boolean);
 
 /** One tile: a mark, a name, a line, its state, one action. */
-function tile({ id, mark, name, line, state, kind, action, current = false }) {
+function tile({ id, mark, name, line, state, kind, action, current = false, note = null }) {
   return h('li', { class: `signin-tile${current ? ' current' : ''}`, 'data-signin': id },
     h('span', { class: 'st-mark', 'aria-hidden': 'true' }, icon(mark)),
-    h('span', { class: 'st-text' }, h('b', {}, name), h('span', { class: 'muted small' }, line)),
+    h('span', { class: 'st-text' }, h('b', {}, name), h('span', { class: 'muted small' }, line), note ? h('span', { class: 'note small st-note', 'data-signin-tile-note': id }, note) : null),
     h('span', { class: 'st-foot' }, pill(kind, state), action));
 }
 
@@ -33,6 +33,15 @@ export function signinsCard() {
   const $m = msg();
   const boxes = new Map(); // engine id → its sign-in box (made once: it keeps a sign-in going while another is looked at)
   let open = null; // the engine whose sign-in shows under the grid
+  // NAT-AGY6 (C3) / NAT-CDX2: the registry's note for a "not signed in" (a sign-in only in the OS store, which Kriya's
+  // sandbox can't read; or a check the guard can't run), shown on the tile itself, once per look at the card.
+  let notes = {};
+  api('/api/one/engines')
+    .then((d) => {
+      notes = Object.fromEntries((d?.engines ?? []).filter((x) => x.note).map((x) => [x.id, x.note]));
+      if (Object.keys(notes).length) draw();
+    })
+    .catch(() => {});
   const boxOf = (e) => {
     if (!boxes.has(e.id)) boxes.set(e.id, signInBox({ ...e, label: AI_NAMES[e.id] ?? e.label }, async () => (await reload(), draw(), render()), { plain: modeOf() === 'express' }));
     return boxes.get(e.id);
@@ -60,6 +69,8 @@ export function signinsCard() {
           state: e.signedIn ? 'Signed in' : 'Not signed in',
           kind: e.signedIn ? 'ok' : 'off',
           current: e.id === cur,
+          // The tile keeps the note's first sentence (the whole one is in the engine's sign-in box).
+          note: e.signedIn || !notes[e.id] ? null : notes[e.id].replace(/^(.*?sign in once from Kriya\.).*$/s, '$1'),
           action: h('span', { class: 'st-acts' },
             h('button', { type: 'button', class: `small-btn${e.signedIn ? '' : ' primary'}`, 'data-act': `signin-open-${e.id}`, 'aria-expanded': String(open === e.id), onclick: () => ((open = open === e.id ? null : e.id), draw(), boxOf(e).check?.()) }, open === e.id ? 'Close' : e.signedIn ? 'Manage' : 'Sign in'),
             // NAT-AGY3: Sign out on the tile itself (asked first; the answer, and Force sign out if needed, in its box).

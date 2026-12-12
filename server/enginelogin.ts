@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agyProbe } from './agy.ts';
-import { AGY_AUTH_ENV, AGY_VERSION, agyAuthDir, agyAuthEnvLine, isAgyTokenFile, parseAgyModels, parseAgyUsage, type AgyModel, type AgyUsage } from './agyproto.ts';
+import { agyProbe, type ProbeLaunch } from './agy.ts';
+import { AGY_AUTH_ENV, AGY_KEYRING, AGY_VERSION, agyAuthDir, agyAuthEnvLine, agyHomeEnv, isAgyTokenFile, osStoreName, parseAgyModels, parseAgyUsage, type AgyModel, type AgyUsage } from './agyproto.ts';
 import * as claudeLogin from './claudelogin.ts';
 import * as cli from './engineinstall.ts';
 import { CODEX_VERSION } from './codexproto.ts';
 import { config, paths, readSecretsFile } from './config.ts';
+import { engineGuard } from './engineguard.ts';
 import { scrubbedEnv } from './safeenv.ts';
 
 // Kriya One's engines (server/one.ts, "Choose your agent engine"): the sign-in of each harness the master can run on,
@@ -42,6 +43,8 @@ export type Flow = {
   note?: string;
   /** NAT-AGY3: a sign-out left a sign-in behind: Force sign out (POST …/force-logout) removes its saved sign-in. */
   forceable?: boolean;
+  /** NAT-AGY5: where that sign-in is (the confirm names it): "file", or the OS store (e.g. Windows Credential Manager). */
+  forceStore?: string;
 };
 
 export class EngineError extends Error {
@@ -85,6 +88,7 @@ const sessionEnv = (): Record<string, string> => ({
   ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
 });
 
+/** Is Codex's sign-in file there (cheap, no Codex run: the worker gate; Settings asks codexStatus)? */
 export function codexSignedIn(): boolean {
   try {
     return fs.statSync(path.join(codexHome(), 'auth.json')).size > 0;
@@ -92,6 +96,105 @@ export function codexSignedIn(): boolean {
     return false;
   }
 }
+
+/**
+ * NAT-CDX2 (C6) · Codex 0.154+ can keep its sign-in in the OS keyring (`cli_auth_credentials_store` keyring or auto:
+ * the macOS Keychain, Windows Credential Manager), which the guarded sessions can't read (the codex engine plan has no
+ * Keychain) and never see (a session's CODEX_HOME has Kriya's config.toml and auth.json linked in). So every Codex run
+ * Kriya starts keeps it in the file: these args on sign-in, sign-out and the probe, and `cli_auth_credentials_store =
+ * "file"` in each session's config.toml (codexproto.ts configToml).
+ */
+export const CODEX_FILE_STORE = ['-c', 'cli_auth_credentials_store="file"'];
+
+/** `codex login status`: signed in or not (exit 1 "Not logged in"), and how (the key's tail never kept). */
+export function readCodexStatus(code: number, out: string): { signedIn: boolean | null; account: string | null } {
+  const l = out.split('\n').find((x) => /logged in/i.test(x)) ?? '';
+  if (/not logged in/i.test(l)) return { signedIn: false, account: null };
+  if (code === 0 && /logged in using/i.test(l)) return { signedIn: true, account: /chatgpt/i.test(l) ? 'ChatGPT account' : /api key/i.test(l) ? 'OpenAI API key' : /access token/i.test(l) ? 'access token' : 'signed in' };
+  if (code === 127 || /command not found|No such file/i.test(out)) return { signedIn: false, account: null };
+  return { signedIn: null, account: null };
+}
+
+/**
+ * NAT-CDX2 · How Kriya asks Codex about its sign-in: as a session runs it. A probe CODEX_HOME in the state folder with
+ * the sign-in linked in the way a session's is (codex.ts), the file store forced, the codex engine plan's guard. A
+ * guard that can't start refuses the probe (as agyProbe: no answer from outside the guard).
+ */
+export function codexProbe(bin: string, args: string[], authDir = codexHome(), guardOf: typeof engineGuard = engineGuard): ProbeLaunch {
+  const dir = paths.session('.codex-probe');
+  const home = path.join(dir, 'codex');
+  fs.mkdirSync(home, { recursive: true });
+  const src = path.join(authDir, 'auth.json');
+  const dst = path.join(home, 'auth.json');
+  fs.rmSync(dst, { force: true });
+  if (fs.existsSync(src)) {
+    try {
+      fs.symlinkSync(src, dst);
+    } catch {
+      fs.copyFileSync(src, dst); // non-admin Windows, as a session does
+    }
+  }
+  const env = { CODEX_HOME: home };
+  try {
+    const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
+    const argv = guard.wrapArgv([bin, ...args, ...CODEX_FILE_STORE]);
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
+  } catch (e) {
+    const why = (e as Error).message.split('\n')[0]!;
+    console.log(`codex probe: the native guard is not usable (${why}): not asking Codex outside it`);
+    return { file: bin, args: [...args, ...CODEX_FILE_STORE], env, guarded: false, refused: why };
+  }
+}
+let codexProbeLaunch: (bin: string, args: string[]) => ProbeLaunch = (bin, args) => codexProbe(bin, args);
+export const setCodexProbeLaunch = (f: typeof codexProbeLaunch | null) => {
+  codexProbeLaunch = f ?? ((bin, args) => codexProbe(bin, args));
+  codexLast = null;
+  codexOutsideAt = 0;
+};
+type CodexState = { at: number; signedIn: boolean | null; account: string | null; note?: string };
+let codexLast: CodexState | null = null;
+let codexAsking: Promise<CodexState> | null = null;
+let codexOutsideAt = 0;
+let codexOutside = false;
+/** C3 for Codex: its own sign-in is in the OS keyring, which a session can't read. */
+export const codexKeyringNote = (platform: NodeJS.Platform = osStore.platform) =>
+  `Codex’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Codex sign-in in Codex’s own file, which the assistant and its workers can use; this note then goes away.`;
+const canNotCheck = (who: string, why: string) => `Kriya can’t check the ${who} sign-in: its sandbox can’t start here (${why}). Sessions can’t start either until that is fixed.`;
+
+/**
+ * Codex signed in for Kriya's sessions: `codex login status` asked as a session runs Codex (no model turn), at most
+ * once a minute. Its "Logged in using ChatGPT / an API key" is the account. Not signed in, though a Codex with the
+ * user's own config is (the keyring): the note says why (asked fresh, else at most every 10 minutes).
+ */
+export async function codexStatus(fresh = false): Promise<CodexState> {
+  if (!fresh && codexLast && Date.now() - codexLast.at < 60_000) return codexLast;
+  codexAsking ??= (async (): Promise<CodexState> => {
+    let s: CodexState;
+    if (!codexSignedIn()) s = { at: Date.now(), signedIn: false, account: null };
+    else {
+      fs.mkdirSync(paths.master, { recursive: true });
+      const l = codexProbeLaunch(resolveEngineBin('codex'), ['login', 'status']);
+      if (l.refused) s = { at: Date.now(), signedIn: null, account: null, note: canNotCheck(LABEL.codex, l.refused) };
+      else {
+        const r = await run(l.file, l.args, { timeoutMs: 20_000, env: l.env });
+        s = { at: Date.now(), ...readCodexStatus(r.code, r.out) };
+      }
+    }
+    if (s.signedIn === false) {
+      if (fresh || Date.now() - codexOutsideAt > 10 * 60_000) {
+        codexOutsideAt = Date.now();
+        // Codex as a terminal runs it: the user's own CODEX_HOME and config (its store), unguarded. Names no secret.
+        const r = await run(resolveEngineBin('codex'), ['login', 'status'], { timeoutMs: 20_000, env: { CODEX_HOME: codexHome() } }).catch(() => ({ code: 1, out: '' }));
+        codexOutside = !codexSignedIn() && readCodexStatus(r.code, r.out).signedIn === true;
+      }
+      if (codexOutside) s.note = codexKeyringNote();
+    } else codexOutside = false;
+    return (codexLast = s);
+  })().finally(() => (codexAsking = null));
+  return codexAsking;
+}
+/** The last answer only (never waits for Codex). */
+export const codexKnown = () => codexLast;
 
 /**
  * Can this engine run on this machine? A
@@ -146,7 +249,7 @@ export function activeLoginUrls(): string[] {
 
 /** Build the shell command for tmux-backed Codex sign-in with resolved binary and exported enriched PATH. */
 export const buildCodexStartCmd = (bin = resolveEngineBin('codex'), pathEnv = loginPath()) =>
-  `export PATH=${q(pathEnv)}; ${q(bin)} login --device-auth; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
+  `export PATH=${q(pathEnv)}; ${q(bin)} login --device-auth ${CODEX_FILE_STORE.map(q).join(' ')}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
 
 /** Build the shell command for tmux-backed Antigravity sign-in with resolved binary and exported enriched PATH. */
 export const buildAgyStartCmd = (bin = resolveEngineBin('agy'), pathEnv = loginPath()) =>
@@ -163,16 +266,19 @@ export function readCodex(screen: string, signedIn: boolean, isLive: boolean): F
   return { engine: 'codex', status, url: status === 'waiting-user' ? url : null, code: status === 'waiting-user' ? code : null, signedIn, screen: signedIn ? '' : tail(screen) };
 }
 
-async function codexPoll(): Promise<Flow> {
+async function codexPoll(fresh = false): Promise<Flow> {
   const direct = codexProc.isLive() || claudeLogin.useDirectSpawn();
   const l = direct ? codexProc.isLive() : await live(CODEX_SESSION);
-  const f = readCodex(l ? (direct ? codexProc.screen(60) : await capture(CODEX_SESSION)) : '', codexSignedIn(), l);
+  // While a sign-in goes on, its file is the answer; else the probe (NAT-CDX2): signed in = a session can use it.
+  const st = l ? null : await codexStatus(fresh);
+  const f = readCodex(l ? (direct ? codexProc.screen(60) : await capture(CODEX_SESSION)) : '', st ? st.signedIn === true : codexSignedIn(), l);
   lastCodexUrl = f.status === 'waiting-user' ? f.url : null;
   if (f.signedIn && l) {
     if (direct) codexProc.kill();
     else await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
+    codexLast = null;
   }
-  return f;
+  return st?.note && !f.signedIn ? { ...f, note: st.note } : f;
 }
 
 async function codexStart(): Promise<Flow> {
@@ -180,7 +286,7 @@ async function codexStart(): Promise<Flow> {
   fs.mkdirSync(paths.master, { recursive: true });
   const bin = resolveEngineBin('codex');
   if (claudeLogin.useDirectSpawn()) {
-    codexProc.start(bin, ['login', '--device-auth'], sessionEnv(), paths.master);
+    codexProc.start(bin, ['login', '--device-auth', ...CODEX_FILE_STORE], sessionEnv(), paths.master);
   } else {
     codexProc.kill();
     await newSession(CODEX_SESSION, buildCodexStartCmd(bin));
@@ -193,11 +299,11 @@ async function codexStart(): Promise<Flow> {
 async function codexKey(raw: unknown): Promise<Flow> {
   const key = String(raw ?? '').trim();
   if (!KEY_RE.test(key)) throw new EngineError("that doesn't look like an OpenAI API key (sk-…)");
-  const r = await run(resolveEngineBin('codex'), ['login', '--with-api-key'], { stdin: key + '\n', timeoutMs: 60_000 });
+  const r = await run(resolveEngineBin('codex'), ['login', '--with-api-key', ...CODEX_FILE_STORE], { stdin: key + '\n', timeoutMs: 60_000 });
   if (!codexSignedIn()) throw new EngineError(`Codex didn't take the key: ${r.out.split(key).join('[key]').trim().split('\n').pop()?.slice(0, 200) || `exit ${r.code}`}`);
   codexProc.kill();
   if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
-  return codexPoll();
+  return codexPoll(true);
 }
 
 /** NAT-AGY3: `codex logout`; a sign-in left over offers Force sign out, which removes $CODEX_HOME/auth.json. */
@@ -205,10 +311,22 @@ async function codexLogout(force = false): Promise<Flow> {
   lastCodexUrl = null;
   codexProc.kill();
   if (!claudeLogin.useDirectSpawn()) await tmux(['kill-session', '-t', `=${CODEX_SESSION}`]);
-  const r = await run(resolveEngineBin('codex'), ['logout'], { timeoutMs: 30_000 });
-  if (force) fs.rmSync(path.join(codexHome(), 'auth.json'), { force: true });
-  const flow = await codexPoll();
-  if (!codexSignedIn()) return flow;
+  // Kriya's store (the file), then on Force Codex's own default store too: a keyring sign-in made in a terminal is
+  // Codex's to remove (its logout clears only its own keyring entry).
+  const r = await run(resolveEngineBin('codex'), ['logout', ...CODEX_FILE_STORE], { timeoutMs: 30_000 });
+  if (force) {
+    fs.rmSync(path.join(codexHome(), 'auth.json'), { force: true });
+    await run(resolveEngineBin('codex'), ['logout'], { timeoutMs: 30_000 });
+  }
+  const flow = await codexPoll(true);
+  if (!codexSignedIn()) {
+    if (!flow.note) return flow;
+    // NAT-CDX2: signed out for Kriya; a keyring sign-in (a terminal's Codex) is left: Force removes it, asked first.
+    const store = osStoreName(osStore.platform);
+    return force
+      ? { ...flow, error: `Codex still has a sign-in in ${store}: sign out in a terminal with \`codex logout\`.` }
+      : { ...flow, note: `Signed out of Codex in Kriya. Codex still has a sign-in in ${store} (Codex in a terminal is signed in): Force sign out removes it too.`, forceable: true, forceStore: store };
+  }
   const said = r.out.trim().split('\n').slice(-1)[0]?.slice(0, 200);
   return { ...flow, error: force ? `Codex is still signed in: ${path.join(codexHome(), 'auth.json')} could not be removed` : `Codex still has a saved sign-in${said ? ` (it said: ${said})` : ''}. Force sign out removes it from this computer.`, forceable: !force };
 }
@@ -236,48 +354,119 @@ export function readProbe(code: number, out: string): boolean | null {
   return null;
 }
 
-// The probe is `agy models`, so its answer also holds the models this sign-in offers (the engine's Model list).
-let agyLast: { at: number; signedIn: boolean | null; models: AgyModel[] } | null = null;
+// The probe is `agy models`, so its answer also holds the models this sign-in offers (the engine's Model list), and
+// (NAT-AGY7) `agy --version` of the very binary it ran: the version Settings shows (agy updates itself outside Kriya).
+let agyLast: { at: number; signedIn: boolean | null; models: AgyModel[]; why?: string; version?: string | null } | null = null;
 let agyProbing: Promise<void> | null = null;
 let agyCodeSent = false;
 let agyPicked = false;
-/** The interactive sign-in's and sign-out's env: the real home, agy's file store (NAT-AGY2), no self-update. */
-export const AGY_ENV = (): Record<string, string> => ({ HOME: config.agyHome, ...AGY_AUTH_ENV });
+/** The interactive sign-in's and sign-out's env: the real home (USERPROFILE too on Windows: C5), agy's file store (NAT-AGY2), no self-update. */
+export const AGY_ENV = (): Record<string, string> => ({ ...agyHomeEnv(config.agyHome), ...AGY_AUTH_ENV });
+/** agy as a terminal runs it (its default store: the OS keyring first), in the real home, never updating itself. */
+const AGY_OUTSIDE_ENV = (): Record<string, string> => ({ ...agyHomeEnv(config.agyHome), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
 /** agy as a session runs it (agy.ts agyProbe); a test may put its own here. */
-let probeLaunch: (bin: string, args: string[]) => { file: string; args: string[]; env: Record<string, string> } = (bin, args) => agyProbe(bin, args);
+let probeLaunch: (bin: string, args: string[]) => ProbeLaunch = (bin, args) => agyProbe(bin, args);
 export const setAgyProbeLaunch = (f: typeof probeLaunch | null) => {
   probeLaunch = f ?? ((bin, args) => agyProbe(bin, args));
   agyLast = null;
   agyUsageCache = null;
   agyKeychainOnly = false;
+  keychainAt = 0;
 };
-const asSession = (args: string[], timeoutMs: number) => {
+/** C7: a probe refused (the guard can't start) answers exit -2 with why; it never runs agy outside the guard. */
+const asSession = async (args: string[], timeoutMs: number): Promise<{ code: number; out: string; refused?: string }> => {
   fs.mkdirSync(paths.master, { recursive: true }); // run()'s cwd
   const l = probeLaunch(resolveEngineBin('agy'), args);
+  if (l.refused) return { code: -2, out: '', refused: l.refused };
   return run(l.file, l.args, { timeoutMs, env: l.env });
 };
+
+// ---------------------------------------------------------------- NAT-AGY5: the OS credential store (names only)
+
+/** Where the OS store's tools are (a test puts fakes and another platform here). */
+type OsStore = { platform: NodeJS.Platform; bins: { cmdkey: string; security: string; secretTool: string } };
+const osStoreDefault = (): OsStore => ({
+  platform: process.platform,
+  bins: { cmdkey: process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmdkey.exe') : 'cmdkey', security: '/usr/bin/security', secretTool: 'secret-tool' },
+});
+let osStore: OsStore = osStoreDefault();
+export const setOsStore = (s: { platform?: NodeJS.Platform; bins?: Partial<OsStore['bins']> } | null) => {
+  const d = osStoreDefault();
+  osStore = s ? { platform: s.platform ?? d.platform, bins: { ...d.bins, ...(s.bins ?? {}) } } : d;
+};
+type Cmd = { file: string; args: string[] };
 /**
- * NAT-AGY2: not signed in for Kriya's engines, yet agy answers outside them (its own store: the OS keyring, e.g. the
- * macOS login Keychain, which the engine sandbox never opens): say so rather than only "not signed in".
+ * The exact commands for agy's own item in the OS store, and only it (AGY_KEYRING): `has` lists it by name (never
+ * its secret: no `-w`, the secret line of secret-tool dropped unread), `del` removes it.
+ */
+export function agyOsStoreCmds(platform: NodeJS.Platform = osStore.platform, bins: OsStore['bins'] = osStore.bins): { store: string; item: string; has: Cmd; del: Cmd[] } {
+  const { service, user } = AGY_KEYRING;
+  const store = osStoreName(platform);
+  if (platform === 'win32') {
+    const t = `${service}:${user}`;
+    // cmdkey lists it as "LegacyGeneric:target=gemini:antigravity": the plain target first, that spelling second.
+    return { store, item: t, has: { file: bins.cmdkey, args: [`/list:${t}`] }, del: [{ file: bins.cmdkey, args: [`/delete:${t}`] }, { file: bins.cmdkey, args: [`/delete:LegacyGeneric:target=${t}`] }] };
+  }
+  if (platform === 'darwin') return { store, item: `${service} (${user})`, has: { file: bins.security, args: ['find-generic-password', '-s', service, '-a', user] }, del: [{ file: bins.security, args: ['delete-generic-password', '-s', service, '-a', user] }] };
+  return { store, item: `service=${service} username=${user}`, has: { file: bins.secretTool, args: ['search', 'service', service, 'username', user] }, del: [{ file: bins.secretTool, args: ['clear', 'service', service, 'username', user] }] };
+}
+/** Is agy's item in the OS store (null: the store's tool isn't here or said nothing clear)? */
+export async function agyOsStoreHas(platform: NodeJS.Platform = osStore.platform): Promise<boolean | null> {
+  const c = agyOsStoreCmds(platform);
+  const r = await run(c.has.file, c.has.args, { timeoutMs: 10_000 });
+  if (r.code === 127) return null;
+  if (platform === 'win32') return new RegExp(`target=${AGY_KEYRING.service}:${AGY_KEYRING.user}\\s*$`, 'im').test(r.out) ? true : /NONE|\* *none *\*/i.test(r.out) || r.code === 0 ? false : null;
+  if (platform === 'darwin') return r.code === 0 ? true : r.code === 44 || /could not be found/i.test(r.out) ? false : null;
+  // secret-tool: only its attribute lines are looked at; the secret line is never read into anything kept.
+  return r.out.split('\n').some((l) => /^attribute\.username = antigravity$/.test(l.trim())) ? true : r.code === 0 || r.code === 1 ? false : null;
+}
+/** Remove agy's item from the OS store (only it); true when it is gone afterwards. */
+async function agyOsStoreDelete(): Promise<boolean> {
+  const c = agyOsStoreCmds();
+  for (const d of c.del) {
+    await run(d.file, d.args, { timeoutMs: 15_000 });
+    if ((await agyOsStoreHas()) !== true) {
+      console.log(`agy sign-out: removed Antigravity’s own entry (${c.item}) from ${c.store} (force)`);
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * NAT-AGY2/AGY6 (C2, C3): not signed in for Kriya's engines, yet agy answers outside them (its own store: the OS
+ * keyring, which the engine sandbox never opens): say so, naming the store of this platform, rather than only "not
+ * signed in". Shown until the user signs in once from Kriya (then the file store answers and the note goes away).
  */
 let agyKeychainOnly = false;
-export const AGY_KEYCHAIN_NOTE =
-  'Antigravity has a sign-in in the system keychain that Kriya’s sandboxed engines can’t read. Sign in again here: Kriya keeps the Antigravity sign-in in Antigravity’s own file instead.';
+export const agyKeychainNote = (platform: NodeJS.Platform = osStore.platform) =>
+  `Antigravity’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Antigravity sign-in in Antigravity’s own file, which the assistant and its workers can use; this note then goes away.`;
 let keychainAt = 0;
 async function agyOutsideSignedIn(): Promise<boolean> {
   // agy with its default store (the keyring first), unguarded, in the real home: what a terminal's `agy` sees.
-  const r = await run(resolveEngineBin('agy'), ['models'], { timeoutMs: 20_000, env: { HOME: config.agyHome, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } });
+  const r = await run(resolveEngineBin('agy'), ['models'], { timeoutMs: 20_000, env: AGY_OUTSIDE_ENV() });
   return readProbe(r.code, r.out) === true;
 }
-/** The note a "not signed in" carries (NAT-AGY2). */
-export const agyNote = (): string | undefined => (agyLast?.signedIn === false && agyKeychainOnly ? AGY_KEYCHAIN_NOTE : undefined);
+/** The note a "not signed in" (NAT-AGY2) or a "can't check" (C7) carries. */
+export const agyNote = (): string | undefined => (agyLast?.why ? agyLast.why : agyLast?.signedIn === false && agyKeychainOnly ? agyKeychainNote() : undefined);
+/** NAT-AGY7: the version of the agy binary the probe ran (`agy --version`), null when not known. */
+export const agyKnownVersion = (): string | null => agyLast?.version ?? null;
+export const readAgyVersion = (out: string): string | null => /\b(\d+\.\d+\.\d+)\b/.exec(out)?.[1] ?? null;
 async function agySignedIn(fresh = false): Promise<boolean | null> {
   if (!fresh && agyLast && Date.now() - agyLast.at < 60_000) return agyLast.signedIn;
-  agyProbing ??= asSession(['models'], 30_000)
-    .then((r) => {
+  const askVersion = fresh || !agyLast?.version;
+  agyProbing ??= Promise.all([asSession(['models'], 30_000), askVersion ? asSession(['--version'], 15_000) : null])
+    .then(([r, v]) => {
+      const version = v ? (v.code === 0 ? readAgyVersion(v.out) : null) : (agyLast?.version ?? null);
+      if (r.refused) {
+        // C7: no answer from outside the guard; the models of the last good answer stay.
+        agyLast = { at: Date.now(), signedIn: null, models: agyLast?.models ?? [], why: canNotCheck(LABEL.agy, r.refused), version };
+        agyKeychainOnly = false;
+        return;
+      }
       const signedIn = readProbe(r.code, r.out);
       // Unknown (agy hung or broke): keep the models of the last good answer.
-      agyLast = { at: Date.now(), signedIn, models: signedIn === true ? parseAgyModels(r.out) : signedIn === false ? [] : (agyLast?.models ?? []) };
+      agyLast = { at: Date.now(), signedIn, models: signedIn === true ? parseAgyModels(r.out) : signedIn === false ? [] : (agyLast?.models ?? []), version };
       if (signedIn !== true) agyUsageCache = null;
       if (signedIn !== false) agyKeychainOnly = false;
     })
@@ -286,7 +475,7 @@ async function agySignedIn(fresh = false): Promise<boolean | null> {
       if (agyLast?.signedIn !== false || (!fresh && Date.now() - keychainAt < 10 * 60_000)) return;
       keychainAt = Date.now();
       agyKeychainOnly = await agyOutsideSignedIn().catch(() => false);
-      if (agyKeychainOnly) console.log('agy: signed in only in the OS keychain, which the engine sandbox does not open: sign in again from Kriya (agy file store)');
+      if (agyKeychainOnly) console.log(`agy: signed in only in ${osStoreName(osStore.platform)}, which the engine sandbox does not open: sign in again from Kriya (agy file store)`);
     })
     .finally(() => (agyProbing = null));
   await agyProbing;
@@ -430,6 +619,10 @@ function readSecretsSafe(): Record<string, string> {
  * where Kriya's sign-in lives). Then agy is asked again the way the sessions run it. A sign-in left over is not an
  * error page: the answer says so and offers Force sign out (`force`), which removes agy's saved sign-in files
  * whatever agy's own logout did.
+ * NAT-AGY5 (C1) · agy 1.5.26 for Windows has no `agy logout` and keeps a terminal's sign-in in Windows Credential
+ * Manager: removing the file signed Kriya out but left that entry, and the file-store probe said "signed out", so
+ * Force was never offered. Now a sign-in left in the OS store (agy outside Kriya still answers) is said and offers
+ * Force sign out, which (confirmed first in the page) removes agy's own entry there and nothing else (agyOsStoreCmds).
  */
 export async function agyLogout(force = false): Promise<Flow> {
   lastAgyUrl = null;
@@ -442,31 +635,41 @@ export async function agyLogout(force = false): Promise<Flow> {
   const said: string[] = [];
   const hasLogout = await agyHasLogout(bin);
   if (hasLogout) {
-    for (const env of [AGY_ENV(), { HOME: config.agyHome, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }]) {
+    for (const env of [AGY_ENV(), AGY_OUTSIDE_ENV()]) {
       const r = await run(bin, ['logout'], { timeoutMs: 30_000, env });
       const out = r.out.split('\n').filter((l) => l.trim() && !/^[WIE]\d{4} /.test(l)).slice(-1)[0]?.trim();
       if (out) said.push(out.slice(0, 200));
     }
   }
   const left = agyTokenFiles();
-  // No `agy logout` (1.5.16): Kriya's own store is agy's file, removed here. Force: removed whatever agy said.
+  // No `agy logout` (1.5.16, 1.5.26 for Windows): Kriya's own store is agy's file, removed here. Force: removed whatever agy said.
   if (force || !hasLogout) {
     for (const f of left) fs.rmSync(f, { force: true });
     if (left.length) console.log(`agy sign-out: removed ${left.length} saved sign-in file(s) in ${agyAuthDir(config.agyHome)}${force ? ' (force)' : ''}`);
   }
+  const envAuth = agyEnvAuth();
+  const store = agyOsStoreCmds();
+  // Force: agy's own entry in the OS store too, when agy outside Kriya still answers or the store lists it.
+  let osLeft = false;
+  if (force && !envAuth.length && ((await agyOutsideSignedIn().catch(() => false)) || (await agyOsStoreHas()) === true)) osLeft = !(await agyOsStoreDelete());
   agyUsageCache = null;
   keychainAt = 0;
   const still = await agySignedIn(true);
   const flow = await agyPoll();
-  if (still !== true) return flow;
-  const env = agyEnvAuth();
+  if (still !== true) {
+    if (!agyKeychainOnly || envAuth.length) return flow;
+    // Signed out for Kriya; agy outside it (a terminal) is still signed in through the OS store.
+    return force
+      ? { ...flow, note: undefined, error: `Antigravity still has a sign-in in ${store.store}${osLeft ? ` (its entry ${store.item} could not be removed)` : ''}. Remove it there, or run \`agy logout\` in a terminal.` }
+      : { ...flow, note: `Signed out of Antigravity in Kriya. Antigravity in a terminal is still signed in: its sign-in is in ${store.store}. Force sign out removes that too (only Antigravity’s own entry, ${store.item}).`, forceable: true, forceStore: store.store };
+  }
   const told = [...new Set(said)].join('; ');
-  const why = env.length
-    ? `Antigravity is still signed in through ${env.join(', ')} (Kriya’s secrets or the environment): remove ${env.length > 1 ? 'them' : 'it'} to sign out.`
+  const why = envAuth.length
+    ? `Antigravity is still signed in through ${envAuth.join(', ')} (Kriya’s secrets or the environment): remove ${envAuth.length > 1 ? 'them' : 'it'} to sign out.`
     : force
       ? `Antigravity is still signed in after its saved sign-in was removed${told ? ` (it said: ${told})` : ''}. Check ${agyAuthDir(config.agyHome)}.`
       : `Antigravity still has a saved sign-in${told ? ` (its sign-out said: ${told})` : ''}. Force sign out removes it from this computer.`;
-  return { ...flow, error: why, forceable: !force && !env.length };
+  return { ...flow, error: why, forceable: !force && !envAuth.length, ...(!force && !envAuth.length ? { forceStore: 'file' } : {}) };
 }
 
 // ---------------------------------------------------------------- Claude (claudelogin.ts), in the same shape
@@ -494,7 +697,7 @@ export const isEngine = (v: unknown): v is EngineId => ENGINES.includes(v as Eng
 
 /** Signed in or not, without starting anything (agy: its last answer, asked again when older than a minute). */
 export async function signedIn(e: EngineId): Promise<boolean | null> {
-  return e === 'local' ? true : e === 'claude' ? claudeLogin.signedIn() : e === 'codex' ? codexSignedIn() : agySignedIn();
+  return e === 'local' ? true : e === 'claude' ? claudeLogin.signedIn() : e === 'codex' ? (await codexStatus()).signedIn : agySignedIn();
 }
 const localFlow = (): Flow => ({ engine: 'local', status: 'signed-in', url: null, code: null, signedIn: true, screen: '' });
 

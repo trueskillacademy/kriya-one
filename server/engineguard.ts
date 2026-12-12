@@ -74,15 +74,20 @@ function homeDir(): string {
  * Per-engine allowlist: the folders/files the engine process writes in the user's home (config, cache, sign-in)
  * and the sign-in paths taken off the blocked list for that engine only. Never the user's other secrets.
  */
-export function engineAllowlist(engine: EngineId, home = homeDir()): { rw: string[]; secrets: string[]; keychain: boolean } {
+export function engineAllowlist(engine: EngineId, home = homeDir(), env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): { rw: string[]; secrets: string[]; keychain: boolean } {
   const h = (...p: string[]) => path.join(home, ...p);
   switch (engine) {
-    case 'claude':
+    case 'claude': {
+      // Probe-vs-session parity: the sign-in Settings looks for (engineinstall.ts hasClaudeCredentials) is the one the
+      // session can open. With CLAUDE_CONFIG_DIR that is its .credentials.json, not ~/.claude's.
+      const cfg = env.CLAUDE_CONFIG_DIR?.trim() ? path.resolve(env.CLAUDE_CONFIG_DIR.trim()) : null;
+      const own = cfg && cfg !== h('.claude') ? cfg : null;
       return {
-        rw: [h('.claude'), h('.claude.json'), h('.claude.json.backup'), h('.cache', 'claude'), h('.cache', 'claude-cli-nodejs'), h('.local', 'share', 'claude'), h('.local', 'state', 'claude'), h('.config', 'claude')],
-        secrets: [h('.claude', '.credentials.json'), h('.config', 'claude-token.env')],
-        keychain: process.platform === 'darwin',
+        rw: [h('.claude'), h('.claude.json'), h('.claude.json.backup'), h('.cache', 'claude'), h('.cache', 'claude-cli-nodejs'), h('.local', 'share', 'claude'), h('.local', 'state', 'claude'), h('.config', 'claude'), ...(own ? [own] : [])],
+        secrets: [h('.claude', '.credentials.json'), h('.config', 'claude-token.env'), ...(own ? [path.join(own, '.credentials.json')] : [])],
+        keychain: platform === 'darwin',
       };
+    }
     case 'codex':
       return { rw: [config.codexAuthDir, h('.cache', 'codex')], secrets: [path.join(config.codexAuthDir, 'auth.json')], keychain: false };
     case 'agy':

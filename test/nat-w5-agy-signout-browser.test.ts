@@ -247,7 +247,7 @@ test('NAT-AGY2: a sign-in only in the system keychain reads "not signed in" with
     await row(p, 'agy').locator('.eng-chips button[data-act=eng-signin]').click();
     const note = row(p, 'agy').locator('[data-signin-note=agy]');
     await note.waitFor({ timeout: 30_000 });
-    assert.match((await note.textContent())!, /system keychain that Kriya’s sandboxed engines can’t read[\s\S]*Sign in again here/);
+    assert.match((await note.textContent())!, /own sign-in is in [\s\S]*which Kriya’s sandbox can’t read: sign in once from Kriya/);
     assert.equal(await row(p, 'agy').locator('button[data-act=signin-start]:has-text("Sign in with Google")').count(), 1);
     if (SHOTS) await row(p, 'agy').locator('[data-sign=agy]').screenshot({ path: path.join(SHOTS, `engines-agy-keychain-only-${dark ? 'dark' : 'light'}.png`) });
     await p.close();
