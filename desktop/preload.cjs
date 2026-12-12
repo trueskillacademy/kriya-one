@@ -1,7 +1,7 @@
 // Kriya One desktop shell preload (sandboxed: contextIsolation true, nodeIntegration false, sandbox true).
 // Exposes a tiny, frozen window.kriyaDesktop ONLY to the active Kriya origin or the bundled welcome.html picker:
 //   - welcome.html: safe mode-picker setup IPCs only (getShellConfig, pickModeLocal, testServer, connectRemote, removeServer, openExternal)
-//   - local loopback panel: full local desktop IPCs (pickFolder, openExternal, quitApp, restartBackend, switchMode)
+//   - local loopback panel: full local desktop IPCs (pickFolder, openExternal, quitApp, restartBackend, switchMode, update)
 //   - active configured remote server: safe thin-client IPCs only (openExternal, quitApp, switchMode; NEVER pickFolder or restartBackend)
 //   - splash.html, canvas frames, or any other origin: nothing exposed.
 'use strict';
@@ -48,6 +48,12 @@ if (info.role === 'welcome' && isWelcome) {
       quitApp: () => ipcRenderer.invoke('kriya:quit'),
       restartBackend: () => ipcRenderer.invoke('kriya:restart-backend'),
       switchMode: () => ipcRenderer.invoke('kriya:switch-mode'),
+      // NAT-UPG3: Settings → Update (the whole app, through the installer inside it)
+      update: Object.freeze({
+        status: () => ipcRenderer.invoke('kriya:update-status'),
+        check: () => ipcRenderer.invoke('kriya:update-check'),
+        install: () => ipcRenderer.invoke('kriya:update-install'),
+      }),
     }),
   );
 } else if (info.role === 'remote' && isHttp) {

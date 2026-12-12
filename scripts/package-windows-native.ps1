@@ -253,7 +253,7 @@ if (-not $SkipElectronDownload) {
 
 # The shell's own files (Electron loads resources\app): plain JS, no build step; version stamped from VERSION.
 $null = New-Item -ItemType Directory -Force -Path $StageShellApp
-foreach ($f in @('main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html', 'welcome.html')) {
+foreach ($f in @('main.mjs', 'lib.mjs', 'updater.mjs', 'preload.cjs', 'splash.html', 'welcome.html')) {
   Copy-Item -LiteralPath (Join-Path $RepoRoot "desktop\$f") -Destination (Join-Path $StageShellApp $f) -Force
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'desktop\icons') -Destination (Join-Path $StageShellApp 'icons') -Recurse -Force

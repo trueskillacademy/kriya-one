@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
 import * as lib from './lib.mjs';
+import * as upd from './updater.mjs';
 
 const SHELL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ICONS = path.join(SHELL_DIR, 'icons');
@@ -120,6 +121,64 @@ async function checkReplaced(why, { show = false } = {}) {
   app.releaseSingleInstanceLock();
   app.exit(0);
   return true;
+}
+
+// ---------------------------------------------------------------- NAT-UPG3: the in-app Update (the one-line installer)
+// Settings → Update runs the installer inside this app (install-app.sh / .ps1) detached: it downloads, checks the
+// SHA-256, waits for a reply, swaps the app (macOS; this window then sees its app replaced and relaunches) or runs
+// Setup (Windows; this window closes, Setup's end opens the new one), and rolls back if the new one isn't healthy.
+const updateDir = path.join(inst.instDir, 'update');
+const updateProgress = path.join(updateDir, 'progress.jsonl');
+let updCheck = null;
+let updChecking = false;
+let updRunning = false;
+const updChannel = () => upd.channelUrl({ shellConfig });
+const updSupported = () => ['darwin', 'win32'].includes(process.platform) && (app.isPackaged || process.env.KRIYA_DESKTOP_UPDATE === '1') && !!upd.bundledInstaller(paths.appRoot);
+async function checkUpdates(why) {
+  if (!updSupported() || updChecking || updRunning) return;
+  updChecking = true;
+  try {
+    updCheck = await upd.checkForUpdate({ current: lib.appIdentity(paths.appRoot)?.version || app.getVersion(), channel: updChannel() });
+    slog(`update check (${why}): ${updCheck.available ? `${updCheck.latest} is available (${updCheck.file})` : updCheck.error || `up to date (${updCheck.latest})`}`);
+  } finally {
+    updChecking = false;
+  }
+}
+const updateStatus = () =>
+  upd.updateView({ supported: updSupported(), checking: updChecking, check: updCheck, running: updRunning, progress: upd.readProgress(updateProgress), last: upd.readLastResult(inst.instDir) });
+function installUpdate() {
+  if (!updSupported() || updRunning || !updCheck?.available) return { ok: false, status: updateStatus() };
+  const script = upd.bundledInstaller(paths.appRoot);
+  const cmd = upd.installCommand({ script, inst, channel: updChannel(), progressFile: updateProgress });
+  fs.mkdirSync(updateDir, { recursive: true });
+  for (const f of [updateProgress, path.join(updateDir, 'last.json')]) fs.rmSync(f, { force: true });
+  fs.copyFileSync(script, cmd.copy);
+  const out = fs.openSync(path.join(logsDir, 'update.log'), 'a');
+  slog(`update: ${updCheck.current} → ${updCheck.latest}: ${cmd.file} ${cmd.args.join(' ')}`);
+  updRunning = true;
+  const child = spawn(cmd.file, cmd.args, { cwd: stableDir(), env: { ...process.env, ...cmd.env }, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
+  child.on('exit', (code) => ((updRunning = false), slog(`update: the installer ended (${code})`)));
+  child.on('error', (e) => ((updRunning = false), slog(`update: the installer did not start: ${e}`)));
+  child.unref();
+  if (process.platform === 'win32') {
+    // Setup replaces this window's files: close it (cleanly) once the installer starts installing.
+    const t = setInterval(() => {
+      if (upd.readProgress(updateProgress)?.phase !== 'install') return;
+      clearInterval(t);
+      slog('update: closing this window for Setup (it opens the new one)');
+      isQuitting = true;
+      saveState();
+      app.exit(0);
+    }, 500);
+  }
+  return { ok: true, status: updateStatus() };
+}
+/** After a relaunch: an update that rolled back is told once (Settings keeps saying so). */
+async function tellRolledBack() {
+  const last = upd.readLastResult(inst.instDir);
+  if (last?.status !== 'rolled_back' || last.told) return;
+  fs.writeFileSync(path.join(updateDir, 'last.json'), JSON.stringify({ ...last, told: true }));
+  await dialog.showMessageBox(mainWindow, { type: 'warning', title: TITLE, message: `The update to Kriya One ${last.to} didn't work`, detail: `It didn't start (${last.reason}), so Kriya One ${last.from} came back by itself. Your chats, settings and sign-ins are as they were.` });
 }
 
 // ---------------------------------------------------------------- NAT-INST1: the first launch of a plain download
@@ -587,6 +646,9 @@ ipcMain.handle('kriya:open-external', (ev, url) => {
 });
 ipcMain.handle('kriya:quit', (ev) => (fromActivePanel(ev) ? quitForActiveMode().then(() => ({ ok: true })) : { ok: false }));
 ipcMain.handle('kriya:restart-backend', (ev) => (fromLocalPanel(ev) ? restartBackend() : { ok: false }));
+ipcMain.handle('kriya:update-status', (ev) => (fromLocalPanel(ev) ? updateStatus() : { state: 'unsupported' }));
+ipcMain.handle('kriya:update-check', async (ev) => (fromLocalPanel(ev) ? (await checkUpdates('Check for updates'), updateStatus()) : { state: 'unsupported' }));
+ipcMain.handle('kriya:update-install', (ev) => (fromLocalPanel(ev) ? installUpdate() : { ok: false }));
 ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
 
 ipcMain.handle('kriya:get-shell-config', (ev) => {
@@ -637,6 +699,9 @@ app.whenReady().then(() => {
   // NAT-UPG3: a light look at the install (a stat and two small files) every minute and when the window gets focus.
   setInterval(() => checkReplaced('timer'), lib.REPLACE_LIMITS.checkMs);
   app.on('browser-window-focus', () => checkReplaced('focus', { show: true }));
+  // NAT-UPG3: the release channel at start and once a day; what happened to the last update.
+  setTimeout(() => checkUpdates('start'), upd.FIRST_CHECK_MS);
+  setInterval(() => checkUpdates('daily'), upd.CHECK_EVERY_MS);
   // NAT-INST1: once, the way past the OS warning, when this copy still looks blocked or quarantined.
-  tellUnsigned().catch((e) => slog(`first-launch notes: ${e}`));
+  tellRolledBack().then(tellUnsigned).catch((e) => slog(`first-launch notes: ${e}`));
 });

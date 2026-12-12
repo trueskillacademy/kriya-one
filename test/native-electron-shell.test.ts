@@ -90,8 +90,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs;
     // NAT-UPG2 the check of a backend left running by an upgrade (identity, process, turn wait, restart): ~290 lines
     // NAT-INST1 the first-launch tip (blockedReason, quarantineTip, tellUnsigned): ~50 lines;
-    // NAT-UPG3 the app replaced under a running shell (stamp, watcher, relaunch plan, turn wait): ~210 lines
-    assert.ok(loc < 1900, `the shell stays thin (${loc} lines)`);
+    // NAT-UPG3 the app replaced under a running shell (stamp, watcher, relaunch plan, turn wait) and the Update IPC:
+    // ~290 lines (the Update's own logic is desktop/updater.mjs, outside this count)
+    assert.ok(loc < 2000, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -246,7 +247,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode']);
+    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -255,7 +256,13 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     await api.quitApp();
     await api.restartBackend();
     await api.switchMode();
-    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode']]);
+    // NAT-UPG3: Settings → Update (the whole app), local panel only.
+    assert.ok(Object.isFrozen(api.update));
+    assert.deepEqual(Object.keys(api.update).sort(), ['check', 'install', 'status']);
+    await api.update.status();
+    await api.update.check();
+    await api.update.install();
+    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install']]);
   });
 
   test('exposes ONLY safe setup IPCs to welcome.html (never pickFolder or restartBackend)', async () => {

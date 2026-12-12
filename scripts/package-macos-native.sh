@@ -615,6 +615,7 @@ verify_bundle() {
     "$app_dir/Contents/Resources/app/package.json" \
     "$app_dir/Contents/Resources/app/main.mjs" \
     "$app_dir/Contents/Resources/app/lib.mjs" \
+    "$app_dir/Contents/Resources/app/updater.mjs" \
     "$app_dir/Contents/Resources/app/preload.cjs" \
     "$app_dir/Contents/Resources/app/splash.html" \
     "$app_dir/Contents/Resources/app/icons/trayTemplate.png" \
@@ -623,6 +624,7 @@ verify_bundle() {
     "$app_dir/Contents/Resources/kriya/bin/kriya-native-shell.mjs" \
     "$app_dir/Contents/Resources/kriya/scripts/native-start.mjs" \
     "$app_dir/Contents/Resources/kriya/deploy/one/kriya-native.sh" \
+    "$app_dir/Contents/Resources/kriya/deploy/one/install-app.sh" \
     "$app_dir/Contents/Resources/kriya/package.json" \
     "$app_dir/Contents/Resources/kriya/VERSION" \
     "$app_dir/Contents/Resources/kriya/BUILD_ID"; do
@@ -711,7 +713,7 @@ main() {
   [ "$BUNDLE_ELECTRON" = 1 ] || write_shell_stub "$contents/MacOS/KriyaOne"
 
   # The desktop shell (Electron loads Resources/app): plain files, no build step; version stamped from VERSION.
-  for _f in main.mjs lib.mjs preload.cjs splash.html welcome.html; do
+  for _f in main.mjs lib.mjs updater.mjs preload.cjs splash.html welcome.html; do
     cp "$REPO/desktop/$_f" "$shell_root/$_f"
   done
   cp -R "$REPO/desktop/icons" "$shell_root/icons"
@@ -742,10 +744,13 @@ main() {
   # NAT-QA1 3-OS E2E harness (dev diagnostics; the Windows setup ships all of scripts/ too).
   cp "$REPO/scripts/native-e2e-harness.mjs" "$app_root/scripts/native-e2e-harness.mjs"
   cp "$REPO/deploy/one/kriya-native.sh" "$app_root/deploy/one/kriya-native.sh"
+  # NAT-UPG3: the one-line installer, which the app's Update button runs (the copy inside the installed app).
+  cp "$REPO/deploy/one/install-app.sh" "$app_root/deploy/one/install-app.sh"
   chmod 0755 \
     "$app_root/bin/kriya-native-shell.mjs" \
     "$app_root/scripts/native-start.mjs" \
-    "$app_root/deploy/one/kriya-native.sh"
+    "$app_root/deploy/one/kriya-native.sh" \
+    "$app_root/deploy/one/install-app.sh"
   [ ! -f "$app_root/bin/upa" ] || chmod 0755 "$app_root/bin/upa"
 
   if [ "$INCLUDE_NM" = 1 ] && [ -d "$REPO/node_modules" ]; then
