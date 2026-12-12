@@ -40,7 +40,7 @@ test('the turn line: session HOME, first-use install of the pinned build, stream
   assert.match(s, new RegExp(AGY_DOWNLOADS.aarch64.sha512), 'the pinned arm64 build, checked');
   assert.match(s, new RegExp(AGY_DOWNLOADS.x86_64.url.replace(/[.]/g, '\\.')));
   assert.match(s, /sha512sum -c/);
-  assert.match(s, /AGY_CLI_DISABLE_AUTO_UPDATE=true HOME='\/agent\/state\/sessions\/w-1\/agy' "\$agy_b" --output-format stream-json --input-format stream-json --dangerously-skip-permissions --model 'Gemini 4 Hydrogen \(High\)' --print= < '\/agent\/state\/sessions\/w-1'\/prompt\.jsonl > /);
+  assert.match(s, /AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true HOME='\/agent\/state\/sessions\/w-1\/agy' "\$agy_b" --output-format stream-json --input-format stream-json --dangerously-skip-permissions --model 'Gemini 4 Hydrogen \(High\)' --print= < '\/agent\/state\/sessions\/w-1'\/prompt\.jsonl > /);
   assert.doesNotMatch(s, /--conversation/);
   assert.ok(s.trimEnd().endsWith("mv -f '/agent/state/sessions/w-1'/turn.exit.tmp '/agent/state/sessions/w-1'/turn.exit"));
   assert.doesNotMatch(s, /--effort/, 'the model carries its own effort');

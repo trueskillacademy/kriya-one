@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AgyParser, HOST_NOT_SIGNED_IN, mcpConfig, parseAgyModels, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from '../agyproto.ts';
+import { AGY_AUTH_ENV, AgyParser, HOST_NOT_SIGNED_IN, mcpConfig, parseAgyModels, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from '../agyproto.ts';
 import { followTurn } from '../codexproto.ts';
 import { PROTOCOL, workerInstructions } from '../instructions.ts';
 import type { CodexHostIO, CodexHostWorker, HostTurn } from './codexhost.ts';
@@ -31,7 +31,7 @@ let probing: Promise<void> | null = null;
 export function probeHostAgy(env: Record<string, string> = {}): Promise<void> {
   if (probing) return probing;
   probing = new Promise<void>((resolve) => {
-    execFile(config.hostAgyBin, ['models'], { timeout: 30_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env, HOME: config.hostAgyHome, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }, (err, stdout) => {
+    execFile(config.hostAgyBin, ['models'], { timeout: 30_000, env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env, HOME: config.hostAgyHome, ...AGY_AUTH_ENV } }, (err, stdout) => {
       // 1.5.16 prints `id<TAB>Display name`: the panels show the names (--model takes either).
       const models = parseAgyModels(String(stdout ?? '')).map((m) => m.label);
       // Only agy's own "please sign in" (exit 1) says no; agy missing or hanging says nothing.

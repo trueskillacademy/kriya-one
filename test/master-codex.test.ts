@@ -111,6 +111,9 @@ test('a Codex master: prompt → reply in the chat, say and canvas_show over MCP
   assert.match(c.agentsMd, /long-lived Codex\s+session/);
   assert.match(c.agentsMd, /the user drinks green tea/, 'the memory index inlined');
   assert.match(c.agentsMd, /Answer in English\./, 'the owner’s instructions inlined');
+  // NAT-AGY1: Codex reports no context %, so the server never compacts it by itself and the instructions don't say so.
+  assert.doesNotMatch(c.agentsMd, /The server also compacts by itself/);
+  assert.doesNotMatch(fs.readFileSync(path.join(paths.master, 'CLAUDE.md'), 'utf8'), /The server also compacts by itself/);
   assert.doesNotMatch(c.agentsMd, /^@/m, 'no @-include left for Codex to ignore');
   assert.ok(!fs.existsSync(path.join(paths.master, 'AGENTS.md')), 'the folder itself gets no AGENTS.md');
   const v = await master.masterView();

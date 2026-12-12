@@ -50,7 +50,7 @@ export interface StatusFile {
   transcript_path?: string;
   model?: { id?: string; display_name?: string };
   cost?: { total_cost_usd?: number };
-  context_window?: { used_percentage?: number };
+  context_window?: { used_percentage?: number; used_tokens?: number; context_window_size?: number };
   rate_limits?: unknown;
   // Other harnesses (harness.ts): which one, and its token counts.
   harness?: string;

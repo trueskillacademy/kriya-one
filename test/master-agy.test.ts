@@ -16,7 +16,7 @@ import { freePort, tmpDir } from './harness.ts';
 const REPO = path.resolve(import.meta.dirname, '..');
 const tmp = tmpDir('upa-master-agy-');
 const AGY_HOME = path.join(tmp, 'agent-home');
-const MARKER = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'fake-signed-in');
+const MARKER = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 const LOG = path.join(tmp, 'agy-calls.jsonl');
 const BIN = path.join(tmp, 'bin', 'agy');
 const PORT = await freePort();
@@ -107,6 +107,10 @@ test('an Antigravity master: prompt → reply in the chat, say and canvas_show o
   assert.equal(c.resumed, false);
   assert.equal(c.cwd, paths.master);
   assert.deepEqual(c.argv.slice(5, 7), ['--model', 'Gemini 4 Hydrogen (High)']);
+  // NAT-AGY2: the master's agy reads its sign-in where the Settings probe does: agy's file store, linked into its HOME.
+  assert.equal(c.fileTokenStore, true);
+  assert.equal(c.appLinked, true);
+  assert.equal(c.home, path.join(paths.session('master'), 'agy'));
   // JAIL2: the stdio bridge, no token in the file (it comes from agy's environment).
   assert.equal(c.mcp.mcpServers.upa.command, process.execPath);
   assert.ok(!JSON.stringify(c.mcp).includes(master.masterSession.token));
@@ -124,7 +128,10 @@ test('an Antigravity master: prompt → reply in the chat, say and canvas_show o
   assert.equal(v.harness, 'agy');
   assert.equal(v.harnessLabel, 'Antigravity · Gemini 4 Hydrogen (High)');
   assert.match(v.midTurn!, /^Antigravity takes a new message at its next turn/);
-  assert.equal(v.contextPct, null);
+  // NAT-AGY1: the context % is the last model call's prompt + answer against Gemini's 1M window (no cost: unknown).
+  assert.equal(typeof v.contextPct, 'number');
+  assert.ok(v.contextPct! > 0 && v.contextPct! < 1, `a small context % (${v.contextPct})`);
+  assert.equal(v.autoCompactPct, 70, 'the server compacts an Antigravity master by itself');
   assert.equal(v.costUsd, null);
 });
 
@@ -156,6 +163,31 @@ test('compact: a summary turn, then a new conversation that starts from the summ
   assert.notEqual(c.conversation, conv);
   assert.match(c.prompt, /\[upa · conversation compacted\][\s\S]*Done for now\./);
   assert.ok(chat().some((x) => x.role === 'assistant' && x.text === 'Fresh start.'));
+});
+
+test('NAT-AGY1: an Antigravity master over 70% context: Kriya compacts by itself (memory saved first, the Auto-compacted note), then the % starts again', { timeout: 120_000 }, async () => {
+  const instructions = fs.readFileSync(path.join(paths.master, 'CLAUDE.md'), 'utf8');
+  assert.match(instructions, /The server also compacts by itself at 70% context\./, 'promised only where the server reads the context %');
+  // A turn whose answer's model call holds 650k of Gemini's 1M: 65%, under the threshold.
+  await send('a big read', 'FAKE context 650000\nFAKE say Read it.');
+  assert.equal((await master.masterView()).contextPct, 65);
+  assert.ok(!chat().some((m) => m.meta?.kind === 'autocompact'), 'no compaction under 70%');
+  const before = calls().length;
+  // 720k: 72% (the turn's total, 1.44M, is not the context: it would say 100%).
+  await send('a bigger read', 'FAKE context 720000\nFAKE say Read that too.');
+  await until('auto-compacted', () => chat().some((m) => m.meta?.kind === 'autocompact'));
+  await idle();
+  const note = chat().find((m) => m.meta?.kind === 'autocompact')!;
+  assert.match(note.text, /^Auto-compacted at 72% \(threshold 70%\)/);
+  // Kriya's housekeeping turn (memory saved, the summary written) ran on agy before the new conversation.
+  const after = calls().slice(before);
+  assert.ok(after.some((c) => /\[upa · housekeeping\]/.test(c.prompt)), 'the pre-compact memory-save turn');
+  assert.ok(chat().some((m) => m.meta?.kind === 'compact'));
+  assert.equal(master.masterSession.record.threadId, null, 'a new conversation next');
+  assert.equal((await master.masterView()).contextPct, null, 'the context % starts again after the compaction');
+  const c = await send('after it', 'FAKE say Small again.');
+  assert.equal(c.resumed, false);
+  assert.ok((await master.masterView()).contextPct! < 1);
 });
 
 test('no Antigravity sign-in: the chat says so and the message is kept', { timeout: 60_000 }, async () => {

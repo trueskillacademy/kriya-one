@@ -2,6 +2,7 @@
 // Google Gemini: each opens its own sign-in, engine.js signInBox), Telegram, and publishing with Google (Firebase);
 // Gmail and Instagram only once their connectors are there (Q1: no "coming soon" tiles). Its AI brain (Express): which
 // of the signed-in AIs the assistant thinks with. Email & social: the connectors that are set up.
+import { confirm } from '../../kit/kit.js';
 import { icon } from '../../icons.js';
 import { api } from '../core.js';
 import { modeOf, reload, render, S } from '../state.js';
@@ -36,6 +37,12 @@ export function signinsCard() {
     if (!boxes.has(e.id)) boxes.set(e.id, signInBox({ ...e, label: AI_NAMES[e.id] ?? e.label }, async () => (await reload(), draw(), render()), { plain: modeOf() === 'express' }));
     return boxes.get(e.id);
   };
+  const signOut = async (b, e) => {
+    if (!(await confirm({ title: `Sign out of ${AI_NAMES[e.id]}?`, message: `Your assistant can’t use ${AI_NAMES[e.id]} until you sign in again. You can sign in again right away.`, ok: 'Sign out', danger: true }))) return;
+    open = e.id;
+    draw();
+    await busy(b, () => boxOf(e).run('logout'));
+  };
   const draw = () => {
     const ai = aiList();
     const cur = chosenId();
@@ -53,7 +60,10 @@ export function signinsCard() {
           state: e.signedIn ? 'Signed in' : 'Not signed in',
           kind: e.signedIn ? 'ok' : 'off',
           current: e.id === cur,
-          action: h('button', { type: 'button', class: `small-btn${e.signedIn ? '' : ' primary'}`, 'data-act': `signin-open-${e.id}`, 'aria-expanded': String(open === e.id), onclick: () => ((open = open === e.id ? null : e.id), draw(), boxOf(e).check?.()) }, open === e.id ? 'Close' : e.signedIn ? 'Manage' : 'Sign in'),
+          action: h('span', { class: 'st-acts' },
+            h('button', { type: 'button', class: `small-btn${e.signedIn ? '' : ' primary'}`, 'data-act': `signin-open-${e.id}`, 'aria-expanded': String(open === e.id), onclick: () => ((open = open === e.id ? null : e.id), draw(), boxOf(e).check?.()) }, open === e.id ? 'Close' : e.signedIn ? 'Manage' : 'Sign in'),
+            // NAT-AGY3: Sign out on the tile itself (asked first; the answer, and Force sign out if needed, in its box).
+            e.signedIn ? h('button', { type: 'button', class: 'k-btn k-btn--sm k-btn--danger-quiet', 'data-act': `signin-signout-${e.id}`, 'aria-label': `Sign out of ${AI_NAMES[e.id]}`, onclick: (ev) => signOut(ev.currentTarget, e) }, 'Sign out') : null),
         }),
       ),
       tile({ id: 'telegram', mark: 'send', name: 'Telegram', line: 'Chat with your assistant from Telegram.', state: tgOn ? 'Connected' : tg.owner ? 'Paused' : 'Not connected', kind: tgOn ? 'ok' : 'off', action: h('a', { class: 'small', href: '#settings/signins/telegram' }, tgOn ? 'Manage ›' : 'Connect ›') }),
