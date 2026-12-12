@@ -29,3 +29,31 @@ The specs are checked against the real code by `test/formal-mbt.test.ts` (their 
 against the real server, page modules, updater, lock and launcher), and their premises by
 `test/formal-pending-chaos-browser.test.ts`, `test/updater-fault-injection.test.ts` and
 `scripts/lint-pending-calls.mjs`. A spec that changes needs its MBT mapping changed with it.
+
+## Hazards the specs cover (F-numbers)
+
+Moved here from the NAT-FV1 stream report (before 0.5.0), so the F-numbers above and in `scripts/verify-models.mjs`
+have one home.
+
+| # | Hazard | Fix (in scope) | Caught by |
+|---|---|---|---|
+| F2 | `TSKit.setMode` wrote `<meta ts-theme-saved>` even when the save was refused (pending), so the page claimed a theme the server never stored | `web/kit/theme.js` no longer writes it; `web/themeprefs.js` mirrors it only after a 2xx save | Apalache `SavedMirrorTruthful` (1 step), MBT, lint `setmode-writes-saved-mirror` / `mirror-without-2xx` |
+| F3 | While pending, signed-in routes answered **401**, which `core.js` turns into a navigation to /login (the loop guard is only time-based). **New instance found by the explorer:** the page's own `/api/one/panel` token check on window focus gets a 401 while pending. | `server/one.ts`: every signed-in `/api/one/*` answers `409 {code:'pending'}` while no password exists (`status` and `setup/password` stay open); `web/one/core.js` never navigates on it | Apalache `No401WhilePending`, MBT, Playwright I2, lint `pending-gate-missing` / `pending-may-navigate` / `gated-call-while-pending` |
+| F4 | A crash between the swap's two renames leaves no `appDir`: nothing can boot, not even the rollback | `kriya-native.sh` / `.ps1` put `<app>.prev` back (in `start`, `supervise` and a new `recover`); the server's boot does the same; the update is marked `interrupted`, never counted as a failed boot | Apalache `AlwaysBootable` (2 steps), MBT, real SIGKILL drill |
+| F5 | An update counted as confirmed as soon as `listen()` fired, so a build that crashed right after was kept | Confirmed only after the server's own `/healthz` answers **and** a soak window (`KRIYA_UPDATE_SOAK_MS`, default 60 s); a failing probe rolls back (exit 75) | `NeverKeepBadBuild` (4 steps), drill: 3 × `kill -9` mid-soak leads to a rollback |
+| F6 | Boot attempts were counted **before** the instance lock, so 2 duplicate launches rolled back a **good** update | `nativeUpdater.bootAfterLock`: the lock first; a duplicate exits 78 and touches nothing | `NeverRollBackGoodBuild` (5 steps), drill: 3 duplicates, attempts stay 1, then confirmed |
+| F7 | `/api/one/setup/password` checked, `await`ed the body, then set the password: a TOCTOU race. **Confirmed real**: on 285c5ff, two concurrent first-run posts both got 200 (the second password replaced the first). | A claim flag set before the first `await`; a concurrent post gets `409 'claiming'`; the check is repeated after the body is read | `OnlyOnePasswordSet` (4 steps), MBT (raw concurrent posts), Playwright (two tabs: exactly one wins, the loser shows why), lint `password-claim-not-atomic` |
+
+### Fixed at integration on ws/native-only-ga (after the merge of NAT-FV1 + NAT-UX4)
+
+- **F11 (medium), `desktop/main.mjs`.** `ensureBackend()` did not re-check `bootSeq` after its 3 s health wait: a
+  switch to **Remote** during that wait still started the local backend (`run('start')`); `electronLifecycle.qnt`
+  `shipped` (285c5ff) violates `RemoteNeverStartsLocal` in 3 steps. Fixed: `ensureBackend(seq)` returns false when
+  `seq !== bootSeq || activeMode !== 'local'` after the wait, and every caller (bootLocal, restartBackend) passes its
+  seq. Module `fixed` is the gate (proved); `shipped` stays as the regression. Static check in
+  `test/native-electron-shell.test.ts`.
+- **F12 (low, page UX).** A theme picked on /setup before the password was set was never saved for the user (its
+  save was skipped: no sign-in yet). Fixed: `web/themeprefs.js` remembers the last skipped pick and `replayTheme()`
+  saves it through the page's own save callback once `web/one/state.js load()` has the signed-in state; the meta
+  still mirrors only a save that answered (SavedMirrorTruthful), and no call runs while pending (lint-pending-calls
+  0 findings). `test/formal-f12-theme-replay-browser.test.ts` (fails without the fix).

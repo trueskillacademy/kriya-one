@@ -24,7 +24,7 @@ const SPECS = path.join(REPO, 'specs');
 export const VERSIONS = { quint: '0.35.0', apalache: '0.62.4', java: 21 };
 
 /**
- * Every check: spec file, module, invariant, role, and the hazard it covers (REPORT.md / specs/README.md).
+ * Every check: spec file, module, invariant, role, and the hazard it covers (specs/README.md, "Hazards").
  * A regression's `bug` names what the module leaves out.
  */
 export const CHECKS = [
