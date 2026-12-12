@@ -29,6 +29,8 @@ func fakeTmuxHost(t *testing.T) (dir string, cfg *Config) {
 	t.Helper()
 	tmp := t.TempDir()
 	t.Setenv("HOME", filepath.Join(tmp, "home"))
+	// HT1: never the KRIYA_HOST_HOME the tests inherited (a host worker's is the machine's live folder).
+	t.Setenv("KRIYA_HOST_HOME", filepath.Join(tmp, "home", ".kriya-host"))
 	dir = filepath.Join(tmp, "fake")
 	_ = os.MkdirAll(dir, 0o755)
 	_ = os.MkdirAll(filepath.Join(tmp, "home", ".kriya-host"), 0o700)

@@ -117,6 +117,8 @@ func testHost(t *testing.T) *Config {
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("USERPROFILE", h)
+	// HT1: never the KRIYA_HOST_HOME the tests inherited (a host worker's is the machine's live folder).
+	t.Setenv("KRIYA_HOST_HOME", filepath.Join(h, ".kriya-host"))
 	t.Setenv("KRIYA_HOST_PTY", "jobd")
 	root := filepath.Join(h, "kriya-jobs")
 	if err := os.MkdirAll(root, 0o755); err != nil {

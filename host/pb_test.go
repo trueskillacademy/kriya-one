@@ -593,7 +593,10 @@ func newZip(w io.Writer, files map[string]string) error {
 }
 
 func TestInstallBridgeNoService(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	h := t.TempDir()
+	t.Setenv("HOME", h)
+	// HT1: never the KRIYA_HOST_HOME the tests inherited (a host worker's is the machine's live folder).
+	t.Setenv("KRIYA_HOST_HOME", filepath.Join(h, ".kriya-host"))
 	if _, err := installBridge("not-a-token", "https://kriya.example", "/bin/true", 5047, false); err == nil {
 		t.Fatal("a token that isn't upad_ is refused")
 	}

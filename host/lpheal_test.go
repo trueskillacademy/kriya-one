@@ -59,6 +59,8 @@ func newFakeHost(t *testing.T) *fakeHost {
 	t.Helper()
 	tmp := t.TempDir()
 	t.Setenv("HOME", filepath.Join(tmp, "home"))
+	// HT1: never the KRIYA_HOST_HOME the tests inherited (a host worker's is the machine's live folder).
+	t.Setenv("KRIYA_HOST_HOME", filepath.Join(tmp, "home", ".kriya-host"))
 	d := filepath.Join(tmp, "fake")
 	for _, p := range []string{d, filepath.Join(d, "install"), filepath.Join(tmp, "home")} {
 		if err := os.MkdirAll(p, 0o755); err != nil {

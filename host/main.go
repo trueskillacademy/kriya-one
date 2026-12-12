@@ -32,6 +32,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 )
 
@@ -91,7 +92,35 @@ func loadConfig() (*Config, error) {
 	return &c, nil
 }
 
+// testConfigWriteOK (HT1): under `go test`, a config.json is written only inside os.TempDir(). A host worker's
+// tests inherit its KRIYA_HOST_HOME, the machine's live folder; a test that forgets to set its own must fail, not
+// overwrite the live config (11 Dec 2026: url and key emptied, root=/tmp/TestOpLimitsPersistsConfig…).
+func testConfigWriteOK(path string) error {
+	if !testing.Testing() {
+		return nil
+	}
+	inside := func(dir, p string) bool {
+		r, err := filepath.Rel(dir, p)
+		return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
+	}
+	tmp, _ := filepath.Abs(os.TempDir())
+	p, _ := filepath.Abs(path)
+	if inside(tmp, p) {
+		return nil
+	}
+	// /tmp → /private/tmp on macOS and the like: compare the resolved folders too.
+	rt, err1 := filepath.EvalSymlinks(tmp)
+	rp, err2 := filepath.EvalSymlinks(filepath.Dir(p))
+	if err1 == nil && err2 == nil && inside(rt, filepath.Join(rp, filepath.Base(p))) {
+		return nil
+	}
+	return fmt.Errorf("go test: refusing to write %s outside the temp dir %s (set KRIYA_HOST_HOME to a t.TempDir())", p, tmp)
+}
+
 func saveConfig(c *Config) error {
+	if err := testConfigWriteOK(cfgPath()); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(baseDir(), 0o700); err != nil {
 		return err
 	}

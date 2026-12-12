@@ -122,6 +122,8 @@ func testDesk(t *testing.T, input string) (*deskCtl, *fakeHelper, *clock) {
 	t.Helper()
 	h := t.TempDir()
 	t.Setenv("HOME", h)
+	// HT1: never the KRIYA_HOST_HOME the tests inherited (a host worker's is the machine's live folder).
+	t.Setenv("KRIYA_HOST_HOME", filepath.Join(h, ".kriya-host"))
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(h, "run"))
 	// never the machine's own programs or devices: fakes by explicit path (missing ones fail)
 	t.Setenv("KRIYA_HOST_UINPUT", filepath.Join(h, "no-uinput"))

@@ -258,12 +258,15 @@ func e2eStart(t *testing.T) (*e2eEnv, map[string]any) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	fake, _ := os.Executable()
-	env := append(os.Environ(), "HOME="+homeDir, "USERPROFILE="+homeDir)
+	// HT1: the real kriya-host joins here, never into the KRIYA_HOST_HOME the tests inherited (the live folder).
+	hostHome := filepath.Join(homeDir, ".kriya-host")
+	env := append(os.Environ(), "HOME="+homeDir, "USERPROFILE="+homeDir, "KRIYA_HOST_HOME="+hostHome)
 	if runtime.GOOS != "windows" {
 		env = append(env, "KRIYA_HOST_PTY=jobd")
 	}
 	t.Setenv("HOME", homeDir)
 	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("KRIYA_HOST_HOME", hostHome)
 	e := &e2eEnv{s: newStub(t), work: work, root: filepath.Join(homeDir, "kriya-jobs"), exe: exe, env: env}
 	join := exec.Command(exe, "join", "--url", e.s.srv.URL, "--code", "E2E1-E2E1-E2E1", "--name", "e2e", "--root", e.root, "--claude", fake, "--no-start")
 	join.Env = env
