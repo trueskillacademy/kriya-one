@@ -15,7 +15,7 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `accepts` | 2.0.0 | MIT |
 | `ajv` | 8.20.0 | MIT |
 | `ajv-formats` | 3.0.1 | MIT |
-| `body-parser` | 2.3.0 | MIT |
+| `body-parser` | 2.4.0 | MIT |
 | `bytes` | 3.1.2 | MIT |
 | `call-bind-apply-helpers` | 1.0.2 | MIT |
 | `call-bound` | 1.0.4 | MIT |
@@ -26,7 +26,7 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `cookie` | 0.7.2 | MIT |
 | `cookie-signature` | 1.2.2 | MIT |
 | `cors` | 2.8.6 | MIT |
-| `cross-spawn` | 7.0.6 | MIT |
+| `cross-spawn` | 7.1.2 | MIT |
 | `debug` | 4.4.3 | MIT |
 | `depd` | 2.0.0 | MIT |
 | `dunder-proto` | 1.0.1 | MIT |
@@ -42,7 +42,7 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `express` | 5.3.0 | MIT |
 | `express-rate-limit` | 8.7.1 | MIT |
 | `fast-deep-equal` | 3.1.3 | MIT |
-| `fast-uri` | 3.1.8 | BSD-3-Clause |
+| `fast-uri` | 3.1.9 | BSD-3-Clause |
 | `finalhandler` | 2.1.1 | MIT |
 | `forwarded` | 0.2.0 | MIT |
 | `fresh` | 2.0.0 | MIT |
@@ -52,8 +52,8 @@ Regenerate the npm table after a dependency change: `npm ls --omit=dev --all --p
 | `gopd` | 1.2.0 | MIT |
 | `hasown` | 2.0.4 | MIT |
 | `has-symbols` | 1.1.0 | MIT |
-| `hono` | 4.13.13 | MIT |
-| `@hono/node-server` | 2.1.5 | MIT |
+| `hono` | 4.13.23 | MIT |
+| `@hono/node-server` | 2.1.11 | MIT |
 | `http-errors` | 2.0.1 | MIT |
 | `iconv-lite` | 0.7.3 | MIT |
 | `inherits` | 2.0.4 | ISC |
@@ -117,7 +117,7 @@ its own `LICENSE` (Apache-2.0). Bundled: the MCP SDK, Puppeteer (`puppeteer-core
 Chrome DevTools frontend code (`devtools-frontend`, `@paulirish/trace_engine`), Lighthouse and its parts, zod, yargs,
 ws and others: Apache-2.0, MIT, ISC, BSD-3-Clause, BSD-2-Clause, 0BSD, and **axe-core 4.14.0 under MPL-2.0**
 (file-level copyleft; shipped unmodified inside the Lighthouse bundle; its source: https://github.com/dequelabs/axe-core
-at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs only when the user turns Web DevTools on. Dev-only: `typescript` (Apache-2.0), `@types/node` (MIT).
+at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs only when the user turns Web DevTools on. Dev-only, not installed by `npm ci --omit=dev`: `typescript` (Apache-2.0), `@types/node` (MIT), `undici-types` (MIT), `fast-check` (MIT), `pure-rand` (MIT). The macOS packager leaves out `typescript` and `@types`; an `.app` built from a checkout with dev dependencies installed also carries `undici-types`, `fast-check` and `pure-rand` (MIT, their licences inside).
 
 ## Bundled in this repository
 
@@ -134,7 +134,7 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/vendor/voice/kokorolibs.js` | kokoro-js 1.2.1, with a stub in place of its `phonemizer` package: **eSpeak NG is not included** | Apache-2.0. Loaded only when the Kokoro voice is chosen. |
 | `web/vendor/voice/supertonic-helper.js` | Supertone's web helper for Supertonic | MIT |
 | `web/vendor/voice/kitten-g2p-en.tsv` | English word → IPA table merged from misaki (`us_gold`, `us_silver`) and CMUdict | Apache-2.0 (misaki), BSD-2-Clause (CMUdict) |
-| `web/vendor/voice/LICENSES.txt` | the full licence texts of the packages above | – |
+| `web/vendor/voice/LICENSES.txt` | the full licence texts of Transformers.js and kokoro-js (ONNX Runtime Web's MIT text is under "Full texts" below; the Supertonic helper is MIT and CMUdict BSD-2-Clause, their notices in their upstream repositories) | – |
 | `web/vendor/zonos3/` | Zyphra ZONOS3-Mini web engine | MIT (its `LICENSE` beside it) |
 | `host/assets/u2-0.4.1-loopback.jar` | openatx android-uiautomator-server 0.4.1, patched (`host/u2/`) | MIT (`host/u2/LICENSE`) |
 | `host/assets/scrcpy-server-v5.0.1`, `tools/android-device/vendor/scrcpy-server-v5.0.1` | scrcpy server v5.0.1 (Genymobile) | Apache-2.0 |
@@ -153,8 +153,8 @@ library and runtime compiled into both: BSD-3-Clause. Check after a change: `go 
 
 | Component | How | Licence / terms |
 |---|---|---|
-| Node.js 24 | `deploy/one/kriya-native.sh` / `kriya-native.ps1`: the official build from nodejs.org, SHA-256 checked against its `SHASUMS256.txt`, into `~/Kriya/engine/node`, only when this computer has no Node.js 24; the macOS `.app` and the Windows setup bundle the same build (`scripts/package-macos-native.sh`, `scripts/package-windows-native.ps1`) | MIT and others (its `LICENSE`, kept beside it) |
-| Electron 45.7.0 (https://github.com/electron/electron), the desktop shell's runtime | not in the repository or downloaded by Kriya One at run time: the macOS `.app` and the Windows setup bundle the official prebuilt release from GitHub, pinned and SHA-256 checked (`scripts/package-macos-native.sh`, `scripts/package-windows-native.ps1`), running Kriya's own `desktop/` shell (Apache-2.0) | MIT (Copyright (c) Electron contributors, Copyright (c) 2013-2020 GitHub Inc.; its `LICENSE` ships with the app); it embeds Chromium and Node.js, whose licences are listed in its `LICENSES.chromium.html`, which ships with the app too |
+| Node.js 24 | `deploy/one/kriya-native.sh` / `kriya-native.ps1`: the official build from nodejs.org, SHA-256 checked against its `SHASUMS256.txt`, into `~/Kriya/engine/node`, only when this computer has no Node.js 24; the macOS `.app` bundles the pinned Node.js 24 build and the Windows setup the Node.js 24 release on its build machine (`scripts/package-macos-native.sh`, `scripts/package-windows-native.ps1`) | MIT; its parts under their own permissive licences (V8 BSD-3-Clause, OpenSSL Apache-2.0, ICU Unicode-3.0, libuv MIT, zlib Zlib, …); the npm CLI bundled with it under the Artistic License 2.0 (one of npm's dependencies, `spdx-exceptions`, is CC-BY-3.0 data). All texts are in Node's `LICENSE` (kept beside it) and in npm's folder. The GPL text in Node's `LICENSE` covers only ICU's Autoconf build scripts, which are not part of the runtime |
+| Electron 45.7.0 (https://github.com/electron/electron), the desktop shell's runtime | not in the repository or downloaded by Kriya One at run time: the macOS `.app` and the Windows setup bundle the official prebuilt release from GitHub, pinned and SHA-256 checked (`scripts/package-macos-native.sh`, `scripts/package-windows-native.ps1`), running Kriya's own `desktop/` shell (Apache-2.0) | MIT (Copyright (c) Electron contributors, Copyright (c) 2013-2020 GitHub Inc.; its `LICENSE` ships with the app); it embeds Chromium and Node.js, whose licences are listed in its `LICENSES.chromium.html`, which ships with the app too. Most of Chromium is permissive (Apache-2.0, BSD, MIT, ISC, Unicode, Zlib…); its weak-copyleft parts, shipped unmodified in Electron's prebuilt binaries: FFmpeg (**LGPL-2.1-or-later**, a separate, replaceable shared library: `ffmpeg.dll` on Windows, `libffmpeg.dylib` in the `.app`'s Electron Framework), Blink's WebKit-derived code (LGPL-2.0 / LGPL-2.1), hunspell (MPL-1.1 / GPL-2.0 / LGPL-2.1), Eigen, symphonia, axe-core and Mozilla's NSPR and Windows-certificate code (MPL-2.0), Apple's CF / xnu / configd headers (APSL-2.0) and WTL (Ms-PL); JSZip (MIT or GPL-3.0) and EasyList (GPL-3.0 or CC-BY-SA-3.0) are dual-licensed. Their source: the Chromium release Electron 45.7.0 is built from (https://github.com/electron/electron/blob/v45.7.0/DEPS, https://source.chromium.org/chromium) and FFmpeg's at https://chromium.googlesource.com/chromium/third_party/ffmpeg |
 | code-server (coder/code-server: VS Code in the browser), when present at `KRIYA_CODE_SERVER_DIR` | not downloaded by Kriya One; without it, VS Code is the desktop VS Code already on this computer | MIT (code-server, Coder Technologies; Code - OSS, Microsoft). Kriya's built-in extension `kriya-control` (`tools/vscode/kriya-control/`) is Kriya's own code, Apache-2.0 |
 | gortex (https://github.com/zzet/gortex) | downloaded at run time only when the user turns it on, pinned and checksum-verified | Apache-2.0 |
 
@@ -173,6 +173,8 @@ Edge, Xvfb and PulseAudio.
 | OpenCode, Pi, Qwen Code | only when the user presses Download (Settings → Engines → Open source): npm, pinned, into `~/Kriya/cli` | MIT, MIT, Apache-2.0 |
 
 ## Full texts of licences that need a copy
+
+**ONNX Runtime Web** (`web/vendor/voice/`): MIT License, Copyright (c) Microsoft Corporation; the MIT permission notice as quoted for the QR Code Generator below.
 
 **QR Code Generator for JavaScript** (`web/qrcode.mjs`): Copyright (c) 2009 Kazuhiko Arase. Licensed under the MIT
 license:

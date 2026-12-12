@@ -12,7 +12,7 @@ import { tmpDir } from './harness.ts';
 //
 // This test uses NO mocked plan: the real engineGuard → resolveNativeGuardPlan with the real blocked-path list for a
 // real agent home, then runs the probe through the real kriya-native-shell --plan --exec. Only the OS sandbox binary is
-// replaced when the host can't run it (spark-master: bwrap blocked by AppArmor's userns restriction): the stand-in
+// replaced when the host can't run it (Ubuntu 24.04 without Kriya's profile: bwrap blocked by AppArmor's userns restriction): the stand-in
 // honours --chdir and execs the command, so what is checked is Kriya's plan, not the kernel. On a Mac it is the real
 // Seatbelt; on a Linux host where bwrap works, the real bwrap.
 

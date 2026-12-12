@@ -1,7 +1,7 @@
 // NAT-LNX1 · Ubuntu 24.04+ blocks Kriya's Linux sandbox (kernel.apparmor_restrict_unprivileged_userns=1).
 // Detection (the sysctl, an AppArmor profile that allows Kriya's bwrap, the real bwrap probe), the narrow profile
 // Kriya installs for its own root-owned bwrap copy, and kriya-native.sh sandbox-enable / sandbox-disable /
-// sandbox-setup (the install's one-time offer). Error texts are the REAL ones captured on spark-master
+// sandbox-setup (the install's one-time offer). Error texts are the REAL ones captured on an Ubuntu 24.04.5 machine
 // (Ubuntu 24.04.5, bubblewrap 0.9.0-1ubuntu0.1, sysctl = 1, no profile):
 //   bwrap --ro-bind / / true                 → "bwrap: setting up uid map: Permission denied"
 //   bwrap --unshare-net --ro-bind / / true   → "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted"
@@ -34,7 +34,7 @@ function sandboxRoot(name: string, opts: { sysctl?: string | null; profiles?: Re
   return r;
 }
 
-/** A fake bwrap that fails exactly like spark-master's (or succeeds once `<root>/fixed` exists). */
+/** A fake bwrap that fails exactly like that machine's (or succeeds once `<root>/fixed` exists). */
 function fakeBwrap(name: string, error = REAL_UID_MAP): { bin: string; fixed: string } {
   const dir = path.join(ROOT, name);
   fs.mkdirSync(dir, { recursive: true });
@@ -64,7 +64,7 @@ describe('NAT-LNX1 detection', () => {
     assert.equal(ls.readUsernsRestriction({ KRIYA_SANDBOX_ROOT: sandboxRoot('sysnone', { sysctl: null }) }), null);
   });
 
-  test('the real bwrap errors from spark-master read as a user-namespace denial; other failures do not', () => {
+  test('the real bwrap errors from Ubuntu 24.04 read as a user-namespace denial; other failures do not', () => {
     assert.equal(ls.isUsernsDenied(REAL_UID_MAP), true);
     assert.equal(ls.isUsernsDenied(REAL_RTM_NEWADDR), true);
     assert.equal(ls.isUsernsDenied('bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.'), true);
@@ -162,7 +162,7 @@ describe('NAT-LNX1 the AppArmor profile', () => {
 });
 
 describe('NAT-LNX1 the Linux guard reports it (fail closed, the exact step)', () => {
-  test('sysctl 1 + no profile + spark-master’s bwrap error → unavailable, the sandbox-enable step, never unguarded', { skip: process.platform !== 'linux' && 'Linux only' }, () => {
+  test('sysctl 1 + no profile + Ubuntu 24.04’s bwrap error → unavailable, the sandbox-enable step, never unguarded', { skip: process.platform !== 'linux' && 'Linux only' }, () => {
     const r = sandboxRoot('guard', { sysctl: '1\n' });
     const fb = fakeBwrap('guard-bin');
     const env = { ...process.env, KRIYA_SANDBOX_ROOT: r, KRIYA_NATIVE_BWRAP: fb.bin, KRIYA_NATIVE_GUARD: '' };

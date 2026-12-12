@@ -1,6 +1,6 @@
 # Model licences
 
-No model weights are stored in this repository or built into the Kriya One image. The in-browser voice models are
+No model weights are stored in this repository or shipped in the Kriya One app or installers. The in-browser voice models are
 downloaded **at run time**, the first time the user picks them, from Hugging Face at pinned revisions
 (`REVISIONS` in `server/voicemodels.ts`), through Kriya One's own mirror (`server/voicemodels.ts`, kept in the
 assistant's data folder). Each model keeps its own licence; the panel shows it next to the model (Settings → Voice).

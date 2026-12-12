@@ -431,7 +431,7 @@ describe('S7 · Windows kriya-win-guard: AppContainer for shells, fail closed, h
 });
 
 function goBin(): string | null {
-  for (const c of [process.env.KRIYA_GO_BIN, '/usr/local/go/bin/go', path.join(os.homedir(), 'go', 'bin', 'go'), '/home/abhishek/working_projects/myprojects/kriya-worktrees/.sa-tools/go/bin/go', '/home/abhishek/.local/opt/kriya-security/go/bin/go']) {
+  for (const c of [process.env.KRIYA_GO_BIN, '/usr/local/go/bin/go', path.join(os.homedir(), 'go', 'bin', 'go'), path.join(os.homedir(), '.local', 'opt', 'kriya-security', 'go', 'bin', 'go')]) {
     if (c && fs.existsSync(c)) return c;
   }
   const r = spawnSync('go', ['version'], { encoding: 'utf8' });

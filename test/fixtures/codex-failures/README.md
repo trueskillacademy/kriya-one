@@ -1,6 +1,6 @@
 # Codex failure fixtures (NAT-CDX1)
 
-- `network.turn.err`, `network.turn.jsonl`: **real** output of codex-cli 0.154.0 on spark-master (linux/arm64) with
+- `network.turn.err`, `network.turn.jsonl`: **real** output of codex-cli 0.154.0 on a Linux arm64 test machine with
   `HTTPS_PROXY=http://127.0.0.1:9` (nothing listens there), i.e. a Codex that can't reach its servers. Unchanged
   lines (the first 12 of the run); codex keeps "waiting for network" until the turn is stopped.
 - `auth401.turn.jsonl` (+ empty `.err`): **real** output with a fake API key (`sk-fake-not-real`): the server answers

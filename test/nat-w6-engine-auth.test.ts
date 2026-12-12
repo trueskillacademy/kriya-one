@@ -18,7 +18,7 @@ import { tmpDir } from './harness.ts';
 // 'login'" and lists its store as LegacyGeneric:target=gemini:antigravity (shared/host-jobs/nat-sim-vs-real-gaps §2
 // Example 5); the founder's Mac runs agy 1.5.28 while Settings showed the pin 1.5.16 (mac-engine-switch-test REPORT,
 // "Harness versions"); `codex login status` → "Logged in using ChatGPT" exit 0 (mac-engine-switch-test
-// codex-diagnosis.md §2) and, on spark-master's real codex-cli 0.154.0 with an empty CODEX_HOME, a "WARNING: proceeding…"
+// codex-diagnosis.md §2) and, on a Linux test machine's real codex-cli 0.154.0 with an empty CODEX_HOME, a "WARNING: proceeding…"
 // line then "Not logged in", exit 1.
 
 const ROOT = tmpDir('upa-nat-w6-auth-');

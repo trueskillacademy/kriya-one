@@ -8,7 +8,7 @@ import { freePort, tmpDir } from './harness.ts';
 
 // Regression for SETUP-VOICE-URL1:
 // 1. In /setup Voice step (browser or off mode), hidden input[name="tts-url"] / input[name="asr-url"]
-//    (e.g. autofilled by a password manager with an email/username like "abhishek@example.com")
+//    (e.g. autofilled by a password manager with an email/username like "user@example.com")
 //    must be disabled and must NEVER silently block "Save and continue" with
 //    "An invalid form control with name='tts-url' is not focusable."
 // 2. In "Voice servers" mode, a visible invalid URL must show a clear visible .msg.err error
@@ -141,8 +141,8 @@ test('hidden/autofilled tts-url and asr-url do not block Save and continue in br
     // Switch to "servers" mode, fill invalid non-URL autofill values, then switch back to "browser" mode.
     await page.check('input[name="voice-mode"][value="servers"]');
     await page.waitForSelector('input[name="tts-url"]:enabled');
-    await page.fill('input[name="tts-url"]', 'abhishek@example.com');
-    await page.fill('input[name="asr-url"]', 'abhishek@example.com');
+    await page.fill('input[name="tts-url"]', 'user@example.com');
+    await page.fill('input[name="asr-url"]', 'user@example.com');
 
     // Switch back to browser mode (hides [data-voice-servers] panel).
     await page.check('input[name="voice-mode"][value="browser"]');
@@ -150,14 +150,14 @@ test('hidden/autofilled tts-url and asr-url do not block Save and continue in br
       const ttsUrl = document.querySelector('input[name="tts-url"]') as HTMLInputElement;
       const asrUrl = document.querySelector('input[name="asr-url"]') as HTMLInputElement;
       // Also simulate a password manager writing directly to the hidden inputs.
-      ttsUrl.value = 'abhishek@example.com';
-      asrUrl.value = 'abhishek@example.com';
+      ttsUrl.value = 'user@example.com';
+      asrUrl.value = 'user@example.com';
       return { ttsDisabled: ttsUrl.disabled, asrDisabled: asrUrl.disabled, ttsVal: ttsUrl.value, asrVal: asrUrl.value };
     });
     assert.equal(afterHide.ttsDisabled, true, 'tts-url re-disabled when hidden');
     assert.equal(afterHide.asrDisabled, true, 'asr-url re-disabled when hidden');
-    assert.equal(afterHide.ttsVal, 'abhishek@example.com');
-    assert.equal(afterHide.asrVal, 'abhishek@example.com');
+    assert.equal(afterHide.ttsVal, 'user@example.com');
+    assert.equal(afterHide.asrVal, 'user@example.com');
 
     // Click Save and continue: must submit POST /api/one/voice and advance cleanly to voice warm-up card.
     const [res] = await Promise.all([
@@ -195,7 +195,7 @@ test('visible invalid URL in Voice servers mode shows a clear .msg.err error and
     // Choose "Voice servers" and enter an invalid non-URL in tts-url.
     await page.check('input[name="voice-mode"][value="servers"]');
     await page.waitForSelector('input[name="tts-url"]:enabled');
-    await page.fill('input[name="tts-url"]', 'abhishek@example.com');
+    await page.fill('input[name="tts-url"]', 'user@example.com');
     await page.fill('input[name="asr-url"]', '');
 
     await page.click('button:has-text("Save and continue")');

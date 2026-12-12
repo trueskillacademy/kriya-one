@@ -1,7 +1,7 @@
 # NAT-FV1: the 4-layer formal verification pyramid in Kriya One
 
 Branch `ws/nat-fv1-formal-verify` (off `ws/native-only-ga` @ `285c5ff`), code commit `3690b89`, checked on
-spark-master (linux/arm64). Not pushed.
+a Linux arm64 build machine. Not pushed.
 
 ## The result
 
@@ -52,7 +52,7 @@ shrunk 1-step counterexample where it applies.
   `KRIYA_RELEASE_REQUIRE_PROOFS=1` makes missing tools fatal.
 - Specs: see `specs/README.md`. Seeds for replay: `KRIYA_MBT_SEED`, `KRIYA_CHAOS_SEED`.
 
-## Verification (sequential, on HEAD `3690b89`, spark-master)
+## Verification (sequential, on HEAD `3690b89`, Linux arm64)
 
 ```
 npm run lint                     exit 0. lint-js 405/405, lint-kit, lint-imports, lint-sh 22 scripts OK (shellcheck in Docker),

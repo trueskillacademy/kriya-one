@@ -279,7 +279,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
   });
 
   test('exposes ONLY safe thin-client IPCs to active remote server (NEVER pickFolder or restartBackend)', async () => {
-    const { exposed, invoked } = runPreload('https://spark-master.ts.net:18814/', { role: 'remote', serverName: 'DGX Spark' });
+    const { exposed, invoked } = runPreload('https://server-main.example.ts.net:18814/', { role: 'remote', serverName: 'DGX Spark' });
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed to configured remote origin');
     assert.ok(Object.isFrozen(api));
@@ -330,20 +330,20 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
   });
 
   test('remote origin classification & permissions: active remote origin + canvas (+100); OAuth stays external; mic granted only to panel', () => {
-    const remote = lib.remoteTarget('https://spark-master.ts.net:18814/some/path?x=1');
+    const remote = lib.remoteTarget('https://server-main.example.ts.net:18814/some/path?x=1');
     assert.deepEqual(remote, {
       mode: 'remote',
-      url: 'https://spark-master.ts.net:18814',
-      origin: 'https://spark-master.ts.net:18814',
-      base: 'https://spark-master.ts.net:18814/',
-      canvasOrigin: 'https://spark-master.ts.net:18914',
+      url: 'https://server-main.example.ts.net:18814',
+      origin: 'https://server-main.example.ts.net:18814',
+      base: 'https://server-main.example.ts.net:18814/',
+      canvasOrigin: 'https://server-main.example.ts.net:18914',
     });
     // Panel & canvas stay in app
-    assert.equal(lib.classifyUrl('https://spark-master.ts.net:18814/login', remote), 'app');
-    assert.equal(lib.classifyUrl('https://spark-master.ts.net:18914/canvas/page.html', remote), 'app');
+    assert.equal(lib.classifyUrl('https://server-main.example.ts.net:18814/login', remote), 'app');
+    assert.equal(lib.classifyUrl('https://server-main.example.ts.net:18914/canvas/page.html', remote), 'app');
     // Protocol downgrade, wrong port, loopback, OAuth all open in OS browser
-    assert.equal(lib.classifyUrl('http://spark-master.ts.net:18814/', remote), 'external');
-    assert.equal(lib.classifyUrl('https://spark-master.ts.net:9999/', remote), 'external');
+    assert.equal(lib.classifyUrl('http://server-main.example.ts.net:18814/', remote), 'external');
+    assert.equal(lib.classifyUrl('https://server-main.example.ts.net:9999/', remote), 'external');
     assert.equal(lib.classifyUrl('http://127.0.0.1:8810/', remote), 'external');
     assert.equal(lib.classifyUrl('https://accounts.google.com/o/oauth2/auth', remote), 'external');
     assert.equal(lib.classifyUrl('https://github.com/login', remote), 'external');
@@ -359,15 +359,15 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
 
     // Permissions: granted to remote panel origin (mic/voice works!), NEVER to canvas (+100), web, or picker
     for (const p of ['media', 'audioCapture', 'clipboard-read', 'notifications']) {
-      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18814/', remote), true, p);
-      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18914/', remote), false, `${p} on remote canvas`);
+      assert.equal(lib.permissionAllowed(p, 'https://server-main.example.ts.net:18814/', remote), true, p);
+      assert.equal(lib.permissionAllowed(p, 'https://server-main.example.ts.net:18914/', remote), false, `${p} on remote canvas`);
       assert.equal(lib.permissionAllowed(p, 'https://evil.example/', remote), false, `${p} on web`);
-      assert.equal(lib.permissionAllowed(p, 'https://spark-master.ts.net:18814/', { mode: 'picker' }), false, `${p} in picker`);
+      assert.equal(lib.permissionAllowed(p, 'https://server-main.example.ts.net:18814/', { mode: 'picker' }), false, `${p} in picker`);
     }
-    assert.equal(lib.permissionAllowed('geolocation', 'https://spark-master.ts.net:18814/', remote), false);
+    assert.equal(lib.permissionAllowed('geolocation', 'https://server-main.example.ts.net:18814/', remote), false);
 
     // isLocalKriyaOrigin is strictly false in remote & picker modes
-    assert.equal(lib.isLocalKriyaOrigin('https://spark-master.ts.net:18814/', remote), false);
+    assert.equal(lib.isLocalKriyaOrigin('https://server-main.example.ts.net:18814/', remote), false);
     assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', remote), false);
     assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', { mode: 'picker' }), false);
     assert.equal(lib.isLocalKriyaOrigin('http://127.0.0.1:8810/', PORTS), true);
@@ -406,7 +406,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
     // Upsert remote servers and persist atomically
     const r1 = lib.upsertServer({ servers: [] }, { url: 'http://192.168.1.4:8810/', name: 'Office Mini', now: '2026-12-10T10:00:00Z' });
     assert.equal(r1.ok, true);
-    const r2 = lib.upsertServer(r1.config, { url: 'https://spark-master.ts.net:18814', name: 'DGX Spark', now: '2026-12-11T10:00:00Z' });
+    const r2 = lib.upsertServer(r1.config, { url: 'https://server-main.example.ts.net:18814', name: 'DGX Spark', now: '2026-12-11T10:00:00Z' });
     assert.equal(r2.ok, true);
     lib.saveShellConfig(inst.shellConfigFile, r2.config);
 
@@ -421,7 +421,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
     const fromCfg = lib.resolveStartupMode({ env: {}, inst });
     assert.equal(fromCfg.action, 'remote');
     assert.equal(fromCfg.source, 'config');
-    assert.equal(fromCfg.server.url, 'https://spark-master.ts.net:18814');
+    assert.equal(fromCfg.server.url, 'https://server-main.example.ts.net:18814');
 
     // Env overrides: KRIYA_DESKTOP_MODE=local / remote / picker & KRIYA_REMOTE_URL
     assert.equal(lib.resolveStartupMode({ env: { KRIYA_DESKTOP_MODE: 'local' }, inst }).action, 'local');
@@ -516,10 +516,10 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
     );
     assert.deepEqual(lib.quitPlan('local'), { stopBackend: true, confirm: true });
 
-    const remoteMenu = lib.buildTrayTemplate({ mode: 'remote', serverName: 'spark-master', handlers: {} });
+    const remoteMenu = lib.buildTrayTemplate({ mode: 'remote', serverName: 'server-main', handlers: {} });
     assert.deepEqual(
       remoteMenu.map((i: any) => i.label || i.type),
-      ['Connected: spark-master', 'Open Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya'],
+      ['Connected: server-main', 'Open Kriya', 'Switch server / mode…', 'separator', 'Quit Kriya'],
     );
     assert.equal(remoteMenu[0].enabled, false);
     assert.deepEqual(lib.quitPlan('remote'), { stopBackend: false, confirm: false });

@@ -233,7 +233,7 @@ function main() {
     generatedAt: new Date().toISOString(),
     commit: git('rev-parse', 'HEAD') || null,
     dirty: git('status', '--porcelain', '--untracked-files=no', '--', 'specs', 'server', 'web', 'deploy') !== '',
-    host: `${os.hostname()} ${process.platform}/${process.arch}`,
+    host: `${process.platform}/${process.arch}`, // never the machine name: this report is committed to the public repo
     tools: toolInfo,
     method: { simulation: { samples: opt.samples, maxSteps: 12, seed: 1 }, ...(opt.quick ? {} : { apalache: { bound: opt.bound } }) },
     summary: {

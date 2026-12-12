@@ -1,6 +1,6 @@
 // NAT-LNX1 · the one-time sandbox step in the native setup and in Settings → Security & logins → Protection, on a
-// real Kriya One server (KRIYA_RUNTIME=native) whose Linux guard sees what spark-master sees: the AppArmor userns
-// switch on (a KRIYA_SANDBOX_ROOT sysctl file holding 1), no profile, and a bwrap that fails with spark-master's real
+// real Kriya One server (KRIYA_RUNTIME=native) whose Linux guard sees what an Ubuntu 24.04 machine sees: the AppArmor userns
+// switch on (a KRIYA_SANDBOX_ROOT sysctl file holding 1), no profile, and a bwrap that fails with that machine's real
 // error ("bwrap: setting up uid map: Permission denied") until the test "runs the fix" (a flag file). Check again
 // re-probes; the guard is never bypassed. Light, dark and phone width; screenshots to NAT_LNX1_SHOTS when set.
 import assert from 'node:assert/strict';

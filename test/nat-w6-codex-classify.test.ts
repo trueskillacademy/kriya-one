@@ -11,7 +11,7 @@ import { limitHit } from '../server/limits.ts';
 // error sending request for url (https://auth.openai.com/oauth/token)". Now: network/TLS/DNS → "Codex can't reach its
 // servers (network/TLS)", a sign-in the server refused → not signed in, plan/quota → its plan. Only exports that
 // existed before the fix are imported here, so on the old code these tests fail on what they assert.
-// Fixtures: test/fixtures/codex-failures (README there): the Mac's real files, and real codex-cli runs on spark-master.
+// Fixtures: test/fixtures/codex-failures (README there): the Mac's real files, and real codex-cli runs on a Linux arm64 test machine.
 
 const FX = path.join(import.meta.dirname, 'fixtures', 'codex-failures');
 const read = (n: string) => fs.readFileSync(path.join(FX, n), 'utf8');
