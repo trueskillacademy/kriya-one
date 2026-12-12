@@ -10,7 +10,8 @@ import { clip, commandWords, consoleBlock, consoleBody, diffBody, fmtDur, retryA
 // worker's tools) and .gemini/GEMINI.md (the worker rules: a global rule file, never in the project folder). Every
 // other entry of the real home is a symlink to it, and so is every entry of the real ~/.gemini but config and the
 // rule files: the sign-in (keyring or agy's own file storage), the conversations `--conversation <id>` resumes,
-// settings.json, and what the agent's own shell commands need (~/.ssh, ~/.gitconfig, ~/.npm-global …).
+// settings.json, and what the agent's own shell commands need (~/.ssh, ~/.gitconfig, ~/.npm-global …). On Windows
+// none of that is a link (NAT-WIN4: the guarded agy can't cross a junction): agy.ts prepareAgyHome copies the sign-in.
 //
 // NAT-AGY2 · One credential store for every agy Kriya runs. agy keeps its Google sign-in in the OS keyring (the macOS
 // login Keychain, the Secret Service on Linux) and falls back to a file, ~/.gemini/antigravity-cli/<…>-oauth-token. An

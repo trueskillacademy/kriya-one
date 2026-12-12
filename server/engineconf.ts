@@ -12,13 +12,21 @@ import { sessionHome } from './agyproto.ts';
 // Commands the engine runs are jailed and never see these folders at all (the jail hides ~/.codex, ~/.gemini and
 // Kriya's state).
 
-const mine = (p: string) => {
+/**
+ * Is this folder the server's? NAT-WIN4: Windows has no uids (getuid is undefined, stat's uid 0) and no separate
+ * session user: everything there is the server's. Without that, every Windows agy turn moved its session HOME aside
+ * (oldwindows server.log: "agy master: its session home from before 0.4.14 was moved aside (JAIL2)" on a fresh
+ * install), which, now that the HOME holds agy's conversations (agy.ts prepareAgyHome), would lose each one.
+ */
+export const ownedByServer = (p: string, getuid: (() => number) | undefined = process.getuid) => {
   try {
-    return fs.statSync(p).uid === process.getuid?.();
+    const st = fs.statSync(p);
+    return getuid ? st.uid === getuid() : true;
   } catch {
     return false;
   }
 };
+const mine = (p: string) => ownedByServer(p);
 
 /** Make (if needed) a session's engine config folder and make it sticky, 1775, when it is this server's. */
 export function lockConfigDir(dir: string): void {

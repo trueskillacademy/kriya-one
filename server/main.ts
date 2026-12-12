@@ -14,7 +14,10 @@ import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer 
 import * as health from './health.ts';
 import { acquireInstanceLock, EXIT_ADDR_IN_USE, EXIT_ALREADY_RUNNING, EXIT_RESTART } from './instancelock.ts';
 import * as logRotate from './logrotate.ts';
-import { guardSelfCheck } from './guardinvariant.ts';
+import { prepareAgyHome } from './agy.ts';
+import { sessionHome } from './agyproto.ts';
+import { guardSelfCheck, homeLinkSelfCheck } from './guardinvariant.ts';
+import { syncPlugin } from './skills.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
@@ -170,6 +173,19 @@ server.listen(config.port, config.host, () => {
         guardSelfCheck();
       } catch (e) {
         console.error(`!!! native guard self-check could not run: ${(e as Error).message}`);
+      }
+      // NAT-WIN4 (Windows): the session HOMEs and skills folders hold no junction or symlink the guarded engines
+      // can't cross ("untrusted mount point"): the agy probe's HOME and the skills made as a start makes them first.
+      try {
+        homeLinkSelfCheck({
+          prepare: () => {
+            prepareAgyHome(config.agyHome, sessionHome(paths.session('.agy-probe')));
+            syncPlugin();
+          },
+          log: (l) => (l.startsWith('!!!') ? console.error(l) : console.log(l)),
+        });
+      } catch (e) {
+        console.error(`!!! native guard home check could not run: ${(e as Error).message}`);
       }
     }
     startMaster();

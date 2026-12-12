@@ -12,6 +12,7 @@ import { engineGuard } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { harnessEnv, runtime } from './ossengines.ts';
 import { lockConfigDir } from './engineconf.ts';
+import { placeSignInFile, syncFileBack } from './nolinks.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
 import { hasSession, killSession, newSession } from './tmux.ts';
@@ -160,13 +161,9 @@ export class CodexSession {
               atomicWrite(file('turn.exit'), `${EXIT_SIGNED_OUT}\n`);
             } else {
               fs.mkdirSync(this.home, { recursive: true });
-              try {
-                fs.rmSync(authDst, { force: true });
-                fs.symlinkSync(authSrc, authDst);
-              } catch {
-                // Non-admin Windows: copy auth.json into CODEX_HOME and sync back on exit.
-                fs.copyFileSync(authSrc, authDst);
-              }
+              // Linked (macOS, Linux); NAT-WIN4: copied on Windows, where the guarded Codex can't cross a link, and
+              // synced back on exit.
+              placeSignInFile(authSrc, authDst);
               await host.startDirect(this.tmuxName, {
                 wrap: guard.wrapArgv,
                 file: config.codexBin,
@@ -180,11 +177,9 @@ export class CodexSession {
                 missingExitCode: EXIT_NO_CODEX,
                 missingMessage: `Codex CLI not found: ${config.codexBin}`,
                 onExit: () => {
+                  // A refreshed copy goes back; never after a sign-out meanwhile (nolinks.ts syncFileBack).
                   try {
-                    const st = fs.lstatSync(authDst);
-                    if (st.isFile() && !st.isSymbolicLink() && st.size > 0) {
-                      fs.copyFileSync(authDst, authSrc);
-                    }
+                    syncFileBack(authDst, authSrc);
                   } catch {}
                 },
               });

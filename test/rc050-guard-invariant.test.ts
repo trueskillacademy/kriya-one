@@ -82,3 +82,59 @@ test('the startup self-check runs the same invariant on this machine’s layout 
   assert.deepEqual(r, [], lines.join('\n'));
   assert.deepEqual(lines, []);
 });
+
+// NAT-WIN4 · the second half of the invariant on Windows: what a plan grants must also be reachable. oldwindows
+// (0.5.0+ba9d6d0, self-check ok) still failed every Antigravity turn: the session HOME the agy engine plan grants
+// (state\sessions\master\agy) held NTFS junctions to the real profile, and agy under kriya-win-guard may not cross them
+// ("The path cannot be traversed because it contains an untrusted mount point", ERROR_UNTRUSTED_MOUNT_POINT). So on
+// win32 every engine × {master, worker, probe} session HOME that the engine plan grants is built here the Windows way
+// (platform injected, an fs that refuses to make any link) and must contain no junction or symlink; so must the
+// skills folders Claude Code (--plugin-dir) and Codex (.agents/skills) read.
+test('NAT-WIN4 invariant on win32: no granted session HOME (or skills folder) holds a junction or symlink the engine must cross', async () => {
+  const { prepareAgyHome } = await import('../server/agy.ts');
+  const { findLinks, placeSignInFile } = await import('../server/nolinks.ts');
+  const { linkSkills } = await import('../server/skills.ts');
+  const made: string[] = [];
+  const noLinkFs = new Proxy(fs, {
+    get: (t, k: string) => (k === 'symlinkSync' || k === 'linkSync' ? (...a: unknown[]) => void made.push(`${k} ${a.join(' ')}`) : (t as unknown as Record<string, unknown>)[k]),
+  }) as typeof fs;
+  // The user's real profile, as on oldwindows: agy's file sign-in and identity, Codex's auth.json.
+  const real = path.join(tmp, 'real-profile');
+  fs.mkdirSync(path.join(real, '.gemini', 'antigravity-cli'), { recursive: true });
+  fs.writeFileSync(path.join(real, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), 't');
+  fs.writeFileSync(path.join(real, '.gemini', 'antigravity-cli', 'installation_id'), 'i');
+  fs.mkdirSync(path.join(real, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(real, '.codex', 'auth.json'), '{}');
+  fs.mkdirSync(path.join(real, 'Documents'), { recursive: true });
+  let homes = 0;
+  for (const engine of ['claude', 'codex', 'agy'] as const) {
+    for (const kind of ['master', 'worker', 'probe'] as const) {
+      // The Windows plan grants exactly these HOMEs (runtimeRw) …
+      const w = layoutContexts(engine, kind, WIN_AGENT, 'win32');
+      const { enginePlan } = sessionGuardPlans(w.ctx, WIN_ENV, { ...w.target, home: WIN_HOME });
+      for (const d of w.ctx.engineDirs ?? []) assert.ok(enginePlan!.runtimeRw.some((g) => g.toLowerCase() === d.toLowerCase()), `${engine} ${kind}: ${d} is granted`);
+      // … and the same layout, built here the Windows way, holds no link.
+      const p = layoutContexts(engine, kind, POSIX_AGENT, 'linux');
+      for (const home of p.ctx.engineDirs ?? []) {
+        if (engine === 'agy') prepareAgyHome(real, home, 'win32', noLinkFs);
+        if (engine === 'codex') {
+          fs.mkdirSync(home, { recursive: true });
+          placeSignInFile(path.join(real, '.codex', 'auth.json'), path.join(home, 'auth.json'), 'win32', noLinkFs);
+        }
+        assert.deepEqual(findLinks(home), [], `${engine} ${kind}: ${home}`);
+        homes++;
+      }
+    }
+  }
+  assert.equal(homes, 6, 'agy and codex × master, worker, probe');
+  // Claude Code's --plugin-dir and Codex's .agents/skills: copies of the skills on Windows.
+  const skill = path.join(POSIX_AGENT, 'skills', 'inv-skill');
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: inv-skill\ndescription: x\n---\n');
+  for (const d of [path.join(POSIX_AGENT, 'skills-plugin', 'skills'), path.join(POSIX_AGENT, 'master', '.agents', 'skills')]) {
+    fs.mkdirSync(d, { recursive: true });
+    linkSkills(d, ['inv-skill'], true);
+    assert.deepEqual(findLinks(d), [], d);
+  }
+  assert.deepEqual(made, [], 'nothing on the Windows path made a link');
+});

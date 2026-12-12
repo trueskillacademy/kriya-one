@@ -113,7 +113,7 @@ test('NAT-AGY2: the status probe runs agy as a session does: a session-style HOM
   assert.equal(p.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, 'true');
   // A session HOME made the session's way sees the very same token file through its link.
   const sessionHome = proto.sessionHome(paths.session('w-nat'));
-  agy.linkAgyHome(REAL_HOME, sessionHome);
+  agy.prepareAgyHome(REAL_HOME, sessionHome);
   const inProbe = fs.realpathSync(path.join(probeHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'));
   const inSession = fs.realpathSync(path.join(sessionHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'));
   assert.equal(inProbe, fs.realpathSync(TOKEN));

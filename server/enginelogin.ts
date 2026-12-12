@@ -9,6 +9,7 @@ import * as cli from './engineinstall.ts';
 import { CODEX_VERSION } from './codexproto.ts';
 import { config, paths, readSecretsFile } from './config.ts';
 import { engineGuard } from './engineguard.ts';
+import { placeSignInFile } from './nolinks.ts';
 import { scrubbedEnv } from './safeenv.ts';
 
 // Kriya One's engines (server/one.ts, "Choose your agent engine"): the sign-in of each harness the master can run on,
@@ -127,16 +128,8 @@ export function codexProbe(bin: string, args: string[], authDir = codexHome(), g
   fs.mkdirSync(cwd, { recursive: true });
   const home = path.join(dir, 'codex');
   fs.mkdirSync(home, { recursive: true });
-  const src = path.join(authDir, 'auth.json');
-  const dst = path.join(home, 'auth.json');
-  fs.rmSync(dst, { force: true });
-  if (fs.existsSync(src)) {
-    try {
-      fs.symlinkSync(src, dst);
-    } catch {
-      fs.copyFileSync(src, dst); // non-admin Windows, as a session does
-    }
-  }
+  // As a session places it (NAT-WIN4: a copy on Windows, where the guarded Codex can't cross a link).
+  placeSignInFile(path.join(authDir, 'auth.json'), path.join(home, 'auth.json'));
   const env = { CODEX_HOME: home };
   try {
     const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
@@ -384,7 +377,11 @@ const asSession = async (args: string[], timeoutMs: number): Promise<{ code: num
   fs.mkdirSync(paths.master, { recursive: true }); // run()'s cwd
   const l = probeLaunch(resolveEngineBin('agy'), args);
   if (l.refused) return { code: -2, out: '', refused: l.refused };
-  return run(l.file, l.args, { timeoutMs, env: l.env, cwd: l.cwd }); // NAT-PRB2: the probe's own cwd
+  try {
+    return await run(l.file, l.args, { timeoutMs, env: l.env, cwd: l.cwd }); // NAT-PRB2: the probe's own cwd
+  } finally {
+    l.after?.(); // NAT-WIN4: a sign-in agy refreshed in the probe's copy goes back (Windows)
+  }
 };
 
 // ---------------------------------------------------------------- NAT-AGY5: the OS credential store (names only)

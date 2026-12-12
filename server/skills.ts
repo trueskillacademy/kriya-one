@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paths, REPO } from './config.ts';
+import { removeLinkEntry } from './nolinks.ts';
 import { atomicWrite, store as chatStore } from './store.ts';
 
 // Skills: how Kriya does a recurring job, one folder per skill in $UPA_HOME/skills (/agent/skills in a container: the
@@ -478,12 +479,35 @@ export function sameLinkTarget(cur: string, want: string, dir: string, isWin = p
 }
 
 /**
- * `dir` holds exactly one link per skill in `want`; anything else in it goes. Uses NTFS junctions on Windows (no
- * admin/dev-mode needed). NAT-VOX1 (oldwindows server.err.log: "EEXIST: file already exists, symlink …"): idempotent.
+ * NAT-WIN4 · Windows: `dir` holds exactly one copy per skill in `want` (no junction: Claude Code and Codex run in
+ * kriya-win-guard (restricted token, or AppContainer), which may not cross a junction the server made, "untrusted mount point"). A copy is
+ * made again when its skill changed (skillFingerprint); a junction an earlier build left is removed, never followed.
+ */
+function copySkills(dir: string, want: string[]) {
+  for (const e of fs.readdirSync(dir)) {
+    const f = path.join(dir, e);
+    if (removeLinkEntry(f)) continue;
+    if (!want.includes(e)) fs.rmSync(f, { recursive: true, force: true });
+  }
+  for (const n of want) {
+    const f = path.join(dir, n);
+    const src = skillDir(n);
+    const fp = skillFingerprint(src);
+    if (fp && fs.existsSync(f) && skillFingerprint(f) === fp) continue;
+    fs.rmSync(f, { recursive: true, force: true });
+    fs.cpSync(src, f, { recursive: true, dereference: true });
+  }
+}
+
+/**
+ * `dir` holds exactly one link per skill in `want`; anything else in it goes. On Windows copies instead (copySkills,
+ * NAT-WIN4); the junctions it used there before need no admin or Developer Mode, but the guarded engines can't cross
+ * them. NAT-VOX1 (oldwindows server.err.log: "EEXIST: file already exists, symlink …"): idempotent.
  * A link already there is looked at with lstat (existsSync follows it, and says false when its target can't be
  * stat'ed through the junction), and an EEXIST from a link that is already right is fine.
  */
 export function linkSkills(dir: string, want: string[], isWin = process.platform === 'win32') {
+  if (isWin) return copySkills(dir, want);
   const target = (n: string) => (isWin ? skillDir(n) : path.relative(dir, skillDir(n)));
   const linkOk = (f: string, n: string) => {
     try {

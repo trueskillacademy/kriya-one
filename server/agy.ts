@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
-import { AGY_AUTH_ENV, agyHomeEnv, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, agyRunEffort, EXIT_NO_AGY, mcpConfig, promptLine, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { AGY_AUTH_ENV, agyHomeEnv, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, agyRunEffort, EXIT_NO_AGY, isAgyTokenFile, mcpConfig, promptLine, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { copyFileIn, linksForbidden, removeLinks, syncFileBack } from './nolinks.ts';
 import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
@@ -29,29 +30,99 @@ import type { TranscriptEvent } from './transcript.ts';
 export const upaBridge = (url: string) => ({ command: process.execPath, args: [paths.mcpStdio, url] });
 
 /**
- * The real home's entries as symlinks in a session HOME (all but `skip`), and the real ~/.gemini's in its .gemini (all
- * but its config and rule files): the sign-in, conversations and settings agy reads (the tmux path: turnScript).
+ * A session's (or the probe's) agy HOME, made before each start. macOS and Linux: the real home's entries as symlinks
+ * (all but .gemini), and the real ~/.gemini's in its .gemini (all but its config and rule files): the sign-in,
+ * conversations and settings agy reads (the tmux path: turnScript).
+ *
+ * NAT-WIN4 · Windows: no link at all (nolinks.ts: agy under kriya-win-guard may not cross a junction the server made,
+ * "untrusted mount point"). The HOME gets copies of what agy needs from the real profile: the top-level files of
+ * ~/.gemini/antigravity-cli (its file sign-in, `*oauth-token`, which AGY_CLI_FORCE_FILE_TOKEN_STORAGE makes the only
+ * store; installation_id; its own small settings; not a run's csrf token), ~/.gemini/settings.json and ~/.gitconfig.
+ * agy's folders there (conversations, builtin docs, mcp) are the session's own. A token agy refreshes goes back after
+ * the turn (syncAgyHomeBack, also run first here); a sign-out (the real token file gone) removes the copies. Links
+ * an earlier build left are removed, never followed. The probe is made by this same function (NAT-AGY6 parity).
  */
-export function linkAgyHome(realHome: string, home: string) {
+export function prepareAgyHome(realHome: string, home: string, platform: NodeJS.Platform = process.platform, fsApi: typeof fs = fs) {
+  if (linksForbidden(platform)) return copyAgyHome(realHome, home, fsApi);
   const linkEntries = (from: string, to: string, skip: Set<string>) => {
-    if (!fs.existsSync(from)) return;
-    fs.mkdirSync(to, { recursive: true });
-    for (const ent of fs.readdirSync(from, { withFileTypes: true })) {
+    if (!fsApi.existsSync(from)) return;
+    fsApi.mkdirSync(to, { recursive: true });
+    for (const ent of fsApi.readdirSync(from, { withFileTypes: true })) {
       if (skip.has(ent.name)) continue;
       const dst = path.join(to, ent.name);
-      if (fs.existsSync(dst)) continue;
+      if (fsApi.existsSync(dst)) continue;
       const src = path.join(from, ent.name);
       try {
-        fs.symlinkSync(src, dst, process.platform === 'win32' && ent.isDirectory() ? 'junction' : undefined);
+        fsApi.symlinkSync(src, dst);
       } catch {
         /* best effort */
       }
     }
   };
-  fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
-  fs.mkdirSync(path.join(realHome, '.gemini', 'antigravity-cli'), { recursive: true });
+  fsApi.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
+  fsApi.mkdirSync(path.join(realHome, '.gemini', 'antigravity-cli'), { recursive: true });
   linkEntries(realHome, home, new Set(['.gemini']));
   linkEntries(path.join(realHome, '.gemini'), path.join(home, '.gemini'), new Set(['config', 'GEMINI.md', 'AGENTS.md']));
+}
+
+/** NAT-WIN4: which top-level files of the real ~/.gemini/antigravity-cli a Windows session HOME gets a copy of. */
+export const agyCopiedFile = (name: string) => !/csrf|\.(lock|pid|tmp)$|\.kriya-tmp-/i.test(name);
+const AGY_COPY_MAX = 1 << 20;
+
+const agyAuthDir = (home: string) => path.join(home, '.gemini', 'antigravity-cli');
+
+function copyAgyHome(realHome: string, home: string, fsApi: typeof fs) {
+  const removed = removeLinks(home, 3, fsApi);
+  if (removed.length) console.log(`agy: ${removed.length} link(s) from an earlier build removed from ${home} (NAT-WIN4: the guarded agy can't cross them)`);
+  const realAuth = agyAuthDir(realHome);
+  const auth = agyAuthDir(home);
+  for (const d of [path.join(home, '.gemini', 'config'), auth, realAuth]) fsApi.mkdirSync(d, { recursive: true });
+  syncAgyHomeBack(realHome, home, 'win32', fsApi);
+  const files = (dir: string) => {
+    try {
+      return fsApi.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+    } catch {
+      return [];
+    }
+  };
+  for (const n of files(realAuth)) {
+    if (!agyCopiedFile(n)) continue;
+    const src = path.join(realAuth, n);
+    try {
+      if (fsApi.statSync(src).size <= AGY_COPY_MAX) copyFileIn(src, path.join(auth, n), fsApi);
+    } catch {}
+  }
+  // Signed out (or the file moved): no copy keeps the session signed in.
+  for (const n of files(auth)) if (isAgyTokenFile(n) && !fsApi.existsSync(path.join(realAuth, n))) fsApi.rmSync(path.join(auth, n), { force: true });
+  copyFileIn(path.join(realHome, '.gemini', 'settings.json'), path.join(home, '.gemini', 'settings.json'), fsApi);
+  copyFileIn(path.join(realHome, '.gitconfig'), path.join(home, '.gitconfig'), fsApi);
+}
+
+/**
+ * NAT-WIN4 · After a Windows agy run: a sign-in agy refreshed in the session's copy goes back to the real file (only
+ * while it is there: a sign-out is never undone), and an installation_id first made in a session becomes the one every
+ * session shares. True when anything went back. Nothing to do on macOS and Linux (the files are the real ones).
+ */
+export function syncAgyHomeBack(realHome: string, home: string, platform: NodeJS.Platform = process.platform, fsApi: typeof fs = fs): boolean {
+  if (!linksForbidden(platform)) return false;
+  const realAuth = agyAuthDir(realHome);
+  const auth = agyAuthDir(home);
+  let back = false;
+  let names: string[] = [];
+  try {
+    names = fsApi.readdirSync(auth);
+  } catch {
+    return false;
+  }
+  for (const n of names) {
+    try {
+      if (isAgyTokenFile(n)) back = syncFileBack(path.join(auth, n), path.join(realAuth, n), fsApi) || back;
+      else if (n === 'installation_id' && !fsApi.existsSync(path.join(realAuth, n))) back = copyFileIn(path.join(auth, n), path.join(realAuth, n), fsApi) || back;
+    } catch (e) {
+      console.error(`agy: could not keep ${n} from ${home}: ${(e as Error).message}`);
+    }
+  }
+  return back;
 }
 
 /** agy's own env in a session or a probe: Kriya's auth env, the session HOME (USERPROFILE on Windows). */
@@ -59,7 +130,8 @@ export const agyRunEnv = (home: string): Record<string, string> => ({ ...AGY_AUT
 
 /** What a probe runs (or, refused, why it can't run as a session would). */
 /** NAT-PRB2: `cwd` is where the probe starts: the cwd its guard plan grants (macOS Seatbelt keeps the spawn's cwd). */
-export type ProbeLaunch = { file: string; args: string[]; env: Record<string, string>; guarded: boolean; refused?: string; cwd?: string };
+/** NAT-WIN4: `after` runs once the probe has exited (Windows: a sign-in agy refreshed goes back to the real file). */
+export type ProbeLaunch = { file: string; args: string[]; env: Record<string, string>; guarded: boolean; refused?: string; cwd?: string; after?: () => void };
 
 /**
  * NAT-AGY2 · How Kriya asks agy about its sign-in (`agy models`, `agy -p /usage`): exactly as a session runs it, so the
@@ -77,12 +149,13 @@ export function agyProbe(bin: string, args: string[], realHome = config.agyHome,
   fs.mkdirSync(cwd, { recursive: true });
   const home = sessionHome(dir);
   fs.mkdirSync(dir, { recursive: true });
-  linkAgyHome(realHome, home);
+  prepareAgyHome(realHome, home);
   const env: Record<string, string> = agyRunEnv(home);
+  const after = () => void syncAgyHomeBack(realHome, home);
   try {
     const guard = guardOf({ engine: 'agy', name: 'agy-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args]);
-    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd };
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd, after };
   } catch (e) {
     const why = (e as Error).message.split('\n')[0]!;
     console.log(`agy probe: the native guard is not usable (${why}): not asking agy outside it`);
@@ -210,7 +283,7 @@ export class AgySession {
         sent = true;
         const host = getSessionHost();
         if (host.kind === 'direct') {
-          linkAgyHome(config.agyHome, this.home);
+          prepareAgyHome(config.agyHome, this.home);
           const eff = agyEffortArg(spec.model || undefined, spec.effort);
           const args = [
             '--output-format', 'stream-json',
@@ -233,6 +306,8 @@ export class AgySession {
             exitFile: file('turn.exit'),
             missingExitCode: EXIT_NO_AGY,
             missingMessage: `Antigravity CLI not found: ${agyBin}`,
+            // NAT-WIN4: on Windows a sign-in agy refreshed in the session's copy goes back to the real file.
+            onExit: () => void syncAgyHomeBack(config.agyHome, this.home),
           });
         } else {
           const cmd = turnScript({ bin: agyBin, dir: this.dir, cwd: spec.cwd, realHome: config.agyHome, conversationId: rec.threadId ?? null, model: spec.model || undefined, effort: spec.effort, install: !agyBin.includes('/') });

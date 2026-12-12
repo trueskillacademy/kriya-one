@@ -1,7 +1,9 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { config, paths } from './config.ts';
 import { sessionGuardPlans, type EngineGuardContext, type EngineId, type GuardPlanTarget } from './engineguard.ts';
 import { within, type NativeGuardPlan } from './nativeguard.ts';
+import { findLinks, linksForbidden, removeLinks } from './nolinks.ts';
 
 // NAT-WIN3 / NAT-PRB1 · The guard plans' invariant: nothing a plan grants or starts in lies inside a blocked path.
 //
@@ -128,4 +130,40 @@ export function guardSelfCheck(log: (s: string) => void = (s) => console.error(s
     for (const l of r) log(`!!!   ${l}`);
   } else console.log(`native guard self-check: ok (${ENGINES.length} engines × master, worker, probe; ${config.appRoot ? 'app' : 'dev'} layout)`);
   return r;
+}
+
+/**
+ * NAT-WIN4 · The other half on Windows: what a plan grants must be reachable. a process kriya-win-guard starts (restricted
+ * token, or AppContainer) may not cross a junction (or symlink) the server made ("untrusted mount point", ERROR_UNTRUSTED_MOUNT_POINT), so no session
+ * HOME (state/sessions/<name>/agy | codex) and no skills folder an engine reads (skills-plugin/skills for Claude Code,
+ * master/.agents/skills for Codex) may hold one (nolinks.ts). At start on Windows: `prepare` first makes a session
+ * HOME the way a start does (main.ts: the agy probe's), links an earlier build left in the session HOMEs are removed
+ * (never followed), and then any link still found is logged loudly. macOS and Linux: nothing (links are how they share
+ * the sign-in). Returns the links that remain.
+ */
+export function homeLinkSelfCheck(o: { platform?: NodeJS.Platform; agentHome?: string; prepare?: () => void; log?: (s: string) => void } = {}): string[] {
+  const platform = o.platform ?? process.platform;
+  if (!linksForbidden(platform)) return [];
+  const home = o.agentHome ?? paths.home;
+  const log = o.log ?? ((s: string) => console.log(s));
+  try {
+    o.prepare?.();
+  } catch (e) {
+    log(`!!! NAT-WIN4 home check: the session HOME could not be made: ${(e as Error).message}`);
+  }
+  const sessions = path.join(home, 'state', 'sessions');
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(sessions);
+  } catch {}
+  const homes = names.flatMap((n) => ['agy', 'codex'].map((e) => path.join(sessions, n, e))).filter((h) => fs.existsSync(h));
+  const removed = homes.flatMap((h) => removeLinks(h, 4));
+  if (removed.length) log(`native guard home check: removed ${removed.length} link(s) an earlier build left in session HOMEs (NAT-WIN4): ${removed.join(', ')}`);
+  const skillDirs = [path.join(home, 'skills-plugin', 'skills'), path.join(home, 'master', '.agents', 'skills')];
+  const left = [...homes, ...skillDirs].flatMap((d) => findLinks(d, 4));
+  if (left.length) {
+    log(`!!! NATIVE GUARD HOME CHECK FAILED (NAT-WIN4, ${left.length}): the guarded engines can't cross these links on Windows ("untrusted mount point"):`);
+    for (const l of left) log(`!!!   ${l}`);
+  } else log(`native guard home check: ok (no junction or symlink in ${homes.length} session HOME(s) or the skills folders)`);
+  return left;
 }
