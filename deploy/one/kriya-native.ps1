@@ -6,7 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\one\kriya-native.ps1 <command> [options]
 #   Commands: install | start | stop | restart | status | logs | check | uninstall | help
 #   Options:  -Name NAME -Port PORT -Bind ADDR -Data DIR -AppRoot DIR -Share PATH[:NAME][:ro]
-#             -Memory SIZE -TasksMax N -Unguarded -NoAgents -NoAutoStart -Follow -Purge -Json -Help
+#             -Memory SIZE -TasksMax N -Unguarded -NoAgents -NoAutoStart -NoStart -NoWait -Follow -Purge -Json -Help
+#   Every install/start/supervise/stop/restart/recover/uninstall run is logged to %USERPROFILE%\Kriya\<name>\logs\kriya-native.log.
 
 [CmdletBinding()]
 param(
@@ -23,6 +24,8 @@ param(
   [switch]$Unguarded,
   [switch]$NoAgents,
   [switch]$NoAutoStart,
+  [switch]$NoStart,
+  [switch]$NoWait,
   [Alias('f')][switch]$Follow,
   [switch]$Purge,
   [switch]$Json,
@@ -32,9 +35,22 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
-function Say([string]$t) { Write-Host $t -ForegroundColor Cyan }
-function Note([string]$t) { Write-Host $t }
-function Warn([string]$t) { [Console]::Error.WriteLine("kriya-native: $t") }
+# NAT-WIN2: what this script did goes to logs\kriya-native.log too: run hidden (installer, desktop app, logon task),
+# its console output is lost, and a start that fails before Node runs would otherwise leave no trace at all.
+$script:KriyaNativeLog = ''
+function Write-KriyaNativeLog([string]$t) {
+  if (-not $script:KriyaNativeLog) { return }
+  try {
+    $dir = Split-Path -Parent $script:KriyaNativeLog
+    if (-not (Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Force -Path $dir }
+    $f = Get-Item -LiteralPath $script:KriyaNativeLog -ErrorAction SilentlyContinue
+    if ($f -and $f.Length -gt 1MB) { Move-Item -LiteralPath $script:KriyaNativeLog -Destination "$($script:KriyaNativeLog).1" -Force }
+    [IO.File]::AppendAllText($script:KriyaNativeLog, "$([DateTime]::UtcNow.ToString('o')) [$PID] $t`r`n", [Text.UTF8Encoding]::new($false))
+  } catch {}
+}
+function Say([string]$t) { Write-Host $t -ForegroundColor Cyan; Write-KriyaNativeLog $t }
+function Note([string]$t) { Write-Host $t; Write-KriyaNativeLog $t }
+function Warn([string]$t) { [Console]::Error.WriteLine("kriya-native: $t"); Write-KriyaNativeLog "warning: $t" }
 function Die([string]$t) { throw [System.Exception]::new("kriya-native: $t") }
 
 function Get-KriyaNativeUsage {
@@ -44,7 +60,8 @@ Usage: kriya-native.ps1 <command> [options]
 
 Commands:
   install      Create %USERPROFILE%\Kriya\<name>\, write kriya-one.env, register non-admin auto-start, and start
-  start        Start a native Kriya One instance (supervised)
+               (-NoStart: do not start; the installer uses it and leaves the start to the desktop app)
+  start        Start a native Kriya One instance (supervised; -NoWait: return once the supervisor runs)
   supervise    Run the lightweight foreground supervisor loop (auto-respawns on exit 75 / crash, stops on 0 / 78)
   open         Open the Kriya One desktop app (shell\KriyaOne.exe) when installed, else wait for /healthz and open a
                standalone browser app window (Chrome/Edge/Brave --app=)
@@ -68,6 +85,8 @@ Options:
   -Unguarded        Explicitly opt into unguarded workers if kriya-win-guard.exe is absent
   -NoAgents         Start panel/canvas server only (no agent sessions)
   -NoAutoStart      Do not register logon Scheduled Task or Startup VBScript
+  -NoStart          With install: write the instance and auto-start, but do not start it now
+  -NoWait           With start/restart/install: return once the supervisor is launched (no /healthz wait)
   -Follow, -f       Follow logs
   -Purge            With uninstall: also remove %USERPROFILE%\Kriya\<name>
   -Json             Emit JSON output (status / check)
@@ -491,7 +510,10 @@ function Save-NativeEnvFile([string]$envFile, [string]$instName, [string]$root, 
     "UPA_CANVAS_PORT=$($portN + 100)"
   )
   if ($winGuard) { $lines += "KRIYA_WIN_GUARD_BIN=$winGuard" }
-  if ($effectiveShares.Count -gt 0) { $lines += "KRIYA_ONE_SHARES=$($effectiveShares -join '|')" }
+  # NAT-WIN2: @(): no shares arrive as $null, and $null.Count throws under Set-StrictMode -Version 2. That throw ended
+  # every `install` without -Share (the installer's, the desktop app's first start) after the logs folder was made but
+  # before kriya-one.env was written: an empty logs folder and no backend on a fresh install of 0.4.19.
+  if (@($effectiveShares).Count -gt 0) { $lines += "KRIYA_ONE_SHARES=$(@($effectiveShares) -join '|')" }
   if ($Memory) { $lines += "KRIYA_NATIVE_MEMORY_MAX=$Memory" }
   if ($TasksMax -gt 0) { $lines += "KRIYA_NATIVE_TASKS_MAX=$TasksMax" }
   if ($Unguarded) { $lines += 'KRIYA_NATIVE_GUARD=unguarded' }
@@ -618,14 +640,26 @@ function Find-FreeKriyaPortPair([string]$bindAddr, [int]$startPort, [string]$dat
   Die "could not find a free port pair starting at $startPort on $bindAddr"
 }
 
+# NAT-WIN2: a pid file left by a killed supervisor (its finally never ran) may name a pid Windows has given to an
+# unrelated process since: only Kriya's own process kinds count (else start says "already running" forever, and
+# stop would kill a stranger).
 function Get-RunningPid([string]$pidFile) {
   if (-not (Test-Path -LiteralPath $pidFile -PathType Leaf)) { return $null }
   $raw = (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue)
   if (-not $raw -or $raw.Trim() -notmatch '^\d+$') { return $null }
   $pidNum = [int]$raw.Trim()
   $proc = Get-Process -Id $pidNum -ErrorAction SilentlyContinue
-  if ($proc) { return $proc }
+  if ($proc -and ($proc.ProcessName -in @('node', 'powershell', 'pwsh', 'kriya-win-guard'))) { return $proc }
   $null
+}
+
+# The supervisor of this script (powershell ... kriya-native.ps1 supervise), not some other PowerShell that got its pid.
+function Test-KriyaSupervisorProcess($proc) {
+  if (-not $proc -or ($proc.ProcessName -notin @('powershell', 'pwsh'))) { return $false }
+  $cl = $null
+  try { $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction Stop).CommandLine } catch {}
+  if (-not $cl) { return $true } # no CIM here: the process kind is all there is to go on
+  return ($cl -like '*kriya-native.ps1*' -and $cl -like '* supervise *')
 }
 
 # ---------------------------------------------------------------- Commands
@@ -649,8 +683,14 @@ function Invoke-KriyaNative {
   $logFile = Join-Path $instDir 'logs\server.log'
   $errLogFile = Join-Path $instDir 'logs\server.err.log'
 
+  if ($Command -in @('install', 'start', 'supervise', 'stop', 'restart', 'recover', 'uninstall')) {
+    $script:KriyaNativeLog = Join-Path $instDir 'logs\kriya-native.log'
+    $flags = @(@{ NoAutoStart = $NoAutoStart; NoStart = $NoStart; NoWait = $NoWait; Unguarded = $Unguarded; NoAgents = $NoAgents }.GetEnumerator() | Where-Object { $_.Value } | ForEach-Object { "-$($_.Key)" } | Sort-Object) -join ' '
+    Write-KriyaNativeLog "kriya-native.ps1 $Command -Name $Name -Data $dataBase -AppRoot $AppRoot $flags (user $env:USERNAME, PowerShell $($PSVersionTable.PSVersion))"
+  }
+
   $saved = Read-NativeEnvFile $envFile
-  $effectiveShares = Resolve-EffectiveShares $Share $saved
+  $effectiveShares = @(Resolve-EffectiveShares $Share $saved)
   $root = Resolve-KriyaAppRoot $(if ($AppRoot) { $AppRoot } elseif ($saved.ContainsKey('KRIYA_APP_ROOT')) { $saved['KRIYA_APP_ROOT'] } else { '' })
   if (-not $PSBoundParameters.ContainsKey('Port') -and $saved.ContainsKey('KRIYA_ONE_PORT')) { $Port = [int]$saved['KRIYA_ONE_PORT'] }
   if (-not $PSBoundParameters.ContainsKey('Bind') -and $saved.ContainsKey('KRIYA_ONE_BIND')) { $Bind = $saved['KRIYA_ONE_BIND'] }
@@ -705,8 +745,10 @@ function Invoke-KriyaNative {
           # move a folder a process runs in, so the updater's swap would fail).
           $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $instDir -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
           [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
+          Write-KriyaNativeLog "supervisor: started node (pid $($proc.Id)): $nodeBin $($nodeArgs -join ' ')"
           $proc.WaitForExit()
           $code = $proc.ExitCode
+          Write-KriyaNativeLog "supervisor: node (pid $($proc.Id)) exited with code $code after $([int]((Get-Date) - $startedAt).TotalSeconds) s"
           if ($code -eq 0 -or $code -eq 78) { break }
           if ($code -eq 75) {
             $backoffSec = 2
@@ -733,6 +775,19 @@ function Invoke-KriyaNative {
         return
       }
       $logsDir = Split-Path -Parent $logFile
+      # NAT-WIN2: a supervisor that is still bringing Node up (the installer's start, the logon task, a first click)
+      # is this start: a second one would only race it for the port.
+      $startingSup = Get-RunningPid $supPidFile
+      if ($startingSup -and (Test-KriyaSupervisorProcess $startingSup)) {
+        Note "kriya-one ($Name) is already starting (supervisor pid $($startingSup.Id)); logs: $logFile"
+        if ($NoWait) { return }
+        if (Wait-KriyaHealthz $Bind $Port) {
+          Say "Kriya One Native `"$Name`" is running: http://${Bind}:${Port} (canvas http://${Bind}:$($Port + 100))"
+          return
+        }
+        Warn "the supervisor (pid $($startingSup.Id)) is running, but http://${Bind}:${Port}/healthz did not answer yet (check logs: $logFile)"
+        exit 1
+      }
       if (-not (Test-Path -LiteralPath $logsDir)) { $null = New-Item -ItemType Directory -Force -Path $logsDir }
 
       $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
@@ -748,6 +803,11 @@ function Invoke-KriyaNative {
       if (-not (Test-Path -LiteralPath $instDir)) { $null = New-Item -ItemType Directory -Force -Path $instDir }
       $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $instDir -WindowStyle Hidden -PassThru
       [IO.File]::WriteAllText($supPidFile, "$($supProc.Id)`r`n", [Text.UTF8Encoding]::new($false))
+      Write-KriyaNativeLog "start: launched supervisor (pid $($supProc.Id)): $psBin $($supArgs -join ' ')"
+      if ($NoWait) {
+        Note "Kriya One Native `"$Name`" is starting (supervisor pid $($supProc.Id)): http://${Bind}:${Port} (logs: $logFile)"
+        return
+      }
 
       $hz = Wait-KriyaHealthz $Bind $Port
       if ($hz) {
@@ -876,7 +936,12 @@ function Invoke-KriyaNative {
       }
       Save-NativeEnvFile $envFile $Name $root $dataBase $instDir $Port $Bind $winGuard $effectiveShares
       if (-not $NoAutoStart) {
-        $null = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind $effectiveShares
+        $mode = Install-KriyaNativeAutoStart $Name $nodeBin $root $dataBase $Port $Bind $effectiveShares
+        Write-KriyaNativeLog "install: auto-start $mode"
+      }
+      if ($NoStart) {
+        Say "Kriya One Native `"$Name`" is installed in $instDir (not started: Kriya One starts it when it opens)."
+        return
       }
       $Command = 'start'
       Invoke-KriyaNative
@@ -886,6 +951,7 @@ function Invoke-KriyaNative {
       $Command = 'stop'; Invoke-KriyaNative
       Uninstall-KriyaNativeAutoStart $Name
       if ($Purge) {
+        $script:KriyaNativeLog = '' # the log lives in the folder about to go
         Start-Sleep -Milliseconds 250
         if (Test-Path -LiteralPath $instDir) { Remove-Item -LiteralPath $instDir -Recurse -Force }
         Say "Kriya One Native `"$Name`" uninstalled and data removed ($instDir)."
@@ -901,6 +967,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     Invoke-KriyaNative
   } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
+    Write-KriyaNativeLog "failed: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage -replace '\s+', ' ')"
     exit 1
   }
 }

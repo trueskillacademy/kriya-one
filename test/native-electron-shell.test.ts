@@ -87,7 +87,8 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
       assert.ok(buf.length > 100, `${icon} is a real image`);
     }
     const loc = ['main.mjs', 'lib.mjs', 'preload.cjs'].reduce((n, f) => n + read('desktop', f).split('\n').length, 0);
-    assert.ok(loc < 1200, `the shell stays thin (${loc} lines)`);
+    // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs
+    assert.ok(loc < 1350, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -115,14 +116,16 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
   test('F11: ensureBackend(seq) re-checks bootSeq and Local mode after its health wait, before run(\'start\') (RemoteNeverStartsLocal)', () => {
     const main = read('desktop', 'main.mjs');
     const fn = main.slice(main.indexOf('async function ensureBackend('), main.indexOf('\n}\n', main.indexOf('async function ensureBackend(')));
-    assert.match(fn, /^async function ensureBackend\(seq\)/);
+    assert.match(fn, /^async function ensureBackend\(seq, \{ action = 'start' \} = \{\}\)/);
     const wait = fn.indexOf('lib.waitHealthy(');
     const guard = fn.indexOf("if (seq !== bootSeq || activeMode !== 'local') return false;");
-    const start = fn.indexOf("run('start')");
-    assert.ok(wait > 0 && guard > wait && start > guard, 'the guard sits between the 3 s health wait and run(\'start\')');
+    const start = fn.indexOf('runTracked(action');
+    assert.ok(wait > 0 && guard > wait && start > guard, 'the guard sits between the 3 s health wait and the start');
+    // NAT-WIN2: the wait after the start also ends as soon as the person leaves Local mode
+    assert.match(fn, /shouldStop: \(\) => seq !== bootSeq \|\| activeMode !== 'local'/);
     // every caller passes the boot sequence it was started under
     assert.ok(!/ensureBackend\(\)/.test(main), 'no caller of ensureBackend drops its seq');
-    assert.equal((main.match(/ensureBackend\(seq\)/g) || []).length, 3, 'definition + bootLocal + restartBackend');
+    assert.equal((main.match(/ensureBackend\(seq[,)]/g) || []).length, 3, 'definition + bootLocal + restartBackend');
   });
 
   test('tray menu, close-to-tray, remote unreachable dialog and full quit (NAT-TRAY1 & NAT-REMOTE1)', () => {
@@ -182,8 +185,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     assert.match(html, /window\.setStatus = /);
     assert.ok(!/https?:\/\//.test(html.replace(/http-equiv/g, '')), 'no network fetches from the splash');
     const main = read('desktop', 'main.mjs');
-    assert.match(main, /show: false/, 'window shows on ready-to-show: no white flash');
-    assert.match(main, /backgroundColor: dark \?/);
+    // NAT-WIN2: shown at once (a slow PC painted nothing for a long while); the theme-matched background color is
+    // what keeps it from flashing white before the splash paints.
+    assert.match(main, /show: true,\n\s+backgroundColor: dark \?/, 'window shows at once, in the theme color');
     assert.match(main, /const SPLASH_FILE = path\.join\(SHELL_DIR, 'splash\.html'\)/);
     assert.match(main, /const WELCOME_FILE = path\.join\(SHELL_DIR, 'welcome\.html'\)/);
   });
