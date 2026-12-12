@@ -1,8 +1,11 @@
 #!/bin/sh
-# Kriya One installer for macOS and Linux: native only, it runs straight on this computer (no VM). It downloads the release named by the
-# native release manifest (latest.json on GitHub Releases, the same one Kriya's self-updater reads), checks its
-# SHA-256, unpacks it into ~/Kriya/app/<version>, and hands over to deploy/one/kriya-native.sh, which installs Node.js
-# if needed, the app's dependencies, the background service (launchd on macOS, systemd --user on Linux) and starts it.
+# Kriya One installer for macOS and Linux: native only, it runs straight on this computer (no VM). It reads the release
+# (latest.json on GitHub Releases, the same one Kriya's self-updater reads, and its SHA256SUMS) over HTTPS from the
+# pinned release hosts only (no redirect to any other host), checks the app's SHA-256 against both before anything
+# changes, unpacks it into ~/Kriya/app/<version>, and hands over to deploy/one/kriya-native.sh: a new instance is
+# installed (Node.js if needed, the app's dependencies, the background service, Linux: the sandbox set-up question);
+# a running one waits for a reply in progress, restarts from the new app (kriya-native.sh restart, NAT-UPG2) and the
+# old app comes back if the new one doesn't answer. Run it again at any time: the same version running is left as is.
 #   curl -fsSL https://getkriya.in/install.sh | sh
 #   curl -fsSL https://getkriya.in/install.sh | sh -s -- [options]
 # Options:
@@ -18,7 +21,7 @@
 #   --no-open          don't open the app window at the end
 #   --check            only check this computer (Node.js, the OS sandbox) and change nothing
 #   --uninstall        stop and remove the service (keeps your data; add --purge to remove it too)
-# Env: KRIYA_UPDATE_MANIFEST_URL (another manifest), KRIYA_APP_ROOT (use this unpacked app; nothing is downloaded).
+# Env: KRIYA_UPDATE_MANIFEST_URL (another manifest; its host is allowed too), KRIYA_APP_ROOT (use this unpacked app).
 set -eu
 
 REPO_URL="https://github.com/trueskillacademy/kriya-one"
@@ -44,7 +47,7 @@ while [ $# -gt 0 ]; do
     --check) ACTION=check; shift ;;
     --uninstall) ACTION=uninstall; shift ;;
     --purge) PURGE=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "unknown option: $1 (--help lists them)" ;;
   esac
 done
@@ -61,10 +64,31 @@ esac
 case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) die "unsupported processor: $(uname -m)" ;; esac
 case "$KDIR" in "~"*) KDIR="$HOME${KDIR#\~}" ;; /*) ;; *) KDIR="$(pwd)/$KDIR" ;; esac
 
-fetch() { # fetch URL FILE
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
-  else die "curl or wget is needed"; fi
+# HTTPS only, from these hosts only (GitHub Releases serve their files from its two download hosts), plus the
+# manifest's own host when KRIYA_UPDATE_MANIFEST_URL names another. Plain http only to this computer (a test channel).
+PINNED="github.com objects.githubusercontent.com release-assets.githubusercontent.com getkriya.in kriya-ai.web.app"
+host_of() { printf '%s' "$1" | sed -n 's#^[A-Za-z][A-Za-z0-9+.-]*://\([^/:?#@]*\).*#\1#p' | tr '[:upper:]' '[:lower:]'; }
+url_ok() {
+  _h=$(host_of "$1")
+  [ -n "$_h" ] || return 1
+  case "$1" in
+    https://*) case " $PINNED $(host_of "${KRIYA_UPDATE_MANIFEST_URL:-}") " in *" $_h "*) return 0 ;; esac ;;
+    http://*) case "$_h" in 127.0.0.1|localhost) return 0 ;; esac ;;
+  esac
+  return 1
+}
+fetch() { # fetch URL FILE: each redirect followed by hand, and only to an allowed host
+  command -v curl >/dev/null 2>&1 || die "curl is needed"
+  _u=$1 _n=0
+  while :; do
+    url_ok "$_u" || die "refused $_u: Kriya downloads only over HTTPS from its release hosts, never from a redirect elsewhere"
+    _r=$(curl -sS --retry 3 -o "$2" --max-redirs 0 -w '%{http_code} %{redirect_url}' "$_u") || die "couldn't reach $_u"
+    case "${_r%% *}" in
+      301|302|303|307|308) _n=$((_n + 1)); [ "$_n" -le 5 ] || die "too many redirects from $1"; _u=${_r#* } ;;
+      200) return 0 ;;
+      *) die "HTTP ${_r%% *} from $_u" ;;
+    esac
+  done
 }
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
@@ -75,15 +99,33 @@ port_busy() {
   { command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q "[:.]$1 "; } ||
     { command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 }
+# The ports other instances here saved (kriya-one.env), running or not: a stopped one would clash when it starts.
+saved_ports() { for _e in "$KDIR"/*/kriya-one.env; do [ -f "$_e" ] && sed -n 's/^KRIYA_ONE_\(CANVAS_\)\{0,1\}PORT=["'\'']*\([0-9]*\).*/\2/p' "$_e"; done 2>/dev/null | tr '\n' ' '; }
 # The first port P from 8810 (to 8899) with P and P+100 free here (a new instance only: one installed keeps its own).
 free_pair() {
-  _p=8810
+  _p=8810 _taken=" $(saved_ports) "
   while [ "$_p" -lt 8900 ]; do
-    if ! port_busy "$_p" && ! port_busy $((_p + 100)); then echo "$_p"; return 0; fi
+    case "$_taken" in *" $_p "*|*" $((_p + 100)) "*) ;; *) if ! port_busy "$_p" && ! port_busy $((_p + 100)); then echo "$_p"; return 0; fi ;; esac
     _p=$((_p + 1))
   done
   return 1
 }
+envval() { sed -n "s/^$1=[\"']*\([^\"']*\).*/\1/p" "$ENVF" 2>/dev/null | head -1; }
+healthz() { curl -fsS -m 3 "http://127.0.0.1:$OLD_PORT/healthz" 2>/dev/null || true; }
+field() { printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -1; }
+real_dir() { (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+
+# ---------------------------------------------------------------- this instance: new, ours, or Kriya One 0.4's
+ENVF="$KDIR/$NAME/kriya-one.env" OLD_APP="" OLD_PORT="" RUNNING=""
+if [ -f "$ENVF" ] && grep -q '^KRIYA_ONE_IMAGE=' "$ENVF" && ! grep -q '^KRIYA_RUNTIME=native' "$ENVF"; then
+  [ "$ACTION" = check ] || die "$KDIR/$NAME belongs to Kriya One 0.4 (the image-based install, port $(envval KRIYA_ONE_PORT)), and this one won't change or reuse it.
+  To keep both: run this again with another name, e.g.  sh -s -- --name kriya
+  To move over: remove it (kriya-one uninstall; its files stay), move its folder aside (mv \"$KDIR/$NAME\"
+  \"$KDIR/$NAME-0.4\"; your memory files stay in its data/master/memory), run this again, then sign in again."
+elif [ -f "$ENVF" ]; then
+  OLD_APP=$(envval KRIYA_APP_ROOT) OLD_PORT=$(envval KRIYA_ONE_PORT)
+  [ -z "$OLD_PORT" ] || [ -z "$(healthz)" ] || RUNNING=1
+fi
 
 # ---------------------------------------------------------------- the app: this checkout, or the release download
 APP="${KRIYA_APP_ROOT:-}"
@@ -98,32 +140,83 @@ if [ -z "$APP" ] && [ "$ACTION" = install ]; then
   TMP=$(mktemp -d "$KDIR/app/.download.XXXXXX")
   trap 'rm -rf "$TMP"' EXIT INT TERM
   say "Kriya One: reading the release ($MANIFEST)"
-  fetch "$MANIFEST" "$TMP/latest.json" || die "couldn't read the release manifest: $MANIFEST"
+  fetch "$MANIFEST" "$TMP/latest.json"
   FLAT=$(tr -d ' \n\r\t' <"$TMP/latest.json")
-  REL=$(printf '%s' "$FLAT" | sed -n 's/^{"version":"\([^"]*\)".*/\1/p')
+  REL=$(printf '%s' "$FLAT" | sed -n 's/^{"version":"v\{0,1\}\([^"]*\)".*/\1/p')
   ASSET=$(printf '%s' "$FLAT" | sed -n "s/.*\"$PLATFORM-$ARCH\":{\"url\":\"\([^\"]*\)\",\"sha256\":\"\([0-9a-f]\{64\}\)\".*/\1 \2/p")
   [ -n "$REL" ] && [ -n "$ASSET" ] || die "the release has no download for $PLATFORM-$ARCH"
+  printf '%s\n' "$REL" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || die "the release has no valid version"
   URL=${ASSET% *} WANT=${ASSET#* }
-  case "$URL" in https://*) ;; *) die "refused a download that isn't https: $URL" ;; esac
-  say "Kriya One $REL: downloading"
-  fetch "$URL" "$TMP/app.tar.gz" || die "download failed: $URL"
-  [ "$(sha256 "$TMP/app.tar.gz")" = "$WANT" ] || die "the download's SHA-256 doesn't match the release: nothing was installed"
-  if tar -tzf "$TMP/app.tar.gz" | grep -Eq '^/|(^|/)\.\.(/|$)'; then die "refused an archive with unsafe paths"; fi
-  tar -xzf "$TMP/app.tar.gz" -C "$TMP"
-  _root=$(find "$TMP" -mindepth 3 -maxdepth 3 -name main.ts -path '*/server/main.ts' | head -1)
-  [ -n "$_root" ] || die "the download is not a Kriya One app"
+  url_ok "$URL" || die "refused $URL: Kriya downloads only over HTTPS from its release hosts"
+  fetch "${MANIFEST%/*}/SHA256SUMS" "$TMP/SHA256SUMS"
+  _sum=$(awk -v f="${URL##*/}" '($2 == f || $2 == "*" f) && length($1) == 64 { print $1; exit }' "$TMP/SHA256SUMS")
+  [ -n "$_sum" ] || die "the release's SHA256SUMS has no line for ${URL##*/}: nothing was downloaded"
+  [ "$_sum" = "$WANT" ] || die "the release's SHA256SUMS and latest.json disagree about ${URL##*/}: nothing was downloaded"
   APP="$KDIR/app/$REL"
-  rm -rf "$APP"
-  mv "$(dirname "$(dirname "$_root")")" "$APP"
-  ln -sfn "$REL" "$KDIR/app/current"
+  if [ -n "$RUNNING" ] && [ "$(field version "$(healthz)")" = "$REL" ] && [ "$(real_dir "$OLD_APP")" = "$(real_dir "$APP")" ]; then
+    say "Kriya One $REL is already installed and running (http://127.0.0.1:$OLD_PORT)."
+    exit 0
+  fi
+  if [ "$(cat "$APP/.release-sha256" 2>/dev/null)" != "$WANT" ] || [ ! -f "$APP/server/main.ts" ]; then
+    say "Kriya One $REL: downloading"
+    fetch "$URL" "$TMP/app.tar.gz"
+    [ "$(sha256 "$TMP/app.tar.gz")" = "$WANT" ] || die "the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed"
+    say "Checked: the download's SHA-256 matches the release's SHA256SUMS."
+    if tar -tzf "$TMP/app.tar.gz" | grep -Eq '^/|(^|/)\.\.(/|$)'; then die "refused an archive with unsafe paths"; fi
+    tar -xzf "$TMP/app.tar.gz" -C "$TMP"
+    _root=$(find "$TMP" -mindepth 3 -maxdepth 3 -name main.ts -path '*/server/main.ts' | head -1)
+    [ -n "$_root" ] || die "the download is not a Kriya One app"
+    printf '%s\n' "$WANT" >"$(dirname "$(dirname "$_root")")/.release-sha256"
+    [ ! -e "$APP" ] || mv "$APP" "$TMP/replaced"
+    mv "$(dirname "$(dirname "$_root")")" "$APP"
+  fi
 fi
 [ -n "$APP" ] || APP="$KDIR/app/current"
 NATIVE="$APP/deploy/one/kriya-native.sh"
 [ -f "$NATIVE" ] || die "no Kriya One app at $APP (install it first)"
 
+# ---------------------------------------------------------------- over a running instance: wait, restart, check
+# A reply in progress is never cut short: idle twice in a row, at most 10 minutes (then it goes ahead and says so).
+wait_turn() {
+  _t0=$(date +%s) _idle=0
+  while [ "$_idle" -lt 2 ]; do
+    _h=$(healthz)
+    [ -n "$_h" ] || return 0
+    if [ "$(field master "$_h")" = working ]; then
+      _idle=0 _s=$(($(date +%s) - _t0))
+      if [ "$_s" -ge "${KRIYA_TURN_WAIT_S:-600}" ]; then say "The assistant is still replying after $((_s / 60)) min: updating now"; return 0; fi
+      say "Waiting for the assistant to finish its reply · $((_s / 60)):$(printf '%02d' $((_s % 60)))"
+    else _idle=$((_idle + 1)); fi
+    sleep "${KRIYA_POLL_S:-2}"
+  done
+}
+wait_version() { # until /healthz answers as version $1, at most KRIYA_HEALTH_TIMEOUT_S
+  _t0=$(date +%s)
+  while [ $(($(date +%s) - _t0)) -lt "${KRIYA_HEALTH_TIMEOUT_S:-180}" ]; do
+    [ "$(field version "$(healthz)")" != "$1" ] || return 0
+    sleep "${KRIYA_POLL_S:-2}"
+  done
+  return 1
+}
+if [ "$ACTION" = install ] && [ -n "$RUNNING" ] && [ -n "${REL:-}" ] && [ -f "$OLD_APP/deploy/one/kriya-native.sh" ]; then
+  OLD_VER=$(field version "$(healthz)")
+  wait_turn
+  say "Kriya One $REL: restarting \"$NAME\" from the new app (over ${OLD_VER:-the running one})"
+  ln -sfn "$REL" "$KDIR/app/current"
+  sh "$NATIVE" restart --name "$NAME" --data "$KDIR" --app-root "$APP" || true
+  if ! wait_version "$REL"; then
+    ln -sfn "$(basename "$OLD_APP")" "$KDIR/app/current"
+    sh "$OLD_APP/deploy/one/kriya-native.sh" restart --name "$NAME" --data "$KDIR" --app-root "$OLD_APP" || true
+    die "Kriya One $REL didn't start (its server did not answer within ${KRIYA_HEALTH_TIMEOUT_S:-180} s). The previous version (${OLD_VER:-?}) is back; your data was not touched. Logs: sh $NATIVE logs --name $NAME"
+  fi
+  say "Kriya One $REL is installed and running. Your data in $KDIR was not touched."
+  exit 0
+fi
+[ "$ACTION" != install ] || [ -z "${REL:-}" ] || ln -sfn "$REL" "$KDIR/app/current"
+
 # ---------------------------------------------------------------- hand over to kriya-native.sh
 set -- --name "$NAME" --data "$KDIR" --app-root "$APP"
-if [ "$ACTION" = install ] && [ -z "$PORT" ] && [ ! -f "$KDIR/$NAME/kriya-one.env" ]; then
+if [ "$ACTION" = install ] && [ -z "$PORT" ] && [ ! -f "$ENVF" ]; then
   PORT=$(free_pair) || die "no free port pair from 8810 to 8899: pass --port"
 fi
 [ -z "$PORT" ] || set -- "$@" --port "$PORT"

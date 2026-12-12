@@ -34,10 +34,13 @@ function release(version: string, opts: { badSha?: boolean; platformKey?: string
   const asset = { url: `https://downloads.example.test/kriya-one/releases/download/v${version}/${path.basename(tgz)}`, sha256: sha, size: fs.statSync(tgz).size };
   const keys = opts.platformKey ? [opts.platformKey] : ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'];
   fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify({ version, notes: 'Kriya One test release', assets: Object.fromEntries(keys.map((k) => [k, asset])) }, null, 2));
-  // `curl -fsSL [--retry N] -o FILE URL`: the file named like the URL's last part, from this folder.
+  // 0.5.0: the release's SHA256SUMS lists the app too (install.sh checks both).
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${sha}  ${path.basename(tgz)}\n`);
+  // `curl -sS [--retry N] -o FILE --max-redirs 0 -w FMT URL`: the file named like the URL's last part, from this
+  // folder, answered 200 (the real redirect handling is in rc050-install-linux.test.ts, over real HTTPS).
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/sh\nout=""; url=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done\necho "$url" >>"${dir}/urls"\ncp "${dir}/$(basename "$url")" "$out"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/sh\nout=""; url=""; w=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; --retry|--max-redirs|-m) shift 2 ;; -w) w=1; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done\necho "$url" >>"${dir}/urls"\ncp "${dir}/$(basename "$url")" "$out" || exit 22\n[ -z "$w" ] || printf '200 '\n`, { mode: 0o755 });
   return { dir, bin, tgz };
 }
 
@@ -54,10 +57,10 @@ function run(rel: { dir: string; bin: string }, args: string[], env: Record<stri
   return { ...r, home, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
 }
 
-test('install.sh and install.ps1: native only, under 200 lines, no container or VM words', () => {
+test('install.sh and install.ps1: native only, short (install.ps1 under 200 lines; install.sh under 250 with the 0.5.0 pinned download and upgrade), no container or VM words', () => {
   for (const f of [SH, PS1]) {
     const s = fs.readFileSync(f, 'utf8');
-    assert.ok(s.split('\n').length < 200, `${path.basename(f)}: ${s.split('\n').length} lines`);
+    assert.ok(s.split('\n').length < (f === SH ? 250 : 200), `${path.basename(f)}: ${s.split('\n').length} lines`);
     assert.doesNotMatch(s, JARGON, path.basename(f));
   }
   for (const gone of ['install.cmd', 'reach.sh', 'compose.yaml', 'panel']) assert.ok(!fs.existsSync(path.join(REPO, 'deploy', 'one', gone)), `deploy/one/${gone} is retired`);
@@ -75,7 +78,7 @@ test('install.sh: reads latest.json, checks the SHA-256, unpacks into ~/Kriya/ap
   assert.match(r.log, new RegExp(`^kriya-native install --name work --data ${r.home}/Kriya --app-root ${app} --port \\d{4} --share /srv/docs:docs:ro --no-open$`, 'm'));
   const port = Number(/--port (\d+)/.exec(r.log)![1]);
   assert.ok(port >= 8810 && port < 8900, 'a free pair from 8810 (PORT and PORT+100)');
-  assert.deepEqual(fs.readFileSync(path.join(rel.dir, 'urls'), 'utf8').trim().split('\n'), ['https://downloads.example.test/kriya-one/releases/latest/download/latest.json', 'https://downloads.example.test/kriya-one/releases/download/v9.8.7/kriya-one-9.8.7-source.tar.gz']);
+  assert.deepEqual(fs.readFileSync(path.join(rel.dir, 'urls'), 'utf8').trim().split('\n'), ['https://downloads.example.test/kriya-one/releases/latest/download/latest.json', 'https://downloads.example.test/kriya-one/releases/latest/download/SHA256SUMS', 'https://downloads.example.test/kriya-one/releases/download/v9.8.7/kriya-one-9.8.7-source.tar.gz']);
   assert.ok(!fs.readdirSync(path.join(r.home, 'Kriya', 'app')).some((f) => f.startsWith('.download')), 'the download folder is cleaned up');
 });
 

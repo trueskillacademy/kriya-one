@@ -45,7 +45,8 @@ What the line does:
   anything if they don't match;
 - macOS: it puts **Kriya One** in Applications and lets macOS open it (an ad hoc signature for this Mac, and
   the "downloaded from the internet" flag removed). Windows: it runs the installer quietly for your user (no
-  administrator needed);
+  administrator needed). Linux: it unpacks Kriya One into `~/Kriya/app/<version>` and runs it as a background
+  service for your user (no administrator needed, except the one-time sandbox step on Ubuntu 24.04 and later);
 - it opens Kriya One.
 
 You can run the same line again at any time. It updates Kriya One if there is a newer version and does nothing
@@ -54,6 +55,19 @@ Kriya One with the new version. If the new version doesn't start, the one you ha
 chats, settings, sign-ins and files are never touched.
 
 To update Kriya One later, run the same line again.
+
+### Kriya One 0.4 (the Docker version) is still on this computer
+
+Kriya One 0.4 and 0.5 both keep their settings in `~/Kriya/assistant/kriya-one.env` and use port 8810, so 0.5
+won't change, start or reuse a 0.4 install: the installers and the app stop and say so, and nothing is changed.
+There is no automatic move from 0.4 yet. To move over:
+
+1. remove 0.4: `kriya-one uninstall` (its files stay);
+2. move its folder aside: `mv ~/Kriya/assistant ~/Kriya/assistant-0.4` (your memory files are in its
+   `data/master/memory`);
+3. run the line above again, then sign in to your AI accounts again.
+
+To keep both, install 0.5 under another name on Linux: `curl -fsSL https://getkriya.in/install.sh | sh -s -- --name kriya`.
 
 ## Or download it
 
