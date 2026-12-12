@@ -1692,3 +1692,23 @@ body.review .review-dock {
   .item-bar .open { padding: 0 6px; }
   .cd-drawer { left: 8px; right: 8px !important; width: auto; }
 }
+
+/* NAT-AGY4 · The Agent console of an engine without a TUI (web/app/terminal.js consoleClasses): one style per kind of
+   line, on the terminal's own dark ground in both themes; .compact hides the detail lines. */
+.term-tools { display: flex; align-items: center; gap: 8px; }
+.term.term-rich {
+  font-variant-emoji: text;
+  --tl-dim: #7E889B; --tl-bright: #EEF1F7; --tl-accent: #9DB3FF; --tl-tool: #7FD6BE; --tl-think: #C5A8F0;
+  --tl-ok: #8FD694; --tl-bad: #F2898C; --tl-warn: #EBC46F;
+}
+.term-rich .acl-turn { color: var(--tl-dim); }
+.term-rich .acl-prompt { color: var(--tl-accent); }
+.term-rich .acl-text { color: var(--tl-bright); }
+.term-rich .acl-think, .term-rich .acl-think-body { color: var(--tl-think); font-style: italic; }
+.term-rich .acl-tool { color: var(--tl-tool); }
+.term-rich .acl-result, .term-rich .acl-out, .term-rich .acl-usage, .term-rich .acl-meta { color: var(--tl-dim); }
+.term-rich .acl-add { color: var(--tl-ok); }
+.term-rich .acl-del, .term-rich .acl-err { color: var(--tl-bad); }
+.term-rich .acl-warn, .term-rich .acl-retry { color: var(--tl-warn); }
+.term-rich .acl-mark, .term-rich .acl-live { color: var(--tl-accent); font-weight: 600; }
+.term.compact .acl-v { display: none; }

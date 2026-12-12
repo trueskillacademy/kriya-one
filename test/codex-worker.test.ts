@@ -118,6 +118,10 @@ test('a codex worker gets the brief and AGENTS.md, reports progress and finishes
   assert.ok(!fs.existsSync(path.join(HOME, 'state', 'sessions', `w-${id}`, 'prompt.txt')));
   const screen = (await agent('get_worker', { worker_id: id, screen: true })).body.screen;
   assert.match(screen, /Progress: Read the data/);
+  // NAT-AGY4: the verbose console: the turn with its engine, its prompt, its end.
+  assert.match(screen, /^╭─ [\d:]+ · Codex · /m);
+  assert.match(screen, /^❯ /m);
+  assert.match(screen, /^╰─ Turn done · /m);
 });
 
 test('ask_master, then the answer resumes the same Codex thread; a message sent mid-turn becomes the next turn', { timeout: 60_000 }, async () => {

@@ -360,3 +360,280 @@ export function turnOutcome(f: Followed, notSignedIn = NOT_SIGNED_IN): { ok: boo
   if (c.kind === 'limit') return { ok: true, reached: true, text: c.error, kind: 'limit', error: c.error };
   return { ok: false, reached: true, text: p.lastText, kind: c.kind, error: c.error };
 }
+
+// ---- NAT-AGY4 · the verbose Agent console (rendering only) ----
+// Every engine that runs one process per turn (Codex here, Antigravity in agyproto.ts agyConsoleTurn) shows its
+// turns in the Agent console as Claude Code's TUI shows its own: the prompt, the text as it is written, thinking,
+// every tool call with its result (exit code, duration, a few lines of output), errors and retries in full, the model
+// and token usage of each call, and each turn's start, end and duration. One line per row, each opening with a glyph
+// that web/app/terminal.js styles (and hides in its compact mode when the glyph marks a detail):
+//   ╭─ turn start   ❯ prompt   ● text   ✻ thinking   ┆ thinking text (detail)   ⏺ tool call   ⎿ its result
+//   │ output (detail)   │ + / │ - diff (detail)   ∑ usage (detail)   ◇ session facts (detail)   ✗ error   ⚠ warning
+//   ↻ retry   ⇄ engine switch   ⟲ compaction / new conversation   ⏹ stopped   ⋯ working   ╰─ turn end
+// Continuation lines are indented two spaces. Never a secret: engineconsole.ts runs redactSecrets over the screen.
+
+/** One turn as Kriya keeps it (enginesteps.ts Turn; declared here: this file imports no Kriya module). */
+export type ConsoleTurn = { at: number; end?: number; code?: number | null; prompt?: string; cut?: boolean; lines: { t?: number; e: any }[] };
+/** now: the clock of a live turn; live: this turn is running now; model: the model the turn ran on, when known. */
+export type ConsoleOpts = { now?: number; live?: boolean; model?: string | null };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RX_KNOWN: RegExp[] = [
+  /\bsk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9_-]{16,}/g, // Anthropic / OpenAI keys
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bya29\.[A-Za-z0-9_.-]{10,}/g, // Google OAuth access tokens
+  /\b1\/\/0[A-Za-z0-9_-]{20,}/g, // Google refresh tokens
+  /\bAIza[0-9A-Za-z_-]{30,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, // JWTs
+];
+const RX_BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const RX_ASSIGN = /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|private[_-]?key)["']?\s*[:=]\s*["']?)([A-Za-z0-9._~+/=-]{12,})/gi;
+const RX_LONG = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])/g;
+export const REDACTED = '‹redacted›';
+const tokenish = (s: string) => /\d/.test(s) && /[A-Za-z]/.test(s);
+
+/**
+ * The console never shows a secret: known key and token shapes, `Bearer …`, `token=…`-style assignments, and any
+ * other long run of token characters (32+, letters and digits mixed) become ‹redacted›. A UUID (conversation and
+ * thread ids) and a 40/64-hex digest (a git commit, a sha256) stay.
+ */
+export function redactSecrets(text: string): string {
+  let s = String(text ?? '');
+  for (const re of RX_KNOWN) s = s.replace(re, REDACTED);
+  s = s.replace(RX_BEARER, `$1${REDACTED}`);
+  s = s.replace(RX_ASSIGN, (m, k: string, v: string) => (tokenish(v) ? `${k}${REDACTED}` : m));
+  s = s.replace(RX_LONG, (m) => (UUID.test(m) || /^[0-9a-f]{40}$|^[0-9a-f]{64}$/i.test(m) || !tokenish(m) ? m : REDACTED));
+  return s;
+}
+
+/** 12345 → "12,345". */
+export const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
+/** Seconds as the console words them: 0.8s, 12s, 3m 05s, 12h 11m. */
+export function fmtDur(s: number): string {
+  if (!Number.isFinite(s) || s < 0) return '';
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.round(s)}s`;
+  if (s < 3600) {
+    const m = Math.floor(s / 60);
+    return `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s`;
+  }
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+}
+/** A time of day (the server's clock, as the chat shows it): 11:31:02. */
+export const fmtClock = (ms: number) => {
+  const d = new Date(ms);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+};
+/** One line, at most n characters. */
+export const clip = (s: unknown, n: number) => {
+  const t = (typeof s === 'string' ? s : s == null ? '' : JSON.stringify(s)).replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+/** A block of text under a glyph: the first line after it, the rest indented two spaces (blank lines kept). */
+export function consoleBlock(glyph: string, text: string): string[] {
+  const ls = String(text ?? '').replace(/\r/g, '').replace(/\n+$/, '').split('\n');
+  return ls.map((l, i) => (i === 0 ? `${glyph} ${l}` : l ? `  ${l}` : ''));
+}
+/** A tool's output as detail lines (│), the first `max` of them, each cut at 200 characters. */
+export function consoleBody(text: string, max = 8, mark = '│'): string[] {
+  const ls = String(text ?? '').replace(/\r/g, '').replace(/\n+$/, '').split('\n');
+  if (ls.length === 1 && !ls[0]!.trim()) return [];
+  const out = ls.slice(0, max).map((l) => `  ${mark} ${l.length > 200 ? `${l.slice(0, 199)}…` : l}`.trimEnd());
+  if (ls.length > max) out.push(`  ${mark} … +${ls.length - max} more lines`);
+  return out;
+}
+/** "in 2,314 + cached 15,228 · out 94 · thinking 52": input is the uncached part. */
+export function usageWords(u: { input: number; cached: number; output: number; thinking?: number; thinkingWord?: string }): string {
+  return [`in ${fmtN(u.input)}${u.cached ? ` + cached ${fmtN(u.cached)}` : ''}`, `out ${fmtN(u.output)}`, ...(u.thinking ? [`${u.thinkingWord ?? 'thinking'} ${fmtN(u.thinking)}`] : [])].join(' · ');
+}
+const seconds = (a?: number, b?: number) => (a !== undefined && b !== undefined && b >= a ? (b - a) / 1000 : null);
+/**
+ * The end of a turn: done / failed / stopped with its duration (from when Kriya sent it), or, while it runs, how long
+ * it has been working. `failed`: the engine's own failure; `detail`: what follows (usage).
+ */
+export function turnEnd(turn: ConsoleTurn, o: ConsoleOpts, s: { completed: boolean; failed: boolean; detail?: string }): string[] {
+  const dur = seconds(turn.at, turn.end);
+  const took = dur !== null ? ` · ${fmtDur(dur)}` : '';
+  const tail = s.detail ? ` · ${s.detail}` : '';
+  if (turn.end === undefined && !s.completed && !s.failed) {
+    if (o.live) return [`⋯ Working · ${fmtDur(((o.now ?? Date.now()) - turn.at) / 1000)}`];
+    return [`⏹ This turn didn't finish here (Kriya restarted, or the engine changed, while it ran)`];
+  }
+  if (s.failed) return [`╰─ Turn failed${took}${tail}`];
+  if (!s.completed) return [`⏹ Stopped${took}: interrupted, timed out or the engine exited${turn.code ? ` (exit code ${turn.code})` : ''}`];
+  return [`╰─ Turn done${took}${tail}`];
+}
+
+/** `/bin/bash -lc '<script>'`: the script (Codex runs every command so). */
+function unshell(cmd: string): string {
+  const m = cmd.match(/^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh\s+-l?c\s+([\s\S]+)$/);
+  if (!m) return cmd;
+  const w = m[1]!.trim();
+  if (w.length >= 2 && w[0] === "'" && w.endsWith("'")) return w.slice(1, -1).replace(/'\\''/g, "'");
+  if (w.length >= 2 && w[0] === '"' && w.endsWith('"')) return w.slice(1, -1).replace(/\\(["\\$`])/g, '$1');
+  return w;
+}
+/** A command as one call line: its first line, and how many more it has. */
+export function commandWords(cmd: string): string {
+  const ls = cmd.replace(/\r/g, '').split('\n');
+  return `$ ${clip(ls[0], 140)}${ls.length > 1 ? `  (+${ls.length - 1} lines)` : ''}`;
+}
+/** A upa tool call in words (progress, finish, ask_master), else null. */
+export function upaWords(tool: string, a: any): string | null {
+  if (/(^|[_./:])progress$/.test(tool)) return `Progress: ${clip(a?.text, 120)}`;
+  if (/(^|[_./:])finish$/.test(tool)) return `Finish: ${clip(a?.status, 20)}${a?.summary ? ` · ${clip(a.summary, 100)}` : ''}`;
+  if (/(^|[_./:])ask_master$/.test(tool)) return `Ask: ${clip(a?.question, 120)}`;
+  return null;
+}
+const argWords = (a: unknown) => (a && typeof a === 'object' && Object.keys(a).length ? clip(a, 120) : '');
+
+/** Codex's `exec --json` turn in the console (NAT-AGY4). */
+export function codexConsoleTurn(turn: ConsoleTurn, o: ConsoleOpts = {}): string[] {
+  const out: string[] = [];
+  const startedAt = new Map<string, number | undefined>();
+  let usage: any = null;
+  let completed = false;
+  let failed = false;
+  const call = (item: any, t?: number) => {
+    const id = String(item.id ?? '');
+    if (startedAt.has(id)) return;
+    startedAt.set(id, t);
+    switch (item.type) {
+      case 'command_execution':
+        out.push(`⏺ Bash · ${commandWords(unshell(String(item.command ?? '')))}`);
+        break;
+      case 'file_change':
+        for (const c of Array.isArray(item.changes) ? item.changes : []) out.push(`⏺ ${c?.kind === 'add' ? 'Write' : c?.kind === 'delete' ? 'Delete' : 'Edit'} · ${clip(c?.path, 160)}`);
+        break;
+      case 'mcp_tool_call': {
+        const said = item.server === 'upa' ? upaWords(String(item.tool), item.arguments) : null;
+        out.push(`⏺ ${said ?? `${item.server}.${item.tool}${argWords(item.arguments) ? ` · ${argWords(item.arguments)}` : ''}`}`);
+        break;
+      }
+      case 'web_search':
+        out.push(`⏺ WebSearch · ${clip(item.query, 140)}`);
+        break;
+      case 'todo_list':
+        out.push('⏺ Plan');
+        break;
+    }
+  };
+  for (const { t, e } of turn.lines) {
+    switch (e?.type) {
+      case 'thread.started':
+        out.push(`◇ Codex thread ${e.thread_id}${o.model ? ` · ${o.model}` : ''}`);
+        break;
+      case 'error': {
+        const m = String(e.message ?? 'error');
+        const r = /^Reconnecting\.*\s*(\d+)\/(\d+)\s*\(([\s\S]*)\)\s*$/.exec(m);
+        out.push(...consoleBlock(r ? '↻' : '✗', r ? `Reconnecting ${r[1]}/${r[2]}: ${r[3]}` : m));
+        break;
+      }
+      case 'turn.failed':
+        failed = true;
+        out.push(...consoleBlock('✗', `Turn failed: ${String(e.error?.message ?? 'the turn failed')}`));
+        break;
+      case 'turn.completed':
+        completed = true;
+        usage = e.usage ?? null;
+        break;
+      case 'item.started':
+      case 'item.completed': {
+        const item = e.item ?? {};
+        const done = e.type === 'item.completed';
+        if (item.type === 'agent_message') {
+          if (done) out.push(...consoleBlock('●', String(item.text ?? '')));
+          break;
+        }
+        if (item.type === 'reasoning') {
+          if (done) out.push('✻ Thinking', ...consoleBody(String(item.text ?? ''), 40, '┆'));
+          break;
+        }
+        if (item.type === 'error') {
+          if (done) out.push(...consoleBlock('⚠', String(item.message ?? 'error')));
+          break;
+        }
+        call(item, t);
+        if (!done) break;
+        const d = seconds(startedAt.get(String(item.id ?? '')), t);
+        const took = d !== null ? ` · ${fmtDur(d)}` : '';
+        const bad = item.status === 'failed' || item.status === 'declined';
+        switch (item.type) {
+          case 'command_execution': {
+            const code = typeof item.exit_code === 'number' ? item.exit_code : bad ? 1 : 0;
+            const text = String(item.aggregated_output ?? '');
+            const n = text.replace(/\n+$/, '') ? text.replace(/\n+$/, '').split('\n').length : 0;
+            if (item.status === 'declined') out.push(`  ⎿ ✗ not allowed by Codex's sandbox${took}`);
+            else out.push(`  ⎿ ${code ? '✗ ' : ''}exit ${code}${took} · ${n ? `${n} line${n === 1 ? '' : 's'}` : 'no output'}`);
+            out.push(...consoleBody(text));
+            break;
+          }
+          case 'file_change': {
+            const ch = Array.isArray(item.changes) ? item.changes : [];
+            out.push(bad ? `  ⎿ ✗ the change wasn't made (${item.status})${took}` : `  ⎿ ${ch.length} file${ch.length === 1 ? '' : 's'} changed${took}`);
+            for (const c of ch) if (typeof c?.diff === 'string' || typeof c?.unified_diff === 'string') out.push(...diffBody(String(c.diff ?? c.unified_diff)));
+            break;
+          }
+          case 'mcp_tool_call': {
+            if (item.error) out.push(...consoleBlock('  ⎿ ✗', String(item.error.message ?? item.error)));
+            else {
+              const c = item.result?.content;
+              const text = Array.isArray(c) ? c.map((x: any) => (x?.type === 'text' ? String(x.text ?? '') : `[${x?.type ?? 'content'}]`)).join('\n') : item.result == null ? '' : clip(item.result, 400);
+              out.push(`  ⎿ ${bad ? '✗ failed' : 'done'}${took}`, ...consoleBody(text, 6));
+            }
+            break;
+          }
+          case 'todo_list':
+            out.push(`  ⎿ ${(item.items ?? []).length} steps${took}`);
+            for (const x of Array.isArray(item.items) ? item.items : []) out.push(`  │ ${x?.completed ? '☑' : '☐'} ${clip(x?.text, 160)}`);
+            break;
+          default:
+            out.push(`  ⎿ ${bad ? `✗ ${item.status}` : 'done'}${took}`);
+        }
+        break;
+      }
+    }
+  }
+  // Codex reports its usage once per turn (turn.completed), for the whole turn: input counts the cached part.
+  let detail = '';
+  if (usage) {
+    const input = Number(usage.input_tokens) || 0;
+    const cached = Math.min(input, Number(usage.cached_input_tokens) || 0);
+    detail = `this turn: ${usageWords({ input: input - cached, cached, output: Number(usage.output_tokens) || 0, thinking: Number(usage.reasoning_output_tokens) || 0, thinkingWord: 'reasoning' })}`;
+  }
+  if (turn.cut) out.push("⚠ The rest of this turn wasn't kept (its session file reached its size limit)");
+  out.push(...turnEnd(turn, o, { completed, failed: failed || (!completed && turn.end !== undefined && !!turn.code), detail }));
+  return out;
+}
+
+/** A unified diff (or old/new text) as detail lines: at most `max` changed lines, with the counts. */
+export function diffBody(diff: string, max = 8): string[] {
+  const ls = diff.replace(/\r/g, '').split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)( |$)/.test(l));
+  const add = ls.filter((l) => l[0] === '+').length;
+  const del = ls.length - add;
+  const out = ls.slice(0, max).map((l) => `  │ ${l[0]} ${l.slice(1, 200)}`.trimEnd());
+  if (ls.length > max) out.push(`  │ … +${ls.length - max} more changed lines`);
+  return ls.length ? [`  │ +${add} −${del} lines`, ...out] : [];
+}
+
+/**
+ * stderr in the console: the timestamps and log levels dropped and repeats folded (Codex retries print the same line
+ * dozens of times), every distinct message in full, at most `max` of them (the last ones).
+ */
+export function stderrLines(stderr: string, max = 20): string[] {
+  const order: string[] = [];
+  const count = new Map<string, number>();
+  for (const raw of String(stderr ?? '').replace(/\r/g, '').split('\n')) {
+    const l = raw.replace(/^\s*\d{4}-\d\d-\d\dT[\d:.]+Z?\s+/, '').trim();
+    if (!l) continue;
+    if (!count.has(l)) order.push(l);
+    count.set(l, (count.get(l) ?? 0) + 1);
+  }
+  if (!order.length) return [];
+  const shown = order.slice(-max);
+  const total = [...count.values()].reduce((a, b) => a + b, 0);
+  return [`⚠ stderr: ${total} line${total === 1 ? '' : 's'}${order.length < total ? `, ${order.length} distinct` : ''}${shown.length < order.length ? ` (the last ${shown.length} shown)` : ''}`, ...shown.map((l) => `✗ ${l}${count.get(l)! > 1 ? `  ×${count.get(l)}` : ''}`)];
+}

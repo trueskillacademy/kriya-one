@@ -127,7 +127,11 @@ test('an agy worker gets the brief and GEMINI.md in its own HOME, reports progre
   assert.ok(!fs.existsSync(path.join(sess, 'prompt.jsonl')), 'the prompt file is gone after the turn');
   const screen = (await agent('get_worker', { worker_id: id, screen: true })).body.screen;
   assert.match(screen, /Progress: Read the data/);
-  assert.match(screen, /\[antigravity conversation /);
+  // NAT-AGY4: the verbose console: the turn, its prompt, the conversation, the turn's end.
+  assert.match(screen, /^◇ Antigravity conversation /m);
+  assert.match(screen, /^╭─ [\d:]+ · Antigravity · /m);
+  assert.match(screen, /^❯ /m);
+  assert.match(screen, /^╰─ Turn done · /m);
 });
 
 test('ask_master, then the answer resumes the same conversation; a message sent mid-turn becomes the next turn', { timeout: 60_000 }, async () => {

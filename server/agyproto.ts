@@ -1,4 +1,4 @@
-import { retryAt as codexRetryAt, type CodexEvent, type Followed } from './codexproto.ts';
+import { clip, commandWords, consoleBlock, consoleBody, diffBody, fmtDur, retryAt as codexRetryAt, turnEnd, upaWords, usageWords, type CodexEvent, type ConsoleOpts, type ConsoleTurn, type Followed } from './codexproto.ts';
 
 // Google's Antigravity CLI (`agy`) on the harness layer (docs/HARNESSES.md): the files a session's own HOME gets, the
 // shell line of one turn (`agy --output-format stream-json --input-format stream-json --print=`, NDJSON in and out),
@@ -490,4 +490,180 @@ export function turnOutcome(f: Followed<AgyParser>, notSignedIn = NOT_SIGNED_IN)
   if (c.kind === 'signed-out') return { ok: false, reached: !!p.threadId, text: '', kind: 'signed-out', error: c.error };
   if (c.kind === 'limit') return { ok: true, reached: true, text: c.error, kind: 'limit', error: c.error };
   return { ok: false, reached: true, text: p.lastText, kind: c.kind, error: c.error };
+}
+
+// ---- NAT-AGY4 · the verbose Agent console (codexproto.ts says what each glyph means) ----
+
+const pick = (a: any, ...keys: string[]) => {
+  for (const k of keys) if (typeof a?.[k] === 'string' && a[k]) return a[k] as string;
+  return '';
+};
+const AGY_FILE = ['Path', 'AbsolutePath', 'TargetFile', 'File', 'FilePath', 'path', 'file_path', 'absolute_path'];
+const lineCount = (s: string) => (s ? s.replace(/\n$/, '').split('\n').length : 0);
+
+/** A tool call as the console's call line: its name and what it works on (path, command, query, url). */
+export function agyCallWords(name: string, params: unknown): string {
+  const a = argsOf(params);
+  if (name === 'call_mcp_tool') {
+    const tool = pick(a, 'ToolName', 'tool');
+    const server = pick(a, 'ServerName', 'server');
+    const said = server === 'upa' ? upaWords(tool, argsOf(a.Arguments)) : null;
+    return said ?? `${server}.${tool}${a.Arguments && Object.keys(argsOf(a.Arguments)).length ? ` · ${clip(argsOf(a.Arguments), 120)}` : ''}`;
+  }
+  const upa = /^mcp_upa_/.test(name) ? upaWords(name, a) : null;
+  if (upa) return upa;
+  const cmd = pick(a, 'CommandLine', 'command', 'commandLine');
+  if (cmd) return `${name} · ${commandWords(cmd)}`;
+  const file = pick(a, ...AGY_FILE);
+  if (file) {
+    const from = Number(a.StartLine ?? a.start_line);
+    const to = Number(a.EndLine ?? a.end_line);
+    return `${name} · ${clip(file, 160)}${Number.isFinite(from) && from > 0 ? `:${from}${Number.isFinite(to) && to > 0 ? `-${to}` : ''}` : ''}`;
+  }
+  const dir = pick(a, 'DirectoryPath', 'SearchDirectory', 'SearchPath');
+  const query = pick(a, 'Query', 'query', 'Pattern', 'pattern');
+  if (query) return `${name} · ${clip(query, 100)}${dir ? ` in ${clip(dir, 100)}` : ''}`;
+  if (dir) return `${name} · ${clip(dir, 160)}`;
+  const url = pick(a, 'Url', 'url', 'URL');
+  if (url) return `${name} · ${clip(url, 160)}`;
+  if (name === 'update_steps') return 'update_steps · the plan';
+  const role = pick(a, 'Task', 'task', 'Role', 'description');
+  if (role) return `${name} · ${clip(role, 140)}`;
+  return Object.keys(a).length ? `${name} · ${clip(a, 120)}` : name;
+}
+
+/** What agy wrote to a file, from the call's parameters when this build sends them (1.5.x sends only the path). */
+function agyEditLines(a: any): string[] {
+  const content = pick(a, 'CodeContent', 'Content', 'content', 'FileContent');
+  if (content) return [`  │ +${lineCount(content)} lines`, ...consoleBody(content, 4, '│ +')];
+  const chunks = Array.isArray(a.ReplacementChunks) ? a.ReplacementChunks : a.TargetContent !== undefined ? [a] : [];
+  const diff = chunks.flatMap((c: any) => [...String(c?.TargetContent ?? '').split('\n').filter(Boolean).map((l: string) => `-${l}`), ...String(c?.ReplacementContent ?? '').split('\n').filter(Boolean).map((l: string) => `+${l}`)]);
+  return diff.length ? diffBody(diff.join('\n')) : [];
+}
+
+/** A finished tool step's result lines: ⎿ what came of it (exit code, size, error) with its duration, then detail. */
+function agyResultLines(name: string, s: { state: string; output?: string; error?: string; dur: number; params: any }): string[] {
+  const took = s.dur > 0 ? ` · ${fmtDur(s.dur)}` : '';
+  const raw = (s.output ?? '').replace(/\r/g, '');
+  const output = raw.replace(/^(Created|Completed) At: .*\n?/gm, '');
+  if (s.state === 'ERROR' || s.error) return [...consoleBlock('  ⎿ ✗', `${s.error || output.trim() || 'failed'}${took}`)];
+  const exit = /Command exited with code (-?\d+)/.exec(output);
+  if (exit || name === 'run_command') {
+    const code = exit ? Number(exit[1]) : null;
+    const body = output.split(/\n\s*Command output:\n/)[1] ?? output.replace(/^Command exited with code -?\d+\.?\s*/m, '');
+    const n = lineCount(body.replace(/\n+$/, ''));
+    return [`  ⎿ ${code ? '✗ ' : ''}${code === null ? 'still running in the background' : `exit ${code}`}${took} · ${n ? `${n} line${n === 1 ? '' : 's'}` : 'no output'}`, ...consoleBody(body)];
+  }
+  if (/^(write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|sed_file)$/.test(name)) {
+    const verb = /write/.test(name) ? 'written' : 'edited';
+    return [`  ⎿ ${verb}${took}${output.trim() ? ` · ${clip(output, 120)}` : ''}`, ...agyEditLines(argsOf(s.params))];
+  }
+  if (name === 'update_steps') {
+    const steps = Array.isArray(argsOf(s.params).steps) ? argsOf(s.params).steps as any[] : [];
+    return [`  ⎿ ${steps.length} steps${took}`, ...steps.map((x) => `  │ ${x?.status === 'completed' || x?.status === 'done' ? '☑' : x?.status === 'in_progress' ? '◐' : '☐'} ${clip(x?.title ?? x?.text, 160)}`)];
+  }
+  const first = output.trim().split('\n')[0] ?? '';
+  const one = lineCount(output.trim()) <= 1;
+  return [`  ⎿ ${one && first ? clip(first, 160) : 'done'}${took}`, ...(one ? [] : consoleBody(output.trim()))];
+}
+
+type ConsoleStep = { idx: number; type: string; name?: string; params?: any; state: string; output?: string; error?: string; dur: number; seen?: number; text: string; thinking: string; usage?: any; subagent?: any };
+
+/**
+ * One Antigravity turn (`--output-format stream-json`) in the console (NAT-AGY4): the conversation and its tools,
+ * every step as it streams (the text as its deltas arrive, a tool while it runs), each model call's thinking, model,
+ * usage (uncached in + cached / out / thinking) and the context after it, and the turn's own total. agy's `result`
+ * usage is the conversation's running total, not this turn's, and is shown as such.
+ */
+export function agyConsoleTurn(turn: ConsoleTurn, o: ConsoleOpts = {}): string[] {
+  const out: string[] = [];
+  const steps = new Map<number, ConsoleStep>();
+  let model = o.model ?? null;
+  let result: any = null;
+  for (const { t, e } of turn.lines) {
+    if (e?.event === 'init') {
+      const i = e.init ?? {};
+      if (typeof i.model === 'string' && i.model) model = i.model;
+      const facts = [`Antigravity conversation ${e.conversation_id ?? i.conversation_id ?? '?'}`, model ? `model ${model}` : '', i.cwd ? `cwd ${i.cwd}` : '', Array.isArray(i.tools) ? `${i.tools.length} tools` : '', i.permission_mode ? `permissions ${i.permission_mode}` : ''];
+      out.push(`◇ ${facts.filter(Boolean).join(' · ')}`);
+      continue;
+    }
+    if (e?.event === 'result') {
+      result = e.result ?? {};
+      continue;
+    }
+    if (e?.event !== 'step_update') continue;
+    const b = e.step_update ?? {};
+    const idx = Number(b.step_index);
+    if (!Number.isFinite(idx)) continue;
+    let s = steps.get(idx);
+    if (!s) steps.set(idx, (s = { idx, type: String(b.step_type ?? ''), state: '', dur: 0, text: '', thinking: '' }));
+    s.state = String(b.state ?? s.state);
+    if (s.seen === undefined) s.seen = t;
+    const ti = b.tool_info ?? {};
+    if (b.tool_name || ti.name) s.name = String(ti.name ?? b.tool_name);
+    if (ti.parameters !== undefined) s.params = ti.parameters;
+    if (b.subagent_info) s.subagent = b.subagent_info;
+    if (typeof b.text_delta === 'string') s.text += b.text_delta;
+    for (const k of ['thinking_delta', 'thinking', 'reasoning_delta', 'reasoning']) if (typeof b[k] === 'string') s.thinking += b[k];
+    if (s.state === 'DONE' || s.state === 'ERROR') {
+      s.dur = Number(b.duration_seconds) || 0;
+      if (ti.output !== undefined) s.output = typeof ti.output === 'string' ? ti.output : JSON.stringify(ti.output);
+      if (ti.error) s.error = String(ti.error.message ?? (typeof ti.error === 'string' ? ti.error : JSON.stringify(ti.error)));
+      if (b.error && !s.error) s.error = String(b.error.message ?? b.error);
+      if (b.usage) s.usage = b.usage;
+    }
+  }
+  let calls = 0;
+  const sum = { input: 0, cached: 0, output: 0, thinking: 0 };
+  let last: AgyCall | null = null;
+  for (const s of [...steps.values()].sort((a, b) => a.idx - b.idx)) {
+    const over = s.state === 'DONE' || s.state === 'ERROR';
+    if (s.type === 'tool' || s.type === 'subagent') {
+      const name = s.name ?? (s.type === 'subagent' ? 'subagent' : 'tool');
+      const sub = s.subagent?.subagents?.[0];
+      out.push(`⏺ ${s.type === 'subagent' && !s.params ? `subagent · ${clip(sub?.role ?? sub?.type_name ?? 'a subagent', 120)}` : agyCallWords(name, s.params)}`);
+      if (over) out.push(...agyResultLines(name, { state: s.state, output: s.output, error: s.error, dur: s.dur, params: s.params }));
+      else if (o.live) out.push(`  ⎿ running${s.seen !== undefined ? ` · ${fmtDur(((o.now ?? Date.now()) - s.seen) / 1000)}` : ''}`);
+      continue;
+    }
+    if (s.type === 'agent_response') {
+      const u = s.usage ?? {};
+      const thinkingTokens = Number(u.thinking_tokens) || 0;
+      if (s.thinking.trim()) out.push(`✻ Thinking${thinkingTokens ? ` · ${thinkingTokens} tokens` : ''}`, ...consoleBody(s.thinking, 40, '┆'));
+      else if (thinkingTokens) out.push(`✻ Thought${!s.text.trim() && s.dur ? ` for ${fmtDur(s.dur)}` : ''} · ${thinkingTokens} thinking tokens (agy doesn't send the thinking itself)`);
+      if (s.text.trim()) out.push(...consoleBlock('●', s.text.replace(/\n+$/, '')));
+      if (s.error) out.push(...consoleBlock('✗', s.error));
+      const c = over ? callOf(s.usage) : null;
+      if (c && agyContextTokens(c) > 0) {
+        calls++;
+        last = c;
+        sum.input += c.input;
+        sum.cached += c.cached;
+        sum.output += c.output;
+        sum.thinking += thinkingTokens;
+        const pct = agyContextPct(c, model);
+        out.push(`  ∑ call ${calls} · ${model || 'Antigravity default model'} · ${usageWords({ ...c, thinking: thinkingTokens })}${pct !== null ? ` · context ${pct}%` : ''}${s.dur ? ` · ${fmtDur(s.dur)}` : ''}`);
+      }
+      continue;
+    }
+    // user_input, system_message: no text of their own in agy's stream; anything else that says something is shown.
+    if (s.type !== 'user_input' && s.type !== 'system_message' && s.text.trim()) out.push(...consoleBlock('◇', `${s.type}: ${s.text.trim()}`));
+    if (s.error) out.push(...consoleBlock('✗', s.error));
+  }
+  const completed = !!result;
+  const failed = completed && String(result.status ?? '') !== 'SUCCESS';
+  if (failed) out.push(...consoleBlock('✗', `Antigravity: ${String(result.error?.message ?? result.error ?? `the turn ended ${result.status || 'without a status'}`)}${result.finished_reason ? ` (${result.finished_reason})` : ''}`));
+  if (turn.cut) out.push("⚠ The rest of this turn wasn't kept (its session file reached its size limit)");
+  const pct = last ? agyContextPct(last, model) : null;
+  const detail = calls ? `${calls} model call${calls === 1 ? '' : 's'} · ${usageWords(sum)}${pct !== null ? ` · context ${pct}%` : ''}` : '';
+  out.push(...turnEnd(turn, o, { completed, failed: failed || (!completed && turn.end !== undefined && !!turn.code), detail }));
+  const ru = result?.usage;
+  // A turn that never reached the model (a sign-in failure) reports zeros: nothing to say.
+  if (ru && (callOf(ru) ? agyContextTokens(callOf(ru)!) > 0 : false)) {
+    const c = callOf(ru);
+    const span = [result.num_turns ? `${result.num_turns} turn${Number(result.num_turns) === 1 ? '' : 's'}` : '', result.duration_seconds ? fmtDur(Number(result.duration_seconds)) : ''].filter(Boolean).join(', ');
+    out.push(`  ∑ agy's running total for this conversation${span ? ` (${span})` : ''}: ${c ? usageWords({ ...c, thinking: Number(ru.thinking_tokens) || 0 }) : '?'}`);
+  }
+  return out;
 }
