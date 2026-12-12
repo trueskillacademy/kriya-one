@@ -384,6 +384,9 @@ exit 1
       UPA_AGY_BIN: fakeAgy,
       UPA_AGY_HOME: path.join(instDir, 'agyhome'),
       CODEX_HOME: path.join(instDir, 'codexhome'),
+      // NAT-AGY6 (C7): the agy probe never runs outside the native guard, and a guard that can't start here (e.g.
+      // bwrap blocked by AppArmor) leaves the sign-in unknown. This suite is about setup, not the guard: say so.
+      ...(opts.fakeAgySignedIn ? { KRIYA_NATIVE_GUARD: 'unguarded' } : {}),
       PATH:
         opts.fakeClaudeSignedIn || opts.fakeClaudeLoginFlow || opts.fakeAgySignedIn
           ? `${localBin}:${process.env.PATH || '/usr/bin:/bin'}`
