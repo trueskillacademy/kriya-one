@@ -185,7 +185,8 @@ printf '\033[1mKriya One %s: downloading %s\033[0m\n' "$V" "$FILE"
 curl -fsS --max-redirs 0 -C - -o "$PART" "$URL" &
 _cp=$!
 while kill -0 "$_cp" 2>/dev/null; do
-  _d=$(wc -c <"$PART" 2>/dev/null | tr -d ' ' || echo 0)
+  # 2>/dev/null first: the shell opens <"$PART" left to right, and curl may not have created it yet.
+  _d=$(wc -c 2>/dev/null <"$PART" | tr -d ' ' || echo 0)
   progress download "Kriya One $V: downloading" "${_d:-0}" "${TOTAL:-0}"
   [ ! -t 1 ] || printf '\r  %s of %s MB ' "$((${_d:-0} / 1048576))" "$((${TOTAL:-0} / 1048576))"
   sleep 1
