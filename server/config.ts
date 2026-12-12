@@ -327,5 +327,7 @@ export const paths = {
   nativeShell: path.join(APP_ROOT, 'bin', 'kriya-native-shell.mjs'),
   // JAIL2: the upa MCP server over stdio for Antigravity (its token from the environment, not a file).
   mcpStdio: path.join(APP_ROOT, 'bin', 'upa-mcp-stdio.mjs'),
+  // NAT-TD1: a Kriya tool's MCP server for an engine in the guard, relayed to the server that runs it (toolbroker.ts).
+  toolRelay: path.join(APP_ROOT, 'bin', 'kriya-tool-relay.mjs'),
   web: path.join(APP_ROOT, 'web'),
 };

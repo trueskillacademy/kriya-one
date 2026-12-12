@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Browser & devices
+
+- **The web browser (and Kriya's other tools) work again with Antigravity or Codex as the assistant's engine on a
+  Mac, and with every engine on Linux and Windows.** A tool's MCP server ran inside the engine's sandbox, which hides
+  the tools' data folder (`agent/tool-data`), so `browser_open` failed with "EPERM … tool-data/web-browser/browserd.log".
+  The engine now gets a small relay, and Kriya starts its own tools outside the sandbox, as it always did for Claude
+  Code on a Mac; the engine still can't read the tools' data, `state/`, the vault or `secrets.env` (NAT-TD1).
+
 ## 0.5.0 (2026-12-12)
 
 The first public native-only release: Kriya One now runs straight on your Mac, Windows PC or Linux computer, with no

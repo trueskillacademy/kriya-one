@@ -9,7 +9,7 @@ import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { graceMs as apiErrorGraceMs, isApiErrorText } from './apiretry.ts';
 import { seedClaudeOnboarding } from './claudeseed.ts';
 import { claudeDenyRules } from './jail.ts';
-import { engineGuard } from './engineguard.ts';
+import { engineGuard, engineToolServers } from './engineguard.ts';
 import { nativeGuardStatus } from './nativeguard.ts';
 import { findOnPath, isNative } from './runtime.ts';
 import { userSecrets } from './safeenv.ts';
@@ -416,7 +416,7 @@ export class Session {
         PreToolUse: [{ matcher: 'WebFetch', hooks: [{ type: 'command', command: formatHookCommand(nodeBin, paths.guardHook), timeout: 5 }] }],
       },
     };
-    const { mcpJson, settingsJson } = writeClaudeConf(this.dir, spec.mcpServers, settings);
+    const { mcpJson, settingsJson } = writeClaudeConf(this.dir, engineToolServers('claude', spec.mcpServers), settings);
     return crypto
       .createHash('sha256')
       .update(mcpJson)

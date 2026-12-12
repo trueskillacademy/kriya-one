@@ -10,7 +10,7 @@ import { EXIT_NO_OPENCODE, opencodeConfig, OpenCodeParser, renderEvents, runArgs
 import { lockConfigDir } from './engineconf.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
-import { engineGuard } from './engineguard.ts';
+import { engineGuard, engineToolServers } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -90,7 +90,7 @@ export class OpenCodeSession {
     // JAIL2: sticky, so OpenCode (agent) can't replace the server's opencode.json.
     lockConfigDir(path.dirname(env.OPENCODE_CONFIG!));
     atomicWrite(rules, spec.appendSystemPrompt ?? '');
-    const c = opencodeConfig({ baseUrl: r.api === 'anthropic' ? `${r.anthropicUrl}/v1` : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, instructions: rules, upaUrl: `${apiUrl()}/mcp`, tools: spec.mcpServers });
+    const c = opencodeConfig({ baseUrl: r.api === 'anthropic' ? `${r.anthropicUrl}/v1` : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, instructions: rules, upaUrl: `${apiUrl()}/mcp`, tools: engineToolServers('opencode', spec.mcpServers) });
     // 0640 like Claude's mcp.json: a tool's environment may carry this session's token.
     atomicWrite(env.OPENCODE_CONFIG!, JSON.stringify(c, null, 2) + '\n', 0o640);
     return { env, reasoning: r.engine.reasoning ?? null, model: r.modelId, key: r.key };

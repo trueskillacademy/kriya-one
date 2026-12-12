@@ -7,6 +7,7 @@ import { nativeGuardStatus, requireNativeGuard, resolveNativeGuardPlan, ensurePl
 import { isNative } from './runtime.ts';
 import { commandSecrets, savedSecretNames } from './secretpass.ts';
 import { atomicWrite } from './store.ts';
+import { relayedServers } from './toolbroker.ts';
 
 // S2 / S3 / S4 · One guard path for every engine (Claude Code, Codex, Antigravity, OpenCode, the OSS harnesses).
 //
@@ -104,6 +105,25 @@ export function engineWrapWanted(engine: EngineId, platform: NodeJS.Platform = p
   if (env.KRIYA_NATIVE_ENGINE_GUARD === 'off') return false;
   if (platform === 'darwin' && engine === 'claude') return false;
   return true;
+}
+
+/**
+ * NAT-TD1 · Is this engine's process started inside the guard here (engineGuard gives it an engine plan)? Natively,
+ * not the explicit KRIYA_NATIVE_GUARD=unguarded opt-in, and engineWrapWanted.
+ */
+export function engineProcessGuarded(engine: EngineId, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  return isNative(env) && env.KRIYA_NATIVE_GUARD !== 'unguarded' && engineWrapWanted(engine, platform, env);
+}
+
+/**
+ * NAT-TD1 · The MCP servers an engine is configured with. Where its process runs in the guard, its stdio children
+ * do too, and the guard hides <agent>/tool-data: each tool Kriya ships is given to it as the relay to the server, which
+ * starts the tool outside the guard (toolbroker.ts), as Claude Code on macOS (not wrapped) always started them. Where
+ * the engine is not wrapped, the servers as they are.
+ */
+export function engineToolServers(engine: EngineId, servers: Record<string, Record<string, unknown>> | undefined, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Record<string, Record<string, unknown>> {
+  if (!servers) return {};
+  return engineProcessGuarded(engine, env, platform) ? relayedServers(servers) : servers;
 }
 
 /** NAT-CDX1: macOS's own CA bundle (the system roots as a PEM file, part of the OS). */

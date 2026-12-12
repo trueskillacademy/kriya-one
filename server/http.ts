@@ -49,7 +49,8 @@ import { handleMcp } from './mcp.ts';
 import { claimTake } from './takes.ts';
 import { store } from './store.ts';
 import { claimUpdates, clearUpdates, otherClaim, pendingUpdates, releaseClient, releaseUpdates } from './updates.ts';
-import { getTool, listTools, toolSecrets, toolServices, toolSummary } from './tools.ts';
+import * as toolBroker from './toolbroker.ts';
+import { getTool, listTools, mcpServersFor, toolSecrets, toolServices, toolSummary } from './tools.ts';
 import { callerForToken, callVerb, VerbError } from './verbs.ts';
 import { audioExt, fixText, transcribe, tts, uploadLimit, voiceStatus, VoiceError } from './voice.ts';
 import * as voiceModels from './voicemodels.ts';
@@ -1101,6 +1102,25 @@ export function attachCanvasUpgrades(server: http.Server) {
   });
 }
 
+/**
+ * NAT-TD1 · What the server starts for an engine's tool relay (toolbroker.ts): the session's own entry for a tool Kriya
+ * ships, the same one the session was configured with (mcpServersFor: the master's tools, or the worker's list with
+ * its folder). The session is the token's; the request names only the tool.
+ */
+export const toolBrokerResolve: toolBroker.BrokerResolve = (token, slug) => {
+  const caller = callerForToken(token);
+  if (!caller) return { status: 401, error: 'unknown session token' };
+  const tool = getTool(slug);
+  if (!tool || tool.source !== 'builtin') return { status: 404, error: `${slug} is not a tool Kriya ships` };
+  const w = caller.workerId ? workers.workerForSession(caller.session) : null;
+  if (caller.role !== 'master' && !w) return { status: 401, error: 'unknown session token' };
+  const e = (w ? mcpServersFor(token!, w.tools, { workerFolder: w.folder }) : mcpServersFor(token!, 'all'))[slug];
+  if (!e || typeof e.command !== 'string' || !toolBroker.isKriyaToolEntry(e)) return { status: 403, error: `this session has no tool ${slug}` };
+  // An untrusted worker's tools are read only (guard.ts untrustedSpec): the same flag here, since the relay carries none.
+  const env = { ...((e.env as Record<string, string>) ?? {}), ...(w?.untrusted ? { UPA_UNTRUSTED: '1' } : {}) };
+  return { command: e.command, args: (e.args as string[]) ?? [], env, cwd: tool.dir };
+};
+
 /** WebSocket upgrades: the voice session (GET /api/voice/session), and in Kriya One the phone link. */
 export function attachUpgrades(server: http.Server) {
   server.on('upgrade', (req, socket, head) => {
@@ -1115,6 +1135,8 @@ export function attachUpgrades(server: http.Server) {
       if (devTerm.upgrade(req, socket, head, (r) => (canvasOrigin.cookieAllowed(r) ? viewer(r) : null))) return;
       // Kriya One: a phone bridge (or the app in agent mode) links here, as it does to the launchpad (onephones.ts).
       if (one.isOne() && onePhones.upgrade(req, socket, head)) return;
+      // NAT-TD1: an engine in the guard reaching a Kriya tool's MCP server, which runs out here (toolbroker.ts).
+      if (toolBroker.upgrade(req, socket, head, toolBrokerResolve)) return;
       refuseUpgrade(socket, 404, 'no WebSocket here');
     } catch (e) {
       console.error(`upgrade ${req.url}:`, e);

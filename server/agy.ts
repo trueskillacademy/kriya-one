@@ -12,7 +12,7 @@ import { lockAgyHome } from './engineconf.ts';
 import { resolveBin } from './engineinstall.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
-import { engineGuard } from './engineguard.ts';
+import { engineGuard, engineToolServers } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -234,7 +234,7 @@ export class AgySession {
     if (lockAgyHome(this.dir)) console.log(`agy ${this.name}: its session home from before 0.4.14 was moved aside (JAIL2)`);
     // No token in it (JAIL2): upa is the stdio bridge, which takes UPA_TOKEN from agy's environment. 0640 all the same
     // (a tool's http headers may carry a secret).
-    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: spec.mcpServers }), 0o640);
+    atomicWrite(path.join(g, 'config', 'mcp_config.json'), mcpConfig({ upaUrl: `${apiUrl()}/mcp`, token: this.token, bridge: upaBridge(`${apiUrl()}/mcp`), tools: engineToolServers('agy', spec.mcpServers) }), 0o640);
     // The instructions: GEMINI.md, and rules/ files when they are longer than agy reads from one file.
     fs.rmSync(path.join(g, 'config', 'rules'), { recursive: true, force: true });
     for (const r of ruleFiles(spec.appendSystemPrompt ?? '')) atomicWrite(path.join(g, r.file), r.content);

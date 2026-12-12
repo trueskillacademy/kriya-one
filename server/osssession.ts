@@ -12,7 +12,7 @@ import { lockConfigDir } from './engineconf.ts';
 import { killTree } from './killtree.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
-import { engineGuard } from './engineguard.ts';
+import { engineGuard, engineToolServers } from './engineguard.ts';
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
@@ -51,7 +51,7 @@ export const ADAPTERS: Record<HeadlessHarness, Adapter> = {
       const agentDir = env.PI_CODING_AGENT_DIR!;
       // JAIL2: sticky, so Pi (agent) can't replace the server's mcp.json and settings.json.
       lockConfigDir(agentDir);
-      const files = pi.piFiles({ baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, upa: upaOf(spec), tools: spec?.mcpServers });
+      const files = pi.piFiles({ baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api: r.api, modelId: r.modelId, modelName: r.name, context: r.context, temperature: r.engine.temperature ?? null, upa: upaOf(spec), tools: engineToolServers('oss', spec?.mcpServers) });
       // 0640 like Claude's mcp.json: a tool's environment may name this session's token (as ${UPA_TOKEN}, not the value).
       for (const [n, c] of Object.entries(files)) atomicWrite(path.join(agentDir, n), JSON.stringify(c, null, 2) + '\n', 0o640);
       const rules = spec?.appendSystemPrompt ? path.join(agentDir, 'KRIYA-RULES.md') : null;
@@ -72,7 +72,7 @@ export const ADAPTERS: Record<HeadlessHarness, Adapter> = {
       const home = env.QWEN_HOME!;
       // JAIL2: sticky, so Qwen Code (agent) can't replace the server's settings.json (its mcpServers).
       lockConfigDir(home);
-      atomicWrite(path.join(home, 'settings.json'), JSON.stringify(qwen.qwenSettings({ upa: upaOf(spec), tools: spec?.mcpServers, temperature: r.engine.temperature ?? null }), null, 2) + '\n', 0o640);
+      atomicWrite(path.join(home, 'settings.json'), JSON.stringify(qwen.qwenSettings({ upa: upaOf(spec), tools: engineToolServers('oss', spec?.mcpServers), temperature: r.engine.temperature ?? null }), null, 2) + '\n', 0o640);
       // Its global context file: the worker's rules (none for a Test).
       atomicWrite(path.join(home, 'QWEN.md'), spec?.appendSystemPrompt ?? '');
       return { args: qwen.runArgs({ baseUrl: r.api === 'anthropic' ? r.anthropicUrl : r.openaiUrl, api: r.api, modelId: r.modelId, sessionId: threadId }), env, model: r.modelId };
