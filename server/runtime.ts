@@ -59,6 +59,41 @@ export function defaultSystemPath(
     : '/usr/local/bin:/usr/bin:/bin';
 }
 
+const isDir = (p: string) => {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * NAT-UPG1: a working folder that outlives an upgrade, for the backend and every tmux server it starts: the first
+ * existing one of `prefer` (the agent's home), the user's home, the temp folder. Never the app bundle: an in-place
+ * upgrade deletes it, and a tmux server whose own cwd is gone starts new panes there on macOS (`-c` ignored).
+ */
+export function stableCwd(prefer: (string | undefined)[] = [], env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = isDir): string {
+  for (const d of [...prefer, userHomeDir(env), os.tmpdir()]) if (d && path.isAbsolute(d) && exists(d)) return d;
+  return path.parse(os.tmpdir()).root || '/';
+}
+
+/**
+ * The folders an upgrade replaces: the app root, the updater's `<appRoot>.prev` backup and, inside a macOS bundle,
+ * the whole `Kriya One.app`. A process whose cwd is in one of them breaks on the next upgrade.
+ */
+export function appReplacedDirs(appRoot: string): string[] {
+  if (!appRoot) return [];
+  const root = path.resolve(appRoot);
+  const i = root.indexOf('.app/Contents/');
+  return [root, `${root}.prev`, ...(i > 0 ? [root.slice(0, i + 4)] : [])];
+}
+
+/** `dir` is one of `appReplacedDirs(appRoot)` or inside one. */
+export function insideAppDirs(dir: string, appRoot: string): boolean {
+  const d = path.resolve(dir);
+  return appReplacedDirs(appRoot).some((r) => d === r || d.startsWith(r + path.sep));
+}
+
 /** Cross-OS PATH lookup supporting both POSIX and Windows (with injectable exists for tests). */
 export function findOnPath(
   name: string,

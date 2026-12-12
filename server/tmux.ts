@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { config } from './config.ts';
+import { config, paths } from './config.ts';
+import { insideAppDirs, isNative, stableCwd } from './runtime.ts';
 import { inheritable, scrubbedEnv } from './safeenv.ts';
 import { getSessionHost, registerTmuxHostFactory, type DirectLaunchSpec, type PaneInfo, type SessionHost } from './sessionhost.ts';
 
@@ -14,12 +15,15 @@ import { getSessionHost, registerTmuxHostFactory, type DirectLaunchSpec, type Pa
 
 const execFileP = promisify(execFile);
 
-export async function tmux(args: string[], timeoutMs = 10_000): Promise<{ code: number; stdout: string; stderr: string }> {
+/** NAT-UPG1: the cwd of every tmux client, so of a server one starts: the agent's home, never the app bundle. */
+const serverCwd = () => stableCwd([paths.home]);
+
+export async function tmux(args: string[], timeoutMs = 10_000, socket = config.tmuxSocket): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
     // SEC1: tmux runs a pane's command with SHELL: plain bash, never the jail's (agent's login shell in the image),
     // so the engines themselves are not jailed; their own commands are (session env SHELL, jail.ts).
-    const c = { file: 'tmux', args: ['-L', config.tmuxSocket, ...args], env: { ...scrubbedEnv() } };
-    const r = await execFileP(c.file, c.args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: c.env });
+    const c = { file: 'tmux', args: ['-L', socket, ...args], env: { ...scrubbedEnv() } };
+    const r = await execFileP(c.file, c.args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: c.env, cwd: serverCwd() });
     return { code: 0, stdout: r.stdout, stderr: r.stderr };
   } catch (e: any) {
     return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '', stderr: e.stderr ?? String(e.message) };
@@ -69,16 +73,118 @@ async function serverRunning() {
   return (await tmux(['list-sessions'])).code === 0;
 }
 
+// NAT-UPG1: a tmux server outlives the backend that started it (by design: sessions survive a restart), and with it
+// its own cwd. A server started from the app bundle (until NAT-UPG1 the backend ran in the bundle) keeps the deleted
+// bundle as its cwd after an in-place upgrade, and tmux on macOS then starts every new pane there whatever `-c` says:
+// bash "getcwd" errors, Claude Code "The current directory no longer exists", the assistant never starts.
+
+/** The pane text of a process started in a folder that is gone. */
+export const STALE_CWD_RE = /current (?:working )?directory no longer exists|getcwd: cannot access parent directories|error retrieving current directory/i;
+
+export type ServerCwd = { pid: number; cwd: string; deleted: boolean };
+
+/** The cwd of `pid` (Linux /proc, macOS lsof), with whether that folder is gone: null when it can't be read. */
+export async function processCwd(pid: number, platform: NodeJS.Platform = process.platform): Promise<ServerCwd | null> {
+  // bigint: an APFS inode can be past 2^53.
+  const sameDir = (p: string, ino: bigint) => {
+    try {
+      return fs.statSync(p, { bigint: true }).ino === ino;
+    } catch {
+      return false;
+    }
+  };
+  if (platform === 'linux') {
+    try {
+      const link = fs.readlinkSync(`/proc/${pid}/cwd`);
+      const cwd = link.replace(/ \(deleted\)$/, '');
+      return { pid, cwd, deleted: link !== cwd || !sameDir(cwd, fs.statSync(`/proc/${pid}/cwd`, { bigint: true }).ino) };
+    } catch {
+      return null;
+    }
+  }
+  if (platform === 'darwin') {
+    try {
+      const r = await execFileP(fs.existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fin'], { timeout: 5000, env: { ...scrubbedEnv() } });
+      return parseLsofCwd(pid, r.stdout, sameDir);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * `lsof -Fin` output (`p<pid>`, `fcwd`, `i<inode>`, `n<path>` lines). macOS may still name a deleted cwd by its old
+ * path, which an upgrade puts a new folder at: gone means no folder there, or another one (a different inode).
+ */
+export function parseLsofCwd(pid: number, out: string, sameDir: (p: string, ino: bigint) => boolean): ServerCwd | null {
+  const field = (k: string) => out.split('\n').find((l) => l.startsWith(k))?.slice(1).trim() ?? '';
+  const cwd = field('n');
+  if (!cwd) return null;
+  const ino = field('i');
+  return { pid, cwd, deleted: !/^\d+$/.test(ino) || !sameDir(cwd, BigInt(ino)) };
+}
+
+/** Why a server with this cwd must not be reused, or '' when it can be. */
+export function staleReason(c: ServerCwd, appRoot = config.appRoot, native = isNative()): string {
+  if (c.deleted) return 'its working folder was deleted';
+  // A natively installed app: the next upgrade replaces this folder (a dev checkout is never replaced under it).
+  if (native && insideAppDirs(c.cwd, appRoot)) return 'its working folder is in the app, which the next upgrade replaces';
+  return '';
+}
+
+/**
+ * End this backend's tmux server (and its sign-in one) when its own cwd is stale: only Kriya's own sockets, and only
+ * when nothing else can fix it (tmux has no way to change a server's cwd). Its sessions end; the master and workers
+ * start again (resuming their conversations) on their next turn.
+ */
+export async function reapStaleServers(sockets = [config.tmuxSocket, `kriya-signin-${config.tmuxSocket}`]): Promise<string[]> {
+  const reaped: string[] = [];
+  for (const socket of sockets) {
+    const r = await tmux(['display-message', '-p', '#{pid}'], 10_000, socket);
+    const pid = Number(r.stdout.trim());
+    if (r.code !== 0 || !Number.isInteger(pid) || pid <= 0) continue;
+    const c = await processCwd(pid);
+    const why = c ? staleReason(c) : '';
+    if (!why) continue;
+    await tmux(['kill-server'], 10_000, socket);
+    console.warn(`kriya-one: tmux server -L ${socket} (pid ${pid}, cwd ${c!.cwd}): ${why}; ended it so new sessions start cleanly (NAT-UPG1)`);
+    reaped.push(socket);
+  }
+  return reaped;
+}
+
+let staleChecked = false;
+
+/**
+ * A pane died on a deleted cwd although the server looked fine at boot (the app was replaced while this backend ran):
+ * end the server once so the next start begins a fresh one. A DirectSessionHost child always gets its own cwd.
+ */
+export async function recoverStaleCwd(): Promise<boolean> {
+  if (getSessionHost().kind !== 'tmux') return false;
+  const reaped = await reapStaleServers([config.tmuxSocket]);
+  if (reaped.length) return true;
+  // The server's cwd reads fine (or can't be read) but a pane still said so: end it anyway, once.
+  const r = await tmux(['kill-server']);
+  if (r.code === 0) console.warn(`kriya-one: tmux server -L ${config.tmuxSocket}: a pane started in a deleted folder; ended the server (NAT-UPG1)`);
+  return r.code === 0;
+}
+
 /**
  * Start the tmux server in its own systemd user scope, holding a keep-alive session, so agent
  * sessions outlive this server and its service cgroup (e.g. a service manager restart). Real sessions are then
  * created in that server as usual, which keeps their command lines (and tokens) out of the scope's unit name.
  */
 async function ensureServer() {
+  if (!staleChecked) {
+    staleChecked = true;
+    await reapStaleServers();
+  }
   if (await serverRunning()) return;
   try {
     await execFileP('systemd-run', ['--user', '--scope', '--quiet', '--collect', `--unit=upa-tmux-${Date.now()}`, 'tmux', '-L', config.tmuxSocket, 'new-session', '-d', '-s', 'upa-keepalive', 'tail -f /dev/null'], {
       timeout: 10_000,
+      cwd: serverCwd(),
       env: { ...scrubbedEnv(), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}` },
     });
   } catch {
@@ -100,6 +206,10 @@ export async function scrubServerEnv() {
 }
 
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** The pane's bash -lc script: read and remove the env file, enter `cwd` or end, run `cmd`. */
+export const paneCommand = (envFileQuoted: string, cwd: string, cmd: string) =>
+  `. ${envFileQuoted}; rm -f ${envFileQuoted}; cd -- ${shQuote(cwd)} || exit 1; ${cmd}`;
 
 /**
  * Start a session running `cmd`. Its `env` (user secrets, its token) goes in `envFile` (0640: the server writes it,
@@ -124,7 +234,9 @@ async function tmuxNewSession(name: string, cwd: string, env: Record<string, str
   const f = shQuote(envFile);
   await ensureServer();
   await scrubServerEnv();
-  const r = await tmux(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'bash', '-lc', `. ${f}; rm -f ${f}; ${cmd}`]);
+  // NAT-UPG1: `cd` there before the command too, so a pane that started elsewhere (a stale server, `-c` ignored) still
+  // runs in its folder, and one whose folder can't be entered ends at once instead of starting in the wrong place.
+  const r = await tmux(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'bash', '-lc', paneCommand(f, cwd, cmd)]);
   if (r.code !== 0) throw new Error(`could not start tmux session ${name}: ${r.stderr.trim()}`);
   // Keep plenty of scrollback for the Terminal view.
   await tmux(['set-option', '-t', `=${name}`, 'history-limit', '20000']);

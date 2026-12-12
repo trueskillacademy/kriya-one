@@ -701,7 +701,9 @@ function Invoke-KriyaNative {
         while ($true) {
           $startedAt = Get-Date
           $null = Restore-KriyaInterruptedUpdate $root $instDir
-          $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
+          # NAT-UPG1: run from the instance folder, never the app folder an upgrade replaces (Windows would refuse to
+          # move a folder a process runs in, so the updater's swap would fail).
+          $proc = Start-Process -FilePath $nodeBin -ArgumentList $nodeArgs -WorkingDirectory $instDir -WindowStyle Hidden -RedirectStandardOutput $logFile -RedirectStandardError $errLogFile -PassThru
           [IO.File]::WriteAllText($pidFile, "$($proc.Id)`r`n", [Text.UTF8Encoding]::new($false))
           $proc.WaitForExit()
           $code = $proc.ExitCode
@@ -743,7 +745,8 @@ function Invoke-KriyaNative {
       if ($TasksMax -gt 0) { $supArgs += @('-TasksMax', "$TasksMax") }
       foreach ($s in $effectiveShares) { $supArgs += @('-Share', $s) }
 
-      $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $root -WindowStyle Hidden -PassThru
+      if (-not (Test-Path -LiteralPath $instDir)) { $null = New-Item -ItemType Directory -Force -Path $instDir }
+      $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $instDir -WindowStyle Hidden -PassThru
       [IO.File]::WriteAllText($supPidFile, "$($supProc.Id)`r`n", [Text.UTF8Encoding]::new($false))
 
       $hz = Wait-KriyaHealthz $Bind $Port
