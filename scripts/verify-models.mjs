@@ -47,10 +47,11 @@ export const CHECKS = [
   { spec: 'engineGuard.qnt', module: 'preDef9387', inv: 'MasterLoadsInstructions', role: 'regression', bug: 'def9387: the master started with --setting-sources user' },
   { spec: 'engineGuard.qnt', module: 'preF94e10e', inv: 'EngineConsistent', role: 'regression', bug: 'f94e10e: trapped on Claude after setup/finish' },
   // ---- specs/electronLifecycle.qnt: Local vs Remote, single instance, tray close / quit
-  ...['RemoteNeverStartsLocal', 'RemoteQuitNeverStopsLocal', 'SingleWindow'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'fixed', inv, role: 'gate' })),
+  ...['RemoteNeverStartsLocal', 'RemoteQuitNeverStopsLocal', 'SingleWindow', 'NoLostRelaunch'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'fixed', inv, role: 'gate' })),
   ...['RemoteQuitNeverStopsLocal', 'SingleWindow'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'shipped', inv, role: 'gate' })),
   { spec: 'electronLifecycle.qnt', module: 'shipped', inv: 'RemoteNeverStartsLocal', role: 'regression', bug: 'F11 ensureBackend starts the local backend after a switch to Remote (285c5ff)' },
   { spec: 'electronLifecycle.qnt', module: 'noLock', inv: 'SingleWindow', role: 'regression', bug: 'no single-instance lock: a second launch opens a second window' },
+  { spec: 'electronLifecycle.qnt', module: 'noHandover', inv: 'NoLostRelaunch', role: 'regression', bug: 'NAT-UPG3: relaunch without releaseSingleInstanceLock: the new shell quits as a second instance' },
   // ---- specs/appUpdater.qnt: NAT-INST1 the one-line installers (install-app.sh, install-app.ps1; NAT-UPG3's Update runs them)
   ...['NeverInstallUnverified', 'NeverSwapMidTurn', 'AlwaysLaunchable', 'NoUnhealthyKept', 'RollbackRestores'].map((inv) => ({ spec: 'appUpdater.qnt', module: 'fixed', inv, role: 'gate' })),
   { spec: 'appUpdater.qnt', module: 'noVerify', inv: 'NeverInstallUnverified', role: 'regression', bug: 'no SHA-256 check against SHA256SUMS: a tampered download is installed' },

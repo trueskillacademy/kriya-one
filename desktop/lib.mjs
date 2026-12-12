@@ -838,6 +838,56 @@ export function backendPid({ instDir, port, platform = process.platform, exec = 
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 
+const clock = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/**
+ * A turn in progress holds a restart: wait until the master is idle on `idleReads` /healthz reads in a row (or nothing
+ * answers), at most `limits.turnWaitMs` (Infinity: never cut a reply short). `status` / `turnStatus` are the splash
+ * lines. Resolves { stopped, turnTimedOut, waitedMs }. NAT-UPG2 and NAT-UPG3 (the app replaced under the shell) share it.
+ */
+export async function waitForTurn({
+  health,
+  getHealth = async () => null,
+  onStatus = () => {},
+  log = () => {},
+  shouldStop = () => false,
+  now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  limits = UPGRADE_LIMITS,
+  status = UPDATE_STATUS,
+  turnStatus = UPDATE_TURN_STATUS,
+  tag = 'NAT-UPG2',
+  what = 'restarting',
+} = {}) {
+  const t0 = now();
+  let idle = 0;
+  let h = health;
+  const cap = Number.isFinite(limits.turnWaitMs) ? ` (at most ${Math.round(limits.turnWaitMs / 60_000)} min)` : '';
+  for (;;) {
+    if (shouldStop()) return { stopped: true, turnTimedOut: false, waitedMs: now() - t0 };
+    if (!h) break; // nothing answers any more: nothing to wait for
+    idle = masterBusy(h) ? 0 : idle + 1;
+    if (idle >= limits.idleReads) break;
+    const waited = now() - t0;
+    if (masterBusy(h)) {
+      if (waited >= limits.turnWaitMs) {
+        log(`${tag}: turn still running after ${Math.round(waited / 1000)} s: ${what} anyway`);
+        onStatus(status, `The assistant was still replying after ${Math.round(limits.turnWaitMs / 60_000)} min: ${what} now`);
+        return { stopped: false, turnTimedOut: true, waitedMs: waited };
+      }
+      onStatus(turnStatus, `It is in the middle of a reply · ${clock(waited)}${cap}`);
+    }
+    await sleep(limits.intervalMs);
+    h = await getHealth();
+  }
+  if (shouldStop()) return { stopped: true, turnTimedOut: false, waitedMs: now() - t0 };
+  if (idle >= limits.idleReads && now() > t0) log(`${tag}: the master is idle (waited ${Math.round((now() - t0) / 1000)} s)`);
+  return { stopped: false, turnTimedOut: false, waitedMs: now() - t0 };
+}
+
 /**
  * The backend answering /healthz is `health`; restart it when it is not the app `own` (upgradeReasons). A turn in
  * progress is waited for (the master idle on `idleReads` reads in a row) for at most `turnWaitMs`, then the restart
@@ -866,32 +916,9 @@ export async function upgradeBackend({
   if (!reasons.length) return { ok: true, restarted: false, reasons };
   log(`NAT-UPG2: the running backend is not this app (${reasons.join('; ')}): restarting it`);
   onStatus(UPDATE_STATUS, '');
-  // A turn in progress: wait for it (the reply must not be lost), at most turnWaitMs.
-  const t0 = now();
-  let idle = 0;
-  let turnTimedOut = false;
-  let h = health;
-  for (;;) {
-    if (shouldStop()) return { ok: false, reason: 'stopped', reasons };
-    if (!h) break; // nothing answers any more: nothing to wait for
-    idle = masterBusy(h) ? 0 : idle + 1;
-    if (idle >= limits.idleReads) break;
-    const waited = now() - t0;
-    if (masterBusy(h)) {
-      if (waited >= limits.turnWaitMs) {
-        turnTimedOut = true;
-        log(`NAT-UPG2: turn still running after ${Math.round(waited / 1000)} s: restarting anyway`);
-        onStatus(UPDATE_STATUS, `The assistant was still replying after ${Math.round(limits.turnWaitMs / 60_000)} min: restarting now`);
-        break;
-      }
-      const s = Math.floor(waited / 1000);
-      onStatus(UPDATE_TURN_STATUS, `It is in the middle of a reply · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} (at most ${Math.round(limits.turnWaitMs / 60_000)} min)`);
-    }
-    await sleep(limits.intervalMs);
-    h = await getHealth();
-  }
-  if (shouldStop()) return { ok: false, reason: 'stopped', reasons };
-  if (idle >= limits.idleReads && now() > t0) log(`NAT-UPG2: the master is idle (waited ${Math.round((now() - t0) / 1000)} s)`);
+  const turn = await waitForTurn({ health, getHealth, onStatus, log, shouldStop, now, sleep, limits, status: UPDATE_STATUS, turnStatus: UPDATE_TURN_STATUS, tag: 'NAT-UPG2', what: 'restarting' });
+  if (turn.stopped) return { ok: false, reason: 'stopped', reasons };
+  const { turnTimedOut } = turn;
   onStatus(UPDATE_STATUS, '');
   const started = runRestart();
   await started.promise; // the old server may answer until its stop is done
@@ -926,6 +953,138 @@ export async function upgradeBackend({
   else log('NAT-UPG2: the backend is this app now');
   return { ok: true, restarted: true, reasons, turnTimedOut, stillDifferent };
 }
+
+// ---------------------------------------------------------------- NAT-UPG3: the app replaced under a running shell
+// A person who drags the new Kriya One.app over the old one (Finder: Replace) while the old shell still runs (window
+// closed, or open, no Cmd+Q) and then clicks the Dock icon only brings back the OLD shell: macOS activates the
+// running app by its bundle id, and a second launch only reaches it through the single-instance lock. So the shell
+// watches what is installed where it runs: the .app bundle (its inode, Info.plist, Resources/kriya/BUILD_ID) on macOS,
+// {app}\app\BUILD_ID and the version on Windows. Once a complete, settled new copy is there, it says so, waits for a
+// reply in progress, and relaunches itself from it (app.relaunch + app.exit); the new shell then restarts the backend
+// (NAT-UPG2), since its build differs.
+
+export const REPLACE_LIMITS = Object.freeze({ checkMs: 60_000, settleMs: 3_000, retryMs: 2_000 });
+export const updatedStatus = (version) => `Kriya One was updated${version ? ` to ${version}` : ''} · restarting…`;
+
+/** What the shell runs from and an upgrade replaces: the .app (macOS), {app} (Windows: appRoot = {app}\app), else appRoot. */
+export function installRoot({ platform = process.platform, execPath = process.execPath, appRoot = '' } = {}) {
+  if (platform === 'darwin') {
+    const m = String(execPath).match(/^(.*?\.app)\/Contents\/MacOS\/[^/]+$/) || String(appRoot).match(/^(.*?\.app)(?:\/|$)/);
+    return m ? m[1] : appRoot;
+  }
+  if (platform === 'win32') return appRoot ? path.win32.dirname(appRoot) : '';
+  return appRoot;
+}
+
+/** A <string> value of an XML Info.plist (the packager writes XML; Finder and ditto keep it). */
+export function plistString(xml, key) {
+  const m = String(xml || '').match(new RegExp(`<key>${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</key>\\s*<string>([^<]*)</string>`));
+  return m ? m[1].trim() : '';
+}
+
+const readText = (f) => {
+  try {
+    return fs.readFileSync(f, 'utf8');
+  } catch {
+    return '';
+  }
+};
+const cleanBuild = (s) => (/^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/.test(String(s).trim()) ? String(s).trim() : '');
+
+/**
+ * What is installed at `root` now, or null when nothing is there (a Finder Replace has moved the old app to the Trash
+ * and not copied the new one yet). `complete`: every file the shell needs is there; `busy`: Finder is still copying
+ * (it stamps the copy's creation date 1984-01-24 until it is done).
+ */
+export function installStamp(root, { platform = process.platform } = {}) {
+  if (!root) return null;
+  let st;
+  try {
+    st = fs.statSync(root, { bigint: true });
+  } catch {
+    return null;
+  }
+  const j = path.join;
+  let version = '';
+  let bundleVersion = '';
+  let build = '';
+  let need = [];
+  let exec = '';
+  if (platform === 'darwin') {
+    const plist = readText(j(root, 'Contents', 'Info.plist'));
+    version = plistString(plist, 'CFBundleShortVersionString');
+    bundleVersion = plistString(plist, 'CFBundleVersion');
+    exec = plistString(plist, 'CFBundleExecutable') || 'KriyaOne';
+    build = cleanBuild(readText(j(root, 'Contents', 'Resources', 'kriya', 'BUILD_ID'))) || plistString(plist, 'KriyaBuildID');
+    need = [j(root, 'Contents', 'Info.plist'), j(root, 'Contents', 'MacOS', exec), j(root, 'Contents', 'Resources', 'app', 'main.mjs'), j(root, 'Contents', 'Resources', 'kriya', 'BUILD_ID'), j(root, 'Contents', 'Resources', 'kriya', 'server', 'main.ts')];
+    exec = j(root, 'Contents', 'MacOS', exec);
+  } else {
+    const appDir = platform === 'win32' ? j(root, 'app') : root;
+    try {
+      version = String(JSON.parse(readText(j(appDir, 'package.json'))).version ?? '');
+    } catch {}
+    build = cleanBuild(readText(j(appDir, 'BUILD_ID')));
+    need = [j(appDir, 'BUILD_ID'), j(appDir, 'server', 'main.ts')];
+    if (platform === 'win32') need.push((exec = j(root, 'shell', 'KriyaOne.exe')));
+  }
+  const birth = Number(st.birthtimeMs);
+  const busy = platform === 'darwin' && birth > 0 && new Date(birth).getUTCFullYear() === 1984;
+  return { root, ino: String(st.ino), dev: String(st.dev), version, bundleVersion, build, exec, complete: need.every(isFile), busy };
+}
+
+const stampKey = (s) => (s ? [s.ino, s.version, s.bundleVersion, s.build, s.complete, s.busy].join('|') : 'none');
+
+/** Is the copy at the path now another one than the one this shell started from? Why, in words ('' when it is not). */
+export function replacedReason(boot, now) {
+  if (!boot || !now) return '';
+  const why = [];
+  if (boot.build !== now.build) why.push(`build ${boot.build || '(none)'} → ${now.build || '(none)'}`);
+  if (boot.version !== now.version) why.push(`version ${boot.version || '?'} → ${now.version || '?'}`);
+  else if (boot.bundleVersion !== now.bundleVersion) why.push(`bundle version ${boot.bundleVersion || '?'} → ${now.bundleVersion || '?'}`);
+  if (boot.ino !== now.ino) why.push(`the app at ${boot.root} is a new copy (inode ${boot.ino} → ${now.ino})`);
+  return why.join('; ');
+}
+
+/**
+ * Watch the install the shell started from. check() → { state, reason, stamp }:
+ *   'same'      nothing changed;
+ *   'missing'   nothing at the path (moved to the Trash, the new copy not there yet): keep running, look again;
+ *   'settling'  another copy is there, but incomplete, still being copied, or changed since the last look (wait
+ *               `settleMs` with no change before trusting it);
+ *   'replaced'  a complete, settled other copy: relaunch from it.
+ */
+export function replaceWatcher({ root, platform = process.platform, stamp = (r) => installStamp(r, { platform }), now = Date.now, limits = REPLACE_LIMITS } = {}) {
+  const boot = stamp(root);
+  let last = '';
+  let since = 0;
+  return {
+    boot,
+    check() {
+      if (!boot) return { state: 'same', reason: '', stamp: null };
+      const s = stamp(root);
+      if (!s) return ((last = 'none'), { state: 'missing', reason: `nothing at ${root} (moved away)`, stamp: null });
+      const reason = replacedReason(boot, s);
+      if (!reason) return ((last = ''), { state: 'same', reason: '', stamp: s });
+      const key = stampKey(s);
+      if (key !== last) {
+        last = key;
+        since = now();
+      }
+      if (!s.complete || s.busy || now() - since < limits.settleMs) return { state: 'settling', reason, stamp: s };
+      return { state: 'replaced', reason, stamp: s };
+    },
+  };
+}
+
+/** The relaunch: the new copy's executable (same path on macOS / Windows), and the args with whether the window shows. */
+export function relaunchPlan({ stamp, platform = process.platform, execPath = process.execPath, argv = process.argv, visible = true } = {}) {
+  const exe = (platform === 'darwin' || platform === 'win32') && stamp?.exec ? stamp.exec : execPath;
+  const args = argv.slice(1).filter((a) => !String(a).startsWith('--kriya-relaunch='));
+  return { execPath: exe, args: [...args, `--kriya-relaunch=${visible ? 'shown' : 'hidden'}`] };
+}
+
+/** Started by a relaunch of a hidden (tray-only) shell: start hidden too. */
+export const startHidden = (argv = process.argv) => argv.includes('--kriya-relaunch=hidden');
 
 // ---------------------------------------------------------------- NAT-INST1: first launch of an unsigned download
 // Opened from a place macOS still treats as untrusted (App Translocation: a random read-only copy; the disk image;

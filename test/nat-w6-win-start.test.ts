@@ -214,7 +214,8 @@ describe('NAT-WIN2 shell: shell.log, signs of life, the command it runs', () => 
 describe('NAT-WIN2 desktop/main.mjs: the window shows at once, every start is logged, the dialog names shell.log', () => {
   const main = read('desktop', 'main.mjs');
   test('window: show: true at creation (no ready-to-show gate), the splash first; the dialog brings it forward', () => {
-    assert.match(main, /new BrowserWindow\(\{[\s\S]*?\n\s+show: true,/);
+    // NAT-UPG3: shown at once, except a relaunch after an update of a shell that was in the tray only.
+    assert.match(main, /new BrowserWindow\(\{[\s\S]*?\n\s+show: !\(lib\.startHidden\(\) && tray\),/);
     assert.doesNotMatch(main, /show: false/);
     assert.doesNotMatch(main, /ready-to-show/);
     const boot = main.slice(main.indexOf('async function bootLocal'), main.indexOf('async function bootRemote'));

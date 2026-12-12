@@ -22,7 +22,10 @@ app.setName(TITLE);
 if (process.platform === 'win32') app.setAppUserModelId('in.getkriya.one');
 
 // ---------------------------------------------------------------- one instance only (NAT-WIN1)
-if (!app.requestSingleInstanceLock()) {
+// NAT-UPG3: a second launch tells the running shell which build it is, so a shell left running from a replaced copy
+// knows at once that it is the old one.
+const paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
+if (!app.requestSingleInstanceLock({ build: lib.appIdentity(paths.appRoot)?.build || '', version: app.getVersion() })) {
   app.quit();
   process.exit(0);
 }
@@ -35,7 +38,6 @@ try {
 } catch {
   /* keep the cwd we were given */
 }
-const paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
 let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
 // NAT-WIN2: every backend start, its output and why it failed go to logs\shell.log (the dialog points there).
@@ -64,8 +66,61 @@ function showMain(hash = '') {
   if (hash && activeMode === 'local') mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
 }
 
-app.on('second-instance', () => (lib.osSpy('secondInstance', {}), showMain()));
-app.on('activate', () => showMain()); // macOS: clicking the Dock icon brings the window back
+app.on('second-instance', (_ev, _argv, _cwd, data) => {
+  lib.osSpy('secondInstance', {});
+  if (data?.build && data.build !== replaceWatch.boot?.build) slog(`NAT-UPG3: a second launch is build ${data.build} (this shell: ${replaceWatch.boot?.build || '(none)'})`);
+  checkReplaced('second-instance', { show: true }).then((relaunching) => relaunching || showMain());
+});
+// macOS: clicking the Dock icon (or opening the app again in Finder) brings the window back, or, if the app was
+// replaced meanwhile, the new version.
+app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || showMain()));
+
+// ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
+const replaceWatch = lib.replaceWatcher({ root: app.isPackaged || process.env.KRIYA_DESKTOP_WATCH_INSTALL === '1' ? lib.installRoot({ appRoot: paths.appRoot }) : '' });
+let relaunching = false;
+/**
+ * Was the app this shell runs from replaced (a drag-in Replace, a Setup, the in-app update)? Then: the splash says
+ * "Kriya One was updated to <v> · restarting…", a reply in progress is waited for, and the shell relaunches from the
+ * new copy (app.relaunch waits for this process to exit, so the single-instance lock passes to the new shell). The new
+ * shell restarts the backend (NAT-UPG2: its build differs). Resolves true when it is relaunching.
+ */
+async function checkReplaced(why, { show = false } = {}) {
+  if (relaunching) return true;
+  const r = replaceWatch.check();
+  if (r.state === 'settling') {
+    setTimeout(() => checkReplaced(`${why}, settled`, { show }), lib.REPLACE_LIMITS.retryMs);
+    return false;
+  }
+  if (r.state !== 'replaced') return false;
+  relaunching = true;
+  const visible = show || !!mainWindow?.isVisible() || !tray;
+  const status = lib.updatedStatus(r.stamp.version);
+  slog(`NAT-UPG3: this app was replaced (${r.reason}) [${why}]: relaunching from ${r.stamp.root}`);
+  if (visible && mainWindow) {
+    showMain();
+    await mainWindow.loadFile(SPLASH_FILE, { query: { status } }).catch(() => {});
+  }
+  if (activeMode === 'local') {
+    await lib.waitForTurn({
+      health: await lib.fetchHealth(ports.base),
+      getHealth: () => lib.fetchHealth(ports.base),
+      onStatus: (_t, detail) => setSplash(status, detail ? `Waiting for the assistant to finish its reply · ${detail.replace(/^.*· /, '')}` : ''),
+      log: slog,
+      status,
+      turnStatus: status,
+      tag: 'NAT-UPG3',
+      what: 'relaunching',
+    });
+  }
+  const plan = lib.relaunchPlan({ stamp: r.stamp, visible });
+  slog(`NAT-UPG3: relaunch ${plan.execPath} ${plan.args.join(' ')}`);
+  isQuitting = true;
+  saveState();
+  app.relaunch(plan);
+  app.releaseSingleInstanceLock();
+  app.exit(0);
+  return true;
+}
 
 // ---------------------------------------------------------------- NAT-INST1: the first launch of a plain download
 /** First launch of a download macOS or Windows still blocks: the same steps as docs/install.md, once. */
@@ -421,7 +476,8 @@ function createWindow() {
     minWidth: 480,
     minHeight: 360,
     // NAT-WIN2: shown at once (its splash says Kriya is starting), never only once a slow first paint is done.
-    show: true,
+    // NAT-UPG3: except a relaunch after an update of a shell that was in the tray only: it stays there.
+    show: !(lib.startHidden() && tray),
     backgroundColor: dark ? '#08090c' : '#f6f8fc',
     autoHideMenuBar: true,
     webPreferences: {
@@ -578,6 +634,9 @@ app.whenReady().then(() => {
   createTray();
   createWindow();
   boot();
+  // NAT-UPG3: a light look at the install (a stat and two small files) every minute and when the window gets focus.
+  setInterval(() => checkReplaced('timer'), lib.REPLACE_LIMITS.checkMs);
+  app.on('browser-window-focus', () => checkReplaced('focus', { show: true }));
   // NAT-INST1: once, the way past the OS warning, when this copy still looks blocked or quarantined.
   tellUnsigned().catch((e) => slog(`first-launch notes: ${e}`));
 });
