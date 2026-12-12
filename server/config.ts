@@ -313,6 +313,9 @@ export const paths = {
   sessions: path.join(HOME, 'state', 'sessions'),
   logs: path.join(HOME, 'state', 'logs'),
   session: (name: string) => path.join(HOME, 'state', 'sessions', name),
+  // An engine sign-in probe's working folder (agy / Codex): a session's state and HOME sit under state/ (the engine plan
+  // binds them), but its cwd is a work folder, and the guard refuses any cwd inside state/ (a blocked secret path).
+  probeCwd: (engine: string) => path.join(HOME, 'workspaces', '.probe', engine),
   hook: path.join(APP_ROOT, 'bin', 'upa-hook'),
   hookMjs: path.join(APP_ROOT, 'bin', 'upa-hook.mjs'),
   guardHook: path.join(APP_ROOT, 'bin', 'upa-guard-hook.mjs'),

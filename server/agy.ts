@@ -71,12 +71,15 @@ export type ProbeLaunch = { file: string; args: string[]; env: Record<string, st
  */
 export function agyProbe(bin: string, args: string[], realHome = config.agyHome, guardOf: typeof engineGuard = engineGuard): ProbeLaunch {
   const dir = paths.session('.agy-probe');
+  // As a session: state + HOME under state/sessions/, the cwd a work folder outside state/ (the guard refuses a cwd there).
+  const cwd = paths.probeCwd('agy');
+  fs.mkdirSync(cwd, { recursive: true });
   const home = sessionHome(dir);
   fs.mkdirSync(dir, { recursive: true });
   linkAgyHome(realHome, home);
   const env: Record<string, string> = agyRunEnv(home);
   try {
-    const guard = guardOf({ engine: 'agy', name: 'agy-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
+    const guard = guardOf({ engine: 'agy', name: 'agy-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args]);
     return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
   } catch (e) {

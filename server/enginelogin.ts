@@ -122,6 +122,9 @@ export function readCodexStatus(code: number, out: string): { signedIn: boolean 
  */
 export function codexProbe(bin: string, args: string[], authDir = codexHome(), guardOf: typeof engineGuard = engineGuard): ProbeLaunch {
   const dir = paths.session('.codex-probe');
+  // As a session: state + HOME under state/sessions/, the cwd a work folder outside state/ (the guard refuses a cwd there).
+  const cwd = paths.probeCwd('codex');
+  fs.mkdirSync(cwd, { recursive: true });
   const home = path.join(dir, 'codex');
   fs.mkdirSync(home, { recursive: true });
   const src = path.join(authDir, 'auth.json');
@@ -136,7 +139,7 @@ export function codexProbe(bin: string, args: string[], authDir = codexHome(), g
   }
   const env = { CODEX_HOME: home };
   try {
-    const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
+    const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args, ...CODEX_FILE_STORE]);
     return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
   } catch (e) {
