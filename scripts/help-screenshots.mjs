@@ -25,6 +25,9 @@ const arg = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : null);
 const OUT = path.resolve(arg('--out') ?? path.join(REPO, 'web', 'help', 'img'));
 const EXTRA = arg('--extra') ? path.resolve(arg('--extra')) : null;
 const KEEP = argv.includes('--keep');
+// --sandbox: only Settings → Safety Shield → Command fence, light and dark, as this computer's OS guard really is (on Ubuntu
+// 24.04+ without Kriya's AppArmor profile: the Linux sandbox step), into --extra as linux-sandbox-<theme>.webp.
+const SANDBOX = argv.includes('--sandbox');
 const W = 1440;
 const H = 900;
 const QUALITY = 0.8;
@@ -52,6 +55,9 @@ const SOCKET = `upa-help-shots-${PORT}`;
 
 const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 function seed() {
+  // Owner-only, as an install writes them: a native server (KRIYA_RUNTIME=native) replaces the session token of a
+  // state.json others can read, and the demo master's token would no longer work.
+  process.umask(0o077);
   fs.mkdirSync(path.join(HOME, 'state'), { recursive: true });
   const worker = (id, name, task, status, progress, result, model = 'sonnet', min = 30) => ({ id, name, task, approach: '', verification: '', folder: `/agent/workspaces/${id}`, model, effort: 'medium', tools: [], extraDirs: [], status, progress: progress.map(([m, text]) => ({ ts: ago(m), text })), result, pending: [], briefSent: true, nudges: 0, costUsd: 0.42, createdAt: ago(min), finishedAt: result ? ago(5) : null });
   fs.writeFileSync(path.join(HOME, 'state', 'state.json'), JSON.stringify({
@@ -208,22 +214,25 @@ t.onchange=e=>{s[e.target.dataset.k]=e.target.checked?1:0;localStorage.setItem(k
 
 const { chromium: pw } = await import('playwright-core');
 let browser;
-// The pictures show the folders as a user sees them (/shared/...), not this run's temporary copy: every page of every
-// context rewrites the text that names ROOT/shared (shown only; what the pages send is untouched).
+// The pictures show the folders as a user sees them (/shared/..., the app's folder), not this run's temporary copy and
+// checkout: every page of every context rewrites the text that names them (shown only; what the pages send is untouched).
 async function realPaths(context) {
-  await context.addInitScript((from) => {
+  // This checkout's own folder (e.g. in the Linux sandbox step's command) reads as an installed app's (docs/install.md).
+  await context.addInitScript((pairs) => {
+    const swap = (t) => pairs.reduce((a, [from, to]) => a.split(from).join(to), t);
+    const has = (t) => pairs.some(([from]) => t.includes(from));
     const fix = (n) => {
       if (n.nodeType === 3) {
-        if (n.data.includes(from)) n.data = n.data.split(from).join('/shared');
+        if (has(n.data)) n.data = swap(n.data);
       } else if (n.nodeType === 1) {
-        for (const a of ['title', 'placeholder']) if (n.getAttribute?.(a)?.includes(from)) n.setAttribute(a, n.getAttribute(a).split(from).join('/shared'));
+        for (const a of ['title', 'placeholder']) if (has(n.getAttribute?.(a) ?? '')) n.setAttribute(a, swap(n.getAttribute(a)));
         const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
-        for (let t = w.nextNode(); t; t = w.nextNode()) if (t.data.includes(from)) t.data = t.data.split(from).join('/shared');
+        for (let t = w.nextNode(); t; t = w.nextNode()) if (has(t.data)) t.data = swap(t.data);
       }
     };
     new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') fix(m.target); else m.addedNodes.forEach(fix); } })
       .observe(document, { subtree: true, childList: true, characterData: true });
-  }, path.join(ROOT, 'shared'));
+  }, [[path.join(ROOT, 'shared'), '/shared'], [REPO, '/home/you/Kriya/app/current']]);
 }
 
 async function webp(page, png, file) {
@@ -302,6 +311,23 @@ async function main() {
     await p.waitForTimeout(900);
   };
 
+  if (SANDBOX) {
+    if (!EXTRA) throw new Error('--sandbox needs --extra DIR');
+    await post('/api/one/prefs', { settingsMode: 'advanced' });
+    const dctx = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'dark', storageState: await ctx.storageState() });
+    await realPaths(dctx);
+    await dctx.addInitScript(() => localStorage.setItem('ts-theme', 'dark'));
+    for (const [q, theme] of [[p, 'light'], [await dctx.newPage(), 'dark']]) {
+      await q.goto(`${BASE}/setup#settings/shield/jail`);
+      await q.reload();
+      await q.locator('[data-setting=jail]').first().waitFor({ timeout: 30_000 });
+      await q.waitForTimeout(1200);
+      await q.locator('[data-act=sandbox-check]').first().scrollIntoViewIfNeeded().catch(() => {});
+      await q.waitForTimeout(400);
+      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `linux-sandbox-${theme}.webp`));
+    }
+    return void (await browser.close());
+  }
   console.log('steps →', OUT);
   await chat();
   // Extra: the first-run highlight before Help is opened.
@@ -330,15 +356,18 @@ async function main() {
   await p.goto(`${BASE}/setup`);
   await p.waitForSelector('a.tile');
   await p.waitForTimeout(600);
-  await shot('settings', ['a.tile[href*="assistant"]', 'a.tile[href*="models"]', 'a.tile[href*="voice"]']);
+  await shot('settings', ['a.tile[href*="assistant"]', 'a.tile[href*="signins"]', 'a.tile[href*="voice"]']);
+  // SET2: Skills and the device cards are Advanced settings (Express shows a "switch to Advanced" note over them).
+  await post('/api/one/prefs', { settingsMode: 'advanced' });
   await p.goto(`${BASE}/setup#settings/work/skills`);
+  await p.reload();
   await p.waitForSelector('[data-setting=skills]');
   await p.waitForTimeout(900);
   await shot('skills', ['[data-setting=skills]']);
-  await p.goto(`${BASE}/setup#settings/devices`);
+  await p.goto(`${BASE}/setup#settings/devices/phone`);
   await p.waitForSelector('[data-setting=phone]');
   await p.waitForTimeout(900);
-  await shot('devices', ['[data-setting=phone]', '[data-setting=desktop]']);
+  await shot('devices', ['[data-setting=phone]']);
 
   if (EXTRA) {
     console.log('the Help panel →', EXTRA);
@@ -400,7 +429,7 @@ async function main() {
     // row, its dialog (Overview, Guard), and Settings → Assistant → Engines → Open source, light and dark.
     const ws = await demoMachine('studio-pc');
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
-      await q.goto(`${BASE}/setup#settings/devices`);
+      await q.goto(`${BASE}/setup#settings/devices/machines`); // SET2: Your computers → Map & computers
       const row = q.locator('#machines li.mc-row').first();
       await row.waitFor({ timeout: 30_000 });
       await q.waitForTimeout(900);
@@ -443,18 +472,7 @@ async function main() {
       await q.waitForTimeout(400);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-secrets-${theme}.webp`));
     }
-    // NETOPEN (0.4.17): the Command jail's "Network for commands": "Commands can reach any website.", light and dark.
-    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
-      await q.goto(`${BASE}/setup#settings/security/jail`);
-      await q.reload();
-      const net = q.locator('[data-setting=jail] [data-jail-net]');
-      await net.waitFor({ timeout: 30_000 });
-      await q.waitForTimeout(900);
-      await net.locator('h3').scrollIntoViewIfNeeded();
-      await q.evaluate(() => window.scrollBy(0, 160));
-      await q.waitForTimeout(400);
-      await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `security-jail-network-${theme}.webp`));
-    }
+    // NETOPEN (0.4.17)'s "Network for commands" went with the container jail (native-only 0.5.0): no picture.
     // 0.4.14: Assistant → Engines → Workers use by default, with an Effort per kind, light and dark.
     await post('/api/one/engines/settings', { workerDefaults: { coding: { engine: 'claude', model: 'opus', effort: 'high' }, research: { engine: 'claude', model: 'sonnet', effort: 'medium' }, mechanical: { engine: 'claude', model: 'haiku', effort: 'low' } } }).catch((e) => console.log('worker defaults:', e.message));
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
@@ -467,6 +485,24 @@ async function main() {
       await q.locator('[data-setting=engines]').scrollIntoViewIfNeeded();
       await q.waitForTimeout(400);
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, `engines-worker-effort-${theme}.webp`));
+    }
+    // 0.5.0: Sign-ins → AI accounts and AI engines & models → Signed-in engines (their Sign out buttons) and Voice →
+    // Models (the models with their sizes), light and dark. (The Agent console's Verbose / Compact switch shows only for
+    // Codex and Antigravity, which the demo's stub master is not: its pictures come from a real Mac.)
+    for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
+      for (const [hash, sel, file, scrollTo] of [
+        ['#settings/signins/accounts', '[data-setting=signins]', `signins-signout-${theme}.webp`, '[data-setting=signins] [data-act^=signin-signout]'],
+        ['#settings/engines/engines', '[data-setting=engines]', `engines-signout-${theme}.webp`, '[data-setting=engines] [data-act=eng-signout]'],
+        ['#settings/voice/models', '[data-setting=voicemodels]', `voice-models-${theme}.webp`, '[data-setting=voicemodels]'],
+      ]) {
+        await q.goto(`${BASE}/setup${hash}`);
+        await q.reload();
+        await q.locator(sel).first().waitFor({ timeout: 30_000 });
+        await q.waitForTimeout(900);
+        await q.locator(scrollTo).first().scrollIntoViewIfNeeded().catch(() => {});
+        await q.waitForTimeout(400);
+        await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, file));
+      }
     }
     // 0.4.14: Settings → Appearance (the theme picker), the chat in the high-contrast themes, Memory → Changes, Code
     // tools (gortex's repos, Web DevTools for workers), Machines with "Most host workers at once", File search with
@@ -500,10 +536,10 @@ async function main() {
       await webp(q, await q.screenshot({ type: 'png' }), path.join(EXTRA, file));
     };
     for (const [q, theme] of [[p, 'light'], [d, 'dark']]) {
-      await card(q, '#settings/appearance', '[data-setting=theme]', `appearance-${theme}.webp`);
+      await card(q, '#settings/appearance/theme', '[data-setting=theme]', `appearance-${theme}.webp`);
       await card(q, '#settings/code/codetools', '[data-setting=codetools]', `codetools-gortex-${theme}.webp`, '[data-setting=codetools] h3');
       await card(q, '#settings/code/codetools', '[data-setting=codetools]', `codetools-devtools-${theme}.webp`, '[data-setting=codetools] input[name=devtools]');
-      await card(q, '#settings/devices', '#machines li.mc-row', `machines-host-workers-${theme}.webp`, 'input[name=hw-low-memory]');
+      await card(q, '#settings/devices/machines', '#machines li.mc-row', `machines-host-workers-${theme}.webp`, 'input[name=hw-low-memory]');
       await card(q, '#settings/code/filesearch', '[data-setting=filesearch]', `filesearch-${theme}.webp`, '[data-setting=filesearch] h3');
       await q.locator('[data-setting=filesearch] button[name=add-folder]').click();
       await q.locator('[data-files=picker] button[name=open-folder]').first().waitFor({ timeout: 15_000 });
