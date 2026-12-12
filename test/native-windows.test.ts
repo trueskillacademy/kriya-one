@@ -427,7 +427,7 @@ describe('D13 Phase 3 Inno Setup packager & workflow_dispatch-only GitHub Action
     assert.ok(iss.includes('[Icons]') && iss.includes('{autodesktop}') && iss.includes('{group}'), 'installer must create Start Menu & Desktop shortcuts');
     // NAT-WIN2: the quick install step is waited for; only the start is nowait (silent installs never block on the node daemon)
     assert.ok(iss.includes('Flags: runhidden waituntilterminated; Tasks: autostart'), 'installer [Run] waits for install -NoStart');
-    assert.match(iss, /start -NoWait -AppRoot .*Flags: runhidden nowait\n/, 'installer [Run] start must use nowait');
+    assert.match(iss, /start -NoWait -AppRoot .*Flags: runhidden nowait\r?\n/, 'installer [Run] start must use nowait');
     assert.ok(iss.includes('[UninstallRun]') && iss.includes('kriya-native.ps1'), 'uninstaller must clean up native instance');
 
     const skillsTs = readRepoFile('server', 'skills.ts');

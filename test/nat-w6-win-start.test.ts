@@ -311,7 +311,7 @@ describe('NAT-WIN2 kriya-one-native.iss: the install step is waited for; the sta
     assert.equal(lines.length, 4);
     assert.match(lines[0], /kriya-native\.ps1"" install -NoStart -AppRoot ""\{app\}\\app"""; WorkingDir: "\{%USERPROFILE\}";.*Flags: runhidden waituntilterminated; Tasks: autostart$/);
     assert.match(lines[1], /kriya-native\.ps1"" install -NoAutoStart -NoStart -AppRoot .*Flags: runhidden waituntilterminated; Tasks: not autostart$/);
-    assert.match(lines[2], /kriya-native\.ps1"" start -NoWait -AppRoot .*Flags: runhidden nowait$/);
+    assert.match(lines[2], /kriya-native\.ps1"" start -NoWait -AppRoot .*Flags: runhidden nowait\r?$/);
     assert.match(lines[3], /KriyaOne\.exe"; WorkingDir: "\{app\}\\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait$/);
     for (const l of lines.slice(0, 3)) assert.match(l, /-NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File/);
     assert.ok(!lines.slice(0, 2).some((l) => /nowait/.test(l)), 'the install step is never fire-and-forget');
