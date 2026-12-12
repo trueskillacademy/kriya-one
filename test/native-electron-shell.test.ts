@@ -89,7 +89,8 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     const loc = ['main.mjs', 'lib.mjs', 'preload.cjs'].reduce((n, f) => n + read('desktop', f).split('\n').length, 0);
     // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs;
     // NAT-UPG2 the check of a backend left running by an upgrade (identity, process, turn wait, restart): ~290 lines
-    assert.ok(loc < 1650, `the shell stays thin (${loc} lines)`);
+    // NAT-INST1 the first-launch tip (blockedReason, quarantineTip, tellUnsigned): ~50 lines
+    assert.ok(loc < 1700, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {

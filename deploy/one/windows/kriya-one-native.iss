@@ -89,6 +89,8 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -N
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" start -NoWait -AppRoot ""{app}\app"""; WorkingDir: "{%USERPROFILE}"; StatusMsg: "Starting Kriya One..."; Flags: runhidden nowait
 ; Open the Kriya One app: it shows its splash until http://127.0.0.1:<port>/healthz answers 200, then Kriya's window.
 Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait
+; NAT-UPG3: a silent Setup run over an open Kriya One (closed in PrepareToInstall) opens the new one again.
+Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Flags: nowait; Check: ReopenShell
 
 [UninstallRun]
 ; Close the Kriya One app (it lives in the system tray) so its files can be removed.
@@ -99,12 +101,27 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -N
 [Code]
 // NAT-WIN2: an upgrade stops the running Kriya (supervisor + Node, started from the old {app}\app) before Setup
 // replaces its files; the [Run] start above then brings up the new version. A fresh install has nothing to stop.
+// NAT-UPG3: the Kriya One window (KriyaOne.exe, it hides to the tray on close) is closed first, so its files can be
+// replaced and no old window keeps running; it was open, so a silent Setup opens the new one at the end (ReopenShell).
+var
+  ShellWasOpen: Boolean;
+
+function ReopenShell(): Boolean;
+begin
+  Result := ShellWasOpen and WizardSilent();
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Ps1: String;
   ResultCode: Integer;
 begin
   Result := '';
+  // (taskkill answers 0 even when nothing matched its filter: tasklist | find says whether the window is open.)
+  ShellWasOpen := Exec(ExpandConstant('{cmd}'), '/C tasklist /NH /FI "IMAGENAME eq KriyaOne.exe" /FI "USERNAME eq ' + GetUserNameString() + '" | find /I "KriyaOne.exe"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+  if ShellWasOpen then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM KriyaOne.exe /FI "USERNAME eq ' + GetUserNameString() + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Ps1 := ExpandConstant('{app}\app\deploy\one\kriya-native.ps1');
   if FileExists(Ps1) then
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),

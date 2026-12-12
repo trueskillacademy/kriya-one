@@ -308,11 +308,13 @@ describe('NAT-WIN2 kriya-one-native.iss: the install step is waited for; the sta
   const runSec = iss.slice(iss.indexOf('[Run]'), iss.indexOf('[UninstallRun]'));
   const lines = runSec.split('\n').filter((l) => l.startsWith('Filename:'));
   test('[Run]: install -NoStart (waituntilterminated, both auto-start choices), then start -NoWait (nowait), then the app', () => {
-    assert.equal(lines.length, 4);
+    assert.equal(lines.length, 5);
     assert.match(lines[0], /kriya-native\.ps1"" install -NoStart -AppRoot ""\{app\}\\app"""; WorkingDir: "\{%USERPROFILE\}";.*Flags: runhidden waituntilterminated; Tasks: autostart$/);
     assert.match(lines[1], /kriya-native\.ps1"" install -NoAutoStart -NoStart -AppRoot .*Flags: runhidden waituntilterminated; Tasks: not autostart$/);
     assert.match(lines[2], /kriya-native\.ps1"" start -NoWait -AppRoot .*Flags: runhidden nowait\r?$/);
     assert.match(lines[3], /KriyaOne\.exe"; WorkingDir: "\{app\}\\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait$/);
+    // NAT-INST1: a silent Setup over an open Kriya One (closed in PrepareToInstall) opens the new one again.
+    assert.match(lines[4], /KriyaOne\.exe"; WorkingDir: "\{app\}\\shell"; Flags: nowait; Check: ReopenShell$/);
     for (const l of lines.slice(0, 3)) assert.match(l, /-NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File/);
     assert.ok(!lines.slice(0, 2).some((l) => /nowait/.test(l)), 'the install step is never fire-and-forget');
   });
@@ -324,6 +326,10 @@ describe('NAT-WIN2 kriya-one-native.iss: the install step is waited for; the sta
     assert.match(code, /if FileExists\(Ps1\) then\n\s+Exec\(ExpandConstant\('\{sys\}\\WindowsPowerShell\\v1\.0\\powershell\.exe'\),/);
     assert.match(code, /'" stop -AppRoot "'/);
     assert.match(code, /ExpandConstant\('\{tmp\}'\), SW_HIDE, ewWaitUntilTerminated, ResultCode\);/);
+    // NAT-INST1: this user's Kriya One window (it hides in the tray) is closed first, and remembered for ReopenShell.
+    assert.match(code, /ShellWasOpen := Exec\(ExpandConstant\('\{cmd\}'\), '\/C tasklist \/NH \/FI "IMAGENAME eq KriyaOne\.exe" \/FI "USERNAME eq '/);
+    assert.match(code, /if ShellWasOpen then\n\s+Exec\(ExpandConstant\('\{sys\}\\taskkill\.exe'\), '\/F \/T \/IM KriyaOne\.exe/);
+    assert.match(code, /Result := ShellWasOpen and WizardSilent\(\);/);
   });
 });
 

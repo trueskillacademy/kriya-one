@@ -51,6 +51,13 @@ export const CHECKS = [
   ...['RemoteQuitNeverStopsLocal', 'SingleWindow'].map((inv) => ({ spec: 'electronLifecycle.qnt', module: 'shipped', inv, role: 'gate' })),
   { spec: 'electronLifecycle.qnt', module: 'shipped', inv: 'RemoteNeverStartsLocal', role: 'regression', bug: 'F11 ensureBackend starts the local backend after a switch to Remote (285c5ff)' },
   { spec: 'electronLifecycle.qnt', module: 'noLock', inv: 'SingleWindow', role: 'regression', bug: 'no single-instance lock: a second launch opens a second window' },
+  // ---- specs/appUpdater.qnt: NAT-INST1 the one-line installers (install-app.sh, install-app.ps1; NAT-UPG3's Update runs them)
+  ...['NeverInstallUnverified', 'NeverSwapMidTurn', 'AlwaysLaunchable', 'NoUnhealthyKept', 'RollbackRestores'].map((inv) => ({ spec: 'appUpdater.qnt', module: 'fixed', inv, role: 'gate' })),
+  { spec: 'appUpdater.qnt', module: 'noVerify', inv: 'NeverInstallUnverified', role: 'regression', bug: 'no SHA-256 check against SHA256SUMS: a tampered download is installed' },
+  { spec: 'appUpdater.qnt', module: 'noTurnWait', inv: 'NeverSwapMidTurn', role: 'regression', bug: 'no turn wait: the app is swapped in the middle of a reply' },
+  { spec: 'appUpdater.qnt', module: 'noHealth', inv: 'NoUnhealthyKept', role: 'regression', bug: 'no /healthz wait: an unhealthy new build is kept' },
+  { spec: 'appUpdater.qnt', module: 'deleteFirst', inv: 'AlwaysLaunchable', role: 'regression', bug: 'the old app deleted before the new one is in place: nothing to open' },
+  { spec: 'appUpdater.qnt', module: 'firstCut', inv: 'RollbackRestores', role: 'regression', bug: 'NAT-INST1 first cut: a run killed after the swap left an unchecked build that the next run kept' },
 ];
 
 // ---------------------------------------------------------------- options
