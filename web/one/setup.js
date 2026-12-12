@@ -136,7 +136,15 @@ function passwordHero() {
 // keeps its place (and its pause) as the screens change.
 let setupTour = null;
 const showcase = () => (setupTour ??= tour({ label: 'What Kriya excels at', compact: true }));
-const showcaseLead = () => h('p', { class: 'ns-show-lead' }, h('span', { class: 'ns-kicker' }, '// WHILE YOU WAIT'), ' What Kriya excels at');
+// NAT-UX5: the showcase is a card of its own, its eyebrow + title inside the top like the "Setting things up…" card
+// beside it, so the two cards share one top edge and (grid stretch, see .ns-show) one bottom edge.
+const showcaseCard = () =>
+  h(
+    'section',
+    { class: 'card ns-show-card', 'data-ns-showcase': '' },
+    h('h2', { class: 'ns-show-lead' }, h('span', { class: 'ns-kicker' }, '// WHILE YOU WAIT'), h('span', {}, 'What Kriya excels at')),
+    showcase(),
+  );
 
 // ---------------------------------------------------------------- UX-SETUP1: Kriya Native streamlined provider setup
 
@@ -204,7 +212,7 @@ function renderNativeScanningStep() {
       'div',
       { class: 'ns-wrap ns-wrap--show ns-scanning', 'data-native-setup': 'scanning' },
       h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
-      h('div', { class: 'ns-show' }, h('div', { class: 'ns-show-tour' }, showcaseLead(), showcase()), $card),
+      h('div', { class: 'ns-show' }, showcaseCard(), $card),
     ),
   );
 }
@@ -284,7 +292,7 @@ function renderNativeFinishingStep(initial = null) {
   $card.replaceChildren($title, $sub, $steps, $progWrap, $doneBanner, $errBox, $foot);
   $wrap.replaceChildren(
     h('div', { class: 'ns-hero' }, h('h1', {}, 'Welcome to Kriya'), h('p', {}, 'Your private AI assistant on this computer.'), nativeSteps(1)),
-    h('div', { class: 'ns-show' }, h('div', { class: 'ns-show-tour' }, showcaseLead(), showcase()), $card),
+    h('div', { class: 'ns-show' }, showcaseCard(), $card),
   );
   $app.replaceChildren($wrap);
 

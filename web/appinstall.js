@@ -10,9 +10,12 @@
 // ⋯ → App → "Install as app" opens the same dialog any time (installMenuItem).
 // An installed app reports in (its window opening, the browser's appinstalled event): the server records it, and the
 // installer's desktop shortcut asks before it tidies itself away (deploy/one/install.sh, install.ps1).
+// NAT-UX6: never inside the Kriya One desktop app (Electron, Local or Remote mode): it has no address bar and is already
+// an installed program, so no first-run dialog, no ⋯ → Install as app, no dialog even if something asks for it.
 //   initAppInstall({ call, auto })  call(path, init) → Response (the page's fetch with its panel token)
 //   openInstallDialog()             the dialog, now
-//   installMenuItem()               the ⋯ menu's entry, or null in the installed app
+//   installMenuItem()               the ⋯ menu's entry, or null in the installed app or the desktop app
+//   desktopShell()                  true inside the Kriya One desktop app (Electron)
 //   platformOf(), installHelp(), whereText(), illustration(): the pure parts, exported for the tests
 import { h } from './kit/dom.js';
 import { dialog, toast } from './kit/kit.js';
@@ -24,6 +27,20 @@ let open = false;
 
 /** Running as the installed app (its own window), not in a browser tab. */
 export const appWindow = () => typeof matchMedia === 'function' && (['standalone', 'window-controls-overlay', 'fullscreen', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches) || navigator.standalone === true);
+
+/**
+ * Inside the Kriya One desktop app (Electron): its preload's window.kriyaDesktop (desktop/preload.cjs, Local and Remote
+ * mode), or Electron's own user agent ("… Electron/x.y.z …") where the preload exposes nothing.
+ */
+export function desktopShell(w = globalThis) {
+  try {
+    return w.kriyaDesktop?.isElectron === true || /\bElectron\//i.test(String(w.navigator?.userAgent ?? ''));
+  } catch {
+    return false;
+  }
+}
+/** Installing as an app makes no sense here: the installed app itself, or the desktop app. */
+const noInstall = () => appWindow() || desktopShell();
 
 /** { os, browser } from the user agent: os windows | mac | linux | chromeos | android | ios | other; browser chrome | edge | safari | firefox | samsung | opera | other. */
 export function platformOf({ ua = '', touch = 0 } = {}) {
@@ -227,7 +244,7 @@ function reportInstalled() {
 
 /** The dialog, now (the first-run one, or ⋯ → Install as app). Resolves when it is closed. */
 export async function openInstallDialog({ first = false } = {}) {
-  if (open) return;
+  if (open || desktopShell()) return;
   open = true;
   linkCss();
   const p = here();
@@ -262,16 +279,16 @@ export async function openInstallDialog({ first = false } = {}) {
   }
 }
 
-/** The ⋯ menu's "Install as app" (web/launchpad.js appItem), or null in the installed app itself. */
+/** The ⋯ menu's "Install as app" (web/launchpad.js appItem), or null in the installed app or the desktop app. */
 export function installMenuItem() {
-  if (appWindow()) return null;
+  if (noInstall()) return null;
   return { id: 'install-app', icon: 'download', label: 'Install as app', sub: `its own window, in ${whereText(here().os)}`, run: () => void openInstallDialog() };
 }
 
 /** The first-run question: once, after setup, not in the app, not in a frame, where installing can work. */
 export async function shouldAsk() {
   // A browser driven by a program (this server's own headless browser, a test) is nobody to ask.
-  if (appWindow() || window.top !== window || !window.isSecureContext || navigator.webdriver) return false;
+  if (noInstall() || window.top !== window || !window.isSecureContext || navigator.webdriver) return false;
   try {
     if (localStorage.getItem(LS)) return false;
   } catch {}
@@ -299,7 +316,7 @@ export function initAppInstall({ call: c, auto = false } = {}) {
   });
   addEventListener('appinstalled', () => ((deferred = null), reportInstalled()));
   if (appWindow()) reportInstalled();
-  if (!auto) return;
+  if (!auto || desktopShell()) return;
   // Chrome and Edge say they can install (beforeinstallprompt) a moment after the page loads: wait for it a little.
   const { browser } = here();
   const waitPrompt = browser === 'chrome' || browser === 'edge' || browser === 'samsung' || browser === 'opera';

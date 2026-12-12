@@ -798,10 +798,16 @@ main:has(> .ns-wrap--pw), main:has(> .ns-wrap--show) { width: min(1140px, calc(1
 .pw-check.ok { color: var(--ts-success); font-weight: 600; }
 .pw-check.ok .pw-mark { background: var(--ts-success); border-color: var(--ts-success); transform: scale(1.08); }
 
-.ns-show { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-.ns-show-tour { display: grid; gap: 8px; min-width: 0; }
-.ns-show-lead { margin: 0; font: 700 15px/1.3 var(--ts-font-display); color: var(--ts-text); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.ns-show > .card { align-self: start; }
+/* NAT-UX5: two cards, one top edge and one bottom edge. The grid stretches both rows' items; each card is a flex
+   column, the slideshow grows to fill the left card and the "Skip for now" row sits at the bottom of the right one. */
+.ns-show { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+.ns-show > .card { align-self: stretch; display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; }
+.ns-show > .card > h2:first-child { margin: 0; font: 700 22px/1.25 var(--ts-font-display); color: var(--ts-text); }
+.ns-show-lead { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
+.ns-show-card > .kt { flex: 1 1 auto; grid-template-rows: minmax(0, 1fr) auto; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.ns-show-card > .kt > .kt-stage { align-content: center; }
+.ns-show > .ns-finish-card > .ns-skip-row { margin-top: auto; }
+.ns-show > .ns-finish-card > [hidden] { display: none; }
 .ns-finish-card.ns-celebrate { border-color: color-mix(in srgb, var(--ts-success) 50%, var(--ts-border)); box-shadow: var(--ts-shadow-2, none); }
 .ns-done-row .ns-cta { flex: 1 1 100%; min-height: 48px; font-size: 16px; font-weight: 700; box-shadow: 0 8px 22px color-mix(in srgb, var(--ts-primary) 32%, transparent); }
 .ns-done-row .ns-cta:hover { transform: translateY(-1px); }

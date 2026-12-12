@@ -11,3 +11,5 @@ export function openInstallDialog(o?: { first?: boolean }): Promise<void>;
 export function installMenuItem(): { id: string; icon: string; label: string; sub: string; run: () => void } | null;
 export function shouldAsk(): Promise<boolean>;
 export function initAppInstall(o?: { call?: (path: string, init?: RequestInit) => Promise<Response>; auto?: boolean }): void;
+/** Inside the Kriya One desktop app (Electron): window.kriyaDesktop.isElectron or an Electron user agent (NAT-UX6). */
+export function desktopShell(w?: { kriyaDesktop?: { isElectron?: boolean; mode?: string }; navigator?: { userAgent?: string } }): boolean;
