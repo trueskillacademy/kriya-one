@@ -956,7 +956,11 @@ test('POST /api/one/open-external allowlist, OS browser launcher commands, and c
   // OS-native execFile commands (zero shell invocation)
   const testUrl = 'https://claude.ai/oauth/authorize?code=true&state=a&b=c';
   assert.deepEqual(buildExternalBrowserCmd(testUrl, 'darwin'), { file: 'open', args: [testUrl] });
-  assert.deepEqual(buildExternalBrowserCmd(testUrl, 'win32'), { file: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', testUrl] });
+  // NAT-WIN5: Windows hands the URL to ShellExecute from an env var (never rundll32, never on a command line).
+  const win = buildExternalBrowserCmd(testUrl, 'win32', { SystemRoot: 'C:\\Windows' });
+  assert.equal(win.file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.deepEqual(win.env, { KRIYA_OPEN_URL: testUrl });
+  assert.ok(!win.args.some((a) => a.includes(testUrl)));
   assert.deepEqual(buildExternalBrowserCmd(testUrl, 'linux'), { file: 'xdg-open', args: [testUrl] });
 
   const calls: Array<{ file: string; args: string[] }> = [];

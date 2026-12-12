@@ -268,7 +268,9 @@ test('NAT-AGY6 (C2, C3): the note names this platform’s store (never "keychain
   signInInTerminal();
   const f = await engines.poll('agy');
   assert.equal(f.signedIn, false);
-  assert.match(f.note!, /^Antigravity’s own sign-in is in Windows Credential Manager, which Kriya’s sandbox can’t read: sign in once from Kriya\./);
+  // NAT-WIN5: on Windows the note offers the sign-in on this PC (Use the Antigravity sign-in on this PC) or Google's.
+  assert.match(f.note!, /^Antigravity is signed in on this PC, in Windows Credential Manager, which Kriya’s sandbox can’t read\. Use the Antigravity sign-in on this PC [\s\S]*or sign in with Google here\./);
+  assert.equal(f.importable, true);
   assert.doesNotMatch(f.note!, /keychain/i);
   assert.match(engines.agyKeychainNote('darwin'), /in the macOS Keychain, which Kriya’s sandbox can’t read: sign in once from Kriya/);
   assert.match(engines.agyKeychainNote('linux'), /desktop keyring \(Secret Service\)/);

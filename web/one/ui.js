@@ -143,8 +143,29 @@ export const appWindow = () => ['standalone', 'window-controls-overlay', 'fullsc
 const isLoopbackPage = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 /**
- * OAuth sign-in link: in Kriya Native on this computer, asks the server to open the user's real OS default browser
- * (POST /api/one/open-external) so the isolated --app= ui-profile does not open an empty unauthenticated tab.
+ * NAT-WIN5 · Open a sign-in link in the user's own default browser, from Kriya Native on this computer. In the desktop
+ * app (window.kriyaDesktop) the server first checks the URL against its allowlist (check: true) and Electron's
+ * shell.openExternal opens it (ShellExecute with a normal window on Windows); otherwise, or if that fails, the server
+ * opens it (POST /api/one/open-external). false: not here (container, remote, a browser tab): the page opens it itself.
+ */
+export function openAuthUrl(href) {
+  if (!href || S?.runtime !== 'native' || !isLoopbackPage()) return false;
+  const viaServer = () => api('/api/one/open-external', { url: href }).catch(() => window.open(href, '_blank', 'noopener,noreferrer'));
+  const desk = window.kriyaDesktop;
+  if (desk?.openExternal && desk.mode === 'local') {
+    api('/api/one/open-external', { url: href, check: true })
+      .then((r) => desk.openExternal(r.url))
+      .then((r) => {
+        if (!r?.ok) throw new Error('the desktop shell did not open it');
+      })
+      .catch(viaServer);
+  } else viaServer();
+  return true;
+}
+
+/**
+ * OAuth sign-in link: in Kriya Native on this computer, opens it in the user's real OS default browser (openAuthUrl)
+ * so the isolated --app= ui-profile does not open an empty unauthenticated tab.
  * Automatically falls back to normal target="_blank" in container/remote mode or if the native call fails.
  */
 export function authLink(url, child, attrs = {}) {
@@ -160,9 +181,7 @@ export function authLink(url, child, attrs = {}) {
         if (!href || S?.runtime !== 'native' || !isLoopbackPage()) return;
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
         ev.preventDefault();
-        api('/api/one/open-external', { url: href }).catch(() => {
-          window.open(href, '_blank', 'noopener,noreferrer');
-        });
+        openAuthUrl(href);
       },
     },
     child,

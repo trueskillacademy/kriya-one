@@ -208,7 +208,8 @@ test('NAT-AGY3: signed in through the environment (AGY_ADC_AUTH): the answer nam
 
 test('NAT-AGY3: the route takes force-logout for every engine', () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'server', 'one.ts'), 'utf8');
-  assert.match(src, /\(start\|code\|key\|cancel\|logout\|force-logout\|install\)/);
+  // NAT-WIN5 adds Antigravity's import (Use the Antigravity sign-in on this PC) and test (a guarded test reply).
+  assert.match(src, /\(start\|code\|key\|cancel\|logout\|force-logout\|install\|import\|test\)/);
 });
 
 // ---------------------------------------------------------------- NAT-AGY1: a real context %

@@ -1,6 +1,6 @@
 # Formal models of Kriya One (NAT-FV1)
 
-Four Quint specs for the state machines where one bug loses a user's install, their password or their trust. Each spec
+Quint specs for the state machines where one bug loses a user's install, their password or their trust. Each spec
 takes the code's fixes as `const` switches, and its `module … { import …(…).* }` instances bind them: one instance for
 the code as it is now (a **gate**: every invariant must hold) and one for each bug it covers (a **regression**: the
 invariant must still break, or the model no longer sees the bug it was written for).
@@ -12,9 +12,10 @@ invariant must still break, or the model no longer sees the bug it was written f
 | `appUpdater.qnt` | NAT-INST1: the app's one-line installer and in-app Update (install-app.sh / .ps1): download, SHA-256, turn wait, swap, health, rollback, a killed run recovered | NeverInstallUnverified, NeverSwapMidTurn, AlwaysLaunchable, NoUnhealthyKept, RollbackRestores | `noVerify`, `noTurnWait`, `noHealth`, `deleteFirst` (one guard dropped each); `firstCut` (the recovery before its fix) |
 | `engineGuard.qnt` | engine choice, OS guard, master/worker instructions | GuardedOrRefused, WorkerIsolated, MasterLoadsInstructions, EngineConsistent | `failOpen`, `preDef9387`, `preF94e10e` |
 | `electronLifecycle.qnt` | desktop shell: Local/Remote, tray, quit, single instance | RemoteNeverStartsLocal, RemoteQuitNeverStopsLocal, SingleWindow | `shipped` = 285c5ff (F11), `noLock` |
+| `agySignIn.qnt` | NAT-WIN5: Antigravity's sign-in as Settings reports it (the guarded probe), "Use the Antigravity sign-in on this PC" (copy from Windows Credential Manager, guarded check, put back), the guarded test reply. Its actions are checked against the code by `test/nat-win5-agy-signin.test.ts` | SignInFromGuard, NoUnguardedChat, NoUnverifiedImport, ImportRollsBack | `trustOutside` (a sample chat with the user's own agy decides), `keepUnchecked`, `noRollback` |
 
 ```sh
-npm run verify:models                 # Quint simulation + Apalache bounded proof (≤ 12 steps) of all 32 checks
+npm run verify:models                 # Quint simulation + Apalache bounded proof (≤ 12 steps) of all 50 checks
 node scripts/verify-models.mjs --install   # portable Quint, Apalache, Temurin 21 JRE into ~/.cache/kriya-formal
 node scripts/verify-models.mjs --quick     # simulation only (seconds)
 node scripts/verify-models.mjs --only nativeUpdater --bound 20

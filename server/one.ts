@@ -1509,27 +1509,50 @@ export function validateExternalAuthUrl(raw: unknown, activeUrls: string[] = [])
   return parsed.href;
 }
 
-/** Build the OS-native execFile command (no shell) to open a validated URL in the user's real default browser. */
-export function buildExternalBrowserCmd(url: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+/**
+ * NAT-WIN5 · Windows opens a sign-in link with this one fixed PowerShell line: the URL comes from an environment
+ * variable (OPEN_URL_ENV), never from a command line, and goes to ShellExecute (UseShellExecute) with a normal window.
+ * It used to be `rundll32.exe url.dll,FileProtocolHandler <url>` run hidden: rundll32 hands its own show state (SW_HIDE,
+ * from execFile's windowsHide) to FileProtocolHandler, which passes it to ShellExecute, and the URL rode rundll32's
+ * (ANSI) command line; on oldwindows Chrome came up with no page. No Start-Process (it resolves its path with wildcards).
+ */
+export const OPEN_URL_ENV = 'KRIYA_OPEN_URL';
+export const OPEN_URL_PS =
+  `$ErrorActionPreference = 'Stop'; $u = $env:${OPEN_URL_ENV}; if (-not $u) { exit 2 }; ` +
+  '$i = New-Object System.Diagnostics.ProcessStartInfo; $i.FileName = $u; $i.UseShellExecute = $true; ' +
+  '$i.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal; [void][System.Diagnostics.Process]::Start($i)';
+/** Windows PowerShell 5.1 by its full path (every Windows 10/11 has it; never a PATH lookup). */
+export const winPowerShell = (env: NodeJS.ProcessEnv = process.env) => `${(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows').replace(/[\\/]+$/, '')}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+
+/**
+ * Build the OS-native execFile command (no shell) to open a validated URL in the user's real default browser. `env`:
+ * what the launcher adds to its environment (Windows: the URL itself, OPEN_URL_ENV).
+ */
+export function buildExternalBrowserCmd(url: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): { file: string; args: string[]; env?: Record<string, string> } {
   if (platform === 'darwin') return { file: 'open', args: [url] };
-  if (platform === 'win32') return { file: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', url] };
+  if (platform === 'win32') return { file: winPowerShell(env), args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', OPEN_URL_PS], env: { [OPEN_URL_ENV]: url } };
   return { file: 'xdg-open', args: [url] };
 }
 
-/** Open a validated OAuth sign-in URL in the OS default browser via execFile (never invokes a shell). */
+/**
+ * Open a validated OAuth sign-in URL in the OS default browser via execFile (never invokes a shell). `check`: validate
+ * only (the host allowlist, an active sign-in's exact URL) and give it back: the desktop shell opens it (NAT-WIN5).
+ */
 export async function openExternalAuthUrl(
   rawUrl: unknown,
   opts: {
     platform?: NodeJS.Platform;
     activeUrls?: string[];
-    launcher?: (file: string, args: string[]) => Promise<void>;
+    launcher?: (file: string, args: string[], env?: Record<string, string>) => Promise<void>;
+    check?: boolean;
   } = {},
-): Promise<{ ok: true; url: string }> {
+): Promise<{ ok: true; url: string; opened?: false }> {
   const safeUrl = validateExternalAuthUrl(rawUrl, opts.activeUrls ?? engines.activeLoginUrls());
-  const { file, args } = buildExternalBrowserCmd(safeUrl, opts.platform);
+  if (opts.check) return { ok: true, url: safeUrl, opened: false };
+  const { file, args, env } = buildExternalBrowserCmd(safeUrl, opts.platform);
   osSpy('openExternal', { file, url: redactUrl(safeUrl), via: 'POST /api/one/open-external' }); // QA only (NAT-QA2), no-op unless KRIYA_QA_OS_SPY
   if (opts.launcher) {
-    await opts.launcher(file, args);
+    await opts.launcher(file, args, env);
     return { ok: true, url: safeUrl };
   }
   await new Promise<void>((resolve, reject) => {
@@ -1541,14 +1564,16 @@ export async function openExternalAuthUrl(
       if (err) reject(err);
       else resolve();
     };
-    const p = execFile(file, args, { windowsHide: true }, (err) => {
-      if (err) done(new OneError(`could not open system browser: ${err.message}`, 500));
+    // windowsHide hides only PowerShell's own console: the browser gets a normal window (OPEN_URL_PS).
+    const p = execFile(file, args, { windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err) => {
+      if (err) done(new OneError(`could not open system browser: ${err.message.split('\n')[0]}`, 500));
       else done();
     });
+    // Windows PowerShell takes a few seconds to start on a slow PC: wait for its answer that long.
     const timer = setTimeout(() => {
       p.unref?.();
       done();
-    }, 1500);
+    }, env ? 15_000 : 1500);
     timer.unref?.();
   });
   return { ok: true, url: safeUrl };
@@ -2245,7 +2270,8 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       if (!isNativeRuntime()) throw new OneError('opening the system browser is only available in Kriya Native mode', 409);
       if (!fromThisMachine(req).local) throw new OneError('opening the system browser is only available on this computer', 403);
       const b = await ctx.readJson(req);
-      return ctx.json(res, 200, await openExternalAuthUrl(b?.url)), true;
+      // check: the desktop shell opens it (shell.openExternal) once the URL passed the same allowlist (NAT-WIN5).
+      return ctx.json(res, 200, await openExternalAuthUrl(b?.url, { check: b?.check === true })), true;
     }
     if (p === '/api/one/pick-folder' && method === 'POST') {
       if (!isNativeRuntime()) throw new OneError('native folder picker is only available in Kriya Native mode', 409);
@@ -2271,7 +2297,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       return ctx.json(res, 200, voiceWarnView()), true;
     }
     if (p === '/api/one/engine/agy/models' && method === 'GET') return ctx.json(res, 200, await agyModelsView(url.searchParams.get('refresh') === '1')), true;
-    const em = p.match(/^\/api\/one\/engine\/(\w+)(?:\/(start|code|key|cancel|logout|force-logout|install))?$/);
+    const em = p.match(/^\/api\/one\/engine\/(\w+)(?:\/(start|code|key|cancel|logout|force-logout|install|import|test))?$/);
     if (em) {
       const id = em[1];
       if (!engines.isEngine(id)) throw new OneError('unknown engine', 404);

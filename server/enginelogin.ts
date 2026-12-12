@@ -19,10 +19,13 @@ import { scrubbedEnv } from './safeenv.ts';
 //   claude  `claude auth login` (claudelogin.ts): a URL, then the code claude.ai shows pasted back
 //   codex   `codex login --device-auth`: a URL and a one-time code the user enters at OpenAI; or an OpenAI API key on
 //           stdin to `codex login --with-api-key`. Signed in = $CODEX_HOME/auth.json exists. Out: `codex logout`.
-//   agy     agy's own terminal UI: Google OAuth (Enter), a link, the code Google shows pasted back. Signed in = `agy
+//   agy     `agy login --no-browser` (1.5.28+; NAT-WIN5: agy opens no browser itself, the page opens the link), else
+//           agy's own terminal UI (Google OAuth: Enter): a link, the code Google shows pasted back. Signed in = `agy
 //           models` answers, asked the way a session runs agy (agy.ts agyProbe: its HOME, AGY_AUTH_ENV's file store,
 //           the native guard; at most once a minute). Out: `agy logout` (1.5.28+; both stores), or agy's sign-in
-//           file removed on a build with no `agy logout` (1.5.16); one left behind: Force sign out removes it.
+//           file removed on a build with no `agy logout` (1.5.16); one left behind: Force sign out removes it. On
+//           Windows a sign-in agy keeps only in Credential Manager can be copied into its file store on the user's
+//           click, kept only when the guarded agy takes it (NAT-WIN5: agyImport), and checked with a test reply.
 //   local   Claude Code on a local model (local.ts, the `local` harness): an llm service of Kriya One's registry
 //           (oneservices.ts) that speaks Anthropic's Messages API. No sign-in; always offered: the Engine step adds one.
 // A code or key goes in through `tmux load-buffer -` or stdin: never an argv, a log or a file of ours.
@@ -46,7 +49,15 @@ export type Flow = {
   forceable?: boolean;
   /** NAT-AGY5: where that sign-in is (the confirm names it): "file", or the OS store (e.g. Windows Credential Manager). */
   forceStore?: string;
+  /** NAT-WIN5: agy has a sign-in of its own in Windows Credential Manager: "Use the Antigravity sign-in on this PC" (POST …/import). */
+  importable?: boolean;
+  /** NAT-WIN5: the last guarded test reply (POST …/test, and after an import): a sign-in that really answers. */
+  checked?: AgyCheck;
+  /** NAT-WIN5: agy prints the link and never opens a browser itself (`agy login --no-browser`): the page opens it. */
+  openHere?: boolean;
 };
+/** One short guarded test reply on the smallest model (NAT-WIN5). */
+export type AgyCheck = { ok: boolean; at: number; model: string | null; ms: number; said?: string };
 
 export class EngineError extends Error {
   status: number;
@@ -251,8 +262,16 @@ export const buildCodexStartCmd = (bin = resolveEngineBin('codex'), pathEnv = lo
   `export PATH=${q(pathEnv)}; ${q(bin)} login --device-auth ${CODEX_FILE_STORE.map(q).join(' ')}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
 
 /** Build the shell command for tmux-backed Antigravity sign-in with resolved binary and exported enriched PATH. */
-export const buildAgyStartCmd = (bin = resolveEngineBin('agy'), pathEnv = loginPath()) =>
-  `export PATH=${q(pathEnv)}; HOME=${q(config.agyHome)} ${agyAuthEnvLine()} ${q(bin)}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
+export const buildAgyStartCmd = (bin = resolveEngineBin('agy'), pathEnv = loginPath(), args: string[] = []) =>
+  `export PATH=${q(pathEnv)}; HOME=${q(config.agyHome)} ${agyAuthEnvLine()} ${[bin, ...args].map(q).join(' ')}; echo; echo "[sign-in finished: exit $?]"; sleep 600`;
+/**
+ * NAT-WIN5 (BUG A) · How Kriya starts agy's sign-in. agy's TUI opens the browser by itself on "Continue with Google"
+ * (the OS launcher: rundll32 url.dll,FileProtocolHandler on Windows, where it came up with no page; BROWSER is
+ * ignored), from Kriya's hidden, console-less process. agy 1.5.28+ has `agy login --no-browser`: it prints the link and
+ * reads the code, and Kriya opens the link itself (the page: the desktop shell, or POST /api/one/open-external). An agy
+ * without `agy login` (the pinned 1.5.16) runs its TUI as before. `help`: what `agy --help` printed.
+ */
+export const agyLoginArgs = (help: string): string[] => (/^\s+login\s/m.test(help) ? ['login', '--no-browser'] : []);
 
 // ---------------------------------------------------------------- Codex
 
@@ -370,6 +389,8 @@ export const setAgyProbeLaunch = (f: typeof probeLaunch | null) => {
   agyLast = null;
   agyUsageCache = null;
   agyKeychainOnly = false;
+  agyChecked = null;
+  keychainAt = 0;
   keychainAt = 0;
 };
 /** C7: a probe refused (the guard can't start) answers exit -2 with why; it never runs agy outside the guard. */
@@ -387,10 +408,15 @@ const asSession = async (args: string[], timeoutMs: number): Promise<{ code: num
 // ---------------------------------------------------------------- NAT-AGY5: the OS credential store (names only)
 
 /** Where the OS store's tools are (a test puts fakes and another platform here). */
-type OsStore = { platform: NodeJS.Platform; bins: { cmdkey: string; security: string; secretTool: string } };
+type OsStore = { platform: NodeJS.Platform; bins: { cmdkey: string; security: string; secretTool: string; powershell: string } };
 const osStoreDefault = (): OsStore => ({
   platform: process.platform,
-  bins: { cmdkey: process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmdkey.exe') : 'cmdkey', security: '/usr/bin/security', secretTool: 'secret-tool' },
+  bins: {
+    cmdkey: process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmdkey.exe') : 'cmdkey',
+    security: '/usr/bin/security',
+    secretTool: 'secret-tool',
+    powershell: process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'pwsh',
+  },
 });
 let osStore: OsStore = osStoreDefault();
 export const setOsStore = (s: { platform?: NodeJS.Platform; bins?: Partial<OsStore['bins']> } | null) => {
@@ -402,7 +428,7 @@ type Cmd = { file: string; args: string[] };
  * The exact commands for agy's own item in the OS store, and only it (AGY_KEYRING): `has` lists it by name (never
  * its secret: no `-w`, the secret line of secret-tool dropped unread), `del` removes it.
  */
-export function agyOsStoreCmds(platform: NodeJS.Platform = osStore.platform, bins: OsStore['bins'] = osStore.bins): { store: string; item: string; has: Cmd; del: Cmd[] } {
+export function agyOsStoreCmds(platform: NodeJS.Platform = osStore.platform, bins: Omit<OsStore['bins'], 'powershell'> = osStore.bins): { store: string; item: string; has: Cmd; del: Cmd[] } {
   const { service, user } = AGY_KEYRING;
   const store = osStoreName(platform);
   if (platform === 'win32') {
@@ -443,7 +469,9 @@ async function agyOsStoreDelete(): Promise<boolean> {
  */
 let agyKeychainOnly = false;
 export const agyKeychainNote = (platform: NodeJS.Platform = osStore.platform) =>
-  `Antigravity’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Antigravity sign-in in Antigravity’s own file, which the assistant and its workers can use; this note then goes away.`;
+  agyImportable(platform)
+    ? `Antigravity is signed in on this PC, in ${osStoreName(platform)}, which Kriya’s sandbox can’t read. Use the Antigravity sign-in on this PC copies it into Antigravity’s own sign-in file, which the assistant and its workers can use (Kriya checks it first), or sign in with Google here.`
+    : `Antigravity’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Antigravity sign-in in Antigravity’s own file, which the assistant and its workers can use; this note then goes away.`;
 let keychainAt = 0;
 async function agyOutsideSignedIn(): Promise<boolean> {
   // agy with its default store (the keyring first), unguarded, in the real home: what a terminal's `agy` sees.
@@ -470,7 +498,7 @@ async function agySignedIn(fresh = false): Promise<boolean | null> {
       const signedIn = readProbe(r.code, r.out);
       // Unknown (agy hung or broke): keep the models of the last good answer.
       agyLast = { at: Date.now(), signedIn, models: signedIn === true ? parseAgyModels(r.out) : signedIn === false ? [] : (agyLast?.models ?? []), version };
-      if (signedIn !== true) agyUsageCache = null;
+      if (signedIn !== true) (agyUsageCache = null), (agyChecked = null);
       if (signedIn !== false) agyKeychainOnly = false;
     })
     .then(async () => {
@@ -522,6 +550,137 @@ export async function agyUsage(fresh = false): Promise<{ usage: AgyUsage | null;
   return agyUsageCache ?? { usage: null, why: AGY_USAGE_NONE, at: null };
 }
 
+// ---------------------------------------------------------------- NAT-WIN5 (BUG B): the sign-in agy keeps on this PC
+
+/**
+ * NAT-WIN5 · agy in a terminal on Windows keeps its sign-in in Windows Credential Manager (zalando/go-keyring: a
+ * generic credential, target gemini:antigravity, whose secret is the bytes agy stored), and Kriya's agy reads only
+ * agy's file store (NAT-AGY2: the guarded sessions can open nothing else), so a PC where agy is signed in read "not
+ * signed in". When the guarded probe says no and the user's own agy (`agy models`, its default store) says yes, Settings
+ * offers "Use the Antigravity sign-in on this PC" (importable): the user's click copies that entry into agy's file
+ * store, then the guarded agy is asked again (the probe, as a session runs agy) and it is kept only when that says
+ * signed in; otherwise everything is put back as it was. Then one short guarded test reply confirms it (agyTestReply).
+ * Windows only: there the user's own Credential Manager entries read without a prompt. The macOS Keychain asks the
+ * user for agy's item (its access list trusts agy) and the Secret Service may be locked: there Kriya keeps "sign in
+ * once from Kriya" (NAT-AGY2), which is also what Windows offers next to it.
+ * NAT-AGY6 holds: what agy says outside the guard only makes the offer; the sign-in is always the guarded probe's.
+ */
+export const agyImportable = (platform: NodeJS.Platform = osStore.platform) => platform === 'win32';
+/** Writes agy's own entry, as stored, to `dest`: ok, none (there is no entry), error. A test puts its own here. */
+export type AgyStoreReader = (dest: string) => Promise<'ok' | 'none' | 'error'>;
+let storeReader: AgyStoreReader | null = null;
+export const setAgyStoreReader = (f: AgyStoreReader | null) => void (storeReader = f);
+/** Where the reader writes agy's entry (an env var: the path is never on a command line either). */
+export const AGY_IMPORT_ENV = 'KRIYA_AGY_IMPORT_TO';
+/**
+ * Windows PowerShell 5.1, one line: CredReadW of agy's generic credential (type 1), its blob written to $env:KRIYA_AGY_IMPORT_TO
+ * as it is (never printed). Exit 0 written, 3 no such entry (ERROR_NOT_FOUND 1168), 2 no destination, 4 any other error.
+ */
+export const AGY_CRED_READ_PS =
+  "$ErrorActionPreference = 'Stop'; " +
+  `$dest = $env:${AGY_IMPORT_ENV}; if (-not $dest) { exit 2 }; ` +
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; namespace KriyaWin5 { public static class Cred { " +
+  '[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct CREDENTIAL { public int Flags; public int Type; public string TargetName; public string Comment; public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist; public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName; } ' +
+  '[DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CredRead(string target, int type, int flags, out IntPtr credential); ' +
+  "[DllImport(\"advapi32.dll\")] public static extern void CredFree(IntPtr credential); } }'; " +
+  '$p = [IntPtr]::Zero; ' +
+  `if (-not [KriyaWin5.Cred]::CredRead('${AGY_KEYRING.service}:${AGY_KEYRING.user}', 1, 0, [ref]$p)) { if ([Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 1168) { exit 3 }; exit 4 }; ` +
+  'try { $c = [Runtime.InteropServices.Marshal]::PtrToStructure($p, [type][KriyaWin5.Cred+CREDENTIAL]); if ($c.CredentialBlobSize -le 0) { exit 3 }; ' +
+  '$b = New-Object byte[] $c.CredentialBlobSize; [Runtime.InteropServices.Marshal]::Copy($c.CredentialBlob, $b, 0, $c.CredentialBlobSize); [IO.File]::WriteAllBytes($dest, $b) } ' +
+  'finally { [KriyaWin5.Cred]::CredFree($p) }; exit 0';
+const credManReader: AgyStoreReader = async (dest) => {
+  const r = await run(osStore.bins.powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', AGY_CRED_READ_PS], { timeoutMs: 90_000, env: { [AGY_IMPORT_ENV]: dest } });
+  if (r.code !== 0 && r.code !== 3) console.log(`agy import: reading Antigravity’s entry from ${osStoreName(osStore.platform)} failed (exit ${r.code}): ${r.out.trim().split('\n')[0]?.slice(0, 200) ?? ''}`);
+  return r.code === 0 ? 'ok' : r.code === 3 ? 'none' : 'error';
+};
+/** go-keyring's own encodings (macOS: base64/hex with a prefix) and a wide-char blob, to the bytes agy stored. */
+export function keyringBlobBytes(b: Buffer): Buffer {
+  if (b.length >= 4 && b.length % 2 === 0 && b[0] !== 0 && b[1] === 0 && b[3] === 0) b = Buffer.from(b.toString('utf16le'), 'utf8');
+  const s = b.toString('utf8');
+  if (s.startsWith('go-keyring-base64:')) return Buffer.from(s.slice('go-keyring-base64:'.length), 'base64');
+  if (s.startsWith('go-keyring-encoded:')) return Buffer.from(s.slice('go-keyring-encoded:'.length), 'hex');
+  return b;
+}
+/** The name of agy's sign-in file for a build (1.5.16: jetski-standalone-oauth-token; 1.5.28+: antigravity-oauth-token). */
+export const agyTokenName = (version: string | null) => (version && /^1\.(?:[0-4]\.\d+|5\.1?\d)$/.test(version) ? 'jetski-standalone-oauth-token' : 'antigravity-oauth-token');
+
+async function agyImport(): Promise<Flow> {
+  const store = osStoreName(osStore.platform);
+  if (!agyImportable()) throw new EngineError(`Using Antigravity’s own sign-in is for Windows; here, sign in with Google (Kriya keeps it in Antigravity’s own file)`, 409);
+  const before = await agySignedIn(true);
+  if (before === true) throw new EngineError('Antigravity is already signed in for Kriya: nothing to copy', 409);
+  if (before === null) return { ...(await agyPoll()), error: `Kriya can’t check Antigravity the way the assistant runs it${agyLast?.why ? ` (${agyLast.why})` : ''}, so it copied nothing.` };
+  const dir = agyAuthDir(config.agyHome);
+  fs.mkdirSync(dir, { recursive: true });
+  const target = agyTokenFiles()[0] ?? path.join(dir, agyTokenName(agyKnownVersion()));
+  const tmp = `${target}.kriya-import`;
+  const backup = `${target}.before-import`;
+  fs.rmSync(tmp, { force: true });
+  const read = await (storeReader ?? credManReader)(tmp).catch(() => 'error' as const);
+  if (read !== 'ok' || !fs.existsSync(tmp) || fs.statSync(tmp).size === 0) {
+    fs.rmSync(tmp, { force: true });
+    return {
+      ...(await agyPoll()),
+      error: read === 'none' ? `There is no Antigravity sign-in in ${store} on this PC: Sign in with Google here instead.` : `Kriya couldn’t read Antigravity’s sign-in from ${store}: Sign in with Google here instead.`,
+    };
+  }
+  fs.writeFileSync(tmp, keyringBlobBytes(fs.readFileSync(tmp)), { mode: 0o600 });
+  const had = fs.existsSync(target);
+  if (had) fs.renameSync(target, backup);
+  fs.renameSync(tmp, target);
+  fs.chmodSync(target, 0o600);
+  console.log(`agy: copied Antigravity’s own sign-in from ${store} into its sign-in file (${target}); asking agy the way the sessions run it`);
+  if ((await agySignedIn(true)) !== true) {
+    // Put back what was there, with the time of now, so the probe HOME's copy of the rejected one is older and never
+    // goes back over it (nolinks.ts syncFileBack copies a newer copy only).
+    fs.rmSync(target, { force: true });
+    if (had) {
+      fs.renameSync(backup, target);
+      const now = new Date();
+      fs.utimesSync(target, now, now);
+    }
+    agyLast = null;
+    console.log(`agy: the copied sign-in did not work for the guarded agy: put back as it was`);
+    return { ...(await agyPoll(true)), error: `Kriya couldn’t use Antigravity’s sign-in from ${store}: Antigravity, run the way the assistant runs it, did not accept it, so nothing was changed. Sign in with Google here instead.` };
+  }
+  fs.rmSync(backup, { force: true });
+  await agyTestReply();
+  return agyPoll();
+}
+
+/** NAT-WIN5: the prompt of the test reply, and the word that proves it (no tools, a few tokens). */
+export const AGY_TEST_PROMPT = 'Reply with exactly: KRIYA-OK';
+let agyChecked: AgyCheck | null = null;
+/** The smallest model agy offers: one that carries low effort in its id, on a light family first; none: agy's default. */
+export function pickTestModel(models: AgyModel[]): string | null {
+  const rank = (id: string) => (/-(?:low|minimal|none)$/i.test(id) ? 0 : 2) + (/(?:^|-)(?:hydrogen|flash-lite|lite|nano|mini|haiku)(?:-|$)/i.test(id) ? 0 : 1);
+  const best = [...models].sort((a, b) => rank(a.id) - rank(b.id))[0];
+  return best && rank(best.id) < 3 ? best.id : null;
+}
+/**
+ * One short reply from agy run exactly as a session runs it (the guarded probe: asSession), on the smallest model, at
+ * most 90 s: "Signed in · checked with a test reply". Never outside the guard (C7: a refused guard is no check), and
+ * only on the user's click (import, Check with a test reply): it spends a little of the account's quota.
+ */
+async function agyTestReply(): Promise<AgyCheck | null> {
+  if ((await agySignedIn()) !== true) return null;
+  const model = pickTestModel(agyKnownModels());
+  const t0 = Date.now();
+  const r = await asSession(['-p', AGY_TEST_PROMPT, ...(model ? ['--model', model] : [])], 90_000);
+  if (r.refused) return null;
+  const ok = r.code === 0 && /KRIYA-OK/.test(r.out);
+  const said = r.out.split('\n').map((l) => l.trim()).filter((l) => l && !/^[WIE]\d{4} /.test(l)).slice(-3).join(' ').slice(0, 200);
+  agyChecked = { ok, at: Date.now(), model, ms: Date.now() - t0, ...(!ok && said ? { said } : {}) };
+  console.log(`agy: test reply ${ok ? 'ok' : `failed (exit ${r.code})`} on ${model ?? 'its default model'} in ${agyChecked.ms} ms`);
+  return agyChecked;
+}
+async function agyTest(): Promise<Flow> {
+  const signed = await agySignedIn(true);
+  if (signed !== true) return { ...(await agyPoll()), error: signed === null ? `Kriya can’t check Antigravity the way the assistant runs it${agyLast?.why ? ` (${agyLast.why})` : ''}.` : 'Antigravity is not signed in for Kriya: sign in first.' };
+  await agyTestReply();
+  return agyPoll();
+}
+
 async function agyPoll(fresh = false): Promise<Flow> {
   const direct = agyProc.isLive() || claudeLogin.useDirectSpawn();
   const l = direct ? agyProc.isLive() : await live(AGY_SESSION);
@@ -541,21 +700,31 @@ async function agyPoll(fresh = false): Promise<Flow> {
   const flow = readAgy(ok ? '' : screen, ok, ok ? false : l, agyCodeSent);
   lastAgyUrl = flow.status === 'waiting-code' || flow.status === 'checking' ? flow.url : null;
   const note = ok ? undefined : agyNote();
-  return note ? { ...flow, note } : flow;
+  return {
+    ...flow,
+    ...(note ? { note } : {}),
+    ...(agyNoBrowser && flow.status === 'waiting-code' && flow.url ? { openHere: true } : {}),
+    ...(!ok && agyKeychainOnly && agyImportable() && agyLast?.signedIn === false ? { importable: true } : {}),
+    ...(ok && agyChecked ? { checked: agyChecked } : {}),
+  };
 }
 
+/** NAT-WIN5: the sign-in going on is `agy login --no-browser` (agy prints the link; the page opens it). */
+let agyNoBrowser = false;
 async function agyStart(): Promise<Flow> {
   lastAgyUrl = null;
   agyCodeSent = false;
   agyPicked = false;
   fs.mkdirSync(paths.master, { recursive: true });
   const bin = resolveEngineBin('agy');
+  const args = agyLoginArgs((await run(bin, ['--help'], { timeoutMs: 15_000, env: AGY_ENV() })).out);
+  agyNoBrowser = args.length > 0;
   if (claudeLogin.useDirectSpawn()) {
-    agyProc.start(bin, [], { ...sessionEnv(), ...AGY_ENV() }, paths.master);
+    agyProc.start(bin, args, { ...sessionEnv(), ...AGY_ENV() }, paths.master);
   } else {
     agyProc.kill();
     // Wide, so the link wraps as little as possible.
-    await newSession(AGY_SESSION, buildAgyStartCmd(bin), 400);
+    await newSession(AGY_SESSION, buildAgyStartCmd(bin, loginPath(), args), 400);
   }
   let f = await agyPoll(true);
   for (let i = 0; i < 40 && f.status === 'starting'; i++) await sleep(500), (f = await agyPoll());
@@ -629,6 +798,7 @@ function readSecretsSafe(): Record<string, string> {
  */
 export async function agyLogout(force = false): Promise<Flow> {
   lastAgyUrl = null;
+  agyChecked = null;
   agyCodeSent = false;
   agyPicked = false;
   agyProc.kill();
@@ -777,6 +947,8 @@ export async function act(e: EngineId, what: string, b: { method?: unknown; code
       return agyPoll();
     }
     if (what === 'logout' || what === 'force-logout') return agyLogout(what === 'force-logout');
+    if (what === 'import') return agyImport();
+    if (what === 'test') return agyTest();
   }
   throw new EngineError(`${LABEL[e]} has no ${what}`, 404);
 }

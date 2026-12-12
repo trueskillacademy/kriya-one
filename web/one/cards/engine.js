@@ -5,7 +5,7 @@ import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { reload, S } from '../state.js';
-import { authLink, busy, every, h, live, msg, say } from '../ui.js';
+import { authLink, busy, every, h, live, msg, openAuthUrl, say } from '../ui.js';
 
 // The engine: which agent the assistant runs on (Claude Code, Codex or Antigravity), its model and effort, and each
 // engine's own sign-in inside the container (server/enginelogin.ts). The choice applies at the next start: first run
@@ -50,9 +50,12 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       if (v.signedIn) parts.push(h('p', { class: 'muted small' }, `Your ${e.label} sign-in is kept: it works again once ${c.label} is installed.`));
     } else if (v.signedIn) {
       // NAT-AGY3: Sign out at the top of the box; a sign-out that left a sign-in behind offers Force sign out.
+      // NAT-WIN5: Antigravity's last guarded test reply (after "Use the Antigravity sign-in on this PC", or asked here).
+      const ck = e.id === 'agy' ? v.checked : null;
       parts.push(
-        h('p', {}, chip('Signed in', 'ok', { dot: true }), ` ${e.label} is ready.`),
-        h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), v.forceable ? forceBtn(v) : null),
+        h('p', {}, chip('Signed in', 'ok', { dot: true }), ck?.ok ? ' · checked with a test reply' : ` ${e.label} is ready.`),
+        ck ? h('p', { class: `small ${ck.ok ? 'muted' : 'msg err'}`, 'data-signin-checked': ck.ok ? 'ok' : 'failed' }, ck.ok ? `${e.label} answered a short test message${ck.model ? ` on ${ck.model}` : ''} in ${(ck.ms / 1000).toFixed(1)} s, run the way the assistant runs it.` : `The test message got no proper answer${ck.said ? ` (${e.label} said: ${ck.said})` : ''}. Try again, or sign out and sign in again.`) : null,
+        h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), e.id === 'agy' ? btn('test', 'Check with a test reply', { note: 'Sending a short test message…' }) : null, v.forceable ? forceBtn(v) : null),
       );
     } else if (v.status === 'waiting-code') {
       const $code = h('input', { name: `${e.id}-code`, 'data-transient': '', autocomplete: 'off', placeholder: 'Paste the code here', 'aria-label': `Code for ${e.label}` });
@@ -90,7 +93,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
         $console.setAttribute('data-adv', '');
         parts.push(h('div', { class: 'row' }, btn('start', plain ? 'Sign in with Claude' : 'Sign in with Claude.ai', { cls: 'primary', body: { method: 'claudeai' }, act: 'start-claudeai' }), $console));
       }
-      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, btn('start', 'Sign in with Google', { cls: 'primary' })));
+      // NAT-WIN5: agy is signed in on this PC (Windows Credential Manager): use that sign-in, checked the guarded way.
+      if (e.id === 'agy') parts.push(h('div', { class: 'row' }, v.importable ? btn('import', 'Use the Antigravity sign-in on this PC', { cls: 'primary', note: 'Checking the sign-in on this PC…' }) : null, btn('start', 'Sign in with Google', { cls: v.importable ? null : 'primary' })));
       if (e.id === 'codex') {
         const $key = h('input', { type: 'password', name: 'codex-key', 'data-transient': '', autocomplete: 'off', placeholder: 'sk-…', 'aria-label': 'OpenAI API key' });
         const $use = h('button', { type: 'submit' }, 'Use this key');
@@ -157,11 +161,28 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       seq++;
       // The box first (the button may be drawn again, or gone), then the result at it.
       draw(r);
-      const bad = r.error || (what === 'code' && !r.signedIn);
+      // NAT-WIN5: agy printed its link and opens no browser itself (`agy login --no-browser`): open it from here.
+      if (what === 'start' && r.openHere && r.url && r.status === 'waiting-code') openAuthUrl(r.url);
+      const failedCheck = what === 'test' && !r.checked?.ok;
+      const bad = r.error || (what === 'code' && !r.signedIn) || failedCheck;
       const out = what === 'logout' || what === 'force-logout';
-      const text = r.error || (what === 'install' ? '' : what === 'code' && !r.signedIn ? 'Not signed in yet: check the code, or start again.' : out ? `Signed out of ${e.label}. Sign in again any time.` : r.signedIn ? `Signed in to ${e.label}.` : what === 'cancel' ? 'Sign-in cancelled.' : '');
+      const text =
+        r.error ||
+        (what === 'install'
+          ? ''
+          : what === 'test'
+            ? r.checked?.ok ? `${e.label} answered the test message.` : 'The test message got no proper answer.'
+            : what === 'code' && !r.signedIn
+              ? 'Not signed in yet: check the code, or start again.'
+              : out
+                ? `Signed out of ${e.label}. Sign in again any time.`
+                : r.signedIn
+                  ? what === 'import' ? `Signed in to ${e.label} with the sign-in on this PC${r.checked?.ok ? ', and it answered a test message' : ''}.` : `Signed in to ${e.label}.`
+                  : what === 'cancel'
+                    ? 'Sign-in cancelled.'
+                    : '');
       say($m, text, bad ? 'err' : text ? 'ok' : '');
-      if (out || (r.signedIn && what !== 'install')) onChange?.(r);
+      if (out || (r.signedIn && what !== 'install' && what !== 'test')) onChange?.(r);
     } catch (err) {
       say($m, err.message, 'err');
       api(base).then(draw).catch(() => {});

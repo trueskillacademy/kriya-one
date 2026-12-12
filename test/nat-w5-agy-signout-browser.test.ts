@@ -255,3 +255,47 @@ test('NAT-AGY2: a sign-in only in the system keychain reads "not signed in" with
   fs.rmSync(KEYCHAIN, { force: true });
   assert.deepEqual(errors, []);
 });
+
+test('NAT-WIN5: a sign-in in Windows Credential Manager offers "Use the Antigravity sign-in on this PC", which ends "Signed in · checked with a test reply" (light + dark)', { skip, timeout: 90_000 }, async () => {
+  // The server here isn't Windows: its two answers are stood in for (enginelogin.ts makes them on win32; see
+  // test/nat-win5-agy-signin.test.ts). The page's part: the offer, the click, the checked line, the test button.
+  fs.rmSync(TOKEN, { force: true });
+  fs.writeFileSync(KEYCHAIN, 'item');
+  await refresh();
+  const note = 'Antigravity is signed in on this PC, in Windows Credential Manager, which Kriya’s sandbox can’t read. Use the Antigravity sign-in on this PC copies it into Antigravity’s own sign-in file, which the assistant and its workers can use (Kriya checks it first), or sign in with Google here.';
+  const notYet = { engine: 'agy', status: 'idle', url: null, code: null, signedIn: false, screen: '', note, importable: true };
+  const done = { engine: 'agy', status: 'signed-in', url: null, code: null, signedIn: true, screen: '', checked: { ok: true, at: Date.now(), model: 'gemini-4-hydrogen-low', ms: 4200 } };
+  for (const dark of [false, true]) {
+    const p = await signedIn(dark);
+    let imported = false;
+    const asked: string[] = [];
+    await p.route('**/api/one/engine/agy', (r) => r.fulfill({ json: imported ? done : notYet }));
+    await p.route('**/api/one/engine/agy/import', (r) => (asked.push(r.request().method()), (imported = true), r.fulfill({ json: done })));
+    await p.route('**/api/one/engine/agy/test', (r) => (asked.push('test'), r.fulfill({ json: { ...done, checked: { ok: false, at: Date.now(), model: 'gemini-4-hydrogen-low', ms: 3100, said: 'quota exhausted' } } })));
+    await p.goto(`${BASE}/setup#settings/assistant/engines`);
+    await p.waitForFunction(() => /not signed in/.test(document.querySelector('#engines [data-engine-row=agy] .eng-chips')?.textContent ?? ''), null, { timeout: 30_000 });
+    await row(p, 'agy').locator('.eng-chips button[data-act=eng-signin]').click();
+    const use = row(p, 'agy').locator('button[data-act=signin-import]');
+    await use.waitFor({ timeout: 30_000 });
+    assert.equal(await use.textContent(), 'Use the Antigravity sign-in on this PC');
+    assert.match((await use.getAttribute('class')) ?? '', /primary/);
+    assert.equal(await row(p, 'agy').locator('button[data-act=signin-start]:has-text("Sign in with Google")').count(), 1, 'Sign in with Google stays');
+    assert.match((await row(p, 'agy').locator('[data-signin-note=agy]').textContent())!, /Windows Credential Manager/);
+    if (SHOTS) await row(p, 'agy').locator('[data-sign=agy]').screenshot({ path: path.join(SHOTS, `engines-agy-win5-offer-${dark ? 'dark' : 'light'}.png`) });
+    await use.click();
+    const checked = row(p, 'agy').locator('[data-signin-checked=ok]');
+    await checked.waitFor({ timeout: 30_000 });
+    assert.match((await row(p, 'agy').locator('.signin').textContent())!, /Signed in · checked with a test reply/);
+    assert.match((await checked.textContent())!, /answered a short test message on gemini-4-hydrogen-low in 4\.2 s/);
+    assert.match((await row(p, 'agy').locator('.signin .msg').last().textContent())!, /Signed in to Antigravity with the sign-in on this PC, and it answered a test message/);
+    if (SHOTS) await row(p, 'agy').locator('[data-sign=agy]').screenshot({ path: path.join(SHOTS, `engines-agy-win5-checked-${dark ? 'dark' : 'light'}.png`) });
+    // Check with a test reply again: a failed one says so (with what agy said), still signed in.
+    await row(p, 'agy').locator('button[data-act=signin-test]').click();
+    await row(p, 'agy').locator('[data-signin-checked=failed]').waitFor({ timeout: 30_000 });
+    assert.match((await row(p, 'agy').locator('[data-signin-checked=failed]').textContent())!, /quota exhausted/);
+    assert.deepEqual(asked, ['POST', 'test']);
+    await p.close();
+  }
+  fs.rmSync(KEYCHAIN, { force: true });
+  assert.deepEqual(errors, []);
+});

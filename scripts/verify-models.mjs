@@ -58,6 +58,12 @@ export const CHECKS = [
   { spec: 'appUpdater.qnt', module: 'noHealth', inv: 'NoUnhealthyKept', role: 'regression', bug: 'no /healthz wait: an unhealthy new build is kept' },
   { spec: 'appUpdater.qnt', module: 'deleteFirst', inv: 'AlwaysLaunchable', role: 'regression', bug: 'the old app deleted before the new one is in place: nothing to open' },
   { spec: 'appUpdater.qnt', module: 'firstCut', inv: 'RollbackRestores', role: 'regression', bug: 'NAT-INST1 first cut: a run killed after the swap left an unchecked build that the next run kept' },
+  // ---- specs/agySignIn.qnt: Antigravity's sign-in is the guarded probe's; "Use the Antigravity sign-in on this PC" (NAT-WIN5)
+  ...['SignInFromGuard', 'NoUnguardedChat', 'NoUnverifiedImport', 'ImportRollsBack'].map((inv) => ({ spec: 'agySignIn.qnt', module: 'current', inv, role: 'gate' })),
+  { spec: 'agySignIn.qnt', module: 'trustOutside', inv: 'SignInFromGuard', role: 'regression', bug: 'NAT-AGY6: a sample chat with the user’s own agy (outside the guard) decides "signed in"' },
+  { spec: 'agySignIn.qnt', module: 'trustOutside', inv: 'NoUnguardedChat', role: 'regression', bug: 'NAT-AGY6: that sample chat is a model turn outside the guard' },
+  { spec: 'agySignIn.qnt', module: 'keepUnchecked', inv: 'NoUnverifiedImport', role: 'regression', bug: 'NAT-WIN5: the Credential Manager sign-in kept without the guarded agy accepting it' },
+  { spec: 'agySignIn.qnt', module: 'noRollback', inv: 'ImportRollsBack', role: 'regression', bug: 'NAT-WIN5: a failed import leaves the copied entry in agy’s file store' },
 ];
 
 // ---------------------------------------------------------------- options
