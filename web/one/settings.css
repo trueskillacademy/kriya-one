@@ -923,7 +923,8 @@ ul.signin-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-te
   &.current { outline: 2px solid var(--ts-primary); outline-offset: -1px; }
   & .st-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--ts-surface-sunken); border: 1px solid var(--ts-border); color: var(--ts-primary); }
   & .st-mark .icon { width: 22px; height: 22px; }
-  & .st-text { display: grid; gap: 2px; min-width: 0; }
+  /* minmax(0, 1fr) + overflow-wrap: a note with a long path (the sandbox fix's command) wraps inside the tile, not past a phone's edge. */
+  & .st-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; overflow-wrap: anywhere; }
   & .st-text b { font: 700 15px/1.3 var(--ts-font-display); }
   & .st-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 }
