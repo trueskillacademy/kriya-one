@@ -218,6 +218,12 @@ sh deploy/one/install.sh --name dev               # installs this checkout as a 
 Development: `npm ci`, `npm test`, `npm run ci:local` (lint, Go, tests and coverage). Releases:
 [docs/RELEASING.md](docs/RELEASING.md).
 
+End to end, on a real install: `node scripts/e2e-browser-walkthrough.mjs --instance ~/Kriya/assistant` has the
+assistant open a web page and click a link with each signed-in engine (Claude Code, Codex, Antigravity) and says PASS,
+FAIL or SKIP per engine; `--list` shows the plan without changing anything. It clears the assistant's conversation, so
+run it on a throwaway install. Every release runs it on a Mac, a Windows PC and a Linux computer
+([docs/RELEASING.md](docs/RELEASING.md), "The browser walkthrough").
+
 ## Documentation
 
 - Installing and running: [docs/kriya-one/INSTALL-ONE.md](docs/kriya-one/INSTALL-ONE.md),

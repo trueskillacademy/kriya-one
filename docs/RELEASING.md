@@ -45,6 +45,7 @@ own no-reply form for maintainer commits made on its behalf: `True Skill Academy
 | 3. Native bundles | the Windows setup: `.github/workflows/build-windows-native.yml` (`scripts/package-windows-native.ps1`) → `dist/windows-native/`; the macOS `.app` and `.dmg`: `scripts/package-macos-native.sh` on a Mac (or `npm run release -- --mac`) → `dist/macos-native/` | optional per release: `npm run release` lists the ones that are there for this version. |
 | 4. Assets | `npm run release` (`-- --dry-run` first) | checks (versions agree, the CHANGELOG section, a clean tree, release-identity, `scripts/arch-map.mjs --check`, the release notes, no placeholder pins), then `scripts/portal-stage.mjs` → `dist/portal/`; `scripts/arch-map.mjs` → `dist/architecture/`; `dist/release/`: install.sh, install.ps1, kriya-native.sh, kriya-native.ps1, the native bundles, CHANGELOG.md, the app `kriya-one-X.Y.Z-source.tar.gz`, `latest.json` and SHA256SUMS. The app is `git archive` of the tag vX.Y.Z (`kriya-one-X.Y.Z/` inside, gzipped by git: the same tag gives the same bytes; without the tag yet, of HEAD, the commit it goes on; a tag on another commit stops the release; `scripts/release-source.mjs`). `latest.json` is the release manifest the installers and Settings → Updates read: the version, the revision, the notes and, per platform (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-x64`), the archive's URL, SHA-256 and size. `--git-tag` adds the local tag first. `--sbom` (needs syft) adds the source SBOMs (`scripts/sbom.sh`, docs/SECURITY-SUPPLY-CHAIN.md). |
 | 5. Throwaway checks | from the release commit: `sh deploy/one/install.sh --name relcheck --port 8850` (a checkout installs itself, nothing is downloaded), setup and a chat; Windows: `install.ps1 -Name relcheck` | the native guard on (Settings → Security), a real chat turn (below). Remove each throwaway afterwards: `--uninstall --purge`. |
+| 5b. Browser walkthrough (**mandatory**, real devices) | on a real Mac, Windows PC and Linux computer, each with the release installed: `node scripts/e2e-browser-walkthrough.mjs --instance <install folder> --out <report dir>` | for **every master engine signed in there** (Claude Code, Codex, Antigravity): the assistant opens example.com in the web browser, clicks a link and names the page. Below, "The browser walkthrough". A FAIL stops the release; a SKIP (engine not signed in) is said in the report. |
 | 6. **(publish)** Tag and GitHub Release | `git push origin main vX.Y.Z`; `gh release create vX.Y.Z --title "Kriya One X.Y.Z" --notes-file dist/release-notes/github.md dist/release/*` (the plain-words highlights, then the CHANGELOG section folded), with `latest.json` uploaded last: installed Kriya Ones update from it | its assets include Kriya One's own sources, `kriya-one-X.Y.Z-source.tar.gz`, checked by SHA256SUMS. A pre-release is marked as one and never becomes `releases/latest`. |
 | 7. **(publish)** Portal | in the portal checkout: `scripts/portal.sh fetch vX.Y.Z` (from the GitHub Release) or `scripts/portal.sh stage` (from this checkout: install.sh, install.ps1 and the CHANGELOG), `scripts/portal.sh host` (Kriya Host's launchers and binaries) and `scripts/portal.sh arch` (the architecture map of this version → the portal's `site/docs/architecture/index.html`, committed in the portal with the release's docs) and `scripts/portal.sh notes` (docs/WHATS-NEW.md → the portal's `releases/WHATS-NEW.md`, committed there: `/releases/` and the home page's "New" strip are built from it and the staged CHANGELOG); then the portal's `./build.sh` (checks every checksum, and fails when the CHANGELOG has a version the notes don't) and `./deploy.sh` | `PORTAL_DIR` defaults to `../kriya-portal`. The map is made from this checkout (`scripts/arch-map.mjs`, its VERSION): run `arch` from the release commit, so `/docs/architecture/` says the version that is published. |
 | 8. Live checks | on throwaways: a fresh install from the portal (`curl -fsSL https://getkriya.in/install.sh \| sh -s -- --name relcheck --port 8850`, its install.sh checked against SHA256SUMS), setup without a code, sign-in, a chat turn; an install of the previous native release (`--version <previous>`) updated through Settings → Updates keeps its data, password and setup | uninstall every throwaway with `--purge` at the end, and say each result in the release report. |
@@ -62,6 +63,35 @@ A release is not checked until the assistant has answered one message: set the t
 model, Settings → Models & services, needs no account; or a Claude test account, never a maintainer's own login),
 send "Reply with exactly the words: release check ok" and wait for the answer. With no model, say in the report that
 the chat turn was skipped and why, never a silent pass.
+
+### The browser walkthrough (every engine, every OS)
+
+0.5.0 shipped with the web browser broken whenever Antigravity was the assistant's engine on a Mac (NAT-TD1: the
+tool ran inside the engine's sandbox, which hides the tools' data folder): no release step had a guarded engine drive
+one of Kriya's own tools. `scripts/e2e-browser-walkthrough.mjs` is that step. Against a running install it, for each
+master engine signed in there (claude, codex, agy; the others are reported as `SKIP: not signed in`), switches the
+master to it (as Settings does, restarting Kriya when needed), starts a fresh conversation and asks:
+
+> Open https://example.com in the web browser, click the 'More information' link, and tell me the page title and the
+> first heading.
+
+PASS for an engine when, within 3 minutes, the turn shows `browser_open` and a click (`browser_act`) that returned
+without an error, the reply names the IANA page (`/IANA|Example Domains/i`), and the tool wrote its data folder
+(`agent/tool-data/web-browser`: `browserd.log` when the browser started during the run, else the files it writes on
+every page). The engine chosen before is put back at the end. It writes `e2e-browser-<time>.json` and `.md` (on a FAIL:
+the turn's tool steps, the error events, the engine's own tool errors and the console's tail): attach the `.md` to the
+release report.
+
+- **Mandatory on macOS, Windows and Linux**, on real machines (not CI: it needs the engines' real sign-ins), for every
+  engine signed in on that machine. Sign in the engines you can on each machine first; Claude Code on a Mac is not
+  enough, since it is the one engine whose process is not sandboxed there.
+- `--list` first: the plan and which engines would run, nothing changed. Run it as the install's user: `--instance`
+  signs in with the install's settings key (`agent/.one/one.json`); elsewhere `--url … --password … --home <agent>`.
+- It clears the assistant's conversation once per engine (the memory files stay): use the release's throwaway install
+  (step 5), not someone's daily one.
+- The deterministic side of the same bug class runs in CI on every commit: `test/nat-td1-tool-data.test.ts` checks
+  that each Kriya tool, started the way sessions start it, can write `tool-data/<slug>` for every engine's guard plan
+  on darwin, linux and win32 (live under the real Seatbelt guard on a Mac), and that the engine still can't read it.
 
 ## Release notes: one source, four places
 
