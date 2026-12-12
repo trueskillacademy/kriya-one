@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
 import type { SessionView } from './bus.ts';
-import { configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, renderEvents, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
+import { configToml, EXIT_NO_CODEX, EXIT_SIGNED_OUT, followTurn, NOT_SIGNED_IN, turnOutcome, turnScript, type CodexParser } from './codexproto.ts';
+import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
 import { userSecrets } from './safeenv.ts';
 import type { SessionSpec, StatusFile, TurnResult } from './session.ts';
@@ -86,12 +87,10 @@ export class CodexSession {
     return { name: this.name, status: live ? 'working' : 'idle', activity: null, waitingFor: null, model: st?.model?.display_name ?? null, contextPct: null, costUsd: null, rateLimits: null };
   }
 
-  /** The last turn's events as lines (there is no TUI to capture). */
+  /** NAT-AGY4 · The Agent console: every turn Kriya kept, verbose (engineconsole.ts); its last `lines` lines. */
   async screen(lines = 400) {
-    const f = path.join(this.dir, 'turn.jsonl');
-    const text = fs.existsSync(f) ? renderEvents(fs.readFileSync(f, 'utf8').split('\n').filter(Boolean)) : '';
-    const err = fs.existsSync(path.join(this.dir, 'turn.err')) ? fs.readFileSync(path.join(this.dir, 'turn.err'), 'utf8').trim() : '';
-    return [text, err && `[stderr]\n${err.split('\n').slice(-20).join('\n')}`].filter(Boolean).join('\n').split('\n').slice(-lines).join('\n');
+    const m = this.status()?.model?.id;
+    return consoleScreen(this.dir, { harness: 'codex', model: m && m !== 'Codex default' ? m : null, live: this.busy, lines });
   }
 
   private writeConfig(spec: SessionSpec) {
@@ -211,6 +210,8 @@ export class CodexSession {
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).
       const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
+      // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
+      record.line(consoleMetaLine({ engine: 'codex', ...(this.engine ? { label: this.consoleLabel() } : {}), model: spec.model || '', effort: spec.effort || '' }));
       const f = await followTurn({
         dir: this.dir,
         record,
@@ -242,6 +243,15 @@ export class CodexSession {
     const model = spec.model || 'Codex default';
     // No context window, cost or plan limits: Codex doesn't report them (unknown, not zero).
     atomicWrite(path.join(this.dir, 'status.json'), JSON.stringify({ harness: 'codex', session_id: this.record.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}) }));
+  }
+
+  /** An open-source engine's name for the console (EN1), else Codex's. */
+  private consoleLabel(): string {
+    try {
+      return this.engine ? runtime(this.engine).label : 'Codex';
+    } catch {
+      return 'Codex';
+    }
   }
 
   async interrupt() {

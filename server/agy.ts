@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
-import { AGY_AUTH_ENV, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, EXIT_NO_AGY, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { AGY_AUTH_ENV, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, agyRunEffort, EXIT_NO_AGY, mcpConfig, promptLine, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
@@ -135,12 +136,13 @@ export class AgySession {
     return { name: this.name, status: live ? 'working' : 'idle', activity: null, waitingFor: null, model: st?.model?.display_name ?? null, contextPct: typeof pct === 'number' && Number.isFinite(pct) ? pct : null, costUsd: null, rateLimits: null };
   }
 
-  /** The last turn's events as lines (there is no TUI to capture). */
+  /**
+   * NAT-AGY4 · The Agent console (there is no TUI to capture): every turn Kriya kept, verbose (engineconsole.ts), the
+   * running one as it streams; its last `lines` lines.
+   */
   async screen(lines = 400) {
-    const f = path.join(this.dir, 'turn.jsonl');
-    const text = fs.existsSync(f) ? renderEvents(fs.readFileSync(f, 'utf8').split('\n').filter(Boolean)) : '';
-    const err = fs.existsSync(path.join(this.dir, 'turn.err')) ? fs.readFileSync(path.join(this.dir, 'turn.err'), 'utf8').trim() : '';
-    return [text, err && `[stderr]\n${err.split('\n').slice(-20).join('\n')}`].filter(Boolean).join('\n').split('\n').slice(-lines).join('\n');
+    const m = this.status()?.model?.id;
+    return consoleScreen(this.dir, { harness: 'agy', model: m && m !== 'Antigravity default' ? m : null, live: this.busy, lines });
   }
 
   private writeConfig(spec: SessionSpec) {
@@ -231,6 +233,8 @@ export class AgySession {
 
       // WT3: every turn's events kept, with when each was seen (How it was done, the Transcript).
       const record = turnRecorder(path.join(this.dir, STEPS_FILE), sentAt, prompt);
+      // NAT-AGY4: the engine and model first in the turn, for the console (kept again on a resume: the recorder skips it).
+      record.line(consoleMetaLine({ engine: 'agy', model: spec.model || '', effort: agyRunEffort(spec.model, spec.effort) }));
       const f = await followTurn({
         dir: this.dir,
         record,
