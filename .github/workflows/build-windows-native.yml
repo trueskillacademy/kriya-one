@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       node_version:
-        description: Optional Node.js 24.x Windows x64 runtime version to bundle (empty = runner Node 24)
+        description: Optional Node.js 24.x Windows x64 runtime version to bundle (empty = the runner's Node, pinned to 24.24.0 like the macOS packager)
         type: string
         default: ''
       electron_version:
@@ -42,7 +42,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: '24.24.0'
           cache: npm
 
       - name: Build & test kriya-win-guard.exe (Job Object + Restricted Token)

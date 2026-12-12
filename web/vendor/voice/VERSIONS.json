@@ -11,7 +11,7 @@
   "sha256": {
     "voicelibs.js": "d1763d04d539575e4a023244e425cf4312b5f737eefddb088d03b63c726356cb",
     "kokorolibs.js": "8ca7767ca8d399d6927cdf8ae5014250a03b31aa7b7b7a576f51ced19223effb",
-    "LICENSES.txt": "1aa834a06ef6b9e6e9e1747c315c1ab68f534920e279042a30a24cb3fa5ddcf0",
+    "LICENSES.txt": "fdbb166caac72fe3796b16c30f1c9e25bd1dcbc5c93d69226e092e852512f8ea",
     "ort-wasm-simd-threaded.asyncify.mjs": "0966b6105cd936744498aa60df7a22cbd47af3374dbc64a9ab561c08a71e3611",
     "ort-wasm-simd-threaded.asyncify.wasm": "49871f5a4409519797e127440868a6d1923339d9185907f301a5b2a1d90af082",
     "ort-wasm/ort.wasm.min.mjs": "c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234",

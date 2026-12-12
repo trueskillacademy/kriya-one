@@ -134,7 +134,7 @@ at v4.14.0). Installed with the app's `node_modules` (about 11.6 MB); it runs on
 | `web/vendor/voice/kokorolibs.js` | kokoro-js 1.2.1, with a stub in place of its `phonemizer` package: **eSpeak NG is not included** | Apache-2.0. Loaded only when the Kokoro voice is chosen. |
 | `web/vendor/voice/supertonic-helper.js` | Supertone's web helper for Supertonic | MIT |
 | `web/vendor/voice/kitten-g2p-en.tsv` | English word → IPA table merged from misaki (`us_gold`, `us_silver`) and CMUdict | Apache-2.0 (misaki), BSD-2-Clause (CMUdict) |
-| `web/vendor/voice/LICENSES.txt` | the full licence texts of Transformers.js and kokoro-js (ONNX Runtime Web's MIT text is under "Full texts" below; the Supertonic helper is MIT and CMUdict BSD-2-Clause, their notices in their upstream repositories) | – |
+| `web/vendor/voice/LICENSES.txt` | the full licence texts of Transformers.js and kokoro-js, and the notices of the Supertonic helper (MIT, Supertone Inc.) and of CMUdict (BSD-2-Clause, Carnegie Mellon University) for `kitten-g2p-en.tsv` (ONNX Runtime Web's MIT text is under "Full texts" below) | – |
 | `web/vendor/zonos3/` | Zyphra ZONOS3-Mini web engine | MIT (its `LICENSE` beside it) |
 | `host/assets/u2-0.4.1-loopback.jar` | openatx android-uiautomator-server 0.4.1, patched (`host/u2/`) | MIT (`host/u2/LICENSE`) |
 | `host/assets/scrcpy-server-v5.0.1`, `tools/android-device/vendor/scrcpy-server-v5.0.1` | scrcpy server v5.0.1 (Genymobile) | Apache-2.0 |
@@ -161,6 +161,22 @@ library and runtime compiled into both: BSD-3-Clause. Check after a change: `go 
 Programs Kriya One uses when they are already on this computer (it doesn't ship or link to them; each keeps its own
 licence): `git`, `tmux`, `ffmpeg`, Graphviz (`dot`), `bwrap` (Bubblewrap), `caddy`, `tailscale`, Chrome / Chromium /
 Edge, Xvfb and PulseAudio.
+
+### FFmpeg (LGPL-2.1-or-later), inside Electron
+
+The desktop apps contain FFmpeg, because Electron's Chromium plays audio and video with it. It is licensed under the
+**GNU Lesser General Public License, version 2.1 or later**. It is the FFmpeg build that comes in Electron 45.7.0's
+official prebuilt release, unmodified, as a separate shared library that can be replaced:
+
+- **Windows:** `ffmpeg.dll` in the install folder's `shell\` (`%LOCALAPPDATA%\Kriya\One\shell\ffmpeg.dll`).
+- **macOS:** `Kriya One.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib`.
+
+Its licence notice, with those of the rest of Chromium, is in Electron's `LICENSES.chromium.html`, which ships with
+the app: on Windows `%LOCALAPPDATA%\Kriya\One\shell\LICENSES.chromium.html` (next to `LICENSE.electron.txt`), on
+macOS `Kriya One.app/Contents/Resources/licenses/LICENSES.chromium.html` (next to `electron-LICENSE`). The source of
+that FFmpeg build is at https://chromium.googlesource.com/chromium/third_party/ffmpeg (the revision is pinned in
+https://github.com/electron/electron/blob/v45.7.0/DEPS through Chromium's own DEPS). Kriya One does not link to
+FFmpeg itself; the Linux install has no Electron and no FFmpeg (it uses an `ffmpeg` already on the computer, if any).
 
 ## Downloaded at run time, on first use (not in this repository)
 

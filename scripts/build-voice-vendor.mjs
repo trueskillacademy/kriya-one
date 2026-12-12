@@ -100,7 +100,11 @@ const prevPkgs = only ? JSON.parse(fs.readFileSync(path.join(OUT, 'VERSIONS.json
 const pv = (p) => (prevPkgs && p !== 'kokoro-js' ? prevPkgs[p] : ver(p));
 const prevLic = only ? fs.readFileSync(path.join(OUT, 'LICENSES.txt'), 'utf8').split(/\n\n(?=====\s)/).filter((x) => x.startsWith('==== ')) : [];
 const licText = (p) => prevLic.find((x) => x.startsWith(`==== ${p} ${pv(p)}\n`) && p !== 'kokoro-js') ?? `==== ${p} ${pv(p)}\n\n${lic(p)}`;
-fs.writeFileSync(path.join(OUT, 'LICENSES.txt'), pkgs.map(licText).join('\n\n'));
+// The files copied here by hand, not from npm (README.md): their notices (upstream LICENSE texts) stay after the packages'.
+const VENDORED = ['supertonic-helper.js', 'kitten-g2p-en.tsv'];
+const kept = fs.existsSync(path.join(OUT, 'LICENSES.txt')) ? fs.readFileSync(path.join(OUT, 'LICENSES.txt'), 'utf8').split(/\n\n(?=====\s)/).filter((x) => VENDORED.some((f) => x.startsWith(`==== ${f} `))) : [];
+for (const f of VENDORED) if (!kept.some((x) => x.startsWith(`==== ${f} `))) throw new Error(`LICENSES.txt lost the notice of ${f}: put its upstream LICENSE back`);
+fs.writeFileSync(path.join(OUT, 'LICENSES.txt'), [...pkgs.map(licText), ...kept].join('\n\n'));
 const built = ['voicelibs.js', 'kokorolibs.js', 'LICENSES.txt', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm', 'ort-wasm/ort.wasm.min.mjs', 'ort-wasm/ort-wasm-simd-threaded.mjs', 'ort-wasm/ort-wasm-simd-threaded.wasm', 'ort-jspi/ort.jspi.min.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.mjs', 'ort-jspi/ort-wasm-simd-threaded.jspi.wasm'];
 const files = Object.fromEntries(built.map((f) => [f, crypto.createHash('sha256').update(fs.readFileSync(path.join(OUT, f))).digest('hex')]));
 fs.writeFileSync(path.join(OUT, 'VERSIONS.json'), JSON.stringify({ packages: Object.fromEntries(pkgs.map((p) => [p, pv(p)])), runtime: { phonemizer: PHONEMIZER }, sha256: files }, null, 2) + '\n');

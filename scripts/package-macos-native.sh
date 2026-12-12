@@ -754,15 +754,27 @@ main() {
   [ ! -f "$app_root/bin/upa" ] || chmod 0755 "$app_root/bin/upa"
 
   if [ "$INCLUDE_NM" = 1 ] && [ -d "$REPO/node_modules" ]; then
-    note "Bundling runtime node_modules (excluding .cache, typescript, @types)..."
+    # A dev checkout (npm ci with dev packages) has the devDependencies and what only they pull in: every package
+    # package-lock.json marks "dev" (fast-check, pure-rand, typescript, @types/node, undici-types) stays out, as the
+    # Windows packager's `npm ci --omit=dev` leaves them out.
+    local dev_pkgs
+    dev_pkgs=$(node -e '
+      const l = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+      for (const [k, v] of Object.entries(l.packages || {})) if (k.startsWith("node_modules/") && v.dev) console.log(k.slice("node_modules/".length));
+    ' "$REPO/package-lock.json") || die "could not read the dev-only packages from package-lock.json"
+    note "Bundling runtime node_modules (excluding .cache and the dev-only packages: $(printf '%s' "$dev_pkgs" | tr '\n' ' '))..."
     mkdir -p "$app_root/node_modules"
     local nm_real
     nm_real=$(CDPATH='' cd -- "$REPO/node_modules" && pwd -P)
-    tar -C "$nm_real" \
-      --exclude='./.cache' \
-      --exclude='./typescript' \
-      --exclude='./@types' \
-      -cf - . | tar -C "$app_root/node_modules" -xf -
+    set -- --exclude='./.cache' --exclude='./typescript' --exclude='./@types'
+    local _p
+    while IFS= read -r _p; do
+      [ -n "$_p" ] || continue
+      set -- "$@" --exclude="./$_p"
+    done <<EOF
+$dev_pkgs
+EOF
+    tar -C "$nm_real" "$@" -cf - . | tar -C "$app_root/node_modules" -xf -
     # Drop .bin links left dangling by the excluded packages (tsc, tsserver) so codesign --verify --deep --strict is clean.
     [ ! -d "$app_root/node_modules/.bin" ] || find "$app_root/node_modules/.bin" -type l ! -exec test -e {} \; -delete
   fi
