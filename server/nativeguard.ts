@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { config, isNativeRuntime, paths } from './config.ts';
+import { KRIYA_BWRAP, kriyaBwrapState, linuxSandboxDiagnosis, sandboxEnableCommand, sysPath, type LinuxSandboxDiagnosis } from './linuxsandbox.ts';
 import { onPath } from './safeenv.ts';
 
 // D13 · Native Worker Sandbox (Phase 1: Linux Bubblewrap + seccomp + systemd --user scopes; Phase 2: macOS Seatbelt).
@@ -19,8 +20,10 @@ import { onPath } from './safeenv.ts';
 //   - Resource limits: wrapped in a transient `systemd-run --user --scope` unit (TasksMax=4096 liberal default,
 //     optional MemoryMax) when available, for deterministic cgroup reaping with 0 orphan processes.
 //   - Honest state (never silent downgrade): probes `bwrap` at startup; if Ubuntu 24.04 AppArmor blocks unprivileged
-//     user namespaces, reports state='blocked' with the exact 1-line fix and refuses guarded execution unless the user
-//     explicitly sets KRIYA_NATIVE_GUARD=unguarded.
+//     user namespaces, reports state='blocked' with the diagnosis (linuxsandbox.ts: the sysctl, the profile, the
+//     probe's error) and the one command that fixes it (NAT-LNX1: `sudo sh …/kriya-native.sh sandbox-enable`, a
+//     profile for Kriya's own root-owned bwrap copy), and refuses guarded execution unless the user explicitly sets
+//     KRIYA_NATIVE_GUARD=unguarded.
 
 const execFileP = promisify(execFile);
 
@@ -53,6 +56,8 @@ export interface NativeGuardCapabilities {
   reason: string;
   hint: string;
   blockedPaths: string[];
+  /** NAT-LNX1 (Linux): why bwrap can or can't start (the userns sysctl, the AppArmor profile, the probe) and the fix. */
+  linux?: LinuxSandboxDiagnosis;
 }
 
 export interface NativeGuardLimits {
@@ -170,8 +175,11 @@ export interface NativeGuardBackend {
 
 // ---------------------------------------------------------------- constants & key files
 
-export const BWRAP_APPARMOR_FIX =
-  "sudo sh -c \"printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\\n  userns,\\n  include if exists <local/bwrap>\\n}\\n' > /etc/apparmor.d/bwrap && apparmor_parser -r /etc/apparmor.d/bwrap\"";
+/**
+ * NAT-LNX1: the fix when Ubuntu's AppArmor userns restriction blocks bwrap. Not a profile for the system /usr/bin/bwrap
+ * (that would loosen bwrap for every program): Kriya's own root-owned copy plus a profile for that path only.
+ */
+export const BWRAP_APPARMOR_FIX = sandboxEnableCommand();
 
 export const DEFAULT_TASKS_MAX = 4096;
 export const MIN_TASKS_MAX = 64;
@@ -617,6 +625,14 @@ export function openSeccompFd(buf: Buffer): number {
 
 export function bwrapBin(env: NodeJS.ProcessEnv = process.env): string {
   if (env.KRIYA_NATIVE_BWRAP) return env.KRIYA_NATIVE_BWRAP;
+  // NAT-LNX1: Kriya's own copy (the one its AppArmor profile allows) when sandbox-enable installed it, root-owned.
+  // Inside Kriya's own bwrap (the nested shell sandbox) root's files show as the overflow uid, so the copy the outer
+  // guard ran (read-only here, /usr is bound read-only) is used as it is.
+  const own = sysPath(KRIYA_BWRAP, env);
+  if (process.platform === 'linux') {
+    const st = kriyaBwrapState(own);
+    if (st === 'installed' || (st === 'untrusted' && env.KRIYA_NATIVE_GUARD === 'bwrap')) return own;
+  }
   return onPath('bwrap', env.PATH) || '';
 }
 
@@ -1121,8 +1137,10 @@ const linuxBwrapBackend: NativeGuardBackend = {
         reason: scope ? 'Bubblewrap + seccomp + systemd user scope ready' : 'Bubblewrap + seccomp ready (no systemd user scope)',
         hint: '',
         blockedPaths,
+        linux: linuxSandboxDiagnosis(bwrapBin(env), bw, env),
       };
     }
+    const linux = linuxSandboxDiagnosis(bwrapBin(env), bw, env);
     if (bw.state === 'missing') {
       return {
         platform: 'linux',
@@ -1135,8 +1153,11 @@ const linuxBwrapBackend: NativeGuardBackend = {
         reason: 'bubblewrap (bwrap) is not installed',
         hint: 'Install bubblewrap: sudo apt install bubblewrap (Debian/Ubuntu) or sudo dnf install bubblewrap (Fedora).',
         blockedPaths,
+        linux,
       };
     }
+    // NAT-LNX1: say which cause it is (Ubuntu's userns restriction, a profile written but not loaded, or another
+    // error) and the one command for it; never run unguarded instead.
     return {
       platform: 'linux',
       available: false,
@@ -1145,9 +1166,15 @@ const linuxBwrapBackend: NativeGuardBackend = {
       bwrap: 'blocked',
       seccomp,
       systemdScope: scope,
-      reason: `bubblewrap blocked by AppArmor / userns restriction (${bw.detail})`,
-      hint: BWRAP_APPARMOR_FIX,
+      reason:
+        linux.state === 'userns-restricted'
+          ? `Ubuntu's AppArmor user-namespace restriction blocks bubblewrap (kernel.apparmor_restrict_unprivileged_userns=1; ${bw.detail})`
+          : linux.state === 'profile-not-loaded'
+            ? `bubblewrap still blocked: the AppArmor profile ${linux.profile?.file} is not loaded (${bw.detail})`
+            : `bubblewrap could not start (${bw.detail})`,
+      hint: linux.command || `bwrap failed: ${bw.detail}`,
       blockedPaths,
+      linux,
     };
   },
   buildCommand(plan, argv, env, seccompFd): NativeGuardCommand {

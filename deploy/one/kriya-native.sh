@@ -6,7 +6,7 @@
 # Falls back cleanly to PID + log file management when systemd/launchd GUI domain is unavailable.
 #
 # Usage:
-#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|plist|check|https|funnel> [options]
+#   sh deploy/one/kriya-native.sh <install|start|stop|restart|status|logs|uninstall|unit|plist|check|https|funnel|sandbox-*> [options]
 #   Options: --name NAME --port PORT --bind ADDR --data DIR --app-root DIR --share SPEC --memory SIZE --tasks-max N --unguarded --no-agents --no-systemd --no-launchd --follow
 set -eu
 
@@ -45,6 +45,10 @@ Commands:
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
   https on|off HTTPS for other devices as chosen in Settings → Devices (Tailscale serve; Caddy for a local CA or own domain)
   funnel on|off  Webhooks through Tailscale Funnel (only /kriya-<name>/hooks goes public)
+  sandbox-status   Linux: why Kriya's sandbox (bubblewrap) works or not (the AppArmor userns switch, the profile, the probe)
+  sandbox-setup    Linux: check it, and when Ubuntu 24.04+ blocks it, explain and offer the one-time fix (asks first)
+  sandbox-enable   Linux, as root (sudo): install Kriya's own bwrap copy + an AppArmor profile allowing only it
+  sandbox-disable  Linux, as root (sudo): remove that profile and copy
 
 Options:
   --name NAME        Instance name (default: assistant)
@@ -867,6 +871,8 @@ cmd_install() {
   command -v tmux >/dev/null 2>&1 || note "tmux not found on PATH (optional — using built-in Node session host)"
   command -v jq >/dev/null 2>&1 || note "jq not found on PATH (optional — using built-in Node hooks)"
   save_native_env
+  # NAT-LNX1: Ubuntu 24.04+ blocks the sandbox every engine runs in: explain it and offer the one-time fix (asked).
+  if [ "$OS_NAME" = Linux ] && [ "$UNGUARDED" != 1 ]; then cmd_sandbox_setup || true; fi
   if [ "$OS_NAME" = Darwin ]; then
     if launchd_ok; then
       write_launchd_plist
@@ -982,6 +988,236 @@ cmd_reach() { # cmd_reach https|funnel on|off
   esac
 }
 
+# ---------------------------------------------------------------- NAT-LNX1: Ubuntu 24.04+ and Kriya's Linux sandbox
+# Ubuntu 24.04+ sets kernel.apparmor_restrict_unprivileged_userns=1, so bubblewrap can't create its user namespace
+# and Kriya (which never runs an engine unguarded) can't chat. sandbox-enable (root, once, asked) puts a root-owned
+# copy of the system's bwrap at $KRIYA_BWRAP and an AppArmor profile that allows only that path `userns` (Ubuntu's own
+# bwrap-userns-restrict approach, scoped to Kriya: /usr/bin/bwrap and every other program stay restricted).
+# server/linuxsandbox.ts detects and explains it; the profile text there and here is the same
+# (test/nat-lnx1-sandbox.test.ts). KRIYA_SANDBOX_ROOT (tests): stage under that folder, parse only, no root needed.
+SB_ROOT="${KRIYA_SANDBOX_ROOT:-}"
+KRIYA_BWRAP=/usr/local/libexec/kriya-one/bwrap
+SB_PROFILE=/etc/apparmor.d/kriya-bwrap
+SB_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+
+self_path() { printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)" "$(basename -- "$0")"; }
+sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+sandbox_cmd() { printf 'sudo sh %s %s\n' "$(sh_quote "$(self_path)")" "$1"; }
+
+sb_profile_text() {
+  cat <<EOF
+# Kriya One (NAT-LNX1): lets Kriya's own copy of bubblewrap create the user namespace its sandbox needs.
+# Ubuntu 24.04+ restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1).
+# Only this root-owned copy is allowed; the system bwrap and every other program stay restricted.
+# Remove: sudo sh <Kriya app>/deploy/one/kriya-native.sh sandbox-disable
+abi <abi/4.0>,
+include <tunables/global>
+
+profile kriya-bwrap $KRIYA_BWRAP flags=(unconfined) {
+  userns,
+
+  include if exists <local/kriya-bwrap>
+}
+EOF
+}
+
+sb_sysctl() { tr -d ' \n' <"$SB_ROOT$SB_SYSCTL" 2>/dev/null || true; }
+
+# Kriya's copy counts only when it and its folder are root-owned and not writable by others (the profile attaches by path).
+sb_trusted() {
+  [ -f "$1" ] || return 1
+  for _t in "$1" "$(dirname "$1")"; do
+    [ "$(stat -c %u "$_t" 2>/dev/null)" = 0 ] || return 1
+    case "$(stat -c %a "$_t" 2>/dev/null)" in *[2367]? | *[2367]) return 1 ;; esac
+  done
+}
+
+# The bwrap Kriya runs (server/nativeguard.ts bwrapBin): KRIYA_NATIVE_BWRAP, Kriya's own copy, then PATH.
+sb_bwrap() {
+  if [ -n "${KRIYA_NATIVE_BWRAP:-}" ]; then printf '%s\n' "$KRIYA_NATIVE_BWRAP"; return 0; fi
+  if sb_trusted "$SB_ROOT$KRIYA_BWRAP"; then printf '%s\n' "$SB_ROOT$KRIYA_BWRAP"; return 0; fi
+  command -v bwrap 2>/dev/null || true
+}
+
+# The real probe (as server/nativeguard.ts probeBwrap): 0 when bwrap starts; SB_ERR is its last line otherwise.
+sb_probe() {
+  SB_ERR=""
+  if [ -z "$1" ] || [ ! -x "$1" ]; then SB_ERR="bwrap not found"; return 2; fi
+  if _out=$("$1" --ro-bind / / true 2>&1); then return 0; fi
+  SB_ERR=$(printf '%s\n' "$_out" | tail -n 1)
+  return 1
+}
+
+# An AppArmor profile on disk that names this bwrap path and allows userns.
+sb_profile_for() {
+  for _f in "$SB_ROOT"/etc/apparmor.d/*; do
+    [ -f "$_f" ] || continue
+    if grep -Eq "^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?$1([[:space:]]|\{)" "$_f" 2>/dev/null &&
+      grep -Eq '^[[:space:]]*(allow[[:space:]]+)?userns[[:space:]]*,' "$_f" 2>/dev/null; then
+      printf '%s\n' "$_f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Ask on the terminal (never when there is none). $1: the env answer (yes/no); $2: the question.
+sb_ask() {
+  _ans=$1
+  if [ -z "$_ans" ] && (: </dev/tty) 2>/dev/null; then
+    printf '%s [y/N] ' "$2" >/dev/tty
+    read -r _ans </dev/tty || _ans=""
+  fi
+  case "$_ans" in y | Y | yes | YES | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+cmd_sandbox_status() {
+  [ "$OS_NAME" = Linux ] || { note "sandbox-status: Linux only (macOS and Windows use their own guards)"; return 0; }
+  _bw=$(sb_bwrap)
+  _sys=$(sb_sysctl)
+  note "kernel.apparmor_restrict_unprivileged_userns = ${_sys:-(not present: no AppArmor userns restriction)}"
+  note "bwrap: ${_bw:-not installed}"
+  if sb_trusted "$SB_ROOT$KRIYA_BWRAP"; then note "Kriya's bwrap copy: $KRIYA_BWRAP"; else note "Kriya's bwrap copy: none"; fi
+  _p=$(sb_profile_for "${_bw:-$KRIYA_BWRAP}" || true)
+  note "profile: ${_p:-none}"
+  if sb_probe "$_bw"; then note "probe: OK, Kriya's sandbox works"; return 0; fi
+  note "probe: $SB_ERR"
+  [ "$_sys" != 1 ] || note "fix: $(sandbox_cmd sandbox-enable)"
+  exit 1
+}
+
+cmd_sandbox_enable() {
+  [ "$OS_NAME" = Linux ] || die "sandbox-enable is for Linux"
+  if [ -z "$SB_ROOT" ] && [ "$(id -u)" != 0 ]; then
+    die "sandbox-enable needs root once (it writes $SB_PROFILE and $KRIYA_BWRAP). Run: $(sandbox_cmd sandbox-enable)"
+  fi
+  _sys=$(sb_sysctl)
+  if [ "$_sys" != 1 ]; then
+    say "This computer doesn't restrict user namespaces with AppArmor (kernel.apparmor_restrict_unprivileged_userns ${_sys:-is not present}${_sys:+= $_sys}): nothing to do."
+    return 0
+  fi
+  if [ -n "$SB_ROOT" ]; then
+    _src=${KRIYA_SANDBOX_BWRAP_SRC:-/usr/bin/bwrap}
+    _parser=${KRIYA_APPARMOR_PARSER:-apparmor_parser}
+  else
+    # Only ever the system's own bwrap (root-owned), never one found on a user's PATH.
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    _src=$(command -v bwrap || true)
+    _parser=apparmor_parser
+    [ -n "$_src" ] || die "bubblewrap is not installed: sudo apt install bubblewrap, then run this again"
+    sb_trusted "$_src" || die "$_src is not a root-owned file: not copying it"
+  fi
+  command -v "$_parser" >/dev/null 2>&1 || die "apparmor_parser not found (sudo apt install apparmor)"
+  _dst="$SB_ROOT$KRIYA_BWRAP"
+  _prof="$SB_ROOT$SB_PROFILE"
+  _changed=0
+  mkdir -p "$(dirname "$_dst")" "$(dirname "$_prof")"
+  chmod 0755 "$(dirname "$_dst")"
+  if ! cmp -s "$_src" "$_dst"; then
+    cp "$_src" "$_dst.new.$$"
+    chmod 0755 "$_dst.new.$$"
+    [ -n "$SB_ROOT" ] || chown root:root "$_dst.new.$$"
+    mv -f "$_dst.new.$$" "$_dst"
+    _changed=1
+    note "copied $_src to $KRIYA_BWRAP (root-owned; only this copy gets the profile)"
+  fi
+  sb_profile_text >"$_prof.new.$$"
+  if cmp -s "$_prof.new.$$" "$_prof"; then
+    rm -f "$_prof.new.$$"
+  else
+    "$_parser" -Q -K -T "$_prof.new.$$" || { rm -f "$_prof.new.$$"; die "apparmor_parser rejected the profile: nothing was loaded"; }
+    chmod 0644 "$_prof.new.$$"
+    mv -f "$_prof.new.$$" "$_prof"
+    _changed=1
+    note "wrote $SB_PROFILE"
+  fi
+  if [ -n "$SB_ROOT" ]; then
+    "$_parser" -Q -K -T "$_prof"
+    note "apparmor_parser -Q: the profile parses (staged under $SB_ROOT, not loaded)"
+  else
+    apparmor_parser -r "$_prof" || die "apparmor_parser -r $SB_PROFILE failed"
+    note "loaded: apparmor_parser -r $SB_PROFILE"
+  fi
+  [ "$_changed" = 1 ] || note "Kriya's sandbox profile and bwrap copy were already in place."
+  if [ -z "$SB_ROOT" ] && [ -n "${SUDO_USER:-}" ] && command -v runuser >/dev/null 2>&1; then
+    if runuser -u "$SUDO_USER" -- "$KRIYA_BWRAP" --unshare-net --ro-bind / / true 2>/dev/null; then
+      say "Kriya's sandbox works for $SUDO_USER now."
+    else
+      warn "the profile is loaded but bwrap still fails for $SUDO_USER: run 'sh $(sh_quote "$(self_path)") sandbox-status' as $SUDO_USER"
+    fi
+  fi
+  say "Done. In Kriya, press Check again (setup, or Settings → Security & logins → Protection), or restart Kriya One."
+}
+
+cmd_sandbox_disable() {
+  [ "$OS_NAME" = Linux ] || die "sandbox-disable is for Linux"
+  if [ -z "$SB_ROOT" ] && [ "$(id -u)" != 0 ]; then
+    die "sandbox-disable needs root once (it removes $SB_PROFILE and $KRIYA_BWRAP). Run: $(sandbox_cmd sandbox-disable)"
+  fi
+  _prof="$SB_ROOT$SB_PROFILE"
+  _dst="$SB_ROOT$KRIYA_BWRAP"
+  if [ -f "$_prof" ]; then
+    if [ -z "$SB_ROOT" ]; then apparmor_parser -R "$_prof" >/dev/null 2>&1 || true; fi
+    rm -f "$_prof"
+    note "removed (and unloaded) $SB_PROFILE"
+  fi
+  if [ -e "$_dst" ]; then
+    rm -f "$_dst"
+    note "removed $KRIYA_BWRAP"
+  fi
+  rmdir "$(dirname "$_dst")" 2>/dev/null || true
+  say "Kriya's sandbox profile is not installed (Kriya can't chat on this computer until it is again)."
+}
+
+# What install runs on Linux: the sandbox works → nothing; Ubuntu's restriction blocks it → why, the exact command,
+# and (only when someone answers yes on the terminal, or KRIYA_SANDBOX_ENABLE=yes) sudo sandbox-enable. Never silent.
+cmd_sandbox_setup() {
+  [ "$OS_NAME" = Linux ] || return 0
+  _bw=$(sb_bwrap)
+  if [ -z "$_bw" ]; then
+    note "Kriya's sandbox needs bubblewrap: sudo apt install bubblewrap (Debian/Ubuntu) or sudo dnf install bubblewrap (Fedora)"
+    return 0
+  fi
+  if sb_probe "$_bw"; then
+    note "Kriya's sandbox works on this computer."
+    return 0
+  fi
+  if [ "$(sb_sysctl)" != 1 ]; then
+    warn "Kriya's sandbox can't start here ($SB_ERR); 'sh $(sh_quote "$(self_path)") sandbox-status' says more"
+    return 0
+  fi
+  _cmd=$(sandbox_cmd sandbox-enable)
+  say "One more step: Kriya's safety sandbox is blocked on this computer"
+  note "Ubuntu 24.04 and later restrict unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns = 1),"
+  note "so bubblewrap can't start: $SB_ERR"
+  note "Kriya runs every AI assistant inside that sandbox and never without it, so chats can't start until it is allowed."
+  note "The fix is one-time and narrow: a root-owned copy of bubblewrap at $KRIYA_BWRAP and an AppArmor"
+  note "profile ($SB_PROFILE) that lets only that copy create user namespaces. The rest of this computer keeps the restriction."
+  note "It needs your password once:"
+  note "  $_cmd"
+  if sb_ask "${KRIYA_SANDBOX_ENABLE:-}" "Run it now?"; then
+    sudo sh "$(self_path)" sandbox-enable || warn "sandbox-enable did not finish: run the command above"
+  else
+    note "Not changed. Run the command above when you are ready; Kriya's setup and Settings show it too."
+  fi
+}
+
+# Uninstall: the profile is shared by every instance on this computer; offer to remove it with the last one.
+sandbox_uninstall_offer() {
+  [ "$OS_NAME" = Linux ] && [ -f "$SB_ROOT$SB_PROFILE" ] || return 0
+  for _e in "$KDIR"/*/kriya-one.env; do
+    [ -f "$_e" ] && [ "$_e" != "$ENVFILE" ] || continue
+    note "Kriya's sandbox profile ($SB_PROFILE) is kept for your other Kriya One instances."
+    return 0
+  done
+  _cmd=$(sandbox_cmd sandbox-disable)
+  note "Kriya's sandbox profile ($SB_PROFILE) and its bubblewrap copy ($KRIYA_BWRAP) are still installed."
+  note "To remove them (needs your password once): $_cmd"
+  if sb_ask "${KRIYA_SANDBOX_DISABLE:-}" "Remove them now?"; then
+    sudo sh "$(self_path)" sandbox-disable || warn "sandbox-disable did not finish: run the command above"
+  fi
+}
+
 cmd_uninstall() {
   cmd_stop
   if [ "$OS_NAME" = Darwin ]; then
@@ -1003,6 +1239,7 @@ cmd_uninstall() {
       note "removed $_uf"
     fi
   fi
+  sandbox_uninstall_offer
   if [ "$PURGE" = 1 ]; then
     rm -rf "$INSTDIR"
     say "Kriya One Native \"$NAME\" uninstalled and data removed ($INSTDIR)."
@@ -1018,6 +1255,7 @@ main() {
   case "$CMD" in
     -h|--help|help) usage; exit 0 ;;
     install|start|open|stop|restart|status|logs|uninstall|unit|plist|check|recover) ;;
+    sandbox-status|sandbox-setup|sandbox-enable|sandbox-disable) ;;
     https|funnel) REACH_ARG="${1:-}"; [ "$REACH_ARG" = on ] || [ "$REACH_ARG" = off ] || die "$CMD on|off"; shift ;;
     *) die "unknown command '$CMD' (run with --help)" ;;
   esac
@@ -1081,6 +1319,10 @@ main() {
     plist) cmd_plist ;;
     check) cmd_check ;;
     recover) cmd_recover ;;
+    sandbox-status) cmd_sandbox_status ;;
+    sandbox-setup) cmd_sandbox_setup ;;
+    sandbox-enable) cmd_sandbox_enable ;;
+    sandbox-disable) cmd_sandbox_disable ;;
     https|funnel) cmd_reach "$CMD" "$REACH_ARG" ;;
   esac
 }

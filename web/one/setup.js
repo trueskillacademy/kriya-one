@@ -15,6 +15,7 @@ import { $app, authLink, busy, every, h, msg, pwEye, restartNotice, say } from '
 import { themePicker } from './cards/appearance.js';
 import { brandCard } from './cards/brand.js';
 import { engineCard, engineOf } from './cards/engine.js';
+import { sandboxStep } from './cards/sandbox.js';
 import { vocabCard } from './cards/vocab.js';
 import { voiceCard } from './cards/voice.js';
 
@@ -759,6 +760,9 @@ function renderNativeProviderStep() {
   );
 
   const cards = [];
+  // NAT-LNX1: Linux blocks the sandbox every assistant runs in (Ubuntu 24.04+): the one-time step comes first.
+  const sandbox = S.nativeSecurity?.guard?.linux;
+  if (sandbox && S.nativeSecurity.guard.state === 'unavailable') cards.push(sandboxStep(sandbox, { where: 'setup' }));
   if (hasReady) {
     const readyItems = detected.map((d) =>
       detected.length > 1

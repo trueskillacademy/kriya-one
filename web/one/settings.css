@@ -991,3 +991,24 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 .signin-tile .st-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .signin .signin-acts { gap: 8px; }
 .signin [data-signin-note] { margin: 0 0 8px; }
+
+/* NAT-LNX1: the one-time sandbox step (setup and Settings → Protection), strictly --ts-* tokens */
+.sb-step { display: grid; gap: 12px; border-color: color-mix(in srgb, var(--ts-warning) 45%, var(--ts-border)); }
+.sb-step h2 { margin: 0; color: var(--ts-text); }
+.sb-step h3 { margin: 0 0 4px; font-size: 14px; }
+.sb-step p { margin: 0; }
+.sb-head { display: grid; gap: 8px; justify-items: start; }
+.sb-how { margin: 0; padding-inline-start: 20px; display: grid; gap: 8px; color: var(--ts-text); }
+.sb-cmd {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 8px 10px;
+  border-radius: var(--ts-radius-md, 10px); border: 1px solid var(--ts-border); background: var(--ts-surface-sunken);
+}
+.sb-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font: 500 13px/1.45 var(--ts-font-mono); color: var(--ts-text); background: none; border: 0; padding: 0; }
+.sb-cmd .k-copy { flex: none; }
+.sb-meanwhile ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; }
+.sb-found { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; }
+.sb-found dt { color: var(--ts-text-muted); }
+.sb-found dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .sb-found { grid-template-columns: minmax(0, 1fr); } .sb-found dd { margin-bottom: 6px; } }
+.sb-why { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .sb-cmd { flex-wrap: wrap; } .sb-cmd .k-copy { margin-inline-start: auto; } }

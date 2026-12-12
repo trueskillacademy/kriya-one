@@ -2366,6 +2366,13 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       const v = await import('./onevault.ts');
       if (await v.route(req, res, p, method, ctx.json, (r) => ctx.readJson(r))) return true;
     }
+    // NAT-LNX1: Check again (setup and Settings → Protection) after the user ran the sandbox fix: probe the OS guard
+    // afresh (sessions read the same cache, so they start without a restart) and answer the new protection view.
+    if (p === '/api/one/guard/check' && method === 'POST') {
+      const ng = (await import('./nativeguard.ts')).nativeGuardStatus(true);
+      const view = (await import('./nativesecurity.ts')).nativeSecurityView((await import('./onevault.ts')).vaultKeyStatus());
+      return ctx.json(res, 200, { ok: true, available: ng.available, nativeSecurity: view }), true;
+    }
     if (p === '/api/one/password' && method === 'POST') {
       const b = await ctx.readJson(req);
       if (!checkPassword(String(b.current ?? ''))) throw new OneError('the current password is not right', 403);

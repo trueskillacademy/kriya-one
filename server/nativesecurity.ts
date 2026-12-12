@@ -1,5 +1,6 @@
 import { egressStatus } from './egressproxy.ts';
 import { engineWrapWanted, type EngineId } from './engineguard.ts';
+import type { LinuxSandboxDiagnosis } from './linuxsandbox.ts';
 import { nativeGuardStatus } from './nativeguard.ts';
 import { isNative } from './runtime.ts';
 
@@ -24,6 +25,8 @@ export interface NativeSecurityView {
     systemdScope: boolean;
     fileIsolation: boolean;
     blockedPaths: number;
+    /** NAT-LNX1 (Linux, guard not working): why, the exact command, what works meanwhile (setup + Settings show it). */
+    linux?: LinuxSandboxDiagnosis;
   };
   engines: { id: EngineId; label: string; process: 'guarded' | 'commands-only' | 'unguarded' | 'refused'; note: string }[];
   vaultKey: { kind: string; osProtected: boolean; tone: Tone; note: string };
@@ -66,6 +69,7 @@ export function nativeSecurityView(vaultKey: { kind: string; osProtected: boolea
     systemdScope: caps.systemdScope,
     fileIsolation,
     blockedPaths: caps.blockedPaths.length,
+    ...(caps.linux && caps.linux.state !== 'ok' && !unguarded ? { linux: caps.linux } : {}),
   };
   const engines = ENGINES.map(({ id, label }) => {
     if (state === 'unavailable') return { id, label, process: 'refused' as const, note: 'Not started until the guard works (or you opt out).' };
