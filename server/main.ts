@@ -16,7 +16,7 @@ import { acquireInstanceLock, EXIT_ADDR_IN_USE, EXIT_ALREADY_RUNNING, EXIT_RESTA
 import * as logRotate from './logrotate.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
-import { isNative } from './runtime.ts';
+import { isNative, stableCwd } from './runtime.ts';
 import { onPath } from './safeenv.ts';
 import { getDirectSessionHost } from './sessionhost.ts';
 import { store } from './store.ts';
@@ -37,6 +37,10 @@ import * as lag from './lag.ts';
 import { voiceHost } from './voicehost.ts';
 
 // upa: boot the store and toolbox, serve the control panel, start (or re-attach to) the master and workers.
+
+// NAT-UPG1: natively, run from the agent's home, never from the app (an older LaunchAgent / unit / launcher starts us
+// in it): an in-place upgrade deletes the app, and every tmux server, sign-in or child started from here keeps its cwd.
+if (isNative()) process.chdir(stableCwd([paths.home]));
 
 // O3: Automatic native log rotation on boot & periodically (copytruncate-safe on launchd/Windows/nohup).
 const logRotator = isNative() ? logRotate.startLogRotation() : null;

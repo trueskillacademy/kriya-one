@@ -34,7 +34,7 @@ Commands:
   start        Start a native Kriya One instance
   open         Wait for /healthz and open Kriya One: the Kriya One desktop app when installed, else a standalone
                browser app window (Chrome/Chromium/Brave/Edge --app=)
-  stop         Stop a native Kriya One instance cleanly
+  stop         Stop a native Kriya One instance cleanly (and end its tmux sessions)
   restart      Restart a native Kriya One instance
   status       Show instance status, /healthz, PID, and idle RSS
   logs         Show recent logs (--follow to stream)
@@ -735,6 +735,22 @@ cmd_start() {
   fi
 }
 
+# NAT-UPG1: Kriya's own tmux servers (sessions, sign-in) outlive the backend, and with them their working folder: a
+# full stop (Quit Kriya completely, uninstall) ends them, so an upgrade or wipe after it never meets one. Only these
+# two sockets, never another tmux server of the user's. `restart` keeps them (the backend ends a stale one itself).
+stop_tmux_servers() {
+  _tmux=$(command -v tmux 2>/dev/null || true)
+  for _d in /opt/homebrew/bin /usr/local/bin /usr/bin; do
+    [ -n "$_tmux" ] || { [ ! -x "$_d/tmux" ] || _tmux="$_d/tmux"; }
+  done
+  [ -n "$_tmux" ] || return 0
+  for _sock in "kriya-one-$NAME" "kriya-signin-kriya-one-$NAME"; do
+    if "$_tmux" -L "$_sock" kill-server >/dev/null 2>&1; then
+      note "ended tmux server -L $_sock"
+    fi
+  done
+}
+
 cmd_stop() {
   load_native_env || true
   if [ "$OS_NAME" = Darwin ] && [ -f "$(plist_file)" ] && command -v launchctl >/dev/null 2>&1; then
@@ -759,6 +775,7 @@ cmd_stop() {
     fi
     rm -f "$_pf"
   fi
+  [ "${1:-}" = --keep-sessions ] || stop_tmux_servers
 }
 
 cmd_status() {
@@ -1036,7 +1053,7 @@ main() {
     start) cmd_start ;;
     open) cmd_open ;;
     stop) cmd_stop ;;
-    restart) cmd_stop; cmd_start ;;
+    restart) cmd_stop --keep-sessions; cmd_start ;;
     status) cmd_status ;;
     logs) cmd_logs ;;
     uninstall) cmd_uninstall ;;

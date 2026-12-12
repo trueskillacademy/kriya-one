@@ -309,7 +309,9 @@ describe('L3, L4, L12, L16, L17, L18: Launchers, Windows supervisor, graceful sh
       shares: ['/home/user/My Docs:docs:ro'],
       home: '/home/user',
     });
-    assert.match(unit, /WorkingDirectory="\/opt\/Kriya One\/\$app"/);
+    // NAT-UPG1: the instance folder, never the app an upgrade replaces.
+    assert.match(unit, /WorkingDirectory="\/home\/user\/Kriya Data\/demo"/);
+    assert.doesNotMatch(unit, /WorkingDirectory=.*\$app/);
     assert.match(unit, /ExecStart="\/opt\/Kriya One\/node\/bin\/node" "\/opt\/Kriya One\/\$app\/server\/main\.ts"/);
     assert.match(unit, /RestartPreventExitStatus=78/);
     assert.match(unit, /KRIYA_ONE_SHARES=.*My Docs:docs:ro/);

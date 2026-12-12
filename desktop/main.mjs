@@ -6,6 +6,7 @@
 // Pure logic (paths, shell-config, testServer, URL/permission rules, tray, commands) lives in lib.mjs.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
@@ -27,6 +28,13 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const inst = lib.instanceInfo();
+// NAT-UPG1: never run (or start the backend) from inside the app bundle an upgrade replaces.
+const stableDir = () => [inst.instDir, inst.dataDir, os.homedir()].find((d) => fs.existsSync(d)) || os.tmpdir();
+try {
+  process.chdir(stableDir());
+} catch {
+  /* keep the cwd we were given */
+}
 const paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
 let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
@@ -73,7 +81,7 @@ function run(action, { timeoutMs = 120_000 } = {}) {
     let child;
     try {
       // detached + windowsHide: the backend Kriya starts outlives this window, and no console window flashes on Windows.
-      child = spawn(file, args, { cwd: paths.appRoot || undefined, env: { ...process.env, ...extraEnv }, windowsHide: true, detached: action !== 'stop', stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(file, args, { cwd: stableDir(), env: { ...process.env, ...extraEnv }, windowsHide: true, detached: action !== 'stop', stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       resolve({ code: -1, out: String(e) });
       return;

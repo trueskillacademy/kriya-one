@@ -421,11 +421,12 @@ fi
 URL="http://$BIND:$PORT/"
 
 # U5: Always rewrite LaunchAgent plist paths whenever Kriya One.app's real bundle path changes.
+# NAT-UPG1: and when its WorkingDirectory is still the bundle (an install from before NAT-UPG1): it must be $INSTDIR.
 sync_launch_agent_plist() {
   _la_dir="${KRIYA_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
   _plist="$_la_dir/in.getkriya.one.$NAME.plist"
   [ -f "$_plist" ] || return 0
-  if grep -Fq "<string>$APP_ROOT/server/main.ts</string>" "$_plist" 2>/dev/null && grep -Fq "<string>$APP_ROOT</string>" "$_plist" 2>/dev/null; then
+  if grep -Fq "<string>$APP_ROOT/server/main.ts</string>" "$_plist" 2>/dev/null && grep -Fq "<string>$APP_ROOT</string>" "$_plist" 2>/dev/null && grep -Fq "<string>$INSTDIR</string>" "$_plist" 2>/dev/null; then
     return 0
   fi
   if command -v node >/dev/null 2>&1; then

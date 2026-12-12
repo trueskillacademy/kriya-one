@@ -17,7 +17,7 @@ import { LOGIN_EXPIRED_TEXT, NOT_SIGNED_IN, readScreen, promptStillPending, Scre
 import { getSessionHost } from './sessionhost.ts';
 import { portEnv } from './sessionports.ts';
 import { atomicWrite, store, type SessionRecord } from './store.ts';
-import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, sendKeys } from './tmux.ts';
+import { capturePane, hasSession, killSession, newSession, paneInfo, pasteAndSubmit, recoverStaleCwd, sendKeys, STALE_CWD_RE } from './tmux.ts';
 import { Tail, TranscriptParser, type TranscriptEvent } from './transcript.ts';
 import { rateLimits } from './usage.ts';
 
@@ -315,6 +315,8 @@ export class Session {
   // When ensure() last started Claude: until it is up, the pane shows only the shell (read as "exited").
   private startedAt = 0;
   private age = new ScreenAge();
+  // NAT-UPG1: the tmux server was ended once already because this session's pane started in a deleted folder.
+  private staleCwdRetried = false;
 
   constructor(name: string) {
     this.name = name;
@@ -515,6 +517,18 @@ export class Session {
     return { restarted: true };
   }
 
+  /**
+   * NAT-UPG1: Claude exited at start because its pane began in a folder that is gone (a tmux server whose own cwd an
+   * upgrade deleted): end that server once, so the next ensure() starts the session on a fresh one.
+   */
+  private async startedInDeletedCwd(): Promise<boolean> {
+    if (this.staleCwdRetried) return false;
+    if (!STALE_CWD_RE.test(await capturePane(this.tmuxName, 200))) return false;
+    this.staleCwdRetried = true;
+    console.warn(`upa: ${this.name}: the session started in a deleted folder; starting it again on a fresh tmux server`);
+    return recoverStaleCwd();
+  }
+
   /** Wait for an idle input box, accepting the folder trust prompt on the way. */
   async waitReady(timeoutMs = 90_000): Promise<ScreenRead & { exists: boolean }> {
     const until = Date.now() + timeoutMs;
@@ -571,7 +585,11 @@ export class Session {
       } else {
         if (prompt === null) return { ok: false, sent, text: '', reason: 'error', error: 'no turn to resume' };
         await this.ensure(spec);
-        const screen = await this.waitReady();
+        let screen = await this.waitReady();
+        if (screen.status === 'exited' && (await this.startedInDeletedCwd())) {
+          await this.ensure(spec);
+          screen = await this.waitReady();
+        }
         if (screen.status !== 'idle') return { ok: false, sent, text: '', reason: 'error', error: `session not ready (${screen.status}${screen.waitingFor ? `: ${screen.waitingFor}` : ''})` };
         // Without a login Claude answers "Not logged in" and the turn never ends: say so instead of sending.
         if (screen.signedOut) return { ok: false, sent, text: '', reason: 'signed-out', error: NOT_SIGNED_IN };

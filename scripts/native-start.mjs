@@ -261,8 +261,10 @@ export function renderLaunchdPlist(opts) {
     `    <string>${xmlEscape(nodeBin)}</string>`,
     `    <string>${xmlEscape(path.join(appRoot, 'server', 'main.ts'))}</string>`,
     '  </array>',
+    // NAT-UPG1: the instance folder, never the app: an in-place upgrade deletes the bundle, and the tmux server the
+    // backend starts would keep it as its cwd.
     '  <key>WorkingDirectory</key>',
-    `  <string>${xmlEscape(appRoot)}</string>`,
+    `  <string>${xmlEscape(instanceDir)}</string>`,
     '  <key>EnvironmentVariables</key>',
     '  <dict>',
     envXml,
@@ -310,7 +312,7 @@ export function renderSystemdUnit(opts) {
     '',
     '[Service]',
     'Type=simple',
-    `WorkingDirectory=${systemdQuote(appRoot)}`,
+    `WorkingDirectory=${systemdQuote(instanceDir)}`, // NAT-UPG1: never the app folder an upgrade replaces
     `EnvironmentFile=-${systemdQuote(envFile)}`,
     systemdEnvLine('PATH', pathParts.join(':')),
     'Environment=KRIYA_RUNTIME=native',
@@ -622,8 +624,10 @@ async function main() {
     if (ng.hint) console.error(`kriya-native: fix: ${ng.hint}`);
   }
 
+  // NAT-UPG1: this launcher and the backend run from the instance folder, not the app an upgrade replaces.
+  process.chdir(instanceDir);
   const child = spawn(process.execPath, [path.join(APP_ROOT, 'server', 'main.ts')], {
-    cwd: APP_ROOT,
+    cwd: instanceDir,
     env,
     stdio: 'inherit',
     windowsHide: true,
