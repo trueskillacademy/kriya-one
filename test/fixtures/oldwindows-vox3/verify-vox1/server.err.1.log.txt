@@ -1,0 +1,4 @@
+kriya-native: optional tmux not found on PATH
+kriya-native: optional jq not found on PATH
+voicehost: the ONNX voice daemon (pid 6132) it exited by itself (code 3221225477)
+voice setup: failed while preparing moonshine-tiny: the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET) (tried 2/3; tried again at the next start)

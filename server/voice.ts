@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { loadBrand } from './brand.ts';
 import { bus } from './bus.ts';
 import { config, paths } from './config.ts';
+import { NO_AVX_VOICE_OFF } from './cpufeatures.ts';
 import { ASR_LANGUAGE, isOpenai, openaiBase, postTranscribe } from './asrclient.ts';
 import { authHeaders, service, type Endpoint } from './services.ts';
 import { store } from './store.ts';
@@ -75,9 +76,12 @@ export async function voiceStatus() {
     const ttsModelMeta = (TTS_MODELS as Record<string, { voices?: Record<string, string> }>)[nv.tts === 'auto' ? resolveActiveVoiceModels(process.env, caps).tts : nv.tts];
     const voices = Object.keys(ttsModelMeta?.voices ?? {});
     const fb = config.voiceFallback;
-    const nativeDown = !installedAny || voiceHost.shouldFallbackToBrowser();
+    // NAT-VOX3: no native engine on this computer (no AVX, or it crashed twice): the window's voice, saying why.
+    const block = voiceHost.nativeBlock();
+    const nativeDown = !installedAny || !!block || voiceHost.shouldFallbackToBrowser();
     const fallback = fb
       ? {
+          ...(block ? { why: block.message } : {}),
           browser: fb,
           keywords: keywords(),
           revisions: REVISIONS,
@@ -87,7 +91,12 @@ export async function voiceStatus() {
           down: { asr: nativeDown, tts: nativeDown },
         }
       : null;
-    const bootstrap = voiceHost.bootstrapStatus(path.join(paths.home, '.one', 'voice-autosetup.json'));
+    let bootstrap = voiceHost.bootstrapStatus(path.join(paths.home, '.one', 'voice-autosetup.json'));
+    // The window's voice is off too (Settings → Voice → the browser fallback): voice is off here, plainly.
+    if (block && !fallback) {
+      const off = block.why === 'no-avx' ? NO_AVX_VOICE_OFF : `${block.message.split(':')[0]}. Typing works as usual.`;
+      bootstrap = { ...bootstrap, state: 'error', label: off, error: off, pct: null };
+    }
     return {
       engine: 'native',
       asr: installedAny,
@@ -95,7 +104,7 @@ export async function voiceStatus() {
       configured: { asr: true, tts: true },
       caps,
       bootstrap,
-      native: { ...nv, resolvedBackend: live.backend, caps, status: live },
+      native: { ...nv, resolvedBackend: live.backend, caps, status: live, cpu: voiceHost.cpu(), block },
       keywords: keywords(),
       revisions: REVISIONS,
       upstream: UPSTREAM_REPOS,

@@ -1,0 +1,22 @@
+﻿{
+    "pc":  "Microsoft Windows 10 Pro 10.0.19045, RAM 3.5 GB, free 0.86 GB",
+    "build":  "0.5.0",
+    "hasFix":  true,
+    "voice":  false,
+    "voiceError":  {
+                       "note":  "the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET)",
+                       "error":  {
+                                     "stage":  "models",
+                                     "message":  "the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET)",
+                                     "model":  "moonshine-tiny",
+                                     "retryable":  true
+                                 }
+                   },
+    "mirror":  true,
+    "logs":  null,
+    "hangWatchdog":  null,
+    "hangReopen":  null,
+    "autostart":  null,
+    "pass":  false,
+    "error":  "You cannot call a method on a null-valued expression."
+}

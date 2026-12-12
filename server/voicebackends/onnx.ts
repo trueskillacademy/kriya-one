@@ -39,6 +39,8 @@ export class OnnxVoiceBackend implements VoiceBackend {
   /** NAT-VOX1: how the last daemon ended (who stopped it, its code), for an error that would else say only "fetch failed". */
   private lastExit: { code: number | null; signal: string | null; by: 'kriya' | 'itself'; why?: string; stderr: string; at: number } | null = null;
   private stopWhy = '';
+  /** NAT-VOX3: told when the daemon exits by itself (VoiceHost counts native crashes: 0xC0000005 on oldwindows). */
+  onExitItself: ((x: { code: number | null; signal: string | null }) => void) | null = null;
 
   /** How the last voice daemon ended, in a few words ('' when none did). */
   exitNote(): string {
@@ -115,6 +117,11 @@ export class OnnxVoiceBackend implements VoiceBackend {
       this.lastExit = { code, signal, by, ...(this.stopWhy ? { why: this.stopWhy } : {}), stderr: this.stderrTail, at: Date.now() };
       this.stopWhy = '';
       if (by === 'itself' && this.baseUrl) console.error(`voicehost: the ONNX voice daemon (pid ${child.pid}) ${this.exitNote()}`);
+      if (by === 'itself') {
+        try {
+          this.onExitItself?.({ code, signal });
+        } catch {}
+      }
       if (this.proc === child) {
         this.proc = null;
         this.baseUrl = '';

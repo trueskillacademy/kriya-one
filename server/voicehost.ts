@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { config, paths, type NativeVoiceBackendPref } from './config.ts';
+import { cpuBlocksNativeVoice, probeCpuFeatures, shortCpuName, type CpuFeatures } from './cpufeatures.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
 import { ASR_MODELS, TTS_MODELS } from '../web/browservoicelib.js';
@@ -418,11 +419,51 @@ export interface VoiceHostOptions {
   detectCaps?: () => VoiceCapabilities;
   /** Optional on-demand backend installer (e.g. auto-install ONNX Runtime when audio.cpp fails under 'auto'). */
   ensureBackend?: (id: VoiceEngineBackendId, engineRoot: string) => Promise<void>;
+  /** NAT-VOX3: this computer's processor (tests inject one; default cpufeatures.ts probeCpuFeatures, once per process). */
+  probeCpu?: () => CpuFeatures;
+  /** NAT-VOX3: where the native engine's crashes are counted (default <home>/.one/voice-native-crashes.json). */
+  crashFile?: () => string;
 }
 
-export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'ready' | 'error';
+/** NAT-VOX3: 'browser': the native engine is not used on this computer (no AVX, or it crashed twice); voice runs in the window. */
+export type NativeVoiceAutoSetupState = 'idle' | 'installing' | 'testing' | 'ready' | 'error' | 'browser';
+
+/** NAT-VOX3: why the native voice engine is not started on this computer. */
+export interface NativeVoiceBlock {
+  why: 'no-avx' | 'crashed';
+  /** The processor, short ("Intel Celeron J1900"), '' when unknown. */
+  cpu: string;
+  /** What Settings and the setup's voice step say. */
+  message: string;
+  /** crashed: how many, and the last exit ("0xC0000005, access violation"). */
+  crashes?: number;
+  exit?: string;
+}
+
+/** NAT-VOX3: this many native crashes of the voice engine (counted across server starts) and it isn't started again. */
+export const NATIVE_CRASH_LIMIT = 2;
+const WIN_CRASH: Record<number, string> = { 0xc0000005: 'access violation', 0xc000001d: 'illegal instruction', 0xc0000096: 'privileged instruction', 0xc00000fd: 'stack overflow', 0xc0000409: 'stack buffer overrun' };
+const CRASH_SIGNALS = new Set(['SIGSEGV', 'SIGILL', 'SIGBUS', 'SIGFPE']);
+/**
+ * Did the native voice engine crash (not a JS error, not Kriya stopping it)? A Windows exception code (oldwindows:
+ * 3221225477 = 0xC0000005, an access violation; 0xC000001D is what an AVX instruction on a pre-AVX CPU raises) or a
+ * crash signal elsewhere.
+ */
+export function isNativeCrashExit(code: number | null, signal: string | null): boolean {
+  if (signal && CRASH_SIGNALS.has(signal)) return true;
+  return typeof code === 'number' && (code >>> 0) in WIN_CRASH;
+}
+/** "0xC0000005, access violation" / "SIGSEGV". */
+export function nativeExitText(code: number | null, signal: string | null): string {
+  if (signal) return signal;
+  if (typeof code !== 'number') return 'no exit code';
+  const u = code >>> 0;
+  const hex = `0x${u.toString(16).toUpperCase().padStart(8, '0')}`;
+  return WIN_CRASH[u] ? `${hex}, ${WIN_CRASH[u]}` : `code ${code}`;
+}
 
 export type VoiceBootstrapState =
+  | 'browser'
   | 'idle'
   | 'checking'
   | 'downloading_engine'
@@ -669,6 +710,105 @@ export class VoiceHost {
 
   registerBackend(b: VoiceBackend): void {
     this.backends.set(b.id, b);
+    // NAT-VOX3: a native crash of the engine (the backend says when its process exited by itself) is counted.
+    (b as { onExitItself?: (x: { code: number | null; signal: string | null }) => void }).onExitItself = (x) => this.noteNativeExit(b.id, x.code, x.signal);
+  }
+
+  // ---------------------------------------------------------------- NAT-VOX3: processors without AVX, native crashes
+
+  /** This computer's processor (name, AVX, AVX2). */
+  cpu(): CpuFeatures {
+    return this.opts.probeCpu ? this.opts.probeCpu() : probeCpuFeatures({ env: this.opts.env ?? process.env });
+  }
+
+  private crashFile(): string {
+    return this.opts.crashFile?.() ?? path.join(paths.home, '.one', 'voice-native-crashes.json');
+  }
+
+  private readCrashes(): { count: number; code: number | null; signal: string | null; at?: string } {
+    try {
+      const r = JSON.parse(fs.readFileSync(this.crashFile(), 'utf8'));
+      return { count: Number.isInteger(r?.count) && r.count > 0 ? r.count : 0, code: typeof r?.code === 'number' ? r.code : null, signal: typeof r?.signal === 'string' ? r.signal : null, ...(typeof r?.at === 'string' ? { at: r.at } : {}) };
+    } catch {
+      return { count: 0, code: null, signal: null };
+    }
+  }
+
+  /** Forget the counted crashes (the user retries the native engine, or it came up ready). */
+  clearNativeCrashes(): void {
+    try {
+      fs.rmSync(this.crashFile(), { force: true });
+    } catch {}
+  }
+
+  /** A backend's process exited by itself: a native crash is counted (kept across server starts). */
+  noteNativeExit(id: VoiceEngineBackendId, code: number | null, signal: string | null): void {
+    if (!isNativeCrashExit(code, signal)) return;
+    const prev = this.readCrashes();
+    const rec = { count: prev.count + 1, code, signal, backend: id, at: new Date().toISOString() };
+    try {
+      fs.mkdirSync(path.dirname(this.crashFile()), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.crashFile(), JSON.stringify(rec, null, 2) + '\n', { mode: 0o600 });
+    } catch {}
+    console.error(
+      `voicehost: the native voice engine crashed (${nativeExitText(code, signal)}), ${rec.count} of ${NATIVE_CRASH_LIMIT}` +
+        (rec.count >= NATIVE_CRASH_LIMIT ? ': it is not started again on this computer; voice runs in the window (in-browser voice)' : ''),
+    );
+  }
+
+  /** Why the native voice engine is not started on this computer (no AVX on x64, or it crashed twice), or null. */
+  nativeBlock(): NativeVoiceBlock | null {
+    const cpu = this.cpu();
+    const name = shortCpuName(cpu.name);
+    if (cpuBlocksNativeVoice(cpu)) {
+      return {
+        why: 'no-avx',
+        cpu: name,
+        message: `This processor${name ? ` (${name})` : ''} has no AVX, which the native voice engine needs: voice runs in this window instead (in-browser voice).`,
+      };
+    }
+    const c = this.readCrashes();
+    if (c.count >= NATIVE_CRASH_LIMIT) {
+      const exit = nativeExitText(c.code, c.signal);
+      return {
+        why: 'crashed',
+        cpu: name,
+        crashes: c.count,
+        exit,
+        message: `The native voice engine crashed twice on this computer (${exit}): voice runs in this window instead (in-browser voice). Settings → Voice → retry the setup to try it again.`,
+      };
+    }
+    return null;
+  }
+
+  private blockedBootstrap(blk: NativeVoiceBlock, models: { asr: string; tts: string }): VoiceBootstrapStatus {
+    return {
+      state: 'browser',
+      engineSummary: blk.message,
+      label: 'Voice runs in this window (in-browser voice)',
+      pct: 100,
+      models,
+      steps: {
+        engine: { status: 'done', label: 'How voice runs here', detail: blk.message },
+        models: { status: 'done', label: 'Voice models', detail: 'This window downloads them the first time you talk' },
+        test: { status: 'done', label: 'Native voice engine', detail: blk.why === 'no-avx' ? 'Not used: it needs a processor with AVX' : 'Not started again after two crashes' },
+      },
+    };
+  }
+
+  private loggedBlock = '';
+  /** autoSetup's end when the native engine is not used here: saved, so the next start says the same at once. */
+  private finishBlocked(stateFile: string, blk: NativeVoiceBlock, startedAt = new Date().toISOString()): NativeVoiceAutoSetupStatus {
+    const models = resolveActiveVoiceModels(this.opts.env ?? process.env, this.capabilities());
+    const st: NativeVoiceAutoSetupStatus = { state: 'browser', note: blk.message, models, startedAt, finishedAt: new Date().toISOString() };
+    this.autoSetupState = st;
+    this.bootstrapState = this.blockedBootstrap(blk, models);
+    this.writePersistedAutoSetup(stateFile, { attempted: true, ...st });
+    if (this.loggedBlock !== blk.message) {
+      this.loggedBlock = blk.message;
+      console.log(`voice setup: the native voice engine is not used here: ${blk.message}`);
+    }
+    return { ...st };
   }
 
   getBackend(id: VoiceEngineBackendId = this.activeBackendId()): VoiceBackend {
@@ -782,6 +922,9 @@ export class VoiceHost {
   /** Lazy spawn coalescing: concurrent callers share one start promise. */
   async ensureRunning(backendId: VoiceEngineBackendId = this.activeBackendId(), forceCpuOverride = false): Promise<VoiceBackend> {
     const b = this.getBackend(backendId);
+    // NAT-VOX3: never start a native engine on a processor it can't run on, or one that crashed twice here.
+    const blk = this.nativeBlock();
+    if (blk) throw Object.assign(new Error(blk.message), { nativeBlocked: true, retryable: false });
     // Stop any other running backend when switching.
     for (const [id, other] of this.backends) {
       if (id !== backendId && other.isRunning()) await other.stop();
@@ -937,6 +1080,7 @@ export class VoiceHost {
         return res;
       } catch (e) {
         if (isAbortError(e, signal)) throw e;
+        if ((e as { nativeBlocked?: boolean })?.nativeBlocked) throw e;
         const err = e as Error & { modelMissing?: boolean; status?: number };
         const msg = String(err?.message ?? e);
         const isClientModelErr = err?.modelMissing === true || err?.status === 400 || err?.status === 404;
@@ -962,7 +1106,7 @@ export class VoiceHost {
 
   /** True if native voice failed twice in a row (UI/caller can activate browser fallback). */
   shouldFallbackToBrowser(): boolean {
-    return this.consecutiveFailures >= 2;
+    return this.consecutiveFailures >= 2 || !!this.nativeBlock();
   }
 
   isForcedCpu(backendId: VoiceEngineBackendId = this.activeBackendId()): boolean {
@@ -1129,7 +1273,7 @@ export class VoiceHost {
     try {
       const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as Partial<PersistedAutoSetupRecord>;
       if (!raw || typeof raw !== 'object') return null;
-      const validStates: NativeVoiceAutoSetupState[] = ['idle', 'installing', 'testing', 'ready', 'error'];
+      const validStates: NativeVoiceAutoSetupState[] = ['idle', 'installing', 'testing', 'ready', 'error', 'browser'];
       const st = validStates.includes(raw.state as NativeVoiceAutoSetupState) ? (raw.state as NativeVoiceAutoSetupState) : 'idle';
       return {
         attempted: raw.attempted === true,
@@ -1207,6 +1351,8 @@ export class VoiceHost {
     if (this.bootstrapState.state !== 'idle') {
       return { engineSummary, models: activeModels, ...this.bootstrapState };
     }
+    const blk = this.nativeBlock();
+    if (blk) return this.blockedBootstrap(blk, activeModels);
     // Fast-path in automated tests / disabled auto-setup so existing setup flows never hang.
     if (env.KRIYA_VOICE_AUTO_SETUP === '0' || env.UPA_NO_AGENTS === '1') {
       return {
@@ -1304,6 +1450,15 @@ export class VoiceHost {
     const stateFile = opts.stateFile ?? this.autoSetupStateFile ?? path.join(paths.home, '.one', 'voice-autosetup.json');
     this.autoSetupStateFile = stateFile;
 
+    // NAT-VOX3: no native engine (nor its 185 MB download) on a processor without AVX, nor after two native crashes
+    // (oldwindows: 0xC0000005 at two starts). Retrying in Settings (force) forgets the crashes, never the processor.
+    if (opts.force) this.clearNativeCrashes();
+    const blocked = this.nativeBlock();
+    if (blocked) {
+      this.autoSetupLooked = true;
+      return Promise.resolve(this.finishBlocked(stateFile, blocked));
+    }
+
     const firstLook = !this.autoSetupLooked;
     this.autoSetupLooked = true;
     const savedBefore = this.readPersistedAutoSetup(stateFile);
@@ -1317,7 +1472,8 @@ export class VoiceHost {
     if (retryNow) console.log(`voice setup: the last try failed (${savedBefore!.note}); trying again (${(savedBefore!.tries ?? 1) + 1}/${AUTO_SETUP_MAX_TRIES})`);
     if (!opts.force && !retryNow) {
       const saved = savedBefore;
-      if (saved?.attempted) {
+      // NAT-VOX3: a saved 'browser' (blocked then) that no longer applies (the crashes were forgotten) runs again.
+      if (saved?.attempted && saved.state !== 'browser') {
         const { attempted: _a, ...pub } = saved;
         this.autoSetupState = pub;
         const caps = this.capabilities();
@@ -1769,6 +1925,7 @@ export class VoiceHost {
           selfTest: selfTestResult,
         });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
+        this.clearNativeCrashes();
         console.log(`voice setup: ready (${label}, ${activeAsr} & ${activeTts})`);
         return { ...done };
       } catch (err) {
@@ -1791,6 +1948,9 @@ export class VoiceHost {
           steps.engine.status = 'error';
           steps.engine.detail = errMsg;
         }
+        // NAT-VOX3: that was the native engine's second crash here: voice moves to the window now, not "paused".
+        const nowBlocked = this.nativeBlock();
+        if (nowBlocked) return this.finishBlocked(stateFile, nowBlocked, startedAt);
         const fail: NativeVoiceAutoSetupStatus = {
           state: 'error',
           backend: target,

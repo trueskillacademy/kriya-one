@@ -1,0 +1,21 @@
+﻿{
+    "installer":  "C:\\Users\\Admin\\kriya-jobs\\host-jobs\\oldwin-rc050\\KriyaOne-Setup-0.5.0-x64-unsigned.exe",
+    "installVia":  "Task",
+    "fresh":  false,
+    "pass":  false,
+    "error":  "You cannot call a method on a null-valued expression.",
+    "versionBefore":  "0.4.19",
+    "versionAfter":  null,
+    "setupExit":  null,
+    "setupSec":  null,
+    "envFile":  null,
+    "logonTask":  null,
+    "healthyBeforeLaunch":  null,
+    "windowSec":  null,
+    "healthSec":  null,
+    "health":  null,
+    "shellLogHasRun":  null,
+    "shellLogHealthy":  null,
+    "nativeLogInstall":  null,
+    "ps51NullCount":  "throws: The property \u0027Count\u0027 cannot be found on this object. Verify that the property exists."
+}

@@ -1,0 +1,15 @@
+﻿    1.6s  PC: Microsoft Windows 10 Pro 10.0.19045, RAM 3.5 GB, free 1.07 GB
+   13.1s  installer: C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\KriyaOne-Setup-0.5.0-x64-unsigned.exe (0C4C90ABCD0FEC564233F01C0229E1A6E785AF1CD9AF0EC1AC05A6A9507060D3)
+   14.6s  Windows PowerShell 5.1, StrictMode 2, $null.Count: throws: The property 'Count' cannot be found on this object. Verify that the property exists.
+   15.0s  installed before: 0.4.19
+   15.5s  processes (before): KriyaOne.exe=5 powershell.exe=2
+   15.6s  closing KriyaOne.exe pid 5612
+   15.6s  closing KriyaOne.exe pid 5764
+   15.8s  closing KriyaOne.exe pid 6024
+   15.9s  closing KriyaOne.exe pid 8288
+   16.0s  closing KriyaOne.exe pid 9956
+   16.4s  started via Scheduled Task KriyaVerify-setup-20261212-173816 : "C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\KriyaOne-Setup-0.5.0-x64-unsigned.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG="C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\rA\setup.log"
+  278.8s  ERROR: You cannot call a method on a null-valued expression.
+  279.2s  screenshot C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\rA\01-error.png
+  282.3s  evidence: C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\rA.zip
+  282.3s  RESULT: FAIL  window - s, healthz - s, setup exit , version 0.4.19 -> 

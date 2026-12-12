@@ -1,0 +1,2 @@
+voicehost: the ONNX voice daemon (pid 6812) it exited by itself (code 3221225477)
+voice setup: failed while preparing moonshine-tiny: the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET) (tried 1/3; tried again at the next start)

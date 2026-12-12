@@ -80,7 +80,7 @@ export function setNativeBootstrap(bs, downloading = undefined) {
   } else if (st === 'checking' || st === 'downloading_engine' || st === 'downloading_models' || st === 'testing') {
     status.phase = 'loading';
     status.error = null;
-  } else if (st === 'ready') {
+  } else if (st === 'ready' || st === 'browser') {
     status.phase = 'ready';
     status.error = null;
   } else if (st === 'error') {
@@ -134,6 +134,13 @@ function compute() {
       s.short = pctStr ? `Voice ${pctStr}` : prefix;
       s.detail = bs?.label || prefix;
       s.why = `Voice is still setting up${pctStr ? ` (${pctStr})` : ''} — ready in a moment`;
+    } else if (st === 'browser') {
+      // NAT-VOX3: the native engine isn't used here (no AVX, or it crashed twice): the window's own voice.
+      s.progress = 1;
+      s.text = 'Voice ready · in this window';
+      s.short = 'Voice ready';
+      s.detail = bs?.engineSummary || 'Voice runs in this window';
+      s.why = '';
     } else if (st === 'ready') {
       s.progress = 1;
       s.text = 'Voice ready';

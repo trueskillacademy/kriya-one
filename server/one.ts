@@ -1726,6 +1726,8 @@ async function view() {
             profile: detectProfile(),
             caps: voiceHost.capabilities(),
             autoSetup: voiceHost.autoSetupStatus(file('voice-autosetup.json')),
+            cpu: voiceHost.cpu(),
+            block: voiceHost.nativeBlock(),
           }
         : null,
       fallback: voiceFallbackOn(),
@@ -2312,6 +2314,9 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
         live: await voiceHost.status(),
         profile: detectProfile(),
         caps: voiceHost.capabilities(),
+        // NAT-VOX3: the processor (name, AVX) and why the native engine isn't used here (Settings → How voice runs here).
+        cpu: voiceHost.cpu(),
+        block: voiceHost.nativeBlock(),
         autoSetup: voiceHost.autoSetupStatus(stateFile),
         bootstrap: voiceHost.bootstrapStatus(stateFile),
       }), true;

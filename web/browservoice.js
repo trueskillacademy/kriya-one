@@ -17,7 +17,7 @@ let mirror = true;
 // down, use this browser's voice" on. The server's status carries `fallback` ({browser, keywords, revisions, mirror,
 // names: {asr, tts}, down: {asr, tts}}); a half whose server is down (or whose call just failed) is heard or spoken
 // here, with the in-browser models, until a status says the server answers again. web/voice.js asks here(kind).
-const fb = { cfg: null, names: { asr: null, tts: null }, down: { asr: false, tts: false }, failed: { asr: false, tts: false }, shown: '' };
+const fb = { cfg: null, names: { asr: null, tts: null }, down: { asr: false, tts: false }, failed: { asr: false, tts: false }, why: '', shown: '' };
 const fbListeners = new Set();
 
 /** Called with /api/voice/status. */
@@ -30,6 +30,8 @@ export function configure(st) {
   upstream = (f ?? st)?.upstream ?? {};
   mirror = (f ?? st)?.mirror !== false;
   fb.cfg = f ? { asr: DEFAULT_ASR, tts: DEFAULT_TTS, device: 'auto', language: 'en', ...(f.browser ?? {}), autoStop: false, handsFree: false } : null;
+  // NAT-VOX3: the native engine isn't used on this computer (no AVX, or it crashed twice): why, in the server's words.
+  fb.why = typeof f?.why === 'string' ? f.why : '';
   for (const k of ['asr', 'tts']) {
     fb.names[k] = typeof f?.names?.[k] === 'string' ? f.names[k] : null;
     fb.down[k] = !!f && !!f.down?.[k];
@@ -70,6 +72,7 @@ export function serverFailed(kind) {
 /** "Using this browser's voice: <server> is down" while a half runs here because of the fallback, else ''. */
 export function fallbackText() {
   if (cfg || !fb.cfg) return '';
+  if (fb.why && (fb.down.asr || fb.down.tts)) return `Using this window’s voice: ${fb.why.replace(/:\s*voice runs in this window.*$/i, '')}`;
   const names = ['asr', 'tts'].filter((k) => fb.down[k] || fb.failed[k]).map((k) => fb.names[k] ?? (k === 'asr' ? 'the speech-to-text server' : 'the text-to-speech server'));
   return names.length ? `Using this browser’s voice: ${[...new Set(names)].join(' and ')} ${names.length > 1 ? 'are' : 'is'} down` : '';
 }

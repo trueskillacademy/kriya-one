@@ -344,7 +344,7 @@ export function nativePanel({ S, h, api, group = null }) {
   async function refreshStatus() {
     try {
       const r = await api('/api/one/voice/native/status');
-      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile, caps: r.caps, autoSetup: r.autoSetup ?? null };
+      eng = { ...(r.engines ?? {}), live: r.live, profile: r.profile, caps: r.caps, autoSetup: r.autoSetup ?? null, cpu: r.cpu ?? null, block: r.block ?? null };
       draw();
       if (autoTimer) {
         clearTimeout(autoTimer);
@@ -512,7 +512,9 @@ export function nativePanel({ S, h, api, group = null }) {
         type: 'button',
         class: 'small-btn',
         name: 'native-engine-install',
-        disabled: busyOp || (!activeInfo.supported && !activeInfo.installed) || undefined,
+        // NAT-VOX3: no download of an engine this computer won't run (no AVX, or it crashed twice).
+        disabled: busyOp || !!eng?.block || (!activeInfo.supported && !activeInfo.installed) || undefined,
+        ...(eng?.block ? { title: eng.block.message } : {}),
         onclick: () =>
           runAction(async () => {
             const r = await api('/api/one/voice/engine/install', { backend: cur.backend === 'auto' ? 'auto' : effectiveBackend });
@@ -573,8 +575,10 @@ export function nativePanel({ S, h, api, group = null }) {
             { class: 'small', 'data-key': 'nv-autosetup', 'data-autosetup-state': autoSetup.state, role: 'status' },
             h(
               'span',
-              { class: `pill ${autoSetup.state === 'ready' ? 'ok' : autoSetup.state === 'error' ? 'down' : ''}` },
-              autoSetup.state === 'installing'
+              { class: `pill ${autoSetup.state === 'ready' || autoSetup.state === 'browser' ? 'ok' : autoSetup.state === 'error' ? 'down' : ''}` },
+              autoSetup.state === 'browser'
+                ? 'Auto-setup: in-browser voice'
+                : autoSetup.state === 'installing'
                 ? 'Auto-setup: installing…'
                 : autoSetup.state === 'testing'
                   ? 'Auto-setup: checking…'

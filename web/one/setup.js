@@ -259,7 +259,7 @@ function renderNativeFinishingStep(initial = null) {
   const $doneBanner = h(
     'div',
     { class: 'ns-done-row', 'data-finish-ready': '', hidden: true, role: 'status' },
-    h('div', { class: 'ns-detected-pill' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), 'All 3 voice checks passed — your AI team is standing by'),
+    h('div', { class: 'ns-detected-pill' }, h('span', { class: 'ns-dot', 'aria-hidden': 'true' }), h('span', { 'data-done-text': '' }, 'All 3 voice checks passed — your AI team is standing by')),
     h(
       'button',
       {
@@ -311,6 +311,7 @@ function renderNativeFinishingStep(initial = null) {
       case 'testing':
         return 2;
       case 'ready':
+      case 'browser':
         return 3;
       default:
         return 1;
@@ -321,7 +322,9 @@ function renderNativeFinishingStep(initial = null) {
     const state = bs?.state || 'checking';
     const rank = stepRank(state);
     const isErr = state === 'error';
-    const isReady = state === 'ready';
+    // NAT-VOX3 'browser': no native engine on this computer (no AVX, or it crashed twice); the window's voice, ready.
+    const inWindow = state === 'browser';
+    const isReady = state === 'ready' || inWindow;
     const summary = bs?.engineSummary || 'Using local background voice (runs privately on this computer)';
     const s = bs?.steps ?? null;
 
@@ -393,12 +396,16 @@ function renderNativeFinishingStep(initial = null) {
     }
 
     $title.textContent = isReady ? 'Everything is ready!' : isErr ? 'Almost ready' : 'Setting things up…';
-    $sub.textContent = isReady
+    $sub.textContent = inWindow
+      ? `${bs?.engineSummary || 'Voice runs in this window.'} Take your time with the tour, then step in whenever you’re ready.`
+      : isReady
       ? 'Voice recognition and speech synthesis are installed and verified. Take your time with the tour, then step in whenever you’re ready.'
       : isErr
         ? 'You can start chatting now and retry voice setup anytime in Settings → Voice.'
         : 'Preparing private on-device voice so you can talk and listen right away.';
     $doneBanner.hidden = !isReady;
+    const $doneText = $doneBanner.querySelector('[data-done-text]');
+    if ($doneText) $doneText.textContent = inWindow ? 'Voice is ready in this window — your AI team is standing by' : 'All 3 voice checks passed — your AI team is standing by';
     $card.classList.toggle('ns-celebrate', isReady);
 
     if (isErr) {

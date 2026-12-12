@@ -1,0 +1,16 @@
+﻿    2.2s  PC: Microsoft Windows 10 Pro 10.0.19045, RAM 3.5 GB, free 0.86 GB
+    5.2s  installed: 0.5.0; port 8810; healthz now: False
+    5.5s  build has the NAT-VOX1 fixes: True (false = a baseline run: the steps below are expected to FAIL)
+    5.6s  voice: real autoSetup (moonshine-tiny + supertonic-3), engine C:\Users\Admin\Kriya\engine, models in C:\Users\Admin\AppData\Local\Temp\kriya-vox1-20261212-174305, idle timer 20 s, at most 45 min
+   20.5s  voice error: {"attempted":true,"state":"error","backend":"onnx","engineLabel":"ONNX voice server","models":{"asr":"moonshine-tiny","tts":"supertonic-3"},"note":"the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET)","error":{"stage":"models","message":"the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET)","model":"moonshine-tiny","retryable":true},"tries":1,"startedAt":"2026-12-12T12:13:12.733Z","finishedAt":"2026-12-12T12:13:25.592Z"}
+   20.7s  == voice: FAIL (state error: the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET))
+   26.3s  mirror GET: ok, 7459 B in 3 s; healthz during it: worst 18 ms, 0 missed
+   26.3s  == mirror: PASS (worst healthz 18 ms, 0 missed; download ok)
+   26.5s  server answering before the restart: yes after 0 s
+   26.6s  restart (as Settings → Restart server): node pid 1904, server.log starts 'kriya-native: starting "assistant" on http://127.0.0.1:8810 (canvas :8910, data: C:\Users\Admin\Kriya\assistant)'
+   27.0s  running outside this task (KriyaVerify-restart-20261212-174305): "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1" restart -NoWait -Name assistant
+   33.1s  restart finished: yes after 6 s
+   33.1s  ERROR: You cannot call a method on a null-valued expression.
+   33.5s  screenshot C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\verify-vox1-20261212-174305\01-error.png
+   36.3s  evidence: C:\Users\Admin\kriya-jobs\host-jobs\oldwin-rc050\verify-vox1-20261212-174305.zip
+   36.3s  RESULT: FAIL - voice: state error: the voice engine stopped while preparing moonshine-tiny: it exited by itself (code 3221225477) (read ECONNRESET)

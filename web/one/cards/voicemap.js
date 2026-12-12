@@ -26,9 +26,21 @@ export function voicePath(st) {
     const info = st?.engines?.[backend] ?? st?.[backend] ?? {};
     const awake = !!(live.running && (!live.backend || live.backend === backend));
     const idle = Number(nv.idleExitMin) || (prof.id === 'low' ? 2 : 10);
+    // NAT-VOX3: the processor, and whether the native engine runs on it (no AVX → in-browser voice).
+    const cpu = st?.cpu ?? null;
+    const block = st?.block ?? null;
+    const cpuLine = cpuText(cpu);
+    const computer = { id: 'computer', title: 'This computer', lines: [[caps.os, caps.arch].filter(Boolean).join(' · ') || 'here', cpuLine || `${caps.ramGb ?? prof.ramGb ?? '?'} GB memory`, cpuLine ? `${caps.ramGb ?? prof.ramGb ?? '?'} GB memory` : caps.gpu?.available ? caps.gpu.name || 'graphics chip' : 'processor only'], kind: 'pri' };
+    if (block)
+      return [
+        { id: 'you', title: 'You', lines: ['talk or type'], kind: '' },
+        computer,
+        { id: 'engine', title: 'In-browser voice', lines: [block.why === 'no-avx' ? 'no AVX → in-browser voice' : 'native engine crashed twice', 'runs in this window'], kind: 'acc' },
+        { id: 'models', title: 'Models', lines: ['downloaded by this window', 'the first time you talk'], kind: '' },
+      ];
     return [
       { id: 'you', title: 'You', lines: ['talk or type'], kind: '' },
-      { id: 'computer', title: 'This computer', lines: [[caps.os, caps.arch].filter(Boolean).join(' · ') || 'here', `${caps.ramGb ?? prof.ramGb ?? '?'} GB memory`, caps.gpu?.available ? caps.gpu.name || 'graphics chip' : 'processor only'], kind: 'pri' },
+      computer,
       { id: 'engine', title: ENGINE[backend] ?? backend, lines: [nv.backend === 'auto' || !nv.backend ? 'picked automatically' : 'chosen by you', info.installed ? 'installed' : 'downloads on first use'], kind: info.installed ? 'ok' : 'acc' },
       { id: 'models', title: 'Models', lines: [`Listening: ${modelName(ASR_MODELS, nv.asr, prof.defaultAsr)}`, `Speaking: ${modelName(TTS_MODELS, nv.tts, prof.defaultTts)}`], kind: '' },
       { id: 'state', title: awake ? `AWAKE · ${mb(live.rssMb ?? 0)}` : 'ASLEEP · 0 MB', lines: [awake ? `${String(live.ep || 'cpu').toUpperCase()} · sleeps after ${idle} min` : `wakes when you talk`], kind: awake ? 'ok' : 'off' },
@@ -51,6 +63,19 @@ export function voicePath(st) {
     { id: 'you', title: 'You', lines: ['type only'], kind: '' },
     { id: 'state', title: 'Voice is off', lines: ['turn it on under Voice'], kind: 'off' },
   ];
+}
+
+/** "Celeron J1900 · no AVX" / "Core i5-8250U · AVX2" ('' when the processor is unknown). */
+export function cpuText(cpu) {
+  if (!cpu) return '';
+  const name = String(cpu.name ?? '')
+    .replace(/\((R|TM|tm)\)/g, '')
+    .replace(/\b(Intel|AMD|CPU|Processor)\b/g, '')
+    .replace(/@\s*[\d.]+\s*GHz/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const feat = cpu.avx === false ? 'no AVX' : cpu.avx2 ? 'AVX2' : cpu.avx ? 'AVX' : '';
+  return [name, feat].filter(Boolean).join(' · ');
 }
 
 /** The path as an SVG: in a row on a wide card, in a column on a narrow one. Colours by class (settings.css .dg). */
@@ -100,7 +125,16 @@ export function voiceMapCard() {
   const $fig = h('div', { class: 'dg-wrap', 'data-voice-map': '' });
   let st = S.voice.engine ? { ...S.voice.engine, engines: S.voice.engine } : null;
   const narrow = () => $fig.getBoundingClientRect().width > 0 && $fig.getBoundingClientRect().width < 620;
-  const draw = () => $fig.replaceChildren(voiceSvg(voicePath(st), narrow()));
+  const draw = () => {
+    $fig.replaceChildren(voiceSvg(voicePath(st), narrow()));
+    const $why = $card?.querySelector('[data-voice-block]');
+    if ($why) {
+      const b = S.voice.effective === 'native' ? st?.block : null;
+      $why.hidden = !b;
+      $why.textContent = b ? `${b.message}${st?.cpu?.name ? ` Processor: ${st.cpu.name}.` : ''}` : '';
+    }
+  };
+  let $card = null;
   const refresh = async () => {
     if (S.voice.nativeAvailable) {
       try {
@@ -114,10 +148,12 @@ export function voiceMapCard() {
   };
   const native = S.voice.nativeAvailable && S.voice.effective === 'native';
   const panel = native ? nativePanel({ S, h, api, group: 'engine' }) : null;
-  const $card = h('section', { class: 'card voicemap-card' },
+  $card = h('section', { class: 'card voicemap-card' },
     h('h2', {}, 'How voice runs here'),
     h('p', { class: 'muted small' }, 'Where your voice goes on this computer, which speech engine turns it into text and back, and the memory it uses. It sleeps when you are quiet and frees all of it.'),
     $fig,
+    // NAT-VOX3: why voice runs in the window here, in words (the picture's box says it in short).
+    h('p', { class: 'note', 'data-voice-block': '', hidden: true }),
     panel ? h('h3', {}, 'Speech engine') : null,
     panel?.el,
     panel ? saveRow(panel, $m) : h('p', { class: 'note' }, S.voice.nativeAvailable ? 'Voice doesn’t run in the background on this computer now. To use the speech engine here, pick “Native background service” under Voice.' : 'This Kriya runs voice in your browser or on your own servers: choose under Voice.'),

@@ -1,0 +1,2 @@
+stopped native instance assistant
+Kriya One Native "assistant" is starting (supervisor pid 7096): http://127.0.0.1:8810 (logs: C:\Users\Admin\Kriya\assistant\logs\server.log)
