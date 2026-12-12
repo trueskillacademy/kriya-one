@@ -30,6 +30,15 @@ hostnames. Only what shipped: no roadmap and no planned items (`scripts/release-
 - **Sign-in status you can trust**: an engine shows as signed in only when an assistant can really use it, checked the way a chat runs; otherwise Settings says why and how to fix it.
 - **Switch engines mid-conversation**: Claude Code, Codex and Antigravity hand the conversation over, the console marks the switch and the chat says "Now on …".
 - **A verbose console for every engine**: the engine, model and effort, each tool call and its result, and a clear end of every turn.
+- **Antigravity on Windows**: it starts in Kriya's sandbox, "Sign in with Google" opens the real sign-in page, and **Use the Antigravity sign-in on this PC** reuses the sign-in you already have, confirmed with a short test reply.
+
+### Browser & devices
+
+- **The web browser and Kriya's other tools work with every engine**: Kriya runs its own tools outside the engine's sandbox, which still can't read their data.
+
+### Voice
+
+- **Voice on older processors**: without AVX, or after the voice engine crashes twice, voice runs in the window itself and Settings says why.
 
 ### Security
 

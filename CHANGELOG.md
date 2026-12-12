@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-### Browser & devices
-
-- **The web browser (and Kriya's other tools) work again with Antigravity or Codex as the assistant's engine on a
-  Mac, and with every engine on Linux and Windows.** A tool's MCP server ran inside the engine's sandbox, which hides
-  the tools' data folder (`agent/tool-data`), so `browser_open` failed with "EPERM … tool-data/web-browser/browserd.log".
-  The engine now gets a small relay, and Kriya starts its own tools outside the sandbox, as it always did for Claude
-  Code on a Mac; the engine still can't read the tools' data, `state/`, the vault or `secrets.env` (NAT-TD1).
-
 ## 0.5.0 (2026-12-12)
 
 The first public native-only release: Kriya One now runs straight on your Mac, Windows PC or Linux computer, with no
@@ -38,6 +30,7 @@ Docker, no VM and no container.
 - **An older Kriya One 0.4 on the same computer is left alone.** If `~/Kriya/<name>` still belongs to Kriya One 0.4,
   the new installers, the app and `kriya-native.sh` refuse to reuse its settings file or port and say how to move
   over (or to install the new one under another name).
+- **macOS: no "….zip.part: No such file or directory"** from the one-line installer while the download starts.
 
 ### Workers & engines
 
@@ -50,6 +43,32 @@ Docker, no VM and no container.
   result, and a clear end of turn; earlier turns stay readable after a switch.
 - **Codex in the macOS sandbox** reaches the internet (it now reads the system's certificates), and its sign-in is
   kept in a file Kriya can use instead of the Keychain.
+- **Codex reads "signed in" on a Mac.** The sign-in check started Codex in a folder its sandbox doesn't allow, so
+  Settings offered "Sign in with ChatGPT" to a Codex that was already signed in. The check now runs in its own folder.
+- **Windows: Antigravity starts in Kriya's sandbox.** Every Antigravity reply failed with "The path cannot be
+  traversed because it contains an untrusted mount point". Kriya linked agy's sign-in and settings into the
+  assistant's home folder, and the sandbox may not follow such links. On Windows Kriya now copies these files instead
+  of linking them (also Codex's sign-in and the skills folders), puts a refreshed sign-in back after each turn, and
+  removes the links an earlier build left.
+- **Windows: "Sign in with Google" for Antigravity opens the sign-in page**, not an empty Chrome window. Kriya now
+  asks agy for the link instead of letting it open a browser from a hidden process, and opens it itself (in the app,
+  the way any link opens).
+- **Windows: "Use the Antigravity sign-in on this PC".** When Antigravity is signed in on the PC (in Windows
+  Credential Manager, which Kriya's sandbox can't read), Settings offers to copy that sign-in into Antigravity's own
+  sign-in file. Kriya keeps the copy only if the sandboxed check then says signed in, and puts everything back
+  otherwise. A short test reply on the smallest model confirms it: "Signed in · checked with a test reply". The
+  **Check with a test reply** button does the same for any signed-in Antigravity, on every OS.
+- **A sign-in tile's long note wraps on a phone.** On Linux without the sandbox set up, the Antigravity tile's note
+  (with the install path in it) made Settings → Sign-ins wider than a phone's screen.
+
+### Browser & devices
+
+- **The web browser (and Kriya's other tools) work with every engine.** With Antigravity or Codex as the assistant's
+  engine on a Mac, and with every engine on Linux and Windows, a tool's server ran inside the engine's sandbox, which
+  hides the tools' own data folder, so opening a page failed with "EPERM … browserd.log". The engine now gets a small
+  relay, and Kriya starts its own tools outside the sandbox, as it always did for Claude Code on a Mac. The engine
+  still can't read the tools' data, Kriya's state, the vault or `secrets.env`. Tools the assistant wrote itself stay
+  inside the sandbox.
 
 ### Voice
 
@@ -57,6 +76,10 @@ Docker, no VM and no container.
   (Moonshine tiny for listening, Kitten TTS nano, 23 MB, for speaking) and names them with their sizes. A native
   install that saved the earlier default (Supertonic 3, 399 MB) switches to Kitten nano once, says so in the chat,
   and from then on keeps the model you pick in Settings → Voice → Models.
+- **Voice on a processor without AVX.** On an older PC (for example an Intel Celeron without AVX) the voice engine
+  crashed during setup. Kriya now checks the processor first, and also stops after two crashes of the voice engine:
+  voice then runs in the window itself (in-browser voice), and Settings → Voice → How voice runs here says why. A
+  forced retry in Settings tries the engine again.
 
 ### Security
 
@@ -69,6 +92,20 @@ Docker, no VM and no container.
   checked for test hooks before it ships.
 - Kriya still never runs an assistant outside its sandbox: when the sandbox can't start, chats wait and Settings says
   what to do.
+
+### Kriya Host
+
+- **Kriya Host's own tests never touch the machine's Kriya Host settings.** Run on a machine where Kriya Host runs
+  (as a host worker does), its tests overwrote the live `config.json` (the Kriya address and key emptied), and the
+  machine dropped off Kriya. The tests now always use a folder of their own, and under `go test` Kriya Host refuses
+  to write a settings file outside the temp folder.
+
+### Releases
+
+- **A browser walkthrough is part of every release.** `scripts/e2e-browser-walkthrough.mjs` has the assistant open
+  a web page and click a link with each signed-in engine (Claude Code, Codex, Antigravity) on a real install, and
+  says PASS, FAIL or SKIP per engine. Every release runs it on a Mac, a Windows PC and a Linux computer
+  (docs/RELEASING.md, step 5b); `test/nat-td1-tool-data.test.ts` checks the same kind of bug in CI.
 
 ### Known limitations
 
