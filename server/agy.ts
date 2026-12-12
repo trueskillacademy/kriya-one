@@ -58,7 +58,8 @@ export function linkAgyHome(realHome: string, home: string) {
 export const agyRunEnv = (home: string): Record<string, string> => ({ ...AGY_AUTH_ENV, ...agyHomeEnv(home) });
 
 /** What a probe runs (or, refused, why it can't run as a session would). */
-export type ProbeLaunch = { file: string; args: string[]; env: Record<string, string>; guarded: boolean; refused?: string };
+/** NAT-PRB2: `cwd` is where the probe starts: the cwd its guard plan grants (macOS Seatbelt keeps the spawn's cwd). */
+export type ProbeLaunch = { file: string; args: string[]; env: Record<string, string>; guarded: boolean; refused?: string; cwd?: string };
 
 /**
  * NAT-AGY2 · How Kriya asks agy about its sign-in (`agy models`, `agy -p /usage`): exactly as a session runs it, so the
@@ -81,7 +82,7 @@ export function agyProbe(bin: string, args: string[], realHome = config.agyHome,
   try {
     const guard = guardOf({ engine: 'agy', name: 'agy-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args]);
-    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd };
   } catch (e) {
     const why = (e as Error).message.split('\n')[0]!;
     console.log(`agy probe: the native guard is not usable (${why}): not asking agy outside it`);

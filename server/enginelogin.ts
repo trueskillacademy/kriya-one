@@ -141,7 +141,7 @@ export function codexProbe(bin: string, args: string[], authDir = codexHome(), g
   try {
     const guard = guardOf({ engine: 'codex', name: 'codex-probe', cwd, addDirs: [], stateDir: dir, engineDirs: [home], bin });
     const argv = guard.wrapArgv([bin, ...args, ...CODEX_FILE_STORE]);
-    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped, cwd };
   } catch (e) {
     const why = (e as Error).message.split('\n')[0]!;
     console.log(`codex probe: the native guard is not usable (${why}): not asking Codex outside it`);
@@ -181,7 +181,8 @@ export async function codexStatus(fresh = false): Promise<CodexState> {
       const l = codexProbeLaunch(resolveEngineBin('codex'), ['login', 'status']);
       if (l.refused) s = { at: Date.now(), signedIn: null, account: null, note: canNotCheck(LABEL.codex, l.refused) };
       else {
-        const r = await run(l.file, l.args, { timeoutMs: 20_000, env: l.env });
+        // NAT-PRB2: in the probe's own cwd (its plan's), never paths.master, which that plan doesn't grant.
+        const r = await run(l.file, l.args, { timeoutMs: 20_000, env: l.env, cwd: l.cwd });
         s = { at: Date.now(), ...readCodexStatus(r.code, r.out) };
       }
     }
@@ -212,7 +213,7 @@ export function available(e: EngineId, arch = process.arch): { ok: boolean; why?
 
 // ---------------------------------------------------------------- tmux and processes as the session user
 
-function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<{ code: number; out: string }> {
+function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: number; env?: Record<string, string>; cwd?: string } = {}): Promise<{ code: number; out: string }> {
   const resolved = (cli.CLIS as readonly string[]).includes(file) ? (cli.resolveBin(file as cli.CliId) ?? file) : file;
   const c = { file: resolved, args: args, env: { ...sessionEnv(), ...(opts.env ?? {}) } };
   return new Promise((resolve) => {
@@ -222,7 +223,7 @@ function run(file: string, args: string[], opts: { stdin?: string; timeoutMs?: n
     const p = execFile(
       execTarget,
       execArgs,
-      { env: c.env, timeout: opts.timeoutMs ?? 15_000, cwd: paths.master, maxBuffer: 1 << 20, ...(isWinCmd ? { windowsVerbatimArguments: true } : {}) },
+      { env: c.env, timeout: opts.timeoutMs ?? 15_000, cwd: opts.cwd ?? paths.master, maxBuffer: 1 << 20, ...(isWinCmd ? { windowsVerbatimArguments: true } : {}) },
       (err, stdout, stderr) =>
         resolve({ code: err ? (typeof (err as any).code === 'number' ? (err as any).code : (err as any).code === 'ENOENT' ? 127 : 1) : 0, out: String(stdout ?? '') + String(stderr ?? '') }),
     );
@@ -383,7 +384,7 @@ const asSession = async (args: string[], timeoutMs: number): Promise<{ code: num
   fs.mkdirSync(paths.master, { recursive: true }); // run()'s cwd
   const l = probeLaunch(resolveEngineBin('agy'), args);
   if (l.refused) return { code: -2, out: '', refused: l.refused };
-  return run(l.file, l.args, { timeoutMs, env: l.env });
+  return run(l.file, l.args, { timeoutMs, env: l.env, cwd: l.cwd }); // NAT-PRB2: the probe's own cwd
 };
 
 // ---------------------------------------------------------------- NAT-AGY5: the OS credential store (names only)
