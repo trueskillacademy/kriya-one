@@ -983,3 +983,11 @@ pre.logs-view:focus-visible { outline: 2px solid var(--ts-focus); outline-offset
 .share-manual { border: 1px solid var(--ts-border); border-radius: var(--ts-radius-md, 10px); padding: 8px 12px; background: var(--ts-surface-sunken); }
 .share-manual > summary { cursor: pointer; font-weight: 500; }
 .share-manual-body { display: grid; gap: 8px; margin-top: 10px; }
+
+/* ---- NAT-AGY3 (Workstream B: engine sign-in/out; nothing else in this section) ----
+   Sign out / Sign in in an engine's row and on a Sign-ins tile, Force sign out in the sign-in box, and the note why an
+   engine reads as not signed in (a sign-in Kriya's engines can't use). */
+.eng-chips > .k-btn { margin-inline-start: 4px; }
+.signin-tile .st-acts { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.signin .signin-acts { gap: 8px; }
+.signin [data-signin-note] { margin: 0 0 8px; }

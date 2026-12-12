@@ -5,7 +5,10 @@
 // and says what agy says with no sign-in and no terminal. What a turn does comes from lines in the prompt:
 //   FAKE progress <text> · FAKE ask <question> · FAKE finish <status> <summary> · FAKE say <text> (the response)
 //   FAKE tool <upa tool> <json arguments> · FAKE sleep <ms> · FAKE limit · FAKE auth
-// The sign-in is a marker file in the real ~/.gemini/antigravity-cli (reached through the session HOME's link):
+//   FAKE context <tokens>: the answer's own model call reports usage as agy 1.5.28 does (per call, on its DONE
+//   agent_response step: uncached input + cache reads + output = <tokens>), and the result the turn's (larger) sum.
+// The sign-in is agy's own file, ~/.gemini/antigravity-cli/antigravity-oauth-token (its name in 1.5.16 and 1.5.28; the
+// file store Kriya forces, NAT-AGY2), in the real home (reached through the session HOME's link):
 // `agy` with no arguments is the sign-in screen of 1.5.16 (Enter, the Google URL, a pasted code: 4/fake-good… signs
 // in; `/logout` signs out); `agy models` lists models when signed in.
 // Each print run is logged to $FAKE_AGY_LOG (one JSON line: argv, cwd, HOME, prompt, conversation, the session files).
@@ -18,7 +21,7 @@ process.title = 'agy';
 const argv = process.argv.slice(2);
 const HOME = process.env.HOME;
 const app = path.join(HOME, '.gemini', 'antigravity-cli');
-const marker = path.join(app, 'fake-signed-in');
+const marker = path.join(app, 'antigravity-oauth-token');
 const signedIn = () => fs.existsSync(marker);
 const out = (e) => process.stdout.write(JSON.stringify(e) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,6 +119,7 @@ if (process.env.FAKE_AGY_LOG) {
       mcp,
       appLinked: fs.existsSync(app) && fs.lstatSync(app).isSymbolicLink(),
       autoUpdateOff: process.env.AGY_CLI_DISABLE_AUTO_UPDATE === 'true',
+      fileTokenStore: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true',
       projectRules: fs.existsSync(path.join(process.cwd(), 'GEMINI.md')) || fs.existsSync(path.join(process.cwd(), 'AGENTS.md')),
     }) + '\n',
   );
@@ -186,11 +190,13 @@ let step = 0;
 const stepOut = (s) => out({ event: 'step_update', step_update: { conversation_id: conversation, step_index: step, ...s } });
 stepOut({ state: 'DONE', step_type: 'user_input' });
 let said = 'Done for now.';
+let context = 0;
 for (const line of prompt.split('\n')) {
   const m = line.match(/^FAKE (\w+)\s*(.*)$/);
   if (!m) continue;
   const [, verb, rest] = m;
   if (verb === 'sleep') await sleep(Number(rest));
+  else if (verb === 'context') context = Number(rest) || 0;
   else if (verb === 'say') said = rest;
   else if (verb === 'limit') {
     result({ status: 'ERROR', error: 'You have exhausted your quota on this model.', finished_reason: 'error' });
@@ -219,6 +225,13 @@ for (const line of prompt.split('\n')) {
 }
 step++;
 stepOut({ state: 'ACTIVE', step_type: 'agent_response', text_delta: said.slice(0, 3) });
-stepOut({ state: 'DONE', step_type: 'agent_response', text_delta: said.slice(3) });
-Object.assign(usage, { input_tokens: 2400, output_tokens: 30, thinking_tokens: 12, total_tokens: 2442 });
+if (context > 0) {
+  // One call's prompt and answer (the context), and a turn total that counts an earlier call of the turn too.
+  const call = { input_tokens: Math.round(context * 0.1), cache_read_tokens: context - Math.round(context * 0.1) - 200, output_tokens: 200, thinking_tokens: 50 };
+  stepOut({ state: 'DONE', step_type: 'agent_response', text_delta: said.slice(3), usage: { ...call, total_tokens: call.input_tokens + call.output_tokens } });
+  Object.assign(usage, { input_tokens: call.input_tokens * 2 + call.cache_read_tokens * 2, output_tokens: 400, thinking_tokens: 100, cache_read_tokens: call.cache_read_tokens * 2, total_tokens: 0 });
+} else {
+  stepOut({ state: 'DONE', step_type: 'agent_response', text_delta: said.slice(3) });
+  Object.assign(usage, { input_tokens: 2400, output_tokens: 30, thinking_tokens: 12, total_tokens: 2442 });
+}
 result({ response: said });

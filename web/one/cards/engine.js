@@ -1,7 +1,7 @@
 // Kriya One → setup step 3, "Choose your agent engine" (server/one.ts, server/enginelogin.ts). Its parts (an engine's
 // sign-in, Antigravity's models and usage, a Local model typed in) are also those of Settings → Assistant → Engines
 // (cards/engines.js, 0.4.7: the one card that has the engines, the assistant's default among them and the workers').
-import { chip } from '../../kit/kit.js';
+import { chip, confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { patch } from '../../kit/live.js';
 import { reload, S } from '../state.js';
@@ -49,9 +49,10 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     if (!cliReady) {
       if (v.signedIn) parts.push(h('p', { class: 'muted small' }, `Your ${e.label} sign-in is kept: it works again once ${c.label} is installed.`));
     } else if (v.signedIn) {
+      // NAT-AGY3: Sign out at the top of the box; a sign-out that left a sign-in behind offers Force sign out.
       parts.push(
         h('p', {}, chip('Signed in', 'ok', { dot: true }), ` ${e.label} is ready.`),
-        h('div', { class: 'row' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' })),
+        h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), v.forceable ? forceBtn() : null),
       );
     } else if (v.status === 'waiting-code') {
       const $code = h('input', { name: `${e.id}-code`, 'data-transient': '', autocomplete: 'off', placeholder: 'Paste the code here', 'aria-label': `Code for ${e.label}` });
@@ -79,6 +80,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     } else if (v.status === 'starting' || v.status === 'checking') {
       parts.push(h('p', { class: 'muted' }, v.status === 'checking' ? `Checking with ${e.label}…` : `Starting ${e.label}’s sign-in…`));
     } else {
+      // NAT-AGY2: not signed in for Kriya, though the CLI has a sign-in it can't use (the macOS Keychain): say why.
+      if (v.note) parts.push(h('p', { class: 'note small', 'data-signin-note': e.id }, v.note));
       if (v.status === 'finished') parts.push(h('p', { class: 'msg err' }, 'The sign-in ended without signing in.'), h('div', { class: 'url', 'data-adv': '' }, (v.screen || '').split('\n').slice(-6).join('\n')));
       if (e.id === 'claude') {
         const $console = btn('start', 'Anthropic Console', { body: { method: 'console' }, act: 'start-console' });
@@ -98,6 +101,14 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     parts.push($m);
     patch($box, parts);
   };
+  /** Force sign out (NAT-AGY3): after a plain sign-out left a saved sign-in, asked for once more, confirmed first. */
+  function forceBtn() {
+    return h('button', { type: 'button', class: 'k-btn k-btn--danger', 'data-act': 'signin-force-logout', onclick: async (ev) => {
+      const b = ev.currentTarget;
+      const ok = await confirm({ title: `Force sign out of ${e.label}?`, message: `Kriya removes ${e.label}’s saved sign-in from this computer (its sign-in file${e.id === 'agy' ? ' in ~/.gemini/antigravity-cli' : ''}). The assistant and its workers can’t use ${e.label} until you sign in again.`, ok: 'Force sign out', danger: true });
+      if (ok) busy(b, () => act('force-logout', {}, 'Signing out…'));
+    } }, 'Force sign out');
+  }
   /** The CLI being installed (progress), offline or failed (Retry), or older than the pinned one (Update). */
   function cliBox(c) {
     if (plain) {
@@ -139,9 +150,10 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       // The box first (the button may be drawn again, or gone), then the result at it.
       draw(r);
       const bad = r.error || (what === 'code' && !r.signedIn);
-      const text = r.error || (what === 'install' ? '' : what === 'code' && !r.signedIn ? 'Not signed in yet: check the code, or start again.' : what === 'logout' ? `Signed out of ${e.label}.` : r.signedIn ? `Signed in to ${e.label}.` : what === 'cancel' ? 'Sign-in cancelled.' : '');
+      const out = what === 'logout' || what === 'force-logout';
+      const text = r.error || (what === 'install' ? '' : what === 'code' && !r.signedIn ? 'Not signed in yet: check the code, or start again.' : out ? `Signed out of ${e.label}. Sign in again any time.` : r.signedIn ? `Signed in to ${e.label}.` : what === 'cancel' ? 'Sign-in cancelled.' : '');
       say($m, text, bad ? 'err' : text ? 'ok' : '');
-      if (what === 'logout' || (r.signedIn && what !== 'install')) onChange?.(r);
+      if (out || (r.signedIn && what !== 'install')) onChange?.(r);
     } catch (err) {
       say($m, err.message, 'err');
       api(base).then(draw).catch(() => {});
@@ -169,6 +181,9 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     poll: () => (waiting() ? ask() : null),
     /** Shown again after another engine was looked at: is it still so? */
     check: () => (state.signedIn ? null : ask().catch(() => {})),
+    /** NAT-AGY3: the header's Sign in / Sign out run here (the result shows in this box). */
+    run: (what) => act(what, {}, what === 'logout' ? 'Signing out…' : ''),
+    signedIn: () => state.signedIn === true,
   };
 }
 

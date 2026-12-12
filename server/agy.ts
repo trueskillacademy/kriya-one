@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
-import { agyEffortArg, AgyParser, EXIT_NO_AGY, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { AGY_AUTH_ENV, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, EXIT_NO_AGY, mcpConfig, promptLine, renderEvents, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
@@ -26,6 +26,61 @@ import type { TranscriptEvent } from './transcript.ts';
 
 /** The upa MCP server as a stdio command for agy (JAIL2): this server's Node and the bridge in this checkout/image. */
 export const upaBridge = (url: string) => ({ command: process.execPath, args: [paths.mcpStdio, url] });
+
+/**
+ * The real home's entries as symlinks in a session HOME (all but `skip`), and the real ~/.gemini's in its .gemini (all
+ * but its config and rule files): the sign-in, conversations and settings agy reads (the tmux path: turnScript).
+ */
+export function linkAgyHome(realHome: string, home: string) {
+  const linkEntries = (from: string, to: string, skip: Set<string>) => {
+    if (!fs.existsSync(from)) return;
+    fs.mkdirSync(to, { recursive: true });
+    for (const ent of fs.readdirSync(from, { withFileTypes: true })) {
+      if (skip.has(ent.name)) continue;
+      const dst = path.join(to, ent.name);
+      if (fs.existsSync(dst)) continue;
+      const src = path.join(from, ent.name);
+      try {
+        fs.symlinkSync(src, dst, process.platform === 'win32' && ent.isDirectory() ? 'junction' : undefined);
+      } catch {
+        /* best effort */
+      }
+    }
+  };
+  fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
+  fs.mkdirSync(path.join(realHome, '.gemini', 'antigravity-cli'), { recursive: true });
+  linkEntries(realHome, home, new Set(['.gemini']));
+  linkEntries(path.join(realHome, '.gemini'), path.join(home, '.gemini'), new Set(['config', 'GEMINI.md', 'AGENTS.md']));
+}
+
+/** agy's own env in a session or a probe: Kriya's auth env, the session HOME (USERPROFILE on Windows). */
+export const agyRunEnv = (home: string): Record<string, string> => ({ ...AGY_AUTH_ENV, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) });
+
+/**
+ * NAT-AGY2 · How Kriya asks agy about its sign-in (`agy models`, `agy -p /usage`): exactly as a session runs it, so the
+ * answer is what the master and the workers will see. The same HOME layout (a probe HOME in the state folder whose
+ * entries link the real one), the same env (AGY_AUTH_ENV: agy's file store) and the same native guard (the engine
+ * plan of an agy session: on macOS a Seatbelt profile with no Keychain). A guard that can't start (S4) is no answer
+ * about the sign-in: the probe then runs unguarded (the session refuses to start and says why on its own).
+ */
+export function agyProbe(bin: string, args: string[], realHome = config.agyHome): { file: string; args: string[]; env: Record<string, string>; guarded: boolean } {
+  const dir = paths.session('.agy-probe');
+  const home = sessionHome(dir);
+  fs.mkdirSync(dir, { recursive: true });
+  linkAgyHome(realHome, home);
+  let argv = [bin, ...args];
+  let env: Record<string, string> = agyRunEnv(home);
+  let guarded = false;
+  try {
+    const guard = engineGuard({ engine: 'agy', name: 'agy-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
+    argv = guard.wrapArgv(argv);
+    env = { ...guard.env, ...env };
+    guarded = guard.engineWrapped;
+  } catch (e) {
+    console.log(`agy probe: the native guard is not usable (${(e as Error).message.split('\n')[0]}): asking agy unguarded`);
+  }
+  return { file: argv[0]!, args: argv.slice(1), env, guarded };
+}
 
 function readJson<T>(file: string): T | null {
   try {
@@ -75,7 +130,9 @@ export class AgySession {
   async view(): Promise<SessionView> {
     const st = this.status();
     const live = this.busy || (await hasSession(this.tmuxName));
-    return { name: this.name, status: live ? 'working' : 'idle', activity: null, waitingFor: null, model: st?.model?.display_name ?? null, contextPct: null, costUsd: null, rateLimits: null };
+    // NAT-AGY1: the context % of the last turn's last model call (writeStatus), as Claude Code's statusline gives it.
+    const pct = st?.context_window?.used_percentage;
+    return { name: this.name, status: live ? 'working' : 'idle', activity: null, waitingFor: null, model: st?.model?.display_name ?? null, contextPct: typeof pct === 'number' && Number.isFinite(pct) ? pct : null, costUsd: null, rateLimits: null };
   }
 
   /** The last turn's events as lines (there is no TUI to capture). */
@@ -120,6 +177,8 @@ export class AgySession {
         fs.mkdirSync(spec.cwd, { recursive: true });
         const agyBin = !config.agyBin.includes('/') && !config.agyBin.includes('\\') ? (resolveBin('agy') ?? config.agyBin) : config.agyBin;
         const sessionEnv: Record<string, string> = {
+          // NAT-AGY2: agy's sign-in in its file store (the guard has no Keychain), as the Settings probe reads it.
+          ...AGY_AUTH_ENV,
           // The same environment as a Claude worker (safeenv.ts); HOME is the session's own only for agy itself.
           ...userSecrets(readSecretsFile()),
           UPA_STATE: this.dir,
@@ -140,25 +199,7 @@ export class AgySession {
         sent = true;
         const host = getSessionHost();
         if (host.kind === 'direct') {
-          const linkEntries = (from: string, to: string, skip: Set<string>) => {
-            if (!fs.existsSync(from)) return;
-            fs.mkdirSync(to, { recursive: true });
-            for (const ent of fs.readdirSync(from, { withFileTypes: true })) {
-              if (skip.has(ent.name)) continue;
-              const dst = path.join(to, ent.name);
-              if (fs.existsSync(dst)) continue;
-              const src = path.join(from, ent.name);
-              try {
-                fs.symlinkSync(src, dst, process.platform === 'win32' && ent.isDirectory() ? 'junction' : undefined);
-              } catch {
-                /* best effort */
-              }
-            }
-          };
-          fs.mkdirSync(path.join(this.home, '.gemini', 'config'), { recursive: true });
-          fs.mkdirSync(path.join(config.agyHome, '.gemini', 'antigravity-cli'), { recursive: true });
-          linkEntries(config.agyHome, this.home, new Set(['.gemini']));
-          linkEntries(path.join(config.agyHome, '.gemini'), path.join(this.home, '.gemini'), new Set(['config', 'GEMINI.md', 'AGENTS.md']));
+          linkAgyHome(config.agyHome, this.home);
           const eff = agyEffortArg(spec.model || undefined, spec.effort);
           const args = [
             '--output-format', 'stream-json',
@@ -174,12 +215,7 @@ export class AgySession {
             file: agyBin,
             args,
             cwd: spec.cwd,
-            env: {
-              ...sessionEnv,
-              AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
-              HOME: this.home,
-              ...(process.platform === 'win32' ? { USERPROFILE: this.home } : {}),
-            },
+            env: { ...sessionEnv, ...agyRunEnv(this.home) },
             stdinFile: file('prompt.jsonl'),
             stdoutFile: file('turn.jsonl'),
             stderrFile: file('turn.err'),
@@ -225,8 +261,11 @@ export class AgySession {
     const prev = this.status();
     const usage = p.usage ? { input_tokens: (prev?.usage?.input_tokens ?? 0) + p.usage.input_tokens, output_tokens: (prev?.usage?.output_tokens ?? 0) + p.usage.output_tokens } : prev?.usage;
     const model = spec.model || 'Antigravity default';
-    // No context window, cost or plan quota: agy's print mode doesn't report them (unknown, not zero).
-    atomicWrite(path.join(this.dir, 'status.json'), JSON.stringify({ harness: 'agy', session_id: this.record.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}) }));
+    // NAT-AGY1: the context used, from the turn's last model call against the model's window (agyproto.ts); a turn
+    // with no call (failed before the model) keeps the last one. No cost or plan quota: print mode doesn't say them.
+    const pct = agyContextPct(p.lastCall, spec.model);
+    const context_window = pct !== null && p.lastCall ? { used_percentage: pct, used_tokens: agyContextTokens(p.lastCall), context_window_size: agyContextWindow(spec.model) } : prev?.context_window;
+    atomicWrite(path.join(this.dir, 'status.json'), JSON.stringify({ harness: 'agy', session_id: this.record.threadId ?? undefined, model: { id: model, display_name: model }, ...(usage ? { usage } : {}), ...(context_window ? { context_window } : {}) }));
   }
 
   async interrupt() {

@@ -374,7 +374,7 @@ ${config.mode === 'one' ? codeToolsSection() : ''}
 
 \`compact_conversation\` (memory saved, the chat summarised, a fresh session continues from the summary) and
 \`clear_conversation\` (compacts, then empties the chat; only when the user asks) run right after your turn ends, so
-finish your reply first.${modelSwitchLine()}${thresholds().master > 0 ? ` The server also compacts by itself at ${thresholds().master}% context.` : ''} Details: reference/housekeeping.md.
+finish your reply first.${modelSwitchLine()}${autoCompactLevel() ? ` The server also compacts by itself at ${autoCompactLevel()}% context.` : ''} Details: reference/housekeeping.md.
 
 ${skillsSection(MEMORY_TEXT)}
 ## Voice and hands-free use
@@ -426,9 +426,12 @@ session.
 `;
 }
 
-/** The auto-compact note (the threshold is the launchpad setting, 0 = off). */
+/**
+ * The auto-compact note (the threshold is the launchpad setting, 0 = off). NAT-AGY1: only on a harness whose context %
+ * the server reads (caps.contextPct): elsewhere the server never compacts by itself, so the instructions don't say so.
+ */
 function autoCompactLine() {
-  const t = thresholds().master;
+  const t = autoCompactLevel() ?? 0;
   if (t <= 0) return '';
   return `The server also compacts by itself when your context reaches ${t}% (the user's setting): after a turn, before
 the next inbox item (which waits for it); while nothing waits in the inbox it holds off while an approval you just asked
@@ -903,7 +906,8 @@ export async function requestHousekeeping(op: 'compact' | 'clear', from: 'ui' | 
 }
 
 const autoHooks = {
-  // A harness without a reliable context % (Codex, Antigravity, a local model): unknown, so auto-compact skips.
+  // A harness without a reliable context % (Codex, a local model): unknown, so auto-compact skips. Antigravity has one
+  // (NAT-AGY1): its last model call's prompt against the model's window (agy.ts writeStatus).
   pct: () => (harnessInfo(masterHarness).caps.contextPct ? usedPct(masterSession.status()) : null),
   // A turn runs, or housekeeping runs or is queued: not now.
   busy: () => masterSession.isBusy || !!currentOp || !!pendingOp || !!pendingSwitch,
@@ -917,6 +921,7 @@ const autoHooks = {
   },
 };
 
+/** The level the server compacts the master at: null on a harness without a context % (caps.contextPct), else the setting (0: off). */
 const autoCompactLevel = () => (harnessInfo(masterHarness).caps.contextPct ? thresholds().master : null);
 function autoCompactWaits(): string | null {
   const d = lastDecision();

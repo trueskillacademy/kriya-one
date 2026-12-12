@@ -16,7 +16,7 @@ const tmp = tmpDir('upa-agy-');
 const HOME = path.join(tmp, 'home');
 // The home whose ~/.gemini holds the sign-in and conversations (the container's /home/agent).
 const AGY_HOME = path.join(tmp, 'agent-home');
-const MARKER = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'fake-signed-in');
+const MARKER = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 const LOG = path.join(tmp, 'agy-calls.jsonl');
 const BIN = path.join(tmp, 'bin', 'agy');
 const CLAUDE = path.join(tmp, 'bin', 'claude');
@@ -97,8 +97,9 @@ test('an agy worker gets the brief and GEMINI.md in its own HOME, reports progre
   assert.equal(w.harness, 'agy');
   assert.equal(w.harnessLabel, 'Antigravity');
   assert.deepEqual(w.progress.map((p: any) => p.text), ['Read the data']);
-  // What agy can't report is unknown, not zero.
-  assert.equal(w.contextPct, null);
+  // NAT-AGY1: the context % from the last model call (2400 in + 42 out of Gemini's 1M); what agy can't report (cost)
+  // is unknown, not zero.
+  assert.equal(w.contextPct, 0.2);
   assert.equal(w.costUsd, null);
   assert.deepEqual(w.tokens, { input_tokens: 2400, output_tokens: 42 });
 
@@ -109,6 +110,7 @@ test('an agy worker gets the brief and GEMINI.md in its own HOME, reports progre
   assert.equal(c.cwd, path.join(tmp, 'work', 'ag-report'));
   assert.equal(c.home, path.join(sess, 'agy'), 'its own HOME');
   assert.ok(c.appLinked, 'the sign-in and conversations are the real ~/.gemini/antigravity-cli, linked');
+  assert.equal(c.fileTokenStore, true, 'NAT-AGY2: a worker\'s agy reads the sign-in from agy\'s file store, as the Settings probe does');
   assert.ok(c.autoUpdateOff);
   assert.match(c.prompt, /^# Brief from the master assistant/);
   assert.match(c.prompt, /## Protocol \(upa MCP tools\)/);

@@ -14,7 +14,7 @@
 // what changed is patched (a chip, a quota bar); an opened engine's controls are made once per what they show, so a
 // model picked and not saved yet, a sign-in half done and the focus stay.
 
-import { button, chip, disclosure, tabs, toggle } from '../../kit/kit.js';
+import { button, chip, confirm, disclosure, tabs, toggle } from '../../kit/kit.js';
 import { icon } from '../../icons.js';
 import { patch } from '../../kit/live.js';
 import { api } from '../core.js';
@@ -70,16 +70,46 @@ export function enginesCard() {
   // ---------------------------------------------------------------- the parts made once per card
 
   const signs = new Map(); // an engine's id → its sign-in box
-  const signOf = (e) => signs.get(e.id) ?? signs.set(e.id, signInBox(e, async () => (await fresh(), load().catch(() => {}), draw()))).get(e.id);
+  // A sign-in or sign-out: the row's chip follows its answer at once (the registry is asked again meanwhile).
+  const signedTo = (id, v) => {
+    const x = data?.engines.find((y) => y.id === id);
+    if (!x || typeof v?.signedIn !== 'boolean') return;
+    x.signedIn = v.signedIn;
+    // Signed out: its quota is no longer known (the registry says so again on its next look).
+    if (!v.signedIn) Object.assign(x, { quota: null, quotaWhy: 'sign in to see it', account: null });
+  };
+  const signOf = (e) => signs.get(e.id) ?? signs.set(e.id, signInBox(e, async (v) => (signedTo(e.id, v), await fresh(), load().catch(() => {}), draw()))).get(e.id);
   const folds = new Map();
-  // An engine's sign-in (signed in: Sign out) under a fold, open while not signed in.
+  // An engine's sign-in (signed in: Sign out) under a fold, open when the engine is opened (NAT-AGY3: at the top).
   const signFold = (e) => {
     const sign = signOf(e);
-    const f = folds.get(e.id) ?? folds.set(e.id, disclosure({ summary: `Sign in to ${e.label}`, hint: ' ', open: !e.signedIn, attrs: { 'data-key': `sign-${e.id}`, 'data-sign': e.id } }, sign.el)).get(e.id);
+    const f = folds.get(e.id) ?? folds.set(e.id, disclosure({ summary: `Sign in to ${e.label}`, hint: ' ', open: true, attrs: { 'data-key': `sign-${e.id}`, 'data-sign': e.id } }, sign.el)).get(e.id);
     const hint = e.signedIn ? 'signed in · sign out' : e.signedIn === null ? 'not checked yet' : 'not signed in';
     const $h = f.querySelector('.k-disclosure-hint');
     if ($h && $h.textContent !== hint) $h.textContent = hint;
     return f;
+  };
+  /**
+   * NAT-AGY3: Sign out / Sign in in the engine's own row, next to its "signed in" chip (never only at the foot of the
+   * opened engine): Sign out asks first, then signs out in the engine's sign-in box (opened, so its answer and a
+   * Force sign out show there); Sign in opens the engine with its sign-in unfolded at the top.
+   */
+  const showSign = (e) => {
+    if (!opened.has(e.id)) opened.add(e.id);
+    draw();
+    const f = signFold(e);
+    f.open = true;
+    requestAnimationFrame(() => f.scrollIntoView?.({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+  };
+  const signAct = (e) => {
+    if (!e.available || e.id === 'local' || e.signedIn === null) return null;
+    if (!e.signedIn) return button({ label: 'Sign in', variant: 'primary', size: 'sm', attrs: { 'data-act': 'eng-signin', 'data-engine': e.id, 'aria-label': `Sign in to ${e.label}` }, onClick: () => showSign(e) });
+    return button({ label: 'Sign out', variant: 'danger-quiet', size: 'sm', attrs: { 'data-act': 'eng-signout', 'data-engine': e.id, 'aria-label': `Sign out of ${e.label}` }, onClick: async (ev) => {
+      const b = ev.currentTarget;
+      if (!(await confirm({ title: `Sign out of ${e.label}?`, message: `The assistant and its workers can’t use ${e.label} until you sign in again. You can sign in again right away.`, ok: 'Sign out', danger: true }))) return;
+      showSign(e);
+      await busy(b, () => signOf(e).run('logout'));
+    } });
   };
   let agy = null;
   const notes = disclosure({ summary: 'About local models', hint: `${(E.localNotes ?? []).length} notes`, attrs: { 'data-key': 'local-notes' } }, h('ul', { class: 'notes note', 'data-local-notes': '' }, (E.localNotes ?? []).map((n) => h('li', {}, n))));
@@ -231,10 +261,11 @@ export function enginesCard() {
       const p = panelOf(e);
       body = h('div', { class: 'eng-body', id, 'data-key': id },
         h('p', { class: 'muted small' }, e.available ? ENGINE_TEXT[e.id].what : `Not available on this machine: ${e.why}`, r?.goodFor ? ` Good for: ${r.goodFor}.` : ''),
+        // NAT-AGY3: the sign-in (Sign out, Force sign out) first, above the model pickers and the long usage panel.
+        e.available && e.id !== 'local' ? signFold(e) : null,
         p.$what, p.$service, p.$fields, p.$switch, p.$local, p.$act,
         e.available && e.id === 'agy' ? agy?.el : null,
-        e.id === 'local' ? notes : null,
-        e.available && e.id !== 'local' ? signFold(e) : null);
+        e.id === 'local' ? notes : null);
     }
     return h('li', { class: 'eng-row', 'data-engine-row': e.id, 'data-open': String(open), 'data-default': e.id === c.id ? 'true' : null },
       // The head: its name (it opens the engine) and the Default radio; under it, its chips and what it runs with.
@@ -247,7 +278,8 @@ export function enginesCard() {
         h('span', { class: 'eng-chips' },
           chip(text, cls, { dot: cls === 'ok' }),
           e.id === E.running.id && E.restart && S.setupDone ? chip('running until the restart', 'info') : null,
-          e.id === pick && pick !== c.id ? chip('not saved yet', 'warn') : null),
+          e.id === pick && pick !== c.id ? chip('not saved yet', 'warn') : null,
+          signAct(e)),
         sum ? h('span', { class: 'muted small eng-sum' }, sum) : null),
       h('span', { class: 'small eng-quota', 'data-quota': e.id }, h('b', {}, 'Usage: '), r?.quota ? r.quota.line : h('span', { class: 'muted' }, e.id === 'local' ? 'no quota' : r ? r.quotaWhy || 'unknown' : 'checking…')),
       r?.quota?.leftPct != null ? h('div', { class: `qbar${r.quota.leftPct < 15 ? ' low' : ''}`, role: 'progressbar', 'aria-label': `${e.label} quota left`, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.quota.leftPct) }, h('i', { style: `width:${r.quota.leftPct}%` })) : null,

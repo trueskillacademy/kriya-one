@@ -50,7 +50,8 @@ const INFO: Record<HarnessName, HarnessInfo> = {
   claude: { name: 'claude', label: 'Claude Code', caps: { contextPct: true, cost: true, planLimits: true, hooks: true, midTurnInput: false } },
   codex: { name: 'codex', label: 'Codex', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   // agy reports tokens per run, not the window, a cost or the plan's quota (its /usage is interactive-only data).
-  agy: { name: 'agy', label: 'Antigravity', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
+  // NAT-AGY1: agy's context % is the last model call's prompt against the model's window (agyproto.ts agyContextPct).
+  agy: { name: 'agy', label: 'Antigravity', caps: { contextPct: true, cost: false, planLimits: false, hooks: false, midTurnInput: false } },
   // Claude Code's hooks work as ever; cost, plan limits and the context % (it assumes a 200k window) are not the local model's.
   local: { name: 'local', label: 'Local', caps: { contextPct: false, cost: false, planLimits: false, hooks: true, midTurnInput: false } },
   opencode: { name: 'opencode', label: 'OpenCode', caps: { contextPct: false, cost: false, planLimits: false, hooks: false, midTurnInput: false } },

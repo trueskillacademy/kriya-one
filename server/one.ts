@@ -2224,7 +2224,7 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       return ctx.json(res, 200, voiceWarnView()), true;
     }
     if (p === '/api/one/engine/agy/models' && method === 'GET') return ctx.json(res, 200, await agyModelsView(url.searchParams.get('refresh') === '1')), true;
-    const em = p.match(/^\/api\/one\/engine\/(\w+)(?:\/(start|code|key|cancel|logout|install))?$/);
+    const em = p.match(/^\/api\/one\/engine\/(\w+)(?:\/(start|code|key|cancel|logout|force-logout|install))?$/);
     if (em) {
       const id = em[1];
       if (!engines.isEngine(id)) throw new OneError('unknown engine', 404);
@@ -2236,7 +2236,14 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
       // The engine the master runs on was just signed in: the master starts again on the new login.
       if (was !== true && out.signedIn && id === runningEngine().id) for (const fn of signedInHooks) fn();
       // The engine registry (Settings → Engines, the master's CLAUDE.md) follows a sign-in or sign-out at once.
-      if ((was === true) !== out.signedIn) void engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`, { fresh: true });
+      // NAT-AGY3: a sign-out waits for it, so the page's next look at the registry never shows the old "signed in"
+      // (the page also takes the answer's signedIn for the row at once).
+      if ((was === true) !== out.signedIn) {
+        const r = engineRegistry.refresh(out.signedIn ? `${id} signed in` : `${id} signed out`, { fresh: true });
+        // (At most 5 s: another engine's CLI that hangs in the same check must not hold the answer.)
+        if (em[2] === 'logout' || em[2] === 'force-logout') await Promise.race([r.catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref())]);
+        else void r;
+      }
       return ctx.json(res, 200, out), true;
     }
     if (p === '/api/one/engines' && method === 'GET') {

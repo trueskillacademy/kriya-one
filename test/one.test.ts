@@ -383,7 +383,7 @@ test('Antigravity: agy’s own Google sign-in (the link, the code pasted back), 
   r = await api('/api/one/engine/agy/code', { code: '4/fake-good-code-0123' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.signedIn, true);
-  assert.ok(fs.existsSync(path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'fake-signed-in')), 'agy keeps its sign-in in its own home');
+  assert.ok(fs.existsSync(path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')), 'agy keeps its sign-in in its own home');
   assert.equal((await api('/api/one/state')).body.engine.list.find((e: any) => e.id === 'agy').signedIn, true);
   r = await api('/api/one/engine/agy/logout', {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -391,7 +391,7 @@ test('Antigravity: agy’s own Google sign-in (the link, the code pasted back), 
 });
 
 test('Antigravity’s Model list and usage come from agy itself (`agy models`, its /usage); refresh asks again', async () => {
-  const marker = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'fake-signed-in');
+  const marker = path.join(AGY_HOME, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
   fs.mkdirSync(path.dirname(marker), { recursive: true });
   fs.writeFileSync(marker, 'fake');
   try {

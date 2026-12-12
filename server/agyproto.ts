@@ -11,6 +11,16 @@ import { retryAt as codexRetryAt, type CodexEvent, type Followed } from './codex
 // other entry of the real home is a symlink to it, and so is every entry of the real ~/.gemini but config and the
 // rule files: the sign-in (keyring or agy's own file storage), the conversations `--conversation <id>` resumes,
 // settings.json, and what the agent's own shell commands need (~/.ssh, ~/.gitconfig, ~/.npm-global …).
+//
+// NAT-AGY2 · One credential store for every agy Kriya runs. agy keeps its Google sign-in in the OS keyring (the macOS
+// login Keychain, the Secret Service on Linux) and falls back to a file, ~/.gemini/antigravity-cli/<…>-oauth-token. An
+// engine runs in the native guard (engineguard.ts), whose macOS Seatbelt profile never reaches securityd (S5: the
+// engine's commands share its sandbox there), so a Keychain sign-in was invisible to the master and the workers while
+// the unguarded status probe (`agy models`) read it fine: Settings said "signed in", the master's agy asked for an
+// OAuth login. So every agy Kriya starts (sign-in, status, models, /usage, sign-out, sessions, host workers) runs with
+// AGY_AUTH_ENV: AGY_CLI_FORCE_FILE_TOKEN_STORAGE (agy 1.5.16+) keeps the sign-in in agy's own file under ~/.gemini,
+// which the session HOME links and the guard's agy allowlist opens, and the probe runs the way a session does
+// (agy.ts agyProbe). A sign-in that lives only in the Keychain is reported as not signed in, with why.
 
 /** The build Kriya installs on first use (and WITH_AGY=1 in the image); the protocol was checked against it. */
 export const AGY_VERSION = '1.5.16';
@@ -32,6 +42,15 @@ export const AGY_HOST_DOWNLOADS = {
 // Kriya One (KRIYA_MODE=one) signs in on its own settings page (server/one.ts); env, not config: the launchpad imports this file.
 export const NOT_SIGNED_IN = process.env.KRIYA_MODE === 'one' ? 'Antigravity is not signed in: sign in (⋯ → Kriya One settings → Engine → Sign in to Antigravity)' : 'Antigravity is not signed in for this agent: sign in to Antigravity in Settings → Providers';
 export const HOST_NOT_SIGNED_IN = 'Antigravity is not signed in on this host: sign in to Antigravity in Settings → Providers (Host workers)';
+/** The env every agy Kriya runs gets (NAT-AGY2): the sign-in in agy's own file store, no self-update mid-session. */
+export const AGY_AUTH_ENV: Readonly<Record<string, string>> = Object.freeze({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' });
+/** The same as shell assignments (turn scripts). */
+export const agyAuthEnvLine = () => Object.entries(AGY_AUTH_ENV).map(([k, v]) => `${k}=${v}`).join(' ');
+/** agy's file sign-in folder under a home (1.5.28: antigravity-oauth-token; 1.5.16: jetski-standalone-oauth-token). */
+export const agyAuthDir = (home: string) => `${home.replace(/[\\/]+$/, '')}/.gemini/antigravity-cli`;
+/** Is this file of agy's sign-in folder a saved sign-in (never csrf or other state)? */
+export const isAgyTokenFile = (name: string) => /oauth-token$/i.test(name) && !/csrf/i.test(name);
+
 /** turn.exit code the turn script writes when agy is missing and can't be installed (agy's own are 0/1/2). */
 export const EXIT_NO_AGY = 87;
 /** agy's --effort values are Kriya's. */
@@ -263,7 +282,7 @@ export function turnScript(o: AgyTurn): string {
       : `agy_b=$(command -v ${bin} 2>/dev/null) || agy_b=${R}/.local/bin/${bin}`,
     o.install && !o.bin.includes('/') ? `[ -x "$agy_b" ] || { echo "[installing the Antigravity CLI ${AGY_VERSION}]" > ${d}/install.log; { ${installLines(`${o.realHome}/.local/bin`)}; } >> ${d}/install.log 2>&1 || { tail -5 ${d}/install.log > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }; }` : '',
     `[ -x "$agy_b" ] || { echo "Antigravity CLI not found: ${o.bin.replace(/["`$\\]/g, '')}" > ${d}/turn.err; ${done(String(EXIT_NO_AGY))}; exit; }`,
-    `AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=${H} "$agy_b" ${args.join(' ')} < ${d}/prompt.jsonl > ${d}/turn.jsonl 2> ${d}/turn.err`,
+    `${agyAuthEnvLine()} HOME=${H} "$agy_b" ${args.join(' ')} < ${d}/prompt.jsonl > ${d}/turn.jsonl 2> ${d}/turn.err`,
     done('$?'),
   ]
     .filter(Boolean)
@@ -302,6 +321,35 @@ function toolSummary(name: string, params: unknown): string {
 }
 
 type Usage = { input_tokens: number; output_tokens: number };
+/** One model call (NAT-AGY1): its prompt as sent (uncached input + cache reads) and what it wrote. */
+export type AgyCall = { input: number; cached: number; output: number };
+
+/**
+ * NAT-AGY1 · The context window of an agy model (by id or label), for Kriya's own auto-compact. agy's stream-json
+ * reports no window, so: Gemini (and agy's orchestrators, and agy's default model, a Gemini one) 1M; Claude via agy
+ * 200k; gpt-oss 128k; other GPT 400k; anything else the smaller 200k (compacting early is safe, late is not).
+ */
+export function agyContextWindow(model: string | null | undefined): number {
+  const m = String(model ?? '').trim().toLowerCase();
+  if (!m || m === 'antigravity default' || /gemini|orchestrator/.test(m)) return 1_000_000;
+  if (/claude/.test(m)) return 200_000;
+  if (/gpt-oss/.test(m)) return 131_072;
+  if (/gpt/.test(m)) return 400_000;
+  return 200_000;
+}
+/** The tokens the conversation holds after a call: its whole prompt plus its answer (the next call's prompt, about). */
+export const agyContextTokens = (c: AgyCall) => c.input + c.cached + c.output;
+/** The context used after the turn's last model call, in % of the model's window (one decimal); null: no call seen. */
+export function agyContextPct(c: AgyCall | null, model: string | null | undefined): number | null {
+  if (!c) return null;
+  const used = agyContextTokens(c);
+  return used > 0 ? Math.min(100, Math.round((used / agyContextWindow(model)) * 1000) / 10) : null;
+}
+const callOf = (u: any): AgyCall | null => {
+  if (!u || typeof u !== 'object') return null;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  return { input: n(u.input_tokens), cached: n(u.cache_read_tokens) + n(u.cached_tokens), output: n(u.output_tokens) };
+};
 
 /** Follows one turn's `--output-format stream-json` events (init, step_update, result). */
 export class AgyParser {
@@ -309,6 +357,12 @@ export class AgyParser {
   lastText = '';
   error: string | null = null;
   usage: Usage | null = null;
+  /**
+   * NAT-AGY1: the turn's last model call. agy puts each call's own usage on its agent_response step (DONE), and the
+   * sum over the turn's calls on the result: the last call's prompt is the conversation's size, the sum is not.
+   */
+  lastCall: AgyCall | null = null;
+  private callSeen = false;
   status: string | null = null;
   finishedReason: string | null = null;
   completed = false;
@@ -331,6 +385,8 @@ export class AgyParser {
       case 'step_update': {
         const s = body ?? {};
         const idx = Number(s.step_index ?? 0);
+        const call = s.state === 'DONE' ? callOf(s.usage) : null;
+        if (call && agyContextTokens(call) > 0) (this.lastCall = call), (this.callSeen = true);
         if (s.step_type === 'agent_response') {
           if (typeof s.text_delta === 'string') this.deltas.set(idx, (this.deltas.get(idx) ?? '') + s.text_delta);
           if (s.state === 'DONE') {
@@ -361,6 +417,8 @@ export class AgyParser {
         if (typeof r.conversation_id === 'string' && r.conversation_id) this.threadId = r.conversation_id;
         if (typeof r.response === 'string' && r.response.trim()) this.lastText = r.response;
         if (r.usage) this.usage = { input_tokens: Number(r.usage.input_tokens) || 0, output_tokens: (Number(r.usage.output_tokens) || 0) + (Number(r.usage.thinking_tokens) || 0) };
+        // A build that reports no per-call usage: the turn's total (more than the context: compacts early, never late).
+        if (!this.callSeen && r.usage) this.lastCall = callOf(r.usage);
         if (this.status !== 'SUCCESS') {
           this.failed = true;
           this.error = String(r.error || `the turn ended ${this.status || 'without a status'}`);
