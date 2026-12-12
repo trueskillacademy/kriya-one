@@ -592,15 +592,20 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
   test('backendCommand: kriya-native.ps1 on Windows (hidden), the bundle launcher on macOS, kriya-native.sh elsewhere', () => {
     const inst = { name: 'assistant', dataDir: '/home/a/Kriya' };
     const node = { bin: '/n/node', env: {} };
-    const [wfile, wargs] = lib.backendCommand('start', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, hasEnvFile: true });
-    assert.equal(wfile, 'powershell.exe');
+    // NAT-WIN2: the full path of Windows PowerShell (from %SystemRoot%), so a PATH without System32 cannot lose it;
+    // the env is passed explicitly so the result does not depend on the machine running the test (a Windows runner
+    // has SystemRoot set, Linux and macOS do not).
+    const winEnv = { SystemRoot: 'C:\\Windows' };
+    const [wfile, wargs] = lib.backendCommand('start', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, hasEnvFile: true, env: winEnv });
+    assert.equal(wfile, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    assert.equal(lib.backendCommand('start', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, hasEnvFile: true, env: {} })[0], 'powershell.exe', 'no SystemRoot: plain powershell.exe');
     assert.ok(wargs.includes('-WindowStyle') && wargs[wargs.indexOf('-WindowStyle') + 1] === 'Hidden');
     assert.equal(wargs[wargs.indexOf('-File') + 1], 'C:\\K\\One\\app\\deploy\\one\\kriya-native.ps1');
     assert.equal(wargs[wargs.indexOf('-File') + 2], 'start');
     assert.equal(wargs[wargs.indexOf('-AppRoot') + 1], 'C:\\K\\One\\app');
-    const [, wfirst] = lib.backendCommand('start', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, hasEnvFile: false });
+    const [, wfirst] = lib.backendCommand('start', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, hasEnvFile: false, env: winEnv });
     assert.deepEqual(wfirst.slice(wfirst.indexOf('-File') + 2, wfirst.indexOf('-File') + 4), ['install', '-NoAutoStart']);
-    const [, wstop] = lib.backendCommand('stop', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node });
+    const [, wstop] = lib.backendCommand('stop', { platform: 'win32', appRoot: 'C:\\K\\One\\app', inst, port: null, node, env: winEnv });
     assert.equal(wstop[wstop.indexOf('-File') + 2], 'stop');
 
     const [mfile, margs, menv] = lib.backendCommand('start', { platform: 'darwin', appRoot: '/A/kriya', launcher: '/A/kriya-launcher', inst, port: null, node });
