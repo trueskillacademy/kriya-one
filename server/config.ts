@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,6 +123,41 @@ const pkgVersion = () => {
   }
 };
 
+// NAT-UPG2: who this backend is, on /healthz, so the desktop shell can tell a backend left running from an app that
+// was replaced (an upgrade while it ran) from the app the shell would start itself (desktop/lib.mjs upgradeReasons).
+/** The packager's build id (`<version>+<commit>.<UTC time>`, in the app folder's BUILD_ID), or null. */
+export function readBuildId(root: string): string | null {
+  try {
+    const s = fs.readFileSync(path.join(root, 'BUILD_ID'), 'utf8').trim();
+    return /^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/.test(s) ? s : null;
+  } catch {
+    return null;
+  }
+}
+/** A short hash of the app folder's real path (the open /healthz never shows the path, a user name in it). */
+export function appRootId(root: string, platform: NodeJS.Platform = process.platform): string {
+  let p = path.resolve(root);
+  try {
+    p = fs.realpathSync.native(root);
+  } catch {}
+  if (platform === 'win32') p = p.toLowerCase();
+  return crypto.createHash('sha256').update(p).digest('hex').slice(0, 16);
+}
+/** The app folder's identity (device and inode): a drag-in replace puts a new folder at the same path. */
+export function appRootStamp(root: string): string | null {
+  try {
+    const s = fs.statSync(root, { bigint: true });
+    return `${s.dev}:${s.ino}`;
+  } catch {
+    return null;
+  }
+}
+const BOOT_APP_STAMP = appRootStamp(REPO);
+/** Was the app folder this server runs from replaced or removed since it started? */
+export function appRootStale(root: string = REPO, boot: string | null = BOOT_APP_STAMP): boolean {
+  return !!boot && appRootStamp(root) !== boot;
+}
+
 /**
  * Kriya One's engine (server/one.ts, Settings → Engine): the harness the user chose, kept in $UPA_HOME/.one/one.json
  * (the server's own file: a planted one is ignored). Read here, before anything reads the config, because the master
@@ -167,6 +203,8 @@ export const config = {
   runtime: RUNTIME_PATHS.runtime,
   appRoot: APP_ROOT,
   version: process.env.UPA_VERSION || pkgVersion(),
+  build: process.env.UPA_BUILD_ID || readBuildId(REPO),
+  appId: appRootId(REPO),
   host: process.env.UPA_HOST ?? '127.0.0.1',
   port: Number(process.env.UPA_PORT ?? 7800),
   // The canvas origin (canvasorigin.ts): canvas pages and tool apps on a port of their own, UPA_CANVAS_PORT (default the

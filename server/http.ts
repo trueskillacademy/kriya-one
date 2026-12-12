@@ -24,7 +24,7 @@ import * as publish from './publish.ts';
 import * as canvasOrigin from './canvasorigin.ts';
 import { setSelfLoad } from './canvascheck.ts';
 import { canvasCsp } from './csp.ts';
-import { config, paths, REPO } from './config.ts';
+import { appRootStale, config, paths, REPO } from './config.ts';
 import { localWork } from './localwork.ts';
 import { refreshVocab, vocabTerms } from './vocab.ts';
 import { deskConnected, deskResult, DeskError, touchDesk } from './desk.ts';
@@ -475,7 +475,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse, side: 
   // high (Docker must not flap); `degraded` says so.
   if (p === '/healthz') {
     const l = lag.view();
-    return json(res, 200, { ok: true, runtime: config.runtime, agent: config.agentId || null, version: config.version, master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
+    // NAT-UPG2: build, app (folder id) and appStale tell the desktop shell whether this is the app it would start.
+    return json(res, 200, { ok: true, runtime: config.runtime, agent: config.agentId || null, version: config.version, build: config.build, app: config.appId, appStale: appRootStale(), master: await cachedMaster(), lag: l, degraded: l.degraded, jobs: jobs.view(), stateWrite: store.writeStatus() });
   }
 
   // The android-device live view's phone video and input (phonelink.ts): its ticket, no cookie.

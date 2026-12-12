@@ -324,6 +324,13 @@ write_launcher() {
 # to install/start Kriya (launchd LaunchAgent) and reads the "running at" line; run by hand, it also opens a window.
 set -eu
 
+# NAT-UPG2: `--restart` (the desktop shell found the backend running another build: an app replaced while it ran)
+# restarts it from this bundle: the plist is synced first, then launchctl kickstart -k.
+RESTART=0
+case "${1:-}" in
+  --restart) RESTART=1 ;;
+esac
+
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 APP_ROOT=$(CDPATH='' cd -- "$SELF_DIR/kriya" && pwd -P)
 BUNDLED_NODE_BIN="$SELF_DIR/node/bin"
@@ -438,10 +445,34 @@ sync_launch_agent_plist() {
         _dom="gui/$(id -u)"
         launchctl bootout "$_dom/in.getkriya.one.$NAME" >/dev/null 2>&1 || true
         launchctl bootstrap "$_dom" "$_plist" >/dev/null 2>&1 || true
+        PLIST_RELOADED=1
       fi
     else
       rm -f "$_tmp_plist"
     fi
+  fi
+}
+
+# NAT-UPG2: restart the backend from this bundle. A plist that sync_launch_agent_plist just reloaded (bootout +
+# bootstrap) already runs it; else launchctl kickstart -k the LaunchAgent; else (no launchd job) kriya-native.sh.
+PLIST_RELOADED=0
+restart_backend() {
+  _dom="gui/$(id -u)"
+  _lbl="in.getkriya.one.$NAME"
+  if command -v launchctl >/dev/null 2>&1 && launchctl print "$_dom/$_lbl" >/dev/null 2>&1; then
+    if [ "$PLIST_RELOADED" = 1 ]; then
+      printf 'Kriya One: %s reloaded from %s: NAT-UPG2\n' "$_lbl" "$APP_ROOT" >&2
+      return 0
+    fi
+    printf 'Kriya One: restarting %s (launchctl kickstart -k): NAT-UPG2\n' "$_lbl" >&2
+    launchctl kickstart -k "$_dom/$_lbl"
+    return
+  fi
+  printf 'Kriya One: restarting Kriya from %s (kriya-native.sh restart): NAT-UPG2\n' "$APP_ROOT" >&2
+  if [ -f "$ENVFILE" ]; then
+    sh "$APP_ROOT/deploy/one/kriya-native.sh" restart --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --app-root "$APP_ROOT"
+  else
+    sh "$APP_ROOT/deploy/one/kriya-native.sh" install --name "$NAME" --port "$PORT" --bind "$BIND" --data "$KDIR" --app-root "$APP_ROOT"
   fi
 }
 
@@ -513,7 +544,12 @@ open_ui() {
 
 sync_launch_agent_plist
 
-if ! healthy; then
+if [ "$RESTART" = 1 ]; then
+  if ! restart_backend; then
+    alert "Kriya One could not restart Kriya on $URL. Check logs in $INSTDIR/logs/server.log"
+    exit 1
+  fi
+elif ! healthy; then
   _cmd=install
   if [ -f "$ENVFILE" ] && { [ -z "$SAVED_APP_ROOT" ] || [ "$SAVED_APP_ROOT" = "$APP_ROOT" ]; }; then
     _cmd=start
@@ -536,6 +572,22 @@ else
 fi
 EOF
   chmod 0755 "$launcher_path"
+}
+
+# NAT-UPG2: Resources/kriya/BUILD_ID = <version>+<commit>[.dirty].<UTC time> (KRIYA_BUILD_ID to set it): /healthz
+# reports it, and the desktop shell restarts a backend whose build is not its bundle's.
+write_build_id() {
+  local _id="${KRIYA_BUILD_ID:-}"
+  if [ -z "$_id" ]; then
+    local _sha
+    _sha=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || true)
+    [ -n "$_sha" ] || _sha=nogit
+    if [ "$_sha" != nogit ] && [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null | head -n 1)" ]; then
+      _sha="$_sha.dirty"
+    fi
+    _id="${VERSION}+${_sha}.$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+  printf '%s\n' "$_id" >"$1"
 }
 
 # --no-electron test builds: Contents/MacOS/KriyaOne hands over to kriya-launcher (browser window, no desktop shell).
@@ -572,7 +624,8 @@ verify_bundle() {
     "$app_dir/Contents/Resources/kriya/scripts/native-start.mjs" \
     "$app_dir/Contents/Resources/kriya/deploy/one/kriya-native.sh" \
     "$app_dir/Contents/Resources/kriya/package.json" \
-    "$app_dir/Contents/Resources/kriya/VERSION"; do
+    "$app_dir/Contents/Resources/kriya/VERSION" \
+    "$app_dir/Contents/Resources/kriya/BUILD_ID"; do
     [ -e "$_req" ] || die "verification failed: missing $_req"
   done
   [ -x "$app_dir/Contents/MacOS/KriyaOne" ] || die "verification failed: Contents/MacOS/KriyaOne is not executable"
@@ -684,6 +737,7 @@ main() {
     [ -f "$REPO/$_f" ] || continue
     cp "$REPO/$_f" "$app_root/$_f"
   done
+  write_build_id "$app_root/BUILD_ID"
   cp "$REPO/scripts/native-start.mjs" "$app_root/scripts/native-start.mjs"
   # NAT-QA1 3-OS E2E harness (dev diagnostics; the Windows setup ships all of scripts/ too).
   cp "$REPO/scripts/native-e2e-harness.mjs" "$app_root/scripts/native-e2e-harness.mjs"

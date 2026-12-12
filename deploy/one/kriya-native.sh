@@ -778,6 +778,26 @@ cmd_stop() {
   [ "${1:-}" = --keep-sessions ] || stop_tmux_servers
 }
 
+# NAT-UPG2: restart from the app folder given (--app-root: the desktop shell's own app, after an upgrade). When
+# kriya-one.env still names another app folder (an upgrade into a new one, e.g. ~/Kriya/app/<version>), the instance
+# is installed again from this one first (kriya-one.env, the systemd unit or the plist, as install.sh's upgrade does),
+# so the restart never brings the old build back.
+real_dir() { (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+cmd_restart() {
+  _saved=""
+  if [ -f "$ENVFILE" ]; then
+    _saved=$(env_unquote "$(sed -n 's/^KRIYA_APP_ROOT=//p' "$ENVFILE" | head -n 1)")
+  fi
+  cmd_stop --keep-sessions
+  if [ -n "$APP_ROOT_SET" ] && [ -n "$_saved" ] && [ "$(real_dir "$_saved")" != "$(real_dir "$APP_ROOT")" ]; then
+    note "NAT-UPG2: kriya-one.env ran $_saved; now $APP_ROOT: installing the instance from it"
+    NO_OPEN=1
+    cmd_install
+  else
+    cmd_start
+  fi
+}
+
 cmd_status() {
   load_native_env || true
   note "Instance: $NAME (runtime: native)"
@@ -1053,7 +1073,7 @@ main() {
     start) cmd_start ;;
     open) cmd_open ;;
     stop) cmd_stop ;;
-    restart) cmd_stop --keep-sessions; cmd_start ;;
+    restart) cmd_restart ;;
     status) cmd_status ;;
     logs) cmd_logs ;;
     uninstall) cmd_uninstall ;;

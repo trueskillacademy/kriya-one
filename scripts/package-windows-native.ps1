@@ -124,6 +124,17 @@ foreach ($f in $appFiles) {
     Copy-Item -LiteralPath $src -Destination (Join-Path $StageApp $f) -Force
   }
 }
+# NAT-UPG2: app\BUILD_ID = <version>+<commit>[.dirty].<UTC time> (KRIYA_BUILD_ID to set it): /healthz reports it, and
+# KriyaOne.exe restarts a backend whose build is not its own app's (kriya-native.ps1 restart).
+$buildId = "$env:KRIYA_BUILD_ID"
+if (-not $buildId) {
+  $sha = ''
+  if (Get-Command git -ErrorAction SilentlyContinue) { $sha = "$(& git -C $RepoRoot rev-parse --short=12 HEAD 2>$null)".Trim() }
+  if (-not $sha) { $sha = 'nogit' }
+  elseif ("$(& git -C $RepoRoot status --porcelain --untracked-files=no 2>$null)".Trim()) { $sha = "$sha.dirty" }
+  $buildId = "$Version+$sha.$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ'))"
+}
+[IO.File]::WriteAllText((Join-Path $StageApp 'BUILD_ID'), "$buildId`n", [Text.UTF8Encoding]::new($false))
 
 # Install production-only node_modules into staged app (fast, clean, zero devDependencies)
 Write-Host "+ Installing production node_modules into staged app..."
