@@ -181,12 +181,12 @@ describe('NAT-WIN2 shell: shell.log, signs of life, the command it runs', () => 
   test('backendSigns: live pids from kriya-supervisor.pid / kriya-native.pid (CRLF, as the .ps1 writes them), log sizes', () => {
     const inst = path.join(tmpRoot, 'signs');
     fs.mkdirSync(path.join(inst, 'logs'), { recursive: true });
-    assert.deepEqual(lib.backendSigns(inst), { supervisor: false, server: false, logBytes: 0 });
+    assert.deepEqual(lib.backendSigns(inst), { supervisor: false, server: false, serverAgeMs: 0, logBytes: 0 });
     fs.writeFileSync(path.join(inst, 'kriya-supervisor.pid'), `${process.pid}\r\n`);
     fs.writeFileSync(path.join(inst, 'kriya-native.pid'), '2147483646\r\n');
     fs.writeFileSync(path.join(inst, 'logs', 'server.log'), 'abc');
     fs.writeFileSync(path.join(inst, 'logs', 'server.err.log'), 'kriya: optional tmux not found\n');
-    assert.deepEqual(lib.backendSigns(inst), { supervisor: true, server: false, logBytes: 3 + 31 });
+    assert.deepEqual(lib.backendSigns(inst), { supervisor: true, server: false, serverAgeMs: 0, logBytes: 3 + 31 });
     assert.equal(lib.pidAlive(0), false);
     assert.equal(lib.pidAlive(process.pid), true);
   });

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -35,6 +36,17 @@ export class OnnxVoiceBackend implements VoiceBackend {
   private lastEp = 'cpu';
   private lastRamProfile: 'low' | 'std' | 'high' = 'std';
   private stderrTail = '';
+  /** NAT-VOX1: how the last daemon ended (who stopped it, its code), for an error that would else say only "fetch failed". */
+  private lastExit: { code: number | null; signal: string | null; by: 'kriya' | 'itself'; why?: string; stderr: string; at: number } | null = null;
+  private stopWhy = '';
+
+  /** How the last voice daemon ended, in a few words ('' when none did). */
+  exitNote(): string {
+    const x = this.lastExit;
+    if (!x) return '';
+    const how = x.by === 'kriya' ? `Kriya stopped it${x.why ? ` (${x.why})` : ''}` : `it exited by itself (code ${x.code ?? '-'}${x.signal ? `, ${x.signal}` : ''})`;
+    return `${how}${x.by === 'itself' && x.stderr ? `: ${x.stderr.trim().split(/\r?\n/).slice(-2).join(' | ').slice(0, 300)}` : ''}`;
+  }
 
   isInstalled(engineRoot = voiceEngineRoot()): boolean {
     if (process.env.KRIYA_VOICE_MOCK === '1') return true;
@@ -98,7 +110,11 @@ export class OnnxVoiceBackend implements VoiceBackend {
     child.stderr?.on('data', (d) => {
       this.stderrTail = (this.stderrTail + d.toString()).slice(-2000);
     });
-    child.on('exit', () => {
+    child.on('exit', (code, signal) => {
+      const by = this.stopWhy ? 'kriya' : 'itself';
+      this.lastExit = { code, signal, by, ...(this.stopWhy ? { why: this.stopWhy } : {}), stderr: this.stderrTail, at: Date.now() };
+      this.stopWhy = '';
+      if (by === 'itself' && this.baseUrl) console.error(`voicehost: the ONNX voice daemon (pid ${child.pid}) ${this.exitNote()}`);
       if (this.proc === child) {
         this.proc = null;
         this.baseUrl = '';
@@ -278,15 +294,43 @@ export class OnnxVoiceBackend implements VoiceBackend {
     };
   }
 
-  async warmup(opts: { asr?: string; tts?: string }): Promise<{ ok: boolean; loaded: string[]; rssMb: number }> {
-    const r = await fetch(`${this.baseUrl}/v1/warmup`, {
-      method: 'POST',
-      headers: this.headers({ 'content-type': 'application/json' }),
-      body: JSON.stringify(opts),
-      signal: AbortSignal.timeout(180_000),
+  /**
+   * Load (and first download) models. NAT-VOX1: no fixed time limit, since a slow PC on a slow link downloads a 300 MB
+   * model for many minutes. It goes over node:http, not fetch: undici's 300 s headers timeout would end it with a bare
+   * "fetch failed". The caller ends it with `ctl.signal` (VoiceHost.autoSetup does when the download stops moving).
+   */
+  async warmup(want: { asr?: string; tts?: string }, ctl: { signal?: AbortSignal } = {}): Promise<{ ok: boolean; loaded: string[]; rssMb: number }> {
+    const signal = ctl.signal;
+    const what = [want.asr, want.tts].filter(Boolean).join(' & ') || 'models';
+    if (!this.baseUrl) throw new Error(`the voice engine is not running, so ${what} could not load${this.exitNote() ? ` (${this.exitNote()})` : ''}`);
+    const body = JSON.stringify(want);
+    const u = new URL(`${this.baseUrl}/v1/warmup`);
+    const res = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = http.request(
+        { host: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers: this.headers({ 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) }), signal },
+        (r) => {
+          let text = '';
+          r.setEncoding('utf8');
+          r.on('data', (c) => (text += c));
+          r.on('end', () => resolve({ status: r.statusCode ?? 0, text }));
+          r.on('error', reject);
+        },
+      );
+      req.on('error', (e) => {
+        if (signal?.aborted) return reject(signal.reason instanceof Error ? signal.reason : e);
+        // The daemon went away under the call: say why, never only "socket hang up" / "fetch failed".
+        setTimeout(() => reject(new Error(`the voice engine stopped while preparing ${what}${this.exitNote() ? `: ${this.exitNote()}` : ''} (${(e as Error).message})`)), 300).unref();
+      });
+      req.end(body);
     });
-    if (!r.ok) throw new Error(`voicedaemon /v1/warmup HTTP ${r.status}`);
-    const j = (await r.json()) as { ok?: boolean; loaded?: string[]; rssMb?: number };
+    let j: { ok?: boolean; loaded?: string[]; rssMb?: number; error?: string; url?: string; file?: string; code?: string; retryable?: boolean } = {};
+    try {
+      j = JSON.parse(res.text);
+    } catch {}
+    if (res.status < 200 || res.status >= 300) {
+      const more = { status: res.status, ...(j.url ? { url: j.url } : {}), ...(j.file ? { file: j.file } : {}), ...(j.code ? { code: j.code } : {}), ...(typeof j.retryable === 'boolean' ? { retryable: j.retryable } : {}) };
+      throw Object.assign(new Error(j.error ? `${what}: ${j.error}` : `voicedaemon /v1/warmup HTTP ${res.status}`), more);
+    }
     return { ok: j.ok !== false, loaded: j.loaded ?? [], rssMb: j.rssMb ?? 0 };
   }
 
@@ -303,8 +347,9 @@ export class OnnxVoiceBackend implements VoiceBackend {
     return { ok: j.ok !== false, unloaded: j.unloaded ?? [], rssMb: j.rssMb ?? 0 };
   }
 
-  async stop(): Promise<void> {
+  async stop(why = ''): Promise<void> {
     const child = this.proc;
+    if (child && child.exitCode === null) this.stopWhy = why || 'stopped';
     this.baseUrl = '';
     if (!child || child.exitCode !== null) {
       this.proc = null;
@@ -333,6 +378,7 @@ export class OnnxVoiceBackend implements VoiceBackend {
 
   stopSync(): void {
     const child = this.proc;
+    if (child && child.exitCode === null) this.stopWhy = 'server exit';
     this.proc = null;
     this.baseUrl = '';
     if (!child || child.exitCode !== null) return;

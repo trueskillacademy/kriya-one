@@ -595,7 +595,7 @@ export function pidAlive(pid) {
 }
 
 /** Signs that a start is under way in <instDir>: live supervisor / server pids (pid files) and the logs' sizes. */
-export function backendSigns(instDir, { isAlive = pidAlive } = {}) {
+export function backendSigns(instDir, { isAlive = pidAlive, now = Date.now } = {}) {
   const pidOf = (f) => {
     try {
       const n = Number.parseInt(fs.readFileSync(path.join(instDir, f), 'utf8').trim(), 10);
@@ -613,7 +613,89 @@ export function backendSigns(instDir, { isAlive = pidAlive } = {}) {
   };
   const sup = pidOf('kriya-supervisor.pid');
   const srv = pidOf('kriya-native.pid');
-  return { supervisor: !!sup && isAlive(sup), server: !!srv && isAlive(srv), logBytes: size('server.log') + size('server.err.log') };
+  // NAT-VOX1: how long the server process has been up (its pid file is written when the supervisor starts it).
+  let serverAgeMs = 0;
+  try {
+    serverAgeMs = Math.max(0, now() - fs.statSync(path.join(instDir, 'kriya-native.pid')).mtimeMs);
+  } catch {}
+  const server = !!srv && isAlive(srv);
+  return { supervisor: !!sup && isAlive(sup), server, serverAgeMs: server ? serverAgeMs : 0, logBytes: size('server.log') + size('server.err.log') };
+}
+
+// ---------------------------------------------------------------- NAT-VOX1: a backend that runs but does not answer
+// oldwindows: the server process stayed alive for 43 minutes while the app could not use it, and closing and opening
+// the app did not help (it saw a live server and waited); only Settings → Restart server did. The shell now tells "still
+// starting" (a young process, or one whose logs grow) from "running but not answering" (a process up for a while, no
+// /healthz for `unresponsiveMs`) and restarts the latter itself, the way Restart server does (kriya-native.ps1 restart).
+
+/**
+ * unresponsiveMs: no /healthz this long; minAgeMs: a server younger than this is still starting (oldwindows' first start
+ * answered after 150 s, NAT-WIN2); checkMs: /healthz timeout.
+ */
+export const WATCH_LIMITS = Object.freeze({ unresponsiveMs: 90_000, minAgeMs: 5 * 60_000, intervalMs: 10_000, checkMs: 5_000, maxRestarts: 2, windowMs: 30 * 60_000 });
+
+/** /healthz with a longer timeout for the watchdog (a slow PC's healthz can take seconds under load). */
+export async function answering(base, { fetchImpl = globalThis.fetch, timeoutMs = WATCH_LIMITS.checkMs } = {}) {
+  try {
+    const r = await fetchImpl(new URL('healthz', base), { signal: AbortSignal.timeout(timeoutMs) });
+    return r.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Is this a backend that runs but does not answer? `silentMs`: how long /healthz has not answered; `signs`:
+ * backendSigns(). Only a server process that has run at least minAgeMs counts (a young one is still starting).
+ */
+export function isUnresponsive({ silentMs, signs = {} }, limits = WATCH_LIMITS) {
+  return !!signs.server && (signs.serverAgeMs ?? 0) >= limits.minAgeMs && silentMs >= limits.unresponsiveMs;
+}
+
+/**
+ * The watchdog while the app shows its local backend: every intervalMs, /healthz; when isUnresponsive, `restart()`
+ * (at most maxRestarts in windowMs, so a backend that hangs again at once does not restart in a loop: then `onGiveUp`).
+ * A backend that is down (no process) is left to the supervisor, which restarts a crash itself.
+ */
+export function backendWatch({ check, signs, restart, log = () => {}, onGiveUp = () => {}, now = Date.now, limits = WATCH_LIMITS }) {
+  let lastOk = now();
+  let busy = false;
+  const restarts = [];
+  return {
+    /** One look; resolves to 'ok' | 'waiting' | 'restarted' | 'gave-up' | 'busy'. */
+    async tick() {
+      if (busy) return 'busy';
+      busy = true;
+      try {
+        if (await check()) {
+          lastOk = now();
+          return 'ok';
+        }
+        const sg = signs() || {};
+        const silentMs = now() - lastOk;
+        if (!isUnresponsive({ silentMs, signs: sg }, limits)) return 'waiting';
+        const t = now();
+        while (restarts.length && t - restarts[0] > limits.windowMs) restarts.shift();
+        if (restarts.length >= limits.maxRestarts) {
+          log(`watchdog: the backend is still not answering after ${restarts.length} restarts; not restarting again`);
+          onGiveUp();
+          lastOk = t; // ask again only after another unresponsiveMs
+          return 'gave-up';
+        }
+        restarts.push(t);
+        log(`watchdog: the backend (up ${Math.round((sg.serverAgeMs ?? 0) / 1000)} s) has not answered /healthz for ${Math.round(silentMs / 1000)} s: restarting it`);
+        await restart();
+        lastOk = now();
+        return 'restarted';
+      } finally {
+        busy = false;
+      }
+    },
+    /** Something else just showed the backend is fine (a page load, a restart done). */
+    seen() {
+      lastOk = now();
+    },
+  };
 }
 
 /** The splash's status and detail lines `elapsedMs` into a start. */
@@ -668,6 +750,10 @@ export async function waitForBackend({
     const out = String(st.out || '');
     if (!st.running && st.code !== undefined && st.code !== null && st.code !== 0 && !sg.supervisor && !sg.server) return { ok: false, reason: 'start-failed', code: st.code, out };
     if (!alive && t - lastAlive >= limits.deadMs) return { ok: false, reason: 'nothing-running', code: st.code, out };
+    // NAT-VOX1: the start found Kriya "already running" (it ended), the server has run for a while, and it does not
+    // answer: no amount of waiting helps (oldwindows: reopening the app did nothing). The caller restarts it.
+    const quiet = { ...WATCH_LIMITS, ...(limits.unresponsiveMs ? { unresponsiveMs: limits.unresponsiveMs } : {}) };
+    if (!st.running && t - lastChange >= quiet.unresponsiveMs && isUnresponsive({ silentMs: t - t0, signs: sg }, quiet)) return { ok: false, reason: 'unresponsive', code: st.code, out };
     if (t - lastChange >= limits.stallMs) return { ok: false, reason: 'stalled', code: st.code, out };
     if (t - t0 >= limits.capMs) return { ok: false, reason: 'timeout', code: st.code, out };
     onProgress(t - t0, { start: st, signs: sg });
@@ -683,6 +769,7 @@ export function startFailureDetail(res, { base, logsDir, sep = path.sep } = {}, 
     'nothing-running': 'The start ended, but no Kriya process is running.',
     stalled: `Kriya made no progress for ${Math.round(limits.stallMs / 60_000)} minutes.`,
     timeout: `Kriya was still not answering after ${Math.round(limits.capMs / 60_000)} minutes.`,
+    unresponsive: 'Kriya is running but not answering, and restarting it did not help.',
   }[res?.reason] || '';
   const logs = `${logsDir}${sep}shell.log and ${logsDir}${sep}server.log`;
   return [why, tail, `Nothing answered on ${base}. Logs: ${logs}`].filter(Boolean).join('\n\n');

@@ -206,9 +206,43 @@ async function ensureBackend(seq, { action = 'start' } = {}) {
     log: slog,
   });
   if (res.ok) return true;
+  // NAT-VOX1: Kriya runs but does not answer (oldwindows: reopening the app did nothing; only Restart server helped):
+  // restart it the way Restart server does, once, instead of waiting on it.
+  if (res.reason === 'unresponsive' && action === 'start' && seq === bootSeq && activeMode === 'local') {
+    slog('backend: running but not answering /healthz: restarting it (kriya-native restart)');
+    setSplash('Kriya is not answering. Restarting it…');
+    return ensureBackend(seq, { action: 'restart' });
+  }
   if (res.reason !== 'stopped') slog(`start failed: ${res.reason}${res.code !== undefined ? ` (start command code ${res.code})` : ''}`);
   lastFailure = res;
   return false;
+}
+
+// NAT-VOX1: while the app shows its local backend, a backend that stops answering (its process alive) is restarted
+// by the shell itself, never left as a page that cannot reach it.
+let watchTimer = null;
+const watch = lib.backendWatch({
+  check: () => lib.answering(ports.base),
+  signs: () => lib.backendSigns(inst.instDir),
+  restart: async () => {
+    if (activeMode !== 'local' || busy) return;
+    await restartBackend({ why: 'Kriya stopped answering. Restarting it…' });
+  },
+  onGiveUp: () => setSplash('Kriya is still not answering after a restart.', `Logs: ${logsDir}`),
+  log: slog,
+});
+function startWatch() {
+  watch.seen();
+  if (watchTimer) return;
+  watchTimer = setInterval(() => {
+    if (activeMode !== 'local' || busy) return watch.seen();
+    void watch.tick();
+  }, lib.WATCH_LIMITS.intervalMs);
+  watchTimer.unref?.();
+}
+function stopWatch() {
+  if (watchTimer) clearInterval(watchTimer);
+  watchTimer = null;
 }
 
 function setSplash(text, detail = '') {
@@ -218,6 +252,7 @@ function setSplash(text, detail = '') {
 
 async function openModePicker({ switching = false } = {}) {
   bootSeq++;
+  stopWatch();
   activeMode = 'picker';
   activeTarget = { mode: 'picker' };
   activeServer = null;
@@ -247,6 +282,7 @@ async function bootLocal() {
     if (await ensureBackend(seq)) {
       if (seq !== bootSeq) return;
       await mainWindow?.loadURL(ports.base).catch(() => {});
+      startWatch();
       return;
     }
     if (seq !== bootSeq) return;
@@ -279,6 +315,7 @@ async function bootRemote(server) {
   const target = lib.remoteTarget(server?.url);
   if (!target) return openModePicker({ switching: true });
   const seq = ++bootSeq;
+  stopWatch();
   activeMode = 'remote';
   activeTarget = target;
   activeServer = { ...server, url: target.origin };
@@ -332,13 +369,13 @@ async function boot() {
   return openModePicker({ switching: false });
 }
 
-async function restartBackend() {
+async function restartBackend({ why = '' } = {}) {
   if (activeMode !== 'local') return { ok: false, error: 'not in local mode' };
   if (busy) return { ok: false, busy: true };
   busy = true;
   try {
     showMain();
-    await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Restarting Kriya…' } });
+    await mainWindow?.loadFile(SPLASH_FILE, { query: { status: why || 'Restarting Kriya…' } });
     const seq = bootSeq;
     const ok = await ensureBackend(seq, { action: 'restart' });
     if (ok) await mainWindow?.loadURL(ports.base).catch(() => {});
@@ -346,6 +383,7 @@ async function restartBackend() {
     return { ok };
   } finally {
     busy = false;
+    watch.seen();
   }
 }
 

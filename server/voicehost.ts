@@ -98,9 +98,11 @@ export interface VoiceBackend {
   voices(model?: string): Promise<{ voices: Array<{ id: string; label: string }>; default: string | null }>;
   transcribe(req: VoiceTranscribeRequest): Promise<VoiceTranscribeResult>;
   tts(req: VoiceTtsRequest): Promise<VoiceTtsResult>;
-  warmup(opts: { asr?: string; tts?: string }): Promise<{ ok: boolean; loaded: string[]; rssMb: number }>;
+  /** `ctl.signal` ends a long load (a slow download) early; a backend may ignore it. */
+  warmup(opts: { asr?: string; tts?: string }, ctl?: { signal?: AbortSignal }): Promise<{ ok: boolean; loaded: string[]; rssMb: number }>;
   unload(): Promise<{ ok: boolean; unloaded: string[]; rssMb: number }>;
-  stop(): Promise<void>;
+  /** `why` (e.g. "idle 2 min") is what a later error says about the stop. */
+  stop(why?: string): Promise<void>;
   stopSync(): void;
 }
 
@@ -557,8 +559,48 @@ export interface NativeVoiceAutoSetupStatus {
   engineLabel?: string;
   models?: { asr: string; tts: string };
   selfTest?: VoiceSelfTestResult;
+  /** NAT-VOX1: what failed exactly (the step, the model, the URL and file, the HTTP status, the error code). */
+  error?: VoiceSetupError;
+  /** How many runs ended in an error (a network error is tried again at the next start, up to AUTO_SETUP_MAX_TRIES). */
+  tries?: number;
   startedAt?: string;
   finishedAt?: string;
+}
+
+export interface VoiceSetupError {
+  stage: 'engine' | 'models' | 'test';
+  message: string;
+  model?: string;
+  url?: string;
+  file?: string;
+  status?: number;
+  code?: string;
+  /** A network error, a 5xx, a stall or a stopped engine: worth trying again later. */
+  retryable: boolean;
+}
+
+/** NAT-VOX1: a failed voice setup that is worth another try is run again at the next server start, this many runs in all. */
+export const AUTO_SETUP_MAX_TRIES = 3;
+const RETRYABLE_RE = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|UND_ERR|socket hang up|other side closed|timed? ?out|aborted|no data for|broke off|stopped while|HTTP (408|429|5\d\d)|got \d+ bytes/i;
+
+/** The exact error of a failed setup step, from the error a backend or the model mirror threw. */
+export function setupError(stage: VoiceSetupError['stage'], err: unknown, model?: string): VoiceSetupError {
+  const e = err as Error & { status?: number; url?: string; file?: string; code?: string; retryable?: boolean; cause?: { code?: string } };
+  const message = e?.message || String(err);
+  const url = e?.url || message.match(/\((https?:\/\/[^)\s]+)\)/)?.[1];
+  const status = typeof e?.status === 'number' ? e.status : Number(message.match(/HTTP (\d{3})/)?.[1]) || undefined;
+  const code = e?.code || e?.cause?.code;
+  const file = e?.file || (url ? decodeURIComponent(url.split('/resolve/')[1]?.split('/').slice(1).join('/') ?? '') || undefined : undefined);
+  return {
+    stage,
+    message,
+    ...(model ? { model } : {}),
+    ...(url ? { url } : {}),
+    ...(file ? { file } : {}),
+    ...(status ? { status } : {}),
+    ...(code ? { code } : {}),
+    retryable: typeof e?.retryable === 'boolean' ? e.retryable : RETRYABLE_RE.test(`${message} ${code ?? ''}`),
+  };
 }
 
 export interface AutoSetupNativeVoiceOptions {
@@ -605,6 +647,8 @@ export class VoiceHost {
   private activeDownload: ModelDownloadProgress | null = null;
   private autoSetupPromise: Promise<NativeVoiceAutoSetupStatus> | null = null;
   private autoSetupStateFile: string | null = null;
+  /** NAT-VOX1: autoSetup ran (or looked at its saved state) in this process: a saved error is tried again only once per start. */
+  private autoSetupLooked = false;
 
   constructor(opts: VoiceHostOptions = {}) {
     this.opts = opts;
@@ -714,9 +758,12 @@ export class VoiceHost {
     }, softMs);
     this.softTimer.unref();
 
-    this.hardTimer = setTimeout(() => {
+    this.hardTimer = setTimeout(async () => {
       if (this.activeRequests > 0 || !backend.isRunning()) return;
-      void backend.stop().catch(() => {});
+      // NAT-VOX1: a daemon still downloading a model is not idle (it was stopped mid-file on oldwindows).
+      if (await this.probeDaemonDownloading(backend)) return this.armIdleTimers(backend);
+      if (this.activeRequests > 0 || !backend.isRunning()) return;
+      void backend.stop(`no voice use for ${Math.round(hardMs / 1000)} s`).catch(() => {});
     }, hardMs);
     this.hardTimer.unref();
   }
@@ -1081,6 +1128,8 @@ export class VoiceHost {
         ...(typeof raw.engineLabel === 'string' ? { engineLabel: raw.engineLabel } : {}),
         ...(raw.models && typeof raw.models.asr === 'string' && typeof raw.models.tts === 'string' ? { models: { asr: raw.models.asr, tts: raw.models.tts } } : {}),
         ...(raw.selfTest && typeof raw.selfTest === 'object' && typeof raw.selfTest.ok === 'boolean' ? { selfTest: raw.selfTest } : {}),
+        ...(raw.error && typeof raw.error === 'object' && typeof raw.error.message === 'string' ? { error: raw.error } : {}),
+        ...(Number.isInteger(raw.tries) && (raw.tries as number) > 0 ? { tries: raw.tries } : {}),
         ...(typeof raw.startedAt === 'string' ? { startedAt: raw.startedAt } : {}),
         ...(typeof raw.finishedAt === 'string' ? { finishedAt: raw.finishedAt } : {}),
       };
@@ -1244,8 +1293,19 @@ export class VoiceHost {
     const stateFile = opts.stateFile ?? this.autoSetupStateFile ?? path.join(paths.home, '.one', 'voice-autosetup.json');
     this.autoSetupStateFile = stateFile;
 
-    if (!opts.force) {
-      const saved = this.readPersistedAutoSetup(stateFile);
+    const firstLook = !this.autoSetupLooked;
+    this.autoSetupLooked = true;
+    const savedBefore = this.readPersistedAutoSetup(stateFile);
+    // NAT-VOX1: a setup that failed on a network error (oldwindows: "fetch failed") is tried again once per server
+    // start, AUTO_SETUP_MAX_TRIES runs in all, instead of showing the old error for ever. Within one run: no retry spam.
+    const retryNow =
+      firstLook &&
+      savedBefore?.state === 'error' &&
+      (savedBefore.tries ?? 1) < AUTO_SETUP_MAX_TRIES &&
+      (savedBefore.error ? savedBefore.error.retryable : RETRYABLE_RE.test(savedBefore.note ?? ''));
+    if (retryNow) console.log(`voice setup: the last try failed (${savedBefore!.note}); trying again (${(savedBefore!.tries ?? 1) + 1}/${AUTO_SETUP_MAX_TRIES})`);
+    if (!opts.force && !retryNow) {
+      const saved = savedBefore;
       if (saved?.attempted) {
         const { attempted: _a, ...pub } = saved;
         this.autoSetupState = pub;
@@ -1362,6 +1422,12 @@ export class VoiceHost {
         }
       };
 
+      // NAT-VOX1: the whole setup counts as voice use, so the idle timers never stop the daemon under its download
+      // (oldwindows: the low-RAM profile's 2-min timer ended the daemon mid-file: "fetch failed").
+      this.activeRequests++;
+      this.clearIdleTimers();
+      let stage: VoiceSetupError['stage'] = 'engine';
+      let stageModel: string | undefined;
       try {
         this.setActiveBackend('auto');
         setBootstrap({
@@ -1423,6 +1489,7 @@ export class VoiceHost {
         enabledEngineLabel = voiceEngineEnabledLabel(readyBackend, caps);
         steps.engine.status = 'done';
         steps.engine.detail = enabledEngineLabel;
+        stage = 'models';
 
         // Stage 2 (NAT-UX3): Download & warm BOTH active ASR and TTS models with live byte-level progress.
         const shouldWarmup =
@@ -1479,13 +1546,26 @@ export class VoiceHost {
 
           // Poll voicedaemon /health while models download so Setup & Chat show real byte-level MB / %.
           let pollTimer: ReturnType<typeof setInterval> | null = null;
+          // NAT-VOX1: no fixed time limit on a download; a load that shows no progress for stallMs is ended (backstop:
+          // the mirror itself retries a stalled file and gives up after 4 tries with the exact error).
+          const stallMs = Number(env.KRIYA_VOICE_SETUP_STALL_MS) > 0 ? Number(env.KRIYA_VOICE_SETUP_STALL_MS) : 15 * 60_000;
+          let warmAbort = new AbortController();
+          let lastMove = Date.now();
+          let lastBytes = -1;
           const pollTargets = [...new Set([asrBackend, ttsBackend])];
           const startModelPoll = (stageIndex: 0 | 1, totalStages: 1 | 2) => {
             if (pollTimer) clearInterval(pollTimer);
             pollTimer = setInterval(async () => {
+              if (Date.now() - lastMove > stallMs && !warmAbort.signal.aborted) {
+                warmAbort.abort(new Error(`no progress for ${Math.round(stallMs / 60_000)} min while preparing ${stageModel ?? 'the voice models'}`));
+              }
               for (const b of pollTargets) {
                 const dl = await this.probeDaemonDownloading(b);
                 if (!dl) continue;
+                if (dl.downloadedBytes !== lastBytes) {
+                  lastBytes = dl.downloadedBytes;
+                  lastMove = Date.now();
+                }
                 this.activeDownload = dl;
                 const rawPct = dl.pct ?? 0;
                 const base = totalStages === 2 ? (stageIndex === 0 ? 50 : 68) : 50;
@@ -1514,14 +1594,17 @@ export class VoiceHost {
           };
 
           const warmWithFallback = async (b: VoiceBackend, req: { asr?: string; tts?: string }): Promise<VoiceBackend> => {
+            stageModel = req.asr ?? req.tts;
+            warmAbort = new AbortController();
+            lastMove = Date.now();
             try {
-              await b.warmup(req);
+              await b.warmup(req, { signal: warmAbort.signal });
               return b;
             } catch (warmErr) {
               if (b.id === 'audiocpp' && this.getBackend('onnx').isInstalled(root)) {
                 this.audioCppAutoFailed = true;
                 const onnxB = await this.ensureRunning('onnx');
-                await onnxB.warmup(req);
+                await onnxB.warmup(req, { signal: warmAbort.signal });
                 return onnxB;
               }
               throw warmErr;
@@ -1572,6 +1655,8 @@ export class VoiceHost {
         }
 
         // Stage 3 (NAT-UX3): Real live sample TTS -> ASR round-trip self-test before marking ready.
+        stage = 'test';
+        stageModel = undefined;
         if (shouldSelfTest && checked) {
           steps.test.status = 'active';
           steps.test.detail = 'Synthesizing & recognizing test sample…';
@@ -1671,10 +1756,18 @@ export class VoiceHost {
           selfTest: selfTestResult,
         });
         this.writePersistedAutoSetup(stateFile, { attempted: true, ...done });
+        console.log(`voice setup: ready (${label}, ${activeAsr} & ${activeTts})`);
         return { ...done };
       } catch (err) {
         const finishedAt = new Date().toISOString();
         const errMsg = (err as Error)?.message || String(err);
+        const error = setupError(stage, err, stageModel);
+        const tries = (retryNow || opts.force ? (savedBefore?.state === 'error' ? (savedBefore.tries ?? 1) : 0) : 0) + 1;
+        // NAT-VOX1: the exact error in server.log, not only in voice-autosetup.json (whose note was "fetch failed").
+        console.error(
+          `voice setup: failed while ${stage === 'engine' ? 'installing the engine' : stage === 'models' ? `preparing ${stageModel ?? 'the models'}` : 'testing'}: ${errMsg}` +
+            `${error.code ? ` [${error.code}]` : ''}${error.url ? ` url=${error.url}` : ''}${error.retryable ? ` (tried ${tries}/${AUTO_SETUP_MAX_TRIES}; tried again at the next start)` : ''}`,
+        );
         if (steps.test.status === 'active') {
           steps.test.status = 'error';
           steps.test.detail = errMsg;
@@ -1692,6 +1785,8 @@ export class VoiceHost {
           models: activeModels,
           ...(selfTestResult ? { selfTest: selfTestResult } : {}),
           note: errMsg,
+          error,
+          tries,
           startedAt,
           finishedAt,
         };
@@ -1708,6 +1803,10 @@ export class VoiceHost {
         return { ...fail };
       } finally {
         this.autoSetupPromise = null;
+        this.activeRequests = Math.max(0, this.activeRequests - 1);
+        this.lastActivity = Date.now();
+        const running = [...this.backends.values()].find((b) => b.isRunning());
+        if (running && this.activeRequests === 0) this.armIdleTimers(running);
       }
     })();
 

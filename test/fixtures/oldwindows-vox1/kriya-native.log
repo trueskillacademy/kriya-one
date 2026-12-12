@@ -1,0 +1,17 @@
+2026-12-12T08:59:25.3505883Z [8120] kriya-native.ps1 install -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app -NoStart (user Admin, PowerShell 5.1.19041.6456)
+2026-12-12T08:59:30.0233413Z [8120] schtasks unavailable (schtasks.exe : ERROR: Value for '/TR' option cannot be more than 261 character(s).
+At C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1:395 char:14
++ ...      $out = & schtasks.exe /Create /F /SC ONLOGON /RL LIMITED /TN $ta ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ERROR: Value fo...1 character(s).:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError); installed Startup VBScript launcher: C:\Users\Admin\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\KriyaOneNative-assistant.vbs (no admin required)
+2026-12-12T08:59:30.0389599Z [8120] install: auto-start StartupVBS
+2026-12-12T08:59:30.0389599Z [8120] Kriya One Native "assistant" is installed in C:\Users\Admin\Kriya\assistant (not started: Kriya One starts it when it opens).
+2026-12-12T08:59:31.6668387Z [8232] kriya-native.ps1 start -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app -NoWait (user Admin, PowerShell 5.1.19041.6456)
+2026-12-12T08:59:32.4331572Z [8232] start: launched supervisor (pid 3708): C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\Admin\AppData\Local\Kriya\One\app\deploy\one\kriya-native.ps1 supervise -Name assistant -Port 8810 -Bind 127.0.0.1 -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app
+2026-12-12T08:59:32.5169047Z [8232] Kriya One Native "assistant" is starting (supervisor pid 3708): http://127.0.0.1:8810 (logs: C:\Users\Admin\Kriya\assistant\logs\server.log)
+2026-12-12T08:59:33.8375626Z [3708] kriya-native.ps1 supervise -Name assistant -Data C:\Users\Admin\Kriya -AppRoot C:\Users\Admin\AppData\Local\Kriya\One\app  (user Admin, PowerShell 5.1.19041.6456)
+2026-12-12T08:59:34.5884197Z [3708] supervisor: started node (pid 4028): C:\Users\Admin\AppData\Local\Kriya\One\runtime\node\node.exe C:\Users\Admin\AppData\Local\Kriya\One\app\scripts\native-start.mjs --name assistant --port 8810 --bind 127.0.0.1 --data C:\Users\Admin\Kriya
+2026-12-12T09:43:05.1411718Z [3708] supervisor: node (pid 4028) exited with code  after 2610 s
+2026-12-12T09:43:07.5749131Z [3708] supervisor: started node (pid 9616): C:\Users\Admin\AppData\Local\Kriya\One\runtime\node\node.exe C:\Users\Admin\AppData\Local\Kriya\One\app\scripts\native-start.mjs --name assistant --port 8810 --bind 127.0.0.1 --data C:\Users\Admin\Kriya
