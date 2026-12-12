@@ -14,6 +14,7 @@ import { attachCanvasUpgrades, attachUpgrades, createCanvasServer, createServer 
 import * as health from './health.ts';
 import { acquireInstanceLock, EXIT_ADDR_IN_USE, EXIT_ALREADY_RUNNING, EXIT_RESTART } from './instancelock.ts';
 import * as logRotate from './logrotate.ts';
+import { guardSelfCheck } from './guardinvariant.ts';
 import { restartMaster, startMaster, writeMasterFiles } from './master.ts';
 import * as nativeUpdater from './nativeupdater.ts';
 import { isNative, stableCwd } from './runtime.ts';
@@ -160,6 +161,15 @@ server.listen(config.port, config.host, () => {
     // missing or older than the pin (an upgrade from an image that had them): the master waits for its own.
     await one.ensureEngineClis().catch((e) => console.error(`kriya-one: engine CLIs: ${(e as Error).message}`));
     one.startEngines();
+    // NAT-WIN3: every session start's guard plan on this machine, checked against the real blocked paths; a plan the
+    // guard would refuse is logged loudly here instead of surfacing as "The turn ended early" in a chat.
+    if (isNative()) {
+      try {
+        guardSelfCheck();
+      } catch (e) {
+        console.error(`!!! native guard self-check could not run: ${(e as Error).message}`);
+      }
+    }
     startMaster();
     // Before the workers resume: an automation's worker that finishes now reports to its run.
     startAutomations();

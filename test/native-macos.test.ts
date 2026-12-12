@@ -90,7 +90,8 @@ describe('D13 Phase 2 macOS Seatbelt (sandbox-exec) guard', () => {
     const workDir = path.join(fakeHome, 'Projects', 'my app');
     const approvedRw = path.join(fakeHome, 'Shared Docs');
     const approvedRo = path.join(fakeHome, 'Reference Library');
-    const tmpDir = path.join(fakeAgent, 'state', 'native-tmp', 'w1');
+    // NAT-WIN3: a worker's tmp is beside state/, never inside it (the default, and refused there).
+    const tmpDir = path.join(fakeAgent, 'native-tmp', 'w1');
     for (const d of [workDir, approvedRw, approvedRo, tmpDir, path.join(fakeAgent, 'state', 'vault')]) {
       fs.mkdirSync(d, { recursive: true });
     }

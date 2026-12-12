@@ -968,6 +968,9 @@ export function systemRoPaths(platform: NativeGuardPlatform = detectPlatform()):
   });
 }
 
+/** NAT-WIN3: the guarded workers' tmp folders, under the agent's home beside (never inside) state/. */
+export const NATIVE_TMP = 'native-tmp';
+
 export function resolveNativeGuardPlan(
   job: NativeGuardJob,
   policy: NativeGuardPolicy = {},
@@ -1005,7 +1008,11 @@ export function resolveNativeGuardPlan(
   }
   addLink(cwdRaw, cwdReal);
 
-  const tmpDir = normAbs(job.tmpDir || pm.join(agentHome, 'state', 'native-tmp', job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
+  // NAT-WIN3: the worker's tmp folder is NOT under state/ (always blocked): Windows' guard refuses a grant there
+  // ("grant …\\state\\native-tmp\\master is inside …\\state"), which stopped every session on Windows. Its own folder
+  // beside state/, with the same per-worker layout.
+  const tmpDir = normAbs(job.tmpDir || pm.join(agentHome, NATIVE_TMP, job.id.replace(/[^a-zA-Z0-9._-]/g, '-')));
+  if (isBlockedPath(tmpDir, blocked)) throw new Error(`the guarded worker's tmp folder ${tmpDir} is inside a blocked secret path`);
   const rw: string[] = policy.cwdReadOnly ? [tmpDir] : [cwdReal, tmpDir];
   const ro: string[] = [...systemRoPaths(platform), ...(policy.cwdReadOnly ? [cwdReal] : [])];
 
@@ -1046,7 +1053,7 @@ export function resolveNativeGuardPlan(
     }
   }
 
-  // The worker's own tmp folder sits under state/ (blocked): bound explicitly so TMPDIR and the S14 caches exist.
+  // The worker's own tmp folder: bound explicitly so TMPDIR and the S14 caches exist.
   const runtimeRw = dedupeSorted([...(job.runtimeRw ?? []), tmpDir].map((p) => resolveReal(normAbs(p))));
   const limits = resolveNativeLimits(policy.limits, env);
   const role: NativeGuardRole = policy.role ?? 'shell';
@@ -1317,7 +1324,7 @@ export function buildSeatbeltProfile(planOrOpts: NativeGuardPlan | SeatbeltProfi
   const runtimeRoRaw = planOrOpts.runtimeRo ?? [];
   const runtimeRwRaw = planOrOpts.runtimeRw ?? [];
 
-  // Keep tmpDir separated when it lives under a blocked parent (e.g. agent/state/native-tmp/<id>) so it can be allowed
+  // Keep tmpDir separated when it lives under a blocked parent (e.g. an explicit tmpDir under agent/state/) so it can be allowed
   // narrowly after the general blocked denies while keeping agent/state/{vault,secrets.env,auth.json} strictly denied.
   // Never grant blanket write access to `/tmp` or `/private/tmp` — only the worker's own private tmpDir is writable.
   const tmpVariants = new Set<string>([

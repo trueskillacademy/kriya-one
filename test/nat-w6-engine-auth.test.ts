@@ -292,7 +292,7 @@ test('NAT-AGY6 (C7): a guard that can’t start refuses the probe: never agy run
   engines.setAgyProbeLaunch((bin, args) => agy.agyProbe(bin, args, REAL_HOME, refuse as never));
   const m = await engines.agyModels(true);
   assert.equal(m.signedIn, null);
-  assert.match(engines.agyNote()!, /^Kriya can’t check the Antigravity sign-in: its sandbox can’t start here \(Kriya’s sandbox \(bubblewrap\)/);
+  assert.match(engines.agyNote()!, /^Kriya can’t check the Antigravity sign-in: the check couldn’t start in Kriya’s sandbox here \(Kriya’s sandbox \(bubblewrap\)/);
   assert.ok(!calls('agy').some((c) => c.argv[0] === 'models'), 'agy never ran');
 });
 
@@ -385,7 +385,7 @@ test('NAT-CDX2: a guard that can’t start: Codex’s sign-in is "not known" wit
   engines.setCodexProbeLaunch((bin, args) => engines.codexProbe(bin, args, CODEX_HOME, refuse as never));
   const s = await engines.codexStatus(true);
   assert.equal(s.signedIn, null);
-  assert.match(s.note!, /can’t check the Codex sign-in: its sandbox can’t start here \(Seatbelt is not usable\)/);
+  assert.match(s.note!, /can’t check the Codex sign-in: the check couldn’t start in Kriya’s sandbox here \(Seatbelt is not usable\)/);
   assert.ok(!calls('codex').length);
 });
 

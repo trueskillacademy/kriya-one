@@ -24,7 +24,11 @@ type Plan struct {
 	RW      []string `json:"rw"`
 	RO      []string `json:"ro"`
 	Blocked []string `json:"blocked"`
-	Limits  struct {
+	// RuntimeRW (NAT-WIN3): the session's own folders inside the agent's state (its sessions/<name>, written by the
+	// server), declared by the plan as Linux's bwrap and macOS's Seatbelt get them. A path inside one is not refused
+	// for lying inside state; see openedByRuntime.
+	RuntimeRW []string `json:"runtimeRw"`
+	Limits    struct {
 		TasksMax  int    `json:"tasksMax"`
 		MemoryMax string `json:"memoryMax"`
 	} `json:"limits"`
@@ -350,6 +354,63 @@ func isPathBlocked(p string, blocked []string) (string, bool) {
 	return "", false
 }
 
+// runtimeOpening: paths inside Grant are not refused for lying inside Parent.
+type runtimeOpening struct{ Grant, Parent string }
+
+// openedByRuntime (NAT-WIN3): which runtime grants may open the agent's state folder for the paths inside them. Only
+// <agentHome>\state is ever opened (the server keeps each session's folder there, with its token-bearing config), and
+// only by a grant strictly inside it that lies in no other blocked path (state\vault, state\secrets.env …): a grant
+// of state itself, or of the vault, opens nothing.
+func openedByRuntime(runtimeRW, blocked []string, agentHome string) []runtimeOpening {
+	if agentHome == "" {
+		return nil
+	}
+	state := joinWin(agentHome, `state`)
+	var out []runtimeOpening
+	for _, g := range runtimeRW {
+		if g == "" || !withinWinPath(g, state) || normWinPath(g) == normWinPath(state) {
+			continue
+		}
+		ok := true
+		for _, b := range blocked {
+			if normWinPath(b) != normWinPath(state) && withinWinPath(g, b) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, runtimeOpening{Grant: g, Parent: state})
+		}
+	}
+	return out
+}
+
+// isPathBlockedExcept is isPathBlocked, less what a runtime grant opens.
+func isPathBlockedExcept(p string, blocked []string, opened []runtimeOpening) (string, bool) {
+	candidates := []string{p}
+	if r := resolveRealPath(p); r != "" && normWinPath(r) != normWinPath(p) {
+		candidates = append(candidates, r)
+	}
+	for _, c := range candidates {
+		for _, b := range blocked {
+			if !withinWinPath(c, b) {
+				continue
+			}
+			open := false
+			for _, o := range opened {
+				if normWinPath(o.Parent) == normWinPath(b) && withinWinPath(c, o.Grant) {
+					open = true
+					break
+				}
+			}
+			if !open {
+				return b, true
+			}
+		}
+	}
+	return "", false
+}
+
 // expandEnvVars expands Windows %VAR% references using lookup so argv inspection catches %USERPROFILE%\.ssh.
 func expandWinVars(s string, lookup func(string) string) string {
 	var b strings.Builder
@@ -449,6 +510,9 @@ func validateLaunch(plan Plan, argv []string, envMap map[string]string) ([]strin
 	allBlocked := append([]string{}, defaultBlockedWinPaths(home, localAppData, appData, agentHome)...)
 	allBlocked = append(allBlocked, plan.Blocked...)
 	blocked := dedupeNormPaths(allBlocked)
+
+	opened := openedByRuntime(plan.RuntimeRW, blocked, agentHome)
+	isPathBlocked := func(p string, blocked []string) (string, bool) { return isPathBlockedExcept(p, blocked, opened) }
 
 	if plan.Cwd != "" {
 		if matched, bad := isPathBlocked(plan.Cwd, blocked); bad {

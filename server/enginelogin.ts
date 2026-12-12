@@ -162,7 +162,9 @@ let codexOutside = false;
 /** C3 for Codex: its own sign-in is in the OS keyring, which a session can't read. */
 export const codexKeyringNote = (platform: NodeJS.Platform = osStore.platform) =>
   `Codex’s own sign-in is in ${osStoreName(platform)}, which Kriya’s sandbox can’t read: sign in once from Kriya. Kriya keeps its Codex sign-in in Codex’s own file, which the assistant and its workers can use; this note then goes away.`;
-const canNotCheck = (who: string, why: string) => `Kriya can’t check the ${who} sign-in: its sandbox can’t start here (${why}). Sessions can’t start either until that is fixed.`;
+// NAT-PRB1: only what is known: the check could not run in the sandbox. Whether sessions start is not known from
+// here (on the founder's Mac they did, while this said they couldn't).
+const canNotCheck = (who: string, why: string) => `Kriya can’t check the ${who} sign-in: the check couldn’t start in Kriya’s sandbox here (${why}).`;
 
 /**
  * Codex signed in for Kriya's sessions: `codex login status` asked as a session runs Codex (no model turn), at most

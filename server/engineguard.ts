@@ -158,49 +158,17 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
 
   const confDir = path.join(ctx.stateDir, 'conf');
   fs.mkdirSync(confDir, { recursive: true, mode: 0o750 });
-  const envPolicy = commandEnvPolicy();
-  const shared = config.sharedDir ? [config.sharedDir] : [];
-
-  // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
-  const master = ctx.master ?? path.resolve(ctx.cwd) === path.resolve(paths.master);
-  const shellRw = [...jailRw({ cwd: ctx.cwd, addDirs: ctx.addDirs }), ...shared].filter((d) => path.resolve(d) !== path.resolve(ctx.cwd));
-  const shellPlan = resolveNativeGuardPlan(
-    { id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] },
-    { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy },
-    env,
-  );
+  const { shellPlan, enginePlan } = sessionGuardPlans(ctx, env);
   ensurePlanDirs(shellPlan);
   const shellPlanFile = path.join(confDir, 'native-guard.json');
   atomicWrite(shellPlanFile, JSON.stringify(shellPlan, null, 2) + '\n', 0o640);
   const { node, shell } = nodeAndShell();
   const guardEnv: Record<string, string> = { SHELL: shell, CLAUDE_CODE_SHELL: shell, KRIYA_NATIVE_PLAN: shellPlanFile };
 
-  if (!engineWrapWanted(ctx.engine, process.platform, env)) {
+  if (!enginePlan) {
     return { mode: 'guard', env: guardEnv, wrapArgv: (a) => a, wrapCmd: (c) => c, engineWrapped: false, shellPlan, shellPlanFile };
   }
 
-  // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.
-  const allow = engineAllowlist(ctx.engine);
-  const existing = (ps: string[]) => ps.filter((p) => {
-    try {
-      fs.lstatSync(p);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  const engineRw = [...new Set([...ctx.addDirs, ...shared])];
-  const enginePlan = resolveNativeGuardPlan(
-    {
-      id: `${ctx.name}-engine`,
-      cwd: ctx.cwd,
-      tmpDir: shellPlan.tmpDir,
-      progs: ctx.bin ? [ctx.bin] : [],
-      runtimeRw: existing([ctx.stateDir, paths.logs, ...(ctx.engineDirs ?? []), ...allow.rw]),
-    },
-    { role: 'engine', rw: engineRw, allowSecrets: allow.secrets, keychain: allow.keychain, ...envPolicy },
-    env,
-  );
   const enginePlanFile = path.join(confDir, 'native-guard-engine.json');
   atomicWrite(enginePlanFile, JSON.stringify(enginePlan, null, 2) + '\n', 0o640);
   const prefix = [node, shell, '--plan', enginePlanFile, '--exec', '--'];
@@ -216,6 +184,67 @@ export function engineGuard(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = pr
     shellPlanFile,
     enginePlanFile,
   };
+}
+
+/** Where sessionGuardPlans builds for (the invariant test builds every platform's plans on one machine). */
+export interface GuardPlanTarget {
+  platform?: NodeJS.Platform;
+  agentHome?: string;
+  /** The user's home on that platform. */
+  home?: string;
+  /** The master's folder there (its commands may not write it: S16). */
+  masterDir?: string;
+  /** The shell's read-write folders (jailRw on this machine). */
+  shellRw?: string[];
+  /** Which runtime folders exist (lstat on this machine). */
+  existing?: (ps: string[]) => string[];
+}
+
+/**
+ * The guard plans of one session start, built exactly as engineGuard starts it (no files written): the shell plan
+ * (each command) and, where the engine process itself is wrapped, the engine plan. NAT-WIN3: guardinvariant.ts checks
+ * every one of them against the blocked paths, in the tests for every platform and at start for this one.
+ */
+export function sessionGuardPlans(ctx: EngineGuardContext, env: NodeJS.ProcessEnv = process.env, t: GuardPlanTarget = {}): { shellPlan: NativeGuardPlan; enginePlan: NativeGuardPlan | null } {
+  const platform = t.platform ?? process.platform;
+  const gp = (platform === 'win32' || platform === 'darwin' || platform === 'linux' ? platform : 'other') as NativeGuardPlan['platform'];
+  const pm = platform === 'win32' ? path.win32 : path;
+  const envPolicy = commandEnvPolicy();
+  const shared = config.sharedDir ? [config.sharedDir] : [];
+  const masterDir = t.masterDir ?? paths.master;
+  // The shell plan: what each command may touch (jailRw: the master's own folder is not among them — S16).
+  const master = ctx.master ?? pm.resolve(ctx.cwd) === pm.resolve(masterDir);
+  const shellRw = (t.shellRw ?? [...jailRw({ cwd: ctx.cwd, addDirs: ctx.addDirs }), ...shared]).filter((d) => pm.resolve(d) !== pm.resolve(ctx.cwd));
+  const shellPlan = resolveNativeGuardPlan({ id: ctx.name, cwd: ctx.cwd, progs: ctx.bin ? [ctx.bin] : [] }, { role: 'shell', rw: shellRw, cwdReadOnly: master, ...envPolicy }, env, gp, t.agentHome);
+  if (!engineWrapWanted(ctx.engine, platform, env)) return { shellPlan, enginePlan: null };
+  // The engine plan: the shell's rules + its session state, its own config/sign-in, the logs its hooks write.
+  const allow = engineAllowlist(ctx.engine, t.home ?? homeDir(), env, platform);
+  const existing =
+    t.existing ??
+    ((ps: string[]) =>
+      ps.filter((p) => {
+        try {
+          fs.lstatSync(p);
+          return true;
+        } catch {
+          return false;
+        }
+      }));
+  const engineRw = [...new Set([...ctx.addDirs, ...shared])];
+  const enginePlan = resolveNativeGuardPlan(
+    {
+      id: `${ctx.name}-engine`,
+      cwd: ctx.cwd,
+      tmpDir: shellPlan.tmpDir,
+      progs: ctx.bin ? [ctx.bin] : [],
+      runtimeRw: existing([ctx.stateDir, t.agentHome ? pm.join(t.agentHome, 'logs') : paths.logs, ...(ctx.engineDirs ?? []), ...allow.rw]),
+    },
+    { role: 'engine', rw: engineRw, allowSecrets: allow.secrets, keychain: allow.keychain, ...envPolicy },
+    env,
+    gp,
+    t.agentHome,
+  );
+  return { shellPlan, enginePlan };
 }
 
 /** S4: a session start refused because the guard is missing — the text the master / UI show. */
