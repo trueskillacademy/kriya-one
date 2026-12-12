@@ -5,6 +5,7 @@ import path from 'node:path';
 import { config, paths, type NativeVoiceBackendPref } from './config.ts';
 import { AUDIOCPP_MODELS, AudioCppVoiceBackend } from './voicebackends/audiocpp.ts';
 import { OnnxVoiceBackend } from './voicebackends/onnx.ts';
+import { ASR_MODELS, TTS_MODELS } from '../web/browservoicelib.js';
 import { detectProfile, type ModelDownloadProgress, type RamProfileId } from './voicedaemon/runtime.ts';
 import { audioCppAssetFor, installAudioCppEngine, installOnnxEngine, voiceEngineRoot, type InstallProgress, type VoiceEngineBackendId } from './voiceengineinstall.ts';
 
@@ -506,6 +507,16 @@ export function voiceEngineEnabledLabel(backend: VoiceEngineBackendId, caps: Voi
 }
 
 /** Resolve the exact active ASR & TTS models that voicehost / voicedaemon use on the first turn (NAT-UX3). */
+/** "Moonshine tiny (28 MB) for listening · Kitten TTS nano (23 MB) for speaking" (the catalogue's CPU download sizes). */
+export function voiceModelsLine(m: { asr: string; tts: string }): string {
+  const one = (list: Record<string, { label?: string; mb?: Record<string, number> }>, id: string) => {
+    const e = list[id];
+    const mb = e?.mb?.wasm ?? e?.mb?.webgpu;
+    return `${e?.label ?? id}${mb ? ` (${mb} MB)` : ''}`;
+  };
+  return `${one(ASR_MODELS as never, m.asr)} for listening · ${one(TTS_MODELS as never, m.tts)} for speaking`;
+}
+
 export function resolveActiveVoiceModels(
   env: NodeJS.ProcessEnv = process.env,
   caps?: VoiceCapabilities,
@@ -1359,7 +1370,8 @@ export class VoiceHost {
         },
         models: {
           status: 'pending',
-          label: 'Downloading voice recognition & synthesis models',
+          // The founder: the setup says which models it downloads, and how big they are.
+          label: `Downloading the voice models: ${voiceModelsLine(activeModels)}`,
           detail: 'Waiting…',
         },
         test: {

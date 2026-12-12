@@ -470,7 +470,7 @@ export const TTS_MODELS = {
     rate: 24000,
     dtype: { webgpu: 'int8', wasm: 'int8' },
     files: { all: ['config.json', 'vocab.json', 'voices_en.npz', 'kitten_tts_2_nano_en.onnx'] },
-    mb: { webgpu: 33, wasm: 33 },
+    mb: { webgpu: 23, wasm: 23 },
     ramMb: { webgpu: 300, wasm: 300 },
     licence: 'Apache-2.0',
     languageNote: 'English only',

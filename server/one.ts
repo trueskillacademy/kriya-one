@@ -46,6 +46,7 @@ import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
 import * as voiceEngineInstall from './voiceengineinstall.ts';
 import { autoSetupNativeVoice, voiceHost } from './voicehost.ts';
+import { detectProfile as detectVoiceProfile } from './voicedaemon/runtime.ts';
 import { detectProfile } from './voicedaemon/runtime.ts';
 import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
@@ -136,6 +137,15 @@ type Engine = { id: engines.EngineId; model: string; effort: string; service?: s
 export type BrowserVoice = { asr: string; tts: string; ttsVoice: string; device: 'auto' | 'webgpu' | 'wasm'; language: string; autoStop: boolean; handsFree: boolean };
 export const BROWSER_DEFAULTS: BrowserVoice = { asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', device: 'auto', language: 'en', autoStop: false, handsFree: false };
 export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'auto', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
+/**
+ * The founder's decision (12 Dec 2026): a low-memory PC (the voice daemon's "low" profile, under 6 GB) sets up the
+ * smallest models: Kitten TTS nano (~23 MB) instead of Supertonic 3 (399 MB); listening is already the profile's
+ * smallest (moonshine-tiny, through 'auto'). Other profiles: unchanged. A choice saved in Settings → Voice wins.
+ */
+export function nativeVoiceDefaults(env: NodeJS.ProcessEnv = process.env): NativeVoiceConfig {
+  const p = detectVoiceProfile(env);
+  return p.id === 'low' ? { ...NATIVE_VOICE_DEFAULTS, tts: p.defaultTts } : NATIVE_VOICE_DEFAULTS;
+}
 
 /**
  * "Stop when I stop talking" is off for a new install (0.4.4, item U2), on before: an install set up earlier that never
@@ -536,7 +546,7 @@ export function nativeVoice(): NativeVoiceConfig | null {
   if (!isNativeRuntime()) return null;
   const v = state().voice;
   if (v.mode === 'native' || (v.mode === 'unset' && !envServicesFile && !config.asrUrl && !config.ttsUrl)) {
-    return { ...NATIVE_VOICE_DEFAULTS, ...(v.native ?? {}) };
+    return { ...nativeVoiceDefaults(), ...(v.native ?? {}) };
   }
   return null;
 }
@@ -556,7 +566,7 @@ export function triggerAutoSetupNativeVoice(opts: { force?: boolean } = {}) {
         st.voice = {
           ...st.voice,
           mode: 'native',
-          native: { ...NATIVE_VOICE_DEFAULTS, ...(st.voice.native ?? {}), backend: 'auto' },
+          native: { ...nativeVoiceDefaults(), ...(st.voice.native ?? {}), backend: 'auto' },
         };
         save();
         applyVoice();
@@ -876,7 +886,7 @@ async function testVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; na
 }
 
 function checkNativeVoice(b: Partial<Record<keyof NativeVoiceConfig, unknown>> | undefined, old: NativeVoiceConfig | undefined): NativeVoiceConfig {
-  const o = { ...NATIVE_VOICE_DEFAULTS, ...(old ?? {}) };
+  const o = { ...nativeVoiceDefaults(), ...(old ?? {}) };
   if (!b || typeof b !== 'object') return o;
   const backend = b.backend === undefined ? o.backend : b.backend === 'auto' || b.backend === 'onnx' || b.backend === 'audiocpp' ? b.backend : (() => { throw new OneError('native voice backend is auto, onnx or audiocpp'); })();
   const ep = b.ep === undefined ? o.ep : b.ep === 'auto' || b.ep === 'cpu' ? b.ep : (() => { throw new OneError('native voice ep is auto or cpu'); })();
@@ -1673,7 +1683,7 @@ async function view() {
       mode: s.voice.mode,
       effective: effectiveVoice(),
       nativeAvailable: isNativeRuntime(),
-      native: { ...NATIVE_VOICE_DEFAULTS, ...(s.voice.native ?? {}) },
+      native: { ...nativeVoiceDefaults(), ...(s.voice.native ?? {}) },
       engine: isNativeRuntime()
         ? {
             ...voiceEngineInstall.voiceEnginesStatus(config.voiceEngineDir),
