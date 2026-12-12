@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STEPS_FILE, turnRecorder } from './enginesteps.ts';
-import { AGY_AUTH_ENV, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, agyRunEffort, EXIT_NO_AGY, mcpConfig, promptLine, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
+import { AGY_AUTH_ENV, agyHomeEnv, agyContextPct, agyContextTokens, agyContextWindow, agyEffortArg, AgyParser, agyRunEffort, EXIT_NO_AGY, mcpConfig, promptLine, ruleFiles, sessionHome, turnOutcome, turnScript } from './agyproto.ts';
 import { consoleMetaLine, consoleScreen } from './engineconsole.ts';
 import type { SessionView } from './bus.ts';
 import { followTurn } from './codexproto.ts';
@@ -55,32 +55,35 @@ export function linkAgyHome(realHome: string, home: string) {
 }
 
 /** agy's own env in a session or a probe: Kriya's auth env, the session HOME (USERPROFILE on Windows). */
-export const agyRunEnv = (home: string): Record<string, string> => ({ ...AGY_AUTH_ENV, HOME: home, ...(process.platform === 'win32' ? { USERPROFILE: home } : {}) });
+export const agyRunEnv = (home: string): Record<string, string> => ({ ...AGY_AUTH_ENV, ...agyHomeEnv(home) });
+
+/** What a probe runs (or, refused, why it can't run as a session would). */
+export type ProbeLaunch = { file: string; args: string[]; env: Record<string, string>; guarded: boolean; refused?: string };
 
 /**
  * NAT-AGY2 · How Kriya asks agy about its sign-in (`agy models`, `agy -p /usage`): exactly as a session runs it, so the
  * answer is what the master and the workers will see. The same HOME layout (a probe HOME in the state folder whose
  * entries link the real one), the same env (AGY_AUTH_ENV: agy's file store) and the same native guard (the engine
- * plan of an agy session: on macOS a Seatbelt profile with no Keychain). A guard that can't start (S4) is no answer
- * about the sign-in: the probe then runs unguarded (the session refuses to start and says why on its own).
+ * plan of an agy session: on macOS a Seatbelt profile with no Keychain).
+ * NAT-AGY6 (C7): a guard that can't start (S4) is no answer about the sign-in, and agy run unguarded could read a
+ * sign-in no session can: the probe is then refused (`refused`: why), never run outside the guard, and Settings says it
+ * can't check rather than "signed in".
  */
-export function agyProbe(bin: string, args: string[], realHome = config.agyHome): { file: string; args: string[]; env: Record<string, string>; guarded: boolean } {
+export function agyProbe(bin: string, args: string[], realHome = config.agyHome, guardOf: typeof engineGuard = engineGuard): ProbeLaunch {
   const dir = paths.session('.agy-probe');
   const home = sessionHome(dir);
   fs.mkdirSync(dir, { recursive: true });
   linkAgyHome(realHome, home);
-  let argv = [bin, ...args];
-  let env: Record<string, string> = agyRunEnv(home);
-  let guarded = false;
+  const env: Record<string, string> = agyRunEnv(home);
   try {
-    const guard = engineGuard({ engine: 'agy', name: 'agy-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
-    argv = guard.wrapArgv(argv);
-    env = { ...guard.env, ...env };
-    guarded = guard.engineWrapped;
+    const guard = guardOf({ engine: 'agy', name: 'agy-probe', cwd: dir, addDirs: [], stateDir: dir, engineDirs: [home], bin });
+    const argv = guard.wrapArgv([bin, ...args]);
+    return { file: argv[0]!, args: argv.slice(1), env: { ...guard.env, ...env }, guarded: guard.engineWrapped };
   } catch (e) {
-    console.log(`agy probe: the native guard is not usable (${(e as Error).message.split('\n')[0]}): asking agy unguarded`);
+    const why = (e as Error).message.split('\n')[0]!;
+    console.log(`agy probe: the native guard is not usable (${why}): not asking agy outside it`);
+    return { file: bin, args, env, guarded: false, refused: why };
   }
-  return { file: argv[0]!, args: argv.slice(1), env, guarded };
 }
 
 function readJson<T>(file: string): T | null {

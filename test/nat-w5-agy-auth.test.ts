@@ -133,8 +133,8 @@ test('NAT-AGY2 repro: a sign-in only in the Keychain is "not signed in" for Kriy
   assert.equal(probe.home, path.join(paths.session('.agy-probe'), 'agy'), 'in a session-style HOME, not the real one');
   const f = await engines.poll('agy');
   assert.equal(f.signedIn, false);
-  assert.equal(f.note, engines.AGY_KEYCHAIN_NOTE);
-  assert.match(f.note!, /keychain[\s\S]*Sign in again here/i);
+  assert.equal(f.note, engines.agyKeychainNote());
+  assert.match(f.note!, /own sign-in is in [\s\S]*sign in once from Kriya/i);
   // The models and quota follow the same answer: none.
   assert.deepEqual((await engines.agyModels()).models, []);
 });

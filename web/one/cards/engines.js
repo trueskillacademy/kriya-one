@@ -237,6 +237,8 @@ export function enginesCard() {
 
   // ---------------------------------------------------------------- the list
 
+  // NAT-AGY7: the version the engine's probe really ran, the pinned one second when they differ.
+  const versionText = (r) => (r?.version ? `version ${r.version}${r.pinned && r.pinned !== r.version ? ` (Kriya tested ${r.pinned})` : ''}` : null);
   // [kit chip status, text]
   const status = (e) => (e.id === 'local' ? ((e.services ?? []).length ? ['ok', 'ready · no sign-in'] : ['off', 'no local model yet']) : !e.available ? ['off', 'not available here'] : e.signedIn ? ['ok', 'signed in'] : e.signedIn === false ? ['warn', 'not signed in'] : ['neutral', 'not checked yet']);
   // What it runs with: the assistant's model and effort, or what its workers get.
@@ -255,12 +257,15 @@ export function enginesCard() {
     const [cls, text] = status(e);
     const c = chosen();
     const id = `eng-body-${e.id}`;
-    const sum = [r?.account, r?.version ? `version ${r.version}` : null, inUse(e)].filter(Boolean).join(' · ');
+    const sum = [r?.account, versionText(r), inUse(e)].filter(Boolean).join(' · ');
+    const moved = r?.version && r?.pinned && r.version !== r.pinned;
     let body = null;
     if (open) {
       const p = panelOf(e);
       body = h('div', { class: 'eng-body', id, 'data-key': id },
         h('p', { class: 'muted small' }, e.available ? ENGINE_TEXT[e.id].what : `Not available on this machine: ${e.why}`, r?.goodFor ? ` Good for: ${r.goodFor}.` : ''),
+        // NAT-AGY7: why the installed version is not the one Kriya tested (agy updates itself outside Kriya).
+        moved ? h('p', { class: 'muted small', 'data-engine-version': e.id }, `Installed: ${e.label} ${r.version}. Kriya One is tested with ${r.pinned}.${e.id === 'agy' ? ' Antigravity updates itself when you use it outside Kriya; Kriya’s own runs never update it.' : ''}`) : null,
         // NAT-AGY3: the sign-in (Sign out, Force sign out) first, above the model pickers and the long usage panel.
         e.available && e.id !== 'local' ? signFold(e) : null,
         p.$what, p.$service, p.$fields, p.$switch, p.$local, p.$act,
@@ -280,7 +285,10 @@ export function enginesCard() {
           e.id === E.running.id && E.restart && S.setupDone ? chip('running until the restart', 'info') : null,
           e.id === pick && pick !== c.id ? chip('not saved yet', 'warn') : null,
           signAct(e)),
-        sum ? h('span', { class: 'muted small eng-sum' }, sum) : null),
+        sum ? h('span', { class: 'muted small eng-sum', 'data-engine-sum': e.id }, sum) : null),
+      // NAT-AGY6 (C3) / NAT-CDX2: why "not signed in" though the engine has a sign-in elsewhere (the OS store), or why
+      // the sign-in can't be checked: on the row itself, so it is seen without opening the engine.
+      r?.note && !open && e.signedIn !== true ? h('p', { class: 'note small eng-note', 'data-engine-note': e.id }, r.note) : null,
       h('span', { class: 'small eng-quota', 'data-quota': e.id }, h('b', {}, 'Usage: '), r?.quota ? r.quota.line : h('span', { class: 'muted' }, e.id === 'local' ? 'no quota' : r ? r.quotaWhy || 'unknown' : 'checking…')),
       r?.quota?.leftPct != null ? h('div', { class: `qbar${r.quota.leftPct < 15 ? ' low' : ''}`, role: 'progressbar', 'aria-label': `${e.label} quota left`, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(r.quota.leftPct) }, h('i', { style: `width:${r.quota.leftPct}%` })) : null,
       body);

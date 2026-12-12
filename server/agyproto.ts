@@ -44,6 +44,27 @@ export const NOT_SIGNED_IN = process.env.KRIYA_MODE === 'one' ? 'Antigravity is 
 export const HOST_NOT_SIGNED_IN = 'Antigravity is not signed in on this host: sign in to Antigravity in Settings → Providers (Host workers)';
 /** The env every agy Kriya runs gets (NAT-AGY2): the sign-in in agy's own file store, no self-update mid-session. */
 export const AGY_AUTH_ENV: Readonly<Record<string, string>> = Object.freeze({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' });
+/**
+ * NAT-AGY6 (C5) · The home agy runs in: HOME, and on Windows USERPROFILE too (agy resolves its home from it there), so
+ * a sign-in, a sign-out and a probe in a home of Kriya's own (UPA_AGY_HOME) never fall back to the profile's.
+ */
+export const agyHomeEnv = (home: string, platform: NodeJS.Platform = process.platform): Record<string, string> => ({ HOME: home, ...(platform === 'win32' ? { USERPROFILE: home } : {}) });
+/**
+ * NAT-AGY5 · agy's own item in the OS credential store (zalando/go-keyring in every build: service "gemini", user
+ * "antigravity"): Windows Credential Manager `gemini:antigravity` (LegacyGeneric, seen on agy 1.5.26), the macOS login
+ * Keychain (service gemini, account antigravity), the Secret Service on Linux (service=gemini username=antigravity).
+ * With AGY_CLI_FORCE_FILE_TOKEN_STORAGE agy never writes it (agy 1.5.29 for Windows: NewCompositeTokenStorage →
+ * forceFileFromEnv reads it); a terminal's agy does.
+ */
+export const AGY_KEYRING = Object.freeze({ service: 'gemini', user: 'antigravity' });
+/** The OS credential store's name as the user knows it (C2: never "keychain" on Windows). */
+export const osStoreName = (platform: NodeJS.Platform = process.platform) => (platform === 'win32' ? 'Windows Credential Manager' : platform === 'darwin' ? 'the macOS Keychain' : 'the desktop keyring (Secret Service)');
+/**
+ * NAT-AGY7 · Auto-update: agy updates itself when it runs outside Kriya (a terminal), so the installed build moves past
+ * the pin (AGY_VERSION). AGY_CLI_DISABLE_AUTO_UPDATE applies only to the agy runs Kriya starts (never mid-session);
+ * Settings shows the version the probe really ran, the pin second.
+ */
+export const AGY_AUTO_UPDATE_NOTE = 'Antigravity updates itself when you use it outside Kriya; Kriya’s own runs never update it.';
 /** The same as shell assignments (turn scripts). */
 export const agyAuthEnvLine = () => Object.entries(AGY_AUTH_ENV).map(([k, v]) => `${k}=${v}`).join(' ');
 /** agy's file sign-in folder under a home (1.5.28: antigravity-oauth-token; 1.5.16: jetski-standalone-oauth-token). */

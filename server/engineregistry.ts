@@ -65,6 +65,10 @@ export type EngineRecord = {
   checkedAt: string | null;
   /** Kriya One: its CLI here (in the image, or installed on first use: engineinstall.ts). */
   cli?: engineInstall.CliStatus;
+  /** NAT-AGY7: the version Kriya One pins and tests (shown second; `version` is what the probe really ran). */
+  pinned?: string | null;
+  /** NAT-AGY6/CDX2: why "not signed in" (a sign-in only in the OS store) or "not known" (the guard can't start). */
+  note?: string;
 };
 /** autoCompactPct / autoCompactWorkerPct (0.4.9 R16): absent, the env var's (autocompact.ts); 0 off, else 30–95. */
 type Conf = { workerDefaults: Partial<Record<TaskKind, WorkerDefault>>; engineDefaults: Partial<Record<EngineId, EngineDefault>>; workerTools: Partial<Record<TaskKind, string[]>>; nudgeAfter: number; autoCompactPct?: number; autoCompactWorkerPct?: number };
@@ -417,17 +421,20 @@ async function check(id: EngineId, fresh = false): Promise<EngineRecord> {
     return { ...base, version: v, signedIn, account: acct ? claudeAccount(acct.out) : null, models, efforts: EFFORTS, quota: q, quotaWhy: q ? null : signedIn ? 'shows after a Claude turn (Claude Code reports it with each answer; Pro/Max plans only)' : 'sign in to see it' };
   }
   if (id === 'codex') {
-    const signedIn = engines.codexSignedIn();
-    const [v, acct] = await Promise.all([version(config.codexBin), signedIn ? engines.runCli(config.codexBin, ['login', 'status'], 15_000) : null]);
+    // NAT-CDX2: `codex login status` asked as a session runs Codex (its guard, CODEX_HOME, the file store): signed in
+    // means a session can use it, and its "Logged in using …" is the account (no model turn).
+    const [st, v] = await Promise.all([engines.codexStatus(fresh), version(config.codexBin)]);
     const cache = codexCache(config.codexAuthDir);
     const list = [...models, ...cache.models.filter((m) => !models.some((x) => x.id === m)).map((m) => ({ id: m, label: m }))];
-    return { ...base, version: v ?? (engines.VERSION.codex || null), signedIn, account: acct ? codexAccount(acct.out) : null, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
+    return { ...base, version: v ?? (engines.VERSION.codex || null), pinned: engines.VERSION.codex || null, ...(st.note ? { note: st.note } : {}), signedIn: st.signedIn, account: st.account, models: list, efforts: cache.efforts.length ? cache.efforts : EFFORTS, quota: null, quotaWhy: 'Codex does not report its quota to Kriya; a turn that reaches the limit says so' };
   }
   if (id === 'agy') {
     const m = await engines.agyModels(fresh);
     const u = m.signedIn ? await engines.agyUsage(fresh) : null;
     const q = agyQuota(u?.usage ?? null);
-    return { ...base, version: engines.VERSION.agy || null, signedIn: m.signedIn, account: m.signedIn ? 'Google account' : null, models: deps?.models('agy') ?? [], efforts: AGY_EFFORTS, quota: q, quotaWhy: q ? null : (u?.why ?? (m.signedIn === false ? 'sign in to see it' : 'not known yet')) };
+    // NAT-AGY7: the version of the agy the probe ran (it updates itself outside Kriya), the pin second.
+    const note = engines.agyNote();
+    return { ...base, version: engines.agyKnownVersion() ?? (engines.VERSION.agy || null), pinned: engines.VERSION.agy || null, ...(note ? { note } : {}), signedIn: m.signedIn, account: m.signedIn ? 'Google account' : null, models: deps?.models('agy') ?? [], efforts: AGY_EFFORTS, quota: q, quotaWhy: q ? null : (u?.why ?? (m.signedIn === false ? 'sign in to see it' : 'not known yet')) };
   }
   // local: no sign-in; the llm services it can run on are its "account".
   return { ...base, version: null, signedIn: models.length ? true : false, account: models.length ? 'your own model server (no account)' : null, models, efforts: EFFORTS, quota: null, quotaWhy: 'your own model: no quota' };

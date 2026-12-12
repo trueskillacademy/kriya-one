@@ -52,7 +52,7 @@ export function signInBox(e, onChange, { plain = false } = {}) {
       // NAT-AGY3: Sign out at the top of the box; a sign-out that left a sign-in behind offers Force sign out.
       parts.push(
         h('p', {}, chip('Signed in', 'ok', { dot: true }), ` ${e.label} is ready.`),
-        h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), v.forceable ? forceBtn() : null),
+        h('div', { class: 'row signin-acts' }, btn('logout', `Sign out of ${e.label}`, { note: 'Signing out…' }), v.forceable ? forceBtn(v) : null),
       );
     } else if (v.status === 'waiting-code') {
       const $code = h('input', { name: `${e.id}-code`, 'data-transient': '', autocomplete: 'off', placeholder: 'Paste the code here', 'aria-label': `Code for ${e.label}` });
@@ -82,6 +82,8 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     } else {
       // NAT-AGY2: not signed in for Kriya, though the CLI has a sign-in it can't use (the macOS Keychain): say why.
       if (v.note) parts.push(h('p', { class: 'note small', 'data-signin-note': e.id }, v.note));
+      // NAT-AGY5: signed out for Kriya, a sign-in left in the OS store (a terminal's): Force sign out, asked first.
+      if (v.forceable) parts.push(h('div', { class: 'row signin-acts' }, forceBtn(v)));
       if (v.status === 'finished') parts.push(h('p', { class: 'msg err' }, 'The sign-in ended without signing in.'), h('div', { class: 'url', 'data-adv': '' }, (v.screen || '').split('\n').slice(-6).join('\n')));
       if (e.id === 'claude') {
         const $console = btn('start', 'Anthropic Console', { body: { method: 'console' }, act: 'start-console' });
@@ -101,11 +103,17 @@ export function signInBox(e, onChange, { plain = false } = {}) {
     parts.push($m);
     patch($box, parts);
   };
-  /** Force sign out (NAT-AGY3): after a plain sign-out left a saved sign-in, asked for once more, confirmed first. */
-  function forceBtn() {
-    return h('button', { type: 'button', class: 'k-btn k-btn--danger', 'data-act': 'signin-force-logout', onclick: async (ev) => {
+  /**
+   * Force sign out (NAT-AGY3): after a plain sign-out left a saved sign-in, asked for once more, confirmed first.
+   * NAT-AGY5: when what is left is in the OS store (v.forceStore: Windows Credential Manager, the macOS Keychain…),
+   * the confirm names it: Kriya removes only that engine's own entry there, and a terminal is signed out too.
+   */
+  function forceBtn(v) {
+    const store = v.forceStore && v.forceStore !== 'file' ? v.forceStore : null;
+    const where = store ? `its own entry in ${store}, the sign-in it keeps for use in a terminal. ${e.label} in a terminal on this computer is signed out too` : `its sign-in file${e.id === 'agy' ? ' in ~/.gemini/antigravity-cli' : ''}`;
+    return h('button', { type: 'button', class: 'k-btn k-btn--danger', 'data-act': 'signin-force-logout', 'data-store': store ?? 'file', onclick: async (ev) => {
       const b = ev.currentTarget;
-      const ok = await confirm({ title: `Force sign out of ${e.label}?`, message: `Kriya removes ${e.label}’s saved sign-in from this computer (its sign-in file${e.id === 'agy' ? ' in ~/.gemini/antigravity-cli' : ''}). The assistant and its workers can’t use ${e.label} until you sign in again.`, ok: 'Force sign out', danger: true });
+      const ok = await confirm({ title: `Force sign out of ${e.label}?`, message: `Kriya removes ${e.label}’s saved sign-in from this computer (${where}). The assistant and its workers can’t use ${e.label} until you sign in again.`, ok: 'Force sign out', danger: true });
       if (ok) busy(b, () => act('force-logout', {}, 'Signing out…'));
     } }, 'Force sign out');
   }
