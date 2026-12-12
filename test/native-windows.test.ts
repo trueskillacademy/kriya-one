@@ -425,7 +425,9 @@ describe('D13 Phase 3 Inno Setup packager & workflow_dispatch-only GitHub Action
     assert.ok(iss.includes('kriya-win-guard.exe'), 'installer must bundle kriya-win-guard.exe');
     assert.ok(iss.includes('runtime\\node'), 'installer must bundle Node.js runtime');
     assert.ok(iss.includes('[Icons]') && iss.includes('{autodesktop}') && iss.includes('{group}'), 'installer must create Start Menu & Desktop shortcuts');
-    assert.ok(iss.includes('Flags: runhidden nowait; Tasks: autostart'), 'installer [Run] must use nowait so silent installs do not block on background node daemon');
+    // NAT-WIN2: the quick install step is waited for; only the start is nowait (silent installs never block on the node daemon)
+    assert.ok(iss.includes('Flags: runhidden waituntilterminated; Tasks: autostart'), 'installer [Run] waits for install -NoStart');
+    assert.match(iss, /start -NoWait -AppRoot .*Flags: runhidden nowait\n/, 'installer [Run] start must use nowait');
     assert.ok(iss.includes('[UninstallRun]') && iss.includes('kriya-native.ps1'), 'uninstaller must clean up native instance');
 
     const skillsTs = readRepoFile('server', 'skills.ts');

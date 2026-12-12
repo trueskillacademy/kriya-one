@@ -38,6 +38,10 @@ try {
 const paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
 let ports = lib.resolveEndpoint(process.env, lib.readEnvFile(inst.envFile));
 const stateFile = path.join(inst.instDir, 'window-state.json');
+// NAT-WIN2: every backend start, its output and why it failed go to logs\shell.log (the dialog points there).
+const logsDir = path.join(inst.instDir, 'logs');
+const slog = lib.shellLogger(path.join(logsDir, 'shell.log'));
+slog(`KriyaOne ${app.getVersion()} pid ${process.pid} (${process.platform}/${process.arch}) appRoot=${paths.appRoot || '(none)'} instance=${inst.instDir} cwd=${process.cwd()}`);
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null;
@@ -45,7 +49,7 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let busy = false;
-let lastStartOutput = '';
+let lastFailure = null;
 let bootSeq = 0;
 let activeMode = 'picker'; // 'picker' | 'local' | 'remote'
 let activeTarget = { mode: 'picker' };
@@ -76,23 +80,42 @@ function run(action, { timeoutMs = 120_000 } = {}) {
   });
   if (!cmd) return Promise.resolve({ code: 0, out: '' });
   const [file, args, extraEnv] = cmd;
+  const cwd = stableDir();
+  slog(`run ${action}: ${file} ${args.join(' ')} (cwd ${cwd})`);
   return new Promise((resolve) => {
     let out = '';
     let child;
+    const done = (r) => {
+      clearTimeout(timer);
+      slog(`run ${action}: ${r.code === null ? `no exit after ${Math.round(timeoutMs / 1000)} s` : `exit ${r.code}`}`);
+      resolve(r);
+    };
     try {
       // detached + windowsHide: the backend Kriya starts outlives this window, and no console window flashes on Windows.
-      child = spawn(file, args, { cwd: stableDir(), env: { ...process.env, ...extraEnv }, windowsHide: true, detached: action !== 'stop', stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(file, args, { cwd, env: { ...process.env, ...extraEnv }, windowsHide: true, detached: action !== 'stop', stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
+      slog(`run ${action}: spawn failed: ${e}`);
       resolve({ code: -1, out: String(e) });
       return;
     }
-    const timer = setTimeout(() => resolve({ code: null, out }), timeoutMs);
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', (d) => (out += d));
-    child.on('error', (e) => (clearTimeout(timer), resolve({ code: -1, out: out + String(e) })));
-    child.on('exit', (code) => (clearTimeout(timer), resolve({ code, out })));
+    const timer = setTimeout(() => done({ code: null, out }), timeoutMs);
+    const take = (d) => {
+      out += d;
+      slog(`[${action}] ${String(d)}`);
+    };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    child.on('error', (e) => done({ code: -1, out: out + String(e) }));
+    child.on('exit', (code) => done({ code, out }));
     child.unref();
   });
+}
+
+/** run() with its live state ({ running, code, out }) for waitForBackend. */
+function runTracked(action, opts) {
+  const state = { running: true, code: undefined, out: '' };
+  const promise = run(action, opts).then((r) => Object.assign(state, { running: false, code: r.code, out: r.out }));
+  return { state, promise };
 }
 
 function refreshPorts(out = '') {
@@ -101,29 +124,45 @@ function refreshPorts(out = '') {
   if (activeMode === 'local') activeTarget = { ...ports, mode: 'local' };
 }
 
-/** /healthz answers? Else start Kriya (an in-flight start by launchd / the installer gets a few seconds first). */
-async function ensureBackend(seq) {
-  if (await lib.healthy(ports.base)) return true;
-  if (await lib.waitHealthy(ports.base, { timeoutMs: 3000 })) return true;
+/**
+ * /healthz answers? Else start Kriya (an in-flight start by the logon task / the installer gets a few seconds first)
+ * and wait for it as long as it shows signs of life (NAT-WIN2: no fixed 30 s timeout; a slow PC shows progress).
+ */
+async function ensureBackend(seq, { action = 'start' } = {}) {
+  if (action === 'start' && (await lib.healthy(ports.base))) return true;
+  if (action === 'start' && (await lib.waitHealthy(ports.base, { timeoutMs: lib.START_LIMITS.graceMs }))) return true;
   // F11 (specs/electronLifecycle.qnt RemoteNeverStartsLocal): the user may have picked Remote during the wait.
   if (seq !== bootSeq || activeMode !== 'local') return false;
-  if (!paths.appRoot) return false;
-  setSplash('Starting Kriya…');
-  const started = run('start');
-  const first = await Promise.race([lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS }).then((ok) => ({ ok })), started.then((r) => ({ r }))]);
-  if (first.ok) return true;
-  if (!first.r) return false; // 30 s without an answer
-  refreshPorts(first.r.out);
-  if (first.r.code !== 0 && first.r.code !== null) {
-    lastStartOutput = first.r.out.trim().split(/\r?\n/).slice(-3).join('\n'); // e.g. "drag Kriya One.app into /Applications"
-    return lib.healthy(ports.base);
+  if (!paths.appRoot) {
+    slog('no Kriya app found next to the shell: nothing to start');
+    lastFailure = { reason: 'start-failed', code: -1, out: 'The Kriya app was not found next to Kriya One. Reinstall Kriya One.' };
+    return false;
   }
-  return lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS });
+  setSplash('Starting Kriya…');
+  const started = runTracked(action, { timeoutMs: 10 * 60_000 });
+  started.promise.then((s) => refreshPorts(s.out));
+  if (action === 'restart') await started.promise; // the old server answers until its stop is done
+  const res = await lib.waitForBackend({
+    base: ports.base,
+    startState: () => started.state,
+    signs: () => lib.backendSigns(inst.instDir),
+    healthyImpl: () => lib.healthy(ports.base), // ports may move once the start says where it runs
+    shouldStop: () => seq !== bootSeq || activeMode !== 'local',
+    onProgress: (ms, info) => {
+      const p = lib.startProgress(ms, info);
+      setSplash(p.status, p.detail);
+    },
+    log: slog,
+  });
+  if (res.ok) return true;
+  if (res.reason !== 'stopped') slog(`start failed: ${res.reason}${res.code !== undefined ? ` (start command code ${res.code})` : ''}`);
+  lastFailure = res;
+  return false;
 }
 
-function setSplash(text) {
+function setSplash(text, detail = '') {
   if (!mainWindow || !mainWindow.webContents.getURL().startsWith('file:')) return;
-  mainWindow.webContents.executeJavaScript(`window.setStatus && window.setStatus(${JSON.stringify(String(text))})`).catch(() => {});
+  mainWindow.webContents.executeJavaScript(`window.setStatus && window.setStatus(${JSON.stringify(String(text))}, ${JSON.stringify(String(detail))})`).catch(() => {});
 }
 
 async function openModePicker({ switching = false } = {}) {
@@ -143,6 +182,7 @@ async function bootLocal() {
   refreshPorts();
   activeTarget = { ...ports, mode: 'local' };
   updateTrayMenu();
+  slog(`boot local: ${ports.base}`);
   await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Starting Kriya…' } }).catch(() => {});
   for (;;) {
     if (seq !== bootSeq) return;
@@ -153,19 +193,26 @@ async function bootLocal() {
     }
     if (seq !== bootSeq) return;
     setSplash('Kriya did not start.');
+    const detail = lib.startFailureDetail(lastFailure, { base: ports.base, logsDir });
+    slog(`dialog: Kriya did not start\n${detail}`);
+    showMain();
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'error',
       title: TITLE,
       message: 'Kriya did not start',
-      detail: `${lastStartOutput ? `${lastStartOutput}\n\n` : ''}Nothing answered on ${ports.base}. Logs: ${path.join(inst.instDir, 'logs', 'server.log')}`,
+      detail,
       buttons: ['Try again', 'Open logs folder', 'Switch server / mode…', 'Quit'],
       defaultId: 0,
       cancelId: 3,
     });
-    if (response === 1) shell.openPath(path.join(inst.instDir, 'logs'));
+    if (response === 1) {
+      fs.mkdirSync(logsDir, { recursive: true });
+      shell.openPath(logsDir);
+    }
     if (response === 2) return openModePicker({ switching: true });
     if (response === 3) return quitCompletely({ stopBackend: false, confirm: false });
-    lastStartOutput = '';
+    lastFailure = null;
+    slog('try again');
     setSplash('Starting Kriya…');
   }
 }
@@ -235,8 +282,7 @@ async function restartBackend() {
     showMain();
     await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Restarting Kriya…' } });
     const seq = bootSeq;
-    refreshPorts((await run('restart')).out);
-    const ok = (await lib.waitHealthy(ports.base, { timeoutMs: lib.HEALTH_TIMEOUT_MS })) || (await ensureBackend(seq));
+    const ok = await ensureBackend(seq, { action: 'restart' });
     if (ok) await mainWindow?.loadURL(ports.base).catch(() => {});
     else setSplash('Kriya did not come back. Try “Restart Kriya” again from the tray.');
     return { ok };
@@ -326,7 +372,8 @@ function createWindow() {
     ...(visible && saved.x !== undefined ? { x: saved.x, y: saved.y } : {}),
     minWidth: 480,
     minHeight: 360,
-    show: false,
+    // NAT-WIN2: shown at once (its splash says Kriya is starting), never only once a slow first paint is done.
+    show: true,
     backgroundColor: dark ? '#08090c' : '#f6f8fc',
     autoHideMenuBar: true,
     webPreferences: {
@@ -339,7 +386,6 @@ function createWindow() {
     },
   });
   if (saved.maximized) mainWindow.maximize();
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.on('page-title-updated', (ev) => ev.preventDefault()); // the window is always "Kriya One"
 
   // Close = hide to the menu bar / tray in active local/remote modes; quit cleanly if still on initial setup picker.

@@ -79,10 +79,14 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; IconFilename: "{app}\shell\resources\app\icons\kriya.ico"; AppUserModelID: "in.getkriya.one"; Tasks: desktopicon; Comment: "Open Kriya One"
 
 [Run]
-; Register per-user native instance (with logon Scheduled Task / WIN8 Startup VBScript fallback) and start Kriya One.
-; Use nowait so silent installs never block on the background Node daemon process tree.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: autostart
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -AppRoot ""{app}\app"""; StatusMsg: "Starting Kriya One Native (zero Docker)..."; Flags: runhidden nowait; Tasks: not autostart
+; NAT-WIN2: write the instance (kriya-one.env) and register auto-start (logon Scheduled Task / WIN8 Startup VBScript)
+; while Setup waits: it takes seconds, is logged to %USERPROFILE%\Kriya\assistant\logs\kriya-native.log, and cannot be cut
+; off half way once Setup has exited (a silent install's runner may end every process it started when Setup ends).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoStart -AppRoot ""{app}\app"""; WorkingDir: "{%USERPROFILE}"; StatusMsg: "Setting up Kriya One..."; Flags: runhidden waituntilterminated; Tasks: autostart
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" install -NoAutoStart -NoStart -AppRoot ""{app}\app"""; WorkingDir: "{%USERPROFILE}"; StatusMsg: "Setting up Kriya One..."; Flags: runhidden waituntilterminated; Tasks: not autostart
+; Then start Kriya in the background (nowait: Setup never blocks on the Node daemon). If this start is cut off, the
+; Kriya One app starts Kriya itself when it opens (and waits for it however slow the PC), as does the logon task.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" start -NoWait -AppRoot ""{app}\app"""; WorkingDir: "{%USERPROFILE}"; StatusMsg: "Starting Kriya One..."; Flags: runhidden nowait
 ; Open the Kriya One app: it shows its splash until http://127.0.0.1:<port>/healthz answers 200, then Kriya's window.
 Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait
 
@@ -91,3 +95,19 @@ Filename: "{app}\shell\KriyaOne.exe"; WorkingDir: "{app}\shell"; Description: "O
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM KriyaOne.exe /FI ""USERNAME eq {username}"""; Flags: runhidden waituntilterminated; RunOnceId: "KriyaOneDesktopClose"
 ; Stop Kriya One Native and remove Scheduled Task / Startup VBScript; user data in %USERPROFILE%\Kriya\ is preserved.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\app\deploy\one\kriya-native.ps1"" uninstall -AppRoot ""{app}\app"""; Flags: runhidden waituntilterminated; RunOnceId: "KriyaOneNativeUninstall"
+
+[Code]
+// NAT-WIN2: an upgrade stops the running Kriya (supervisor + Node, started from the old {app}\app) before Setup
+// replaces its files; the [Run] start above then brings up the new version. A fresh install has nothing to stop.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Ps1: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  Ps1 := ExpandConstant('{app}\app\deploy\one\kriya-native.ps1');
+  if FileExists(Ps1) then
+    Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + Ps1 + '" stop -AppRoot "' + ExpandConstant('{app}\app') + '"',
+      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;

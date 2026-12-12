@@ -110,14 +110,19 @@ export function resolvePaths({ env = process.env, platform = process.platform, r
  * The command that starts, restarts or stops the Kriya backend on this platform: [file, args, extraEnv]. `port` is
  * passed only when the person chose one (KRIYA_ONE_PORT or kriya-one.env), so a first install may pick a free pair.
  */
-export function backendCommand(action, { platform = process.platform, appRoot, launcher = '', inst, port, node, hasEnvFile = true }) {
+export function backendCommand(action, { platform = process.platform, appRoot, launcher = '', inst, port, node, hasEnvFile = true, env = process.env }) {
   if (!['start', 'restart', 'stop'].includes(action)) throw new Error(`unknown backend action ${action}`);
   const first = action === 'start' && !hasEnvFile;
   if (platform === 'win32') {
     const ps1 = path.win32.join(appRoot, 'deploy', 'one', 'kriya-native.ps1');
     if (isFile(ps1) || !isFile(path.join(appRoot, 'scripts', 'native-start.mjs'))) {
-      const cmd = first ? ['install', '-NoAutoStart'] : [action];
-      return ['powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ps1, ...cmd, '-Name', inst.name, '-Data', inst.dataDir, '-AppRoot', appRoot], {}];
+      // NAT-WIN2: -NoWait: the script launches the supervisor and returns; the shell itself waits for /healthz
+      // (waitForBackend, as long as the start shows signs of life), so a slow PC no longer trips the script's own
+      // short health wait. The full path of Windows PowerShell, so a PATH without System32 cannot lose it.
+      const cmd = first ? ['install', '-NoAutoStart', '-NoWait'] : action === 'stop' ? [action] : [action, '-NoWait'];
+      const sysRoot = env.SystemRoot || env.SYSTEMROOT || env.windir || '';
+      const ps = sysRoot ? path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe';
+      return [ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ps1, ...cmd, '-Name', inst.name, '-Data', inst.dataDir, '-AppRoot', appRoot], {}];
     }
   }
   // macOS app: the bundle's launcher (App Translocation check, LaunchAgent path sync, install or start) with KRIYA_NO_OPEN=1.
@@ -530,6 +535,137 @@ export async function waitHealthy(base, { timeoutMs = HEALTH_TIMEOUT_MS, interva
     await new Promise((r) => setTimeout(r, intervalMs));
   }
   return false;
+}
+
+// ---------------------------------------------------------------- NAT-WIN2: starting the local backend on a slow PC
+
+/**
+ * How long the shell waits for a local start. No fixed health timeout: it waits as long as the start shows signs
+ * of life (the start command, the supervisor or the server still running, the server's logs still growing), up to
+ * `capMs`. It gives up early only when nothing runs any more (`deadMs`) or nothing changed for `stallMs`.
+ */
+export const START_LIMITS = Object.freeze({ graceMs: 3_000, slowHintMs: 12_000, deadMs: 20_000, stallMs: 180_000, capMs: 15 * 60_000, intervalMs: 1_000 });
+export const SLOW_START_TEXT = 'Starting Kriya… (first start can take a minute on this PC)';
+
+/** A line logger for ~/Kriya/<name>/logs/shell.log: timestamped, never throws, keeps one rotated copy (shell.log.1). */
+export function shellLogger(file, { maxBytes = 1_000_000, now = () => new Date() } = {}) {
+  return (msg) => {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      try {
+        if (fs.statSync(file).size > maxBytes) fs.renameSync(file, `${file}.1`);
+      } catch {}
+      const text = String(msg).replace(/\r/g, '').trimEnd().split('\n').map((l) => `${now().toISOString()} ${l}`).join('\n');
+      fs.appendFileSync(file, `${text}\n`);
+    } catch {
+      // a log that cannot be written never stops the app
+    }
+  };
+}
+
+/** Is this process still there? (EPERM: it is, but not ours to signal.) */
+export function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/** Signs that a start is under way in <instDir>: live supervisor / server pids (pid files) and the logs' sizes. */
+export function backendSigns(instDir, { isAlive = pidAlive } = {}) {
+  const pidOf = (f) => {
+    try {
+      const n = Number.parseInt(fs.readFileSync(path.join(instDir, f), 'utf8').trim(), 10);
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const size = (f) => {
+    try {
+      return fs.statSync(path.join(instDir, 'logs', f)).size;
+    } catch {
+      return 0;
+    }
+  };
+  const sup = pidOf('kriya-supervisor.pid');
+  const srv = pidOf('kriya-native.pid');
+  return { supervisor: !!sup && isAlive(sup), server: !!srv && isAlive(srv), logBytes: size('server.log') + size('server.err.log') };
+}
+
+/** The splash's status and detail lines `elapsedMs` into a start. */
+export function startProgress(elapsedMs, { start = {}, signs = {} } = {}, limits = START_LIMITS) {
+  const s = Math.max(0, Math.floor(elapsedMs / 1000));
+  const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const phase = signs.server ? 'Kriya is loading' : signs.supervisor ? 'Starting Kriya’s server' : start.running ? 'Preparing Kriya' : 'Waiting for Kriya';
+  if (elapsedMs < limits.slowHintMs) return { status: 'Starting Kriya…', detail: '' };
+  return { status: SLOW_START_TEXT, detail: `${phase} · ${clock}` };
+}
+
+/**
+ * Wait for /healthz after a start was launched. `startState()` is the start command's { running, code, out };
+ * `signs()` is backendSigns(). Resolves { ok: true } or { ok: false, reason, out } with reason one of
+ * 'stopped' (shouldStop), 'start-failed' (the command failed and nothing runs), 'nothing-running' (no start command,
+ * supervisor or server for deadMs), 'stalled' (nothing changed for stallMs) or 'timeout' (capMs).
+ */
+export async function waitForBackend({
+  base,
+  startState = () => ({ running: false }),
+  signs = () => ({}),
+  healthyImpl = (b) => healthy(b),
+  now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  onProgress = () => {},
+  log = () => {},
+  shouldStop = () => false,
+  limits = START_LIMITS,
+} = {}) {
+  const t0 = now();
+  let lastAlive = t0;
+  let lastChange = t0;
+  let lastSig = '';
+  for (;;) {
+    if (shouldStop()) return { ok: false, reason: 'stopped' };
+    if (await healthyImpl(base)) {
+      log(`healthz answered after ${Math.round((now() - t0) / 1000)} s`);
+      return { ok: true, elapsedMs: now() - t0 };
+    }
+    if (shouldStop()) return { ok: false, reason: 'stopped' };
+    const st = startState() || {};
+    const sg = signs() || {};
+    const t = now();
+    const alive = !!(st.running || sg.supervisor || sg.server);
+    const sig = JSON.stringify([!!st.running, st.code ?? null, !!sg.supervisor, !!sg.server, sg.logBytes || 0]);
+    if (sig !== lastSig) {
+      log(`waiting ${Math.round((t - t0) / 1000)} s: start command ${st.running ? 'running' : `ended (${st.code ?? 'no code'})`}, supervisor ${sg.supervisor ? 'up' : 'down'}, server ${sg.server ? 'up' : 'down'}, logs ${sg.logBytes || 0} B`);
+      lastSig = sig;
+      lastChange = t;
+    }
+    if (alive) lastAlive = t;
+    const out = String(st.out || '');
+    if (!st.running && st.code !== undefined && st.code !== null && st.code !== 0 && !sg.supervisor && !sg.server) return { ok: false, reason: 'start-failed', code: st.code, out };
+    if (!alive && t - lastAlive >= limits.deadMs) return { ok: false, reason: 'nothing-running', code: st.code, out };
+    if (t - lastChange >= limits.stallMs) return { ok: false, reason: 'stalled', code: st.code, out };
+    if (t - t0 >= limits.capMs) return { ok: false, reason: 'timeout', code: st.code, out };
+    onProgress(t - t0, { start: st, signs: sg });
+    await sleep(limits.intervalMs);
+  }
+}
+
+/** The "Kriya did not start" dialog text for a failed waitForBackend, pointing at shell.log and server.log. */
+export function startFailureDetail(res, { base, logsDir, sep = path.sep } = {}, limits = START_LIMITS) {
+  const tail = String(res?.out || '').trim().split(/\r?\n/).filter(Boolean).slice(-3).join('\n');
+  const why = {
+    'start-failed': `The start command ended with code ${res?.code}.`,
+    'nothing-running': 'The start ended, but no Kriya process is running.',
+    stalled: `Kriya made no progress for ${Math.round(limits.stallMs / 60_000)} minutes.`,
+    timeout: `Kriya was still not answering after ${Math.round(limits.capMs / 60_000)} minutes.`,
+  }[res?.reason] || '';
+  const logs = `${logsDir}${sep}shell.log and ${logsDir}${sep}server.log`;
+  return [why, tail, `Nothing answered on ${base}. Logs: ${logs}`].filter(Boolean).join('\n\n');
 }
 
 // ---------------------------------------------------------------- QA only (NAT-QA2): OS-Spy

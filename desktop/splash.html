@@ -27,7 +27,8 @@
   main { display: grid; justify-items: center; gap: 18px; text-align: center; }
   img { width: 88px; height: 88px; border-radius: 22px; animation: breathe 2.4s ease-in-out infinite; }
   h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .01em; }
-  p { margin: 0; color: var(--ts-muted); min-height: 1.5em; }
+  p { margin: 0; color: var(--ts-muted); min-height: 1.5em; max-width: 32em; }
+  #detail { font-size: 13px; font-variant-numeric: tabular-nums; }
   .bar { width: 160px; height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--ts-accent) 18%, transparent); overflow: hidden; }
   .bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 3px; background: var(--ts-accent); animation: slide 1.3s ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.04); } }
@@ -41,10 +42,16 @@
   <h1>Kriya One</h1>
   <div class="bar" role="progressbar" aria-label="Starting"></div>
   <p id="status" role="status" aria-live="polite">Opening Kriya…</p>
+  <p id="detail"></p>
 </main>
 <script>
   const el = document.getElementById('status');
-  window.setStatus = (t) => { el.textContent = String(t); };
+  const detail = document.getElementById('detail');
+  // NAT-WIN2: a second line with what is happening and for how long ("Kriya is loading · 1:05") on a slow start.
+  window.setStatus = (t, d = '') => {
+    if (el.textContent !== String(t)) el.textContent = String(t);
+    detail.textContent = String(d);
+  };
   const q = new URLSearchParams(location.search).get('status');
   if (q) window.setStatus(q);
 </script>
