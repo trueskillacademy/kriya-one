@@ -13,7 +13,7 @@ const master = await import('../server/master.ts');
 test('a turn that could not start because no engine is signed in reads "No AI engine is ready …"', () => {
   assert.equal(master.startProblemOf('signed-out', 'Not signed in to Claude: …'), master.NO_ENGINE_READY);
   assert.equal(master.startProblemOf('error', 'Codex is not signed in'), master.NO_ENGINE_READY);
-  assert.match(master.NO_ENGINE_READY, /^No AI engine is ready: sign in to one in Settings → AI engines$/);
+  assert.match(master.NO_ENGINE_READY, /^No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts$/);
   assert.equal(master.startProblemOf('error', 'Kriya’s sandbox (bubblewrap) is blocked here'), 'The assistant can’t start: Kriya’s sandbox (bubblewrap) is blocked here');
   assert.equal(master.startProblemOf('done', undefined), null);
 });

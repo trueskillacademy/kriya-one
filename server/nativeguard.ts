@@ -1103,7 +1103,7 @@ export class NativeGuardUnavailableError extends Error {
     super(
       `Kriya's native guard is unavailable (${caps.reason}), so workers are not started unprotected. ` +
         `${caps.hint ? `Fix: ${caps.hint} ` : ''}` +
-        'To run without protection anyway, set KRIYA_NATIVE_GUARD=unguarded (Settings → Security shows it in amber).',
+        'To run without protection anyway, set KRIYA_NATIVE_GUARD=unguarded (Settings → Safety Shield → Command fence shows it in amber).',
     );
     this.name = 'NativeGuardUnavailableError';
     this.hint = caps.hint;

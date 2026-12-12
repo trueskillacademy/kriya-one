@@ -147,7 +147,7 @@ and on a default Ubuntu desktop Kriya can't chat until this is allowed for Kriya
 sudo sh ~/Kriya/app/current/deploy/one/kriya-native.sh sandbox-enable
 ```
 
-(Kriya's setup page and **Settings → Security & logins → Protection** show this command with the exact path of your
+(Kriya's setup page and **Settings → Safety Shield → Command fence** show this command with the exact path of your
 install, and a **Check again** button.) It:
 
 1. copies the system's `/usr/bin/bwrap` to **`/usr/local/libexec/kriya-one/bwrap`**, owned by root (only the

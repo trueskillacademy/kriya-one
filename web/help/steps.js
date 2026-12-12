@@ -57,18 +57,18 @@ export const STEPS = [
   {
     id: 'settings',
     title: 'Settings: engine, models, voice',
-    text: 'Open ⋯ → Kriya One settings. Under Assistant → Engines, mark the engine it runs on (Claude Code, Codex, Antigravity or a local model) as Default; add your own model and speech servers, and set up voice. Appearance picks the theme.',
+    text: 'Open ⋯ → Kriya One settings. Sign-ins → AI accounts signs in to Claude, ChatGPT or Google Gemini; Your assistant → Its AI brain picks the one it runs on (Advanced: AI engines & models). Voice and Look are there too.',
     prompt: 'Which engine and model are you running on, and what else could I switch to?',
     more: 'settings',
-    alt: 'The Kriya One settings page with its categories: Assistant, Models & services, Voice & speech, Devices and more.',
+    alt: 'The Kriya One settings page: a tile per section (Your assistant, Sign-ins, Look, Voice, Phone & devices and more).',
   },
   {
     id: 'skills',
     title: 'Skills: how it does recurring jobs',
-    text: 'A skill is the assistant’s recipe for a job that comes back. After a job, say “remember how to do this” to add one; Settings → Work → Skills lists them to turn on or off, open or delete.',
+    text: 'A skill is the assistant’s recipe for a job that comes back. After a job, say “remember how to do this” to add one; Settings → Work & automations → Skills (Advanced) lists them to turn on or off, open or delete.',
     prompt: 'Remember how to write my weekly status report, as a skill.',
     more: 'skills',
-    alt: 'Settings, Work, Skills: a built-in skill and two learned ones, each with its switch, Open and Delete.',
+    alt: 'Settings, Work & automations, Skills: a built-in skill and two learned ones, each with its switch, Open and Delete.',
   },
   {
     id: 'workers',
@@ -82,9 +82,9 @@ export const STEPS = [
   {
     id: 'devices',
     title: 'Your computers, phone and clicker',
-    text: 'Settings → Devices: join a computer with Kriya Host (Computer control lets it use the screen), pair the Kriya phone app with a QR code, or ⋯ → Install as app. A clicker is set up from the sliders button in the top bar.',
+    text: 'Settings → Your computers (Advanced) joins a computer with Kriya Host; Computer control lets it use the screen. Phone & devices pairs the Kriya phone app by QR code. A clicker: the sliders button in the top bar.',
     prompt: 'How do I pair my phone with you, and what can you do on it?',
     more: 'devices',
-    alt: 'Settings, Devices: the Phone and Desktop and clicker cards (Machines, with Computer control, is further down).',
+    alt: 'Settings, Phone & devices, Kriya phone app: the Phone card, with Pair a phone.',
   },
 ];

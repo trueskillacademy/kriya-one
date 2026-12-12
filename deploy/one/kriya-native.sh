@@ -43,7 +43,7 @@ Commands:
   recover      Put back the previous version if an update was cut off mid-swap (start does this by itself)
   check        Check Node >= 22.6 (24+ recommended), tmux, jq, and OS native guard (Linux bwrap/AppArmor or macOS Seatbelt)
   uninstall    Stop and remove the systemd unit / launchd plist (keeps data in ~/Kriya/<name> unless --purge)
-  https on|off HTTPS for other devices as chosen in Settings → Devices (Tailscale serve; Caddy for a local CA or own domain)
+  https on|off HTTPS for other devices as chosen in Settings → Remote access & network (Tailscale serve; Caddy for a local CA or own domain)
   funnel on|off  Webhooks through Tailscale Funnel (only /kriya-<name>/hooks goes public)
   sandbox-status   Linux: why Kriya's sandbox (bubblewrap) works or not (the AppArmor userns switch, the profile, the probe)
   sandbox-setup    Linux: check it, and when Ubuntu 24.04+ blocks it, explain and offer the one-time fix (asks first)
@@ -1156,7 +1156,7 @@ cmd_sandbox_enable() {
       warn "the profile is loaded but bwrap still fails for $SUDO_USER: run 'sh $(sh_quote "$(self_path)") sandbox-status' as $SUDO_USER"
     fi
   fi
-  say "Done. In Kriya, press Check again (setup, or Settings → Security & logins → Protection), or restart Kriya One."
+  say "Done. In Kriya, press Check again (setup, or Settings → Safety Shield → Command fence), or restart Kriya One."
 }
 
 cmd_sandbox_disable() {

@@ -10,11 +10,12 @@ answers and links the right section here.
 
 The chat page has four parts:
 
-- **The top bar**: your assistant's status (Ready, Working …), the engine chip (for example *Claude Code · opus*),
+- **The top bar**: your assistant's status (a dot: point at it for Ready, Working …; see
+  [The status in the top bar](#the-status-in-the-top-bar)), the engine chip (for example *Claude Code · opus*),
   how much of the conversation's context is used (**ctx**; point at it to see at what level the assistant compacts by
   itself: it turns amber from there), and the buttons: **Talk**, **Spoken replies** (speaker),
   **Beeps** (bell), the **Settings menu** (sliders), **Help** (?), **Interrupt**, **Restart**, **Theme** (each click
-  switches: your system's, light, dark, high contrast; see [Appearance](#appearance)) and **Full screen**.
+  switches: your system's, light, dark, high contrast; see [Look](#look)) and **Full screen**.
 - **The chat** on the left: your messages, the assistant's replies, progress notes and approval cards, with the
   message box at the bottom.
 - **The canvas** on the right: what the assistant makes for you, one tab per item. Drag the bar between chat and
@@ -49,8 +50,9 @@ The two buttons above the chat:
 
 - **Compact**: the assistant saves what matters to memory, writes a summary, and keeps only the last 3 messages. It
   continues from the summary. On the Claude Code engine it also compacts by itself when the context reaches 70 %
-  (Settings → Assistant), at the end of a turn, even while it is busy: the next message waits for it. Before a
-  compaction the chat is kept, and the assistant can search it later together with its memory.
+  (Settings → AI engines & models → Signed-in engines → **Workers use by default** → **Compact by itself**), at the
+  end of a turn, even while it is busy: the next message waits for it. Before a compaction the chat is kept, and the
+  assistant can search it later together with its memory.
 - **Clear**: empties the chat and starts a fresh conversation **without** saving anything. Memory, skills, canvas
   items and workers stay.
 
@@ -61,10 +63,14 @@ The two buttons above the chat:
 
 ### The status in the top bar
 
-**Ready**, **Working**, **Starting**, **Needs attention** or **Exited**; **ctx NN %** is how full the conversation is.
-With a Claude plan you also see the 5-hour and weekly limits, and a pace chip (how much of the week's limit you
-should have used by now). The **usage timers** count your screen time today and since your last break; click them for
-the break reminders.
+The dot at the start of the top bar is the assistant's status: point at it for its words: **Ready**, **Working**,
+**Starting**, **Needs attention**, **Exited** or **Not running**. When the assistant can't start, it says why instead,
+for example **No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts**: no AI account is signed in
+(or its sign-in ran out). Sign in there (in Advanced also AI engines & models → **Signed-in engines**) and the
+assistant starts. The percentage next to it (**ctx** in the full bar) is how full the
+conversation is. With a Claude plan you also see the 5-hour and weekly limits, and a pace chip (how much of the week's
+limit you should have used by now). The **usage timers** count your screen time today and since your last break; click
+them for the break reminders.
 
 ## Talk and voice
 
@@ -119,30 +125,45 @@ Settings says so.
 
 ### Where speech runs
 
-Settings → **Voice & speech** → **Voice**:
+Settings → **Voice**. In Express that is one page: **Talk to your assistant** (on or off), **Your assistant’s voice**,
+**Language you speak**, **Hands-free** and **Try it**. Advanced has four parts: **Voice**, **How voice runs here**,
+**Models** and **Words to get right**.
 
-- **In this browser** (the default): speech recognition and the voice run on your own device. The models download
+**Voice** (Advanced) is where speech runs:
+
+- **Native background service (recommended)**, the default: speech-to-text and the voice run in a background service
+  on this computer (ONNX Runtime, or audio.cpp if you choose it), so it works in every browser and on your phone. It
+  sleeps when you are quiet and then uses no memory. **How voice runs here** draws where your voice goes, the speech
+  engine and the memory it uses now.
+- **In this browser**: speech recognition and the voice run in the browser you use Kriya in. The models download
   once; **Download now** gets them ahead of time. Speech-to-text is **Automatic** on a new install: each browser gets
   the model that suits it: **Parakeet 110M** on a PC whose GPU passes a quick self-test, **Moonshine base** where it
   doesn't, or **Fluid Speech Mini** on a Mac with Apple silicon (Whisper when the language you speak isn't English).
   The five English models, lightest first: **Moonshine tiny**, **Moonshine base**, **Parakeet 110M** (about 100 MB,
   more accurate, Indian English too; it writes numbers as digits), **Fluid Speech Mini** (about 300 MB: try it if your
-  computer has a strong GPU) and **Parakeet Ultra** (about 500 MB, the most accurate; heavy: it may slow other pages). The two heavier ones are never picked
-  for you outside a Mac: choose them yourself. They load on your first take, not with the page, and let go of the GPU
-  after about two minutes without one. If a heavy model takes more than half a second per second of speech here (or
-  stalls), the card and the voice overlay say so, with a switch to Moonshine base. If you chose a model before, it stays, and the
-  card says when a better one is available for this computer (**Use the recommended model**).
-- **Voice servers**: your own speech-to-text and text-to-speech servers (added in
-  [Models & services](#models-and-services)), with a voice picker and **Test**. While one of them is down, this
-  browser's voice stands in for it (**When a voice server is down, use this browser's voice**, on by default): the
-  voice overlay and the title bar say so, and your servers are used again as soon as they answer.
+  computer has a strong GPU) and **Parakeet Ultra** (about 500 MB, the most accurate; heavy: it may slow other pages).
+  The two heavier ones are never picked for you outside a Mac: choose them yourself. They load on your first take, not
+  with the page, and let go of the GPU after about two minutes without one. If a heavy model takes more than half a
+  second per second of speech here (or stalls), the card and the voice overlay say so, with a switch to Moonshine
+  base. If you chose a model before, it stays, and the card says when a better one is available for this computer
+  (**Use the recommended model**).
+- **Voice servers**: your own speech-to-text and text-to-speech servers (added in AI engines & models → **Add-on
+  services**, see [AI engines & models](#ai-engines-and-models)), with a voice picker and **Test**. While one of them
+  is down, this browser's voice stands in for it (**When a voice server is down, use this browser's voice**, on by
+  default): the voice overlay and the title bar say so, and your servers are used again as soon as they answer.
 - **Off**: type only.
 
-**Vocabulary** holds names and words speech recognition should get right (and what they are misheard as). The
-assistant may suggest some: a whole list is one approval card, where you untick any you don't want (right after it read
-outside content, such as a web page, each word asks on its own). **Import a list** in Settings → Vocabulary takes a
-pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs HTTPS or this computer itself
-(see [Open Kriya from other devices](#open-kriya-from-other-devices)).
+**Models** (Advanced; the **Voice models** card) lists the listening model (speech-to-text) and the speaking model of
+the background service, each with its download size; **Automatic** names the one picked for this computer. With less
+than 6 GB of memory that is **Moonshine tiny** (28 MB) for listening and **Kitten TTS nano** (23 MB) for speaking;
+otherwise **Parakeet 110M** (101 MB; **Fluid Speech Mini**, 299 MB, on a Mac with Apple silicon) and **Supertonic 3**
+(399 MB). Bigger models are more accurate and use more memory. A model you pick yourself stays.
+
+**Words to get right** (Advanced; the **Vocabulary** card) holds names and words speech recognition should get right
+(and what they are misheard as). The assistant may suggest some: a whole list is one approval card, where you untick
+any you don't want (right after it read outside content, such as a web page, each word asks on its own). **Import a
+list** there takes a pasted list or a file: a table "Word | Sounds like", or lines "word: a, b". The microphone needs
+HTTPS or this computer itself (see [Open Kriya from other devices](#open-kriya-from-other-devices)).
 
 ### The Settings menu (sliders)
 
@@ -215,9 +236,10 @@ alternatives (such as keeping it as a personal Kriya tool).
 
 Once built, each publishable app keeps its own choices and publish state in `app.json` inside its folder and shows a
 **Publish / Status** button right on its canvas bar (and in its **⋯** menu) — personal Kriya tools show no Publish
-panel. Every live publish creates a temporary preview link first, opens an approval card naming the app, project, site,
-and exact files, checks `firestore.rules` before deploying Firestore apps, and supports one-click rollback from the
-app's Publish / Status panel. Sign in once to your Firebase / Google Cloud account under **Settings → Accounts**.
+panel. Every live publish creates a temporary preview link first, opens an approval card naming the app, project,
+site, and exact files, checks `firestore.rules` before deploying Firestore apps, and supports one-click rollback from
+the app's Publish / Status panel. Sign in once to your Firebase / Google Cloud account under Settings → **Files &
+publishing** → **Publish websites & apps**.
 
 ### VS Code
 
@@ -331,14 +353,16 @@ them (up to 200 MB each), with a progress bar, cancel and retry. A message waits
 
 ### Your own folders
 
-Settings → **System** → **Shared folders** lists the folders of your computer the assistant can see under
-`/shared`, each read-only or read & write. To add one, run the command shown there on your computer; Kriya One
-restarts with it.
+Settings → **Files & publishing** → **Shared folders** lists the folders of your computer the assistant can open,
+each read-only or read & write. To add one, press **Choose folder…** (tick **Read-only** first if it should only
+read), or type its path under **Or enter a folder path manually** and press **Share folder**. **Stop sharing** takes
+one away: the folder and its files stay on your computer.
 
 ### File search
 
-Settings → **Code & files** → **File search** finds your documents by meaning (“the invoice from March”). It needs
-your own embedding service (add one in Models & services). **Nothing is indexed until you pick folders**: press **Add
+Settings → **Files & publishing** → **Search my documents** (the **File search** card) finds your documents by
+meaning (“the invoice from March”). It needs your own embedding service (add one in AI engines & models → **Add-on
+services**). **Nothing is indexed until you pick folders**: press **Add
 a folder…**, open the folder you want and press **Index this folder**; **Leave this folder out** keeps a folder inside
 a picked one out. Only documents are indexed (Markdown, text, PDF, Word, CSV, HTML; no code), `.gitignore` and
 `.kriyaignore` are followed, and a folder of more than 20,000 documents is counted first and waits for your
@@ -353,8 +377,8 @@ small script) that it follows the next time, so it goes right the first time.
 
 ### Seeing your skills
 
-Settings → **Work** → **Skills** lists every skill with where it came from (*learned*, *yours*, *built in*), what
-it does and when it was updated. For each one:
+Settings → **Work & automations** → **Skills** (Advanced) lists every skill with where it came from (*learned*,
+*yours*, *built in*), what it does and when it was updated. For each one:
 
 - the **On / Off** switch (off: the assistant leaves it out),
 - **Open**: read or edit it in the Memory view,
@@ -420,13 +444,13 @@ code and the end of its output. If the machine's Kriya Host is older than 0.4.15
 it, open the Settings menu (sliders) → **Clicker…**: the dialog has a **Watchdog** section.
 
 Workers normally run on the assistant's engine. Ask for a worker on your local model for simple, mechanical jobs
-(see [Models and services](#models-and-services)).
+(see [AI engines & models](#ai-engines-and-models)).
 
-A worker gets only the tools its kind of job needs (Settings → Assistant → Engines → **Workers use by default** →
-**Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a copy in its own
-folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers. With **Web DevTools**
-on, a worker building a web page checks it in Web DevTools' clean test browser (console, network, screenshots); the
-web browser, which has your logins, is for real sites.
+A worker gets only the tools its kind of job needs (Settings → AI engines & models → Signed-in engines → **Workers use
+by default** → **Tools workers get**). When a worker takes a browser screenshot it gets the picture directly and a
+copy in its own folder (`.screenshots/`); the browser's own folder, with your logins, stays closed to workers. With
+**Web DevTools** on, a worker building a web page checks it in Web DevTools' clean test browser (console, network,
+screenshots); the web browser, which has your logins, is for real sites.
 
 Workers keep no notes of their own between jobs (Claude Code's auto-memory is off for them): what they learned goes
 into their report, and from there to Memory → **Learnings**.
@@ -440,9 +464,9 @@ computer joined with Kriya Host above and below it. **Back** (or Esc) returns to
 
 - A machine's card shows its Kriya Host version, how many workers run there and an **engine badge** per kind
   (Claude, OpenAI/Codex, Gemini/Antigravity, a local model, a task job) with a count. An amber **↑ 0.4.14** means a
-  newer Kriya Host is out: Kriya One settings → **Machines** updates it.
+  newer Kriya Host is out: Settings → **Your computers** updates it.
 - Busy machines are drawn with **moving dots** on their line, in the engine's colour. A machine that serves a model
-  or a service (from Settings → **Models & services**) has a dashed card that says what it serves; a green dashed
+  or a service (from Settings → **AI engines & models**) has a dashed card that says what it serves; a green dashed
   line means it feeds the local-model workers. Offline machines are faded, with when they were last seen.
 - Click a card (or a badge) for its details: each live worker with its task, engine, model, effort and how long it
   has been running, and **Open worker** to go to that worker.
@@ -454,62 +478,73 @@ still and the busy lines are just drawn stronger.
 
 ## Settings
 
-Open the settings from ⋯ → **Kriya One settings** (or the address `/setup`). The page starts with a search box
-(“vault”, “voice”, “phone”: Enter opens the first match) and a tile per category. **Open chat** (top right) goes back.
-You can also ask the assistant to change many settings for you; some changes wait for your approval.
+Open the settings from ⋯ → **Kriya One settings** (or the address `/setup`). The first page has a search box
+(“vault”, “voice”, “phone”: Enter opens the first match) and a tile per section; **All settings** at the top of the
+side list comes back to it. **Open chat** (top right) goes back to the chat. You can also ask the assistant to change
+many settings for you; some changes wait for your approval.
 
-### Assistant
+Settings has two modes, switched at the top of every page: **Express** (what a business needs, in plain words) and
+**Advanced** (every technical control). Nothing is lost when you switch. Sections that only Advanced has are marked
+**Adv** in the side list; below, “(Advanced)” marks what only Advanced has. In Express, a search also shows those
+under **More in Advanced**; one opened from there says **Advanced setting**, with **Switch to Advanced** and **Stay in
+Express**. The **At a glance** card on the first page shows how everything is doing.
 
-- **Name and brand**: the assistant's name, your business name and a logo.
-- **Engines**: every engine in one list: **Claude Code** (a Claude Pro/Max plan or an Anthropic Console account),
-  **Codex** (ChatGPT Plus/Pro/Business or an OpenAI API key), **Antigravity** (a Google account) and a **Local model**
-  (your own model server; no sign-in), each with its sign-in state and usage. Mark the one the assistant runs on
-  **Default** and press **Use this engine**: Kriya One restarts onto it and the conversation is kept. Open an engine
-  for its model and effort (for the default engine, the assistant's; for the others, what workers get there), its
-  sign-in and sign-out. Sign-in happens with the engine itself; Kriya never sees your password or token. The
-  **Workers use by default** tab picks an engine, a model and an effort per kind of task (the effort list shows what
-  that engine supports; "Engine default" leaves it to the engine), and **Tools workers get**: the tools a worker of
-  each kind gets when the assistant doesn't name them (built in: coding gets the web browser and file search, plus
-  the code graph and Web DevTools where they are on; research the web browser; images and mechanical jobs none).
-  Check or uncheck tools per kind, or **Built-in** to go back. Gmail, the phone and the desktop are in no list: the
-  assistant names them for the one worker that needs them.
-- **Workers**: whether new workers get **notes from earlier workers** (the learnings in Memory → Learnings) in their
-  brief: from any worker (the same engine and model first, then the same kind of task), only from the same engine and
-  model, or off; and at most how many (1 to 5, 5 by default). Each note goes in as a summary: its first sentences, up
-  to 4 and at most 400 characters; Memory → Learnings keeps the full text.
+### Your assistant
 
-The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
-**Quota** chip shows the tightest limit left.
+- **Name & logo**: the assistant's name, your business name and a logo.
+- **How it should work**: how the assistant should work, written as you would tell a new team member: the tone, what
+  it may do on its own, and what it should always ask you first.
+- **Its AI brain** (Express): which of your signed-in AI accounts the assistant thinks with. **Use this** switches;
+  it restarts in a few seconds and the conversation is kept. An account not signed in yet says **Sign in ›**.
+- **Helpers & what they learned** (Advanced): whether new workers get **notes from earlier workers** (the learnings
+  in Memory → Learnings) in their brief: from any worker (the same engine and model first, then the same kind of
+  task), only from the same engine and model, or off; and at most how many (1 to 5, 5 by default). Each note goes in
+  as a summary: its first sentences, up to 4 and at most 400 characters; Memory → Learnings keeps the full text.
 
-### Models and services
+### AI engines & models
 
-- **Services**: the servers Kriya talks to: speech-to-text, text-to-speech, your own language models, embeddings
-  (for file search) and image generation. Add one by its address and Kriya checks what it is. You can also just tell
-  the assistant: “the TTS runs at 10.0.0.20:8178, set it up”.
-- **Local models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
+Advanced only (in Express: Your assistant → Its AI brain, and Sign-ins).
+
+- **Signed-in engines**: every engine in one list: **Claude Code** (a Claude Pro/Max plan or an Anthropic Console
+  account), **Codex** (ChatGPT Plus/Pro/Business or an OpenAI API key), **Antigravity** (a Google account) and a
+  **Local model** (your own model server; no sign-in), each with its sign-in state and usage. Each row has **Sign
+  in**, or **Sign out** once it is signed in (it asks first; if a sign-in is left behind, the engine's box offers
+  **Force sign out**). Mark the one the assistant runs on **Default** and press **Use this engine**: Kriya One
+  restarts onto it and the conversation is kept. Open an engine for its model and effort (for the default engine, the
+  assistant's; for the others, what workers get there). Sign-in happens with the engine itself; Kriya never sees your
+  password or token. **Check again** asks every engine again. The **Open source** tab makes engines from a harness
+  (Claude Code, Codex, OpenCode, Pi, Qwen Code) and a model of yours. The **Workers use by default** tab picks an
+  engine, a model and an effort per kind of task (the effort list shows what that engine supports; "Engine default"
+  leaves it to the engine), and **Tools workers get**: the tools a worker of each kind gets when the assistant doesn't
+  name them (built in: coding gets the web browser and file search, plus the code graph and Web DevTools where they
+  are on; research the web browser; images and mechanical jobs none). Check or uncheck tools per kind, or **Built-in**
+  to go back. Gmail, the phone and the desktop are in no list: the assistant names them for the one worker that needs
+  them. The same tab has **Keep the assistant free** and **Compact by itself** (the assistant at 70 %, each worker at
+  80 % of its context, by default).
+- **Your own models**: language-model servers on your machine or network (Ollama 0.14+, llama.cpp, vLLM, LiteLLM).
   Choose what they are used for: workers when you ask, all workers, or the main assistant (the engine).
+- **Add-on services**: the servers Kriya talks to: speech-to-text, text-to-speech, embeddings (for file search) and
+  image generation. Add one by its address and Kriya checks what it is. You can also just tell the assistant: “the TTS
+  runs at 10.0.0.20:8178, set it up”.
 
 A local model is private and costs nothing per use, but plans and recovers from mistakes less well: give it bounded,
 routine jobs and keep careful work on a large model.
 
-### Appearance
+The engine chip in the top bar shows the engine and model; click it to switch models quickly. With Antigravity a
+**Quota** chip shows the tightest limit left.
 
-The theme: **Follow my system** (the default: light or dark as your computer or phone is set, and it changes when
-that does), **Light**, **Dark**, **High-contrast light** and **High-contrast dark**. Your pick is kept for you, on every
-device you sign in on. The **Theme** button in the top bar switches through them too.
+### Sign-ins
 
-### Voice and speech
-
-**Voice** (in this browser, your voice servers, or off), the **minimum mic level** for hands-free, and the
-**Vocabulary**. See [Talk and voice](#talk-and-voice).
-
-### Devices
-
-One column, in this order: **Machines**, **Open Kriya from other devices**, **Network** (ports, “Can Kriya reach …?”,
-a disk soft cap), **Telegram**, **Phone**, **Desktop and clicker** and **This device** (open full screen). See
-[Devices](#devices).
-
-### Accounts
+- **AI accounts**: a tile per AI you may already pay for: **Claude**, **ChatGPT** and **Google Gemini** (Claude Code,
+  Codex and Antigravity in Advanced), each **Signed in** or **Not signed in**. **Sign in** opens its sign-in (a link
+  and a code, with the AI's own site); **Manage** shows it again; **Sign out** on the tile signs that AI out (it asks
+  first; the assistant can't use it until you sign in again). The tiles for **Telegram** and **Publish with Google**
+  lead to their own cards.
+- **Chat apps**: [Telegram](#telegram).
+- **Email & social**: Gmail and Instagram, once they are connected.
+- **Developer accounts** (Advanced): GitHub, below.
+- **Google Cloud** (Advanced): Firebase / Google Cloud, below; also in Files & publishing → **Publish websites &
+  apps**.
 
 **GitHub**: press **Sign in to GitHub** (it signs in with GitHub CLI, GitHub's own app: nothing to set up; on a
 computer without GitHub CLI, Kriya first downloads GitHub's official release into its own folder and checks it, while
@@ -519,44 +554,87 @@ short code the card shows, press **Open GitHub** (or scan the QR code with your 
 (**Fewer permissions**, the default, is only what pushing needs; you can also allow GitHub Actions workflows), and when
 it was last used. The assistant and its workers, also host workers on your machines, can then push with git and use
 `gh` (pull requests, issues): the assistant can use git and gh, and it never sees the token; pushes still go through your approvals as before. Kriya keeps the sign-in on this computer
-and the assistant never sees it. **Sign out** signs GitHub CLI out, cancels it on GitHub and deletes Kriya's copy. If
-you already ran `gh auth login` in the Developer terminal, the card offers **Use this GitHub sign-in for Kriya's workers
-too**. Host workers on your machines use the machine's own GitHub login if it has one, otherwise this sign-in (there is no
-setting for it). A `GH_TOKEN` you let commands use (Secrets, below) comes first.
+and the assistant never sees it. **Sign out** (on the GitHub card) signs GitHub CLI out, cancels it on GitHub and
+deletes Kriya's copy. If you already ran `gh auth login` in the Developer terminal, the card offers **Use this GitHub
+sign-in for Kriya's workers too**. Host workers on your machines use the machine's own GitHub login if it has one,
+otherwise this sign-in (there is no setting for it). A `GH_TOKEN` you let commands use (Keys for tools, below) comes
+first.
 
 **Firebase / Google Cloud**: sign in once with your own Google / Firebase account so Kriya can put individual apps
 online when you ask. Press **Sign in with Google (link + code)** (`firebase login --no-localhost`: open the link on any
 device, check the 5-character session ID, paste the code back; **Open Firebase sign-in** opens your own browser, and
 a computer without the Firebase CLI gets Kriya's own copy first, while the button says **Preparing Firebase tools…**), or expand **least-privilege service account key** to
 connect a single-project JSON key. Credentials stay encrypted on this machine (AES-256-GCM, mode `0600`) and are never
-readable by the assistant. **Sign out** deletes the saved credentials (your live apps stay online). Each app sets its
-own Firebase project, Hosting site, preview, and rollback from its own **Publish / Status** panel on the app itself.
+readable by the assistant. **Sign out** (on the Firebase / Google Cloud card) deletes the saved credentials (your live
+apps stay online). Each app sets its own Firebase project, Hosting site, preview, and rollback from its own **Publish /
+Status** panel on the app itself.
 
-**AI engines on your machines**: for each machine joined with Kriya Host, whether Claude Code, Codex and Antigravity
-are signed in. **Sign in** shows the engine's own sign-in link and a QR code (Codex: a code to type there; Claude Code
-and Antigravity: a code to paste back). The sign-in stays on that machine; install an engine in Devices → Machines.
+**AI engines on your other computers**: each computer joined with Kriya Host has its own Claude Code, Codex and
+Antigravity sign-ins, in its dialog under Your computers (the **Engines** tab). **Sign in** there shows the engine's own
+sign-in link and a QR code (Codex: a code to type there; Claude Code and Antigravity: a code to paste back). The
+sign-in stays on that machine; install an engine in the dialog's **Harnesses** tab.
+
+### Look
+
+The theme: **Follow my system** (the default: light or dark as your computer or phone is set, and it changes when
+that does), **Light**, **Dark**, **High-contrast light** and **High-contrast dark**. Your pick is kept for you, on every
+device you sign in on. The **Theme** button in the top bar switches through them too.
+
+### Voice
+
+In Express, one page: **Talk to your assistant** (on or off), **Your assistant’s voice**, **Language you speak**,
+**Hands-free** and **Try it**. In Advanced: **Voice** (where speech runs, and the **minimum mic level** for
+hands-free), **How voice runs here**, **Models** and **Words to get right** (the vocabulary). See
+[Where speech runs](#where-speech-runs).
+
+### Your computers, phone and network
+
+- **Your computers** (Advanced): **Map & computers**: a map of your computers and the **Machines** card (join one,
+  its guard, its engines). See [Kriya Host](#kriya-host-your-other-computers).
+- **Remote access & network** (Advanced): **Who can reach Kriya** ([Open Kriya from other
+  devices](#open-kriya-from-other-devices)) and **Network** (ports, “Can Kriya reach …?”, a disk soft cap).
+- **Phone & devices**: **Use Kriya on your phone** (Express; the same card as Who can reach Kriya), **Kriya phone
+  app** ([Phone](#phone)) and **On this computer** ([Desktop and clicker](#desktop-and-clicker), and **This device**:
+  open full screen).
+
+See [Devices](#devices).
 
 ### Security and logins
 
-- **Password**: change your sign-in password.
-- **Protection**: what fences the assistant's engines and the commands they run on this computer (green: on): the
-  OS guard (Bubblewrap and seccomp on Linux, Seatbelt on macOS, a Job Object and a restricted token on Windows).
-  Guarded commands can't see your sign-ins, keys, vault or browser profile, and can't change the assistant's
-  settings, memory or approvals; their network goes through Kriya's guarded network door. Red: unavailable on this
-  computer, with why and the fix.
-- **Secrets**: tokens and keys for tools and the assistant's shell (for example `GH_TOKEN`). Values are never shown
-  again and never reach the chat. **Commands may use this** (off for every secret until you tick it) lets the
-  assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
-- **Vault**: logins and other confidential details the assistant's browser types into a web page for you, without
-  the assistant seeing them. The first use in a conversation asks you; every use is logged.
-- **One-time codes**: sign-in codes from email or an authenticator, so the assistant can finish a login.
+In Express, **Password & safety**: **Your password**, **Saved website logins** and **Safety** (“Your assistant is
+protected”, or which safety setting is off). In Advanced, **Safety Shield**:
 
-### Work
+- **Overview**: the four parts that protect you (the command fence, folder access on your other computers, the network
+  for commands, admin actions), each with **Open ›** to its setting.
+- **Command fence** (the **Protection** card): what fences the assistant's engines and the commands they run on this
+  computer (green: on): the OS guard (Bubblewrap and seccomp on Linux, Seatbelt on macOS, a Job Object and a
+  restricted token on Windows). Guarded commands can't see your sign-ins, keys, vault or browser profile, and can't
+  change the assistant's settings, memory or approvals; their network goes through Kriya's guarded network door. Red:
+  unavailable on this computer, with why and the fix. On Linux that is the sandbox step (see
+  [Linux: allow the safety sandbox](#linux-allow-the-safety-sandbox)).
+- **Keys for tools** (the **Secrets** card): tokens and keys for tools and the assistant's shell (for example
+  `GH_TOKEN`). Values are never shown again and never reach the chat. **Commands may use this** (off for every secret
+  until you tick it) lets the assistant's commands use that secret, for example `GH_TOKEN` for `git push`.
+- **Saved website logins** (the **Vault**): logins and other confidential details the assistant's browser types into
+  a web page for you, without the assistant seeing them. The first use in a conversation asks you; every use is logged.
+- **Login codes** (**One-time codes**): sign-in codes from email or an authenticator, so the assistant can finish a
+  login.
+- **Your password**: change your sign-in password.
 
-**Automations**, the **Task board** and **Skills**. See [Automations and the task
+### Files & publishing
+
+- **Shared folders**: see [Your own folders](#your-own-folders).
+- **Search my documents**: see [File search](#file-search).
+- **Publish websites & apps**: the Firebase / Google Cloud sign-in (see [Sign-ins](#sign-ins)).
+
+### Work & automations
+
+Advanced only: **Automations**, **Skills** and the **Task board**. See [Automations and the task
 board](#automations-and-the-task-board) and [Skills](#skills).
 
-### Code and files
+### Code tools
+
+Advanced only.
 
 - **Code tools**: **Diagrams with Graphviz**; **Code knowledge graph (gortex)**, which gives the assistant and
   workers a map of the code in the repos you list under **Repos gortex indexes** (add a repo's folder, **Remove** one;
@@ -567,38 +645,50 @@ board](#automations-and-the-task-board) and [Skills](#skills).
   first time (about 10 minutes per 50,000 symbols; the card shows how far it is) while the code graph keeps
   answering. The card shows gortex's memory (it is kept to a limit and restarted above it) and each repo's state. **Web DevTools for workers** (off by default): workers that
   build or check a web app get Chrome DevTools on a clean test browser of their own (performance traces, console
-  errors, network, Lighthouse), with no logins and no access to your browser or the vault. Settings → Assistant →
-  **Code graph savings** shows what the code graph saved.
-- **File search**: see [File search](#file-search).
+  errors, network, Lighthouse), with no logins and no access to your browser or the vault.
+- **Code graph savings**: what the code graph saved.
 - **VS Code**: what the assistant may do in VS Code (see [VS Code](#vs-code)).
+- **Terminal**: the developer terminal on or off (see [Tools, Agent console and
+  Terminal](#tools-agent-console-and-terminal)).
 
-### System
+### Updates, backup and logs
+
+In Express, **Updates & backup**; in Advanced, **System & diagnostics** (**Version**, **Logs & restart**, **Shared
+folders**, **Backup**).
 
 - **Updates**: the version, **Check for updates** and **Update now**: Kriya One downloads the new version, checks
   it (SHA-256) and swaps it in on this computer, keeping your chats, settings and files; the previous version is
-  kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). **Backup** exports
-  your Kriya data folder's settings to a file and restores one.
-- **Logs** and **Restart Kriya** (System → Diagnostics): the server's recent log lines, and a restart through this
-  computer's service manager.
+  kept, so a failed start goes back by itself (Advanced: **Go back to the previous version**). Running the one-line
+  installer again also updates (see [getkriya.in](https://getkriya.in)).
+- **Backup**: **Download a backup** (your assistant's settings, skills, memory and instructions; never passwords,
+  keys or sign-ins), and **Restore from a backup…**.
+- **Logs** and **Restart Kriya** (Advanced: System & diagnostics → **Logs & restart**): the server's recent log
+  lines, and a restart through this computer's service manager.
 
 ### Start and stop Kriya One on this computer
 
-Kriya One runs as a background service of your user (launchd on macOS, systemd on Linux, a scheduled task on
-Windows) and starts with your computer. The **Kriya One** app opens it. From a terminal:
+On macOS and Windows Kriya One is a desktop app: open **Kriya One** from Applications or the Start menu. On Linux it
+runs as a background service of your user (systemd) and you open it in your browser. It starts with your computer
+(launchd on macOS, systemd on Linux, a scheduled task on Windows). From a terminal:
 `sh ~/Kriya/app/current/deploy/one/kriya-native.sh status|start|stop|restart|logs|uninstall` (on Windows:
 `kriya-native.ps1` with the same commands). Uninstalling keeps your data unless you ask for `--purge`.
-- **Shared folders**: see [Files and Outputs](#files-and-outputs).
+
+To install Kriya One, or update it, run its one-line installer again (it updates when there is a newer version and
+does nothing otherwise). The lines, and the downloads, are on [getkriya.in](https://getkriya.in). macOS and Windows
+warn the first time you open a downloaded copy, because Kriya One isn't signed yet: on a Mac, **System Settings →
+Privacy & Security → Open Anyway**; on Windows, **More info → Run anyway**.
 
 ## Devices
 
 ### Kriya Host: your other computers
 
-Settings → Devices → **Machines**. Kriya Host lets the assistant work directly on a computer (its GPU, programs,
-services and files) with **host workers**. To join one: **Add a machine**, give it a name, press **Get a join code**
-and run the command shown on that computer (Linux, macOS or Windows). The code works once, for a limited time.
-**Ask me before each host worker** makes it ask you first. **Most host workers at once** (0, the default, means no
-limit): over it, a new host worker waits in a queue and starts when one ends, instead of being refused; task jobs don't
-count. **Wait while a machine is low on memory** makes a new one wait while its machine has under 2 GB free.
+Settings → **Your computers** → **Map & computers** (Advanced), the **Machines** card. Kriya Host lets the assistant
+work directly on a computer (its GPU, programs, services and files) with **host workers**. To join one: **Add a
+machine**, give it a name, press **Get a join code** and run the command shown on that computer (Linux, macOS or
+Windows). The code works once, for a limited time. **Ask me before each host worker** makes it ask you first. **Most
+host workers at once** (0, the default, means no limit): over it, a new host worker waits in a queue and starts when
+one ends, instead of being refused; task jobs don't count. **Wait while a machine is low on memory** makes a new one
+wait while its machine has under 2 GB free.
 
 Each machine is one row: online or offline, its name and system, how many harnesses it has, the host workers running
 there, when it was last seen, and its **Guard** button (green Guarded, amber Pending, red Allow everything). Click the
@@ -647,7 +737,8 @@ never replaces the text there. Sending, paying, installing or deleting asks you 
 
 ### Open Kriya from other devices
 
-Settings → Devices → **Open Kriya from other devices**: press **Turn on phone access** (no Terminal when Kriya Host
+Settings → **Phone & devices** → **Use Kriya on your phone** (in Advanced: **Remote access & network** → **Who can
+reach Kriya**): press **Turn on phone access** (no Terminal when Kriya Host
 is joined — checks Tailscale, guides you through the one-time **MagicDNS** and **Enable HTTPS** switches in Tailscale
 DNS settings, and shows your private HTTPS link and a QR code), or run
 `curl -fsSL https://getkriya.in/install.sh | sh -s -- --name <instance> --https tailscale` (keeps your settings,
@@ -659,31 +750,32 @@ domain** (Let's Encrypt through Cloudflare DNS).
 
 ### Telegram
 
-Settings → Devices → **Telegram** lets you talk to the assistant from Telegram. Make your own bot once: in Telegram
-open **@BotFather**, send `/newbot`, give it a name and a username ending in `bot`, and paste the token it answers
-with into the card (**Connect**; it is never shown again). Then **Pair my chat**, open the link in Telegram and press
-**Start**: that chat becomes the only one the bot listens to. What you write there joins the same conversation as the
-panel (it shows here with a *telegram* tag) and the reply comes back to Telegram. Send it documents, photos or voice
-notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals still need the panel or the
-Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
+Settings → **Sign-ins** → **Chat apps** (the **Telegram** card) lets you talk to the assistant from Telegram. Make
+your own bot once: in Telegram open **@BotFather**, send `/newbot`, give it a name and a username ending in `bot`, and
+paste the token it answers with into the card (**Connect**; it is never shown again). Then **Pair my chat**, open the
+link in Telegram and press **Start**: that chat becomes the only one the bot listens to. What you write there joins
+the same conversation as the panel (it shows here with a *telegram* tag) and the reply comes back to Telegram. Send it
+documents, photos or voice notes (saved in the shared folder's Inbox/telegram), or ask "send me the PDF". Approvals
+still need the panel or the Kriya app. **Test**, **Unpair**, the **On** switch and **Remove the bot** are on the card.
 ⋯ → **Connect to Telegram** opens this card (it says **Telegram · connected** once a chat is paired).
 
 ### Phone
 
-Settings → Devices → **Phone**. The Kriya Android app gives you the chat and voice, notifications, approvals, and
-phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press **Pair a phone**, then in the app
-tap **Scan QR code**. No camera? Type the address and paste the device token instead. Optionally, a phone bridge
-through Kriya Host lets the assistant see and tap the phone.
+Settings → **Phone & devices** → **Kriya phone app**. The Kriya Android app gives you the chat and voice,
+notifications, approvals, and phone actions (alarms, reminders, calls). The phone needs HTTPS (see below). Press
+**Pair a phone**, then in the app tap **Scan QR code**. No camera? Type the address and paste the device token
+instead. Optionally, a phone bridge through Kriya Host lets the assistant see and tap the phone.
 
 ### Desktop and clicker
 
-Settings → Devices → **Desktop and clicker**. On a computer, **install this app** from the browser (Chrome or Edge:
+Settings → **Phone & devices** → **On this computer** (the **Desktop and clicker** card; **Add Kriya to your
+computer** in Express). On a computer, **install this app** from the browser (Chrome or Edge:
 the install icon in the address bar; the card has an **Install this app** button when the browser offers it): the
 chat in its own window. **⋯ → Install as app** shows how on the device you are using (it is asked once, the first
 time the chat opens after the setup). The installer also leaves a **Kriya One** shortcut on the computer's desktop
 and in its app list; once the app is installed, the shortcut opens the app and its desktop copy removes itself.
 
-For the presenter clicker, **add the machine** under Machines with Kriya Host and `--clicker` on its join command; to
+For the presenter clicker, **add the machine** under Your computers with Kriya Host and `--clicker` on its join command; to
 let the assistant use that computer itself, turn on its **Computer control** there (see
 [Kriya Host](#kriya-host-your-other-computers)). Kriya Desktop, the older desktop app, is retired: its pairing shows
 on this card only while one is still connected.
@@ -708,21 +800,26 @@ Host can read the presenter directly (`kriya-host clicker on`).
 
 ### Automations
 
-Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or “when this webhook is called, …”.
-Settings → Work → **Automations** lists them, each with **Run now** and **Pause** / **Resume**; a webhook's secret is
-under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
+Ask in the chat: “every weekday at 10, check my inbox and summarise it”, or “when this webhook is called, …”. Settings
+→ **Work & automations** → **Automations** (Advanced) lists them, each with **Run now** and **Pause** / **Resume**; a
+webhook's secret is under **Show secret** / **New secret**. A clicker button can run automation A, B or C.
 
 ### Task board
 
-Settings → Work → **Task board**: cards in Inbox, To do, Doing, Review and Done that you and the assistant share. Ask
-it to add, move or comment on cards.
+Settings → **Work & automations** → **Task board** (Advanced): cards in Inbox, To do, Doing, Review and Done that you
+and the assistant share. Ask it to add, move or comment on cards.
 
 ## Tools, Agent console and Terminal
 
 - ⋯ → **Tools** lists the assistant's tools: what each does, whether it has a canvas app, and which secrets it needs
-  (add those in Settings → Security & logins → Secrets). The assistant can also make new tools for you.
-- ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. (It was called
-  Terminal before 0.4.17.)
+  (add those in Settings → Safety Shield → **Keys for tools**, Advanced). The assistant can also make new tools for you.
+- ⋯ → **Agent console** shows the assistant's session as it runs (read only), for the curious. On Claude Code it is
+  Claude Code's own screen. On the other engines (Codex, Antigravity, the open-source ones) each turn starts with the
+  engine, model and effort, then every tool call and its result, and ends clearly; the lines are styled by kind, and
+  the **Verbose** / **Compact** button at the top switches the detail: **Verbose** (the default) shows tool output,
+  usage per call, context and thinking, **Compact** only tool calls, text and errors. Your choice is kept in this
+  browser. When the assistant moves to another engine the console marks the switch (“⇄ Engine switch: …”), and the
+  earlier turns stay readable. (It was called Terminal before 0.4.17.)
 - ⋯ → **Terminal** is a shell on this computer for you, running commands in your account: install tools, sign in with
   `gh auth login`, `gcloud` or `aws`, edit files. The first time, it warns you: "This shell is not limited: anything
   you run can change or break this Kriya One; your vault and sign-ins are still yours to protect." Only you can open
@@ -766,25 +863,53 @@ computer only; **Don't show again** stops it).
 
 ## First-run setup
 
-The installer opens the setup page. The steps:
+Install Kriya One with its one-line installer, or download it: both are on [getkriya.in](https://getkriya.in). Kriya
+One isn't signed by Apple or Microsoft yet, so the first time you open a download your computer warns you: on a Mac,
+**System Settings → Privacy & Security → Open Anyway**; on Windows, **More info → Run anyway**. Then the setup page
+opens. The steps:
 
-1. **Password**: choose one (8 characters or more). On the computer Kriya One runs on, that's all. Setting it up
-   from another device (a phone, another computer)? Then the page also asks for the setup code: it is in the install
-   output, and in Settings → System → Logs on the computer Kriya One runs on.
-2. **Theme, name and brand**: the theme (see [Appearance](#appearance)), the assistant's name (default *Kriya*),
-   optionally your business name and logo.
-3. **Engine**: choose one and sign in, or skip the sign-in for now (the chat says how to sign in later).
-4. **Voice**: in this browser, your servers, or off; and the vocabulary.
-5. **Done**: **Open the chat**.
+1. **Password**: **Create a password** (8 characters or more) and confirm it. On the computer Kriya One runs on,
+   that's all. Setting it up from another device (a phone, another computer)? Then the page also asks for the setup
+   code: it was shown when Kriya started on that computer, and it is in its log (`kriya-native.sh logs`).
+2. **AI provider**: Kriya looks for AI accounts this computer is already signed in to (Claude, Antigravity, ChatGPT,
+   local models). One found: **You’re all set**; another one is under **Use a different AI provider**. None:
+   **Connect your AI provider**: **Sign in with Claude** or **Sign in with Antigravity**, or under **More AI providers**
+   ChatGPT (Codex) or a local model (**Connect local AI**). Press **Start using Kriya**; you can also start first and
+   sign in later in Settings → **Sign-ins** → **AI accounts**.
+3. **Setting things up…**: voice on this computer. Kriya installs the local voice engine, downloads the voice models
+   (the step names them with their sizes: on a computer with less than 6 GB of memory *Moonshine tiny (28 MB) for
+   listening · Kitten TTS nano (23 MB) for speaking*; on others the speaking model is *Supertonic 3 (399 MB)*) and
+   tests them. **Skip for now — finish in background** opens the chat at once; when the three checks pass,
+   **Ready to experience the future →** opens it.
 
-Change any of it later in ⋯ → Kriya One settings.
+The name, logo, theme and voice are in ⋯ → Kriya One settings (Your assistant, Look, Voice) any time.
+
+### Linux: allow the safety sandbox
+
+Kriya runs every AI assistant and its commands inside a sandbox (bubblewrap on Linux) and never without it. Ubuntu
+24.04 and later block that kind of sandbox (AppArmor's `kernel.apparmor_restrict_unprivileged_userns = 1`), so there
+the setup page shows **One more step: allow Kriya’s safety sandbox** first: why, and the one command that fixes it
+with the exact path of your install:
+
+`sudo sh ~/Kriya/app/current/deploy/one/kriya-native.sh sandbox-enable`
+
+Open a Terminal, run it (it asks for your password once), come back and press **Check again**. It installs a
+root-owned copy of bubblewrap for Kriya and an AppArmor profile that allows only that copy: the rest of the computer
+keeps the restriction. Meanwhile setup, Settings, signing in to your AI accounts, voice and your files work; chats and
+workers start as soon as the sandbox works. The same step is in Settings → **Safety Shield** → **Command fence** (the
+**Protection** card, Advanced); in Express, Password & safety → **Safety** shows the fence as off. `sandbox-status`
+checks it and `sudo sh …/kriya-native.sh sandbox-disable` undoes it. More: the Linux part of the install guide on
+[getkriya.in](https://getkriya.in).
 
 ## Troubleshooting
 
-- **It doesn't answer**: check the status in the top bar. *Needs attention* or *Exited*: press **Restart** (the
-  conversation is kept). Not signed in: Settings → Assistant → Engines.
+- **It doesn't answer**: point at the status dot in the top bar (see [The status in the top
+  bar](#the-status-in-the-top-bar)). *Needs attention* or *Exited*: press **Restart** (the conversation is kept).
+  *No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts*: sign in there (Advanced: AI engines &
+  models → **Signed-in engines**). On Linux, chats wait while the safety sandbox
+  can't start: see [Linux: allow the safety sandbox](#linux-allow-the-safety-sandbox).
 - **The microphone doesn't work**: the browser needs HTTPS or this computer itself, and microphone permission. Check
-  Settings → Voice & speech → Voice, and **Test**.
+  Settings → **Voice** and press **Try it** (Advanced: Voice → **Test**).
 - **A voice message was not sent**: Settings menu (sliders) → **Failed recordings…** to resend it.
 - **“Kriya restarted — reload …”**: after Kriya One restarts, a page that was open reloads by itself when nothing would
   be lost; otherwise this banner stays at the top. Press **Reload** (or F5) to approve, talk or open VS Code again.
@@ -793,7 +918,9 @@ Change any of it later in ⋯ → Kriya One settings.
 - **The app looks out of date**: Settings menu (sliders) → **Update / reload app**.
 - **Kriya One is not reachable**: it is stopped. Open the **Kriya One** app (on your Desktop, or in your apps), or
   run `sh ~/Kriya/app/current/deploy/one/kriya-native.sh start` in a terminal (on Windows: the Kriya One shortcut).
-  Its logs: Settings → System → Logs, or `kriya-native.sh logs`.
+  Its logs: Settings → System & diagnostics → **Logs & restart** (Advanced), or `kriya-native.sh logs`. Still
+  nothing? Run the one-line installer from [getkriya.in](https://getkriya.in) again: it updates Kriya One when there
+  is a newer version and opens it; your chats, settings, sign-ins and files are never touched.
 - **Setup started again after an update or a restart** (Kriya One 0.4.7 on a Mac): paste the same install command
   you used the first time again. It finds your Kriya One, updates it and keeps your settings; then sign in with the
   password you chose before.

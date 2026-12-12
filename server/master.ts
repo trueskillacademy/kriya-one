@@ -754,7 +754,7 @@ async function loop() {
 
 /** Why the assistant could not start its turn, for the status (masterView.problem); null when nothing is known. */
 let startProblem: string | null = null;
-export const NO_ENGINE_READY = 'No AI engine is ready: sign in to one in Settings → AI engines';
+export const NO_ENGINE_READY = 'No AI engine is ready: sign in to one in Settings → Sign-ins → AI accounts';
 export function startProblemOf(reason: string | undefined, error: string | undefined): string | null {
   if (reason === 'signed-out' || (error && /not (?:signed|logged) in|sign in (?:again|to)/i.test(error))) return NO_ENGINE_READY;
   return error ? `The assistant can’t start: ${error}` : null;
