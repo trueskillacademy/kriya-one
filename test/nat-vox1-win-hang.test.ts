@@ -2,7 +2,7 @@
 // Kriya One 0.4.19+752c2be. The real logs are in test/fixtures/oldwindows-vox1/ (copied from
 // /shared/host-jobs/oldwin-hang-logs/logs/):
 //   - voice-autosetup.json: state error, backend onnx, asr moonshine-tiny, tts supertonic-3, note "fetch failed";
-//     moonshine-tiny was left partly downloaded. Reproduced on spark-master with the real VoiceHost + ONNX daemon
+//     moonshine-tiny was left partly downloaded. Reproduced on the Linux build machine with the real VoiceHost + ONNX daemon
 //     (low-RAM profile, Hugging Face behind a 250 KB/s proxy): the same file, byte for byte in its fields, after 132 s.
 //     Cause: the main server's idle timer (low-RAM profile: 2 min) stopped the voice daemon in the middle of its
 //     model download, because autoSetup's warmup did not count as voice use; the main server's fetch to the daemon
