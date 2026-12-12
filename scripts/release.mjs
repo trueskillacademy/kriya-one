@@ -11,7 +11,8 @@
 //       architecture map, the release notes, no placeholder pins, the formal proofs: scripts/verify-models.mjs), builds Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/) and the architecture map of this version (scripts/arch-map.mjs →
 //       dist/architecture/), and assembles the GitHub Release's assets in dist/release/:
-//         - the installers and native launchers: install.sh, install.ps1, kriya-native.sh, kriya-native.ps1;
+//         - the installers and native launchers: install.sh, install.ps1, install-app.sh, install-app.ps1, kriya-native.sh,
+//           kriya-native.ps1;
 //         - the app (kriya-one-<version>-source.tar.gz: git archive of the tag, scripts/release-source.mjs): what the
 //           launchers install and Kriya Native's self-updater downloads, checks (SHA-256) and swaps in;
 //         - the native bundles built for this release when they are there: dist/macos-native/ (the .app tarball and
@@ -166,11 +167,12 @@ console.log(`== Kriya One ${version} (${head}${dirty ? ', with uncommitted chang
 if (o.mac) run('bash', [file('scripts/package-macos-native.sh'), '--out', file('dist/macos-native'), '--version', version, ...(process.platform === 'darwin' ? [] : ['--no-dmg'])]);
 run('node', [file('scripts/portal-stage.mjs'), '--out', file('dist/portal')]);
 run('node', [file('scripts/arch-map.mjs'), '--out', file('dist/architecture')]);
-const assets = ['install.sh', 'install.ps1', 'kriya-native.sh', 'kriya-native.ps1'];
+// NAT-UPG3: install-app.sh / install-app.ps1 are the desktop app's one-line installers (and what its Update button runs).
+const assets = ['install.sh', 'install.ps1', 'install-app.sh', 'install-app.ps1', 'kriya-native.sh', 'kriya-native.ps1'];
 /** The native bundles built for this version (dist/macos-native, dist/windows-native), when they are there. */
 const nativeBundles = () =>
   ['dist/macos-native', 'dist/windows-native'].flatMap((d) =>
-    fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|app\.tar\.gz|exe)$/.test(f)).map((f) => `${d}/${f}`) : [],
+    fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|zip|app\.tar\.gz|exe)$/.test(f)).map((f) => `${d}/${f}`) : [],
   );
 // The tag first (--git-tag), so the sources asset is the git archive of the tag itself.
 if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);

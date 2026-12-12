@@ -705,6 +705,8 @@ done
 printf 'FAKE_UDZO_DMG\n' > "$OUT"
 `,
     );
+    // NAT-INST1: ditto makes the .zip the one-line installer takes (macOS only, like hdiutil).
+    writeExecutable(path.join(mockBin, 'ditto'), `#!/bin/sh\necho "DITTO:$*" >> "${hdiLog}"\nfor a; do last="$a"; done\nprintf 'FAKE_ZIP\\n' > "$last"\n`);
     const dmgRun = spawnSync(
       'bash',
       [path.join(REPO, 'scripts', 'package-macos-native.sh'), '--out', dmgOut, '--arch', 'arm64', '--no-electron', '--no-node-bundle', '--no-node-modules'],
@@ -720,6 +722,8 @@ printf 'FAKE_UDZO_DMG\n' > "$OUT"
     const hdiArgs = fs.readFileSync(hdiLog, 'utf8');
     assert.ok(hdiArgs.includes('-format UDZO'));
     assert.ok(hdiArgs.includes('-quiet'), 'hdiutil stays headless (-quiet)');
+    assert.match(hdiArgs, /^DITTO:-c -k --sequesterRsrc --keepParent .*\/Kriya One\.app .*\/Kriya-One-[^ ]+-arm64-unsigned\.zip$/m, 'the .zip of the same bundle (NAT-INST1)');
+    assert.ok(fs.existsSync(path.join(dmgOut, `Kriya-One-${ver}-arm64-unsigned.zip`)));
   });
 });
 

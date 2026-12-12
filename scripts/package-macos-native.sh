@@ -779,6 +779,15 @@ main() {
   local dmg_path="$OUT_DIR/$dmg_name"
   local tar_name="Kriya-One-${VERSION}-${ARCH}-unsigned.app.tar.gz"
   local tar_path="$OUT_DIR/$tar_name"
+  local zip_name="Kriya-One-${VERSION}-${ARCH}-unsigned.zip"
+
+  # NAT-UPG3: the .zip the one-line installer and the Update button take (ditto keeps the links, the ad hoc
+  # signature and the extended attributes of the bundle); the .dmg stays the plain download.
+  if [ "$HOST_OS" = Darwin ] && [ "$MAKE_DMG" = 1 ]; then
+    rm -f "$OUT_DIR/$zip_name"
+    ditto -c -k --sequesterRsrc --keepParent "$app_dir" "$OUT_DIR/$zip_name"
+    say "Created app archive: $OUT_DIR/$zip_name"
+  fi
 
   if [ "$HOST_OS" = Darwin ] && [ "$MAKE_DMG" = 1 ]; then
     command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found on macOS"

@@ -4,7 +4,7 @@
 //   - First launch (no ~/Kriya/shell-config.json and no existing local install): shows welcome.html mode picker
 //   - One instance only (NAT-WIN1), menu bar / system tray (NAT-TRAY1), native folder picker in local mode (NAT-SHARE1)
 // Pure logic (paths, shell-config, testServer, URL/permission rules, tray, commands) lives in lib.mjs.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,6 +66,19 @@ function showMain(hash = '') {
 
 app.on('second-instance', () => (lib.osSpy('secondInstance', {}), showMain()));
 app.on('activate', () => showMain()); // macOS: clicking the Dock icon brings the window back
+
+// ---------------------------------------------------------------- NAT-INST1: the first launch of a plain download
+/** First launch of a download macOS or Windows still blocks: the same steps as docs/install.md, once. */
+async function tellUnsigned() {
+  const marker = path.join(app.getPath('userData'), 'unsigned-tip-shown');
+  if (!app.isPackaged || fs.existsSync(marker)) return;
+  const reason = lib.blockedReason({ hasXattr: (p) => spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', p], { stdio: 'ignore' }).status === 0 });
+  const tip = lib.quarantineTip(reason);
+  if (!tip) return;
+  slog(`unsigned tip: ${reason}`);
+  fs.writeFileSync(marker, `${reason}\n`);
+  await dialog.showMessageBox(mainWindow, { type: 'info', title: tip.title, message: tip.message, detail: tip.detail, buttons: ['OK'] });
+}
 
 // ---------------------------------------------------------------- backend lifecycle (local mode only)
 
@@ -565,4 +578,6 @@ app.whenReady().then(() => {
   createTray();
   createWindow();
   boot();
+  // NAT-INST1: once, the way past the OS warning, when this copy still looks blocked or quarantined.
+  tellUnsigned().catch((e) => slog(`first-launch notes: ${e}`));
 });

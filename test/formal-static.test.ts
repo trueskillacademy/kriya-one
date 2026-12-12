@@ -55,7 +55,7 @@ test('lint-pending-calls catches each hazard put back', () => {
 
 test('verify-models covers every invariant of every spec (a gate each) and every regression module', () => {
   const specs = fs.readdirSync(path.join(REPO, 'specs')).filter((f) => f.endsWith('.qnt'));
-  assert.deepEqual(specs.sort(), ['authTheme.qnt', 'electronLifecycle.qnt', 'engineGuard.qnt', 'nativeUpdater.qnt']);
+  assert.deepEqual(specs.sort(), ['appUpdater.qnt', 'authTheme.qnt', 'electronLifecycle.qnt', 'engineGuard.qnt', 'nativeUpdater.qnt']);
   for (const spec of specs) {
     const src = fs.readFileSync(path.join(REPO, 'specs', spec), 'utf8');
     const invs = [...src.matchAll(/^\s*val (\w+)\s*=/gm)].map((m) => m[1]).filter((n) => n !== 'Safety');

@@ -927,6 +927,41 @@ export async function upgradeBackend({
   return { ok: true, restarted: true, reasons, turnTimedOut, stillDifferent };
 }
 
+// ---------------------------------------------------------------- NAT-INST1: first launch of an unsigned download
+// Opened from a place macOS still treats as untrusted (App Translocation: a random read-only copy; the disk image;
+// a bundle with the quarantine flag), or on Windows a KriyaOne.exe that still has its Mark-of-the-Web: a one-time tip
+// with the same steps as docs/install.md.
+
+/** Why this copy still looks blocked or quarantined ('' when it doesn't). `hasXattr(path)`: macOS `xattr -p`. */
+export function blockedReason({ platform = process.platform, execPath = process.execPath, hasXattr = () => false, exists = fs.existsSync } = {}) {
+  if (platform === 'darwin') {
+    const root = execPath.match(/^(.*\.app)\/Contents\/MacOS\/[^/]+$/)?.[1] ?? '';
+    if (/\/AppTranslocation\//.test(execPath)) return 'translocated';
+    if (/^\/Volumes\//.test(root)) return 'disk-image';
+    if (root && hasXattr(root)) return 'quarantined';
+    return '';
+  }
+  if (platform === 'win32') return exists(`${execPath}:Zone.Identifier`) ? 'mark-of-the-web' : '';
+  return '';
+}
+
+export function quarantineTip(reason, platform = process.platform) {
+  if (!reason) return null;
+  if (platform === 'win32') {
+    return {
+      title: 'Kriya One is not signed yet',
+      message: 'If Windows warns about Kriya One',
+      detail: 'When SmartScreen says “Windows protected your PC”: click More info, then Run anyway.\n\nOr: right-click the downloaded .exe → Properties → tick Unblock → OK.\n\nNext time, install or update with one line in PowerShell, which skips this:\nirm https://getkriya.in/install-app.ps1 | iex',
+    };
+  }
+  const where = { translocated: 'macOS is running Kriya One from a temporary, read-only copy', 'disk-image': 'Kriya One is running from the disk image', quarantined: 'macOS still marks this copy of Kriya One as downloaded' }[reason];
+  return {
+    title: 'Kriya One is not signed yet',
+    message: 'Move Kriya One to Applications and allow it once',
+    detail: `${where}, so it can't update itself.\n\n1. Drag Kriya One to the Applications folder, and open it from there.\n2. If macOS says it was blocked: open System Settings → Privacy & Security, scroll to “Kriya One was blocked…”, click Open Anyway, and confirm with your password or Touch ID.\n3. Kriya One then opens normally.\n\nOr in Terminal: xattr -dr com.apple.quarantine "/Applications/Kriya One.app"\n\nNext time, install or update with one line in Terminal, which skips this:\ncurl -fsSL https://getkriya.in/install-app.sh | bash`,
+  };
+}
+
 // ---------------------------------------------------------------- QA only (NAT-QA2): OS-Spy
 // KRIYA_QA_OS_SPY=/abs/path.jsonl records OS-boundary calls (openExternal, pickFolder, createTray, secondInstance) as
 // one JSON line each; unset, empty, relative or not .jsonl = no-op. Same contract as server/osspy.ts.

@@ -1,9 +1,9 @@
 {
   "kind": "kriya-formal-proof-report",
   "version": 1,
-  "generatedAt": "2026-12-12T04:34:13.708Z",
-  "commit": "bf5ae226f1550123ffe6b2cdeb4ae03a1516718b",
-  "dirty": false,
+  "generatedAt": "2026-12-12T08:32:17.848Z",
+  "commit": "886ccb0c506e4b69476e232d8b79913abcf75832",
+  "dirty": true,
   "host": "spark-master linux/arm64",
   "tools": {
     "quint": "0.35.0",
@@ -21,14 +21,14 @@
     }
   },
   "summary": {
-    "checks": 32,
-    "gates": 18,
-    "gatesProved": 18,
-    "regressions": 14,
-    "regressionsReproduced": 14,
+    "checks": 42,
+    "gates": 23,
+    "gatesProved": 23,
+    "regressions": 19,
+    "regressionsReproduced": 19,
     "counterexamplesToGates": 0,
     "failures": 0,
-    "seconds": 83,
+    "seconds": 117.6,
     "ok": true
   },
   "specs": [
@@ -141,6 +141,36 @@
           "status": "proved ≤ 12 steps"
         }
       ]
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "gates": [
+        {
+          "module": "fixed",
+          "invariant": "NeverInstallUnverified",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NeverSwapMidTurn",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "AlwaysLaunchable",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "NoUnhealthyKept",
+          "status": "proved ≤ 12 steps"
+        },
+        {
+          "module": "fixed",
+          "invariant": "RollbackRestores",
+          "status": "proved ≤ 12 steps"
+        }
+      ]
     }
   ],
   "results": [
@@ -153,12 +183,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 797
+        "ms": 794
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2348
+        "ms": 2515
       },
       "pass": true
     },
@@ -171,12 +201,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 793
+        "ms": 786
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2308
+        "ms": 2409
       },
       "pass": true
     },
@@ -189,12 +219,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 781
+        "ms": 801
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2398
+        "ms": 2403
       },
       "pass": true
     },
@@ -207,12 +237,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 834
+        "ms": 835
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2385
+        "ms": 2400
       },
       "pass": true
     },
@@ -225,12 +255,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 794
+        "ms": 815
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2366
+        "ms": 2377
       },
       "pass": true
     },
@@ -243,7 +273,7 @@
       "bug": "F1 the dark-mode livelock (before e09fbce)",
       "simulation": {
         "result": "violated",
-        "ms": 351
+        "ms": 400
       },
       "apalache": {
         "result": "violated",
@@ -319,7 +349,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2129
+        "ms": 2229
       },
       "pass": true
     },
@@ -332,7 +362,7 @@
       "bug": "F1 a theme write while pending",
       "simulation": {
         "result": "violated",
-        "ms": 406
+        "ms": 370
       },
       "apalache": {
         "result": "violated",
@@ -374,7 +404,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2123
+        "ms": 2195
       },
       "pass": true
     },
@@ -387,7 +417,7 @@
       "bug": "F3 a 401 from any other pending call site still loops (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 369
+        "ms": 376
       },
       "apalache": {
         "result": "violated",
@@ -463,7 +493,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2210
+        "ms": 2347
       },
       "pass": true
     },
@@ -476,7 +506,7 @@
       "bug": "F3 the pending server answers 401 (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 340
+        "ms": 380
       },
       "apalache": {
         "result": "violated",
@@ -518,7 +548,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2118
+        "ms": 2168
       },
       "pass": true
     },
@@ -531,7 +561,7 @@
       "bug": "F2 <meta ts-theme-saved> drift (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 343
+        "ms": 382
       },
       "apalache": {
         "result": "violated",
@@ -573,7 +603,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2018
+        "ms": 2180
       },
       "pass": true
     },
@@ -586,7 +616,7 @@
       "bug": "F7 two first-run password posts both succeed (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 357
+        "ms": 425
       },
       "apalache": {
         "result": "violated",
@@ -679,7 +709,7 @@
             "stateLoaded": true
           }
         ],
-        "ms": 2236
+        "ms": 2324
       },
       "pass": true
     },
@@ -692,12 +722,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 721
+        "ms": 780
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2252
+        "ms": 2344
       },
       "pass": true
     },
@@ -710,12 +740,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 735
+        "ms": 794
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2250
+        "ms": 2401
       },
       "pass": true
     },
@@ -728,12 +758,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 749
+        "ms": 763
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2184
+        "ms": 2358
       },
       "pass": true
     },
@@ -746,12 +776,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 778
+        "ms": 744
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2105
+        "ms": 2349
       },
       "pass": true
     },
@@ -764,7 +794,7 @@
       "bug": "F4 a crash between the two renames leaves nothing to boot (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 383
+        "ms": 357
       },
       "apalache": {
         "result": "violated",
@@ -805,7 +835,7 @@
             "swapping": false
           }
         ],
-        "ms": 2020
+        "ms": 2101
       },
       "pass": true
     },
@@ -818,7 +848,7 @@
       "bug": "F5 listen() alone confirms a bad build (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 370
+        "ms": 369
       },
       "apalache": {
         "result": "violated",
@@ -881,7 +911,7 @@
             "swapping": false
           }
         ],
-        "ms": 2117
+        "ms": 2134
       },
       "pass": true
     },
@@ -894,7 +924,7 @@
       "bug": "F6 duplicate launches roll back a good build (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 361
+        "ms": 403
       },
       "apalache": {
         "result": "violated",
@@ -968,7 +998,7 @@
             "swapping": false
           }
         ],
-        "ms": 2158
+        "ms": 2229
       },
       "pass": true
     },
@@ -981,12 +1011,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 615
+        "ms": 645
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1964
+        "ms": 2053
       },
       "pass": true
     },
@@ -999,12 +1029,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 609
+        "ms": 671
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1881
+        "ms": 1969
       },
       "pass": true
     },
@@ -1017,12 +1047,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 604
+        "ms": 620
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1884
+        "ms": 2009
       },
       "pass": true
     },
@@ -1035,12 +1065,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 613
+        "ms": 629
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1942
+        "ms": 1992
       },
       "pass": true
     },
@@ -1053,7 +1083,7 @@
       "bug": "a guard that falls back to unguarded silently",
       "simulation": {
         "result": "violated",
-        "ms": 315
+        "ms": 326
       },
       "apalache": {
         "result": "violated",
@@ -1085,7 +1115,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1746
+        "ms": 1830
       },
       "pass": true
     },
@@ -1098,7 +1128,7 @@
       "bug": "def9387: the master started with --setting-sources user",
       "simulation": {
         "result": "violated",
-        "ms": 320
+        "ms": 328
       },
       "apalache": {
         "result": "violated",
@@ -1130,7 +1160,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1703
+        "ms": 1829
       },
       "pass": true
     },
@@ -1143,7 +1173,7 @@
       "bug": "f94e10e: trapped on Claude after setup/finish",
       "simulation": {
         "result": "violated",
-        "ms": 349
+        "ms": 356
       },
       "apalache": {
         "result": "violated",
@@ -1187,7 +1217,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1757
+        "ms": 1903
       },
       "pass": true
     },
@@ -1200,12 +1230,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 515
+        "ms": 514
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2138
+        "ms": 2353
       },
       "pass": true
     },
@@ -1218,12 +1248,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 510
+        "ms": 577
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2025
+        "ms": 2048
       },
       "pass": true
     },
@@ -1236,12 +1266,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 497
+        "ms": 524
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1963
+        "ms": 2167
       },
       "pass": true
     },
@@ -1254,12 +1284,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 504
+        "ms": 500
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2002
+        "ms": 2159
       },
       "pass": true
     },
@@ -1272,12 +1302,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 497
+        "ms": 560
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1914
+        "ms": 2041
       },
       "pass": true
     },
@@ -1290,7 +1320,7 @@
       "bug": "F11 ensureBackend starts the local backend after a switch to Remote (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 313
+        "ms": 379
       },
       "apalache": {
         "result": "violated",
@@ -1342,7 +1372,7 @@
             "windows": 1
           }
         ],
-        "ms": 1796
+        "ms": 1981
       },
       "pass": true
     },
@@ -1355,7 +1385,7 @@
       "bug": "no single-instance lock: a second launch opens a second window",
       "simulation": {
         "result": "violated",
-        "ms": 300
+        "ms": 325
       },
       "apalache": {
         "result": "violated",
@@ -1385,7 +1415,488 @@
             "windows": 2
           }
         ],
-        "ms": 1711
+        "ms": 1916
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NeverInstallUnverified",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 713
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2420
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NeverSwapMidTurn",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 781
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2359
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "fixed",
+      "invariant": "AlwaysLaunchable",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 718
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2469
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "fixed",
+      "invariant": "NoUnhealthyKept",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 740
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2428
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "fixed",
+      "invariant": "RollbackRestores",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 727
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2388
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "noVerify",
+      "invariant": "NeverInstallUnverified",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "no SHA-256 check against SHA256SUMS: a tampered download is installed",
+      "simulation": {
+        "result": "violated",
+        "ms": 392
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 4,
+        "trace": [
+          {
+            "app": "old",
+            "dl": "none",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "idle",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": true,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "tampered",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "downloaded",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": true,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "tampered",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "verified",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": true,
+            "turn": false
+          },
+          {
+            "app": "none",
+            "dl": "tampered",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "moving",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": true,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "tampered",
+            "installedFrom": "tampered",
+            "newIsBad": true,
+            "phase": "swapped",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": true,
+            "turn": false
+          }
+        ],
+        "ms": 2219
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "noTurnWait",
+      "invariant": "NeverSwapMidTurn",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "no turn wait: the app is swapped in the middle of a reply",
+      "simulation": {
+        "result": "violated",
+        "ms": 378
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "app": "old",
+            "dl": "none",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "idle",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": true
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "downloaded",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": true
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "verified",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": true
+          },
+          {
+            "app": "none",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "moving",
+            "prev": "old",
+            "swappedMidTurn": true,
+            "tamper": false,
+            "turn": true
+          }
+        ],
+        "ms": 2168
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "noHealth",
+      "invariant": "NoUnhealthyKept",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "no /healthz wait: an unhealthy new build is kept",
+      "simulation": {
+        "result": "violated",
+        "ms": 438
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 5,
+        "trace": [
+          {
+            "app": "old",
+            "dl": "none",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "idle",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "downloaded",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "verified",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "none",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "moving",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "swapped",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "done",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          }
+        ],
+        "ms": 2658
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "deleteFirst",
+      "invariant": "AlwaysLaunchable",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "the old app deleted before the new one is in place: nothing to open",
+      "simulation": {
+        "result": "violated",
+        "ms": 532
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "app": "old",
+            "dl": "none",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "idle",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "downloaded",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "old",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "verified",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "none",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "moving",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          }
+        ],
+        "ms": 2950
+      },
+      "pass": true
+    },
+    {
+      "spec": "appUpdater.qnt",
+      "module": "firstCut",
+      "invariant": "RollbackRestores",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "NAT-INST1 first cut: a run killed after the swap left an unchecked build that the next run kept",
+      "simulation": {
+        "result": "violated",
+        "ms": 523
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 6,
+        "trace": [
+          {
+            "app": "new",
+            "dl": "none",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "killed",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "none",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "idle",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "downloaded",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "verified",
+            "prev": "old",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "none",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "moving",
+            "prev": "new",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "good",
+            "newIsBad": true,
+            "phase": "swapped",
+            "prev": "new",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          },
+          {
+            "app": "new",
+            "dl": "good",
+            "installedFrom": "release",
+            "newIsBad": true,
+            "phase": "rolledback",
+            "prev": "none",
+            "swappedMidTurn": false,
+            "tamper": false,
+            "turn": false
+          }
+        ],
+        "ms": 2345
       },
       "pass": true
     }

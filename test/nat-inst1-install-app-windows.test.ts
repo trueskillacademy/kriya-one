@@ -1,0 +1,302 @@
+// NAT-UPG3 Part 2 on Windows: deploy/one/install-app.ps1, the one line
+//   irm https://getkriya.in/install-app.ps1 | iex
+// that installs or updates the desktop app (and that the app's Update button runs): Setup over HTTPS from the pinned
+// release hosts, its SHA-256 from the release's SHA256SUMS, Unblock-File, a reply in progress waited for, a copy of the
+// installed app kept, Setup run silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART), the new app opened, and the old
+// copy put back if the new one is not healthy.
+// It runs here in real PowerShell 7 (pwsh, the portable copy in ~/.cache/kriya-formal/pwsh, or PWSH) with real curl
+// and a real local HTTPS channel. What only Windows has is faked: Setup is a script with the new app as its payload
+// (it does what kriya-one-native.iss does: PrepareToInstall stops Kriya, the files are replaced, [Run] starts the new
+// Kriya), kriya-native.ps1 and KriyaOne.exe are small fakes. Off Windows there is no Mark-of-the-Web: Unblock-File is
+// checked statically (it follows the hash check) and on oldwindows by the recipe in REPORT.md.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { freePort, tmpDir } from './harness.ts';
+import { channel, makeCert } from './inst1-channel.ts';
+
+const REPO = path.resolve(import.meta.dirname, '..');
+const SCRIPT = path.join(REPO, 'deploy', 'one', 'install-app.ps1');
+const PWSH = [process.env.PWSH, path.join(os.homedir(), '.cache', 'kriya-formal', 'pwsh', 'pwsh'), '/usr/bin/pwsh'].find((p) => p && fs.existsSync(p));
+const ROOT = tmpDir('kriya-upg3-win-');
+const NODE = process.execPath;
+const B1 = '0.4.19+4cf8402a1b2c.20261212T101500Z';
+const B2 = '0.5.0+9f00c0ffee12.20261212T121500Z';
+const kids = new Set<ChildProcess>();
+const pids = new Set<number>();
+after(() => {
+  for (const k of kids) k.kill('SIGKILL');
+  for (const p of pids) {
+    try {
+      process.kill(p, 'SIGKILL');
+    } catch {}
+  }
+});
+let TLS: ReturnType<typeof makeCert>;
+before(() => (TLS = makeCert(ROOT)));
+
+const BACKEND = `import http from 'node:http'; import fs from 'node:fs';
+const [port, version, build, masterFile, pidFile] = process.argv.slice(2);
+fs.writeFileSync(pidFile, String(process.pid));
+http.createServer((q, r) => {
+  if (q.url !== '/healthz') return void (r.writeHead(404), r.end());
+  r.writeHead(200, { 'content-type': 'application/json' });
+  r.end(JSON.stringify({ ok: true, runtime: 'native', version, build, master: fs.readFileSync(masterFile, 'utf8').trim() }));
+}).listen(Number(port), '127.0.0.1');
+`;
+// kriya-native.ps1 (fake): stop = end the backend; start = start it from this app folder's BUILD_ID.
+const NATIVE_PS1 = `param([Parameter(Position=0)][string]$Action, [string]$AppRoot, [string]$Name, [string]$Data, [switch]$NoWait)
+Add-Content -LiteralPath $env:FAKE_CALLS -Value "kriya-native $Action -AppRoot $AppRoot"
+$pidf = Join-Path $env:FAKE_DIR 'backend.pid'
+if ($Action -eq 'stop' -and (Test-Path $pidf)) { Stop-Process -Id ([int](Get-Content $pidf)) -Force -ErrorAction SilentlyContinue }
+if ($Action -eq 'start') { $b = (Get-Content (Join-Path $AppRoot 'BUILD_ID') -Raw).Trim(); Start-Process -FilePath $env:FAKE_NODE -ArgumentList @($env:FAKE_BACKEND, $env:FAKE_PORT, ($b -split '\\+')[0], $b, $env:FAKE_MASTER, $pidf) -RedirectStandardOutput (Join-Path $env:FAKE_DIR 'be.out') -RedirectStandardError (Join-Path $env:FAKE_DIR 'be.err') }
+`;
+const SHELL_EXE = (build: string) => `#!/bin/sh\nprintf '%s start build ${build}\\n' "$$" >> "$FAKE_SHELL_LOG"\ntrap 'printf "%s stopped\\n" "$$" >> "$FAKE_SHELL_LOG"; exit 0' TERM\nwhile :; do sleep 0.2; done\n`;
+
+/** An installed Kriya One ({app}: app\, shell\, runtime\, bin\) of that build. */
+function appTree(dir: string, build: string) {
+  for (const d of ['app/server', 'app/deploy/one', 'shell', 'runtime/node', 'bin']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'app', 'server', 'main.ts'), '');
+  fs.writeFileSync(path.join(dir, 'app', 'BUILD_ID'), `${build}\r\n`);
+  fs.writeFileSync(path.join(dir, 'app', 'package.json'), JSON.stringify({ version: build.split('+')[0] }));
+  fs.writeFileSync(path.join(dir, 'app', 'deploy', 'one', 'kriya-native.ps1'), NATIVE_PS1);
+  fs.writeFileSync(path.join(dir, 'shell', 'KriyaOne.exe'), SHELL_EXE(build), { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'runtime', 'node', 'node.exe'), 'MZ');
+  return dir;
+}
+
+/** KriyaOne-Setup-<v>-x64-unsigned.exe (fake): kriya-one-native.iss's steps, with the new app as its payload. */
+function setupExe(file: string, build: string) {
+  const src = appTree(path.join(ROOT, `payload-${build.split('+')[0]}`), build);
+  const tgz = spawnSync('tar', ['-czf', '-', '-C', src, 'app', 'shell'], { maxBuffer: 64 << 20 }).stdout;
+  const head = `#!/bin/sh
+printf 'setup %s\\n' "$*" >> "$FAKE_CALLS"
+[ -f "$FAKE_DIR/backend.pid" ] && kill "$(cat "$FAKE_DIR/backend.pid")" 2>/dev/null; sleep 0.2
+n=$(awk '/^__PAYLOAD__$/ { print NR + 1; exit }' "$0")
+tail -n +"$n" "$0" | tar -xzf - -C "$KRIYA_APP_DIR" || exit 2
+b=$(tr -d '\\r\\n' < "$KRIYA_APP_DIR/app/BUILD_ID")
+[ -f "$FAKE_DIR/BROKEN" ] || nohup "$FAKE_NODE" "$FAKE_BACKEND" "$FAKE_PORT" "\${b%%+*}" "$b" "$FAKE_MASTER" "$FAKE_DIR/backend.pid" >/dev/null 2>&1 &
+exit 0
+__PAYLOAD__
+`;
+  fs.writeFileSync(file, Buffer.concat([Buffer.from(head), tgz]), { mode: 0o755 });
+}
+
+function release(dir: string, { tamper = false } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const exe = 'KriyaOne-Setup-0.5.0-x64-unsigned.exe';
+  setupExe(path.join(dir, exe), B2);
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, exe))).digest('hex');
+  if (tamper) fs.appendFileSync(path.join(dir, exe), 'x');
+  fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify({ version: '0.5.0', assets: {} }));
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${sha}  ${exe}\n${'3'.repeat(64)}  latest.json\n`);
+  return { exe, sha };
+}
+
+async function pc(name: string, { broken = false, installed = B1 } = {}) {
+  const dir = path.join(ROOT, `pc-${name}`);
+  const app = appTree(path.join(dir, 'Local', 'Kriya', 'One'), installed);
+  const inst = path.join(dir, 'Kriya', 'assistant');
+  fs.mkdirSync(inst, { recursive: true });
+  const port = await freePort(2);
+  fs.writeFileSync(path.join(inst, 'kriya-one.env'), `KRIYA_ONE_PORT=${port}\r\n`);
+  const f = (n: string) => path.join(dir, n);
+  fs.writeFileSync(f('backend.mjs'), BACKEND);
+  fs.writeFileSync(f('master'), 'idle');
+  fs.writeFileSync(f('calls.log'), '');
+  fs.writeFileSync(f('shell.log'), '');
+  if (broken) fs.writeFileSync(f('BROKEN'), '');
+  const env = { FAKE_DIR: dir, FAKE_CALLS: f('calls.log'), FAKE_NODE: NODE, FAKE_BACKEND: f('backend.mjs'), FAKE_PORT: String(port), FAKE_MASTER: f('master'), FAKE_SHELL_LOG: f('shell.log'), KRIYA_APP_DIR: app };
+  const be = spawn(NODE, [f('backend.mjs'), String(port), installed.split('+')[0], installed, f('master'), f('backend.pid')], { stdio: 'ignore', detached: true });
+  kids.add(be);
+  const sh = spawn(path.join(app, 'shell', 'KriyaOne.exe'), [], { stdio: 'ignore', detached: true, env: { ...process.env, ...env } });
+  kids.add(sh);
+  const t0 = Date.now();
+  while (!(await build(port)) || !fs.readFileSync(f('shell.log'), 'utf8')) {
+    assert.ok(Date.now() - t0 < 10_000);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return { dir, app, inst, port, env, f, oldShell: sh.pid! };
+}
+async function build(port: number) {
+  try {
+    return ((await (await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1000) })).json()) as { build: string }).build;
+  } catch {
+    return '';
+  }
+}
+
+function install(m: Awaited<ReturnType<typeof pc>>, ch: { base: string }, env: Record<string, string> = {}) {
+  const copy = path.join(m.dir, 'install-app.ps1');
+  fs.copyFileSync(SCRIPT, copy);
+  const progress = m.f('progress.jsonl');
+  return new Promise<{ code: number; out: string; err: string; progress: any[] }>((resolve) => {
+    const c = spawn(PWSH!, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', copy, '-Progress', progress], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: m.dir,
+        LOCALAPPDATA: path.join(m.dir, 'Local'),
+        USERPROFILE: m.dir,
+        KRIYA_NATIVE_OS: 'Windows',
+        KRIYA_CHANNEL: `${ch.base}/ch`,
+        CURL_CA_BUNDLE: TLS.certFile,
+        KRIYA_POLL_S: '0.2',
+        KRIYA_HEALTH_TIMEOUT_S: '10',
+        ...m.env,
+        ...env,
+      },
+    });
+    kids.add(c);
+    let out = '';
+    let err = '';
+    c.stdout.on('data', (d) => (out += d));
+    c.stderr.on('data', (d) => (err += d));
+    c.on('exit', (code) => resolve({ code: code ?? -1, out, err, progress: fs.existsSync(progress) ? fs.readFileSync(progress, 'utf8').replace(/^\uFEFF/, '').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [] }));
+  });
+}
+const buildAt = (app: string) => fs.readFileSync(path.join(app, 'app', 'BUILD_ID'), 'utf8').trim();
+const running = (app: string) => spawnSync('pgrep', ['-f', `${app.replace(/[.]/g, '\\.')}/shell/KriyaOne\\.exe`], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).map(Number);
+
+describe('NAT-UPG3 install-app.ps1 (PowerShell 7 here; Windows PowerShell 5.1 on the PC)', { skip: !PWSH && 'no pwsh' }, () => {
+  test('over a running Kriya One: waits for the reply, keeps a copy, Setup silently, new app opened, healthy, copy removed', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-up'), TLS);
+    const rel = release(path.join(ROOT, 'rel-up'));
+    const m = await pc('up');
+    try {
+      fs.writeFileSync(m.f('master'), 'working');
+      const job = install(m, ch);
+      const t0 = Date.now();
+      while (!fs.existsSync(m.f('progress.jsonl')) || !/"phase":"turn"/.test(fs.readFileSync(m.f('progress.jsonl'), 'utf8'))) {
+        assert.ok(Date.now() - t0 < 30_000, 'it waits for the reply');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+      assert.equal(fs.readFileSync(m.f('calls.log'), 'utf8'), '', 'Setup has not run mid-reply');
+      fs.writeFileSync(m.f('master'), 'idle');
+      const r = await job;
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.match(fs.readFileSync(m.f('calls.log'), 'utf8'), /^setup \/VERYSILENT \/SUPPRESSMSGBOXES \/NORESTART \/NOCANCEL \/LOG=.*setup-0\.5\.0\.log$/m);
+      assert.equal(buildAt(m.app), B2);
+      assert.equal(await build(m.port), B2, 'the new server answers');
+      const sl = fs.readFileSync(m.f('shell.log'), 'utf8');
+      assert.throws(() => process.kill(m.oldShell, 0), 'the old window was closed (Stop-Process) before Setup');
+      assert.match(sl, new RegExp(`^\\d+ start build ${B2.replace(/[.+]/g, '\\$&')}$`, 'm'), 'the new window opened');
+      for (const p of running(m.app)) pids.add(p);
+      assert.ok(!fs.existsSync(`${m.app}.rollback`), 'the kept copy is removed once healthy');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(m.inst, 'update', 'last.json'), 'utf8').replace(/^\uFEFF/, '')).status, 'ok');
+      const phases = r.progress.map((p) => p.phase).filter((p, i, a) => a.indexOf(p) === i);
+      assert.deepEqual(phases, ['check', 'download', 'verify', 'trust', 'turn', 'backup', 'install', 'restart', 'health', 'done']);
+      assert.ok(ch.reqs.some((q) => q.url === `/ch/${rel.exe}`));
+    } finally {
+      ch.close();
+    }
+  });
+
+  test('a Setup whose SHA-256 is not the release\'s is refused: never unblocked, never run', { timeout: 60_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-bad-sha'), TLS);
+    release(path.join(ROOT, 'rel-bad-sha'), { tamper: true });
+    const m = await pc('badsha');
+    try {
+      const r = await install(m, ch);
+      assert.notEqual(r.code, 0);
+      assert.match(r.err + r.out, /the download's SHA-256 doesn't match the release's SHA256SUMS: nothing was installed/);
+      assert.equal(fs.readFileSync(m.f('calls.log'), 'utf8'), '');
+      assert.equal(buildAt(m.app), B1);
+      assert.ok(!r.progress.some((p) => p.phase === 'trust'));
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
+  test('the new version does not come up healthy → the kept copy is put back, the old server and window restarted', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-broken'), TLS);
+    release(path.join(ROOT, 'rel-broken'));
+    const m = await pc('broken', { broken: true });
+    try {
+      const r = await install(m, ch, { KRIYA_HEALTH_TIMEOUT_S: '4' });
+      assert.notEqual(r.code, 0);
+      assert.match(r.err + r.out, /Kriya One 0\.5\.0 didn't start \(its server did not answer as build .* within 4 s\)\. The previous version \(0\.4\.19\) is back; your data was not touched\./);
+      assert.equal(buildAt(m.app), B1, 'the old app is back');
+      assert.equal(await build(m.port), B1, 'the old server answers (kriya-native.ps1 start from the restored app)');
+      assert.match(fs.readFileSync(m.f('calls.log'), 'utf8'), /^kriya-native stop -AppRoot .*\nkriya-native start -AppRoot /m);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(m.inst, 'update', 'last.json'), 'utf8').replace(/^\uFEFF/, '')).status, 'rolled_back');
+      assert.ok(!fs.existsSync(`${m.app}.rollback`));
+      await new Promise((res) => setTimeout(res, 500));
+      assert.match(fs.readFileSync(m.f('shell.log'), 'utf8'), new RegExp(`\\n\\d+ start build ${B1.replace(/[.+]/g, '\\$&')}\\n?$`), 'the old window is back');
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
+  // specs/appUpdater.qnt RollbackRestores: a run cut short after Setup, before its new version answered.
+  test('an update cut short (a whole kept copy left): the next run puts the checked version back first; a half-made copy is only removed', { timeout: 90_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-cut'), TLS);
+    release(path.join(ROOT, 'rel-cut'));
+    const m = await pc('cut', { broken: true, installed: B2 });
+    appTree(`${m.app}.rollback`, B1);
+    for (const d of ['runtime', 'bin']) fs.rmSync(path.join(`${m.app}.rollback`, d), { recursive: true });
+    fs.writeFileSync(path.join(`${m.app}.rollback`, '.complete'), B1);
+    try {
+      const r = await install(m, ch, { KRIYA_HEALTH_TIMEOUT_S: '4' });
+      assert.equal(r.progress[0].phase, 'recover');
+      assert.doesNotMatch(r.out, /already installed/);
+      assert.notEqual(r.code, 0, 'then 0.5.0 is installed again, checked, and does not answer');
+      assert.match(r.err + r.out, /The previous version \(0\.4\.19\) is back/);
+      assert.equal(buildAt(m.app), B1);
+      assert.equal(await build(m.port), B1);
+      assert.ok(!fs.existsSync(`${m.app}.rollback`));
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+    const ch2 = await channel(path.join(ROOT, 'rel-cut2'), TLS);
+    release(path.join(ROOT, 'rel-cut2'));
+    const m2 = await pc('half');
+    appTree(`${m2.app}.rollback`, '0.4.1+000000000000.20260101T000000Z'); // no .complete: the copy was cut short
+    try {
+      const r = await install(m2, ch2);
+      assert.equal(r.code, 0, r.err + r.out);
+      assert.ok(!r.progress.some((p) => p.phase === 'recover'), 'a half-made copy is never put back');
+      assert.equal(buildAt(m2.app), B2);
+      for (const p of running(m2.app)) pids.add(p);
+    } finally {
+      ch2.close();
+    }
+  });
+
+  test('same version installed: nothing downloaded; a redirect to another host is refused', { timeout: 60_000 }, async () => {
+    const ch = await channel(path.join(ROOT, 'rel-same'), TLS);
+    release(path.join(ROOT, 'rel-same'));
+    const m = await pc('same', { installed: B2 });
+    try {
+      const r = await install(m, ch);
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.out, /Kriya One 0\.5\.0 is already installed/);
+      assert.ok(!ch.reqs.some((q) => q.url.endsWith('.exe')));
+      const red = await install(m, ch, { KRIYA_CHANNEL: `${ch.base}/other` });
+      assert.notEqual(red.code, 0);
+      assert.match(red.err + red.out, /refused https:\/\/localhost:\d+\/ch\/latest\.json: Kriya downloads only over HTTPS from its release hosts/);
+      for (const p of running(m.app)) pids.add(p);
+    } finally {
+      ch.close();
+    }
+  });
+
+  test('statically: Unblock-File only after the hash check, Setup flags, curl.exe never follows a redirect itself', () => {
+    const s = fs.readFileSync(SCRIPT, 'utf8');
+    const hash = s.indexOf("Get-FileHash -Algorithm SHA256 -LiteralPath $part");
+    const unblock = s.indexOf('Unblock-File -LiteralPath $Setup');
+    const run = s.indexOf("Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL'");
+    assert.ok(hash > 0 && unblock > hash && run > unblock, 'hash → unblock → run');
+    assert.match(s, /\$Pinned = @\('github\.com', 'objects\.githubusercontent\.com', 'release-assets\.githubusercontent\.com', 'getkriya\.in', 'kriya-ai\.web\.app'\)/);
+    assert.ok(!/Invoke-WebRequest|DownloadFile/.test(s), 'every download goes through the pinned curl path');
+    assert.match(s, /-ExecutionPolicy', 'Bypass', '-File', \$ps1/, 'kriya-native.ps1 runs in a child PowerShell (the machine policy may forbid scripts)');
+    assert.ok(/^[\x00-\x7F]*$/.test(s), 'ASCII only: Windows PowerShell 5.1 reads a .ps1 without a BOM as ANSI');
+  });
+});
