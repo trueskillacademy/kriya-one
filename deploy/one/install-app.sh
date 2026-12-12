@@ -102,6 +102,10 @@ build_of() { tr -d ' \r\n' <"$1/Contents/Resources/kriya/BUILD_ID" 2>/dev/null |
 
 # ---------------------------------------------------------------- what runs now: Kriya's server and its window
 PORT=$(sed -n 's/^KRIYA_ONE_PORT=["'\'']*\([0-9]*\).*/\1/p' "$INST/kriya-one.env" 2>/dev/null | head -1)
+# 0.5.0: Kriya One 0.4 (the image-based install) owns this instance (its kriya-one.env and port): never swap over it.
+if grep -q '^KRIYA_ONE_IMAGE=' "$INST/kriya-one.env" 2>/dev/null && ! grep -q '^KRIYA_RUNTIME=native' "$INST/kriya-one.env"; then
+  die "$INST belongs to Kriya One 0.4 (the image-based install, port ${PORT:-8810}); this app won't change or reuse it. To move over: remove it (kriya-one uninstall; its files stay), move $INST aside (e.g. to $INST-0.4; your memory files stay in its data/master/memory), run this again, then sign in again. Nothing was changed."
+fi
 HZ="http://127.0.0.1:${PORT:-8810}/healthz"
 healthz() { curl -fsS -m 3 "$HZ" 2>/dev/null || true; }
 field() { printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -1; }

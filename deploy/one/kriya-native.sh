@@ -386,6 +386,16 @@ env_unquote() {
   esac
 }
 
+# 0.5.0: Kriya One 0.4 (the image-based install) keeps the same ~/Kriya/<name>/kriya-one.env (KRIYA_ONE_IMAGE, no
+# KRIYA_RUNTIME=native) and port. This script never rewrites, starts, stops or removes such an instance.
+refuse_old_instance() {
+  [ -f "$ENVFILE" ] && grep -q '^KRIYA_ONE_IMAGE=' "$ENVFILE" && ! grep -q '^KRIYA_RUNTIME=native' "$ENVFILE" || return 0
+  die "$INSTDIR belongs to Kriya One 0.4 (the image-based install, port $(sed -n 's/^KRIYA_ONE_PORT=//p' "$ENVFILE" | head -1)); this won't change or reuse it.
+  To keep both: use another name (--name kriya).
+  To move over: remove it (kriya-one uninstall; its files stay), move $INSTDIR aside (e.g. to $INSTDIR-0.4; your
+  memory files stay in its data/master/memory), run this again, then sign in again."
+}
+
 load_native_env() {
   [ -f "$ENVFILE" ] || return 1
   while IFS= read -r _line; do
@@ -1305,6 +1315,7 @@ main() {
   [ -z "$APP_ROOT" ] || APP_ROOT=$(expand_home "$APP_ROOT")
   INSTDIR="$KDIR/$NAME"
   ENVFILE="$INSTDIR/kriya-one.env"
+  case "$CMD" in install|start|open|stop|restart|uninstall|unit|plist|recover|https|funnel) refuse_old_instance ;; esac
 
   case "$CMD" in
     install) cmd_install ;;

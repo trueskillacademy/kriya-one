@@ -86,6 +86,10 @@ function Test-ReleaseSignature([string]$file, [string]$sums) { }
 $Port = 8810
 $EnvFile = Join-Path $Inst 'kriya-one.env'
 if (Test-Path -LiteralPath $EnvFile) { foreach ($l in (Get-Content -LiteralPath $EnvFile)) { if ($l -match '^KRIYA_ONE_PORT=["'']?(\d+)') { $Port = [int]$Matches[1] } } }
+# 0.5.0: Kriya One 0.4 (the image-based install) owns this instance (its kriya-one.env and port): never install over it.
+if ((Test-Path -LiteralPath $EnvFile) -and (Select-String -LiteralPath $EnvFile -Pattern '^KRIYA_ONE_IMAGE=' -Quiet) -and -not (Select-String -LiteralPath $EnvFile -Pattern '^KRIYA_RUNTIME=native' -Quiet)) {
+  Die "$Inst belongs to Kriya One 0.4 (the image-based install, port $Port); this app won't change or reuse it. To move over: remove it (kriya-one uninstall; its files stay), move $Inst aside (e.g. to $Inst-0.4; your memory files stay in its data/master/memory), run this again, then sign in again. Nothing was changed."
+}
 function Prop($o, [string]$n) { if ($o -and $o.PSObject.Properties[$n]) { "$($o.$n)" } else { '' } }
 function Healthz { try { Invoke-RestMethod -UseBasicParsing -TimeoutSec 3 -Uri "http://127.0.0.1:$Port/healthz" } catch { $null } }
 function BuildOf([string]$dir) { $f = Join-Path $dir 'app/BUILD_ID'; if (Test-Path -LiteralPath $f) { (Get-Content -LiteralPath $f -Raw).Trim() } else { '' } }

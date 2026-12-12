@@ -678,6 +678,12 @@ function Invoke-KriyaNative {
   $dataBase = if ($Data) { [IO.Path]::GetFullPath($Data) } else { Join-Path (Get-KriyaHomeDir) 'Kriya' }
   $instDir = Join-Path $dataBase $Name
   $envFile = Join-Path $instDir 'kriya-one.env'
+  $oldEnv = Read-NativeEnvFile $envFile
+  # 0.5.0: Kriya One 0.4 (the image-based install) keeps the same kriya-one.env (KRIYA_ONE_IMAGE, no KRIYA_RUNTIME=native)
+  # and port. Never rewrite, start, stop or remove such an instance.
+  if ($Command -notin @('status', 'logs', 'check') -and $oldEnv.ContainsKey('KRIYA_ONE_IMAGE') -and $oldEnv['KRIYA_RUNTIME'] -ne 'native') {
+    Die "$instDir belongs to Kriya One 0.4 (the image-based install, port $($oldEnv['KRIYA_ONE_PORT'])); this won't change or reuse it. To keep both, use another name (-Name kriya). To move over: remove it (kriya-one uninstall; its files stay), move $instDir aside (e.g. to $instDir-0.4; your memory files stay in its data/master/memory), run this again, then sign in again."
+  }
   $pidFile = Join-Path $instDir 'kriya-native.pid'
   $supPidFile = Join-Path $instDir 'kriya-supervisor.pid'
   $logFile = Join-Path $instDir 'logs\server.log'

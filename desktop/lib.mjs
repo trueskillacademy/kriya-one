@@ -72,6 +72,21 @@ export function resolveEndpoint(env = process.env, saved = {}) {
   return { port, canvasPort: port + 100, bind, base: `http://${bind}:${port}/` };
 }
 
+/**
+ * 0.5.0: Kriya One 0.4 (the image-based install) owns this instance when its kriya-one.env has KRIYA_ONE_IMAGE and no
+ * KRIYA_RUNTIME=native. The native app never starts, rewrites or connects to it (its port is that instance's panel):
+ * the shell says so instead (kriya-native.sh / .ps1 and the installers refuse it too).
+ */
+export function oldInstance(saved, inst) {
+  if (!saved.KRIYA_ONE_IMAGE || saved.KRIYA_RUNTIME === 'native') return null;
+  const port = Number.parseInt(saved.KRIYA_ONE_PORT ?? '', 10) || DEFAULT_PORT;
+  return {
+    port,
+    message: `Kriya One 0.4 still uses ${inst.instDir}`,
+    detail: `That older Kriya One (port ${port}) is still installed there, and this version won't change or reuse it.\n\nTo move over: remove it (kriya-one uninstall; its files stay), move the folder ${inst.instDir} aside (for example to ${inst.instDir}-0.4; your memory files stay in its data/master/memory), then open Kriya One again and sign in again.\n\nOr connect to it as a server: Switch server / mode…`,
+  };
+}
+
 /** "Kriya One is running at http://127.0.0.1:8811/" (the macOS launcher's last line) → { port, base }. */
 export function parseRunningUrl(text) {
   const m = String(text || '').match(/running at (http:\/\/(?:127\.0\.0\.1|localhost):(\d{4,5})\/)/);
@@ -146,12 +161,12 @@ export function backendCommand(action, { platform = process.platform, appRoot, l
 /** Strictly validate and normalize a remote Kriya server URL (http: or https:, no embedded credentials). */
 export function normalizeRemoteUrl(raw) {
   const s = String(raw ?? '').trim();
-  if (!s) return { ok: false, error: 'Enter your Kriya server address (for example, https://my-server.ts.net:18814 or http://192.168.1.4:8810).' };
+  if (!s) return { ok: false, error: 'Enter your Kriya server address (for example, https://my-server.ts.net:18814 or http://10.0.0.7:8810).' };
   let u;
   try {
     u = new URL(s);
   } catch {
-    return { ok: false, error: 'Enter a full address starting with https:// or http:// (for example, https://my-server.ts.net:18814 or http://192.168.1.4:8810).' };
+    return { ok: false, error: 'Enter a full address starting with https:// or http:// (for example, https://my-server.ts.net:18814 or http://10.0.0.7:8810).' };
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
     return { ok: false, error: 'Only https:// and http:// server addresses are supported.' };
@@ -175,7 +190,7 @@ export function normalizeRemoteUrl(raw) {
   };
 }
 
-/** Friendly short name derived from a server URL (e.g. spark-master.ts.net → spark-master, 192.168.1.4 → 192.168.1.4). */
+/** Friendly short name derived from a server URL (e.g. server-main.example.ts.net → server-main, 10.0.0.7 → 10.0.0.7). */
 export function suggestedServerName(url) {
   try {
     const host = new URL(String(url)).hostname;

@@ -234,6 +234,13 @@ async function bootLocal() {
   activeTarget = { ...ports, mode: 'local' };
   updateTrayMenu();
   slog(`boot local: ${ports.base}`);
+  const old = lib.oldInstance(lib.readEnvFile(inst.envFile), inst);
+  if (old) {
+    slog(`boot local: ${inst.envFile} is Kriya One 0.4's (port ${old.port}): not started`);
+    showMain();
+    const { response } = await dialog.showMessageBox(mainWindow, { type: 'warning', title: TITLE, message: old.message, detail: old.detail, buttons: ['Switch server / mode…', 'Quit'], defaultId: 1, cancelId: 1 });
+    return response === 0 ? openModePicker({ switching: true }) : quitCompletely({ stopBackend: false, confirm: false });
+  }
   await mainWindow?.loadFile(SPLASH_FILE, { query: { status: 'Starting Kriya…' } }).catch(() => {});
   for (;;) {
     if (seq !== bootSeq) return;
