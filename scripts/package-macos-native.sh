@@ -17,10 +17,17 @@
 # Usage:
 #   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
 #        [--electron-version 45.7.0] [--no-electron] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
+#        [--flavor release|lab]
 #
-# NAT-SEC2: the bundled Electron gets the release fuses (RunAsNode, EnableNodeOptionsEnvironmentVariable and
-# EnableNodeCliInspectArguments OFF: scripts/electron-fuses.mjs), the shell refuses Chromium debugging switches
-# (desktop/flavor.mjs), and scripts/release-no-test-hooks.mjs checks the finished bundle.
+# Flavours (NAT-SEC2 / NAT-TEST1, REPORT nat-sim-vs-real-gaps §6): the same code either way.
+#   release (default)  Kriya One.app, in.getkriya.one; Electron fuses RunAsNode, EnableNodeOptionsEnvironmentVariable
+#                      and EnableNodeCliInspectArguments OFF (scripts/electron-fuses.mjs); the shell refuses
+#                      --remote-debugging-port (desktop/flavor.mjs). Then scripts/release-no-test-hooks.mjs checks it.
+#   lab                Kriya One Lab.app, in.getkriya.one.lab, side by side with a person's real Kriya One: its own data
+#                      folder (~/KriyaLab), instance (lab: LaunchAgent in.getkriya.one.lab, tmux kriya-one-lab), port 8830,
+#                      Electron userData and Keychain items; Resources/app/lab-flavor.json, the control sidecar in
+#                      Resources/kriya/lab/sidecar/ (test/real-env/sidecar/), CDP on 127.0.0.1 (--inspect fuse on).
+#                      Never a runtime switch: KRIYA_BUILD_FLAVOR=lab is the same as --flavor lab.
 set -euo pipefail
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
@@ -52,6 +59,7 @@ Options:
   --no-node-modules   Omit node_modules from Contents/Resources/kriya (fast test builds)
   --no-tar            Skip writing Kriya-One-<ver>-<arch>-unsigned.app.tar.gz
   --no-dmg            Skip writing .dmg even when running on macOS
+  --flavor F          release (default) or lab: Kriya One Lab, side by side with Kriya One (see the header)
   -h, --help          Show this help
 EOF
 }
@@ -266,17 +274,17 @@ write_info_plist() {
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Kriya One</string>
+  <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
   <string>KriyaOne</string>
   <key>CFBundleIconFile</key>
   <string>kriya.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>in.getkriya.one</string>
+  <string>${BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Kriya One</string>
+  <string>${APP_NAME}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -576,6 +584,19 @@ else
 fi
 EOF
   chmod 0755 "$launcher_path"
+  if [ "$FLAVOR" = lab ]; then
+    # Kriya One Lab: always its own data folder and instance (never ~/Kriya/assistant), port 8830 by default.
+    local _tmp="$launcher_path.lab"
+    # shellcheck disable=SC2016 # the launcher's own literal lines, $HOME and ${...} included
+    sed -e 's|^KDIR="${KRIYA_DIR:-$HOME/Kriya}"$|KDIR="$HOME/KriyaLab"|' \
+      -e 's|^NAME="${KRIYA_ONE_NAME:-assistant}"$|NAME=lab|' \
+      -e 's|^PORT="${KRIYA_ONE_PORT:-8810}"$|PORT="${KRIYA_ONE_PORT:-8830}"|' "$launcher_path" >"$_tmp"
+    mv -f "$_tmp" "$launcher_path"
+    chmod 0755 "$launcher_path"
+    # shellcheck disable=SC2016 # literal lines, as above
+    grep -qx 'KDIR="$HOME/KriyaLab"' "$launcher_path" && grep -qx 'NAME=lab' "$launcher_path" && grep -qx 'PORT="${KRIYA_ONE_PORT:-8830}"' "$launcher_path" ||
+      die "lab launcher: the instance defaults were not replaced"
+  fi
 }
 
 # NAT-UPG2: Resources/kriya/BUILD_ID = <version>+<commit>[.dirty].<UTC time> (KRIYA_BUILD_ID to set it): /healthz
@@ -658,6 +679,23 @@ verify_bundle() {
   fi
 }
 
+# Kriya One Lab only: Resources/app/lab-flavor.json (desktop/flavor.mjs reads it: name, app id, instance, port, CDP) and the
+# control sidecar (test/real-env/sidecar/) in Resources/kriya/lab/sidecar/. A release never has either
+# (scripts/release-no-test-hooks.mjs fails it).
+write_lab_files() {
+  local shell_root="$1" app_root="$2" _sha
+  _sha=$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || printf nogit)
+  node -e '
+    const fs = require("node:fs");
+    const [file, commit, version] = process.argv.slice(1);
+    const j = { flavor: "lab", title: "Kriya One Lab", appUserModelId: "in.getkriya.one.lab", instance: "lab", dataDirName: "KriyaLab", port: 8830, cdpPort: 0, version, commit, builtAt: new Date().toISOString() };
+    fs.writeFileSync(file, JSON.stringify(j, null, 2) + "\n");
+  ' "$shell_root/lab-flavor.json" "$_sha" "$VERSION"
+  [ -d "$REPO/test/real-env/sidecar" ] || die "lab flavour: test/real-env/sidecar is missing"
+  mkdir -p "$app_root/lab"
+  cp -R "$REPO/test/real-env/sidecar" "$app_root/lab/sidecar"
+}
+
 main() {
   OUT_DIR="$REPO/dist/macos-native"
   VERSION=$(tr -d ' \t\r\n' <"$REPO/VERSION")
@@ -670,6 +708,7 @@ main() {
   MAKE_TAR=1
   MAKE_DMG=1
   HOST_OS="${KRIYA_PACKAGE_OS:-$(uname -s)}"
+  FLAVOR="${KRIYA_BUILD_FLAVOR:-release}"
 
   while [ $# -gt 0 ]; do
     case "$1" in --*=*) _o="$1"; shift; set -- "${_o%%=*}" "${_o#*=}" "$@" ;; esac
@@ -684,6 +723,7 @@ main() {
       --no-node-modules) INCLUDE_NM=0; shift ;;
       --no-tar) MAKE_TAR=0; shift ;;
       --no-dmg) MAKE_DMG=0; shift ;;
+      --flavor) [ $# -ge 2 ] || die "--flavor needs release or lab"; FLAVOR="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) die "unknown option '$1' (run with --help)" ;;
     esac
@@ -694,16 +734,21 @@ main() {
     *) die "unsupported --arch '$ARCH' (use arm64 or x64)" ;;
   esac
   [ -n "$VERSION" ] || die "VERSION is empty"
+  case "$FLAVOR" in
+    release) APP_NAME="Kriya One"; BUNDLE_ID="in.getkriya.one"; FILE_PREFIX="Kriya-One" ;;
+    lab) APP_NAME="Kriya One Lab"; BUNDLE_ID="in.getkriya.one.lab"; FILE_PREFIX="Kriya-One-Lab" ;;
+    *) die "unknown --flavor '$FLAVOR' (use release or lab)" ;;
+  esac
 
   mkdir -p "$OUT_DIR"
   OUT_DIR=$(CDPATH='' cd -- "$OUT_DIR" && pwd -P)
 
-  local app_dir="$OUT_DIR/Kriya One.app"
+  local app_dir="$OUT_DIR/$APP_NAME.app"
   local contents="$app_dir/Contents"
   local app_root="$contents/Resources/kriya"
   local shell_root="$contents/Resources/app"
 
-  say "Building unsigned Kriya One.app (v${VERSION}, ${ARCH}) in ${OUT_DIR}"
+  say "Building unsigned $APP_NAME.app (v${VERSION}, ${ARCH}, ${FLAVOR}) in ${OUT_DIR}"
   rm -rf "$app_dir"
   if [ "$BUNDLE_ELECTRON" = 1 ]; then
     bundle_electron "$app_dir" "${KRIYA_ELECTRON_CACHE:-$OUT_DIR/.cache}"
@@ -783,16 +828,19 @@ EOF
     bundle_node "$contents/Resources/node" "${KRIYA_NODE_CACHE:-$OUT_DIR/.cache}"
   fi
 
-  # NAT-SEC2: the release fuses, set before the ad-hoc signature below (it covers the new bytes).
+  if [ "$FLAVOR" = lab ]; then
+    write_lab_files "$shell_root" "$app_root"
+  fi
+  # NAT-SEC2: the Electron fuses of this flavour, set before the ad-hoc signature below (it covers the new bytes).
   if [ "$BUNDLE_ELECTRON" = 1 ]; then
-    node "$REPO/scripts/electron-fuses.mjs" write --flavor release "$app_dir" || die "could not set the Electron fuses"
+    node "$REPO/scripts/electron-fuses.mjs" write --flavor "$FLAVOR" "$app_dir" || die "could not set the Electron fuses"
   fi
 
   verify_bundle "$app_dir"
   local _hooks_opt=""
   [ "$BUNDLE_ELECTRON" = 1 ] || _hooks_opt=--allow-no-electron
-  node "$REPO/scripts/release-no-test-hooks.mjs" ${_hooks_opt:+"$_hooks_opt"} "$app_dir" ||
-    die "release-no-test-hooks failed: $app_dir"
+  node "$REPO/scripts/release-no-test-hooks.mjs" --expect "$FLAVOR" ${_hooks_opt:+"$_hooks_opt"} "$app_dir" ||
+    die "release-no-test-hooks failed for the $FLAVOR flavour: $app_dir"
   note "Verified bundle: $app_dir"
 
   # Changing Info.plist and the executable's name breaks Electron's own signature: re-sign ad hoc so Apple silicon runs it.
@@ -801,9 +849,9 @@ EOF
     note "Ad-hoc signed: $app_dir"
   fi
 
-  local dmg_name="Kriya-One-${VERSION}-${ARCH}-unsigned.dmg"
+  local dmg_name="${FILE_PREFIX}-${VERSION}-${ARCH}-unsigned.dmg"
   local dmg_path="$OUT_DIR/$dmg_name"
-  local tar_name="Kriya-One-${VERSION}-${ARCH}-unsigned.app.tar.gz"
+  local tar_name="${FILE_PREFIX}-${VERSION}-${ARCH}-unsigned.app.tar.gz"
   local tar_path="$OUT_DIR/$tar_name"
   local zip_name="Kriya-One-${VERSION}-${ARCH}-unsigned.zip"
 
@@ -819,13 +867,13 @@ EOF
     command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found on macOS"
     local staging
     staging=$(mktemp -d "${TMPDIR:-/tmp}/kriya-dmg-stage.XXXXXX")
-    cp -R "$app_dir" "$staging/Kriya One.app"
+    cp -R "$app_dir" "$staging/$APP_NAME.app"
     ln -s /Applications "$staging/Applications"
     rm -f "$dmg_path"
     # -quiet: fully headless, nothing opens in Finder while building.
     hdiutil create \
       -quiet \
-      -volname "Kriya One ${VERSION}" \
+      -volname "$APP_NAME ${VERSION}" \
       -srcfolder "$staging" \
       -ov \
       -format UDZO \
@@ -834,15 +882,15 @@ EOF
     say "Created unsigned DMG: $dmg_path"
   else
     if [ "$MAKE_TAR" = 1 ]; then
-      tar -C "$OUT_DIR" -czf "$tar_path" "Kriya One.app"
+      tar -C "$OUT_DIR" -czf "$tar_path" "$APP_NAME.app"
       note "Created bundle archive: $tar_path"
     fi
     note ""
     note "Host OS is ${HOST_OS} (hdiutil requires macOS). To create ${dmg_name} on macOS:"
-    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
+    note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/$APP_NAME.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -volname \"$APP_NAME ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
     if [ "$BUNDLE_ELECTRON" = 1 ]; then
       note "NAT-SEC2: the Electron fuses changed Electron Framework's bytes, so its signature no longer matches: on the Mac,"
-      note "  codesign --force --deep --sign - \"/Applications/Kriya One.app\" before opening it (Apple silicon refuses it otherwise)."
+      note "  codesign --force --deep --sign - \"/Applications/$APP_NAME.app\" before opening it (Apple silicon refuses it otherwise)."
     fi
     note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
   fi

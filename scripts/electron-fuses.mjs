@@ -14,13 +14,16 @@
 //            desktop/flavor.mjs refuses it in the main process before any window exists.)
 //            The backend launch never needs them: it runs the bundled Node (or the launcher / kriya-native.sh/.ps1),
 //            never Electron-as-Node.
+//   lab      the same, except EnableNodeCliInspectArguments stays ON (the main-process inspector), and flavor.mjs lets
+//            Kriya One Lab open CDP on 127.0.0.1. RunAsNode and NODE_OPTIONS are off in both, so the backend launch
+//            is the same in both flavours.
 // The others (cookie encryption, asar integrity, only-asar, V8 snapshot, file:// privileges, wasm trap handlers) are
 // left as Electron ships them: the shell has no asar, and turning cookie encryption on makes macOS ask for a Keychain
 // item at first start.
 //
 //   node scripts/electron-fuses.mjs read  <artefact or binary>...           prints the fuses of each Electron binary
-//   node scripts/electron-fuses.mjs write --flavor release <artefact>        sets them (every Electron binary found)
-//   node scripts/electron-fuses.mjs check --flavor release <artefact>        exit 1 unless they are in that state
+//   node scripts/electron-fuses.mjs write --flavor release|lab <artefact>    sets them (every Electron binary found)
+//   node scripts/electron-fuses.mjs check --flavor release|lab <artefact>    exit 1 unless they are in that state
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +48,7 @@ const REMOVED = 0x72;
 /** The fuses each flavour must have (1 on, 0 off). Fuses not named here are left as Electron ships them. */
 export const FLAVOR_FUSES = {
   release: { RunAsNode: 0, EnableNodeOptionsEnvironmentVariable: 0, EnableNodeCliInspectArguments: 0 },
+  lab: { RunAsNode: 0, EnableNodeOptionsEnvironmentVariable: 0, EnableNodeCliInspectArguments: 1 },
 };
 
 /** Every fuse wire in a binary: [{ offset, version, fuses: { name: 0 | 1 | 'removed' | 'unknown' } }]. */
@@ -82,7 +86,7 @@ export function writeWires(buf, want) {
 }
 
 /** Where an Electron build keeps its fuses, under an artefact folder (an .app, a Windows stage/install, a Linux dir). */
-const FUSE_FILE_NAMES = new Set(['Electron Framework', 'electron', 'electron.exe', 'KriyaOne.exe', 'kriya-one']);
+const FUSE_FILE_NAMES = new Set(['Electron Framework', 'electron', 'electron.exe', 'KriyaOne.exe', 'KriyaOneLab.exe', 'kriya-one', 'kriya-one-lab']);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'web', 'server', 'tools', 'templates', 'brands']);
 
 /** The real paths of the Electron binaries under `root` (or `root` itself when it is a file), each listed once. */
@@ -160,7 +164,7 @@ function main(argv) {
     else targets.push(rest[i]);
   }
   if (!['read', 'write', 'check'].includes(cmd) || !targets.length || (cmd !== 'read' && !FLAVOR_FUSES[flavor])) {
-    console.error('usage: node scripts/electron-fuses.mjs read <path>... | write --flavor release <path> | check --flavor release <path>...');
+    console.error('usage: node scripts/electron-fuses.mjs read <path>... | write --flavor release|lab <path> | check --flavor release|lab <path>...');
     return 2;
   }
   let bad = 0;

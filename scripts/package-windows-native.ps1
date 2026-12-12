@@ -19,10 +19,16 @@
 #
 # Usage:
 #   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.19] [-NodeVersion 24.24.0] [-ElectronVersion 45.7.0] [-OutDir dist\windows-native]
+#        [-Flavor release|lab]
 #
-# NAT-SEC2: KriyaOne.exe gets the release Electron fuses (RunAsNode, EnableNodeOptionsEnvironmentVariable,
-# EnableNodeCliInspectArguments OFF: scripts/electron-fuses.mjs); the stage is checked by scripts/release-no-test-hooks.mjs,
-# and <exe>.no-test-hooks.json records that check for scripts/release.mjs.
+# Flavours (NAT-SEC2 / NAT-TEST1, REPORT nat-sim-vs-real-gaps §6): the same code either way.
+#   release (default)  KriyaOne-Setup-<v>-x64-unsigned.exe; Electron fuses RunAsNode, EnableNodeOptionsEnvironmentVariable,
+#                      EnableNodeCliInspectArguments OFF (scripts/electron-fuses.mjs); the stage is checked by
+#                      scripts/release-no-test-hooks.mjs, which also writes <exe>.no-test-hooks.json for scripts/release.mjs.
+#   lab                KriyaOneLab-Setup-<v>-x64-unsigned.exe: "Kriya One Lab" (shell\KriyaOneLab.exe, AUMID
+#                      in.getkriya.one.lab, %LOCALAPPDATA%\Programs\Kriya One Lab, instance lab in %USERPROFILE%\KriyaLab,
+#                      port 8830, task KriyaOneNative-lab; scripts/windows-lab-iss.mjs), shell\resources\app\lab-flavor.json,
+#                      the control sidecar in app\lab\sidecar. KRIYA_BUILD_FLAVOR=lab is the same as -Flavor lab.
 
 [CmdletBinding()]
 param(
@@ -33,7 +39,9 @@ param(
   [string]$WinGuardBin = '',
   [switch]$SkipNodeDownload,
   [switch]$SkipElectronDownload,
-  [switch]$SkipIscc
+  [switch]$SkipIscc,
+  [ValidateSet('release', 'lab')]
+  [string]$Flavor = $(if ($env:KRIYA_BUILD_FLAVOR) { $env:KRIYA_BUILD_FLAVOR } else { 'release' })
 )
 
 # Electron pin: the official v45.7.0 release's SHASUMS256.txt line for electron-v45.7.0-win32-x64.zip.
@@ -72,8 +80,9 @@ $StageBin = Join-Path $StageDir 'bin'
 $StageNode = Join-Path $StageDir 'runtime\node'
 $StageShell = Join-Path $StageDir 'shell'
 $StageShellApp = Join-Path $StageShell 'resources\app'
+$ShellExeName = if ($Flavor -eq 'lab') { 'KriyaOneLab.exe' } else { 'KriyaOne.exe' }
 
-Write-Host "== Packaging Kriya One Native Windows x64 (unsigned) v$Version (Node v$NodeVersion, Electron v$ElectronVersion)" -ForegroundColor Cyan
+Write-Host "== Packaging Kriya One Native Windows x64 (unsigned) v$Version (Node v$NodeVersion, Electron v$ElectronVersion, $Flavor)" -ForegroundColor Cyan
 
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 foreach ($d in @($OutDir, $StageApp, $StageBin, $StageNode, $StageShell)) {
@@ -248,6 +257,7 @@ if (-not $SkipElectronDownload) {
   $electronExe = Join-Path $StageShell 'electron.exe'
   if (-not (Test-Path -LiteralPath $electronExe -PathType Leaf)) { throw "$ezipName has no electron.exe" }
   Move-Item -LiteralPath $electronExe -Destination (Join-Path $StageShell 'KriyaOne.exe') -Force
+  if ($ShellExeName -ne 'KriyaOne.exe') { Move-Item -LiteralPath (Join-Path $StageShell 'KriyaOne.exe') -Destination (Join-Path $StageShell $ShellExeName) -Force }
   $defaultApp = Join-Path $StageShell 'resources\default_app.asar'
   if (Test-Path -LiteralPath $defaultApp) { Remove-Item -LiteralPath $defaultApp -Force }
   if (Test-Path -LiteralPath (Join-Path $StageShell 'LICENSE') -PathType Leaf) {
@@ -267,26 +277,44 @@ $shellPkg.version = $Version
 foreach ($req in @('package.json', 'main.mjs', 'flavor.mjs', 'preload.cjs', 'splash.html', 'welcome.html', 'icons\kriya.ico')) {
   if (-not (Test-Path -LiteralPath (Join-Path $StageShellApp $req) -PathType Leaf)) { throw "verification failed: missing shell\resources\app\$req" }
 }
-if (-not $SkipElectronDownload -and -not (Test-Path -LiteralPath (Join-Path $StageShell 'KriyaOne.exe') -PathType Leaf)) {
-  throw 'verification failed: missing shell\KriyaOne.exe'
+if (-not $SkipElectronDownload -and -not (Test-Path -LiteralPath (Join-Path $StageShell $ShellExeName) -PathType Leaf)) {
+  throw "verification failed: missing shell\$ShellExeName"
 }
 
-# NAT-SEC2: the release Electron fuses, then the release-no-test-hooks check of the whole stage.
+# Kriya One Lab only: lab-flavor.json next to the shell (desktop\flavor.mjs) and the control sidecar in app\lab\sidecar.
+if ($Flavor -eq 'lab') {
+  $sha = ''
+  if (Get-Command git -ErrorAction SilentlyContinue) { $sha = "$(& git -C $RepoRoot rev-parse --short=12 HEAD 2>$null)".Trim() }
+  $labProfile = [ordered]@{ flavor = 'lab'; title = 'Kriya One Lab'; appUserModelId = 'in.getkriya.one.lab'; instance = 'lab'; dataDirName = 'KriyaLab'; port = 8830; cdpPort = 0; version = $Version; commit = $sha; builtAt = [DateTime]::UtcNow.ToString('o') }
+  [IO.File]::WriteAllText((Join-Path $StageShellApp 'lab-flavor.json'), (($labProfile | ConvertTo-Json) + "`n"), [Text.UTF8Encoding]::new($false))
+  $sidecarSrc = Join-Path $RepoRoot 'test\real-env\sidecar'
+  if (-not (Test-Path -LiteralPath $sidecarSrc -PathType Container)) { throw 'lab flavour: test\real-env\sidecar is missing' }
+  $null = New-Item -ItemType Directory -Force -Path (Join-Path $StageApp 'lab')
+  Copy-Item -LiteralPath $sidecarSrc -Destination (Join-Path $StageApp 'lab\sidecar') -Recurse -Force
+}
+
+# NAT-SEC2: this flavour's Electron fuses, then the release-no-test-hooks check of the whole stage.
 if (-not $SkipElectronDownload) {
-  & node (Join-Path $RepoRoot 'scripts\electron-fuses.mjs') write --flavor release $StageShell
+  & node (Join-Path $RepoRoot 'scripts\electron-fuses.mjs') write --flavor $Flavor $StageShell
   if ($LASTEXITCODE -ne 0) { throw 'could not set the Electron fuses' }
 }
-$hookArgs = @((Join-Path $RepoRoot 'scripts\release-no-test-hooks.mjs'), '--json')
+$hookArgs = @((Join-Path $RepoRoot 'scripts\release-no-test-hooks.mjs'), '--expect', $Flavor, '--json')
 if ($SkipElectronDownload) { $hookArgs += '--allow-no-electron' }
 $hookJson = (& node @hookArgs $StageDir) -join "`n"
 $hookOk = ($LASTEXITCODE -eq 0)
 Write-Host $hookJson
-if (-not $hookOk) { throw "release-no-test-hooks failed (stage $StageDir)" }
+if (-not $hookOk) { throw "release-no-test-hooks failed for the $Flavor flavour (stage $StageDir)" }
 
 # ---------------------------------------------------------------- 6. Compile unsigned .exe with Inno Setup (ISCC.exe)
-$exeName = "KriyaOne-Setup-$Version-x64-unsigned.exe"
+$exeName = if ($Flavor -eq 'lab') { "KriyaOneLab-Setup-$Version-x64-unsigned.exe" } else { "KriyaOne-Setup-$Version-x64-unsigned.exe" }
 $exePath = Join-Path $OutDir $exeName
 $issFile = Join-Path $RepoRoot 'deploy\one\windows\kriya-one-native.iss'
+if ($Flavor -eq 'lab') {
+  $labIss = Join-Path $OutDir 'kriya-one-lab-native.iss'
+  & node (Join-Path $RepoRoot 'scripts\windows-lab-iss.mjs') $issFile $labIss
+  if ($LASTEXITCODE -ne 0) { throw 'could not write the Kriya One Lab installer script' }
+  $issFile = $labIss
+}
 
 if (-not $SkipIscc) {
   $iscc = $null
@@ -326,7 +354,7 @@ if (-not $SkipIscc) {
   [IO.File]::WriteAllText($sumsOut, (($sumLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
   # The receipt scripts/release-no-test-hooks.mjs accepts for this exact setup .exe (no innounp needed later).
-  $receipt = [ordered]@{ artefact = $exeName; sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant(); expect = 'release'; ok = $true; at = [DateTime]::UtcNow.ToString('o'); stage = $StageDir; check = ($hookJson | ConvertFrom-Json) }
+  $receipt = [ordered]@{ artefact = $exeName; sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant(); expect = $Flavor; ok = $true; at = [DateTime]::UtcNow.ToString('o'); stage = $StageDir; check = ($hookJson | ConvertFrom-Json) }
   [IO.File]::WriteAllText("$exePath.no-test-hooks.json", (($receipt | ConvertTo-Json -Depth 8) + "`n"), [Text.UTF8Encoding]::new($false))
 
   Write-Host "== Built unsigned Windows installer:" -ForegroundColor Green

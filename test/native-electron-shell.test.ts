@@ -702,7 +702,9 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
   test('macOS packager: Electron.app becomes Kriya One.app (KriyaOne executable, Info.plist, ad-hoc sign, headless hdiutil)', () => {
     assert.match(mac, /mv "\$app_dir\/Contents\/MacOS\/Electron" "\$app_dir\/Contents\/MacOS\/KriyaOne"/);
     assert.match(mac, /rm -f "\$app_dir\/Contents\/Resources\/default_app\.asar"/);
-    assert.match(mac, /<key>CFBundleIdentifier<\/key>\n {2}<string>in\.getkriya\.one<\/string>/);
+    // NAT-TEST1: the id comes from --flavor (release: in.getkriya.one; lab: in.getkriya.one.lab)
+    assert.match(mac, /<key>CFBundleIdentifier<\/key>\n {2}<string>\$\{BUNDLE_ID\}<\/string>/);
+    assert.match(mac, /release\) APP_NAME="Kriya One"; BUNDLE_ID="in\.getkriya\.one";/);
     assert.match(mac, /<key>CFBundleIconFile<\/key>\n {2}<string>kriya\.icns<\/string>/);
     assert.match(mac, /<key>NSMicrophoneUsageDescription<\/key>/);
     assert.match(mac, /codesign --force --deep --sign - "\$app_dir"/);
