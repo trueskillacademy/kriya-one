@@ -61,3 +61,33 @@ test('the setup’s voice step names the models it downloads and their sizes', (
   assert.equal(voiceModelsLine({ asr: 'moonshine-tiny', tts: 'kitten-nano' }), 'Moonshine tiny (28 MB) for listening · Kitten TTS nano (23 MB) for speaking');
   assert.match(voiceModelsLine({ asr: 'parakeet-110m', tts: 'supertonic-3' }), /^Parakeet .*\(101 MB\) for listening · Supertonic 3 \(399 MB\) for speaking$/);
 });
+
+// NAT-VOX2's finding (the reference test on ws/nat-vox2-hw-benchmark @ 59b1508, "oldwindows with the default
+// settings"): the native speaking default was the browser's 'supertonic-3', so 'auto' never reached the speaking model.
+// End to end with a fresh install's defaults: VoiceHost (what setup prepares) and the voice daemon (what it loads).
+test('oldwindows with the default settings: setup prepares and the daemon loads Moonshine tiny + Kitten nano, not Supertonic 3', async () => {
+  const fs = await import('node:fs');
+  const real = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'oldwindows-vox1', 'voice-autosetup.json'), 'utf8'));
+  assert.deepEqual(real.models, { asr: 'moonshine-tiny', tts: 'supertonic-3' }, 'what 0.4.x / 752c2be set up on the 3.5 GB PC');
+  assert.equal(one.NATIVE_VOICE_DEFAULTS.tts, 'auto');
+  assert.equal(one.NATIVE_VOICE_DEFAULTS.asr, 'auto');
+  const { VoiceHost } = await import('../server/voicehost.ts');
+  const { detectProfile, VoiceRuntimeManager } = await import('../server/voicedaemon/runtime.ts');
+  const { resolveAsrModelId, resolveTtsModelId } = await import('../server/voicedaemon/drivers.ts');
+  const was = config.nativeVoice;
+  config.nativeVoice = { ...one.NATIVE_VOICE_DEFAULTS } as never;
+  try {
+    const caps = { os: 'win32' as const, arch: 'x64', ramGb: 3.5, ramProfile: 'low' as const, gpu: { available: true, kind: 'directml' as const, name: 'Intel(R) HD Graphics' }, recommendedBackend: 'onnx' as const, reason: '3.5 GB low-RAM mode' };
+    const host = new VoiceHost({ detectCaps: () => caps as never, env: {} });
+    assert.deepEqual(resolveActiveVoiceModels({}, host.capabilities()), { asr: 'moonshine-tiny', tts: 'kitten-nano' });
+    // The daemon gets the saved ids ('auto') and its own profile (3.5 GB: low).
+    const rt = new VoiceRuntimeManager(detectProfile({ KRIYA_VOICE_RAM_GB: '3.5' }, undefined, 4, 'win32', 'x64'));
+    assert.equal(resolveAsrModelId(one.NATIVE_VOICE_DEFAULTS.asr, rt), 'moonshine-tiny');
+    assert.equal(resolveTtsModelId(one.NATIVE_VOICE_DEFAULTS.tts, rt), 'kitten-nano');
+    // Normal PCs: unchanged.
+    const std = new VoiceRuntimeManager(detectProfile({ KRIYA_VOICE_RAM_GB: '16' }, undefined, 8, 'win32', 'x64'));
+    assert.equal(resolveTtsModelId(one.NATIVE_VOICE_DEFAULTS.tts, std), 'supertonic-3');
+  } finally {
+    config.nativeVoice = was;
+  }
+});

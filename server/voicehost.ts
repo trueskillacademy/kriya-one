@@ -1358,8 +1358,9 @@ export class VoiceHost {
       const root = this.engineRoot();
       const env = this.opts.env ?? process.env;
       const resolvedDefaults = resolveActiveVoiceModels(env, caps);
-      const activeAsr = opts.asrModel?.trim() || resolvedDefaults.asr;
-      const activeTts = opts.ttsModel?.trim() || resolvedDefaults.tts;
+      const pick = (m: string | undefined) => (m?.trim() && m.trim() !== 'auto' ? m.trim() : '');
+      const activeAsr = pick(opts.asrModel) || resolvedDefaults.asr;
+      const activeTts = pick(opts.ttsModel) || resolvedDefaults.tts;
       const activeModels = { asr: activeAsr, tts: activeTts };
 
       const steps: VoiceBootstrapSteps = {

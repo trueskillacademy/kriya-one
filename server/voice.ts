@@ -12,7 +12,7 @@ import { store } from './store.ts';
 import { listTools } from './tools.ts';
 import { fixTranscript, refreshVocab, vocabTerms } from './vocab.ts';
 import { mirrorOn, REVISIONS, UPSTREAM_REPOS } from './voicemodels.ts';
-import { voiceHost } from './voicehost.ts';
+import { resolveActiveVoiceModels, voiceHost } from './voicehost.ts';
 import { serverName, serverWhere } from './voicewarn.ts';
 // @ts-ignore shared TTS catalog for native voice list without waking an idle daemon
 import { TTS_MODELS } from '../web/browservoicelib.js';
@@ -71,7 +71,8 @@ export async function voiceStatus() {
     const caps = voiceHost.capabilities();
     const live = await voiceHost.status(nv.backend);
     const installedAny = live.installed || (nv.backend === 'auto' && voiceHost.getBackend('onnx').isInstalled(config.voiceEngineDir));
-    const ttsModelMeta = (TTS_MODELS as Record<string, { voices?: Record<string, string> }>)[nv.tts];
+    // 'auto' (the native default): the voices of the model the profile runs.
+    const ttsModelMeta = (TTS_MODELS as Record<string, { voices?: Record<string, string> }>)[nv.tts === 'auto' ? resolveActiveVoiceModels(process.env, caps).tts : nv.tts];
     const voices = Object.keys(ttsModelMeta?.voices ?? {});
     const fb = config.voiceFallback;
     const nativeDown = !installedAny || voiceHost.shouldFallbackToBrowser();

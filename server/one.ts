@@ -45,8 +45,7 @@ import type { Term } from './vocabfix.ts';
 import * as voiceModels from './voicemodels.ts';
 import * as voiceRuntime from './voiceruntime.ts';
 import * as voiceEngineInstall from './voiceengineinstall.ts';
-import { autoSetupNativeVoice, voiceHost } from './voicehost.ts';
-import { detectProfile as detectVoiceProfile } from './voicedaemon/runtime.ts';
+import { autoSetupNativeVoice, resolveActiveVoiceModels, voiceHost } from './voicehost.ts';
 import { detectProfile } from './voicedaemon/runtime.ts';
 import { AUDIOCPP_MODELS } from './voicebackends/audiocpp.ts';
 import * as engineRegistry from './engineregistry.ts';
@@ -136,16 +135,12 @@ type Engine = { id: engines.EngineId; model: string; effort: string; service?: s
 /** Voice in the browser: the models (web/browservoicelib.js ids), where they run, and the turn-taking. */
 export type BrowserVoice = { asr: string; tts: string; ttsVoice: string; device: 'auto' | 'webgpu' | 'wasm'; language: string; autoStop: boolean; handsFree: boolean };
 export const BROWSER_DEFAULTS: BrowserVoice = { asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', device: 'auto', language: 'en', autoStop: false, handsFree: false };
-export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'auto', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: DEFAULT_TTS, ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
-/**
- * The founder's decision (12 Dec 2026): a low-memory PC (the voice daemon's "low" profile, under 6 GB) sets up the
- * smallest models: Kitten TTS nano (~23 MB) instead of Supertonic 3 (399 MB); listening is already the profile's
- * smallest (moonshine-tiny, through 'auto'). Other profiles: unchanged. A choice saved in Settings → Voice wins.
- */
-export function nativeVoiceDefaults(env: NodeJS.ProcessEnv = process.env): NativeVoiceConfig {
-  const p = detectVoiceProfile(env);
-  return p.id === 'low' ? { ...NATIVE_VOICE_DEFAULTS, tts: p.defaultTts } : NATIVE_VOICE_DEFAULTS;
-}
+export const NATIVE_VOICE_DEFAULTS: NativeVoiceConfig = { backend: 'auto', ep: 'auto', idleExitMin: 0, asr: DEFAULT_ASR, tts: 'auto', ttsVoice: '', language: 'en', autoStop: false, handsFree: false };
+// The founder's decision (12 Dec 2026): a low-memory PC (the voice daemon's "low" profile, under 6 GB) sets up the
+// smallest models. Speaking is 'auto' too now (it was the browser's DEFAULT_TTS, Supertonic 3, so 'auto' never reached
+// the speaking model and oldwindows, 3.5 GB, set up Supertonic 3: NAT-VOX2's finding): the daemon's profile picks
+// Kitten TTS nano there and Supertonic 3 elsewhere, as before. A model chosen in Settings → Voice wins.
+export const nativeVoiceDefaults = (): NativeVoiceConfig => NATIVE_VOICE_DEFAULTS;
 
 /**
  * "Stop when I stop talking" is off for a new install (0.4.4, item U2), on before: an install set up earlier that never
@@ -1039,7 +1034,7 @@ function setVoice(b: { mode?: unknown; asr?: ServerIn; tts?: ServerIn; browser?:
     logged();
     const effectiveBackend = nv.backend === 'auto' ? voiceHost.capabilities().recommendedBackend : nv.backend;
     if (effectiveBackend === 'onnx') {
-      voiceModels.prefetch({ asr: nv.asr, tts: nv.tts === 'auto' ? DEFAULT_TTS : nv.tts, device: 'wasm' });
+      voiceModels.prefetch({ asr: nv.asr, tts: nv.tts === 'auto' ? resolveActiveVoiceModels().tts : nv.tts, device: 'wasm' });
       if (nv.tts === 'kokoro') void voiceRuntime.ensure().catch((e) => console.error(`kriya-one: voice runtime: ${(e as Error).message}`));
     }
     return { restart: false };
