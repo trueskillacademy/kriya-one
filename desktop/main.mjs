@@ -125,12 +125,47 @@ function refreshPorts(out = '') {
 }
 
 /**
+ * NAT-UPG2: a backend answers, but is it this app's? After an upgrade done while the old backend ran (the app replaced,
+ * Cmd+Q, open), launchd kept the old one running from the deleted bundle. Compare its /healthz identity and its
+ * process with the app this shell starts, and restart it the normal way (macOS: the launcher → plist sync →
+ * kickstart -k; Linux: kriya-native.sh restart → the systemd unit; Windows: kriya-native.ps1 restart), after any turn
+ * in progress. Once per shell: a backend this shell (re)started is never checked into a loop.
+ */
+let upgradeChecked = false;
+async function checkRunningBackend(seq) {
+  if (upgradeChecked) return true;
+  upgradeChecked = true;
+  const own = lib.appIdentity(paths.appRoot);
+  const health = await lib.fetchHealth(ports.base);
+  if (!own || !health) return true;
+  const pid = lib.backendPid({ instDir: inst.instDir, port: ports.port });
+  const proc = lib.inspectBackendProcess({ pid, appRoot: paths.appRoot });
+  slog(`backend: version ${health.version || '?'} build ${health.build || '(none)'}${health.appStale ? ' (its app folder was replaced)' : ''}${pid ? ` pid ${pid}` : ''}${proc?.stale ? ` (${proc.reason})` : ''}; this app: version ${own.version || '?'} build ${own.build || '(none)'}`);
+  if (seq !== bootSeq || activeMode !== 'local') return false;
+  const res = await lib.upgradeBackend({
+    base: ports.base,
+    own,
+    health,
+    proc,
+    runRestart: () => runTracked('restart', { timeoutMs: 10 * 60_000 }),
+    signs: () => lib.backendSigns(inst.instDir),
+    onStatus: (text, detail) => setSplash(text, detail),
+    log: slog,
+    shouldStop: () => seq !== bootSeq || activeMode !== 'local',
+  });
+  if (res.ok) return true;
+  if (res.reason !== 'stopped') slog(`update restart failed: ${res.reason}${res.code !== undefined ? ` (restart command code ${res.code})` : ''}`);
+  lastFailure = res;
+  return false;
+}
+
+/**
  * /healthz answers? Else start Kriya (an in-flight start by the logon task / the installer gets a few seconds first)
  * and wait for it as long as it shows signs of life (NAT-WIN2: no fixed 30 s timeout; a slow PC shows progress).
  */
 async function ensureBackend(seq, { action = 'start' } = {}) {
-  if (action === 'start' && (await lib.healthy(ports.base))) return true;
-  if (action === 'start' && (await lib.waitHealthy(ports.base, { timeoutMs: lib.START_LIMITS.graceMs }))) return true;
+  if (action === 'start' && (await lib.healthy(ports.base))) return checkRunningBackend(seq);
+  if (action === 'start' && (await lib.waitHealthy(ports.base, { timeoutMs: lib.START_LIMITS.graceMs }))) return checkRunningBackend(seq);
   // F11 (specs/electronLifecycle.qnt RemoteNeverStartsLocal): the user may have picked Remote during the wait.
   if (seq !== bootSeq || activeMode !== 'local') return false;
   if (!paths.appRoot) {

@@ -2,6 +2,7 @@
 // Paths of the Kriya app root and bundled Node, persistent shell mode/server config (~/Kriya/shell-config.json),
 // remote server health/brand verification, URL and permission rules for local or remote mode, tray menus, backend
 // start/restart/stop commands, and saved window bounds.
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -126,7 +127,11 @@ export function backendCommand(action, { platform = process.platform, appRoot, l
     }
   }
   // macOS app: the bundle's launcher (App Translocation check, LaunchAgent path sync, install or start) with KRIYA_NO_OPEN=1.
-  if (platform === 'darwin' && launcher && action === 'start') return ['/bin/sh', [launcher], { KRIYA_NO_OPEN: '1', KRIYA_ONE_NAME: inst.name, KRIYA_DIR: inst.dataDir }];
+  // NAT-UPG2: a restart goes through it too (--restart: plist sync, then launchctl kickstart -k), so a backend left
+  // running from a replaced bundle comes back from this one with a plist that points here.
+  if (platform === 'darwin' && launcher && (action === 'start' || action === 'restart')) {
+    return ['/bin/sh', action === 'restart' ? [launcher, '--restart'] : [launcher], { KRIYA_NO_OPEN: '1', KRIYA_ONE_NAME: inst.name, KRIYA_DIR: inst.dataDir }];
+  }
   const sh = path.join(appRoot, 'deploy', 'one', 'kriya-native.sh');
   if (platform !== 'win32' && isFile(sh)) {
     const cmd = first ? ['install', '--no-open'] : [action];
@@ -666,6 +671,260 @@ export function startFailureDetail(res, { base, logsDir, sep = path.sep } = {}, 
   }[res?.reason] || '';
   const logs = `${logsDir}${sep}shell.log and ${logsDir}${sep}server.log`;
   return [why, tail, `Nothing answered on ${base}. Logs: ${logs}`].filter(Boolean).join('\n\n');
+}
+
+// ---------------------------------------------------------------- NAT-UPG2: a backend left running by an upgrade
+// The founder's upgrade: /Applications/Kriya One.app replaced while the old app and backend ran, Cmd+Q, open. launchd
+// kept the OLD backend running from the deleted bundle and /healthz answered, so the shell never ran the launcher: the
+// new app talked to the old server (and its turns printed getcwd errors). Now the shell compares the backend's
+// identity (/healthz build, app, appStale, version) and its process (program / cwd deleted or replaced) with the app
+// it would start itself, and restarts it the normal way, after any turn in progress.
+
+export const UPDATE_STATUS = 'Updating Kriya… restarting the assistant server';
+export const UPDATE_TURN_STATUS = 'Updating Kriya… waiting for the assistant to finish its reply';
+/** turnWaitMs: how long a turn in progress holds the restart; settleMs: how long a restarted backend may still differ. */
+export const UPGRADE_LIMITS = Object.freeze({ turnWaitMs: 10 * 60_000, intervalMs: 2_000, idleReads: 2, settleMs: 60_000 });
+
+const sha16 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+
+/** The id the server puts in /healthz `app` (server/config.ts appRootId): a short hash of the real path. */
+export function appRootId(root, platform = process.platform) {
+  let p = path.resolve(root);
+  try {
+    p = fs.realpathSync.native(root);
+  } catch {}
+  return sha16(platform === 'win32' ? p.toLowerCase() : p);
+}
+
+/** The app this shell would start: its folder, package.json version (what /healthz reports), BUILD_ID, folder id. */
+export function appIdentity(appRoot, { platform = process.platform } = {}) {
+  if (!appRoot) return null;
+  let version = '';
+  try {
+    version = String(JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8')).version ?? '');
+  } catch {}
+  let build = '';
+  try {
+    const s = fs.readFileSync(path.join(appRoot, 'BUILD_ID'), 'utf8').trim();
+    if (/^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/.test(s)) build = s;
+  } catch {}
+  return { root: appRoot, version, build, appId: appRootId(appRoot, platform) };
+}
+
+/** GET /healthz (2 s): its JSON when it answers 200, else null. */
+export async function fetchHealth(base, fetchImpl = globalThis.fetch) {
+  try {
+    const r = await fetchImpl(new URL('healthz', base), { signal: AbortSignal.timeout(2000), headers: { accept: 'application/json' } });
+    if (r.status !== 200) return null;
+    const j = await r.json();
+    return j && typeof j === 'object' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A turn in progress (the master "working") holds a restart. */
+export const masterBusy = (health) => health?.master === 'working';
+
+/**
+ * Why the running backend (its /healthz, and `proc` from inspectBackendProcess) is not the app `own`; [] when it is,
+ * or when it is not the shell's to judge (no health, no app, not a native backend: Docker is restarted elsewhere).
+ */
+export function upgradeReasons(health, own, { proc = null } = {}) {
+  if (!health || !own) return [];
+  if (health.runtime && health.runtime !== 'native') return [];
+  const out = [];
+  if (own.version && health.version && health.version !== own.version) out.push(`version ${health.version} → ${own.version}`);
+  if (own.build && health.build !== own.build) out.push(`build ${health.build || '(none: an older Kriya)'} → ${own.build}`);
+  if (health.appStale === true) out.push('its app folder was replaced or removed since it started');
+  if (own.appId && typeof health.app === 'string' && health.app && health.app !== own.appId) out.push('it runs from another Kriya app folder');
+  if (proc?.stale) out.push(proc.reason);
+  return out;
+}
+
+/** `lsof -F` output (p, f, i, n fields) → [{ pid, fd, ino, name }]. */
+export function parseLsofFiles(text) {
+  const out = [];
+  let pid = 0;
+  let cur = null;
+  for (const line of String(text || '').split('\n')) {
+    const k = line[0];
+    const v = line.slice(1).trim();
+    if (k === 'p') pid = Number(v) || 0;
+    else if (k === 'f') out.push((cur = { pid, fd: v, ino: '', name: '' }));
+    else if (k === 'i' && cur) cur.ino = v;
+    else if (k === 'n' && cur) cur.name = v;
+  }
+  return out.filter((f) => f.name);
+}
+
+const defaultExec = (file, args) => {
+  try {
+    const r = spawnSync(file, args, { encoding: 'utf8', timeout: 4000, windowsHide: true });
+    return r.status === 0 || r.stdout ? String(r.stdout || '') : '';
+  } catch {
+    return '';
+  }
+};
+const defaultStatIno = (p) => {
+  try {
+    return String(fs.statSync(p, { bigint: true }).ino);
+  } catch {
+    return null;
+  }
+};
+const firstExisting = (...files) => files.find((f) => isFile(f)) || files.at(-1);
+
+/** The folder an upgrade replaces: the `.app` bundle around the app root on macOS, else the app root itself. */
+function bundleDir(appRoot) {
+  const m = String(appRoot).match(/^(.*?\.app)(?:\/|$)/);
+  return m ? m[1] : appRoot;
+}
+const inside = (p, dir) => !!p && !!dir && (p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep));
+
+/**
+ * Is the backend process running from a deleted or replaced copy of the app? macOS: `lsof -a -p PID -d cwd,txt -Fin`
+ * (a deleted file keeps its old path there, so the inode is compared with what is at that path now); Linux:
+ * /proc/PID/exe and /proc/PID/cwd (" (deleted)", or another inode). Only files inside the app's bundle count.
+ * Windows: null (a running program's folder cannot be replaced there; the installer stops the backend first).
+ */
+export function inspectBackendProcess({ pid, appRoot, platform = process.platform, exec = defaultExec, statIno = defaultStatIno, readlink = (p) => fs.readlinkSync(p) } = {}) {
+  if (!pid || !appRoot || platform === 'win32') return null;
+  const dir = bundleDir(appRoot);
+  const label = { cwd: 'cwd', txt: 'program', exe: 'program' };
+  if (platform === 'linux') {
+    for (const fd of ['exe', 'cwd']) {
+      let target = '';
+      try {
+        target = readlink(`/proc/${pid}/${fd}`);
+      } catch {
+        continue;
+      }
+      const deleted = target.endsWith(' (deleted)');
+      const name = deleted ? target.slice(0, -' (deleted)'.length) : target;
+      // A folder renamed before it was deleted (Kriya One.app → .old, app → app.prev) shows its last name here.
+      if (!inside(name, dir) && !(deleted && name.startsWith(dir))) continue;
+      if (deleted) return { pid, stale: true, reason: `its ${label[fd]} ${name} was deleted (the app was replaced while it ran)` };
+      const was = statIno(`/proc/${pid}/${fd}`);
+      const now = statIno(name);
+      if (was && now && was !== now) return { pid, stale: true, reason: `its ${label[fd]} ${name} was replaced (inode ${was}, now ${now})` };
+    }
+    return { pid, stale: false, reason: '' };
+  }
+  const lsof = firstExisting('/usr/sbin/lsof', '/usr/bin/lsof', 'lsof');
+  for (const f of parseLsofFiles(exec(lsof, ['-a', '-p', String(pid), '-d', 'cwd,txt', '-Fin']))) {
+    if (!inside(f.name, dir)) continue;
+    const now = statIno(f.name);
+    if (!now) return { pid, stale: true, reason: `its ${label[f.fd] || f.fd} ${f.name} was deleted (the app was replaced while it ran)` };
+    if (f.ino && now !== f.ino) return { pid, stale: true, reason: `its ${label[f.fd] || f.fd} ${f.name} was replaced (inode ${f.ino}, now ${now})` };
+  }
+  return { pid, stale: false, reason: '' };
+}
+
+/** The backend's pid: kriya-native.pid (kriya-native.sh without a service manager, the .ps1), else the port's listener. */
+export function backendPid({ instDir, port, platform = process.platform, exec = defaultExec, isAlive = pidAlive } = {}) {
+  try {
+    const n = Number.parseInt(fs.readFileSync(path.join(instDir, 'kriya-native.pid'), 'utf8').trim(), 10);
+    if (Number.isInteger(n) && n > 0 && isAlive(n)) return n;
+  } catch {}
+  if (!port || platform === 'win32') return 0;
+  if (platform === 'linux') {
+    const ss = exec(firstExisting('/usr/bin/ss', '/usr/sbin/ss', '/bin/ss', 'ss'), ['-ltnpH', `sport = :${port}`]);
+    const m = ss.match(/pid=(\d+)/);
+    if (m) return Number(m[1]);
+  }
+  const out = exec(firstExisting('/usr/sbin/lsof', '/usr/bin/lsof', 'lsof'), ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']);
+  const n = Number.parseInt(out.trim().split('\n')[0] || '', 10);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/**
+ * The backend answering /healthz is `health`; restart it when it is not the app `own` (upgradeReasons). A turn in
+ * progress is waited for (the master idle on `idleReads` reads in a row) for at most `turnWaitMs`, then the restart
+ * goes ahead and says so. `runRestart()` returns { state, promise } (main.mjs runTracked('restart')); the wait after it
+ * is waitForBackend's (signs of life, no fixed timeout) and ends once the backend that answers is this app's, or once
+ * it answered for `settleMs` and still differs (logged; never a restart loop). Resolves { ok, restarted, reasons,
+ * turnTimedOut, stillDifferent } or { ok: false, reason } (reason 'stopped' when shouldStop(): Remote, a newer boot).
+ */
+export async function upgradeBackend({
+  base = '',
+  own,
+  health,
+  proc = null,
+  getHealth = () => fetchHealth(base),
+  runRestart,
+  signs = () => ({}),
+  onStatus = () => {},
+  log = () => {},
+  shouldStop = () => false,
+  now = Date.now,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  limits = UPGRADE_LIMITS,
+  startLimits = START_LIMITS,
+} = {}) {
+  const reasons = upgradeReasons(health, own, { proc });
+  if (!reasons.length) return { ok: true, restarted: false, reasons };
+  log(`NAT-UPG2: the running backend is not this app (${reasons.join('; ')}): restarting it`);
+  onStatus(UPDATE_STATUS, '');
+  // A turn in progress: wait for it (the reply must not be lost), at most turnWaitMs.
+  const t0 = now();
+  let idle = 0;
+  let turnTimedOut = false;
+  let h = health;
+  for (;;) {
+    if (shouldStop()) return { ok: false, reason: 'stopped', reasons };
+    if (!h) break; // nothing answers any more: nothing to wait for
+    idle = masterBusy(h) ? 0 : idle + 1;
+    if (idle >= limits.idleReads) break;
+    const waited = now() - t0;
+    if (masterBusy(h)) {
+      if (waited >= limits.turnWaitMs) {
+        turnTimedOut = true;
+        log(`NAT-UPG2: turn still running after ${Math.round(waited / 1000)} s: restarting anyway`);
+        onStatus(UPDATE_STATUS, `The assistant was still replying after ${Math.round(limits.turnWaitMs / 60_000)} min: restarting now`);
+        break;
+      }
+      const s = Math.floor(waited / 1000);
+      onStatus(UPDATE_TURN_STATUS, `It is in the middle of a reply · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} (at most ${Math.round(limits.turnWaitMs / 60_000)} min)`);
+    }
+    await sleep(limits.intervalMs);
+    h = await getHealth();
+  }
+  if (shouldStop()) return { ok: false, reason: 'stopped', reasons };
+  if (idle >= limits.idleReads && now() > t0) log(`NAT-UPG2: the master is idle (waited ${Math.round((now() - t0) / 1000)} s)`);
+  onStatus(UPDATE_STATUS, '');
+  const started = runRestart();
+  await started.promise; // the old server may answer until its stop is done
+  let differentSince = 0;
+  let stillDifferent = [];
+  let answers = false; // a backend that answers (even the wrong one) is alive: never "nothing running"
+  const res = await waitForBackend({
+    base,
+    startState: () => started.state,
+    signs: () => {
+      const s = signs() || {};
+      return { ...s, server: !!s.server || answers };
+    },
+    healthyImpl: async () => {
+      const hz = await getHealth();
+      answers = !!hz;
+      if (!hz) return false;
+      stillDifferent = upgradeReasons(hz, own);
+      if (!stillDifferent.length) return true;
+      differentSince ||= now();
+      return now() - differentSince >= limits.settleMs;
+    },
+    shouldStop,
+    now,
+    sleep,
+    onProgress: (ms, info) => onStatus(UPDATE_STATUS, startProgress(ms, info, startLimits).detail),
+    log,
+    limits: startLimits,
+  });
+  if (!res.ok) return { ...res, reasons, turnTimedOut };
+  if (stillDifferent.length) log(`NAT-UPG2: still not this app after the restart (${stillDifferent.join('; ')}); opening it anyway`);
+  else log('NAT-UPG2: the backend is this app now');
+  return { ok: true, restarted: true, reasons, turnTimedOut, stillDifferent };
 }
 
 // ---------------------------------------------------------------- QA only (NAT-QA2): OS-Spy

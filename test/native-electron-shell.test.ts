@@ -87,8 +87,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
       assert.ok(buf.length > 100, `${icon} is a real image`);
     }
     const loc = ['main.mjs', 'lib.mjs', 'preload.cjs'].reduce((n, f) => n + read('desktop', f).split('\n').length, 0);
-    // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs
-    assert.ok(loc < 1350, `the shell stays thin (${loc} lines)`);
+    // NAT-WIN2 added the slow-PC start wait (waitForBackend, signs of life, shell.log): ~130 lines of lib.mjs;
+    // NAT-UPG2 the check of a backend left running by an upgrade (identity, process, turn wait, restart): ~290 lines
+    assert.ok(loc < 1650, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -610,7 +611,10 @@ describe('NAT-SHELL1 & NAT-REMOTE1 lib.mjs: URLs, permissions, shell-config, tes
     assert.equal(lfile, '/bin/sh');
     assert.deepEqual(largs.slice(0, 3), [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'install', '--no-open']);
     assert.ok(!largs.includes('--port'), 'a first install may pick a free port pair');
-    const [, lrestart] = lib.backendCommand('restart', { platform: 'darwin', appRoot: REPO, launcher: '/A/kriya-launcher', inst, port: 8811, node });
+    // NAT-UPG2: on macOS a restart goes through the bundle launcher too (plist sync, then kickstart -k)
+    const [, mrestart] = lib.backendCommand('restart', { platform: 'darwin', appRoot: REPO, launcher: '/A/kriya-launcher', inst, port: 8811, node });
+    assert.deepEqual(mrestart, ['/A/kriya-launcher', '--restart']);
+    const [, lrestart] = lib.backendCommand('restart', { platform: 'linux', appRoot: REPO, inst, port: 8811, node });
     assert.deepEqual(lrestart.slice(1, 2), ['restart']);
     assert.equal(lrestart[lrestart.indexOf('--port') + 1], '8811');
     assert.throws(() => lib.backendCommand('rm -rf', { platform: 'linux', appRoot: REPO, inst, node }));

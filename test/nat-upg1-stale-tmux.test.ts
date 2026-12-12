@@ -274,7 +274,9 @@ describe('NAT-UPG1: a full stop ends Kriya\'s own tmux servers', { skip: !REAL_T
       assert.equal(spawnSync(REAL_TMUX, ['-L', socks[1]!, 'has-session']).status, 1);
       assert.equal(spawnSync(REAL_TMUX, ['-L', socks[2]!, 'has-session']).status, 0, 'another socket survives');
       const src = fs.readFileSync(path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'utf8');
-      assert.match(src, /restart\) cmd_stop --keep-sessions; cmd_start ;;/);
+      // restart keeps the sessions (NAT-UPG2 moved it into cmd_restart, which also re-installs from a new app folder)
+      assert.match(src, /restart\) cmd_restart ;;/);
+      assert.match(src.slice(src.indexOf('cmd_restart() {')), /^cmd_restart\(\) \{[\s\S]*?cmd_stop --keep-sessions\n/);
     } finally {
       for (const s of socks) spawnSync(REAL_TMUX, ['-L', s, 'kill-server']);
     }
