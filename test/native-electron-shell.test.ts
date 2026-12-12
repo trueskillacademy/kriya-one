@@ -731,6 +731,8 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
         'Electron.app/Contents/Frameworks/': '',
         'Electron.app/Contents/Frameworks/Electron Framework.framework/': '',
         'Electron.app/Contents/Frameworks/Electron Framework.framework/marker': 'fw\n',
+        // NAT-SEC2: the packager writes the release fuses into this binary (Electron 45.7.0's wire as shipped)
+        'Electron.app/Contents/Frameworks/Electron Framework.framework/Electron Framework': 'fw\0dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX\x01\x09101100011\0',
         'Electron.app/Contents/Resources/': '',
         'Electron.app/Contents/Resources/default_app.asar': 'asar',
         'Electron.app/Contents/Resources/electron.icns': 'icns',
@@ -809,7 +811,9 @@ describe('NAT-SHELL1 packagers carry a SHA-256-pinned Electron', () => {
     }
     assert.match(iss, /Source: "\{#StageDir\}\\shell\\\*"; DestDir: "\{app\}\\shell"/);
     assert.match(iss, /Filename: "\{app\}\\shell\\KriyaOne\.exe"; WorkingDir: "\{app\}\\shell"; Description: "Open Kriya One"; Flags: postinstall skipifsilent nowait/);
-    assert.match(read('desktop', 'main.mjs'), /app\.setAppUserModelId\('in\.getkriya\.one'\)/, 'taskbar grouping matches the shortcuts');
+    // NAT-TEST1: the id comes from the flavour (release: desktop/flavor.mjs RELEASE; the Lab has its own)
+    assert.match(read('desktop', 'main.mjs'), /app\.setAppUserModelId\(FLAVOR\.appUserModelId\)/, 'taskbar grouping matches the shortcuts');
+    assert.match(read('desktop', 'flavor.mjs'), /RELEASE = Object\.freeze\(\{ flavor: 'release', title: 'Kriya One', appUserModelId: 'in\.getkriya\.one' \}\)/);
   });
 });
 

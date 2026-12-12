@@ -17,6 +17,10 @@
 # Usage:
 #   bash scripts/package-macos-native.sh [--out DIR] [--version VER] [--arch arm64|x64] [--node-version 24.24.0]
 #        [--electron-version 45.7.0] [--no-electron] [--no-node-bundle] [--no-node-modules] [--no-tar] [--no-dmg]
+#
+# NAT-SEC2: the bundled Electron gets the release fuses (RunAsNode, EnableNodeOptionsEnvironmentVariable and
+# EnableNodeCliInspectArguments OFF: scripts/electron-fuses.mjs), the shell refuses Chromium debugging switches
+# (desktop/flavor.mjs), and scripts/release-no-test-hooks.mjs checks the finished bundle.
 set -euo pipefail
 
 SELF_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
@@ -615,6 +619,7 @@ verify_bundle() {
     "$app_dir/Contents/Resources/app/package.json" \
     "$app_dir/Contents/Resources/app/main.mjs" \
     "$app_dir/Contents/Resources/app/lib.mjs" \
+    "$app_dir/Contents/Resources/app/flavor.mjs" \
     "$app_dir/Contents/Resources/app/preload.cjs" \
     "$app_dir/Contents/Resources/app/splash.html" \
     "$app_dir/Contents/Resources/app/icons/trayTemplate.png" \
@@ -711,7 +716,7 @@ main() {
   [ "$BUNDLE_ELECTRON" = 1 ] || write_shell_stub "$contents/MacOS/KriyaOne"
 
   # The desktop shell (Electron loads Resources/app): plain files, no build step; version stamped from VERSION.
-  for _f in main.mjs lib.mjs preload.cjs splash.html welcome.html; do
+  for _f in main.mjs lib.mjs flavor.mjs preload.cjs splash.html welcome.html; do
     cp "$REPO/desktop/$_f" "$shell_root/$_f"
   done
   cp -R "$REPO/desktop/icons" "$shell_root/icons"
@@ -766,7 +771,16 @@ main() {
     bundle_node "$contents/Resources/node" "${KRIYA_NODE_CACHE:-$OUT_DIR/.cache}"
   fi
 
+  # NAT-SEC2: the release fuses, set before the ad-hoc signature below (it covers the new bytes).
+  if [ "$BUNDLE_ELECTRON" = 1 ]; then
+    node "$REPO/scripts/electron-fuses.mjs" write --flavor release "$app_dir" || die "could not set the Electron fuses"
+  fi
+
   verify_bundle "$app_dir"
+  local _hooks_opt=""
+  [ "$BUNDLE_ELECTRON" = 1 ] || _hooks_opt=--allow-no-electron
+  node "$REPO/scripts/release-no-test-hooks.mjs" ${_hooks_opt:+"$_hooks_opt"} "$app_dir" ||
+    die "release-no-test-hooks failed: $app_dir"
   note "Verified bundle: $app_dir"
 
   # Changing Info.plist and the executable's name breaks Electron's own signature: re-sign ad hoc so Apple silicon runs it.
@@ -805,6 +819,10 @@ main() {
     note ""
     note "Host OS is ${HOST_OS} (hdiutil requires macOS). To create ${dmg_name} on macOS:"
     note "  STAGE=\$(mktemp -d) && cp -R \"${app_dir}\" \"\$STAGE/Kriya One.app\" && ln -s /Applications \"\$STAGE/Applications\" && hdiutil create -quiet -volname \"Kriya One ${VERSION}\" -srcfolder \"\$STAGE\" -ov -format UDZO \"${dmg_path}\" && rm -rf \"\$STAGE\""
+    if [ "$BUNDLE_ELECTRON" = 1 ]; then
+      note "NAT-SEC2: the Electron fuses changed Electron Framework's bytes, so its signature no longer matches: on the Mac,"
+      note "  codesign --force --deep --sign - \"/Applications/Kriya One.app\" before opening it (Apple silicon refuses it otherwise)."
+    fi
     note "Or run directly on macOS: bash scripts/package-macos-native.sh --arch ${ARCH} --out \"${OUT_DIR}\""
   fi
 }

@@ -10,16 +10,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
+import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
 
 const SHELL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ICONS = path.join(SHELL_DIR, 'icons');
 const WELCOME_FILE = path.join(SHELL_DIR, 'welcome.html');
 const SPLASH_FILE = path.join(SHELL_DIR, 'splash.html');
-const TITLE = 'Kriya One';
+// NAT-SEC2: the shell refuses debugging switches (desktop/flavor.mjs) before any window or session exists.
+const FLAVOR = startFlavor({ app, shellDir: SHELL_DIR });
+const TITLE = FLAVOR.title;
 
 app.setName(TITLE);
-if (process.platform === 'win32') app.setAppUserModelId('in.getkriya.one');
+if (process.platform === 'win32') app.setAppUserModelId(FLAVOR.appUserModelId);
 
 // ---------------------------------------------------------------- one instance only (NAT-WIN1)
 if (!app.requestSingleInstanceLock()) {

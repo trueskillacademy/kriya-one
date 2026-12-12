@@ -172,6 +172,15 @@ const nativeBundles = () =>
   ['dist/macos-native', 'dist/windows-native'].flatMap((d) =>
     fs.existsSync(file(d)) ? fs.readdirSync(file(d)).filter((f) => f.includes(version) && /\.(dmg|app\.tar\.gz|exe)$/.test(f)).map((f) => `${d}/${f}`) : [],
   );
+// NAT-SEC2: every native bundle of this release is a RELEASE build: no lab / test file or marker, no test hook off
+// the allowlist, Electron's RunAsNode / NODE_OPTIONS / --inspect fuses off (scripts/release-no-test-hooks.mjs; a
+// setup.exe is vouched for by the packager's receipt, or innounp). The shipped sources are checked in any case.
+{
+  const bundles = nativeBundles();
+  const hooks = spawnSync('node', [file('scripts/release-no-test-hooks.mjs'), ...(bundles.length ? bundles.map(file) : ['--source'])], { cwd: REPO, encoding: 'utf8' });
+  if (hooks.status !== 0) die(`release-no-test-hooks failed (a lab or test build, or Electron fuses left on):\n${`${hooks.stdout}${hooks.stderr}`.trim()}`);
+  console.log(hooks.stdout.trim().split('\n').pop());
+}
 // The tag first (--git-tag), so the sources asset is the git archive of the tag itself.
 if (o['git-tag']) run('git', ['tag', '-a', `v${version}`, '-m', `Kriya One ${version}`]);
 console.log(`${dry ? '(dry run) ' : ''}dist/release/: deploy/one/{${assets.join(',')}}, the native bundles (${nativeBundles().map((b) => path.basename(b)).join(', ') || 'none built yet'}), CHANGELOG.md, kriya-one-${version}-source.tar.gz (git archive of v${version})${o.sbom ? ', the SBOMs (scripts/sbom.sh)' : ''}, latest.json, SHA256SUMS`);

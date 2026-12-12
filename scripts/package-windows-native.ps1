@@ -19,6 +19,10 @@
 #
 # Usage:
 #   pwsh -File scripts\package-windows-native.ps1 [-Version 0.4.19] [-NodeVersion 24.24.0] [-ElectronVersion 45.7.0] [-OutDir dist\windows-native]
+#
+# NAT-SEC2: KriyaOne.exe gets the release Electron fuses (RunAsNode, EnableNodeOptionsEnvironmentVariable,
+# EnableNodeCliInspectArguments OFF: scripts/electron-fuses.mjs); the stage is checked by scripts/release-no-test-hooks.mjs,
+# and <exe>.no-test-hooks.json records that check for scripts/release.mjs.
 
 [CmdletBinding()]
 param(
@@ -253,19 +257,31 @@ if (-not $SkipElectronDownload) {
 
 # The shell's own files (Electron loads resources\app): plain JS, no build step; version stamped from VERSION.
 $null = New-Item -ItemType Directory -Force -Path $StageShellApp
-foreach ($f in @('main.mjs', 'lib.mjs', 'preload.cjs', 'splash.html', 'welcome.html')) {
+foreach ($f in @('main.mjs', 'lib.mjs', 'flavor.mjs', 'preload.cjs', 'splash.html', 'welcome.html')) {
   Copy-Item -LiteralPath (Join-Path $RepoRoot "desktop\$f") -Destination (Join-Path $StageShellApp $f) -Force
 }
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'desktop\icons') -Destination (Join-Path $StageShellApp 'icons') -Recurse -Force
 $shellPkg = Get-Content -LiteralPath (Join-Path $RepoRoot 'desktop\package.json') -Raw | ConvertFrom-Json
 $shellPkg.version = $Version
 [IO.File]::WriteAllText((Join-Path $StageShellApp 'package.json'), (($shellPkg | ConvertTo-Json -Depth 5) + "`n"), [Text.UTF8Encoding]::new($false))
-foreach ($req in @('package.json', 'main.mjs', 'preload.cjs', 'splash.html', 'welcome.html', 'icons\kriya.ico')) {
+foreach ($req in @('package.json', 'main.mjs', 'flavor.mjs', 'preload.cjs', 'splash.html', 'welcome.html', 'icons\kriya.ico')) {
   if (-not (Test-Path -LiteralPath (Join-Path $StageShellApp $req) -PathType Leaf)) { throw "verification failed: missing shell\resources\app\$req" }
 }
 if (-not $SkipElectronDownload -and -not (Test-Path -LiteralPath (Join-Path $StageShell 'KriyaOne.exe') -PathType Leaf)) {
   throw 'verification failed: missing shell\KriyaOne.exe'
 }
+
+# NAT-SEC2: the release Electron fuses, then the release-no-test-hooks check of the whole stage.
+if (-not $SkipElectronDownload) {
+  & node (Join-Path $RepoRoot 'scripts\electron-fuses.mjs') write --flavor release $StageShell
+  if ($LASTEXITCODE -ne 0) { throw 'could not set the Electron fuses' }
+}
+$hookArgs = @((Join-Path $RepoRoot 'scripts\release-no-test-hooks.mjs'), '--json')
+if ($SkipElectronDownload) { $hookArgs += '--allow-no-electron' }
+$hookJson = (& node @hookArgs $StageDir) -join "`n"
+$hookOk = ($LASTEXITCODE -eq 0)
+Write-Host $hookJson
+if (-not $hookOk) { throw "release-no-test-hooks failed (stage $StageDir)" }
 
 # ---------------------------------------------------------------- 6. Compile unsigned .exe with Inno Setup (ISCC.exe)
 $exeName = "KriyaOne-Setup-$Version-x64-unsigned.exe"
@@ -308,6 +324,10 @@ if (-not $SkipIscc) {
   }
   $sumsOut = Join-Path $OutDir 'SHA256SUMS'
   [IO.File]::WriteAllText($sumsOut, (($sumLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+
+  # The receipt scripts/release-no-test-hooks.mjs accepts for this exact setup .exe (no innounp needed later).
+  $receipt = [ordered]@{ artefact = $exeName; sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant(); expect = 'release'; ok = $true; at = [DateTime]::UtcNow.ToString('o'); stage = $StageDir; check = ($hookJson | ConvertFrom-Json) }
+  [IO.File]::WriteAllText("$exePath.no-test-hooks.json", (($receipt | ConvertTo-Json -Depth 8) + "`n"), [Text.UTF8Encoding]::new($false))
 
   Write-Host "== Built unsigned Windows installer:" -ForegroundColor Green
   Get-ChildItem -LiteralPath $OutDir -File | Where-Object { $_.Name -in @($exeName, 'kriya-win-guard-windows-amd64.exe', 'SHA256SUMS') } | Format-Table Name, Length -AutoSize

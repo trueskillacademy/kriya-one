@@ -19,7 +19,7 @@
     "test:failed": "node scripts/test.mjs --failed",
     "coverage": "node scripts/coverage.mjs run",
     "ci:local": "node scripts/ci-local.mjs",
-    "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/lint-native-copy.mjs && node scripts/lint-pending-calls.mjs && node scripts/release-identity.mjs --check && node scripts/release-notes.mjs --check",
+    "lint": "tsc --noEmit -p . && node scripts/lint-js.mjs && node scripts/lint-kit.mjs && node scripts/lint-imports.mjs && node scripts/lint-sh.mjs && node scripts/lint-native-copy.mjs && node scripts/lint-pending-calls.mjs && node scripts/release-no-test-hooks.mjs --source && node scripts/release-identity.mjs --check && node scripts/release-notes.mjs --check",
     "release-notes": "node scripts/release-notes.mjs",
     "verify:models": "node scripts/verify-models.mjs",
     "check": "npm run lint",
