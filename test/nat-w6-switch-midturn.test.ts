@@ -140,7 +140,13 @@ test('NAT-SW1: switching engines mid-turn waits for the reply; no stale error; S
   assert.equal(after.status, 'idle', 'no false "Thinking…"');
   assert.equal(after.contextPct, null, 'no context % until its first turn');
   assert.equal((after as any).harnessSwitch, undefined);
-  assert.equal(await master.masterSession.screen(), '', 'the console starts empty: no Codex lines, no stderr');
+  // Integration (NAT-AGY4 console): steps.jsonl is kept across a switch, so the console keeps the old engine's turns
+  // as finished history (scrollback). Nothing of it reads as live: no stderr, no running tool, no unfinished turn.
+  const screen = await master.masterSession.screen();
+  assert.match(screen, /^╭─ .* · Codex · /m, 'the Codex turn stays as scrollback');
+  assert.match(screen, /The Codex reply survived the switch\./);
+  assert.match(screen.trim().split('\n').at(-1)!, /^╰─ Turn done/, 'it ends finished');
+  assert.doesNotMatch(screen, /⚠ stderr|⎿ running|didn't finish|⏹|refresh token|codex_login/, screen);
 });
 
 test('the next message runs on Antigravity in a new conversation that carries the last messages over', { timeout: 60_000 }, async () => {
@@ -154,4 +160,11 @@ test('the next message runs on Antigravity in a new conversation that carries th
   assert.match(c.prompt, /write the long report/, 'the last messages carried over');
   assert.match(c.prompt, /The Codex reply survived the switch\./, 'including the reply the switch waited for');
   assert.equal(lines(CODEX_LOG).length, 1, 'Codex ran once (the old turn), never again');
+  // Integration (NAT-AGY4 console): the switch is marked between the Codex turn and the first Antigravity turn.
+  const screen = await master.masterSession.screen();
+  const codexAt = screen.search(/^╭─ .* · Codex · /m);
+  const switchAt = screen.indexOf('⇄ Engine switch: Codex → Antigravity');
+  const agyAt = screen.search(/^╭─ .* · Antigravity · /m);
+  assert.ok(codexAt >= 0 && codexAt < switchAt && switchAt < agyAt, screen);
+  assert.match(screen, /● Antigravity here\./);
 });

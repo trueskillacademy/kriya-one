@@ -186,6 +186,11 @@ test('SW2: the old engine’s session (an idle TUI in upa-master) ends on the sw
   assert.equal(v.harness, 'agy');
   assert.equal(v.status, 'idle', 'no false "Thinking…"');
   assert.equal(v.contextPct, null, 'no stale context %');
-  assert.equal(await master.masterSession.screen(), '');
+  // Integration (NAT-AGY4 console): the earlier turns stay as scrollback (steps.jsonl is kept), each marked by its
+  // engine and the switches between them; nothing of the old session reads as live.
+  const screen = await master.masterSession.screen();
+  assert.match(screen, /⇄ Engine switch: Antigravity → Codex/, screen);
+  assert.match(screen.trim().split('\n').at(-1)!, /^╰─ Turn done/, screen);
+  assert.doesNotMatch(screen, /⚠ stderr|⎿ running|didn't finish|refresh token|codex_login/, screen);
   noStaleError();
 });
