@@ -1,0 +1,4 @@
+2026-12-12T06:22:09.379389Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: IO error: Connection refused (os error 111), url: wss://api.openai.com/v1/responses
+2026-12-12T06:22:09.416391Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: IO error: Connection refused (os error 111), url: wss://api.openai.com/v1/responses
+2026-12-12T06:22:09.631835Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: IO error: Connection refused (os error 111), url: wss://api.openai.com/v1/responses
+2026-12-12T06:22:10.063474Z ERROR codex_api::endpoint::responses_websocket: failed to connect to websocket: IO error: Connection refused (os error 111), url: wss://api.openai.com/v1/responses

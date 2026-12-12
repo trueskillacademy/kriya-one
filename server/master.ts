@@ -13,7 +13,8 @@ import { config, paths, REPO } from './config.ts';
 import { guardSection } from './guard.ts';
 import { hostWorkersReference, hostWorkersSection } from './hostworkers.ts';
 import { drain, formatInbox, inboxEvents, requeue, turnEvents, turnOrigin } from './inbox.ts';
-import { agentHarnessLabel, harnessInfo, newHarnessSession } from './harness.ts';
+import { agentHarnessLabel, harnessInfo, newHarnessSession, type HarnessSession } from './harness.ts';
+import { hasSession } from './tmux.ts';
 import { instructionFile } from './instructions.ts';
 import { LocalSession, localLlm } from './local.ts';
 import { agyRunEffort } from './agyproto.ts';
@@ -54,7 +55,15 @@ export function syncMasterConfig(): boolean {
   const wantHarness = config.masterHarness;
   const wantService = wantHarness === 'local' ? config.masterLlmService : '';
   const curService = masterSession instanceof LocalSession ? masterSession.service : '';
+  // NAT-SW1: a switch is under way (the old engine may still be finishing its turn): runHarnessSwitch applies it.
+  if (harnessSwitch) return false;
   if (masterHarness === wantHarness && curService === wantService) return false;
+  // A running master changes engines between turns, never under a turn in flight (runHarnessSwitch).
+  if (started && masterHarness !== wantHarness) {
+    harnessSwitch = { from: masterHarness, to: wantHarness };
+    kickMaster();
+    return false;
+  }
   masterHarness = wantHarness;
   masterSession = newHarnessSession(masterHarness, 'master', wantService);
   warm = false;
@@ -66,6 +75,8 @@ const claudeModel = () => modelSwitch.current({ model: config.masterModel, effor
 
 /** The master's model: Claude's setting (or the switch), the local agent's model (else its llm service's), or Codex's / Antigravity's (empty: its default). */
 export function masterModel(): string {
+  // NAT-SW1: the old engine finishing its last turn: config already names the new engine's model, not its own.
+  if (harnessSwitch && masterHarness === harnessSwitch.from && masterHarness !== 'claude') return '';
   if (masterHarness === 'claude') return claudeModel().model;
   if (masterHarness === 'local') return config.masterHarnessModel || localLlm(config.masterLlmService)?.model || '';
   return config.masterHarnessModel;
@@ -647,14 +658,27 @@ let autoQueued: { pct: number; threshold: number } | null = null;
 let pendingSwitch: (modelSwitch.SwitchRequest & { from: 'ui' | 'agent' }) | null = null;
 let switching = false;
 const agentsOn = () => process.env.UPA_NO_AGENTS !== '1';
+// NAT-SW1: an engine switch (Settings → Engine, applied by a server restart), run by the loop before anything else:
+// the old engine finishes a turn it was on, then its session ends and the new engine starts a new conversation.
+let harnessSwitch: { from: MasterHarness; to: MasterHarness } | null = null;
+type MasterHarness = typeof config.masterHarness;
+// startMaster ran: from then on an engine change waits for the loop (syncMasterConfig).
+let started = false;
 
 async function loop() {
   if (running) return;
   running = true;
   try {
+    // NAT-SW1: the engine changed (the server restarted onto it): the old engine's turn in flight ends there first.
+    if (harnessSwitch) await runHarnessSwitch();
     // A turn in flight when the server stopped: wait for it to end.
     if (masterSession.record.turn) await runTurn(null);
     for (;;) {
+      // The engine changed while the master ran: between turns.
+      if (harnessSwitch) {
+        await runHarnessSwitch();
+        continue;
+      }
       // Between turns, so at the end of every turn and before the next inbox item is delivered: compact by itself when
       // the context is over the threshold (autocompact.ts); the waiting items stay in the inbox until it is done.
       if (!pendingOp && !pendingSwitch && agentsOn()) checkMaster(autoHooks);
@@ -965,6 +989,8 @@ export function harnessView() {
     harness: masterHarness,
     harnessLabel: agentHarnessLabel(masterHarness, masterModel()),
     ...(masterHarness === 'codex' || masterHarness === 'agy' ? { midTurn: `${harnessInfo(masterHarness).label} takes a new message at its next turn, not during this one.` } : {}),
+    // NAT-SW1: an engine switch waiting for the old engine's reply.
+    ...(harnessSwitch ? { harnessSwitch: { from: harnessSwitch.from, to: harnessSwitch.to, note: `Switches to ${harnessInfo(harnessSwitch.to).label} after this reply` } } : {}),
   };
 }
 
@@ -985,24 +1011,110 @@ async function publishView() {
  * The agent was moved to another harness (Runs on, item 46): the old conversation can't continue there, so the master
  * starts a new one (new ids) that carries the last messages over, as after a compaction. False when nothing changed.
  */
-export function switchHarness(): boolean {
+export function switchHarness(): false | { from: string; carried: number; summary: boolean } {
   const was = store.state.masterHarness ?? 'claude';
   if (was === masterHarness) return false;
-  const kept = keptMessages(store.chatMessages(Number.MAX_SAFE_INTEGER), 6);
+  const kept = keptMessages(store.chatMessages(Number.MAX_SAFE_INTEGER), SWITCH_KEEP);
   const rec = masterSession.record;
+  let carried = 0;
+  // A compaction's carry-over not yet sent: it (the summary and its kept messages) opens the new conversation instead.
+  const summary = !!store.state.carryOver;
   store.update((s) => {
     s.masterHarness = masterHarness;
     rec.sessionId = crypto.randomUUID();
     rec.configHash = null;
     rec.threadId = null;
-    if (kept.length && !s.carryOver) s.carryOver = carryOverText(`This assistant moved from ${agentHarnessLabel(was, '')} to ${agentHarnessLabel(masterHarness, masterModel())}; the earlier conversation is not in this session (your memory files are).`, kept);
+    // NAT-SW1: nothing of the old engine's turn is resumed by the new one.
+    rec.turn = null;
+    if (kept.length && !s.carryOver) {
+      s.carryOver = carryOverText(`This assistant moved from ${harnessInfo(was).label} to ${agentHarnessLabel(masterHarness, masterModel())}; the earlier conversation is not in this session (your memory files are).`, kept);
+      carried = kept.length;
+    }
   });
-  return true;
+  return { from: was, carried, summary };
+}
+
+/** The messages an engine switch carries into the new conversation. */
+const SWITCH_KEEP = 6;
+
+/**
+ * NAT-SW1/SW2: the files a turn leaves in the master's session folder. Every harness of the master uses the same folder
+ * (paths.session('master')) and tmux name (upa-master), so after a switch the new engine would read the old one's:
+ * Codex's or Antigravity's turn.jsonl / turn.err / turn.exit (a stale "Failed to refresh token"), Claude Code's
+ * status.json (a context % and model that are not the new engine's) and stop.json.
+ */
+export const MASTER_TURN_FILES = ['turn.exit', 'turn.exit.tmp', 'turn.jsonl', 'turn.err', 'prompt.txt', 'prompt.jsonl', 'status.json', 'stop.json'];
+
+/** "Antigravity (Gemini 4 Neon · medium)", "Claude (Sonnet 5.5 · high)", "Codex (its default model · medium)". */
+export function engineLine(harness: string, model: string, effort: string): string {
+  const m = harness === 'claude' ? modelSwitch.modelLabel(model) : model || 'its default model';
+  return `${harnessInfo(harness).label} (${m}${effort ? ` · ${effort}` : ''})`;
+}
+
+/** SW3: what an engine switch did to the conversation, in the chat. */
+export function engineSwitchLine(to: string, model: string, effort: string, carried: number, summary = false): string {
+  const carry = summary ? 'the conversation summary and its last messages carried over' : carried === 0 ? 'nothing carried over (the chat was empty)' : carried === 1 ? 'your last message carried over' : `your last ${carried} messages carried over`;
+  return `Now on ${engineLine(to, model, effort)} · new conversation, ${carry}. Your memory files are kept.`;
+}
+
+/**
+ * NAT-SW1/SW2/SW3 · The engine switch. Picking another engine in Settings restarts the server onto it, and the old
+ * engine's tmux session (upa-master) outlives that restart, maybe in the middle of a turn. So:
+ *   1. a turn the old engine is still on finishes there, and its reply reaches the chat as usual ("switches after
+ *      this reply"), instead of being orphaned and its turn record resumed by the new engine;
+ *   2. the old engine's session ends, and its turn files and status (context %, model) go, so the new engine's view,
+ *      console and first turn start clean: no "Thinking…", no old context %, no other engine's stderr;
+ *   3. the new conversation starts (switchHarness: new ids, the last messages carried over) and the chat says so.
+ */
+async function runHarnessSwitch() {
+  const sw = harnessSwitch;
+  if (!sw) return;
+  const service = (h: MasterHarness) => (h === 'local' ? config.masterLlmService : '');
+  const old: HarnessSession = masterHarness === sw.from ? masterSession : newHarnessSession(sw.from, 'master', service(sw.from));
+  const rec = old.record;
+  try {
+    if (rec.turn) {
+      if (await hasSession(old.tmuxName)) {
+        // The old engine is mid-turn: it finishes that turn first (runTurn(null) follows it, posts the reply).
+        masterHarness = sw.from;
+        masterSession = old;
+        store.postChat('event', `Switching to ${harnessInfo(sw.to).label} after this reply: ${harnessInfo(sw.from).label} finishes the turn it is on first.`, { kind: 'engine-switch', pending: true, from: sw.from, to: sw.to });
+        void publishView();
+        await runTurn(null);
+      } else {
+        // Its session is gone (the turn died with it): nothing to wait for, and nothing for the new engine to resume.
+        console.log(`master: the ${harnessInfo(sw.from).label} turn in flight ended with its session; switching to ${harnessInfo(sw.to).label}`);
+      }
+    }
+    // The old engine's session ends (SW2), whatever it was doing (an idle Claude Code TUI, a finished Codex turn …).
+    await old.kill().catch((e) => console.error(`master: ending the ${harnessInfo(sw.from).label} session: ${(e as Error).message}`));
+    const dir = paths.session('master');
+    for (const n of MASTER_TURN_FILES) fs.rmSync(path.join(dir, n), { force: true });
+    store.update(() => (rec.turn = null));
+  } finally {
+    masterHarness = sw.to;
+    masterSession = newHarnessSession(sw.to, 'master', service(sw.to));
+    harnessSwitch = null;
+    warm = false;
+  }
+  const done = switchHarness();
+  setupToldNow(); // the new session reads the instructions as they are
+  const model = masterModel();
+  const effort = masterEffort();
+  const carried = done ? done.carried : 0;
+  const summary = done ? done.summary : false;
+  console.log(`master: runs on ${agentHarnessLabel(masterHarness, model)} now (was ${harnessInfo(sw.from).label}); a new conversation carries ${carried} messages over`);
+  store.postChat('event', engineSwitchLine(sw.to, model, effort, carried, summary), { kind: 'engine-switch', from: sw.from, to: sw.to, model, effort, carried, ...(summary ? { summary: true } : {}) });
+  lastView = '';
+  void publishView();
 }
 
 export function startMaster() {
   syncMasterConfig();
-  if (switchHarness()) console.log(`master: runs on ${agentHarnessLabel(masterHarness, masterModel())} now; a new conversation carries the last messages over`);
+  started = true;
+  // The engine changed since the last run (Settings → Engine, then the restart): the loop switches first.
+  const was = (store.state.masterHarness ?? 'claude') as MasterHarness;
+  if (was !== masterHarness) harnessSwitch = { from: was, to: masterHarness };
   writeMasterFiles();
   inboxEvents.on('item', kickMaster);
   kickMaster();
