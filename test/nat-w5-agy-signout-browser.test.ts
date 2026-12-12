@@ -176,6 +176,7 @@ test('NAT-AGY3: Sign out is in the engine’s own row; it asks, signs out with n
     assert.equal(await row(p, 'agy').locator('.eng-chips button[data-act=eng-signin]').textContent(), 'Sign in');
     assert.equal(await row(p, 'agy').locator('button[data-act=signin-start]:has-text("Sign in with Google")').count(), 1, 'sign in again at once');
     assert.equal(await p.locator('#engines .msg.err').count(), 0, 'no "last action failed"');
+    assert.match((await row(p, 'agy').locator('[data-quota=agy]').textContent())!, /Usage: sign in to see it/, 'no old quota once signed out');
     assert.ok(!fs.existsSync(TOKEN));
     if (SHOTS) await row(p, 'agy').screenshot({ path: path.join(SHOTS, `engines-agy-signed-out-${dark ? 'dark' : 'light'}.png`) });
     await p.close();

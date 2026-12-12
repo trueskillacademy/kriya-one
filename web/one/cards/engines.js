@@ -73,7 +73,10 @@ export function enginesCard() {
   // A sign-in or sign-out: the row's chip follows its answer at once (the registry is asked again meanwhile).
   const signedTo = (id, v) => {
     const x = data?.engines.find((y) => y.id === id);
-    if (x && typeof v?.signedIn === 'boolean') x.signedIn = v.signedIn;
+    if (!x || typeof v?.signedIn !== 'boolean') return;
+    x.signedIn = v.signedIn;
+    // Signed out: its quota is no longer known (the registry says so again on its next look).
+    if (!v.signedIn) Object.assign(x, { quota: null, quotaWhy: 'sign in to see it', account: null });
   };
   const signOf = (e) => signs.get(e.id) ?? signs.set(e.id, signInBox(e, async (v) => (signedTo(e.id, v), await fresh(), load().catch(() => {}), draw()))).get(e.id);
   const folds = new Map();
