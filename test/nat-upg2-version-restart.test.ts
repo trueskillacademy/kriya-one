@@ -39,6 +39,9 @@ after(() => {
 const A2_HEALTHZ = JSON.parse(
   '{"ok":true,"runtime":"native","agent":null,"version":"0.4.19","master":"idle","lag":{"p99Ms":49.1,"maxMs":112.2,"windowS":60,"utilization":0.008,"degraded":false},"degraded":false,"jobs":{"up":false}}',
 );
+// The drill's point: the old backend reported the SAME version as the new app (both 0.4.19 then) and only lacked a
+// build id. Kept the same whatever package.json says now (0.5.0 on), so the build is the one difference.
+A2_HEALTHZ.version = JSON.parse(fs.readFileSync(path.join(path.resolve(import.meta.dirname, '..'), 'package.json'), 'utf8')).version;
 // evidence/A2-opened.txt: `lsof -a -p 29026 -d cwd -Fin` of that old backend (its cwd: the bundle path, old inode).
 const A2_LSOF = 'p29026\nfcwd\ni129326943\nn/Applications/Kriya One.app/Contents/Resources/kriya\n';
 // evidence/A2-poll.txt: what its turns printed.

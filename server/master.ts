@@ -1,3 +1,4 @@
+import * as childProcess from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,7 @@ import { guardSection } from './guard.ts';
 import { hostWorkersReference, hostWorkersSection } from './hostworkers.ts';
 import { drain, formatInbox, inboxEvents, requeue, turnEvents, turnOrigin } from './inbox.ts';
 import { agentHarnessLabel, harnessInfo, newHarnessSession, type HarnessSession } from './harness.ts';
-import { hasSession } from './tmux.ts';
+import { hasSession, killSession, paneInfo } from './tmux.ts';
 import { instructionFile } from './instructions.ts';
 import { LocalSession, localLlm } from './local.ts';
 import { agyRunEffort } from './agyproto.ts';
@@ -1014,11 +1015,17 @@ async function publishView() {
 export function switchHarness(): false | { from: string; carried: number; summary: boolean } {
   const was = store.state.masterHarness ?? 'claude';
   if (was === masterHarness) return false;
-  const kept = keptMessages(store.chatMessages(Number.MAX_SAFE_INTEGER), SWITCH_KEEP);
+  const chat = store.chatMessages(Number.MAX_SAFE_INTEGER);
+  const kept = keptMessages(chat, SWITCH_KEEP);
   const rec = masterSession.record;
+  // NAT-SW4: the carry-over is built here, from the chat as it is now, every time. A pending one is never reused: it
+  // may be an earlier switch's whose turn a restart cut before it was cleared (the founder's Mac: Antigravity got
+  // "moved from Codex to Claude" and missed the newest messages). A compaction's summary is still in the chat (its
+  // marker opens it), so it is carried again from there.
+  const compacted = [...chat].reverse().find((m) => m.meta?.kind === 'compact' && typeof m.meta.summary === 'string' && m.meta.summary.trim());
+  const summary = !!compacted;
+  const moved = `This assistant moved from ${harnessInfo(was).label} to ${agentHarnessLabel(masterHarness, masterModel())}; the earlier conversation is not in this session (your memory files are).`;
   let carried = 0;
-  // A compaction's carry-over not yet sent: it (the summary and its kept messages) opens the new conversation instead.
-  const summary = !!store.state.carryOver;
   store.update((s) => {
     s.masterHarness = masterHarness;
     rec.sessionId = crypto.randomUUID();
@@ -1026,12 +1033,81 @@ export function switchHarness(): false | { from: string; carried: number; summar
     rec.threadId = null;
     // NAT-SW1: nothing of the old engine's turn is resumed by the new one.
     rec.turn = null;
-    if (kept.length && !s.carryOver) {
-      s.carryOver = carryOverText(`This assistant moved from ${harnessInfo(was).label} to ${agentHarnessLabel(masterHarness, masterModel())}; the earlier conversation is not in this session (your memory files are).`, kept);
+    s.carryOver = null;
+    if (kept.length || summary) {
+      s.carryOver = carryOverText(summary ? `${moved}\n\n${String(compacted!.meta!.summary).trim()}` : moved, kept);
       carried = kept.length;
     }
   });
   return { from: was, carried, summary };
+}
+
+/** A process and all its descendants (Linux /proc, else `ps`), deepest last. */
+function processTree(root: number): number[] {
+  const kids = new Map<number, number[]>();
+  try {
+    const out = psPairs();
+    for (const [pid, ppid] of out) kids.set(ppid, [...(kids.get(ppid) ?? []), pid]);
+  } catch {
+    return [root];
+  }
+  const all: number[] = [];
+  const walk = (p: number) => {
+    all.push(p);
+    for (const k of kids.get(p) ?? []) walk(k);
+  };
+  walk(root);
+  return all;
+}
+
+function psPairs(): [number, number][] {
+  if (process.platform === 'win32') return [];
+  const r = childProcess.spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 });
+  return (r.stdout || '').trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number) as [number, number]).filter(([a, b]) => a > 0 && b >= 0);
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * NAT-SW5: the old engine's session ends for good. Ending the tmux session hangs up its pane, but a process behind
+ * the engine guard's wrapper (Claude Code's TUI on the Kriya Lab) can outlive that and keep the master "working"
+ * until the next message. So the pane's whole process tree is noted first and anything of it still alive afterwards
+ * is stopped (TERM, then KILL), and a session that is still there is ended again, loudly.
+ */
+async function endOldSession(old: HarnessSession, from: string) {
+  const label = harnessInfo(from).label;
+  const info = await paneInfo(old.tmuxName).catch(() => null);
+  const tree = info?.pid ? processTree(info.pid) : [];
+  await old.kill().catch((e) => console.error(`master: ending the ${label} session: ${(e as Error).message}`));
+  const signal = (pids: number[], sig: NodeJS.Signals) => {
+    for (const p of pids) {
+      try {
+        process.kill(p, sig);
+      } catch {
+        /* gone */
+      }
+    }
+  };
+  // The hang-up takes a moment to end a healthy tree.
+  let left = tree;
+  for (let end = Date.now() + 1000; Date.now() < end && (left = left.filter(alive)).length; ) await new Promise((r) => setTimeout(r, 100));
+  if (left.length) {
+    console.error(`master: the ${label} session outlived its end (pids ${left.join(' ')}): stopping them`);
+    signal(left, 'SIGTERM');
+    for (let end = Date.now() + 2000; Date.now() < end && (left = left.filter(alive)).length; ) await new Promise((r) => setTimeout(r, 100));
+    signal(left, 'SIGKILL');
+  }
+  if (await hasSession(old.tmuxName).catch(() => false)) {
+    console.error(`master: the ${label} session ${old.tmuxName} is still there after the switch; ending it again`);
+    await killSession(old.tmuxName).catch(() => {});
+  }
 }
 
 /** The messages an engine switch carries into the new conversation. */
@@ -1069,6 +1145,8 @@ export function engineSwitchLine(to: string, model: string, effort: string, carr
 async function runHarnessSwitch() {
   const sw = harnessSwitch;
   if (!sw) return;
+  // NAT-SW4: a carry-over still pending belongs to the conversation that is ending; switchHarness builds the new one.
+  store.update((st) => (st.carryOver = null));
   const service = (h: MasterHarness) => (h === 'local' ? config.masterLlmService : '');
   const old: HarnessSession = masterHarness === sw.from ? masterSession : newHarnessSession(sw.from, 'master', service(sw.from));
   const rec = old.record;
@@ -1087,7 +1165,7 @@ async function runHarnessSwitch() {
       }
     }
     // The old engine's session ends (SW2), whatever it was doing (an idle Claude Code TUI, a finished Codex turn …).
-    await old.kill().catch((e) => console.error(`master: ending the ${harnessInfo(sw.from).label} session: ${(e as Error).message}`));
+    await endOldSession(old, sw.from);
     const dir = paths.session('master');
     for (const n of MASTER_TURN_FILES) fs.rmSync(path.join(dir, n), { force: true });
     store.update(() => (rec.turn = null));

@@ -130,8 +130,10 @@ export class AgySession {
     return this.busy;
   }
 
+  /** NAT-SW6: status.json is shared by every engine of the session folder: only this engine's own counts. */
   status(): StatusFile | null {
-    return readJson<StatusFile>(path.join(this.dir, 'status.json'));
+    const st = readJson<StatusFile & { harness?: string }>(path.join(this.dir, 'status.json'));
+    return st?.harness === 'agy' ? st : null;
   }
 
   async view(): Promise<SessionView> {

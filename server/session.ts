@@ -341,8 +341,10 @@ export class Session {
     return this.busy;
   }
 
+  /** NAT-SW6: Claude Code's statusline writes no harness; a status.json another engine wrote (Codex, Antigravity) isn't this one's. */
   status(): StatusFile | null {
-    return readJson<StatusFile>(path.join(this.dir, 'status.json'))?.data ?? null;
+    const st = readJson<StatusFile & { harness?: string }>(path.join(this.dir, 'status.json'))?.data ?? null;
+    return st?.harness && st.harness !== 'claude' && st.harness !== 'local' ? null : st;
   }
 
   /** JAIL3 (d): where this session's Claude Code transcript is (its own Claude Code home for a local one). */

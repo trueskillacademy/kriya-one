@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 process.title = 'claude';
+// NAT-SW5: like a Claude Code behind the engine guard's wrapper, the hang-up of its tmux pane need not reach it.
+if (process.env.FAKE_CLAUDE_IGNORE_HUP === '1') process.on('SIGHUP', () => {});
 const args = process.argv.slice(2);
 const arg = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : null);
 const sid = arg('--session-id') ?? arg('--resume');
