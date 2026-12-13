@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { BrowserWindow, Menu, Tray, app, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell } from 'electron';
 import { startFlavor } from './flavor.mjs';
 import * as lib from './lib.mjs';
+import * as upd from './updater.mjs';
 
 const SHELL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ICONS = path.join(SHELL_DIR, 'icons');
@@ -26,7 +27,11 @@ app.setName(TITLE);
 if (process.platform === 'win32') app.setAppUserModelId(FLAVOR.appUserModelId);
 
 // ---------------------------------------------------------------- one instance only (NAT-WIN1)
-if (!app.requestSingleInstanceLock()) {
+// NAT-UPG3: a second launch tells the running shell which build it is, so a shell left running from a replaced copy
+// knows at once that it is the old one.
+// (let: NAT-LNX2's ensureStableApp points appRoot at the AppImage's copied app before the backend starts.)
+let paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
+if (!app.requestSingleInstanceLock({ build: lib.appIdentity(paths.appRoot)?.build || '', version: app.getVersion() })) {
   app.quit();
   process.exit(0);
 }
@@ -39,7 +44,6 @@ try {
 } catch {
   /* keep the cwd we were given */
 }
-let paths = lib.resolvePaths({ resourcesPath: app.isPackaged ? process.resourcesPath : '', shellDir: SHELL_DIR });
 // NAT-LNX2: an AppImage's own folder is a mount that changes every start: its app is copied to <data>/app/desktop-<id>
 // first (ensureStableApp), and the backend runs from there.
 const APPIMAGE = lib.appImagePath({ resourcesPath: app.isPackaged ? process.resourcesPath : '' });
@@ -75,8 +79,119 @@ function showMain(hash = '') {
   if (hash && activeMode === 'local') mainWindow.loadURL(new URL(hash, ports.base).toString()).catch(() => {});
 }
 
-app.on('second-instance', () => (lib.osSpy('secondInstance', {}), showMain()));
-app.on('activate', () => showMain()); // macOS: clicking the Dock icon brings the window back
+app.on('second-instance', (_ev, _argv, _cwd, data) => {
+  lib.osSpy('secondInstance', {});
+  if (data?.build && data.build !== replaceWatch.boot?.build) slog(`NAT-UPG3: a second launch is build ${data.build} (this shell: ${replaceWatch.boot?.build || '(none)'})`);
+  checkReplaced('second-instance', { show: true }).then((relaunching) => relaunching || showMain());
+});
+// macOS: clicking the Dock icon (or opening the app again in Finder) brings the window back, or, if the app was
+// replaced meanwhile, the new version.
+app.on('activate', () => checkReplaced('activate', { show: true }).then((relaunching) => relaunching || showMain()));
+
+// ---------------------------------------------------------------- NAT-UPG3: the app replaced under this shell
+const replaceWatch = lib.replaceWatcher({ root: app.isPackaged || process.env.KRIYA_DESKTOP_WATCH_INSTALL === '1' ? lib.installRoot({ appRoot: paths.appRoot }) : '' });
+let relaunching = false;
+/**
+ * Was the app this shell runs from replaced (a drag-in Replace, a Setup, the in-app update)? Then: the splash says
+ * "Kriya One was updated to <v> · restarting…", a reply in progress is waited for, and the shell relaunches from the
+ * new copy (app.relaunch waits for this process to exit, so the single-instance lock passes to the new shell). The new
+ * shell restarts the backend (NAT-UPG2: its build differs). Resolves true when it is relaunching.
+ */
+async function checkReplaced(why, { show = false } = {}) {
+  if (relaunching) return true;
+  const r = replaceWatch.check();
+  if (r.state === 'settling') {
+    setTimeout(() => checkReplaced(`${why}, settled`, { show }), lib.REPLACE_LIMITS.retryMs);
+    return false;
+  }
+  if (r.state !== 'replaced') return false;
+  relaunching = true;
+  const visible = show || !!mainWindow?.isVisible() || !tray;
+  const status = lib.updatedStatus(r.stamp.version);
+  slog(`NAT-UPG3: this app was replaced (${r.reason}) [${why}]: relaunching from ${r.stamp.root}`);
+  if (visible && mainWindow) {
+    showMain();
+    await mainWindow.loadFile(SPLASH_FILE, { query: { status } }).catch(() => {});
+  }
+  if (activeMode === 'local') {
+    await lib.waitForTurn({
+      health: await lib.fetchHealth(ports.base),
+      getHealth: () => lib.fetchHealth(ports.base),
+      onStatus: (_t, detail) => setSplash(status, detail ? `Waiting for the assistant to finish its reply · ${detail.replace(/^.*· /, '')}` : ''),
+      log: slog,
+      status,
+      turnStatus: status,
+      tag: 'NAT-UPG3',
+      what: 'relaunching',
+    });
+  }
+  const plan = lib.relaunchPlan({ stamp: r.stamp, visible });
+  slog(`NAT-UPG3: relaunch ${plan.execPath} ${plan.args.join(' ')}`);
+  isQuitting = true;
+  saveState();
+  app.relaunch(plan);
+  app.releaseSingleInstanceLock();
+  app.exit(0);
+  return true;
+}
+
+// ---------------------------------------------------------------- NAT-UPG3: the in-app Update (the one-line installer)
+// Settings → Update runs the installer inside this app (install-app.sh / .ps1) detached: it downloads, checks the
+// SHA-256, waits for a reply, swaps the app (macOS; this window then sees its app replaced and relaunches) or runs
+// Setup (Windows; this window closes, Setup's end opens the new one), and rolls back if the new one isn't healthy.
+const updateDir = path.join(inst.instDir, 'update');
+const updateProgress = path.join(updateDir, 'progress.jsonl');
+let updCheck = null;
+let updChecking = false;
+let updRunning = false;
+const updChannel = () => upd.channelUrl({ shellConfig });
+const updSupported = () => ['darwin', 'win32'].includes(process.platform) && (app.isPackaged || process.env.KRIYA_DESKTOP_UPDATE === '1') && !!upd.bundledInstaller(paths.appRoot);
+async function checkUpdates(why) {
+  if (!updSupported() || updChecking || updRunning) return;
+  updChecking = true;
+  try {
+    updCheck = await upd.checkForUpdate({ current: lib.appIdentity(paths.appRoot)?.version || app.getVersion(), channel: updChannel() });
+    slog(`update check (${why}): ${updCheck.available ? `${updCheck.latest} is available (${updCheck.file})` : updCheck.error || `up to date (${updCheck.latest})`}`);
+  } finally {
+    updChecking = false;
+  }
+}
+const updateStatus = () =>
+  upd.updateView({ supported: updSupported(), checking: updChecking, check: updCheck, running: updRunning, progress: upd.readProgress(updateProgress), last: upd.readLastResult(inst.instDir) });
+function installUpdate() {
+  if (!updSupported() || updRunning || !updCheck?.available) return { ok: false, status: updateStatus() };
+  const script = upd.bundledInstaller(paths.appRoot);
+  const cmd = upd.installCommand({ script, inst, channel: updChannel(), progressFile: updateProgress });
+  fs.mkdirSync(updateDir, { recursive: true });
+  for (const f of [updateProgress, path.join(updateDir, 'last.json')]) fs.rmSync(f, { force: true });
+  fs.copyFileSync(script, cmd.copy);
+  const out = fs.openSync(path.join(logsDir, 'update.log'), 'a');
+  slog(`update: ${updCheck.current} → ${updCheck.latest}: ${cmd.file} ${cmd.args.join(' ')}`);
+  updRunning = true;
+  const child = spawn(cmd.file, cmd.args, { cwd: stableDir(), env: { ...process.env, ...cmd.env }, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
+  child.on('exit', (code) => ((updRunning = false), slog(`update: the installer ended (${code})`)));
+  child.on('error', (e) => ((updRunning = false), slog(`update: the installer did not start: ${e}`)));
+  child.unref();
+  if (process.platform === 'win32') {
+    // Setup replaces this window's files: close it (cleanly) once the installer starts installing.
+    const t = setInterval(() => {
+      if (upd.readProgress(updateProgress)?.phase !== 'install') return;
+      clearInterval(t);
+      slog('update: closing this window for Setup (it opens the new one)');
+      isQuitting = true;
+      saveState();
+      app.exit(0);
+    }, 500);
+  }
+  return { ok: true, status: updateStatus() };
+}
+/** After a relaunch: an update that rolled back is told once (Settings keeps saying so). */
+async function tellRolledBack() {
+  const last = upd.readLastResult(inst.instDir);
+  if (last?.status !== 'rolled_back' || last.told) return;
+  fs.writeFileSync(path.join(updateDir, 'last.json'), JSON.stringify({ ...last, told: true }));
+  await dialog.showMessageBox(mainWindow, { type: 'warning', title: TITLE, message: `The update to Kriya One ${last.to} didn't work`, detail: `It didn't start (${last.reason}), so Kriya One ${last.from} came back by itself. Your chats, settings and sign-ins are as they were.` });
+}
 
 // ---------------------------------------------------------------- NAT-INST1: the first launch of a plain download
 /** First launch of a download macOS or Windows still blocks: the same steps as docs/install.md, once. */
@@ -510,7 +625,8 @@ function createWindow() {
     minWidth: 480,
     minHeight: 360,
     // NAT-WIN2: shown at once (its splash says Kriya is starting), never only once a slow first paint is done.
-    show: true,
+    // NAT-UPG3: except a relaunch after an update of a shell that was in the tray only: it stays there.
+    show: !(lib.startHidden() && tray),
     backgroundColor: dark ? '#08090c' : '#f6f8fc',
     autoHideMenuBar: true,
     webPreferences: {
@@ -620,6 +736,9 @@ ipcMain.handle('kriya:open-external', (ev, url) => {
 });
 ipcMain.handle('kriya:quit', (ev) => (fromActivePanel(ev) ? quitForActiveMode().then(() => ({ ok: true })) : { ok: false }));
 ipcMain.handle('kriya:restart-backend', (ev) => (fromLocalPanel(ev) ? restartBackend() : { ok: false }));
+ipcMain.handle('kriya:update-status', (ev) => (fromLocalPanel(ev) ? updateStatus() : { state: 'unsupported' }));
+ipcMain.handle('kriya:update-check', async (ev) => (fromLocalPanel(ev) ? (await checkUpdates('Check for updates'), updateStatus()) : { state: 'unsupported' }));
+ipcMain.handle('kriya:update-install', (ev) => (fromLocalPanel(ev) ? installUpdate() : { ok: false }));
 ipcMain.handle('kriya:switch-mode', (ev) => (fromActivePanel(ev) ? openModePicker({ switching: true }).then(() => ({ ok: true })) : { ok: false }));
 
 ipcMain.handle('kriya:get-shell-config', (ev) => {
@@ -675,6 +794,12 @@ app.whenReady().then(() => {
   createTray();
   createWindow();
   boot();
+  // NAT-UPG3: a light look at the install (a stat and two small files) every minute and when the window gets focus.
+  setInterval(() => checkReplaced('timer'), lib.REPLACE_LIMITS.checkMs);
+  app.on('browser-window-focus', () => checkReplaced('focus', { show: true }));
+  // NAT-UPG3: the release channel at start and once a day; what happened to the last update.
+  setTimeout(() => checkUpdates('start'), upd.FIRST_CHECK_MS);
+  setInterval(() => checkUpdates('daily'), upd.CHECK_EVERY_MS);
   // NAT-INST1: once, the way past the OS warning, when this copy still looks blocked or quarantined.
-  tellUnsigned().catch((e) => slog(`first-launch notes: ${e}`));
+  tellRolledBack().then(tellUnsigned).catch((e) => slog(`first-launch notes: ${e}`));
 });

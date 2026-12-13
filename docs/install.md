@@ -54,7 +54,7 @@ otherwise. If Kriya One is open and in the middle of a reply, it waits for the r
 Kriya One with the new version. If the new version doesn't start, the one you had comes back by itself. Your
 chats, settings, sign-ins and files are never touched.
 
-To update Kriya One later, run the same line again.
+Kriya One also updates itself: **Settings → System → Update** does the same thing as the line above.
 
 ### Kriya One 0.4 (the Docker version) is still on this computer
 

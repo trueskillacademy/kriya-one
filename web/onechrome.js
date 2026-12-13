@@ -12,6 +12,8 @@
 // - the quota chip: Antigravity's tightest remaining limit (its /usage) with a small bar and the reset time, every
 //   5 minutes and on a click; a dim "Quota –" with the reason as its tooltip when there is none.
 // Everything comes from GET /api/one/header (server/one.ts headerView).
+// - NAT-UPG3: in the Kriya One app (window.kriyaDesktop.update, the local panel only), a gentle "Update" chip while a
+//   newer Kriya One is available (or one is being installed); a click opens Settings → System, where the Update is.
 import { icon } from '/ui/icons.js';
 import { keyCaptured } from '/ui/keycapture.js';
 import { confirm } from '/ui/kit/kit.js';
@@ -633,5 +635,49 @@ export function headerChips({ call, cls = 'chip', chatModel = null }) {
   load();
   setInterval(() => document.visibilityState === 'visible' && load(), 5 * 60_000);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && v && Date.now() - (v.usageAt ?? 0) > 5 * 60_000 && load());
-  return [$engine, $quota];
+  return [$engine, $quota, ...(updateChip({ cls }) ?? [])];
+}
+
+// ---------------------------------------------------------------- NAT-UPG3: "Update" (the Kriya One app)
+
+const UPDATE_BUSY = ['waiting', 'downloading', 'verifying', 'installing', 'restarting'];
+/** The chip's words for the app's update state (desktop/updater.mjs updateView), or '' for no chip. */
+export function updateChipText(st) {
+  if (st?.state === 'available') return `Update · ${st.latest}`;
+  if (UPDATE_BUSY.includes(st?.state)) return st.state === 'downloading' && st.pct != null ? `Updating · ${st.pct}%` : 'Updating…';
+  if (st?.state === 'rolled-back') return 'Update didn’t work';
+  return '';
+}
+/** The chip (one element in an array), or null outside the Kriya One app. */
+export function updateChip({ cls = 'chip', bridge = globalThis.window?.kriyaDesktop?.update, settingsUrl = '/setup#settings/system/version' } = {}) {
+  if (typeof bridge?.status !== 'function') return null;
+  const $u = document.createElement('a');
+  $u.className = `${cls} one-update`;
+  $u.id = 'one-update';
+  $u.href = settingsUrl;
+  $u.hidden = true;
+  const draw = (st) => {
+    const t = updateChipText(st);
+    $u.hidden = !t;
+    $u.dataset.update = st?.state ?? '';
+    $u.replaceChildren(Object.assign(document.createElement('span'), { className: 'udot' }), Object.assign(document.createElement('b'), { textContent: t }));
+    $u.title = st?.text ?? '';
+  };
+  let busy = false;
+  const poll = async () => {
+    try {
+      const st = await bridge.status();
+      draw(st);
+      busy = UPDATE_BUSY.includes(st?.state);
+    } catch {}
+  };
+  poll();
+  // Every 3 s while an update runs (its progress), else every minute (the app checks the channel once a day).
+  let tick = 0;
+  setInterval(() => document.visibilityState === 'visible' && (busy || ++tick % 20 === 0) && poll(), 3000);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && poll());
+  addEventListener('focus', poll);
+  // Settings → System says what it just drew (a click on Update, a check): the chip follows at once.
+  addEventListener('kriya:update-status', (e) => (draw(e.detail), (busy = UPDATE_BUSY.includes(e.detail?.state))));
+  return [$u];
 }

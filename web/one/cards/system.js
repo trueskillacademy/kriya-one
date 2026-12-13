@@ -6,6 +6,10 @@
 // server/onebackup.ts). Run from a source checkout (no Kriya Native install), it says so: there it updates with git.
 // SET2: in Express they are "Updates" and "Shared folders" in plain words (data-express); the technical rows carry
 // data-adv.
+// NAT-UPG3: in the Kriya One app (macOS, Windows: window.kriyaDesktop.update), the whole app updates through the
+// one-line installer inside it (desktop/updater.mjs): "Kriya One <new> is available · What's new · Update", then
+// downloading (with progress) → verifying → waiting for a reply → installing → restarting, and the outcome (up to date,
+// failed, rolled back). The app's window relaunches onto the new version by itself.
 import { confirm } from '../../kit/kit.js';
 import { api } from '../core.js';
 import { modeOf } from '../state.js';
@@ -37,6 +41,80 @@ async function comeBack($m) {
   say($m, 'Kriya has not come back yet. Check that the computer it runs on is on, then load this page again.', 'err');
 }
 
+const APP_STEPS = { waiting: 'Waiting for the reply to finish', downloading: 'Downloading', verifying: 'Checking the download', installing: 'Installing', restarting: 'Restarting' };
+const APP_BUSY = Object.keys(APP_STEPS);
+
+/** The Kriya One app's own update (window.kriyaDesktop.update): the status, What's new, Update, Check for updates. */
+function appUpdate(bridge, $m) {
+  let st = null;
+  let timer = null;
+  const $body = h('div', { 'data-key': 'app-update' });
+  const $check = h('button', { type: 'button', name: 'check-updates', onclick: () => busy($check, async () => {
+    say($m, 'Checking…');
+    st = await bridge.check();
+    draw();
+    say($m, st.state === 'available' ? `Kriya One ${st.latest} is available.` : st.state === 'error' ? st.text : 'Up to date.', st.state === 'error' ? 'err' : st.state === 'available' ? 'warn' : 'ok');
+  }) }, 'Check for updates');
+  const $update = h('button', { type: 'button', class: 'primary', name: 'apply-update', onclick: () => busy($update, async () => {
+    if (!(await confirm({ title: `Update to Kriya One ${st.latest}?`, message: 'Kriya One downloads the new version, checks it, waits for a reply in progress to finish, then restarts with it. If the new version doesn’t start, the one you have now comes back by itself. Your chats, settings and sign-ins stay.', ok: 'Update' }))) return;
+    const r = await bridge.install();
+    st = r.status;
+    draw();
+    if (!r.ok) say($m, 'The update could not start. Check for updates, then try again.', 'err');
+  }) }, 'Update');
+  const poll = async () => {
+    try {
+      const next = await bridge.status();
+      if (JSON.stringify(next) !== JSON.stringify(st)) (st = next), draw();
+    } catch {}
+    clearTimeout(timer);
+    timer = setTimeout(poll, APP_BUSY.includes(st?.state) ? 1000 : 30_000);
+  };
+  function draw() {
+    const s = st ?? { state: 'idle', text: 'Not checked yet.' };
+    const checked = s.checkedAt ? ` Checked ${when(s.checkedAt)}.` : '';
+    let row;
+    if (s.state === 'available') {
+      row = h('div', { 'data-update': 'newer' },
+        h('p', { class: 'msg warn' }, h('b', {}, `Kriya One ${s.latest} is available`), ` (this one is ${s.current}).${checked}`),
+        s.changes?.length || s.notesUrl
+          ? h('details', { class: 'small', 'data-key': 'whats-new' }, h('summary', {}, 'What’s new'),
+            s.changes?.length ? h('ul', {}, ...s.changes.map((c) => h('li', {}, c))) : null,
+            s.notesUrl ? h('p', {}, h('a', { href: s.notesUrl, target: '_blank', rel: 'noopener' }, 'Release notes')) : null)
+          : null,
+        h('div', { class: 'row' }, $update));
+    } else if (APP_BUSY.includes(s.state)) {
+      const pct = s.state === 'downloading' && s.pct != null ? s.pct : null;
+      const mb = (n) => (n / 1e6).toFixed(1);
+      row = h('div', { 'data-update': s.state, role: 'status', 'aria-live': 'polite' },
+        h('p', { class: 'msg' }, h('b', {}, s.latest ? `Updating to Kriya One ${s.latest}` : 'Updating Kriya One'), ` · ${APP_STEPS[s.state]}${pct != null ? ` · ${mb(s.done)} of ${mb(s.total)} MB` : ''}`),
+        h('progress', { class: 'dl app-update-bar', max: 100, ...(pct != null ? { value: pct } : {}), 'aria-label': APP_STEPS[s.state] }),
+        h('p', { class: 'muted small' }, s.text),
+        h('p', { class: 'muted small' }, s.state === 'waiting' ? 'Kriya One never updates in the middle of a reply.' : 'You can keep using Kriya One; it restarts by itself at the end.'));
+    } else if (s.state === 'failed') {
+      row = h('p', { class: 'msg err', 'data-update': 'failed' }, h('b', {}, 'The update didn’t install. '), s.text, ' Nothing was changed.');
+    } else if (s.state === 'rolled-back') {
+      row = h('p', { class: 'msg warn', 'data-update': 'rolled-back' }, h('b', {}, 'Rolled back. '), s.text);
+    } else if (s.state === 'error') {
+      row = h('p', { class: 'msg err', 'data-update': 'error' }, s.text);
+    } else if (s.state === 'up-to-date') {
+      row = h('p', { class: 'msg ok', 'data-update': 'current' }, `${s.text}.${checked}`);
+    } else {
+      row = h('p', { class: 'muted small', 'data-update': s.state }, s.text);
+    }
+    patch($body, [
+      APP_BUSY.includes(s.state) ? null : h('div', { class: 'row' }, $check),
+      row,
+      h('p', { class: 'muted small', 'data-key': 'update-how' }, 'Kriya One checks for updates when it starts and once a day. An update is downloaded over HTTPS from Kriya’s release, checked against the release’s SHA-256 checksums, and the version you have is kept until the new one answers.'),
+    ]);
+    if (st) dispatchEvent(new CustomEvent('kriya:update-status', { detail: st }));
+  }
+  draw();
+  poll();
+  addEventListener('focus', poll);
+  return $body;
+}
+
 export function systemCard() {
   const $m = msg();
   const $body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
@@ -45,6 +123,8 @@ export function systemCard() {
   let up = null; // GET /api/one/update/status (Kriya Native)
   let shown = ''; // what is drawn now (JSON): the same again draws nothing
   const native = () => v?.selfUpdateSupported === true;
+  const appBridge = typeof window.kriyaDesktop?.update?.status === 'function' ? window.kriyaDesktop.update : null;
+  const $app = appBridge ? appUpdate(appBridge, $m) : null;
 
   const $apply = h('button', { type: 'button', class: 'primary', name: 'apply-update', onclick: () => busy($apply, async () => {
     const latest = up?.lastCheck?.latest ?? '';
@@ -117,12 +197,12 @@ export function systemCard() {
         h('dt', { 'data-adv': '' }, 'Runs'), h('dd', { 'data-adv': '', 'data-runtime': native() ? 'native' : 'source' }, native() ? `On this computer (${v.platform})` : 'From a source checkout'),
         // 0.4.14: how responsive the server is (its event loop, the last minute) and its background jobs (/healthz).
         v.health ? [h('dt', { 'data-adv': '' }, 'Responsiveness'), h('dd', { 'data-key': 'resp', 'data-resp': v.health.degraded ? 'degraded' : 'ok', 'data-adv': '' }, respLine(v.health))] : null),
-      $checkRow,
-      result(),
-      native()
+      $app ?? $checkRow,
+      $app ? null : result(),
+      $app ? null : native()
         ? h('p', { class: 'muted small', 'data-key': 'update-how' }, express ? 'Kriya updates itself on this computer. Your chats, settings and files stay.' : 'Updates come from the Kriya One release channel: the download is checked (SHA-256) before it is swapped in, and the previous version is kept, so a failed start goes back by itself.')
         : h('p', { class: 'muted small', 'data-key': 'update-how' }, 'This Kriya runs from a source checkout: update it with ', h('code', {}, 'git pull'), ', then Restart Kriya. An installed Kriya One updates itself here.'),
-      native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
+      !$app && native() && pending?.prevDir && !express ? h('div', { class: 'row', 'data-key': 'rollback-row', 'data-adv': '' }, $rollback, h('span', { class: 'muted small' }, `Previous: ${pending.fromVersion}`)) : null,
     ]);
   }
   // At first, and when the page asks for a repaint: the version again, drawn only if something changed.

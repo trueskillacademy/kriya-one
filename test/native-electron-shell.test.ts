@@ -93,7 +93,9 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     // (oldInstance) ~20; NAT-VOX1 the restart of a backend that runs but does not answer (on open, the watchdog): ~110;
     // NAT-HANG1 the Windows spawn without DETACHED_PROCESS, the "ran" check and the shell killing the frozen server on the port itself: ~55
     // NAT-LNX2 the AppImage (its app copied out of the changing mount, the menu entry, old copies pruned): ~165
-    assert.ok(loc < 2035, `the shell stays thin (${loc} lines)`);
+    // NAT-UPG3 the app replaced under a running shell (stamp, watcher, relaunch plan, turn wait) and the Update IPC:
+    // ~290 lines (the Update's own logic is desktop/updater.mjs, outside this count)
+    assert.ok(loc < 2325, `the shell stays thin (${loc} lines)`);
   });
 
   test('BrowserWindow is hardened: contextIsolation, no nodeIntegration, sandbox, webSecurity; no webviews', () => {
@@ -109,11 +111,12 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
 
   test('single-instance lock: a second launch focuses the existing window and exits (NAT-WIN1)', () => {
     const main = read('desktop', 'main.mjs');
-    const lock = main.indexOf('app.requestSingleInstanceLock()');
+    const lock = main.indexOf('app.requestSingleInstanceLock(');
     assert.ok(lock > 0 && lock < main.indexOf('new BrowserWindow('), 'the lock is taken before any window exists');
-    assert.match(main, /if \(!app\.requestSingleInstanceLock\(\)\) \{\s*app\.quit\(\);\s*process\.exit\(0\);/);
-    assert.match(main, /app\.on\('second-instance', \(\) => \((?:lib\.osSpy\('secondInstance', \{\}\), )?showMain\(\)\)\)/);
-    assert.match(main, /app\.on\('activate', \(\) => showMain\(\)\)/);
+    // NAT-UPG3: the lock carries the build, and a second launch / the Dock icon first check for a replaced app.
+    assert.match(main, /if \(!app\.requestSingleInstanceLock\([^\n]*\)\) \{\s*app\.quit\(\);\s*process\.exit\(0\);/);
+    assert.match(main, /app\.on\('second-instance', \([^)]*\) => \{[\s\S]*?lib\.osSpy\('secondInstance', \{\}\);[\s\S]*?relaunching \|\| showMain\(\)\)/);
+    assert.match(main, /app\.on\('activate', \(\) => checkReplaced\('activate', \{ show: true \}\)\.then\(\(relaunching\) => relaunching \|\| showMain\(\)\)\)/);
     const show = main.slice(main.indexOf('function showMain'), main.indexOf("app.on('second-instance'"));
     assert.ok(show.includes('restore()') && show.includes('show()') && show.includes('focus()'));
   });
@@ -194,7 +197,8 @@ describe('NAT-SHELL1 desktop/ shell files', () => {
     const main = read('desktop', 'main.mjs');
     // NAT-WIN2: shown at once (a slow PC painted nothing for a long while); the theme-matched background color is
     // what keeps it from flashing white before the splash paints.
-    assert.match(main, /show: true,\n\s+backgroundColor: dark \?/, 'window shows at once, in the theme color');
+    // NAT-UPG3: a relaunch after an update of a tray-only shell is the one exception.
+    assert.match(main, /show: !\(lib\.startHidden\(\) && tray\),\n\s+backgroundColor: dark \?/, 'window shows at once, in the theme color');
     assert.match(main, /const SPLASH_FILE = path\.join\(SHELL_DIR, 'splash\.html'\)/);
     assert.match(main, /const WELCOME_FILE = path\.join\(SHELL_DIR, 'welcome\.html'\)/);
   });
@@ -248,7 +252,7 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     const api = exposed.kriyaDesktop as Record<string, any>;
     assert.ok(api, 'kriyaDesktop exposed');
     assert.ok(Object.isFrozen(api));
-    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode']);
+    assert.deepEqual(Object.keys(api).sort(), ['isElectron', 'mode', 'openExternal', 'pickFolder', 'platform', 'quitApp', 'restartBackend', 'switchMode', 'update']);
     assert.equal(api.isElectron, true);
     assert.equal(api.mode, 'local');
     assert.equal(api.platform, 'darwin');
@@ -257,7 +261,13 @@ describe('NAT-SHELL1 & NAT-REMOTE1 preload.cjs', () => {
     await api.quitApp();
     await api.restartBackend();
     await api.switchMode();
-    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode']]);
+    // NAT-UPG3: Settings → Update (the whole app), local panel only.
+    assert.ok(Object.isFrozen(api.update));
+    assert.deepEqual(Object.keys(api.update).sort(), ['check', 'install', 'status']);
+    await api.update.status();
+    await api.update.check();
+    await api.update.install();
+    assert.deepEqual(invoked, [['kriya:pick-folder'], ['kriya:open-external', 'https://example.com/'], ['kriya:quit'], ['kriya:restart-backend'], ['kriya:switch-mode'], ['kriya:update-status'], ['kriya:update-check'], ['kriya:update-install']]);
   });
 
   test('exposes ONLY safe setup IPCs to welcome.html (never pickFolder or restartBackend)', async () => {
