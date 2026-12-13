@@ -15,9 +15,12 @@ export async function openVsCodePicker({ api, toast, show }) {
     return toast(`VS Code: ${e.message}`);
   }
   if (!st.available) {
-    await dialog({ title: 'VS Code', body: 'VS Code is not in this installation. Kriya One\'s image has it; this server has no code-server to run.' });
+    await dialog({ title: 'VS Code', body: 'VS Code is not available here: there is no VS Code for the canvas for this computer, and no desktop VS Code was found (install Visual Studio Code).' });
     return;
   }
+  // NAT-VSC1: a native install where VS Code can't be on the canvas (no build for this computer, downloads off): the
+  // folder opens in the desktop VS Code instead. Not installed yet: Open downloads it, and the canvas shows the progress.
+  const desktopOnly = st.native && ['unsupported', 'disabled'].includes(st.install?.state) && !!st.desktop;
   let openBtn = null; // the dialog's Open (off at the places)
   let at = null; // the folder shown ({path, parent, dirs, git}) or null: the places
   const where = h('div', { class: 'vsp-where k-mono', 'aria-live': 'polite' });
@@ -52,13 +55,19 @@ export async function openVsCodePicker({ api, toast, show }) {
   }
 
   // Start where VS Code is now (or at the places).
-  const shown = dialog({ title: 'Open a folder in VS Code', body, actions: [{ label: 'Cancel', value: null }, { label: 'Open', value: 'open', variant: 'primary' }] });
+  if (st.native && st.install?.state && !['ready', 'unsupported', 'disabled'].includes(st.install.state) && !st.install.bundled)
+    body.append(h('p', { class: 'vsp-note', 'data-vscode-install': st.install.state }, st.install.state === 'error' ? `VS Code for the canvas: the last download failed (${st.install.error}). Open tries again.` : 'The first time, VS Code for the canvas is downloaded (about 210 MB): the canvas shows the progress.'));
+  const shown = dialog({ title: desktopOnly ? 'Open a folder in your VS Code' : 'Open a folder in VS Code', body, actions: [{ label: 'Cancel', value: null }, { label: 'Open', value: 'open', variant: 'primary' }] });
   const box = document.querySelector('dialog.k-dialog:last-of-type');
   box?.classList.add('vsp-dialog');
   openBtn = box?.querySelector('.k-dialog-acts button:last-child') ?? null;
   await go(st.folder ?? null);
   if ((await shown) !== 'open' || !at) return;
   try {
+    if (desktopOnly) {
+      await api('/api/vscode/desktop', { folder: at.path });
+      return toast('Opened in your VS Code');
+    }
     await api('/api/vscode/open', { folder: at.path });
     show?.();
   } catch (e) {

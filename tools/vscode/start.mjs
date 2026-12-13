@@ -141,8 +141,11 @@ async function main() {
     if (sockDir) fs.rmSync(sockDir, { recursive: true, force: true });
   };
 
+  // NAT-VSC1: the release's own Node when it has one (a native install keeps lib/node: code-server's native modules are
+  // built for it); the Docker image left it out and ran it with its own Node 24.
+  const bundled = path.join(root, 'lib', process.platform === 'win32' ? 'node.exe' : 'node');
   const child = spawn(
-    process.execPath,
+    fs.existsSync(bundled) ? bundled : process.execPath,
     [
       root,
       ...(sock ? ['--socket', sock] : ['--bind-addr', `127.0.0.1:${port}`]),

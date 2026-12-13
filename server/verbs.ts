@@ -831,12 +831,14 @@ export const VERBS: Record<string, Verb> = {
     description:
       'Open VS Code on the canvas (in front) on a folder, and optionally a file at a line: "show me the source code of <micro app>" → its folder; ' +
       '"open X at line N" → file + line. folder or file (absolute; a folder the assistant can see: /shared, your drafts, the micro apps in /agent/tools, canvas pages, workers\' folders). ' +
-      'With only file, VS Code opens its repository (or the folder VS Code already has, when the file is in it). One VS Code item: a new folder reloads it there.',
+      'With only file, VS Code opens its repository (or the folder VS Code already has, when the file is in it). One VS Code item: a new folder reloads it there. ' +
+      'The first time on a native install VS Code is downloaded (the answer says so; it shows on the canvas by itself when ready). When it can\'t be, the error offers the user\'s own VS Code: ask them, then desktop: true opens it there.',
     input: {
       folder: z.string().max(4000).optional().describe('Absolute path of the folder to open'),
       file: z.string().max(4000).optional().describe('Absolute path of a file to open in it'),
       line: z.number().int().min(1).optional().describe('Line to show (1-based)'),
       column: z.number().int().min(1).optional(),
+      desktop: z.boolean().optional().describe('Open it in the desktop VS Code installed on this computer instead (native installs; only when the user wants that)'),
     },
     roles: masterOnly,
     enabled: vscode.available,
