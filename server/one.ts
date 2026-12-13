@@ -490,7 +490,7 @@ export function init() {
   voiceModels.setRoot(path.join(dir(), 'voice-models'));
   voiceRuntime.setRoot(path.join(dir(), 'voice-runtime'));
   // The registry: one.json's voice servers move into it once (they stay in one.json too, for a rollback).
-  oneServices.init({ read: readOwn, write: writeOwn, effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: () => false, closed: () => false, oldVoice: () => state().voice, speechUnused: () => speechUnused() });
+  oneServices.init({ read: readOwn, write: writeOwn, remove: (n) => fs.rmSync(file(n), { force: true }), effectiveUrl: (t) => effectiveUrl(t), apply: applyVoice, restart: () => false, closed: () => false, oldVoice: () => state().voice, speechUnused: () => speechUnused() });
   oneModels.init({ read: readOwn, write: writeOwn });
   // Settings → Engines (0.4.5): the engines signed in here, the machines' engines, workers' defaults per kind of task.
   engineRegistry.init({ read: readOwn, write: writeOwn, models: (id) => engineModels(id) });
@@ -2060,6 +2060,19 @@ async function cliRoute(req: http.IncomingMessage, res: http.ServerResponse, p: 
   const by = 'the kriya-one command';
   try {
     if (p === '/cli/state' && method === 'GET') return ctx.json(res, 200, { ...cliState(), services: oneServices.view() }), true;
+    // NAT-MIG2: kriya-one services import FILE (kriya-native import-services): an old services.json into the registry.
+    if (p === '/cli/services/import' && method === 'POST') {
+      const b = await ctx.readJson(req, 1024 * 1024);
+      let r;
+      try {
+        r = oneServices.importServices(b?.data);
+      } catch (e) {
+        if (e instanceof oneServices.ServiceError) throw new OneError(e.message, e.status);
+        throw e;
+      }
+      console.log(`services: ${by} imported a services.json: added ${r.added.join(', ') || 'nothing'}${r.present.length ? `; already there ${r.present.join(', ')}` : ''}${r.skipped.length ? `; skipped ${r.skipped.map((k) => k.id).join(', ')}` : ''}`);
+      return ctx.json(res, 200, { ...r, ...cliState(), services: oneServices.view() }), true;
+    }
     if (p.startsWith('/api/one/services')) {
       // The panel's answer, with the state after it (the route writes the answer itself: catch it).
       let out: { status: number; body: any } | null = null;

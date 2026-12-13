@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { request, sockPath } from './onecli.ts';
 
 // Kriya One's local command (0.4.7, U10), run on this computer with the app's Node.js:
-//   node server/onecli-run.ts services list|add|test|default|remove|show …
+//   node server/onecli-run.ts services list|add|test|default|remove|show|import FILE …
 //   node server/onecli-run.ts voice [--mode browser|servers|off] [--fallback on|off]
 //   node server/onecli-run.ts vocab list|import FILE|- [--replace]
 //   node server/onecli-run.ts brand [--assistant-name N] [--org O] [--logo FILE|-] [--no-logo], join-code [--label L] [--url BASE]
@@ -57,6 +57,16 @@ export function servicesTable(list: Svc[]): string {
     if (notes.length) out.push(`  ${s.id}: ${notes.join('; ')}`);
   }
   return out.join('\n');
+}
+
+/** What `services import` did, for people. */
+export function importText(b: { added?: string[]; present?: string[]; skipped?: { id: string; why: string }[]; services?: Svc[] }): string {
+  const added = b.added ?? [];
+  const lines = [added.length ? `Imported ${added.length} service${added.length === 1 ? '' : 's'}: ${added.join(', ')}.` : 'Nothing new to import.'];
+  if (b.present?.length) lines.push(`Already here: ${b.present.join(', ')}.`);
+  for (const k of b.skipped ?? []) lines.push(`Skipped ${k.id}: ${k.why}`);
+  if (b.services) lines.push('', servicesTable(b.services));
+  return lines.join('\n');
 }
 
 const MODE_TEXT: Record<string, string> = { browser: 'In this browser', servers: 'Voice servers', off: 'Off', unset: 'not chosen yet' };
@@ -170,7 +180,21 @@ export async function run(argv: string[], call: Call, stdin: () => string = () =
       if (r.status !== 200) return fail(r);
       return done(`Removed ${want}.`, r.body, on.has('json'), r.body);
     }
-    throw new Usage(`kriya-one services list|add|test|default|remove (not ${sub})`);
+    // NAT-MIG2: an old services.json (a 0.4 install's .one/services.json, or a registry.json) into the registry.
+    if (sub === 'import') {
+      const { on, pos } = parse(rest, [], ['--json']);
+      if (pos.length !== 1) throw new Usage('kriya-one services import FILE|- (an old .one/services.json or .one/registry.json)');
+      let data: unknown;
+      try {
+        data = JSON.parse(pos[0] === '-' ? stdin() : fs.readFileSync(pos[0]!, 'utf8'));
+      } catch (e) {
+        return { code: 1, text: `kriya-one: ${(e as Error).message}` };
+      }
+      const r = await call('POST', '/cli/services/import', { data });
+      if (r.status !== 200) return fail(r);
+      return done(importText(r.body), r.body, on.has('json'), r.body);
+    }
+    throw new Usage(`kriya-one services list|add|test|default|remove|import (not ${sub})`);
   }
   if (what === 'voice') {
     const { opts, on, pos } = parse([sub, ...rest].filter((x): x is string => x !== undefined), ['--mode', '--asr', '--tts', '--fallback'], ['--json']);

@@ -419,6 +419,17 @@ export async function route(req: http.IncomingMessage, res: http.ServerResponse,
     const dryRun = body?.dryRun === true;
     const bundle = body?.bundle ?? body;
     const result = restoreBackup(bundle, { dryRun });
+    // NAT-MIG2: a backup's .one/services.json (a 0.4 backup has no registry.json): its services join the registry now,
+    // else one.ts would write services.json again from the registry and the restored services would be gone.
+    if (!dryRun && result.restored.includes('.one/services.json')) {
+      try {
+        const svc = await import('./oneservices.ts');
+        const data = JSON.parse(fs.readFileSync(path.join(paths.home, '.one', 'services.json'), 'utf8'));
+        return ctx.json(res, 200, { ...result, services: svc.importServices(data) }), true;
+      } catch (e) {
+        return ctx.json(res, 200, { ...result, servicesError: `the services in the backup could not be added: ${(e as Error).message}` }), true;
+      }
+    }
     return ctx.json(res, 200, result), true;
   }
   return false;

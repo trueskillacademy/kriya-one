@@ -1,0 +1,50 @@
+{
+  "services": {
+    "asr": {
+      "kind": "asr",
+      "label": "Whisper on this PC",
+      "url": "http://host.docker.internal:8178",
+      "health_path": "/health",
+      "language": "en",
+      "default": true,
+      "model": "large-v3-turbo"
+    },
+    "tts": {
+      "kind": "tts",
+      "label": "Kokoro",
+      "url": "http://192.0.2.20:8880",
+      "health_path": "/health",
+      "token": "tts-token-fixture-0001",
+      "default": true,
+      "voice": "af_heart"
+    },
+    "llm": {
+      "kind": "llm",
+      "label": "Ollama",
+      "url": "http://host.docker.internal:11434",
+      "health_path": "/health",
+      "default": true,
+      "model": "qwen3-coder:30b",
+      "models": [
+        "qwen3-coder:30b",
+        "llama3.3:70b"
+      ]
+    },
+    "embedding": {
+      "kind": "embedding",
+      "label": "Embeddings",
+      "url": "https://embed.example.test",
+      "health_path": "/health",
+      "token": "embed-token-fixture-0002",
+      "default": true,
+      "model": "nomic-embed-text"
+    },
+    "image": {
+      "kind": "image",
+      "label": "ComfyUI",
+      "url": "http://host.docker.internal:7860",
+      "health_path": "/health",
+      "default": true
+    }
+  }
+}
