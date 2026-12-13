@@ -78,9 +78,15 @@ test('Workers use by default: validated, saved, and skipped on an engine that is
   // A partial change keeps the rest; null removes one.
   reg.setSettings({ workerDefaults: { images: null } });
   assert.deepEqual(reg.settings().workerDefaults, { coding: { engine: 'codex', model: 'gpt-6.1-sol' } });
-  // Nothing checked yet: the default applies (the worker's first turn says if the engine is signed out).
+  // Nothing checked yet, Codex's sign-in file there: the default applies (the worker's first turn says if it is stale).
+  const auth = path.join(process.env.UPA_CODEX_AUTH_DIR!, 'auth.json');
+  fs.mkdirSync(path.dirname(auth), { recursive: true });
+  fs.writeFileSync(auth, '{"tokens":{}}');
   assert.deepEqual(reg.workerDefault(undefined, 'build a dinosaur game'), { engine: 'codex', model: 'gpt-6.1-sol', kind: 'coding' });
   assert.deepEqual(reg.workerDefault('coding', ''), { engine: 'codex', model: 'gpt-6.1-sol', kind: 'coding' });
+  // NAT-CI1 / NAT-PUB1: no sign-in file (signed out a moment ago, the record not refreshed yet): skipped, with why.
+  fs.rmSync(auth);
+  assert.match(reg.workerDefault('coding', '')?.skipped ?? '', /default for coding is .*not signed in here/);
   assert.equal(reg.workerDefault('research', 'compare the vendors'), null, 'no default for research: the own engine');
   // Settings come back after a restart.
   reg.init({ read: <T>(n: string) => (files.get(n) as T) ?? null, write: (n, d) => void files.set(n, d), models: () => [] });
