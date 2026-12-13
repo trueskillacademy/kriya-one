@@ -712,7 +712,13 @@ function Get-RunningPid([string]$pidFile) {
   if (-not $raw -or $raw.Trim() -notmatch '^\d+$') { return $null }
   $pidNum = [int]$raw.Trim()
   $proc = Get-Process -Id $pidNum -ErrorAction SilentlyContinue
-  if ($proc -and ($proc.ProcessName -in @('node', 'powershell', 'pwsh', 'kriya-win-guard'))) { return $proc }
+  if (-not $proc) { return $null }
+  $kinds = @('node', 'powershell', 'pwsh', 'kriya-win-guard')
+  if ($proc.ProcessName -in $kinds) { return $proc }
+  # (Linux names node's main thread "MainThread": its program's name counts too; pwsh runs this in the tests.)
+  $exe = $null
+  try { $exe = $proc.Path } catch {}
+  if ($exe -and [IO.Path]::GetFileNameWithoutExtension($exe) -in $kinds) { return $proc }
   $null
 }
 
@@ -723,6 +729,25 @@ function Test-KriyaSupervisorProcess($proc) {
   try { $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction Stop).CommandLine } catch {}
   if (-not $cl) { return $true } # no CIM here: the process kind is all there is to go on
   return ($cl -like '*kriya-native.ps1*' -and $cl -like '* supervise *')
+}
+
+# NAT-HANG1: a frozen backend (suspended, or its event loop stuck) goes with everything under it: the supervisor,
+# native-start.mjs and the server it runs. taskkill /T on Windows; elsewhere (pwsh in the tests) the children first.
+function Stop-KriyaProcessTree([int]$id) {
+  if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
+    $null = & taskkill.exe /PID $id /T /F 2>$null
+    return
+  }
+  try {
+    foreach ($c in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Parent -and $_.Parent.Id -eq $id })) { Stop-KriyaProcessTree $c.Id }
+  } catch {}
+  Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+}
+
+# NAT-HANG1: who still listens on the port once the pid files' trees are gone (an orphaned server). Windows: netstat.
+function Get-KriyaPortOwnerPids([int]$portN) {
+  if (-not (Get-Command netstat.exe -ErrorAction SilentlyContinue)) { return @() }
+  @(& netstat.exe -ano -p TCP 2>$null | ForEach-Object { if ($_ -match "^\s*TCP\s+\S+:$portN\s+\S+\s+LISTENING\s+(\d+)\s*$") { [int]$Matches[1] } } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
 }
 
 # ---------------------------------------------------------------- Commands
@@ -756,6 +781,8 @@ function Invoke-KriyaNative {
     $script:KriyaNativeLog = Join-Path $instDir 'logs\kriya-native.log'
     $flags = @(@{ NoAutoStart = $NoAutoStart; NoStart = $NoStart; NoWait = $NoWait; Unguarded = $Unguarded; NoAgents = $NoAgents }.GetEnumerator() | Where-Object { $_.Value } | ForEach-Object { "-$($_.Key)" } | Sort-Object) -join ' '
     Write-KriyaNativeLog "kriya-native.ps1 $Command -Name $Name -Data $dataBase -AppRoot $AppRoot $flags (user $env:USERNAME, PowerShell $($PSVersionTable.PSVersion))"
+    # NAT-HANG1: the desktop shell looks for this line: an "exit 0" without it is a PowerShell that never ran the script.
+    [Console]::Out.WriteLine("kriya-native: ran $Command (pid $PID)")
   }
 
   $saved = Read-NativeEnvFile $envFile
@@ -870,8 +897,12 @@ function Invoke-KriyaNative {
 
       $selfScript = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $root 'deploy\one\kriya-native.ps1' }
       $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
-      $psBin = if ($psExe) { $psExe.Source } else { 'powershell.exe' }
-      $supArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $selfScript, 'supervise', '-Name', $Name, '-Port', "$Port", '-Bind', $Bind, '-Data', $dataBase, '-AppRoot', $root)
+      # (pwsh on Linux/macOS runs start in the tests: the supervisor is that same pwsh, without -WindowStyle.)
+      $onWin = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
+      $psBin = if ($psExe) { $psExe.Source } elseif (-not $onWin) { (Get-Process -Id $PID).Path } else { 'powershell.exe' }
+      $hideArg = if ($onWin) { @('-WindowStyle', 'Hidden') } else { @() }
+      $hide = if ($onWin) { @{ WindowStyle = 'Hidden' } } else { @{} }
+      $supArgs = @(@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass') + $hideArg + @('-File', $selfScript, 'supervise', '-Name', $Name, '-Port', "$Port", '-Bind', $Bind, '-Data', $dataBase, '-AppRoot', $root))
       if ($Unguarded -or $saved['KRIYA_NATIVE_GUARD'] -eq 'unguarded') { $supArgs += '-Unguarded' }
       if ($NoAgents -or $saved['UPA_NO_AGENTS'] -eq '1') { $supArgs += '-NoAgents' }
       if ($Memory) { $supArgs += @('-Memory', $Memory) }
@@ -879,7 +910,7 @@ function Invoke-KriyaNative {
       foreach ($s in $effectiveShares) { $supArgs += @('-Share', $s) }
 
       if (-not (Test-Path -LiteralPath $instDir)) { $null = New-Item -ItemType Directory -Force -Path $instDir }
-      $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $instDir -WindowStyle Hidden -PassThru
+      $supProc = Start-Process -FilePath $psBin -ArgumentList $supArgs -WorkingDirectory $instDir @hide -PassThru
       [IO.File]::WriteAllText($supPidFile, "$($supProc.Id)`r`n", [Text.UTF8Encoding]::new($false))
       Write-KriyaNativeLog "start: launched supervisor (pid $($supProc.Id)): $psBin $($supArgs -join ' ')"
       if ($NoWait) {
@@ -913,12 +944,15 @@ function Invoke-KriyaNative {
       $ErrorActionPreference = 'Continue'
       try {
         foreach ($p in @((Get-RunningPid $supPidFile), (Get-RunningPid $pidFile))) {
-          if (-not $p) { continue }
-          if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
-            $null = & taskkill.exe /PID $p.Id /T /F 2>$null
-          } else {
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          }
+          if (-not $p -or $p.HasExited) { continue }
+          Write-KriyaNativeLog "stop: killing pid $($p.Id) ($($p.ProcessName)) and everything under it"
+          Stop-KriyaProcessTree $p.Id
+        }
+        foreach ($o in @(Get-KriyaPortOwnerPids $Port)) {
+          $op = Get-Process -Id $o -ErrorAction SilentlyContinue
+          if (-not $op -or $op.ProcessName -notin @('node', 'kriya-win-guard')) { continue }
+          Write-KriyaNativeLog "stop: pid $o ($($op.ProcessName)) still listened on port ${Port}: killed"
+          Stop-KriyaProcessTree $o
         }
       } finally {
         $ErrorActionPreference = $prevEap

@@ -156,6 +156,48 @@ export function backendCommand(action, { platform = process.platform, appRoot, l
   return [node.bin, [path.join(appRoot, 'scripts', 'native-start.mjs'), '--name', inst.name, '--port', String(port || DEFAULT_PORT), '--data', inst.dataDir], node.env];
 }
 
+// NAT-HANG1 (oldwindows RC2/RC3): every kriya-native.ps1 the shell ran (start on open, restart by the watchdog) ended
+// "exit 0" in ~0.3 s with no line in kriya-native.log. detached: true is DETACHED_PROCESS on Windows: powershell.exe
+// gets no console at all and quits before it reads the script (windowsHide's CREATE_NO_WINDOW is ignored with it).
+// On Windows the script runs attached and hidden; the supervisor it launches (Start-Process) outlives the shell anyway.
+export function backendSpawnOptions(action, platform = process.platform) {
+  return { windowsHide: true, detached: platform !== 'win32' && action !== 'stop' };
+}
+
+/** NAT-HANG1: kriya-native.ps1 prints this first; a Windows "exit 0" without it is a script that never ran. */
+export const RAN_MARK = /^kriya-native: ran (install|start|stop|restart|supervise)\b/m;
+export const scriptDidNotRun = ({ platform = process.platform, code, out = '', file = '' }) =>
+  platform === 'win32' && code === 0 && /powershell(\.exe)?$/i.test(file) && !RAN_MARK.test(String(out));
+
+/** Listening pids on 127.0.0.1/0.0.0.0:<port> from `netstat -ano -p TCP` (Windows). */
+export function netstatListeners(text, port) {
+  const pids = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.trim().match(/^TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)$/i);
+    if (m && Number(m[1]) === Number(port) && Number(m[2]) > 0) pids.add(Number(m[2]));
+  }
+  return [...pids];
+}
+
+/**
+ * NAT-HANG1: the shell's own last resort when the script did not run: kill the frozen backend's whole tree
+ * (taskkill /T /F: the supervisor, native-start.mjs and the server under it, suspended or not) and whatever still
+ * listens on the port. Returns the pids it killed.
+ */
+export function killBackendTree({ instDir, port, platform = process.platform, exec = defaultExec, isAlive = pidAlive } = {}) {
+  if (platform !== 'win32') return [];
+  const pids = new Set();
+  for (const f of ['kriya-supervisor.pid', 'kriya-native.pid']) {
+    try {
+      const n = Number.parseInt(fs.readFileSync(path.join(instDir, f), 'utf8').trim(), 10);
+      if (Number.isInteger(n) && n > 0 && isAlive(n)) pids.add(n);
+    } catch {}
+  }
+  if (port) for (const p of netstatListeners(exec('netstat.exe', ['-ano', '-p', 'TCP']), port)) pids.add(p);
+  for (const p of pids) exec('taskkill.exe', ['/PID', String(p), '/T', '/F']);
+  return [...pids];
+}
+
 // ---------------------------------------------------------------- remote URLs & persistent shell-config.json (NAT-REMOTE1)
 
 /** Strictly validate and normalize a remote Kriya server URL (http: or https:, no embedded credentials). */
