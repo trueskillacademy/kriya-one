@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { bus } from './bus.ts';
 import { apiUrl, config, paths, readSecretsFile } from './config.ts';
-import { serviceEnv, withoutSecrets } from './safeenv.ts';
+import { scrubbedEnv, serviceEnv, withoutSecrets } from './safeenv.ts';
 import { allOfKinds, forKinds } from './services.ts';
 
 // The toolbox. A tool is a folder with manifest.json: an optional MCP server (processing) and an optional app
@@ -143,6 +144,39 @@ export function stdioEntry(t: Tool, token: string, secrets = readSecrets()): { c
       ...(config.runtime === 'native' ? { KRIYA_RUNTIME: 'native', KRIYA_APP_ROOT: config.appRoot } : {}),
     },
   };
+}
+
+/**
+ * UPG4 · Kriya's own tool daemons outlive the server (the web browser's broker, guard and Chromium are detached), so
+ * after an upgrade the older build's kept running its old code. At the server's start each built-in tool that ships a
+ * `lib/retire.mjs` runs it with the tool's environment: it stops a daemon another build started (it records its
+ * build), and the next use starts this build's. Never waits on it, never fails the start.
+ */
+export function retireStaleToolDaemons(log: (m: string) => void = (m) => console.log(m)): Promise<void>[] {
+  const runs: Promise<void>[] = [];
+  for (const t of tools) {
+    const script = path.join(t.dir, 'lib', 'retire.mjs');
+    if (t.source !== 'builtin' || t.error || !fs.existsSync(script)) continue;
+    const e = stdioEntry(t, '');
+    const env = { ...scrubbedEnv(), ...(e?.env ?? {}), ...(config.build ? { UPA_BUILD_ID: config.build } : {}) };
+    runs.push(
+      new Promise<void>((resolve) => {
+        let out = '';
+        const p = spawn(process.execPath, [script], { cwd: t.dir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        p.stdout.on('data', (d) => (out += d));
+        p.stderr.on('data', (d) => (out += d));
+        const t0 = setTimeout(() => p.kill(), 60_000);
+        const done = () => {
+          clearTimeout(t0);
+          for (const l of out.split('\n').map((x) => x.trim()).filter(Boolean).slice(-5)) log(`tools: ${t.slug}: ${l}`);
+          resolve();
+        };
+        p.on('error', done);
+        p.on('close', done);
+      }),
+    );
+  }
+  return runs;
 }
 
 /**

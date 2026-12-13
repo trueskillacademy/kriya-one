@@ -241,12 +241,52 @@ async function renderer() {
   } finally { await http(`/json/close/${pg.id}`).catch(() => {}); }
 }
 
+// ---------------------------------------------------------------- UPG4: a broker an older build started
+// browserd is detached: it outlives the Kriya server that started it, so after an upgrade (the same app folder, new
+// code) the old build's broker, guard and Chromium kept serving the new build's tools until stopped by hand. Each
+// broker records the build that started it (browserd.json `build`); a running broker of another build is stopped
+// (Browser.close: Chromium reopens its tabs at the next start, the guard exits with it) and the next use starts one
+// of this build: ensureBrowser before any use, and the canvas backend at its start (the server's start-up check runs
+// it), so a server restart onto a new build clears it too.
+
+/** The build of this tool's code: the app folder's BUILD_ID, as the Kriya server reads it (UPA_BUILD_ID wins), or
+ *  null (a checkout without one: nothing is ever called stale then). */
+export function codeBuild(env = process.env, toolDir = TOOL_DIR) {
+  const ok = (s) => (/^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/.test(s) ? s : null);
+  if (env.UPA_BUILD_ID) return ok(String(env.UPA_BUILD_ID).trim());
+  try { return ok(fs.readFileSync(path.join(toolDir, '..', '..', 'BUILD_ID'), 'utf8').trim()); } catch { return null; }
+}
+
+/** What the running broker wrote about itself (its run folder's browserd.json), or null. */
+export function brokerInfo(place = where()) {
+  try { return JSON.parse(fs.readFileSync(path.join(place.run, 'browserd.json'), 'utf8')); } catch { return null; }
+}
+
+/** A broker another build started: this build is known and the broker's record names another (or none: a broker
+ *  from before 0.5.0 RC3 wrote no build). No record at all (it is still starting) is never stale. */
+export const brokerStale = (info, ours) => !!ours && !!info && typeof info === 'object' && info.build !== ours;
+
+/** Stop the running broker when an older (another) build started it; true when it did. Never one of another user's
+ *  (isolated: kriya-browser's, replaced with the image). */
+export async function retireStaleBroker({ place = where(), ours = codeBuild(), log = (m) => console.error(m) } = {}) {
+  if (place.isolated) return false;
+  const info = brokerInfo(place);
+  if (!brokerStale(info, ours) || !(await running())) return false;
+  log(`web-browser: the running browser (broker pid ${info.pid}) is build ${info.build || 'from before 0.5.0 RC3'}, this is ${ours}: stopping it so this build's starts`);
+  await stopBrowser();
+  if (await running()) {
+    try { if (Number.isInteger(info.pid) && info.pid > 0) process.kill(info.pid, 'SIGTERM'); } catch {}
+    for (let i = 0; i < 60 && (await running()); i++) await sleep(100);
+  }
+  return true;
+}
+
 let starting = null;
 let nextLaunch = null; // restartBrowser(): the display to launch with once
 /** Start Chromium if it isn't running (one per tool: a lock file keeps the MCP server and the backend from racing). */
 export function ensureBrowser() {
   starting ??= (async () => {
-    if (await running()) return void (await ensureGuard());
+    if ((await running()) && !(await retireStaleBroker())) return void (await ensureGuard());
     const exe = chromePath();
     if (!exe) throw new Error(browserMissingHint());
     let fd = null;
@@ -307,7 +347,7 @@ async function launch(exe, { display, gpu, reason }, settings) {
   // The guard applies the client hints to every target; --user-agent covers what it does not reach.
   const id = identity({ version: chromeVersion(exe), arch: process.arch });
   const gpuMemMb = Number(process.env.KRIYA_GPU_MEM_MB) || settings.gpuMemMb || null;
-  const opts = { state: STATE, run: place.isolated ? undefined : place.run, exe, display, displayEnv, gpu, gpuMemMb, userAgent: id.userAgent, viewport: VIEWPORT, pulse };
+  const opts = { state: STATE, run: place.isolated ? undefined : place.run, exe, display, displayEnv, gpu, gpuMemMb, userAgent: id.userAgent, viewport: VIEWPORT, pulse, build: codeBuild() };
   const [cmd, args] = brokerCommand(opts, place);
   const log = fs.openSync(path.join(STATE, 'browserd.log'), 'a');
   const p = spawn(cmd, args, { detached: true, stdio: ['ignore', log, log], env: { ...process.env }, windowsHide: true });

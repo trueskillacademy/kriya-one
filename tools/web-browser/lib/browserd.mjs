@@ -165,6 +165,8 @@ async function start() {
   const gpuMemMb = Number.isInteger(opts.gpuMemMb) && opts.gpuMemMb > 0 ? opts.gpuMemMb : null;
   const sandbox = chromiumSandbox({ exe });
   if (sandbox.noSandbox) console.error(`browserd: Chromium without its sandbox (${sandbox.reason})`);
+  // UPG4: the build that started this broker (browser.mjs retireStaleBroker replaces one of another build).
+  const build = typeof opts.build === 'string' && /^[0-9A-Za-z][0-9A-Za-z.+_:-]{0,119}$/.test(opts.build) ? opts.build : null;
   const args = launchArgs({ profile, viewport: vp, userAgent, display, gpu: opts.gpu === true, gpuMemMb, exe, noSandbox: sandbox.noSandbox });
   // Tests only (never in strict mode): extra switches such as --host-resolver-rules.
   if (!strict && Array.isArray(opts.extraArgs)) args.push(...opts.extraArgs.map(String).filter((x) => /^--[a-z][\w-]*(=.*)?$/.test(x) && !/remote-debugging|user-data-dir/.test(x)));
@@ -192,12 +194,12 @@ async function start() {
     const tmp = `${sock}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ host: '127.0.0.1', port, token, pid: process.pid, at: Date.now() }), { mode: 0o600 });
     fs.renameSync(tmp, sock);
-    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, transport: 'tcp', port, exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
+    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, build, transport: 'tcp', port, exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
     console.error(`browserd: up (pid ${process.pid}, Chromium ${chrome.pid}, tcp 127.0.0.1:${port}) via ${sock}`);
   } else {
     await new Promise((r, j) => server.listen(sock, r).on('error', j));
     try { fs.chmodSync(sock, strict ? 0o660 : 0o600); } catch {}
-    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, transport: 'unix', exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
+    fs.writeFileSync(path.join(run, 'browserd.json'), JSON.stringify({ pid: process.pid, chromePid: chrome.pid, uid: S.me, strict, build, transport: 'unix', exe, args: args.filter((a) => !a.startsWith('--user-agent=')), at: Date.now() }), { mode: 0o600 });
     console.error(`browserd: up (pid ${process.pid}, Chromium ${chrome.pid}, ${strict ? 'strict' : 'as the caller'}) on ${sock}`);
   }
 }

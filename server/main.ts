@@ -27,7 +27,7 @@ import { store } from './store.ts';
 import { startStubMaster } from './stubmaster.ts';
 import * as memlog from './memlog.ts';
 import * as memsearch from './memsearch.ts';
-import { loadTools } from './tools.ts';
+import { loadTools, retireStaleToolDaemons } from './tools.ts';
 import { guardTools } from './toolguard.ts';
 import { startJail } from './jailboot.ts';
 import { ensureEgressProxy, stopEgressProxy } from './egressproxy.ts';
@@ -128,6 +128,8 @@ if (isNative()) await ensureEgressProxy(config.port);
 // The agent's own tools: a git repo each, changes since the last run committed and checked (toolguard.ts). After the
 // server listens (0.4.14): its children are asynchronous and never hold the first requests.
 setTimeout(() => void guardTools('boot'), 1000).unref();
+// UPG4: a tool daemon an older build started (the web browser's, detached) is stopped; the next use starts this build's.
+setTimeout(() => void Promise.all(retireStaleToolDaemons()), 1500).unref();
 writeMasterFiles();
 // Long-term memory (0.4.12, MEM1): the memory write log (its snapshot on the first start) and the memory index, which
 // indexes memory/, the archived chats and the chat in the background (a 0.4.11 install's on its first start).
