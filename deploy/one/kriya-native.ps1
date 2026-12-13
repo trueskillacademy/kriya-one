@@ -722,25 +722,68 @@ function Get-RunningPid([string]$pidFile) {
   $null
 }
 
+# A process's command line: CIM on Windows, /proc elsewhere (pwsh in the tests); '' when it can't be read.
+function Get-KriyaCommandLine([int]$id) {
+  try { $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop).CommandLine; if ($cl) { return [string]$cl } } catch {}
+  $f = "/proc/$id/cmdline"
+  if (Test-Path -LiteralPath $f) { try { return ([IO.File]::ReadAllText($f) -replace "`0", ' ').Trim() } catch {} }
+  ''
+}
+
 # The supervisor of this script (powershell ... kriya-native.ps1 supervise), not some other PowerShell that got its pid.
 function Test-KriyaSupervisorProcess($proc) {
   if (-not $proc -or ($proc.ProcessName -notin @('powershell', 'pwsh'))) { return $false }
-  $cl = $null
-  try { $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)" -ErrorAction Stop).CommandLine } catch {}
-  if (-not $cl) { return $true } # no CIM here: the process kind is all there is to go on
+  $cl = Get-KriyaCommandLine $proc.Id
+  if (-not $cl) { return $true } # no command line here: the process kind is all there is to go on
   return ($cl -like '*kriya-native.ps1*' -and $cl -like '* supervise *')
 }
 
-# NAT-HANG1: a frozen backend (suspended, or its event loop stuck) goes with everything under it: the supervisor,
-# native-start.mjs and the server it runs. taskkill /T on Windows; elsewhere (pwsh in the tests) the children first.
-function Stop-KriyaProcessTree([int]$id) {
-  if (Get-Command taskkill.exe -ErrorAction SilentlyContinue) {
-    $null = & taskkill.exe /PID $id /T /F 2>$null
-    return
-  }
+# NAT-HOST2: the server a pid file names, not a program that got its pid since: node (or kriya-win-guard) running
+# native-start.mjs or server/main.ts.
+function Test-KriyaServerProcess($proc) {
+  if (-not $proc) { return $false }
+  $cl = Get-KriyaCommandLine $proc.Id
+  if (-not $cl) { return ($proc.ProcessName -in @('node', 'kriya-win-guard')) }
+  return ($cl -match 'native-start\.mjs|server[\\/]main\.ts')
+}
+
+# NAT-HANG1 + NAT-HOST2: a frozen backend (suspended, or its event loop stuck) goes with everything under it: the
+# supervisor, native-start.mjs and the server it runs. Not taskkill /T: it follows parent ids, and a parent that ended
+# long ago may have left its id to one of these (oldwindows 13 Dec: a Kriya Host task job died with the stop that
+# ran from it). A child counts only when it started after its parent. Deepest first, then the process itself.
+function Get-KriyaProcessTable {
   try {
-    foreach ($c in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Parent -and $_.Parent.Id -eq $id })) { Stop-KriyaProcessTree $c.Id }
+    return @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ Id = [int]$_.ProcessId; Parent = [int]$_.ParentProcessId; Start = $_.CreationDate } })
   } catch {}
+  # pwsh on Linux/macOS (the tests): Get-Process has Parent and StartTime there.
+  @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+      $pp = 0; $st = $null
+      try { if ($_.Parent) { $pp = [int]$_.Parent.Id }; $st = $_.StartTime } catch {}
+      [pscustomobject]@{ Id = [int]$_.Id; Parent = $pp; Start = $st }
+    })
+}
+function Get-KriyaDescendantPids([int]$id, $table) {
+  $byId = @{}
+  foreach ($p in $table) { $byId[$p.Id] = $p }
+  $out = New-Object System.Collections.Generic.List[int]
+  $todo = New-Object System.Collections.Generic.Queue[int]
+  $todo.Enqueue($id)
+  while ($todo.Count -gt 0) {
+    $cur = $todo.Dequeue()
+    $cs = if ($byId.ContainsKey($cur)) { $byId[$cur].Start } else { $null }
+    foreach ($p in $table) {
+      if ($p.Parent -ne $cur -or $p.Id -eq $cur -or $out.Contains($p.Id)) { continue }
+      if ($cs -and $p.Start -and $p.Start -lt $cs) { continue } # older than its "parent": that id was reused
+      $out.Add($p.Id)
+      $todo.Enqueue($p.Id)
+    }
+  }
+  $out
+}
+function Stop-KriyaProcessTree([int]$id) {
+  $kids = @(Get-KriyaDescendantPids $id (Get-KriyaProcessTable))
+  [array]::Reverse($kids)
+  foreach ($k in $kids) { Stop-Process -Id $k -Force -ErrorAction SilentlyContinue }
   Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
 }
 
@@ -945,12 +988,18 @@ function Invoke-KriyaNative {
       try {
         foreach ($p in @((Get-RunningPid $supPidFile), (Get-RunningPid $pidFile))) {
           if (-not $p -or $p.HasExited) { continue }
+          # NAT-HOST2: a pid file a killed supervisor left may name a program that got that pid since: never touched.
+          $ours = if ($p.ProcessName -in @('powershell', 'pwsh')) { Test-KriyaSupervisorProcess $p } else { Test-KriyaServerProcess $p }
+          if (-not $ours) {
+            Write-KriyaNativeLog "stop: pid $($p.Id) ($($p.ProcessName)) in a pid file is not Kriya's (its id was reused): left alone"
+            continue
+          }
           Write-KriyaNativeLog "stop: killing pid $($p.Id) ($($p.ProcessName)) and everything under it"
           Stop-KriyaProcessTree $p.Id
         }
         foreach ($o in @(Get-KriyaPortOwnerPids $Port)) {
           $op = Get-Process -Id $o -ErrorAction SilentlyContinue
-          if (-not $op -or $op.ProcessName -notin @('node', 'kriya-win-guard')) { continue }
+          if (-not $op -or -not (Test-KriyaServerProcess $op)) { continue }
           Write-KriyaNativeLog "stop: pid $o ($($op.ProcessName)) still listened on port ${Port}: killed"
           Stop-KriyaProcessTree $o
         }

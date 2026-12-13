@@ -6,7 +6,7 @@
 // 05:46–05:52 ended the same way ("The start ended, but no Kriya process is running").
 // Cause: main.mjs spawned the script with detached: true, which is DETACHED_PROCESS on Windows: powershell.exe gets no
 // console and quits before it reads the script. Fix: no detached spawn on Windows (CREATE_NO_WINDOW via windowsHide),
-// a "ran" line the shell checks, the shell's own taskkill /T of the frozen tree when the script did not run, and
+// a "ran" line the shell checks, the shell's own kill of the frozen server (the node.exe on Kriya's port) when the script did not run, and
 // kriya-native.ps1 stop/restart kill the frozen tree (and an orphan still on the port) before the new start.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -64,20 +64,17 @@ describe('NAT-HANG1 the shell runs kriya-native.ps1 so that it really runs', () 
     assert.equal(lib.scriptDidNotRun({ platform: 'win32', code: 0, out: '', file: 'C:\\K\\node.exe' }), false, 'no-script fallback');
   });
 
-  test('main.mjs: spawns with backendSpawnOptions, and a script that did not run → the shell kills the tree and starts again', () => {
+  test('main.mjs: spawns with backendSpawnOptions, and a script that did not run → the shell kills the frozen server and starts again', () => {
     const main = fs.readFileSync(path.join(REPO, 'desktop', 'main.mjs'), 'utf8');
     assert.doesNotMatch(main, /detached: action !== 'stop'/);
     assert.match(main, /spawn\(file, args, \{ cwd, env: \{ \.\.\.process\.env, \.\.\.extraEnv \}, \.\.\.lib\.backendSpawnOptions\(action\), stdio/);
     const run = main.slice(main.indexOf('async function run('), main.indexOf('function runOnce('));
     assert.match(run, /lib\.scriptDidNotRun\(/);
-    assert.match(run, /lib\.killBackendTree\(\{ instDir: inst\.instDir, port: ports\.port \}\)/);
+    assert.match(run, /lib\.killFrozenServer\(\{ port: ports\.port \}\)/);
     assert.match(run, /runOnce\(action === 'restart' \? 'start' : action/);
   });
 
-  test('killBackendTree (Windows): taskkill /T /F the supervisor, native-start.mjs and an orphan still on the port', () => {
-    const inst = fs.mkdtempSync(path.join(tmpRoot, 'inst-'));
-    fs.writeFileSync(path.join(inst, 'kriya-supervisor.pid'), '8396\r\n');
-    fs.writeFileSync(path.join(inst, 'kriya-native.pid'), '3348\r\n');
+  test('killFrozenServer (Windows): only the node.exe holding Kriya\'s port, no pid file, no taskkill /T', () => {
     const netstat = [
       'Active Connections',
       '  Proto  Local Address          Foreign Address        State           PID',
@@ -89,11 +86,17 @@ describe('NAT-HANG1 the shell runs kriya-native.ps1 so that it really runs', () 
     ].join('\r\n');
     assert.deepEqual(lib.netstatListeners(netstat, 8810), [9500]);
     const calls: string[] = [];
-    const exec = (f: string, a: string[]) => (calls.push(`${f} ${a.join(' ')}`), f === 'netstat.exe' ? netstat : '');
-    const killed = lib.killBackendTree({ instDir: inst, port: 8810, platform: 'win32', exec, isAlive: () => true });
-    assert.deepEqual(killed, [8396, 3348, 9500]);
-    assert.deepEqual(calls.filter((c) => c.startsWith('taskkill')), ['taskkill.exe /PID 8396 /T /F', 'taskkill.exe /PID 3348 /T /F', 'taskkill.exe /PID 9500 /T /F']);
-    assert.deepEqual(lib.killBackendTree({ instDir: inst, port: 8810, platform: 'linux', exec }), [], 'not the shell\'s job elsewhere');
+    const tasklist: Record<string, string> = { '9500': '"node.exe","9500","Console","1","412,000 K"\r\n', '7777': '"Code.exe","7777","Console","1","90,000 K"\r\n' };
+    const exec = (f: string, a: string[]) => {
+      calls.push(`${f} ${a.join(' ')}`);
+      if (f === 'netstat.exe') return netstat + '\r\n  TCP    0.0.0.0:8810           0.0.0.0:0              LISTENING       7777';
+      if (f === 'tasklist.exe') return tasklist[a[1]!.replace('PID eq ', '')] ?? 'INFO: No tasks are running which match the specified criteria.';
+      return '';
+    };
+    assert.deepEqual(lib.killFrozenServer({ port: 8810, platform: 'win32', exec }), [9500], 'another program on the port is not Kriya\'s');
+    assert.deepEqual(calls.filter((c) => c.startsWith('taskkill')), ['taskkill.exe /PID 9500 /F']);
+    assert.ok(!calls.some((c) => / \/T\b/.test(c)), 'never /T');
+    assert.deepEqual(lib.killFrozenServer({ port: 8810, platform: 'linux', exec }), [], 'not the shell\'s job elsewhere');
   });
 });
 
@@ -134,8 +137,12 @@ describe('NAT-HANG1 kriya-native.ps1 restart for real (pwsh): the frozen tree go
     fs.mkdirSync(path.join(inst, 'logs'), { recursive: true });
     const port = await freePort();
     const childSrc = `require('net').createServer(() => {}).listen(${port}, '127.0.0.1', () => process.send('up')); setInterval(() => {}, 1e6);`;
-    const launcherSrc = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childSrc)}], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }); c.on('message', () => { require('fs').writeFileSync(${JSON.stringify(path.join(inst, 'server.pid'))}, String(c.pid)); }); setInterval(() => {}, 1e6);`;
-    const launcher = spawn(process.execPath, ['-e', launcherSrc], { stdio: 'ignore' });
+    const launcherSrc = `import { spawn } from 'node:child_process'; import fs from 'node:fs'; const c = spawn(process.execPath, ['-e', ${JSON.stringify(childSrc)}], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }); c.on('message', () => fs.writeFileSync(${JSON.stringify(path.join(inst, 'server.pid'))}, String(c.pid))); setInterval(() => {}, 1e6);`;
+    // (stop kills only what runs native-start.mjs or server/main.ts: NAT-HOST2)
+    const entry = path.join(data, 'app', 'scripts', 'native-start.mjs');
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, launcherSrc);
+    const launcher = spawn(process.execPath, [entry, '--name', 'assistant'], { stdio: 'ignore' });
     kids.push(launcher);
     assert.ok(await waitFor(() => fs.existsSync(path.join(inst, 'server.pid')), 10_000), 'the server listens');
     const server = Number(fs.readFileSync(path.join(inst, 'server.pid'), 'utf8'));

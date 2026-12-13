@@ -214,3 +214,33 @@ func taskShell(script string) []string { return []string{"/bin/sh", script} }
 const taskScriptName = "task.sh"
 
 func taskScriptBytes(s string) []byte { return []byte(s) }
+
+// pidRunning (NAT-HOST2): is this process still there (a zombie is not)?
+func pidRunning(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat"); err == nil {
+		s := string(b)
+		if i := strings.LastIndexByte(s, ')'); i > 0 && i+2 < len(s) && s[i+2] == 'Z' {
+			return false
+		}
+		return true
+	}
+	p, err := os.FindProcess(pid)
+	return err == nil && p.Signal(syscall.Signal(0)) == nil
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}

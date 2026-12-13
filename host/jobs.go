@@ -284,6 +284,17 @@ func opJobState(a map[string]any) (any, error) {
 	out := map[string]any{"exists": false, "running": false}
 	if r, err := jobCall(job, jobReq{Op: "status"}); err == nil {
 		out["exists"], out["running"], out["kind"] = true, r["running"], r["kind"]
+	} else if c, cerr := readCtl(job); cerr == nil {
+		// NAT-HOST2 (oldwindows 13 Dec: a task job reported "no trace of it (its state folder is gone)" right after Kriya
+		// Host reconnected): a supervisor that did not answer is not a job that never was. Still running (a busy PC):
+		// running. Gone without an exit code (killed with Kriya Host, a tree kill): ended, with what it printed.
+		if _, ok := readJSON(filepath.Join(dir, "exit.json")); !ok {
+			if pidRunning(c.Pid) {
+				out["exists"], out["running"], out["unanswered"] = true, true, true
+			} else {
+				_ = writeJSONFile(filepath.Join(dir, "exit.json"), jobExit{Code: -1, Error: fmt.Sprintf("its supervisor (kriya-host jobd, pid %d) ended without an exit code: it was killed (with Kriya Host, or by a tree kill on this computer)", c.Pid), EndedAt: time.Now().UTC().Format(time.RFC3339)})
+			}
+		}
 	}
 	if e, ok := readJSON(filepath.Join(dir, "exit.json")); ok {
 		out["exists"] = true

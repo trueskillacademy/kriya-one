@@ -165,7 +165,7 @@ export function backendSpawnOptions(action, platform = process.platform) {
 }
 
 /** NAT-HANG1: kriya-native.ps1 prints this first; a Windows "exit 0" without it is a script that never ran. */
-export const RAN_MARK = /^kriya-native: ran (install|start|stop|restart|supervise)\b/m;
+export const RAN_MARK = /^kriya-native: ran (install|start|supervise|stop|restart|recover|uninstall)\b/m;
 export const scriptDidNotRun = ({ platform = process.platform, code, out = '', file = '' }) =>
   platform === 'win32' && code === 0 && /powershell(\.exe)?$/i.test(file) && !RAN_MARK.test(String(out));
 
@@ -180,22 +180,21 @@ export function netstatListeners(text, port) {
 }
 
 /**
- * NAT-HANG1: the shell's own last resort when the script did not run: kill the frozen backend's whole tree
- * (taskkill /T /F: the supervisor, native-start.mjs and the server under it, suspended or not) and whatever still
- * listens on the port. Returns the pids it killed.
+ * NAT-HANG1: the shell's own last resort when the script did not run: kill the frozen server, the node.exe (or
+ * kriya-win-guard.exe) that holds Kriya's port; its supervisor then starts a new one. Never a pid file's pid (it may
+ * have been given to another program since) and never taskkill /T (it follows parent ids, which reuse makes wrong:
+ * NAT-HOST2). Returns the pids it killed.
  */
-export function killBackendTree({ instDir, port, platform = process.platform, exec = defaultExec, isAlive = pidAlive } = {}) {
-  if (platform !== 'win32') return [];
-  const pids = new Set();
-  for (const f of ['kriya-supervisor.pid', 'kriya-native.pid']) {
-    try {
-      const n = Number.parseInt(fs.readFileSync(path.join(instDir, f), 'utf8').trim(), 10);
-      if (Number.isInteger(n) && n > 0 && isAlive(n)) pids.add(n);
-    } catch {}
+export function killFrozenServer({ port, platform = process.platform, exec = defaultExec } = {}) {
+  if (platform !== 'win32' || !port) return [];
+  const killed = [];
+  for (const p of netstatListeners(exec('netstat.exe', ['-ano', '-p', 'TCP']), port)) {
+    const image = (exec('tasklist.exe', ['/FI', `PID eq ${p}`, '/FO', 'CSV', '/NH']).match(/^"([^"]+)"/m) || [])[1] || '';
+    if (!/^(node|kriya-win-guard)\.exe$/i.test(image)) continue;
+    exec('taskkill.exe', ['/PID', String(p), '/F']);
+    killed.push(p);
   }
-  if (port) for (const p of netstatListeners(exec('netstat.exe', ['-ano', '-p', 'TCP']), port)) pids.add(p);
-  for (const p of pids) exec('taskkill.exe', ['/PID', String(p), '/T', '/F']);
-  return [...pids];
+  return killed;
 }
 
 // ---------------------------------------------------------------- remote URLs & persistent shell-config.json (NAT-REMOTE1)

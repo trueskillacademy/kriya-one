@@ -370,6 +370,9 @@ func readCtl(job string) (*jobCtl, error) {
 
 var errNoJob = errors.New("no such job session")
 
+// jobCallTimeout: how long one request to a job's supervisor may take (the tests shorten it).
+var jobCallTimeout = 20 * time.Second
+
 // jobCall: one request to the job's supervisor; errNoJob when there is none (never started, ended, or gone).
 func jobCall(job string, r jobReq) (map[string]any, error) {
 	c, err := readCtl(job)
@@ -381,7 +384,7 @@ func jobCall(job string, r jobReq) (map[string]any, error) {
 		return nil, errNoJob
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(jobCallTimeout))
 	r.Token = c.Token
 	b, _ := json.Marshal(r)
 	if _, err := conn.Write(append(b, '\n')); err != nil {

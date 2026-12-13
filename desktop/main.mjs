@@ -85,12 +85,12 @@ async function tellUnsigned() {
 
 // ---------------------------------------------------------------- backend lifecycle (local mode only)
 
-// NAT-HANG1: on Windows a script that "exited 0" without its "ran" line never ran: kill the frozen tree, run it again.
+// NAT-HANG1: on Windows a script that "exited 0" without its "ran" line never ran: kill the frozen server, run it again.
 async function run(action, opts) {
   const r = await runOnce(action, opts);
   if (!lib.scriptDidNotRun({ code: r.code, out: r.out, file: r.file })) return r;
   slog(`run ${action}: kriya-native.ps1 exited ${r.code} without running (no "ran" line)`);
-  if (action === 'stop' || action === 'restart') slog(`run ${action}: killed the backend tree itself: ${lib.killBackendTree({ instDir: inst.instDir, port: ports.port }).join(', ') || 'nothing running'}`);
+  if (action === 'stop' || action === 'restart') slog(`run ${action}: killed the frozen server itself: ${lib.killFrozenServer({ port: ports.port }).join(', ') || 'none on the port'}`);
   return runOnce(action === 'restart' ? 'start' : action, opts);
 }
 

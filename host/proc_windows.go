@@ -381,3 +381,21 @@ func taskScriptBytes(s string) []byte {
 	pre := "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n$OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
 	return append([]byte{0xEF, 0xBB, 0xBF}, []byte(pre+s)...)
 }
+
+// pidRunning (NAT-HOST2): is this process still there? (Signal(0) does not work on Windows.)
+func pidRunning(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	const processQueryLimitedInformation = 0x1000
+	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer syscall.CloseHandle(h)
+	var code uint32
+	if err := syscall.GetExitCodeProcess(h, &code); err != nil {
+		return false
+	}
+	return code == 259 // STILL_ACTIVE
+}
