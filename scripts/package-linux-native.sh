@@ -417,7 +417,8 @@ EOF
   note "Verified app folder: $root"
 
   local appimage="$OUT_DIR/Kriya-One-${VERSION}-linux-${ARCH}.AppImage"
-  local deb="$OUT_DIR/kriya-one_${VERSION}_$(deb_arch).deb"
+  local deb
+  deb="$OUT_DIR/kriya-one_${VERSION}_$(deb_arch).deb"
   [ "$MAKE_APPIMAGE" = 0 ] || build_appimage "$root" "$appimage" "$cache"
   [ "$MAKE_DEB" = 0 ] || build_deb "$root" "$deb"
 

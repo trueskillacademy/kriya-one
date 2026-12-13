@@ -132,71 +132,40 @@ elif [ -f "$ENVF" ]; then
 fi
 
 # ---------------------------------------------------------------- NAT-LNX2: the Linux desktop app (AppImage)
-# Offered after the app download (the release's SHA256SUMS lists Kriya-One-<version>-linux-<arch>.AppImage): asked on
-# a terminal with a display, --app installs it, --no-app never asks. An AppImage installed earlier is kept up to date.
-# It goes to ~/.local/share/kriya-one/Kriya-One.AppImage with an app menu entry + icon (no sudo); the .deb is the
-# alternative for Debian/Ubuntu (sudo apt install ./kriya-one_<version>_<arch>.deb).
-APPIMG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kriya-one"
-APPIMG="$APPIMG_DIR/Kriya-One.AppImage"
+# When the release's SHA256SUMS lists Kriya-One-<version>-linux-<arch>.AppImage: --app installs it, --no-app never
+# asks, else asked on a terminal with a display; one installed earlier is kept up to date. It goes to
+# ~/.local/share/kriya-one with an app menu entry (no sudo; the app adds its icon at first start). The .deb is the
+# alternative for Debian/Ubuntu.
+APPIMG="${XDG_DATA_HOME:-$HOME/.local/share}/kriya-one/Kriya-One.AppImage"
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 want_desktop_app() {
-  [ "$PLATFORM" = linux ] && [ "$ACTION" = install ] && [ -n "${REL:-}" ] && [ -f "${TMP:-}/SHA256SUMS" ] || return 1
-  [ "$DESKTOP_APP" != no ] || return 1
-  [ "$DESKTOP_APP" != yes ] || return 0
-  [ ! -f "$APPIMG" ] || return 0 # installed before: update it
-  [ ! -x "${KRIYA_LINUX_APP_DIR:-/opt/kriya-one}/kriya-one" ] || return 1 # the .deb is installed
-  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then return 1; fi
-  if ! { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null; then
-    say "Tip: the Kriya One desktop app (its own window, in your app menu): run this again with  sh -s -- --app"
-    return 1
+  [ "$PLATFORM" = linux ] && [ "$ACTION" = install ] && [ -f "${TMP:-}/SHA256SUMS" ] && [ "$DESKTOP_APP" != no ] || return 1
+  [ "$DESKTOP_APP" != yes ] && [ ! -f "$APPIMG" ] || return 0
+  [ ! -x "${KRIYA_LINUX_APP_DIR:-/opt/kriya-one}/kriya-one" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 1
+  _ans=n
+  if { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null; then
+    printf 'Also install the Kriya One desktop app (its own window, in your app menu)? [Y/n] ' >/dev/tty
+    read -r _ans </dev/tty || _ans=n
   fi
-  printf 'Also install the Kriya One desktop app (its own window, in your app menu)? [Y/n] ' >/dev/tty
-  _ans=""
-  read -r _ans </dev/tty || _ans=n
   case "$_ans" in ''|y|Y|yes|Yes) return 0 ;; esac
-  say "Not installing the desktop app. Later: run this again with  sh -s -- --app"
+  say "The Kriya One desktop app (its own window, in your app menu), later: run this again with  sh -s -- --app"
   return 1
-}
-desktop_entry() { # the same entry the app writes itself (desktop/lib.mjs appImageDesktopEntry)
-  printf '[Desktop Entry]\nType=Application\nName=Kriya One\nGenericName=AI assistant\n'
-  printf 'Comment=Your local AI assistant: chat, canvas, workers and voice\nExec="%s" %%U\nIcon=kriya-one\n' "$APPIMG"
-  printf 'Terminal=false\nCategories=Utility;\nKeywords=AI;assistant;chat;Kriya;\nStartupWMClass=kriya-one\n'
-  printf 'StartupNotify=true\nX-AppImage-Version=%s\nX-Kriya-AppImage=1\n' "$REL"
 }
 install_desktop_app() {
   _f="Kriya-One-$REL-linux-$ARCH.AppImage"
   _want=$(awk -v f="$_f" '($2 == f || $2 == "*" f) && length($1) == 64 { print $1; exit }' "$TMP/SHA256SUMS")
-  if [ -z "$_want" ]; then
-    [ "$DESKTOP_APP" != yes ] || say "Kriya One $REL has no desktop app for linux-$ARCH yet: only the background service and the browser."
-    return 0
-  fi
-  if [ -f "$APPIMG" ] && [ "$(sha256 "$APPIMG")" = "$_want" ]; then
-    say "The Kriya One desktop app $REL is already installed ($APPIMG)."
-  else
+  [ -n "$_want" ] || { say "Kriya One $REL has no desktop app for linux-$ARCH: the background service and the browser only."; return 0; }
+  if [ ! -f "$APPIMG" ] || [ "$(sha256 "$APPIMG")" != "$_want" ]; then
     say "Kriya One $REL: downloading the desktop app ($_f)"
-    fetch "${MANIFEST%/*}/$_f" "$TMP/app.AppImage"
+    fetch "${URL%/*}/$_f" "$TMP/app.AppImage" # next to the app download: this version's, even if latest moves
     [ "$(sha256 "$TMP/app.AppImage")" = "$_want" ] || die "the desktop app's SHA-256 doesn't match the release's SHA256SUMS: it was not installed"
-    mkdir -p "$APPIMG_DIR"
-    chmod 0755 "$TMP/app.AppImage"
-    mv -f "$TMP/app.AppImage" "$APPIMG"
-    say "Checked: the desktop app's SHA-256 matches the release's SHA256SUMS."
+    mkdir -p "${APPIMG%/*}" "$APPS" && chmod 0755 "$TMP/app.AppImage" && mv -f "$TMP/app.AppImage" "$APPIMG"
   fi
-  _apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-  _icon="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps/kriya-one.png"
-  if [ -f "$_apps/kriya-one.desktop" ] && ! grep -q '^X-Kriya-AppImage=1' "$_apps/kriya-one.desktop"; then
-    say "Kept your own $_apps/kriya-one.desktop."
-  else
-    mkdir -p "$_apps"
-    desktop_entry >"$_apps/kriya-one.desktop"
+  # The entry the app writes itself (desktop/lib.mjs appImageDesktopEntry); a person's own entry is kept.
+  if ! [ -f "$APPS/kriya-one.desktop" ] || grep -q '^X-Kriya-AppImage=1' "$APPS/kriya-one.desktop"; then
+    printf '[Desktop Entry]\nType=Application\nName=Kriya One\nGenericName=AI assistant\nExec="%s" %%U\nIcon=kriya-one\nTerminal=false\nCategories=Utility;\nStartupWMClass=kriya-one\nX-AppImage-Version=%s\nX-Kriya-AppImage=1\n' "$APPIMG" "$REL" >"$APPS/kriya-one.desktop"
   fi
-  # The icon from inside the AppImage (its runtime unpacks one file; no FUSE needed).
-  _x=$(mktemp -d "$TMP/icon.XXXXXX")
-  if (cd "$_x" && "$APPIMG" --appimage-extract kriya-one.png >/dev/null 2>&1) && [ -f "$_x/squashfs-root/kriya-one.png" ]; then
-    mkdir -p "$(dirname "$_icon")"
-    cp "$_x/squashfs-root/kriya-one.png" "$_icon"
-  fi
-  rm -rf "$_x"
-  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$_apps" 2>/dev/null || true
-  say "The Kriya One desktop app is in your app menu (Kriya One). It opens its own window; your assistant keeps running in the background."
+  say "Checked (SHA-256): the Kriya One desktop app $REL is in your app menu. It opens its own window; your assistant keeps running in the background."
 }
 # ---------------------------------------------------------------- the app: this checkout, or the release download
 APP="${KRIYA_APP_ROOT:-}"

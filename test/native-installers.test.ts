@@ -57,10 +57,10 @@ function run(rel: { dir: string; bin: string }, args: string[], env: Record<stri
   return { ...r, home, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
 }
 
-test('install.sh and install.ps1: native only, short (install.ps1 under 200 lines; install.sh under 250 with the 0.5.0 pinned download and upgrade), no container or VM words', () => {
+test('install.sh and install.ps1: native only, short (install.ps1 under 200 lines; install.sh under 290 with the 0.5.0 pinned download and upgrade, and the NAT-LNX2 desktop app offer), no container or VM words', () => {
   for (const f of [SH, PS1]) {
     const s = fs.readFileSync(f, 'utf8');
-    assert.ok(s.split('\n').length < (f === SH ? 250 : 200), `${path.basename(f)}: ${s.split('\n').length} lines`);
+    assert.ok(s.split('\n').length < (f === SH ? 290 : 200), `${path.basename(f)}: ${s.split('\n').length} lines`);
     assert.doesNotMatch(s, JARGON, path.basename(f));
   }
   for (const gone of ['install.cmd', 'reach.sh', 'compose.yaml', 'panel']) assert.ok(!fs.existsSync(path.join(REPO, 'deploy', 'one', gone)), `deploy/one/${gone} is retired`);
@@ -151,4 +151,35 @@ test('kriya-native.sh: https/funnel on this computer (Tailscale serve, Caddy) re
   const r = spawnSync('sh', [path.join(REPO, 'deploy', 'one', 'kriya-native.sh'), 'https', 'maybe'], { encoding: 'utf8' });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /https on\|off/);
+});
+
+test('install.sh --app (NAT-LNX2): the AppImage the release lists, SHA-256 checked, into ~/.local/share/kriya-one with a menu entry; a bad one is refused; --no-app / no display: not offered', () => {
+  const rel = release('9.9.3');
+  const arch = /aarch64|arm64/.test(spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout) ? 'arm64' : 'x64';
+  const img = `Kriya-One-9.9.3-linux-${arch}.AppImage`;
+  fs.writeFileSync(path.join(rel.dir, img), '#!/bin/sh\necho appimage\n');
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(rel.dir, img))).digest('hex');
+  fs.appendFileSync(path.join(rel.dir, 'SHA256SUMS'), `${sha}  ${img}\n`);
+  const r = run(rel, ['--app', '--no-open']);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const at = path.join(r.home, '.local', 'share', 'kriya-one', 'Kriya-One.AppImage');
+  assert.equal(fs.readFileSync(at, 'utf8'), '#!/bin/sh\necho appimage\n');
+  assert.equal(fs.statSync(at).mode & 0o777, 0o755);
+  const entry = fs.readFileSync(path.join(r.home, '.local', 'share', 'applications', 'kriya-one.desktop'), 'utf8');
+  assert.match(entry, new RegExp(`^Exec="${at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" %U$`, 'm'));
+  assert.match(entry, /^StartupWMClass=kriya-one$/m);
+  assert.match(r.stdout, /desktop app 9\.9\.3 is in your app menu/);
+  assert.match(fs.readFileSync(path.join(rel.dir, 'urls'), 'utf8'), new RegExp(`/v9\\.9\\.3/${img.replace(/\./g, '\\.')}`));
+  // A tampered AppImage: refused.
+  fs.writeFileSync(path.join(rel.dir, img), 'tampered');
+  const bad = run(rel, ['--app', '--no-open']);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /desktop app's SHA-256 doesn't match/);
+  assert.ok(!fs.existsSync(path.join(bad.home, '.local', 'share', 'kriya-one', 'Kriya-One.AppImage')));
+  // --no-app, or no --app and no display: no download, no question.
+  for (const [args, env] of [[['--no-app'], { DISPLAY: ':0' }], [[], {}]] as const) {
+    const n = run(rel, [...args, '--no-open'], env);
+    assert.equal(n.status, 0, n.stderr);
+    assert.ok(!fs.existsSync(path.join(n.home, '.local', 'share', 'kriya-one')));
+  }
 });

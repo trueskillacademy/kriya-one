@@ -46,7 +46,7 @@ probe_ok() { "$1" --ro-bind / / true >/dev/null 2>&1; }
 
 out "== Kriya One · NAT-LNX1b sandbox check ($(date -u +%FT%TZ))"
 info "app: $APP_ROOT ($(cat "$APP_ROOT/VERSION" 2>/dev/null || echo '?'))"
-. /etc/os-release 2>/dev/null && info "system: ${PRETTY_NAME:-?}, kernel $(uname -r), $(uname -m)"
+PRETTY_NAME=$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release 2>/dev/null) && info "system: ${PRETTY_NAME:-?}, kernel $(uname -r), $(uname -m)"
 SYS=$(tr -d ' \n' <"$SYSCTL" 2>/dev/null || echo none)
 info "kernel.apparmor_restrict_unprivileged_userns = $SYS"
 SYSBWRAP=$(command -v bwrap || true)
