@@ -48,6 +48,8 @@ type jobSpec struct {
 	ExitFile string `json:"exitFile,omitempty"`
 	AuthFile string `json:"authFile,omitempty"`
 	AuthLink string `json:"authLink,omitempty"`
+	// NAT-HOST4 (Windows): files copied into the job instead of linked; a newer copy goes back after the turn.
+	Copies []fileCopy `json:"copies,omitempty"`
 	// EndAfter: the final event's marker in Stdout (Qwen Code's `"type":"result"`). A CLI still up LingerS seconds after
 	// it (Qwen Code 0.29.4 waits ~45 s for its HTTP MCP client to close) is ended, and the turn counts as that event says.
 	EndAfter string `json:"endAfter,omitempty"`
@@ -322,6 +324,7 @@ func endEngine(sp jobSpec, code int, why string) {
 	if sp.AuthFile != "" && sp.AuthLink != "" {
 		codexAuthBack(sp.AuthFile, sp.AuthLink)
 	}
+	syncCopiesBack(sp.Copies)
 	if sp.Stdin != "" {
 		_ = os.Remove(sp.Stdin)
 	}
