@@ -9,7 +9,9 @@ package main
 // was. Only the last one is "no trace". The real supervisor runs here (the test binary doubles as `kriya-host jobd`).
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -63,6 +65,8 @@ func TestJobStateBusySupervisorIsStillRunning(t *testing.T) {
 	pid := startLongTask(t, c, "hwhost2b")
 	// A supervisor that does not answer in time (stopped here; a PC thrashing under an installer there).
 	_ = syscall.Kill(pid, syscall.SIGSTOP)
+	// SIGSTOP lands asynchronously: a jobstate sent at once could still be answered (2 in 8 runs after the test above).
+	waitFor(t, "the supervisor stopped", 10*time.Second, func() bool { return pidStopped(pid) })
 	defer func() {
 		_ = syscall.Kill(pid, syscall.SIGCONT)
 		call(t, c, "jobkill", map[string]any{"job": "hwhost2b"})
@@ -81,4 +85,15 @@ func TestJobStateNeverStartedIsNoTrace(t *testing.T) {
 	if st := call(t, c, "jobstate", map[string]any{"job": "hwnever"}); st["exists"] != false {
 		t.Fatalf("%v", st)
 	}
+}
+
+// pidStopped: is the process in the stopped state (T)? /proc on Linux, ps elsewhere.
+func pidStopped(pid int) bool {
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+		// pid (comm) S …: the state follows the last ')'.
+		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+		return len(f) > 0 && (f[0] == "T" || f[0] == "t")
+	}
+	out, err := exec.Command("ps", "-o", "stat=", "-p", fmt.Sprint(pid)).Output()
+	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
 }

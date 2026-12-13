@@ -222,7 +222,8 @@ func pidRunning(pid int) bool {
 	}
 	if b, err := os.ReadFile("/proc/" + itoa(pid) + "/stat"); err == nil {
 		s := string(b)
-		if i := strings.LastIndexByte(s, ')'); i > 0 && i+2 < len(s) && s[i+2] == 'Z' {
+		// Z: a zombie; X: dead, being reaped (seen for a moment right after a SIGKILL): neither runs.
+		if i := strings.LastIndexByte(s, ')'); i > 0 && i+2 < len(s) && (s[i+2] == 'Z' || s[i+2] == 'X') {
 			return false
 		}
 		return true
