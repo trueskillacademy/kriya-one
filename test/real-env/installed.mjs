@@ -141,14 +141,22 @@ async function main() {
       const t = Date.now();
       const out = path.join(OUT, `${journey}-add-machine`);
       log(`▶ ${journey}: Add machine end to end (scripts/e2e-add-machine.mjs --instance ${inst.dir})`);
-      // As a person would have: the first-run password set (this machine, no setup code), so the settings answer.
-      // No engine is chosen and setup isn't finished, so no master starts on this machine's accounts.
+      // As a person would have: the first-run setup done (password, engine, finish), so Settings → Machines is there.
+      // The master is the stub (UPA_NO_AGENTS + UPA_STUB_MASTER in this throwaway's kriya-one.env, then a restart),
+      // so no engine runs on this machine's accounts.
       try {
+        const envFile = path.join(inst.dir, 'kriya-one.env');
+        if (!/^UPA_STUB_MASTER=1$/m.test(fs.readFileSync(envFile, 'utf8'))) {
+          fs.appendFileSync(envFile, 'UPA_NO_AGENTS=1\nUPA_STUB_MASTER=1\n');
+          const rs = spawnSync('sh', [path.join(inst.app, 'deploy', 'one', 'kriya-native.sh'), 'restart', '--name', inst.name, '--data', inst.data], { encoding: 'utf8', timeout: 120_000 });
+          if (rs.status) throw new Error(`restart: exit ${rs.status}: ${(rs.stdout + rs.stderr).trim().split('\n').slice(-2).join(' / ')}`);
+        }
         const k = new KriyaClient({ base: inst.url, port: Number(new URL(inst.url).port), controlDir: path.join(scratch, `${journey}-control`) });
         fs.mkdirSync(k.controlDir, { recursive: true, mode: 0o700 });
-        await k.signIn({ finish: false });
+        await k.waitHealthy({ timeoutMs: 90_000 });
+        await k.signIn();
       } catch (e) {
-        log(`  (first-run password: ${e.message})`);
+        log(`  (first-run setup: ${e.message})`);
       }
       const r = await runNode([path.join(REPO, 'scripts', 'e2e-add-machine.mjs'), '--instance', inst.dir, '--out', out], { log });
       const verdicts = [...r.out.matchAll(/^\s*(PASS|FAIL|SKIP)\b[^\n]*$/gm)].map((m) => m[0].trim());
