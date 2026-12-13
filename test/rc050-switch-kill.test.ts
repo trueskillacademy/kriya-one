@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { freePort, tmpDir } from './harness.ts';
+import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // NAT-SW5 (Kriya Lab, a real run): after a switch from Claude Code to Codex or Antigravity, Claude Code stayed in the
 // upa-master tmux pane, so the master read "working" until the next message. Here a real Claude-like TUI is started
@@ -30,7 +30,7 @@ process.env.UPA_TMUX_SOCKET = `upa-test-rc050-kill-${PORT}`;
 const RESTART = process.env.RC050_SW5_RESTART === '1';
 process.env.UPA_MASTER_HARNESS = 'claude';
 if (RESTART) {
-  const old = spawnSync(process.execPath, [path.join(REPO, 'test', 'fixtures', 'rc050-old-claude-backend.ts')], { env: { ...process.env, UPA_PORT: String(await freePort()) }, encoding: 'utf8', timeout: 60_000 });
+  const old = spawnSync(process.execPath, [path.join(REPO, 'test', 'fixtures', 'rc050-old-claude-backend.ts')], { env: { ...process.env, ...agentPorts(await freePort(2)) }, encoding: 'utf8', timeout: 60_000 });
   assert.equal(old.status, 0, `the old backend: ${old.stdout}\n${old.stderr}`);
   process.env.UPA_MASTER_HARNESS = 'codex';
 }

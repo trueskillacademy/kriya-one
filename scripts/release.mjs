@@ -6,7 +6,7 @@
 //       sets VERSION, package.json, package-lock.json, npm/*/package.json, the README's version badge and the /healthz
 //       literals of test/agent.test.ts and test/server.test.ts; turns CHANGELOG.md's "## Unreleased" into the release's section
 //       (a pre-release keeps "## Unreleased"). Commit that, then:
-//   npm run release [-- --dry-run] [--mac] [--git-tag] [--sbom]
+//   npm run release [-- --dry-run] [--mac] [--git-tag] [--sbom] [--no-install-check]
 //       checks (versions agree, the CHANGELOG section, a clean tree, release-identity.json is applied everywhere, the
 //       architecture map, the release notes, no placeholder pins, the formal proofs: scripts/verify-models.mjs), builds Kriya Host's portal files
 //       (scripts/portal-stage.mjs → dist/portal/) and the architecture map of this version (scripts/arch-map.mjs →
@@ -21,7 +21,10 @@
 //         - latest.json: the native release manifest (server/oneversion.ts DEFAULT_NATIVE_MANIFEST_URL): the version,
 //           the notes, and per platform (darwin-arm64, darwin-x64, linux-arm64, linux-x64, win32-x64) the app's URL,
 //           SHA-256 and size;
-//         - CHANGELOG.md and SHA256SUMS.
+//         - CHANGELOG.md and SHA256SUMS;
+//       then NAT-PKG1 (scripts/package-check.mjs): the folder against scripts/package-manifest.json, and the app installed
+//       from it with the public one-liner (a throwaway instance on its own port) serving every route of the manifest
+//       (--no-install-check skips that install, offline only).
 //       --git-tag adds the annotated tag v<version> here first (not pushed). --sbom (optional; needs syft) adds the
 //       source SBOMs (scripts/sbom.sh) to dist/release/ and SHA256SUMS (docs/SECURITY-SUPPLY-CHAIN.md). --dry-run
 //       prints every step and changes nothing.
@@ -44,6 +47,7 @@ const { values: o } = parseArgs({
     'allow-dirty': { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
     sbom: { type: 'boolean', default: false },
+    'no-install-check': { type: 'boolean', default: false },
   },
 });
 const dry = o['dry-run'];
@@ -221,9 +225,23 @@ if (!dry) {
     sboms.push(...fs.readdirSync(out).filter((f) => /\.(cdx|spdx)\.json$/.test(f)).sort());
     fs.rmSync(path.join(out, 'SBOM-SHA256SUMS'), { force: true }); // listed in SHA256SUMS below
   }
-  const names = [...assets, ...bundles, source.name, 'latest.json', ...sboms];
+  // CHANGELOG.md too: every file of the Release is in SHA256SUMS (0.5.0's was added by hand; NAT-PKG1 checks it).
+  const names = [...assets, ...bundles, source.name, 'latest.json', 'CHANGELOG.md', ...sboms];
   fs.writeFileSync(path.join(out, 'SHA256SUMS'), names.map((n) => `${sha(n)}  ${n}\n`).join(''));
   process.stdout.write(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf8'));
+  // NAT-PKG1: what the release ships and what an installed copy serves (scripts/package-manifest.json). First the folder
+  // (every file, SHA256SUMS, latest.json); then the app installed from it with the public one-liner, as a throwaway
+  // instance on its own port (scripts/package-check.mjs --install): every route answers, Add machine's Kriya Host
+  // included. 0.5.0 would have stopped here (NAT-HOST3). --no-install-check skips the install (offline), and says so.
+  const pc = (args, label) => {
+    console.log(`+ node scripts/package-check.mjs ${args.join(' ')}`);
+    const r = spawnSync('node', [file('scripts/package-check.mjs'), ...args], { cwd: REPO, encoding: 'utf8' });
+    if (r.status !== 0) die(`the package check (${label}) failed:\n${`${r.stdout}${r.stderr}`.split('\n').filter((l) => /❌|^# |package-check:/.test(l)).join('\n')}`);
+    console.log(`package check (${label}): ${(r.stdout.match(/^- result: .*$/m) ?? ['ok'])[0].replace(/^- /, '')}`);
+  };
+  pc(['--release', out, '--out', file('dist/package-check/release')], 'the release folder');
+  if (o['no-install-check']) console.log('release: --no-install-check: the package check of an install from dist/release/ was SKIPPED (run it before publishing: node scripts/package-check.mjs --install dist/release)');
+  else pc(['--install', out, '--out', file('dist/package-check/install')], 'installed with the one-liner');
 }
 // The text the publish steps use (not a Release asset): the GitHub Release notes.
 console.log(`${dry ? '(dry run) ' : ''}dist/release-notes/: github.md (gh release create --notes-file)`);

@@ -261,9 +261,10 @@ test('the owner opens it: a real shell without the jail, resized, audited; close
   // No server secret in its environment (scrubbed like the sessions'), and not the jail's shell.
   t.type('env | grep -c "^UPA_PASSWORD=" ; echo "shell=$0"\r');
   await t.until('env check', () => /\b0\r\nshell=/.test(t.out));
-  // SB1's package folder, as for the assistant's commands: pip --user and npm -g into ~/.packages (kept after updates).
-  t.type('echo "pkgs=$PYTHONUSERBASE|$NPM_CONFIG_PREFIX|$PIP_BREAK_SYSTEM_PACKAGES"\r');
-  await t.until('package env', () => t.out.includes(`pkgs=${SHELL_HOME}/.packages|${SHELL_HOME}/.packages|1`));
+  // Native: the user's own shell. SB1's container package folder (PYTHONUSERBASE / PIP_BREAK_SYSTEM_PACKAGES into
+  // ~/.packages) went with the container (4ea32fe, def9387): not forced on any more; ~/.packages/bin stays on PATH.
+  t.type('echo "pip=[$PIP_BREAK_SYSTEM_PACKAGES] path=$PATH"\r');
+  await t.until('package env', () => /pip=\[\] path=\S*\/\.packages\/bin/.test(t.out));
   assert.doesNotMatch(t.out, /kriya-jail/);
   let opened = termAudit().filter((e) => e.action === 'developer terminal opened');
   assert.equal(opened.length, 1, 'one audit line for the open');

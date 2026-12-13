@@ -86,8 +86,10 @@ test('tool-data written: browserd.log, or the files the tool writes on every pag
 
 test('sign-in from the install: its env file and the settings key make the server’s own cookie', () => {
   const inst = tmpDir('kriya-e2e-inst-');
-  fs.writeFileSync(path.join(inst, 'kriya-one.env'), `UPA_PORT=8810\nKRIYA_ONE_PORT=8810\nUPA_HOME="${inst}/agent"\n`);
-  assert.deepEqual(w.readEnvFile(path.join(inst, 'kriya-one.env')), { UPA_PORT: '8810', KRIYA_ONE_PORT: '8810', UPA_HOME: `${inst}/agent` });
+  // A port number only ever written to the fixture's env file and read back: nothing listens on it.
+  const port = String(w.DEFAULT_PORT + 37);
+  fs.writeFileSync(path.join(inst, 'kriya-one.env'), `UPA_PORT=${port}\nKRIYA_ONE_PORT=${port}\nUPA_HOME="${inst}/agent"\n`);
+  assert.deepEqual(w.readEnvFile(path.join(inst, 'kriya-one.env')), { UPA_PORT: port, KRIYA_ONE_PORT: port, UPA_HOME: `${inst}/agent` }); // parallel-safe: never bound
   // server/http.ts authCookie: HMAC-SHA256(config.password = one.json's cookieKey, "upa-auth").
   assert.equal(w.cookieValue('k'.repeat(43)), crypto.createHmac('sha256', 'k'.repeat(43)).update('upa-auth').digest('hex'));
   assert.match(fs.readFileSync(path.join(REPO, 'server', 'http.ts'), 'utf8'), /createHmac\('sha256', config\.password\)\.update\('upa-auth'\)/);

@@ -1,0 +1,29 @@
+{
+  "$comment": "NAT-PKG1: what every Kriya One package must ship and what an installed copy must serve. scripts/package-check.mjs checks it: --release (the release folder), --boot (a package's app, started on its own), --url (a running install), --install (installed with the public one-liner from a release folder). {version} is the package's version; {target} each Kriya Host build. Add a line here when a package gains a route people depend on.",
+  "release": {
+    "files": ["install.sh", "install.ps1", "install-app.sh", "install-app.ps1", "kriya-native.sh", "kriya-native.ps1", "CHANGELOG.md", "latest.json", "SHA256SUMS", "kriya-one-{version}-source.tar.gz"],
+    "platforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"]
+  },
+  "app": {
+    "$comment": "Files the installed app folder must hold (relative to it).",
+    "files": ["server/main.ts", "package.json", "deploy/one/kriya-native.sh", "host/install/install.sh", "host/install/install.ps1", "web/help/guide.md", "node_modules/marked/lib/marked.esm.js"]
+  },
+  "routes": [
+    { "id": "healthz", "path": "/healthz", "kind": "healthz", "why": "the launchers, the desktop shell and the updater wait on it" },
+    { "id": "setup", "path": "/setup", "kind": "page", "why": "the first-run page" },
+    { "id": "login", "path": "/login", "kind": "page", "why": "the sign-in page (redirects to /setup before a password is set)" },
+    { "id": "help", "path": "/help", "kind": "page", "why": "the help page (redirects to sign-in when signed out)" },
+    { "id": "webmanifest", "path": "/manifest.webmanifest", "kind": "page", "why": "install as an app" },
+    { "id": "host-install-sh", "path": "/host/install.sh", "kind": "host-script", "script": "host/install/install.sh", "why": "Settings → Machines → Add machine (Linux, macOS)" },
+    { "id": "host-install-ps1", "path": "/host/install.ps1", "kind": "host-script", "script": "host/install/install.ps1", "why": "Settings → Machines → Add machine (Windows)" },
+    {
+      "id": "host-binary",
+      "path": "/host/bin/kriya-host-{target}",
+      "kind": "host-binary",
+      "targets": ["linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64.exe", "windows-arm64.exe"],
+      "why": "the program Add machine installs: served by this Kriya One (host-dist), or a working fallback in the served install script (the Kriya portal's build, checked against its SHA256SUMS). NAT-HOST3: 0.5.0 had neither."
+    },
+    { "id": "marked", "path": "/vendor/marked.js", "kind": "file", "file": "node_modules/marked/lib/marked.esm.js", "why": "chat and help render Markdown with it (a production dependency)" },
+    { "id": "help-assets", "path": "/ui/help/", "kind": "tree", "dir": "web/help", "why": "the help guide, its scripts and screenshots" }
+  ]
+}

@@ -195,8 +195,9 @@ describe('NAT-SEC2 packagers', () => {
     assert.ok(fs.existsSync(path.join(out, 'Kriya One.app', 'Contents', 'Resources', 'app', 'flavor.mjs')), 'main.mjs imports flavor.mjs');
     const ps = read('scripts', 'package-windows-native.ps1');
     assert.match(ps, /'main\.mjs', 'lib\.mjs', 'flavor\.mjs'/);
-    assert.match(ps, /electron-fuses\.mjs'\) write --flavor release \$StageShell/);
-    assert.match(ps, /release-no-test-hooks\.mjs'\), '--json'/);
+    // NAT-TEST1: the flavour (release unless -Flavor lab) is passed through
+    assert.match(ps, /electron-fuses\.mjs'\) write --flavor (?:release|\$Flavor) \$StageShell/);
+    assert.match(ps, /release-no-test-hooks\.mjs'\), (?:'--expect', \$Flavor, )?'--json'/);
     assert.match(ps, /\$exePath\.no-test-hooks\.json/);
   });
 });

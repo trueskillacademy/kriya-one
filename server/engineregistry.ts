@@ -259,6 +259,15 @@ export function guessKind(text: string): TaskKind {
   return 'coding';
 }
 
+/** Codex's sign-in file, as the worker spawn gate reads it (codex.ts codexSignedIn): false only when it is not there. */
+function codexAuthFile(): boolean {
+  try {
+    return fs.statSync(path.join(config.codexAuthDir, 'auth.json')).size > 0;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
 /**
  * What a worker runs on when the master names no harness: the user's default for this kind of task, when that engine
  * is signed in here (a default on a signed-out engine is skipped, with why). null: no default for it.
@@ -271,6 +280,10 @@ export function workerDefault(kind: TaskKind | undefined, text: string): { engin
   const r = records.find((x) => x.id === d.engine);
   // An open-source engine (EN1): spawn_worker checks it is ready (and skips it when not).
   if (r && (r.signedIn === false || !r.available)) return { ...d, kind: k, skipped: `the default for ${k} is ${r.label}, which is not signed in here` };
+  // NAT-CI1 / NAT-PUB1: the record may be up to a minute old (codexStatus caches its answer), so a Codex default right
+  // after a sign-out passed here and then hit the spawn gate ("Codex is not signed in"). Ask the gate's own cheap
+  // check (the sign-in file, as workers.ts does) and fall back to the own engine with the note instead.
+  if (d.engine === 'codex' && !codexAuthFile()) return { ...d, kind: k, skipped: `the default for ${k} is ${r?.label ?? 'Codex'}, which is not signed in here` };
   return { ...d, kind: k };
 }
 

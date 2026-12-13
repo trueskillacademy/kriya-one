@@ -46,7 +46,12 @@ test('serverArgs: a clean, headless, isolated test browser over a pipe, loopback
   // No --allowedUrlPattern: with it the server refuses network throttling; the proxy, the relay and the firewall hold instead.
   assert.ok(!a.includes('--allowedUrlPattern'));
   const chrome = a.filter((x) => x.startsWith('--chromeArg=')).map((x) => x.slice('--chromeArg='.length));
-  assert.ok(chrome.includes('--no-sandbox'), 'in the container its own user and the jail are the sandbox');
+  // --no-sandbox follows chromiumSandbox() (S11: a container, root, or a kernel refusing user namespaces), which reads
+  // this machine: asked here for both answers, so the test is the same on every machine (NAT-CI1).
+  const sandboxed = (noSandbox: boolean) => policy.serverArgs({ entry: '/x/cdm.js', exe: '/usr/local/bin/chromium', workspace: '/w', noSandbox }).includes('--chromeArg=--no-sandbox');
+  assert.equal(sandboxed(true), true, 'in a container (or no user namespaces) its own user and the jail are the sandbox');
+  assert.equal(sandboxed(false), false, 'natively Chromium keeps its own sandbox');
+  assert.equal(chrome.includes('--no-sandbox'), policy.chromiumSandbox({ exe: '/usr/local/bin/chromium' }).noSandbox, 'the default: this machine\'s answer');
   assert.ok(chrome.some((x) => x.startsWith('--proxy-server=')), 'non-loopback traffic goes to a dead proxy');
   assert.ok(chrome.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
   assert.ok(!chrome.some((x) => /remote-debugging-port|user-data-dir/.test(x)), 'no debugging port, no profile chosen from outside');

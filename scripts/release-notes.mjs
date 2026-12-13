@@ -260,7 +260,14 @@ export function check(notes, changelog, readme, opts = {}) {
 function main(argv) {
   const notes = parseWhatsNew(read('docs/WHATS-NEW.md'));
   const changelog = parseChangelog(read('CHANGELOG.md'));
-  const arg = (i) => (argv[i] && !argv[i].startsWith('--') ? argv[i] : read('VERSION').trim());
+  // No version given: VERSION's. A pre-release (0.5.1-dev.1, 0.5.1-rc.1) has its notes under its release (0.5.1), as
+  // npm run release asks for them; before those are written, the newest notes there are (NAT-CI1).
+  const current = () => {
+    const v = read('VERSION').trim();
+    const base = v.replace(/-.*$/, '');
+    return v === base || notes.versions.some((x) => x.version === base) ? base : (notes.versions[0]?.version ?? base);
+  };
+  const arg = (i) => (argv[i] && !argv[i].startsWith('--') ? argv[i] : current());
   const opt = (flag) => {
     const i = argv.indexOf(flag);
     return i >= 0 ? argv[i + 1] : undefined;

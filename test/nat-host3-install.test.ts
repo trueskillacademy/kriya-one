@@ -250,7 +250,7 @@ test("the folder name is kriya-host's own (urlSlug): install.sh, the server and 
   const cases: Record<string, string> = {
     'http://localhost:8850': 'localhost-8850',
     'https://Big-Box.tail1.ts.net:18850/x?y': 'big-box-18850',
-    'https://spark-master.tail34511d.ts.net:18870': 'spark-master-18870',
+    'https://big-box.tail1.ts.net:18870': 'big-box-18870',
     'http://10.0.0.20:8810': '10-0-0-20-8810',
     'https://kriya.example.com': 'kriya',
     'http://[::1]:8810': '1-8810',
@@ -265,9 +265,9 @@ test("the folder name is kriya-host's own (urlSlug): install.sh, the server and 
 
 test('the Add machine dialog: where kriya-host comes from, and the folder a machine joined elsewhere gets', () => {
   const hl = { builtTargets: () => [] as string[], portalUrl: () => 'https://getkriya.in', serverVersion: () => '0.5.1', urlSlug: hostlink.urlSlug };
-  assert.deepEqual(joinNotes(hl, 'https://spark-master.tail34511d.ts.net:18870', false), {
+  assert.deepEqual(joinNotes(hl, 'https://big-box.tail1.ts.net:18870', false), {
     download: { from: 'portal', portal: 'https://getkriya.in', version: '0.5.1' },
-    profile: { slug: 'spark-master-18870', home: '~/.kriya-host-spark-master-18870', unit: 'kriya-host-spark-master-18870' },
+    profile: { slug: 'big-box-18870', home: '~/.kriya-host-big-box-18870', unit: 'kriya-host-big-box-18870' },
   });
   assert.deepEqual(joinNotes({ ...hl, builtTargets: () => ['kriya-host-linux-amd64'] }, 'http://x:1', true), { download: { from: 'this', portal: 'https://getkriya.in', version: '0.5.1' } });
   const card = read(path.resolve(import.meta.dirname, '..', 'web', 'one', 'cards', 'machines.js'));

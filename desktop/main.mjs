@@ -18,6 +18,7 @@ const ICONS = path.join(SHELL_DIR, 'icons');
 const WELCOME_FILE = path.join(SHELL_DIR, 'welcome.html');
 const SPLASH_FILE = path.join(SHELL_DIR, 'splash.html');
 // NAT-SEC2: the shell refuses debugging switches (desktop/flavor.mjs) before any window or session exists.
+// NAT-TEST1: a lab build (lab-flavor.json next to the shell) has its own name, instance and CDP instead.
 const FLAVOR = startFlavor({ app, shellDir: SHELL_DIR });
 const TITLE = FLAVOR.title;
 

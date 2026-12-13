@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { freePort, tmpDir } from './harness.ts';
+import { agentPorts, freePort, tmpDir } from './harness.ts';
 
 // NAT-TD1 · Kriya One 0.5.0 on a Mac with Antigravity as the master: every web-browser call failed with
 //   EPERM: operation not permitted, open '…/agent/tool-data/web-browser/browserd.log'
@@ -25,9 +25,9 @@ const MASTER = path.join(AGENT_HOME, 'master');
 for (const d of [MASTER, path.join(AGENT_HOME, 'state', 'vault'), path.join(AGENT_HOME, 'state', 'sessions', 'master')]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(AGENT_HOME, 'state', 'secrets.env'), 'GH_TOKEN=secret-td1\n');
 fs.writeFileSync(path.join(AGENT_HOME, 'state', 'vault', 'master.key'), 'vault-key-td1');
-const PORT = await freePort();
+const PORT = await freePort(2);
 for (const k of ['KRIYA_MODE', 'KRIYA_NATIVE_GUARD', 'KRIYA_NATIVE_ENGINE_GUARD', 'UPA_TOOLS', 'UPA_SECRETS_FILE']) delete process.env[k];
-Object.assign(process.env, { HOME: FAKE_HOME, KRIYA_RUNTIME: 'native', UPA_HOME: AGENT_HOME, UPA_PORT: String(PORT), UPA_AGENT_NAME: 'TD1' });
+Object.assign(process.env, { HOME: FAKE_HOME, KRIYA_RUNTIME: 'native', UPA_HOME: AGENT_HOME, ...agentPorts(PORT), UPA_AGENT_NAME: 'TD1' });
 
 const eg = await import('../server/engineguard.ts');
 const ng = await import('../server/nativeguard.ts');

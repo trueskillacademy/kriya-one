@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// NAT-SEC2 · release-no-test-hooks: a release artefact carries no lab / test-instrumentation files (a lab-flavor.json,
-// a lab/ or test/ folder), no lab markers, no test hook outside the known, env-gated list, and its Electron fuses are
-// in the release state (REPORT nat-sim-vs-real-gaps §6.1, C8, C10).
+// NAT-SEC2 / NAT-TEST1 · release-no-test-hooks: a release artefact carries no Kriya One Lab files, no lab flavour
+// markers, no test hook outside the known, env-gated list, and its Electron fuses are in the release state
+// (REPORT nat-sim-vs-real-gaps §6.1, C8, C10). The mirror check (--expect lab) fails a lab artefact that lacks its
+// lab-flavor.json or the lab fuses, so the release check is never run on the wrong file by mistake.
 //
-//   node scripts/release-no-test-hooks.mjs <artefact>...               release artefacts
+//   node scripts/release-no-test-hooks.mjs <artefact>...               release artefacts (the default)
+//   node scripts/release-no-test-hooks.mjs --expect lab <artefact>...  lab artefacts
 //   node scripts/release-no-test-hooks.mjs --source                    the repo's shipped folders (npm run lint)
 //   options: --allow-no-electron (a --no-electron test build), --json
 //
@@ -20,6 +22,7 @@ import { FLAVOR_FUSES, fuseProblems, inspect as inspectFuses, readWires, SENTINE
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RELEASE_BUNDLE_ID = 'in.getkriya.one';
+const LAB_BUNDLE_ID = 'in.getkriya.one.lab';
 
 /** Strings that mark lab or test code. A shipped Kriya file may hold one only when ALLOW lists that file for it. */
 export const MARKERS = [
@@ -35,7 +38,7 @@ export const MARKERS = [
  * QA hooks are env-gated and documented (C10); listing them means a new one can't slip in unnoticed.
  */
 export const ALLOW = {
-  'desktop/flavor.mjs': ['cdp'], // the release refuses the switch
+  'desktop/flavor.mjs': ['lab-id', 'cdp'], // the release refuses the switch; the lab profile's defaults
   'desktop/main.mjs': ['qa-hook'], // osSpy (NAT-QA2)
   'desktop/lib.mjs': ['qa-hook'], // osSpy* (NAT-QA2)
   'server/osspy.ts': ['qa-hook'],
@@ -48,11 +51,15 @@ export const ALLOW = {
   'scripts/qa-walkthrough/README.md': ['qa-hook'],
   'scripts/arch-map/content.mjs': ['qa-hook', 'lab-id', 'cdp'], // describes the files above
   // the build tooling itself (the Windows setup ships scripts\ and deploy\one\ whole)
-  'scripts/electron-fuses.mjs': ['cdp'],
+  'scripts/electron-fuses.mjs': ['lab-id', 'cdp'],
   'scripts/release-no-test-hooks.mjs': ['lab-env', 'lab-path', 'lab-id', 'cdp', 'qa-hook'],
+  'scripts/package-macos-native.sh': ['lab-env', 'lab-path', 'lab-id', 'cdp'],
+  'scripts/package-windows-native.ps1': ['lab-env', 'lab-path', 'lab-id'],
+  'scripts/windows-lab-iss.mjs': ['lab-id'],
+  'deploy/one/windows/kriya-one-native.iss': ['lab-id'],
 };
 
-/** Lab / test-instrumentation files: never in a release. */
+/** Folders and files that are lab-only: never in a release. */
 const LAB_FILE = 'lab-flavor.json';
 const TEXT_EXT = new Set(['.ts', '.mjs', '.js', '.cjs', '.json', '.sh', '.ps1', '.psm1', '.cmd', '.bat', '.vbs', '.html', '.plist', '.md', '.iss', '.txt', '']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '.cache']);
@@ -102,7 +109,7 @@ export function findBundles(root, depth = 0) {
     return [{ kind: 'mac-app', root, shellDir: path.join(res, 'app'), appRoot: path.join(res, 'kriya'), plist: mac, launcher: path.join(res, 'kriya-launcher') }];
   }
   if (isFile(path.join(root, 'resources', 'kriya', 'server', 'main.ts'))) {
-    // a Linux Electron layout: the electron executable + resources/app (shell) + resources/kriya (app)
+    // a Linux Electron layout (test/real-env/lib/build-linux.mjs): the electron executable + resources/app (shell) + resources/kriya (app)
     return [{ kind: 'linux', root, shellDir: path.join(root, 'resources', 'app'), appRoot: path.join(root, 'resources', 'kriya'), shellExeDir: root }];
   }
   if (isFile(path.join(root, 'app', 'server', 'main.ts')) && isDir(path.join(root, 'shell'))) {
@@ -141,34 +148,46 @@ function scanText(files, problems) {
 
 const plistString = (xml, key) => (xml.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`)) ?? [])[1] ?? null;
 
-/** Checks one bundle against the release (`expect` 'release'): { problems, notes, fuses }. */
+/** Checks one bundle for `expect` ('release' | 'lab'): { problems, notes, fuses }. */
 export function checkBundle(b, { expect = 'release', allowNoElectron = false } = {}) {
   const problems = [];
   const notes = [];
   // 1. lab files
   const shellFiles = b.shellDir ? walk(b.shellDir).map(([abs, rel]) => [abs, `desktop/${rel}`]) : [];
   const appFiles = b.kind === 'app-root' ? walk(b.appRoot).filter(([, rel]) => !rel.startsWith('desktop/')) : walk(b.appRoot);
+  const labFlavor = b.shellDir ? path.join(b.shellDir, LAB_FILE) : '';
   const all = [...shellFiles, ...appFiles];
   const labOnly = all.filter(([, rel]) => /(^|\/)lab-flavor\.json$/.test(rel) || /^lab\//.test(rel) || /^desktop\/lab\//.test(rel) || /^test\//.test(rel) || /(^|\/)real-env\//.test(rel));
-  if (expect !== 'release') throw new Error(`unknown expect ${expect}`);
-  for (const [, rel] of labOnly) problems.push(`${rel}: a lab / test file in a release artefact`);
-  // 2. markers in Kriya's own files (the shell, the app minus node_modules, the launcher, Info.plist)
-  const own = [...shellFiles, ...appFiles];
-  if (b.launcher && isFile(b.launcher)) own.push([b.launcher, 'scripts/package-macos-native.sh#kriya-launcher']);
-  if (b.plist) own.push([b.plist, 'Contents/Info.plist']);
-  scanText(own, problems);
+  if (expect === 'release') {
+    for (const [, rel] of labOnly) problems.push(`${rel}: a lab / test file in a release artefact`);
+    // 2. markers in Kriya's own files (the shell, the app minus node_modules, the launcher, Info.plist)
+    const own = [...shellFiles, ...appFiles];
+    if (b.launcher && isFile(b.launcher)) own.push([b.launcher, 'scripts/package-macos-native.sh#kriya-launcher']);
+    if (b.plist) own.push([b.plist, 'Contents/Info.plist']);
+    scanText(own, problems);
+  } else {
+    if (!isFile(labFlavor)) problems.push(`${LAB_FILE} is missing next to the shell: not a Kriya One Lab build`);
+    else {
+      const j = JSON.parse(fs.readFileSync(labFlavor, 'utf8'));
+      if (j.flavor !== 'lab') problems.push(`${LAB_FILE}: flavor is ${JSON.stringify(j.flavor)}, not "lab"`);
+      if (j.instance === 'assistant' || j.port === 8810 || j.dataDirName === 'Kriya') problems.push(`${LAB_FILE}: the lab must not share the release instance, port or data folder`);
+      notes.push(`lab profile: ${JSON.stringify({ instance: j.instance, dataDirName: j.dataDirName, port: j.port, commit: j.commit })}`);
+    }
+    if (!isFile(path.join(b.appRoot, 'lab', 'sidecar', 'server.mjs'))) problems.push('lab/sidecar/server.mjs is missing from the app');
+  }
   // 3. bundle id / names
   if (b.plist) {
     const xml = fs.readFileSync(b.plist, 'utf8');
     const id = plistString(xml, 'CFBundleIdentifier');
-    if (id !== RELEASE_BUNDLE_ID) problems.push(`Info.plist CFBundleIdentifier is ${id}, release needs ${RELEASE_BUNDLE_ID}`);
+    const want = expect === 'release' ? RELEASE_BUNDLE_ID : LAB_BUNDLE_ID;
+    if (id !== want) problems.push(`Info.plist CFBundleIdentifier is ${id}, ${expect} needs ${want}`);
     notes.push(`bundle id ${id}`);
   }
   if (b.kind === 'win' || b.kind === 'linux') {
-    const re = b.kind === 'win' ? /^KriyaOne[A-Za-z]*\.exe$/i : /^kriya-one(-[a-z]+)?$/;
+    const re = b.kind === 'win' ? /^KriyaOne(Lab)?\.exe$/i : /^kriya-one(-lab)?$/;
     const exes = fs.readdirSync(b.shellExeDir).filter((f) => re.test(f));
-    const want = b.kind === 'win' ? 'KriyaOne.exe' : 'kriya-one';
-    if (exes.length && !exes.includes(want)) problems.push(`${exes.join(', ')}: the release shell is ${want}`);
+    const want = b.kind === 'win' ? (expect === 'release' ? 'KriyaOne.exe' : 'KriyaOneLab.exe') : expect === 'release' ? 'kriya-one' : 'kriya-one-lab';
+    if (exes.length && !exes.includes(want)) problems.push(`${exes.join(', ')}: the ${expect} shell is ${want}`);
   }
   // 4. Electron fuses
   const fuses = inspectFuses(b.root, expect);
@@ -288,8 +307,8 @@ function main(argv) {
     else if (a === '--source') source = true;
     else arts.push(a);
   }
-  if (expect !== 'release' || (!source && !arts.length)) {
-    console.error('usage: node scripts/release-no-test-hooks.mjs [--expect release] [--allow-no-electron] [--json] <artefact>... | --source');
+  if (!['release', 'lab'].includes(expect) || (!source && !arts.length)) {
+    console.error('usage: node scripts/release-no-test-hooks.mjs [--expect release|lab] [--allow-no-electron] [--json] <artefact>... | --source');
     return 2;
   }
   if (source) {
