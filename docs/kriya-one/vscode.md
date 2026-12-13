@@ -1,25 +1,51 @@
 # VS Code on the canvas
 
-Kriya One shows VS Code in the browser ([code-server](https://github.com/coder/code-server), MIT) as a canvas item
-when code-server is on this computer, and otherwise opens the desktop VS Code you have installed. The user opens it from the ⋯ menu → **App** → **VS Code** (a folder picker); the assistant opens it with
-`code_open`, `code_diff` and `code_focus`.
+Kriya One shows VS Code in the browser ([code-server](https://github.com/coder/code-server), MIT) as a canvas item.
+On a native install it is downloaded the first time it is opened (NAT-VSC1); when that isn't possible, the assistant
+offers the desktop VS Code installed on the computer. The user opens it from the ⋯ menu → **App** → **VS Code** (a
+folder picker); the assistant opens it with `code_open`, `code_diff` and `code_focus`.
 
 ## Where it comes from
 
-- **code-server**: the release in `KRIYA_CODE_SERVER_DIR` (default `/opt/code-server`), when it is there. Kriya One
-  doesn't download it. Kriya's own extension, `kriya-control` (`tools/vscode/kriya-control/`), is its built-in
-  extension. Extensions the user installs come from Open VSX only (`EXTENSIONS_GALLERY` in `tools/vscode/start.sh`),
-  never Microsoft's marketplace. Licences: THIRD_PARTY_LICENSES.md.
-- **Desktop VS Code**: without code-server, `code_open` opens the folder (and file:line) in the desktop VS Code found on
-  this computer (`code` / `code.cmd` on the PATH, or the macOS app; `server/vscode.ts findDesktopVsCode`). The canvas
-  item, `code_diff` and `code_run` need code-server.
+- **code-server, fetched at run time (native installs)**: not in the installers. The first `code_open` / `code_diff`
+  (or the picker's Open, or Settings → Code & files → VS Code → **Download now**) downloads the pinned release for this
+  OS and CPU (`server/vscodeinstall.ts PINS`: code-server 4.150.0 for macOS arm64 / x64, Windows x64, Linux x64 /
+  arm64, each with its SHA-256) into `~/Kriya/vscode/code-server-<version>-<platform>` (`KRIYA_VSCODE_HOME`;
+  `KRIYA_VSCODE_MIRROR` for a mirror of the release folder, same hash). The archive streams in with its hash computed as
+  it comes and resumes after a break (Range); one whose hash isn't the pinned one is deleted, never unpacked. It is
+  unpacked in Node (no tar program): no absolute or `..` paths, no link out of the folder, no path through a link, a hard
+  link only to a file unpacked before. Then: GitHub Copilot's extension, `@vscode/copilot-api`, the Copilot agent runtime's
+  binaries (`@microsoft/copilot-sdk-<platform>`, about 220 MB) and the Mermaid preview are taken out; the **licence check** (code-server's `LICENSE` is Coder's MIT licence, the built-in extensions MIT, no
+  bundled npm package `SEE LICENSE IN …`, `UNLICENSED` or proprietary); bundled npm packages with a known High CVE
+  are replaced by the fixed release from the npm registry (`tools/vscode/dep-pins.json`, sha512-pinned: undici, ws,
+  tar in 4.150.0), and the install stops if one is left; Kriya's extension goes in; `lib/node <release> --version`
+  must answer the version. Only then is it renamed into place with `.kriya-install.json` (hash, licences, what was
+  patched). It runs with the release's own Node (`lib/node`, `lib/node.exe`: its native modules are built for it).
+  Its settings, state and extensions: `~/Kriya/vscode/data` (blocked to the assistant's guarded commands, like
+  `state/`). Never under the agent's `state/` or `.one/` (NAT-WIN3), and nowhere a guarded command can write.
+  While it downloads, the VS Code item on the canvas shows the progress and turns into VS Code by itself; a verb
+  answers `installing: "downloading"` and the file or diff it asked for is queued until VS Code has loaded.
+  Settings → VS Code: **Not installed** (Download now) / **Downloading** (MB of MB) / **Setting up** (the step) /
+  **Ready** (Remove: the release goes, its data stays) / **Failed** (the reason, Try again) / **Not available** (no
+  build for this computer) / **Off** (`KRIYA_VSCODE_DOWNLOAD=0`).
+- **Desktop VS Code (the fallback)**: when code-server can't be downloaded (offline, no build, downloads off), `code_open`
+  answers 409 with the offer: the user's own VS Code (`code` / `code.cmd` on the PATH, or the macOS app;
+  `server/vscode.ts findDesktopVsCode`); the assistant asks, then `code_open({folder, desktop: true})` opens it there
+  (and the picker opens it there directly when the canvas can't have VS Code). `code_diff`, `code_run` and
+  `code_state` need code-server.
+- **`KRIYA_CODE_SERVER_DIR`**: a code-server release of one's own (tests, a hand-made one; the Docker image's
+  `/opt/code-server` before 0.5.0). Kriya doesn't download then.
+- Kriya's own extension, `kriya-control` (`tools/vscode/kriya-control/`), is a built-in extension of the release (copied
+  in again when it changed: an upgraded Kriya brings its own). Extensions the user installs come from Open VSX only
+  (`EXTENSIONS_GALLERY` in `tools/vscode/start.mjs`), never Microsoft's marketplace. Licences: THIRD_PARTY_LICENSES.md.
 
 ## Starting, stopping, the way in
 
 - It is the built-in tool app `tools/vscode` (no MCP server). The first request for `/tools/vscode/app/` starts it
-  (`server/apps.ts ensureApp`, like every tool app): `node <code-server> --bind-addr
-  127.0.0.1:$PORT --auth none --disable-proxy --disable-telemetry --disable-update-check …`, its settings, state and
-  extensions in `~/.local/share/code-server` (`KRIYA_VSCODE_DATA`). It binds to loopback only; no port is published.
+  (`server/apps.ts ensureApp`, like every tool app, `tools/vscode/start.mjs`): `<its node> <code-server> --socket … --auth
+  none --disable-proxy --disable-telemetry --disable-update-check …` behind start.mjs's token-checking front door on
+  127.0.0.1:$PORT, its settings, state and extensions in `~/Kriya/vscode/data` on a native install
+  (`KRIYA_VSCODE_DATA`; else `~/.local/share/code-server`). It binds to loopback only; no port is published.
 - It is stopped when nothing has used it for `UPA_VSCODE_IDLE_MIN` minutes (default 15) and no window is open (an
   open VS Code window holds a WebSocket, which counts as an open request).
 - The way in is the panel's canvas origin (port + 100), like every tool app: the panel mints a canvas token with its
@@ -145,3 +171,10 @@ release>`; screenshots with `SCREENSHOT_DIR`).
 verbs and notes), `test/vscode-run-browser.test.ts` (a real code-server: code_state, a breakpoint, a Node debug
 session stopped there, stepOver, nextChange in a diff, refused commands, terminal typing with the setting on, the
 Settings card light and dark).
+`test/nat-vsc1-install.test.ts` (NAT-VSC1: the pins, the unpacker's refusals, an install end to end with a stand-in
+release: resume, SHA-256, licences, Copilot out, a pinned CVE fix, Kriya's extension; the verbs on a native install
+while it downloads, when downloads are off or fail: the desktop offer and `desktop: true`),
+`test/nat-vsc1-native-browser.test.ts` (a native instance, the real pinned release from a local mirror:
+Settings not installed → code_open → the canvas shows the download → VS Code with the folder → code_diff, code_open
+at a line, code_state, code_run, code_focus → Settings ready; light and dark;
+`KRIYA_TEST_CODE_SERVER_ARCHIVES=<folder with code-server-4.150.0-<platform>.tar.gz>`).
