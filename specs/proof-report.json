@@ -1,8 +1,8 @@
 {
   "kind": "kriya-formal-proof-report",
   "version": 1,
-  "generatedAt": "2026-12-13T04:57:57.248Z",
-  "commit": "00340b2f60163c378bc53e69f11891d6ed959cdf",
+  "generatedAt": "2026-12-13T14:04:59.952Z",
+  "commit": "b97a3e78246b4798554fecae663460ff37023e18",
   "dirty": false,
   "host": "linux/arm64",
   "tools": {
@@ -21,14 +21,14 @@
     }
   },
   "summary": {
-    "checks": 50,
-    "gates": 27,
-    "gatesProved": 27,
-    "regressions": 23,
-    "regressionsReproduced": 23,
+    "checks": 52,
+    "gates": 28,
+    "gatesProved": 28,
+    "regressions": 24,
+    "regressionsReproduced": 24,
     "counterexamplesToGates": 0,
     "failures": 0,
-    "seconds": 140.3,
+    "seconds": 138.9,
     "ok": true
   },
   "specs": [
@@ -131,6 +131,11 @@
           "status": "proved ≤ 12 steps"
         },
         {
+          "module": "fixed",
+          "invariant": "NoLostRelaunch",
+          "status": "proved ≤ 12 steps"
+        },
+        {
           "module": "shipped",
           "invariant": "RemoteQuitNeverStopsLocal",
           "status": "proved ≤ 12 steps"
@@ -208,12 +213,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 832
+        "ms": 841
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2339
+        "ms": 2391
       },
       "pass": true
     },
@@ -226,12 +231,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 774
+        "ms": 812
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2425
+        "ms": 2316
       },
       "pass": true
     },
@@ -244,12 +249,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 802
+        "ms": 809
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2421
+        "ms": 2332
       },
       "pass": true
     },
@@ -262,12 +267,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 814
+        "ms": 805
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2499
+        "ms": 2385
       },
       "pass": true
     },
@@ -280,12 +285,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 815
+        "ms": 787
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2460
+        "ms": 2418
       },
       "pass": true
     },
@@ -298,7 +303,151 @@
       "bug": "F1 the dark-mode livelock (before e09fbce)",
       "simulation": {
         "result": "violated",
-        "ms": 378
+        "ms": 363
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 1,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 2,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": true,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 3,
+            "callsOnLoad": true,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "nav:/login",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": true,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 2188
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "buggy",
+      "invariant": "NoUnauthedWriteWhilePending",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F1 a theme write while pending",
+      "simulation": {
+        "result": "violated",
+        "ms": 364
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 1,
+        "trace": [
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "",
+            "localTheme": "",
+            "meta": "",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          },
+          {
+            "autoNavs": 0,
+            "callsOnLoad": false,
+            "claimLock": false,
+            "claimers": 0,
+            "cookie": false,
+            "gated": false,
+            "inflight": "dark",
+            "localTheme": "dark",
+            "meta": "dark",
+            "page": "setup",
+            "password": false,
+            "passwordSets": 0,
+            "saw401": false,
+            "serverTheme": "",
+            "stateLoaded": false
+          }
+        ],
+        "ms": 2049
+      },
+      "pass": true
+    },
+    {
+      "spec": "authTheme.qnt",
+      "module": "shipped",
+      "invariant": "NoRedirectLoop",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "F3 a 401 from any other pending call site still loops (285c5ff)",
+      "simulation": {
+        "result": "violated",
+        "ms": 403
       },
       "apalache": {
         "result": "violated",
@@ -380,150 +529,6 @@
     },
     {
       "spec": "authTheme.qnt",
-      "module": "buggy",
-      "invariant": "NoUnauthedWriteWhilePending",
-      "role": "regression",
-      "expect": "violated",
-      "bug": "F1 a theme write while pending",
-      "simulation": {
-        "result": "violated",
-        "ms": 378
-      },
-      "apalache": {
-        "result": "violated",
-        "bound": 12,
-        "steps": 1,
-        "trace": [
-          {
-            "autoNavs": 0,
-            "callsOnLoad": false,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": false,
-            "inflight": "",
-            "localTheme": "",
-            "meta": "",
-            "page": "setup",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": false,
-            "serverTheme": "",
-            "stateLoaded": false
-          },
-          {
-            "autoNavs": 0,
-            "callsOnLoad": false,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": false,
-            "inflight": "dark",
-            "localTheme": "dark",
-            "meta": "dark",
-            "page": "setup",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": false,
-            "serverTheme": "",
-            "stateLoaded": false
-          }
-        ],
-        "ms": 2069
-      },
-      "pass": true
-    },
-    {
-      "spec": "authTheme.qnt",
-      "module": "shipped",
-      "invariant": "NoRedirectLoop",
-      "role": "regression",
-      "expect": "violated",
-      "bug": "F3 a 401 from any other pending call site still loops (285c5ff)",
-      "simulation": {
-        "result": "violated",
-        "ms": 362
-      },
-      "apalache": {
-        "result": "violated",
-        "bound": 12,
-        "steps": 3,
-        "trace": [
-          {
-            "autoNavs": 0,
-            "callsOnLoad": true,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": true,
-            "inflight": "",
-            "localTheme": "",
-            "meta": "",
-            "page": "setup",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": false,
-            "serverTheme": "",
-            "stateLoaded": false
-          },
-          {
-            "autoNavs": 1,
-            "callsOnLoad": true,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": false,
-            "inflight": "",
-            "localTheme": "",
-            "meta": "",
-            "page": "nav:/login",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": true,
-            "serverTheme": "",
-            "stateLoaded": false
-          },
-          {
-            "autoNavs": 2,
-            "callsOnLoad": true,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": true,
-            "inflight": "",
-            "localTheme": "",
-            "meta": "",
-            "page": "setup",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": true,
-            "serverTheme": "",
-            "stateLoaded": false
-          },
-          {
-            "autoNavs": 3,
-            "callsOnLoad": true,
-            "claimLock": false,
-            "claimers": 0,
-            "cookie": false,
-            "gated": false,
-            "inflight": "",
-            "localTheme": "",
-            "meta": "",
-            "page": "nav:/login",
-            "password": false,
-            "passwordSets": 0,
-            "saw401": true,
-            "serverTheme": "",
-            "stateLoaded": false
-          }
-        ],
-        "ms": 2317
-      },
-      "pass": true
-    },
-    {
-      "spec": "authTheme.qnt",
       "module": "shipped",
       "invariant": "No401WhilePending",
       "role": "regression",
@@ -531,7 +536,7 @@
       "bug": "F3 the pending server answers 401 (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 345
+        "ms": 347
       },
       "apalache": {
         "result": "violated",
@@ -573,7 +578,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2212
+        "ms": 2143
       },
       "pass": true
     },
@@ -586,7 +591,7 @@
       "bug": "F2 <meta ts-theme-saved> drift (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 364
+        "ms": 388
       },
       "apalache": {
         "result": "violated",
@@ -628,7 +633,7 @@
             "stateLoaded": false
           }
         ],
-        "ms": 2127
+        "ms": 2081
       },
       "pass": true
     },
@@ -641,7 +646,7 @@
       "bug": "F7 two first-run password posts both succeed (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 402
+        "ms": 354
       },
       "apalache": {
         "result": "violated",
@@ -734,7 +739,7 @@
             "stateLoaded": true
           }
         ],
-        "ms": 2281
+        "ms": 2282
       },
       "pass": true
     },
@@ -747,12 +752,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 725
+        "ms": 729
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2198
+        "ms": 2180
       },
       "pass": true
     },
@@ -765,12 +770,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 727
+        "ms": 713
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2183
+        "ms": 2146
       },
       "pass": true
     },
@@ -783,12 +788,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 713
+        "ms": 720
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2203
+        "ms": 2191
       },
       "pass": true
     },
@@ -801,12 +806,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 765
+        "ms": 693
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2223
+        "ms": 2227
       },
       "pass": true
     },
@@ -819,7 +824,7 @@
       "bug": "F4 a crash between the two renames leaves nothing to boot (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 363
+        "ms": 387
       },
       "apalache": {
         "result": "violated",
@@ -860,7 +865,7 @@
             "swapping": false
           }
         ],
-        "ms": 2072
+        "ms": 2007
       },
       "pass": true
     },
@@ -873,7 +878,7 @@
       "bug": "F5 listen() alone confirms a bad build (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 365
+        "ms": 405
       },
       "apalache": {
         "result": "violated",
@@ -936,7 +941,7 @@
             "swapping": false
           }
         ],
-        "ms": 2094
+        "ms": 2087
       },
       "pass": true
     },
@@ -949,7 +954,7 @@
       "bug": "F6 duplicate launches roll back a good build (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 356
+        "ms": 345
       },
       "apalache": {
         "result": "violated",
@@ -1023,7 +1028,7 @@
             "swapping": false
           }
         ],
-        "ms": 2083
+        "ms": 2038
       },
       "pass": true
     },
@@ -1036,12 +1041,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 643
+        "ms": 622
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2032
+        "ms": 1955
       },
       "pass": true
     },
@@ -1054,12 +1059,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 600
+        "ms": 604
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1891
+        "ms": 1839
       },
       "pass": true
     },
@@ -1072,12 +1077,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 626
+        "ms": 585
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1855
+        "ms": 1884
       },
       "pass": true
     },
@@ -1090,7 +1095,7 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 604
+        "ms": 637
       },
       "apalache": {
         "result": "proved",
@@ -1108,7 +1113,7 @@
       "bug": "a guard that falls back to unguarded silently",
       "simulation": {
         "result": "violated",
-        "ms": 317
+        "ms": 337
       },
       "apalache": {
         "result": "violated",
@@ -1140,7 +1145,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1758
+        "ms": 1786
       },
       "pass": true
     },
@@ -1153,7 +1158,7 @@
       "bug": "def9387: the master started with --setting-sources user",
       "simulation": {
         "result": "violated",
-        "ms": 319
+        "ms": 347
       },
       "apalache": {
         "result": "violated",
@@ -1185,7 +1190,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1686
+        "ms": 1714
       },
       "pass": true
     },
@@ -1198,7 +1203,7 @@
       "bug": "f94e10e: trapped on Claude after setup/finish",
       "simulation": {
         "result": "violated",
-        "ms": 341
+        "ms": 343
       },
       "apalache": {
         "result": "violated",
@@ -1242,7 +1247,7 @@
             "workerRestricted": false
           }
         ],
-        "ms": 1766
+        "ms": 1745
       },
       "pass": true
     },
@@ -1255,12 +1260,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 506
+        "ms": 622
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2145
+        "ms": 2438
       },
       "pass": true
     },
@@ -1273,12 +1278,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 492
+        "ms": 647
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2033
+        "ms": 2260
       },
       "pass": true
     },
@@ -1291,12 +1296,30 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 521
+        "ms": 644
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2002
+        "ms": 2336
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "fixed",
+      "invariant": "NoLostRelaunch",
+      "role": "gate",
+      "expect": "holds",
+      "simulation": {
+        "result": "no-violation",
+        "samples": 5000,
+        "ms": 636
+      },
+      "apalache": {
+        "result": "proved",
+        "bound": 12,
+        "ms": 2290
       },
       "pass": true
     },
@@ -1309,12 +1332,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 500
+        "ms": 631
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1944
+        "ms": 2154
       },
       "pass": true
     },
@@ -1327,12 +1350,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 491
+        "ms": 628
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 1833
+        "ms": 2134
       },
       "pass": true
     },
@@ -1345,7 +1368,7 @@
       "bug": "F11 ensureBackend starts the local backend after a switch to Remote (285c5ff)",
       "simulation": {
         "result": "violated",
-        "ms": 324
+        "ms": 345
       },
       "apalache": {
         "result": "violated",
@@ -1356,8 +1379,12 @@
             "backend": "stopped",
             "bootSeq": 0,
             "exited": false,
+            "lockHeld": true,
             "mode": "picker",
             "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": false,
             "stoppedInRemote": false,
             "visible": true,
@@ -1367,8 +1394,12 @@
             "backend": "stopped",
             "bootSeq": 1,
             "exited": false,
+            "lockHeld": true,
             "mode": "local",
             "pendingStart": 1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": false,
             "stoppedInRemote": false,
             "visible": true,
@@ -1378,8 +1409,12 @@
             "backend": "stopped",
             "bootSeq": 2,
             "exited": false,
+            "lockHeld": true,
             "mode": "remote",
             "pendingStart": 1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": false,
             "stoppedInRemote": false,
             "visible": true,
@@ -1389,15 +1424,19 @@
             "backend": "running",
             "bootSeq": 2,
             "exited": false,
+            "lockHeld": true,
             "mode": "remote",
             "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": true,
             "stoppedInRemote": false,
             "visible": true,
             "windows": 1
           }
         ],
-        "ms": 1772
+        "ms": 2106
       },
       "pass": true
     },
@@ -1410,7 +1449,7 @@
       "bug": "no single-instance lock: a second launch opens a second window",
       "simulation": {
         "result": "violated",
-        "ms": 349
+        "ms": 352
       },
       "apalache": {
         "result": "violated",
@@ -1421,8 +1460,12 @@
             "backend": "stopped",
             "bootSeq": 0,
             "exited": false,
+            "lockHeld": true,
             "mode": "picker",
             "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": false,
             "stoppedInRemote": false,
             "visible": true,
@@ -1432,15 +1475,100 @@
             "backend": "stopped",
             "bootSeq": 0,
             "exited": false,
+            "lockHeld": true,
             "mode": "picker",
             "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
             "startedInRemote": false,
             "stoppedInRemote": false,
             "visible": true,
             "windows": 2
           }
         ],
-        "ms": 1675
+        "ms": 2035
+      },
+      "pass": true
+    },
+    {
+      "spec": "electronLifecycle.qnt",
+      "module": "noHandover",
+      "invariant": "NoLostRelaunch",
+      "role": "regression",
+      "expect": "violated",
+      "bug": "NAT-UPG3: relaunch without releaseSingleInstanceLock: the new shell quits as a second instance",
+      "simulation": {
+        "result": "violated",
+        "ms": 383
+      },
+      "apalache": {
+        "result": "violated",
+        "bound": 12,
+        "steps": 3,
+        "trace": [
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": false,
+            "lockHeld": true,
+            "mode": "picker",
+            "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": false,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": false,
+            "lockHeld": true,
+            "mode": "picker",
+            "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": false,
+            "replaced": true,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": true,
+            "windows": 1
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": true,
+            "lockHeld": true,
+            "mode": "picker",
+            "pendingStart": -1,
+            "relaunchLost": false,
+            "relaunched": true,
+            "replaced": true,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": false,
+            "windows": 0
+          },
+          {
+            "backend": "stopped",
+            "bootSeq": 0,
+            "exited": true,
+            "lockHeld": false,
+            "mode": "picker",
+            "pendingStart": -1,
+            "relaunchLost": true,
+            "relaunched": false,
+            "replaced": false,
+            "startedInRemote": false,
+            "stoppedInRemote": false,
+            "visible": false,
+            "windows": 0
+          }
+        ],
+        "ms": 2070
       },
       "pass": true
     },
@@ -1453,12 +1581,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 724
+        "ms": 695
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2280
+        "ms": 2301
       },
       "pass": true
     },
@@ -1471,12 +1599,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 676
+        "ms": 667
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2072
+        "ms": 2150
       },
       "pass": true
     },
@@ -1489,12 +1617,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 708
+        "ms": 725
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2323
+        "ms": 2257
       },
       "pass": true
     },
@@ -1507,12 +1635,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 712
+        "ms": 682
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2225
+        "ms": 2271
       },
       "pass": true
     },
@@ -1525,12 +1653,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 709
+        "ms": 661
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2325
+        "ms": 2334
       },
       "pass": true
     },
@@ -1543,7 +1671,7 @@
       "bug": "no SHA-256 check against SHA256SUMS: a tampered download is installed",
       "simulation": {
         "result": "violated",
-        "ms": 375
+        "ms": 363
       },
       "apalache": {
         "result": "violated",
@@ -1606,7 +1734,7 @@
             "turn": false
           }
         ],
-        "ms": 2192
+        "ms": 2141
       },
       "pass": true
     },
@@ -1619,7 +1747,7 @@
       "bug": "no turn wait: the app is swapped in the middle of a reply",
       "simulation": {
         "result": "violated",
-        "ms": 425
+        "ms": 354
       },
       "apalache": {
         "result": "violated",
@@ -1671,7 +1799,7 @@
             "turn": true
           }
         ],
-        "ms": 2246
+        "ms": 1964
       },
       "pass": true
     },
@@ -1684,7 +1812,7 @@
       "bug": "no /healthz wait: an unhealthy new build is kept",
       "simulation": {
         "result": "violated",
-        "ms": 426
+        "ms": 413
       },
       "apalache": {
         "result": "violated",
@@ -1758,7 +1886,7 @@
             "turn": false
           }
         ],
-        "ms": 2268
+        "ms": 2140
       },
       "pass": true
     },
@@ -1823,7 +1951,7 @@
             "turn": false
           }
         ],
-        "ms": 2260
+        "ms": 1996
       },
       "pass": true
     },
@@ -1836,7 +1964,7 @@
       "bug": "NAT-INST1 first cut: a run killed after the swap left an unchecked build that the next run kept",
       "simulation": {
         "result": "violated",
-        "ms": 429
+        "ms": 451
       },
       "apalache": {
         "result": "violated",
@@ -1921,7 +2049,7 @@
             "turn": false
           }
         ],
-        "ms": 2434
+        "ms": 2242
       },
       "pass": true
     },
@@ -1934,12 +2062,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 746
+        "ms": 726
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 2612
+        "ms": 2276
       },
       "pass": true
     },
@@ -1952,12 +2080,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 894
+        "ms": 672
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 3140
+        "ms": 2145
       },
       "pass": true
     },
@@ -1970,12 +2098,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 904
+        "ms": 644
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 3448
+        "ms": 2144
       },
       "pass": true
     },
@@ -1988,12 +2116,12 @@
       "simulation": {
         "result": "no-violation",
         "samples": 5000,
-        "ms": 821
+        "ms": 671
       },
       "apalache": {
         "result": "proved",
         "bound": 12,
-        "ms": 3027
+        "ms": 2175
       },
       "pass": true
     },
@@ -2006,7 +2134,7 @@
       "bug": "NAT-AGY6: a sample chat with the user’s own agy (outside the guard) decides \"signed in\"",
       "simulation": {
         "result": "violated",
-        "ms": 459
+        "ms": 353
       },
       "apalache": {
         "result": "violated",
@@ -2036,7 +2164,7 @@
             "unguardedChat": true
           }
         ],
-        "ms": 2684
+        "ms": 1989
       },
       "pass": true
     },
@@ -2049,7 +2177,7 @@
       "bug": "NAT-AGY6: that sample chat is a model turn outside the guard",
       "simulation": {
         "result": "violated",
-        "ms": 454
+        "ms": 339
       },
       "apalache": {
         "result": "violated",
@@ -2079,7 +2207,7 @@
             "unguardedChat": true
           }
         ],
-        "ms": 2741
+        "ms": 1935
       },
       "pass": true
     },
@@ -2092,7 +2220,7 @@
       "bug": "NAT-WIN5: the Credential Manager sign-in kept without the guarded agy accepting it",
       "simulation": {
         "result": "violated",
-        "ms": 426
+        "ms": 368
       },
       "apalache": {
         "result": "violated",
@@ -2133,7 +2261,7 @@
             "unguardedChat": false
           }
         ],
-        "ms": 2811
+        "ms": 1996
       },
       "pass": true
     },
@@ -2146,7 +2274,7 @@
       "bug": "NAT-WIN5: a failed import leaves the copied entry in agy’s file store",
       "simulation": {
         "result": "violated",
-        "ms": 521
+        "ms": 333
       },
       "apalache": {
         "result": "violated",
@@ -2187,7 +2315,7 @@
             "unguardedChat": false
           }
         ],
-        "ms": 2750
+        "ms": 1877
       },
       "pass": true
     }

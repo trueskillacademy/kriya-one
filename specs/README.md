@@ -15,7 +15,7 @@ invariant must still break, or the model no longer sees the bug it was written f
 | `agySignIn.qnt` | NAT-WIN5: Antigravity's sign-in as Settings reports it (the guarded probe), "Use the Antigravity sign-in on this PC" (copy from Windows Credential Manager, guarded check, put back), the guarded test reply. Its actions are checked against the code by `test/nat-win5-agy-signin.test.ts` | SignInFromGuard, NoUnguardedChat, NoUnverifiedImport, ImportRollsBack | `trustOutside` (a sample chat with the user's own agy decides), `keepUnchecked`, `noRollback` |
 
 ```sh
-npm run verify:models                 # Quint simulation + Apalache bounded proof (≤ 12 steps) of all 50 checks
+npm run verify:models                 # Quint simulation + Apalache bounded proof (≤ 12 steps) of all 52 checks
 node scripts/verify-models.mjs --install   # portable Quint, Apalache, Temurin 21 JRE into ~/.cache/kriya-formal
 node scripts/verify-models.mjs --quick     # simulation only (seconds)
 node scripts/verify-models.mjs --only nativeUpdater --bound 20
