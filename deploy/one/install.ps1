@@ -63,7 +63,8 @@ if (-not $App -and -not $Check -and -not $Uninstall) {
   $m = Invoke-RestMethod -UseBasicParsing -Uri $manifestUrl
   $asset = $m.assets.'win32-x64'
   if (-not $m.version -or -not $asset -or -not $asset.url -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { Die 'the release has no download for win32-x64' }
-  if ($asset.url -notmatch '^https://') { Die "refused a download that isn't https: $($asset.url)" }
+  # HTTPS only; plain http only to this computer (a test channel: scripts/release-channel.mjs, NAT-TEST2), as install.sh.
+  if ($asset.url -notmatch '^https://' -and $asset.url -notmatch '^http://(127\.0\.0\.1|localhost)(:\d+)?/') { Die "refused a download that isn't https: $($asset.url)" }
   $appBase = Join-Path $Local 'app'
   $tmp = Join-Path $appBase ".download-$PID"
   $null = New-Item -ItemType Directory -Force -Path $tmp
