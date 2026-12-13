@@ -101,7 +101,8 @@ describe('NAT-SEC2 desktop/flavor.mjs: the release shell refuses debugging switc
     const main = read('desktop', 'main.mjs');
     const at = (s: string) => main.indexOf(s);
     assert.ok(at('startFlavor({ app, shellDir: SHELL_DIR })') > 0);
-    assert.ok(at('startFlavor({ app, shellDir: SHELL_DIR })') < at('app.requestSingleInstanceLock()'));
+    assert.ok(at('startFlavor({ app, shellDir: SHELL_DIR })') < at('app.requestSingleInstanceLock('));
+    assert.ok(at('app.requestSingleInstanceLock(') > 0);
     assert.ok(at('startFlavor({ app, shellDir: SHELL_DIR })') < at('lib.instanceInfo()'));
     assert.match(main, /app\.setAppUserModelId\(FLAVOR\.appUserModelId\)/);
   });

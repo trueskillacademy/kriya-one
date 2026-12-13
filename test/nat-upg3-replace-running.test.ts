@@ -30,7 +30,7 @@ function realInfoPlist(version: string, arch = 'arm64'): string {
     return m[0];
   };
   const out = path.join(ROOT, `Info-${version}-${Math.random().toString(36).slice(2)}.plist`);
-  const r = spawnSync('bash', ['-c', `${fn('xml_escape')}\n${fn('write_info_plist')}\nwrite_info_plist "$1"`, 'x', out], { encoding: 'utf8', env: { ...process.env, VERSION: version, ARCH: arch } });
+  const r = spawnSync('bash', ['-c', `${fn('xml_escape')}\n${fn('write_info_plist')}\nwrite_info_plist "$1"`, 'x', out], { encoding: 'utf8', env: { ...process.env, VERSION: version, ARCH: arch, APP_NAME: 'Kriya One', BUNDLE_ID: 'in.getkriya.one' } }); // the release flavour's names (NAT-TEST1 --flavor)
   assert.equal(r.status, 0, r.stderr);
   return fs.readFileSync(out, 'utf8');
 }

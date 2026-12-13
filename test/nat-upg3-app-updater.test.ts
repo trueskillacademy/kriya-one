@@ -124,9 +124,11 @@ describe('NAT-UPG3 running the installer from the app', () => {
     const repo = path.resolve(import.meta.dirname, '..');
     const mac = fs.readFileSync(path.join(repo, 'scripts', 'package-macos-native.sh'), 'utf8');
     assert.match(mac, /cp "\$REPO\/deploy\/one\/install-app\.sh" "\$app_root\/deploy\/one\/install-app\.sh"/);
-    assert.match(mac, /for _f in main\.mjs lib\.mjs updater\.mjs preload\.cjs/);
+    assert.match(mac, /for _f in main\.mjs lib\.mjs (flavor\.mjs )?updater\.mjs preload\.cjs/);
     const win = fs.readFileSync(path.join(repo, 'scripts', 'package-windows-native.ps1'), 'utf8');
-    assert.match(win, /'main\.mjs', 'lib\.mjs', 'updater\.mjs', 'preload\.cjs'/);
+    assert.match(win, /'main\.mjs', 'lib\.mjs', ('flavor\.mjs', )?'updater\.mjs', 'preload\.cjs'/);
+    const linux = fs.readFileSync(path.join(repo, 'scripts', 'package-linux-native.sh'), 'utf8');
+    assert.match(linux, /for _f in main\.mjs lib\.mjs (flavor\.mjs )?updater\.mjs preload\.cjs/, 'main.mjs imports updater.mjs: the Linux app carries it too');
     assert.match(win, /'deploy\\one'/, "deploy\\one (install-app.ps1 with it) is in {app}\\app");
   });
   test('main.mjs: checks at start and daily; a rollback told once; IPC for the local panel only', () => {
